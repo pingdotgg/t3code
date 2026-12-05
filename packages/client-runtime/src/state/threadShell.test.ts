@@ -675,6 +675,90 @@ describe("v2 thread shell lists", () => {
       harness.registry.dispose();
     }
   });
+
+  it("holds quiet and navigation shells through recorded opens while live shells update", () => {
+    const harness = makeHarness();
+    const idle: OrchestrationV2ThreadShell = {
+      ...v2ThreadShell,
+      activeRunId: null,
+      status: "completed",
+      lastVisitedAt: v2Now,
+    };
+    const setThread = (thread: OrchestrationV2ThreadShell, sequence: number) =>
+      harness.registry.set(harness.snapshotAtom(environmentId), {
+        ...v2ShellSnapshot,
+        snapshotSequence: sequence,
+        threads: [thread],
+      });
+    setThread(idle, 1);
+    const ref = { environmentId, threadId: idle.id };
+    const quietAtom = harness.threads.quietThreadShellAtom(ref);
+    const quietListAtom = harness.threads.quietThreadShellsAtom;
+    const navListAtom = harness.threads.navigationThreadShellsAtom;
+    const liveNavListAtom = harness.threads.liveNavigationThreadShellsAtom;
+    const liveAtom = harness.threads.threadShellAtom(ref);
+    const visibleListAtom = harness.threads.visibleThreadShellsAtom;
+    const dispose = [
+      harness.registry.mount(quietAtom),
+      harness.registry.mount(quietListAtom),
+      harness.registry.mount(navListAtom),
+      harness.registry.mount(liveNavListAtom),
+      harness.registry.mount(liveAtom),
+      harness.registry.mount(visibleListAtom),
+    ];
+    try {
+      const quietBefore = harness.registry.get(quietAtom);
+      const quietListBefore = harness.registry.get(quietListAtom);
+      const navListBefore = harness.registry.get(navListAtom);
+
+      const firstOpen: OrchestrationV2ThreadShell = {
+        ...idle,
+        opens: { openedAt: 1_000, score: 1, picks: [] },
+      };
+      setThread(firstOpen, 2);
+      expect(harness.registry.get(quietAtom)).toBe(quietBefore);
+      expect(harness.registry.get(quietListAtom)).toBe(quietListBefore);
+      expect(harness.registry.get(navListAtom)).toBe(navListBefore);
+      expect(harness.registry.get(liveAtom)?.opens?.openedAt).toBe(1_000);
+      expect(harness.registry.get(visibleListAtom)[0]?.opens?.openedAt).toBe(1_000);
+      expect(harness.registry.get(liveNavListAtom)[0]?.opens?.openedAt).toBe(1_000);
+
+      const revisit: OrchestrationV2ThreadShell = {
+        ...idle,
+        opens: {
+          openedAt: 2_000,
+          scoredAt: 2_000,
+          score: 1.9,
+          picks: [{ query: "perf", at: 2_000 }],
+        },
+      };
+      setThread(revisit, 3);
+      expect(harness.registry.get(quietAtom)).toBe(quietBefore);
+      expect(harness.registry.get(quietListAtom)).toBe(quietListBefore);
+      expect(harness.registry.get(navListAtom)).toBe(navListBefore);
+      expect(harness.registry.get(liveAtom)?.opens?.openedAt).toBe(2_000);
+      expect(harness.registry.get(liveNavListAtom)[0]?.opens?.openedAt).toBe(2_000);
+
+      // A visit mark or rename arriving with an open still updates quiet and navigation shells.
+      const visited = { ...revisit, lastVisitedAt: DateTime.add(v2Now, { seconds: 5 }) };
+      setThread(visited, 4);
+      const quietAfterVisit = harness.registry.get(quietAtom);
+      const quietListAfterVisit = harness.registry.get(quietListAtom);
+      const navListAfterVisit = harness.registry.get(navListAtom);
+      expect(quietAfterVisit).not.toBe(quietBefore);
+      expect(quietListAfterVisit).not.toBe(quietListBefore);
+      expect(navListAfterVisit).not.toBe(navListBefore);
+
+      const renamed = { ...visited, title: "Renamed thread" };
+      setThread(renamed, 5);
+      expect(harness.registry.get(quietAtom)?.title).toBe("Renamed thread");
+      expect(harness.registry.get(quietListAtom)[0]?.title).toBe("Renamed thread");
+      expect(harness.registry.get(navListAtom)[0]?.title).toBe("Renamed thread");
+    } finally {
+      for (const unmount of dispose) unmount();
+      harness.registry.dispose();
+    }
+  });
 });
 
 describe("filterVisibleThreadListThreads", () => {

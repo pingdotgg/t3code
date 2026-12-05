@@ -1,12 +1,12 @@
 import { useAtomValue } from "@effect/atom-react";
 import type { AssetResource, EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
 import { renderCodexInlineDirectivesAsMarkdown } from "@t3tools/shared/codexMarkdownDirectives";
-import { resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
+import { resolveMarkdownLinkPath, resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
 import {
   normalizeMarkdownLinkDestination,
   parseMarkdownFileLink,
 } from "@t3tools/shared/markdownLinks";
-import { resolveWorkspaceFilePath, workspaceRelativeFilePath } from "@t3tools/shared/path";
+import { workspaceRelativeFilePath } from "@t3tools/shared/path";
 import { msg } from "gt-i18n";
 import { memo, useCallback, useEffect, useMemo, useState } from "react";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
@@ -114,10 +114,7 @@ function openMessageLink(
     appAtomRegistry.get(projectAtomOrNone(threadRef.environmentId, projectId))?.workspaceRoot ??
     null;
   // A markdown file's own links are relative to its folder, like apps/mobile's file preview.
-  const target =
-    directory === null || HOME_PATH.test(file.path)
-      ? file.path
-      : resolveWorkspaceFilePath(file.path, directory);
+  const target = directory === null ? file.path : resolveMarkdownLinkPath(file.path, directory);
   const path = threadFilePath(target, workspaceRoot);
   if (path !== null) {
     navigation.push("ThreadFile", {

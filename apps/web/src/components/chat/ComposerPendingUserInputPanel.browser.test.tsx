@@ -25,7 +25,7 @@ const prompt: PendingUserInput = {
   ],
 };
 
-function panel(onToggleOption: (questionId: string, optionValue: string) => void) {
+function panel(onToggleOption: (questionId: string, optionValue: string) => boolean) {
   return (
     <ComposerPendingUserInputPanel
       pendingUserInputs={[prompt]}
@@ -55,7 +55,7 @@ it.each<{ focus: string; control: ReactNode; toggles: boolean }>([
 ])(
   "digit shortcut with focus in $focus toggles an option: $toggles",
   async ({ control, toggles }) => {
-    const onToggleOption = vi.fn();
+    const onToggleOption = vi.fn(() => true);
     await using screen = await render(
       <>
         {control}
@@ -81,7 +81,7 @@ it.each<{ focus: string; html: string; nested?: boolean; typed: string; toggles:
 ])(
   "digit shortcut with focus in $focus inside a shadow root toggles an option: $toggles",
   async ({ html, nested, typed, toggles }) => {
-    const onToggleOption = vi.fn();
+    const onToggleOption = vi.fn(() => true);
     await using screen = await render(
       <>
         <div data-testid="shadow-host" />
