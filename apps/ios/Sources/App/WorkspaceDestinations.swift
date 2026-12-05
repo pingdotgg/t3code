@@ -143,6 +143,7 @@ extension WorkspaceController {
         let nav = UINavigationController(rootViewController: palette)
         nav.modalPresentationStyle = .formSheet
         nav.preferredContentSize = CGSize(width: 640, height: 600)
+        placeSheet(nav)
         present(nav, animated: true)
     }
 

@@ -613,6 +613,7 @@ final class SidebarViewController: UITableViewController, UISearchBarDelegate {
             guard presenter.presentedViewController == nil else { return }
             let nav = UINavigationController(rootViewController: editor)
             nav.modalPresentationStyle = .formSheet
+            (presenter as? WorkspaceController)?.placeSheet(nav)
             presenter.present(nav, animated: true)
         }
     }
@@ -672,6 +673,7 @@ final class SidebarViewController: UITableViewController, UISearchBarDelegate {
         if !drafts.isEmpty { nav.sheetPresentationController?.selectedDetentIdentifier = .large }
         nav.sheetPresentationController?.prefersGrabberVisible = true
         let presenter: UIViewController = splitViewController ?? self
+        (presenter as? WorkspaceController)?.placeSheet(nav)
         presenter.present(nav, animated: true)
     }
 }

@@ -67,6 +67,21 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
     var isPaired: Bool { pairedRoot.hasChatPair }
     var hasChatPair: Bool { besideMachine != nil || sideChat != nil }
 
+    func toolsUseLeadingColumn(for source: ChatController) -> Bool {
+        pairedRoot.hasChatPair && pairedRoot.chat !== source
+    }
+
+    func placeSheet(_ page: UIViewController, leading: Bool = true) {
+        #if canImport(UIKit, _version: 9127.0.85)
+        // Choose the side even on the cover display. The phone can unfold with the sheet open.
+        guard #available(iOS 27.1, *), pairedRoot.hasHinge || (isPaired && traitCollection.userInterfaceIdiom == .phone),
+              let sheet = page.sheetPresentationController else { return }
+        sheet.preferredPlacement = leading ? .leading : .trailing
+        sheet.prefersPageSizing = false
+        page.preferredContentSize = CGSize(width: 400, height: 720)
+        #endif
+    }
+
     func used(_ page: ChatController) {
         let root = pairedRoot
         if root.hasChatPair { root.prefersMain = root.chat === page }
@@ -300,6 +315,12 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
             guard let self, let nav, self.inspector === nav else { return }
             let sheet = self.presentedViewController
             if let cover = nav.presentedViewController ?? (sheet === nav ? nil : sheet) {
+                // A fold can detach the column under a sheet. Restore it behind
+                // the sheet unless the stack itself is still being presented.
+                if self.canShowBesideChat, nav.parent == nil, nav.presentingViewController == nil {
+                    self.presentInspector(nav, animated: false)
+                    return
+                }
                 guard self.pendingFold == nil else { return }
                 let pending = SheetDismissal()
                 pending.onDismiss = { [weak self] in
@@ -667,7 +688,7 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
     // when the other column returns, keeping the file or terminal open.
     private func placeTool(_ nav: ThreadTools) {
         guard let source = nav.source else { return }
-        let other = source === chat ? sideChat ?? besideMachine?.chat : chat
+        let other = toolsUseLeadingColumn(for: source) ? chat : sideChat ?? besideMachine?.chat
         let target = canShowBesideChat ? other ?? source : source
         guard let column = target.navigationController else { return }
         if let pairedTool, pairedTool.tools === nav, column.topViewController === pairedTool { return }

@@ -29,6 +29,8 @@ Unfold in landscape to see both chats again. The app remembers the pair across l
 
 Tap **+/−** beside the message field to review uncommitted changes. A single changed file opens directly. Reopening a working copy checks for edits. Hold **+/−** for all workspace tools. With two chats side by side, a tool opens opposite its chat. Tap the chat bubbles to return to both conversations.
 
+To try code from a reply, copy the code block and open the file link or **Files**. Tap **Edit**, paste the code and check the machine name before you save. On Duo, the editor opens on the file side. You can fold the phone during an edit. Save before you quit the app. Switch to **Terminal** to run the project checks.
+
 ## Try the app
 
 - Tap Compose and choose a project, or **No project** on supported hosts. Choose a model. The app creates the thread when you send the first message. If the connection drops during a send, tap Send again to check whether it arrived.

@@ -254,8 +254,14 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
             self?.document = saved
             self?.display()
         }
-        let navigation = UINavigationController(rootViewController: editor)
+        let navigation = WorkspaceColumn(rootViewController: editor)
         navigation.modalPresentationStyle = .pageSheet
+        if let tools = navigationController as? ThreadTools {
+            if #available(iOS 26, *) { editor.navigationItem.subtitle = navigationItem.subtitle }
+            if let source = tools.source, let workspace = source.workspace {
+                workspace.placeSheet(navigation, leading: workspace.toolsUseLeadingColumn(for: source))
+            }
+        }
         present(navigation, animated: true)
     }
 }

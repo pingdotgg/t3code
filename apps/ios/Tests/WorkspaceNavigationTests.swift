@@ -541,6 +541,36 @@ final class WorkspaceNavigationTests: XCTestCase, UINavigationControllerDelegate
     }
 
     @MainActor
+    func testUnfoldRestoresTheConversationWhileItsFileEditorStaysOpen() async throws {
+        guard #available(iOS 26, *) else { throw XCTSkip("Inspector columns require iOS 26.") }
+        try await withDraft { workspace, _, first in
+            let second = ChatController(workspace: workspace, project: first.project,
+                                        thread: ThreadSummary(id: "second", projectId: first.project.id, title: "Second"))
+            workspace.showChat(second, linked: true)
+            await layout(workspace)
+            let file = UIViewController()
+            workspace.showTool(.files, from: second) { file }
+            await layout(workspace)
+            let editor = WorkspaceColumn(rootViewController: UIViewController())
+            editor.modalPresentationStyle = .pageSheet
+            editor.isModalInPresentation = true
+            file.present(editor, animated: false)
+            await layout(workspace)
+            await resize(workspace, .compact)
+            await resize(workspace, .regular)
+            XCTAssertNotNil(editor.viewIfLoaded?.window)
+            XCTAssertNotNil(second.viewIfLoaded?.window)
+            editor.dismiss(animated: false)
+            await layout(workspace)
+            XCTAssertNotNil(file.viewIfLoaded?.window)
+            workspace.closeTool(from: second)
+            await layout(workspace)
+            XCTAssertNotNil(first.viewIfLoaded?.window)
+            XCTAssertNotNil(second.viewIfLoaded?.window)
+        }
+    }
+
+    @MainActor
     func testFoldWhileSettingsCoverTheInspector() async throws {
         guard #available(iOS 26, *) else { throw XCTSkip("Inspector columns require iOS 26.") }
         try await withDraft { workspace, _, _ in

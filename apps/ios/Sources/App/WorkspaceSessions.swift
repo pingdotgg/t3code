@@ -275,6 +275,8 @@ final class WorkspaceSessions {
         let picker = MachineCompose(machines: preferredFirst) { [weak self] id, action in
             self?.select(id, then: action)
         }
-        active.present(UINavigationController(rootViewController: picker), animated: true)
+        let nav = UINavigationController(rootViewController: picker)
+        active.placeSheet(nav)
+        active.present(nav, animated: true)
     }
 }

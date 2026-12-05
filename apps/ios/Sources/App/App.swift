@@ -157,6 +157,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         guard let workspace = source ?? workspace else { return }
         let accounts = accounts(for: workspace)
         let nav = SettingsNavigation(rootViewController: accounts)
+        workspace.placeSheet(nav)
         nav.onClose = { [weak self] in
             guard let self, let rootWorkspace,
                   rootWorkspace.openWorkspaces.contains(where: { self.sessions.machine($0.environment.id) !== $0 }) else { return }
