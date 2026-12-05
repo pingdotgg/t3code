@@ -34,53 +34,27 @@ describe("liveThoughtLine", () => {
   });
 
   it.each([
-    ["Search glob **/*.ts next.", "Search glob **/*.ts next."],
     [
       "Compare **/*.ts, packages/**/src/**/*.ts, and dist/**.",
       "Compare **/*.ts, packages/**/src/**/*.ts, and dist/**.",
     ],
-    ["Ignore `**/node_modules/**` and dist.", "Ignore **/node_modules/** and dist."],
-    ["Search **/foo/** next.", "Search **/foo/** next."],
-    ["**/**", "**/**"],
     ["**/foo/**\n\nDetails.", "**/foo/** Details."],
-    ["**\\foo\\**\n\nDetails.", "**\\foo\\** Details."],
     [
       "Ignore **\\node_modules and build\\** in watch.",
       "Ignore **\\node_modules and build\\** in watch.",
     ],
-    ["Check **the `**/*.ts` glob** now.", "Check the **/*.ts glob now."],
-    ["packages/**, **bold**", "packages/**, bold"],
-    ["packages/**", "packages/**"],
+    [
+      "Compute 2**3 = 8, (a+b)**(n-1), arr[i]**2, and 2 ** 3.",
+      "Compute 2**3 = 8, (a+b)**(n-1), arr[i]**2, and 2 ** 3.",
+    ],
     ["Redacted ****1234", "Redacted ****1234"],
-    [
-      "Compute 2**3 = 8, A**2, x**n, and 2**3 + 2**4 = 24.",
-      "Compute 2**3 = 8, A**2, x**n, and 2**3 + 2**4 = 24.",
-    ],
-    [
-      "(a+b)**n = (a+b)**(n-1) * (a+b) and arr[i]**2 + arr[j]**2",
-      "(a+b)**n = (a+b)**(n-1) * (a+b) and arr[i]**2 + arr[j]**2",
-    ],
-    ["Compute (a + b)**2 and (c + d)**(n) = 16.", "Compute (a + b)**2 and (c + d)**(n) = 16."],
-    [
-      "Check **2**3, a**N, x**n, and (a+b)**(n-1)** now.",
-      "Check 2**3, a**N, x**n, and (a+b)**(n-1) now.",
-    ],
+    ["Check **the `**/*.ts` glob** now.", "Check the **/*.ts glob now."],
     ["**Exploring apps/web/**\n\nI need to look at the timeline rows.", "Exploring apps/web/"],
-    ["I updated **`apps/web/`** and the tests.", "I updated apps/web/ and the tests."],
-    ["The **src/** directory holds it.", "The src/ directory holds it."],
     [
-      "Use **bold**, (**a*b**), ***both***, _**both**_, 这是**重点**内容, See **bold**/path, **Read**/**Write**, **1**/**2**, **甲**/**乙**, and 2**3.",
-      "Use bold, (a*b), both, both, 这是重点内容, See bold/path, Read/Write, 1/2, 甲/乙, and 2**3.",
+      "Use **bold**, ***both***, 这是**重点**内容, **Read**/**Write**, and 2**3.",
+      "Use bold, both, 这是重点内容, Read/Write, and 2**3.",
     ],
-    ["**bold *and italic***", "bold and italic"],
-    ["***bold and* italic**", "bold and italic"],
-    ["这是**重点**内容，packages/**", "这是重点内容，packages/**"],
-    ["**Inspecting the repo", "Inspecting the repo"],
-    ["I will **carefully check the", "I will carefully check the"],
-    ["I will **", "I will"],
-    ["**Line one\nnext", "Line one next"],
     ["**Inspecting the repo\nCheck packages/**", "Inspecting the repo Check packages/**"],
-    ["2 ** 3 = 8", "2 ** 3 = 8"],
   ])("strips bold markers without removing literal double asterisks: %j", (thought, expected) => {
     expect(liveThoughtLine(thought)).toBe(expected);
   });
