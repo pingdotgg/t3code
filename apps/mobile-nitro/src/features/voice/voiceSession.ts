@@ -223,7 +223,7 @@ class GlobalVoiceSession {
       getTranscriber: () => {
         const route = appAtomRegistry.get(voiceRouteAtom);
         if (route !== null) return route.transcriber;
-        return getNativeVoice().isAppleSpeechAvailable() ? appleTranscriber : null;
+        return isLocalAppleSpeechAvailable() ? appleTranscriber : null;
       },
       requestPermission: async () => {
         const voice = getNativeVoice();
@@ -343,16 +343,59 @@ class GlobalVoiceSession {
 
 export const globalVoiceSession = new GlobalVoiceSession();
 
-let cachedAppleSpeechAvailable: boolean | undefined;
+// apps/mobile's localVoiceTranscriberAtom: on Android unavailable until the first probe settles,
+// and probed again on foreground because a language model can install while the app is away.
+let localSpeechAvailable = false;
+let localSpeechProbed = false;
+const localSpeechListeners = new Set<() => void>();
+
+function probeLocalSpeech(): void {
+  void Promise.resolve()
+    .then(() => getNativeVoice().hasOnDeviceSpeech())
+    .catch(() => false)
+    .then((available) => {
+      if (available === localSpeechAvailable) return;
+      localSpeechAvailable = available;
+      for (const listener of localSpeechListeners) listener();
+    });
+}
+
+let stopLocalSpeechAppState: (() => void) | null = null;
+
+function subscribeLocalSpeech(listener: () => void): () => void {
+  localSpeechListeners.add(listener);
+  stopLocalSpeechAppState ??= onAppStateChange((state) => {
+    if (state === "active") probeLocalSpeech();
+  });
+  return () => {
+    localSpeechListeners.delete(listener);
+    if (localSpeechListeners.size > 0) return;
+    stopLocalSpeechAppState?.();
+    stopLocalSpeechAppState = null;
+  };
+}
+
 export function isLocalAppleSpeechAvailable(): boolean {
-  if (cachedAppleSpeechAvailable === undefined) {
-    try {
-      cachedAppleSpeechAvailable = getNativeVoice().isAppleSpeechAvailable();
-    } catch {
-      cachedAppleSpeechAvailable = false;
-    }
+  if (!localSpeechProbed) {
+    localSpeechProbed = true;
+    // Apple's answer is immediate, so the mic is there on the composer's first frame.
+    if (Platform.OS === "ios") {
+      try {
+        localSpeechAvailable = getNativeVoice().isAppleSpeechAvailable();
+      } catch {
+        localSpeechAvailable = false;
+      }
+    } else probeLocalSpeech();
   }
-  return cachedAppleSpeechAvailable;
+  return localSpeechAvailable;
+}
+
+export function useLocalSpeechAvailable(): boolean {
+  return useSyncExternalStore(
+    subscribeLocalSpeech,
+    isLocalAppleSpeechAvailable,
+    isLocalAppleSpeechAvailable,
+  );
 }
 
 export function useGlobalVoiceInput() {
@@ -362,7 +405,8 @@ export function useGlobalVoiceInput() {
     globalVoiceSession.getSnapshot,
     globalVoiceSession.getSnapshot,
   );
-  const isAvailable = route !== null ? route.transcriber !== null : isLocalAppleSpeechAvailable();
+  const localSpeech = useLocalSpeechAvailable();
+  const isAvailable = route !== null ? route.transcriber !== null : localSpeech;
   return {
     ...snapshot,
     isAvailable,

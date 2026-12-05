@@ -281,6 +281,46 @@ class HybridT3Voice : HybridT3VoiceSpec() {
     }.getOrDefault(false)
   }
 
+  override fun hasOnDeviceSpeech(): Promise<Boolean> = Promise.async {
+    if (!isAppleSpeechAvailable() || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+      return@async false
+    }
+    val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+      putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+      putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
+    }
+    suspendCancellableCoroutine { cont ->
+      mainHandler.post {
+        val recognizer = runCatching {
+          SpeechRecognizer.createOnDeviceSpeechRecognizer(AndroidHost.context)
+        }.getOrNull()
+        if (recognizer == null) {
+          if (cont.isActive) cont.resume(false)
+          return@post
+        }
+
+        fun finish(result: Boolean) {
+          mainHandler.post { runCatching { recognizer.destroy() } }
+          if (cont.isActive) cont.resume(result)
+        }
+
+        recognizer.checkRecognitionSupport(
+          intent,
+          speechExecutor,
+          object : RecognitionSupportCallback {
+            override fun onSupportResult(support: RecognitionSupport) =
+              finish(
+                support.installedOnDeviceLanguages.isNotEmpty() ||
+                  support.supportedOnDeviceLanguages.isNotEmpty(),
+              )
+
+            override fun onError(error: Int) = finish(false)
+          },
+        )
+      }
+    }
+  }
+
   override fun preferredLocales(): Array<String> {
     val locales = LocaleList.getDefault()
     return Array(locales.size()) { index -> locales[index].toLanguageTag() }

@@ -109,6 +109,7 @@ import {
   type ComposerEditorHandle,
   type ComposerEditorState,
 } from "../../ui/ComposerEditor.tsx";
+import { useAppearanceTypography } from "../../ui/fonts.ts";
 import { Icon } from "../../ui/Icon.tsx";
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
@@ -152,6 +153,8 @@ const MAX_INPUT_HEIGHT = 140;
 const FONT_SIZE = 17;
 const LINE_HEIGHT = 22;
 const TEXT_INSET = (BUTTON - LINE_HEIGHT) / 2;
+// Narrower than a few characters, the inline slot cannot tell a wrapped draft from a squeezed one.
+const MIN_MEASURABLE_WIDTH = 3 * FONT_SIZE;
 // An expanded draft's text clears the pill's rounded edge.
 const EXPANDED_TEXT_INSET = 14;
 
@@ -439,6 +442,7 @@ export function Composer(props: {
   };
 }) {
   const theme = useTheme();
+  const { uiFonts } = useAppearanceTypography();
   const m = useMessages();
   const sides = useThreadContentInsets();
   const splitExpanded = useIsSplitExpanded();
@@ -1283,6 +1287,7 @@ export function Composer(props: {
                     textColor={theme.foreground}
                     placeholderColor={theme.secondary}
                     fontSize={FONT_SIZE}
+                    font={uiFonts.regular}
                     lineHeight={LINE_HEIGHT}
                     contentInsetVertical={TEXT_INSET}
                     editable={editable}
@@ -1338,7 +1343,10 @@ export function Composer(props: {
                     onChipPress={openChip}
                     onContentSizeChange={(width, height, viewWidth) =>
                       setTextSize((size) => {
-                        const multiline = height > LINE_HEIGHT * 1.5;
+                        // A slot too narrow for a word wraps whatever is typed (it is unlaid-out,
+                        // or squeezed by the controls), so its height says nothing about the draft.
+                        const measurable = viewWidth >= MIN_MEASURABLE_WIDTH;
+                        const multiline = measurable && height > LINE_HEIGHT * 1.5;
                         // A draft that fits the inline slot again collapses; measuring against
                         // that slot keeps the wider row from bouncing it back and forth.
                         const next = size.expanded
@@ -1350,9 +1358,9 @@ export function Composer(props: {
                               inlineWidth: size.inlineWidth,
                             }
                           : {
-                              height,
+                              height: measurable ? height : LINE_HEIGHT,
                               expanded: draftRef.current !== "" && multiline,
-                              inlineWidth: viewWidth,
+                              inlineWidth: measurable ? viewWidth : size.inlineWidth,
                             };
                         return next.height === size.height &&
                           next.expanded === size.expanded &&
@@ -1363,6 +1371,10 @@ export function Composer(props: {
                     }
                     layout={{
                       flex: 1,
+                      // apps/mobile's INLINE_EDITOR_MIN_WIDTH: the draft keeps its share of the
+                      // one-row composer unless attachments or the compaction control need it.
+                      minWidth:
+                        expanded || attachments.length > 0 || compactControl !== null ? 0 : "40%",
                       height: editorHeight,
                       marginLeft: expanded ? EXPANDED_TEXT_INSET - rowPadding : 0,
                       marginRight: expanded ? EXPANDED_TEXT_INSET - rowPadding : 0,
