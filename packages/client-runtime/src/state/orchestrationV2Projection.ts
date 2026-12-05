@@ -153,6 +153,16 @@ function shouldDropMissingPartialTurnItem(
   if (projection.visibleTurnItems.some((row) => row.sourceItemId === item.id)) {
     return false;
   }
+  // A request card waiting for an answer is live, even when a provider asks it
+  // between turns with no run and a low ordinal.
+  if (
+    (item.type === "user_input_request" || item.type === "approval_request") &&
+    projection.runtimeRequests.some(
+      (request) => request.id === item.requestId && request.status === "pending",
+    )
+  ) {
+    return false;
+  }
   if (item.runId === null) {
     return isBelowPartialWindow(projection, item, latestLocalTurnOrdinal);
   }
