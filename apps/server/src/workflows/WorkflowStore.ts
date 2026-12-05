@@ -344,8 +344,11 @@ export class WorkflowStore extends Context.Service<
     readonly signalSeen: (signalId: string) => Effect.Effect<boolean>;
     /** Counts one more arrival at `name` in this run and returns the count. */
     readonly mark: (runId: string, name: string) => Effect.Effect<number>;
-    /** The runs this one invoked that have not ended. */
-    readonly children: (runId: string) => Effect.Effect<ReadonlyArray<RunRow>>;
+    /** The runs this one directly invoked. */
+    readonly children: (
+      runId: string,
+      state: "all" | "unfinished",
+    ) => Effect.Effect<ReadonlyArray<RunSummaryRow>>;
     /** Close steps with no agent turn to stop, and steps whose turn is already stopped or ended. */
     readonly stepsCancelled: (
       runId: string,
@@ -1266,9 +1269,10 @@ export const make = Effect.gen(function* () {
       `.pipe(Effect.orDie);
       return Number(rows[0]?.count ?? 1);
     }),
-    children: Effect.fn("WorkflowStore.children")(function* (runId) {
-      return yield* sql<RunRow>`
-        SELECT * FROM workflow_runs WHERE parent_run_id = ${runId} AND ended_at IS NULL
+    children: Effect.fn("WorkflowStore.children")(function* (runId, state) {
+      return yield* sql<RunSummaryRow>`
+        SELECT ${summaryColumns} FROM workflow_runs WHERE parent_run_id = ${runId}
+        ${state === "unfinished" ? sql`AND ended_at IS NULL` : sql``}
       `.pipe(Effect.orDie);
     }),
     stepsCancelled: Effect.fn("WorkflowStore.stepsCancelled")(
@@ -1574,26 +1578,26 @@ export const make = Effect.gen(function* () {
     }),
     mailNext: Effect.fn("WorkflowStore.mailNext")(function* (addresses, passed = new Set()) {
       const at = yield* now;
-      for (const address of addresses) {
-        const rows = yield* sql<{
-          signal_id: string;
-          value_json: string;
-          sender_json: string | null;
-        }>`
-          SELECT signal_id, value_json, sender_json FROM workflow_mail
-          WHERE address = ${mailAddress(address)} AND expires_at > ${at} ORDER BY rowid
-        `.pipe(Effect.orDie);
-        const mail = rows.find((row) => !passed.has(row.signal_id));
-        if (mail !== undefined) {
-          return {
-            signalId: mail.signal_id,
-            valueJson: mail.value_json,
-            address,
-            sender: mail.sender_json === null ? undefined : senderOf(mail.sender_json),
-          };
-        }
-      }
-      return undefined;
+      // One query, so a newer signal to one address does not go before an older one to another.
+      const rows = yield* sql<{
+        signal_id: string;
+        address: string;
+        value_json: string;
+        sender_json: string | null;
+      }>`
+        SELECT signal_id, address, value_json, sender_json FROM workflow_mail
+        WHERE ${sql.in("address", addresses.map(mailAddress))} AND expires_at > ${at}
+        ORDER BY rowid
+      `.pipe(Effect.orDie);
+      const mail = rows.find((row) => !passed.has(row.signal_id));
+      const address = addresses.find((each) => mailAddress(each) === mail?.address);
+      if (mail === undefined || address === undefined) return undefined;
+      return {
+        signalId: mail.signal_id,
+        valueJson: mail.value_json,
+        address,
+        sender: mail.sender_json === null ? undefined : senderOf(mail.sender_json),
+      };
     }),
     mailSender: Effect.fn("WorkflowStore.mailSender")(function* (signalId) {
       const rows = yield* sql<{ sender_json: string | null }>`

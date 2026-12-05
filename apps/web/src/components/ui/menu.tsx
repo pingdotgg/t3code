@@ -508,6 +508,7 @@ function MenuItemLabel({ className, ...props }: React.ComponentProps<"span">) {
 type MenuCheckboxItemProps = Omit<UiSdkProps<typeof MenuCheckboxItemPrimitive>, "value"> & {
   value?: string | undefined;
   variant?: "default" | "icon" | "switch" | undefined;
+  indicatorPlacement?: "start" | "end" | undefined;
   closeOnClick?: boolean | undefined;
 };
 
@@ -517,27 +518,30 @@ function MenuCheckboxItem({
   value,
   checked,
   variant = "default",
+  indicatorPlacement = "start",
   closeOnClick,
   closeOnSelect,
   render,
   ...props
 }: MenuCheckboxItemProps) {
   const fallbackValue = useId();
+  const trailingIndicator = variant !== "switch" && indicatorPlacement === "end";
   const primitiveProps = definedProps({
     ...props,
     checked,
     closeOnSelect: closeOnSelect ?? closeOnClick,
     value: value ?? fallbackValue,
   });
-
   return (
     <MenuCheckboxItemPrimitive
       className={cn(
         "grid min-h-8 in-data-[side=none]:min-w-[calc(var(--anchor-width)+1.25rem)] cursor-pointer items-center gap-2 rounded-sm py-1 ps-2 text-base text-foreground outline-none data-disabled:pointer-events-none data-disabled:cursor-not-allowed data-highlighted:bg-accent data-highlighted:text-accent-foreground data-disabled:opacity-64 sm:min-h-7 sm:text-sm [&_svg:not([class*='size-'])]:size-4.5 sm:[&_svg:not([class*='size-'])]:size-4 [&_svg]:pointer-events-none [&_svg]:shrink-0",
         variant === "switch"
           ? "grid-cols-[1fr_auto] gap-4 pe-1.5"
-          : "grid-cols-[1rem_minmax(0,1fr)] pe-4",
-        variant === "icon" && "grid-cols-[0.625rem_minmax(0,1fr)]",
+          : trailingIndicator
+            ? "grid-cols-[minmax(0,1fr)_1rem] gap-3 pe-2"
+            : "grid-cols-[1rem_minmax(0,1fr)] pe-4",
+        variant === "icon" && !trailingIndicator && "grid-cols-[0.625rem_minmax(0,1fr)]",
         className,
       )}
       render={withDataSlot("menu-checkbox-item", render)}
@@ -556,7 +560,10 @@ function MenuCheckboxItem({
       ) : (
         <>
           <MenuItemIndicatorPrimitive
-            className={cn("col-start-1", variant === "icon" && "-mx-0.5")}
+            className={cn(
+              trailingIndicator ? "col-start-2 flex items-center justify-center" : "col-start-1",
+              variant === "icon" && !trailingIndicator && "-mx-0.5",
+            )}
           >
             <svg
               className={variant === "icon" ? "size-3.5" : undefined}
@@ -573,7 +580,9 @@ function MenuCheckboxItem({
               <path d="M5.252 12.7 10.2 18.63 18.748 5.37" />
             </svg>
           </MenuItemIndicatorPrimitive>
-          <span className="col-start-2">{children}</span>
+          <span className={trailingIndicator ? "col-start-1 row-start-1" : "col-start-2"}>
+            {children}
+          </span>
         </>
       )}
     </MenuCheckboxItemPrimitive>

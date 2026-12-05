@@ -12,14 +12,22 @@ import * as React from "react";
 import { composeRefs, definedProps, type UiSdkProps } from "~/components/ui/primitive";
 import { cn } from "~/lib/utils";
 
+type NumberFieldChangeDetails = Omit<
+  Parameters<NonNullable<UiSdkProps<typeof NumberInputPrimitive>["onValueChange"]>>[1],
+  "reason"
+> & {
+  reason: NumberInputValueChangeReason | "input-paste";
+};
+
 type NumberFieldCommitDetails = {
   reason: NumberInputValueChangeReason | "input-blur";
   event?: Event | undefined;
 };
 
-type NumberFieldProps = Omit<UiSdkProps<typeof NumberInputPrimitive>, "step"> & {
+type NumberFieldProps = Omit<UiSdkProps<typeof NumberInputPrimitive>, "step" | "onValueChange"> & {
   size?: "sm" | "default" | "lg" | undefined;
   step?: number | "any" | undefined;
+  onValueChange?: ((value: number | null, details: NumberFieldChangeDetails) => void) | undefined;
   onValueCommitted?:
     | ((value: number | null, details: NumberFieldCommitDetails) => void)
     | undefined;
@@ -44,6 +52,7 @@ export function NumberField({
   const resolvedFormat = isAnyStep ? { maximumFractionDigits: 10, ...format } : format;
   const rootRef = React.useRef<HTMLDivElement | null>(null);
   const pendingBlurEventRef = React.useRef<FocusEvent | undefined>(undefined);
+  const pendingPasteRef = React.useRef(false);
   const lastTypedInBoundsValueRef = React.useRef<number | null>(null);
   const primitiveProps = definedProps({
     ...props,
@@ -51,7 +60,7 @@ export function NumberField({
     step: resolvedStep,
   });
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- captures focusout before @ui-sdk/core commits on blur so onValueCommitted receives the FocusEvent with relatedTarget
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- captures focusout/paste before @ui-sdk/core commits so onValueChange/onValueCommitted receive input-paste and FocusEvent with relatedTarget
   React.useEffect(() => {
     const node = rootRef.current;
     if (!node) return;
@@ -63,9 +72,17 @@ export function NumberField({
         }
       }, 0);
     };
+    const handlePaste = () => {
+      pendingPasteRef.current = true;
+      setTimeout(() => {
+        pendingPasteRef.current = false;
+      }, 0);
+    };
     node.addEventListener("focusout", handleFocusOut, { capture: true });
+    node.addEventListener("paste", handlePaste, { capture: true });
     return () => {
       node.removeEventListener("focusout", handleFocusOut, { capture: true });
+      node.removeEventListener("paste", handlePaste, { capture: true });
     };
   }, []);
 
@@ -77,6 +94,8 @@ export function NumberField({
         data-size={size}
         data-slot="number-field"
         onValueChange={(value, details) => {
+          const isPaste = details.reason === "input-change" && pendingPasteRef.current;
+          if (isPaste) pendingPasteRef.current = false;
           if (isAnyStep) {
             if (details.reason === "input-change") {
               lastTypedInBoundsValueRef.current = value;
@@ -98,7 +117,7 @@ export function NumberField({
               lastTypedInBoundsValueRef.current = null;
             }
           }
-          onValueChange?.(value, details);
+          onValueChange?.(value, isPaste ? { ...details, reason: "input-paste" } : details);
         }}
         onValueCommit={(value, details) => {
           lastTypedInBoundsValueRef.current = null;
