@@ -327,6 +327,8 @@ export function WorkflowRunFeed({
       onOpen={(opener) => onOpenReference(reference, opener)}
     />
   );
+  const children = new Map((detail.data?.children ?? []).map((child) => [child.runId, child]));
+  for (const { run: child } of node.children) children.set(child.runId, child);
   const feed =
     steps === undefined
       ? null
@@ -334,7 +336,7 @@ export function WorkflowRunFeed({
           buildWorkflowTimeline({
             run,
             steps,
-            children: node.children.map((child) => child.run),
+            children: [...children.values()],
             nowMs,
           }),
         );
