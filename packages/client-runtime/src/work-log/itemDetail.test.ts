@@ -216,6 +216,16 @@ describe("fileReadExcerpt", () => {
     expect(fileReadExcerpt(item)?.lines).toEqual(["1: hello", "2: </content> literal", "3: world"]);
   });
 
+  it("omits startLine for an empty file read", () => {
+    const output = {
+      type: "text",
+      file: { filePath: path, content: "", startLine: 1, numLines: 0, totalLines: 10 },
+    };
+    expect(
+      fileReadExcerpt({ ...toolItem(output), toolName: "Read", input: { file_path: path } }),
+    ).toEqual({ path, startLine: null, lines: [] });
+  });
+
   it.each([
     `Read file ${path}, lines 21-23\n21: first\n23: third`,
     `Read file ${path}, lines 21-22\n21: first\n22: second\nOutput truncated`,
