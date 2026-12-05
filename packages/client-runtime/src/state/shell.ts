@@ -342,16 +342,18 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
     return watchdog === undefined ? Effect.void : Fiber.interrupt(watchdog);
   });
 
+  // Every supervisor stage lands in one of these, and each publish wakes every reader of the
+  // shell, so a stage that changes nothing here publishes nothing.
   const setDisconnected = Effect.sync(() => {
     syncAttemptId += 1;
   }).pipe(
     Effect.andThen(cancelSyncWatchdog),
     Effect.andThen(Ref.set(awaitingCompletion, false)),
     Effect.andThen(
-      SubscriptionRef.update(state, (current) => ({
-        ...current,
-        status: shellStatusForSnapshot(current.snapshot),
-      })),
+      SubscriptionRef.updateSome(state, (current) => {
+        const status = shellStatusForSnapshot(current.snapshot);
+        return current.status === status ? Option.none() : Option.some({ ...current, status });
+      }),
     ),
     Effect.andThen(flushLiveShellSnapshot.pipe(Effect.forkScoped)),
     Effect.asVoid,
