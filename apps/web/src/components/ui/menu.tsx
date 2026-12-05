@@ -57,7 +57,7 @@ function MenuPopup({
         alignOffset={alignOffset}
         anchor={anchor}
         collisionAvoidance={collisionAvoidance}
-        className="z-[130]"
+        className="z-[130] data-anchor-hidden:pointer-events-none data-anchor-hidden:opacity-0"
         data-slot="menu-positioner"
         render={renderClosingPositioner}
         side={side}
@@ -112,7 +112,12 @@ function MenuSearchInput({
           unstyled
           onKeyDown={(event) => {
             // Menu typeahead would otherwise take the letters; arrows still reach the items.
-            if (event.key !== "ArrowDown" && event.key !== "ArrowUp" && event.key !== "Escape") {
+            const { key, shiftKey, ctrlKey, altKey, metaKey } = event;
+            const emptyHorizontal =
+              (key === "ArrowLeft" || key === "ArrowRight") &&
+              !(shiftKey || ctrlKey || altKey || metaKey) &&
+              event.currentTarget.value === "";
+            if (!emptyHorizontal && key !== "ArrowDown" && key !== "ArrowUp" && key !== "Escape") {
               event.stopPropagation();
             }
             onKeyDown?.(event);

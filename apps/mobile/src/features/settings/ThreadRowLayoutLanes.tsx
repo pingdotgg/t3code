@@ -63,10 +63,10 @@ export function ThreadRowLayoutLanes(props: {
   const m = useMessages();
   const { layout, edit } = props;
   const lineLabels: Record<SidebarRowLine, string> = {
-    top: gt("Top", { $context: "thread row line" }),
-    middle: gt("Middle", { $context: "thread row line" }),
-    bottom: gt("Bottom", { $context: "thread row line" }),
-    hidden: gt("Hidden", { $context: "thread row item that is not shown" }),
+    top: gt({ context: "thread row line" })`Top`,
+    middle: gt({ context: "thread row line" })`Middle`,
+    bottom: gt({ context: "thread row line" })`Bottom`,
+    hidden: gt({ context: "thread row item that is not shown" })`Hidden`,
   };
   const itemLabel = (token: SidebarRowToken) =>
     m(SIDEBAR_ROW_ITEMS.find((item) => item.id === token.id)?.label ?? SIDEBAR_ROW_ITEMS[0].label);
@@ -205,6 +205,7 @@ export function ThreadRowLayoutLanes(props: {
       {LINES.map((line, lineIndex) => {
         const tokens = shown(line);
         const target = drag?.target?.line === line ? drag.target : null;
+        const refusesDrag = line === "hidden" && dragged?.id === "title";
         return (
           <View
             key={line}
@@ -216,6 +217,7 @@ export function ThreadRowLayoutLanes(props: {
               "flex-row gap-2.5 py-3 pl-4 pr-3.5",
               lineIndex > 0 && "border-t border-border-subtle",
               target && "bg-primary/10",
+              refusesDrag && "opacity-50",
             )}
           >
             <Text className="w-[58px] pt-1.5 text-sm text-foreground-muted">
@@ -225,11 +227,11 @@ export function ThreadRowLayoutLanes(props: {
               {tokens.length === 0 ? (
                 <Text className="py-1.5 text-sm text-foreground-tertiary">
                   {line === "hidden"
-                    ? gt("Drag an item here to hide it.")
-                    : gt("Drag an item here.", { $context: "empty thread row line" })}
+                    ? gt`Drag an item here to hide it.`
+                    : gt({ context: "empty thread row line" })`Drag an item here.`}
                 </Text>
               ) : null}
-              {tokens.map((token) => {
+              {tokens.map((token, shownIndex) => {
                 const found = findSidebarRowToken(layout, token.key);
                 const index = found?.index ?? 0;
                 const label = itemLabel(token);
@@ -249,21 +251,18 @@ export function ThreadRowLayoutLanes(props: {
                     accessibilityLabel={label}
                     accessibilityValue={lineLabels[line]}
                     accessibilityActions={[
-                      ...(line !== "hidden" && index > 0
-                        ? [{ name: "earlier", label: gt("Move {item} earlier", { item: label }) }]
+                      ...(line !== "hidden" && shownIndex > 0
+                        ? [{ name: "earlier", label: gt`Move ${{ item: label }} earlier` }]
                         : []),
-                      ...(line !== "hidden" && index < layout[line].length - 1
-                        ? [{ name: "later", label: gt("Move {item} later", { item: label }) }]
+                      ...(line !== "hidden" && shownIndex < tokens.length - 1
+                        ? [{ name: "later", label: gt`Move ${{ item: label }} later` }]
                         : []),
                       ...lineMoves.map((other) => ({
                         name: other,
-                        label: gt("Move {item} to {line}", {
-                          item: label,
-                          line: lineLabels[other],
-                        }),
+                        label: gt`Move ${{ item: label }} to ${{ line: lineLabels[other] }}`,
                       })),
                       ...(token.form
-                        ? [{ name: "form", label: gt("Show {item} as", { item: label }) }]
+                        ? [{ name: "form", label: gt`Show ${{ item: label }} as` }]
                         : []),
                       ...(canHide
                         ? [
@@ -271,8 +270,8 @@ export function ThreadRowLayoutLanes(props: {
                               name: "hidden",
                               label:
                                 token.id === "spacer"
-                                  ? gt("Remove {item}", { item: label })
-                                  : gt("Hide {item}", { item: label }),
+                                  ? gt`Remove ${{ item: label }}`
+                                  : gt`Hide ${{ item: label }}`,
                             },
                           ]
                         : []),
@@ -424,7 +423,7 @@ function LayoutChip(props: {
           tintColorClassName="accent-foreground-tertiary"
         />
         <Text className="text-sm text-foreground-muted">
-          {gt("Spacer", { $context: "flexible empty space in a layout" })}
+          {gt({ context: "flexible empty space in a layout" })`Spacer`}
         </Text>
       </View>
     );
@@ -440,7 +439,7 @@ function LayoutChip(props: {
             {content.title}
           </Text>
         ) : (
-          threadRowItemNode(token, content)
+          threadRowItemNode(token, content, { alignToTitleLine: false })
         )}
         {token.form ? (
           <SymbolView name="chevron.down" size={10} tintColorClassName="accent-foreground-muted" />

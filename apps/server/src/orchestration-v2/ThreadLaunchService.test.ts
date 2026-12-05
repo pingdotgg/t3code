@@ -2343,6 +2343,63 @@ it.effect.each(["failed", "interrupted"] as const)(
   },
 );
 
+it.effect("keeps the first message from starting during blocking worktree setup", () =>
+  Effect.gen(function* () {
+    const setupStarted = yield* Deferred.make<void>();
+    const finishSetup = yield* Deferred.make<void>();
+    const harness = makeHarness({
+      runSetup: ({ worktreePath }) =>
+        Effect.succeed({
+          status: "started",
+          scriptId: "prepare",
+          scriptName: "Prepare",
+          scriptCommand: "node setup.cjs",
+          terminalId: "prepare-terminal",
+          cwd: worktreePath,
+          async: false,
+          completion: Deferred.succeed(setupStarted, undefined).pipe(
+            Effect.andThen(Deferred.await(finishSetup)),
+            Effect.as({ exitCode: 0, durationMs: 0 }),
+          ),
+        }),
+    });
+    yield* Effect.gen(function* () {
+      const launches = yield* ThreadLaunch.ThreadLaunchService;
+      const threads = yield* ThreadManagement.ThreadManagementService;
+      const { threadId } = yield* launches.launch({
+        ...launchInput({
+          command: "command:launch:empty-worktree",
+          thread: "thread:launch:empty-worktree",
+          workspace: { type: "worktree", baseRef: "main" },
+        }),
+        createdBy: "agent",
+        creationSource: "mcp",
+      });
+      yield* Deferred.await(setupStarted);
+      const send = (attempt: string) =>
+        threads.sendToThread({
+          commandId: CommandId.make(`command:launch:empty-worktree:${attempt}`),
+          projectId,
+          threadId,
+          messageId: MessageId.make(`message:launch:empty-worktree:${attempt}`),
+          text: "Use the files prepared by setup",
+          attachments: [],
+          mode: "queue",
+          createdBy: "agent",
+          creationSource: "mcp",
+        });
+      assert.isTrue(Exit.isFailure(yield* Effect.exit(send("during-setup"))));
+      assert.deepEqual((yield* threads.getThreadProjection(threadId)).runs, []);
+
+      const tracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
+      yield* Deferred.succeed(finishSetup, undefined);
+      yield* tracker.awaitWorkspaceRelease(threadId);
+      yield* send("after-setup");
+      assert.equal((yield* threads.getThreadProjection(threadId)).runs[0]?.status, "starting");
+    }).pipe(Effect.provide(harness.layer));
+  }),
+);
+
 it.effect("replays a server-allocated launch", () =>
   Effect.gen(function* () {
     const setupEntered = yield* Deferred.make<void>();
@@ -2978,15 +3035,17 @@ it.effect("does not report a native ACP session as imported when its history rea
 
   return Effect.gen(function* () {
     const sessions = yield* AcpRegistrySessions.AcpRegistrySessions;
-    const reported = yield* sessions
-      .importSession({ projectId, instanceId, sessionId: "native-session-unreadable-history" })
-      .pipe(
-        Effect.match({
-          onFailure: () => "failed",
-          onSuccess: (result) => (result.imported ? "imported" : "not imported"),
-        }),
-      );
-    assert.notStrictEqual(reported, "imported");
+    const sessionId = "native-session-unreadable-history";
+    const failedImportThreadId = sessions.importSession({ projectId, instanceId, sessionId }).pipe(
+      Effect.flip,
+      Effect.map((error) => (error._tag === "AcpRegistryOperationError" ? error.threadId : null)),
+    );
+    const launched = yield* failedImportThreadId;
+    const owner = yield* sessions.findOwner({ driver, instanceId, sessionId });
+    // The thread owns the session, so the client must know it to block deletion.
+    assert.isNotNull(owner);
+    assert.strictEqual(launched, owner);
+    assert.strictEqual(yield* failedImportThreadId, owner);
   }).pipe(Effect.provide(importLayer));
 });
 
@@ -3054,6 +3113,7 @@ it.effect("shared intake preserves durable attachment bytes after a lost launch 
           ),
         checkWorktreeBase: launches.checkWorktreeBase,
         isNonGitProject: launches.isNonGitProject,
+        childWorktreeRepositories: launches.childWorktreeRepositories,
         resolveClientWorkspaceStrategy: launches.resolveClientWorkspaceStrategy,
         retryPreparation: launches.retryPreparation,
         prepareRun: launches.prepareRun,
@@ -4348,6 +4408,38 @@ it.effect.each(["origin/master", ":/initial"])(
     }),
 );
 
+it.effect("refuses a worktree in a project whose repository Git cannot use", () =>
+  Effect.gen(function* () {
+    const failure = new VcsProcessExitError({
+      operation: "GitVcsDriver.probeWorkTree",
+      command: "git rev-parse",
+      cwd: project.workspaceRoot,
+      exitCode: 0,
+      detail: "The repository's core.worktree points outside this folder.",
+    });
+    const harness = makeHarness({
+      git: { repositoryRoot: () => Effect.succeed(null) },
+      isGitRepository: () => Effect.fail(failure),
+    });
+    const result = yield* ThreadLaunch.ThreadLaunchService.pipe(
+      Effect.flatMap((launches) =>
+        launches.checkWorktreeBase({
+          projectId,
+          workspaceStrategy: { type: "worktree", baseRef: "HEAD" },
+        }),
+      ),
+      Effect.result,
+      Effect.provide(harness.layer),
+    );
+    assert.isTrue(Result.isFailure(result));
+    if (Result.isFailure(result)) {
+      assert.instanceOf(result.failure, ThreadLaunch.ThreadLaunchRepositoryUnusableError);
+      assert.strictEqual(result.failure.cause, failure);
+      assert.include(result.failure.message, "core.worktree");
+    }
+  }),
+);
+
 it.effect("runs a person's worktree request in a plain folder with nothing to check out", () =>
   Effect.gen(function* () {
     const harness = makeHarness({
@@ -4375,6 +4467,64 @@ it.effect("runs a person's worktree request in a plain folder with nothing to ch
       );
     }).pipe(Effect.provide(harness.layer));
   }),
+);
+
+it.effect(
+  "gives a worktree child the repositories of its parent's task folder, or refuses none",
+  () =>
+    Effect.gen(function* () {
+      const plans: Array<ReadonlyArray<{ readonly path: string }> | undefined> = [];
+      const planOf = (repositories: ReadonlyArray<string>) => ({
+        projectId,
+        projectRoot: project.workspaceRoot,
+        projectIsRepository: false,
+        anchor: project.workspaceRoot,
+        repositories: repositories.map((path) => ({ name: path, path })),
+        trackedRepositories: Array.from({ length: 9 }, (_, index) => `/repo/r${index}`),
+        laysOutFolder: false,
+      });
+      const harness = makeHarness({
+        taskFolders: Layer.mock(TaskFolders.TaskFolders)({
+          find: (target) =>
+            Effect.succeed(
+              target === "/task/repo"
+                ? {
+                    root: "/task",
+                    projectId,
+                    projectRoot: project.workspaceRoot,
+                    anchor: "/",
+                    projectPath: "/task/repo",
+                    projectIsWorktree: false,
+                    repositories: [
+                      { repositoryPath: "/repo/r1", worktreePath: "/task/repo/r1", name: "r1" },
+                    ],
+                  }
+                : null,
+            ),
+          plan: (input) =>
+            Effect.sync(() => {
+              plans.push(input.repositories);
+              return planOf((input.repositories ?? []).map((repository) => repository.path));
+            }),
+        }),
+      });
+      yield* Effect.gen(function* () {
+        const launches = yield* ThreadLaunch.ThreadLaunchService;
+        assert.deepEqual(
+          yield* launches.childWorktreeRepositories({
+            projectId,
+            parentWorktreePath: "/task/repo",
+          }),
+          [{ path: "/repo/r1" }],
+        );
+        // Nine repositories are more than the default takes, so a parent outside a task folder gets an error.
+        const refused = yield* launches
+          .childWorktreeRepositories({ projectId, parentWorktreePath: null })
+          .pipe(Effect.flip);
+        assert.include(refused.detail, "9 repositories");
+        assert.deepEqual(plans, [[{ path: "/repo/r1" }], undefined]);
+      }).pipe(Effect.provide(harness.layer));
+    }),
 );
 
 it.effect("leaves uncertain Git detection failures to workspace preparation", () =>

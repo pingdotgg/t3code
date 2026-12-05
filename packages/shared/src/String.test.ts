@@ -28,6 +28,36 @@ describe("truncate", () => {
     expect(truncate("Trip 🇯🇵🇰🇷 plans", 7)).toBe("Trip 🇯🇵...");
   });
 
+  it("moves the cut back so Indic conjuncts stay whole", () => {
+    expect(truncate("नमस्ते", 4)).toBe("नम...");
+    expect(truncate("Go क्ष्मा notes", 7)).toBe("Go...");
+    expect(truncate("Go ক্ষমা notes", 5)).toBe("Go...");
+    expect(truncate("Go क्षमा notes", 6)).toBe("Go क्ष...");
+    expect(truncate("Go क्\u200dष notes", 5)).toBe("Go...");
+    expect(truncate("Go क्\u200dष notes", 6)).toBe("Go...");
+    expect(truncate("Go क्\u200cष notes", 6)).toBe("Go क्\u200c...");
+  });
+
+  it("keeps Unicode 17 conjuncts whole at the title cutoff", () => {
+    const prefix = "a".repeat(47);
+    for (const conjunct of ["ក្ក", "က္က", "ᩈ᩠ᩈ", "ᬓ᭄ᬓ", "ꦏ꧀ꦏ", "𑼒𑽂𑼒"]) {
+      expect(truncate(`${prefix} ${conjunct} additional text`), conjunct).toBe(`${prefix}...`);
+      expect(truncate(`${prefix.slice(1)} ${conjunct} additional text`)).toBe(
+        `${prefix.slice(1)} ${conjunct}...`,
+      );
+    }
+  });
+
+  it("keeps conjoining Hangul syllables whole at the title cutoff", () => {
+    expect(truncate(`${"a".repeat(48)} ᄒᆞᆫ글 follows`)).toBe(`${"a".repeat(48)}...`);
+  });
+
+  it("keeps Thai and Lao AM vowels with their consonant", () => {
+    expect(truncate("Go \u0e01\u0e33 notes", 4)).toBe("Go...");
+    expect(truncate("Go \u0e81\u0eb3 notes", 4)).toBe("Go...");
+    expect(truncate("Go \u0e01\u0e33 notes", 5)).toBe("Go \u0e01\u0e33...");
+  });
+
   it.each([
     ["before a joiner", "👩‍💻", 1],
     ["after a joiner", "👩‍💻", 2],
@@ -36,5 +66,12 @@ describe("truncate", () => {
     ["inside a tag flag", "🏴\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}", 3],
   ] as const)("moves the cut back %s", (_boundary, emoji, offset) => {
     expect(truncate(`Title ${emoji} notes`, 6 + offset)).toBe("Title...");
+  });
+
+  it("moves the cut back so prepend signs stay with their following character", () => {
+    expect(truncate(`${"a".repeat(49)}\u0600\u0661 notes`, 50)).toBe(`${"a".repeat(49)}...`);
+    expect(truncate(`${"a".repeat(48)}\u0600 notes`, 50)).toBe(`${"a".repeat(48)}...`);
+    expect(truncate(`${"a".repeat(48)}\u0600\u0601\u0661 notes`, 50)).toBe(`${"a".repeat(48)}...`);
+    expect(truncate(`${"a".repeat(49)}\u0600\nnotes`, 50)).toBe(`${"a".repeat(49)}\u0600...`);
   });
 });

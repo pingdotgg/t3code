@@ -86,6 +86,11 @@ describe("inlineCodeFilePathCandidate", () => {
       "\\\\server\\share\\Project\\Guide Notes.md:10-20",
     ],
     ["\\\\server\\Shared Docs\\Guide.md", "\\\\server\\Shared Docs\\Guide.md"],
+    // regression: #46241 consecutive spaces stay inside one path
+    [String.raw`C:\My  Folder\notes.md#L10-L20`, String.raw`C:\My  Folder\notes.md#L10-L20`],
+    [String.raw`\\server\Team  Share\notes.md`, String.raw`\\server\Team  Share\notes.md`],
+    ["/Users/me/Path  Test/notes.md", "/Users/me/Path  Test/notes.md"],
+    ["/Users/me/tool  --fast notes.md", null],
     ["\\\\server name\\share\\Guide Notes.md", null],
     ["\\\\server\\Guide Notes.md", null],
     ["~/Videos/clips/<thread-slug>/shot.png", null],
@@ -184,6 +189,13 @@ describe("parseMarkdownFileLink", () => {
     );
   });
 
+  // regression: #48823 Codex writes Windows sandbox links without a slash before the drive
+  it("resolves a sandbox link to a Windows drive path written without a leading slash", () => {
+    const expected = { path: "C:/t3-repro/sandbox-link-probe.md" };
+    expect(parseMarkdownFileLink("sandbox:/C:/t3-repro/sandbox-link-probe.md")).toEqual(expected);
+    expect(parseMarkdownFileLink("sandbox:C:/t3-repro/sandbox-link-probe.md")).toEqual(expected);
+  });
+
   it("recognizes a relative folder that ends in a slash", () => {
     expect(parseMarkdownFileLink("patches/")).toEqual({ path: "patches/" });
     expect(parseMarkdownFileLink("docs/My%20Folder/")?.path).toBe("docs/My Folder/");
@@ -244,6 +256,13 @@ describe("workspaceRelativeFilePath", () => {
 
 describe("extractInlineCodeSpans", () => {
   it.each([
+    ['[example](https://example.com "`/tmp/other/main.ts`")', ["/tmp/current/main.ts"]],
+    ["[`example`](https://example.com/`/tmp/other/main.ts`)", ["example", "/tmp/current/main.ts"]],
+  ])("ignores backticks in accepted link tails: %s", (link, spans) => {
+    expect(extractInlineCodeSpans(`${link} and \`/tmp/current/main.ts\``)).toEqual(spans);
+  });
+
+  it.each([
     ["``./a/shared.ts`` and `./b/shared.ts`", ["./a/shared.ts", "./b/shared.ts"]],
     ["``a ` b`` and `./b/shared.ts`", ["a ` b", "./b/shared.ts"]],
     ["``unclosed and `./b/shared.ts`", ["./b/shared.ts"]],
@@ -299,6 +318,8 @@ describe("extractMarkdownLinkHrefs", () => {
     ["[".repeat(32_000), []],
     ["[a](<foo)bar> invalid [b](ok)", ["<foo", "ok"]],
     ["[[[nested](src/main.ts) [unfinished", ["src/main.ts"]],
+    ["![x [a.ts](src/a.ts)](img.png) [a.ts](lib/a.ts)", ["img.png", "lib/a.ts"]],
+    ["[a\n# heading\nb](src/a.ts) [a.ts](lib/a.ts)", ["lib/a.ts"]],
     [
       "[![a](a.png)](src/index.ts) [![b](b.png)](lib/index.ts)",
       ["a.png", "src/index.ts", "b.png", "lib/index.ts"],
@@ -478,6 +499,21 @@ describe("resolveMarkdownFileLinkTarget", () => {
   it("does not double-decode file URLs", () => {
     expect(resolveMarkdownFileLinkTarget("file:///Users/julius/project/file%2520name.md")).toBe(
       "/Users/julius/project/file%20name.md",
+    );
+  });
+
+  it("decodes escaped spaces in a file URL that also holds a literal percent", () => {
+    expect(
+      resolveMarkdownFileLink("file:///C:/My%20Folder/100%/notes.md#L10-L20", "C:/"),
+    ).toMatchObject({
+      targetPath: "C:/My Folder/100%/notes.md:10",
+      position: { path: "C:/My Folder/100%/notes.md", line: 10, endLine: 20 },
+    });
+    expect(resolveMarkdownFileLinkTarget("file:///tmp/My%20Folder/100%25%/a%2520b.md")).toBe(
+      "/tmp/My Folder/100%%/a%20b.md",
+    );
+    expect(resolveMarkdownFileLinkTarget("file:///tmp/100%/notes%FF.md#L10")).toBe(
+      "/tmp/100%/notes%FF.md:10",
     );
   });
 

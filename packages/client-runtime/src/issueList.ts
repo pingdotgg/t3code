@@ -90,6 +90,35 @@ export function holdIssuePages(
   return next;
 }
 
+/** Applies settled continuations against the first pages available at the time of the write. */
+export function applyIssueContinuations(
+  pages: ReadonlyMap<EnvironmentId, HeldIssuePage>,
+  answers: ReadonlyArray<readonly [EnvironmentId, IssueListResult]>,
+  list: string,
+  continuations: ReadonlyArray<{
+    readonly environmentId: EnvironmentId;
+    readonly page: HeldIssuePage;
+    readonly result: IssueListResult | { readonly failure: string };
+    readonly cursors?: IssueListCursors;
+  }>,
+): ReadonlyMap<EnvironmentId, HeldIssuePage> {
+  const held = holdIssuePages(answers, pages, list);
+  let updated: Map<EnvironmentId, HeldIssuePage> | undefined;
+  for (const { environmentId, page, result, cursors } of continuations) {
+    const current = held.get(environmentId);
+    if (
+      current?.list === page.list &&
+      current.answer === page.answer &&
+      current.rereading === null &&
+      current.nextCursors === page.nextCursors
+    ) {
+      updated ??= new Map(pages);
+      updated.set(environmentId, continueIssuePage(current, result, cursors));
+    }
+  }
+  return updated ?? pages;
+}
+
 /** Reads the pages "Load more" had reached again under the newer first page, so they show what changed. */
 export async function rereadIssuePage(
   page: HeldIssuePage & { readonly rereading: IssueListResult },
@@ -209,6 +238,7 @@ export function groupIssues(
     }
   >();
   const listed = new Set<string>();
+  const reported = new Map<string, EnvironmentId>();
   const needle = query.toLowerCase();
   for (const [environmentId, page] of held) {
     for (const tracker of page.answer.trackers) {
@@ -247,7 +277,13 @@ export function groupIssues(
       const group =
         (host ? byTracker.get(`${kind} ${host.toLowerCase()}`) : undefined) ??
         [...byTracker.values()][0];
-      group?.errors.push({ ...error, environmentId });
+      const repository = project?.repositoryIdentity?.canonicalKey ?? error.projectTitle;
+      const reportedKey = `${repository}\n${error.message}`;
+      const reportedBy = reported.get(reportedKey) ?? environmentId;
+      // One environment can fail a repository's scopes separately (a fork and its upstream).
+      if (!group || reportedBy !== environmentId) continue;
+      reported.set(reportedKey, environmentId);
+      group.errors.push({ ...error, environmentId });
     }
   }
   for (const group of byTracker.values()) group.rows.sort(issueOrder(sort));
