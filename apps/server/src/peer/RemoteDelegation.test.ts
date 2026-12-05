@@ -134,6 +134,8 @@ interface BoxThread {
   readonly nestedSettled: Deferred.Deferred<void>;
   /** Waiting there fails with this, as a thread deleted there does. */
   readonly gone: Ref.Ref<boolean>;
+  /** Waiting there is refused, as it is when the task's provider is disabled there. */
+  readonly refused: Ref.Ref<boolean>;
   readonly interrupted: Ref.Ref<number>;
   /** What each interrupt or stop there did, once per command id. */
   readonly stops: Ref.Ref<ReadonlyArray<"interrupt" | "thread.stop" | "delegated-tasks">>;
@@ -185,6 +187,7 @@ const makeBoxThread = Effect.gen(function* () {
     nestedWaiting: yield* Deferred.make<void>(),
     nestedSettled: yield* Deferred.make<void>(),
     gone: yield* Ref.make(false),
+    refused: yield* Ref.make(false),
     interrupted: yield* Ref.make(0),
     stops: yield* Ref.make<ReadonlyArray<"interrupt" | "thread.stop" | "delegated-tasks">>([]),
     runless: yield* Ref.make(false),
@@ -335,6 +338,12 @@ const boxToolkitLayer = (thread: BoxThread) => {
         // A thread with no run has nothing to wait for.
         if (yield* Ref.get(thread.runless)) {
           return { threadId: input.threadId, run: null, timedOut: false };
+        }
+        if (yield* Ref.get(thread.refused)) {
+          return yield* new ThreadManagement.ThreadManagementProviderInstanceDisabledError({
+            projectId: boxProject,
+            instanceId,
+          });
         }
         if (yield* Ref.get(thread.gone)) {
           return yield* new ThreadManagement.ThreadManagementThreadNotFoundError({
@@ -1971,6 +1980,36 @@ it.effect("fails the task when its thread there is gone, or the link here is", (
       const unlinked = yield* taskResult(a, forgotten.taskId);
       expect(unlinked?.status).toBe("failed");
       expect(unlinked?.result).toContain("not linked to");
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect("fails the task and wakes the parent when the box refuses to be followed", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const thread = yield* makeBoxThread;
+      const b = yield* serveBox(thread);
+      const offers = yield* SubscriptionRef.make<
+        ReadonlyArray<ProviderContinuationRequests.ProviderContinuationRequest>
+      >([]);
+      const database = yield* SqlitePersistence.layerMemory.pipe(Layer.build);
+      const a = yield* makeLaptop(database, offers);
+      yield* linkTo(a.links, b, "full-access");
+      yield* seedParent(a);
+
+      yield* Ref.set(thread.refused, true);
+      const delegated = yield* delegateToBox(a);
+      const task = yield* taskResult(a, delegated.taskId);
+      expect(task?.status).toBe("failed");
+      expect(task?.result).toContain("is disabled for project");
+      expect(task?.result).toContain("task_cancel");
+      // The link still works, so the run there was not stopped and may still go on.
+      expect(task?.remoteChild?.stoppedThere).not.toBe(true);
+      const offered = yield* SubscriptionRef.changes(offers).pipe(
+        Stream.filter((seen) => seen.some((offer) => offer.threadId === parentThreadId)),
+        Stream.runHead,
+      );
+      expect(Option.isSome(offered)).toBe(true);
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );

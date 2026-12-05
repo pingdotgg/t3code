@@ -755,32 +755,14 @@ const make = Effect.gen(function* () {
     };
   });
 
-  /**
-   * Why following a task can never succeed, if that is what `error` means.
-   * The far side's message already says what was refused and what to do; a
-   * link forgotten here only reads as a bad request, so it is named.
-   */
-  const finalReason = Effect.fn("RemoteDelegation.finalReason")(
-    function* (parentThreadId: ThreadId, taskId: NodeId, error: OrchestratorMcpFailure) {
-      if (isFinal(error)) return error.message;
-      if (error.code !== "invalid_request") return undefined;
-      const { task } = yield* readTask(parentThreadId, taskId);
-      const environmentId = task?.remoteChild?.environmentId;
-      if (environmentId === undefined) return error.message;
-      const link = yield* links.get(environmentId);
-      return Option.isSome(link) ? undefined : error.message;
-    },
-    Effect.orElseSucceed(() => undefined),
-  );
-
   /** A task's thread there that ended without a reply. */
   const noReply = "(The thread in the linked environment ended without a reply.)";
 
   /**
    * Waits for the task's run there to end, completes the task here, and stops it there if it
    * ended here first. A revoked, expired or forgotten link, or a thread or run gone there,
-   * fails the task with nothing left to stop; repeated defects here fail it too. Anything else
-   * (the other machine asleep, a dropped route) is retried with back-off, and so is completing.
+   * fails the task with nothing left to stop; a refusal there or repeated defects here fail it
+   * too. Anything else (the machine asleep, a dropped route) is retried, and so is completing.
    */
   const follow = (parentThreadId: ThreadId, taskId: NodeId): Effect.Effect<void> =>
     Effect.suspend(() => {
@@ -794,12 +776,22 @@ const make = Effect.gen(function* () {
         Effect.repeat({ while: (done) => !done }),
         Effect.catchTags({
           OrchestratorMcpFailure: Effect.fn("RemoteDelegation.followFailed")(function* (error) {
-            const reason = yield* finalReason(parentThreadId, taskId, error);
-            if (reason === undefined) return yield* error;
-            // Gone there, or no link to reach it by: nothing left to stop there.
+            // A refused request is refused again on every retry.
+            if (!isFinal(error) && error.code !== "invalid_request") return yield* error;
             const { task } = yield* readTask(parentThreadId, taskId);
-            const stopCount = task?.remoteChild?.stopCount;
-            yield* complete(parentThreadId, taskId, "failed", reason, "stopped", stopCount);
+            const remote = task?.remoteChild;
+            // A link forgotten here also reads as a bad request.
+            const refusedThere =
+              remote !== undefined &&
+              !isFinal(error) &&
+              Option.isSome(yield* links.get(remote.environmentId));
+            if (refusedThere) {
+              const result = `${remote.label} refused following the thread ${remote.threadId}, so it may still run there (task_cancel stops it): ${error.message}`;
+              return yield* complete(parentThreadId, taskId, "failed", result, undefined);
+            }
+            // Gone there, or no link to reach it by: nothing left to stop there.
+            const stopCount = remote?.stopCount;
+            yield* complete(parentThreadId, taskId, "failed", error.message, "stopped", stopCount);
           }),
         }),
         Effect.tapError(() => noDefect),
