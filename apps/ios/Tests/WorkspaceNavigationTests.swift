@@ -564,6 +564,7 @@ final class WorkspaceNavigationTests: XCTestCase, UINavigationControllerDelegate
             await resize(workspace, .regular)
             await fulfillment(of: [restored], timeout: 3)
             observer.onAppear = nil
+            XCTAssertTrue(workspace.sideChat === second)
             XCTAssertNotNil(editor.viewIfLoaded?.window)
             XCTAssertNotNil(second.viewIfLoaded?.window)
             await withCheckedContinuation { done in

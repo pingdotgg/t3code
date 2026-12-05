@@ -316,20 +316,20 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
             guard let self, let nav, self.inspector === nav else { return }
             let sheet = self.presentedViewController
             if let cover = nav.presentedViewController ?? (sheet === nav ? nil : sheet) {
-                // A fold can detach the column under a sheet. Restore it behind
-                // the sheet unless the stack itself is still being presented.
+                // Register before reattaching. A delayed hide from the fold can
+                // otherwise clear the pair while UIKit is showing the column.
+                if self.pendingFold == nil {
+                    let pending = SheetDismissal()
+                    pending.onDismiss = { [weak self] in
+                        self?.pendingFold = nil
+                        self?.adaptInspector()
+                    }
+                    self.pendingFold = pending
+                    cover.view.addSubview(pending)
+                }
                 if self.canShowBesideChat, nav.parent == nil, nav.presentingViewController == nil {
                     self.presentInspector(nav, animated: false)
-                    return
                 }
-                guard self.pendingFold == nil else { return }
-                let pending = SheetDismissal()
-                pending.onDismiss = { [weak self] in
-                    self?.pendingFold = nil
-                    self?.adaptInspector()
-                }
-                self.pendingFold = pending
-                cover.view.addSubview(pending)
                 return
             }
             if !self.canShowBesideChat {
