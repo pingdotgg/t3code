@@ -134,7 +134,10 @@ export async function addProjectToMachine(
       );
       if (result._tag === "Failure") return { relativePath, error: failureMessage(result) };
       if (result.value.truncated) return { relativePath, error: m(msg("Too large to copy.")) };
-      return { relativePath, contents: result.value.contents };
+      const { contents, byteLength } = result.value;
+      // The read decodes a leading UTF-8 BOM away; only it accounts for exactly 3 missing bytes.
+      const hadBom = byteLength - new TextEncoder().encode(contents).length === 3;
+      return { relativePath, contents: hadBom ? `\uFEFF${contents}` : contents };
     }),
   );
 
