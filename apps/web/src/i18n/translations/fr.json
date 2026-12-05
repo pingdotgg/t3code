@@ -14455,6 +14455,7 @@
   "58b486c702e22919": "Résumez votre revue (facultatif)",
   "6cbed79da5c82edb": "Résumez votre revue (obligatoire pour demander des modifications)",
   "177da5784383d339": "Résumez votre revue ou ajoutez des commentaires de ligne",
+  "ecbaef245abfb095": "Certains commentaires de ligne ont été écrits avant les derniers commits. Ouvrez leurs fichiers dans l’onglet Code pour conserver ceux dont le code n’a pas changé, ou supprimez-les pour envoyer la revue.",
   "fa14a558fc13996b": "Résumé de la revue",
   "f0ca7f4a753eb8c2": "Verdict de la revue",
   "befbccd4c77e201f": "Soumettre la revue",

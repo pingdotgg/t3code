@@ -152,6 +152,8 @@ import { usePullRequestFilesViewed } from "./usePullRequestFilesViewed";
 import { hasCutLines } from "@t3tools/shared/diffCutLines";
 import { CUT_LINES_CSS, markCutLineNotes } from "./cutLineNotes";
 import {
+  checkPendingReviewComments,
+  isPendingReviewCommentOutdated,
   nextPendingReviewCommentId,
   pullRequestReviewKey,
   usePendingReviewComments,
@@ -190,6 +192,11 @@ const withheldFileDiffsAtom = Atom.family((key: string) => {
 });
 
 const NO_PATHS: ReadonlyArray<string> = [];
+const NO_COMMENT_CHECKS: ReturnType<typeof checkPendingReviewComments> = {};
+const NO_UNANCHORED_COMMENTS: ReadonlyArray<{
+  readonly id: string;
+  readonly fileVersion: number;
+}> = [];
 
 type ReviewAnnotation = DiffLineAnnotation<ReviewAnnotationGroup>;
 
@@ -241,6 +248,8 @@ type DiffModel = {
   readonly parsedSlices: ReadonlyArray<RenderablePatch | null>;
   readonly loadedFiles: ReadonlyArray<Extract<RenderablePatch, { kind: "files" }>["files"][number]>;
   readonly sourceFileStats: ReadonlyMap<string, ReturnType<typeof getDiffLineStat>>;
+  /** By render key: each file as the host sent it, before whitespace-only changes are hidden. */
+  readonly sourceFiles: ReadonlyMap<string, FileDiffMetadata>;
 };
 const diffModels = new WeakMap<ReadonlyArray<DiffSlice>, Map<string, DiffModel>>();
 const patchHashes = new WeakMap<DiffSlice, number>();
@@ -282,9 +291,30 @@ function diffModel(
           : [],
       ),
     ),
+    sourceFiles: new Map(
+      parsedSlices.flatMap((parsed) =>
+        parsed?.kind === "files"
+          ? parsed.files.map(
+              (file, index) =>
+                [buildFileDiffRenderKey(file), parsed.sourceFiles[index] ?? file] as const,
+            )
+          : [],
+      ),
+    ),
   };
   models.set(keyPrefix, model);
   return model;
+}
+
+// A saved comment outlives the view settings, so its file is fingerprinted as the host sent it.
+const commentFileVersions = new WeakMap<FileDiffMetadata, number>();
+
+function commentFileVersion(source: FileDiffMetadata): number {
+  let version = commentFileVersions.get(source);
+  if (version === undefined) {
+    commentFileVersions.set(source, (version = buildFileDiffContentVersion(source)));
+  }
+  return version;
 }
 
 const threadsByPathCache = new WeakMap<
@@ -444,6 +474,7 @@ function PullRequestCodeTab({
   threadRef = null,
   reference,
   detail,
+  shownHeadSha: pinnedHeadSha,
   selectedCommitOid,
   onSelectedCommitChange,
   pendingFinding,
@@ -463,6 +494,8 @@ function PullRequestCodeTab({
   threadRef?: ScopedThreadRef | null;
   reference: PullRequestRef;
   detail: PullRequestDetailView;
+  /** The head a review is pinned to, when it trails the newest one. */
+  shownHeadSha?: string | undefined;
   selectedCommitOid: string | null;
   onSelectedCommitChange: (oid: string | null) => void;
   pendingFinding?: string | null;
@@ -624,6 +657,9 @@ function PullRequestCodeTab({
   const pendingComments = usePendingReviewComments(reference);
   const addComment = usePullRequestReviewStore((store) => store.addComment);
   const removeComment = usePullRequestReviewStore((store) => store.removeComment);
+  const setCommentChecks = usePullRequestReviewStore((store) => store.setChecks);
+  const anchorComment = usePullRequestReviewStore((store) => store.anchorComment);
+  const shownHeadSha = pinnedHeadSha ?? detail.headSha;
   const replyToThread = useAtomCommand(pullRequestEnvironment.replyToThread, {
     reportFailure: false,
   });
@@ -715,6 +751,7 @@ function PullRequestCodeTab({
     parsedSlices,
     loadedFiles: pagedFiles,
     sourceFileStats,
+    sourceFiles,
   } = diffModel(loadedSlices, `pull-request:${scopeKey}:${ignoreWhitespace}`, ignoreWhitespace);
   const withheldResults = useAtomValue(
     withheldFileDiffsAtom(
@@ -815,6 +852,54 @@ function PullRequestCodeTab({
     : loadedFiles;
   const hiddenTestFileCount = loadedFiles.length - files.length;
   const nextCursor = loadedSlices.at(-1)?.nextCursor ?? null;
+  const fileVersionOf = (file: FileDiffMetadata) =>
+    commentFileVersion(sourceFiles.get(buildFileDiffRenderKey(file)) ?? file);
+  // A file whose patch the host withheld has no lines to compare until it is loaded.
+  const loadedFileVersions = (path: string) =>
+    loadedFiles
+      .filter((file) => file.hunks.length > 0 && resolveFileDiffPath(file) === path)
+      .map(fileVersionOf);
+  // A refetch keeps showing the last diff, which cannot vouch for the head on screen.
+  const diffSettled = commit === null && !diffQuery.isPending && !withheldRefetching;
+  const commentChecks = diffSettled
+    ? checkPendingReviewComments(pendingComments, loadedFileVersions, shownHeadSha)
+    : NO_COMMENT_CHECKS;
+  const commentChecksKey = JSON.stringify(commentChecks);
+  // A comment saved without a fingerprint takes the one of the diff it is first seen on.
+  const unanchoredComments = diffSettled
+    ? pendingComments.flatMap((comment) => {
+        if (
+          comment.fileVersion !== undefined ||
+          isPendingReviewCommentOutdated(comment, shownHeadSha, undefined)
+        )
+          return [];
+        const versions = loadedFileVersions(comment.path);
+        const fileVersion = versions[0];
+        return versions.length === 1 && fileVersion !== undefined
+          ? [{ id: comment.id, fileVersion }]
+          : [];
+      })
+    : NO_UNANCHORED_COMMENTS;
+  const unanchoredCommentsKey = JSON.stringify(unanchoredComments);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the review form outside this tab reads from the review store which saved comments still match the loaded diff
+  useEffect(() => {
+    // A commit's diff has other line coordinates and says nothing about the saved comments.
+    if (commit !== null) return;
+    setCommentChecks(reviewKey, JSON.parse(commentChecksKey) as typeof commentChecks);
+    for (const { id, fileVersion } of JSON.parse(
+      unanchoredCommentsKey,
+    ) as typeof unanchoredComments) {
+      anchorComment(reviewKey, id, { headSha: shownHeadSha, fileVersion });
+    }
+  }, [
+    reviewKey,
+    commit,
+    commentChecksKey,
+    unanchoredCommentsKey,
+    shownHeadSha,
+    setCommentChecks,
+    anchorComment,
+  ]);
   const draftFile =
     draft === null
       ? undefined
@@ -905,6 +990,13 @@ function PullRequestCodeTab({
     if (commit === null) {
       for (const comment of pendingComments) {
         if (comment.path !== path) continue;
+        // Never show a saved comment on lines of a diff other than the one it was written on.
+        if (
+          comment.fileVersion === undefined
+            ? isPendingReviewCommentOutdated(comment, shownHeadSha, undefined)
+            : comment.fileVersion !== fileVersionOf(fileDiff)
+        )
+          continue;
         const anchor = getReviewPositionAnchor(comment.position);
         groupAt(anchor.side, anchor.line).pending.push(comment);
       }
@@ -1437,6 +1529,8 @@ function PullRequestCodeTab({
             }
             addComment(reviewKey, {
               id: nextPendingReviewCommentId(),
+              ...(shownHeadSha === undefined ? {} : { headSha: shownHeadSha }),
+              ...(draftFile === undefined ? {} : { fileVersion: fileVersionOf(draftFile) }),
               path: draft.path,
               ...(draft.oldPath === null ? {} : { oldPath: draft.oldPath }),
               ...(draft.startPosition === undefined ? {} : { startPosition: draft.startPosition }),

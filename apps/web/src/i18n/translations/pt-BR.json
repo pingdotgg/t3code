@@ -14423,6 +14423,7 @@
   "58b486c702e22919": "Resuma sua revisão (opcional)",
   "6cbed79da5c82edb": "Resuma sua revisão (obrigatório para solicitar alterações)",
   "177da5784383d339": "Resuma sua revisão ou adicione comentários de linha",
+  "ecbaef245abfb095": "Alguns comentários de linha foram escritos antes dos commits mais recentes. Abra os arquivos deles na aba Código para manter os que têm o código inalterado ou descarte-os para enviar a revisão.",
   "fa14a558fc13996b": "Resumo da revisão",
   "f0ca7f4a753eb8c2": "Veredito da revisão",
   "befbccd4c77e201f": "Enviar revisão",

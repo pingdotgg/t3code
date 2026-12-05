@@ -1,6 +1,6 @@
 import { useAtomCommand } from "~/state/use-atom-command";
 import type { EnvironmentId, PullRequestRef, PullRequestReviewVerdict } from "@t3tools/contracts";
-import { CheckIcon, MessageSquareIcon, XCircleIcon } from "lucide-react";
+import { CheckIcon, MessageSquareIcon, Trash2Icon, XCircleIcon } from "lucide-react";
 import { msg, useGT, useMessages, select, type Msg } from "gt-react";
 import { useEffect, useState, type ReactNode, type RefObject } from "react";
 
@@ -11,12 +11,16 @@ import { pullRequestEnvironment } from "~/state/pullRequests";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 
 import { isCommentSubmitShortcut } from "../diffs/commentSubmitShortcut";
+import { Alert, AlertDescription } from "../ui/alert";
 import { Button } from "../ui/button";
 import { Select, SelectItem, SelectPopup, SelectTrigger } from "../ui/select";
 import { toastManager } from "../ui/toast";
 import { readableFailure } from "./pullRequestDetail.logic";
+import { getReviewPositionAnchor } from "./PullRequestReviewAnnotation";
 import {
+  isPendingReviewCommentOutdated,
   pullRequestReviewKey,
+  usePendingReviewCommentChecks,
   usePendingReviewComments,
   usePullRequestReviewStore,
 } from "./pullRequestReviewStore";
@@ -100,6 +104,12 @@ export function PullRequestReviewForm({
   const comments = usePendingReviewComments(reference);
   const reviewKey = pullRequestReviewKey(reference);
   const body = usePullRequestReviewStore((store) => store.summaries[reviewKey] ?? "");
+  const checks = usePendingReviewCommentChecks(reference);
+  // Sending these would attach them to whatever code holds their line numbers now.
+  const outdatedComments = comments.filter((comment) =>
+    isPendingReviewCommentOutdated(comment, headSha, checks[comment.id]),
+  );
+  const removeComment = usePullRequestReviewStore((store) => store.removeComment);
   const removeComments = usePullRequestReviewStore((store) => store.removeComments);
   const setSummary = usePullRequestReviewStore((store) => store.setSummary);
   const speech = useTextFieldSpeech({
@@ -126,8 +136,17 @@ export function PullRequestReviewForm({
     offered.find((verdict) => verdict.value === requestedVerdict) ?? offered[0];
 
   const submit = async (verdict: (typeof VERDICTS)[number], text: string) => {
-    const submittedComments = usePullRequestReviewStore.getState().drafts[reviewKey] ?? [];
-    if (pending || !canSubmit(verdict.value, text, submittedComments.length)) return;
+    const state = usePullRequestReviewStore.getState();
+    const submittedComments = state.drafts[reviewKey] ?? [];
+    const submittedChecks = state.checks[reviewKey] ?? {};
+    if (
+      pending ||
+      !canSubmit(verdict.value, text, submittedComments.length) ||
+      submittedComments.some((comment) =>
+        isPendingReviewCommentOutdated(comment, headSha, submittedChecks[comment.id]),
+      )
+    )
+      return;
     const submittedBody = text;
     onPendingChange(true);
     const result = await submitReview({
@@ -137,7 +156,9 @@ export function PullRequestReviewForm({
         ...(headSha === undefined ? {} : { expectedHeadSha: headSha }),
         verdict: verdict.value,
         body: submittedBody,
-        comments: submittedComments,
+        comments: submittedComments.map(
+          ({ id: _id, headSha: _headSha, fileVersion: _fileVersion, ...comment }) => comment,
+        ),
       },
     });
     onPendingChange(false);
@@ -177,6 +198,40 @@ export function PullRequestReviewForm({
 
   return (
     <>
+      {outdatedComments.length > 0 ? (
+        <div className="mb-2">
+          <Alert variant="warning">
+            <AlertDescription>
+              <p>
+                {gt`Some line comments were written before the latest commits. Open their files in the Code tab to keep the ones whose code is unchanged, or discard them to submit.`}
+              </p>
+              <ul className="flex max-h-40 flex-col gap-1 overflow-y-auto">
+                {outdatedComments.map((comment) => (
+                  <li key={comment.id} className="flex items-start gap-2">
+                    <div className="min-w-0 flex-1">
+                      <div className="truncate font-mono text-xs text-muted-foreground">
+                        {`${comment.path}:${getReviewPositionAnchor(comment.position).line}`}
+                      </div>
+                      <p className="line-clamp-2 whitespace-pre-wrap text-foreground">
+                        {comment.body}
+                      </p>
+                    </div>
+                    <Button
+                      size="icon-xs"
+                      variant="ghost"
+                      aria-label={gt`Discard this comment`}
+                      disabled={pending}
+                      onClick={() => removeComment(reviewKey, comment.id)}
+                    >
+                      <Trash2Icon className="size-3.5" />
+                    </Button>
+                  </li>
+                ))}
+              </ul>
+            </AlertDescription>
+          </Alert>
+        </div>
+      ) : null}
       <PullRequestMarkdownTextarea
         ref={textareaRef}
         completionScope={completionScope}
@@ -232,6 +287,7 @@ export function PullRequestReviewForm({
             speech.preparing ||
             pending ||
             selectedVerdict === undefined ||
+            outdatedComments.length > 0 ||
             (!canSubmit(selectedVerdict.value, body, comments.length) && !speech.blocksSubmission)
           }
           onClick={() => {

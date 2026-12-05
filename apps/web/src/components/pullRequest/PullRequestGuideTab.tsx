@@ -73,6 +73,8 @@ export function PullRequestGuideTab({
           onComment: ({ path, oldPath, position, startPosition, body }) =>
             addComment(reviewKey, {
               id: nextPendingReviewCommentId(),
+              // The excerpts are the guide's own diff, which may trail the head on screen.
+              ...(data?.guide ? { headSha: data.guide.headSha } : {}),
               path,
               ...(oldPath === null ? {} : { oldPath }),
               ...(startPosition === undefined ? {} : { startPosition }),

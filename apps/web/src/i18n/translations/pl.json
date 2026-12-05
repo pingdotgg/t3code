@@ -15565,6 +15565,7 @@
   "58b486c702e22919": "Podsumuj swój przegląd (opcjonalne)",
   "6cbed79da5c82edb": "Podsumuj swój przegląd (wymagane przy żądaniu zmian)",
   "177da5784383d339": "Podsumuj swój przegląd albo dodaj komentarze do wierszy",
+  "ecbaef245abfb095": "Niektóre komentarze do wierszy napisano przed najnowszymi commitami. Otwórz ich pliki na karcie Kod, aby zachować te, których kod się nie zmienił, albo odrzuć je, aby przesłać recenzję.",
   "fa14a558fc13996b": "Podsumowanie przeglądu",
   "f0ca7f4a753eb8c2": "Werdykt przeglądu",
   "befbccd4c77e201f": "Prześlij przegląd",

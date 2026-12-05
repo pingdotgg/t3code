@@ -83,7 +83,7 @@ const diffAtoms = await vi.hoisted(async () => {
     testFileDiffAtom: Atom.make(() =>
       AsyncResult.success({
         patch:
-          filePatch("early-0.ts") +
+          filePatch("early-0.ts", mocks.rewritten ? "rewritten()" : "after()") +
           filePatch("early-1.test.ts", "testOnly()") +
           filePatch("early-2.generated.ts") +
           (mocks.refreshed ? filePatch("early-3.ts") : ""),
@@ -111,6 +111,7 @@ const mocks = vi.hoisted(() => ({
   whitespaceOnly: false,
   withLeadingSpaceFile: false,
   refreshed: false,
+  rewritten: false,
   diffCommits: [] as Array<string | undefined>,
   viewedPaths: null as ReadonlySet<string> | null,
   viewedListeners: new Set<() => void>(),
@@ -171,6 +172,11 @@ vi.mock(import("~/state/pullRequests"), async (original) => {
 });
 import { render } from "../../../test/render";
 import PullRequestCodeTab from "./PullRequestCodeTab";
+import {
+  isPendingReviewCommentOutdated,
+  pullRequestReviewKey,
+  usePullRequestReviewStore,
+} from "./pullRequestReviewStore";
 
 const detail: PullRequestDetailView = {
   provider: SourceControlProviderKind.make("github"),
@@ -234,6 +240,7 @@ function setup({ paged }: { paged: boolean }) {
   mocks.whitespaceOnly = false;
   mocks.withLeadingSpaceFile = false;
   mocks.refreshed = false;
+  mocks.rewritten = false;
   mocks.diffCommits = [];
   mocks.viewedPaths = null;
   mocks.viewedListeners.clear();
@@ -399,4 +406,69 @@ it("keeps an unfinished inline comment when a background refresh changes another
 
   await expect.element(screen.getByText("4 files", { exact: true })).toBeVisible();
   await expect.element(input()).toHaveValue("Unsent review note");
+});
+
+it("keeps a saved line comment across pushes until its own file changes", async () => {
+  setup({ paged: false });
+  mocks.withTestFile = true;
+  __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, diffFilesCollapsed: false });
+  using _preferences = {
+    [Symbol.dispose]() {
+      __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
+    },
+  };
+  usePullRequestReviewStore.setState({ drafts: {}, checks: {} });
+  const reviewable = {
+    ...detail,
+    capabilities: {
+      ...detail.capabilities,
+      review: { ...detail.capabilities.review, inlineComment: true },
+    },
+    viewerPermissions: { ...detail.viewerPermissions, comment: true },
+  };
+  const reviewTab = (shownHeadSha: string, backgroundRefreshToken: number) => (
+    <PullRequestCodeTab
+      scrollerRef={() => {}}
+      environmentId={EnvironmentId.make("environment")}
+      reference={reviewable}
+      detail={reviewable}
+      shownHeadSha={shownHeadSha}
+      selectedCommitOid={null}
+      onSelectedCommitChange={() => {}}
+      onRefresh={() => {}}
+      backgroundRefreshToken={backgroundRefreshToken}
+    />
+  );
+  const reviewKey = pullRequestReviewKey(reviewable);
+  const outdatedAt = (shownHeadSha: string) => {
+    const state = usePullRequestReviewStore.getState();
+    return (state.drafts[reviewKey] ?? []).map((comment) =>
+      isPendingReviewCommentOutdated(comment, shownHeadSha, state.checks[reviewKey]?.[comment.id]),
+    );
+  };
+  const container = document.createElement("div");
+  container.className = "flex h-[700px] w-[900px]";
+  await using screen = await render(reviewTab("head-a", 0), { container });
+  const header = screen.getByText("early-0.ts", { exact: true }).first();
+  await expect.element(header).toBeVisible();
+  const root = header.element().getRootNode() as ShadowRoot;
+  await userEvent.click(root.querySelector<HTMLElement>('[data-column-number="1"]')!);
+  await screen.getByRole("textbox", { name: "Comment on lines early-0.ts:1" }).fill("Saved note");
+  await screen.getByRole("button", { name: "Add to review" }).click();
+  const saved = screen.getByText("Saved note", { exact: true });
+  await expect.element(saved).toBeVisible();
+
+  // Two pushes in a row that leave the commented file alone.
+  mocks.refreshed = true;
+  await screen.rerender(reviewTab("head-b", 1));
+  await expect.element(screen.getByText("4 files", { exact: true })).toBeVisible();
+  await expect.poll(() => outdatedAt("head-b")).toEqual([false]);
+  await screen.rerender(reviewTab("head-c", 2));
+  await expect.poll(() => outdatedAt("head-c")).toEqual([false]);
+  await expect.element(saved).toBeVisible();
+
+  mocks.rewritten = true;
+  await screen.rerender(reviewTab("head-d", 3));
+  await expect.poll(() => outdatedAt("head-d")).toEqual([true]);
+  await expect.element(saved).not.toBeInTheDocument();
 });

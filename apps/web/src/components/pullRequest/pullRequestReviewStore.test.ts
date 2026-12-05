@@ -1,10 +1,22 @@
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
-import { type PendingReviewComment, usePullRequestReviewStore } from "./pullRequestReviewStore";
+import {
+  checkPendingReviewComments,
+  isPendingReviewCommentOutdated,
+  type PendingReviewComment,
+  usePullRequestReviewStore,
+} from "./pullRequestReviewStore";
 import { createMemoryStorage } from "../../lib/storage";
 
 function comment(id: string, body = id): PendingReviewComment {
-  return { id, body, path: "src/app.ts", position: { kind: "added", newLine: 1 } };
+  return {
+    id,
+    body,
+    path: "src/app.ts",
+    position: { kind: "added", newLine: 1 },
+    headSha: "head-a",
+    fileVersion: 7,
+  };
 }
 
 describe("pull request review drafts", () => {
@@ -24,6 +36,34 @@ describe("pull request review drafts", () => {
     expect(usePullRequestReviewStore.getState().drafts["review-a"]).toEqual([
       comment("added-in-flight"),
     ]);
+  });
+
+  it("outdates a line comment only when its file's diff changed or cannot be checked", () => {
+    const saved = comment("saved");
+    const outdated = (shownHeadSha: string | undefined, loadedVersions?: ReadonlyArray<number>) =>
+      isPendingReviewCommentOutdated(
+        saved,
+        shownHeadSha,
+        checkPendingReviewComments([saved], () => loadedVersions ?? [], shownHeadSha).saved,
+      );
+
+    expect(outdated("head-a")).toBe(false);
+    // Nothing loaded to compare after a push.
+    expect(outdated("head-b")).toBe(true);
+    // Successive pushes that leave the file alone.
+    expect(outdated("head-b", [7])).toBe(false);
+    expect(outdated("head-c", [7])).toBe(false);
+    expect(outdated("head-c", [8])).toBe(true);
+    // The diff changed under the comment's own head.
+    expect(outdated("head-a", [8])).toBe(true);
+    // A check made under an earlier head says nothing about this one.
+    expect(
+      isPendingReviewCommentOutdated(saved, "head-c", { headSha: "head-b", matches: true }),
+    ).toBe(true);
+    // Comments saved before anchors existed, and hosts that report no head, are left alone.
+    const { headSha: _headSha, fileVersion: _fileVersion, ...legacy } = saved;
+    expect(isPendingReviewCommentOutdated(legacy, "head-c", undefined)).toBe(false);
+    expect(outdated(undefined)).toBe(false);
   });
 
   it("does not clear a summary revised while submission is in flight", () => {

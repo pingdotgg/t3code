@@ -7,7 +7,62 @@ import { subscribeLocalStorageKey } from "../../hooks/useLocalStorage";
 import { resolveStorage } from "../../lib/storage";
 import { randomUUID } from "../../lib/utils";
 
-export type PendingReviewComment = PullRequestReviewCommentDraft & { readonly id: string };
+// A saved comment's lines index into one diff of its file. Both fields are written once and never
+// moved: windows pinned to different heads share this storage and would rewrite each other forever.
+const PendingReviewComment = Schema.Struct({
+  ...PullRequestReviewCommentDraft.fields,
+  id: Schema.String,
+  /** The head on screen when the comment was written. Absent on a host that reports none. */
+  headSha: Schema.optional(Schema.String),
+  /** Fingerprint of the file's diff the positions index into. */
+  fileVersion: Schema.optional(Schema.Number),
+});
+export type PendingReviewComment = typeof PendingReviewComment.Type;
+
+/** Whether a comment's file, as the Code tab has it loaded under `headSha`, is the diff it was written on. */
+export interface PendingReviewCommentCheck {
+  readonly headSha: string | undefined;
+  readonly matches: boolean;
+}
+export type PendingReviewCommentChecks = Readonly<Record<string, PendingReviewCommentCheck>>;
+
+/**
+ * Checks the comments whose file is loaded. `fileVersions` lists the loaded diffs of a path, empty
+ * when none is. A comment saved without a fingerprint has nothing to compare and gets no check.
+ */
+export function checkPendingReviewComments(
+  comments: ReadonlyArray<PendingReviewComment>,
+  fileVersions: (path: string) => ReadonlyArray<number>,
+  shownHeadSha: string | undefined,
+): PendingReviewCommentChecks {
+  const checks: Record<string, PendingReviewCommentCheck> = {};
+  for (const comment of comments) {
+    if (comment.fileVersion === undefined) continue;
+    const versions = fileVersions(comment.path);
+    if (versions.length === 0) continue;
+    checks[comment.id] = {
+      headSha: shownHeadSha,
+      matches: versions.includes(comment.fileVersion),
+    };
+  }
+  return checks;
+}
+
+/**
+ * A comment is outdated when its lines may no longer be the code it was written on. The loaded
+ * diff decides while it speaks for the head on screen, so a push that leaves the file alone keeps
+ * the comment; otherwise any head other than the comment's own counts as changed.
+ */
+export function isPendingReviewCommentOutdated(
+  comment: PendingReviewComment,
+  shownHeadSha: string | undefined,
+  check: PendingReviewCommentCheck | undefined,
+): boolean {
+  if (check !== undefined && check.headSha === shownHeadSha) return !check.matches;
+  return (
+    comment.headSha !== undefined && shownHeadSha !== undefined && comment.headSha !== shownHeadSha
+  );
+}
 
 // Content-derived ids can collide across comments, and a counter restarts below persisted ids.
 export function nextPendingReviewCommentId(): string {
@@ -27,6 +82,15 @@ interface PullRequestReviewStoreState {
   readonly drafts: Readonly<Record<string, ReadonlyArray<PendingReviewComment>>>;
   readonly commentBodies: Readonly<Record<string, string>>;
   readonly summaries: Readonly<Record<string, string>>;
+  /** Per review, what the Code tab last found. In memory only: each window loads its own diff. */
+  readonly checks: Readonly<Record<string, PendingReviewCommentChecks>>;
+  readonly setChecks: (key: string, checks: PendingReviewCommentChecks) => void;
+  /** Anchors a comment saved without a fingerprint to the diff it is first seen on, once. */
+  readonly anchorComment: (
+    key: string,
+    commentId: string,
+    anchor: { readonly headSha: string | undefined; readonly fileVersion: number },
+  ) => void;
   readonly addComment: (key: string, comment: PendingReviewComment) => void;
   readonly removeComment: (key: string, commentId: string) => void;
   readonly removeComments: (key: string, commentIds: ReadonlyArray<string>) => void;
@@ -39,9 +103,9 @@ interface PullRequestReviewStoreState {
 
 const EMPTY: ReadonlyArray<PendingReviewComment> = [];
 
-const isCommentDraft = Schema.is(PullRequestReviewCommentDraft);
-const isPendingComment = (entry: unknown): entry is PendingReviewComment =>
-  isCommentDraft(entry) && typeof (entry as { id?: unknown }).id === "string";
+const NO_CHECKS: PendingReviewCommentChecks = {};
+
+const isPendingComment = Schema.is(PendingReviewComment);
 
 type PersistedReviewDrafts = Pick<
   PullRequestReviewStoreState,
@@ -72,6 +136,30 @@ export const usePullRequestReviewStore = create<PullRequestReviewStoreState>()(
       drafts: {},
       commentBodies: {},
       summaries: {},
+      checks: {},
+      setChecks: (key, checks) => set((state) => ({ checks: { ...state.checks, [key]: checks } })),
+      anchorComment: (key, commentId, anchor) =>
+        set((state) => {
+          const comments = state.drafts[key] ?? EMPTY;
+          if (!comments.some((entry) => entry.id === commentId && entry.fileVersion === undefined))
+            return state;
+          return {
+            drafts: {
+              ...state.drafts,
+              [key]: comments.map((entry) =>
+                entry.id === commentId
+                  ? {
+                      ...entry,
+                      fileVersion: anchor.fileVersion,
+                      ...(entry.headSha === undefined && anchor.headSha !== undefined
+                        ? { headSha: anchor.headSha }
+                        : {}),
+                    }
+                  : entry,
+              ),
+            },
+          };
+        }),
       addComment: (key, comment) =>
         set((state) => ({
           drafts: { ...state.drafts, [key]: [...(state.drafts[key] ?? EMPTY), comment] },
@@ -137,6 +225,14 @@ if (typeof window !== "undefined" && storageKey) {
     void usePullRequestReviewStore.persist?.rehydrate();
   });
   import.meta.hot?.dispose(unsubscribe);
+}
+
+export function usePendingReviewCommentChecks(
+  reference: PullRequestRef,
+): PendingReviewCommentChecks {
+  return usePullRequestReviewStore(
+    (store) => store.checks[pullRequestReviewKey(reference)] ?? NO_CHECKS,
+  );
 }
 
 export function usePendingReviewComments(

@@ -14197,6 +14197,7 @@
   "58b486c702e22919": "Summarize your review (optional)",
   "6cbed79da5c82edb": "Summarize your review (required to request changes)",
   "177da5784383d339": "Summarize your review or add line comments",
+  "ecbaef245abfb095": "Some line comments were written before the latest commits. Open their files in the Code tab to keep the ones whose code is unchanged, or discard them to submit.",
   "fa14a558fc13996b": "Review summary",
   "f0ca7f4a753eb8c2": "Review verdict",
   "befbccd4c77e201f": "Submit review",
