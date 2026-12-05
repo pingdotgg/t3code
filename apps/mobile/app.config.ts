@@ -55,21 +55,18 @@ const VARIANT_CONFIG = {
     scheme: "halo-dev",
     iosBundleIdentifier: "com.columbuslabs.halo.dev",
     androidPackage: "com.columbuslabs.halo.dev",
-    relyingParty: "clerk.t3.codes",
   },
   preview: {
     appName: "Halo Preview",
     scheme: "halo-preview",
     iosBundleIdentifier: "com.columbuslabs.halo.preview",
     androidPackage: "com.columbuslabs.halo.preview",
-    relyingParty: "clerk.t3.codes",
   },
   production: {
     appName: "Halo",
     scheme: "halo",
     iosBundleIdentifier: "com.columbuslabs.halo",
     androidPackage: "com.columbuslabs.halo",
-    relyingParty: "clerk.t3.codes",
   },
 } as const;
 
@@ -230,10 +227,6 @@ const config: ExpoConfig = {
     bundleIdentifier: iosBundleIdentifier,
     // Avoid Personal Team fallback: it cannot sign App Groups, Apple sign-in or push entitlements.
     appleTeamId: "78PXX669LQ",
-    associatedDomains: [
-      `applinks:${variant.relyingParty}`,
-      `webcredentials:${variant.relyingParty}`,
-    ],
     entitlements: {
       "keychain-access-groups": [`$(AppIdentifierPrefix)${variant.iosBundleIdentifier}`],
     },

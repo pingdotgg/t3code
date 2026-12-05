@@ -38,9 +38,7 @@ it.each([
   expect(config.scheme).toBe(scheme);
 
   const host = new URL(DEFAULT_HOSTED_APP_URL).host;
-  expect(config.ios?.associatedDomains).toContain("applinks:clerk.t3.codes");
-  expect(config.ios?.associatedDomains).toContain("webcredentials:clerk.t3.codes");
-  expect(config.ios?.associatedDomains).not.toContain(`applinks:${host}`);
+  expect(config.ios?.associatedDomains).toBeUndefined();
   expect(config.android?.intentFilters?.flatMap((filter) => filter.data) ?? []).not.toContainEqual(
     expect.objectContaining({ host }),
   );
