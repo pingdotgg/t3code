@@ -21479,7 +21479,15 @@
   "f52e87345a345e4a": [["server"], " 서버는 T3 Code에서 로그인해야 합니다"],
   "8c543c73a3b7c3f5": "MCP 서버 제거",
   "97c5edf5963a188d": "MCP 서버 목록 보기",
-  "aef5df95b3f3c660": [["count", "plural", { "other": ["MCP 서버 ", ["count"], "회 확인함"] }]],
+  "aef5df95b3f3c660": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["MCP 서버 ", ["count"], "회 확인함"]
+      }
+    ]
+  ],
   "51963f5d0bd9ccdf": [
     [
       "status",
@@ -21494,7 +21502,15 @@
       }
     ]
   ],
-  "b4bd920198f2446f": [["count", "plural", { "other": ["MCP 서버 ", ["count"], "개 제거함"] }]],
+  "b4bd920198f2446f": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["MCP 서버 ", ["count"], "개 제거함"]
+      }
+    ]
+  ],
   "eb9a5eca00ab1289": "MCP 서버 설정",
   "e6cda34a73899236": [
     [
@@ -21510,7 +21526,15 @@
       }
     ]
   ],
-  "e9b9f9db57cc859f": [["count", "plural", { "other": ["MCP 서버 ", ["count"], "개 설정함"] }]],
+  "e9b9f9db57cc859f": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["MCP 서버 ", ["count"], "개 설정함"]
+      }
+    ]
+  ],
   "5ab61492f25b40ff": [
     [
       "status",
@@ -21526,12 +21550,57 @@
     ]
   ],
   "f80b4b6d124f8863": [
-    ["count", "plural", { "other": ["MCP 서버 ", ["count"], "개 설정을 시도함"] }]
+    [
+      "count",
+      "plural",
+      {
+        "other": ["MCP 서버 ", ["count"], "개 설정을 시도함"]
+      }
+    ]
   ],
   "b9a1b086b2f18ed6": [
-    ["count", "plural", { "other": ["MCP 서버 ", ["count"], "개 제거를 시도함"] }]
+    [
+      "count",
+      "plural",
+      {
+        "other": ["MCP 서버 ", ["count"], "개 제거를 시도함"]
+      }
+    ]
   ],
   "888e374f90f72c5c": [
-    ["count", "plural", { "other": ["MCP 서버 확인을 ", ["count"], "회 시도함"] }]
+    [
+      "count",
+      "plural",
+      {
+        "other": ["MCP 서버 확인을 ", ["count"], "회 시도함"]
+      }
+    ]
+  ],
+  "15d953ca7b8f98ab": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["이전 단계 ", ["count"], "개"]
+      }
+    ]
+  ],
+  "50e9f44e38679658": [
+    [
+      "count",
+      "plural",
+      {
+        "other": [["duration"], " 동안 작업함 · ", ["count"], "단계"]
+      }
+    ]
+  ],
+  "c134bbfab03e98bd": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["작업함 · ", ["count"], "단계"]
+      }
+    ]
   ]
 }

@@ -14587,5 +14587,41 @@
         "other": ["Próbowano sprawdzić serwery MCP ", ["count"], " razy"]
       }
     ]
+  ],
+  "15d953ca7b8f98ab": [
+    [
+      "count",
+      "plural",
+      {
+        "few": [["count"], " wcześniejsze kroki"],
+        "many": [["count"], " wcześniejszych kroków"],
+        "one": [["count"], " wcześniejszy krok"],
+        "other": [["count"], " wcześniejszych kroków"]
+      }
+    ]
+  ],
+  "50e9f44e38679658": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Działał przez ", ["duration"], " · ", ["count"], " kroki"],
+        "many": ["Działał przez ", ["duration"], " · ", ["count"], " kroków"],
+        "one": ["Działał przez ", ["duration"], " · ", ["count"], " krok"],
+        "other": ["Działał przez ", ["duration"], " · ", ["count"], " kroków"]
+      }
+    ]
+  ],
+  "c134bbfab03e98bd": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Działał · ", ["count"], " kroki"],
+        "many": ["Działał · ", ["count"], " kroków"],
+        "one": ["Działał · ", ["count"], " krok"],
+        "other": ["Działał · ", ["count"], " kroków"]
+      }
+    ]
   ]
 }

@@ -22587,5 +22587,35 @@
         "other": ["Försökte kontrollera MCP-servrar ", ["count"], " gånger"]
       }
     ]
+  ],
+  "15d953ca7b8f98ab": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " tidigare steg"],
+        "other": [["count"], " tidigare steg"]
+      }
+    ]
+  ],
+  "50e9f44e38679658": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Arbetade i ", ["duration"], " · ", ["count"], " steg"],
+        "other": ["Arbetade i ", ["duration"], " · ", ["count"], " steg"]
+      }
+    ]
+  ],
+  "c134bbfab03e98bd": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Arbetade · ", ["count"], " steg"],
+        "other": ["Arbetade · ", ["count"], " steg"]
+      }
+    ]
   ]
 }

@@ -1156,6 +1156,602 @@ describe("buildThreadFeed", () => {
     ]);
   });
 
+  it("collapses multi-run wake chains in normal and zen modes and reveals nested messages step by step", () => {
+    const r1 = RunId.make("run-1");
+    const r2 = RunId.make("run-2");
+    const r3 = RunId.make("run-3");
+    const feed = buildThreadFeed([
+      projected({ ...userMessage("2026-06-20T00:00:00.000Z"), runId: r1 }, 0),
+      projected(
+        { ...command("2026-06-20T00:00:05.000Z"), id: TurnItemId.make("cmd-1"), runId: r1 },
+        1,
+      ),
+      projected(
+        {
+          ...assistantMessage("2026-06-20T00:00:10.000Z"),
+          id: TurnItemId.make("item-mid-1"),
+          messageId: MessageId.make("msg-mid-1"),
+          runId: r1,
+          text: "Checking the diff before delegating.",
+        },
+        2,
+      ),
+      projected(
+        {
+          ...command("2026-06-20T00:00:12.000Z"),
+          id: TurnItemId.make("cmd-1b"),
+          runId: r1,
+        },
+        3,
+      ),
+      projected(
+        {
+          ...assistantMessage("2026-06-20T00:00:15.000Z"),
+          id: TurnItemId.make("item-park-1"),
+          messageId: MessageId.make("msg-park-1"),
+          runId: r1,
+          text: "Waiting on Fable 5.2.",
+        },
+        4,
+      ),
+      projected(
+        {
+          ...base("notif-2", "2026-06-20T00:01:00.000Z", 5),
+          runId: r2,
+          type: "notification",
+          source: { kind: "delegated_task", taskIds: [] },
+          outcome: "completed",
+          summary: 'Delegated task "Fable check" finished',
+        },
+        5,
+      ),
+      projected(
+        { ...command("2026-06-20T00:01:10.000Z"), id: TurnItemId.make("cmd-2"), runId: r2 },
+        6,
+      ),
+      projected(
+        {
+          ...assistantMessage("2026-06-20T00:02:05.000Z"),
+          id: TurnItemId.make("item-final-2"),
+          messageId: MessageId.make("msg-final-2"),
+          runId: r2,
+          text: "### Ready to merge\n\n- **PR:** #47146\n- **CI:** all 38 checks green.",
+        },
+        7,
+      ),
+      projected(
+        {
+          ...base("notif-cmd-3", "2026-06-20T02:02:05.000Z", 8),
+          runId: r3,
+          type: "notification",
+          source: { kind: "command" },
+          outcome: "cancelled",
+          summary: 'Command "dev server" stopped',
+        },
+        8,
+      ),
+      projected(
+        {
+          ...assistantMessage("2026-06-20T02:02:08.000Z"),
+          id: TurnItemId.make("item-timeout-3"),
+          messageId: MessageId.make("msg-timeout-3"),
+          runId: r3,
+          text: "The dev server hit its 2-hour background limit and stopped. Both ports are free and the branch is unchanged.",
+        },
+        9,
+      ),
+    ]);
+
+    const spanRunId = RunId.make("span:run-2");
+    const collapsed = deriveThreadFeedPresentation(feed, null, new Set());
+    expect(collapsed.map((entry) => entry.id)).toEqual([
+      "message-user",
+      `run-fold:${spanRunId}`,
+      "msg-final-2",
+      "local:thread-1:notif-cmd-3",
+      "msg-timeout-3",
+    ]);
+    expect(collapsed[1]).toMatchObject({
+      type: "run-fold",
+      runId: spanRunId,
+      label: "Worked for 2m 5s · 2 steps",
+      expanded: false,
+    });
+
+    // Jumping to a message inside an inner run fold opens the span first, then the run fold.
+    expect(messageFoldRunId(feed, "msg-mid-1", collapsed)).toBe(spanRunId);
+    const spanExpanded = deriveThreadFeedPresentation(feed, null, new Set([spanRunId]));
+    expect(spanExpanded.map((entry) => entry.id)).toContain("run-fold:run-1");
+    expect(spanExpanded.map((entry) => entry.id)).toContain("msg-park-1");
+    expect(spanExpanded.map((entry) => entry.id)).not.toContain("msg-mid-1");
+    expect(messageFoldRunId(feed, "msg-mid-1", spanExpanded)).toBe(r1);
+
+    const zen = deriveThreadFeedPresentation(
+      feed,
+      null,
+      new Set(),
+      new Set(),
+      null,
+      false,
+      undefined,
+      { toolCallVisibility: "zen", revealedMessageId: null },
+    );
+    expect(zen.map((entry) => entry.id)).toEqual([
+      "message-user",
+      "msg-final-2",
+      "local:thread-1:notif-cmd-3",
+      "msg-timeout-3",
+    ]);
+
+    // Incremental cache stays identical to a fresh build when a wake run streams and settles.
+    const cache = createThreadFeedCache();
+    const prefix = feed.slice(0, 5);
+    const runningRun = {
+      runId: r2,
+      status: "running" as const,
+      startedAt: "2026-06-20T00:01:00.000Z",
+      completedAt: null,
+    };
+    deriveThreadFeedPresentation(prefix, null, new Set(), new Set(), null, false, cache);
+    const liveFeed = feed.slice(0, 7);
+    const liveCached = deriveThreadFeedPresentation(
+      liveFeed,
+      runningRun,
+      new Set(),
+      new Set(),
+      "2026-06-20T00:00:00.000Z",
+      false,
+      cache,
+    );
+    const liveFresh = deriveThreadFeedPresentation(
+      liveFeed,
+      runningRun,
+      new Set(),
+      new Set(),
+      "2026-06-20T00:00:00.000Z",
+      false,
+    );
+    expect(liveCached.map((entry) => entry.id)).toEqual(liveFresh.map((entry) => entry.id));
+    const settledCached = deriveThreadFeedPresentation(
+      feed,
+      null,
+      new Set(),
+      new Set(),
+      null,
+      false,
+      cache,
+    );
+    expect(settledCached.map((entry) => entry.id)).toEqual(collapsed.map((entry) => entry.id));
+  });
+
+  it("keeps a steer-split run's earlier inner toggle accessible while the later span stays closed", () => {
+    const r1 = RunId.make("steer-run-1");
+    const r2 = RunId.make("steer-run-2");
+    const r3 = RunId.make("steer-run-3");
+    const feed = buildThreadFeed([
+      projected({ ...userMessage("2026-06-20T00:00:00.000Z"), runId: r1 }, 0),
+      projected(
+        { ...command("2026-06-20T00:00:05.000Z"), id: TurnItemId.make("w1"), runId: r1 },
+        1,
+      ),
+      projected(
+        {
+          ...assistantMessage("2026-06-20T00:00:10.000Z"),
+          id: TurnItemId.make("a1"),
+          messageId: MessageId.make("msg-a1"),
+          runId: r1,
+          text: "Waiting on step 2.",
+        },
+        2,
+      ),
+      projected(
+        {
+          ...base("n2", "2026-06-20T00:00:20.000Z", 3),
+          runId: r2,
+          type: "notification",
+          source: { kind: "monitor" },
+          outcome: "completed",
+          summary: "Monitor wake 2",
+        },
+        3,
+      ),
+      projected(
+        { ...command("2026-06-20T00:00:25.000Z"), id: TurnItemId.make("w2a"), runId: r2 },
+        4,
+      ),
+      projected(
+        {
+          ...assistantMessage("2026-06-20T00:00:30.000Z"),
+          id: TurnItemId.make("a2a"),
+          messageId: MessageId.make("msg-a2a"),
+          runId: r2,
+          text: "Pre-steer answer.",
+        },
+        5,
+      ),
+      projected(
+        {
+          ...userMessage("2026-06-20T00:00:35.000Z"),
+          id: TurnItemId.make("steer-1"),
+          messageId: MessageId.make("steer-1"),
+          runId: r2,
+          text: "Actually keep checking",
+          inputIntent: "steer",
+        },
+        6,
+      ),
+      projected(
+        { ...command("2026-06-20T00:00:40.000Z"), id: TurnItemId.make("w2b"), runId: r2 },
+        7,
+      ),
+      projected(
+        {
+          ...assistantMessage("2026-06-20T00:00:45.000Z"),
+          id: TurnItemId.make("a2b"),
+          messageId: MessageId.make("msg-a2b"),
+          runId: r2,
+          text: "Waiting on step 3.",
+        },
+        8,
+      ),
+      projected(
+        {
+          ...base("n3", "2026-06-20T00:00:50.000Z", 9),
+          runId: r3,
+          type: "notification",
+          source: { kind: "monitor" },
+          outcome: "completed",
+          summary: "Monitor wake 3",
+        },
+        9,
+      ),
+      projected(
+        {
+          ...assistantMessage("2026-06-20T00:00:55.000Z"),
+          id: TurnItemId.make("a3"),
+          messageId: MessageId.make("msg-a3"),
+          runId: r3,
+          text: "Post-steer final answer.",
+        },
+        10,
+      ),
+    ]);
+
+    const preSteerSpanId = RunId.make(`span:${r2}:steer:steer-1`);
+    const rows = deriveThreadFeedPresentation(feed, null, new Set([preSteerSpanId]));
+    const ids = rows.map((entry) => entry.id);
+    expect(ids).toContain(`run-fold:${r2}`);
+    expect(ids).toContain(`run-fold:span:${r3}`);
+    expect(ids).not.toContain(`run-fold:${r2}:steer:steer-1`);
+  });
+
+  it("uses the actual collapsed span key when jumping past an unhandled wake before a steer", () => {
+    const r1 = RunId.make("jump-run-1");
+    const r2 = RunId.make("jump-run-2");
+    const r3 = RunId.make("jump-run-3");
+    const feed = buildThreadFeed([
+      projected({ ...userMessage("2026-06-20T00:00:00.000Z"), runId: r1 }, 0),
+      projected(
+        {
+          ...assistantMessage("2026-06-20T00:00:04.000Z"),
+          id: TurnItemId.make("mid-1"),
+          messageId: MessageId.make("msg-mid-1"),
+          runId: r1,
+          text: "Intermediate finding.",
+        },
+        1,
+      ),
+      projected(
+        { ...command("2026-06-20T00:00:06.000Z"), id: TurnItemId.make("w1"), runId: r1 },
+        2,
+      ),
+      projected(
+        {
+          ...assistantMessage("2026-06-20T00:00:10.000Z"),
+          id: TurnItemId.make("a1"),
+          messageId: MessageId.make("msg-a1"),
+          runId: r1,
+          text: "Waiting on worker.",
+        },
+        3,
+      ),
+      projected(
+        {
+          ...base("n2", "2026-06-20T00:00:20.000Z", 4),
+          runId: r2,
+          type: "notification",
+          source: { kind: "monitor" },
+          outcome: "completed",
+          summary: "Monitor wake 2",
+        },
+        4,
+      ),
+      projected(
+        {
+          ...assistantMessage("2026-06-20T00:00:30.000Z"),
+          id: TurnItemId.make("a2"),
+          messageId: MessageId.make("msg-a2"),
+          runId: r2,
+          text: "Pre-steer answer.",
+        },
+        5,
+      ),
+      projected(
+        {
+          ...base("n3-unhandled", "2026-06-20T00:00:32.000Z", 6),
+          runId: r3,
+          type: "notification",
+          source: { kind: "monitor" },
+          outcome: "completed",
+          summary: "Unhandled wake before steer",
+        },
+        6,
+      ),
+      projected(
+        {
+          ...userMessage("2026-06-20T00:00:35.000Z"),
+          id: TurnItemId.make("steer-1"),
+          messageId: MessageId.make("steer-1"),
+          runId: r2,
+          text: "Change direction",
+          inputIntent: "steer",
+        },
+        7,
+      ),
+      projected(
+        {
+          ...assistantMessage("2026-06-20T00:00:45.000Z"),
+          id: TurnItemId.make("a2b"),
+          messageId: MessageId.make("msg-a2b"),
+          runId: r2,
+          text: "Post-steer answer.",
+        },
+        8,
+      ),
+    ]);
+
+    const collapsed = deriveThreadFeedPresentation(feed, null, new Set());
+    const expectedSpanKey = RunId.make(`span:${r2}:steer:steer-1`);
+    expect(messageFoldRunId(feed, "msg-mid-1", collapsed)).toBe(expectedSpanKey);
+    const spanExpanded = deriveThreadFeedPresentation(feed, null, new Set([expectedSpanKey]));
+    expect(messageFoldRunId(feed, "msg-mid-1", spanExpanded)).toBe(r1);
+  });
+
+  it("keeps a no-phase report visible when trailing commentary closes a span, and keeps cached row hidden IDs immutable", () => {
+    const r1 = RunId.make("commentary-r1");
+    const r2 = RunId.make("commentary-r2");
+    const baseItems = [
+      projected({ ...userMessage("2026-06-20T00:00:00.000Z"), runId: r1 }, 0),
+      projected(
+        {
+          ...assistantMessage("2026-06-20T00:00:10.000Z"),
+          id: TurnItemId.make("a1"),
+          messageId: MessageId.make("msg-a1"),
+          runId: r1,
+          text: "Waiting on worker.",
+        },
+        1,
+      ),
+      projected(
+        {
+          ...base("n2", "2026-06-20T00:00:20.000Z", 2),
+          runId: r2,
+          type: "notification",
+          source: { kind: "monitor" },
+          outcome: "completed",
+          summary: "Worker done",
+        },
+        2,
+      ),
+      projected(
+        {
+          ...assistantMessage("2026-06-20T00:00:30.000Z"),
+          id: TurnItemId.make("report-2"),
+          messageId: MessageId.make("msg-report-2"),
+          runId: r2,
+          text: "Short no-phase report.",
+        },
+        3,
+      ),
+      projected(
+        {
+          ...assistantMessage("2026-06-20T00:00:35.000Z"),
+          id: TurnItemId.make("commentary-2"),
+          messageId: MessageId.make("msg-commentary-2"),
+          runId: r2,
+          phase: "commentary",
+          text: "Cleaning up background resources.",
+        },
+        4,
+      ),
+    ];
+    const feed1 = buildThreadFeed(baseItems);
+    const collapsed1 = deriveThreadFeedPresentation(feed1, null, new Set());
+    expect(collapsed1.map((entry) => entry.id)).toEqual([
+      "message-user",
+      `run-fold:span:${r2}`,
+      "msg-report-2",
+    ]);
+
+    // Replacing a hidden message in a newer presentation sharing the same anchor must not
+    // overwrite the earlier presentation's fold row hidden-ID lookup.
+    const withMid = (midId: string, msgId: string) => [
+      ...baseItems.slice(0, 2),
+      projected(
+        {
+          ...assistantMessage("2026-06-20T00:00:15.000Z"),
+          id: TurnItemId.make(midId),
+          messageId: MessageId.make(msgId),
+          runId: r1,
+          text: "Still waiting.",
+        },
+        2,
+      ),
+      ...baseItems.slice(2).map((item, idx) => ({ ...item, position: idx + 3 })),
+    ];
+    const feedOld = buildThreadFeed(withMid("mid-old", "msg-mid-old"));
+    const collapsedOld = deriveThreadFeedPresentation(feedOld, null, new Set());
+    const feedNew = [
+      feedOld[0]!,
+      feedOld[1]!,
+      ...buildThreadFeed(withMid("mid-new", "msg-mid-new")).slice(2),
+    ];
+    const collapsedNew = deriveThreadFeedPresentation(feedNew, null, new Set());
+    expect(collapsedNew[1]).not.toBe(collapsedOld[1]);
+    expect(messageFoldRunId(feedOld, "msg-mid-old", collapsedOld)).toBe(RunId.make(`span:${r2}`));
+    expect(messageFoldRunId(feedNew, "msg-mid-new", collapsedNew)).toBe(RunId.make(`span:${r2}`));
+  });
+
+  it("keeps post-stop-hook tool work folded when a command notice splits a continuing run out of a closed span", () => {
+    const r1 = RunId.make("hook-run-1");
+    const r2 = RunId.make("hook-run-2");
+    const feed = buildThreadFeed([
+      projected({ ...userMessage("2026-06-20T00:00:00.000Z"), runId: r1 }, 0),
+      projected(
+        {
+          ...assistantMessage("2026-06-20T00:00:10.000Z"),
+          id: TurnItemId.make("a1"),
+          messageId: MessageId.make("msg-a1"),
+          runId: r1,
+          text: "Waiting on worker.",
+        },
+        1,
+      ),
+      projected(
+        {
+          ...base("n2", "2026-06-20T00:00:20.000Z", 2),
+          runId: r2,
+          type: "notification",
+          source: { kind: "monitor" },
+          outcome: "completed",
+          summary: "Worker finished",
+        },
+        2,
+      ),
+      projected(
+        { ...command("2026-06-20T00:00:25.000Z"), id: TurnItemId.make("w2a"), runId: r2 },
+        3,
+      ),
+      projected(
+        {
+          ...assistantMessage("2026-06-20T00:00:30.000Z"),
+          id: TurnItemId.make("a2a"),
+          messageId: MessageId.make("msg-a2a"),
+          runId: r2,
+          text: "Pre-hook summary.",
+        },
+        4,
+      ),
+      projected(
+        {
+          ...base("stop-hook", "2026-06-20T00:00:35.000Z", 5),
+          runId: r2,
+          type: "notification",
+          source: { kind: "command" },
+          outcome: "completed",
+          summary: "Stop hook requested follow-up",
+        },
+        5,
+      ),
+      projected(
+        { ...command("2026-06-20T00:00:40.000Z"), id: TurnItemId.make("w2b"), runId: r2 },
+        6,
+      ),
+      projected(
+        {
+          ...assistantMessage("2026-06-20T00:00:45.000Z"),
+          id: TurnItemId.make("a2b"),
+          messageId: MessageId.make("msg-a2b"),
+          runId: r2,
+          text: "Post-hook reply.",
+        },
+        7,
+      ),
+    ]);
+
+    const collapsed = deriveThreadFeedPresentation(feed, null, new Set());
+    expect(collapsed.map((entry) => entry.id)).toEqual([
+      "message-user",
+      `run-fold:span:${r2}`,
+      "msg-a2a",
+      "local:thread-1:stop-hook",
+      `run-fold:${r2}`,
+      "msg-a2b",
+    ]);
+
+    const expandedPostHook = deriveThreadFeedPresentation(feed, null, new Set([r2]));
+    expect(expandedPostHook.map((entry) => entry.id)).toEqual([
+      "message-user",
+      `run-fold:span:${r2}`,
+      "msg-a2a",
+      "local:thread-1:stop-hook",
+      `run-fold:${r2}`,
+      "work-toggle:work-group:local:thread-1:w2b",
+      "msg-a2b",
+    ]);
+  });
+
+  it("includes trailing tool completion time and latestRun.completedAt in span fold duration", () => {
+    const r1 = RunId.make("dur-run-1");
+    const r2 = RunId.make("dur-run-2");
+    const feed = buildThreadFeed([
+      projected({ ...userMessage("2026-06-20T00:00:00.000Z"), runId: r1 }, 0),
+      projected(
+        {
+          ...assistantMessage("2026-06-20T00:00:10.000Z"),
+          id: TurnItemId.make("a1"),
+          messageId: MessageId.make("msg-a1"),
+          runId: r1,
+          text: "Running background check.",
+        },
+        1,
+      ),
+      projected(
+        {
+          ...base("n2", "2026-06-20T00:00:20.000Z", 2),
+          runId: r2,
+          type: "notification",
+          source: { kind: "monitor" },
+          outcome: "completed",
+          summary: "Check wake",
+        },
+        2,
+      ),
+      projected(
+        {
+          ...command("2026-06-20T00:00:25.000Z"),
+          id: TurnItemId.make("long-tool"),
+          runId: r2,
+          completedAt: DateTime.makeUnsafe("2026-06-20T00:01:10.000Z"),
+        },
+        3,
+      ),
+    ]);
+
+    const fromTool = deriveThreadFeedPresentation(feed, null, new Set());
+    expect(fromTool[1]).toMatchObject({
+      type: "run-fold",
+      runId: RunId.make(`span:${r2}`),
+      label: "Worked for 1m 10s · 2 steps",
+    });
+
+    const fromLatestRun = deriveThreadFeedPresentation(
+      feed,
+      {
+        runId: r2,
+        status: "completed",
+        startedAt: "2026-06-20T00:00:20.000Z",
+        completedAt: "2026-06-20T00:01:25.000Z",
+      },
+      new Set(),
+    );
+    expect(fromLatestRun[1]).toMatchObject({
+      type: "run-fold",
+      runId: RunId.make(`span:${r2}`),
+      label: "Worked for 1m 25s · 2 steps",
+    });
+  });
+
   it("splits a settled turn's work fold at a steer", () => {
     const steer = {
       ...userMessage("2026-06-20T00:00:04.000Z"),

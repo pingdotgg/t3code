@@ -22802,5 +22802,35 @@
         "other": ["Versucht, MCP-Server ", ["count"], "-mal zu prüfen"]
       }
     ]
+  ],
+  "15d953ca7b8f98ab": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " früherer Schritt"],
+        "other": [["count"], " frühere Schritte"]
+      }
+    ]
+  ],
+  "50e9f44e38679658": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["duration"], " gearbeitet · ", ["count"], " Schritt"],
+        "other": [["duration"], " gearbeitet · ", ["count"], " Schritte"]
+      }
+    ]
+  ],
+  "c134bbfab03e98bd": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Gearbeitet · ", ["count"], " Schritt"],
+        "other": ["Gearbeitet · ", ["count"], " Schritte"]
+      }
+    ]
   ]
 }

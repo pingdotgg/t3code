@@ -1,10 +1,17 @@
 import * as DateTime from "effect/DateTime";
 import { msg, plural, part } from "gt-react";
 import {
-  selectRetainedTurnFoldAssistantIds,
+  selectRetainedTurnFoldReplies,
   turnItemFoldReplyEntry,
+  type RetainedTurnFoldReplies,
   type TurnFoldReplyEntry,
 } from "@t3tools/client-runtime/turn-fold-replies";
+import {
+  deriveResponseSpanFolds,
+  notificationBreaksResponseSpan,
+  type ResponseSpanFold,
+  type SpanFoldEntryInput,
+} from "@t3tools/client-runtime/turn-fold-spans";
 import {
   worktreeSetupAgentStarted,
   worktreeSetupSettledTurn,
@@ -1251,9 +1258,9 @@ function turnGroupIsStreaming(group: TurnGroup): boolean {
  * Replies the shared fold rules keep visible in settled turns. Pass the entries
  * before tool visibility filtering: hidden tools still count as work.
  */
-function deriveFoldRetainedAssistantEntryIds(
+function deriveFoldRetainedAssistantReplies(
   timelineEntries: ReadonlyArray<TimelineEntry>,
-): ReadonlySet<string> {
+): RetainedTurnFoldReplies {
   // Cards and events that never fold are still work in the response they sit in.
   const { groupsByRunId } = groupTimelineEntriesByTurn(
     timelineEntries,
@@ -1261,7 +1268,8 @@ function deriveFoldRetainedAssistantEntryIds(
       timelineEntryFoldRunId(entry, runlessKey) ??
       (entry.kind === "work" || entry.kind === "message" ? null : responseKey),
   );
-  const retained = new Set<string>();
+  const all = new Set<string>();
+  const questionContext = new Set<string>();
   for (const group of groupsByRunId.values()) {
     if (turnGroupIsStreaming(group)) continue;
     const steerIndexes = new Set(group.steerSegments.map((segment) => segment.startIndex));
@@ -1272,9 +1280,186 @@ function deriveFoldRetainedAssistantEntryIds(
       const reply = entry === undefined ? null : timelineEntryToTurnFoldReplyEntry(entry);
       if (reply !== null) replies.push(reply);
     }
-    for (const id of selectRetainedTurnFoldAssistantIds(replies)) retained.add(id);
+    const retained = selectRetainedTurnFoldReplies(replies);
+    for (const id of retained.all) all.add(id);
+    for (const id of retained.questionContext) questionContext.add(id);
   }
-  return retained;
+  return { all, questionContext };
+}
+
+function timelineEntrySpanRunId(entry: TimelineEntry, runlessKey: RunId | null): RunId | null {
+  if (entry.kind === "work" && entry.entry.itemType === "system_notice") return null;
+  if (entry.kind === "message") return entry.message.runId ?? runlessKey;
+  if (entry.kind === "work") return entry.entry.runId ?? runlessKey;
+  if (entry.kind === "event") return entry.projectedItem.item.runId ?? runlessKey;
+  if (entry.kind === "proposed-plan") return entry.proposedPlan.runId ?? runlessKey;
+  return entry.runId ?? runlessKey;
+}
+
+function deriveTimelineSpanFolds(input: {
+  timelineEntries: ReadonlyArray<TimelineEntry>;
+  latestRun: TimelineLatestRun | null;
+  unfoldedRunIds: ReadonlySet<RunId>;
+  failedRunIds: ReadonlySet<RunId>;
+  runlessWorkActive: boolean;
+  threadHasLiveRun: boolean;
+  liveSubagentEntryIds: ReadonlySet<string>;
+  pendingApprovalRequestIds?: ReadonlySet<RuntimeRequestId> | undefined;
+  foldRetained: RetainedTurnFoldReplies;
+  resolve: MessageResolver;
+}): ReadonlyMap<string, ResponseSpanFold> {
+  const promptIndexByRunId = new Map<RunId, number>();
+  const interruptedRunIds = new Set<RunId>();
+  const runlessFailedKeys = new Set<RunId>();
+  let scanRunlessKey: RunId | null = null;
+  for (const [index, entry] of input.timelineEntries.entries()) {
+    if (timelineEntryStartsResponse(entry)) {
+      const runId = responseBoundaryRunId(entry);
+      if (runId !== null && !promptIndexByRunId.has(runId)) promptIndexByRunId.set(runId, index);
+      scanRunlessKey = runId == null ? RunId.make(`runless:${entry.id}`) : null;
+    }
+    if (
+      entry.kind === "event" &&
+      entry.projectedItem.item.runId !== null &&
+      (entry.projectedItem.item.type === "run_interrupt_request" ||
+        entry.projectedItem.item.type === "run_interrupt_result")
+    ) {
+      interruptedRunIds.add(entry.projectedItem.item.runId);
+    }
+    if (scanRunlessKey !== null && timelineEntryFailedItem(entry) !== null) {
+      runlessFailedKeys.add(scanRunlessKey);
+    }
+  }
+
+  let runlessKey: RunId | null = null;
+  let responseKey: RunId | null = null;
+  const spanEntries: SpanFoldEntryInput[] = [];
+  for (const [index, entry] of input.timelineEntries.entries()) {
+    if (timelineEntryStartsResponse(entry)) {
+      const boundaryRunId = responseBoundaryRunId(entry);
+      runlessKey = boundaryRunId == null ? RunId.make(`runless:${entry.id}`) : null;
+      responseKey = boundaryRunId ?? runlessKey;
+    }
+    if (entry.kind === "message" && entry.message.role === "user") {
+      spanEntries.push({
+        id: entry.id,
+        runId: entry.message.runId ?? null,
+        createdAt: entry.createdAt,
+        endedAt: entry.message.updatedAt,
+        kind: timelineEntryIsSteer(entry) ? "steer" : "prompt",
+      });
+      continue;
+    }
+    const ownRunId = timelineEntrySpanRunId(entry, runlessKey);
+    const runId =
+      responseKey !== null && ownRunId !== null && (promptIndexByRunId.get(ownRunId) ?? -1) > index
+        ? responseKey
+        : ownRunId;
+    const isFailedRun =
+      runId !== null && (input.failedRunIds.has(runId) || runlessFailedKeys.has(runId));
+    const isUnfoldableRun =
+      runId !== null &&
+      (input.unfoldedRunIds.has(runId) ||
+        (interruptedRunIds.has(runId) &&
+          (input.latestRun === null || input.latestRun.runId === runId)) ||
+        (input.runlessWorkActive && runId === runlessKey));
+    const itemCompletedAt =
+      entry.kind === "work" && entry.entry.projectedItem?.item.completedAt != null
+        ? DateTime.formatIso(entry.entry.projectedItem.item.completedAt)
+        : null;
+    const runCompletedAt =
+      runId !== null && input.latestRun?.runId === runId ? input.latestRun.completedAt : null;
+    const baseEndedAt = timelineEntryEnd(entry);
+    const endedAt =
+      maxIsoTimestamp(maxIsoTimestamp(baseEndedAt, itemCompletedAt), runCompletedAt) ?? baseEndedAt;
+
+    if (entry.kind === "work" && entry.entry.itemType === "notification") {
+      const item = entry.entry.projectedItem?.item ?? entry.entry.structuredPayload;
+      const breaks = item?.type === "notification" && notificationBreaksResponseSpan(item);
+      spanEntries.push({
+        id: entry.id,
+        runId,
+        createdAt: entry.createdAt,
+        endedAt,
+        kind: breaks ? "break-wake" : "wake",
+        runUnfoldable: isUnfoldableRun,
+        runFailed: isFailedRun,
+      });
+      continue;
+    }
+
+    if (entry.kind === "message" && entry.message.role === "assistant") {
+      spanEntries.push({
+        id: entry.id,
+        runId,
+        createdAt: entry.createdAt,
+        endedAt,
+        kind: "assistant",
+        assistant: {
+          text: entry.message.text,
+          phase:
+            entry.projectedItem?.item.type === "assistant_message"
+              ? entry.projectedItem.item.phase
+              : undefined,
+          hasAttachments: (entry.message.attachments?.length ?? 0) > 0,
+          streaming: entry.message.streaming,
+          retainedWithinRun: input.foldRetained.all.has(entry.id),
+          questionContext: input.foldRetained.questionContext.has(entry.id),
+        },
+        runUnfoldable: isUnfoldableRun,
+        runFailed: isFailedRun,
+      });
+      continue;
+    }
+
+    if (timelineEntryIsCompaction(entry)) {
+      spanEntries.push({
+        id: entry.id,
+        runId,
+        createdAt: entry.createdAt,
+        endedAt,
+        kind: "compaction",
+        runUnfoldable: isUnfoldableRun,
+        runFailed: isFailedRun,
+      });
+      continue;
+    }
+
+    const workItem = entry.kind === "work" ? entry.entry.projectedItem?.item : undefined;
+    const isPinned =
+      entry.kind === "proposed-plan" ||
+      entry.kind === "html-render" ||
+      entry.kind === "sent-message" ||
+      entry.kind === "mcp-app" ||
+      (entry.kind === "event" &&
+        (timelineEntryIsPersistentResourceCard(entry) ||
+          input.liveSubagentEntryIds.has(entry.id) ||
+          entry.projectedItem.item.type === "handoff")) ||
+      (entry.kind === "work" &&
+        (entry.entry.itemType === "system_notice" ||
+          entry.entry.questionAnswer !== undefined ||
+          (workItem?.type === "approval_request" &&
+            input.pendingApprovalRequestIds?.has(workItem.requestId) === true) ||
+          entry.entry.tone === "error" ||
+          entry.entry.sourceActivityKind === "runtime.error" ||
+          (entry.entry.itemType === "error" && entry.entry.toolLifecycleStatus !== "completed")));
+
+    spanEntries.push({
+      id: entry.id,
+      runId,
+      createdAt: entry.createdAt,
+      endedAt,
+      kind: isPinned ? "pinned" : "other",
+      runUnfoldable: isUnfoldableRun,
+      runFailed: isFailedRun,
+    });
+  }
+
+  return deriveResponseSpanFolds({
+    entries: spanEntries,
+    threadHasLiveRun: input.threadHasLiveRun,
+    resolve: input.resolve,
+  });
 }
 
 function deriveTurnFolds(input: {
@@ -1680,25 +1865,57 @@ function timelineRowEntries(
   let shown = entries;
   if (visibility === "zen") {
     const answering = input.isWorking && input.latestRun?.turnEnded !== true;
-    const answeringRunId = answering
-      ? deriveUnsettledRunId(input.latestRun ?? null, input.runningRunId ?? null)
-      : null;
+    const unsettledRunId = deriveUnsettledRunId(
+      input.latestRun ?? null,
+      input.runningRunId ?? null,
+    );
+    const answeringRunId = answering ? unsettledRunId : null;
     const answeringFrom = answering ? lastResponseBoundaryIndex(entries) + 1 : entries.length;
     const terminalIds = deriveTerminalAssistantMessageIds(entries);
     const steerAnswerIds = deriveInFlightSteerAnswerIds(entries);
     const retainedReplyIds = retainedAssistantReplyEntryIds(entries);
-    const foldRetainedIds = deriveFoldRetainedAssistantEntryIds(entries);
+    const foldRetained = deriveFoldRetainedAssistantReplies(entries);
+    const failedRunIds = failedTimelineRunIds(entries, input.latestRun ?? null);
+    const activeVisualResponseRunIds = deriveActiveVisualResponseRunIds({
+      timelineEntries: entries,
+      unsettledRunId,
+      isWorking: input.isWorking,
+    });
+    const spanFolds = deriveTimelineSpanFolds({
+      timelineEntries: entries,
+      latestRun: input.latestRun ?? null,
+      unfoldedRunIds: activeVisualResponseRunIds,
+      failedRunIds,
+      runlessWorkActive: false,
+      threadHasLiveRun: input.isWorking && unsettledRunId !== null,
+      liveSubagentEntryIds: liveSubagentCardEntryIds(entries),
+      pendingApprovalRequestIds: input.pendingApprovalRequestIds,
+      foldRetained,
+      resolve: m,
+    });
+    const spanHiddenEntryIds = new Set<string>();
+    const spanVisibleEntryIds = new Set<string>();
+    for (const fold of spanFolds.values()) {
+      for (const entryId of fold.hiddenEntryIds) spanHiddenEntryIds.add(entryId);
+      if (fold.answerEntryId !== null) spanVisibleEntryIds.add(fold.answerEntryId);
+      for (const entryId of fold.retainedEntryIds) spanVisibleEntryIds.add(entryId);
+    }
     shown = entries.filter((entry, index) => {
       if (entry.kind !== "message") {
-        return workShownAsFinalAnswerOnly(entry, input.pendingApprovalRequestIds);
+        return (
+          !spanHiddenEntryIds.has(entry.id) &&
+          workShownAsFinalAnswerOnly(entry, input.pendingApprovalRequestIds)
+        );
       }
       const { message } = entry;
+      if (message.role !== "assistant") return true;
+      if (message.id === input.revealedMessageId || steerAnswerIds.has(message.id)) return true;
+      if (spanHiddenEntryIds.has(entry.id)) return false;
       return (
-        message.role !== "assistant" ||
-        message.id === input.revealedMessageId ||
-        steerAnswerIds.has(message.id) ||
         retainedReplyIds.has(entry.id) ||
-        ((terminalIds.has(message.id) || foldRetainedIds.has(entry.id)) &&
+        ((terminalIds.has(message.id) ||
+          foldRetained.all.has(entry.id) ||
+          spanVisibleEntryIds.has(entry.id)) &&
           index < answeringFrom &&
           (answeringRunId === null || message.runId !== answeringRunId))
       );
@@ -1723,8 +1940,13 @@ function deriveTimelineTurnFolds(
     | "toolCallVisibility"
     | "revealedMessageId"
   >,
-) {
-  if (input.toolCallVisibility === "zen") return new Map<string, TurnFold>();
+): {
+  readonly runFolds: ReadonlyMap<string, TurnFold>;
+  readonly spanFolds: ReadonlyMap<string, ResponseSpanFold>;
+} {
+  if (input.toolCallVisibility === "zen") {
+    return { runFolds: new Map(), spanFolds: new Map() };
+  }
   const timelineEntries = timelineRowEntries(input);
   const unsettledRunId = deriveUnsettledRunId(input.latestRun ?? null, input.runningRunId ?? null);
   const failedRunIds = failedTimelineRunIds(timelineEntries, input.latestRun ?? null);
@@ -1733,19 +1955,40 @@ function deriveTimelineTurnFolds(
     unsettledRunId,
     isWorking: input.isWorking,
   });
-  return deriveTurnFolds({
+  const liveSubagentEntryIds = liveSubagentCardEntryIds(timelineEntries);
+  const foldRetained = deriveFoldRetainedAssistantReplies(input.timelineEntries);
+  const runlessWorkActive = input.isWorking && input.runlessWorkActive === true;
+  const spanFolds = deriveTimelineSpanFolds({
+    timelineEntries,
+    latestRun: input.latestRun ?? null,
+    unfoldedRunIds: activeVisualResponseRunIds,
+    failedRunIds,
+    runlessWorkActive,
+    threadHasLiveRun: input.isWorking && (unsettledRunId !== null || runlessWorkActive),
+    liveSubagentEntryIds,
+    foldRetained,
+    resolve: m,
+  });
+  const spanVisibleEntryIds = new Set<string>();
+  for (const fold of spanFolds.values()) {
+    if (fold.answerEntryId !== null) spanVisibleEntryIds.add(fold.answerEntryId);
+    for (const entryId of fold.retainedEntryIds) spanVisibleEntryIds.add(entryId);
+  }
+  const runFolds = deriveTurnFolds({
     timelineEntries,
     terminalAssistantMessageIds: deriveTerminalAssistantMessageIds(timelineEntries),
     latestRun: input.latestRun ?? null,
     unfoldedRunIds: new Set([...activeVisualResponseRunIds, ...failedRunIds]),
-    runlessWorkActive: input.isWorking && input.runlessWorkActive === true,
-    liveSubagentEntryIds: liveSubagentCardEntryIds(timelineEntries),
+    runlessWorkActive,
+    liveSubagentEntryIds,
     retainedAssistantReplyEntryIds: new Set([
       ...retainedAssistantReplyEntryIds(timelineEntries),
-      ...deriveFoldRetainedAssistantEntryIds(input.timelineEntries),
+      ...foldRetained.all,
+      ...spanVisibleEntryIds,
     ]),
     resolve: m,
   });
+  return { runFolds, spanFolds };
 }
 
 export function deriveMessagesTimelineRows(
@@ -1824,6 +2067,30 @@ export function deriveMessagesTimelineRows(
     isWorking: input.isWorking,
   });
   const runlessWorkActive = input.isWorking && input.runlessWorkActive === true;
+  const foldRetained =
+    input.toolCallVisibility === "zen"
+      ? { all: new Set<string>(), questionContext: new Set<string>() }
+      : deriveFoldRetainedAssistantReplies(input.timelineEntries);
+  const spanFoldsByAnchorEntryId =
+    input.toolCallVisibility === "zen"
+      ? new Map<string, ResponseSpanFold>()
+      : deriveTimelineSpanFolds({
+          timelineEntries,
+          latestRun: input.latestRun ?? null,
+          unfoldedRunIds: activeVisualResponseRunIds,
+          failedRunIds,
+          runlessWorkActive,
+          threadHasLiveRun: input.isWorking && (unsettledRunId !== null || runlessWorkActive),
+          liveSubagentEntryIds,
+          pendingApprovalRequestIds: input.pendingApprovalRequestIds,
+          foldRetained,
+          resolve,
+        });
+  const spanVisibleEntryIds = new Set<string>();
+  for (const spanFold of spanFoldsByAnchorEntryId.values()) {
+    if (spanFold.answerEntryId !== null) spanVisibleEntryIds.add(spanFold.answerEntryId);
+    for (const entryId of spanFold.retainedEntryIds) spanVisibleEntryIds.add(entryId);
+  }
   const foldsByAnchorEntryId =
     input.toolCallVisibility === "zen"
       ? new Map<string, TurnFold>()
@@ -1836,20 +2103,56 @@ export function deriveMessagesTimelineRows(
           liveSubagentEntryIds,
           retainedAssistantReplyEntryIds: new Set([
             ...retainedAssistantReplyIds,
-            ...deriveFoldRetainedAssistantEntryIds(input.timelineEntries),
+            ...foldRetained.all,
+            ...spanVisibleEntryIds,
           ]),
           resolve,
         });
   const timelineEntryById = new Map(timelineEntries.map((entry) => [entry.id, entry]));
   const collapsedEntryIds = new Set<string>();
   const collapsedFoldMemberIds = new Set<string>();
+  const spanCollapsedEntryIds = new Set<string>();
+  const spanCollapsedMemberIds = new Set<string>();
+  for (const spanFold of spanFoldsByAnchorEntryId.values()) {
+    if (!input.expandedRunIds?.has(spanFold.runId)) {
+      for (const entryId of spanFold.hiddenEntryIds) {
+        collapsedEntryIds.add(entryId);
+        spanCollapsedEntryIds.add(entryId);
+      }
+      for (const entryId of spanFold.entryIds) {
+        collapsedFoldMemberIds.add(entryId);
+        spanCollapsedMemberIds.add(entryId);
+      }
+    }
+  }
+  const outsideSpanFoldsByAnchorId = new Map<string, TurnFold>();
   for (const fold of foldsByAnchorEntryId.values()) {
+    if (!spanCollapsedMemberIds.has(fold.anchorEntryId)) {
+      if (!input.expandedRunIds?.has(fold.runId)) {
+        for (const entryId of fold.hiddenEntryIds) {
+          collapsedEntryIds.add(entryId);
+        }
+        for (const entryId of fold.entryIds) {
+          collapsedFoldMemberIds.add(entryId);
+        }
+      }
+      continue;
+    }
+    let outsideAnchorId: string | null = null;
+    for (const entryId of fold.hiddenEntryIds) {
+      if (!spanCollapsedMemberIds.has(entryId)) {
+        outsideAnchorId = entryId;
+        break;
+      }
+    }
+    if (outsideAnchorId === null) continue;
+    outsideSpanFoldsByAnchorId.set(outsideAnchorId, fold);
     if (!input.expandedRunIds?.has(fold.runId)) {
       for (const entryId of fold.hiddenEntryIds) {
-        collapsedEntryIds.add(entryId);
+        if (!spanCollapsedMemberIds.has(entryId)) collapsedEntryIds.add(entryId);
       }
       for (const entryId of fold.entryIds) {
-        collapsedFoldMemberIds.add(entryId);
+        if (!spanCollapsedMemberIds.has(entryId)) collapsedFoldMemberIds.add(entryId);
       }
     }
   }
@@ -1865,6 +2168,7 @@ export function deriveMessagesTimelineRows(
     for (const entry of timelineEntries) {
       if (entry.kind === "work" && isPendingApproval(entry.entry)) {
         collapsedEntryIds.delete(entry.id);
+        spanCollapsedEntryIds.delete(entry.id);
         collapsedSupersededEntryIds.delete(entry.id);
       }
     }
@@ -2076,13 +2380,18 @@ export function deriveMessagesTimelineRows(
     );
   };
 
+  const workingDeferredPastCollapsedSpan =
+    input.isWorking &&
+    activeTurnHeaderIndex < timelineEntries.length &&
+    spanCollapsedEntryIds.has(timelineEntries[activeTurnHeaderIndex]!.id);
+
   for (let index = 0; index < timelineEntries.length; index += 1) {
     const timelineEntry = timelineEntries[index];
     if (!timelineEntry) {
       continue;
     }
 
-    if (input.isWorking && index === activeTurnHeaderIndex) {
+    if (input.isWorking && !workingDeferredPastCollapsedSpan && index === activeTurnHeaderIndex) {
       appendWorkingRow();
     }
 
@@ -2090,7 +2399,30 @@ export function deriveMessagesTimelineRows(
       appendActiveWorkRows();
     }
 
-    const turnFold = foldsByAnchorEntryId.get(timelineEntry.id);
+    const spanFold = spanFoldsByAnchorEntryId.get(timelineEntry.id);
+    if (spanFold) {
+      const expanded = input.expandedRunIds?.has(spanFold.runId) ?? false;
+      const lastHiddenId = [...spanFold.hiddenEntryIds].at(-1);
+      nextRows.push({
+        kind: "turn-fold",
+        id: `turn-fold:${spanFold.runId}`,
+        createdAt: spanFold.createdAt,
+        historyEndOrdinal: expanded
+          ? timelineEntryHistoryOrdinal(timelineEntry)
+          : lastHiddenId === undefined
+            ? undefined
+            : timelineEntryHistoryOrdinal(timelineEntryById.get(lastHiddenId)),
+        runId: spanFold.runId,
+        label: spanFold.label,
+        expanded,
+      });
+    }
+
+    const turnFold =
+      outsideSpanFoldsByAnchorId.get(timelineEntry.id) ??
+      (spanCollapsedMemberIds.has(timelineEntry.id)
+        ? undefined
+        : foldsByAnchorEntryId.get(timelineEntry.id));
     if (turnFold) {
       const expanded = input.expandedRunIds?.has(turnFold.runId) ?? false;
       const deferredWorkItemIds = [...turnFold.entryIds].flatMap((entryId) => {
@@ -2567,7 +2899,11 @@ export function deriveMessagesTimelineRows(
     latestTimelineEntry.message.role === "assistant" &&
     latestTimelineEntry.message.streaming;
   const hasWorkingRow = nextRows.some((row) => row.kind === "working");
-  if (input.isWorking && !hasWorkingRow && activeTurnHeaderIndex === timelineEntries.length) {
+  if (
+    input.isWorking &&
+    !hasWorkingRow &&
+    (activeTurnHeaderIndex === timelineEntries.length || workingDeferredPastCollapsedSpan)
+  ) {
     appendWorkingRow();
   }
   if (
@@ -2711,8 +3047,8 @@ interface MessagesTimelineRowsProjection {
 }
 
 /**
- * Runless (imported V1) turns and work after a steer fold under synthetic
- * keys, so the entry's own run id is not enough to open them.
+ * Runless (imported V1) turns, work after a steer, and multi-run wake spans fold
+ * under synthetic keys, and entries inside a run inside a span need both keys open.
  */
 export function timelineTurnFoldRunIdsByEntryId(
   input: Pick<
@@ -2725,10 +3061,22 @@ export function timelineTurnFoldRunIdsByEntryId(
     | "toolCallVisibility"
     | "revealedMessageId"
   >,
-): ReadonlyMap<string, RunId> {
-  const byEntryId = new Map<string, RunId>();
-  for (const fold of deriveTimelineTurnFolds(input).values()) {
-    for (const entryId of fold.hiddenEntryIds) byEntryId.set(entryId, fold.runId);
+): ReadonlyMap<string, ReadonlyArray<RunId>> {
+  const byEntryId = new Map<string, RunId[]>();
+  const add = (entryId: string, runId: RunId) => {
+    const existing = byEntryId.get(entryId);
+    if (existing === undefined) {
+      byEntryId.set(entryId, [runId]);
+    } else if (!existing.includes(runId)) {
+      existing.push(runId);
+    }
+  };
+  const { runFolds, spanFolds } = deriveTimelineTurnFolds(input);
+  for (const fold of spanFolds.values()) {
+    for (const entryId of fold.hiddenEntryIds) add(entryId, fold.runId);
+  }
+  for (const fold of runFolds.values()) {
+    for (const entryId of fold.hiddenEntryIds) add(entryId, fold.runId);
   }
   return byEntryId;
 }

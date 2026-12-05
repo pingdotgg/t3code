@@ -4187,3 +4187,51 @@ it("opens adjacent subagent previews without repeating the hover delay", async (
   await act(() => vi.advanceTimersByTime(1));
   expect(second.element()).toHaveAttribute("data-popup-open");
 });
+
+it("collapses multi-run wake chains under a two-level span fold and expands inner runs on demand", async () => {
+  const r1 = RunId.make("span-r1");
+  const r2 = RunId.make("span-r2");
+  const childThreadId = ThreadId.make("child-span-1");
+  await using screen = await renderTimeline([
+    message("Review and file PR", { role: "user", runId: r1 }, "span-u1"),
+    work("span-w1", { runId: r1, label: "Checked PR status", tone: "tool" }),
+    message("Waiting on worker.", { role: "assistant", runId: r1 }, "span-a1"),
+    work("span-wake-1", {
+      runId: r2,
+      label: "Worker review done",
+      tone: "info",
+      itemType: "notification",
+      projectedItem: v2Item("notification", {
+        id: "span-wake-1",
+        runId: r2,
+        source: { kind: "delegated_task", childThreadId, taskIds: [NodeId.make("task-span-1")] },
+        outcome: "completed",
+        summary: "Worker review done",
+      }),
+    }),
+    work("span-w2", { runId: r2, label: "Pushed follow-up commit", tone: "tool" }),
+    message("Ready to merge.", { role: "assistant", runId: r2 }, "span-a2"),
+  ]);
+
+  const spanButton = screen.getByRole("button", { name: /2 steps/ });
+  await expect.element(spanButton).toBeVisible();
+  await expect.element(screen.getByText("Ready to merge.")).toBeVisible();
+  expect(screen.text()).not.toContain("Waiting on worker.");
+  expect(screen.text()).not.toContain("Worker review done");
+  expect(screen.text()).not.toContain("Checked PR status");
+
+  await spanButton.click();
+  await expect.element(screen.getByText("Waiting on worker.")).toBeVisible();
+  await expect.element(screen.getByText("Worker review done")).toBeVisible();
+  expect(screen.text()).not.toContain("Checked PR status");
+
+  await screen
+    .getByRole("button", { name: /^Worked for \d+ms$/ })
+    .first()
+    .click();
+  await expect.element(screen.getByText("Checked PR status")).toBeVisible();
+
+  await spanButton.click();
+  await vi.waitFor(() => expect(screen.text()).not.toContain("Waiting on worker."));
+  await expect.element(screen.getByText("Ready to merge.")).toBeVisible();
+});

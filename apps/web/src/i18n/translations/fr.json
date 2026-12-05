@@ -22845,5 +22845,35 @@
         "other": ["Tentative de vérification des serveurs MCP ", ["count"], " fois"]
       }
     ]
+  ],
+  "15d953ca7b8f98ab": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " étape précédente"],
+        "other": [["count"], " étapes précédentes"]
+      }
+    ]
+  ],
+  "50e9f44e38679658": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["A travaillé pendant ", ["duration"], " · ", ["count"], " étape"],
+        "other": ["A travaillé pendant ", ["duration"], " · ", ["count"], " étapes"]
+      }
+    ]
+  ],
+  "c134bbfab03e98bd": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["A travaillé · ", ["count"], " étape"],
+        "other": ["A travaillé · ", ["count"], " étapes"]
+      }
+    ]
   ]
 }

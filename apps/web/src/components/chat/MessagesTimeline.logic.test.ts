@@ -2545,7 +2545,7 @@ describe("deriveMessagesTimelineRows", () => {
     ];
     const foldInput = { timelineEntries, latestRun: null, isWorking: false };
     const foldRunIds = timelineTurnFoldRunIdsByEntryId(foldInput);
-    const foldRunId = foldRunIds.get("imported-update") ?? null;
+    const foldRunId = foldRunIds.get("imported-update")?.[0] ?? null;
     expect(foldRunId).not.toBeNull();
     const foldRow = deriveMessagesTimelineRows({
       ...foldInput,
@@ -4746,7 +4746,7 @@ it.each([true, false])(
         streaming: false,
       },
     });
-    const rows = deriveMessagesTimelineRows({
+    const baseInput = {
       timelineEntries: [
         work("launch-tools", "initial", 1),
         answer("launched", "initial", 5),
@@ -4767,19 +4767,589 @@ it.each([true, false])(
       activeTurnStartedAt: time(40),
       turnDiffSummaries: [],
       supportsConversationRollback: false,
-    });
+    } as const;
+    const spanRunId = RunId.make(isWorking ? "span:wake-a" : "span:wake-b");
+    const rows = deriveMessagesTimelineRows(baseInput);
     const ids = rows.map((row) => row.id);
-    expect(ids).toContain("turn-fold:initial");
+    expect(ids).toContain(`turn-fold:${spanRunId}`);
     expect(ids).not.toContain("launch-tools");
-    expect(ids).toContain("turn-fold:wake-a");
-    expect(ids.indexOf("notification-a")).toBeLessThan(ids.indexOf("turn-fold:wake-a"));
-    expect(ids.indexOf("turn-fold:wake-a")).toBeLessThan(ids.indexOf("ack-a"));
+    expect(ids).not.toContain("turn-fold:initial");
+    if (isWorking) {
+      expect(rows.find((row) => row.id === `turn-fold:${spanRunId}`)).toMatchObject({
+        label: "2 earlier steps",
+        expanded: false,
+      });
+      expect(ids).toContain("ack-a");
+      expect(ids.indexOf("notification-b")).toBeLessThan(ids.indexOf("working-indicator-row"));
+      expect(rows.find((row) => row.id === "working-indicator-row")?.createdAt).toBe(time(40));
+    } else {
+      expect(ids).toEqual([`turn-fold:${spanRunId}`, "ack-b"]);
+    }
+
+    // Expanding the span fold reveals per-run folds still collapsed.
+    const expandedRows = deriveMessagesTimelineRows({
+      ...baseInput,
+      expandedRunIds: new Set([spanRunId]),
+    });
+    const expandedIds = expandedRows.map((row) => row.id);
+    expect(expandedIds).toContain("turn-fold:initial");
+    expect(expandedIds).not.toContain("launch-tools");
+    expect(expandedIds).toContain("turn-fold:wake-a");
+    expect(expandedIds.indexOf("notification-a")).toBeLessThan(
+      expandedIds.indexOf("turn-fold:wake-a"),
+    );
+    expect(expandedIds.indexOf("turn-fold:wake-a")).toBeLessThan(expandedIds.indexOf("ack-a"));
     const boundary = isWorking ? "working-indicator-row" : "turn-fold:wake-b";
-    expect(ids).toContain(boundary);
-    expect(ids.indexOf("notification-b")).toBeLessThan(ids.indexOf(boundary));
-    if (isWorking) expect(rows.find((row) => row.id === boundary)?.createdAt).toBe(time(40));
+    expect(expandedIds).toContain(boundary);
+    expect(expandedIds.indexOf("notification-b")).toBeLessThan(expandedIds.indexOf(boundary));
   },
 );
+
+it("collapses multi-run wake chains in normal and zen modes, exposes nested find keys, and breaks on command wakes", () => {
+  const at = (seconds: number) => new Date(Date.UTC(2026, 11, 2, 0, 0, seconds)).toISOString();
+  const r1 = RunId.make("run-1");
+  const r2 = RunId.make("run-2");
+  const r3 = RunId.make("run-3");
+  const userPrompt: TimelineEntry = {
+    kind: "message",
+    id: "user-1",
+    createdAt: at(0),
+    message: {
+      id: MessageId.make("user-1"),
+      role: "user",
+      text: "Review with Fable and file PR",
+      runId: r1,
+      createdAt: at(0),
+      updatedAt: at(0),
+      streaming: false,
+    },
+  };
+  const workItem = (id: string, runId: RunId, seconds: number): TimelineEntry => ({
+    kind: "work",
+    id,
+    createdAt: at(seconds),
+    entry: {
+      id,
+      runId,
+      createdAt: at(seconds),
+      label: id,
+      tone: "tool",
+      projectedItem: {
+        item: {
+          id,
+          type: "command_execution",
+          runId,
+          status: "completed",
+        },
+      } as never,
+    },
+  });
+  const notice = (
+    id: string,
+    runId: RunId,
+    seconds: number,
+    kind: "delegated_task" | "monitor" | "command" | "system",
+  ): TimelineEntry => ({
+    kind: "work",
+    id,
+    createdAt: at(seconds),
+    entry: {
+      id,
+      runId,
+      createdAt: at(seconds),
+      label: id,
+      tone: "info",
+      itemType: "notification",
+      structuredPayload: {
+        type: "notification",
+        source: kind === "delegated_task" ? { kind, taskIds: [] } : { kind },
+        outcome: "completed",
+        summary: id,
+      } as never,
+    },
+  });
+  const assistant = (id: string, runId: RunId, seconds: number, text: string): TimelineEntry => ({
+    kind: "message",
+    id,
+    createdAt: at(seconds),
+    message: {
+      id: MessageId.make(id),
+      role: "assistant",
+      text,
+      runId,
+      createdAt: at(seconds),
+      updatedAt: at(seconds),
+      streaming: false,
+    },
+  });
+
+  const entries: TimelineEntry[] = [
+    userPrompt,
+    workItem("tool-1", r1, 10),
+    assistant("park-1", r1, 30, "Waiting on Claude Fable 5.2."),
+    notice("wake-2", r2, 60, "delegated_task"),
+    workItem("tool-2", r2, 70),
+    assistant(
+      "final-2",
+      r2,
+      125,
+      "### Ready to merge\n\n- **PR:** #47146\n- **CI:** all 38/38 checks green.",
+    ),
+    notice("cmd-wake-3", r3, 7325, "command"),
+    assistant(
+      "timeout-3",
+      r3,
+      7330,
+      "The shared dev server stopped after hitting its 2-hour background limit. Both ports are free and the branch is unchanged.",
+    ),
+  ];
+
+  const collapsed = deriveMessagesTimelineRows({
+    timelineEntries: entries,
+    isWorking: false,
+    turnDiffSummaries: [],
+    supportsConversationRollback: false,
+  });
+  expect(collapsed.map((row) => row.id)).toEqual([
+    "user-1",
+    "turn-fold:span:run-2",
+    "final-2",
+    "cmd-wake-3",
+    "timeout-3",
+  ]);
+  expect(collapsed[1]).toMatchObject({
+    kind: "turn-fold",
+    runId: RunId.make("span:run-2"),
+    label: "Worked for 2m 5s · 2 steps",
+    expanded: false,
+  });
+  expect(
+    collapsed[1]?.kind === "turn-fold" ? collapsed[1].deferredWorkItemIds : null,
+  ).toBeUndefined();
+
+  const zen = deriveMessagesTimelineRows({
+    timelineEntries: entries,
+    isWorking: false,
+    turnDiffSummaries: [],
+    supportsConversationRollback: false,
+    toolCallVisibility: "zen",
+  });
+  expect(zen.map((row) => row.id)).toEqual(["user-1", "final-2", "cmd-wake-3", "timeout-3"]);
+
+  const foldKeys = timelineTurnFoldRunIdsByEntryId({
+    timelineEntries: entries,
+    latestRun: null,
+    isWorking: false,
+  });
+  expect(foldKeys.get("park-1")).toEqual([RunId.make("span:run-2")]);
+  expect(foldKeys.get("tool-1")).toEqual([RunId.make("span:run-2"), r1]);
+  expect(foldKeys.get("final-2")).toBeUndefined();
+});
+
+it("keeps a steer-split run's earlier inner toggle accessible while the later span stays closed", () => {
+  const r1 = RunId.make("steer-run-1");
+  const r2 = RunId.make("steer-run-2");
+  const r3 = RunId.make("steer-run-3");
+  const wake = (id: string, runId: RunId, createdAt: string): TimelineEntry => ({
+    id,
+    kind: "work",
+    createdAt,
+    entry: {
+      id,
+      runId,
+      createdAt,
+      label: "Worker finished",
+      tone: "info",
+      itemType: "notification",
+      structuredPayload: {
+        type: "notification",
+        source: { kind: "monitor" },
+      } as never,
+    },
+  });
+  const entries: TimelineEntry[] = [
+    {
+      id: "u1",
+      kind: "message",
+      createdAt: "2026-01-01T00:00:00Z",
+      message: {
+        id: MessageId.make("u1"),
+        role: "user",
+        text: "Run chain",
+        runId: r1,
+        createdAt: "2026-01-01T00:00:00Z",
+        updatedAt: "2026-01-01T00:00:00Z",
+        streaming: false,
+      },
+    },
+    {
+      id: "w1",
+      kind: "work",
+      createdAt: "2026-01-01T00:00:05Z",
+      entry: {
+        id: "w1",
+        runId: r1,
+        createdAt: "2026-01-01T00:00:05Z",
+        label: "Work 1",
+        tone: "tool",
+      },
+    },
+    {
+      id: "a1",
+      kind: "message",
+      createdAt: "2026-01-01T00:00:10Z",
+      message: {
+        id: MessageId.make("a1"),
+        role: "assistant",
+        text: "Waiting on step 2.",
+        runId: r1,
+        createdAt: "2026-01-01T00:00:10Z",
+        updatedAt: "2026-01-01T00:00:10Z",
+        streaming: false,
+      },
+    },
+    wake("n2", r2, "2026-01-01T00:00:20Z"),
+    {
+      id: "w2a",
+      kind: "work",
+      createdAt: "2026-01-01T00:00:25Z",
+      entry: {
+        id: "w2a",
+        runId: r2,
+        createdAt: "2026-01-01T00:00:25Z",
+        label: "Work 2a",
+        tone: "tool",
+      },
+    },
+    {
+      id: "a2a",
+      kind: "message",
+      createdAt: "2026-01-01T00:00:30Z",
+      message: {
+        id: MessageId.make("a2a"),
+        role: "assistant",
+        text: "Pre-steer answer.",
+        runId: r2,
+        createdAt: "2026-01-01T00:00:30Z",
+        updatedAt: "2026-01-01T00:00:30Z",
+        streaming: false,
+      },
+    },
+    {
+      id: "steer-1",
+      kind: "message",
+      createdAt: "2026-01-01T00:00:35Z",
+      message: {
+        id: MessageId.make("steer-1"),
+        role: "user",
+        text: "Actually keep checking",
+        runId: r2,
+        inputIntent: "steer",
+        createdAt: "2026-01-01T00:00:35Z",
+        updatedAt: "2026-01-01T00:00:35Z",
+        streaming: false,
+      },
+    },
+    {
+      id: "w2b",
+      kind: "work",
+      createdAt: "2026-01-01T00:00:40Z",
+      entry: {
+        id: "w2b",
+        runId: r2,
+        createdAt: "2026-01-01T00:00:40Z",
+        label: "Work 2b",
+        tone: "tool",
+      },
+    },
+    {
+      id: "a2b",
+      kind: "message",
+      createdAt: "2026-01-01T00:00:45Z",
+      message: {
+        id: MessageId.make("a2b"),
+        role: "assistant",
+        text: "Waiting on step 3.",
+        runId: r2,
+        createdAt: "2026-01-01T00:00:45Z",
+        updatedAt: "2026-01-01T00:00:45Z",
+        streaming: false,
+      },
+    },
+    wake("n3", r3, "2026-01-01T00:00:50Z"),
+    {
+      id: "a3",
+      kind: "message",
+      createdAt: "2026-01-01T00:00:55Z",
+      message: {
+        id: MessageId.make("a3"),
+        role: "assistant",
+        text: "Post-steer final answer.",
+        runId: r3,
+        createdAt: "2026-01-01T00:00:55Z",
+        updatedAt: "2026-01-01T00:00:55Z",
+        streaming: false,
+      },
+    },
+  ];
+
+  const preSteerSpanId = RunId.make(`span:${r2}:steer:steer-1`);
+  const rows = deriveMessagesTimelineRows({
+    timelineEntries: entries,
+    isWorking: false,
+    expandedRunIds: new Set([preSteerSpanId]),
+    turnDiffSummaries: [],
+    supportsConversationRollback: false,
+  });
+  const ids = rows.map((row) => row.id);
+  expect(ids).toContain(`turn-fold:${r2}`);
+  expect(ids).toContain(`turn-fold:span:${r3}`);
+  expect(ids).not.toContain(`turn-fold:${r2}:steer:steer-1`);
+});
+
+it("keeps a final answer visible in Zen mode when trailing commentary closes a multi-run span", () => {
+  const r1 = RunId.make("zen-run-1");
+  const r2 = RunId.make("zen-run-2");
+  const entries: TimelineEntry[] = [
+    {
+      id: "u1",
+      kind: "message",
+      createdAt: "2026-01-01T00:00:00Z",
+      message: {
+        id: MessageId.make("u1"),
+        role: "user",
+        text: "Run review",
+        runId: r1,
+        createdAt: "2026-01-01T00:00:00Z",
+        updatedAt: "2026-01-01T00:00:00Z",
+        streaming: false,
+      },
+    },
+    {
+      id: "a1",
+      kind: "message",
+      createdAt: "2026-01-01T00:00:10Z",
+      message: {
+        id: MessageId.make("a1"),
+        role: "assistant",
+        text: "Waiting on worker.",
+        runId: r1,
+        createdAt: "2026-01-01T00:00:10Z",
+        updatedAt: "2026-01-01T00:00:10Z",
+        streaming: false,
+      },
+    },
+    {
+      id: "n2",
+      kind: "work",
+      createdAt: "2026-01-01T00:00:20Z",
+      entry: {
+        id: "n2",
+        runId: r2,
+        createdAt: "2026-01-01T00:00:20Z",
+        label: "Worker done",
+        tone: "info",
+        itemType: "notification",
+        structuredPayload: { type: "notification", source: { kind: "monitor" } } as never,
+      },
+    },
+    {
+      id: "report-2",
+      kind: "message",
+      createdAt: "2026-01-01T00:00:30Z",
+      message: {
+        id: MessageId.make("report-2"),
+        role: "assistant",
+        text: "### Final report\n\nEverything passed and the PR is ready.",
+        runId: r2,
+        createdAt: "2026-01-01T00:00:30Z",
+        updatedAt: "2026-01-01T00:00:30Z",
+        streaming: false,
+      },
+    },
+    {
+      id: "commentary-2",
+      kind: "message",
+      createdAt: "2026-01-01T00:00:35Z",
+      message: {
+        id: MessageId.make("commentary-2"),
+        role: "assistant",
+        text: "Cleaning up temporary preview resources.",
+        runId: r2,
+        createdAt: "2026-01-01T00:00:35Z",
+        updatedAt: "2026-01-01T00:00:35Z",
+        streaming: false,
+      },
+      projectedItem: {
+        item: { type: "assistant_message", phase: "commentary" },
+      } as never,
+    },
+  ];
+  const collapsed = deriveMessagesTimelineRows({
+    timelineEntries: entries,
+    isWorking: false,
+    turnDiffSummaries: [],
+    supportsConversationRollback: false,
+    toolCallVisibility: "showAll",
+  });
+  expect(collapsed.map((row) => row.id)).toEqual(["u1", `turn-fold:span:${r2}`, "report-2"]);
+
+  const zen = deriveMessagesTimelineRows({
+    timelineEntries: entries,
+    isWorking: false,
+    turnDiffSummaries: [],
+    supportsConversationRollback: false,
+    toolCallVisibility: "zen",
+  });
+  expect(zen.map((row) => row.id)).toEqual(["u1", "report-2"]);
+});
+
+it("keeps post-stop-hook tool work folded when a command notice splits a continuing run out of a closed span", () => {
+  const r1 = RunId.make("hook-run-1");
+  const r2 = RunId.make("hook-run-2");
+  const entries: TimelineEntry[] = [
+    {
+      id: "u1",
+      kind: "message",
+      createdAt: "2026-01-01T00:00:00Z",
+      message: {
+        id: MessageId.make("u1"),
+        role: "user",
+        text: "Run check",
+        runId: r1,
+        createdAt: "2026-01-01T00:00:00Z",
+        updatedAt: "2026-01-01T00:00:00Z",
+        streaming: false,
+      },
+    },
+    {
+      id: "a1",
+      kind: "message",
+      createdAt: "2026-01-01T00:00:10Z",
+      message: {
+        id: MessageId.make("a1"),
+        role: "assistant",
+        text: "Waiting on worker.",
+        runId: r1,
+        createdAt: "2026-01-01T00:00:10Z",
+        updatedAt: "2026-01-01T00:00:10Z",
+        streaming: false,
+      },
+    },
+    {
+      id: "n2",
+      kind: "work",
+      createdAt: "2026-01-01T00:00:20Z",
+      entry: {
+        id: "n2",
+        runId: r2,
+        createdAt: "2026-01-01T00:00:20Z",
+        label: "Worker finished",
+        tone: "info",
+        itemType: "notification",
+        structuredPayload: { type: "notification", source: { kind: "monitor" } } as never,
+      },
+    },
+    {
+      id: "w2a",
+      kind: "work",
+      createdAt: "2026-01-01T00:00:25Z",
+      entry: {
+        id: "w2a",
+        runId: r2,
+        createdAt: "2026-01-01T00:00:25Z",
+        label: "Work 2a",
+        tone: "tool",
+      },
+    },
+    {
+      id: "a2a",
+      kind: "message",
+      createdAt: "2026-01-01T00:00:30Z",
+      message: {
+        id: MessageId.make("a2a"),
+        role: "assistant",
+        text: "Pre-hook summary.",
+        runId: r2,
+        createdAt: "2026-01-01T00:00:30Z",
+        updatedAt: "2026-01-01T00:00:30Z",
+        streaming: false,
+      },
+    },
+    {
+      id: "stop-hook",
+      kind: "work",
+      createdAt: "2026-01-01T00:00:35Z",
+      entry: {
+        id: "stop-hook",
+        runId: r2,
+        createdAt: "2026-01-01T00:00:35Z",
+        label: "Stop hook requested follow-up",
+        tone: "info",
+        itemType: "notification",
+        structuredPayload: { type: "notification", source: { kind: "command" } } as never,
+      },
+    },
+    {
+      id: "w2b",
+      kind: "work",
+      createdAt: "2026-01-01T00:00:40Z",
+      entry: {
+        id: "w2b",
+        runId: r2,
+        createdAt: "2026-01-01T00:00:40Z",
+        label: "Work 2b",
+        tone: "tool",
+      },
+    },
+    {
+      id: "a2b",
+      kind: "message",
+      createdAt: "2026-01-01T00:00:45Z",
+      message: {
+        id: MessageId.make("a2b"),
+        role: "assistant",
+        text: "Post-hook reply.",
+        runId: r2,
+        createdAt: "2026-01-01T00:00:45Z",
+        updatedAt: "2026-01-01T00:00:45Z",
+        streaming: false,
+      },
+    },
+  ];
+
+  const collapsed = deriveMessagesTimelineRows({
+    timelineEntries: entries,
+    isWorking: false,
+    turnDiffSummaries: [],
+    supportsConversationRollback: false,
+  });
+  expect(collapsed.map((row) => row.id)).toEqual([
+    "u1",
+    `turn-fold:span:${r2}`,
+    "a2a",
+    "stop-hook",
+    `turn-fold:${r2}`,
+    "a2b",
+  ]);
+
+  const expandedPostHook = deriveMessagesTimelineRows({
+    timelineEntries: entries,
+    isWorking: false,
+    expandedRunIds: new Set([r2]),
+    turnDiffSummaries: [],
+    supportsConversationRollback: false,
+  });
+  expect(expandedPostHook.map((row) => row.id)).toEqual([
+    "u1",
+    `turn-fold:span:${r2}`,
+    "a2a",
+    "stop-hook",
+    `turn-fold:${r2}`,
+    "w2b",
+    "a2b",
+  ]);
+});
 
 it("keeps the working header in place across worktree setup handoff", () => {
   const snapshot: WorktreeSetupSnapshot = {

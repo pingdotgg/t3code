@@ -19,6 +19,10 @@
       "types": "./src/turnFoldReplies.ts",
       "default": "./src/turnFoldReplies.ts"
     },
+    "./turn-fold-spans": {
+      "types": "./src/turnFoldSpans.ts",
+      "default": "./src/turnFoldSpans.ts"
+    },
     "./highlighting-extensions": {
       "types": "./src/highlightingExtensions.ts",
       "default": "./src/highlightingExtensions.ts"
