@@ -36,6 +36,21 @@ describe("removeAgentCredits", () => {
     ).toBe("Details");
   });
 
+  it("removes the trailer GitHub writes for Copilot, which uses its numbered noreply address", () => {
+    expect(
+      removeAgentCredits(
+        [
+          "Fix parser",
+          "",
+          "Co-authored-by: Copilot <223556219+Copilot@users.noreply.github.com>",
+          "Co-authored-by: Copilot <175728472+Copilot@users.noreply.github.com>",
+          "Co-authored-by: copilot-swe-agent[bot] <198982749+Copilot@users.noreply.github.com>",
+          "Co-authored-by: Sam <4821+copilot-fan@users.noreply.github.com>",
+        ].join("\n"),
+      ),
+    ).toBe("Fix parser\n\nCo-authored-by: Sam <4821+copilot-fan@users.noreply.github.com>");
+  });
+
   it("preserves unknown identities, humans named after agents, and ordinary prose", () => {
     const message = [
       "Co-authored-by: Claude <claude@example.com>",

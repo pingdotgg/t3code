@@ -2,16 +2,33 @@ import { describe, expect, it } from "vite-plus/test";
 import * as Schema from "effect/Schema";
 
 import {
+  GitActionProgressEvent,
   GitCommandError,
+  GitPreparePullRequestThreadInput,
   GitPreparePullRequestThreadResult,
+  GitPullRequestMaterializationError,
+  GitPullRequestRefInput,
   GitRunStackedActionInput,
+  VcsCreateRefInput,
   VcsCreateWorktreeInput,
+  VcsCreateWorktreeResult,
+  VcsInitInput,
   VcsListRefsInput,
+  VcsPullInput,
   VcsRef,
+  VcsRemoveWorktreeInput,
+  VcsStatusInput,
+  VcsStatusSubscriptionInput,
+  VcsSwitchRefInput,
 } from "./git.ts";
 import { WorktreeMcpHandoffInput } from "./worktreeMcp.ts";
 import { PullRequestDiffFileContentsInput } from "./pullRequest.ts";
-import { ReviewDiffFileContentsInput } from "./review.ts";
+import {
+  ReviewBranchCommitsInput,
+  ReviewDiffFileContentsInput,
+  ReviewDiffPreviewInput,
+  ReviewDiffPreviewResult,
+} from "./review.ts";
 
 const encodeVcsRef = Schema.encodeUnknownSync(VcsRef);
 const decodeVcsRef = Schema.decodeUnknownSync(VcsRef);
@@ -150,5 +167,130 @@ describe("Git ref names", () => {
   it("accepts a ref search for a valid branch name longer than 256 characters", () => {
     const name = `${"a".repeat(140)}/${"b".repeat(140)}`;
     expect(decodeListRefsInput({ cwd: "/repo", query: name }).query).toBe(name);
+  });
+});
+
+describe("Git repository and worktree paths", () => {
+  const pathSchemas: ReadonlyArray<{
+    readonly schema: Schema.Top;
+    readonly payload: (path: string) => Record<string, unknown>;
+    readonly field?: string;
+  }> = [
+    { schema: ReviewDiffPreviewInput, payload: (cwd) => ({ cwd, sourceKind: "working-tree" }) },
+    { schema: ReviewBranchCommitsInput, payload: (cwd) => ({ cwd }) },
+    {
+      schema: ReviewDiffFileContentsInput,
+      payload: (cwd) => ({
+        cwd,
+        sourceKind: "working-tree",
+        changeType: "change",
+        baseRef: "HEAD",
+        headRef: null,
+        oldPath: "file.txt",
+        newPath: "file.txt",
+      }),
+    },
+    {
+      schema: Schema.toCodecJson(ReviewDiffPreviewResult),
+      payload: (cwd) => ({ cwd, generatedAt: "2026-12-02T00:00:00.000Z", sources: [] }),
+    },
+    { schema: VcsInitInput, payload: (cwd) => ({ cwd }) },
+    { schema: VcsCreateWorktreeInput, payload: (cwd) => ({ cwd, refName: "main", path: null }) },
+    { schema: VcsRemoveWorktreeInput, payload: (cwd) => ({ cwd, path: "/worktree" }) },
+    {
+      schema: VcsCreateWorktreeInput,
+      field: "path",
+      payload: (path) => ({ cwd: "/repo", refName: "main", path }),
+    },
+    {
+      schema: VcsRemoveWorktreeInput,
+      field: "path",
+      payload: (path) => ({ cwd: "/repo", path }),
+    },
+    {
+      schema: VcsCreateWorktreeResult,
+      field: "worktree.path",
+      payload: (path) => ({ worktree: { path, refName: "main" } }),
+    },
+    {
+      schema: VcsRef,
+      field: "worktreePath",
+      payload: (worktreePath) => ({ name: "main", current: true, isDefault: true, worktreePath }),
+    },
+    {
+      schema: GitPreparePullRequestThreadResult,
+      field: "worktreePath",
+      payload: (worktreePath) => ({
+        pullRequest: {
+          number: 42,
+          title: "PR threads",
+          url: "https://github.com/owner/repo/pull/42",
+          baseBranch: "main",
+          headBranch: "feature/test",
+          state: "open",
+        },
+        branch: "feature/test",
+        worktreePath,
+        isOnPullRequestHead: true,
+      }),
+    },
+    { schema: GitPullRequestRefInput, payload: (cwd) => ({ cwd, reference: "42" }) },
+    {
+      schema: GitPreparePullRequestThreadInput,
+      payload: (cwd) => ({ cwd, reference: "42", mode: "local" }),
+    },
+    {
+      schema: Schema.toCodecJson(GitPullRequestMaterializationError),
+      payload: (cwd) => ({
+        _tag: "GitPullRequestMaterializationError",
+        cwd,
+        pullRequestNumber: 42,
+        headRepository: null,
+        headBranch: "feature/test",
+        localBranch: "feature/test",
+        cause: "fetch failed",
+      }),
+    },
+    { schema: VcsStatusInput, payload: (cwd) => ({ cwd }) },
+    { schema: VcsStatusSubscriptionInput, payload: (cwd) => ({ cwd, includeRemote: false }) },
+    { schema: VcsListRefsInput, payload: (cwd) => ({ cwd, refKind: "local" }) },
+    { schema: VcsPullInput, payload: (cwd) => ({ cwd }) },
+    {
+      schema: GitRunStackedActionInput,
+      payload: (cwd) => ({ actionId: "action-1", cwd, action: "commit" }),
+    },
+    { schema: VcsCreateRefInput, payload: (cwd) => ({ cwd, refName: "feature/test" }) },
+    { schema: VcsSwitchRefInput, payload: (cwd) => ({ cwd, refName: "main" }) },
+    {
+      schema: GitActionProgressEvent,
+      payload: (cwd) => ({
+        actionId: "action-1",
+        cwd,
+        action: "commit",
+        kind: "action_started",
+        phases: ["commit"],
+      }),
+    },
+  ];
+
+  it.each(["/workspace/repo ", " repo"])(
+    "preserves literal edge whitespace in path %j",
+    (literalPath) => {
+      for (const { schema, payload, field = "cwd" } of pathSchemas) {
+        const wire = payload(literalPath);
+        const codec = schema as Schema.Codec<unknown, unknown>;
+        const decoded = Schema.decodeSync(codec)(wire);
+        expect(decoded).toHaveProperty(field, literalPath);
+        expect(Schema.encodeSync(codec)(decoded)).toEqual(wire);
+      }
+    },
+  );
+
+  it("still rejects blank repository and worktree paths", () => {
+    for (const { schema, payload } of pathSchemas) {
+      expect(() =>
+        Schema.decodeSync(schema as Schema.Codec<unknown, unknown>)(payload("   ")),
+      ).toThrow();
+    }
   });
 });
