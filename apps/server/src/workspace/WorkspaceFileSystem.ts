@@ -197,73 +197,71 @@ async function stillNamesFile(requestedPath: string, filePath: string, stat: Nod
   );
 }
 
-async function replaceIfUnchanged(
+async function writeExisting(
+  handle: NodeFSP.FileHandle,
   filePath: string,
   requestedPath: string,
   input: ProjectWriteFileInput,
 ) {
-  // Write in place to keep hard links, ACLs and extended attributes.
-  const handle = await NodeFSP.open(
-    filePath,
-    NodeFS.constants.O_RDWR |
-      (NodeFS.constants.O_NOFOLLOW ?? 0) |
-      (NodeFS.constants.O_NONBLOCK ?? 0),
-  ).catch(changedPathAsNull);
-  if (!handle) return false;
-  try {
-    const stat = await handle.stat({ bigint: true });
-    if (!stat.isFile() || stat.size > PROJECT_READ_FILE_MAX_BYTES) return false;
-    const size = Number(stat.size);
-    const bytes = await readBytes(handle, size + 1);
-    if (bytes.length !== size || bytes.includes(0)) return false;
-    const hasBom = bytes.subarray(0, bom.length).equals(bom);
-    let contents: string;
-    if (input.repair) {
-      if (
-        NodeBuffer.isUtf8(bytes) ||
-        NodeCrypto.hash("sha256", bytes) !== input.repair.expectedBytesSha256
-      ) {
-        return false;
-      }
-      contents = input.repair.contents;
-    } else {
-      const text = hasBom ? bytes.subarray(bom.length) : bytes;
-      if (
-        !NodeBuffer.isUtf8(bytes) ||
-        NodeCrypto.hash("sha256", text) !== input.expectedContentSha256
-      ) {
-        return false;
-      }
-      contents = input.contents;
-    }
-    const output = hasBom && !contents.startsWith(UTF8_BOM) ? UTF8_BOM + contents : contents;
-    if (
-      output.includes("\0") ||
-      !output.isWellFormed() ||
-      Buffer.byteLength(output) > PROJECT_READ_FILE_MAX_BYTES
-    ) {
-      throw new RangeError("Saved text must be valid UTF-8 without NUL and fit the read limit.");
-    }
-    const next = Buffer.from(output);
+  // Recheck after taking the lease. The preceding save may have changed the file.
+  const stat = await handle.stat({ bigint: true });
+  if (!input.repair && input.expectedContentSha256 === undefined) {
+    const keepsBom = !input.contents.startsWith(UTF8_BOM) && (await startsWithUtf8Bom(filePath));
     if (!(await stillNamesFile(requestedPath, filePath, stat))) return false;
-    let offset = 0;
-    while (offset < next.length) {
-      const { bytesWritten } = await handle.write(next, offset, next.length - offset, offset);
-      if (!bytesWritten) throw new Error("File write made no progress.");
-      offset += bytesWritten;
-    }
-    await handle.truncate(next.length);
-    await handle.sync();
-
-    // The phone clears its draft on success. Another editor can replace the
-    // path or write through a different handle while this one stays open.
-    const saved = await handle.stat({ bigint: true });
-    if (saved.size !== BigInt(next.length)) return false;
-    if (!(await readBytes(handle, next.length)).equals(next)) return false;
-    return await stillNamesFile(requestedPath, filePath, saved);
-  } finally {
-    await handle.close();
+    const next = Buffer.from(keepsBom ? UTF8_BOM + input.contents : input.contents);
+    await handle.writeFile(next);
+    if (stat.isFile() && stat.size > next.length) await handle.truncate(next.length);
+    return true;
   }
+  if (!stat.isFile() || stat.size > PROJECT_READ_FILE_MAX_BYTES) return false;
+  const size = Number(stat.size);
+  const bytes = await readBytes(handle, size + 1);
+  if (bytes.length !== size || bytes.includes(0)) return false;
+  const hasBom = bytes.subarray(0, bom.length).equals(bom);
+  let contents: string;
+  if (input.repair) {
+    if (
+      NodeBuffer.isUtf8(bytes) ||
+      NodeCrypto.hash("sha256", bytes) !== input.repair.expectedBytesSha256
+    ) {
+      return false;
+    }
+    contents = input.repair.contents;
+  } else {
+    const text = hasBom ? bytes.subarray(bom.length) : bytes;
+    if (
+      !NodeBuffer.isUtf8(bytes) ||
+      NodeCrypto.hash("sha256", text) !== input.expectedContentSha256
+    ) {
+      return false;
+    }
+    contents = input.contents;
+  }
+  const output = hasBom && !contents.startsWith(UTF8_BOM) ? UTF8_BOM + contents : contents;
+  if (
+    output.includes("\0") ||
+    !output.isWellFormed() ||
+    Buffer.byteLength(output) > PROJECT_READ_FILE_MAX_BYTES
+  ) {
+    throw new RangeError("Saved text must be valid UTF-8 without NUL and fit the read limit.");
+  }
+  const next = Buffer.from(output);
+  if (!(await stillNamesFile(requestedPath, filePath, stat))) return false;
+  let offset = 0;
+  while (offset < next.length) {
+    const { bytesWritten } = await handle.write(next, offset, next.length - offset, offset);
+    if (!bytesWritten) throw new Error("File write made no progress.");
+    offset += bytesWritten;
+  }
+  await handle.truncate(next.length);
+  await handle.sync();
+
+  // The phone clears its draft on success. Another editor can replace the
+  // path or write through a different handle while this one stays open.
+  const saved = await handle.stat({ bigint: true });
+  if (saved.size !== BigInt(next.length)) return false;
+  if (!(await readBytes(handle, next.length)).equals(next)) return false;
+  return await stillNamesFile(requestedPath, filePath, saved);
 }
 
 async function startsWithUtf8Bom(filePath: string): Promise<boolean> {
@@ -765,65 +763,84 @@ export const make = Effect.gen(function* () {
         operation: "write-file",
         cause,
       });
-    if (input.repair || input.expectedContentSha256 !== undefined) {
-      yield* assertReadable(input, realTargetPath);
-      const saved = yield* Effect.tryPromise({
+    const conditional = input.repair !== undefined || input.expectedContentSha256 !== undefined;
+    if (conditional) yield* assertReadable(input, realTargetPath);
+    if (
+      !conditional &&
+      !(yield* fileSystem.exists(realTargetPath).pipe(Effect.orElseSucceed(() => false)))
+    ) {
+      yield* fileSystem.makeDirectory(path.dirname(realTargetPath), { recursive: true }).pipe(
+        Effect.mapError(
+          (cause) =>
+            new WorkspaceFileSystemOperationError({
+              workspaceRoot: input.cwd,
+              relativePath: input.relativePath,
+              resolvedPath: realTargetPath,
+              operationPath: path.dirname(realTargetPath),
+              operation: "make-directory",
+              cause,
+            }),
+        ),
+      );
+      yield* Effect.tryPromise({
+        // If a file appeared during creation, overwriting it would bypass its lease.
         try: () =>
-          replaceIfUnchanged(realTargetPath, path.resolve(input.cwd, input.relativePath), input),
+          NodeFSP.writeFile(realTargetPath, input.contents, {
+            flag:
+              NodeFS.constants.O_WRONLY |
+              NodeFS.constants.O_CREAT |
+              NodeFS.constants.O_EXCL |
+              (NodeFS.constants.O_NOFOLLOW ?? 0),
+          }),
         catch: writeError,
       }).pipe(Effect.uninterruptible);
-      if (!saved) return yield* new WorkspaceFileChangedError({ resolvedPath: realTargetPath });
+      yield* workspaceEntries.refresh(input.cwd);
       return;
     }
-    const replacesFile = yield* fileSystem
-      .exists(realTargetPath)
-      .pipe(Effect.orElseSucceed(() => false));
-    // readFile decodes the BOM away, so an editor save would otherwise drop it from the file.
-    const keepsBom =
-      replacesFile &&
-      !input.contents.startsWith(UTF8_BOM) &&
-      (yield* Effect.promise(() => startsWithUtf8Bom(realTargetPath)));
-    const contents = keepsBom ? UTF8_BOM + input.contents : input.contents;
 
-    yield* fileSystem.makeDirectory(path.dirname(realTargetPath), { recursive: true }).pipe(
-      Effect.mapError(
-        (cause) =>
-          new WorkspaceFileSystemOperationError({
-            workspaceRoot: input.cwd,
-            relativePath: input.relativePath,
-            resolvedPath: realTargetPath,
-            operationPath: path.dirname(realTargetPath),
-            operation: "make-directory",
-            cause,
-          }),
-      ),
+    const requestedPath = path.resolve(input.cwd, input.relativePath);
+    // Hard links share bytes but have different real paths. Lock the opened file
+    // before checking its contents or truncating it. Writing in place preserves
+    // links, ACLs and extended attributes.
+    const access = conditional
+      ? NodeFS.constants.O_RDWR | (NodeFS.constants.O_NONBLOCK ?? 0)
+      : NodeFS.constants.O_WRONLY;
+    const saved = yield* Effect.acquireUseRelease(
+      Effect.tryPromise({
+        try: () =>
+          NodeFSP.open(realTargetPath, access | (NodeFS.constants.O_NOFOLLOW ?? 0)).catch(
+            changedPathAsNull,
+          ),
+        catch: writeError,
+      }),
+      // Keep the lease wait interruptible. Once a write starts, hold the lease
+      // until native I/O finishes even if the caller leaves.
+      Effect.fnUntraced(function* (handle) {
+        if (!handle) return false;
+        const stat = yield* Effect.tryPromise({
+          try: () => handle.stat({ bigint: true }),
+          catch: writeError,
+        });
+        return yield* withWorkspaceLease(
+          `file:${stat.dev}:${stat.ino}`,
+          Effect.tryPromise({
+            try: () => writeExisting(handle, realTargetPath, requestedPath, input),
+            catch: writeError,
+          }).pipe(Effect.uninterruptible),
+        );
+      }),
+      (handle) =>
+        handle ? Effect.tryPromise({ try: () => handle.close(), catch: writeError }) : Effect.void,
     );
-    yield* Effect.tryPromise({
-      // A symlink swapped in after the check is not followed. Windows lacks O_NOFOLLOW.
-      try: () =>
-        NodeFSP.writeFile(realTargetPath, contents, {
-          flag:
-            NodeFS.constants.O_WRONLY |
-            NodeFS.constants.O_CREAT |
-            NodeFS.constants.O_TRUNC |
-            (NodeFS.constants.O_NOFOLLOW ?? 0),
-        }),
-      catch: writeError,
-    }).pipe(Effect.uninterruptible);
-    // Editor autosave overwrites existing files, which leaves the indexed paths unchanged, and
-    // fff's watcher applies the new contents on its own. A forced rescan re-walks the whole
-    // workspace, and the save would wait for it.
-    if (!replacesFile) {
-      yield* workspaceEntries.refresh(input.cwd);
-    }
+    if (!saved) return yield* new WorkspaceFileChangedError({ resolvedPath: realTargetPath });
   });
 
   const writeFile: WorkspaceFileSystem["Service"]["writeFile"] = Effect.fn(
     "WorkspaceFileSystem.writeFile",
   )(function* (input) {
     const target = yield* resolveWriteTarget(input);
-    // Serialize RPC saves, including writes through symlink aliases. External editors
-    // do not take this lease. Wait for native writes to finish even if the caller leaves.
+    // Keep creation and subsequent saves in order, including through symlinks.
+    // External editors do not take either lease.
     yield* withWorkspaceLease(target.realTargetPath, writeResolved(input, target.realTargetPath));
     return { relativePath: target.relativePath };
   });

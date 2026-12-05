@@ -31,7 +31,7 @@ vi.mock("node:fs/promises", async (importOriginal) => {
 });
 
 const interceptFile = Effect.fn("interceptFile")(function* (
-  target: string,
+  target: string | readonly string[],
   options: {
     maxLength?: number;
     interruptAfter?: number;
@@ -40,9 +40,10 @@ const interceptFile = Effect.fn("interceptFile")(function* (
   },
 ) {
   const native = yield* Effect.promise(() => vi.importActual<typeof NodeFSP>("node:fs/promises"));
+  const paths = typeof target === "string" ? [target] : target;
   const open = vi.mocked(NodeFSP.open).mockImplementation(async (path, flags, mode) => {
     const handle = await native.open(path, flags, mode);
-    if (path === target) {
+    if (typeof path === "string" && paths.includes(path)) {
       if (options.interruptAfter !== undefined) {
         const write = handle.write.bind(handle);
         Object.defineProperty(handle, "write", {
@@ -987,7 +988,7 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
         }),
     );
 
-    it.effect("accepts only one competing save against the same decoded contents", () =>
+    it.effect("accepts only one competing save through different hard links to the same file", () =>
       Effect.gen(function* () {
         const files = yield* WorkspaceFileSystem.WorkspaceFileSystem;
         const fs = yield* FileSystem.FileSystem;
@@ -997,9 +998,17 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
         const expectedContentSha256 = NodeCrypto.hash("sha256", original);
         yield* writeTextFile(cwd, "file", "\uFEFF" + original);
         yield* fs.link(path.join(cwd, "file"), path.join(cwd, "hardlink"));
-        const alias = symlinksSupported ? "alias" : "file";
-        if (symlinksSupported) yield* fs.symlink("file", path.join(cwd, alias));
+        const alias = symlinksSupported ? "alias" : "hardlink";
+        if (symlinksSupported) yield* fs.symlink("hardlink", path.join(cwd, alias));
 
+        // Readback can detect a conflict after both saves have already written.
+        const root = yield* fs.realPath(cwd);
+        let writes = 0;
+        yield* interceptFile([path.join(root, "file"), path.join(root, "hardlink")], {
+          afterTruncate: async () => {
+            writes++;
+          },
+        });
         const save = (relativePath: string, contents: string) =>
           files
             .writeFile({ cwd, relativePath, contents, expectedContentSha256 })
@@ -1010,10 +1019,13 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
         expect(saves.filter(Result.isFailure).map((r) => r.failure._tag)).toEqual([
           "WorkspaceFileChangedError",
         ]);
+        expect(writes).toBe(1);
         const winner = Result.isSuccess(saves[0]) ? "first" : "second";
-        expect([...(yield* fs.readFile(path.join(cwd, "hardlink")))]).toEqual([
-          ...new TextEncoder().encode("\uFEFF" + winner),
-        ]);
+        for (const name of ["file", "hardlink"]) {
+          expect(Buffer.from(yield* fs.readFile(path.join(cwd, name)))).toEqual(
+            Buffer.from("\uFEFF" + winner),
+          );
+        }
       }),
     );
 
