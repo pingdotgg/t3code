@@ -497,11 +497,7 @@ export function AddProviderInstanceDialog({
           <>
             <WizardPanel
               surface="bare"
-              // The body scrolls so the footer stays pinned inside a viewport-capped dialog.
-              className={cn(
-                "min-h-0 overflow-y-auto",
-                isAcpRegistry && wizardStep === identityStep && "min-h-72",
-              )}
+              className={cn(isAcpRegistry && wizardStep === identityStep && "min-h-72")}
             >
               <div className={cn("grid gap-2", wizardStep !== 0 && "hidden")}>
                 <div

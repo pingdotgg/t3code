@@ -7313,11 +7313,6 @@
   "4999654db9f660b2": "Voltar ao documento",
   "5957c075ecbc3906": "A pré-visualização falhou",
   "c93f1b3dfbe58a92": "Grande demais para navegar aqui",
-  "c1d2d725cc63205d": [
-    "A navegação funciona até ",
-    ["size"],
-    ". Salve o ZIP para abri-lo em outro app."
-  ],
   "ea130b171ebcb8cd": "Download cancelado",
   "bde787813659d239": "O ZIP não foi baixado. Tente novamente para listar os arquivos dele.",
   "b401dc3c2f7e61bb": "Não foi possível baixar este ZIP",
@@ -7441,11 +7436,8 @@
   "59e5d2811cc6d5c8": "Forçar parada",
   "88f29e56d5447e8d": "Parando...",
   "c153f5c952ec25fd": [["count"], " máquinas precisam de atenção"],
-  "3525064e6cf55976": ["A memória está deixando os agentes lentos em ", ["count"], " máquinas"],
   "a7bebb258ce00a08": [["count"], " máquinas estão quase sem espaço em disco"],
   "363c45212a7c270b": [["count"], " máquinas estão sobrecarregadas"],
-  "847ec2ad5b53f900": "A memória está deixando os agentes lentos",
-  "4da3405f90f44f9a": ["A memória está deixando os agentes lentos em ", ["name"]],
   "73c1c19ec2b2398d": "Quase sem espaço em disco",
   "ac73cf5a2fe2e009": [["name"], " está quase sem espaço em disco"],
   "d931ea4a823c5243": "Máquina sobrecarregada",
@@ -11271,11 +11263,6 @@
   "195408eb265c7db4": "Fechar arquivos",
   "5f0a36b3db7db055": "Abrir arquivos",
   "e24e37b097fc521a": ["Abrir no ", ["editor"]],
-  "d2332b6459392f0d": [
-    "Usando ",
-    ["usage"],
-    " enquanto a memória deixa os agentes lentos. Pará-lo ajuda os demais."
-  ],
   "1b5ae1eb8c0df5a5": [
     "Usando ",
     ["usage"],
@@ -13532,5 +13519,15 @@
     ". Se não foi você, remova-os em Configurações → Acesso no T3 Code de cada computador."
   ],
   "ec7b0cdfbad3781b": "Pesquisas recentes",
-  "864ca44018ff0359": "Limpar histórico de pesquisa"
+  "864ca44018ff0359": "Limpar histórico de pesquisa",
+  "20bcb51b72f81d18": "Carregar mesmo assim",
+  "ff043b6f11a3c75e": "Este arquivo é grande demais para a prévia.",
+  "dbf65348c52b51c2": [["count"], " máquinas estão com pouca memória"],
+  "a5f1381358ff85c4": "Pouca memória",
+  "17cd422cc04c96ad": [["name"], " está com pouca memória"],
+  "0470729a34dd357e": [
+    "Usando ",
+    ["usage"],
+    " enquanto esta máquina está com pouca memória. Pará-lo ajuda os demais."
+  ]
 }

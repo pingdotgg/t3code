@@ -1,7 +1,15 @@
 import { FileWarning, RotateCw } from "lucide-react";
-import type { KeyboardEvent as ReactKeyboardEvent, ReactNode } from "react";
+import {
+  useEffect,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type ReactNode,
+} from "react";
+import { readFilePreviewSize } from "@t3tools/client-runtime/file-preview";
+import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
 
-import { T, useGT } from "gt-react";
+import { T, useGT, useMessages } from "gt-react";
+import { useFormattingLocale } from "~/i18n/I18nProvider";
 import {
   Empty,
   EmptyContent,
@@ -231,24 +239,72 @@ export function FileSurfaceState(props: {
   );
 }
 
+interface FileDownloadSize {
+  readonly src?: string | undefined;
+  readonly sizeBytes?: number | undefined;
+}
+
+function FilePreviewDownloadSize({ src, sizeBytes }: FileDownloadSize) {
+  const messages = useMessages();
+  const locale = useFormattingLocale();
+  const [headerSize, setHeaderSize] = useState<number>();
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Read missing file metadata without downloading the body.
+  useEffect(() => {
+    if ((sizeBytes ?? 0) > 0 || !src) return;
+    const controller = new AbortController();
+    void readFilePreviewSize(src, controller.signal).then((size) => {
+      if (!controller.signal.aborted) setHeaderSize(size);
+    });
+    return () => controller.abort();
+  }, [src, sizeBytes]);
+  const size = (sizeBytes || headerSize) ?? 0;
+  return size > 0 ? (
+    <p className="mt-1 tabular-nums">{formatAttachmentSize(size, messages, locale)}</p>
+  ) : null;
+}
+
 export function FileSurfaceFailure(props: {
   readonly message: ReactNode;
   readonly title?: string;
-  readonly onRetry?: () => void;
+  readonly onRetry?: (() => void) | undefined;
+  readonly onLoadAnyway?: (() => void) | undefined;
+  readonly downloadSize?: FileDownloadSize | undefined;
+  readonly actions?: ReactNode;
 }) {
   const gt = useGT();
+  const action = props.onLoadAnyway ?? props.onRetry;
   return (
     <FileSurfaceState
       role="alert"
       icon={<FileWarning />}
       title={props.title ?? gt`Can't open this file`}
-      description={props.message}
+      description={
+        props.onLoadAnyway && props.downloadSize ? (
+          <>
+            <p>{props.message}</p>
+            <FilePreviewDownloadSize key={props.downloadSize.src} {...props.downloadSize} />
+          </>
+        ) : (
+          props.message
+        )
+      }
       action={
-        props.onRetry ? (
-          <Button type="button" variant="secondary" size="sm" onClick={props.onRetry}>
-            <RotateCw />
-            <T>Try again</T>
-          </Button>
+        action || props.actions ? (
+          <div className="flex flex-wrap items-center justify-center gap-2">
+            {action ? (
+              <Button type="button" variant="secondary" size="sm" onClick={action}>
+                {props.onLoadAnyway ? (
+                  <T>Load anyway</T>
+                ) : (
+                  <>
+                    <RotateCw />
+                    <T>Try again</T>
+                  </>
+                )}
+              </Button>
+            ) : null}
+            {props.actions}
+          </div>
         ) : undefined
       }
     />
