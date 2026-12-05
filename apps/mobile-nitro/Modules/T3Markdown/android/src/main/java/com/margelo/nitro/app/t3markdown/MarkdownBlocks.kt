@@ -156,7 +156,8 @@ private const val HEADER_ICON_SCALE = 1.08f
 // How long the copy button shows its checkmark, as apps/mobile's CopyTextButton does.
 private const val COPIED_MS = 1200L
 
-internal class RenderedDocument(val segments: List<MarkdownSegment>)
+/** `missingImages`: drawn with a placeholder for an image that was not loaded yet. */
+internal class RenderedDocument(val segments: List<MarkdownSegment>, val missingImages: Boolean)
 
 /** What a document's views tell the hybrid view; one instance per document view. */
 internal class MarkdownCallbacks {
@@ -164,7 +165,7 @@ internal class MarkdownCallbacks {
   var onLinkLongClick: ((url: String, anchor: View, x: Float, y: Float) -> Unit)? = null
   var onImageClick: ((String) -> Unit)? = null
 
-  /** Set while task checkboxes take taps: the tapped item's index among the document's task items. */
+  /** The tapped checkbox's index among the document's task items. */
   var onTaskClick: ((index: Int) -> Unit)? = null
 }
 

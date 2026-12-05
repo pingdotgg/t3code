@@ -80,7 +80,6 @@ private constructor(
   private var onImagePressListener: Callback<(url: String) -> Unit>? = null
   private var onLayoutInvalidatedListener: Callback<() -> Unit>? = null
   private var onTaskListItemPressListener: Callback<(index: Double, checked: Boolean, text: String) -> Unit>? = null
-  private val taskClick: (Int) -> Unit = { index -> toggleTask(index) }
 
   override var markdown: String = ""
     set(value) {
@@ -134,12 +133,10 @@ private constructor(
     onImagePressListener = listener
   }
 
-  // A checkbox takes taps only for a screen that listens, as in the React Native app.
   override fun setOnTaskListItemPress(
     listener: Callback<(index: Double, checked: Boolean, text: String) -> Unit>?,
   ) {
     onTaskListItemPressListener = listener
-    container.callbacks.onTaskClick = if (listener == null) null else taskClick
   }
 
   override fun setOnBlockSlotsLayout(listener: Callback<(layoutJson: String) -> Unit>?) = Unit
@@ -260,12 +257,14 @@ private constructor(
     container.callbacks.onLinkClick = { url -> handleLinkPress(url) }
     container.callbacks.onLinkLongClick = { url, anchor, x, y -> showLinkMenu(url, anchor, x, y) }
     container.callbacks.onImageClick = { url -> onImagePressListener?.callAndForget(url) }
+    // iOS flips a checkbox on a tap whether or not a screen listens, so Android does too.
+    container.callbacks.onTaskClick = { index -> toggleTask(index) }
   }
 
   companion object : HybridT3MarkdownViewSpec.Companion {
     private val mainHandler = Handler(Looper.getMainLooper())
     private const val LOG_TAG = "T3Markdown"
-    private val EMPTY_DOCUMENT = RenderedDocument(emptyList())
+    private val EMPTY_DOCUMENT = RenderedDocument(emptyList(), false)
     private val styleCache = HashMap<String, MarkdownStyle>(16)
     private val linkVariantCache = LruCache<String, DocumentLinks>(64)
     private val renderedCache = LruCache<String, RenderedDocument>(128)
@@ -517,7 +516,8 @@ private constructor(
       val key = cacheKey(styleJson, linksJson, density, markdown)
       renderedCache.get(key)?.let { return it }
       val built = renderMarkdown(markdown, style, links, density, onImageLoaded)
-      renderedCache.put(key, built)
+      // A prewarm cannot wait for images: what it drew as placeholders is rendered again on bind.
+      if (onImageLoaded != null || !built.missingImages) renderedCache.put(key, built)
       return built
     }
 
@@ -694,6 +694,7 @@ private constructor(
     ) {
       val lineHeightPx = ceil(style.bodyLineHeight * density).toInt()
       var taskCount = 0
+      var missingImages = false
 
       fun dp(value: Float): Int = (value * density).roundToInt()
 
@@ -835,7 +836,7 @@ private constructor(
       val out = DocumentBuilder(RenderContext(style, links, density, onImageLoaded, references))
       renderBlocks(out, lines, 0)
       out.flushText()
-      return RenderedDocument(out.segments)
+      return RenderedDocument(out.segments, out.context.missingImages)
     }
 
     /**
@@ -1534,6 +1535,7 @@ private constructor(
           }
           imgUrl != null -> {
             val bitmap = requestImage(imgUrl, context.onImageLoaded)
+            if (bitmap == null) context.missingImages = true
             sb.append("\uFFFC")
             sb.setSpan(
               MarkdownImageSpan(
