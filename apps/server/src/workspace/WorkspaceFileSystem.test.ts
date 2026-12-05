@@ -1,15 +1,17 @@
 // @effect-diagnostics nodeBuiltinImport:off - FileSystem cannot create a FIFO, and reads spy on native realpath.
 import * as NodeChildProcess from "node:child_process";
+import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 
 import * as NodePath from "@effect/platform-node/NodePath";
-import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as PlatformCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it, describe, expect } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as Result from "effect/Result";
 
 import * as ServerConfig from "../config.ts";
 import { makeFakeWslHost } from "../testUtils/fakeWsl.ts";
@@ -73,7 +75,7 @@ const layerTest = Layer.empty.pipe(
       prefix: "t3-workspace-files-test-",
     }),
   ),
-  Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+  Layer.provideMerge(Layer.mergeAll(NodeServices.layer, PlatformCrypto.layer)),
 );
 
 const makeTempDir = Effect.gen(function* () {
@@ -460,6 +462,15 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
           const error = yield* workspaceFileSystem.readFile(input).pipe(Effect.flip);
           expect(error).toBeInstanceOf(WorkspacePaths.WorkspacePathOutsideRootError);
         }
+        const saveError = yield* workspaceFileSystem
+          .writeFile({
+            cwd: config.stateDir,
+            relativePath: "statev2.sqlite",
+            contents: "edited",
+            expectedContentSha256: NodeCrypto.hash("sha256", "example\n"),
+          })
+          .pipe(Effect.flip);
+        expect(saveError).toBeInstanceOf(WorkspacePaths.WorkspacePathOutsideRootError);
         const metadata = yield* workspaceFileSystem.getMetadata({
           paths: [
             path.join(config.secretsDir, "example.bin"),
@@ -686,6 +697,64 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
   });
 
   describe("writeFile", () => {
+    it.effect("accepts only one competing save against the same decoded contents", () =>
+      Effect.gen(function* () {
+        const files = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const cwd = yield* makeTempDir;
+        const original = "café\r\noriginal contents";
+        const expectedContentSha256 = NodeCrypto.hash("sha256", original);
+        yield* writeTextFile(cwd, "file", "\uFEFF" + original);
+        const alias = symlinksSupported ? "alias" : "file";
+        if (symlinksSupported) yield* fs.symlink("file", path.join(cwd, alias));
+
+        const save = (relativePath: string, contents: string) =>
+          files
+            .writeFile({ cwd, relativePath, contents, expectedContentSha256 })
+            .pipe(Effect.result);
+        const saves = yield* Effect.all([save("file", "first"), save(alias, "second")], {
+          concurrency: "unbounded",
+        });
+        expect(saves.filter(Result.isFailure).map((r) => r.failure._tag)).toEqual([
+          "WorkspaceFileChangedError",
+        ]);
+        const winner = Result.isSuccess(saves[0]) ? "first" : "second";
+        expect([...(yield* fs.readFile(path.join(cwd, "file")))]).toEqual([
+          ...new TextEncoder().encode("\uFEFF" + winner),
+        ]);
+      }),
+    );
+
+    it.effect(
+      "does not recreate a missing file or replace a file that grew past the read limit",
+      () =>
+        Effect.gen(function* () {
+          const files = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const cwd = yield* makeTempDir;
+          const prefix = "x".repeat(1024 * 1024);
+          yield* writeTextFile(cwd, "large", prefix + "y");
+          for (const [relativePath, original] of [
+            ["missing", ""],
+            ["large", prefix],
+          ] as const) {
+            const error = yield* files
+              .writeFile({
+                cwd,
+                relativePath,
+                contents: "edited",
+                expectedContentSha256: NodeCrypto.hash("sha256", original),
+              })
+              .pipe(Effect.flip);
+            expect(error._tag).toBe("WorkspaceFileChangedError");
+          }
+          expect(yield* fs.exists(path.join(cwd, "missing"))).toBe(false);
+          expect((yield* fs.readFileString(path.join(cwd, "large"))) === prefix + "y").toBe(true);
+        }),
+    );
+
     it.effect("rejects writes outside a known workspace", () =>
       Effect.gen(function* () {
         const workspaceFileSystem = yield* WorkspaceFileSystem.WorkspaceFileSystem;

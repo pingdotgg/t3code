@@ -1,4 +1,6 @@
 // @effect-diagnostics nodeBuiltinImport:off
+import * as NodeBuffer from "node:buffer";
+import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 
@@ -28,6 +30,7 @@ import * as WorkspaceEntries from "./WorkspaceEntries.ts";
 import * as WorkspacePaths from "./WorkspacePaths.ts";
 import { fileHeaderMimeType } from "./fileHeaderMimeType.ts";
 import { toHostDrivePath } from "./hostDrivePath.ts";
+import { withWorkspaceLease } from "./workspaceLease.ts";
 
 const PROJECT_READ_FILE_MAX_BYTES = 1024 * 1024;
 
@@ -112,11 +115,21 @@ export class WorkspaceBinaryFileError extends Schema.TaggedError<WorkspaceBinary
   }
 }
 
+export class WorkspaceFileChangedError extends Schema.TaggedError<WorkspaceFileChangedError>()(
+  "WorkspaceFileChangedError",
+  { resolvedPath: Schema.String },
+) {
+  override get message(): string {
+    return `Workspace file '${this.resolvedPath}' changed before it could be saved.`;
+  }
+}
+
 export const WorkspaceFileSystemError = Schema.Union([
   WorkspaceFileSystemOperationError,
   WorkspaceFilePathEscapeError,
   WorkspacePathNotFileError,
   WorkspaceBinaryFileError,
+  WorkspaceFileChangedError,
 ]);
 export type WorkspaceFileSystemError = typeof WorkspaceFileSystemError.Type;
 
@@ -146,6 +159,55 @@ export class WorkspaceFileSystem extends Context.Service<
 >()("t3/workspace/WorkspaceFileSystem") {}
 
 const UTF8_BOM = "\uFEFF";
+const bom = Buffer.from(UTF8_BOM);
+
+async function readBytes(handle: NodeFSP.FileHandle, length: number) {
+  const bytes = Buffer.alloc(length);
+  let offset = 0;
+  while (offset < length) {
+    const { bytesRead } = await handle.read(bytes, offset, length - offset, offset);
+    if (!bytesRead) break;
+    offset += bytesRead;
+  }
+  return bytes.subarray(0, offset);
+}
+
+async function replaceIfUnchanged(filePath: string, expected: string, contents: string) {
+  // Check and write through the same handle. Never create or truncate on open.
+  const handle = await NodeFSP.open(
+    filePath,
+    NodeFS.constants.O_RDWR |
+      (NodeFS.constants.O_NOFOLLOW ?? 0) |
+      (NodeFS.constants.O_NONBLOCK ?? 0),
+  ).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === "ENOENT") return null;
+    throw error;
+  });
+  if (!handle) return false;
+  try {
+    const stat = await handle.stat();
+    if (!stat.isFile() || stat.size > PROJECT_READ_FILE_MAX_BYTES) return false;
+    const bytes = await readBytes(handle, stat.size + 1);
+    if (bytes.length !== stat.size || bytes.includes(0) || !NodeBuffer.isUtf8(bytes)) return false;
+    const hasBom = bytes.subarray(0, bom.length).equals(bom);
+    const text = hasBom ? bytes.subarray(bom.length) : bytes;
+    if (NodeCrypto.hash("sha256", text) !== expected) return false;
+
+    const next = Buffer.from(
+      hasBom && !contents.startsWith(UTF8_BOM) ? UTF8_BOM + contents : contents,
+    );
+    let offset = 0;
+    while (offset < next.length) {
+      const { bytesWritten } = await handle.write(next, offset, next.length - offset, offset);
+      if (!bytesWritten) throw new Error("File write made no progress.");
+      offset += bytesWritten;
+    }
+    await handle.truncate(next.length);
+    return true;
+  } finally {
+    await handle.close();
+  }
+}
 
 async function startsWithUtf8Bom(filePath: string): Promise<boolean> {
   const handle = await NodeFSP.open(
@@ -157,8 +219,7 @@ async function startsWithUtf8Bom(filePath: string): Promise<boolean> {
   ).catch(() => null);
   if (!handle) return false;
   try {
-    const { bytesRead, buffer } = await handle.read(Buffer.alloc(3), 0, 3, 0);
-    return bytesRead === 3 && buffer[0] === 0xef && buffer[1] === 0xbb && buffer[2] === 0xbf;
+    return (await readBytes(handle, bom.length)).equals(bom);
   } catch {
     return false;
   } finally {
@@ -393,6 +454,18 @@ export const make = Effect.gen(function* () {
     };
   });
 
+  const assertReadable = Effect.fn("WorkspaceFileSystem.assertReadable")(function* (
+    input: Pick<ProjectReadFileInput, "cwd" | "relativePath">,
+    realTargetPath: string,
+  ) {
+    if (yield* isServerInternalPath(realTargetPath)) {
+      return yield* new WorkspacePaths.WorkspacePathOutsideRootError({
+        workspaceRoot: input.cwd,
+        relativePath: input.relativePath,
+      });
+    }
+  });
+
   const readFile: WorkspaceFileSystem["Service"]["readFile"] = Effect.fn(
     "WorkspaceFileSystem.readFile",
   )(function* (input) {
@@ -406,12 +479,7 @@ export const make = Effect.gen(function* () {
     };
     const realTargetPath = target.realTargetPath;
     if (realTargetPath === null) return absentResult;
-    if (yield* isServerInternalPath(realTargetPath)) {
-      return yield* new WorkspacePaths.WorkspacePathOutsideRootError({
-        workspaceRoot: input.cwd,
-        relativePath: input.relativePath,
-      });
-    }
+    yield* assertReadable(input, realTargetPath);
 
     return yield* Effect.acquireUseRelease(
       Effect.tryPromise({
@@ -460,26 +528,18 @@ export const make = Effect.gen(function* () {
             });
           }
 
-          const bytesToRead = Math.min(stat.size, PROJECT_READ_FILE_MAX_BYTES);
-          const buffer = Buffer.alloc(bytesToRead);
-          let offset = 0;
-          while (offset < bytesToRead) {
-            const { bytesRead } = yield* Effect.tryPromise({
-              try: () => handle.read(buffer, offset, bytesToRead - offset, offset),
-              catch: (cause) =>
-                new WorkspaceFileSystemOperationError({
-                  workspaceRoot: input.cwd,
-                  relativePath: input.relativePath,
-                  resolvedPath: realTargetPath,
-                  operationPath: realTargetPath,
-                  operation: "read",
-                  cause,
-                }),
-            });
-            if (bytesRead <= 0) break;
-            offset += bytesRead;
-          }
-          const fileBytes = buffer.subarray(0, offset);
+          const fileBytes = yield* Effect.tryPromise({
+            try: () => readBytes(handle, Math.min(stat.size, PROJECT_READ_FILE_MAX_BYTES)),
+            catch: (cause) =>
+              new WorkspaceFileSystemOperationError({
+                workspaceRoot: input.cwd,
+                relativePath: input.relativePath,
+                resolvedPath: realTargetPath,
+                operationPath: realTargetPath,
+                operation: "read",
+                cause,
+              }),
+          });
           const truncated = stat.size > PROJECT_READ_FILE_MAX_BYTES;
           const binaryFileError = () =>
             new WorkspaceBinaryFileError({
@@ -603,12 +663,29 @@ export const make = Effect.gen(function* () {
     return { relativePath: target.relativePath, realTargetPath };
   });
 
-  const writeFile: WorkspaceFileSystem["Service"]["writeFile"] = Effect.fn(
-    "WorkspaceFileSystem.writeFile",
-  )(function* (input) {
-    yield* knownWorkspaces.assertContains(input.cwd);
-    const target = yield* resolveWriteTarget(input);
-    const realTargetPath = target.realTargetPath;
+  const writeResolved = Effect.fn("WorkspaceFileSystem.writeResolved")(function* (
+    input: ProjectWriteFileInput,
+    realTargetPath: string,
+  ) {
+    const writeError = (cause: unknown) =>
+      new WorkspaceFileSystemOperationError({
+        workspaceRoot: input.cwd,
+        relativePath: input.relativePath,
+        resolvedPath: realTargetPath,
+        operationPath: realTargetPath,
+        operation: "write-file",
+        cause,
+      });
+    const expected = input.expectedContentSha256;
+    if (expected !== undefined) {
+      yield* assertReadable(input, realTargetPath);
+      const saved = yield* Effect.tryPromise({
+        try: () => replaceIfUnchanged(realTargetPath, expected, input.contents),
+        catch: writeError,
+      }).pipe(Effect.uninterruptible);
+      if (!saved) return yield* new WorkspaceFileChangedError({ resolvedPath: realTargetPath });
+      return;
+    }
     const replacesFile = yield* fileSystem
       .exists(realTargetPath)
       .pipe(Effect.orElseSucceed(() => false));
@@ -642,22 +719,24 @@ export const make = Effect.gen(function* () {
             NodeFS.constants.O_TRUNC |
             (NodeFS.constants.O_NOFOLLOW ?? 0),
         }),
-      catch: (cause) =>
-        new WorkspaceFileSystemOperationError({
-          workspaceRoot: input.cwd,
-          relativePath: input.relativePath,
-          resolvedPath: realTargetPath,
-          operationPath: realTargetPath,
-          operation: "write-file",
-          cause,
-        }),
-    });
+      catch: writeError,
+    }).pipe(Effect.uninterruptible);
     // Editor autosave overwrites existing files, which leaves the indexed paths unchanged, and
     // fff's watcher applies the new contents on its own. A forced rescan re-walks the whole
     // workspace, and the save would wait for it.
     if (!replacesFile) {
       yield* workspaceEntries.refresh(input.cwd);
     }
+  });
+
+  const writeFile: WorkspaceFileSystem["Service"]["writeFile"] = Effect.fn(
+    "WorkspaceFileSystem.writeFile",
+  )(function* (input) {
+    yield* knownWorkspaces.assertContains(input.cwd);
+    const target = yield* resolveWriteTarget(input);
+    // Serialize RPC saves, including writes through symlink aliases. External editors
+    // do not take this lease. Wait for native writes to finish even if the caller leaves.
+    yield* withWorkspaceLease(target.realTargetPath, writeResolved(input, target.realTargetPath));
     return { relativePath: target.relativePath };
   });
 

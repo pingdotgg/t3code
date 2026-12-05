@@ -37,6 +37,20 @@ const decodeProjectReadFileInput = Schema.decodeUnknownSync(ProjectReadFileInput
 const decodeProjectWriteFileInput = Schema.decodeUnknownSync(ProjectWriteFileInput);
 
 describe("project RPC errors", () => {
+  it("validates the optional original content digest on save", () => {
+    const input = { cwd: "/workspace", relativePath: "main.swift", contents: "edited" };
+    const expectedContentSha256 = "ab".repeat(32);
+    expect(decodeProjectWriteFileInput({ ...input, expectedContentSha256 })).toEqual({
+      ...input,
+      expectedContentSha256,
+    });
+    for (const invalid of ["", "ab", "g".repeat(64), expectedContentSha256.toUpperCase()]) {
+      expect(() =>
+        decodeProjectWriteFileInput({ ...input, expectedContentSha256: invalid }),
+      ).toThrow();
+    }
+  });
+
   it("accepts deeply nested file paths longer than 512 characters", () => {
     const relativePath = ["a".repeat(200), "b".repeat(200), "c".repeat(110), "demo.txt"].join("/");
     expect(relativePath).toHaveLength(521);
