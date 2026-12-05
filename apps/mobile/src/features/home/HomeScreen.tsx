@@ -59,7 +59,6 @@ import {
 } from "../../native/native-layout-metrics";
 import { useWorkspaceListEmptyTopInset } from "../layout/workspace/workspace-list-insets";
 import { useNativeWorkspaceColumnsSupported } from "../../native/NativeWorkspaceColumns";
-import { useThreadSearch } from "../../state/queries";
 import { requestThreadMessageJump } from "../threads/threadMessageJump";
 import { useThreadListSearchMatches } from "../threads/useThreadListSearchMatches";
 import { useThreadListV2, useThreadListV2SnoozePresets } from "../threads/useThreadListV2";
@@ -375,22 +374,34 @@ export function HomeScreen(props: HomeScreenProps) {
     pickableProjectGroups(projectScopes),
     v2ProjectScopeKey,
   );
-  const threadSearch = useThreadSearch(
-    searchEnvironmentIds,
-    props.searchQuery,
-    v2ScopedProjectGroup === null
-      ? {}
-      : { projectIds: v2ScopedProjectGroup.projectRefs.map((ref) => ref.projectId) },
-  );
-  const threadSearchMatchByKey = useThreadListSearchMatches(props.threads, threadSearch);
-  const v2ProjectTitleByProjectKey = new Map(
-    projectScopes.flatMap((scope) =>
-      scope.projectRefs.map(
-        (projectRef) =>
-          [scopedProjectKey(projectRef.environmentId, projectRef.projectId), scope.title] as const,
+  const v2ProjectTitleByProjectKey = useMemo(
+    () =>
+      new Map(
+        projectScopes.flatMap((scope) =>
+          scope.projectRefs.map(
+            (projectRef) =>
+              [
+                scopedProjectKey(projectRef.environmentId, projectRef.projectId),
+                scope.title,
+              ] as const,
+          ),
+        ),
       ),
-    ),
+    [projectScopes],
   );
+  const {
+    search: threadSearch,
+    searchMatches: threadSearchMatchByKey,
+    projectTitleByKey: searchProjectTitleByKey,
+    environmentLabelById: searchEnvironmentLabelById,
+  } = useThreadListSearchMatches({
+    threads: props.threads,
+    projects: props.projects,
+    savedConnectionsById: props.savedConnectionsById,
+    environmentIds: searchEnvironmentIds,
+    projectRefs: v2ScopedProjectGroup?.projectRefs ?? null,
+    query: props.searchQuery,
+  });
   const handleSettleThread = props.onSettleThread;
   const handleSnoozeThread = props.onSnoozeThread;
   const handleUnsnoozeThread = props.onUnsnoozeThread;
@@ -454,6 +465,10 @@ export function HomeScreen(props: HomeScreenProps) {
     projectRefs: v2ScopedProjectGroup === null ? null : v2ScopedProjectGroup.projectRefs,
     searchQuery: props.searchQuery,
     searchMatches: threadSearchMatchByKey,
+    projectTitleByKey: searchProjectTitleByKey,
+    ...(searchEnvironmentLabelById === undefined
+      ? {}
+      : { environmentLabelById: searchEnvironmentLabelById }),
     settlementEnvironmentIds,
     snoozeEnvironmentIds,
     pinReorderEnvironmentIds,

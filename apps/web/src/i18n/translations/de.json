@@ -6766,6 +6766,18 @@
   "ba27d9c3929e12cb": "Diese Aktion erfordert deine Bestätigung.",
   "e74139c17fab1fa1": "Bestätigen",
   "4e1e3ca19a39d805": ["Neues Gerät bei ", ["environmentLabel"], " angemeldet"],
+  "eafabd7f251f7a5b": [
+    "Neues Gerät bei ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Umgebung"],
+        "other": [["count"], " Umgebungen"]
+      }
+    ],
+    " angemeldet"
+  ],
   "2e884d1919abbaa9": [
     ["device"],
     " hat sich über ",
@@ -16576,6 +16588,7 @@
   "72a07b3f7c9cb16d": "Unterprozess",
   "a87be252d4ce5239": "Agent",
   "ac786bcaa3edca41": "Prozess",
+  "a12ba629b93d7100": ["Details zu ", ["label"]],
   "a8f05727e4d69325": "Trace-ID kopiert",
   "2cf70b56d2730517": "Vollständige Trace-ID kopieren",
   "9af1bc483925f286": [["name"], " einklappen"],
@@ -19184,7 +19197,6 @@
   "df39fd80b3b9e7e7": "Suchergebnisse in den Einstellungen",
   "be82bbfef472ab44": "Keine Einstellungen gefunden",
   "6dc60d2bf74253b3": "Alle Navigationseinträge anzeigen",
-  "16e1ad980b8f2122": [["entry"], " in der Navigation anzeigen"],
   "e164e8883d084536": "Wähle die Links für die Seitenleiste. Einstellungen bleibt immer sichtbar. Auf diesem Gerät gespeichert.",
   "f9f538bd9cc68303": "Lege fest, was Thread-Karten in der Seitenleiste zeigen und wo.",
   "333f3ccf5decfe2b": "Thread-Zeilen der Seitenleiste auf Standard zurücksetzen",
@@ -22587,5 +22599,208 @@
   "f105ebba00bd4f07": "Review-Leitfaden konnte nicht gestartet werden",
   "4674823505f89562": "Agenten erreichen HTTP-MCP-Server über T3 Code, das sie anmeldet und die Anmeldung aus der Konfiguration des Agenten heraushält. Anderswo angemeldete Server werden hier neu angemeldet. Offene Threads wechseln, sobald ihr Agent neu startet.",
   "889c35cc22f62748": "MCP-Gateway",
-  "68cb5aca87d53d1d": "beta mcp server gateway anmelden oauth token claude codex connector proxy"
+  "68cb5aca87d53d1d": "beta mcp server gateway anmelden oauth token claude codex connector proxy",
+  "f0636125267e255b": ["Abmelden fehlgeschlagen: ", ["server"]],
+  "7f29049c25857579": ["Abgemeldet von ", ["server"]],
+  "3945df5ce3096fc9": ["Abmelden von ", ["server"]],
+  "d7bf7c4fdd617190": "MCP-Server werden geprüft …",
+  "0b5843cf39b250c2": "MCP-Server konnten nicht geprüft werden",
+  "91024f68f8908901": "Keine MCP-Server",
+  "ce3e67b64d87bb9c": "Wird abgemeldet …",
+  "17362e8085667426": "Läuft auf diesem Rechner; Agenten starten ihn selbst.",
+  "03e5beb5c9f04c32": "Unverschlüsseltes HTTP zu einem anderen Rechner; T3 Code sendet keine Anmeldung dorthin.",
+  "473f599abfbde3ca": "Angemeldet. Aktiviere Labs → MCP-Gateway, damit Agenten ihn nutzen.",
+  "541922f7002fad01": "Aktiviere Labs → MCP-Gateway, um dich hier anzumelden.",
+  "6d094f19f872ffda": "Tools",
+  "e9527838e38b52d1": "In den Einstellungen deaktiviert. T3 Code ist weiterhin angemeldet.",
+  "3c68f10b11e4853c": "In den Einstellungen deaktiviert.",
+  "46d479d1b152442f": [["server"], " gespeichert"],
+  "d4a54e392cc7b9aa": [["server"], " hinzugefügt"],
+  "f59c4eab59b5c8dd": "MCP-Server hinzufügen",
+  "d3262164682ff1f5": [["server"], " bearbeiten"],
+  "66436082d2f0231b": [["server"], " zu T3 Code hinzufügen"],
+  "8c7e8e15a62e2dea": "Wie T3 Code ihn erreicht",
+  "a09e9567c6f08d66": ["Diese Einstellungen übernimmt T3 Code nicht: ", ["settings"], "."],
+  "be21b2f58d2e4c60": "Header-Name",
+  "1894118c5ac15892": "Variablenname",
+  "e97d4e7821636f8b": "Gespeichert. Tippe, um ihn zu ersetzen.",
+  "3bcdb4aa83c99ebf": "Wert",
+  "427ae6ae4b00ea39": ["Wert des Headers ", ["name"]],
+  "9d81377ebcc1ad8c": ["Wert von ", ["name"]],
+  "305dbd9eab931373": "Header entfernen",
+  "a8f1086a51ee475d": "Variable entfernen",
+  "6c0859dc1af3b156": "Jeder Agent erhält ihn über T3 Code. Die eigene Konfiguration des Agenten bleibt unverändert.",
+  "c6441dec648218e1": "Jeder Agent in dieser Umgebung erhält ihn.",
+  "dc634d8a4725cea7": "URL",
+  "4b38d6d240fa28ea": "Argumente, eines pro Zeile",
+  "6447d18e36447191": "Header",
+  "9cdd790f59a62a8e": "Umgebungsvariablen",
+  "c9ecf66bcd100d79": "Header hinzufügen",
+  "51084dc8b78ed141": [
+    "Schreibe ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": "${NAME}"
+    },
+    ", um einen Wert aus den Variablen der Umgebung zu lesen, statt ihn hier zu speichern."
+  ],
+  "27b44316eab62b46": "Server hinzufügen",
+  "47ad995f980033f7": "T3 Code hat bereits einen Server mit diesem Namen.",
+  "d5ae1220fef464ca": "Verwende Kleinbuchstaben, Ziffern, - und _, beginnend mit einem Buchstaben.",
+  "b8f689eb90bde889": "Gib den Befehl ein, der den Server startet.",
+  "5997d8db800cf069": "Gib die URL des Servers ein.",
+  "eed34bc76fe74838": "Gib eine http://- oder https://-URL ein.",
+  "c2ac0eee8da337ef": "Gib ihm einen Namen ohne Leerzeichen.",
+  "25a4a012dd886310": "Dieser Name wird oben bereits verwendet.",
+  "00d8e3b4b0df9b81": "Gib einen Wert ein oder entferne ihn.",
+  "5528dc2da8d80128": "Geheim",
+  "66029954dc3532cb": "MCP-Server",
+  "ed16b7112186fcee": "In deinen Agenten gefunden",
+  "50c4ca8304c74866": [["server"], " konnte nicht entfernt werden"],
+  "e63d54d19bfab6c5": [["server"], " entfernt"],
+  "4f9386d0bebc066a": ["Mehr zu ", ["server"]],
+  "68175de4e6df4d1d": [["server"], " entfernen?"],
+  "7146ffd6532f52e0": ["Bereits in T3 Code. Aus ", ["agents"], "."],
+  "2df577e0378886e8": ["Nutzt SSE, was T3 Code nicht unterstützt. Aus ", ["agents"], "."],
+  "79f1be4f3baf28e9": ["Aus ", ["agents"], "."],
+  "cdbde8a55afbeccc": "Füge hier einen hinzu oder übernimm unten einen Server, den deine Agenten nutzen.",
+  "b8754f7527d78d38": "Agenten erhalten ihn nicht mehr über T3 Code, und T3 Code meldet sich von ihm ab.",
+  "e1c877654d08f0ac": "Agenten erhalten ihn nicht mehr über T3 Code.",
+  "7d15dc75ec276b91": "Konfigurationen deiner Agenten werden gelesen …",
+  "14f96c8b70800339": "Konfigurationen deiner Agenten konnten nicht gelesen werden",
+  "afa0931235ed3081": "Keine MCP-Server gefunden",
+  "4002187b09b9de57": "Weder Claude, Codex, Grok Build, Kiro, Antigravity noch fx nennt einen in seiner Konfiguration.",
+  "11d647aba8edc375": "Zu T3 Code hinzufügen",
+  "d0a704131bf21945": "werkzeuge tools mcp server hinzufügen bearbeiten entfernen anmelden abmelden oauth gateway connector token widerrufen",
+  "152ac21fae301582": "importieren übernehmen mcp server claude codex grok cursor kiro antigravity konfiguration",
+  "ca1bdac0c5379462": [["server"], " erneut prüfen"],
+  "3813b5c58b2276b0": "Angemeldet. Jeder Agent erreicht ihn über T3 Code.",
+  "b693502ec1a40dde": "Meldet sich per OAuth an. Einmal anmelden, dann kann ihn jeder Agent nutzen.",
+  "42c76af5160f47ba": "Konnte ihn nicht erreichen, um eine Anmeldung zu prüfen.",
+  "eda816c2b93ad4bc": "Nutzt die hier gesetzten Header. Jeder Agent erhält ihn.",
+  "881e38e7ede78c94": "Braucht keine Anmeldung. Jeder Agent erhält ihn.",
+  "29dd981bf838aad1": "Nur falls der Client eines hat",
+  "43c1f0f9ff920a00": "Client-ID",
+  "c684ff9c409fc8c0": "Client-Secret",
+  "2645be659a9140fb": "Aussteller, falls nicht der des Servers",
+  "7cdd2d273988c65d": "Token-Endpunkt, falls nicht unter der Adresse des Ausstellers",
+  "7c9b0b2119661b39": "Gib die Client-ID ein, die du registriert hast.",
+  "b9c4c7d3dfe7987e": "Client-Registrierung",
+  "8bc4b2121710b2ea": "Client-Registrierung",
+  "5f35cdb6701a255d": "Automatisch",
+  "503855211a14e0ae": "Manuell",
+  "f119b08bc6441449": "Nutze einen Client, den du beim Server registriert hast, für Server wie die von Google, bei denen T3 Code keinen registrieren kann.",
+  "86e96d05466345ab": "T3 Code registriert selbst einen Client, wenn sich der Server per OAuth anmeldet und das erlaubt.",
+  "ac0e43322ffe0fa7": "Server anzeigen von",
+  "a50daba49bf3deeb": "Server, die deine Agenten aus ihren eigenen Konfigurationen laden. Füge einen zu T3 Code hinzu, dann erhält ihn jeder Agent, mit einer Anmeldung, die T3 Code verwaltet. Die eigene Konfiguration des Agenten bleibt unverändert.",
+  "3a47c1420ef44a91": "Alle Agenten",
+  "40444c5493b45927": "Der Agent braucht diese Anmeldung, um den Server zu nutzen. Du schließt sie in deinem Browser ab.",
+  "f52e87345a345e4a": [["server"], " braucht eine Anmeldung in T3 Code"],
+  "8c543c73a3b7c3f5": "MCP-Server entfernen",
+  "97c5edf5963a188d": "MCP-Server auflisten",
+  "aef5df95b3f3c660": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["MCP-Server ", ["count"], "-mal geprüft"],
+        "other": ["MCP-Server ", ["count"], "-mal geprüft"]
+      }
+    ]
+  ],
+  "51963f5d0bd9ccdf": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "MCP-Server aufgelistet",
+        "declined": "Auflisten der MCP-Server abgelehnt",
+        "failed": "MCP-Server konnten nicht aufgelistet werden",
+        "inProgress": "MCP-Server werden aufgelistet",
+        "other": "MCP-Server werden aufgelistet",
+        "stopped": "Auflisten der MCP-Server abgebrochen"
+      }
+    ]
+  ],
+  "b4bd920198f2446f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["", ["count"], " MCP-Server entfernt"],
+        "other": ["", ["count"], " MCP-Server entfernt"]
+      }
+    ]
+  ],
+  "eb9a5eca00ab1289": "MCP-Server einrichten",
+  "e6cda34a73899236": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "MCP-Server eingerichtet",
+        "declined": "Einrichten des MCP-Servers abgelehnt",
+        "failed": "MCP-Server konnte nicht eingerichtet werden",
+        "inProgress": "MCP-Server wird eingerichtet",
+        "other": "MCP-Server wird eingerichtet",
+        "stopped": "Einrichten des MCP-Servers abgebrochen"
+      }
+    ]
+  ],
+  "e9b9f9db57cc859f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["", ["count"], " MCP-Server eingerichtet"],
+        "other": ["", ["count"], " MCP-Server eingerichtet"]
+      }
+    ]
+  ],
+  "5ab61492f25b40ff": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "MCP-Server entfernt",
+        "declined": "Entfernen des MCP-Servers abgelehnt",
+        "failed": "MCP-Server konnte nicht entfernt werden",
+        "inProgress": "MCP-Server wird entfernt",
+        "other": "MCP-Server wird entfernt",
+        "stopped": "Entfernen des MCP-Servers abgebrochen"
+      }
+    ]
+  ],
+  "f80b4b6d124f8863": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Versucht, ", ["count"], " MCP-Server einzurichten"],
+        "other": ["Versucht, ", ["count"], " MCP-Server einzurichten"]
+      }
+    ]
+  ],
+  "b9a1b086b2f18ed6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Versucht, ", ["count"], " MCP-Server zu entfernen"],
+        "other": ["Versucht, ", ["count"], " MCP-Server zu entfernen"]
+      }
+    ]
+  ],
+  "888e374f90f72c5c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Versucht, MCP-Server ", ["count"], "-mal zu prüfen"],
+        "other": ["Versucht, MCP-Server ", ["count"], "-mal zu prüfen"]
+      }
+    ]
+  ],
+  "4ffc7bec32e0b867": ["Navigationseinträge: ", ["enabled"], " von ", ["total"], " an"]
 }

@@ -47,7 +47,7 @@ let package = Package(
     .package(path: "../nitro-core"),
     .package(path: "../nitro-ui-renderer"),
     .package(path: "../nitro-ui-layout"),
-    .package(url: "https://github.com/clerk/clerk-ios", exact: "1.7.4"),
+    .package(url: "https://github.com/clerk/clerk-ios", exact: "1.8.0"),
   ],
   targets: [
     .target(
