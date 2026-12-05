@@ -515,6 +515,37 @@ const ESCAPED_ENVELOPE_TAG = new RegExp(
 );
 const MARKER_ENVELOPE_PREFIX = `\n\n<${CONTEXT_ENVELOPE_TAG} version="1">\n<${CONTEXT_ENTRY_TAG} kind="`;
 
+const ENVELOPE_CLOSE_LINE = `\n${ENVELOPE_CLOSE}`;
+
+/**
+ * Spans of `projectComposerContextForProvider` output that T3 wrote rather than the user:
+ * reference markers and the context envelope.
+ */
+export function composerContextProviderGeneratedSpans(
+  text: string,
+): Array<{ readonly start: number; readonly end: number }> {
+  const spans = [...text.matchAll(PROVIDER_MARKER)].map((match) => ({
+    start: match.index,
+    end: match.index + match[0].length,
+  }));
+  // Payloads escape the opener, so the last opener before a close is the generated one;
+  // earlier openers are text the user typed.
+  let close = -1;
+  for (let start = text.indexOf(MARKER_ENVELOPE_PREFIX); start !== -1;) {
+    if (close < start) close = text.indexOf(ENVELOPE_CLOSE_LINE, start);
+    if (close === -1) break;
+    const next = text.indexOf(MARKER_ENVELOPE_PREFIX, start + 1);
+    if (next !== -1 && next < close) {
+      start = next;
+      continue;
+    }
+    const end = close + ENVELOPE_CLOSE_LINE.length;
+    spans.push({ start, end });
+    start = text.indexOf(MARKER_ENVELOPE_PREFIX, end);
+  }
+  return spans;
+}
+
 /**
  * Readable form of a single-reference `projectComposerContextForProvider` output, as question
  * answers store it. Only an envelope right after its own marker is removed; typed XML stays.
