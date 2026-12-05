@@ -212,9 +212,11 @@ function isPastedFolderPath(value: string): boolean {
  * the text already there, because `~/'/a b'` would create that nested folder.
  */
 export function resolvePastedPath(previous: string, next: string): string {
+  // A typed leading space must survive the trim below. A `\` typed mid-path can't be told from a
+  // pasted escaped path, so only an insertion at either end counts as typing.
   const isTyping = next.startsWith(previous)
     ? next.length === previous.length + 1
-    : previous.startsWith(next);
+    : previous.startsWith(next) || (next.length === previous.length + 1 && next.endsWith(previous));
   if (isTyping) return next;
 
   const match = QUOTED_PATH_AT_END.exec(next);

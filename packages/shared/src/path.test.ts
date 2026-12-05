@@ -47,6 +47,7 @@ describe("resolvePastedPath", () => {
 
   it.each([
     ["typing a separator", "/Users/me", "/Users/me/"],
+    ["typing a leading space", "/tmp/repo", " /tmp/repo"],
     ["deleting", "/Users/me/", "/Users/me"],
     ["Windows separators", "", "C:\\Users\\me\\code"],
   ])("keeps %s", (_case, previous, next) => {
