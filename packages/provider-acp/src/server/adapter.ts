@@ -136,6 +136,11 @@ import {
   type AcpClientTerminals,
 } from "./clientTerminals.ts";
 import {
+  createAcpIdlePinTracker,
+  isNonTerminalTrackedIdlePinUpdate,
+  observeLiveIdlePinIngressBefore,
+} from "./fork/acpIdlePinTracker.ts";
+import {
   ACP_EMPTY_OPTION_VALUE,
   ACP_LITERAL_EMPTY_OPTION_VALUE,
   ACP_SESSION_MODE_OPTION_ID,
@@ -888,6 +893,10 @@ export interface AcpAdapterV2Flavor {
    * tool ends. With `deferFinalizeForBackgroundWork`, the turn stays open until then.
    */
   readonly toolOutlivesPrompt?: (toolCall: AcpToolCallState) => boolean;
+  /**
+   * A tool that pins an idle ACP session without keeping turns Working or blocking session switches.
+   */
+  readonly toolKeepsSessionAlive?: (toolCall: AcpToolCallState) => boolean;
   /**
    * Finalize a settled turn held only by running commands once the session has been silent for
    * `timeout`, so a command that never reports back cannot leave the thread in Working forever.
@@ -3013,6 +3022,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           options?: { readonly allowIdle?: boolean; readonly rearmOnClear?: boolean },
         ) => Effect.Effect<void> = () => Effect.void;
         const unreadToolCalls = makeAcpUnreadToolCalls();
+        const idlePinTracker = createAcpIdlePinTracker();
         // session/load replays history before activeSessionId names the loaded session.
         const loadingSessionId = yield* Ref.make<string | null>(null);
         const isOptedIn = flavor.readPromptHistoryEpoch !== undefined;
@@ -3089,6 +3099,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           rootForegroundWork = undefined;
           agentRequests.clear();
           nativeChildren.clear();
+          if (idlePinTracker.sessionId !== setup.sessionId) {
+            idlePinTracker.reset();
+          }
           yield* Ref.set(activeSessionSetup, setup);
           yield* resetPublishedCatalogKey;
         });
@@ -3735,6 +3748,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             runtimeGeneration,
             Effect.gen(function* () {
               yield* requireRuntimeRestart;
+              idlePinTracker.reset();
               yield* failReleasedTools();
               if (!followsAgentWorkState) {
                 // An open prompt fails with its transport. A turn held open after the prompt
@@ -5857,6 +5871,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               if (
                 toolStatus(tool.status) === "running" &&
                 !context.unawaitedToolCallIds.has(tool.toolCallId) &&
+                !idlePinTracker.isTracked(context.nativeThreadId, tool.toolCallId) &&
                 flavor.toolOutlivesPrompt(tool)
               )
                 return true;
@@ -7109,6 +7124,21 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               buffered: false,
               offerContinuation: false,
               stopProcessing: (yield* Ref.get(loadingSessionId)) !== notification.sessionId,
+            };
+          }
+          if (
+            flavor.toolKeepsSessionAlive !== undefined &&
+            isNonTerminalTrackedIdlePinUpdate({
+              tracker: idlePinTracker,
+              rootSessionId,
+              notification,
+              normalizeToolCall: flavor.normalizeToolCall,
+            })
+          ) {
+            return {
+              buffered: false,
+              offerContinuation: false,
+              stopProcessing: true,
             };
           }
           const projectedDetachedUnawaitedTool = yield* projectDetachedUnawaitedTool(
@@ -8828,7 +8858,49 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               ) {
                 yield* markSessionCompacted(normalized.sessionId, normalized.update.compactionId);
               }
+              const toolKeepsSessionAlive = flavor.toolKeepsSessionAlive;
+              let terminalIdlePinToolCallIds: ReadonlyArray<string> | undefined;
+              if (
+                toolKeepsSessionAlive !== undefined &&
+                (normalized.update.sessionUpdate === "tool_call" ||
+                  normalized.update.sessionUpdate === "tool_call_update") &&
+                !(yield* Ref.get(stoppedRunQuarantine))
+              ) {
+                const rootSessionId = yield* Ref.get(activeSessionId);
+                if (
+                  rootSessionId !== null &&
+                  normalized.sessionId === rootSessionId &&
+                  (yield* Ref.get(loadingSessionId)) !== normalized.sessionId
+                ) {
+                  const context = yield* Ref.get(activeTurn);
+                  terminalIdlePinToolCallIds = observeLiveIdlePinIngressBefore({
+                    tracker: idlePinTracker,
+                    notification: normalized,
+                    existingTools:
+                      context?.nativeThreadId === rootSessionId ? context.tools : undefined,
+                    nowMs: yield* Clock.currentTimeMillis,
+                    normalizeToolCall: flavor.normalizeToolCall,
+                    toolKeepsSessionAlive,
+                  });
+                }
+              }
               yield* handleSessionUpdate(normalized);
+              // Clear pin after handleSessionUpdate so daemon exit wakes land in wakeBuffer first.
+              if (
+                terminalIdlePinToolCallIds !== undefined &&
+                !(yield* Ref.get(stoppedRunQuarantine))
+              ) {
+                const rootSessionId = yield* Ref.get(activeSessionId);
+                if (
+                  rootSessionId !== null &&
+                  normalized.sessionId === rootSessionId &&
+                  (yield* Ref.get(loadingSessionId)) !== normalized.sessionId
+                ) {
+                  for (const toolCallId of terminalIdlePinToolCallIds) {
+                    idlePinTracker.observeTerminal(normalized.sessionId, toolCallId);
+                  }
+                }
+              }
             },
             Effect.mapError(
               (cause) =>
@@ -9701,6 +9773,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             yield* Ref.set(runtimeRestartRequired, false);
             yield* reportStartupPhase(undefined);
             yield* Ref.set(activeSessionId, candidate.sessionId);
+            idlePinTracker.reset();
             yield* setActiveSessionSetup(candidate);
             yield* Ref.set(activeSelection, null);
             yield* Ref.set(activeInteractionMode, null);
@@ -10318,6 +10391,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             Effect.gen(function* () {
               yield* Ref.update(continuationGeneration, (value) => value + 1);
               yield* Ref.set(stoppedRunQuarantine, true);
+              idlePinTracker.reset();
               yield* Ref.set(wakeBuffer, []);
               yield* Ref.set(wakeReports, noWakeReports);
               yield* Ref.set(continuationRequested, false);
@@ -10716,7 +10790,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             if (!context.promptSettled || context.finalized) return;
             const timeoutMillis = Duration.toMillis(hold.timeout);
             const isRunningCommand = (tool: AcpToolCallState) =>
-              toolStatus(tool.status) === "running" && hold.isCommand(tool);
+              toolStatus(tool.status) === "running" &&
+              !idlePinTracker.isTracked(context.nativeThreadId, tool.toolCallId) &&
+              hold.isCommand(tool);
             let quietSince = yield* Clock.currentTimeMillis;
             // Armed even without a command yet: a pending reply can still start one.
             yield* Effect.gen(function* () {
@@ -11167,6 +11243,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           );
           yield* Ref.set(runtimeRestartRequired, false);
           yield* Ref.set(activeSessionId, null);
+          idlePinTracker.reset();
           yield* Ref.set(activeSessionSetup, null);
           yield* resetPublishedCatalogKey;
           yield* Ref.set(activeSelection, null);
@@ -12342,6 +12419,19 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           ...(canReportBackgroundWork
             ? { hasPendingBackgroundWork: sessionHasPendingBackgroundWork }
             : {}),
+          ...(flavor.toolKeepsSessionAlive === undefined
+            ? {}
+            : {
+                idlePinState: Effect.gen(function* () {
+                  if (
+                    (yield* Ref.get(stoppedRunQuarantine)) ||
+                    (yield* Ref.get(runtimeRestartRequired))
+                  ) {
+                    return { active: false };
+                  }
+                  return idlePinTracker.readState(yield* Ref.get(activeSessionId));
+                }),
+              }),
           // Root-subscription probe: only T3's own trailing transcript reads. Replacement checks
           // (includeSubagents) keep the session-wide answer they used before this probe existed.
           hasPendingBackgroundWorkForThread: (providerThread, options) =>
@@ -12653,7 +12743,10 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     return { matched: [] };
                   }
                   const runningOutliving = [...context.tools.values()].filter(
-                    (tool) => toolStatus(tool.status) === "running" && outlives(tool),
+                    (tool) =>
+                      toolStatus(tool.status) === "running" &&
+                      !idlePinTracker.isTracked(context.nativeThreadId, tool.toolCallId) &&
+                      outlives(tool),
                   );
                   if (awaited) {
                     if (runningOutliving.length === 0) return { matched: [] };
@@ -12854,6 +12947,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                           yield* requireRuntimeRestart;
                           yield* Ref.set(runtimeTeardownState, { _tag: "Idle" });
                           yield* Deferred.succeed(teardownBarrier, undefined).pipe(Effect.ignore);
+                        } else if (context === null && turnInput.requestRuntimeRestart === true) {
+                          idlePinTracker.dismissTracked();
                         }
                         return undefined;
                       }
