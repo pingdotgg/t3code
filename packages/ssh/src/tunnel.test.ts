@@ -2115,13 +2115,17 @@ describe("SSH launch during desktop update", () => {
   );
 
   // Root passes kill -0 for any PID, so a recycled PID with a matching command line is not enough.
-  it.effect(
-    "starts a server instead of trusting a managed record whose PID another account runs",
-    () =>
+  // A setuid program another account started keeps that account as its real uid.
+  it.effect.each([
+    ["runs", { uid: 4_242_424 }],
+    ["started through a setuid program", { ruid: 4_242_424 }],
+  ] as const)(
+    "starts a server instead of trusting a managed record whose PID another account %s",
+    ([, recordedServer]) =>
       Effect.gen(function* () {
         const result = runLauncher(yield* captureLauncher, {
           recordedKind: "managed",
-          recordedServer: { uid: 4_242_424 },
+          recordedServer,
         });
         assert.deepEqual(result.output, { remotePort: 5999, serverKind: "managed" });
         assert.isTrue(result.events.some((event) => event.startsWith("start ")));

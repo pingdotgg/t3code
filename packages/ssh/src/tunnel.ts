@@ -593,18 +593,20 @@ exec "$T3_RUNTIME_DIR/t3" "$@"
 `;
 
 // kill -0 also passes for a zombie, a thread ID, and for root any account's process, so a PID
-// counts only as a live process of this account: ps, else /proc (BusyBox ps has no -p), else
-// not at all. A managed server must also run the launcher's serve command where ps shows it.
+// counts only while both its real and effective uid are this account's: ps, else /proc
+// (BusyBox ps has no -p), else not at all. A managed server must also run the serve command.
 const REMOTE_MANAGED_SERVER_RUNNING_SCRIPT = `pid_ours() {
   [ -n "$1" ] && kill -0 "$1" 2>/dev/null || return 1
+  OWN_UID="$(id -u 2>/dev/null || true)"
+  [ -n "$OWN_UID" ] || return 1
   if OWNER_STAT="$(ps -o stat= -p "$1" 2>/dev/null)" &&
-    OWNER_UID="$(ps -o uid= -p "$1" 2>/dev/null)"; then
+    OWNER_UID="$(ps -o ruid= -o uid= -p "$1" 2>/dev/null)"; then
     case "$OWNER_STAT" in
       "" | *Z*) return 1 ;;
     esac
   elif [ -r "/proc/$1/status" ]; then
     OWNER_STAT="$(sed -n 's/^State:[[:space:]]*\\([A-Za-z]\\).*/\\1/p' "/proc/$1/status" 2>/dev/null || true)"
-    OWNER_UID="$(sed -n 's/^Uid:[[:space:]]*[0-9]*[[:space:]]*\\([0-9]*\\).*/\\1/p' "/proc/$1/status" 2>/dev/null || true)"
+    OWNER_UID="$(sed -n 's/^Uid:[[:space:]]*\\([0-9]*\\)[[:space:]]*\\([0-9]*\\).*/\\1 \\2/p' "/proc/$1/status" 2>/dev/null || true)"
     # A thread has a status file too, under its process's Tgid.
     [ "$(sed -n 's/^Tgid:[[:space:]]*//p' "/proc/$1/status" 2>/dev/null || true)" = "$1" ] || return 1
     case "$OWNER_STAT" in
@@ -613,7 +615,7 @@ const REMOTE_MANAGED_SERVER_RUNNING_SCRIPT = `pid_ours() {
   else
     return 1
   fi
-  [ "$(printf '%s' "$OWNER_UID" | tr -d '[:space:]')" = "$(id -u 2>/dev/null)" ]
+  [ "$(printf '%s' "$OWNER_UID" | tr -s '[:space:]' ' ' | sed 's/^ //; s/ $//')" = "$OWN_UID $OWN_UID" ]
 }
 managed_server_running() {
   pid_ours "$1" || return 1

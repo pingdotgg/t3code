@@ -77,7 +77,11 @@ export function runLauncher(
     readonly readyAt?: number;
     readonly initialPort?: number;
     // How ps reports the recorded server: exited but unreaped, or run by another account.
-    readonly recordedServer?: { readonly stat?: string; readonly uid?: number };
+    readonly recordedServer?: {
+      readonly stat?: string;
+      readonly uid?: number;
+      readonly ruid?: number;
+    };
     // BusyBox ps rejects -p.
     readonly psWithoutPid?: boolean;
     // A boot service between two servers holds the home with no runtime record yet.
@@ -179,8 +183,8 @@ if [ -n "$TEST_SERVER_STAT" ] && [ "$*" = "-o stat= -p $TEST_SERVER_PID" ]; then
   printf '%s\\n' "$TEST_SERVER_STAT"
   exit 0
 fi
-if [ -n "$TEST_SERVER_UID" ] && [ "$*" = "-o uid= -p $TEST_SERVER_PID" ]; then
-  printf '%s\\n' "$TEST_SERVER_UID"
+if [ -n "$TEST_SERVER_UID$TEST_SERVER_RUID" ] && [ "$*" = "-o ruid= -o uid= -p $TEST_SERVER_PID" ]; then
+  printf '%s %s\\n' "\${TEST_SERVER_RUID:-$(id -u)}" "\${TEST_SERVER_UID:-$(id -u)}"
   exit 0
 fi
 PATH=/usr/bin:/bin exec ps "$@"`,
@@ -253,6 +257,8 @@ ${script}`,
         TEST_PS_WITHOUT_PID: options.psWithoutPid ? "1" : "0",
         TEST_SERVER_UID:
           options.recordedServer?.uid === undefined ? "" : String(options.recordedServer.uid),
+        TEST_SERVER_RUID:
+          options.recordedServer?.ruid === undefined ? "" : String(options.recordedServer.ruid),
         TEST_PUBLISH_AFTER_FIRST_READ: options.publishAfterFirstRuntimeRead ? "1" : "0",
       },
     });
