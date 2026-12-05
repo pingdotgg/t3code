@@ -53,14 +53,17 @@ describe("buildVibeCapabilities", () => {
 });
 
 describe("vibeTurnFailure", () => {
-  it.each([-31001, "rate_limit"])("classifies Vibe's %s rate-limit code as usage_limit", (code) => {
-    const failure = vibeTurnFailure({ code, message: "raw provider error" });
-    expect(failure).toMatchObject({
-      class: "usage_limit",
-      code: String(code),
-      message: "Vibe usage limit reached.",
-    });
-  });
+  it.each([-31001, "rate_limit", "usage_limit"])(
+    "classifies Vibe's %s rate-limit code as usage_limit",
+    (code) => {
+      const failure = vibeTurnFailure({ code, message: "raw provider error" });
+      expect(failure).toMatchObject({
+        class: "usage_limit",
+        code: String(code),
+        message: "Vibe usage limit reached.",
+      });
+    },
+  );
 
   it("classifies other errors as provider_error", () => {
     const failure = vibeTurnFailure({ code: -32603, message: "boom" });
@@ -71,7 +74,7 @@ describe("vibeTurnFailure", () => {
   it("reports a dropped model connection without exposing the raw provider response", () => {
     expect(
       vibeTurnFailure({
-        code: "model_stream_failed",
+        code: "backend_error",
         message: "raw provider error",
         details: { exceptionType: "RemoteProtocolError" },
       }),

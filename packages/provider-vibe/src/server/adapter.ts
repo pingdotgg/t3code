@@ -238,7 +238,7 @@ export function vibeTurnFailure(error: unknown): ReturnType<typeof makeProviderF
   }
   const exception = str(details?.["exceptionType"]);
   if (
-    code === "model_stream_failed" &&
+    (code === "backend_error" || code === "model_stream_failed") &&
     exception !== undefined &&
     ["ConnectError", "ConnectTimeout", "ReadError", "ReadTimeout", "RemoteProtocolError"].includes(
       exception,
@@ -250,7 +250,8 @@ export function vibeTurnFailure(error: unknown): ReturnType<typeof makeProviderF
       code,
     });
   }
-  const rateLimited = code === MISTRAL_VIBE_RATE_LIMITED || code === "rate_limit";
+  const rateLimited =
+    code === MISTRAL_VIBE_RATE_LIMITED || code === "rate_limit" || code === "usage_limit";
   return makeProviderFailure({
     message: rateLimited ? "Vibe usage limit reached." : "Vibe turn failed.",
     class: rateLimited ? "usage_limit" : "provider_error",
