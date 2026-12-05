@@ -322,6 +322,17 @@
   "79be67c8885af022": "Se reconnecter",
   "d3525873a1d4f72a": "Nouvel onglet",
   "25ac3bfd75b701a9": ["Nouvel appareil connecté à ", ["environment"]],
+  "eafabd7f251f7a5b": [
+    "Nouvel appareil connecté à ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " environnement"],
+        "other": [["count"], " environnements"]
+      }
+    ]
+  ],
   "dc169b011b0738a6": [
     ["device"],
     " s’est connecté via ",
@@ -340,6 +351,25 @@
     " via ",
     ["product"],
     ". Si ce n’était pas vous, supprimez-les dans Paramètres → Accès de T3 Code sur cet ordinateur."
+  ],
+  "264a434905bff2fe": [
+    ["device"],
+    " s’est connecté via ",
+    ["product"],
+    ". Si ce n’était pas vous, supprimez-le dans Paramètres → Accès de T3 Code sur chaque ordinateur."
+  ],
+  "6d9f3fb9c7f97392": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " appareil s’est connecté"],
+        "other": [["count"], " appareils se sont connectés"]
+      }
+    ],
+    " via ",
+    ["product"],
+    ". Si ce n’était pas vous, supprimez-les dans Paramètres → Accès de T3 Code sur chaque ordinateur."
   ],
   "1b724aa461039271": "Refuser",
   "24cb27df6ff1c9fc": "Approuver",
@@ -13443,5 +13473,110 @@
   "1ab119761e56e578": "Définit les apparences claire et sombre",
   "24acaf6376f08666": ["Thème ", ["theme"]],
   "fc81bc22e1922b68": ["Apparence ", ["mode"]],
-  "8d545d54c0a9e950": "Masque les commandes, modifications et recherches lancées par les agents. Masquer les réussis garde les échecs. Zen n’affiche que les réponses finales. Les approbations, questions et erreurs s’affichent toujours."
+  "8d545d54c0a9e950": "Masque les commandes, modifications et recherches lancées par les agents. Masquer les réussis garde les échecs. Zen n’affiche que les réponses finales. Les approbations, questions et erreurs s’affichent toujours.",
+  "8c543c73a3b7c3f5": "Retirer un serveur MCP",
+  "97c5edf5963a188d": "Lister les serveurs MCP",
+  "aef5df95b3f3c660": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Serveurs MCP vérifiés ", ["count"], " fois"],
+        "other": ["Serveurs MCP vérifiés ", ["count"], " fois"]
+      }
+    ]
+  ],
+  "51963f5d0bd9ccdf": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Serveurs MCP listés",
+        "declined": "Liste des serveurs MCP refusée",
+        "failed": "Impossible de lister les serveurs MCP",
+        "inProgress": "Liste des serveurs MCP en cours",
+        "other": "Liste des serveurs MCP en cours",
+        "stopped": "Liste des serveurs MCP arrêtée"
+      }
+    ]
+  ],
+  "b4bd920198f2446f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["", ["count"], " serveur MCP retiré"],
+        "other": ["", ["count"], " serveurs MCP retirés"]
+      }
+    ]
+  ],
+  "eb9a5eca00ab1289": "Configurer un serveur MCP",
+  "e6cda34a73899236": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Serveur MCP configuré",
+        "declined": "Configuration d'un serveur MCP refusée",
+        "failed": "Impossible de configurer un serveur MCP",
+        "inProgress": "Configuration d'un serveur MCP",
+        "other": "Configuration d'un serveur MCP",
+        "stopped": "Configuration d'un serveur MCP arrêtée"
+      }
+    ]
+  ],
+  "e9b9f9db57cc859f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["", ["count"], " serveur MCP configuré"],
+        "other": ["", ["count"], " serveurs MCP configurés"]
+      }
+    ]
+  ],
+  "5ab61492f25b40ff": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Serveur MCP retiré",
+        "declined": "Retrait d'un serveur MCP refusé",
+        "failed": "Impossible de retirer un serveur MCP",
+        "inProgress": "Retrait d'un serveur MCP",
+        "other": "Retrait d'un serveur MCP",
+        "stopped": "Retrait d'un serveur MCP arrêté"
+      }
+    ]
+  ],
+  "f80b4b6d124f8863": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentative de configuration de ", ["count"], " serveur MCP"],
+        "other": ["Tentative de configuration de ", ["count"], " serveurs MCP"]
+      }
+    ]
+  ],
+  "b9a1b086b2f18ed6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentative de retrait de ", ["count"], " serveur MCP"],
+        "other": ["Tentative de retrait de ", ["count"], " serveurs MCP"]
+      }
+    ]
+  ],
+  "888e374f90f72c5c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentative de vérification des serveurs MCP ", ["count"], " fois"],
+        "other": ["Tentative de vérification des serveurs MCP ", ["count"], " fois"]
+      }
+    ]
+  ]
 }
