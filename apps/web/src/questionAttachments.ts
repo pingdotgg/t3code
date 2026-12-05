@@ -19,6 +19,7 @@ import {
   cancelPreparingComposerImages,
   countPreparingComposerImages,
   movePreparingComposerImagesToThread,
+  returnPreparingComposerImages,
 } from "./components/chat/preparingComposerImages";
 import { releaseDraftAttachments } from "./lib/attachmentUploadQueue";
 import {
@@ -237,6 +238,11 @@ export function returnDisplacedAttachmentsToQuestion(
   questionKey: DraftId,
   ids: ReadonlySet<string>,
 ): void {
+  if (typeof from !== "string") {
+    const returned = returnPreparingComposerImages(from, questionKey, ids);
+    // They finish into the question again, and its count must hold its send meanwhile.
+    if (returned > 0) changeQuestionAttachmentPreparation(questionKey, returned);
+  }
   const store = useComposerDraftStore.getState();
   const draft = store.getComposerDraft(from);
   const images = draft?.images.filter(({ id }) => ids.has(id)) ?? [];

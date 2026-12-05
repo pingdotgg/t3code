@@ -18,7 +18,16 @@ vi.mock(import("../ChatMarkdown"), async (importOriginal) => ({
 
 import { act, fakeTimers, render } from "../../../test/render";
 import { DraftId, useComposerDraftStore } from "../../composerDraftStore";
-import { questionAttachmentDraftId } from "../../questionAttachments";
+import {
+  changeQuestionAttachmentPreparation,
+  questionAttachmentDraftId,
+  useQuestionAttachmentPreparation,
+} from "../../questionAttachments";
+import {
+  addPreparingComposerImages,
+  getPreparingComposerImages,
+  removePreparingComposerImages,
+} from "./preparingComposerImages";
 import { makeThreadProjectionFixture } from "../../test-fixtures";
 import { usePendingThreadRequests, usePendingUserInputDraft } from "./usePendingThreadRequests";
 
@@ -192,6 +201,63 @@ it("sets the custom answer's image aside with its text when an option is chosen"
 
   // Undo puts the text back into the answer, and its image goes back with it.
   await act(() => requests.onChangeActivePendingUserInputCustomAnswer("question-0", "see this"));
+  expect(draft(draftTarget)?.images ?? []).toEqual([]);
+  expect(draft(questionDraft)?.images.map((image) => image.id)).toEqual(["photo"]);
+});
+
+it("brings a still-compressing image back with the answer on undo", async () => {
+  using _timers = fakeTimers();
+  const environmentId = EnvironmentId.make("displaced-preparing-environment");
+  const draftTarget = { environmentId, threadId: threadRef.threadId };
+  const threadKey = `${environmentId}:${threadRef.threadId}`;
+  await using _screen = await render(
+    <PendingRequestsProbe
+      environmentId={environmentId}
+      projection={questionProjection(threadRef.threadId)}
+    />,
+  );
+  const questionDraft = questionAttachmentDraftId(
+    environmentId,
+    threadRef.threadId,
+    RuntimeRequestId.make("first"),
+    "question-0",
+  );
+  const file = new File(["photo"], "photo.png", { type: "image/png" });
+  addPreparingComposerImages(questionDraft, [
+    { id: "photo", name: "photo.png", file, hidden: false },
+  ]);
+  changeQuestionAttachmentPreparation(questionDraft, 1);
+  const preparingIds = (key: string) => getPreparingComposerImages(key).map(({ id }) => id);
+  const displace = async () => {
+    await act(() => requests.onChangeActivePendingUserInputCustomAnswer("question-0", "see this"));
+    await act(() => requests.onSelectActivePendingUserInputOption("question-0", "Incremental"));
+  };
+  const undo = () =>
+    act(() => requests.onChangeActivePendingUserInputCustomAnswer("question-0", "see this"));
+
+  await displace();
+  expect(preparingIds(threadKey)).toEqual(["photo"]);
+  await undo();
+  expect(preparingIds(threadKey)).toEqual([]);
+  expect(preparingIds(questionDraft)).toEqual(["photo"]);
+  expect(useQuestionAttachmentPreparation.getState().counts[questionDraft]).toBe(1);
+
+  // Compression finishes after the option moved it: the image lands in the thread draft.
+  await displace();
+  removePreparingComposerImages(threadKey, new Set(["photo"]));
+  useComposerDraftStore.getState().addImages(draftTarget, [
+    {
+      type: "image",
+      id: "photo",
+      name: "photo.png",
+      mimeType: "image/png",
+      sizeBytes: 5,
+      previewUrl: "blob:photo",
+      file,
+    },
+  ]);
+  await undo();
+  const draft = useComposerDraftStore.getState().getComposerDraft;
   expect(draft(draftTarget)?.images ?? []).toEqual([]);
   expect(draft(questionDraft)?.images.map((image) => image.id)).toEqual(["photo"]);
 });

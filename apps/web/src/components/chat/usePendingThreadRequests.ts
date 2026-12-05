@@ -34,6 +34,7 @@ import {
   useAttachmentUploadStore,
 } from "../../lib/attachmentUploadQueue";
 import { composerDraftContentChanged } from "./composerSend.logic";
+import { getPreparingComposerImages } from "./preparingComposerImages";
 import {
   buildPendingUserInputAnswers,
   setPendingUserInputCustomAnswer,
@@ -575,8 +576,13 @@ export function usePendingThreadRequests(input: {
           { appendReference: false },
         );
         const questionDraft = store.getComposerDraft(questionTarget);
+        // Preparing images keep their ids when they finish, wherever they land.
         const ids = new Set(
-          [...(questionDraft?.images ?? []), ...(questionDraft?.files ?? [])].map(({ id }) => id),
+          [
+            ...(questionDraft?.images ?? []),
+            ...(questionDraft?.files ?? []),
+            ...getPreparingComposerImages(questionTarget),
+          ].map(({ id }) => id),
         );
         moveQuestionAttachmentsToDraft([questionTarget], composerDraftTarget);
         attachments = { questionKey: questionTarget, ids };

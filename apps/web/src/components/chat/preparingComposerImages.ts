@@ -58,6 +58,30 @@ export function movePreparingComposerImagesToThread(
   });
 }
 
+/** Undoes `movePreparingComposerImagesToThread` for `ids` still preparing; returns how many moved. */
+export function returnPreparingComposerImages(
+  thread: ScopedThreadRef,
+  targetKey: string,
+  ids: ReadonlySet<string>,
+): number {
+  const threadKey = scopedThreadKey(thread);
+  const images = getPreparingComposerImages(threadKey).filter((image) => ids.has(image.id));
+  if (images.length === 0) return 0;
+  for (const image of images) movedImageThreads.delete(image);
+  invalidatePendingSubmit(threadKey);
+  usePreparingComposerImageStore.setState(({ byTargetKey }) => {
+    const next = { ...byTargetKey };
+    const remaining = (next[threadKey] ?? NO_PREPARING_IMAGES).filter(
+      (image) => !images.includes(image),
+    );
+    if (remaining.length > 0) next[threadKey] = remaining;
+    else delete next[threadKey];
+    next[targetKey] = [...(next[targetKey] ?? NO_PREPARING_IMAGES), ...images];
+    return { byTargetKey: next };
+  });
+  return images.length;
+}
+
 export function usePreparingComposerImages(targetKey: string) {
   return usePreparingComposerImageStore(
     (state) => state.byTargetKey[targetKey] ?? NO_PREPARING_IMAGES,
