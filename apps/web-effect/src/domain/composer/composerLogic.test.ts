@@ -83,3 +83,37 @@ it("matches slash command descriptions whose accents are decomposed, as apps/web
     ["provider-command:recap"],
   );
 });
+
+it("hides Claude's skill commands when skills are hidden from /, as apps/web", () => {
+  const menu = buildMenuItems(activeTrigger("/", 1, null), {
+    fileResults: [],
+    threadResults: [],
+    projectResults: [],
+    pullRequestResults: [],
+    modelOptions: [],
+    currentThreadId: undefined,
+    sideChatAvailable: false,
+    sideChatDisabledReason: null,
+    provider: {
+      instanceId: ProviderInstanceId.make("claudeAgent"),
+      driver: "claudeAgent",
+      displayName: "Claude",
+      supportedRuntimeModes: [],
+      showInteractionModeToggle: false,
+      models: [],
+      skills: [{ name: "pstack:bro", path: "/plugins/pstack/skills/bro/SKILL.md", enabled: true }],
+      slashCommands: [{ name: "pstack:bro", description: "(pstack) bro" }, { name: "recap" }],
+      enabled: true,
+      pickerReady: true,
+      offersSetup: false,
+      statusMessage: "",
+    },
+    settings: { ...DEFAULT_COMPOSER_SETTINGS, showSkillsInSlashMenu: false },
+    freshContextAvailable: false,
+    compactAvailable: false,
+  });
+  assert.deepStrictEqual(
+    menu.filter((item) => item.kind !== "builtin").map((item) => item.id),
+    ["provider-command:recap"],
+  );
+});

@@ -425,7 +425,7 @@ export function buildMenuItems(
     ? getProviderSlashCommandsForSlashMenu(
         (context.provider?.slashCommands ??
           []) as unknown as ReadonlyArray<ServerProviderSlashCommand>,
-        slashSkills,
+        skills.map(asServerSkill),
       )
         // T3's `/clear` replaces the provider's, which would clear a session T3 still treats as live.
         .filter(
