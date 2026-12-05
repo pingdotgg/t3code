@@ -6970,6 +6970,37 @@
   "b7a9f45c51f95881": ["Melde dich bei deinem T3-Konto an, um ", ["product"], " einzurichten."],
   "bb42e5259b4a0da4": "Hilft dem T3 Code-Team, Verbindungsprobleme zu beheben. Traces enthalten Zeiten, Fehlertypen, eine ID für diese App-Sitzung und die App-Version, nie deine Threads, Prompts oder deinen Code. Du kannst das unter Einstellungen > Über T3 Code > Diagnose ändern.",
   "ec88a8212d95fe67": "Nicht mehr anzeigen",
+  "ec4be2140cc4c76d": "Die Anmeldung wurde nicht abgeschlossen. Versuche es erneut.",
+  "0b13acd3300b8c32": ["Kein T3-Konto für ", ["email"]],
+  "08506d8ee3193318": ["Kein T3-Konto für diese ", ["provider"], "-Anmeldung"],
+  "b438d6cbdcb749b1": "Anders anmelden",
+  "bab92fdbc6fde158": "Neues Konto erstellen",
+  "5cc8a72654d365e9": "Weiter mit E-Mail",
+  "52e33943213027a8": ["Bei ", ["product"], " anmelden"],
+  "857c613f1c7bb186": ["Weiter mit ", ["provider"]],
+  "f2ec8e236c51e343": "Zuletzt auf diesem Telefon verwendet",
+  "daae7eb24dc5fe59": "Um deinen Computer zu finden, melde dich so an wie auf dem Computer.",
+  "98300ba0cbfdd4d6": [
+    "Mit einem neuen Konto akzeptierst du die",
+    " ",
+    {
+      "t": "Text",
+      "i": 1,
+      "c": "Nutzungsbedingungen und die Datenschutzerklärung"
+    },
+    "."
+  ],
+  "daa1b999ef958e7c": [
+    "Melde dich",
+    " ",
+    {
+      "t": "Text",
+      "i": 1,
+      "c": "mit dem Konto von deinem Computer an."
+    }
+  ],
+  "414580a7ee6e0210": "Verwende dasselbe Konto wie auf deinem Computer.",
+  "09111a72ba53cd74": "Zuletzt verwendet",
   "e6c774f715d65012": "Verknüpfungsdatum nicht verfügbar",
   "94faa9bf76c95da8": ["Verknüpft ", ["date"]],
   "d72c13c30407b66f": "Verwalteter Tunnel",
@@ -7242,7 +7273,6 @@
   "8b180d45387d3537": "Dadurch wirst du abgemeldet und die T3 Connect-Verbindungen dieses Kontos werden von diesem Telefon entfernt.",
   "592a42b9c3ee4104": "Abmelden und fortfahren",
   "54d9a521d8e61790": ["Prüfe, ob ", ["environment"], " wach ist und T3 Code läuft."],
-  "52e33943213027a8": ["Bei ", ["product"], " anmelden"],
   "7359ca37864018a9": "Stattdessen lokal verbinden",
   "41d0d9290688a321": "Direkt mit einem QR-Code oder einer Adresse koppeln",
   "2c5ad3233c3687d6": "Angemeldet",
@@ -7264,7 +7294,6 @@
   "fdddb36429cc286b": ["Threads von ", ["environment"], " werden geladen…"],
   "d7fc8d7cc0ffe0a2": ["Verbindung zu ", ["environment"], " wird hergestellt…"],
   "0e5f08c2507d1737": [["environment"], " prüfen"],
-  "414580a7ee6e0210": "Verwende dasselbe Konto wie auf deinem Computer.",
   "cf1909d2d43b2d23": "Suche nach deinen Computern…",
   "140255eee960d4c2": "Öffne T3 Code auf deinem Computer.",
   "f2064abc4cccd635": "Drücke ⌘K oder Strg+K und wähle „Telefon verbinden“.",
