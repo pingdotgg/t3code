@@ -10,6 +10,7 @@ import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import {
   repositoryGroupingKeyOf,
   type EnvironmentId,
+  type SandboxEntry,
   type ScopedProjectRef,
 } from "@t3tools/contracts";
 import * as Option from "effect/Option";
@@ -44,30 +45,102 @@ function projectRepoIdentifier(project: EnvironmentProject): string | null {
 }
 
 /**
- * Heuristic check for catalog connections created for `sbxctl` sandboxes (`sbx-<name>` SSH target
- * or `sbx <name>` label). Primary local connections are never treated as sandboxes.
+ * Extracts the `sbxctl` sandbox name from a catalog entry when it represents a sandbox
+ * (`sbx-<name>` SSH target or `sbx <name>` label). Primary connections and regular remote
+ * hosts return `null`.
  */
-export function isSandboxCatalogEntry(entry: ConnectionCatalogEntry): boolean {
+export function extractSandboxNameFromCatalogEntry(entry: ConnectionCatalogEntry): string | null {
   if (entry.target._tag === "PrimaryConnectionTarget") {
-    return false;
+    return null;
   }
 
   const routes = [entry.profile, ...(entry.alternateRoutes?.map((route) => route.profile) ?? [])];
   for (const maybeProfile of routes) {
     if (Option.isNone(maybeProfile)) continue;
     const profile = maybeProfile.value;
-    if (
-      profile._tag === "SshConnectionProfile" &&
-      (profile.target.alias.startsWith("sbx-") || profile.target.hostname.startsWith("sbx-"))
-    ) {
-      return true;
+    if (profile._tag === "SshConnectionProfile") {
+      if (profile.target.alias.startsWith("sbx-") && profile.target.alias.length > 4) {
+        return profile.target.alias.slice(4);
+      }
+      if (profile.target.hostname.startsWith("sbx-") && profile.target.hostname.length > 4) {
+        return profile.target.hostname.slice(4);
+      }
     }
     if (profile.label.startsWith("sbx ")) {
-      return true;
+      const trimmed = profile.label.slice(4).trim();
+      if (trimmed.length > 0) return trimmed;
     }
   }
 
-  return entry.target.label.startsWith("sbx ");
+  if (entry.target.label.startsWith("sbx ")) {
+    const trimmed = entry.target.label.slice(4).trim();
+    if (trimmed.length > 0) return trimmed;
+  }
+
+  return null;
+}
+
+/**
+ * Heuristic check for catalog connections created for `sbxctl` sandboxes (`sbx-<name>` SSH target
+ * or `sbx <name>` label). Primary local connections are never treated as sandboxes.
+ */
+export function isSandboxCatalogEntry(entry: ConnectionCatalogEntry): boolean {
+  return extractSandboxNameFromCatalogEntry(entry) !== null;
+}
+
+function entryHasSshTarget(entry: ConnectionCatalogEntry, sshHost: string): boolean {
+  const routes = [entry.profile, ...(entry.alternateRoutes?.map((route) => route.profile) ?? [])];
+  for (const maybeProfile of routes) {
+    if (Option.isNone(maybeProfile)) continue;
+    const profile = maybeProfile.value;
+    if (
+      profile._tag === "SshConnectionProfile" &&
+      (profile.target.alias === sshHost || profile.target.hostname === sshHost)
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function findMatchingSandboxEnvironmentIds(input: {
+  readonly sandboxName: string;
+  readonly sshHost?: string | null;
+  readonly catalogEntries: ReadonlyMap<EnvironmentId, ConnectionCatalogEntry>;
+  readonly hostEnvironmentId?: EnvironmentId | null;
+}): EnvironmentId[] {
+  const expectedSshHost = input.sshHost?.trim() || `sbx-${input.sandboxName}`;
+  const matched: EnvironmentId[] = [];
+  for (const [environmentId, entry] of input.catalogEntries) {
+    if (environmentId === input.hostEnvironmentId) continue;
+    if (entry.target._tag === "PrimaryConnectionTarget") continue;
+    const extractedName = extractSandboxNameFromCatalogEntry(entry);
+    if (extractedName === input.sandboxName || entryHasSshTarget(entry, expectedSshHost)) {
+      matched.push(environmentId);
+    }
+  }
+  return matched;
+}
+
+export function findDeletedSandboxEnvironmentIds(input: {
+  readonly catalogEntries: ReadonlyMap<EnvironmentId, ConnectionCatalogEntry>;
+  readonly liveSandboxes: ReadonlyArray<Pick<SandboxEntry, "name" | "sshHost">>;
+  readonly hostEnvironmentId?: EnvironmentId | null;
+}): EnvironmentId[] {
+  const liveNames = new Set(input.liveSandboxes.map((sandbox) => sandbox.name));
+  const liveSshHosts = new Set(
+    input.liveSandboxes.flatMap((sandbox) => (sandbox.sshHost ? [sandbox.sshHost] : [])),
+  );
+  const deleted: EnvironmentId[] = [];
+  for (const [environmentId, entry] of input.catalogEntries) {
+    if (environmentId === input.hostEnvironmentId) continue;
+    const sandboxName = extractSandboxNameFromCatalogEntry(entry);
+    if (!sandboxName) continue;
+    if (!liveNames.has(sandboxName) && !liveSshHosts.has(`sbx-${sandboxName}`)) {
+      deleted.push(environmentId);
+    }
+  }
+  return deleted;
 }
 
 export function collectSandboxEnvironmentIds(input: {

@@ -53,6 +53,8 @@ import { localEnvironmentIdAtom } from "./primaryEnvironment";
 import { projectEnvironment } from "./projects";
 import {
   collectSandboxEnvironmentIds,
+  findDeletedSandboxEnvironmentIds,
+  findMatchingSandboxEnvironmentIds,
   LAST_USED_NON_SANDBOX_ENVIRONMENT_STORAGE_KEY,
   SANDBOX_ENVIRONMENT_IDS_STORAGE_KEY,
 } from "./sandbox.logic";
@@ -131,6 +133,46 @@ function readLocalEnvironmentIdSafe(override?: EnvironmentId | null): Environmen
   if (override !== undefined) return override;
   const raw = appAtomRegistry.get(localEnvironmentIdAtom);
   return typeof raw === "string" ? (raw as EnvironmentId) : null;
+}
+
+const removingDeletedSandboxIds = new Set<EnvironmentId>();
+
+function prunePersistedSandboxIds(
+  removeIds: Iterable<EnvironmentId>,
+  validCatalogIds?: ReadonlySet<EnvironmentId>,
+): void {
+  const removeSet = new Set(removeIds);
+  const current = appAtomRegistry.get(persistedSandboxIdsAtom);
+  let next: Set<EnvironmentId> | null = null;
+  for (const id of current) {
+    const shouldDrop =
+      removeSet.has(id) || (validCatalogIds !== undefined && !validCatalogIds.has(id));
+    if (!shouldDrop) continue;
+    next ??= new Set(current);
+    next.delete(id);
+  }
+  if (!next) return;
+  appAtomRegistry.set(persistedSandboxIdsAtom, next);
+  writePersistedSandboxIdsToStorage(next);
+}
+
+function forgetDeletedSandboxEnvironments(environmentIds: ReadonlyArray<EnvironmentId>): void {
+  if (environmentIds.length === 0) return;
+  prunePersistedSandboxIds(environmentIds);
+  const entries = appAtomRegistry.get(environmentCatalog.catalogValueAtom).entries;
+  for (const environmentId of environmentIds) {
+    const entry = entries.get(environmentId);
+    if (!entry || entry.target._tag === "PrimaryConnectionTarget") continue;
+    if (removingDeletedSandboxIds.has(environmentId)) continue;
+    removingDeletedSandboxIds.add(environmentId);
+    void runAtomCommand(appAtomRegistry, environmentCatalog.remove, environmentId, {
+      label: "sandbox:forget-deleted-environment",
+      reportFailure: false,
+      reportDefect: false,
+    }).finally(() => {
+      removingDeletedSandboxIds.delete(environmentId);
+    });
+  }
 }
 
 function recordSandboxEnvironmentIds(environmentIds: Iterable<EnvironmentId>): void {
@@ -263,6 +305,18 @@ export const sandboxEnvironment = {
             if (matchedIds.length > 0) {
               recordSandboxEnvironmentIds(matchedIds);
             }
+            if (result.available && result.error === null) {
+              const hostEnvironmentId = readLocalEnvironmentIdSafe();
+              const deletedIds = findDeletedSandboxEnvironmentIds({
+                catalogEntries: entries,
+                liveSandboxes: result.sandboxes,
+                hostEnvironmentId,
+              });
+              forgetDeletedSandboxEnvironments(deletedIds);
+              if (entries.size > 0) {
+                prunePersistedSandboxIds(deletedIds, new Set(entries.keys()));
+              }
+            }
           }),
         ),
       ),
@@ -280,6 +334,13 @@ export const sandboxEnvironment = {
     tag: WS_METHODS.sandboxRemove,
     onSuccess: (target, registry) =>
       Effect.sync(() => {
+        const entries = registry.get(environmentCatalog.catalogValueAtom).entries;
+        const matchedIds = findMatchingSandboxEnvironmentIds({
+          sandboxName: target.input.name,
+          catalogEntries: entries,
+          hostEnvironmentId: target.environmentId,
+        });
+        forgetDeletedSandboxEnvironments(matchedIds);
         bumpSandboxStatusRevision(registry, target.environmentId, true);
       }),
   }),

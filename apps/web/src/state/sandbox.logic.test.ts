@@ -13,6 +13,9 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   collectSandboxEnvironmentIds,
+  extractSandboxNameFromCatalogEntry,
+  findDeletedSandboxEnvironmentIds,
+  findMatchingSandboxEnvironmentIds,
   isSandboxCatalogEntry,
   resolvePreferredNewThreadProjectRef,
 } from "./sandbox.logic";
@@ -127,6 +130,82 @@ describe("sandbox.logic", () => {
     expect(isSandboxCatalogEntry(sbxSshEntry)).toBe(true);
     expect(isSandboxCatalogEntry(pairingEntry)).toBe(true);
     expect(isSandboxCatalogEntry(regularSshEntry)).toBe(false);
+
+    expect(extractSandboxNameFromCatalogEntry(primaryEntry)).toBeNull();
+    expect(extractSandboxNameFromCatalogEntry(sbxSshEntry)).toBe("dev-box-1234");
+    expect(extractSandboxNameFromCatalogEntry(pairingEntry)).toBe("paired-box");
+    expect(extractSandboxNameFromCatalogEntry(regularSshEntry)).toBeNull();
+  });
+
+  it("finds matching and deleted sandbox catalog entries without touching primary or non-sandbox remotes", () => {
+    const pairedDeletedEnv = EnvironmentId.make("env-paired-deleted");
+    const liveSandboxEnv = EnvironmentId.make("env-live-sbx");
+    const deletedSshSandboxEnv = EnvironmentId.make("env-deleted-ssh-sbx");
+    const primaryEntry: ConnectionCatalogEntry = {
+      target: new PrimaryConnectionTarget({
+        environmentId: macEnv,
+        label: "sbx primary",
+        httpBaseUrl: "http://127.0.0.1:3773",
+        wsBaseUrl: "ws://127.0.0.1:3773",
+      }),
+      profile: Option.none(),
+      enabled: true,
+    };
+    const pairedEntry: ConnectionCatalogEntry = {
+      target: new BearerConnectionTarget({
+        environmentId: pairedDeletedEnv,
+        label: "sbx gone-paired",
+        connectionId: "conn-pair-gone",
+      }),
+      profile: Option.none(),
+      enabled: false,
+    };
+
+    const catalog = new Map<EnvironmentId, ConnectionCatalogEntry>([
+      [macEnv, primaryEntry],
+      [remoteEnv, makeSshEntry({ environmentId: remoteEnv, label: "VPS", alias: "my-vps" })],
+      [
+        liveSandboxEnv,
+        makeSshEntry({
+          environmentId: liveSandboxEnv,
+          label: "alive-box",
+          alias: "sbx-alive-box",
+        }),
+      ],
+      [
+        deletedSshSandboxEnv,
+        makeSshEntry({
+          environmentId: deletedSshSandboxEnv,
+          label: "gone-box",
+          alias: "sbx-gone-box",
+        }),
+      ],
+      [pairedDeletedEnv, pairedEntry],
+    ]);
+
+    expect(
+      findMatchingSandboxEnvironmentIds({
+        sandboxName: "gone-box",
+        catalogEntries: catalog,
+        hostEnvironmentId: macEnv,
+      }),
+    ).toEqual([deletedSshSandboxEnv]);
+
+    expect(
+      findMatchingSandboxEnvironmentIds({
+        sandboxName: "gone-paired",
+        catalogEntries: catalog,
+        hostEnvironmentId: macEnv,
+      }),
+    ).toEqual([pairedDeletedEnv]);
+
+    expect(
+      findDeletedSandboxEnvironmentIds({
+        catalogEntries: catalog,
+        liveSandboxes: [{ name: "alive-box", sshHost: "sbx-alive-box" }],
+        hostEnvironmentId: macEnv,
+      }),
+    ).toEqual([deletedSshSandboxEnv, pairedDeletedEnv]);
   });
 
   it("collects persisted, catalog-detected, and matched sandbox IDs while pruning removed entries and protecting local", () => {

@@ -42,6 +42,7 @@ import {
   matchSandboxConnectedEnvironment,
   sandboxEnvironment,
 } from "../state/sandbox";
+import { isSandboxCatalogEntry } from "../state/sandbox.logic";
 import { primaryServerKeybindingsAtom } from "../state/server";
 import { useAtomCommand } from "../state/use-atom-command";
 import { cn } from "~/lib/utils";
@@ -178,10 +179,18 @@ export const BranchToolbarRunTargetSelector = memo(function BranchToolbarRunTarg
       sandboxes,
       matchConnectedEnvironment: (sandbox) =>
         matchSandboxConnectedEnvironment(sandbox, catalogEntries),
+      isSandboxEnvironment: (env) => {
+        const entry = catalogEntries.get(env.environmentId);
+        return entry ? isSandboxCatalogEntry(entry) : false;
+      },
     });
-  const machineAddTargets = addTargets.filter(
-    (candidate) => !sandboxConnectedEnvironmentIds.has(candidate.environmentId),
-  );
+  const machineAddTargets = addTargets.filter((candidate) => {
+    if (sandboxConnectedEnvironmentIds.has(candidate.environmentId)) {
+      return false;
+    }
+    const entry = catalogEntries.get(candidate.environmentId);
+    return !entry || !isSandboxCatalogEntry(entry);
+  });
   const activeEnvironment =
     availableEnvironments.find((env) => env.environmentId === environmentId) ?? null;
   const activeSandboxFromEnvironment =
@@ -334,6 +343,7 @@ export const BranchToolbarRunTargetSelector = memo(function BranchToolbarRunTarg
     );
     if (!confirmed) return;
 
+    const connectedEnvId = connectedEnvBySandboxName.get(sandbox.name) ?? null;
     setMutatingSandbox(sandbox.name);
     const result = await removeSandbox({
       environmentId: sandboxHostEnvironmentId,
@@ -353,6 +363,9 @@ export const BranchToolbarRunTargetSelector = memo(function BranchToolbarRunTarg
         }),
       );
       return;
+    }
+    if (connectedEnvId !== null && connectedEnvId === environmentId) {
+      onEnvironmentChange?.(sandboxHostEnvironmentId);
     }
     if (target.mode === "existing" && target.sandboxName === sandbox.name) {
       onChange({ mode: "local" });

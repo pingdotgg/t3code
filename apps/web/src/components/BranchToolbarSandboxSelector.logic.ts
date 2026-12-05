@@ -183,6 +183,7 @@ export function partitionConsolidatedTargets<
   readonly availableEnvironments: readonly TEnv[];
   readonly sandboxes: ReadonlyArray<SandboxEntry>;
   readonly matchConnectedEnvironment: (sandbox: SandboxEntry) => EnvironmentId | null;
+  readonly isSandboxEnvironment?: (env: TEnv) => boolean;
 }): {
   readonly machineEnvironments: readonly TEnv[];
   readonly sandboxConnectedEnvironmentIds: ReadonlySet<EnvironmentId>;
@@ -197,7 +198,10 @@ export function partitionConsolidatedTargets<
     sandboxConnectedEnvironmentIds.add(connectedEnvId);
   }
   const machineEnvironments = input.availableEnvironments.filter(
-    (env) => env.isPrimary || !sandboxConnectedEnvironmentIds.has(env.environmentId),
+    (env) =>
+      env.isPrimary ||
+      (!sandboxConnectedEnvironmentIds.has(env.environmentId) &&
+        input.isSandboxEnvironment?.(env) !== true),
   );
   return {
     machineEnvironments,

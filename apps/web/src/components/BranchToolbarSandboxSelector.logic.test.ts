@@ -209,6 +209,22 @@ describe("BranchToolbarSandboxSelector.logic", () => {
     expect(partitioned.sandboxConnectedEnvironmentIds).toEqual(new Set([sandboxEnvId, macId]));
     expect(partitioned.connectedEnvBySandboxName.get("match-awake")).toBe(sandboxEnvId);
     expect(partitioned.connectedEnvBySandboxName.has("alpha-awake-other")).toBe(false);
+
+    const orphanedSandboxId = EnvironmentId.make("env-sbx-orphan");
+    const partitionedWithOrphan = partitionConsolidatedTargets({
+      availableEnvironments: [
+        ...environments,
+        { environmentId: orphanedSandboxId, isPrimary: false, label: "sbx deleted-box" },
+      ],
+      sandboxes: SANDBOXES,
+      matchConnectedEnvironment: (sandbox) =>
+        sandbox.name === "match-awake" ? sandboxEnvId : null,
+      isSandboxEnvironment: (env) => env.environmentId === orphanedSandboxId,
+    });
+    expect(partitionedWithOrphan.machineEnvironments.map((env) => env.environmentId)).toEqual([
+      macId,
+      remoteServerId,
+    ]);
   });
 
   it("resolves consolidated trigger summaries across machine, auto balance, and sandbox states", () => {

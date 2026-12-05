@@ -5,6 +5,7 @@ import { SessionPermissions } from "./SessionPermissions";
 import { useSearch } from "@tanstack/react-router";
 import { ChevronRightIcon, EllipsisIcon } from "lucide-react";
 import { useAtom, useAtomValue } from "@effect/atom-react";
+import { AsyncResult, Atom } from "effect/reactivity";
 import { type ReactNode, useState } from "react";
 import { T, useGT, useMessages, Var, plural, part } from "gt-react";
 import {
@@ -22,6 +23,7 @@ import {
   type DesktopServerExposureState,
   type DesktopWslState,
   EnvironmentId,
+  type SandboxStatusResult,
   resolveEnvironmentMachineKind,
 } from "@t3tools/contracts";
 import {
@@ -117,6 +119,8 @@ import {
   useEnvironments,
   usePrimaryEnvironment,
 } from "~/state/environments";
+import { localEnvironmentIdAtom } from "~/state/primaryEnvironment";
+import { sandboxEnvironment } from "~/state/sandbox";
 import { requestConfirmDialog } from "~/confirmDialog";
 import { useUpdateEnvironmentSettings } from "~/hooks/useSettings";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -162,6 +166,10 @@ import {
 const CLOUD_CONNECT_SESSION_SUBJECT = "cloud-connect";
 const DEFAULT_TAILSCALE_SERVE_PORT = 443;
 const EMPTY_ADVERTISED_ENDPOINTS: ReadonlyArray<AdvertisedEndpoint> = [];
+const EMPTY_SANDBOX_STATUS_INPUT = {};
+const NO_SANDBOX_STATUS_ATOM = Atom.make<AsyncResult.AsyncResult<SandboxStatusResult, unknown>>(
+  AsyncResult.initial(true),
+).pipe(Atom.withLabel("connections-settings:no-sandbox-host"));
 
 // Colons are invalid in distro names, keeping picker sentinels collision-free.
 const BACKEND_VALUE_DEFAULT_WSL = "backend:default-wsl";
@@ -276,6 +284,17 @@ function ConnectionsSettingsContent({
   const desktopBridge = window.desktopBridge;
   const { environments } = useEnvironments();
   const primaryEnvironment = usePrimaryEnvironment();
+  const localEnvironmentId = useAtomValue(localEnvironmentIdAtom);
+  // Opening Connections reconciles catalog entries against live sbx sandboxes so CLI-removed
+  // sandboxes vanish from the saved list without manual cleanup.
+  useAtomValue(
+    view === "environments" && localEnvironmentId !== null
+      ? sandboxEnvironment.status({
+          environmentId: localEnvironmentId,
+          input: EMPTY_SANDBOX_STATUS_INPUT,
+        })
+      : NO_SANDBOX_STATUS_ATOM,
+  );
   const peerLinkHosts = usePeerLinkHosts();
   const removeEnvironment = useAtomCommand(environmentCatalog.remove, { reportFailure: false });
   const setEnvironmentEnabled = useAtomCommand(environmentCatalog.setEnabled, {
