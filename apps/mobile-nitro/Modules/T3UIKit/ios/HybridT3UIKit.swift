@@ -444,6 +444,12 @@ final class HybridT3UIKit: HybridT3UIKitSpec {
     }
   }
 
+  func selectionHaptic() throws {
+    DispatchQueue.main.async {
+      UISelectionFeedbackGenerator().selectionChanged()
+    }
+  }
+
   func rasterizeSvg(svg: String, pixelSize: Double) throws -> any Promise<ArrayBuffer> {
     return .async {
       try ArrayBuffer.copy(data: try SvgRasterizer.png(Data(svg.utf8), pixelSize: pixelSize))
