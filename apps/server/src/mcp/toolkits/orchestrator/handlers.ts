@@ -189,7 +189,7 @@ const handlers = {
     }),
   ),
   t3_thread_list: viaFleet(
-    McpToolAccess.reads((input) =>
+    McpToolAccess.readsHistory((input) =>
       Effect.gen(function* () {
         const routed = yield* routeHome(input.environmentId, "threads.list", input);
         if (Option.isSome(routed)) return routed.value;
@@ -200,7 +200,7 @@ const handlers = {
     ),
   ),
   t3_thread_read: viaFleet(
-    McpToolAccess.reads((input) =>
+    McpToolAccess.readsHistory((input) =>
       Effect.gen(function* () {
         const routed = yield* routeHome(input.environmentId, "threads.read", input);
         if (Option.isSome(routed)) return routed.value;

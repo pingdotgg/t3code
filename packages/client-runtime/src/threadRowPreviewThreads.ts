@@ -1,4 +1,5 @@
-import { presentThreadShell, type EnvironmentProject } from "@t3tools/client-runtime/state/models";
+import { presentThreadShell, type EnvironmentProject } from "./state/models.ts";
+import type { EnvironmentThreadShell } from "./state/shell.ts";
 import {
   type EnvironmentId,
   IssueTrackerKind,
@@ -10,10 +11,7 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
-import { msg } from "gt-react";
-
-import type { MessageResolver } from "../../i18n/messages";
-import type { SidebarThreadSummary } from "../../types";
+import { mFallback, msg, type M } from "gt-i18n";
 
 /** The states a sample thread can be in; each maps to the status the sidebar row derives. */
 export type PreviewStatus =
@@ -46,7 +44,7 @@ interface PreviewSpec {
 }
 
 export interface PreviewThread {
-  readonly thread: SidebarThreadSummary;
+  readonly thread: EnvironmentThreadShell;
   readonly pinned: boolean;
   readonly project: EnvironmentProject;
   readonly wokeAt: string | null;
@@ -179,11 +177,22 @@ const STATUSES: ReadonlyArray<PreviewStatus> = [
   "idle",
 ];
 
+// Mulberry32: one seed gives one mix, so a re-render keeps the threads it drew.
+export function seededPreviewRandom(seed: number): () => number {
+  let state = seed >>> 0;
+  return () => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(state ^ (state >>> 15), state | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
 /** A new mix of sample threads, for checking a layout against threads it was not tuned for. */
 function randomSpecs(random: () => number): ReadonlyArray<PreviewSpec> {
   const pick = <T>(values: ReadonlyArray<T>) => values[Math.floor(random() * values.length)]!;
   // Each title once, in a random order.
-  const titles = TITLES.map((_, index) => index).toSorted(() => random() - 0.5);
+  const titles = TITLES.map((_, index) => index).sort(() => random() - 0.5);
   return titles.map((title) => {
     const status = pick(STATUSES);
     const running =
@@ -211,7 +220,8 @@ function randomSpecs(random: () => number): ReadonlyArray<PreviewSpec> {
   });
 }
 
-const iso = (now: number, minutesAgo: number) => new Date(now - minutesAgo * 60_000).toISOString();
+const iso = (now: number, minutesAgo: number) =>
+  DateTime.formatIso(DateTime.makeUnsafe(now - minutesAgo * 60_000));
 
 function previewProjects(
   environmentId: EnvironmentId,
@@ -242,7 +252,7 @@ function previewThread(
     readonly environmentId: EnvironmentId;
     readonly providerInstanceId: ProviderInstanceId;
     readonly projects: readonly [EnvironmentProject, EnvironmentProject];
-    readonly resolve: MessageResolver;
+    readonly resolve: M;
     readonly now: number;
   },
 ): PreviewThread {
@@ -355,11 +365,15 @@ function previewThread(
 export function previewThreads(input: {
   readonly environmentId: EnvironmentId;
   readonly providerInstanceId: ProviderInstanceId;
-  readonly resolve: MessageResolver;
+  readonly resolve?: M;
   readonly now: number;
   readonly random: (() => number) | null;
 }): ReadonlyArray<PreviewThread> {
-  const context = { ...input, projects: previewProjects(input.environmentId) };
+  const context = {
+    ...input,
+    resolve: input.resolve ?? mFallback,
+    projects: previewProjects(input.environmentId),
+  };
   const specs = input.random === null ? EXAMPLES : randomSpecs(input.random);
   return specs.map((spec, index) => previewThread(spec, index, context));
 }
