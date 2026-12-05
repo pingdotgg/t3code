@@ -243,6 +243,8 @@ export interface EventSinkV2Shape {
     readonly commandType: string;
     readonly acceptedAt: DateTime.Utc;
     readonly event: UnsequencedProjectEvent;
+    /** Runs before a new command commits, outside the transaction; a failure commits nothing. */
+    readonly beforeCommit?: Effect.Effect<void, unknown>;
   }) => Effect.Effect<
     { readonly receipt: CommandReceiptStore.ProjectCommandReceiptV2; readonly committed: boolean },
     EventSinkV2Error
@@ -949,6 +951,11 @@ const layerBase: Layer.Layer<
 
     const commitProjectCommandEffect = Effect.fn("orchestrationV2.EventSink.commitProjectCommand")(
       function* (input: Parameters<EventSinkV2Shape["commitProjectCommand"]>[0]) {
+        if (input.beforeCommit !== undefined) {
+          const existing = yield* commandReceipts.getProjectByCommandId(input.commandId);
+          if (Option.isSome(existing)) return { receipt: existing.value, committed: false };
+          yield* input.beforeCommit;
+        }
         const result = yield* commitThenPublish(
           [],
           Effect.gen(function* () {
