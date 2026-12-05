@@ -521,6 +521,7 @@ export const UsageSection = Html.component({
         h.section
           .key(id)
           .attr("aria-label", title)
+          .attr("data-thread-details-compact-rows", "")
           .class(SECTION, SECTION_RULE)
           .children(
             h.div.class("grid grid-cols-[auto_minmax(3rem,1fr)_auto] gap-x-3 text-xs").children(

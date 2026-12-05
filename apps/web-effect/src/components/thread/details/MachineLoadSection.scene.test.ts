@@ -42,6 +42,9 @@ it.effect("shows the machine's load, warns on pressure, and hides while disconne
     s.subscription(key, MachineLoadMessage.ReceivedSample({ sample }))
       .expect(HtmlLocator.role("button", { name: "CPU: 42%" }))
       .toExist()
+      // Its rows are 24px tall, so the details card's drag grip sizes to them.
+      .expect(Locator.attr("data-thread-details-compact-rows"))
+      .toExist()
       .expect(HtmlLocator.role("button", { name: "Memory: 12.0 GB / 16.0 GB" }))
       .toExist()
       .expect(HtmlLocator.role("button", { name: "Disk: 50.0 GB free" }))

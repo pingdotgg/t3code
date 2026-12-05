@@ -176,6 +176,7 @@ export const MachineLoadSection = Html.component({
     const pressure = Option.getOrUndefined(AsyncResult.value(h.queries.config))?.hostPressure;
     return h.section
       .attr("aria-label", m(msg("Machine load")))
+      .attr("data-thread-details-compact-rows", "")
       .class(SECTION, SECTION_RULE)
       .children(
         h.div

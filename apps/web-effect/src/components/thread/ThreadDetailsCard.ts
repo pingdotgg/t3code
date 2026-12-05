@@ -1704,7 +1704,10 @@ function blockShell(
         .attr("aria-label", m(msg`Move ${{ name }}`))
         .class(
           GRIP,
-          inset === "section" ? "start-0 top-2" : "-start-2 top-0",
+          // A section's grip centers on its first row, which is 24px tall in compact sections.
+          inset === "section"
+            ? "start-0 top-2 group-has-[[data-thread-details-compact-rows]]/block:h-6"
+            : "-start-2 top-0",
           dragging && "opacity-100",
         )
         .draggable({ [BLOCK_DRAG_TYPE]: block.id }, { effectAllowed: "move" })
