@@ -149,9 +149,9 @@ import { useThreadContentInsets } from "./embedWidth.ts";
 const BUTTON = 44;
 // About six lines before the draft scrolls inside the composer.
 const MAX_INPUT_HEIGHT = 140;
-// The Nitro TextInput's system 17 pt; the inset centres one line on the 44 pt buttons.
-const FONT_SIZE = 17;
-const LINE_HEIGHT = 22;
+// apps/mobile's body role; the inset centres one line on the 44 pt buttons.
+const FONT_SIZE = 16;
+const LINE_HEIGHT = 23;
 const TEXT_INSET = (BUTTON - LINE_HEIGHT) / 2;
 // Narrower than a few characters, the inline slot cannot tell a wrapped draft from a squeezed one.
 const MIN_MEASURABLE_WIDTH = 3 * FONT_SIZE;
@@ -1376,7 +1376,8 @@ export function Composer(props: {
                       minWidth:
                         expanded || attachments.length > 0 || compactControl !== null ? 0 : "40%",
                       height: editorHeight,
-                      marginLeft: expanded ? EXPANDED_TEXT_INSET - rowPadding : 0,
+                      // apps/mobile's inline editor starts 4 pt after the attach button.
+                      marginLeft: expanded ? EXPANDED_TEXT_INSET - rowPadding : 2,
                       marginRight: expanded ? EXPANDED_TEXT_INSET - rowPadding : 0,
                     }}
                   />
