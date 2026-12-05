@@ -888,7 +888,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
               row.item.type !== "run_interrupt_request" && row.item.ordinal <= gap.afterOrdinal,
           );
         const nextBudget =
-          workAnchorId !== undefined || jumping || closesGap
+          workAnchorId !== undefined || jumping || closesGap || range?.singlePage === true
             ? null
             : nextEarlierHistoryContinuationBudget(page, continuationBudget);
         const keepPaging =

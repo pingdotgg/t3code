@@ -80,12 +80,10 @@ import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import * as ThreadHistoryController from "./threadHistoryController.ts";
 import { bumpMcpGatewayRevision } from "./mcpGatewayRevision.ts";
 
-export type LoadEarlierThreadHistoryInput = {
+export type LoadEarlierThreadHistoryInput = ThreadHistoryController.ThreadHistoryRangeRequest & {
   readonly threadId: ThreadId;
   readonly throughEntryId?: string;
   readonly workAnchorId?: string;
-  readonly detach?: boolean;
-  readonly gapSeamItemId?: string;
 };
 
 function applySettle(
@@ -145,9 +143,12 @@ export function createThreadEnvironmentAtoms<R, E>(
     key: ({ environmentId, input }: { environmentId: string; input: { threadId: string } }) =>
       JSON.stringify([environmentId, input.threadId]),
   };
-  const loadEarlierHistory = Effect.fn("ThreadCommands.loadEarlierHistory")(function* (
-    input: LoadEarlierThreadHistoryInput,
-  ) {
+  const loadEarlierHistory = Effect.fn("ThreadCommands.loadEarlierHistory")(function* ({
+    threadId,
+    throughEntryId,
+    workAnchorId,
+    ...range
+  }: LoadEarlierThreadHistoryInput) {
     const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
     const controller = yield* Effect.serviceOption(ThreadHistoryController.ThreadHistoryController);
     if (Option.isNone(controller)) {
@@ -157,15 +158,10 @@ export function createThreadEnvironmentAtoms<R, E>(
     }
     return yield* controller.value.loadEarlier(
       supervisor.target.environmentId,
-      input.threadId,
-      input.throughEntryId,
-      input.workAnchorId,
-      input.detach === undefined && input.gapSeamItemId === undefined
-        ? undefined
-        : {
-            ...(input.detach === undefined ? {} : { detach: input.detach }),
-            ...(input.gapSeamItemId === undefined ? {} : { gapSeamItemId: input.gapSeamItemId }),
-          },
+      threadId,
+      throughEntryId,
+      workAnchorId,
+      range,
     );
   });
 
