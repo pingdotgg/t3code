@@ -5072,7 +5072,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               Effect.andThen(
                 lock.withPermit(
                   Effect.suspend(() => {
-                    if (!idle()) return Effect.void;
+                    // A held end means an execution ran during the check and owns the turn.
+                    if (!idle() || turn.heldEnd !== undefined) return Effect.void;
                     markUnsettled(state);
                     return finishTurn(
                       state,
