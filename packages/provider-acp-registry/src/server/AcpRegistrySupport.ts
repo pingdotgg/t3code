@@ -15,6 +15,7 @@ import type { AcpRegistryDistributionPreference } from "../settings.ts";
 import type { AcpRegistrySettings } from "../settings.ts";
 import { cliArchiveTarCommand } from "@t3tools/shared/cliRelease";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { compareSemverVersions, parseSemver } from "@t3tools/shared/semver";
 import {
   mergePathEntries,
   resolveSpawnCommand,
@@ -26,6 +27,7 @@ import * as Duration from "effect/Duration";
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Hex from "effect/encoding/Hex";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -405,7 +407,9 @@ export const acpRegistryManagedBinaryDirectories = Effect.fn("acpRegistryManaged
             segments[0] !== ".." &&
             segments[1] === "npm" &&
             segments[2] === "bin" &&
-            (yield* fileSystem.exists(stableBin).pipe(Effect.orElseSucceed(() => false)))
+            (yield* fileSystem
+              .exists(path.join(stableBin, path.basename(receipt.value.executablePath)))
+              .pipe(Effect.orElseSucceed(() => false)))
           ) {
             directories.push(stableBin);
           } else {
@@ -1557,6 +1561,12 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
 
   const npmOwnerPid = (entry: string) =>
     /^([1-9]\d{0,9})-(?:unknown-)?[a-f0-9-]+$/u.exec(entry)?.[1];
+  const npmOwnerIdentity = (entry: string) => {
+    const match = /^[1-9]\d{0,9}-([a-f0-9]{48}|[a-f0-9]{64})-/u.exec(entry)?.[1];
+    return match === undefined
+      ? undefined
+      : { kind: match.length === 64 ? ("proc" as const) : ("ps" as const), value: match };
+  };
   const npmOwnerIsAlive = (pid: string) => {
     const number = Number(pid);
     if (number > 0x7fffffff) return true;
@@ -1567,6 +1577,75 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
       return (error as NodeJS.ErrnoException).code !== "ESRCH";
     }
   };
+  const parseLinuxProcStart = (stat: string) => {
+    const commEnd = stat.lastIndexOf(")");
+    if (commEnd < 0) return undefined;
+    const startTime = stat
+      .slice(commEnd + 1)
+      .trim()
+      .split(/\s+/u)[19];
+    return startTime !== undefined && /^\d+$/u.test(startTime) ? startTime : undefined;
+  };
+
+  let selfProcessStart: string | undefined;
+  const npmLockProcessStart = Effect.fn("AcpRegistryCatalog.npmLockProcessStart")(function* (
+    pid: string,
+    source?: "proc" | "ps",
+  ) {
+    if (source === "proc" || (source === undefined && platform === "linux")) {
+      const stat = yield* fileSystem.readFileString(`/proc/${pid}/stat`).pipe(Effect.option);
+      const startTime = Option.isSome(stat) ? parseLinuxProcStart(stat.value) : undefined;
+      const bootId = yield* fileSystem.readFileString("/proc/sys/kernel/random/boot_id").pipe(
+        Effect.map((value) => value.trim()),
+        Effect.option,
+      );
+      if (startTime !== undefined && Option.isSome(bootId) && bootId.value.length > 0) {
+        return yield* sha256Hex(new TextEncoder().encode(`linux:${bootId.value}:${startTime}`));
+      }
+      if (source === "proc") return undefined;
+    }
+    // Only query the lock owner's start time, in a stable locale and time zone.
+    const output = yield* runCommand("/bin/ps", ["-p", pid, "-o", "lstart="], {
+      env: { ...hostEnvironment, LC_ALL: "C", TZ: "UTC" },
+      timeout: "5 seconds",
+      maxStdoutBytes: 256,
+      truncatedOutputReason: "install_failed",
+    }).pipe(Effect.orElseSucceed(() => ""));
+    const started = output.trim().replace(/\s+/gu, " ");
+    if (!/^[A-Z][a-z]{2} [A-Z][a-z]{2} \d{1,2} \d{2}:\d{2}:\d{2} \d{4}$/u.test(started)) {
+      return undefined;
+    }
+    // Normalize single-digit days so the encoded identity has a fixed length.
+    return Hex.encode(new TextEncoder().encode(started.replace(/ (\d) /u, " 0$1 ")));
+  });
+
+  const ensureSelfProcessStart = Effect.fn("AcpRegistryCatalog.ensureSelfProcessStart")(function* (
+    contextLabel: string,
+  ) {
+    if (selfProcessStart === undefined) {
+      for (let attempt = 0; attempt < 2 && selfProcessStart === undefined; attempt += 1) {
+        selfProcessStart = yield* npmLockProcessStart(String(process.pid));
+      }
+    }
+    if (selfProcessStart === undefined) {
+      return yield* new AcpRegistryError({
+        reason: "install_failed",
+        detail: `Could not identify the process start time for ${contextLabel}.`,
+      });
+    }
+    return selfProcessStart;
+  });
+
+  const isLiveNpmOwnerEntry = Effect.fn("AcpRegistryCatalog.isLiveNpmOwnerEntry")(function* (
+    entry: string,
+  ) {
+    const pid = npmOwnerPid(entry);
+    if (pid === undefined || !npmOwnerIsAlive(pid)) return false;
+    const recorded = npmOwnerIdentity(entry);
+    if (recorded === undefined) return true;
+    const current = yield* npmLockProcessStart(pid, recorded.kind);
+    return current === undefined || current === recorded.value;
+  });
 
   // pgrep handles legacy launches without returning unrelated processes' arguments.
   const legacyNpmInstallInUse = Effect.fn("AcpRegistryCatalog.legacyNpmInstallInUse")(
@@ -1653,21 +1732,45 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
     const obsolete = installed.slice(1);
     if (obsolete.length === 0) return;
 
+    const allEntries = yield* fileSystem.readDirectory(realParent);
+    const installedPrefixes = new Set(installed.map((item) => item.prefix));
+    const currentPrefix = packageInstallRoot(agent, "npx");
+    const forwardingBins: Array<string> = [];
+    for (const entry of allEntries) {
+      if (entry.startsWith(".")) continue;
+      const candidatePrefix = path.join(realParent, entry, "npm");
+      if (installedPrefixes.has(candidatePrefix) || candidatePrefix === currentPrefix) continue;
+      const candidateBin = path.join(candidatePrefix, "bin");
+      if (
+        (yield* fileSystem.exists(candidateBin).pipe(Effect.orElseSucceed(() => false))) &&
+        !(yield* fileSystem
+          .exists(path.join(candidatePrefix, "lib"))
+          .pipe(Effect.orElseSucceed(() => false)))
+      ) {
+        forwardingBins.push(candidateBin, path.join(parent, entry, "npm", "bin"));
+      }
+    }
+
+    const stableBin = npmTerminalBinDirectory(path, path.dirname(realParent), agent.id);
     for (const { root, prefix } of obsolete) {
       const entries = yield* fileSystem.readDirectory(root);
-      const leased = entries.some((entry) => {
-        if (!entry.startsWith(".npm-use-")) return false;
-        const pid = npmOwnerPid(entry.slice(".npm-use-".length));
-        return pid !== undefined && npmOwnerIsAlive(pid);
-      });
+      let leased = false;
+      for (const entry of entries) {
+        if (!entry.startsWith(".npm-use-")) continue;
+        if (yield* isLiveNpmOwnerEntry(entry.slice(".npm-use-".length))) {
+          leased = true;
+          break;
+        }
+      }
       if (
         leased ||
-        // Terminal launches keep the stable link path in their command line, not a version.
+        // Terminal and forwarding-bin launches keep the link path in their command line, not a version.
         (yield* legacyNpmInstallInUse([
           prefix,
           path.join(parent, path.basename(root), "npm"),
           npmTerminalBinDirectory(path, installsDirectory, agent.id),
-          npmTerminalBinDirectory(path, path.dirname(realParent), agent.id),
+          stableBin,
+          ...forwardingBins,
         ]))
       )
         continue;
@@ -1675,16 +1778,46 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
       const commands = yield* fileSystem
         .readDirectory(bin)
         .pipe(Effect.orElseSucceed((): Array<string> => []));
-      yield* fileSystem.remove(prefix, { recursive: true, force: true });
-      // Shells spawned by older T3 builds keep this bin on PATH; forward it to the current version.
-      yield* fileSystem.makeDirectory(bin, { recursive: true });
-      const stableBin = npmTerminalBinDirectory(path, path.dirname(realParent), agent.id);
+      let allCommandsForwarded = true;
       for (const command of commands) {
-        yield* fileSystem.symlink(
-          path.relative(bin, path.join(stableBin, command)),
-          path.join(bin, command),
-        );
+        if (
+          !(yield* fileSystem
+            .exists(path.join(stableBin, command))
+            .pipe(Effect.orElseSucceed(() => false)))
+        ) {
+          allCommandsForwarded = false;
+          break;
+        }
       }
+      if (!allCommandsForwarded) continue;
+      // Stage forwarding links before deleting the old prefix so a failure never breaks old shells.
+      const stagedBin = path.join(root, `.npm-bin-${yield* random.uuidV4()}.tmp`);
+      const staged = yield* Effect.gen(function* () {
+        yield* fileSystem.makeDirectory(stagedBin, { recursive: true });
+        for (const command of commands) {
+          yield* fileSystem.symlink(
+            path.relative(bin, path.join(stableBin, command)),
+            path.join(stagedBin, command),
+          );
+        }
+        return true;
+      }).pipe(
+        Effect.catch(() =>
+          fileSystem
+            .remove(stagedBin, { recursive: true, force: true })
+            .pipe(Effect.ignore, Effect.as(false)),
+        ),
+      );
+      if (!staged) continue;
+      yield* fileSystem.remove(prefix, { recursive: true, force: true });
+      yield* fileSystem.makeDirectory(prefix, { recursive: true });
+      yield* fileSystem
+        .rename(stagedBin, bin)
+        .pipe(
+          Effect.tapError(() =>
+            fileSystem.remove(stagedBin, { recursive: true, force: true }).pipe(Effect.ignore),
+          ),
+        );
     }
   });
 
@@ -1717,10 +1850,12 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
       const activeVersion = parseNpmTerminalBinVersion(previous.value, path.sep);
       if (
         activeVersion !== undefined &&
-        stableVersion.test(activeVersion) &&
-        stableVersion.test(agent.version) &&
-        compareVersions(activeVersion, agent.version) > 0 &&
-        (yield* fileSystem.exists(stableBin).pipe(Effect.orElseSucceed(() => false)))
+        parseSemver(activeVersion) !== null &&
+        parseSemver(agent.version) !== null &&
+        compareSemverVersions(activeVersion, agent.version) > 0 &&
+        (yield* fileSystem
+          .exists(path.join(stableBin, path.basename(receipt.executablePath)))
+          .pipe(Effect.orElseSucceed(() => false)))
       ) {
         return false;
       }
@@ -1780,27 +1915,38 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
           }),
       ),
     );
-    if (
+    const packageBin = path.join(packageRoot, "bin");
+    const backupBin =
       distribution === "npx" &&
       supportsNpmRetention &&
       !(yield* fileSystem
         .exists(path.join(packageRoot, "lib"))
-        .pipe(Effect.orElseSucceed(() => false)))
-    ) {
-      // A pruned version keeps only forwarding links, which npm refuses to overwrite.
-      yield* fileSystem
-        .remove(path.join(packageRoot, "bin"), { recursive: true, force: true })
-        .pipe(
-          Effect.mapError(
-            (cause) =>
-              new AcpRegistryError({
-                reason: "install_failed",
-                detail: `Could not reset the managed install directory for ${agent.id}.`,
-                cause,
-              }),
-          ),
-        );
+        .pipe(Effect.orElseSucceed(() => false))) &&
+      (yield* fileSystem.exists(packageBin).pipe(Effect.orElseSucceed(() => false)))
+        ? path.join(path.dirname(packageRoot), `.npm-bin-backup-${yield* random.uuidV4()}.tmp`)
+        : undefined;
+    if (backupBin !== undefined) {
+      // Preserve forwarding links aside so a failed reinstall restores working old-shell commands.
+      yield* fileSystem.rename(packageBin, backupBin).pipe(
+        Effect.mapError(
+          (cause) =>
+            new AcpRegistryError({
+              reason: "install_failed",
+              detail: `Could not reset the managed install directory for ${agent.id}.`,
+              cause,
+            }),
+        ),
+      );
     }
+    const restoreForwardingBin = <A, E>(exit: Exit.Exit<A, E>) =>
+      backupBin === undefined
+        ? Effect.void
+        : Exit.isSuccess(exit)
+          ? fileSystem.remove(backupBin, { recursive: true, force: true }).pipe(Effect.ignore)
+          : fileSystem
+              .remove(packageBin, { recursive: true, force: true })
+              .pipe(Effect.andThen(fileSystem.rename(backupBin, packageBin)), Effect.ignore);
+
     const packageEnvironment =
       distribution === "npx"
         ? { ...withoutNpmPrefix(environment, platform), npm_config_prefix: packageRoot }
@@ -1809,62 +1955,76 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
             UV_TOOL_DIR: packageRoot,
             UV_TOOL_BIN_DIR: packageBinDirectory(agent, distribution),
           };
-    if (Option.isSome(receipt)) {
+    const installOutcome = yield* Effect.gen(function* () {
+      if (Option.isSome(receipt)) {
+        const installed = yield* discoverUvGlobalPackage(
+          agent,
+          packageSpec,
+          managerPath,
+          packageEnvironment,
+        );
+        if (Option.isSome(installed)) return installed.value;
+      }
+
+      const discover =
+        distribution === "npx"
+          ? () =>
+              discoverNpmGlobalPackage(
+                agent,
+                packageSpec,
+                managerPath,
+                packageRoot,
+                packageEnvironment,
+              )
+          : () => discoverUvGlobalPackage(agent, packageSpec, managerPath, packageEnvironment);
+      const existing = yield* discover();
+      if (Option.isSome(existing)) {
+        yield* writePackageReceipt(existing.value);
+        return existing.value;
+      }
+
+      const managerDirectory = yield* managerBinDirectory(managerPath);
+      const installEnvironment = withPreferredPath(packageEnvironment, managerDirectory, platform);
+      if (distribution === "npx") {
+        yield* runCommand(
+          managerPath,
+          ["install", "--global", packageSpec, "--prefix", packageRoot],
+          {
+            env: installEnvironment,
+            timeout: PACKAGE_INSTALL_TIMEOUT,
+            truncatedOutputReason: "install_failed",
+          },
+        );
+      } else {
+        yield* runCommand(managerPath, ["tool", "install", "--force", packageSpec], {
+          env: installEnvironment,
+          timeout: PACKAGE_INSTALL_TIMEOUT,
+          truncatedOutputReason: "install_failed",
+        });
+      }
+
+      if (distribution === "npx") {
+        const installed = yield* discoverNpmGlobalPackage(
+          agent,
+          packageSpec,
+          managerPath,
+          packageRoot,
+          packageEnvironment,
+        );
+        if (Option.isNone(installed)) {
+          return yield* new AcpRegistryError({
+            reason: "install_failed",
+            detail: `ACP Registry installed ${packageSpec}, but could not resolve its global command.`,
+          });
+        }
+        yield* writePackageReceipt(installed.value);
+        return installed.value;
+      }
+
       const installed = yield* discoverUvGlobalPackage(
         agent,
         packageSpec,
         managerPath,
-        packageEnvironment,
-      );
-      if (Option.isSome(installed)) return installed.value;
-    }
-
-    const discover =
-      distribution === "npx"
-        ? () =>
-            discoverNpmGlobalPackage(
-              agent,
-              packageSpec,
-              managerPath,
-              packageRoot,
-              packageEnvironment,
-            )
-        : () => discoverUvGlobalPackage(agent, packageSpec, managerPath, packageEnvironment);
-    const existing = yield* discover();
-    if (Option.isSome(existing)) {
-      yield* writePackageReceipt(existing.value);
-      if (distribution === "npx") {
-        yield* reconcileNpmTerminal(agent, packageSpec, existing.value);
-      }
-      return existing.value;
-    }
-
-    const managerDirectory = yield* managerBinDirectory(managerPath);
-    const installEnvironment = withPreferredPath(packageEnvironment, managerDirectory, platform);
-    if (distribution === "npx") {
-      yield* runCommand(
-        managerPath,
-        ["install", "--global", packageSpec, "--prefix", packageRoot],
-        {
-          env: installEnvironment,
-          timeout: PACKAGE_INSTALL_TIMEOUT,
-          truncatedOutputReason: "install_failed",
-        },
-      );
-    } else {
-      yield* runCommand(managerPath, ["tool", "install", "--force", packageSpec], {
-        env: installEnvironment,
-        timeout: PACKAGE_INSTALL_TIMEOUT,
-        truncatedOutputReason: "install_failed",
-      });
-    }
-
-    if (distribution === "npx") {
-      const installed = yield* discoverNpmGlobalPackage(
-        agent,
-        packageSpec,
-        managerPath,
-        packageRoot,
         packageEnvironment,
       );
       if (Option.isNone(installed)) {
@@ -1874,25 +2034,14 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
         });
       }
       yield* writePackageReceipt(installed.value);
-      // Move existing terminals to the validated version before pruning any of their old targets.
-      yield* reconcileNpmTerminal(agent, packageSpec, installed.value);
       return installed.value;
-    }
+    }).pipe(Effect.onExit(restoreForwardingBin));
 
-    const installed = yield* discoverUvGlobalPackage(
-      agent,
-      packageSpec,
-      managerPath,
-      packageEnvironment,
-    );
-    if (Option.isNone(installed)) {
-      return yield* new AcpRegistryError({
-        reason: "install_failed",
-        detail: `ACP Registry installed ${packageSpec}, but could not resolve its global command.`,
-      });
+    if (distribution === "npx") {
+      // Move existing terminals to the validated version before pruning any of their old targets.
+      yield* reconcileNpmTerminal(agent, packageSpec, installOutcome);
     }
-    yield* writePackageReceipt(installed.value);
-    return installed.value;
+    return installOutcome;
   });
 
   const acquireInstallLock = Effect.fn("AcpRegistryCatalog.acquireInstallLock")(function* (
@@ -1935,60 +2084,10 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
       Effect.andThen(removeEmptyNpmLock(lockPath)),
     );
 
-  const parseLinuxProcStart = (stat: string) => {
-    const commEnd = stat.lastIndexOf(")");
-    if (commEnd < 0) return undefined;
-    const startTime = stat
-      .slice(commEnd + 1)
-      .trim()
-      .split(/\s+/u)[19];
-    return startTime !== undefined && /^\d+$/u.test(startTime) ? startTime : undefined;
-  };
-
-  let selfProcessStart: string | undefined;
-  const npmLockProcessStart = Effect.fn("AcpRegistryCatalog.npmLockProcessStart")(function* (
-    pid: string,
-  ) {
-    if (platform === "linux") {
-      const stat = yield* fileSystem.readFileString(`/proc/${pid}/stat`).pipe(Effect.option);
-      const startTime = Option.isSome(stat) ? parseLinuxProcStart(stat.value) : undefined;
-      if (startTime !== undefined) {
-        const bootId = yield* fileSystem.readFileString("/proc/sys/kernel/random/boot_id").pipe(
-          Effect.map((value) => value.trim()),
-          Effect.orElseSucceed(() => ""),
-        );
-        return yield* sha256Hex(new TextEncoder().encode(`linux:${bootId}:${startTime}`));
-      }
-    }
-    // Only query the lock owner's start time, in a stable locale and time zone.
-    const output = yield* runCommand("/bin/ps", ["-p", pid, "-o", "lstart="], {
-      env: { ...hostEnvironment, LC_ALL: "C", TZ: "UTC" },
-      timeout: "5 seconds",
-      maxStdoutBytes: 256,
-      truncatedOutputReason: "install_failed",
-    }).pipe(Effect.orElseSucceed(() => ""));
-    const started = output.trim().replace(/\s+/gu, " ");
-    if (!/^[A-Z][a-z]{2} [A-Z][a-z]{2} \d{1,2} \d{2}:\d{2}:\d{2} \d{4}$/u.test(started)) {
-      return undefined;
-    }
-    // Normalize single-digit days so the encoded identity has a fixed length.
-    return Hex.encode(new TextEncoder().encode(started.replace(/ (\d) /u, " 0$1 ")));
-  });
-
   const acquireNpmInstallLock = Effect.fn("AcpRegistryCatalog.acquireNpmInstallLock")(
     function* (lockPath: string) {
-      if (selfProcessStart === undefined) {
-        for (let attempt = 0; attempt < 2 && selfProcessStart === undefined; attempt += 1) {
-          selfProcessStart = yield* npmLockProcessStart(String(process.pid));
-        }
-      }
-      if (selfProcessStart === undefined) {
-        return yield* new AcpRegistryError({
-          reason: "install_failed",
-          detail: `Could not identify the process start time for ACP Registry npm install lock ${lockPath}.`,
-        });
-      }
-      const owner = `${process.pid}-${selfProcessStart}-${yield* random.uuidV4()}`;
+      const started = yield* ensureSelfProcessStart(`ACP Registry npm install lock ${lockPath}`);
+      const owner = `${process.pid}-${started}-${yield* random.uuidV4()}`;
       const candidate = yield* Effect.acquireRelease(
         fileSystem.makeTempDirectory({ directory: path.dirname(lockPath), prefix: ".npm-lock-" }),
         (directory) =>
@@ -2013,16 +2112,8 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
 
         const entries = yield* fileSystem.readDirectory(lockPath).pipe(Effect.option);
         for (const entry of Option.getOrElse(entries, () => [])) {
-          const pid = npmOwnerPid(entry);
-          if (pid === undefined) continue;
-          const recorded = /^[0-9]+-([a-f0-9]{48,64})-/u.exec(entry)?.[1];
-          if (!npmOwnerIsAlive(pid)) {
+          if (!(yield* isLiveNpmOwnerEntry(entry))) {
             yield* releaseNpmInstallLock(lockPath, entry);
-          } else if (recorded !== undefined) {
-            const current = yield* npmLockProcessStart(pid);
-            if (current !== undefined && current !== recorded) {
-              yield* releaseNpmInstallLock(lockPath, entry);
-            }
           }
         }
         if (!(yield* fileSystem.exists(lockPath))) continue;
@@ -2061,8 +2152,9 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
       yield* acquireNpmInstallLock(path.join(parent, ".npm-install-lock"));
       const installed = yield* install;
       if (sessionScope !== undefined) {
+        const started = yield* ensureSelfProcessStart(`ACP Registry npm lease for ${agent.id}`);
         const nonce = yield* random.uuidV4();
-        const lease = path.join(root, `.npm-use-${process.pid}-${nonce}`);
+        const lease = path.join(root, `.npm-use-${process.pid}-${started}-${nonce}`);
         // Publish the lease under the same lock used by pruning, before returning a launch path.
         yield* Effect.uninterruptible(
           fileSystem

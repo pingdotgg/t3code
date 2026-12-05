@@ -830,6 +830,8 @@ describe("AcpRegistrySupport", () => {
       expect(yield* fs.exists(packageAt("1.2.4"))).toBe(true);
       expect(yield* fs.exists(packageAt("1.2.3"))).toBe(false);
       // A shell from an older T3 build has the pruned version's bin directory on PATH.
+      const legacyCommand = path.join(prefix("1.2.3"), "bin", "example-agent");
+      expect(yield* fs.realPath(legacyCommand)).toBe(yield* fs.realPath(selected.spawn.command));
       const legacyTerminal = yield* spawner.spawn(
         ChildProcess.make("/bin/sh", ["-c", "example-agent"], {
           env: { PATH: `${path.join(prefix("1.2.3"), "bin")}:/usr/bin:/bin` },
@@ -898,11 +900,32 @@ describe("AcpRegistrySupport", () => {
         expect(yield* fs.exists(packageAt("1.2.7"))).toBe(true);
       }).pipe(Effect.scoped);
       yield* fs.chmod(path.join(prefix("1.2.9"), "bin", "example-agent"), 0o644);
-      yield* install("1.2.10").pipe(Effect.scoped);
+      // A process launched through a pruned version's forwarding bin protects the active install.
+      yield* Effect.gen(function* () {
+        yield* Effect.acquireRelease(
+          spawner.spawn(
+            ChildProcess.make(process.execPath, [
+              "-e",
+              "setInterval(() => {}, 10000)",
+              "--",
+              path.join(prefix("1.2.4"), "bin", "example-agent"),
+            ]),
+          ),
+          (child) => child.kill().pipe(Effect.ignore),
+        );
+        yield* install("1.2.10").pipe(Effect.scoped);
+        expect(yield* fs.exists(packageAt("1.2.7"))).toBe(true);
+      }).pipe(Effect.scoped);
       expect(yield* fs.exists(packageAt("1.2.8"))).toBe(true);
+      // A failed reinstall of a pruned version restores its forwarding links.
+      const failedReinstall = yield* install("1.2.3", true).pipe(Effect.scoped, Effect.flip);
+      expect(failedReinstall.reason).toBe("install_failed");
+      const reinstalled = path.join(prefix("1.2.3"), "bin", "example-agent");
+      expect(yield* fs.realPath(reinstalled)).toBe(
+        yield* fs.realPath(path.join(prefix("1.2.10"), "bin", "example-agent")),
+      );
       // Reinstalling a pruned version replaces its forwarding links instead of writing through them.
       yield* install("1.2.3").pipe(Effect.scoped);
-      const reinstalled = path.join(prefix("1.2.3"), "bin", "example-agent");
       expect((yield* fs.stat(reinstalled)).type).toBe("File");
       yield* fs.readLink(reinstalled).pipe(Effect.flip); // Not a forwarding link.
 
@@ -950,11 +973,37 @@ describe("AcpRegistrySupport", () => {
       );
       expect(yield* fs.exists(packageAt("1.2.8"))).toBe(true);
 
+      // A stale lease whose PID was reused does not prevent pruning, and an unforwardable extra command keeps the old prefix.
+      yield* fs.writeFileString(
+        path.join(path.dirname(prefix("1.2.8")), `.npm-use-${process.pid}-${"0".repeat(48)}-dead`),
+        "",
+      );
+      yield* fs.writeFileString(path.join(prefix("1.2.7"), "bin", "extra-helper"), "#!/bin/sh\n");
       yield* resolve11().pipe(Effect.scoped);
       expect(yield* fs.realPath(terminalCommand)).toBe(
         yield* fs.realPath(path.join(prefix("1.2.11"), "bin", "example-agent")),
       );
       expect(yield* fs.exists(packageAt("1.2.8"))).toBe(false);
+      expect(yield* fs.exists(packageAt("1.2.7"))).toBe(true);
+
+      // Resolving a cached older prerelease must not move the active terminal link backwards.
+      agent = npmAgent("1.2.10-rc.1");
+      yield* flakyCatalog.refreshIndex();
+      yield* flakyCatalog
+        .resolve(settings(), cacheDir, {
+          ...toolchain.environment,
+          FAKE_NPM_MANIFEST: encodeUnknownJson({
+            name: "@example/acp",
+            version: "1.2.10-rc.1",
+            bin: { "example-agent": "dist/cli.js" },
+          }),
+        })
+        .pipe(Effect.scoped);
+      expect(yield* fs.realPath(terminalCommand)).toBe(
+        yield* fs.realPath(path.join(prefix("1.2.11"), "bin", "example-agent")),
+      );
+      agent = npmAgent("1.2.11");
+      yield* flakyCatalog.refreshIndex();
 
       // Discovery fast path also reconciles an out-of-date terminal link.
       const receiptsDir = path.join(cacheDir, "acp-registry", "package-installs");
@@ -1018,6 +1067,52 @@ describe("AcpRegistrySupport", () => {
         .pipe(Effect.scoped, Effect.flip);
       expect(missingStart.reason).toBe("install_failed");
       expect(yield* fs.exists(lock)).toBe(false);
+
+      // An unreadable boot_id on a waiter must not mismatch and reclaim a live /proc lock owner.
+      const linuxNoBootIdCatalog = yield* AcpRegistrySupport.makeAcpRegistryCatalog({
+        cacheDir,
+        toolsDir,
+        registryUrl,
+      }).pipe(
+        Effect.provideService(HostProcess.Platform, "linux"),
+        Effect.provideService(HostProcess.LinuxLibc, "gnu"),
+        Effect.provideService(FileSystem.FileSystem, {
+          ...fs,
+          readFileString: (filePath, encoding) => {
+            if (filePath === `/proc/${process.pid}/stat`) {
+              return Effect.succeed(
+                "123 (node) S 1 1 1 0 -1 4194304 0 0 0 0 0 0 0 0 20 0 1 0 987654 0 0",
+              );
+            }
+            if (filePath === "/proc/sys/kernel/random/boot_id") {
+              return Effect.fail(
+                Object.assign(new Error("unreadable"), {
+                  _tag: "PlatformError",
+                  reason: { _tag: "PermissionDenied", cause: new Error("unreadable") },
+                }) as never,
+              );
+            }
+            return fs.readFileString(filePath, encoding);
+          },
+        }),
+      );
+      const procLockOwner = path.join(lock, `${process.pid}-${"f".repeat(64)}-feed`);
+      yield* fs.makeDirectory(lock);
+      yield* fs.writeFileString(procLockOwner, "");
+      yield* linuxNoBootIdCatalog.refreshIndex();
+      const waitingProc = yield* linuxNoBootIdCatalog
+        .resolve(settings(), cacheDir, toolchain.environment)
+        .pipe(
+          Effect.scoped,
+          Effect.provideService(Clock.Clock, retrySleepClock),
+          Effect.provide(Supervisor.layer(retrySleepSupervisor)),
+          Effect.forkChild,
+        );
+      yield* awaitRetrySleep;
+      expect(yield* fs.exists(procLockOwner)).toBe(true);
+      yield* fs.remove(lock, { recursive: true });
+      yield* TestClock.adjust("1 second");
+      yield* Fiber.join(waitingProc);
     }).pipe(
       Effect.scoped,
       Effect.provide(
@@ -2994,13 +3089,31 @@ describe("acpRegistryManagedBinaryDirectories", () => {
         path.join(cacheDir, "tools", "kimi", "1.49.0", "linux-x86_64", "bin"),
       ]);
 
-      // Falls back to the validated receipt bin directory when the terminal link is dangling.
+      // Falls back to the validated receipt bin directory when the terminal link is dangling or lacks the command.
       yield* fileSystem.remove(path.join(cacheDir, "tools", "gemini", ".npm-terminal-bin"), {
         force: true,
       });
       yield* fileSystem.symlink(
         "0.55.0/npm/bin",
         path.join(cacheDir, "tools", "gemini", ".npm-terminal-bin"),
+      );
+      expect(
+        yield* AcpRegistrySupport.acpRegistryManagedBinaryDirectories({
+          cacheDir,
+          toolsDir: path.join(cacheDir, "tools"),
+          platform: "linux",
+          architecture: "x64",
+        }),
+      ).toEqual([
+        globalBin,
+        path.join(cacheDir, "tools", "kimi", "1.50.0", "linux-x86_64", "cmd"),
+        path.join(cacheDir, "tools", "kimi", "1.49.0", "linux-x86_64", "bin"),
+      ]);
+      yield* fileSystem.makeDirectory(
+        path.join(cacheDir, "tools", "gemini", "0.55.0", "npm", "bin"),
+        {
+          recursive: true,
+        },
       );
       expect(
         yield* AcpRegistrySupport.acpRegistryManagedBinaryDirectories({
