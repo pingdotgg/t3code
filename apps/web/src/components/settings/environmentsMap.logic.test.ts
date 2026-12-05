@@ -527,6 +527,10 @@ describe("fleetLinkOffer", () => {
     ]);
     // The client's clock can run ahead of the source's: a link it thinks expired keeps its addresses.
     expect(target({ status: "expired" })).toMatchObject([false, { addresses: own, saved: true }]);
+    // A link with no address of its own links again only at an address the user gives.
+    const [, empty] = target({ urls: [] }) as [boolean, object];
+    expect(empty).toMatchObject({ addresses: [], saved: false });
+    expect(empty).not.toHaveProperty("expected");
   });
 
   it("names no machine at another host's address while the source's links are unknown", () => {

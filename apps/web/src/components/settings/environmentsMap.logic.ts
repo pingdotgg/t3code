@@ -684,16 +684,17 @@ export function fleetLinkOffer(
             node.canWriteAccess,
         ),
     );
+    // A link the source has keeps its own addresses, even if the client thinks it expired.
+    const ownUrls = own?.link.urls.filter((url) => url.trim() !== "") ?? [];
     return {
       ...base,
       path: via === undefined ? "pairing-code" : "through-link",
       target: {
         kind: "address",
-        // A link the source has keeps its own addresses, even if the client thinks it expired.
-        addresses:
-          own !== undefined ? own.link.urls : target.address === null ? [] : [target.address],
-        saved: own !== undefined,
-        ...(known
+        addresses: own !== undefined ? ownUrls : target.address === null ? [] : [target.address],
+        saved: ownUrls.length > 0,
+        // A link the source has without an address of its own names no machine at another's.
+        ...(known && (own === undefined || ownUrls.length > 0)
           ? { expected: { environmentId: target.environmentId, label: target.label } }
           : {}),
         ...(via === undefined
