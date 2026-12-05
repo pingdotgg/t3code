@@ -5,6 +5,7 @@ import * as DateTime from "effect/DateTime";
 import {
   deriveThreadRelationshipGraph,
   immediateThreadRelationships,
+  orderWebThreadLineageRows,
   resolveMergeBackTargetThreadId,
   selectLatestSubagentsByChildThread,
   threadRelationshipRowStatus,
@@ -274,5 +275,36 @@ describe("web thread lineage ordering", () => {
         status: "running",
       },
     ]);
+  });
+
+  it("lists a working fork above newer finished forks", () => {
+    const parent = ThreadId.make("thread-parent");
+    const working = ThreadId.make("thread-fork-working");
+    const finished = ThreadId.make("thread-fork-finished");
+    const graph = deriveThreadRelationshipGraph({
+      threads: [
+        { id: parent, status: "completed", lineage: { parentThreadId: null } },
+        {
+          id: working,
+          activityRunStatus: "running",
+          createdAt: DateTime.makeUnsafe("2026-06-01T10:00:00.000Z"),
+          lineage: { parentThreadId: parent, relationshipToParent: "fork" },
+        },
+        {
+          id: finished,
+          status: "completed",
+          createdAt: DateTime.makeUnsafe("2026-06-01T10:05:00.000Z"),
+          lineage: { parentThreadId: parent, relationshipToParent: "fork" },
+        },
+      ] as never,
+      projection: null,
+    });
+    const rows = orderWebThreadLineageRows({
+      graph,
+      rows: immediateThreadRelationships(graph, parent),
+      currentThreadId: parent,
+      mergeTargetThreadId: null,
+    });
+    expect(rows.map((row) => row.threadId)).toEqual([working, finished]);
   });
 });
