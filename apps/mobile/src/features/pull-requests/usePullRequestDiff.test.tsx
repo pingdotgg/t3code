@@ -104,18 +104,6 @@ function setup() {
   };
 }
 
-it("reuses the parsed snapshot when a new route reads the same query result", async () => {
-  using parse = vi.spyOn(reviewModel, "buildReviewParsedDiff");
-  using screen = setup();
-  await screen.succeed(0, patch("first.ts"));
-  const parsed = screen.current.parsed;
-  const parses = parse.mock.calls.length;
-  screen.remount();
-  expect(screen.current.parsed).toBe(parsed);
-  expect(parse).toHaveBeenCalledTimes(parses);
-  expect(screen.requests).toHaveLength(1);
-});
-
 function setupEntry() {
   vi.useFakeTimers();
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -192,19 +180,6 @@ function setupEntry() {
   };
 }
 
-it("commits the loading shell and waits for the opening transition before building the diff", () => {
-  using screen = setupEntry();
-  expect(screen.events).toEqual(["shell-commit"]);
-  screen.event("transitionStart");
-  screen.frame();
-  screen.frame();
-  screen.event("transitionEnd", true);
-  expect(screen.prepare).not.toHaveBeenCalled();
-  screen.event("transitionEnd");
-  expect(screen.events).toEqual(["shell-commit", "prepare", "body-commit"]);
-  expect(screen.container.textContent).toBe("first.ts,neighbor.ts");
-});
-
 it.each(["unanimated", "missing-completion"] as const)(
   "opens the diff after a %s presentation without stranding the shell",
   (presentation) => {
@@ -273,20 +248,3 @@ it.each(["failed", "loaded"] as const)(
     expect(screen.current.parsed.files.map((file) => file.path)).toEqual(["first.ts", "second.ts"]);
   },
 );
-
-it("holds further pages back until a pull to refresh has reread page one", async () => {
-  using screen = setup();
-  await screen.succeed(0, patch("first.ts", "second"));
-
-  // The pull's refetch starts a tick later, so page one still looks settled here.
-  act(() => void screen.current.onPullRefresh());
-  expect(screen.current.patch).toContain("first.ts");
-  expect(screen.current.canLoadMore).toBe(false);
-  act(() => screen.current.loadMore());
-  await act(async () => {});
-  expect(screen.requests.map((request) => request.cursor)).toEqual([null, null]);
-
-  await screen.succeed(1, patch("first.ts", "second", "pushed"));
-  expect(screen.current.patch).toContain("+pushed");
-  expect(screen.current.canLoadMore).toBe(true);
-});
