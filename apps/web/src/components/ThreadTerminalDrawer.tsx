@@ -1113,10 +1113,21 @@ function TerminalSessionViewport({
             if (result._tag === "Success") return true;
             const error = squashAtomCommandFailure(result);
             if (isTerminalProcessChanged(error)) return "not-dispatched";
+            const latestSession =
+              terminalRef.current === terminal && visibleRef.current
+                ? appAtomRegistry.get(terminalSessionAtom)
+                : null;
+            const staleSession =
+              latestSession !== null &&
+              latestSession.version > 0 &&
+              (latestSession.lifecycleVersion !== lifecycleVersion ||
+                latestSession.status === "closed" ||
+                latestSession.status === "exited");
             if (
               terminalRef.current === terminal &&
               !isAtomCommandInterrupted(result) &&
-              !cancelled?.()
+              !cancelled?.() &&
+              !staleSession
             ) {
               report(thrownErrorMessage(error, m) ?? fallbackError);
             }
@@ -1129,9 +1140,11 @@ function TerminalSessionViewport({
             const pidGuard = expectedPid === undefined ? {} : { expectedPid };
             if (!bracketed) {
               // Only releases the server's hold, which also ends when that process exits.
-              if (visibleRef.current) {
+              if (terminalRef.current === terminal && visibleRef.current) {
                 const current = appAtomRegistry.get(terminalSessionAtom);
-                if (current.lifecycleVersion !== lifecycleVersion) return true;
+                if (current.version > 0 && current.lifecycleVersion !== lifecycleVersion) {
+                  return true;
+                }
               }
               await writeInputChunk("", undefined, { plainWrite: "abort", ...pidGuard });
               return true;
