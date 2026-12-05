@@ -139,6 +139,16 @@ final class WorkspaceSessionsTests: XCTestCase {
         XCTAssertTrue(restored.chat === main)
         XCTAssertTrue(restored.besideMachine?.chat === chat)
         XCTAssertNil(restored.switchButton(for: main))
+        second.onActivate = { _, _ in XCTFail("Changing the visible list must keep the paired workspace active") }
+        second.select(a.id, combined: false) { workspace in
+            XCTAssertTrue(workspace === restored)
+            XCTAssertNil(workspace.inbox)
+        }
+        XCTAssertNil(restored.inbox)
+        second.select(a.id, combined: true)
+        XCTAssertNotNil(restored.inbox)
+        XCTAssertTrue(restored.besideMachine?.chat === chat)
+        XCTAssertEqual(WorkspacePair.load(from: defaults), pair)
         restored.closeInspector()
         await display(window)
         XCTAssertNil(WorkspacePair.load(from: defaults))
@@ -174,6 +184,24 @@ final class WorkspaceSessionsTests: XCTestCase {
         sessions.machine(a.id)?.skipRestoration()
         XCTAssertNil(WorkspacePair.load(from: defaults))
         sessions.stop()
+    }
+
+    func testMissingSettledThreadUsesLiveLookupAndWaitsWhenOffline() async throws {
+        let old = ThreadSummary(id: "older", projectId: "project", title: "Earlier work", isSettled: true)
+        var snapshot = ShellSnapshot(hasOlderSettled: true)
+        var lookedUp: [String] = []
+        func lookup(_ id: String) async throws -> ThreadSummary {
+            lookedUp.append(id)
+            return old
+        }
+        let live = try await WorkspaceSessions.savedThread(old.id, in: snapshot, connected: true, lookup: lookup)
+        XCTAssertEqual(live, old)
+        let offline = try await WorkspaceSessions.savedThread(old.id, in: snapshot, connected: false, lookup: lookup)
+        XCTAssertNil(offline)
+        snapshot.isCached = true
+        let cached = try await WorkspaceSessions.savedThread(old.id, in: snapshot, connected: true, lookup: lookup)
+        XCTAssertNil(cached)
+        XCTAssertEqual(lookedUp, [old.id])
     }
 
     func testOnlyDisablingOrRemovingAMachineClosesItsSession() async throws {

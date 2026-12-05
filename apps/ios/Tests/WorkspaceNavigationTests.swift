@@ -287,6 +287,20 @@ final class WorkspaceNavigationTests: XCTestCase, UINavigationControllerDelegate
                 XCTAssertNotNil(covered.viewIfLoaded?.window)
                 XCTAssertNil(file.viewIfLoaded?.window)
             }
+            for (owner, source, covered) in [(root, original, second), (other, second, original)] {
+                let usage = UIViewController()
+                owner.showInspector(usage, from: source)
+                await layout(root)
+                XCTAssertTrue(root.besideMachine === other)
+                XCTAssertNotNil(usage.viewIfLoaded?.window)
+                XCTAssertNotNil(source.viewIfLoaded?.window)
+                XCTAssertNil(covered.viewIfLoaded?.window)
+                XCTAssertEqual(usage.navigationItem.subtitle, owner.environment.name)
+                owner.leaveTool(usage.navigationController) {}
+                await layout(root)
+                XCTAssertNotNil(covered.viewIfLoaded?.window)
+                XCTAssertTrue(root.besideMachine === other)
+            }
             original.composer.focus()
             await resize(root, .compact)
             root.showFoldedChat()

@@ -168,41 +168,65 @@ final class WorkspaceSessions {
     // Recheck after the layout pass and after any lookup so explicit navigation wins.
     func restorePairIfNeeded() {
         guard awaitingPair, restoringPair == nil, let pair, let active, let other = machine(pair.sideMachine),
-              canRestore(pair, in: active, beside: other), other.receivedShell,
-              other.sidebar.hasTagSettings || other.sidebar.tagSettingsUnavailable,
-              !other.snapshot.isCached || other.snapshot.cachedThreadIDs.contains(pair.sideThread) else { return }
+              canRestore(pair, in: active, beside: other),
+              readyToRestore(active.chat == nil ? active : other) else { return }
         restoringPair = Task { [weak self] in
             guard let self else { return }
             defer { restoringPair = nil }
             guard canRestore(pair, in: active, beside: other) else { return }
-            let row: ThreadSummary
-            if let local = other.snapshot.threads.first(where: { $0.id == pair.sideThread }) {
-                row = local
-            } else {
-                // Older settled threads and idle children can be absent from a live shell.
-                guard other.connected, !other.snapshot.isCached else { return }
-                do { row = try await other.data.lookupThread(pair.sideThread) }
-                catch WorkspaceReadError.deletedThread { cancelPairRestore(); return }
-                catch { return }
+            if active.chat == nil {
+                guard let main = await restoreThread(pair.mainThread, on: active),
+                      canRestore(pair, in: active, beside: other) else { return }
+                if active.chat == nil { active.open(main) }
             }
-            guard canRestore(pair, in: active, beside: other) else { return }
-            guard row.archivedAt == nil, other.project(row.projectId) != nil,
-                  !other.sidebar.visibleThreads([row]).isEmpty else {
-                if !other.snapshot.isCached { cancelPairRestore() }
-                return
-            }
+            guard active.chat?.threadID == pair.mainThread, readyToRestore(other),
+                  let row = await restoreThread(pair.sideThread, on: other),
+                  canRestore(pair, in: active, beside: other), active.chat?.threadID == pair.mainThread else { return }
             awaitingPair = false
             active.restorePair(row, on: other)
         }
     }
 
+    private func readyToRestore(_ machine: WorkspaceController) -> Bool {
+        machine.receivedShell && machine.environment.permissions.contains("orchestration:read") &&
+            (machine.sidebar.hasTagSettings || machine.sidebar.tagSettingsUnavailable)
+    }
+
+    // Either conversation can be an older settled thread or an idle child omitted from the shell.
+    static func savedThread(_ id: String, in snapshot: ShellSnapshot, connected: Bool,
+                            lookup: (String) async throws -> ThreadSummary) async throws -> ThreadSummary? {
+        guard !snapshot.isCached || snapshot.cachedThreadIDs.contains(id) else { return nil }
+        if let local = snapshot.threads.first(where: { $0.id == id }) { return local }
+        guard connected, !snapshot.isCached else { return nil }
+        return try await lookup(id)
+    }
+
+    private func restoreThread(_ id: String, on owner: WorkspaceController) async -> ThreadSummary? {
+        do {
+            let result = try await Self.savedThread(id, in: owner.snapshot, connected: owner.connected) { id in
+                let fetched = try await owner.data.lookupThread(id)
+                return owner.snapshot.threads.first(where: { $0.id == id }) ?? fetched
+            }
+            guard let row = result, machine(owner.environment.id) === owner else { return nil }
+            guard row.archivedAt == nil, owner.project(row.projectId) != nil,
+                  !owner.sidebar.visibleThreads([row]).isEmpty else {
+                if !owner.snapshot.isCached { cancelPairRestore() }
+                return nil
+            }
+            return row
+        } catch WorkspaceReadError.deletedThread {
+            if machine(owner.environment.id) === owner { cancelPairRestore() }
+            return nil
+        } catch { return nil }
+    }
+
     private func canRestore(_ pair: WorkspacePair, in root: WorkspaceController, beside other: WorkspaceController) -> Bool {
         awaitingPair && self.pair == pair && active === root && machine(pair.mainMachine) === root &&
-            machine(pair.sideMachine) === other && root.chat?.threadID == pair.mainThread &&
+            machine(pair.sideMachine) === other &&
+            (root.chat == nil ? root.savedThreadID : root.chat?.threadID) == pair.mainThread &&
             (root !== other || pair.mainThread != pair.sideThread) && root.viewIfLoaded?.window != nil &&
             root.presentedViewController == nil && !root.hasInspector &&
-            (root === other || (other.parent == nil && other.parentMachine == nil)) &&
-            other.environment.permissions.contains("orchestration:read")
+            (root === other || (other.parent == nil && other.parentMachine == nil))
     }
 
     func select(_ id: String, combined: Bool? = nil, then: @escaping (WorkspaceController) -> Void = { _ in }) {
@@ -210,6 +234,22 @@ final class WorkspaceSessions {
         if let combined {
             singleMachine = !combined
             defaults.set(singleMachine, forKey: "showOneMachine")
+            if target === active, target.presentedViewController == nil || target.hasChatPair {
+                updateInbox()
+                if let sheet = target.presentedViewController as? UINavigationController, target.ownsInspector(sheet) {
+                    target.returnFromSecondChat()
+                    if sheet.transitionCoordinator?.animate(alongsideTransition: nil, completion: { [weak self] _ in
+                        if self?.active === target { then(target) }
+                    }) == true { return }
+                } else if target.presentedViewController != nil {
+                    target.dismiss(animated: false) { [weak self] in
+                        if self?.active === target { then(target) }
+                    }
+                    return
+                }
+                then(target)
+                return
+            }
         }
         onActivate?(target) { then(target) }
     }

@@ -404,9 +404,7 @@ final class ChatController: UIViewController {
         }
         composer.onUsage = { [weak self] in
             guard let self, let workspace else { return }
-            workspace.moveToMain(self) {
-                workspace.showInspector(ServerSettingsViewController(rpc: self.rpc, environment: self.environment))
-            }
+            workspace.showInspector(ServerSettingsViewController(rpc: rpc, environment: environment), from: self)
         }
         composer.onSideChat = { [weak self] submission in
             guard let self, let threadID else { throw WorkspaceError.unavailable }

@@ -151,6 +151,7 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
     private var pendingPin: (id: String, key: String)?
     private var restoredSelection = false
     private var selectionKey: String { "openThread/" + environment.id }
+    var savedThreadID: String? { UserDefaults.standard.string(forKey: selectionKey) }
     private(set) var catalog: ProviderCatalog?
     private var transportError: String?
     private var shellError: String?
@@ -693,7 +694,15 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
         } else { completion?() }
     }
 
-    func showInspector(_ controller: UIViewController) {
+    func showInspector(_ controller: UIViewController, from source: ChatController? = nil) {
+        if isPaired, let source = source ?? chat {
+            guard source === chat || source === sideChat else { return }
+            let nav = ThreadTools(workspace: self)
+            nav.source = source
+            nav.setViewControllers([controller], animated: false)
+            pairedRoot.placeTool(nav)
+            return
+        }
         let close = UIBarButtonItem(systemItem: .close, primaryAction: UIAction { [weak self] _ in
             self?.closeInspector()
         })
@@ -863,7 +872,7 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
 
     private func restoreIfNeeded() {
         guard !stopped, viewIfLoaded?.window != nil, !restoredSelection, receivedShell, sidebar.hasTagSettings || catalogError != nil else { return }
-        if let id = UserDefaults.standard.string(forKey: selectionKey),
+        if let id = savedThreadID,
            !snapshot.isCached || snapshot.cachedThreadIDs.contains(id),
            let thread = sidebar.visibleThreads(snapshot.threads).first(where: { $0.id == id }) {
             open(thread)

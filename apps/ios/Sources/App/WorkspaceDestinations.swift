@@ -63,6 +63,7 @@ extension WorkspaceController {
                 case .copyLink: copyLink(source)
                 case .agents: source.agents.present()
                 case .files, .changes, .terminal, .browser, .devices: runTool(action, from: source)
+                case .pulls, .issues: showReview(project: source.project, issues: action == .issues, from: source)
                 default: moveToMain(source) { self.run(action) }
                 }
             }
@@ -240,20 +241,23 @@ extension WorkspaceController {
 
     func workflows() -> WorkflowsViewController {
         let list = WorkflowsViewController(rpc: rpc, environment: environment)
-        list.onOpenThread = { [weak self] thread in self?.leaveTool { self?.open(thread, linked: true) } }
-        list.onOpenRemoteThread = { [weak self] host, id in self?.leaveTool { self?.openThread(id, environmentID: host, linked: true) } }
+        list.onOpenThread = { [weak self, weak list] thread in self?.leaveTool(list?.navigationController) { self?.open(thread, linked: true) } }
+        list.onOpenRemoteThread = { [weak self, weak list] host, id in
+            self?.leaveTool(list?.navigationController) { self?.openThread(id, environmentID: host, linked: true) }
+        }
         return list
     }
 
     func schedules() -> ScheduledTasksViewController {
         let list = ScheduledTasksViewController(rpc: rpc, environment: environment, projects: projects, catalog: catalog, workspace: data)
-        list.onOpenThread = { [weak self] thread in self?.leaveTool { self?.open(thread) } }
+        list.onOpenThread = { [weak self, weak list] thread in self?.leaveTool(list?.navigationController) { self?.open(thread) } }
         return list
     }
 
-    // Workflows and schedules are available both in the inspector and in Settings.
-    private func leaveTool(_ completion: @escaping () -> Void) {
-        if let presentedViewController { presentedViewController.dismiss(animated: true, completion: completion) }
+    // The same page can be beside a chat, in the inspector or under Settings.
+    func leaveTool(_ navigation: UINavigationController?, completion: @escaping () -> Void) {
+        if let source = (navigation as? ThreadTools)?.source { closeTool(from: source, completion: completion) }
+        else if let presentedViewController { presentedViewController.dismiss(animated: true, completion: completion) }
         else { closeInspector(completion: completion) }
     }
 
@@ -267,9 +271,9 @@ extension WorkspaceController {
         present(UINavigationController(rootViewController: picker), animated: true)
     }
 
-    func showReview(project: Project, issues: Bool = false) {
+    func showReview(project: Project, issues: Bool = false, from source: ChatController? = nil) {
         let review = ReviewViewController(rpc: rpc, environment: environment, projectID: project.id, showIssues: issues)
-        showInspector(review)
+        showInspector(review, from: source)
     }
 
     func cancelOpening() {

@@ -1,12 +1,6 @@
 import UIKit
 
 extension WorkspaceController {
-    func leaveReview(_ completion: @escaping () -> Void) {
-        // Reviews also open from a workflow in Settings, outside the inspector.
-        if presentedViewController != nil { dismiss(animated: true, completion: completion) }
-        else { closeInspector(completion: completion) }
-    }
-
     func openReviewDraft(project: Project, prompt: String, checkout: JSON?, origin: ReviewItem?) {
         guard canWrite, connected, !showingCache else { reportFailure(WorkspaceError.readOnly); return }
         if chat?.project.id != project.id || chat?.threadID != nil || chat?.newDraftKey != nil {
@@ -69,10 +63,8 @@ extension ChatController {
             let symbol = item.kind == .issue ? "circle.inset.filled" : "arrow.triangle.pull"
             return UIAction(title: "\(item.key) · \(item.title)", image: UIImage(systemName: symbol)) { [weak self, weak workspace] _ in
                 guard let self, let workspace else { return }
-                workspace.moveToMain(self) {
-                    let page = ReviewDetailViewController(rpc: workspace.rpc, environment: workspace.environment, item: item)
-                    workspace.showInspector(page)
-                }
+                let page = ReviewDetailViewController(rpc: workspace.rpc, environment: workspace.environment, item: item)
+                workspace.showInspector(page, from: self)
             }
         })]
     }

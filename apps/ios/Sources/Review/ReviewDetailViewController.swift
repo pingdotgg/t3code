@@ -512,10 +512,18 @@ final class ReviewDetailViewController: UITableViewController {
 }
 
 private extension ReviewDetailViewController {
+    var sourceChat: ChatController? {
+        (navigationController as? ThreadTools)?.source ?? workspace?.chat
+    }
+
     // The same review can be in the split, a sheet, or a workflow under Settings.
     var workspace: WorkspaceController? {
         var owner: UIViewController? = self
         while let page = owner {
+            if let tools = page as? ThreadTools {
+                let workspace = tools.source?.workspace
+                return workspace?.environment.id == environment.id ? workspace : nil
+            }
             if let workspace = page as? WorkspaceController {
                 return workspace.environment.id == environment.id ? workspace : nil
             }
@@ -534,7 +542,7 @@ private extension ReviewDetailViewController {
     }
 
     var currentDraft: ChatController? {
-        guard let chat = workspace?.chat, chat.threadID == nil, item.matches(chat.reviewOrigin) else { return nil }
+        guard let chat = sourceChat, chat.threadID == nil, item.matches(chat.reviewOrigin) else { return nil }
         return chat
     }
 
@@ -587,7 +595,7 @@ private extension ReviewDetailViewController {
             let target = [project?.title, checkout?["branch"].string].compactMap { $0 }.joined(separator: " · ")
             rows.append(Row(title: String(localized: "Start a thread"), detail: target, symbol: "square.and.pencil", action: .chat))
         }
-        if workspace.canWrite, workspace.connected, !workspace.showingCache, let thread = workspace.chat?.thread,
+        if workspace.canWrite, workspace.connected, !workspace.showingCache, let thread = sourceChat?.thread,
            thread.archivedAt == nil, item.url != nil, let linkedThreads, linksFailure == nil {
             let linked = linkedThreads.contains { $0.id == thread.id }
             rows.append(Row(title: linked ? String(localized: "Unlink current thread") : String(localized: "Link current thread"),
@@ -598,15 +606,15 @@ private extension ReviewDetailViewController {
     }
 
     func setLink(_ id: String, link: Bool) {
-        guard !writing, let workspace, workspace.canWrite, workspace.chat?.threadID == id,
+        guard !writing, let workspace, workspace.canWrite, sourceChat?.threadID == id,
               let command = item.linkCommand(threadID: id, link: link) else { return }
         writing = true
         Task {
             defer { writing = false }
             do {
                 _ = try await rpc.call("orchestration.dispatchCommand", command)
-                if !link, workspace.chat?.threadID == id, item.matches(workspace.chat?.reviewOrigin) {
-                    workspace.chat?.reviewOrigin = nil
+                if !link, sourceChat?.threadID == id, item.matches(sourceChat?.reviewOrigin) {
+                    sourceChat?.reviewOrigin = nil
                 }
                 loadThreads()
             } catch { reportFailure(error) }
@@ -615,8 +623,8 @@ private extension ReviewDetailViewController {
 
     func returnToDraft(quote: String? = nil) {
         guard let workspace, let chat = currentDraft else { return }
-        workspace.leaveReview {
-            guard workspace.chat === chat, chat.canCompose, chat.threadID == nil else { return }
+        workspace.leaveTool(navigationController) {
+            guard workspace.openChats.contains(chat), chat.canCompose, chat.threadID == nil else { return }
             do {
                 if let quote { try chat.appendReviewContext(quote) }
                 chat.composer.focus()
@@ -627,8 +635,8 @@ private extension ReviewDetailViewController {
     func startChat(_ prompt: String) {
         guard canStart, let workspace else { return }
         let projects = workspace.projects.filter { $0.raw["archivedAt"] == .null }
-        let start: (Project) -> Void = { [weak workspace, item, checkout] project in
-            workspace?.leaveReview {
+        let start: (Project) -> Void = { [weak workspace, weak navigationController, item, checkout] project in
+            workspace?.leaveTool(navigationController) {
                 workspace?.openReviewDraft(project: project, prompt: prompt, checkout: checkout, origin: item)
             }
         }
@@ -650,7 +658,7 @@ private extension ReviewDetailViewController {
                 guard !Task.isCancelled, let self, let workspace, let page, page.viewIfLoaded?.window != nil,
                       navigationController?.topViewController === page, visibleLinks.contains(where: { $0.id == id }) else { return }
                 guard workspace.project(thread.projectId) != nil else { throw WorkspaceError.unavailable }
-                workspace.leaveReview { [item] in
+                workspace.leaveTool(navigationController) { [item] in
                     guard let chat = workspace.open(thread, linked: true) else { return }
                     chat.reviewOrigin = item
                     guard let prompt else { return }

@@ -93,7 +93,8 @@ final class ThreadTools: WorkspaceColumn, UINavigationControllerDelegate {
 
     func navigationController(_ navigationController: UINavigationController, willShow viewController: UIViewController, animated: Bool) {
         configureNavigation(viewController)
-        updateToolbar(viewController)
+        // Reviews, Usage and other standalone inspectors own their toolbar.
+        if selected != nil { updateToolbar(viewController) }
     }
 
     override func didReceiveMemoryWarning() {
