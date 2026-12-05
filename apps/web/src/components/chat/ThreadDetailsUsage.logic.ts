@@ -39,10 +39,14 @@ export function resolveThreadDetailsLimits(
     report?.accounts.find((entry) => entry.instanceId === provider.instanceId)?.limits ??
     provider.usageLimits;
   if (!own) return null;
+  if (limitsNotice(own) === null) return { kind: "instance", limits: own };
   const hubs = instanceHubs(provider, sources);
-  if (limitsNotice(own) === null || hubs.length === 0) return { kind: "instance", limits: own };
   // An instance sent to a hub reads no limits of its own; its hub pools the accounts it spends.
-  return hubPool(provider.driver, model, providers, hubs, now) ?? { kind: "instance", limits: own };
+  if (hubs.length > 0) {
+    const pooled = hubPool(provider.driver, model, providers, hubs, now);
+    if (pooled !== null) return pooled;
+  }
+  return own.needsUsageAccess ? { kind: "instance", limits: own } : null;
 }
 
 export function resolveThreadHttpQuotas(
@@ -108,7 +112,8 @@ function hubPool(
     ],
   ]);
   const pools = collectLimitPools(collectLimitAccounts(presentations), now);
-  return pools.length > 0 ? { kind: "pool", windows: pools.flatMap(displayLimitWindows) } : null;
+  const windows = pools.flatMap(displayLimitWindows);
+  return windows.length > 0 ? { kind: "pool", windows } : null;
 }
 
 export function poolSources(window: LimitPoolWindow) {

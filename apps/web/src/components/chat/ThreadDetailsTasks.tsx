@@ -15,7 +15,7 @@ const STATUS_LABEL = {
   completed: msg("Completed"),
 } satisfies Record<OrchestrationV2PlanStep["status"], string | Msg>;
 
-/** The agent's latest task list; collapsed, or in a short card, it keeps only the current step. */
+/** The agent's latest task list; collapsed, it shows active and pending steps, hiding completed ones until expanded. */
 export function ThreadDetailsTasks({
   plan,
   compact,
@@ -27,9 +27,9 @@ export function ThreadDetailsTasks({
   const m = useMessages();
   const [expanded, setExpanded] = useState(false);
   const done = plan.steps.filter((step) => step.status === "completed").length;
-  const current =
-    plan.steps.find((step) => step.status === "running") ??
-    plan.steps.find((step) => step.status === "pending");
+  const remaining = plan.steps.filter((step) => step.status !== "completed");
+  const current = remaining.find((step) => step.status === "running") ?? remaining[0];
+  const visibleSteps = expanded ? plan.steps : remaining;
   const count = (
     <span
       className={cn(
@@ -85,10 +85,10 @@ export function ThreadDetailsTasks({
       }
     >
       <ul data-thread-details-task-list className="flex max-h-48 flex-col overflow-y-auto text-xs">
-        {!expanded && !current ? (
+        {!expanded && remaining.length === 0 ? (
           <li className="px-2.5 py-1 text-muted-foreground/60">{gt`All done`}</li>
         ) : null}
-        {(expanded ? plan.steps : current ? [current] : []).map((step) => (
+        {visibleSteps.map((step) => (
           <li key={step.id} className="flex min-w-0 items-start gap-2 px-2.5 py-1">
             <span
               aria-hidden

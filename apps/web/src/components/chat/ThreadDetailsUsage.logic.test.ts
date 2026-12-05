@@ -112,6 +112,36 @@ function shown(
 }
 
 describe("resolveThreadDetailsLimits", () => {
+  it("omits unavailable limits unless usage access still needs setup", () => {
+    const failed: ServerProviderUsageLimits = {
+      checkedAt,
+      windows: [],
+      unavailable: { reason: "probeFailed" },
+    };
+    const empty: ServerProviderUsageLimits = { checkedAt, windows: [] };
+    const needsAccess: ServerProviderUsageLimits = {
+      checkedAt,
+      windows: [],
+      needsUsageAccess: true,
+    };
+    const direct = (limits: ServerProviderUsageLimits) => ({
+      ...claudeInstance(limits),
+      auth: { status: "authenticated" as const },
+    });
+    expect(resolveThreadDetailsLimits(instanceId, null, [direct(unsupported)], [], now)).toBeNull();
+    expect(resolveThreadDetailsLimits(instanceId, null, [direct(failed)], [], now)).toBeNull();
+    expect(resolveThreadDetailsLimits(instanceId, null, [direct(empty)], [], now)).toBeNull();
+    expect(resolveThreadDetailsLimits(instanceId, null, [direct(needsAccess)], [], now)).toEqual({
+      kind: "instance",
+      limits: needsAccess,
+    });
+    const readable = limitsAt(25);
+    expect(resolveThreadDetailsLimits(instanceId, null, [direct(readable)], [], now)).toEqual({
+      kind: "instance",
+      limits: readable,
+    });
+  });
+
   it("pools only the accounts the hub routes the model to, even of another driver", () => {
     const sources = [
       hub("Hub", [

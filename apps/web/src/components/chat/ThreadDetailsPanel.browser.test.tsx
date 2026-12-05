@@ -2,13 +2,20 @@ import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import {
   AuthSourceControlWriteScope,
   EnvironmentId,
+  NodeId,
+  PlanId,
   ProjectId,
+  ProviderDriverKind,
+  ProviderInstanceId,
+  RunId,
   ThreadId,
   type AuthSessionState,
   type ScopedThreadRef,
+  type ServerProvider,
   type ThreadPullRequestLink,
   type VcsRef,
 } from "@t3tools/contracts";
+import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import * as Effect from "effect/Effect";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
@@ -172,11 +179,14 @@ vi.mock(import("~/state/vcs"), async (importOriginal) => {
 
 import { render } from "../../../test/render";
 import { DraftId, useComposerDraftStore } from "../../composerDraftStore";
+import { __setClientSettingsForTests } from "../../hooks/useSettings";
 import { useRightPanelStore } from "../../rightPanelStore";
 import { PopoverCreateHandle } from "../ui/popover";
 import { ChatCanvasContext } from "./ChatCanvasContext";
 import { resolveChatCanvasLayout } from "./chatCanvasLayout";
 import { ThreadDetailsPanel } from "./ThreadDetailsPanel";
+import type { ThreadDetailsUsageInput } from "./ThreadDetailsUsage";
+import type { TaskListPlan } from "../../session-logic";
 
 const threadRef: ScopedThreadRef = {
   environmentId: EnvironmentId.make("environment"),
@@ -234,6 +244,7 @@ function setup(input: {
     anchor: { current: anchor },
     handle: PopoverCreateHandle(),
     [Symbol.dispose]: () => {
+      __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
       if (input.draftId) useComposerDraftStore.getState().clearDraftThread(input.draftId);
       anchor.remove();
     },
@@ -258,6 +269,14 @@ function Panel({
   forceNewWorktree = false,
   onMachines = false,
   withScripts = false,
+  usage = {
+    providerInstanceId: null,
+    model: null,
+    providers: [],
+    sources: [],
+    contextWindow: null,
+  },
+  taskList = null,
 }: {
   fixture: ReturnType<typeof setup>;
   draftId?: DraftId;
@@ -269,6 +288,8 @@ function Panel({
   forceNewWorktree?: boolean;
   onMachines?: boolean;
   withScripts?: boolean;
+  usage?: ThreadDetailsUsageInput;
+  taskList?: TaskListPlan | null;
 }) {
   const noop = () => {};
   const scriptResult = async () => ({ ok: true }) as never;
@@ -325,8 +346,8 @@ function Panel({
         onAddProjectScript={scriptResult}
         onUpdateProjectScript={scriptResult}
         onDeleteProjectScript={scriptResult}
-        usage={{} as never}
-        taskList={null}
+        usage={usage}
+        taskList={taskList}
       />
     </ChatCanvasContext>
   );
@@ -383,4 +404,129 @@ it("updates the draft base branch instead of checking out a previous worktree wh
     worktreePath: null,
     envMode: "worktree",
   });
+});
+
+it("hides the limits section when the provider cannot report limits", async () => {
+  const instanceId = ProviderInstanceId.make("antigravity");
+  const baseProvider: ServerProvider = {
+    instanceId,
+    driver: ProviderDriverKind.make("antigravity"),
+    enabled: true,
+    installed: true,
+    version: null,
+    status: "ready",
+    auth: { status: "authenticated" },
+    checkedAt: "2026-10-30T11:59:00.000Z",
+    models: [],
+    slashCommands: [],
+    skills: [],
+    usageLimits: {
+      checkedAt: "2026-10-30T11:59:00.000Z",
+      windows: [],
+      unavailable: { reason: "probeFailed", message: "Could not read Antigravity limits." },
+    },
+  };
+  using fixture = setup({ workspaceRoot: "/work/plain", folder: "/work/plain" });
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    threadDetailsItems: { usage: true, cost: false },
+  });
+  await using screen = await render(
+    <Panel
+      fixture={fixture}
+      usage={{
+        providerInstanceId: instanceId,
+        model: null,
+        providers: [baseProvider],
+        sources: [],
+        contextWindow: null,
+      }}
+    />,
+  );
+
+  await expect.element(page.getByRole("region", { name: "Usage limits" })).not.toBeInTheDocument();
+  await expect.element(page.getByText("Unavailable")).not.toBeInTheDocument();
+
+  await screen.rerender(
+    <Panel
+      fixture={fixture}
+      usage={{
+        providerInstanceId: instanceId,
+        model: null,
+        providers: [
+          {
+            ...baseProvider,
+            usageLimits: {
+              checkedAt: "2026-10-30T11:59:00.000Z",
+              windows: [
+                {
+                  id: "session",
+                  kind: "session",
+                  label: "Session",
+                  usedPercent: 30,
+                },
+              ],
+            },
+          },
+        ],
+        sources: [],
+        contextWindow: null,
+      }}
+    />,
+  );
+
+  await expect.element(page.getByRole("region", { name: "Usage limits" })).toBeVisible();
+  await expect.element(page.getByText("70%")).toBeVisible();
+});
+
+it("shows active and pending tasks when collapsed and reveals completed tasks only when expanded", async () => {
+  const plan: TaskListPlan = {
+    id: PlanId.make("plan-1"),
+    threadId: threadRef.threadId,
+    runId: RunId.make("run-1"),
+    nodeId: NodeId.make("node-1"),
+    kind: "todo_list",
+    status: "active",
+    steps: [
+      { id: "done-1", text: "Sync upstream main", status: "completed" },
+      { id: "run-1", text: "Hide unavailable limits", status: "running" },
+      { id: "pend-1", text: "Show pending tasks", status: "pending" },
+      { id: "pend-2", text: "Run verification", status: "pending" },
+    ],
+  };
+  using fixture = setup({ workspaceRoot: "/work/plain", folder: "/work/plain" });
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    threadDetailsItems: { tasks: true },
+  });
+  await using screen = await render(<Panel fixture={fixture} taskList={plan} />);
+
+  await expect.element(page.getByText("Completed: Sync upstream main")).not.toBeInTheDocument();
+  await expect.element(page.getByText("Running: Hide unavailable limits")).toBeVisible();
+  await expect.element(page.getByText("Pending: Show pending tasks")).toBeVisible();
+  await expect.element(page.getByText("Pending: Run verification")).toBeVisible();
+
+  await page.getByRole("button", { name: "Expand tasks, 1 of 4 completed" }).click();
+
+  await expect.element(page.getByText("Completed: Sync upstream main")).toBeVisible();
+  await expect.element(page.getByText("Running: Hide unavailable limits")).toBeVisible();
+  await expect.element(page.getByText("Pending: Show pending tasks")).toBeVisible();
+  await expect.element(page.getByText("Pending: Run verification")).toBeVisible();
+
+  await page.getByRole("button", { name: "Collapse tasks, 1 of 4 completed" }).click();
+  await expect.element(page.getByText("Completed: Sync upstream main")).not.toBeInTheDocument();
+  await expect.element(page.getByText("Running: Hide unavailable limits")).toBeVisible();
+
+  await screen.rerender(
+    <Panel
+      fixture={fixture}
+      taskList={{
+        ...plan,
+        status: "completed",
+        steps: plan.steps.map((step) => ({ ...step, status: "completed" as const })),
+      }}
+    />,
+  );
+  await expect.element(page.getByText("All done")).toBeVisible();
+  await expect.element(page.getByText("Completed: Sync upstream main")).not.toBeInTheDocument();
 });

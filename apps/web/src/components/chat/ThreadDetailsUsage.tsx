@@ -3,7 +3,6 @@ import {
   type EnvironmentId,
   type ProviderInstanceId,
   type ServerProvider,
-  type ServerProviderUsageLimits,
   type ServerProviderUsageWindow,
   type UsageLimitSourceSnapshots,
 } from "@t3tools/contracts";
@@ -14,7 +13,7 @@ import {
   paceRemainingPercent,
   remainingPercent,
 } from "@t3tools/shared/usageLimits";
-import { formatDuration, limitsNotice } from "@t3tools/shared/usageLimitsCopy";
+import { formatDuration } from "@t3tools/shared/usageLimitsCopy";
 import { Link } from "@tanstack/react-router";
 import { msg, useGT, useLocale, useMessages } from "gt-react";
 import { useId, useState, type ReactNode } from "react";
@@ -71,9 +70,29 @@ export function ThreadDetailsUsage({
   const gt = useGT();
   const nowMinute = useNowMinute();
   const now = Date.parse(`${nowMinute}:00Z`);
+  const canAnswerUsageAccess = useEnvironmentScope(environmentId, AuthProvidersManageScope);
   const resolved = resolveThreadDetailsLimits(providerInstanceId, model, providers, sources, now);
   const quotas = resolveThreadHttpQuotas(providerInstanceId, sources);
-  if (!resolved && quotas.length === 0) return null;
+  const usageAccessProvider =
+    resolved?.kind === "instance" &&
+    resolved.limits.needsUsageAccess &&
+    providerInstanceId !== null &&
+    canAnswerUsageAccess
+      ? providers.find((entry) => entry.instanceId === providerInstanceId)
+      : undefined;
+  const instanceWindows =
+    resolved?.kind === "instance" && !resolved.limits.needsUsageAccess
+      ? resolved.limits.windows
+      : [];
+  const hasPoolWindows = resolved?.kind === "pool" && resolved.windows.length > 0;
+  if (
+    !hasPoolWindows &&
+    usageAccessProvider === undefined &&
+    instanceWindows.length === 0 &&
+    quotas.length === 0
+  ) {
+    return null;
+  }
 
   return (
     <ThreadDetailsSection
@@ -85,17 +104,10 @@ export function ThreadDetailsUsage({
       <div className="grid grid-cols-[auto_minmax(3rem,1fr)_auto] gap-x-3 text-xs">
         {resolved?.kind === "pool" ? (
           resolved.windows.map((window) => <PoolRow key={window.id} window={window} now={now} />)
-        ) : resolved?.limits.needsUsageAccess && providerInstanceId !== null ? (
-          <UsageAccessRow
-            environmentId={environmentId}
-            instanceId={providerInstanceId}
-            providers={providers}
-          />
+        ) : usageAccessProvider !== undefined ? (
+          <UsageAccessRow environmentId={environmentId} provider={usageAccessProvider} />
         ) : (
-          resolved &&
-          (quotas.length === 0 || limitsNotice(resolved.limits) === null) && (
-            <InstanceRows limits={resolved.limits} now={now} />
-          )
+          instanceWindows.map((window) => <LimitRow key={window.id} window={window} now={now} />)
         )}
         {quotas.map(({ key, accountLabel, window }) => (
           <LimitRow key={key} window={window} now={now} accountLabel={accountLabel} />
@@ -105,47 +117,16 @@ export function ThreadDetailsUsage({
   );
 }
 
-function InstanceRows({
-  limits,
-  now,
-}: {
-  readonly limits: ServerProviderUsageLimits;
-  readonly now: number;
-}) {
-  const gt = useGT();
-  const m = useMessages();
-  const notice = limitsNotice(limits, m);
-  if (notice) {
-    return (
-      <UsageRow
-        label={gt({ context: "usage limits row label" })`Limits`}
-        fill={null}
-        tone={null}
-        value={gt`Unavailable`}
-        description={[notice]}
-        tooltip={<span className="text-foreground">{notice}</span>}
-        opensUsage
-      />
-    );
-  }
-  return limits.windows.map((window) => <LimitRow key={window.id} window={window} now={now} />);
-}
-
 /** Limits that need T3 to read the agent's sign-in, which the user has not allowed yet. */
 function UsageAccessRow({
   environmentId,
-  instanceId,
-  providers,
+  provider,
 }: {
   readonly environmentId: EnvironmentId;
-  readonly instanceId: ProviderInstanceId;
-  readonly providers: readonly ServerProvider[];
+  readonly provider: ServerProvider;
 }) {
   const gt = useGT();
   const [open, setOpen] = useState(false);
-  const canAnswer = useEnvironmentScope(environmentId, AuthProvidersManageScope);
-  const provider = providers.find((entry) => entry.instanceId === instanceId);
-  if (provider === undefined) return null;
   return (
     <>
       <div className="col-span-3 grid h-6 grid-cols-subgrid items-center px-2.5">
@@ -153,13 +134,9 @@ function UsageAccessRow({
           {gt({ context: "usage limits row label" })`Limits`}
         </span>
         <span className="col-span-2 text-end">
-          {canAnswer ? (
-            <Button size="micro" variant="outline" onClick={() => setOpen(true)}>
-              {gt({ context: "allow reading an agent's usage limits" })`Set up`}
-            </Button>
-          ) : (
-            <span className="text-muted-foreground">{gt`Unavailable`}</span>
-          )}
+          <Button size="micro" variant="outline" onClick={() => setOpen(true)}>
+            {gt({ context: "allow reading an agent's usage limits" })`Set up`}
+          </Button>
         </span>
       </div>
       {open ? (
@@ -168,7 +145,7 @@ function UsageAccessRow({
             {
               environmentId,
               environmentLabel: "",
-              instanceId,
+              instanceId: provider.instanceId,
               driver: provider.driver,
             },
           ]}
