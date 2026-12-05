@@ -31,8 +31,13 @@ const RUNTIME_INSTALL_TIMEOUT = Duration.minutes(2);
 const RUNTIME_PRUNE_TIMEOUT = Duration.seconds(30);
 const RUNTIME_INVALIDATE_TIMEOUT = Duration.seconds(15);
 const USER_HOME_TIMEOUT = Duration.seconds(5);
+const CERTIFICATE_ENV_TIMEOUT = Duration.seconds(5);
 const TOOLCHAIN_TRANSPORT_RETRY_LIMIT = 12;
 const BUILD_TRANSPORT_RETRY_LIMIT = 2;
+
+const CERTIFICATE_ENV_NAMES = ["NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE", "SSL_CERT_DIR"] as const;
+const MAX_CERTIFICATE_ENV_LENGTH = 4096;
+type WslCertificateEnvironment = Partial<Record<(typeof CERTIFICATE_ENV_NAMES)[number], string>>;
 
 export interface EnsureWslNodePtyOptions {
   readonly allowBuild?: boolean;
@@ -104,6 +109,9 @@ export class DesktopWslEnvironment extends Context.Service<
       windowsPath: string,
     ) => Effect.Effect<Option.Option<string>>;
     readonly getUserHome: (distro: string | null) => Effect.Effect<Option.Option<string>>;
+    readonly readCertificateEnvironment: (
+      distro: string,
+    ) => Effect.Effect<Readonly<WslCertificateEnvironment>>;
     // Use the distro IP to avoid unreliable wslhost localhost forwarding.
     readonly getDistroIp: (distro: string | null) => Effect.Effect<Option.Option<string>>;
     // A null t3Home means the distro's login shell has no absolute T3CODE_HOME, so ~/.t3 applies.
@@ -264,6 +272,32 @@ const runWslShell = (
 };
 
 const shellQuote = (value: string): string => `'${value.replaceAll("'", "'\\''")}'`;
+
+export const buildWslCertificateEnvironmentScript = () => {
+  const capture = CERTIFICATE_ENV_NAMES.map(
+    (name) =>
+      `if [ "\${#${name}}" -le ${MAX_CERTIFICATE_ENV_LENGTH} ] && [ -n "$${name}" ]; then printf '\\0${name}=%s\\0' "$${name}"; fi`,
+  ).join("\n");
+  return [
+    'login_shell=$(getent passwd "$(id -u)" 2>/dev/null | cut -d: -f7)',
+    "login_shell=${login_shell:-${SHELL:-/bin/bash}}",
+    `"$login_shell" -ilc ${shellQuote(`/bin/sh -c ${shellQuote(capture)}`)} </dev/null 2>/dev/null`,
+  ].join("\n");
+};
+
+export const parseWslCertificateEnvironment = (stdout: string) => {
+  // NUL framing distinguishes records from startup messages and preserves newlines in paths.
+  const fields = stdout.split("\0").slice(1, -1);
+  const environment: WslCertificateEnvironment = {};
+  for (const name of CERTIFICATE_ENV_NAMES) {
+    const prefix = `${name}=`;
+    const value = fields.find((field) => field.startsWith(prefix))?.slice(prefix.length);
+    if (value && value.length <= MAX_CERTIFICATE_ENV_LENGTH) {
+      environment[name] = value;
+    }
+  }
+  return environment;
+};
 
 const WSL_RUNTIME_READY_MARKER = ".t3code-wsl-runtime-ready";
 const WSL_RUNTIME_SELECTED_MARKER = ".t3code-wsl-runtime-selected";
@@ -1192,6 +1226,7 @@ export interface DesktopWslEnvironmentTestStub {
   readonly distroListError?: DesktopWslDistroListError;
   readonly windowsToWslPath?: (distro: string | null, windowsPath: string) => Option.Option<string>;
   readonly getUserHome?: (distro: string | null) => Option.Option<string>;
+  readonly readCertificateEnvironment?: (distro: string) => Readonly<WslCertificateEnvironment>;
   readonly getDistroIp?: (distro: string | null) => Option.Option<string>;
   readonly prepareRuntime?: (
     distro: string | null,
@@ -1231,6 +1266,11 @@ export const layerTest = (stub: DesktopWslEnvironmentTestStub = {}) => {
       getUserHome: Effect.fn("DesktopWslEnvironment.getUserHome")(function (distro) {
         return Effect.succeed(stub.getUserHome?.(distro) ?? Option.none<string>());
       }),
+      readCertificateEnvironment: Effect.fn("DesktopWslEnvironment.readCertificateEnvironment")(
+        function (distro) {
+          return Effect.succeed(stub.readCertificateEnvironment?.(distro) ?? {});
+        },
+      ),
       getDistroIp: Effect.fn("DesktopWslEnvironment.getDistroIp")(function (distro) {
         return Effect.succeed(stub.getDistroIp?.(distro) ?? Option.none<string>());
       }),
@@ -1334,6 +1374,16 @@ export const layer = Layer.effect(
       }),
       windowsToWslPath,
       getUserHome,
+      readCertificateEnvironment: Effect.fn("desktop.wsl.readCertificateEnvironment")(
+        function* (distro) {
+          const result = yield* provideSpawner(
+            runWslShell(distro, buildWslCertificateEnvironmentScript(), CERTIFICATE_ENV_TIMEOUT, {
+              resolveNode: false,
+            }),
+          );
+          return result.exitCode === 0 ? parseWslCertificateEnvironment(result.stdout) : {};
+        },
+      ),
       getDistroIp,
       prepareRuntime: Effect.fn("desktop.wsl.prepareRuntime")(function (distro, archive, t3Home) {
         return provideSpawner(
