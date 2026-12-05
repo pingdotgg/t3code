@@ -9,9 +9,10 @@ vi.mock("electron", () => ({}));
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import * as DesktopIpc from "./DesktopIpc.ts";
 
-it.effect("answers only the main window's top frame", () =>
+it.effect("answers only registered app windows' top frames", () =>
   Effect.gen(function* () {
     const mainFrame = {};
+    const popoutFrame = {};
     const invoke = new Map<string, DesktopIpc.DesktopIpcHandleListener>();
     const sync = new Map<string, DesktopIpc.DesktopIpcSyncListener>();
     const ipc = yield* DesktopIpc.DesktopIpc.pipe(
@@ -24,9 +25,11 @@ it.effect("answers only the main window's top frame", () =>
         }).pipe(
           Layer.provide(
             Layer.mock(ElectronWindow.ElectronWindow, {
-              main: Effect.succeedSome({
-                webContents: { id: 1, mainFrame },
-              } as unknown as Electron.BrowserWindow),
+              isTrustedAppSender: (sender, senderFrame) =>
+                Effect.succeed(
+                  (sender.id === 1 && senderFrame === mainFrame) ||
+                    (sender.id === 3 && senderFrame === popoutFrame),
+                ),
             }),
           ),
         ),
@@ -44,7 +47,9 @@ it.effect("answers only the main window's top frame", () =>
 
     const senders = {
       app: { sender: { id: 1 }, senderFrame: mainFrame },
+      threadWindow: { sender: { id: 3 }, senderFrame: popoutFrame },
       appSubframe: { sender: { id: 1 }, senderFrame: {} },
+      threadSubframe: { sender: { id: 3 }, senderFrame: {} },
       previewGuest: { sender: { id: 2 }, senderFrame: {} },
     };
     const results: Record<string, unknown> = {};
@@ -60,7 +65,9 @@ it.effect("answers only the main window's top frame", () =>
     }
     assert.deepEqual(results, {
       app: ["secret", "secret"],
+      threadWindow: ["secret", "secret"],
       appSubframe: ["rejected", undefined],
+      threadSubframe: ["rejected", undefined],
       previewGuest: ["rejected", undefined],
     });
   }),

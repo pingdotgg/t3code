@@ -77,4 +77,28 @@ describe("buildThreadActionMenuItems", () => {
     expect(items.find((item) => item.id === "turn-into-project")?.disabled).toBe(true);
     expect(items.find((item) => item.id === "continue-elsewhere")?.disabled).toBe(true);
   });
+
+  it("exposes popout or return-to-main actions without requiring operate permission", () => {
+    const popoutItems = buildThreadActionMenuItems({
+      ...baseState,
+      canOperate: false,
+      canPopout: true,
+    });
+    const popoutItem = popoutItems.find((item) => item.id === "popout");
+    expect(popoutItem?.id).toBe("popout");
+    expect(popoutItem?.disabled).not.toBe(true);
+
+    const threadWindowItems = buildThreadActionMenuItems({
+      ...baseState,
+      canOperate: false,
+      branch: "main",
+      canReturnToMainWindow: true,
+      isThreadWindow: true,
+    });
+    const returnItem = threadWindowItems.find((item) => item.id === "return-to-main");
+    expect(returnItem?.id).toBe("return-to-main");
+    expect(returnItem?.disabled).not.toBe(true);
+    expect(threadWindowItems.find((item) => item.id === "new-thread-on-branch")).toBeUndefined();
+    expect(threadWindowItems.find((item) => item.id === "project-settings")).toBeUndefined();
+  });
 });

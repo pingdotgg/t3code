@@ -2,12 +2,16 @@ import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { Navigate } from "@tanstack/react-router";
 import { useGT } from "gt-react";
+import { SquareArrowDownLeftIcon } from "lucide-react";
 
 import { isElectron } from "~/env";
+import { isThreadWindow, returnThreadToMainWindow } from "~/lib/threadWindow";
 import { linkedThreadSurface } from "../../linkedThreadSurface";
 import { useEnvironment } from "../../state/environments";
 import { useLinkedEnvironments } from "../../state/peerLinks";
 import { buildThreadRouteParams } from "../../threadRoutes";
+import { Button } from "../ui/button";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { SidebarInset } from "../ui/sidebar";
 import { WorkspaceBreadcrumb, WorkspaceBreadcrumbItem } from "../WorkspaceBreadcrumb";
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
@@ -57,11 +61,34 @@ export function LinkedThreadPage(props: {
         autoConnect={props.autoConnect === true}
         renderHeader={(title) => (
           <WorkspacePageHeader electron={isElectron} className="relative bg-background">
-            <WorkspaceBreadcrumb ariaLabel={gt`Thread breadcrumb`}>
-              <WorkspaceBreadcrumbItem current>
-                <h1 className="truncate">{title}</h1>
-              </WorkspaceBreadcrumbItem>
-            </WorkspaceBreadcrumb>
+            <div className="flex min-w-0 flex-1 items-center gap-2">
+              <WorkspaceBreadcrumb ariaLabel={gt`Thread breadcrumb`} className="min-w-0 flex-1">
+                <WorkspaceBreadcrumbItem current>
+                  <h1 className="truncate">{title}</h1>
+                </WorkspaceBreadcrumbItem>
+              </WorkspaceBreadcrumb>
+              {isThreadWindow() ? (
+                <SharedTooltipTrigger
+                  side="bottom"
+                  render={
+                    <Button
+                      size="icon-sm"
+                      variant="ghost"
+                      className="shrink-0 [-webkit-app-region:no-drag]"
+                      aria-label={gt`Return to main window`}
+                      onClick={() =>
+                        void returnThreadToMainWindow(scopeThreadRef(environmentId, threadId), {
+                          viaEnvironmentId,
+                        })
+                      }
+                    />
+                  }
+                  label={gt`Return to main window`}
+                >
+                  <SquareArrowDownLeftIcon className="size-4" />
+                </SharedTooltipTrigger>
+              ) : null}
+            </div>
           </WorkspacePageHeader>
         )}
       />

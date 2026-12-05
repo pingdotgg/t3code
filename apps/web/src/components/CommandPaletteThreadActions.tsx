@@ -16,6 +16,8 @@ import {
   PinIcon,
   PinOffIcon,
   RefreshCwIcon,
+  SquareArrowDownLeftIcon,
+  SquareArrowOutUpRightIcon,
   TimerIcon,
   Trash2Icon,
 } from "lucide-react";
@@ -45,6 +47,8 @@ const ICONS: Record<string, LucideIcon> = {
   pin: PinIcon,
   "pin-off": PinOffIcon,
   "refresh-cw": RefreshCwIcon,
+  "square-arrow-down-left": SquareArrowDownLeftIcon,
+  "square-arrow-out-up-right": SquareArrowOutUpRightIcon,
   timer: TimerIcon,
   trash: Trash2Icon,
 };
@@ -53,11 +57,18 @@ const ICONS: Record<string, LucideIcon> = {
 const SKIPPED: ReadonlySet<ThreadActionMenuId> = new Set(["rename", "project-settings"]);
 
 const SHORTCUTS: Partial<Record<ThreadActionMenuId, KeybindingCommand>> = {
+  popout: "thread.popout",
+  "return-to-main": "thread.popout",
   settle: "thread.settle",
   unsettle: "thread.settle",
   pin: "thread.pin",
   unpin: "thread.pin",
   "regenerate-title": "thread.regenerateTitle",
+};
+
+const SEARCH_TERMS: Partial<Record<ThreadActionMenuId, ReadonlyArray<string>>> = {
+  popout: ["popout", "pop out", "detach", "floating", "standalone", "window", "new window"],
+  "return-to-main": ["return", "main window", "dock", "reattach", "sidebar"],
 };
 
 /** The open thread's menu actions (settle, pin, snooze, archive...) as palette rows. */
@@ -76,7 +87,7 @@ export function useCommandPaletteThreadActions(input: {
     const Icon = item.icon ? ICONS[item.icon] : undefined;
     const shared = {
       value: `thread-action:${item.id}`,
-      searchTerms: [],
+      searchTerms: [...(SEARCH_TERMS[item.id] ?? [])],
       title: item.label,
       icon: Icon ? <Icon className={ITEM_ICON_CLASS} /> : null,
       ...(item.detail ? { description: item.detail } : {}),

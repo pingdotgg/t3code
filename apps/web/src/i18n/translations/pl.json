@@ -24367,5 +24367,19 @@
       }
     ]
   ],
-  "4ffc7bec32e0b867": ["Elementy nawigacji: włączone ", ["enabled"], " z ", ["total"]]
+  "4ffc7bec32e0b867": ["Elementy nawigacji: włączone ", ["enabled"], " z ", ["total"]],
+  "86a5571b250a1e7b": "Zamknij okno",
+  "1a22ae4b2211604d": "Otwórz główną aplikację",
+  "a731bda606a4f2c1": "Ten wątek został zarchiwizowany lub usunięty.",
+  "4e4aef4304d3d46b": "Wróć do głównego okna",
+  "fdce7a834dd0dc4e": "Otwórz w osobnym oknie",
+  "5de93d26811a6fb5": "Nie udało się otworzyć okna wątku",
+  "a7ab4863d4193220": "Wyskakujące okno zablokowane",
+  "63002cb8809eb0be": "Zezwól na wyskakujące okna w tej witrynie, aby otwierać okna wątków.",
+  "b9381ca7739875bc": "Nie udało się wrócić do głównego okna",
+  "33f48a29f21532b7": "Wątek: Otwórz w osobnym oknie",
+  "a9ad77f4b06bc90c": "Otwieraj wątki w osobnych oknach bez panelu bocznego z karty wątku, menu wątku lub palety poleceń.",
+  "d5955ff43dc976f4": "Osobne okna wątków",
+  "0419a86dcbff1088": "beta popout odłącz pływające osobne wątek okno",
+  "14fdf7f8bff6ac85": "Otwórz w osobnym oknie"
 }

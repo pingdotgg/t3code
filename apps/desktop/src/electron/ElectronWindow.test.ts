@@ -106,4 +106,48 @@ describe("ElectronWindow", () => {
       assert.isTrue(current._tag === "Some" && current.value === ordinary);
     }).pipe(Effect.provide(layerTest)),
   );
+
+  it.effect("trusts main and registered app windows' top frames while rejecting guests", () =>
+    Effect.gen(function* () {
+      const electronWindow = yield* ElectronWindow.ElectronWindow;
+      const mainFrame = {};
+      const threadFrame = {};
+      const main = {
+        isDestroyed: () => false,
+        webContents: { id: 10, mainFrame },
+      } as unknown as Electron.BrowserWindow;
+      const threadWin = {
+        isDestroyed: () => false,
+        webContents: { id: 20, mainFrame: threadFrame },
+      } as unknown as Electron.BrowserWindow;
+      const popup = {
+        isDestroyed: () => false,
+        webContents: { id: 30, mainFrame: {} },
+      } as unknown as Electron.BrowserWindow;
+
+      yield* electronWindow.setMain(main);
+      yield* electronWindow.registerAppWindow(threadWin);
+
+      assert.isTrue(yield* electronWindow.isTrustedAppSender({ id: 10 }, mainFrame));
+      assert.isTrue(yield* electronWindow.isTrustedAppSender({ id: 20 }, threadFrame));
+      assert.isFalse(yield* electronWindow.isTrustedAppSender({ id: 20 }, {}));
+      assert.isFalse(
+        yield* electronWindow.isTrustedAppSender({ id: 30 }, popup.webContents.mainFrame),
+      );
+
+      const matched = yield* electronWindow.fromSender({ id: 20 });
+      assert.isTrue(matched._tag === "Some" && matched.value === threadWin);
+
+      getFocusedWindowMock.mockReturnValue(threadWin);
+      const focusedThread = yield* electronWindow.focusedAppWindow;
+      assert.isTrue(focusedThread._tag === "Some" && focusedThread.value === threadWin);
+
+      getFocusedWindowMock.mockReturnValue(popup);
+      const focusedFallback = yield* electronWindow.focusedAppWindow;
+      assert.isTrue(focusedFallback._tag === "Some" && focusedFallback.value === main);
+
+      yield* electronWindow.unregisterAppWindow(threadWin);
+      assert.isFalse(yield* electronWindow.isTrustedAppSender({ id: 20 }, threadFrame));
+    }).pipe(Effect.provide(layerTest)),
+  );
 });

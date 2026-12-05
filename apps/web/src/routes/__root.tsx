@@ -65,6 +65,7 @@ import { readProject } from "../state/entities";
 import { getDesktopSnapShotBridge } from "../lib/desktopSnapShot";
 import { isChunkLoadError } from "../lib/chunkReloadGuard";
 import { shouldResumeSnapShotSetupOnStartup } from "../lib/snapShotSetupResume";
+import { isThreadWindow } from "../lib/threadWindow";
 
 export const Route = createRootRoute({
   beforeLoad: async ({ location }) => {
@@ -101,6 +102,7 @@ export const Route = createRootRoute({
     }
     if (
       authGateState.status === "authenticated" &&
+      !isThreadWindow() &&
       getDesktopSnapShotBridge() &&
       shouldResumeSnapShotSetupOnStartup() &&
       location.pathname !== "/settings/snap-shot"
@@ -186,6 +188,7 @@ function RootRouteBranch() {
   }
 
   const isWelcome = pathname === "/welcome";
+  const threadWindow = isThreadWindow();
   if (authGateState.status !== "authenticated" && authGateState.status !== "hosted-static") {
     return <Outlet />;
   }
@@ -194,17 +197,26 @@ function RootRouteBranch() {
   // first-run gate and the event router, whose first navigation would leave the page.
   const appHosts = (
     <>
-      {primaryEnvironmentAuthenticated || localEnvironmentDisabled ? (
+      {!threadWindow && (primaryEnvironmentAuthenticated || localEnvironmentDisabled) ? (
         <>
           <DesktopAppActivationCoordinator />
           <DesktopWebLinkCoordinator />
         </>
       ) : null}
-      {isElectron ? <RunningThreadKeepAlive /> : null}
-      <RelayClientInstallDialog />
-      <ConnectOnboardingDialog />
-      <SshPasswordPromptDialog />
-      <SnapShotCoordinator />
+      {!threadWindow && isElectron ? <RunningThreadKeepAlive /> : null}
+      {!threadWindow ? (
+        <>
+          <RelayClientInstallDialog />
+          <ConnectOnboardingDialog />
+          <SshPasswordPromptDialog />
+          <SnapShotCoordinator />
+          <ProjectCloneToastCoordinator />
+          <ConnectDeviceApprovalCoordinator />
+          <AddProjectToMachineDialogHost />
+          <UseInAnotherAppDialogHost />
+          {import.meta.env.DEV && primaryEnvironmentAuthenticated ? <DevReplayHost /> : null}
+        </>
+      ) : null}
       <ReopenClosedViewShortcut />
       <ConfirmDialogHost />
       <WorktreeLayoutApprovalDialogHost />
@@ -212,17 +224,12 @@ function RootRouteBranch() {
       <GuestShareDialogHost />
       <ThreadHandoffDialogHost />
       <ThreadWorkspaceDialogHost />
-      <ProjectCloneToastCoordinator />
-      <ConnectDeviceApprovalCoordinator />
-      <AddProjectToMachineDialogHost />
-      <UseInAnotherAppDialogHost />
-      {import.meta.env.DEV && primaryEnvironmentAuthenticated ? <DevReplayHost /> : null}
     </>
   );
   const appShell = (
     <CommandPalette>
       {/* Setup starts with an empty workspace, so the Welcome page has no thread list. */}
-      <AppSidebarLayout showSidebar={!isWelcome}>
+      <AppSidebarLayout showSidebar={!isWelcome && !threadWindow} threadWindow={threadWindow}>
         <Outlet />
       </AppSidebarLayout>
     </CommandPalette>
@@ -230,8 +237,8 @@ function RootRouteBranch() {
 
   return (
     <>
-      <ChatGptWelcomeCoordinator />
-      {isWelcome ? (
+      {threadWindow ? null : <ChatGptWelcomeCoordinator />}
+      {isWelcome || threadWindow ? (
         <>
           {appHosts}
           {appShell}

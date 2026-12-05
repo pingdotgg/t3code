@@ -7,7 +7,8 @@ const REMOTE_REQUEST_URL_PATTERNS = ["http://*/*", "https://*/*", "ws://*/*", "w
 
 export interface MainWindowRequestHeaderPolicy {
   readonly desktopOrigin: string;
-  readonly mainWebContentsId: number;
+  readonly mainWebContentsId?: number | undefined;
+  readonly isAppWebContentsId?: ((webContentsId: number) => boolean) | undefined;
   readonly clerkFrontendApiHostname?: string | undefined;
   readonly devServerOrigin?: string | undefined;
   readonly isDevelopment: boolean;
@@ -92,7 +93,12 @@ export function stripDesktopOriginHeaders(
   policy: MainWindowRequestHeaderPolicy,
   details: MainWindowRequestHeaderDetails,
 ): Record<string, string> | undefined {
-  if (details.webContentsId !== policy.mainWebContentsId) return undefined;
+  const matchesAppWindow =
+    details.webContentsId !== undefined &&
+    (policy.isAppWebContentsId !== undefined
+      ? policy.isAppWebContentsId(details.webContentsId)
+      : details.webContentsId === policy.mainWebContentsId);
+  if (!matchesAppWindow) return undefined;
   if (isSubframe(details)) return undefined;
   if (!hasExactDesktopOriginHeader(details.requestHeaders, policy.desktopOrigin)) {
     return undefined;

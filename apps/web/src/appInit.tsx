@@ -52,6 +52,11 @@ import { syncBrowserChromeTheme } from "./hooks/useTheme";
 import { startThreadVisitedMigration } from "./hooks/useThreadVisitedMigration";
 import { installDesktopPasteAsText } from "./lib/desktopPasteAsText";
 import {
+  isThreadWindow,
+  startMainWindowThreadFocusBridge,
+  startThreadWindowDraftSyncBridge,
+} from "./lib/threadWindow";
+import {
   syncDocumentElectronPlatformClasses,
   syncDocumentWindowControlsOverlayClass,
 } from "./lib/windowControlsOverlay";
@@ -262,8 +267,10 @@ function startThreadOverlayRetention(router: AppRouter): void {
  * They run for the life of the page, so their disposers are dropped here.
  */
 export function startAppServices(): AppRouter {
+  const threadWindow = isThreadWindow();
+
   // Ahead of the history: the provider auth code must leave the address before anything reads it.
-  startProviderAuthDelivery();
+  if (!threadWindow) startProviderAuthDelivery();
 
   // Electron loads the app from a file-backed shell, so hash history avoids path resolution issues.
   const router = getRouter(isElectron ? createHashHistory() : createBrowserHistory());
@@ -286,13 +293,18 @@ export function startAppServices(): AppRouter {
   startEnvironmentThemeRepaint();
   startThemeBackground();
   startBrowserChromeThemeSync(router);
-  startDefaultThemeAdoption();
-  startModelPreferencesMigration();
-  startGitHubStarPromptSync();
-  startAgentOpenedPreviews();
-  if (isElectron) startElectronBrowserHost();
-  startPreviewTitleRecording();
-  startBrowserProfileReporting();
+  if (threadWindow) {
+    startThreadWindowDraftSyncBridge();
+  } else {
+    startMainWindowThreadFocusBridge(router);
+    startDefaultThemeAdoption();
+    startModelPreferencesMigration();
+    startGitHubStarPromptSync();
+    startAgentOpenedPreviews();
+    if (isElectron) startElectronBrowserHost();
+    startPreviewTitleRecording();
+    startBrowserProfileReporting();
+  }
   installChatRouteCommands(router);
   installCommandPaletteCommands(router);
   registerOpenFavoriteEditorCommand();
@@ -310,20 +322,22 @@ export function startAppServices(): AppRouter {
     shellStateAtom: environmentShell.stateAtom,
     pendingThreadIdsAtom: threadEnvironment.pendingThreadIdsAtom,
   });
-  startMainAppLocationTracking(router);
   startWorkspaceFocus(router);
-  startBackgroundThreadAnnouncements(appAtomRegistry, router);
-  startThreadVisitedMigration(appAtomRegistry);
-  startSshPasswordPromptQueue();
+  if (!threadWindow) {
+    startMainAppLocationTracking(router);
+    startBackgroundThreadAnnouncements(appAtomRegistry, router);
+    startThreadVisitedMigration(appAtomRegistry);
+    startSshPasswordPromptQueue();
 
-  startKeybindingsUpdateToasts();
-  startSlowRpcRequestToasts();
-  startHostFreezeToasts();
-  startLegacyThreadMigrationToast();
-  startPermissionUpdateNotices(router);
-  startThreadNotifications(appAtomRegistry, router);
-  startGuideRunNotifications(appAtomRegistry, router);
-  if (isElectron) startDesktopUpdateLaunchNotice();
+    startKeybindingsUpdateToasts();
+    startSlowRpcRequestToasts();
+    startHostFreezeToasts();
+    startLegacyThreadMigrationToast();
+    startPermissionUpdateNotices(router);
+    startThreadNotifications(appAtomRegistry, router);
+    startGuideRunNotifications(appAtomRegistry, router);
+    if (isElectron) startDesktopUpdateLaunchNotice();
+  }
 
   return router;
 }

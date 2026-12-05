@@ -22746,5 +22746,19 @@
       }
     ]
   ],
-  "4ffc7bec32e0b867": ["Itens de navegação: ", ["enabled"], " de ", ["total"], " ativados"]
+  "4ffc7bec32e0b867": ["Itens de navegação: ", ["enabled"], " de ", ["total"], " ativados"],
+  "86a5571b250a1e7b": "Fechar janela",
+  "1a22ae4b2211604d": "Abrir aplicativo principal",
+  "a731bda606a4f2c1": "Esta thread foi arquivada ou excluída.",
+  "4e4aef4304d3d46b": "Voltar para a janela principal",
+  "fdce7a834dd0dc4e": "Abrir em janela separada",
+  "5de93d26811a6fb5": "Não foi possível abrir a janela da thread",
+  "a7ab4863d4193220": "Pop-up bloqueado",
+  "63002cb8809eb0be": "Permita pop-ups para este site para abrir janelas de thread.",
+  "b9381ca7739875bc": "Não foi possível voltar para a janela principal",
+  "33f48a29f21532b7": "Thread: abrir em janela separada",
+  "a9ad77f4b06bc90c": "Destaque threads em janelas independentes sem a barra lateral, pelo cartão da thread, menu da thread ou paleta de comandos.",
+  "d5955ff43dc976f4": "Janelas destacadas de thread",
+  "0419a86dcbff1088": "beta popout destacar flutuante independente thread janela",
+  "14fdf7f8bff6ac85": "Abrir em janela separada"
 }

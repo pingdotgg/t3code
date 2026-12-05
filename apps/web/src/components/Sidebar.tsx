@@ -103,6 +103,7 @@ import {
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
 import { isElectron } from "../env";
+import { isThreadWindow, openThreadInPopoutWindow } from "../lib/threadWindow";
 import {
   resolveShortcutCommand,
   shortcutLabelForCommand,
@@ -1030,7 +1031,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   });
   const boringSidebarEnabled = useClientSettings((settings) => settings.boringSidebarEnabled);
   const folderRowsMultiline = useClientSettings((settings) => settings.boringSidebarMultilineRows);
+  const threadPopoutWindowsEnabled = useClientSettings(
+    (settings) => settings.threadPopoutWindowsEnabled,
+  );
   const storedRowLayout = useClientSettings((settings) => settings.sidebarRowLayout);
+  const handlePopoutThread = useStableCallback((threadRef: ScopedThreadRef) => {
+    void openThreadInPopoutWindow(threadRef);
+  });
   const newThreadContext = useHandleNewThread();
   // Row callbacks capture only the handler; the rest of the context changes with the route.
   const { handleNewThread } = newThreadContext;
@@ -2868,6 +2875,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 AuthOrchestrationOperateScope,
               ),
               canTriage: threadTriagePermitted(threadRef.environmentId),
+              canPopout: threadPopoutWindowsEnabled && !isThreadWindow(),
               branch: thread.branch ?? null,
               // An archived project is not a filter choice.
               projectFilter:
@@ -2930,6 +2938,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           return;
         }
         switch (clicked.value) {
+          case "popout":
+            void openThreadInPopoutWindow(threadRef);
+            return;
           case "filter-by-project":
             if (threadProjectGroup) {
               setProjectScopeKeys(
@@ -3797,6 +3808,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           onUnsnooze={attemptUnsnooze}
                           onUnpin={attemptUnpin}
                           onAcknowledgeWoke={acknowledgeWoke}
+                          onPopout={threadPopoutWindowsEnabled ? handlePopoutThread : undefined}
                           onFileDropThreads={handleThreadFileDrop}
                         />
                       );

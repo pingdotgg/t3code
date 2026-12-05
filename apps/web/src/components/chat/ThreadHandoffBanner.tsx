@@ -15,6 +15,7 @@ import { ArrowUpRightIcon, MonitorUpIcon, TriangleAlertIcon } from "lucide-react
 import { useState } from "react";
 
 import { m, type MessageResolver } from "~/i18n/messages";
+import { isThreadWindow, openThreadInPopoutWindow } from "~/lib/threadWindow";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { useConnectedEnvironmentIds } from "~/state/environments";
 import {
@@ -58,7 +59,7 @@ export function ThreadHandoffFollower({
 }) {
   const connected = useConnectedEnvironmentIds();
   const handoff = shell?.handoff;
-  if (shell == null || handoff?.state !== "departed") return null;
+  if (isThreadWindow() || shell == null || handoff?.state !== "departed") return null;
   const there = scopeThreadRef(handoff.environmentId, handoff.threadId);
   return connected.includes(handoff.environmentId) ? (
     <Navigate to="/$environmentId/$threadId" params={buildThreadRouteParams(there)} replace />
@@ -193,17 +194,21 @@ export function useThreadHandoffBannerItem(
             onClick={() =>
               // Without a connection to that machine, this one reads the thread over its link.
               void (connected.includes(handoff.environmentId)
-                ? navigate({
-                    to: "/$environmentId/$threadId",
-                    params: buildThreadRouteParams(there),
-                  })
-                : navigate({
-                    to: "/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId",
-                    params: linkedThreadRouteParams({
-                      viaEnvironmentId: shell.environmentId,
-                      ...there,
-                    }),
-                  }))
+                ? isThreadWindow()
+                  ? openThreadInPopoutWindow(there)
+                  : navigate({
+                      to: "/$environmentId/$threadId",
+                      params: buildThreadRouteParams(there),
+                    })
+                : isThreadWindow()
+                  ? openThreadInPopoutWindow(there, { viaEnvironmentId: shell.environmentId })
+                  : navigate({
+                      to: "/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId",
+                      params: linkedThreadRouteParams({
+                        viaEnvironmentId: shell.environmentId,
+                        ...there,
+                      }),
+                    }))
             }
           >
             {gt`Open on ${{ machine }}`}

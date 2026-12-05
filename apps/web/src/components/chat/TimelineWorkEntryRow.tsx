@@ -15,6 +15,7 @@ import {
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { useSyncLayout } from "@legendapp/list/react";
 import { Link } from "@tanstack/react-router";
+import { isThreadWindow, openThreadInPopoutWindow } from "../../lib/threadWindow";
 import { notificationChildThreadId } from "@t3tools/client-runtime/state/thread-execution";
 import {
   resolveViewedImageAsset,
@@ -211,6 +212,14 @@ export function ThreadReadLabel({
   ) : label.useLinkedRoute || links.has(label.environmentId) ? (
     <Link
       {...linkProps}
+      onClick={(event) => {
+        stopRowToggle(event);
+        if (!isThreadWindow()) return;
+        event.preventDefault();
+        void openThreadInPopoutWindow(scopeThreadRef(label.environmentId, label.threadId), {
+          viaEnvironmentId: label.sourceEnvironmentId,
+        });
+      }}
       to="/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId"
       params={{
         viaEnvironmentId: label.sourceEnvironmentId,
@@ -221,6 +230,12 @@ export function ThreadReadLabel({
   ) : (
     <Link
       {...linkProps}
+      onClick={(event) => {
+        stopRowToggle(event);
+        if (!isThreadWindow()) return;
+        event.preventDefault();
+        void openThreadInPopoutWindow(scopeThreadRef(label.environmentId, label.threadId));
+      }}
       to="/$environmentId/$threadId"
       params={{ environmentId: label.environmentId, threadId: label.threadId }}
     />

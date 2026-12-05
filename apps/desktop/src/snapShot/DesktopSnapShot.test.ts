@@ -499,6 +499,7 @@ const layerTest = (
           DesktopClientSettings.DesktopClientSettings.of({
             get: settingsGet,
             set: () => Effect.void,
+            patch: () => Effect.die("unexpected client settings patch"),
           }),
         ),
         Layer.succeed(

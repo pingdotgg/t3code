@@ -138,6 +138,29 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     return () => ipcRenderer.removeListener(IpcChannels.TRACKPAD_SCROLL_END_CHANNEL, handler);
   },
   revealWindow: () => ipcRenderer.invoke(IpcChannels.REVEAL_WINDOW_CHANNEL),
+  openThreadWindow: (target) => ipcRenderer.invoke(IpcChannels.OPEN_THREAD_WINDOW_CHANNEL, target),
+  focusThreadInMainWindow: (target) =>
+    ipcRenderer.invoke(IpcChannels.FOCUS_THREAD_IN_MAIN_WINDOW_CHANNEL, target),
+  onFocusThread: (listener) => {
+    const wrappedListener = (_event: Electron.IpcRendererEvent, target: unknown) => {
+      if (
+        typeof target !== "object" ||
+        target === null ||
+        !("environmentId" in target) ||
+        !("threadId" in target) ||
+        typeof target.environmentId !== "string" ||
+        typeof target.threadId !== "string"
+      ) {
+        return;
+      }
+      listener(target as Parameters<typeof listener>[0]);
+    };
+
+    ipcRenderer.on(IpcChannels.FOCUS_THREAD_CHANNEL, wrappedListener);
+    return () => {
+      ipcRenderer.removeListener(IpcChannels.FOCUS_THREAD_CHANNEL, wrappedListener);
+    };
+  },
   getPrimaryPasteEnabled: () => primaryPasteEnabled,
   getSystemLocale: () => {
     const result = ipcRenderer.sendSync(IpcChannels.GET_SYSTEM_LOCALE_CHANNEL);
@@ -166,6 +189,22 @@ contextBridge.exposeInMainWorld("desktopBridge", {
   getClientSettings: () => ipcRenderer.invoke(IpcChannels.GET_CLIENT_SETTINGS_CHANNEL),
   setClientSettings: (settings) =>
     ipcRenderer.invoke(IpcChannels.SET_CLIENT_SETTINGS_CHANNEL, settings),
+  patchClientSettings: (patch, expected) =>
+    ipcRenderer.invoke(
+      IpcChannels.PATCH_CLIENT_SETTINGS_CHANNEL,
+      expected === undefined ? { patch } : { patch, expected },
+    ),
+  onClientSettingsChange: (listener) => {
+    const wrappedListener = (_event: Electron.IpcRendererEvent, settings: unknown) => {
+      if (typeof settings !== "object" || settings === null) return;
+      listener(settings as Parameters<typeof listener>[0]);
+    };
+
+    ipcRenderer.on(IpcChannels.CLIENT_SETTINGS_CHANGED_CHANNEL, wrappedListener);
+    return () => {
+      ipcRenderer.removeListener(IpcChannels.CLIENT_SETTINGS_CHANGED_CHANNEL, wrappedListener);
+    };
+  },
   requestSnapShotPermissions: (includeAccessibility) =>
     ipcRenderer.invoke(IpcChannels.REQUEST_SNAP_SHOT_PERMISSIONS_CHANNEL, includeAccessibility),
   getSnapShotState: () => ipcRenderer.invoke(IpcChannels.GET_SNAP_SHOT_STATE_CHANNEL),

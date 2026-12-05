@@ -22841,5 +22841,19 @@
       }
     ]
   ],
-  "4ffc7bec32e0b867": ["Éléments de navigation : ", ["enabled"], " sur ", ["total"], " activés"]
+  "4ffc7bec32e0b867": ["Éléments de navigation : ", ["enabled"], " sur ", ["total"], " activés"],
+  "86a5571b250a1e7b": "Fermer la fenêtre",
+  "1a22ae4b2211604d": "Ouvrir l’application principale",
+  "a731bda606a4f2c1": "Ce fil a été archivé ou supprimé.",
+  "4e4aef4304d3d46b": "Revenir à la fenêtre principale",
+  "fdce7a834dd0dc4e": "Détacher dans une fenêtre",
+  "5de93d26811a6fb5": "Impossible d’ouvrir la fenêtre du fil",
+  "a7ab4863d4193220": "Fenêtre pop-up bloquée",
+  "63002cb8809eb0be": "Autorisez les fenêtres pop-up sur ce site pour ouvrir des fenêtres de fil.",
+  "b9381ca7739875bc": "Impossible de revenir à la fenêtre principale",
+  "33f48a29f21532b7": "Fil : détacher dans une fenêtre",
+  "a9ad77f4b06bc90c": "Détachez des fils dans des fenêtres indépendantes sans barre latérale depuis la carte du fil, le menu du fil ou la palette de commandes.",
+  "d5955ff43dc976f4": "Fenêtres de fil détachées",
+  "0419a86dcbff1088": "beta popout détacher flottante indépendante fil fenêtre",
+  "14fdf7f8bff6ac85": "Détacher dans une fenêtre"
 }

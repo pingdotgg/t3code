@@ -89,6 +89,7 @@ import {
   WorkflowIcon,
 } from "lucide-react";
 import { openThreadFind } from "./chat/threadFindStore";
+import { isThreadWindow } from "../lib/threadWindow";
 import { dispatchPreviewAction } from "./preview/previewActionBus";
 import { previewBridge } from "./preview/previewBridge";
 import {
@@ -1465,9 +1466,10 @@ function OpenCommandPaletteDialog(props: {
     if (firstOption) startNewProject(firstOption.environmentId, null);
   };
 
+  const threadWindow = isThreadWindow();
   const actionItems: Array<CommandPaletteActionItem | CommandPaletteSubmenuItem> = [];
 
-  if (projects.length > 0) {
+  if (!threadWindow && projects.length > 0) {
     const activeProjectTitle =
       projectPickerEntries.find((entry) => entry.isPreferred)?.group.displayName ??
       currentProject?.title ??
@@ -1511,7 +1513,7 @@ function OpenCommandPaletteDialog(props: {
     });
   }
 
-  if (scratchTargetEnvironmentId !== null) {
+  if (!threadWindow && scratchTargetEnvironmentId !== null) {
     actionItems.push({
       kind: "action",
       value: "action:new-thread-without-project",
@@ -1523,7 +1525,7 @@ function OpenCommandPaletteDialog(props: {
     });
   }
 
-  if (triageEnvironmentId !== null && canTriage) {
+  if (!threadWindow && triageEnvironmentId !== null && canTriage) {
     actionItems.push({
       kind: "action",
       value: "action:triage",
@@ -1743,7 +1745,7 @@ function OpenCommandPaletteDialog(props: {
     },
   });
 
-  if (newProjectEnvironmentOptions.length > 0) {
+  if (!threadWindow && newProjectEnvironmentOptions.length > 0) {
     actionItems.push({
       kind: "action",
       value: "action:new-project",
@@ -1786,21 +1788,23 @@ function OpenCommandPaletteDialog(props: {
       openAddProjectFlow();
     },
   };
-  actionItems.push(addProjectAction);
+  if (!threadWindow) {
+    actionItems.push(addProjectAction);
 
-  if (wslAddProjectEnvironmentOption) {
-    actionItems.push({
-      kind: "action",
-      value: "action:add-project:wsl-folder",
-      searchTerms: ["add project", "open", "wsl", "linux", "folder", "directory"],
-      title: gt`Open WSL folder`,
-      description: wslAddProjectEnvironmentOption.label,
-      icon: <FolderPlusIcon className={ITEM_ICON_CLASS} />,
-      keepOpen: true,
-      run: async () => {
-        await startAddProjectBrowse(wslAddProjectEnvironmentOption.environmentId);
-      },
-    });
+    if (wslAddProjectEnvironmentOption) {
+      actionItems.push({
+        kind: "action",
+        value: "action:add-project:wsl-folder",
+        searchTerms: ["add project", "open", "wsl", "linux", "folder", "directory"],
+        title: gt`Open WSL folder`,
+        description: wslAddProjectEnvironmentOption.label,
+        icon: <FolderPlusIcon className={ITEM_ICON_CLASS} />,
+        keepOpen: true,
+        run: async () => {
+          await startAddProjectBrowse(wslAddProjectEnvironmentOption.environmentId);
+        },
+      });
+    }
   }
 
   actionItems.push(changeThemeItem);
@@ -1808,7 +1812,7 @@ function OpenCommandPaletteDialog(props: {
 
   actionItems.push(themeEditorItem);
 
-  if (environments.some((environment) => environment.serverConfig !== null)) {
+  if (!threadWindow && environments.some((environment) => environment.serverConfig !== null)) {
     actionItems.push({
       kind: "action",
       value: "action:pull-requests",
@@ -1837,6 +1841,7 @@ function OpenCommandPaletteDialog(props: {
   }
 
   if (
+    !threadWindow &&
     environments.some(
       (environment) => environment.serverConfig?.environment.capabilities.issues === true,
     )
@@ -1853,35 +1858,37 @@ function OpenCommandPaletteDialog(props: {
     });
   }
 
-  actionItems.push({
-    kind: "action",
-    value: "action:use-in-another-app",
-    searchTerms: [
-      "mcp",
-      "connector",
-      "another app",
-      "poke",
-      "claude",
-      "chatgpt",
-      "grok",
-      "muse",
-      "instinct",
-      "openclaw",
-      "hermes",
-    ],
-    title: gt`Use T3 Code in another app (MCP)`,
-    icon: <PlugIcon className={ITEM_ICON_CLASS} />,
-    run: async () => {
-      openUseInAnotherApp(
-        currentProjectEnvironmentId ??
-          (paletteRouteTarget?.kind === "server"
-            ? paletteRouteTarget.threadRef.environmentId
-            : null),
-      );
-    },
-  });
+  if (!threadWindow) {
+    actionItems.push({
+      kind: "action",
+      value: "action:use-in-another-app",
+      searchTerms: [
+        "mcp",
+        "connector",
+        "another app",
+        "poke",
+        "claude",
+        "chatgpt",
+        "grok",
+        "muse",
+        "instinct",
+        "openclaw",
+        "hermes",
+      ],
+      title: gt`Use T3 Code in another app (MCP)`,
+      icon: <PlugIcon className={ITEM_ICON_CLASS} />,
+      run: async () => {
+        openUseInAnotherApp(
+          currentProjectEnvironmentId ??
+            (paletteRouteTarget?.kind === "server"
+              ? paletteRouteTarget.threadRef.environmentId
+              : null),
+        );
+      },
+    });
+  }
 
-  if (workflowsReachable) {
+  if (!threadWindow && workflowsReachable) {
     actionItems.push({
       kind: "action",
       value: "action:workflows",
@@ -1894,17 +1901,19 @@ function OpenCommandPaletteDialog(props: {
     });
   }
 
-  actionItems.push({
-    kind: "action",
-    value: "action:usage",
-    searchTerms: ["usage", "use", "tokens", "cost", "spend", "limits", "stats", "analytics"],
-    title: gt`Open usage`,
-    icon: <ChartNoAxesColumnIcon className={ITEM_ICON_CLASS} />,
-    shortcutCommand: "usage.open",
-    run: async () => {
-      await navigate({ to: "/usage" });
-    },
-  });
+  if (!threadWindow) {
+    actionItems.push({
+      kind: "action",
+      value: "action:usage",
+      searchTerms: ["usage", "use", "tokens", "cost", "spend", "limits", "stats", "analytics"],
+      title: gt`Open usage`,
+      icon: <ChartNoAxesColumnIcon className={ITEM_ICON_CLASS} />,
+      shortcutCommand: "usage.open",
+      run: async () => {
+        await navigate({ to: "/usage" });
+      },
+    });
+  }
 
   for (const direction of [1, -1] as const) {
     const title =
@@ -1922,16 +1931,18 @@ function OpenCommandPaletteDialog(props: {
     });
   }
 
-  actionItems.push({
-    kind: "action",
-    value: "action:settings",
-    searchTerms: ["settings", "preferences", "configuration", "keybindings"],
-    title: gt`Open settings`,
-    icon: <SettingsIcon className={ITEM_ICON_CLASS} />,
-    run: async () => {
-      await navigate({ to: "/settings" });
-    },
-  });
+  if (!threadWindow) {
+    actionItems.push({
+      kind: "action",
+      value: "action:settings",
+      searchTerms: ["settings", "preferences", "configuration", "keybindings"],
+      title: gt`Open settings`,
+      icon: <SettingsIcon className={ITEM_ICON_CLASS} />,
+      run: async () => {
+        await navigate({ to: "/settings" });
+      },
+    });
+  }
 
   // Every group, so an archived project's thread still opens its own settings.
   const currentProjectGroup =
@@ -1944,7 +1955,7 @@ function OpenCommandPaletteDialog(props: {
           ),
         )
       : null) ?? null;
-  if (currentProjectGroup && canPinProjectGroup(currentProjectGroup)) {
+  if (!threadWindow && currentProjectGroup && canPinProjectGroup(currentProjectGroup)) {
     actionItems.push({
       kind: "action",
       value: "action:project-pin",
@@ -1960,7 +1971,7 @@ function OpenCommandPaletteDialog(props: {
     });
   }
   const contextualProjectGroup = currentProjectGroup ?? projectGroups[0] ?? null;
-  if (contextualProjectGroup) {
+  if (!threadWindow && contextualProjectGroup) {
     actionItems.push({
       kind: "action",
       value: "action:project-settings",
@@ -1989,7 +2000,10 @@ function OpenCommandPaletteDialog(props: {
     });
   }
 
-  const rootGroups = buildRootGroups({ actionItems, recentThreadItems }, messages);
+  const rootGroups = buildRootGroups(
+    { actionItems, recentThreadItems: threadWindow ? [] : recentThreadItems },
+    messages,
+  );
   const sourceSelectionViewValue =
     addProjectEnvironmentId === null ? null : `sources:${addProjectEnvironmentId}`;
   const activeGroups =

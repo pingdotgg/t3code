@@ -38,6 +38,7 @@ import { useNewThreadHandler } from "./useHandleNewThread";
 import { refreshArchivedThreadsForEnvironment } from "../lib/archivedThreadsState";
 import { releaseComposerDraftUploads } from "../lib/composerDraftUploads";
 import { announce } from "../lib/announce";
+import { isThreadWindow } from "../lib/threadWindow";
 import { m } from "../i18n/messages";
 import { readLocalApi } from "../localApi";
 import {
@@ -471,6 +472,10 @@ export function useThreadActions() {
     });
 
     if (shouldNavigateToDraft && !navigatedDuringArchive) {
+      if (isThreadWindow()) {
+        window.close();
+        return archiveResult;
+      }
       const navigationResult = await settlePromise(() =>
         handleNewThread(scopeProjectRef(thread.environmentId, thread.projectId)),
       );
@@ -677,7 +682,9 @@ export function useThreadActions() {
     clearTerminalUiState(threadRef);
     clearDeletedThreadPanelState(threadRef);
 
-    if (shouldNavigateToFallback && !navigatedDuringDelete) {
+    const shouldCloseThreadWindow =
+      shouldNavigateToFallback && !navigatedDuringDelete && isThreadWindow();
+    if (shouldNavigateToFallback && !navigatedDuringDelete && !shouldCloseThreadWindow) {
       const fallbackThread = fallbackThreadId
         ? readThreadShell(scopeThreadRef(threadRef.environmentId, fallbackThreadId))
         : null;
@@ -695,6 +702,7 @@ export function useThreadActions() {
     }
 
     if (!shouldDeleteWorktree || !orphanedWorktreePath || !threadProject) {
+      if (shouldCloseThreadWindow) window.close();
       return deleteResult;
     }
     // Another thread may have joined the worktree while the confirmation was open.
@@ -708,6 +716,7 @@ export function useThreadActions() {
       }),
     ]);
     if (stillOrphaned === null) {
+      if (shouldCloseThreadWindow) window.close();
       return deleteResult;
     }
 
@@ -765,6 +774,8 @@ export function useThreadActions() {
         }),
       );
       // Cleanup has its own toast; reporting its failure would falsely imply deletion failed.
+    } else if (shouldCloseThreadWindow) {
+      window.close();
     }
     return deleteResult;
   };

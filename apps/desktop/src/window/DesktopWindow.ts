@@ -15,6 +15,7 @@ import { msg } from "gt-i18n";
 import {
   type DatabaseMigrationProgress,
   type DesktopSnapShotEvent,
+  type DesktopThreadWindowTarget,
   DEFAULT_CLIENT_SETTINGS,
 } from "@t3tools/contracts";
 
@@ -30,6 +31,7 @@ import * as ElectronShell from "../electron/ElectronShell.ts";
 import * as ElectronTheme from "../electron/ElectronTheme.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import {
+  FOCUS_THREAD_CHANNEL,
   MENU_ACTION_CHANNEL,
   QUIT_SHORTCUT_CHANNEL,
   SNAP_SHOT_EVENT_CHANNEL,
@@ -96,6 +98,11 @@ function syncMacosWindowButtons(window: Electron.BrowserWindow): void {
 const TITLEBAR_COLOR = "#01000000"; // #00000000 does not work correctly on Linux
 const TITLEBAR_LIGHT_SYMBOL_COLOR = "#1f2937";
 const TITLEBAR_DARK_SYMBOL_COLOR = "#f8fafc";
+const DEFAULT_THREAD_WINDOW_SIZE = {
+  width: 820,
+  height: 740,
+} as const;
+const THREAD_WINDOW_CASCADE_OFFSET_PX = 32;
 const MAIN_WINDOW_BOUNDS_PERSIST_DEBOUNCE_MS = 500;
 const DEVELOPMENT_LOAD_RETRY_DELAYS_MS = [100, 250, 500, 1_000, 2_000] as const;
 const RENDERER_RECOVERY_RELOAD_DELAY_MS = 500;
@@ -135,6 +142,12 @@ export class DesktopWindow extends Context.Service<
     readonly createMain: Effect.Effect<Electron.BrowserWindow, DesktopWindowError>;
     readonly ensureMain: Effect.Effect<Electron.BrowserWindow, DesktopWindowError>;
     readonly revealOrCreateMain: Effect.Effect<Electron.BrowserWindow, DesktopWindowError>;
+    readonly openThreadWindow: (
+      target: DesktopThreadWindowTarget,
+    ) => Effect.Effect<void, DesktopWindowError>;
+    readonly focusThreadInMainWindow: (
+      target: DesktopThreadWindowTarget,
+    ) => Effect.Effect<void, DesktopWindowError>;
     readonly activate: Effect.Effect<void, DesktopWindowError>;
     readonly createMainIfBackendReady: Effect.Effect<void, DesktopWindowError>;
     readonly showConnectingSplash: Effect.Effect<void>;
@@ -255,6 +268,99 @@ function windowBoundsEqual(
     left.width === right.width &&
     left.height === right.height
   );
+}
+
+function buildThreadWindowKey(target: DesktopThreadWindowTarget): string {
+  return target.viaEnvironmentId !== undefined
+    ? `linked\0${target.viaEnvironmentId}\0${target.environmentId}\0${target.threadId}`
+    : `${target.environmentId}\0${target.threadId}`;
+}
+
+function buildThreadWindowHash(target: DesktopThreadWindowTarget): string {
+  return target.viaEnvironmentId !== undefined
+    ? `#/linked/${encodeURIComponent(target.viaEnvironmentId)}/${encodeURIComponent(target.environmentId)}/${encodeURIComponent(target.threadId)}`
+    : `#/${encodeURIComponent(target.environmentId)}/${encodeURIComponent(target.threadId)}`;
+}
+
+function parseThreadWindowKeyFromUrl(url: string): string | null {
+  try {
+    const hash = new URL(url).hash;
+    const linkedMatch = /^#\/linked\/([^/?#]+)\/([^/?#]+)\/([^/?#]+)/.exec(hash);
+    if (linkedMatch?.[1] && linkedMatch[2] && linkedMatch[3]) {
+      return `linked\0${decodeURIComponent(linkedMatch[1])}\0${decodeURIComponent(linkedMatch[2])}\0${decodeURIComponent(linkedMatch[3])}`;
+    }
+    const match = /^#\/([^/?#]+)\/([^/?#]+)/.exec(hash);
+    if (!match?.[1] || !match[2] || match[1] === "linked") return null;
+    return `${decodeURIComponent(match[1])}\0${decodeURIComponent(match[2])}`;
+  } catch {
+    return null;
+  }
+}
+
+function buildThreadWindowUrl(applicationUrl: string, target: DesktopThreadWindowTarget): string {
+  const url = new URL(applicationUrl);
+  url.searchParams.set("window", "thread");
+  url.hash = buildThreadWindowHash(target);
+  return url.toString();
+}
+
+function resolveThreadWindowBounds(
+  anchor: DisplayBounds | null,
+  workArea: DisplayBounds | null,
+): DesktopAppSettings.DesktopWindowBounds | { readonly width: number; readonly height: number } {
+  const width =
+    workArea === null
+      ? DEFAULT_THREAD_WINDOW_SIZE.width
+      : Math.min(
+          DEFAULT_THREAD_WINDOW_SIZE.width,
+          Math.max(DesktopAppSettings.MIN_MAIN_WINDOW_SIZE.width, workArea.width),
+        );
+  const height =
+    workArea === null
+      ? DEFAULT_THREAD_WINDOW_SIZE.height
+      : Math.min(
+          DEFAULT_THREAD_WINDOW_SIZE.height,
+          Math.max(DesktopAppSettings.MIN_MAIN_WINDOW_SIZE.height, workArea.height),
+        );
+  if (anchor === null || workArea === null) {
+    return { width: Math.round(width), height: Math.round(height) };
+  }
+  const clamp = (value: number, min: number, max: number) => Math.min(Math.max(value, min), max);
+  return {
+    x: Math.round(
+      clamp(
+        anchor.x + THREAD_WINDOW_CASCADE_OFFSET_PX,
+        workArea.x,
+        workArea.x + Math.max(0, workArea.width - width),
+      ),
+    ),
+    y: Math.round(
+      clamp(
+        anchor.y + THREAD_WINDOW_CASCADE_OFFSET_PX,
+        workArea.y,
+        workArea.y + Math.max(0, workArea.height - height),
+      ),
+    ),
+    width: Math.round(width),
+    height: Math.round(height),
+  };
+}
+
+function readThreadWindowWorkArea(anchor: DisplayBounds | null): DisplayBounds | null {
+  try {
+    const display =
+      anchor === null
+        ? Electron.screen.getPrimaryDisplay()
+        : Electron.screen.getDisplayMatching({
+            x: Math.round(anchor.x),
+            y: Math.round(anchor.y),
+            width: Math.max(1, Math.round(anchor.width)),
+            height: Math.max(1, Math.round(anchor.height)),
+          });
+    return display.workArea;
+  } catch {
+    return null;
+  }
 }
 
 export function resolveInitialMainWindowBounds(
@@ -417,12 +523,433 @@ export const make = Effect.gen(function* () {
   const runFork = Effect.runForkWith(context);
   const runPromise = Effect.runPromiseWith(context);
   const mainWindowMutex = yield* Semaphore.make(1);
+  const threadWindowMutex = yield* Semaphore.make(1);
+  const threadWindows = new Map<string, Electron.BrowserWindow>();
   const pendingMainReveals = new WeakMap<Electron.BrowserWindow, Effect.Effect<void>>();
   const revealMain = Effect.fn("desktop.window.revealMain")((window: Electron.BrowserWindow) =>
     Effect.suspend(() => pendingMainReveals.get(window) ?? electronWindow.reveal(window)),
   );
   let flushMainWindowBounds: Effect.Effect<void> = Effect.void;
-  let remoteRequestHeaderOwner: Electron.BrowserWindow | null = null;
+  const remoteRequestHeaderPolicies = new Map<
+    Electron.Session,
+    { readonly ids: Set<number>; readonly detach: () => void }
+  >();
+  const attachRemoteRequestHeaders = (window: Electron.BrowserWindow) => {
+    const session = window.webContents.session;
+    const webContentsId = window.webContents.id;
+    let entry = remoteRequestHeaderPolicies.get(session);
+    if (entry === undefined) {
+      const ids = new Set<number>([webContentsId]);
+      const detach = installMainWindowRemoteRequestHeaderPolicy(session, {
+        desktopOrigin: getDesktopOrigin(environment.isDevelopment),
+        isAppWebContentsId: (id) => ids.has(id),
+        clerkFrontendApiHostname: DesktopClerk.desktopClerkFrontendApiHostname,
+        devServerOrigin: Option.getOrUndefined(
+          Option.map(environment.devServerUrl, (url) => url.origin),
+        ),
+        isDevelopment: environment.isDevelopment,
+      });
+      entry = { ids, detach };
+      remoteRequestHeaderPolicies.set(session, entry);
+    } else {
+      entry.ids.add(webContentsId);
+    }
+    return () => {
+      const current = remoteRequestHeaderPolicies.get(session);
+      if (current === undefined) return;
+      current.ids.delete(webContentsId);
+      if (current.ids.size === 0) {
+        remoteRequestHeaderPolicies.delete(session);
+        current.detach();
+      }
+    };
+  };
+
+  const contextMenuContents = new WeakSet<Electron.WebContents>();
+  const installContextMenu = (
+    ownerWindow: Electron.BrowserWindow,
+    contents: Electron.WebContents,
+    isBrowserContents = false,
+  ): void => {
+    if (contextMenuContents.has(contents)) return;
+    contextMenuContents.add(contents);
+    contents.on("context-menu", (event, params) => {
+      event.preventDefault();
+      if (contents.isDestroyed() || ownerWindow.isDestroyed()) return;
+      // Right-clicking a guest may leave native editing roles targeting the host renderer.
+      contents.focus();
+
+      const menuTemplate: Electron.MenuItemConstructorOptions[] = [];
+
+      if (isBrowserContents) {
+        menuTemplate.push(
+          {
+            label: m(msg("Reload")),
+            click: () => {
+              if (!contents.isDestroyed()) contents.reload();
+            },
+          },
+          { type: "separator" },
+        );
+      }
+
+      if (params.misspelledWord) {
+        for (const suggestion of params.dictionarySuggestions.slice(0, 5)) {
+          menuTemplate.push({
+            label: suggestion,
+            click: () => {
+              if (!contents.isDestroyed()) contents.replaceMisspelling(suggestion);
+            },
+          });
+        }
+        if (params.dictionarySuggestions.length === 0) {
+          menuTemplate.push({ label: m(msg("No suggestions")), enabled: false });
+        }
+        menuTemplate.push({ type: "separator" });
+      }
+
+      if (Option.isSome(ElectronShell.parseSafeExternalUrl(params.linkURL))) {
+        menuTemplate.push(
+          {
+            label: m(msg("Copy Link")),
+            click: () => {
+              void runPromise(electronShell.copyText(params.linkURL));
+            },
+          },
+          { type: "separator" },
+        );
+      }
+
+      const mailtoAddress = parseMailtoAddress(params.linkURL);
+      if (Option.isSome(mailtoAddress)) {
+        menuTemplate.push(
+          {
+            label: m(msg("Copy Email Address")),
+            click: () => {
+              void runPromise(electronShell.copyText(mailtoAddress.value));
+            },
+          },
+          { type: "separator" },
+        );
+      }
+
+      if (params.mediaType === "image") {
+        menuTemplate.push({
+          label: m(msg("Copy Image")),
+          click: () => {
+            void runPromise(
+              Effect.tryPromise({
+                try: () => copyContextMenuImage(contents, params),
+                catch: (cause) => new ContextMenuImageCopyError({ cause }),
+              }).pipe(Effect.catch(() => logWindowWarning("failed to copy context-menu image"))),
+            );
+          },
+        });
+        menuTemplate.push({ type: "separator" });
+      }
+
+      menuTemplate.push(
+        {
+          role: "cut",
+          label: m(msg({ context: "Edit menu item" })`Cut`),
+          enabled: params.editFlags.canCut,
+        },
+        {
+          role: "copy",
+          label: m(msg({ context: "Edit menu item" })`Copy`),
+          enabled: params.editFlags.canCopy,
+        },
+        {
+          role: "paste",
+          label: m(msg({ context: "Edit menu item" })`Paste`),
+          enabled: params.editFlags.canPaste,
+        },
+        {
+          role: "selectAll",
+          label: m(msg({ context: "Edit menu item" })`Select All`),
+          enabled: params.editFlags.canSelectAll,
+        },
+      );
+
+      void runPromise(
+        electronMenu.popupTemplate({
+          window: ownerWindow,
+          template: menuTemplate,
+          ...(params.frame ? { frame: params.frame } : {}),
+          source: Option.some(params.menuSourceType),
+        }),
+      );
+    });
+    contents.on("did-create-window", (popup) => {
+      installContextMenu(popup, popup.webContents, isBrowserContents);
+    });
+  };
+
+  const attachSharedAppWindowListeners = Effect.fn("desktop.window.attachSharedAppWindowListeners")(
+    function* (
+      window: Electron.BrowserWindow,
+      options: {
+        readonly applicationUrl: string;
+        readonly loadUrl: string;
+        readonly windowLabel: "main" | "thread";
+        readonly includeSwipe: boolean;
+      },
+    ) {
+      const { applicationUrl, loadUrl, windowLabel, includeSwipe } = options;
+      installContextMenu(window, window.webContents);
+
+      // Popups from every frame in this window arrive here without a caller, so only web links
+      // pass. The app opens editors and other applications over IPC.
+      window.webContents.setWindowOpenHandler(({ url }) => {
+        if (Option.isSome(ElectronShell.parseWebExternalUrl(url))) {
+          void runPromise(electronShell.openExternal(url));
+        }
+        return { action: "deny" };
+      });
+      // Chromium asks this before handing a navigation to an OS protocol handler, and grants it
+      // when nothing answers. External links are opened through ElectronShell only.
+      window.webContents.session.setPermissionRequestHandler((_contents, permission, callback) =>
+        callback(permission !== "openExternal"),
+      );
+      // macOS's native checker follows the system languages; elsewhere Chromium keeps en-US.
+      if (environment.platform !== "darwin") {
+        const session = window.webContents.session;
+        const spellCheckerLanguages = resolveSpellCheckerLanguages(
+          session.getSpellCheckerLanguages(),
+          yield* electronApp.preferredSystemLanguages,
+          session.availableSpellCheckerLanguages,
+        );
+        if (spellCheckerLanguages) session.setSpellCheckerLanguages(spellCheckerLanguages);
+      }
+      window.webContents.on("will-navigate", (event, url) => {
+        if (
+          isSameOriginRendererNavigation({
+            applicationUrl,
+            navigationUrl: url,
+          })
+        ) {
+          return;
+        }
+
+        event.preventDefault();
+        if (Option.isSome(ElectronShell.parseSafeExternalUrl(url))) {
+          void runPromise(electronShell.openExternal(url));
+        }
+      });
+
+      const quitShortcutHandler = makeQuitShortcutHandler({
+        platform: environment.platform,
+        getMode: () =>
+          runPromise(
+            Effect.map(
+              clientSettings.get,
+              Option.match({
+                onNone: () => DEFAULT_CLIENT_SETTINGS.confirmQuit,
+                onSome: (settings) => settings.confirmQuit,
+              }),
+            ),
+          ),
+        notify: (hint) => {
+          if (!window.isDestroyed()) {
+            window.webContents.send(QUIT_SHORTCUT_CHANNEL, hint);
+          }
+        },
+        // Hold focus until shortcut release so remaining repeats cannot reach the next app.
+        concealWindow: () => concealPendingQuitWindow(window),
+        quit: () => {
+          void runPromise(electronApp.quit);
+        },
+      });
+      window.webContents.on("before-input-event", (event, input) => {
+        quitShortcutHandler(event, input);
+        if (window.isDestroyed()) return;
+        // Cmd/Ctrl+W reaches the renderer; DevTools uses the native menu shortcut.
+        window.webContents.setIgnoreMenuShortcuts(
+          (environment.platform === "darwin" ? input.meta : input.control) &&
+            !input.alt &&
+            !input.shift &&
+            input.key.toLowerCase() === "w",
+        );
+        // A held Cmd/Ctrl+W closes one tab or terminal, not each one behind it.
+        if (input.type !== "keyDown" || !input.isAutoRepeat) return;
+        const modifier = environment.platform === "darwin" ? input.meta : input.control;
+        if (modifier && !input.alt && !input.shift && input.key.toLowerCase() === "w") {
+          event.preventDefault();
+        }
+      });
+      window.webContents.on("input-event", (_event, input) => {
+        if (window.isDestroyed()) return;
+        if (input.type === "gestureScrollBegin") {
+          window.webContents.send(TRACKPAD_SCROLL_BEGIN_CHANNEL);
+        } else if (input.type === "gestureScrollEnd") {
+          window.webContents.send(TRACKPAD_SCROLL_END_CHANNEL);
+        }
+      });
+      // Ctrl+wheel bypasses menus; guest contents emit their own zoom-changed event.
+      window.webContents.on("zoom-changed", (_event, direction) => {
+        if (window.isDestroyed()) return;
+        runFork(zoomWindow(window, direction));
+      });
+
+      // The renderer titles the window after the open thread; only a blank title
+      // falls back to the app name.
+      window.on("page-title-updated", (event, title) => {
+        if (title.trim() !== "") return;
+        event.preventDefault();
+        window.setTitle(environment.displayName);
+      });
+
+      if (environment.platform === "darwin") {
+        if (includeSwipe) {
+          // Mouse drivers can deliver Back/Forward as macOS swipe gestures instead of buttons.
+          window.on("swipe", (_event, direction) => {
+            const history = window.webContents.navigationHistory;
+            if (direction === "left" && history.canGoBack()) history.goBack();
+            else if (direction === "right" && history.canGoForward()) history.goForward();
+          });
+        }
+        window.on("enter-full-screen", () => {
+          window.webContents.send(WINDOW_FULLSCREEN_STATE_CHANNEL, true);
+        });
+        window.on("leave-full-screen", () => {
+          syncMacosWindowButtons(window);
+          window.webContents.send(WINDOW_FULLSCREEN_STATE_CHANNEL, false);
+        });
+      }
+
+      let developmentLoadRetryIndex = 0;
+      let developmentLoadRetryFiber: Fiber.Fiber<void, never> | undefined;
+      let rendererRecoveryTimestamps: number[] = [];
+      const clearDevelopmentLoadRetry = () => {
+        if (developmentLoadRetryFiber === undefined) {
+          return;
+        }
+        const retryFiber = developmentLoadRetryFiber;
+        developmentLoadRetryFiber = undefined;
+        runFork(Fiber.interrupt(retryFiber));
+      };
+      const loadApplication = () => {
+        if (window.isDestroyed()) {
+          return;
+        }
+        void window.loadURL(loadUrl).catch(() => undefined);
+      };
+      const scheduleDevelopmentLoadRetry = () => {
+        if (developmentLoadRetryFiber !== undefined || window.isDestroyed()) {
+          return undefined;
+        }
+
+        const retryIndex = Math.min(
+          developmentLoadRetryIndex,
+          DEVELOPMENT_LOAD_RETRY_DELAYS_MS.length - 1,
+        );
+        const retryInMs = DEVELOPMENT_LOAD_RETRY_DELAYS_MS[retryIndex] ?? 2_000;
+        developmentLoadRetryIndex += 1;
+        developmentLoadRetryFiber = runFork(
+          Effect.sleep(retryInMs).pipe(
+            Effect.andThen(
+              Effect.sync(() => {
+                developmentLoadRetryFiber = undefined;
+                if (!window.isDestroyed()) {
+                  loadApplication();
+                }
+              }),
+            ),
+          ),
+        );
+        return retryInMs;
+      };
+
+      window.webContents.on("did-finish-load", () => {
+        if (
+          environment.isDevelopment &&
+          !isSameOriginRendererNavigation({
+            applicationUrl,
+            navigationUrl: window.webContents.getURL(),
+          })
+        ) {
+          return;
+        }
+        clearDevelopmentLoadRetry();
+        developmentLoadRetryIndex = 0;
+        if (environment.platform === "darwin") syncMacosWindowButtons(window);
+      });
+      window.webContents.on(
+        "did-fail-load",
+        (_event, errorCode, errorDescription, validatedURL, isMainFrame) => {
+          if (!isMainFrame) {
+            return;
+          }
+          const retryInMs =
+            environment.isDevelopment &&
+            isRetryableDevelopmentRendererLoadFailure({
+              applicationUrl,
+              errorCode,
+              isMainFrame,
+              validatedUrl: validatedURL,
+            })
+              ? scheduleDevelopmentLoadRetry()
+              : undefined;
+          void runPromise(
+            logWindowWarning(`${windowLabel} window failed to load`, {
+              errorCode,
+              errorDescription,
+              url: validatedURL,
+              ...(retryInMs === undefined ? {} : { retryInMs }),
+            }),
+          );
+        },
+      );
+      window.webContents.on("render-process-gone", (_event, details) => {
+        const recoverable =
+          details.reason === "crashed" ||
+          details.reason === "oom" ||
+          details.reason === "killed" ||
+          details.reason === "abnormal-exit";
+
+        runFork(
+          Effect.gen(function* () {
+            const now = yield* Clock.currentTimeMillis;
+            rendererRecoveryTimestamps = rendererRecoveryTimestamps.filter(
+              (timestamp) => now - timestamp < RENDERER_RECOVERY_WINDOW_MS,
+            );
+            const shouldRecover = recoverable && !window.isDestroyed();
+            // Past the budget, wait for the oldest attempt to leave the window instead of
+            // giving up, so a crash loop backs off but never leaves the window blank.
+            const oldestAttempt =
+              rendererRecoveryTimestamps.length >= RENDERER_RECOVERY_MAX_ATTEMPTS
+                ? rendererRecoveryTimestamps[
+                    rendererRecoveryTimestamps.length - RENDERER_RECOVERY_MAX_ATTEMPTS
+                  ]
+                : undefined;
+            const reloadInMs =
+              oldestAttempt === undefined
+                ? RENDERER_RECOVERY_RELOAD_DELAY_MS
+                : Math.max(
+                    RENDERER_RECOVERY_RELOAD_DELAY_MS,
+                    oldestAttempt + RENDERER_RECOVERY_WINDOW_MS - now,
+                  );
+            yield* logWindowWarning(`${windowLabel} window render process gone`, {
+              reason: details.reason,
+              exitCode: details.exitCode,
+              recovering: shouldRecover,
+              ...(shouldRecover ? { reloadInMs } : {}),
+            });
+            if (!shouldRecover) {
+              return;
+            }
+            rendererRecoveryTimestamps.push(now + reloadInMs);
+            yield* Effect.sleep(reloadInMs);
+            if (!window.isDestroyed()) {
+              loadApplication();
+            }
+          }),
+        );
+      });
+
+      return { loadApplication, clearDevelopmentLoadRetry };
+    },
+  );
 
   const dismissConnectingSplash = Effect.gen(function* () {
     const splash = yield* Ref.getAndSet(splashWindowRef, Option.none());
@@ -456,13 +983,13 @@ export const make = Effect.gen(function* () {
     yield* previewManager.reapplyZoom();
   });
 
-  const createWindow = Effect.fn("desktop.window.createWindow")(function* (): Effect.fn.Return<
-    Option.Option<Electron.BrowserWindow>,
-    DesktopWindowError
-  > {
+  const createWindow = Effect.fn("desktop.window.createWindow")(function* (
+    initialHash?: string,
+  ): Effect.fn.Return<Option.Option<Electron.BrowserWindow>, DesktopWindowError> {
     if (yield* Ref.get(desktopState.quitting)) return Option.none();
     yield* previewManager.getBrowserSession();
     const applicationUrl = getDesktopUrl(environment.isDevelopment);
+    const loadUrl = initialHash ? `${applicationUrl}${initialHash}` : applicationUrl;
     const iconPaths = yield* assets.iconPaths;
     const iconOption = getIconOption(iconPaths, environment.platform);
     const shouldUseDarkColors = yield* electronTheme.shouldUseDarkColors;
@@ -666,383 +1193,25 @@ export const make = Effect.gen(function* () {
       }
     });
 
-    const contextMenuContents = new WeakSet<Electron.WebContents>();
-    const installContextMenu = (
-      ownerWindow: Electron.BrowserWindow,
-      contents: Electron.WebContents,
-      isBrowserContents = false,
-    ): void => {
-      if (contextMenuContents.has(contents)) return;
-      contextMenuContents.add(contents);
-      contents.on("context-menu", (event, params) => {
-        event.preventDefault();
-        if (contents.isDestroyed() || ownerWindow.isDestroyed()) return;
-        // Right-clicking a guest may leave native editing roles targeting the host renderer.
-        contents.focus();
-
-        const menuTemplate: Electron.MenuItemConstructorOptions[] = [];
-
-        if (isBrowserContents) {
-          menuTemplate.push(
-            {
-              label: m(msg("Reload")),
-              click: () => {
-                if (!contents.isDestroyed()) contents.reload();
-              },
-            },
-            { type: "separator" },
-          );
-        }
-
-        if (params.misspelledWord) {
-          for (const suggestion of params.dictionarySuggestions.slice(0, 5)) {
-            menuTemplate.push({
-              label: suggestion,
-              click: () => {
-                if (!contents.isDestroyed()) contents.replaceMisspelling(suggestion);
-              },
-            });
-          }
-          if (params.dictionarySuggestions.length === 0) {
-            menuTemplate.push({ label: m(msg("No suggestions")), enabled: false });
-          }
-          menuTemplate.push({ type: "separator" });
-        }
-
-        if (Option.isSome(ElectronShell.parseSafeExternalUrl(params.linkURL))) {
-          menuTemplate.push(
-            {
-              label: m(msg("Copy Link")),
-              click: () => {
-                void runPromise(electronShell.copyText(params.linkURL));
-              },
-            },
-            { type: "separator" },
-          );
-        }
-
-        const mailtoAddress = parseMailtoAddress(params.linkURL);
-        if (Option.isSome(mailtoAddress)) {
-          menuTemplate.push(
-            {
-              label: m(msg("Copy Email Address")),
-              click: () => {
-                void runPromise(electronShell.copyText(mailtoAddress.value));
-              },
-            },
-            { type: "separator" },
-          );
-        }
-
-        if (params.mediaType === "image") {
-          menuTemplate.push({
-            label: m(msg("Copy Image")),
-            click: () => {
-              void runPromise(
-                Effect.tryPromise({
-                  try: () => copyContextMenuImage(contents, params),
-                  catch: (cause) => new ContextMenuImageCopyError({ cause }),
-                }).pipe(Effect.catch(() => logWindowWarning("failed to copy context-menu image"))),
-              );
-            },
-          });
-          menuTemplate.push({ type: "separator" });
-        }
-
-        menuTemplate.push(
-          {
-            role: "cut",
-            label: m(msg({ context: "Edit menu item" })`Cut`),
-            enabled: params.editFlags.canCut,
-          },
-          {
-            role: "copy",
-            label: m(msg({ context: "Edit menu item" })`Copy`),
-            enabled: params.editFlags.canCopy,
-          },
-          {
-            role: "paste",
-            label: m(msg({ context: "Edit menu item" })`Paste`),
-            enabled: params.editFlags.canPaste,
-          },
-          {
-            role: "selectAll",
-            label: m(msg({ context: "Edit menu item" })`Select All`),
-            enabled: params.editFlags.canSelectAll,
-          },
-        );
-
-        void runPromise(
-          electronMenu.popupTemplate({
-            window: ownerWindow,
-            template: menuTemplate,
-            ...(params.frame ? { frame: params.frame } : {}),
-            source: Option.some(params.menuSourceType),
-          }),
-        );
-      });
-      contents.on("did-create-window", (popup) => {
-        installContextMenu(popup, popup.webContents, isBrowserContents);
-      });
-    };
-    installContextMenu(window, window.webContents);
     window.webContents.on("did-attach-webview", (_event, contents) => {
       installContextMenu(window, contents, true);
       void runPromise(previewManager.prepareWebview(contents));
     });
-
-    // Popups from every frame in this window arrive here without a caller, so only web links
-    // pass. The app opens editors and other applications over IPC.
-    window.webContents.setWindowOpenHandler(({ url }) => {
-      if (Option.isSome(ElectronShell.parseWebExternalUrl(url))) {
-        void runPromise(electronShell.openExternal(url));
-      }
-      return { action: "deny" };
-    });
-    // Chromium asks this before handing a navigation to an OS protocol handler, and grants it
-    // when nothing answers. External links are opened through ElectronShell only.
-    window.webContents.session.setPermissionRequestHandler((_contents, permission, callback) =>
-      callback(permission !== "openExternal"),
+    const { loadApplication, clearDevelopmentLoadRetry } = yield* attachSharedAppWindowListeners(
+      window,
+      {
+        applicationUrl,
+        loadUrl,
+        windowLabel: "main",
+        includeSwipe: true,
+      },
     );
-    // macOS's native checker follows the system languages; elsewhere Chromium keeps en-US.
-    if (environment.platform !== "darwin") {
-      const session = window.webContents.session;
-      const spellCheckerLanguages = resolveSpellCheckerLanguages(
-        session.getSpellCheckerLanguages(),
-        yield* electronApp.preferredSystemLanguages,
-        session.availableSpellCheckerLanguages,
-      );
-      if (spellCheckerLanguages) session.setSpellCheckerLanguages(spellCheckerLanguages);
-    }
-    window.webContents.on("will-navigate", (event, url) => {
-      if (
-        isSameOriginRendererNavigation({
-          applicationUrl,
-          navigationUrl: url,
-        })
-      ) {
-        return;
-      }
-
-      event.preventDefault();
-      if (Option.isSome(ElectronShell.parseSafeExternalUrl(url))) {
-        void runPromise(electronShell.openExternal(url));
-      }
-    });
-
-    const quitShortcutHandler = makeQuitShortcutHandler({
-      platform: environment.platform,
-      getMode: () =>
-        runPromise(
-          Effect.map(
-            clientSettings.get,
-            Option.match({
-              onNone: () => DEFAULT_CLIENT_SETTINGS.confirmQuit,
-              onSome: (settings) => settings.confirmQuit,
-            }),
-          ),
-        ),
-      notify: (hint) => {
-        if (!window.isDestroyed()) {
-          window.webContents.send(QUIT_SHORTCUT_CHANNEL, hint);
-        }
-      },
-      // Hold focus until shortcut release so remaining repeats cannot reach the next app.
-      concealWindow: () => concealPendingQuitWindow(window),
-      quit: () => {
-        void runPromise(electronApp.quit);
-      },
-    });
-    window.webContents.on("before-input-event", (event, input) => {
-      quitShortcutHandler(event, input);
-      if (window.isDestroyed()) return;
-      // Cmd/Ctrl+W reaches the renderer; DevTools uses the native menu shortcut.
-      window.webContents.setIgnoreMenuShortcuts(
-        (environment.platform === "darwin" ? input.meta : input.control) &&
-          !input.alt &&
-          !input.shift &&
-          input.key.toLowerCase() === "w",
-      );
-      // A held Cmd/Ctrl+W closes one tab or terminal, not each one behind it.
-      if (input.type !== "keyDown" || !input.isAutoRepeat) return;
-      const modifier = environment.platform === "darwin" ? input.meta : input.control;
-      if (modifier && !input.alt && !input.shift && input.key.toLowerCase() === "w") {
-        event.preventDefault();
-      }
-    });
-    window.webContents.on("input-event", (_event, input) => {
-      if (window.isDestroyed()) return;
-      if (input.type === "gestureScrollBegin") {
-        window.webContents.send(TRACKPAD_SCROLL_BEGIN_CHANNEL);
-      } else if (input.type === "gestureScrollEnd") {
-        window.webContents.send(TRACKPAD_SCROLL_END_CHANNEL);
-      }
-    });
-    // Ctrl+wheel bypasses menus; guest contents emit their own zoom-changed event.
-    window.webContents.on("zoom-changed", (_event, direction) => {
-      if (window.isDestroyed()) return;
-      runFork(zoomWindow(window, direction));
-    });
-
-    // The renderer titles the window after the open thread; only a blank title
-    // falls back to the app name.
-    window.on("page-title-updated", (event, title) => {
-      if (title.trim() !== "") return;
-      event.preventDefault();
-      window.setTitle(environment.displayName);
-    });
     window.on("resize", scheduleBoundsPersist);
     window.on("move", scheduleBoundsPersist);
     window.on("maximize", scheduleBoundsPersist);
     window.on("unmaximize", scheduleBoundsPersist);
     window.on("close", () => {
       runFork(flushBoundsPersist);
-    });
-
-    if (environment.platform === "darwin") {
-      // Mouse drivers can deliver Back/Forward as macOS swipe gestures instead of buttons.
-      window.on("swipe", (_event, direction) => {
-        const history = window.webContents.navigationHistory;
-        if (direction === "left" && history.canGoBack()) history.goBack();
-        else if (direction === "right" && history.canGoForward()) history.goForward();
-      });
-      window.on("enter-full-screen", () => {
-        window.webContents.send(WINDOW_FULLSCREEN_STATE_CHANNEL, true);
-      });
-      window.on("leave-full-screen", () => {
-        syncMacosWindowButtons(window);
-        window.webContents.send(WINDOW_FULLSCREEN_STATE_CHANNEL, false);
-      });
-    }
-
-    let developmentLoadRetryIndex = 0;
-    let developmentLoadRetryFiber: Fiber.Fiber<void, never> | undefined;
-    let rendererRecoveryTimestamps: number[] = [];
-    const clearDevelopmentLoadRetry = () => {
-      if (developmentLoadRetryFiber === undefined) {
-        return;
-      }
-      const retryFiber = developmentLoadRetryFiber;
-      developmentLoadRetryFiber = undefined;
-      runFork(Fiber.interrupt(retryFiber));
-    };
-    const loadApplication = () => {
-      if (window.isDestroyed()) {
-        return;
-      }
-      void window.loadURL(applicationUrl).catch(() => undefined);
-    };
-    const scheduleDevelopmentLoadRetry = () => {
-      if (developmentLoadRetryFiber !== undefined || window.isDestroyed()) {
-        return undefined;
-      }
-
-      const retryIndex = Math.min(
-        developmentLoadRetryIndex,
-        DEVELOPMENT_LOAD_RETRY_DELAYS_MS.length - 1,
-      );
-      const retryInMs = DEVELOPMENT_LOAD_RETRY_DELAYS_MS[retryIndex] ?? 2_000;
-      developmentLoadRetryIndex += 1;
-      developmentLoadRetryFiber = runFork(
-        Effect.sleep(retryInMs).pipe(
-          Effect.andThen(
-            Effect.sync(() => {
-              developmentLoadRetryFiber = undefined;
-              if (!window.isDestroyed()) {
-                loadApplication();
-              }
-            }),
-          ),
-        ),
-      );
-      return retryInMs;
-    };
-
-    window.webContents.on("did-finish-load", () => {
-      if (
-        environment.isDevelopment &&
-        !isSameOriginRendererNavigation({
-          applicationUrl,
-          navigationUrl: window.webContents.getURL(),
-        })
-      ) {
-        return;
-      }
-      clearDevelopmentLoadRetry();
-      developmentLoadRetryIndex = 0;
-      if (environment.platform === "darwin") syncMacosWindowButtons(window);
-    });
-    window.webContents.on(
-      "did-fail-load",
-      (_event, errorCode, errorDescription, validatedURL, isMainFrame) => {
-        if (!isMainFrame) {
-          return;
-        }
-        const retryInMs =
-          environment.isDevelopment &&
-          isRetryableDevelopmentRendererLoadFailure({
-            applicationUrl,
-            errorCode,
-            isMainFrame,
-            validatedUrl: validatedURL,
-          })
-            ? scheduleDevelopmentLoadRetry()
-            : undefined;
-        void runPromise(
-          logWindowWarning("main window failed to load", {
-            errorCode,
-            errorDescription,
-            url: validatedURL,
-            ...(retryInMs === undefined ? {} : { retryInMs }),
-          }),
-        );
-      },
-    );
-    window.webContents.on("render-process-gone", (_event, details) => {
-      const recoverable =
-        details.reason === "crashed" ||
-        details.reason === "oom" ||
-        details.reason === "killed" ||
-        details.reason === "abnormal-exit";
-
-      runFork(
-        Effect.gen(function* () {
-          const now = yield* Clock.currentTimeMillis;
-          rendererRecoveryTimestamps = rendererRecoveryTimestamps.filter(
-            (timestamp) => now - timestamp < RENDERER_RECOVERY_WINDOW_MS,
-          );
-          const shouldRecover = recoverable && !window.isDestroyed();
-          // Past the budget, wait for the oldest attempt to leave the window instead of
-          // giving up, so a crash loop backs off but never leaves the window blank.
-          const oldestAttempt =
-            rendererRecoveryTimestamps.length >= RENDERER_RECOVERY_MAX_ATTEMPTS
-              ? rendererRecoveryTimestamps[
-                  rendererRecoveryTimestamps.length - RENDERER_RECOVERY_MAX_ATTEMPTS
-                ]
-              : undefined;
-          const reloadInMs =
-            oldestAttempt === undefined
-              ? RENDERER_RECOVERY_RELOAD_DELAY_MS
-              : Math.max(
-                  RENDERER_RECOVERY_RELOAD_DELAY_MS,
-                  oldestAttempt + RENDERER_RECOVERY_WINDOW_MS - now,
-                );
-          yield* logWindowWarning("main window render process gone", {
-            reason: details.reason,
-            exitCode: details.exitCode,
-            recovering: shouldRecover,
-            ...(shouldRecover ? { reloadInMs } : {}),
-          });
-          if (!shouldRecover) {
-            return;
-          }
-          rendererRecoveryTimestamps.push(now + reloadInMs);
-          yield* Effect.sleep(reloadInMs);
-          if (!window.isDestroyed()) {
-            loadApplication();
-          }
-        }),
-      );
     });
 
     const revealSubscribers: RevealSubscription[] = [(fire) => window.once("ready-to-show", fire)];
@@ -1072,21 +1241,9 @@ export const make = Effect.gen(function* () {
       void runPromise(revealWhenReady);
     });
 
-    // Desktop IPC only answers the main window, so register it before its renderer can call in.
+    // Desktop IPC only answers registered app windows, so register before the renderer can call in.
     yield* electronWindow.setMain(window);
-    remoteRequestHeaderOwner = window;
-    const detachRemoteRequestHeaders = installMainWindowRemoteRequestHeaderPolicy(
-      window.webContents.session,
-      {
-        desktopOrigin: getDesktopOrigin(environment.isDevelopment),
-        mainWebContentsId: window.webContents.id,
-        clerkFrontendApiHostname: DesktopClerk.desktopClerkFrontendApiHostname,
-        devServerOrigin: Option.getOrUndefined(
-          Option.map(environment.devServerUrl, (url) => url.origin),
-        ),
-        isDevelopment: environment.isDevelopment,
-      },
-    );
+    const detachRemoteRequestHeaders = attachRemoteRequestHeaders(window);
     loadApplication();
     if (environment.isDevelopment) {
       window.webContents.openDevTools({ mode: "detach" });
@@ -1096,33 +1253,190 @@ export const make = Effect.gen(function* () {
       if (!backendHasStarted) mainClosedDuringStartup = true;
       clearDevelopmentLoadRetry();
       clearBoundsPersist();
-      if (remoteRequestHeaderOwner === window) {
-        remoteRequestHeaderOwner = null;
-        detachRemoteRequestHeaders();
-      }
+      detachRemoteRequestHeaders();
       void runPromise(electronWindow.clearMain(Option.some(window)));
     });
 
     return Option.some(window);
   });
 
-  const createMain = Effect.gen(function* () {
-    const window = yield* createWindow();
+  const createMain = Effect.fn("desktop.window.createMain")(function* (initialHash?: string) {
+    const window = yield* createWindow(initialHash);
     if (Option.isSome(window)) {
       mainClosedDuringStartup = false;
       yield* logWindowInfo("main window created");
     }
     return window;
-  }).pipe(Effect.withSpan("desktop.window.createMain"));
+  });
 
-  const ensureMain = Effect.gen(function* () {
+  const ensureMainLocked = Effect.fn("desktop.window.ensureMain")(function* (initialHash?: string) {
     if (yield* Ref.get(desktopState.quitting)) return Option.none<Electron.BrowserWindow>();
     const existingWindow = yield* electronWindow.main;
     if (Option.isSome(existingWindow)) {
       return existingWindow;
     }
-    return yield* createMain;
-  }).pipe(mainWindowMutex.withPermits(1), Effect.withSpan("desktop.window.ensureMain"));
+    return yield* createMain(initialHash);
+  });
+
+  const ensureMainWithHash = (initialHash?: string) =>
+    mainWindowMutex.withPermits(1)(ensureMainLocked(initialHash));
+
+  const ensureMain = ensureMainWithHash();
+
+  const openThreadWindow = Effect.fn("desktop.window.openThreadWindow")(function* (
+    target: DesktopThreadWindowTarget,
+  ): Effect.fn.Return<void, DesktopWindowError> {
+    if (yield* Ref.get(desktopState.quitting)) return;
+    const threadKey = buildThreadWindowKey(target);
+    const existing = threadWindows.get(threadKey);
+    if (existing !== undefined && !existing.isDestroyed()) {
+      const liveKey = parseThreadWindowKeyFromUrl(existing.webContents.getURL());
+      if (liveKey === null || liveKey === threadKey) {
+        if (!existing.webContents.isLoadingMainFrame()) {
+          existing.webContents.send(FOCUS_THREAD_CHANNEL, target);
+        }
+        yield* electronWindow.reveal(existing);
+        return;
+      }
+      threadWindows.delete(threadKey);
+    }
+
+    const applicationUrl = getDesktopUrl(environment.isDevelopment);
+    const loadUrl = buildThreadWindowUrl(applicationUrl, target);
+    const iconPaths = yield* assets.iconPaths;
+    const iconOption = getIconOption(iconPaths, environment.platform);
+    const shouldUseDarkColors = yield* electronTheme.shouldUseDarkColors;
+    const anchorWindow = yield* electronWindow.focusedAppWindow;
+    const anchorBounds =
+      Option.isSome(anchorWindow) && !anchorWindow.value.isDestroyed()
+        ? anchorWindow.value.getBounds()
+        : null;
+    const initialBounds = resolveThreadWindowBounds(
+      anchorBounds,
+      readThreadWindowWorkArea(anchorBounds),
+    );
+    if (yield* Ref.get(desktopState.quitting)) return;
+
+    const window = yield* electronWindow.create(
+      {
+        ...initialBounds,
+        minWidth: DesktopAppSettings.MIN_MAIN_WINDOW_SIZE.width,
+        minHeight: DesktopAppSettings.MIN_MAIN_WINDOW_SIZE.height,
+        show: false,
+        autoHideMenuBar: true,
+        ...(environment.platform === "darwin" ? { disableAutoHideCursor: true } : {}),
+        backgroundColor: getInitialWindowBackgroundColor(shouldUseDarkColors),
+        ...iconOption,
+        title: environment.displayName,
+        ...getWindowTitleBarOptions(shouldUseDarkColors, environment.platform),
+        webPreferences: {
+          preload: environment.preloadPath,
+          backgroundThrottling: false,
+          contextIsolation: true,
+          nodeIntegration: false,
+          sandbox: true,
+          webviewTag: false,
+          disableHtmlFullscreenWindowResize: true,
+        },
+      },
+      { auxiliary: true },
+    );
+    if (yield* Ref.get(desktopState.quitting)) {
+      yield* electronWindow.destroyAll;
+      return;
+    }
+
+    yield* rendererHistory.register(window.webContents, { surface: "thread" });
+    if (environment.platform === "darwin") {
+      window.setAutoHideCursor(false);
+    }
+    const { loadApplication, clearDevelopmentLoadRetry } = yield* attachSharedAppWindowListeners(
+      window,
+      {
+        applicationUrl,
+        loadUrl,
+        windowLabel: "thread",
+        includeSwipe: false,
+      },
+    );
+
+    const revealSubscribers: RevealSubscription[] = [(fire) => window.once("ready-to-show", fire)];
+    if (environment.platform === "linux") {
+      revealSubscribers.push((fire) => window.webContents.once("did-finish-load", fire));
+    }
+    bindFirstRevealTrigger(revealSubscribers, () => {
+      void runPromise(
+        Effect.gen(function* () {
+          if (window.isDestroyed() || (yield* Ref.get(desktopState.quitting))) return;
+          window.webContents.setBackgroundThrottling(true);
+          yield* electronWindow.reveal(window);
+        }),
+      );
+    });
+
+    yield* electronWindow.registerAppWindow(window);
+    const detachRemoteRequestHeaders = attachRemoteRequestHeaders(window);
+    let currentThreadKey: string | null = threadKey;
+    threadWindows.set(threadKey, window);
+    const syncThreadWindowKey = (url: string) => {
+      if (window.isDestroyed()) return;
+      const nextKey = parseThreadWindowKeyFromUrl(url);
+      if (nextKey === currentThreadKey) return;
+      if (currentThreadKey !== null && threadWindows.get(currentThreadKey) === window) {
+        threadWindows.delete(currentThreadKey);
+      }
+      currentThreadKey = nextKey;
+      if (nextKey !== null && !threadWindows.has(nextKey)) {
+        threadWindows.set(nextKey, window);
+      }
+    };
+    window.webContents.on("did-navigate-in-page", (_event, url) => syncThreadWindowKey(url));
+    window.webContents.on("did-navigate", (_event, url) => syncThreadWindowKey(url));
+    loadApplication();
+
+    window.on("closed", () => {
+      clearDevelopmentLoadRetry();
+      if (currentThreadKey !== null && threadWindows.get(currentThreadKey) === window) {
+        threadWindows.delete(currentThreadKey);
+      }
+      detachRemoteRequestHeaders();
+      void runPromise(electronWindow.unregisterAppWindow(window));
+    });
+
+    yield* logWindowInfo("thread window created", {
+      environmentId: target.environmentId,
+      threadId: target.threadId,
+    });
+  });
+
+  const openThreadWindowSerialized = (target: DesktopThreadWindowTarget) =>
+    threadWindowMutex.withPermits(1)(openThreadWindow(target));
+
+  const focusThreadInMainWindow = Effect.fn("desktop.window.focusThreadInMainWindow")(function* (
+    target: DesktopThreadWindowTarget,
+  ): Effect.fn.Return<void, DesktopWindowError> {
+    if (yield* Ref.get(desktopState.quitting)) return;
+    const existingWindow = yield* electronWindow.main;
+    if (Option.isSome(existingWindow) && !existingWindow.value.isDestroyed()) {
+      const targetWindow = existingWindow.value;
+      const send = Effect.sync(() => {
+        if (!targetWindow.isDestroyed()) {
+          targetWindow.webContents.send(FOCUS_THREAD_CHANNEL, target);
+        }
+      });
+      const dispatch = send.pipe(Effect.andThen(revealMain(targetWindow).pipe(Effect.ignoreCause)));
+      if (targetWindow.webContents.isLoadingMainFrame()) {
+        targetWindow.webContents.once("did-finish-load", () => void runPromise(dispatch));
+        return;
+      }
+      yield* dispatch;
+      return;
+    }
+    if (yield* waitingForBackend) return;
+    const window = yield* ensureMainWithHash(buildThreadWindowHash(target));
+    if (Option.isNone(window) || window.value.isDestroyed()) return;
+    yield* revealMain(window.value).pipe(Effect.ignoreCause);
+  });
 
   const requireWindow = (window: Option.Option<Electron.BrowserWindow>) =>
     Option.match(window, {
@@ -1244,9 +1558,11 @@ export const make = Effect.gen(function* () {
   });
 
   return DesktopWindow.of({
-    createMain: createMain.pipe(Effect.flatMap(requireWindow)),
+    createMain: createMain().pipe(Effect.flatMap(requireWindow)),
     ensureMain: ensureMain.pipe(Effect.flatMap(requireWindow)),
     revealOrCreateMain,
+    openThreadWindow: openThreadWindowSerialized,
+    focusThreadInMainWindow,
     prepareCaptureReveal: Effect.gen(function* () {
       const existingWindow = yield* currentMainWindow;
       if (Option.isSome(existingWindow) && !pendingMainReveals.has(existingWindow.value)) {
@@ -1290,6 +1606,18 @@ export const make = Effect.gen(function* () {
     ),
     dispatchMenuAction: Effect.fn("desktop.window.dispatchMenuAction")(function* (action, options) {
       yield* Effect.annotateCurrentSpan({ action });
+      if (action !== "open-settings") {
+        const focused = yield* electronWindow.focusedAppWindow;
+        const main = yield* electronWindow.main;
+        if (
+          Option.isSome(focused) &&
+          !focused.value.isDestroyed() &&
+          (Option.isNone(main) || main.value !== focused.value)
+        ) {
+          focused.value.webContents.send(MENU_ACTION_CHANNEL, action);
+          return;
+        }
+      }
       yield* dispatchRendererEvent(MENU_ACTION_CHANNEL, action, options);
     }),
     dispatchSnapShotEvent: Effect.fn("desktop.window.dispatchSnapShotEvent")(function* (event) {
@@ -1303,7 +1631,7 @@ export const make = Effect.gen(function* () {
     }),
     zoomMain: Effect.fn("desktop.window.zoomMain")(function* (direction) {
       yield* Effect.annotateCurrentSpan({ direction });
-      const window = yield* electronWindow.main;
+      const window = yield* electronWindow.focusedAppWindow;
       if (Option.isNone(window) || window.value.isDestroyed()) {
         return;
       }
@@ -1312,7 +1640,7 @@ export const make = Effect.gen(function* () {
     runMainContentsCommand: Effect.fn("desktop.window.runMainContentsCommand")(function* (command) {
       yield* Effect.annotateCurrentSpan({ command });
       // A focused OAuth popup must not receive the app's Reload command.
-      const window = yield* electronWindow.main;
+      const window = yield* electronWindow.focusedAppWindow;
       if (Option.isNone(window) || window.value.isDestroyed()) return;
       const webContents = window.value.webContents;
       if (command === "reload") webContents.reload();

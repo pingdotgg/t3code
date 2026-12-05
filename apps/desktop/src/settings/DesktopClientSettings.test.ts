@@ -208,4 +208,61 @@ describe("DesktopClientSettings", () => {
         }),
       ),
   );
+
+  it.effect("merges concurrent patches against the latest persisted state in commit order", () =>
+    withClientSettings(
+      Effect.gen(function* () {
+        const settings = yield* DesktopClientSettings.DesktopClientSettings;
+        const committedOrder: Array<{
+          readonly threadPopoutWindowsEnabled: boolean;
+          readonly timestampFormat: string;
+        }> = [];
+        const recordCommit = (committed: {
+          readonly threadPopoutWindowsEnabled: boolean;
+          readonly timestampFormat: string;
+        }) =>
+          Effect.sync(() => {
+            committedOrder.push({
+              threadPopoutWindowsEnabled: committed.threadPopoutWindowsEnabled,
+              timestampFormat: committed.timestampFormat,
+            });
+          });
+
+        yield* Effect.all(
+          [
+            settings.patch({ threadPopoutWindowsEnabled: true }, { onCommitted: recordCommit }),
+            settings.patch({ timestampFormat: "12-hour" }, { onCommitted: recordCommit }),
+          ],
+          { concurrency: "unbounded" },
+        );
+
+        const persisted = yield* settings.get;
+        assert.isTrue(Option.isSome(persisted));
+        if (Option.isSome(persisted)) {
+          assert.equal(persisted.value.threadPopoutWindowsEnabled, true);
+          assert.equal(persisted.value.timestampFormat, "12-hour");
+          assert.equal(committedOrder.length, 2);
+          assert.deepEqual(committedOrder[1], {
+            threadPopoutWindowsEnabled: true,
+            timestampFormat: "12-hour",
+          });
+        }
+
+        // Rejects a stale compare-and-swap update so concurrent array edits can retry on latest.
+        const firstProfile = { id: "profile-a", name: "A", kind: "persistent" as const };
+        const secondProfile = { id: "profile-b", name: "B", kind: "persistent" as const };
+        const firstApply = yield* settings.patch(
+          { browserProfiles: [firstProfile] },
+          { expected: { browserProfiles: [] } },
+        );
+        assert.equal(firstApply.applied, true);
+        const staleApply = yield* settings.patch(
+          { browserProfiles: [secondProfile] },
+          { expected: { browserProfiles: [] } },
+        );
+        assert.equal(staleApply.applied, false);
+        assert.deepEqual(staleApply.settings.browserProfiles, [firstProfile]);
+      }),
+    ),
+  );
 });

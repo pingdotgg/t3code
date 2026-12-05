@@ -22583,5 +22583,19 @@
       }
     ]
   ],
-  "4ffc7bec32e0b867": ["Navigeringsposter: ", ["enabled"], " av ", ["total"], " på"]
+  "4ffc7bec32e0b867": ["Navigeringsposter: ", ["enabled"], " av ", ["total"], " på"],
+  "86a5571b250a1e7b": "Stäng fönster",
+  "1a22ae4b2211604d": "Öppna huvudappen",
+  "a731bda606a4f2c1": "Den här tråden har arkiverats eller raderats.",
+  "4e4aef4304d3d46b": "Återgå till huvudfönstret",
+  "fdce7a834dd0dc4e": "Öppna i eget fönster",
+  "5de93d26811a6fb5": "Kunde inte öppna trådfönstret",
+  "a7ab4863d4193220": "Popup-fönster blockerat",
+  "63002cb8809eb0be": "Tillåt popup-fönster för den här webbplatsen för att öppna trådfönster.",
+  "b9381ca7739875bc": "Kunde inte återgå till huvudfönstret",
+  "33f48a29f21532b7": "Tråd: öppna i eget fönster",
+  "a9ad77f4b06bc90c": "Öppna trådar i fristående fönster utan sidofält från trådkortet, trådmenyn eller kommandopaletten.",
+  "d5955ff43dc976f4": "Fristående trådfönster",
+  "0419a86dcbff1088": "beta popout lossa flytande fristående tråd fönster",
+  "14fdf7f8bff6ac85": "Öppna i eget fönster"
 }

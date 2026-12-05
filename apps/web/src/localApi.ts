@@ -1,8 +1,11 @@
-import type {
-  ConfirmDialogOptions,
-  ContextMenuItem,
-  ContextMenuSource,
-  LocalApi,
+import {
+  DEFAULT_CLIENT_SETTINGS,
+  type ClientSettings,
+  type ClientSettingsPatch,
+  type ConfirmDialogOptions,
+  type ContextMenuItem,
+  type ContextMenuSource,
+  type LocalApi,
 } from "@t3tools/contracts";
 import { msg } from "gt-react";
 
@@ -13,6 +16,35 @@ import { readBrowserClientSettings, writeBrowserClientSettings } from "./clientP
 import { m } from "./i18n/messages";
 
 let cachedApi: LocalApi | undefined;
+
+function deepJsonEqual(left: unknown, right: unknown): boolean {
+  if (Object.is(left, right)) return true;
+  if (typeof left !== "object" || left === null || typeof right !== "object" || right === null) {
+    return false;
+  }
+  if (Array.isArray(left) || Array.isArray(right)) {
+    if (!Array.isArray(left) || !Array.isArray(right) || left.length !== right.length) {
+      return false;
+    }
+    return left.every((value, index) => deepJsonEqual(value, right[index]));
+  }
+  const leftObj = left as Record<string, unknown>;
+  const rightObj = right as Record<string, unknown>;
+  const leftKeys = Object.keys(leftObj);
+  if (leftKeys.length !== Object.keys(rightObj).length) return false;
+  return leftKeys.every(
+    (key) => Object.hasOwn(rightObj, key) && deepJsonEqual(leftObj[key], rightObj[key]),
+  );
+}
+
+function expectedClientSettingsMatch(
+  current: ClientSettings,
+  expected: ClientSettingsPatch,
+): boolean {
+  return Object.entries(expected).every(([key, value]) =>
+    deepJsonEqual(current[key as keyof ClientSettings], value),
+  );
+}
 
 export function createLocalApi(): LocalApi {
   return {
@@ -79,6 +111,25 @@ export function createLocalApi(): LocalApi {
         }
         writeBrowserClientSettings(settings);
       },
+      ...(window.desktopBridge && !window.desktopBridge.patchClientSettings
+        ? {}
+        : {
+            patchClientSettings: async (patch, expected) => {
+              if (window.desktopBridge?.patchClientSettings) {
+                return window.desktopBridge.patchClientSettings(patch, expected);
+              }
+              const latest: ClientSettings = {
+                ...DEFAULT_CLIENT_SETTINGS,
+                ...readBrowserClientSettings(),
+              };
+              if (expected !== undefined && !expectedClientSettingsMatch(latest, expected)) {
+                return { applied: false, settings: latest };
+              }
+              const merged = { ...latest, ...patch };
+              writeBrowserClientSettings(merged);
+              return { applied: true, settings: merged };
+            },
+          }),
     },
   };
 }

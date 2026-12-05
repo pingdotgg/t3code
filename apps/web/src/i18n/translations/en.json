@@ -22438,5 +22438,19 @@
       }
     ]
   ],
-  "4ffc7bec32e0b867": ["Navigation entries: ", ["enabled"], " of ", ["total"], " on"]
+  "4ffc7bec32e0b867": ["Navigation entries: ", ["enabled"], " of ", ["total"], " on"],
+  "86a5571b250a1e7b": "Close window",
+  "1a22ae4b2211604d": "Open main app",
+  "a731bda606a4f2c1": "This thread was archived or deleted.",
+  "4e4aef4304d3d46b": "Return to main window",
+  "fdce7a834dd0dc4e": "Pop out into window",
+  "5de93d26811a6fb5": "Could not open thread window",
+  "a7ab4863d4193220": "Pop-up blocked",
+  "63002cb8809eb0be": "Allow pop-ups for this site to open thread windows.",
+  "b9381ca7739875bc": "Could not return to main window",
+  "33f48a29f21532b7": "Thread: Pop Out into Window",
+  "a9ad77f4b06bc90c": "Pop threads out into standalone windows without the sidebar, from the thread card, thread menu, or command palette.",
+  "d5955ff43dc976f4": "Thread pop-out windows",
+  "0419a86dcbff1088": "beta popout pop out detach floating standalone thread window",
+  "14fdf7f8bff6ac85": "Pop out into window"
 }

@@ -1,4 +1,10 @@
-import { ClientSettingsSchema, type ClientSettings } from "@t3tools/contracts";
+import {
+  ClientSettingsSchema,
+  DEFAULT_CLIENT_SETTINGS,
+  type ClientSettings,
+  type ClientSettingsPatch,
+  type ClientSettingsPatchResult,
+} from "@t3tools/contracts";
 import { fromLenientJson } from "@t3tools/shared/schemaJson";
 import { resolveSymlinkTarget } from "@t3tools/shared/symlink";
 import * as Context from "effect/Context";
@@ -8,8 +14,9 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
-import * as Schema from "effect/Schema";
 import * as Ref from "effect/Ref";
+import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 
@@ -62,13 +69,57 @@ export class DesktopClientSettingsWriteError extends Schema.TaggedError<DesktopC
   }
 }
 
+function deepJsonEqual(left: unknown, right: unknown): boolean {
+  if (Object.is(left, right)) return true;
+  if (typeof left !== "object" || left === null || typeof right !== "object" || right === null) {
+    return false;
+  }
+  if (Array.isArray(left) || Array.isArray(right)) {
+    if (!Array.isArray(left) || !Array.isArray(right) || left.length !== right.length) {
+      return false;
+    }
+    return left.every((value, index) => deepJsonEqual(value, right[index]));
+  }
+  const leftObj = left as Record<string, unknown>;
+  const rightObj = right as Record<string, unknown>;
+  const leftKeys = Object.keys(leftObj);
+  if (leftKeys.length !== Object.keys(rightObj).length) return false;
+  return leftKeys.every(
+    (key) => Object.hasOwn(rightObj, key) && deepJsonEqual(leftObj[key], rightObj[key]),
+  );
+}
+
+function expectedMatchesSettings(
+  current: ClientSettings,
+  expected: ClientSettingsPatch | undefined,
+): boolean {
+  if (expected === undefined) return true;
+  return Object.entries(expected).every(([key, value]) =>
+    deepJsonEqual(current[key as keyof ClientSettings], value),
+  );
+}
+
 export class DesktopClientSettings extends Context.Service<
   DesktopClientSettings,
   {
     readonly get: Effect.Effect<Option.Option<ClientSettings>, DesktopClientSettingsReadError>;
-    readonly set: (
+    readonly set: <E2 = never, R2 = never>(
       settings: ClientSettings,
-    ) => Effect.Effect<void, DesktopClientSettingsWriteError>;
+      onCommitted?: (committed: ClientSettings) => Effect.Effect<void, E2, R2>,
+    ) => Effect.Effect<void, DesktopClientSettingsWriteError | E2, R2>;
+    readonly patch: <E2 = never, R2 = never>(
+      patch: ClientSettingsPatch,
+      options?: {
+        readonly expected?: ClientSettingsPatch | undefined;
+        readonly onCommitted?:
+          | ((committed: ClientSettings) => Effect.Effect<void, E2, R2>)
+          | undefined;
+      },
+    ) => Effect.Effect<
+      ClientSettingsPatchResult,
+      DesktopClientSettingsReadError | DesktopClientSettingsWriteError | E2,
+      R2
+    >;
   }
 >()("@t3tools/desktop/settings/DesktopClientSettings") {}
 
@@ -191,23 +242,62 @@ export const make = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const random = yield* SecureRandom.SecureRandom;
+  const writeMutex = yield* Semaphore.make(1);
+
+  const writeUnlocked = Effect.fnUntraced(function* (settings: ClientSettings) {
+    const suffix = (yield* random.uuidV4()).replace(/-/g, "");
+    yield* writeClientSettings({
+      fileSystem,
+      path,
+      settingsPath: environment.clientSettingsPath,
+      settings,
+      suffix,
+    });
+  });
 
   return DesktopClientSettings.of({
     get: readClientSettings(fileSystem, environment.clientSettingsPath).pipe(
       Effect.withSpan("desktop.clientSettings.get"),
     ),
-    set: Effect.fn("desktop.clientSettings.set")(function (settings) {
-      return random.uuidV4().pipe(
-        Effect.map((uuid) => uuid.replace(/-/g, "")),
-        Effect.flatMap((suffix) =>
-          writeClientSettings({
-            fileSystem,
-            path,
-            settingsPath: environment.clientSettingsPath,
-            settings,
-            suffix,
-          }),
-        ),
+    set: Effect.fn("desktop.clientSettings.set")(function* <E2 = never, R2 = never>(
+      settings: ClientSettings,
+      onCommitted?: (committed: ClientSettings) => Effect.Effect<void, E2, R2>,
+    ) {
+      yield* writeMutex.withPermits(1)(
+        Effect.gen(function* () {
+          yield* writeUnlocked(settings);
+          if (onCommitted !== undefined) {
+            yield* onCommitted(settings);
+          }
+        }),
+      );
+    }),
+    patch: Effect.fn("desktop.clientSettings.patch")(function* <E2 = never, R2 = never>(
+      patch: ClientSettingsPatch,
+      options?: {
+        readonly expected?: ClientSettingsPatch | undefined;
+        readonly onCommitted?:
+          | ((committed: ClientSettings) => Effect.Effect<void, E2, R2>)
+          | undefined;
+      },
+    ) {
+      return yield* writeMutex.withPermits(1)(
+        Effect.gen(function* () {
+          const current = yield* readClientSettings(fileSystem, environment.clientSettingsPath);
+          const latest: ClientSettings = {
+            ...DEFAULT_CLIENT_SETTINGS,
+            ...(Option.isSome(current) ? current.value : {}),
+          };
+          if (!expectedMatchesSettings(latest, options?.expected)) {
+            return { applied: false, settings: latest };
+          }
+          const merged: ClientSettings = { ...latest, ...patch };
+          yield* writeUnlocked(merged);
+          if (options?.onCommitted !== undefined) {
+            yield* options.onCommitted(merged);
+          }
+          return { applied: true, settings: merged };
+        }),
       );
     }),
   });
@@ -220,10 +310,49 @@ export const layerTest = (initialSettings: Option.Option<ClientSettings> = Optio
     DesktopClientSettings,
     Effect.gen(function* () {
       const settingsRef = yield* Ref.make(initialSettings);
+      const writeMutex = yield* Semaphore.make(1);
       return DesktopClientSettings.of({
         get: Ref.get(settingsRef),
-        set: Effect.fn("DesktopClientSettings.set")(function (settings) {
-          return Ref.set(settingsRef, Option.some(settings));
+        set: Effect.fn("DesktopClientSettings.set")(function* <E2 = never, R2 = never>(
+          settings: ClientSettings,
+          onCommitted?: (committed: ClientSettings) => Effect.Effect<void, E2, R2>,
+        ) {
+          yield* writeMutex.withPermits(1)(
+            Effect.gen(function* () {
+              yield* Ref.set(settingsRef, Option.some(settings));
+              if (onCommitted !== undefined) {
+                yield* onCommitted(settings);
+              }
+            }),
+          );
+        }),
+        patch: Effect.fn("DesktopClientSettings.patch")(function* <E2 = never, R2 = never>(
+          patch: ClientSettingsPatch,
+          options?: {
+            readonly expected?: ClientSettingsPatch | undefined;
+            readonly onCommitted?:
+              | ((committed: ClientSettings) => Effect.Effect<void, E2, R2>)
+              | undefined;
+          },
+        ) {
+          return yield* writeMutex.withPermits(1)(
+            Effect.gen(function* () {
+              const current = yield* Ref.get(settingsRef);
+              const latest: ClientSettings = {
+                ...DEFAULT_CLIENT_SETTINGS,
+                ...(Option.isSome(current) ? current.value : {}),
+              };
+              if (!expectedMatchesSettings(latest, options?.expected)) {
+                return { applied: false, settings: latest };
+              }
+              const merged: ClientSettings = { ...latest, ...patch };
+              yield* Ref.set(settingsRef, Option.some(merged));
+              if (options?.onCommitted !== undefined) {
+                yield* options.onCommitted(merged);
+              }
+              return { applied: true, settings: merged };
+            }),
+          );
         }),
       });
     }),

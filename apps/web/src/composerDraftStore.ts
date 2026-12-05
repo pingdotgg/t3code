@@ -97,6 +97,7 @@ import { persist, type PersistStorage, type StorageValue } from "zustand/middlew
 import { useShallow } from "zustand/react/shallow";
 import { draftModelSelectionApplies } from "./lib/chatThreadActions";
 import { createDeferredStorage, createMemoryStorage } from "./lib/storage";
+import { registerComposerDraftSyncBridge } from "./lib/threadWindow";
 import { getDefaultServerModel } from "./providerModels";
 import {
   replaceComposerContextReferences,
@@ -4675,6 +4676,91 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
 );
 
 composerDraftLoadedState = partializeComposerDraftStoreState(composerDraftStore.getState());
+
+function syncPersistedComposerDraftForThread(threadRef: ScopedThreadRef): void {
+  // Flush any pending local keystrokes first so reopening this window within the
+  // debounce delay preserves text typed here instead of overwriting it from storage.
+  composerDebouncedStorage.flush();
+  const rawStored = readStoredComposerDraftState();
+  if (!rawStored) return;
+  const stored = normalizeCurrentPersistedComposerDraftStoreState(rawStored);
+  const threadKey = composerTargetKey(threadRef);
+  const persistedDraft = stored.draftsByThreadKey[threadKey];
+  const persistedDraftThread = stored.draftThreadsByThreadKey[threadKey];
+
+  const localPersisted = partializeComposerDraftStoreState(composerDraftStore.getState());
+  const draftChanged = !Equal.equals(localPersisted.draftsByThreadKey[threadKey], persistedDraft);
+  const draftThreadChanged = !Equal.equals(
+    localPersisted.draftThreadsByThreadKey[threadKey],
+    persistedDraftThread,
+  );
+  if (!draftChanged && !draftThreadChanged) return;
+
+  const updateBaselineRecord = <V>(
+    record: Readonly<Record<string, V>>,
+    value: V | undefined,
+  ): Record<string, V> => {
+    const next = { ...record };
+    if (value === undefined) delete next[threadKey];
+    else next[threadKey] = value;
+    return next;
+  };
+  if (composerDraftLastWrite) {
+    composerDraftLastWrite = {
+      ...composerDraftLastWrite,
+      local: {
+        ...composerDraftLastWrite.local,
+        draftsByThreadKey: updateBaselineRecord(
+          composerDraftLastWrite.local.draftsByThreadKey,
+          persistedDraft,
+        ),
+        draftThreadsByThreadKey: updateBaselineRecord(
+          composerDraftLastWrite.local.draftThreadsByThreadKey,
+          persistedDraftThread,
+        ),
+      },
+    };
+  }
+  if (composerDraftLoadedState) {
+    composerDraftLoadedState = {
+      ...composerDraftLoadedState,
+      draftsByThreadKey: updateBaselineRecord(
+        composerDraftLoadedState.draftsByThreadKey,
+        persistedDraft,
+      ),
+      draftThreadsByThreadKey: updateBaselineRecord(
+        composerDraftLoadedState.draftThreadsByThreadKey,
+        persistedDraftThread,
+      ),
+    };
+  }
+
+  composerDraftStore.setState((state) => {
+    const nextDrafts = draftChanged ? { ...state.draftsByThreadKey } : state.draftsByThreadKey;
+    if (draftChanged) {
+      const existingDraft = state.draftsByThreadKey[threadKey];
+      if (existingDraft) revokeDraftThreadPreviewUrls(existingDraft);
+      if (persistedDraft === undefined) delete nextDrafts[threadKey];
+      else nextDrafts[threadKey] = toHydratedThreadDraft(persistedDraft);
+    }
+    const nextDraftThreads = draftThreadChanged
+      ? { ...state.draftThreadsByThreadKey }
+      : state.draftThreadsByThreadKey;
+    if (draftThreadChanged) {
+      if (persistedDraftThread === undefined) delete nextDraftThreads[threadKey];
+      else nextDraftThreads[threadKey] = toHydratedDraftThreadState(persistedDraftThread);
+    }
+    return {
+      draftsByThreadKey: nextDrafts,
+      draftThreadsByThreadKey: nextDraftThreads,
+    };
+  });
+}
+
+registerComposerDraftSyncBridge({
+  flush: () => composerDebouncedStorage.flush(),
+  syncThread: syncPersistedComposerDraftForThread,
+});
 
 export const useComposerDraftStore = composerDraftStore;
 

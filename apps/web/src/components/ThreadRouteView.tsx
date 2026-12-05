@@ -14,6 +14,8 @@ import { Button } from "./ui/button";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "./ui/empty";
 import { SidebarInset } from "./ui/sidebar";
 import { useComposerDraftStore } from "../composerDraftStore";
+import { isElectron } from "../env";
+import { exitThreadWindowToAppHome, isThreadWindow } from "../lib/threadWindow";
 import { useSidebarPendingFileDropStore } from "../sidebarPendingFileDropStore";
 import {
   useEnvironmentThreadRefs,
@@ -63,6 +65,7 @@ export function ThreadRouteView({
   background?: boolean;
 }) {
   const navigate = useNavigate();
+  const threadWindow = isThreadWindow();
   // Matches still name the thread being left while a navigation away from it loads.
   const navigating = useRouterState({ select: (state) => state.isLoading });
   const draftId = target.kind === "draft" ? target.draftId : null;
@@ -159,7 +162,7 @@ export function ThreadRouteView({
       const { clearPendingFileDropsForThread } = useSidebarPendingFileDropStore.getState();
       clearPendingFileDropsForThread(target.threadRef);
       // A navigation under way, such as archive opening the project's draft, is not replaced.
-      if (environmentHasAnyThreads && !background && !navigating) {
+      if (!threadWindow && environmentHasAnyThreads && !background && !navigating) {
         void navigate({ to: "/", replace: true });
       }
     }
@@ -171,6 +174,7 @@ export function ThreadRouteView({
     navigating,
     renderState,
     target,
+    threadWindow,
   ]);
 
   let view: React.ReactNode = null;
@@ -228,12 +232,24 @@ export function ThreadRouteView({
       redirect = <Navigate to="/" replace />;
     }
   } else if (renderState === "unreachable") {
-    view = <UnreachableEnvironmentState />;
+    view = <UnreachableEnvironmentState threadWindow={threadWindow} />;
+  } else if (renderState === "missing" && threadWindow) {
+    view = <MissingThreadWindowState />;
   } else if (hiddenByTagFilter) {
-    redirect = <Navigate to="/" replace />;
+    if (threadWindow) {
+      view = <MissingThreadWindowState />;
+    } else {
+      redirect = <Navigate to="/" replace />;
+    }
   } else if (offShellBlocked) {
     // Before the shell bootstraps, a listed visible thread can still look off-shell.
-    if (bootstrapComplete && unlistedThread !== null) redirect = <Navigate to="/" replace />;
+    if (bootstrapComplete && unlistedThread !== null) {
+      if (threadWindow) {
+        view = <MissingThreadWindowState />;
+      } else {
+        redirect = <Navigate to="/" replace />;
+      }
+    }
   } else if (renderState === "ready" || (renderState === "loading" && serverThreadShell !== null)) {
     view = (
       <ChatView
@@ -258,7 +274,7 @@ export function ThreadRouteView({
   );
 }
 
-function UnreachableEnvironmentState() {
+function UnreachableEnvironmentState({ threadWindow }: { readonly threadWindow: boolean }) {
   return (
     <Empty className="flex-1">
       <EmptyHeader>
@@ -270,9 +286,49 @@ function UnreachableEnvironmentState() {
         </EmptyDescription>
       </EmptyHeader>
       <EmptyContent>
-        <Button render={<Link to="/settings/connections" />} size="sm">
-          <T>Open Environments</T>
-        </Button>
+        {threadWindow ? (
+          <div className="flex items-center gap-2">
+            <Button size="sm" onClick={() => window.close()}>
+              <T>Close window</T>
+            </Button>
+            {isElectron ? null : (
+              <Button size="sm" variant="outline" onClick={exitThreadWindowToAppHome}>
+                <T>Open main app</T>
+              </Button>
+            )}
+          </div>
+        ) : (
+          <Button render={<Link to="/settings/connections" />} size="sm">
+            <T>Open Environments</T>
+          </Button>
+        )}
+      </EmptyContent>
+    </Empty>
+  );
+}
+
+function MissingThreadWindowState() {
+  return (
+    <Empty className="flex-1">
+      <EmptyHeader>
+        <EmptyTitle>
+          <T>Thread unavailable</T>
+        </EmptyTitle>
+        <EmptyDescription>
+          <T>This thread was archived or deleted.</T>
+        </EmptyDescription>
+      </EmptyHeader>
+      <EmptyContent>
+        <div className="flex items-center gap-2">
+          <Button size="sm" onClick={() => window.close()}>
+            <T>Close window</T>
+          </Button>
+          {isElectron ? null : (
+            <Button size="sm" variant="outline" onClick={exitThreadWindowToAppHome}>
+              <T>Open main app</T>
+            </Button>
+          )}
+        </div>
       </EmptyContent>
     </Empty>
   );

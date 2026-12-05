@@ -295,7 +295,11 @@ function registerThreadUndoCommands(
 }
 
 /** Keyboard and menu commands that live as long as the app shell. */
-function registerAppShellCommands(router: AnyRouter, shellElement: Element): () => void {
+function registerAppShellCommands(
+  router: AnyRouter,
+  shellElement: Element,
+  threadWindow: boolean,
+): () => void {
   // The provider mirrors the visibility it renders onto its wrapper, so the
   // committed state is readable when a key arrives.
   const readSidebarVisible = () =>
@@ -305,18 +309,28 @@ function registerAppShellCommands(router: AnyRouter, shellElement: Element): () 
     registerThreadUndoCommands(router, readSidebarVisible),
     registerNavigationHistoryCommands(router),
     registerWorkspaceFocusCommands(router),
-    registerPullRequestsEscapeCommand(router),
-    registerMenuAction("open-settings", () => {
-      if (!/^\/settings(\/|$)/.test(router.state.location.pathname))
-        void router.navigate({ to: "/settings" });
-    }),
+    ...(threadWindow
+      ? []
+      : [
+          registerPullRequestsEscapeCommand(router),
+          registerMenuAction("open-settings", () => {
+            if (!/^\/settings(\/|$)/.test(router.state.location.pathname))
+              void router.navigate({ to: "/settings" });
+          }),
+        ]),
   ];
   return () => {
     for (const dispose of disposers) dispose();
   };
 }
 
-function SidebarControl({ showSidebar }: { readonly showSidebar: boolean }) {
+function SidebarControl({
+  showSidebar,
+  threadWindow,
+}: {
+  readonly showSidebar: boolean;
+  readonly threadWindow: boolean;
+}) {
   const gt = useGT();
   const router = useRouter();
   const usagePageOpen = useLocation({ select: (location) => location.pathname === "/usage" });
@@ -382,7 +396,7 @@ function SidebarControl({ showSidebar }: { readonly showSidebar: boolean }) {
   // once so re-renders never re-register them.
   const [appShellCommandsRef] = useState(
     () => (node: HTMLDivElement | null) =>
-      node === null ? undefined : registerAppShellCommands(router, node),
+      node === null ? undefined : registerAppShellCommands(router, node, threadWindow),
   );
 
   return (
@@ -421,9 +435,11 @@ function SidebarControl({ showSidebar }: { readonly showSidebar: boolean }) {
 export function AppSidebarLayout({
   children,
   showSidebar = true,
+  threadWindow = false,
 }: {
   children: ReactNode;
   showSidebar?: boolean;
+  threadWindow?: boolean;
 }) {
   const gt = useGT();
   const sidebarArea = workspaceAreaProps("sidebar", 0, gt`Threads`);
@@ -470,6 +486,14 @@ export function AppSidebarLayout({
     "--sidebar-width": `${clampThreadSidebarWidth(sidebarWidth, sidebarMinimumWidth, sidebarMaximumWidth)}px`,
     "--panel-animation-duration": `${panelAnimationDurationMs}ms`,
     ...windowControlsInsetStyle,
+    ...(!showSidebar
+      ? {
+          "--workspace-titlebar-content-left":
+            isMacosDesktop && !isWindowFullscreen
+              ? MACOS_TRAFFIC_LIGHTS_LEFT_INSET
+              : "max(var(--workspace-controls-left), var(--workspace-gutter-start))",
+        }
+      : {}),
   } as CSSProperties;
 
   return (
@@ -477,7 +501,8 @@ export function AppSidebarLayout({
       <SidebarProvider
         className="h-dvh! min-h-0!"
         data-panel-animations={routePanelAnimationsActive ? "true" : "false"}
-        storageKey="chat_thread_sidebar_open"
+        defaultOpen={!threadWindow}
+        {...(threadWindow ? {} : { storageKey: "chat_thread_sidebar_open" })}
         style={sidebarProviderStyle}
       >
         {showSidebar ? (
@@ -508,9 +533,9 @@ export function AppSidebarLayout({
           </>
         ) : null}
         {children}
-        <BackgroundThreadAnnouncer />
-        <SidebarControl showSidebar={showSidebar} />
-        {isElectron ? <HistorySwipeNavigation /> : null}
+        {threadWindow ? null : <BackgroundThreadAnnouncer />}
+        <SidebarControl showSidebar={showSidebar} threadWindow={threadWindow} />
+        {isElectron && !threadWindow ? <HistorySwipeNavigation /> : null}
       </SidebarProvider>
     </PanelAnimationSuppressionProvider>
   );

@@ -80,6 +80,7 @@ let clientSettingsHydrationGeneration = 0;
 let clientSettingsPersistenceQueue: Promise<void> = Promise.resolve();
 let deferredClientSettingsPatchCount = 0;
 let unsubscribeOtherTabClientSettings: (() => void) | null = null;
+let unsubscribeDesktopClientSettings: (() => void) | null = null;
 
 function emitClientSettingsChange() {
   for (const listener of clientSettingsListeners) {
@@ -160,6 +161,18 @@ async function hydrateClientSettings(): Promise<void> {
       unsubscribeOtherTabClientSettings ??= subscribeBrowserClientSettingsWrites(
         refreshClientSettingsFromOtherTab,
       );
+      unsubscribeDesktopClientSettings ??=
+        (typeof window !== "undefined"
+          ? window.desktopBridge?.onClientSettingsChange?.((settings) => {
+              void enqueueClientSettingsPersistence(async () => {
+                const next = { ...DEFAULT_CLIENT_SETTINGS, ...settings };
+                if (JSON.stringify(getClientSettingsSnapshot()) === JSON.stringify(next)) {
+                  return;
+                }
+                replaceClientSettingsSnapshot(next);
+              });
+            })
+          : undefined) ?? null;
       setClientSettingsHydrationStatus("ready");
     } catch (error) {
       if (hydrationGeneration === clientSettingsHydrationGeneration) {
@@ -209,6 +222,30 @@ function enqueueClientSettingsPersistence<A>(work: () => Promise<A>): Promise<A>
   return result;
 }
 
+function diffClientSettingsPatch(
+  previous: ClientSettings,
+  next: ClientSettings,
+  watchKeys?: ReadonlyArray<keyof ClientSettings>,
+): { readonly diff: ClientSettingsPatch; readonly expected: ClientSettingsPatch } {
+  const diff: Record<string, unknown> = {};
+  const expected: Record<string, unknown> = {};
+  for (const key of Object.keys(next) as Array<keyof ClientSettings>) {
+    if (!Object.is(previous[key], next[key])) {
+      diff[key] = next[key];
+      expected[key] = previous[key];
+    }
+  }
+  if (watchKeys !== undefined) {
+    for (const key of watchKeys) {
+      expected[key] = previous[key];
+    }
+  }
+  return {
+    diff: diff as ClientSettingsPatch,
+    expected: expected as ClientSettingsPatch,
+  };
+}
+
 export function persistClientSettingsPatch(
   patch: ClientSettingsPatch,
   persist: (settings: ClientSettings) => Promise<void> = defaultClientSettingsPersistence,
@@ -238,7 +275,23 @@ export function persistClientSettingsPatch(
     ) {
       replaceClientSettingsSnapshot({ ...current, ...patch });
     }
-    await persist(getClientSettingsSnapshot());
+    const patchClientSettings =
+      persist === defaultClientSettingsPersistence
+        ? ensureLocalApi().persistence.patchClientSettings
+        : undefined;
+    if (patchClientSettings) {
+      const beforePersist = getClientSettingsSnapshot();
+      const committed = await patchClientSettings(patch);
+      const normalized = { ...DEFAULT_CLIENT_SETTINGS, ...committed.settings };
+      const liveSnapshot = getClientSettingsSnapshot();
+      replaceClientSettingsSnapshot(
+        liveSnapshot === beforePersist
+          ? normalized
+          : { ...normalized, ...diffClientSettingsPatch(beforePersist, liveSnapshot).diff },
+      );
+    } else {
+      await persist(getClientSettingsSnapshot());
+    }
   }).catch((error) => {
     console.error(`${CLIENT_SETTINGS_PERSISTENCE_ERROR_SCOPE} persist failed`, {
       operation: "persist",
@@ -247,24 +300,52 @@ export function persistClientSettingsPatch(
   });
 }
 
+const MAX_CLIENT_SETTINGS_CAS_ATTEMPTS = 8;
+
 /** Reapply to newer snapshots after pending writes to avoid losing concurrent changes. */
 export async function persistClientSettingsUpdate(
   update: (current: ClientSettings) => ClientSettings,
   persist: (settings: ClientSettings) => Promise<void> = defaultClientSettingsPersistence,
+  options?: { readonly watchKeys?: ReadonlyArray<keyof ClientSettings> },
 ): Promise<ClientSettings> {
   return enqueueClientSettingsPersistence(async () => {
     if (clientSettingsHydrationStatus !== "ready") {
       await hydrateClientSettings();
     }
-    for (;;) {
+    const patchClientSettings =
+      persist === defaultClientSettingsPersistence
+        ? ensureLocalApi().persistence.patchClientSettings
+        : undefined;
+    for (let attempt = 0; attempt < MAX_CLIENT_SETTINGS_CAS_ATTEMPTS; attempt += 1) {
       const current = getClientSettingsSnapshot();
       const next = update(current);
-      await persist(next);
-      if (getClientSettingsSnapshot() === current) {
-        replaceClientSettingsSnapshot(next);
-        return next;
+      if (patchClientSettings) {
+        const { diff, expected } = diffClientSettingsPatch(current, next, options?.watchKeys);
+        if (Object.keys(diff).length === 0) {
+          return current;
+        }
+        const result = await patchClientSettings(diff, expected);
+        const normalized = { ...DEFAULT_CLIENT_SETTINGS, ...result.settings };
+        if (!result.applied) {
+          replaceClientSettingsSnapshot(normalized);
+          continue;
+        }
+        const liveSnapshot = getClientSettingsSnapshot();
+        replaceClientSettingsSnapshot(
+          liveSnapshot === current
+            ? normalized
+            : { ...normalized, ...diffClientSettingsPatch(current, liveSnapshot).diff, ...diff },
+        );
+        return normalized;
+      } else {
+        await persist(next);
+        if (getClientSettingsSnapshot() === current) {
+          replaceClientSettingsSnapshot(next);
+          return next;
+        }
       }
     }
+    throw new Error("Client settings update conflicted after retries.");
   });
 }
 
@@ -815,6 +896,8 @@ export function __resetClientSettingsPersistenceForTests(): void {
   deferredClientSettingsPatchCount = 0;
   unsubscribeOtherTabClientSettings?.();
   unsubscribeOtherTabClientSettings = null;
+  unsubscribeDesktopClientSettings?.();
+  unsubscribeDesktopClientSettings = null;
   clientSettingsListeners.clear();
   clientSettingsHydrationListeners.clear();
 }

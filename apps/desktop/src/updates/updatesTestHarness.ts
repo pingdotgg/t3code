@@ -132,8 +132,13 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
     main: Effect.succeedNone,
     currentMainOrFirst: Effect.succeedNone,
     focusedMainOrFirst: Effect.succeedNone,
+    focusedAppWindow: Effect.succeedNone,
     setMain: () => Effect.void,
     clearMain: () => Effect.void,
+    registerAppWindow: () => Effect.void,
+    unregisterAppWindow: () => Effect.void,
+    isTrustedAppSender: () => Effect.succeed(false),
+    fromSender: () => Effect.succeedNone,
     prepareReveal: () => Effect.succeed(false),
     reveal: () => Effect.void,
     sendAll: (_channel, state) =>

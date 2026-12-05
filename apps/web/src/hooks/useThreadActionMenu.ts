@@ -29,6 +29,11 @@ import {
 import { titleRegenerationToast } from "../components/threadTitleRegenerationToast";
 import { stackedThreadToast, toastManager } from "../components/ui/toast";
 import { copyThreadReference } from "../lib/copyThreadReference";
+import {
+  isThreadWindow,
+  openThreadInPopoutWindow,
+  returnThreadToMainWindow,
+} from "../lib/threadWindow";
 import { m } from "../i18n/messages";
 import { threadChipCopyTarget } from "@t3tools/client-runtime/thread-reference";
 import { threadCanStartHandoff } from "@t3tools/client-runtime/state/peerLinks";
@@ -106,6 +111,8 @@ export function useThreadActionMenu(input: {
   const confirmThreadDelete = useClientSettings((s) => s.confirmThreadDelete);
   const confirmThreadArchive = useClientSettings((s) => s.confirmThreadArchive);
   const timestampFormat = useClientSettings((s) => s.timestampFormat);
+  const threadPopoutWindowsEnabled = useClientSettings((s) => s.threadPopoutWindowsEnabled);
+  const threadWindow = isThreadWindow();
   const { copyToClipboard: copyPathToClipboard } = useCopyToClipboard<{ path: string }>({
     onError: (error) => failureToast(m(msg("Failed to copy path")), error),
   });
@@ -141,6 +148,9 @@ export function useThreadActionMenu(input: {
       canOperate: readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope),
       canTriage: threadTriagePermitted(threadRef.environmentId),
       canFind: onFind !== undefined,
+      canPopout: threadPopoutWindowsEnabled && !threadWindow,
+      canReturnToMainWindow: threadWindow,
+      isThreadWindow: threadWindow,
       canRename: onStartRename !== undefined,
       branch: thread.branch ?? null,
       projectFilter: null,
@@ -207,6 +217,12 @@ export function useThreadActionMenu(input: {
       switch (action) {
         case "find":
           onFind?.(threadRef);
+          return;
+        case "popout":
+          void openThreadInPopoutWindow(threadRef);
+          return;
+        case "return-to-main":
+          void returnThreadToMainWindow(threadRef);
           return;
         case "project-settings": {
           const project = projects.find(

@@ -64,6 +64,7 @@ describe("preview IPC methods", () => {
         Effect.provideService(DesktopClientSettings.DesktopClientSettings, {
           get: Effect.succeedNone,
           set: () => Effect.void,
+          patch: () => Effect.die("unexpected client settings patch"),
         }),
       ),
     );

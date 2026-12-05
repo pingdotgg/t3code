@@ -1175,9 +1175,6 @@ function BrowserProfilesSetting({ disabled }: { readonly disabled: boolean }) {
   const userProfiles = useClientSettings((settings) => settings.browserProfiles);
   const defaultProfileId = useClientSettings((settings) => settings.browserDefaultProfileId);
   const settingsHydrated = useClientSettingsHydrated();
-  // Profile edits pair with profile data on disk, so they save for this device in every scope.
-  const updateSettings = useUpdatePrimarySettings();
-  const updateDefaultProfile = useUpdateScopedSettings();
   const { scope } = useSettingsScope();
   // The default profile is a device preference, which a project cannot override.
   const defaultProfileReadOnly = scope.kind === "project" || scope.kind === "checkout";
@@ -1232,29 +1229,34 @@ function BrowserProfilesSetting({ disabled }: { readonly disabled: boolean }) {
     findBrowserProfile(listedProfiles, defaultProfileId)?.id ?? DEFAULT_BROWSER_PROFILE_ID;
 
   const createProfile = (baseName: string) => {
-    if (!settingsHydrated || importInFlightRef.current) return undefined;
-    const currentProfiles = getClientSettings().browserProfiles;
-    // Check live settings; repeated clicks before render can bypass the disabled control.
-    if (currentProfiles.length >= BROWSER_PROFILE_MAX_COUNT) return undefined;
-    const resolvedProfiles = resolveBrowserProfiles(currentProfiles);
-    const taken = new Set(resolvedProfiles.map((profile) => profile.name));
-    let name = baseName;
-    for (let index = 2; taken.has(name); index += 1) name = `${baseName} ${index}`;
-    const profile = { id: `profile-${randomUUID()}`, name, kind: "persistent" as const };
-    updateSettings({ browserProfiles: [...currentProfiles, profile] });
-    return profile;
+    if (!settingsHydrated || importInFlightRef.current) return;
+    const profileId = `profile-${randomUUID()}`;
+    void persistClientSettingsUpdate((current) => {
+      if (current.browserProfiles.length >= BROWSER_PROFILE_MAX_COUNT) return current;
+      const resolvedProfiles = resolveBrowserProfiles(current.browserProfiles);
+      const taken = new Set(resolvedProfiles.map((profile) => profile.name));
+      let name = baseName;
+      for (let index = 2; taken.has(name); index += 1) name = `${baseName} ${index}`;
+      return {
+        ...current,
+        browserProfiles: [...current.browserProfiles, { id: profileId, name, kind: "persistent" }],
+      };
+    }).catch(() => {});
   };
 
   const renameProfile = (id: string, next: string) => {
     if (!settingsHydrated || importInFlightRef.current) return;
     const name = next.trim().slice(0, BROWSER_PROFILE_NAME_MAX_LENGTH);
     if (name === "") return;
-    const currentProfiles = getClientSettings().browserProfiles;
-    updateSettings({
-      browserProfiles: currentProfiles.map((profile) =>
-        profile.id === id ? { ...profile, name } : profile,
-      ),
-    });
+    void persistClientSettingsUpdate((current) => {
+      if (!current.browserProfiles.some((profile) => profile.id === id)) return current;
+      return {
+        ...current,
+        browserProfiles: current.browserProfiles.map((profile) =>
+          profile.id === id ? { ...profile, name } : profile,
+        ),
+      };
+    }).catch(() => {});
   };
 
   const clearProfileData = (id: string, name: string) => {
@@ -1304,13 +1306,23 @@ function BrowserProfilesSetting({ disabled }: { readonly disabled: boolean }) {
       setProfileRemovalInFlight(false);
       return;
     }
-    const currentSettings = getClientSettings();
-    updateSettings({
-      browserProfiles: currentSettings.browserProfiles.filter((profile) => profile.id !== id),
-      ...(currentSettings.browserDefaultProfileId === id
-        ? { browserDefaultProfileId: DEFAULT_BROWSER_PROFILE_ID }
-        : {}),
-    });
+    try {
+      await persistClientSettingsUpdate(
+        (current) => ({
+          ...current,
+          browserProfiles: current.browserProfiles.filter((profile) => profile.id !== id),
+          ...(current.browserDefaultProfileId === id
+            ? { browserDefaultProfileId: DEFAULT_BROWSER_PROFILE_ID }
+            : {}),
+        }),
+        undefined,
+        { watchKeys: ["browserProfiles", "browserDefaultProfileId"] },
+      );
+    } catch {
+      setProfileRemovalError(gt`Profile data could not be deleted. Try again.`);
+      setProfileRemovalInFlight(false);
+      return;
+    }
     setProfileRemovalInFlight(false);
     setProfilePendingRemoval(null);
   };
@@ -1505,9 +1517,16 @@ function BrowserProfilesSetting({ disabled }: { readonly disabled: boolean }) {
                   <MenuItem
                     disabled={!settingsHydrated || isDefault || defaultProfileReadOnly}
                     onClick={() => {
-                      if (settingsHydrated) {
-                        updateDefaultProfile({ browserDefaultProfileId: profile.id });
-                      }
+                      if (!settingsHydrated) return;
+                      void persistClientSettingsUpdate(
+                        (current) => {
+                          const available = resolveBrowserProfiles(current.browserProfiles);
+                          if (!available.some((entry) => entry.id === profile.id)) return current;
+                          return { ...current, browserDefaultProfileId: profile.id };
+                        },
+                        undefined,
+                        { watchKeys: ["browserProfiles", "browserDefaultProfileId"] },
+                      ).catch(() => {});
                     }}
                   >
                     <T>Set as default</T>

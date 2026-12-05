@@ -1,6 +1,6 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
-import { DesktopSnapShotId } from "@t3tools/contracts";
+import { DesktopSnapShotId, EnvironmentId, ThreadId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
@@ -27,6 +27,12 @@ vi.mock("electron", async (importOriginal) => ({
         bounds: { x: 0, y: 0, width: 1920, height: 1080 },
       },
     ]),
+    getPrimaryDisplay: vi.fn(() => ({
+      workArea: { x: 0, y: 0, width: 1920, height: 1080 },
+    })),
+    getDisplayMatching: vi.fn(() => ({
+      workArea: { x: 0, y: 0, width: 1920, height: 1080 },
+    })),
   },
 }));
 
@@ -229,6 +235,7 @@ const desktopWindowBoundsEquivalence = Schema.toEquivalence(
 
 function layerTest(input: {
   readonly window: Electron.BrowserWindow;
+  readonly windows?: Array<Electron.BrowserWindow>;
   readonly createCount: Ref.Ref<number>;
   readonly mainWindow: Ref.Ref<Option.Option<Electron.BrowserWindow>>;
   readonly createdWindowOptions?: Electron.BrowserWindowConstructorOptions[];
@@ -291,14 +298,15 @@ function layerTest(input: {
     applyWslWindowsFallbackInMemory: Effect.die("unexpected WSL Windows fallback"),
   } satisfies DesktopAppSettings.DesktopAppSettings["Service"]);
 
+  const registeredAppWindows = new Set<Electron.BrowserWindow>();
   const layerElectronWindow = Layer.succeed(ElectronWindow.ElectronWindow, {
     create: (options) =>
       Effect.sync(() => {
         input.createdWindowOptions?.push(options);
+        return input.windows?.shift() ?? input.window;
       }).pipe(
-        Effect.andThen(Ref.update(input.createCount, (count) => count + 1)),
-        Effect.andThen(input.onWindowCreate ?? Effect.void),
-        Effect.as(input.window),
+        Effect.tap(() => Ref.update(input.createCount, (count) => count + 1)),
+        Effect.tap(() => input.onWindowCreate ?? Effect.void),
       ),
     main: Ref.get(input.mainWindow),
     currentMainOrFirst: Ref.get(input.mainWindow).pipe(
@@ -308,8 +316,22 @@ function layerTest(input: {
       input.focusedWindow === undefined
         ? Ref.get(input.mainWindow)
         : Effect.succeedSome(input.focusedWindow),
+    focusedAppWindow:
+      input.focusedWindow !== undefined && registeredAppWindows.has(input.focusedWindow)
+        ? Effect.succeedSome(input.focusedWindow)
+        : Ref.get(input.mainWindow),
     setMain: (window) => Ref.set(input.mainWindow, Option.some(window)),
     clearMain: () => Ref.set(input.mainWindow, Option.none()),
+    registerAppWindow: (window) =>
+      Effect.sync(() => {
+        registeredAppWindows.add(window);
+      }),
+    unregisterAppWindow: (window) =>
+      Effect.sync(() => {
+        registeredAppWindows.delete(window);
+      }),
+    isTrustedAppSender: () => Effect.succeed(true),
+    fromSender: () => Ref.get(input.mainWindow),
     prepareReveal: () => Effect.succeed(false),
     reveal: (window) => Effect.sync(() => input.onReveal?.(window)),
     sendAll: () => Effect.void,
@@ -989,6 +1011,78 @@ describe("DesktopWindow", () => {
           [SNAP_SHOT_EVENT_CHANNEL, { type: "ready", id: captureOne }],
           [SNAP_SHOT_EVENT_CHANNEL, { type: "failed", id: captureTwo }],
         ]);
+      }).pipe(Effect.provide(layer));
+    }),
+  );
+
+  it.effect("opens deduplicated standalone thread windows and focuses threads in main", () =>
+    Effect.gen(function* () {
+      const mainFake = makeFakeBrowserWindow();
+      const threadFake = makeFakeBrowserWindow();
+      const threadFake2 = makeFakeBrowserWindow();
+      const createdWindowOptions: Electron.BrowserWindowConstructorOptions[] = [];
+      const revealed: Electron.BrowserWindow[] = [];
+      const createCount = yield* Ref.make(0);
+      const mainWindow = yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none());
+      const layer = layerTest({
+        window: mainFake.window,
+        windows: [mainFake.window, threadFake.window, threadFake2.window],
+        createCount,
+        mainWindow,
+        createdWindowOptions,
+        onReveal: (window) => revealed.push(window),
+      });
+
+      yield* Effect.gen(function* () {
+        const desktopWindow = yield* DesktopWindow.DesktopWindow;
+        yield* desktopWindow.handleBackendReady(new URL("http://127.0.0.1:3773"));
+        mainFake.windowListeners.get("ready-to-show")?.();
+
+        const target = {
+          environmentId: EnvironmentId.make("env-1"),
+          threadId: ThreadId.make("thread-1"),
+        };
+        const target2 = {
+          environmentId: EnvironmentId.make("env-1"),
+          threadId: ThreadId.make("thread-2"),
+        };
+        yield* desktopWindow.openThreadWindow(target);
+        assert.equal(yield* Ref.get(createCount), 2);
+        assert.equal(createdWindowOptions[1]?.webPreferences?.webviewTag, false);
+        assert.deepEqual(threadFake.loadURL.mock.calls, [
+          ["t3code-dev://app/?window=thread#/env-1/thread-1"],
+        ]);
+
+        // Re-opening the same thread notifies it to sync drafts and reveals it instead of creating another.
+        revealed.length = 0;
+        threadFake.send.mockClear();
+        yield* desktopWindow.openThreadWindow(target);
+        assert.equal(yield* Ref.get(createCount), 2);
+        assert.deepEqual(threadFake.send.mock.calls, [["desktop:focus-thread", target]]);
+        assert.deepEqual(revealed, [threadFake.window]);
+
+        // If a pop-out transitions to another thread in-place (e.g. draft promotion), the map
+        // follows its live hash so opening the old thread does not focus the moved window.
+        threadFake.webContentsListeners.get("did-navigate-in-page")?.(
+          {},
+          "t3code-dev://app/?window=thread#/env-1/thread-2",
+        );
+        revealed.length = 0;
+        yield* desktopWindow.openThreadWindow(target2);
+        assert.equal(yield* Ref.get(createCount), 2);
+        assert.deepEqual(revealed, [threadFake.window]);
+
+        yield* desktopWindow.openThreadWindow(target);
+        assert.equal(yield* Ref.get(createCount), 3);
+        assert.deepEqual(threadFake2.loadURL.mock.calls, [
+          ["t3code-dev://app/?window=thread#/env-1/thread-1"],
+        ]);
+
+        // Returning to main navigates and reveals the main window.
+        revealed.length = 0;
+        yield* desktopWindow.focusThreadInMainWindow(target);
+        assert.deepEqual(mainFake.send.mock.calls, [["desktop:focus-thread", target]]);
+        assert.deepEqual(revealed, [mainFake.window]);
       }).pipe(Effect.provide(layer));
     }),
   );

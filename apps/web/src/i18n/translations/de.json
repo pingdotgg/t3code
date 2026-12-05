@@ -22798,5 +22798,19 @@
       }
     ]
   ],
-  "4ffc7bec32e0b867": ["Navigationseinträge: ", ["enabled"], " von ", ["total"], " an"]
+  "4ffc7bec32e0b867": ["Navigationseinträge: ", ["enabled"], " von ", ["total"], " an"],
+  "86a5571b250a1e7b": "Fenster schließen",
+  "1a22ae4b2211604d": "Haupt-App öffnen",
+  "a731bda606a4f2c1": "Dieser Thread wurde archiviert oder gelöscht.",
+  "4e4aef4304d3d46b": "Zurück zum Hauptfenster",
+  "fdce7a834dd0dc4e": "In eigenem Fenster öffnen",
+  "5de93d26811a6fb5": "Thread-Fenster konnte nicht geöffnet werden",
+  "a7ab4863d4193220": "Pop-up blockiert",
+  "63002cb8809eb0be": "Erlaube Pop-ups für diese Website, um Thread-Fenster zu öffnen.",
+  "b9381ca7739875bc": "Rückkehr zum Hauptfenster fehlgeschlagen",
+  "33f48a29f21532b7": "Thread: In eigenem Fenster öffnen",
+  "a9ad77f4b06bc90c": "Öffne Threads in eigenständigen Fenstern ohne Seitenleiste – über die Thread-Karte, das Thread-Menü oder die Befehlspalette.",
+  "d5955ff43dc976f4": "Thread-Pop-out-Fenster",
+  "0419a86dcbff1088": "beta popout ablösen schwebend eigenständig thread fenster",
+  "14fdf7f8bff6ac85": "In eigenem Fenster öffnen"
 }

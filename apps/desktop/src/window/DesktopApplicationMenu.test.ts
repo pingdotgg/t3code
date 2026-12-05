@@ -97,6 +97,8 @@ const layerDesktopWindow = (selectedAction: Deferred.Deferred<string>) =>
     createMain: Effect.die("unexpected createMain"),
     ensureMain: Effect.die("unexpected ensureMain"),
     revealOrCreateMain: Effect.die("unexpected revealOrCreateMain"),
+    openThreadWindow: () => Effect.die("unexpected openThreadWindow"),
+    focusThreadInMainWindow: () => Effect.die("unexpected focusThreadInMainWindow"),
     activate: Effect.void,
     createMainIfBackendReady: Effect.void,
     showConnectingSplash: Effect.void,

@@ -16,6 +16,7 @@ import {
 } from "@t3tools/contracts";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { useNavigate, useRouter } from "@tanstack/react-router";
+import { isThreadWindow, reserveWebThreadPopoutWindow } from "../../lib/threadWindow";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -192,6 +193,7 @@ export function useTimelineRewind(input: TimelineRewindInput) {
     const sourcePathname = (router.state.resolvedLocation ?? router.state.location).pathname;
     const targetThreadId = newThreadId();
     const targetThreadRef = scopeThreadRef(environmentId, targetThreadId);
+    const reservedPopout = isThreadWindow() ? reserveWebThreadPopoutWindow(targetThreadRef) : null;
     const result = await forkThreadFromRun({
       environmentId,
       input: {
@@ -202,6 +204,7 @@ export function useTimelineRewind(input: TimelineRewindInput) {
       },
     });
     if (result._tag === "Failure") {
+      reservedPopout?.close();
       if (!isAtomCommandInterrupted(result)) {
         const error = squashAtomCommandFailure(result);
         setThreadError(
@@ -213,6 +216,7 @@ export function useTimelineRewind(input: TimelineRewindInput) {
     }
     const targetThreadReady = await waitForThreadShell(targetThreadRef);
     if (!targetThreadReady) {
+      reservedPopout?.close();
       setThreadError(
         activeThread.id,
         m(
@@ -224,7 +228,14 @@ export function useTimelineRewind(input: TimelineRewindInput) {
       return;
     }
     // The source is the chat on screen; latestLocation also holds a pending navigation away from it.
-    if (router.latestLocation.pathname !== sourcePathname) return;
+    if (router.latestLocation.pathname !== sourcePathname) {
+      reservedPopout?.close();
+      return;
+    }
+    if (reservedPopout !== null) {
+      await reservedPopout.open(targetThreadRef);
+      return;
+    }
     await navigate({
       to: "/$environmentId/$threadId",
       params: buildThreadRouteParams(targetThreadRef),

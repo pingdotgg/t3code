@@ -38,6 +38,12 @@ import {
   isBackgroundWorkStopPending,
 } from "@t3tools/client-runtime/state/thread-execution";
 import { useAcknowledgeThreadWoke, useThreadActions } from "../../hooks/useThreadActions";
+import { getClientSettings } from "../../hooks/useSettings";
+import {
+  isThreadWindow,
+  openThreadInPopoutWindow,
+  returnThreadToMainWindow,
+} from "../../lib/threadWindow";
 import { settleAndAdvance } from "../../settleAndAdvance";
 import type { ChatShortcutCommands } from "./useChatShortcuts";
 import { TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR } from "./composerFocusRedirect";
@@ -520,12 +526,21 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
         panelRef: activeThreadRef,
         intent: intent ?? "primary",
         navigate: (ref) =>
-          void navigate({ to: "/$environmentId/$threadId", params: buildThreadRouteParams(ref) }),
+          isThreadWindow()
+            ? void openThreadInPopoutWindow(ref)
+            : void navigate({
+                to: "/$environmentId/$threadId",
+                params: buildThreadRouteParams(ref),
+              }),
       });
       return;
     }
     const routeRef = resolveThreadOpenRoute(threadRef, shell);
     if (scopedThreadKey(routeRef) === routeThreadKey) return;
+    if (isThreadWindow()) {
+      void openThreadInPopoutWindow(routeRef);
+      return;
+    }
     void navigate({
       to: "/$environmentId/$threadId",
       params: buildThreadRouteParams(routeRef),
@@ -744,6 +759,16 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
           activeThreadPinned ? m(msg("Failed to unpin thread")) : m(msg("Failed to pin thread")),
         ),
       );
+    },
+    "thread.popout": ({ event }) => {
+      if (document.querySelector(TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR) !== null) return false;
+      if (event.repeat || !activeThreadShell || !activeThreadRef) return;
+      if (isThreadWindow()) {
+        void returnThreadToMainWindow(activeThreadRef);
+        return;
+      }
+      if (!getClientSettings().threadPopoutWindowsEnabled) return false;
+      void openThreadInPopoutWindow(activeThreadRef);
     },
     "thread.regenerateTitle": ({ event }) => {
       if (document.querySelector(TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR) !== null) return false;

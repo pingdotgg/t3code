@@ -22730,5 +22730,19 @@
       }
     ]
   ],
-  "4ffc7bec32e0b867": ["Elementos de navegación: ", ["enabled"], " de ", ["total"], " activados"]
+  "4ffc7bec32e0b867": ["Elementos de navegación: ", ["enabled"], " de ", ["total"], " activados"],
+  "86a5571b250a1e7b": "Cerrar ventana",
+  "1a22ae4b2211604d": "Abrir aplicación principal",
+  "a731bda606a4f2c1": "Este hilo fue archivado o eliminado.",
+  "4e4aef4304d3d46b": "Volver a la ventana principal",
+  "fdce7a834dd0dc4e": "Abrir en ventana independiente",
+  "5de93d26811a6fb5": "No se pudo abrir la ventana del hilo",
+  "a7ab4863d4193220": "Ventana emergente bloqueada",
+  "63002cb8809eb0be": "Permite las ventanas emergentes en este sitio para abrir ventanas de hilo.",
+  "b9381ca7739875bc": "No se pudo volver a la ventana principal",
+  "33f48a29f21532b7": "Hilo: abrir en ventana independiente",
+  "a9ad77f4b06bc90c": "Abre hilos en ventanas independientes sin barra lateral desde la tarjeta del hilo, el menú del hilo o la paleta de comandos.",
+  "d5955ff43dc976f4": "Ventanas emergentes de hilos",
+  "0419a86dcbff1088": "beta popout emergente separar flotante independiente hilo ventana",
+  "14fdf7f8bff6ac85": "Abrir en ventana independiente"
 }

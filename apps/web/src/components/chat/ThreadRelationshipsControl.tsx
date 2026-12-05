@@ -47,6 +47,11 @@ import { groupBy } from "effect/Array";
 import * as DateTime from "effect/DateTime";
 import { useNavigate, useRouter } from "@tanstack/react-router";
 import {
+  isThreadWindow,
+  openThreadInPopoutWindow,
+  reserveWebThreadPopoutWindow,
+} from "../../lib/threadWindow";
+import {
   ArrowRightIcon,
   BotIcon,
   ChevronDownIcon,
@@ -462,20 +467,30 @@ function DelegatedFromRow(props: {
     if (opening) return;
     setOpening(true);
     const location = router.latestLocation;
+    const reservedPopout = isThreadWindow() ? reserveWebThreadPopoutWindow(parentRef) : null;
     const result = await readParent({
       environmentId: delegatedFrom.environmentId,
       input: { threadIds: [delegatedFrom.threadId] },
     });
     setOpening(false);
     // The read can outlast the user's stay on this thread; a late answer must not pull them back.
-    if (router.latestLocation !== location) return;
+    if (router.latestLocation !== location) {
+      reservedPopout?.close();
+      return;
+    }
     if (result._tag === "Failure") {
+      reservedPopout?.close();
       toastManager.add({ type: "error", title: gt`Could not open the parent thread` });
       return;
     }
     // Deleted and unknown threads are absent from the titles.
     if (result.value[delegatedFrom.threadId] === undefined) {
+      reservedPopout?.close();
       toastManager.add({ type: "info", title: gt`The parent thread was deleted` });
+      return;
+    }
+    if (reservedPopout !== null) {
+      void reservedPopout.open(parentRef);
       return;
     }
     void navigate({
@@ -787,6 +802,10 @@ export function ThreadRelationshipsPanel(props: {
       graph.nodes.get(threadId)?.thread ?? null,
     );
     if (routeRef.threadId === ref.threadId) return;
+    if (isThreadWindow()) {
+      void openThreadInPopoutWindow(routeRef);
+      return;
+    }
     void navigate({
       to: "/$environmentId/$threadId",
       params: buildThreadRouteParams(routeRef),
@@ -800,10 +819,12 @@ export function ThreadRelationshipsPanel(props: {
       panelRef: ref,
       intent,
       navigate: (threadRef) =>
-        void navigate({
-          to: "/$environmentId/$threadId",
-          params: buildThreadRouteParams(threadRef),
-        }),
+        isThreadWindow()
+          ? void openThreadInPopoutWindow(threadRef)
+          : void navigate({
+              to: "/$environmentId/$threadId",
+              params: buildThreadRouteParams(threadRef),
+            }),
     });
   };
 
