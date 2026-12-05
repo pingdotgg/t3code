@@ -281,7 +281,8 @@ const PROJECT_ICON_COLORS: Record<ProjectIconColor, string> = {
 
 /** apps/mobile's projectMonogramColor: a stable hue from the project's name. */
 function projectMonogramColor(title: string): ProjectIconColor {
-  const seed = title.normalize("NFKC").trim().toLocaleLowerCase("en-US") || "project";
+  // Same mapping as en-US; Hermes on Android routes the locale-aware call through Java.
+  const seed = title.normalize("NFKC").trim().toLowerCase() || "project";
   let index = 0;
   for (const glyph of seed) {
     index = (index * 31 + (glyph.codePointAt(0) ?? 0)) % ProjectIconColor.literals.length;

@@ -36,6 +36,10 @@ export type ProviderGroup = {
 
 type Provider = ServerConfig["providers"][number];
 
+// A config is replaced, never changed, when the server pushes one. The composer rebuilds the
+// options on every render, and each model costs a driver schema check.
+const modelOptionsCache = new WeakMap<ServerConfig, Map<string, ReadonlyArray<ModelOption>>>();
+
 /**
  * The models a thread may switch to, as apps/mobile's buildModelOptions lists them: providers the
  * policy allows, enabled for the project, installed and signed in; hidden models left out unless
@@ -46,10 +50,34 @@ export function buildModelOptions(
   current: ModelSelection | null,
   projectId: ProjectId | null,
 ): ReadonlyArray<ModelOption> {
+  if (config === null) return computeModelOptions(config, current, projectId);
+  let byArguments = modelOptionsCache.get(config);
+  if (byArguments === undefined) {
+    byArguments = new Map();
+    modelOptionsCache.set(config, byArguments);
+  }
+  // Only the selection's provider and model decide the list; its option values do not.
+  const key = JSON.stringify([current?.instanceId ?? null, current?.model ?? null, projectId]);
+  let options = byArguments.get(key);
+  if (options === undefined) {
+    options = computeModelOptions(config, current, projectId);
+    byArguments.set(key, options);
+  }
+  return options;
+}
+
+function computeModelOptions(
+  config: ServerConfig | null,
+  current: ModelSelection | null,
+  projectId: ProjectId | null,
+): ReadonlyArray<ModelOption> {
   const options = new Map<string, ModelOption>();
+  // Most environments have no policy, and the driver kind check runs a schema per provider.
+  const policy = config?.managedPolicy;
   const usable = (provider: Provider) =>
-    (!isProviderDriverKind(provider.driver) ||
-      isManagedDriverAllowed(config?.managedPolicy, provider.driver)) &&
+    (policy === undefined ||
+      !isProviderDriverKind(provider.driver) ||
+      isManagedDriverAllowed(policy, provider.driver)) &&
     (config?.settings
       ? resolveProjectProviderInstanceEnabled(config.settings, projectId, provider.instanceId)
       : provider.enabled) &&

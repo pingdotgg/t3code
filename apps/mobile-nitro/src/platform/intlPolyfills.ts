@@ -21,4 +21,28 @@ import "@formatjs/intl-pluralrules/locale-data/zh";
 
 import { markStartupPhase } from "./startupTrace.ts";
 
+// The plural polyfill runs decimal arithmetic on every select, and plural messages ask on each
+// render. A category depends only on the rules' resolved options and the number.
+const selectPlural = Intl.PluralRules.prototype.select;
+const rulesKeys = new WeakMap<Intl.PluralRules, string>();
+const categoriesByRules = new Map<string, Map<number, Intl.LDMLPluralRule>>();
+Intl.PluralRules.prototype.select = function (this: Intl.PluralRules, value: number) {
+  if (typeof value !== "number") return selectPlural.call(this, value);
+  let key = rulesKeys.get(this);
+  if (key === undefined) {
+    key = JSON.stringify(this.resolvedOptions());
+    rulesKeys.set(this, key);
+  }
+  let categories = categoriesByRules.get(key);
+  if (!categories || categories.size > 1000) {
+    categories = new Map();
+    categoriesByRules.set(key, categories);
+  }
+  const cached = categories.get(value);
+  if (cached !== undefined) return cached;
+  const category = selectPlural.call(this, value);
+  categories.set(value, category);
+  return category;
+};
+
 markStartupPhase("Intl polyfills installed");
