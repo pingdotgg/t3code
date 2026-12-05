@@ -1474,7 +1474,20 @@ function deriveFeedSpanFolds(input: {
         (input.runlessWorkActive && runId === runlessKey) ||
         (interruptedRunIds.has(runId) &&
           (input.latestRun === null || input.latestRun.runId === runId)));
-    const endedAt = entry.type === "message" ? entry.message.updatedAt : entry.createdAt;
+    const activityCompletedAt =
+      entry.type === "activity-group"
+        ? entry.activities.reduce<string | null>((latest, activity) => {
+            const item = activity.projectedItem.item;
+            if (item.type === "subagent" || item.completedAt == null) return latest;
+            return maxIsoTimestamp(latest, DateTime.formatIso(item.completedAt));
+          }, null)
+        : null;
+    const runCompletedAt =
+      runId !== null && input.latestRun?.runId === runId ? input.latestRun.completedAt : null;
+    const baseEndedAt = entry.type === "message" ? entry.message.updatedAt : entry.createdAt;
+    const endedAt =
+      maxIsoTimestamp(maxIsoTimestamp(baseEndedAt, activityCompletedAt), runCompletedAt) ??
+      baseEndedAt;
 
     if (entry.type === "message" && entry.message.role === "assistant") {
       spanEntries.push({

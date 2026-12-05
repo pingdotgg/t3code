@@ -1691,6 +1691,67 @@ describe("buildThreadFeed", () => {
     ]);
   });
 
+  it("includes trailing tool completion time and latestRun.completedAt in span fold duration", () => {
+    const r1 = RunId.make("dur-run-1");
+    const r2 = RunId.make("dur-run-2");
+    const feed = buildThreadFeed([
+      projected({ ...userMessage("2026-06-20T00:00:00.000Z"), runId: r1 }, 0),
+      projected(
+        {
+          ...assistantMessage("2026-06-20T00:00:10.000Z"),
+          id: TurnItemId.make("a1"),
+          messageId: MessageId.make("msg-a1"),
+          runId: r1,
+          text: "Running background check.",
+        },
+        1,
+      ),
+      projected(
+        {
+          ...base("n2", "2026-06-20T00:00:20.000Z", 2),
+          runId: r2,
+          type: "notification",
+          source: { kind: "monitor" },
+          outcome: "completed",
+          summary: "Check wake",
+        },
+        2,
+      ),
+      projected(
+        {
+          ...command("2026-06-20T00:00:25.000Z"),
+          id: TurnItemId.make("long-tool"),
+          runId: r2,
+          completedAt: DateTime.makeUnsafe("2026-06-20T00:01:10.000Z"),
+        },
+        3,
+      ),
+    ]);
+
+    const fromTool = deriveThreadFeedPresentation(feed, null, new Set());
+    expect(fromTool[1]).toMatchObject({
+      type: "run-fold",
+      runId: RunId.make(`span:${r2}`),
+      label: "Worked for 1m 10s · 2 steps",
+    });
+
+    const fromLatestRun = deriveThreadFeedPresentation(
+      feed,
+      {
+        runId: r2,
+        status: "completed",
+        startedAt: "2026-06-20T00:00:20.000Z",
+        completedAt: "2026-06-20T00:01:25.000Z",
+      },
+      new Set(),
+    );
+    expect(fromLatestRun[1]).toMatchObject({
+      type: "run-fold",
+      runId: RunId.make(`span:${r2}`),
+      label: "Worked for 1m 25s · 2 steps",
+    });
+  });
+
   it("splits a settled turn's work fold at a steer", () => {
     const steer = {
       ...userMessage("2026-06-20T00:00:04.000Z"),

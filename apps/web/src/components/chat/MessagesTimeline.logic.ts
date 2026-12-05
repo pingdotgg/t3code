@@ -1363,7 +1363,15 @@ function deriveTimelineSpanFolds(input: {
         (interruptedRunIds.has(runId) &&
           (input.latestRun === null || input.latestRun.runId === runId)) ||
         (input.runlessWorkActive && runId === runlessKey));
-    const endedAt = timelineEntryEnd(entry);
+    const itemCompletedAt =
+      entry.kind === "work" && entry.entry.projectedItem?.item.completedAt != null
+        ? DateTime.formatIso(entry.entry.projectedItem.item.completedAt)
+        : null;
+    const runCompletedAt =
+      runId !== null && input.latestRun?.runId === runId ? input.latestRun.completedAt : null;
+    const baseEndedAt = timelineEntryEnd(entry);
+    const endedAt =
+      maxIsoTimestamp(maxIsoTimestamp(baseEndedAt, itemCompletedAt), runCompletedAt) ?? baseEndedAt;
 
     if (entry.kind === "work" && entry.entry.itemType === "notification") {
       const item = entry.entry.projectedItem?.item ?? entry.entry.structuredPayload;
