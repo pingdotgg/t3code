@@ -10,7 +10,7 @@ import { WorkspacePageContainer } from "../WorkspacePageContainer";
 import { workspaceAreaProps } from "../../lib/workspaceFocus";
 
 const FIND_BLOCKER_SELECTOR =
-  '[role="dialog"], [role="alertdialog"], [aria-modal="true"], dialog[open], [data-keybinding-capture]';
+  '[role="dialog"], [role="alertdialog"], [role="menu"], [aria-modal="true"], dialog[open], [data-keybinding-capture]';
 
 /**
  * A list page's column, shared by Pull requests and Issues: the notch tab with the page's name,
@@ -88,7 +88,11 @@ export function WorkItemListColumn({
     >
       {/* Beside an open review that pane holds the window's top-right corner; otherwise
           the layout pane's own edge decides. */}
-      <SettingsPaneHeader transparent trailingEdge={split || rightPanelOpen ? false : undefined}>
+      <SettingsPaneHeader
+        transparent
+        trailingEdge={split || rightPanelOpen ? false : undefined}
+        navLabel={title}
+      >
         {/* Maximized away, the open review's notch holds the pane's tabs instead. */}
         {maximizedAway ? null : (
           <SettingsTabNotch title={title} icon={icon}>

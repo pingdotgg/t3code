@@ -1,5 +1,5 @@
-import { mFallback, msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import { mFallback, msg, plural, part } from "gt-i18n";
+import type { M } from "gt-i18n";
 import {
   repositoryRewindCheckpoint,
   TASK_FOLDER_DEFAULT_REPOSITORIES_MAX,
@@ -632,13 +632,16 @@ export interface WorktreeRepositoryChoice {
   readonly relativePath?: string;
 }
 
-/** A project's tracked Git folders, in the project's order. */
+/**
+ * A project's tracked Git folders, in the project's order. One with no commit yet has nothing to
+ * check out, and the server leaves it out of a new worktree.
+ */
 export function worktreeRepositoryChoices(input: {
-  readonly folders: ReadonlyArray<Pick<WorkspaceFolder, "path" | "name" | "state">>;
+  readonly folders: ReadonlyArray<Pick<WorkspaceFolder, "path" | "name" | "state" | "hasCommits">>;
   readonly projectRoot: string;
 }): ReadonlyArray<WorktreeRepositoryChoice> {
   return input.folders.flatMap((folder) => {
-    if (folder.state !== "git") return [];
+    if (folder.state !== "git" || folder.hasCommits === false) return [];
     const relativePath = relativeFolderPath(input.projectRoot, folder.path);
     return [
       {
@@ -679,7 +682,7 @@ export function resolveWorktreeRepositorySelection(
     readonly choices: ReadonlyArray<WorktreeRepositoryChoice> | null;
     readonly chosen: ReadonlyArray<string> | undefined;
   },
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ): WorktreeRepositorySelection {
   const { choices, chosen } = input;
   if (choices === null) {
@@ -708,9 +711,13 @@ export function resolveWorktreeRepositorySelection(
         : selected.length !== 1 && selected.length === choices.length
           ? resolve(msg("All repositories"))
           : resolve(
-              msg("{count, plural, one {{count} repository} other {{count} repositories}}", {
-                count: selected.length,
-              }),
+              msg`${plural(
+                { count: selected.length },
+                {
+                  one: part`${{ count: selected.length }} repository`,
+                  other: part`${{ count: selected.length }} repositories`,
+                },
+              )}`,
             ),
     needsChoice,
     strategyRepositories: chosen === undefined ? undefined : selected.map((path) => ({ path })),

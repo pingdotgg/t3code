@@ -1,6 +1,6 @@
 import { threadIssueKeyOf, type ScopedThreadRef, type ThreadIssueLink } from "@t3tools/contracts";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import { useGT } from "gt-react";
+import { useGT, useLocale, plural, part } from "gt-react";
 import { MessageSquareIcon } from "lucide-react";
 import { useState, type MouseEvent } from "react";
 
@@ -19,7 +19,10 @@ import {
   PULL_REQUEST_ROW_NUMBER_CLASS,
   PullRequestRowLines,
 } from "../pullRequest/PullRequestListRow";
-import { PullRequestActorLabel } from "../pullRequest/pullRequestPresentation";
+import {
+  PullRequestActorAvatar,
+  PullRequestActorLabel,
+} from "../pullRequest/pullRequestPresentation";
 import { ThreadPullRequestMiniListItem } from "../ThreadStatusIndicators";
 import { ThreadDetailsControl, ThreadDetailsMoreButton } from "./ThreadDetailsControl";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
@@ -44,6 +47,7 @@ function LinkedIssueRow({
   openWith: ((open: () => void) => void) | undefined;
 }) {
   const gt = useGT();
+  const locale = useLocale();
   const configs = useServerConfigs();
   const detail = useLinkedIssueDetail(threadRef.environmentId, link, mountScope);
   const trackerPresentation = issueTrackerPresentation(link.tracker);
@@ -54,7 +58,7 @@ function LinkedIssueRow({
     href: link.url,
     target: "_blank",
     rel: "noopener noreferrer",
-    "aria-label": gt("Issue {key}: {title}", { key: link.displayKey, title }),
+    "aria-label": gt`Issue ${{ key: link.displayKey }}: ${{ title }}`,
     onClick: (event: MouseEvent<HTMLElement>) => {
       event.stopPropagation();
       if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
@@ -77,14 +81,54 @@ function LinkedIssueRow({
     detail !== null && detail.commentCount > 0 ? (
       <span
         role="img"
-        aria-label={gt("{count, plural, one {{count} comment} other {{count} comments}}", {
-          count: detail.commentCount,
-        })}
+        aria-label={gt`${plural(
+          { count: detail.commentCount },
+          {
+            one: part`${{ count: detail.commentCount }} comment`,
+            other: part`${{ count: detail.commentCount }} comments`,
+          },
+        )}`}
         className="inline-flex shrink-0 items-center gap-0.5 tabular-nums"
       >
         <MessageSquareIcon aria-hidden className="size-3" />
         <span aria-hidden>{detail.commentCount}</span>
       </span>
+    ) : null;
+  const assignedActors = detail?.assignees ?? [];
+  const [firstAssignee] = assignedActors;
+  const assigneeLabel = firstAssignee
+    ? gt`Assignees: ${{
+        names: new Intl.ListFormat(locale).format(
+          assignedActors.map((assignee) => assignee.name || assignee.login),
+        ),
+      }}`
+    : undefined;
+  const assignees = firstAssignee ? (
+    <SharedTooltipTrigger
+      render={
+        <span role="img" aria-label={assigneeLabel} className="flex shrink-0 items-center gap-1" />
+      }
+      label={assigneeLabel}
+      disabled={mountScope === "sidebar-tooltip"}
+    >
+      <span className="flex items-center -space-x-1">
+        {assignedActors.slice(0, 3).map((assignee) => (
+          <PullRequestActorAvatar
+            key={assignee.login}
+            actor={assignee}
+            className="ring-1 ring-background"
+          />
+        ))}
+      </span>
+      {assignedActors.length > 3 ? <span aria-hidden>+{assignedActors.length - 3}</span> : null}
+    </SharedTooltipTrigger>
+  ) : null;
+  const status =
+    assignees || comments ? (
+      <>
+        {assignees}
+        {comments}
+      </>
     ) : null;
   const trackerIcon = (
     <trackerPresentation.Icon
@@ -97,7 +141,7 @@ function LinkedIssueRow({
     <PullRequestRowLines
       number={<span className={PULL_REQUEST_ROW_NUMBER_CLASS}>{link.displayKey}</span>}
       title={title}
-      status={comments}
+      status={status}
       meta={
         <>
           {detail?.author ? <PullRequestActorLabel actor={detail.author} tooltip={false} /> : null}
@@ -144,7 +188,7 @@ function LinkedIssueRow({
             {link.displayKey}
           </span>
           {trackerIcon}
-          {comments}
+          {status}
         </div>
       </div>
     </div>

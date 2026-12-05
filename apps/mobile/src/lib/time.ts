@@ -20,7 +20,7 @@ export function relativeTime(
   resolve: MessageResolver = m,
 ): string {
   const underAMinute = () =>
-    resolve(msg("<1m", { $context: "compact elapsed time, under one minute" }));
+    resolve(msg({ context: "compact elapsed time, under one minute" })`<1m`);
   const timestamp = Date.parse(input);
   if (Number.isNaN(timestamp)) {
     return underAMinute();
@@ -32,19 +32,17 @@ export function relativeTime(
   const deltaMinutes = Math.floor(deltaSeconds / 60);
   if (deltaMinutes < 60) {
     return resolve(
-      msg("{count}m", { count: String(deltaMinutes), $context: "compact elapsed minutes" }),
+      msg({ context: "compact elapsed minutes" })`${{ count: String(deltaMinutes) }}m`,
     );
   }
 
   const deltaHours = Math.floor(deltaMinutes / 60);
   if (deltaHours < 24) {
-    return resolve(
-      msg("{count}h", { count: String(deltaHours), $context: "compact elapsed hours" }),
-    );
+    return resolve(msg({ context: "compact elapsed hours" })`${{ count: String(deltaHours) }}h`);
   }
 
   const deltaDays = Math.floor(deltaHours / 24);
-  return resolve(msg("{count}d", { count: String(deltaDays), $context: "compact elapsed days" }));
+  return resolve(msg({ context: "compact elapsed days" })`${{ count: String(deltaDays) }}d`);
 }
 
 /** Milliseconds until the relative-time label next changes. */

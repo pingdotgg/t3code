@@ -1,3 +1,4 @@
+import { mFallback, type Msg } from "gt-react";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -83,13 +84,14 @@ describe("thread details items", () => {
   });
 
   it("carries the card order saved under the old local key into the block order", () => {
-    const english = (message: string) => message;
+    const english = (message: string | Msg) => mFallback(message);
     expect(
       legacyThreadDetailsOrder(["Lineage", "Servers", "Automations", "Side chats"], english)?.slice(
         -4,
       ),
     ).toEqual(["relationships", "servers", "automations", "tasks"]);
-    const german = (message: string) => (message === "Automations" ? "Automationen" : message);
+    const german = (message: string | Msg) =>
+      mFallback(message) === "Automations" ? "Automationen" : mFallback(message);
     expect(legacyThreadDetailsOrder(["Automationen", "Servers"], german)?.slice(-4)).toEqual([
       "automations",
       "servers",

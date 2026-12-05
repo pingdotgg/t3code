@@ -63,7 +63,7 @@ export function SettingsModelPicker({
         traits && traitsLabel ? (
           <div className="flex items-center justify-between gap-3 border-t border-divider px-3 py-2">
             <span className="text-meta text-muted-foreground">
-              {gt("Options", { $context: "heading for model options" })}
+              {gt({ context: "heading for model options" })`Options`}
             </span>
             <TraitsPicker
               provider={traits.provider}

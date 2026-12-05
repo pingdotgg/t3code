@@ -12,7 +12,7 @@ export interface ConnectDeviceApprovalPrompt {
 export function describeConnectDevice(device: AuthClientMetadata | undefined): string {
   const { label, browser, os } = device ?? {};
   if (label) return label;
-  if (browser && os) return m(msg("{browser} on {os}", { browser, os }));
+  if (browser && os) return m(msg`${{ browser }} on ${{ os }}`);
   return browser ?? os ?? m(msg("A new device"));
 }
 
@@ -36,15 +36,7 @@ export function connectDeviceApprovalPrompts(input: {
       pairingLinkId: link.id,
       title: m(msg("Approve this device?")),
       message: m(
-        msg(
-          "{device} wants to connect to {environment} through {product}. It shows code {code}. Approve it only if that code matches.",
-          {
-            device: describeConnectDevice(device),
-            environment: input.environmentLabel,
-            product: "T3 Connect",
-            code: verificationCode,
-          },
-        ),
+        msg`${{ device: describeConnectDevice(device) }} wants to connect to ${{ environment: input.environmentLabel }} through ${{ product: "T3 Connect" }}. It shows code ${{ code: verificationCode }}. Approve it only if that code matches.`,
       ),
     }));
 }

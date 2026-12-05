@@ -76,9 +76,9 @@ function CheckoutWorktreeLayout({
   // A failed first read is not a project without commands.
   if (query.data === null && query.error !== null) {
     return (
-      <SettingsSection id="project-worktree-layout" title={gt("Worktree layout")}>
+      <SettingsSection id="project-worktree-layout" title={gt`Worktree layout`}>
         <SettingsRow
-          title={gt("Could not load the worktree layout commands")}
+          title={gt`Could not load the worktree layout commands`}
           description={query.error}
           control={
             <Button size="xs" variant="secondary" onClick={query.refresh}>
@@ -107,7 +107,7 @@ function CheckoutWorktreeLayout({
       const error = squashAtomCommandFailure(result);
       toastManager.add({
         type: "error",
-        title: approved ? gt("Could not approve the command") : gt("Could not revoke the approval"),
+        title: approved ? gt`Could not approve the command` : gt`Could not revoke the approval`,
         ...(error instanceof Error ? { description: error.message } : {}),
       });
     }
@@ -115,7 +115,7 @@ function CheckoutWorktreeLayout({
   };
 
   return (
-    <SettingsSection id="project-worktree-layout" title={gt("Worktree layout")}>
+    <SettingsSection id="project-worktree-layout" title={gt`Worktree layout`}>
       <p className="px-3 py-2.5 text-meta text-muted-foreground sm:px-4">
         {policyDenial ?? (
           <T>
@@ -126,7 +126,7 @@ function CheckoutWorktreeLayout({
         )}
         {showCheckout ? (
           <span className="mt-1 flex min-w-0 gap-2">
-            <span className="shrink-0">{member.environmentLabel ?? gt("Environment")}</span>
+            <span className="shrink-0">{member.environmentLabel ?? gt`Environment`}</span>
             <span className="min-w-0 truncate">{member.workspaceRoot}</span>
           </span>
         ) : null}
@@ -166,8 +166,8 @@ function CheckoutWorktreeLayout({
               }
               aria-label={
                 command.approved
-                  ? gt("Revoke approval of the {kind} command", { kind: command.kind })
-                  : gt("Approve the {kind} command", { kind: command.kind })
+                  ? gt`Revoke approval of the ${{ kind: command.kind }} command`
+                  : gt`Approve the ${{ kind: command.kind }} command`
               }
               onClick={() => void save(command, !command.approved)}
             >

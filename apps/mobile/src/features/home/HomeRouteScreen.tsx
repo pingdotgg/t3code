@@ -65,6 +65,7 @@ export function HomeRouteScreen() {
   const workspace = useWorkspaceTabControls();
   const threadsTab = useWorkspaceTabsSelector((state) => state.tabs.threads);
   const [localSearchQuery, setLocalSearchQuery] = useState("");
+  const [noticeClearance, setNoticeClearance] = useState(0);
   const searchQuery =
     Platform.OS === "android" ? primarySidebarSearchQuery : (threadsTab?.query ?? localSearchQuery);
   const setSearchQuery = (query: string) => {
@@ -166,13 +167,13 @@ export function HomeRouteScreen() {
     <AndroidHomeFabLayout onStartNewTask={startNewTask}>
       <>
         <WorkspaceListHeader
-          accessibilityLabel={gt("T3 Code, Threads")}
+          accessibilityLabel={gt`T3 Code, Threads`}
           onOpenEnvironments={() => openSettings(navigation, "SettingsEnvironments")}
           search={{
             value: searchQuery,
             onChangeText: setSearchQuery,
-            placeholder: gt("Search", { $context: "search field placeholder" }),
-            accessibilityLabel: gt("Search threads"),
+            placeholder: gt({ context: "search field placeholder" })`Search`,
+            accessibilityLabel: gt`Search threads`,
           }}
           filter={{
             customized: selectedEnvironmentId !== null || selectedProjectKey !== null,
@@ -235,8 +236,13 @@ export function HomeRouteScreen() {
           selectedProjectKey={selectedProjectKey}
           threads={threads}
           visible={visible}
+          noticeClearance={noticeClearance}
         />
-        <ThreadUndoNotice visible={visible} onOpenThread={selectThreadRoute} />
+        <ThreadUndoNotice
+          visible={visible}
+          onOpenThread={selectThreadRoute}
+          onClearanceChange={setNoticeClearance}
+        />
       </>
     </AndroidHomeFabLayout>
   );

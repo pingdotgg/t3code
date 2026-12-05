@@ -1,6 +1,6 @@
 import { Schema } from "effect";
 
-import { EnvironmentId, ThreadId, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import { EnvironmentId, NonBlankString, ThreadId, TrimmedNonEmptyString } from "./baseSchemas.ts";
 import {
   PREVIEW_VIEWPORT_MAX_AREA,
   PreviewRenderedViewportSize,
@@ -369,7 +369,7 @@ export type PreviewAutomationDragInput = typeof PreviewAutomationDragInput.Type;
 
 export const PreviewAutomationUploadInput = Schema.Struct({
   ...PreviewAutomationTabTargetFields,
-  paths: Schema.Array(TrimmedNonEmptyString).check(Schema.isMaxLength(20)),
+  paths: Schema.Array(Schema.String.check(Schema.isNonEmpty())).check(Schema.isMaxLength(20)),
   selector: Schema.optional(LegacySelector),
   locator: Schema.optional(Locator).annotate({
     description: "Set files on this <input type=file> instead of the open picker.",
@@ -406,7 +406,10 @@ export type PreviewAutomationTypeInput = typeof PreviewAutomationTypeInput.Type;
 
 export const PreviewAutomationPressInput = Schema.Struct({
   ...PreviewAutomationTabTargetFields,
-  key: Schema.String.check(Schema.isTrimmed()).check(Schema.isNonEmpty()),
+  key: Schema.Union([
+    Schema.Literal(" "),
+    Schema.String.check(Schema.isTrimmed()).check(Schema.isNonEmpty()),
+  ]),
   modifiers: Schema.optional(Schema.Array(Schema.Literals(["Alt", "Control", "Meta", "Shift"]))),
 });
 export type PreviewAutomationPressInput = typeof PreviewAutomationPressInput.Type;
@@ -486,7 +489,7 @@ export const PreviewAutomationWaitForInput = Schema.Struct({
   ...PreviewAutomationTabTargetFields,
   selector: Schema.optional(LegacySelector),
   locator: Schema.optional(Locator),
-  text: Schema.optional(TrimmedNonEmptyString).annotate({
+  text: Schema.optional(NonBlankString).annotate({
     description: "Case counts.",
   }),
   urlIncludes: Schema.optional(TrimmedNonEmptyString),

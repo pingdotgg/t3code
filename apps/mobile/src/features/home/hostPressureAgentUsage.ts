@@ -1,5 +1,5 @@
 import type { HostPressureAgent } from "@t3tools/contracts";
-import type { useGT } from "gt-react-native";
+import { part, plural, type useGT } from "gt-react-native";
 
 import { formatBytes } from "../../lib/formatBytes";
 
@@ -11,5 +11,11 @@ export function hostPressureAgentUsage(
 ): string {
   return rankedBy === "memory" || agent.cpuCores === null
     ? formatBytes(agent.memoryBytes)
-    : gt("{count, plural, one {{count} core} other {{count} cores}}", { count: agent.cpuCores });
+    : gt`${plural(
+        { count: agent.cpuCores },
+        {
+          one: part`${{ count: agent.cpuCores }} core`,
+          other: part`${{ count: agent.cpuCores }} cores`,
+        },
+      )}`;
 }

@@ -88,7 +88,7 @@ export function ThreadNow({
   /** Something that needs you elsewhere, such as a subagent's question. */
   readonly attention: ThreadNowItem | null;
   readonly work: ThreadNowItem | null;
-  readonly syncPhase: ThreadSyncPhase | null;
+  readonly syncPhase?: ThreadSyncPhase | null;
   readonly goal: ThreadNowItem | null;
 }): ReactNode {
   return (

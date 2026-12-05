@@ -52,7 +52,10 @@ type Strained = {
  * One pill however many machines are strained. It expands in place to explain and offer hide
  * options; swiping it away hides it until the problem clears.
  */
-export function HostPressurePill(props: { readonly onOpenThread: OpenThread }) {
+export function HostPressurePill(props: {
+  readonly onOpenThread: OpenThread;
+  readonly onCollapsedHeightChange: (height: number) => void;
+}) {
   const gt = useGT();
   const configs = useServerConfigs();
   const presentations = useAtomValue(environmentPresentations.presentationsAtom);
@@ -114,6 +117,7 @@ export function HostPressurePill(props: { readonly onOpenThread: OpenThread }) {
       onDismiss={() => hide(canHideUntilClear ? "untilClear" : "hour")}
       expanded={expanded}
       onExpandedChange={setExpanded}
+      onCollapsedHeightChange={props.onCollapsedHeightChange}
     >
       <Details
         strained={strained}
@@ -154,14 +158,14 @@ function Details(props: {
         )}
       </ScrollView>
       <AppText textRole="footnote" className="text-foreground-muted">
-        {gt("Dismiss notice")}
+        {gt`Dismiss notice`}
       </AppText>
       <View className="-mt-1 flex-row flex-wrap gap-x-5 gap-y-2">
         {props.canHideUntilClear ? (
-          <HideOption label={gt("Until it clears")} onPress={() => props.onHide("untilClear")} />
+          <HideOption label={gt`Until it clears`} onPress={() => props.onHide("untilClear")} />
         ) : null}
-        <HideOption label={gt("1 hour")} onPress={() => props.onHide("hour")} />
-        <HideOption label={gt("Tomorrow")} onPress={() => props.onHide("tomorrow")} />
+        <HideOption label={gt`1 hour`} onPress={() => props.onHide("hour")} />
+        <HideOption label={gt`Tomorrow`} onPress={() => props.onHide("tomorrow")} />
       </View>
     </View>
   );
@@ -191,14 +195,14 @@ const startsTitleGroup = (kinds: ReadonlyArray<HostPressureKind>, index: number)
 function machinesTitle(gt: GT, strained: ReadonlyArray<Strained>): string {
   const count = strained.length;
   const groups = new Set(strained.map((entry) => titleGroup(entry.kinds[0]!)));
-  if (groups.size > 1) return gt("{count} machines need attention", { count });
+  if (groups.size > 1) return gt`${{ count }} machines need attention`;
   switch ([...groups][0]!) {
     case "memory":
-      return gt("Memory is slowing agents on {count} machines", { count });
+      return gt`Memory is slowing agents on ${{ count }} machines`;
     case "disk":
-      return gt("{count} machines are almost out of disk space", { count });
+      return gt`${{ count }} machines are almost out of disk space`;
     default:
-      return gt("{count} machines are overloaded", { count });
+      return gt`${{ count }} machines are overloaded`;
   }
 }
 
@@ -206,15 +210,15 @@ function kindTitle(gt: GT, kind: HostPressureKind, name: string | null): string 
   switch (kind) {
     case "memory":
       return name === null
-        ? gt("Memory is slowing agents down")
-        : gt("Memory is slowing agents on {name}", { name });
+        ? gt`Memory is slowing agents down`
+        : gt`Memory is slowing agents on ${{ name }}`;
     case "disk":
       return name === null
-        ? gt("Almost out of disk space")
-        : gt("{name} is almost out of disk space", { name });
+        ? gt`Almost out of disk space`
+        : gt`${{ name }} is almost out of disk space`;
     case "cpu":
     case "io":
-      return name === null ? gt("Machine overloaded") : gt("{name} is overloaded", { name });
+      return name === null ? gt`Machine overloaded` : gt`${{ name }} is overloaded`;
   }
 }
 
@@ -222,20 +226,15 @@ function kindTitle(gt: GT, kind: HostPressureKind, name: string | null): string 
 function kindExplanation(gt: GT, kind: HostPressureKind, pressure: HostPressure | null): string {
   switch (kind) {
     case "memory":
-      return gt(
-        "Agents keep waiting while the system frees up memory, so they may stop responding. Stopping the largest agent helps the rest.",
-      );
+      return gt`Agents keep waiting while the system frees up memory, so they may stop responding. Stopping the largest agent helps the rest.`;
     case "disk":
       return pressure === null || pressure.diskFreeBytes === null
-        ? gt("Agents fail once the disk is full. Remove worktrees you no longer need.")
-        : gt(
-            "{free} left where T3 Code keeps its data and worktrees. Agents fail once it is full. Remove worktrees you no longer need.",
-            { free: formatBytes(pressure.diskFreeBytes) },
-          );
+        ? gt`Agents fail once the disk is full. Remove worktrees you no longer need.`
+        : gt`${{ free: formatBytes(pressure.diskFreeBytes) }} left where T3 Code keeps its data and worktrees. Agents fail once it is full. Remove worktrees you no longer need.`;
     case "cpu":
-      return gt("Work waits for a free CPU most of the time, so agents and builds run slowly.");
+      return gt`Work waits for a free CPU most of the time, so agents and builds run slowly.`;
     case "io":
-      return gt("Work waits on disk reads and writes most of the time, so agents run slowly.");
+      return gt`Work waits on disk reads and writes most of the time, so agents run slowly.`;
   }
 }
 
@@ -342,7 +341,7 @@ function HostPressureAgentRow(props: {
   const [stopping, setStopping] = useState(false);
   const name =
     thread?.title ??
-    (threadId === null ? gt("{agent} (shared)", { agent: props.agent.agent }) : props.agent.agent);
+    (threadId === null ? gt`${{ agent: props.agent.agent }} (shared)` : props.agent.agent);
   const usage = hostPressureAgentUsage(gt, props.agent, props.rankedBy);
   const forceStop = async (target: NonNullable<typeof threadId>, runId: RunId | null) => {
     setStopping(true);
@@ -352,7 +351,7 @@ function HostPressureAgentRow(props: {
     });
     setStopping(false);
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
-      Dialog.alert(gt("Could not force stop the agent"));
+      Dialog.alert(gt`Could not force stop the agent`);
     }
   };
   return (
@@ -377,7 +376,7 @@ function HostPressureAgentRow(props: {
       {threadId !== null && props.canForceStop && permitted ? (
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={gt("Force stop {name}", { name })}
+          accessibilityLabel={gt`Force stop ${{ name }}`}
           disabled={stopping}
           hitSlop={8}
           onPress={() => {
@@ -388,9 +387,9 @@ function HostPressureAgentRow(props: {
             const runId =
               latestRun !== null && latestRun.status !== "queued" ? latestRun.runId : null;
             Dialog.confirm({
-              title: gt("Force stop the agent?"),
-              message: gt("Force stop kills {name}''s processes and ends its turn.", { name }),
-              confirmText: gt("Force stop"),
+              title: gt`Force stop the agent?`,
+              message: gt`Force stop kills ${{ name }}'s processes and ends its turn.`,
+              confirmText: gt`Force stop`,
               destructive: true,
               onConfirm: () => void forceStop(threadId, runId),
             });
@@ -398,7 +397,7 @@ function HostPressureAgentRow(props: {
           className={`active:opacity-70 ${stopping ? "opacity-50" : ""}`}
         >
           <AppText textRole="footnote" className="font-t3-medium text-danger-foreground">
-            {stopping ? gt("Stopping...") : gt("Force stop")}
+            {stopping ? gt`Stopping...` : gt`Force stop`}
           </AppText>
         </Pressable>
       ) : null}

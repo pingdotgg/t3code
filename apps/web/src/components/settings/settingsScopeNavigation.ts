@@ -5,16 +5,17 @@ import { validateSettingsScopeSearch, type SettingsScopeSearch } from "./setting
 export function validateSettingsRouteSearch(
   raw: Record<string, unknown>,
 ): SettingsScopeSearch & { pane?: 1 | undefined } {
-  return {
-    ...validateSettingsScopeSearch(
-      typeof raw.environmentId === "string" &&
-        raw.machine === undefined &&
-        raw.project === undefined
-        ? { ...raw, machine: raw.environmentId }
-        : raw,
-    ),
-    ...(raw.pane === 1 || raw.pane === "1" ? { pane: 1 as const } : {}),
-  };
+  const scope = validateSettingsScopeSearch(raw);
+  const pane = raw.pane === 1 || raw.pane === "1" ? { pane: 1 as const } : {};
+  if (
+    typeof raw.environmentId === "string" &&
+    raw.environmentId.trim().length > 0 &&
+    scope.machine === undefined &&
+    scope.project === undefined
+  ) {
+    return { ...scope, machine: raw.environmentId, ...pane };
+  }
+  return { ...scope, ...pane };
 }
 
 const SCOPE_KEYS = [

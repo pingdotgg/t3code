@@ -21,10 +21,13 @@ import { useNewThreadHandler } from "~/hooks/useHandleNewThread";
 import { moveDraftToProject } from "~/lib/moveDraftToProject";
 import { useProjectPin } from "~/hooks/useProjectGroupUpdate";
 import { useScratchProject } from "~/hooks/useScratchProject";
+import { useClientSettings } from "~/hooks/useSettings";
 import { isTriagePrompt } from "@t3tools/shared/triagePrompt";
 import {
   groupIconFallbacks,
   pickableProjectGroups,
+  resolveProjectDisplayTitle,
+  selectProjectGroupingSettings,
 } from "@t3tools/client-runtime/state/project-grouping";
 import {
   buildSidebarProjectPickerEntries,
@@ -225,8 +228,8 @@ export function ProjectPickerRows({
                     size="icon-micro"
                     aria-label={
                       pinned
-                        ? gt("Unpin {name}", { name: group.displayName })
-                        : gt("Pin {name}", { name: group.displayName })
+                        ? gt`Unpin ${{ name: group.displayName }}`
+                        : gt`Pin ${{ name: group.displayName }}`
                     }
                     aria-pressed={pinned}
                     onClick={() => model.toggleProjectGroupPin(group)}
@@ -235,7 +238,7 @@ export function ProjectPickerRows({
               >
                 {pinned ? <PinOffIcon /> : <PinIcon />}
               </TooltipTrigger>
-              <TooltipPopup side="top">{pinned ? gt("Unpin") : gt("Pin")}</TooltipPopup>
+              <TooltipPopup side="top">{pinned ? gt`Unpin` : gt`Pin`}</TooltipPopup>
             </Tooltip>
           ) : null
         }
@@ -246,7 +249,7 @@ export function ProjectPickerRows({
     <>
       {model.pinnedEntries.length > 0 ? (
         <>
-          {groupLabels ? <DraftProjectGroupLabel>{gt("Pinned")}</DraftProjectGroupLabel> : null}
+          {groupLabels ? <DraftProjectGroupLabel>{gt`Pinned`}</DraftProjectGroupLabel> : null}
           {model.pinnedEntries.map(renderProjectRow)}
         </>
       ) : null}
@@ -254,7 +257,7 @@ export function ProjectPickerRows({
         <>
           {groupLabels ? (
             <DraftProjectGroupLabel>
-              {gt("Recent", { $context: "recently used projects" })}
+              {gt({ context: "recently used projects" })`Recent`}
             </DraftProjectGroupLabel>
           ) : null}
           {model.recentEntries.map(renderProjectRow)}
@@ -263,7 +266,7 @@ export function ProjectPickerRows({
       {model.menuEntries.length > 0 ? (
         <DraftProjectRow
           icon={<FoldersIcon className="size-4 shrink-0 text-muted-foreground" />}
-          label={gt("All projects…")}
+          label={gt`All projects…`}
           detail={String(model.menuEntries.length)}
           onSelect={onAllProjects ?? model.openAllProjects}
         />
@@ -275,8 +278,8 @@ export function ProjectPickerRows({
         <DraftProjectRow
           selected={scratchSelected}
           icon={<MessageSquareDashedIcon className="size-4 shrink-0 text-muted-foreground" />}
-          label={gt("No project")}
-          detail={concise ? "" : gt("Its own folder, no git")}
+          label={gt`No project`}
+          detail={concise ? "" : gt`Its own folder, no git`}
           shortcut={model.noProjectShortcut}
           onSelect={onNoProject}
           {...(onFocusNoProject ? { onFocus: onFocusNoProject } : {})}
@@ -284,8 +287,8 @@ export function ProjectPickerRows({
       ) : null}
       <DraftProjectRow
         icon={<FolderPlusIcon className="size-4 shrink-0 text-muted-foreground" />}
-        label={gt("Add project…")}
-        detail={concise ? "" : gt("Open a folder or clone a repository")}
+        label={gt`Add project…`}
+        detail={concise ? "" : gt`Open a folder or clone a repository`}
         onSelect={model.openAddProject}
       />
     </>
@@ -299,6 +302,7 @@ export function DraftHeroHeadline({
 }: DraftHeroHeadlineProps) {
   const gt = useGT();
   const model = useProjectPickerModel(activeProjectRef, draftId);
+  const projectGroupingSettings = useClientSettings(selectProjectGroupingSettings);
   const { projects, environments, activeProjectKey, scratchTargetEnvironmentId } = model;
   // A boolean, so typing in a draft does not re-render the hero.
   const isTriageDraftPrompt = useComposerDraftStore((store) =>
@@ -315,6 +319,9 @@ export function DraftHeroHeadline({
             project.environmentId === activeProjectRef.environmentId &&
             project.id === activeProjectRef.projectId,
         ) ?? null);
+  const resolvedProjectTitle = activeProject
+    ? resolveProjectDisplayTitle(activeProject, projects, projectGroupingSettings)
+    : activeProjectTitle;
   const isScratchDraft =
     activeProject !== null &&
     isScratchProject(activeProject, scratchWorkspaceRootFor(activeProject.environmentId));
@@ -361,12 +368,12 @@ export function DraftHeroHeadline({
 
   // The hero used to be a sentence; screen readers still get one.
   const headingLabel = isScratchDraft
-    ? gt("What should we work on?")
+    ? gt`What should we work on?`
     : hasResolvedProject
-      ? gt("What should we build in {project}?", { project: activeProjectTitle })
+      ? gt`What should we build in ${{ project: resolvedProjectTitle }}?`
       : model.canChooseProject
-        ? gt("Choose a project to start")
-        : gt("Add a project to start");
+        ? gt`Choose a project to start`
+        : gt`Add a project to start`;
 
   if (isScratchDraft && isTriageDraftPrompt) {
     const environment = environments.find(
@@ -385,7 +392,7 @@ export function DraftHeroHeadline({
       <h1 className="sr-only">{headingLabel}</h1>
       <div
         role="list"
-        aria-label={gt("Projects")}
+        aria-label={gt`Projects`}
         className="flex min-h-0 flex-col gap-0.5 overflow-y-auto"
       >
         <ProjectPickerRows

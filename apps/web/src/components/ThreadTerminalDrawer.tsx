@@ -430,14 +430,20 @@ export function terminalThemeFromApp(mountElement?: HTMLElement | null): Ghostty
   };
 }
 
-function terminalSelectionLineRange(position: { start: { y: number }; end: { y: number } }): {
+/** Rows of a selection that hold text, from `rowsText` (one line per row): blank rows dragged over add only newlines. */
+export function terminalSelectionLineRange(
+  startRow: number,
+  rowsText: string,
+): {
   lineStart: number;
   lineEnd: number;
 } {
-  const lineStart = position.start.y + 1;
+  const lines = rowsText.replace(/\r\n/g, "\n").split("\n");
+  const first = lines.findIndex((line) => line.length > 0);
+  const last = lines.findLastIndex((line) => line.length > 0);
   return {
-    lineStart,
-    lineEnd: Math.max(lineStart, position.end.y + 1),
+    lineStart: startRow + 1 + Math.max(0, first),
+    lineEnd: startRow + 1 + Math.max(0, last),
   };
 }
 
@@ -473,7 +479,7 @@ function terminalContextMenuItems(options: {
       disabled: !hasSelection,
     })),
     { id: "paste", label: m(msg("Paste")), ...(options.readOnly ? { disabled: true } : {}) },
-    { id: "select-all", label: m(msg("Select all", { $context: "select all terminal text" })) },
+    { id: "select-all", label: m(msg({ context: "select all terminal text" })`Select all`) },
     { id: "scroll-to-bottom", label: m(msg("Jump to latest")) },
   ];
 }
@@ -495,7 +501,7 @@ function writableSessionGeneration(
 
 export function shouldHandleTerminalExit(
   current: TerminalSessionState["status"],
-  synchronized: TerminalSessionState["status"],
+  synchronized: TerminalSessionState["status"] | null,
   alreadyHandled: boolean,
   version: number,
 ): boolean {
@@ -704,7 +710,8 @@ function TerminalSessionViewport({
     }
   });
   const outputCursorRef = useRef<TerminalOutputCursor>(INITIAL_TERMINAL_OUTPUT_CURSOR);
-  const synchronizedStatusRef = useRef<TerminalSessionState["status"]>("closed");
+  // Null until a surface sees its first session, so one already closed while loading still closes.
+  const synchronizedStatusRef = useRef<TerminalSessionState["status"] | null>(null);
   const synchronizeTerminalStatus = useEffectEvent(
     (terminal: GhosttyTerminalSurface, status: TerminalSessionState["status"], version: number) => {
       const synchronized = synchronizedStatusRef.current;
@@ -833,7 +840,7 @@ function TerminalSessionViewport({
       }
       outputCursorRef.current = initialOutput.cursor;
       if (latestSession.error !== null) writeSystemMessage(terminal, latestSession.error);
-      synchronizedStatusRef.current = "closed";
+      synchronizedStatusRef.current = null;
       synchronizeTerminalStatus(terminal, latestSession.status, latestSession.version);
       // Read and subscribe in one synchronous step so no output lands between them.
       let previousSession = latestSession;
@@ -886,7 +893,10 @@ function TerminalSessionViewport({
         if (!selectionPosition || normalizedText.length === 0) {
           return null;
         }
-        const { lineStart, lineEnd } = terminalSelectionLineRange(selectionPosition);
+        const { lineStart, lineEnd } = terminalSelectionLineRange(
+          selectionPosition.start.y,
+          activeTerminal.getSelectionRows(),
+        );
         return {
           clipboardText: selectionText,
           selection: {
@@ -1056,7 +1066,7 @@ function TerminalSessionViewport({
         };
         return writeInput(
           data,
-          async (chunk, framing) => {
+          async (chunk, framing, cancelled) => {
             if (terminalRef.current !== terminal) return "not-dispatched";
             const currentSession = appAtomRegistry.get(terminalSessionAtom);
             if (
@@ -1075,7 +1085,11 @@ function TerminalSessionViewport({
             if (result._tag === "Success") return true;
             const error = squashAtomCommandFailure(result);
             if (isTerminalProcessChanged(error)) return "not-dispatched";
-            if (terminalRef.current === terminal && !isAtomCommandInterrupted(result)) {
+            if (
+              terminalRef.current === terminal &&
+              !isAtomCommandInterrupted(result) &&
+              !cancelled?.()
+            ) {
               report(thrownErrorMessage(error, m) ?? fallbackError);
             }
             return false;
@@ -1135,7 +1149,7 @@ function TerminalSessionViewport({
 
       function handleBeforeKey(event: KeyboardEvent): boolean {
         const currentKeybindings = readKeybindings();
-        const options = { context: { terminalFocus: true, terminalOpen: true } };
+        const options = { context: { ...readThreadShortcutContext(), terminalFocus: true } };
         if (preventTerminalCloseShortcut(event, currentKeybindings)) {
           return false;
         }
@@ -1147,9 +1161,7 @@ function TerminalSessionViewport({
           isTerminalCycleShortcut(event, currentKeybindings, options) ||
           isDiffToggleShortcut(event, currentKeybindings, options) ||
           // Match Sidebar's context, or a key it will reject skips the shell.
-          isThreadNavigationShortcut(event, currentKeybindings, {
-            context: { ...readThreadShortcutContext(), terminalFocus: true },
-          })
+          isThreadNavigationShortcut(event, currentKeybindings, options)
         ) {
           return false;
         }
@@ -1297,9 +1309,7 @@ function TerminalSessionViewport({
         if (cancelled) return;
         const message =
           thrownErrorMessage(error, m) ?? m(msg("Unable to initialize libghostty-vt"));
-        mount.textContent = m(
-          msg("{message}. Close and reopen the terminal to retry.", { message }),
-        );
+        mount.textContent = m(msg`${{ message }}. Close and reopen the terminal to retry.`);
       });
 
     return () => {
@@ -1442,7 +1452,7 @@ function TerminalSplitPanes({
                 ? "border-t first:border-t-0"
                 : "border-l first:border-l-0"
             } ${terminalId === activeTerminalId ? "border-strong-foreground/30" : "border-border"}`}
-            onPointerDown={() => {
+            onPointerDownCapture={() => {
               if (terminalId !== activeTerminalId) {
                 onActiveTerminalChange(terminalId);
               }
@@ -1454,7 +1464,7 @@ function TerminalSplitPanes({
                 threadRef={threadRef}
                 threadId={threadId}
                 terminalId={terminalId}
-                terminalLabel={terminalLabelById.get(terminalId) ?? gt("Terminal")}
+                terminalLabel={terminalLabelById.get(terminalId) ?? gt`Terminal`}
                 cwd={terminalLaunchLocation.cwd}
                 {...(terminalLaunchLocation.worktreePath !== undefined
                   ? { worktreePath: terminalLaunchLocation.worktreePath }
@@ -1528,7 +1538,7 @@ function TerminalTabStrip({
         data-selected-tab={selected ? "" : undefined}
         className="flex shrink-0 items-center gap-1"
         role="tablist"
-        aria-label={gt("Terminals")}
+        aria-label={gt`Terminals`}
       >
         {children}
       </div>
@@ -1539,7 +1549,7 @@ function TerminalTabStrip({
       <div
         className="flex h-full w-max min-w-full items-center gap-1"
         role="tablist"
-        aria-label={gt("Terminals")}
+        aria-label={gt`Terminals`}
       >
         {children}
       </div>
@@ -1618,7 +1628,7 @@ export default function ThreadTerminalDrawer({
   const gt = useGT();
   const messages = useMessages();
   const canOperateTerminal = useEnvironmentScope(threadRef.environmentId, AuthTerminalOperateScope);
-  const terminalArea = workspaceAreaProps("terminal", 5, gt("Terminal"));
+  const terminalArea = workspaceAreaProps("terminal", 5, gt`Terminal`);
   const isPanel = mode === "panel";
   const fillsContainer = mode !== "drawer";
   const terminalOwner = mode === "panel" ? "right-panel" : "drawer";
@@ -1776,8 +1786,8 @@ export default function ThreadTerminalDrawer({
       ...(runtimeEnv ? { runtimeEnv } : {}),
     };
   const newTerminalActionLabel = newShortcutLabel
-    ? gt("New Terminal ({shortcut})", { shortcut: newShortcutLabel })
-    : gt("New Terminal");
+    ? gt`New Terminal (${{ shortcut: newShortcutLabel }})`
+    : gt`New Terminal`;
   const onNewTerminalAction = () => {
     if (!canOperateTerminal) return;
     onNewTerminal();
@@ -2065,7 +2075,7 @@ export default function ThreadTerminalDrawer({
                   const isActive = terminalId === resolvedActiveTerminalId;
                   // Split siblings of the active tab are on screen too.
                   const isOnScreen = isSplitView && groupIndex === resolvedActiveGroupIndex;
-                  const terminalLabel = terminalLabelById.get(terminalId) ?? gt("Terminal");
+                  const terminalLabel = terminalLabelById.get(terminalId) ?? gt`Terminal`;
                   const status = terminalStatusById?.get(terminalId) ?? "idle";
                   const statusLabel = terminalActivityStatusLabel(status, messages);
                   const tabTitle = terminalTabTitle(terminalId, terminalLabel, messages);
@@ -2073,24 +2083,21 @@ export default function ThreadTerminalDrawer({
                     terminalGroup.terminalIds.length < 2
                       ? null
                       : terminalGroup.splitDirection === "vertical"
-                        ? gt("Stacked", { $context: "terminals split vertically" })
-                        : gt("Side by side", { $context: "terminals split horizontally" });
+                        ? gt({ context: "terminals split vertically" })`Stacked`
+                        : gt({ context: "terminals split horizontally" })`Side by side`;
                   const tooltip = [
                     terminalLabel,
                     threadTitle,
                     terminalLaunchLocationsById?.get(terminalId)?.cwd ?? worktreePath ?? cwd,
-                    statusLabel ?? gt("Idle", { $context: "terminal status" }),
+                    statusLabel ?? gt({ context: "terminal status" })`Idle`,
                     splitLabel,
                   ]
                     .filter(Boolean)
                     .join("\n");
                   const closeTerminalLabel =
                     isActive && closeShortcutLabel
-                      ? gt("Close {terminal} ({shortcut})", {
-                          terminal: terminalLabel,
-                          shortcut: closeShortcutLabel,
-                        })
-                      : gt("Close {terminal}", { terminal: terminalLabel });
+                      ? gt`Close ${{ terminal: terminalLabel }} (${{ shortcut: closeShortcutLabel }})`
+                      : gt`Close ${{ terminal: terminalLabel }}`;
                   return (
                     <div
                       key={terminalId}
@@ -2117,8 +2124,12 @@ export default function ThreadTerminalDrawer({
                             }
                           : undefined
                       }
+                      onClick={(event) => {
+                        if (event.target === event.currentTarget)
+                          onActiveTerminalChange(terminalId);
+                      }}
                       className={cn(
-                        "group/tab flex h-7 shrink-0 items-center gap-1.75 rounded-control px-2.5 text-label",
+                        "group/tab flex h-7 shrink-0 cursor-pointer items-center gap-1.75 rounded-control px-2.5 text-label",
                         isActive
                           ? "text-strong-foreground"
                           : isOnScreen

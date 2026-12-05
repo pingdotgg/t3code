@@ -339,6 +339,7 @@ describe("closeLayoutTabByUser", () => {
       audible: false,
       controller: "agent" as const,
       favicon: null,
+      viewerSize: null,
     };
     appAtomRegistry.set(previewStateAtom(parentKey), {
       ...previewTesting.EMPTY_THREAD_PREVIEW_STATE,

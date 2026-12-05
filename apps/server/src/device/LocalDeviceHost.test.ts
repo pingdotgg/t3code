@@ -114,6 +114,7 @@ const agentFixture = Effect.fn("agentFixture")(function* (
                     Stream.make("  Local:   http://localhost:1/?token=hub-token\n"),
                   ),
                   exitCode: Effect.never,
+                  exitStatus: Effect.never,
                   isRunning: Effect.sync(() => hub.running),
                   kill: () => Effect.void,
                   stdin: Sink.drain,

@@ -321,16 +321,11 @@ function OverviewCloseHint() {
   const hint =
     focusPrefix !== null
       ? closeKey
-        ? gt(
-            "hjkl, arrows or {modifiers}arrows to move, Enter to open, {closeKey} or Esc to close",
-            { modifiers: focusPrefix, closeKey },
-          )
-        : gt("hjkl, arrows or {modifiers}arrows to move, Enter to open, Esc to close", {
-            modifiers: focusPrefix,
-          })
+        ? gt`hjkl, arrows or ${{ modifiers: focusPrefix }}arrows to move, Enter to open, ${{ closeKey }} or Esc to close`
+        : gt`hjkl, arrows or ${{ modifiers: focusPrefix }}arrows to move, Enter to open, Esc to close`
       : closeKey
-        ? gt("hjkl or arrows to move, Enter to open, {closeKey} or Esc to close", { closeKey })
-        : gt("hjkl or arrows to move, Enter to open, Esc to close");
+        ? gt`hjkl or arrows to move, Enter to open, ${{ closeKey }} or Esc to close`
+        : gt`hjkl or arrows to move, Enter to open, Esc to close`;
   return createPortal(
     <div
       // Its own row of window chrome (black chrome tokens too), above the stage,
@@ -1253,7 +1248,7 @@ export function OverviewStageOverlay({
     <div
       data-layout-overview=""
       role="dialog"
-      aria-label={gt("Workspaces overview")}
+      aria-label={gt`Workspaces overview`}
       // Zooming back in it still takes every press, so none reaches the panes under it.
       className="absolute inset-0"
     >

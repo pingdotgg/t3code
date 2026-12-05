@@ -1,8 +1,9 @@
 import { T, useGT } from "gt-react";
 import { CheckIcon, CopyIcon } from "lucide-react";
-import { useRef, type ComponentProps } from "react";
+import { useRef, useState, type ComponentProps } from "react";
 
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
+import { observeResize } from "../../lib/observeResize";
 import {
   serializeTableElementForChat,
   serializeTableElementToCsv,
@@ -30,6 +31,7 @@ const renderTablePng = (table: HTMLTableElement) =>
 export function MarkdownTable({ children, ...props }: ComponentProps<"table">) {
   const gt = useGT();
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const [hasHorizontalOverflow, setHasHorizontalOverflow] = useState(false);
   const {
     copyToClipboard,
     copyPngToClipboard,
@@ -39,7 +41,7 @@ export function MarkdownTable({ children, ...props }: ComponentProps<"table">) {
     onError: (cause, format) =>
       reportMarkdownActionFailure({ operation: "copy-table", format }, cause),
   });
-  const copyLabel = copied ? gt("Copied") : gt("Copy table");
+  const copyLabel = copied ? gt`Copied` : gt`Copy table`;
   // Insecure origins (plain http over a LAN or tailnet) have no async clipboard for images.
   const canCopyPng =
     typeof ClipboardItem !== "undefined" && typeof navigator.clipboard?.write === "function";
@@ -73,10 +75,32 @@ export function MarkdownTable({ children, ...props }: ComponentProps<"table">) {
   return (
     <div ref={containerRef} className="chat-markdown-table-container">
       <div
+        ref={(wrap) => {
+          const viewport = wrap?.querySelector<HTMLElement>('[data-slot="scroll-area-viewport"]');
+          const table = wrap?.querySelector<HTMLTableElement>("table");
+          if (!viewport || !table) return;
+          let viewportWidth: number | null = null;
+          let tableWidth: number | null = null;
+          return observeResize([viewport, table], (entries) => {
+            for (const entry of entries) {
+              if (entry.target === viewport) {
+                viewportWidth = entry.contentBoxSize?.[0]?.inlineSize ?? entry.contentRect.width;
+              } else if (entry.target === table) {
+                tableWidth = entry.borderBoxSize?.[0]?.inlineSize ?? entry.contentRect.width;
+              }
+            }
+            if (viewportWidth === null || tableWidth === null) return;
+            setHasHorizontalOverflow(tableWidth > viewportWidth + 0.5);
+          });
+        }}
         data-markdown-table
         className="overflow-hidden rounded-row-card surface-well shadow-none!"
       >
-        <ScrollArea chainVerticalScroll scrollFade className="w-full max-w-full">
+        <ScrollArea
+          chainVerticalScroll
+          scrollFade={hasHorizontalOverflow}
+          className="w-full max-w-full"
+        >
           <table {...props}>{children}</table>
         </ScrollArea>
       </div>

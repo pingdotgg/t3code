@@ -31,8 +31,8 @@ export function TimelineChildApprovalCard({
   return (
     <TimelineApprovalCard
       approval={approval}
-      title={gt("Approval needed from {title}", { title: entry.title })}
-      ariaLabel={gt("Approval from {title}", { title: entry.title })}
+      title={gt`Approval needed from ${{ title: entry.title }}`}
+      ariaLabel={gt`Approval from ${{ title: entry.title }}`}
       headerTrailing={
         onOpenThread ? (
           <InlineButton onClick={onOpenThread}>
@@ -58,7 +58,7 @@ export function TimelineChildApprovalCard({
         if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
           const failure = squashAtomCommandFailure(result);
           setError(
-            failure instanceof Error ? failure.message : gt("Failed to submit approval decision."),
+            failure instanceof Error ? failure.message : gt`Failed to submit approval decision.`,
           );
         }
         setResponding(false);

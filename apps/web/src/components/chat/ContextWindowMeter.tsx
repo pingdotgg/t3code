@@ -28,7 +28,7 @@ export function ContextWindowSegments({
       aria-valuemin={0}
       aria-valuemax={100}
       aria-valuenow={Math.round(percentage)}
-      aria-label={gt("Context window usage")}
+      aria-label={gt`Context window usage`}
     >
       <span
         className="flex h-full gap-px overflow-hidden"

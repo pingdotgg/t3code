@@ -9,7 +9,7 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 export function PullRequestPrivateMark({ className }: { className?: string }) {
   const gt = useGT();
-  const label = gt("Private");
+  const label = gt`Private`;
   return (
     <SharedTooltipTrigger
       render={<LockIcon role="img" aria-label={label} className={cn("shrink-0", className)} />}
@@ -24,7 +24,7 @@ export function PullRequestPrivateBadge() {
     <Badge size="lg" variant="outline">
       <span className="flex items-center gap-1 text-muted-foreground">
         <LockIcon className="size-3.5" />
-        {gt("Private")}
+        {gt`Private`}
       </span>
     </Badge>
   );

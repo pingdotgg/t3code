@@ -33,6 +33,15 @@ it("accepts any case in the scheme and base64 marker, and escapes in base64", as
   expect([...new Uint8Array(await png.arrayBuffer())]).toEqual(PNG_BYTES);
 });
 
+it("keeps a PNG whose data URL media type has trailing whitespace", async () => {
+  const src = `data:image/png ;base64,${btoa(String.fromCharCode(...PNG_BYTES))}`;
+
+  const png = await readMediaPng(src);
+
+  expect(png.type).toBe("image/png");
+  expect([...new Uint8Array(await png.arrayBuffer())]).toEqual(PNG_BYTES);
+});
+
 it("ignores the URL fragment when decoding a data URL", async () => {
   const src = `data:image/png;base64,${btoa(String.fromCharCode(...PNG_BYTES))}#preview`;
 

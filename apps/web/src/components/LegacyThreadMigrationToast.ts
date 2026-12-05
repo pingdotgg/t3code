@@ -1,4 +1,4 @@
-import { msg } from "gt-react";
+import { msg, plural, part } from "gt-react";
 import { HistoryIcon } from "lucide-react";
 import { createElement } from "react";
 
@@ -22,13 +22,13 @@ export function startLegacyThreadMigrationToast(): () => void {
           type: "loading",
           title: m(msg("Restoring your threads…")),
           description: m(
-            msg(
-              "{count, plural, one {Moving {total} thread from the old store. You can keep working.} other {Moving {total} threads from the old store. You can keep working.}}",
+            msg`${plural(
+              { count: migration.totalThreadCount },
               {
-                count: migration.totalThreadCount,
-                total: migration.totalThreadCount.toLocaleString(),
+                one: part`Moving ${{ total: migration.totalThreadCount.toLocaleString() }} thread from the old store. You can keep working.`,
+                other: part`Moving ${{ total: migration.totalThreadCount.toLocaleString() }} threads from the old store. You can keep working.`,
               },
-            ),
+            )}`,
           ),
           timeout: 0,
           data: {

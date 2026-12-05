@@ -49,8 +49,8 @@ function formatTimeUntil(ms: number, resolve: MessageResolver = m): string {
   const minutes = Math.max(1, Math.ceil(ms / 60_000));
   const hours = Math.floor(minutes / 60);
   return hours > 0
-    ? resolve(msg("in {hours}h {minutes}m", { hours, minutes: minutes % 60 }))
-    : resolve(msg("in {minutes}m", { minutes }));
+    ? resolve(msg`in ${{ hours }}h ${{ minutes: minutes % 60 }}m`)
+    : resolve(msg`in ${{ minutes }}m`);
 }
 
 /** Counts down to the reset. It re-renders once a minute, never per frame. */
@@ -61,7 +61,7 @@ function ResetCountdown({ resetAt }: { resetAt: string }) {
   const remainingMs = deadline - Date.parse(`${useNowMinute()}:00.000Z`);
   return !passed && remainingMs > 0
     ? formatTimeUntil(remainingMs, messages)
-    : messages(msg("now", { $context: "the usage limit resets now" }));
+    : messages(msg({ context: "the usage limit resets now" })`now`);
 }
 
 function parseEpochMs(isoDate: string | null): number | null {
@@ -133,9 +133,9 @@ export function usageLimitRecoveryBannerItem(
       <ResetCountdown resetAt={displayAt} />
     ) : formattedTime !== null ? (
       resetPassed ? (
-        resolve(msg("Reset {time}", { time: formattedTime }))
+        resolve(msg`Reset ${{ time: formattedTime }}`)
       ) : (
-        resolve(msg("Resets {time}", { time: formattedTime }))
+        resolve(msg`Resets ${{ time: formattedTime }}`)
       )
     ) : (
       resolve(msg("Reset time unavailable; retry manually"))
@@ -152,7 +152,7 @@ export function usageLimitRecoveryBannerItem(
       title:
         resumesUpcoming && displayAt
           ? resolve(
-              msg("Resumes {time}", {
+              msg`Resumes ${{
                 time: formatUpcomingTimestamp(
                   displayAt,
                   timestampFormat,
@@ -160,7 +160,7 @@ export function usageLimitRecoveryBannerItem(
                   undefined,
                   resolve,
                 ),
-              }),
+              }}`,
             )
           : resolve(msg("Usage limit reached")),
       description: resetDescription,
@@ -249,7 +249,7 @@ function RecoveryActions(props: RecoveryProps) {
           disabled={pending || (!snoozed && resetPassed)}
           onClick={() => void toggle("snooze")}
         >
-          {pending ? gt("Saving...") : snoozed ? gt("Wake now") : gt("Snooze until reset")}
+          {pending ? gt`Saving...` : snoozed ? gt`Wake now` : gt`Snooze until reset`}
         </Button>
       ) : null}
       <Button
@@ -259,12 +259,12 @@ function RecoveryActions(props: RecoveryProps) {
         onClick={() => void toggle("resume")}
       >
         {pending
-          ? gt("Saving...")
+          ? gt`Saving...`
           : scheduled
-            ? gt("Cancel auto-resume")
+            ? gt`Cancel auto-resume`
             : resetPassed
-              ? gt("Resume now")
-              : gt("Resume at reset")}
+              ? gt`Resume now`
+              : gt`Resume at reset`}
       </Button>
     </div>
   );

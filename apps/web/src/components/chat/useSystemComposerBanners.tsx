@@ -6,7 +6,7 @@ import { type EnvironmentId } from "@t3tools/contracts";
 import { type EnvironmentConnectionPresentation } from "@t3tools/client-runtime/connection";
 import { useAtomValue } from "@effect/atom-react";
 import { useState } from "react";
-import { useNavigate } from "@tanstack/react-router";
+import { useNavigate, useRouter } from "@tanstack/react-router";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -73,6 +73,7 @@ export function useSystemComposerBanners(input: SystemComposerBannersInput) {
   const gt = useGT();
   const messages = useMessages();
   const navigate = useNavigate();
+  const router = useRouter();
   const retryEnvironment = useAtomCommand(environmentCatalog.retryNow, { reportFailure: false });
   const setEnvironmentEnabled = useAtomCommand(environmentCatalog.setEnabled, {
     reportFailure: false,
@@ -120,6 +121,7 @@ export function useSystemComposerBanners(input: SystemComposerBannersInput) {
   const [disconnectingEnvironment, setDisconnectingEnvironment] = useState(false);
   const handleDisconnectActiveEnvironment = async (environmentId: EnvironmentId) => {
     setDisconnectingEnvironment(true);
+    const pathname = router.latestLocation.pathname;
     const result = await setEnvironmentEnabled({ environmentId, enabled: false });
     setDisconnectingEnvironment(false);
     if (result._tag === "Failure") {
@@ -135,6 +137,8 @@ export function useSystemComposerBanners(input: SystemComposerBannersInput) {
       }
       return;
     }
+    // The disconnect can outlast the user's stay on this thread; leave wherever they went since.
+    if (router.latestLocation.pathname !== pathname) return;
     void navigate({ to: "/", replace: true });
   };
   const handleDisconnectActiveEnvironmentStable = useStableCallback(
@@ -148,8 +152,8 @@ export function useSystemComposerBanners(input: SystemComposerBannersInput) {
       : null;
   const versionMismatchServerLabel =
     versionMismatchServerName !== null
-      ? gt("{environment} server", { environment: versionMismatchServerName })
-      : gt("server", { $context: "noun, the T3 Code server" });
+      ? gt`${{ environment: versionMismatchServerName }} server`
+      : gt({ context: "noun, the T3 Code server" })`server`;
   const serverUpdateEnvironmentId = activeThreadEnvironmentId;
   const versionMismatchSelfUpdate = resolveServerSelfUpdateCapability(serverConfig);
   const versionMismatchInstallation = serverConfig?.environment.capabilities.serverInstallation;
@@ -173,7 +177,7 @@ export function useSystemComposerBanners(input: SystemComposerBannersInput) {
           size="xs"
           variant="ghost-muted"
           disabled={disconnectingEnvironment}
-          title={gt("Hide this server's threads. Switch it on again in Environments.")}
+          title={gt`Hide this server's threads. Switch it on again in Environments.`}
           onClick={() =>
             void handleDisconnectActiveEnvironmentStable(
               activeEnvironmentUnavailableState.environmentId,
@@ -203,16 +207,10 @@ export function useSystemComposerBanners(input: SystemComposerBannersInput) {
         group: "environment",
         icon: <WifiOffIcon />,
         title: awaitingApproval
-          ? gt("{environment} is waiting to approve this device", {
-              environment: activeEnvironmentUnavailableState.label,
-            })
+          ? gt`${{ environment: activeEnvironmentUnavailableState.label }} is waiting to approve this device`
           : environmentReconnecting
-            ? gt("{environment} is reconnecting", {
-                environment: activeEnvironmentUnavailableState.label,
-              })
-            : gt("{environment} is offline", {
-                environment: activeEnvironmentUnavailableState.label,
-              }),
+            ? gt`${{ environment: activeEnvironmentUnavailableState.label }} is reconnecting`
+            : gt`${{ environment: activeEnvironmentUnavailableState.label }} is offline`,
         description: awaitingApproval ? (
           (unavailableConnection.error ?? undefined)
         ) : environmentReconnecting && typeof unavailableConnection.retryAt === "number" ? (
@@ -239,7 +237,7 @@ export function useSystemComposerBanners(input: SystemComposerBannersInput) {
                   )
                 }
               >
-                {environmentReconnecting ? gt("Retry now") : gt("Reconnect")}
+                {environmentReconnecting ? gt`Retry now` : gt`Reconnect`}
               </Button>
             ) : null}
             <Button
@@ -247,7 +245,7 @@ export function useSystemComposerBanners(input: SystemComposerBannersInput) {
               variant="ghost-muted"
               onClick={() => void navigate({ to: "/settings/connections" })}
             >
-              {gt("Connections")}
+              {gt`Connections`}
             </Button>
             {disconnectAction}
           </>
@@ -270,11 +268,9 @@ export function useSystemComposerBanners(input: SystemComposerBannersInput) {
         icon: <ComposerServerUpdateIcon status={serverUpdateState.status} />,
         title: updateFailed
           ? versionMismatchServerName !== null
-            ? gt("{environment} server update failed", {
-                environment: versionMismatchServerName,
-              })
-            : gt("Server update failed")
-          : gt("Updating"),
+            ? gt`${{ environment: versionMismatchServerName }} server update failed`
+            : gt`Server update failed`
+          : gt`Updating`,
         description:
           serverUpdateState.status === "failed" ? (
             serverUpdateState.message
@@ -283,11 +279,8 @@ export function useSystemComposerBanners(input: SystemComposerBannersInput) {
               <span>{serverUpdateStageLabel(serverUpdateState.stage, messages)}</span>
               <span>
                 {versionMismatchServerName !== null
-                  ? gt("{environment} server to {version}", {
-                      environment: versionMismatchServerName,
-                      version: serverUpdateState.targetVersion,
-                    })
-                  : gt("Server to {version}", { version: serverUpdateState.targetVersion })}
+                  ? gt`${{ environment: versionMismatchServerName }} server to ${{ version: serverUpdateState.targetVersion }}`
+                  : gt`Server to ${{ version: serverUpdateState.targetVersion }}`}
               </span>
             </span>
           ),
@@ -303,13 +296,13 @@ export function useSystemComposerBanners(input: SystemComposerBannersInput) {
             installation={versionMismatchInstallation}
             desktopAppUpdate={versionMismatchDesktopAppUpdate}
             targetVersion={versionMismatch.clientVersion}
-            label={gt("Retry", { $context: "verb, retries the server update" })}
+            label={gt({ context: "verb, retries the server update" })`Retry`}
             variant="ghost-muted"
           />
         ),
         ...(updateFailed
           ? {
-              dismissLabel: gt("Dismiss update notice"),
+              dismissLabel: gt`Dismiss update notice`,
               onDismiss: () => {
                 dismissServerUpdateFailure(serverUpdateState);
                 setDismissedServerUpdateState(serverUpdateState);
@@ -331,8 +324,7 @@ function RetryCountdown({ retryAt }: { readonly retryAt: number }) {
     const update = () => {
       const now = Date.now();
       const seconds = Math.ceil((retryAt - now) / 1000);
-      element.textContent =
-        seconds > 0 ? gt("Trying again in {seconds}s", { seconds }) : gt("Trying again");
+      element.textContent = seconds > 0 ? gt`Trying again in ${{ seconds }}s` : gt`Trying again`;
       return now < retryAt;
     };
     if (!update()) return;
@@ -343,7 +335,7 @@ function RetryCountdown({ retryAt }: { readonly retryAt: number }) {
   };
   return (
     <span ref={attachText} className="tabular-nums">
-      {gt("Trying again")}
+      {gt`Trying again`}
     </span>
   );
 }

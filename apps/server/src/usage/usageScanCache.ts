@@ -78,6 +78,7 @@ interface SerializedFile {
   readonly t: readonly SerializedRecord[];
   readonly mr: number;
   readonly mt?: readonly number[];
+  readonly fi?: string;
   readonly o: number;
   readonly gl: number;
   readonly gh: number;
@@ -147,6 +148,7 @@ function serializeFile(entry: CachedFile, tables: InternTables): SerializedFile 
     t: entry.tailRecords.map(serializeRecord),
     mr: entry.malformedRecords.length,
     ...(entry.malformedRecords.length === 0 ? {} : { mt: entry.malformedRecords }),
+    ...(entry.position.fileId === undefined ? {} : { fi: entry.position.fileId }),
     o: entry.position.resumeOffset,
     gl: entry.position.guardLength,
     gh: entry.position.guardHash,
@@ -365,6 +367,7 @@ export function decodeScanCache(
       malformedRecords: malformedRecords ?? [],
       position: resumable
         ? {
+            ...(typeof entry.fi === "string" ? { fileId: entry.fi } : {}),
             resumeOffset: entry.o,
             guardLength: entry.gl,
             guardHash: entry.gh,

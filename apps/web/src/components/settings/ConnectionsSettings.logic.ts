@@ -113,7 +113,7 @@ export function resolveLocalVersionStatusLabel(
   if (!state) return resolve(msg("Up to date"));
   if (state.status === "downloading") {
     return state.availableVersion
-      ? resolve(msg("Downloading update {version}", { version: state.availableVersion }))
+      ? resolve(msg`Downloading update ${{ version: state.availableVersion }}`)
       : resolve(msg("Downloading update"));
   }
   const action = resolveDesktopUpdateButtonAction(state);
@@ -124,12 +124,12 @@ export function resolveLocalVersionStatusLabel(
   ) {
     const version = getDesktopUpdateDownloadedVersion(state);
     return version
-      ? resolve(msg("Update {version} downloaded", { version }))
+      ? resolve(msg`Update ${{ version }} downloaded`)
       : resolve(msg("Update downloaded"));
   }
   if (action === "download") {
     return state.availableVersion
-      ? resolve(msg("Update {version} available", { version: state.availableVersion }))
+      ? resolve(msg`Update ${{ version: state.availableVersion }} available`)
       : resolve(msg("Update available"));
   }
   return resolve(msg("Up to date"));

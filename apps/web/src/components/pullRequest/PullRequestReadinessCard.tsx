@@ -14,7 +14,7 @@ import type {
   PullRequestUpdateMethod,
   ScopedThreadRef,
 } from "@t3tools/contracts";
-import { msg, T, useGT, useMessages } from "gt-react";
+import { msg, T, useGT, useMessages, plural, part } from "gt-react";
 import {
   ChevronDownIcon,
   ChevronRightIcon,
@@ -51,6 +51,7 @@ import {
   pullRequestReviewOutcomeRingClassName,
   pullRequestReviewOutcomeStaleLabel,
 } from "./pullRequestPresentation";
+import { openSummaryParts } from "./PullRequestQuietEntries";
 import { PullRequestReviewerPicker } from "./PullRequestReviewerPicker";
 
 /** One reviewer, however a host happens to have cased their login this time. */
@@ -66,24 +67,20 @@ function checkDuration(check: PullRequestCheck, resolve: MessageResolver): strin
   );
   if (!Number.isFinite(seconds) || seconds < 0) return null;
   if (seconds < 60) {
-    return resolve(msg("{seconds}s", { seconds, $context: "elapsed time, seconds" }));
+    return resolve(msg({ context: "elapsed time, seconds" })`${{ seconds }}s`);
   }
   const minutes = Math.floor(seconds / 60);
   if (minutes < 60) {
     return resolve(
-      msg("{minutes}m {seconds}s", {
-        minutes,
-        seconds: seconds % 60,
-        $context: "elapsed time, minutes and seconds",
-      }),
+      msg({
+        context: "elapsed time, minutes and seconds",
+      })`${{ minutes }}m ${{ seconds: seconds % 60 }}s`,
     );
   }
   return resolve(
-    msg("{hours}h {minutes}m", {
-      hours: Math.floor(minutes / 60),
-      minutes: minutes % 60,
-      $context: "elapsed time, hours and minutes",
-    }),
+    msg({
+      context: "elapsed time, hours and minutes",
+    })`${{ hours: Math.floor(minutes / 60) }}h ${{ minutes: minutes % 60 }}m`,
   );
 }
 
@@ -93,15 +90,24 @@ function ReadinessRow({
   meta,
   children,
   revealUrl,
+  openKey,
 }: {
   revealUrl?: string | undefined;
+  /** Keeps the row's open state per pull request across Summary remounts. */
+  openKey: string;
   icon: ReactNode;
   label: ReactNode;
   meta?: ReactNode;
   children: ReactNode;
 }) {
   const gt = useGT();
-  const [open, setOpen] = useState(revealUrl !== undefined);
+  const [open, setOpenState] = useState(
+    () => revealUrl !== undefined || (openSummaryParts.get(openKey) ?? false),
+  );
+  const setOpen = (next: boolean) => {
+    openSummaryParts.set(openKey, next, 8 + openKey.length * 2);
+    setOpenState(next);
+  };
   const [seenRevealUrl, setSeenRevealUrl] = useState(revealUrl);
   if (revealUrl !== seenRevealUrl) {
     setSeenRevealUrl(revealUrl);
@@ -113,7 +119,7 @@ function ReadinessRow({
       onOpenChange={setOpen}
       data-pull-request-summary-section="checks"
       aria-label={
-        revealUrl !== undefined ? gt("Checks", { $context: "CI checks section" }) : undefined
+        revealUrl !== undefined ? gt({ context: "CI checks section" })`Checks` : undefined
       }
     >
       <CollapsibleTrigger render={<ContentButton variant="panel-row" />}>
@@ -212,10 +218,12 @@ export function PullRequestReadinessCard({
   const gt = useGT();
   const messages = useMessages();
   const openLink = useOpenLink(threadRef);
+  // The Summary's own sections key their open state the same way.
+  const viewKey = `${environmentId}:${detail.url}`;
   const openCheck = (url: string) => {
     void openLink(url).catch((error: unknown) => {
       console.error(error);
-      toastManager.add({ type: "error", title: gt("Unable to open check details") });
+      toastManager.add({ type: "error", title: gt`Unable to open check details` });
     });
   };
 
@@ -282,63 +290,70 @@ export function PullRequestReadinessCard({
         ? ("approved" as const)
         : null;
   const reviewLabel = activityPending
-    ? gt("Reading reviews")
+    ? gt`Reading reviews`
     : changesRequested.length > 0
-      ? gt(
-          "{more, plural, =0 {Changes requested by {first}} other {Changes requested by {first} and {more} more}}",
-          names(changesRequested),
-        )
+      ? gt`${plural(
+          { more: names(changesRequested).more },
+          {
+            "=0": part`Changes requested by ${{ first: names(changesRequested).first }}`,
+            other: part`Changes requested by ${{ first: names(changesRequested).first }} and ${{ more: names(changesRequested).more }} more`,
+          },
+        )}`
       : approved.length > 0
-        ? gt(
-            "{more, plural, =0 {Approved by {first}} other {Approved by {first} and {more} more}}",
-            names(approved),
-          )
+        ? gt`${plural(
+            { more: names(approved).more },
+            {
+              "=0": part`Approved by ${{ first: names(approved).first }}`,
+              other: part`Approved by ${{ first: names(approved).first }} and ${{ more: names(approved).more }} more`,
+            },
+          )}`
         : reviewerEntries.length > 0
-          ? gt("Waiting on reviews")
-          : gt("No reviews yet");
+          ? gt`Waiting on reviews`
+          : gt`No reviews yet`;
   const reviewMeta =
     activityPending || reviewerEntries.length === 0
       ? null
-      : gt("{approved} of {total} approved", {
-          approved: approved.length,
-          total: reviewerEntries.length,
-        });
+      : gt`${{ approved: approved.length }} of ${{ total: reviewerEntries.length }} approved`;
 
   // Conflicts: only an open pull request has a merge to be in the way of.
   const open = detail.state === "open";
   const conflicting = open && detail.mergeability === "conflicting";
   const baseBranch = detail.baseBranch;
   const conflictsLabel = conflicting
-    ? gt("Conflicts with {baseBranch}", { baseBranch })
+    ? gt`Conflicts with ${{ baseBranch }}`
     : detail.mergeability === "unknown"
-      ? gt("Checking for conflicts with {baseBranch}", { baseBranch })
+      ? gt`Checking for conflicts with ${{ baseBranch }}`
       : freshness
         ? freshness.behindBy === null
-          ? gt("Behind {baseBranch}", { baseBranch })
-          : gt(
-              "{count, plural, one {{formatted} commit behind {baseBranch}} other {{formatted} commits behind {baseBranch}}}",
+          ? gt`Behind ${{ baseBranch }}`
+          : gt`${plural(
+              { count: freshness.behindBy },
               {
-                count: freshness.behindBy,
-                formatted: freshness.behindBy.toLocaleString(),
-                baseBranch,
+                one: part`${{ formatted: freshness.behindBy.toLocaleString() }} commit behind ${{ baseBranch }}`,
+                other: part`${{ formatted: freshness.behindBy.toLocaleString() }} commits behind ${{ baseBranch }}`,
               },
-            )
-        : gt("No conflicts with {baseBranch}", { baseBranch });
+            )}`
+        : gt`No conflicts with ${{ baseBranch }}`;
   const commitCount = activityPending
     ? null
-    : gt("{count, plural, one {{formatted} commit} other {{formatted} commits}}", {
-        count: detail.commits.length,
-        formatted: detail.commits.length.toLocaleString(),
-      });
+    : gt`${plural(
+        { count: detail.commits.length },
+        {
+          one: part`${{ formatted: detail.commits.length.toLocaleString() }} commit`,
+          other: part`${{ formatted: detail.commits.length.toLocaleString() }} commits`,
+        },
+      )}`;
   const conflictsMeta =
     !conflicting && freshness
-      ? gt("no conflicts", { $context: "readiness row meta, the branch merges cleanly" })
+      ? gt({ context: "readiness row meta, the branch merges cleanly" })`no conflicts`
       : commitCount;
 
   return (
     <div className="surface-panel min-w-0 overflow-hidden rounded-xl">
       <div>
         <ReadinessRow
+          key={`${viewKey}:checks`}
+          openKey={`${viewKey}:checks`}
           revealUrl={parsePullRequestAnchor(revealUrl)?.kind === "checks" ? revealUrl : undefined}
           icon={checksIcon}
           label={
@@ -346,17 +361,15 @@ export function PullRequestReadinessCard({
               ? checksPresentation.label
               : // Skipped and neutral runs count as passed here, as they do in the meta count.
                 checksState === "passing"
-                ? gt("All checks passed")
+                ? gt`All checks passed`
                 : checksSummary
           }
           meta={
             checksStale || detail.checks.length === 0
               ? null
-              : gt("{passed} of {total}", {
-                  passed: passed.toLocaleString(),
-                  total: detail.checks.length.toLocaleString(),
-                  $context: "checks that passed out of all checks",
-                })
+              : gt({
+                  context: "checks that passed out of all checks",
+                })`${{ passed: passed.toLocaleString() }} of ${{ total: detail.checks.length.toLocaleString() }}`
           }
         >
           {canApproveWorkflows ? (
@@ -370,22 +383,22 @@ export function PullRequestReadinessCard({
             >
               <PlayIcon aria-hidden className="size-3.5" />
               {approvingWorkflows
-                ? gt("Approving...")
+                ? gt`Approving...`
                 : approveWorkflowsArmed
-                  ? gt("Confirm approve?")
-                  : gt("Approve workflows to run")}
+                  ? gt`Confirm approve?`
+                  : gt`Approve workflows to run`}
             </Button>
           ) : null}
           {checksStale ? (
             <div className="flex items-center gap-2 px-1.5 py-1.5 text-meta leading-5 text-muted-foreground">
-              <span>{gt("Check details are out of date.")}</span>
+              <span>{gt`Check details are out of date.`}</span>
               <Button size="xs" variant="ghost" onClick={onRefreshChecks}>
-                {gt("Refresh")}
+                {gt`Refresh`}
               </Button>
             </div>
           ) : detail.checks.length === 0 ? (
             <p className="px-1.5 py-1.5 text-meta leading-5 text-muted-foreground">
-              {gt("No checks reported.")}
+              {gt`No checks reported.`}
             </p>
           ) : (
             detail.checks.map((check, index) => {
@@ -429,7 +442,7 @@ export function PullRequestReadinessCard({
                     >
                       <HammerIcon className="size-3" />
                       {pendingFinding === pullRequestFindingKey(finding)
-                        ? gt("Preparing...")
+                        ? gt`Preparing...`
                         : fixCheckLabel}
                     </Button>
                   ) : null}
@@ -440,6 +453,8 @@ export function PullRequestReadinessCard({
         </ReadinessRow>
 
         <ReadinessRow
+          key={`${viewKey}:reviews`}
+          openKey={`${viewKey}:reviews`}
           icon={
             activityPending ? (
               <PullRequestCheckStatusIcon status="neutral" />
@@ -463,7 +478,7 @@ export function PullRequestReadinessCard({
                   ? entry.stale
                     ? pullRequestReviewOutcomeStaleLabel(entry.outcome, messages)
                     : pullRequestReviewOutcomeLabel(entry.outcome, messages)
-                  : gt("Pending", { $context: "reviewer has not reviewed yet" });
+                  : gt({ context: "reviewer has not reviewed yet" })`Pending`;
                 return (
                   <Tooltip key={entry.key}>
                     <TooltipTrigger
@@ -522,6 +537,8 @@ export function PullRequestReadinessCard({
 
         {open ? (
           <ReadinessRow
+            key={`${viewKey}:conflicts`}
+            openKey={`${viewKey}:conflicts`}
             icon={
               conflicting ? (
                 <PullRequestGlyph.conflicting
@@ -544,12 +561,12 @@ export function PullRequestReadinessCard({
           >
             {conflicting ? (
               <div className="flex flex-wrap items-center gap-2 px-1.5 py-1.5 text-meta leading-5 text-muted-foreground">
-                <span>{gt("These changes conflict with {baseBranch}.", { baseBranch })}</span>
+                <span>{gt`These changes conflict with ${{ baseBranch }}.`}</span>
                 {resolveConflicts}
               </div>
             ) : freshness ? (
               <div className="px-1.5 py-1.5 text-meta leading-5 text-muted-foreground">
-                <p>{gt("Changes can be cleanly merged.")}</p>
+                <p>{gt`Changes can be cleanly merged.`}</p>
                 {freshness.methods.length > 0 ? (
                   <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
                     {freshness.methods.map((method) => (
@@ -561,7 +578,7 @@ export function PullRequestReadinessCard({
                         onClick={() => onUpdateBranch(method)}
                       >
                         <PullRequestGlyph.merged aria-hidden className="size-3" />
-                        {method === "rebase" ? gt("Update with rebase") : gt("Update branch")}
+                        {method === "rebase" ? gt`Update with rebase` : gt`Update branch`}
                       </Button>
                     ))}
                   </div>
@@ -570,8 +587,8 @@ export function PullRequestReadinessCard({
             ) : (
               <p className="px-1.5 py-1.5 text-meta leading-5 text-muted-foreground">
                 {detail.mergeability === "unknown"
-                  ? gt("The host is still working out whether this merges cleanly.")
-                  : gt("Changes can be cleanly merged.")}
+                  ? gt`The host is still working out whether this merges cleanly.`
+                  : gt`Changes can be cleanly merged.`}
               </p>
             )}
           </ReadinessRow>
@@ -589,7 +606,7 @@ export function PullRequestReadinessCard({
                       <Button
                         size="icon-sm"
                         variant={primaryMenuVariant}
-                        aria-label={gt("More merge actions")}
+                        aria-label={gt`More merge actions`}
                       />
                     }
                   >

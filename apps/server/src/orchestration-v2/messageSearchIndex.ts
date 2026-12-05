@@ -1,5 +1,6 @@
 import { assistantCitationsToPlainText } from "@t3tools/shared/assistantCitations";
 import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "@t3tools/shared/composerContextReferences";
+import { INDEX_DROPPED_ACCENTS } from "@t3tools/shared/paletteSearch";
 import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/sql/SqlClient";
 
@@ -56,7 +57,7 @@ const readableText = (row: string) =>
 // may hold balanced brackets, an address balanced or escaped parentheses, or spaces inside <...>
 // (as file citations and image embeds write it), and either address may carry a "title".
 export const MARKDOWN_LINK =
-  /(!?\[)((?:[^[\]\n]|\[[^[\]\n]*\])*)(\]\((?:<(?:\\.|[^<>\\\n])*>|(?:\\\S|[^()\s\\]|\([^()\s]*\))*)(?:[ \t]+(?:"[^"\n]*"|'[^'\n]*'))?[ \t]*\))/g;
+  /(!?\[)((?:[^[\]\n]|\[[^[\]\n]*\])*)(\]\((?:<(?:\\.|[^<>\\\n])*>|(?:\\\S|[^()\s\\]|\([^()\s]*\))*)(?:[ \t]+(?:"[^"\n]*"|'[^'\n]*'|\((?:\\.|[^()\\\n])*\)))?[ \t]*\))/g;
 
 /**
  * What search_text holds for a message: its text as it reads, a quote's
@@ -82,8 +83,23 @@ export const messageSearchText = (sql: SqlClient.SqlClient) =>
   sql.literal(readableText("messages"));
 
 /** What the index stores for a message, so a scan matches the folded query as the index does. */
-export const foldedMessageSearchText = (sql: SqlClient.SqlClient, row = "messages") =>
+const foldedMessageSearchText = (sql: SqlClient.SqlClient, row = "messages") =>
   sql.literal(foldApostrophes(readableText(row)));
+
+/**
+ * The folded text without the separate accents the index drops, so a scan's substring
+ * filters read "resume" in "re\u0301sume\u0301" as the index does.
+ */
+export const unaccentedMessageSearchText = (sql: SqlClient.SqlClient) => {
+  const text = foldApostrophes(readableText("messages"));
+  const stripped = Array.from(INDEX_DROPPED_ACCENTS).reduce(
+    (inner, accent) => `replace(${inner}, '${accent}', '')`,
+    text,
+  );
+  return sql.literal(
+    `CASE WHEN ${text} GLOB '*[${INDEX_DROPPED_ACCENTS}]*' THEN ${stripped} ELSE ${text} END`,
+  );
+};
 
 /**
  * A message's stored text with apostrophes folded, what the index held before

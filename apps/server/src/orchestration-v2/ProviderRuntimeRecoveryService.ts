@@ -289,35 +289,36 @@ export const make = Effect.gen(function* () {
       const pendingRequests = projection.runtimeRequests.filter(
         (request) => request.status === "pending",
       );
+      const questionItems = new Map(
+        (projection.turnItems ?? []).flatMap((item) =>
+          item.type === "user_input_request" ? [[item.requestId, item] as const] : [],
+        ),
+      );
       // The lost provider callback cannot resume; persisted questions can be
       // answered by a new user message in threads that accept messages.
-      const questions = pendingRequests.filter(
-        (request) =>
+      const questions = pendingRequests.filter((request) => {
+        const item = questionItems.get(request.id);
+        return (
           request.kind === "user_input" &&
           request.responseCapability.type === "live" &&
-          projection.turnItems.some(
-            (item) =>
-              item.type === "user_input_request" &&
-              item.requestId === request.id &&
-              item.nodeId === request.nodeId &&
-              item.questions.length > 0 &&
-              item.questions.every((question) => question.question.trim().length > 0),
-          ) &&
-          !isProviderNativeSubagentThread(projection.thread),
-      );
+          item?.nodeId === request.nodeId &&
+          item.questions.length > 0 &&
+          item.questions.every((question) => question.question.trim().length > 0) &&
+          !isProviderNativeSubagentThread(projection.thread)
+        );
+      });
       const recoveredRequestIds = new Set(questions.map((request) => request.id));
-      const messageRequestNodeIds = new Set(
-        pendingRequests
-          .filter(
-            (request) =>
-              request.responseCapability.type === "message" || recoveredRequestIds.has(request.id),
-          )
-          .map((request) => request.nodeId),
-      );
-      const requests = pendingRequests.filter(
+      // An orphaned message-mode question has no card to answer or dismiss.
+      const messageRequests = pendingRequests.filter(
         (request) =>
-          request.responseCapability.type !== "message" && !recoveredRequestIds.has(request.id),
+          recoveredRequestIds.has(request.id) ||
+          (request.responseCapability.type === "message" &&
+            (request.kind !== "user_input" ||
+              questionItems.get(request.id)?.nodeId === request.nodeId)),
       );
+      const messageRequestIds = new Set(messageRequests.map((request) => request.id));
+      const messageRequestNodeIds = new Set(messageRequests.map((request) => request.nodeId));
+      const requests = pendingRequests.filter((request) => !messageRequestIds.has(request.id));
       // Delegated task rows, items and nodes stay open: the child settles them.
       const delegatedTaskNodeIds = new Set<string>([
         ...(projection.subagents ?? []).filter(isAppOwnedDelegation).map((subagent) => subagent.id),

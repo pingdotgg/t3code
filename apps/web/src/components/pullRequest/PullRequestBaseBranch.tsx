@@ -1,8 +1,9 @@
 import { mergeProps } from "@base-ui/react/merge-props";
 import { useRender } from "@base-ui/react/use-render";
 import { type PullRequestUpdateMethod } from "@t3tools/contracts";
-import { T, useGT } from "gt-react";
+import { T, useGT, plural, part } from "gt-react";
 import { TriangleAlertIcon } from "lucide-react";
+import { useState } from "react";
 
 import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { cn } from "~/lib/utils";
@@ -44,6 +45,7 @@ export function PullRequestBaseFreshnessWarning({
   freshness,
   pending,
   onUpdate,
+  hidden = false,
   iconClassName,
   className,
 }: {
@@ -51,24 +53,27 @@ export function PullRequestBaseFreshnessWarning({
   readonly freshness: BaseFreshness;
   readonly pending: boolean;
   readonly onUpdate: (method: PullRequestUpdateMethod) => void;
+  /** Its header was scrolled away, so an open popover closes with it. */
+  readonly hidden?: boolean;
   readonly iconClassName?: string | undefined;
   readonly className?: string;
 }) {
   const gt = useGT();
   const countFormat = new Intl.NumberFormat(useFormattingLocale());
+  const [open, setOpen] = useState(false);
+  if (hidden && open) setOpen(false);
   const summary =
     freshness.behindBy === null
-      ? gt("This branch is out-of-date with {baseBranch}.", { baseBranch })
-      : gt(
-          "{count, plural, one {This branch is out-of-date with {baseBranch} by {formatted} commit.} other {This branch is out-of-date with {baseBranch} by {formatted} commits.}}",
+      ? gt`This branch is out-of-date with ${{ baseBranch }}.`
+      : gt`${plural(
+          { count: freshness.behindBy },
           {
-            count: freshness.behindBy,
-            formatted: countFormat.format(freshness.behindBy),
-            baseBranch,
+            one: part`This branch is out-of-date with ${{ baseBranch }} by ${{ formatted: countFormat.format(freshness.behindBy) }} commit.`,
+            other: part`This branch is out-of-date with ${{ baseBranch }} by ${{ formatted: countFormat.format(freshness.behindBy) }} commits.`,
           },
-        );
+        )}`;
   return (
-    <Popover>
+    <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger
         openOnHover
         delay={0}
@@ -93,7 +98,7 @@ export function PullRequestBaseFreshnessWarning({
                 onClick={() => onUpdate(method)}
               >
                 <PullRequestGlyph.merged aria-hidden className="size-3" />
-                {method === "rebase" ? gt("Update with rebase") : gt("Update branch")}
+                {method === "rebase" ? gt`Update with rebase` : gt`Update branch`}
               </Button>
             ))}
           </span>
@@ -124,13 +129,10 @@ export function PullRequestBaseBranch({
           )}
         />
       }
-      label={stacked ? gt("Stacked on {baseBranch}", { baseBranch }) : baseBranch}
+      label={stacked ? gt`Stacked on ${{ baseBranch }}` : baseBranch}
     >
       {stacked ? (
-        <PullRequestGlyph.stack
-          aria-label={gt("Stacked pull request")}
-          className="size-3 shrink-0"
-        />
+        <PullRequestGlyph.stack aria-label={gt`Stacked pull request`} className="size-3 shrink-0" />
       ) : null}
       <code className="flex min-w-0">
         <MiddleTruncate value={baseBranch} showTitle={false} />

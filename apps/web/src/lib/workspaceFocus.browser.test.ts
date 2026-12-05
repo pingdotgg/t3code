@@ -428,12 +428,83 @@ describe("workspace area focus", () => {
     const control = document.createElement("button");
     control.id = "pending-request";
     control.textContent = "Submit";
-    area.element.append(control);
+    if (source === "conversation") {
+      // Timeline prompts sit in the scrolling timeline among other controls.
+      const timeline = conversationScroller(50);
+      const other = document.createElement("button");
+      other.style.cssText = "display: block; height: 100px";
+      timeline.append(control, other);
+      area.element.append(timeline);
+    } else area.element.append(control);
     control.focus();
     if (change === "disabled") control.disabled = true;
     else control.remove();
     const expected = destination === "composer" ? composer.button : area.button;
     await vi.waitFor(() => expect(document.activeElement).toBe(expected));
+  });
+
+  it("recovers focus from a removed list row to its neighbour without scrolling the list", async () => {
+    using fixture = setup();
+    fixture.area("composer", 2);
+    const panel = fixture.area("panel", 3);
+    const content = document.createElement("div");
+    content.setAttribute("data-right-panel-surface-content", "");
+    const list = document.createElement("div");
+    list.style.cssText = "height: 100px; overflow-y: auto";
+    const rows = Array.from({ length: 20 }, (_, index) => {
+      const row = document.createElement("button");
+      row.textContent = `Row ${index}`;
+      row.style.cssText = "display: block; height: 30px";
+      list.append(row);
+      return row;
+    });
+    content.append(list);
+    panel.element.append(content);
+    list.scrollTop = list.scrollHeight;
+    const removed = rows[18]!;
+    removed.focus({ preventScroll: true });
+    removed.remove();
+    const scrolled = list.scrollTop;
+    await vi.waitFor(() => expect(document.activeElement).not.toBe(document.body));
+    expect(list.scrollTop).toBe(scrolled);
+    expect([rows[17], rows[19]]).toContain(document.activeElement);
+  });
+
+  it("recovers inside a pane's content, never to its tab strip, and leaves a page's hidden list to the page", async () => {
+    using fixture = setup();
+    const page = fixture.area("workflows", 20);
+    page.element.insertAdjacentHTML(
+      "afterbegin",
+      '<header data-pane-header=""><span data-layout-tab-strip-slot="" class="contents"><button>New thread</button></span><button data-layout-new-tab="" aria-label="New tab"></button></header>',
+    );
+    // Entering the page, as Pull Requests and Issues request, lands in it too.
+    expect(fixture.controller.focus("workflows")).toBe(true);
+    expect(document.activeElement).toBe(page.button);
+    const answer = document.createElement("button");
+    answer.textContent = "Answer";
+    page.element.append(answer);
+    answer.focus();
+    answer.remove();
+    await vi.waitFor(() => expect(document.activeElement).toBe(page.button));
+
+    // A narrow page hides its list while the detail shows and reads its keys on the body.
+    const section = document.createElement("section");
+    const list = document.createElement("div");
+    list.setAttribute("role", "listbox");
+    list.tabIndex = 0;
+    list.dataset.workspaceFocusDefault = "";
+    section.append(list);
+    page.element.append(section);
+    list.focus();
+    const frames: FrameRequestCallback[] = [];
+    using _frames = vi
+      .spyOn(window, "requestAnimationFrame")
+      .mockImplementation((callback) => frames.push(callback));
+    section.hidden = true;
+    // The browser's focus fixup for the hidden list, without waiting for its next frame.
+    list.blur();
+    for (const frame of frames.splice(0)) frame(0);
+    expect(document.activeElement).toBe(document.body);
   });
 
   it("falls back to the main content when the whole area disappears", async () => {
@@ -442,6 +513,23 @@ describe("workspace area focus", () => {
     const details = fixture.area("details", 3);
     details.button.focus();
     details.element.hidden = true;
+    await vi.waitFor(() => expect(document.activeElement).toBe(composer.button));
+  });
+
+  it("keeps focus inside an open dialog when a focused button disables", async () => {
+    using fixture = setup();
+    const composer = fixture.area("composer", 2);
+    const dialog = fixture.append('<div role="dialog" tabindex="-1"><button>Save</button></div>');
+    const button = dialog.querySelector("button")!;
+    button.focus();
+    button.disabled = true;
+    await vi.waitFor(() => expect(document.activeElement).toBe(dialog));
+
+    // A dialog that cannot take focus falls back to the workspace instead of the body.
+    dialog.removeAttribute("tabindex");
+    button.disabled = false;
+    button.focus();
+    button.disabled = true;
     await vi.waitFor(() => expect(document.activeElement).toBe(composer.button));
   });
 

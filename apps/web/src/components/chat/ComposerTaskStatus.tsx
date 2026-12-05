@@ -22,7 +22,7 @@ export function ComposerTaskStatus({ steps }: { steps: ReadonlyArray<Orchestrati
       <ComposerRequestCard.Header
         render={<CollapsibleTrigger render={<button type="button" />} />}
         icon={<ListTodoIcon />}
-        title={gt("Tasks", { $context: "heading of the agent's task list" })}
+        title={gt({ context: "heading of the agent's task list" })`Tasks`}
         sub={expanded ? null : current?.text}
         trailing={
           <>
@@ -71,12 +71,11 @@ export function ComposerTaskStatus({ steps }: { steps: ReadonlyArray<Orchestrati
               <span className="min-w-0 flex-1 truncate">{step.text}</span>
               <span className="text-dim-foreground tabular-nums">
                 {step.status === "running"
-                  ? gt("now", { $context: "task step that is running" })
+                  ? gt({ context: "task step that is running" })`now`
                   : step.durationMs !== undefined
-                    ? gt("{seconds}s", {
-                        seconds: Math.round(step.durationMs / 1000),
-                        $context: "elapsed time, seconds",
-                      })
+                    ? gt({
+                        context: "elapsed time, seconds",
+                      })`${{ seconds: Math.round(step.durationMs / 1000) }}s`
                     : null}
               </span>
             </li>

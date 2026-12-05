@@ -382,7 +382,7 @@ export function DevicePanel(props: {
               <Button
                 size="icon-xs"
                 variant="ghost"
-                aria-label={gt("Dismiss device error")}
+                aria-label={gt`Dismiss device error`}
                 onClick={() => setOperation(null)}
               >
                 <X className="size-3" />
@@ -399,7 +399,7 @@ export function DevicePanel(props: {
                 <Button
                   size="icon-xs"
                   variant="ghost"
-                  aria-label={gt("Dismiss device error")}
+                  aria-label={gt`Dismiss device error`}
                   onClick={() => setStopError(undefined)}
                 >
                   <X />
@@ -417,7 +417,7 @@ export function DevicePanel(props: {
               key={`${environmentId}\u0000${deviceKey(activeDevice)}`}
               environmentId={environmentId}
               device={activeDevice}
-              hostLabel={activeHost?.label ?? gt("Device host")}
+              hostLabel={activeHost?.label ?? gt`Device host`}
               hostKind={activeHost?.kind}
               hostDiagnostics={
                 diagnostics.find(({ hostId }) => hostId === activeDevice.hostId)?.detail
@@ -429,13 +429,13 @@ export function DevicePanel(props: {
             />
           ) : showsLoading ? (
             <DeviceLoadingView
-              name={pendingDevice?.name ?? gt("Devices")}
+              name={pendingDevice?.name ?? gt`Devices`}
               description={
                 pendingDevice ? (
                   <span className="flex flex-col items-center gap-0.5">
                     <span>
                       {state.hosts.find((host) => host.id === pendingDevice.hostId)?.label ??
-                        gt("Device host")}
+                        gt`Device host`}
                     </span>
                     <span>{pendingDevice.version}</span>
                   </span>
@@ -448,11 +448,11 @@ export function DevicePanel(props: {
                 loadError ??
                 (pendingDevice
                   ? pendingDevice.booted
-                    ? gt("Opening device…")
-                    : gt("Starting device…")
+                    ? gt`Opening device…`
+                    : gt`Starting device…`
                   : state.hostStatus === "installing"
-                    ? (state.hostStatusDetail ?? gt("Installing device support…"))
-                    : gt("Finding devices…"))
+                    ? (state.hostStatusDetail ?? gt`Installing device support…`)
+                    : gt`Finding devices…`)
               }
               error={loadError !== null}
             >
@@ -474,7 +474,7 @@ export function DevicePanel(props: {
                         if (typeof value === "string") setSelectedHostId(value);
                       }}
                     >
-                      <SelectTrigger aria-label={gt("Device host")} className="w-auto max-w-60">
+                      <SelectTrigger aria-label={gt`Device host`} className="w-auto max-w-60">
                         {selectedHost.kind === "eas" || selectedHost.kind === "simlock" ? (
                           <CloudIcon />
                         ) : selectedHost.kind === "ssh" ? (
@@ -511,16 +511,16 @@ export function DevicePanel(props: {
                       </EmptyMedia>
                       <EmptyTitle>
                         {state.hostStatus === "failed"
-                          ? gt("Device hub didn't start")
-                          : gt("No devices found")}
+                          ? gt`Device hub didn't start`
+                          : gt`No devices found`}
                       </EmptyTitle>
                       <EmptyDescription
                         className="max-h-32 w-full overflow-y-auto whitespace-pre-line break-words"
                         tabIndex={state.hostStatus === "failed" ? 0 : undefined}
                       >
                         {state.hostStatus === "failed"
-                          ? (state.hostStatusDetail ?? gt("The device hub failed to start."))
-                          : gt("No simulators or emulators were found on this environment.")}
+                          ? (state.hostStatusDetail ?? gt`The device hub failed to start.`)
+                          : gt`No simulators or emulators were found on this environment.`}
                       </EmptyDescription>
                     </EmptyHeader>
                     {loaded && !hostBusy ? (
@@ -544,11 +544,11 @@ export function DevicePanel(props: {
                         label={
                           group.devices.some((device) => device.physical)
                             ? group.platform === "ios"
-                              ? gt("iOS Devices")
-                              : gt("Android Devices")
+                              ? gt`iOS Devices`
+                              : gt`Android Devices`
                             : group.platform === "ios"
-                              ? gt("iOS Simulators")
-                              : gt("Android Emulators")
+                              ? gt`iOS Simulators`
+                              : gt`Android Emulators`
                         }
                       >
                         <DiscoveryList>
@@ -586,7 +586,7 @@ export function DevicePanel(props: {
                         <Button
                           size="icon-xs"
                           variant="ghost"
-                          aria-label={gt("Dismiss device availability")}
+                          aria-label={gt`Dismiss device availability`}
                           onClick={() => setDismissedAvailability(availabilityKey)}
                         >
                           <X />
@@ -651,9 +651,7 @@ function DeviceRow(props: {
         size="sm-multiline"
         disabled={props.anyOpening || props.stopping}
         aria-label={
-          device.booted
-            ? gt("Open {name}", { name: device.name })
-            : gt("Start {name}", { name: device.name })
+          device.booted ? gt`Open ${{ name: device.name }}` : gt`Start ${{ name: device.name }}`
         }
         onClick={props.onOpen}
         className="-ms-2.5 min-w-0 flex-1 justify-start text-left"
@@ -670,12 +668,12 @@ function DeviceRow(props: {
       </Button>
       <Badge variant={device.booted ? "success" : "secondary"}>
         {device.physical
-          ? gt("Connected", { $context: "device state" })
+          ? gt({ context: "device state" })`Connected`
           : device.booted
-            ? gt("Running", { $context: "device state" })
+            ? gt({ context: "device state" })`Running`
             : props.simlock
-              ? gt("Available", { $context: "device state" })
-              : gt("Shut down", { $context: "device state" })}
+              ? gt({ context: "device state" })`Available`
+              : gt({ context: "device state" })`Shut down`}
       </Badge>
       {props.opening ? (
         <Spinner size="xs" />
@@ -685,11 +683,11 @@ function DeviceRow(props: {
           variant="secondary"
           size="xs"
           disabled={props.anyOpening}
-          aria-label={gt("Open {name}", { name: device.name })}
+          aria-label={gt`Open ${{ name: device.name }}`}
           onClick={props.onOpen}
         >
           <ArrowUpRight />
-          {gt("Open", { $context: "verb, opens a running device" })}
+          {gt({ context: "verb, opens a running device" })`Open`}
         </Button>
       ) : device.booted ? (
         <Button
@@ -699,15 +697,15 @@ function DeviceRow(props: {
           disabled={props.stopping || props.opening}
           aria-label={
             props.simlock
-              ? gt("Return to pool {name}", { name: device.name })
-              : gt("Stop {name}", { name: device.name })
+              ? gt`Return to pool ${{ name: device.name }}`
+              : gt`Stop ${{ name: device.name }}`
           }
           onClick={props.onStop}
         >
           {props.stopping ? <Spinner size="xs" /> : <Power />}
           {props.simlock
-            ? gt("Return to pool", { $context: "verb, releases a leased device" })
-            : gt("Stop", { $context: "verb, powers off a running device" })}
+            ? gt({ context: "verb, releases a leased device" })`Return to pool`
+            : gt({ context: "verb, powers off a running device" })`Stop`}
         </Button>
       ) : (
         <Button
@@ -716,16 +714,14 @@ function DeviceRow(props: {
           size="xs"
           disabled={props.anyOpening || props.stopping}
           aria-label={
-            props.simlock
-              ? gt("Lease {name}", { name: device.name })
-              : gt("Boot {name}", { name: device.name })
+            props.simlock ? gt`Lease ${{ name: device.name }}` : gt`Boot ${{ name: device.name }}`
           }
           onClick={props.onOpen}
         >
           <Play />
           {props.simlock
-            ? gt("Lease", { $context: "verb, borrows a device from a pool" })
-            : gt("Boot", { $context: "verb, starts a device" })}
+            ? gt({ context: "verb, borrows a device from a pool" })`Lease`
+            : gt({ context: "verb, starts a device" })`Boot`}
         </Button>
       )}
     </div>
@@ -754,17 +750,10 @@ function DeviceDiscoveryWarning(props: {
       <TriangleAlert />
       <AlertTitle>
         {platforms.length > 1
-          ? gt("{first} and {second} lists on {host} may be incomplete.", {
-              first: platforms[0],
-              second: platforms[1],
-              host: props.label,
-            })
+          ? gt`${{ first: platforms[0] }} and ${{ second: platforms[1] }} lists on ${{ host: props.label }} may be incomplete.`
           : platforms.length === 1
-            ? gt("{platform} list on {host} may be incomplete.", {
-                platform: platforms[0],
-                host: props.label,
-              })
-            : gt("Device discovery on {host} reported a warning.", { host: props.label })}
+            ? gt`${{ platform: platforms[0] }} list on ${{ host: props.label }} may be incomplete.`
+            : gt`Device discovery on ${{ host: props.label }} reported a warning.`}
       </AlertTitle>
       <AlertAction>
         {platforms.length > 0 ? (
@@ -772,18 +761,18 @@ function DeviceDiscoveryWarning(props: {
             size="xs"
             variant="ghost"
             disabled={retrying}
-            aria-label={gt("Retry device discovery on {host}", { host: props.label })}
+            aria-label={gt`Retry device discovery on ${{ host: props.label }}`}
             onClick={() => {
               setRetrying(true);
               void props.onRetry().finally(() => setRetrying(false));
             }}
           >
-            {retrying ? gt("Retrying…") : gt("Retry")}
+            {retrying ? gt`Retrying…` : gt`Retry`}
           </Button>
         ) : null}
         <Popover open={open} onOpenChange={setOpen}>
           <PopoverTrigger
-            aria-label={gt("Details for {host}", { host: props.label })}
+            aria-label={gt`Details for ${{ host: props.label }}`}
             render={<Button size="xs" variant="ghost" />}
           >
             <T>Details</T>
@@ -797,7 +786,7 @@ function DeviceDiscoveryWarning(props: {
         <Button
           size="icon-xs"
           variant="ghost"
-          aria-label={gt("Dismiss device warning for {host}", { host: props.label })}
+          aria-label={gt`Dismiss device warning for ${{ host: props.label }}`}
           onClick={() => {
             setOpen(false);
             setDismissedCause(cause);
@@ -824,7 +813,7 @@ function describeHostAvailability(
   if (host.kind === "simlock") {
     return {
       available: available.length > 0,
-      title: resolve(msg("{host} leases devices from a Simlock pool.", { host: host.label })),
+      title: resolve(msg`${{ host: host.label }} leases devices from a Simlock pool.`),
       details: [
         resolve(msg("Returning a device to the pool wipes it.")),
         ...new Set(
@@ -843,21 +832,14 @@ function describeHostAvailability(
     ? host.kind === "eas"
       ? cloudIos && cloudAndroid
         ? resolve(
-            msg(
-              "{host} starts iOS Simulators and Android emulators in the cloud with Expo Simulators.",
-              { host: host.label },
-            ),
+            msg`${{ host: host.label }} starts iOS Simulators and Android emulators in the cloud with Expo Simulators.`,
           )
         : cloudIos
           ? resolve(
-              msg("{host} starts iOS Simulators in the cloud with Expo Simulators.", {
-                host: host.label,
-              }),
+              msg`${{ host: host.label }} starts iOS Simulators in the cloud with Expo Simulators.`,
             )
           : resolve(
-              msg("{host} starts Android emulators in the cloud with Expo Simulators.", {
-                host: host.label,
-              }),
+              msg`${{ host: host.label }} starts Android emulators in the cloud with Expo Simulators.`,
             )
       : first.platform === "ios"
         ? resolve(msg("Xcode and iOS Simulator are available."))
@@ -873,9 +855,7 @@ function describeHostAvailability(
     details.push(
       platform.reason ??
         resolve(
-          msg("{platform} is unavailable.", {
-            platform: platform.platform === "ios" ? "iOS" : "Android",
-          }),
+          msg`${{ platform: platform.platform === "ios" ? "iOS" : "Android" }} is unavailable.`,
         ),
     );
   }

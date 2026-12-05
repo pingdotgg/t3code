@@ -78,7 +78,8 @@ export function exitCodeBlockOnTrailingBlankLines(view: EditorView): boolean {
   const { $from, empty } = view.state.selection;
   if (!empty || $from.parent.type.spec.code !== true) return false;
   if ($from.parentOffset !== $from.parent.content.size) return false;
-  const trailing = /\n[ \t]*\n[ \t]*$/.exec($from.parent.textContent);
+  // A closing fence's attr owns only the LF of a CRLF, so its CR stays at the end of the code.
+  const trailing = /(\r?\n[ \t]*\r?\n[ \t]*)\r?$/.exec($from.parent.textContent);
   if (!trailing) return false;
   const above = $from.node(-1);
   const after = $from.indexAfter(-1);
@@ -86,7 +87,8 @@ export function exitCodeBlockOnTrailingBlankLines(view: EditorView): boolean {
   const exitBlock = exitType?.createAndFill();
   if (!exitType || !exitBlock || !above.canReplaceWith(after, after, exitType)) return false;
 
-  const transaction = view.state.tr.delete($from.pos - trailing[0].length, $from.pos);
+  const blankStart = $from.pos - trailing[0].length;
+  const transaction = view.state.tr.delete(blankStart, blankStart + trailing[1]!.length);
   // Close the fence on exit so following prose is not read as code.
   if (!$from.parent.attrs.close) {
     transaction.setNodeAttribute($from.before(), "close", `\n${$from.parent.attrs.fence}`);

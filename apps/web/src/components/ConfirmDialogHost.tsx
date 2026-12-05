@@ -1,6 +1,6 @@
 import { msg, T, useMessages } from "gt-react";
 import { Trash2Icon } from "lucide-react";
-import { useRef, useSyncExternalStore } from "react";
+import { useRef, useState, useSyncExternalStore } from "react";
 
 import {
   completeConfirmDialogClose,
@@ -60,12 +60,23 @@ function resolveConfirmDialogCopy(message: string, resolve: MessageResolver): Co
 }
 
 export function ConfirmDialogHost() {
-  const m = useMessages();
   const state = useSyncExternalStore(
     subscribeConfirmDialogHost,
     readConfirmDialogState,
     readConfirmDialogState,
   );
+  const [everOpened, setEverOpened] = useState(state.status !== "idle");
+  if (state.status !== "idle" && !everOpened) setEverOpened(true);
+  if (!everOpened) return null;
+  return <ConfirmDialogContent state={state} />;
+}
+
+function ConfirmDialogContent({
+  state,
+}: {
+  readonly state: ReturnType<typeof readConfirmDialogState>;
+}) {
+  const m = useMessages();
 
   const openerRef = useRef<Element | null>(null);
   const { popupRef, initialFocus } = useDialogActionInitialFocus();

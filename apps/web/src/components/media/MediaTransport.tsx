@@ -126,10 +126,7 @@ export function MediaScrubber(props: {
       <input
         type="range"
         aria-label={props.label}
-        aria-valuetext={gt("{current} of {duration}", {
-          current: formatPlaybackTime(currentTime),
-          duration: formatPlaybackTime(duration),
-        })}
+        aria-valuetext={gt`${{ current: formatPlaybackTime(currentTime) }} of ${{ duration: formatPlaybackTime(duration) }}`}
         min={0}
         max={duration > 0 ? duration : 0}
         step="any"
@@ -182,8 +179,8 @@ export function VideoTransport(props: {
         type="button"
         aria-label={
           state.paused
-            ? gt("Play", { $context: "verb, plays the video" })
-            : gt("Pause", { $context: "verb, pauses the video" })
+            ? gt({ context: "verb, plays the video" })`Play`
+            : gt({ context: "verb, pauses the video" })`Pause`
         }
         onClick={togglePlay}
       >
@@ -199,7 +196,7 @@ export function VideoTransport(props: {
       <MediaScrubber
         state={state}
         onSeek={seek}
-        label={gt("Seek video")}
+        label={gt`Seek video`}
         trackClassName="bg-white/20"
         playedClassName="bg-white"
       />
@@ -208,8 +205,8 @@ export function VideoTransport(props: {
         type="button"
         aria-label={
           state.muted
-            ? gt("Unmute", { $context: "verb, turns the video sound on" })
-            : gt("Mute", { $context: "verb, turns the video sound off" })
+            ? gt({ context: "verb, turns the video sound on" })`Unmute`
+            : gt({ context: "verb, turns the video sound off" })`Mute`
         }
         aria-pressed={state.muted}
         onClick={toggleMuted}
@@ -224,7 +221,7 @@ export function VideoTransport(props: {
         <ContentButton
           variant="transport"
           type="button"
-          aria-label={fullscreen ? gt("Exit full screen") : gt("Full screen")}
+          aria-label={fullscreen ? gt`Exit full screen` : gt`Full screen`}
           onClick={toggleFullscreen}
         >
           {fullscreen ? (

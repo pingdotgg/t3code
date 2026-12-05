@@ -130,7 +130,7 @@ function ActiveSshPasswordPrompt({
 
     const requestId = request.requestId;
     if (nextPassword !== null && isExpired) {
-      setResponseError(gt("This SSH verification prompt expired. Try connecting again."));
+      setResponseError(gt`This SSH verification prompt expired. Try connecting again.`);
       return;
     }
 
@@ -206,7 +206,7 @@ function ActiveSshPasswordPrompt({
           >
             <div className="flex flex-col gap-1.5">
               <Label htmlFor={`${formId}-password`}>
-                {isPasswordPrompt ? gt("Password") : request.prompt.trim()}
+                {isPasswordPrompt ? gt`Password` : request.prompt.trim()}
               </Label>
               <InputGroup>
                 <InputGroupAddon>
@@ -237,8 +237,8 @@ function ActiveSshPasswordPrompt({
               >
                 <TimerIcon aria-hidden className="size-3 shrink-0" />
                 {isExpired
-                  ? gt("Expired. Try connecting again.")
-                  : gt("Expires in {duration}", { duration: remainingLabel })}
+                  ? gt`Expired. Try connecting again.`
+                  : gt`Expires in ${{ duration: remainingLabel }}`}
               </p>
             ) : null}
             {responseError && !isExpired ? (
@@ -254,7 +254,7 @@ function ActiveSshPasswordPrompt({
             variant="secondary"
             onClick={cancelPrompt}
           >
-            {isExpired ? gt("Dismiss") : gt("Cancel")}
+            {isExpired ? gt`Dismiss` : gt`Cancel`}
           </Button>
           <Button size="standard" disabled={isResponding || isExpired} form={formId} type="submit">
             <T>Connect</T>

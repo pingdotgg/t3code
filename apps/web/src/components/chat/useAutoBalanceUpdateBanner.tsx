@@ -1,4 +1,4 @@
-import { T, useGT, useMessages } from "gt-react";
+import { T, useGT, useMessages, plural, part } from "gt-react";
 import { useAtomValue } from "@effect/atom-react";
 import type { ServerUpdateState } from "@t3tools/client-runtime/state/server";
 import { useState } from "react";
@@ -83,14 +83,12 @@ export function useAutoBalanceUpdateBanner(
   );
   const status = running ? "running" : failed ? "failed" : "idle";
   const title = running
-    ? gt("Updating")
+    ? gt`Updating`
     : failed
-      ? gt("Could not update", { $context: "server update banner title, machine names follow" })
+      ? gt({ context: "server update banner title, machine names follow" })`Could not update`
       : manual === machines.length
-        ? gt("Manual update required")
-        : gt("Update available for", {
-            $context: "server update banner title, machine names follow",
-          });
+        ? gt`Manual update required`
+        : gt({ context: "server update banner title, machine names follow" })`Update available for`;
   const listed = running
     ? machines.filter((machine) => machine.state.status === "running")
     : failed
@@ -98,12 +96,12 @@ export function useAutoBalanceUpdateBanner(
       : machines;
   const machineNames = listed.map((machine) => machine.serverLabel).join(", ");
   const viewMachinesLabel = running
-    ? gt("Updating {machines}. View machines", { machines: machineNames })
+    ? gt`Updating ${{ machines: machineNames }}. View machines`
     : failed
-      ? gt("Could not update {machines}. View machines", { machines: machineNames })
+      ? gt`Could not update ${{ machines: machineNames }}. View machines`
       : manual === machines.length
-        ? gt("Manual update required for {machines}. View machines", { machines: machineNames })
-        : gt("Update available for {machines}. View machines", { machines: machineNames });
+        ? gt`Manual update required for ${{ machines: machineNames }}. View machines`
+        : gt`Update available for ${{ machines: machineNames }}. View machines`;
   // Every machine updates from "Update all" unless some need a manual step or
   // are mid-update; then the per-machine list is one click away.
   const showMachineList =
@@ -118,10 +116,13 @@ export function useAutoBalanceUpdateBanner(
       manual > 0 && manual < machines.length ? (
         <span className="inline-flex flex-col">
           <span>
-            {gt(
-              "{manual, plural, one {{manual} needs a manual update} other {{manual} need a manual update}}",
+            {gt`${plural(
               { manual },
-            )}
+              {
+                one: part`${{ manual }} needs a manual update`,
+                other: part`${{ manual }} need a manual update`,
+              },
+            )}`}
           </span>
           <span>{machineNames}</span>
         </span>
@@ -155,8 +156,8 @@ export function useAutoBalanceUpdateBanner(
                     ) : (
                       <div className="text-muted-foreground">
                         {machine.connected
-                          ? gt("Ready to update to {version}", { version: machine.targetVersion })
-                          : gt("Reconnect this machine to update")}
+                          ? gt`Ready to update to ${{ version: machine.targetVersion }}`
+                          : gt`Reconnect this machine to update`}
                       </div>
                     )}
                   </div>
@@ -171,19 +172,22 @@ export function useAutoBalanceUpdateBanner(
             variant="ghost-muted"
             label={
               failed > 0
-                ? gt("Retry", { $context: "verb, retries the server updates" })
+                ? gt({ context: "verb, retries the server updates" })`Retry`
                 : targets.length === machines.length
-                  ? gt("Update all")
-                  : gt(
-                      "{count, plural, one {Update {count} machine} other {Update {count} machines}}",
+                  ? gt`Update all`
+                  : gt`${plural(
                       { count: targets.length },
-                    )
+                      {
+                        one: part`Update ${{ count: targets.length }} machine`,
+                        other: part`Update ${{ count: targets.length }} machines`,
+                      },
+                    )}`
             }
           />
         ) : null}
       </>
     ),
-    dismissLabel: gt("Dismiss update notice"),
+    dismissLabel: gt`Dismiss update notice`,
     ...(running
       ? {}
       : {

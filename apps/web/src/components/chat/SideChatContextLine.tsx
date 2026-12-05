@@ -39,13 +39,11 @@ export function SideChatContextLine({
       data-side-chat-context
     >
       <span className="shrink-0">
-        {gt("Context from", {
-          $context: "divider label; the parent thread title follows as a link",
-        })}
+        {gt({ context: "divider label; the parent thread title follows as a link" })`Context from`}
       </span>
       <span className="min-w-0 truncate">
         {open ? (
-          <InlineButton tone="muted" aria-label={gt("Open parent thread")} onClick={open}>
+          <InlineButton tone="muted" aria-label={gt`Open parent thread`} onClick={open}>
             {title}
           </InlineButton>
         ) : (

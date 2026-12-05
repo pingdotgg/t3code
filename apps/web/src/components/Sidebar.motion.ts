@@ -61,13 +61,26 @@ export function createSidebarListMotion(parent: HTMLUListElement) {
   // The scroll clamp's part of a row's offset, added on top of its own motion so an app
   // scroll can drop it alone.
   const shifted = new Map<HTMLElement, { animation: Animation; shift: number }>();
-  let released: Map<HTMLElement, number> | null = null;
+  let released: { tops: Map<HTMLElement, number>; scrollTop: number } | null = null;
   const scroller = parent.closest<HTMLElement>('[data-slot="scroll-area-viewport"]');
+  const originalPaddingBottom = parent.style.paddingBottom;
+  let releasePadding = 0;
   let scrollTop = scroller?.scrollTop ?? 0;
+  const setReleasePadding = (padding: number) => {
+    releasePadding = padding;
+    parent.style.paddingBottom = padding > 0 ? `${padding}px` : originalPaddingBottom;
+  };
+  const trimReleasePadding = () => {
+    if (!scroller || releasePadding === 0) return;
+    const spare = scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop;
+    if (spare > 0) setReleasePadding(Math.max(0, releasePadding - spare));
+  };
   const trackScroll = () => {
+    const nextTop = scroller?.scrollTop ?? 0;
+    if (nextTop < scrollTop) trimReleasePadding();
     // A scheduled update measures the scroll clamp from the scrollTop its last run left.
     if (frame !== 0) return;
-    scrollTop = scroller?.scrollTop ?? 0;
+    scrollTop = nextTop;
   };
   scroller?.addEventListener("scroll", trackScroll, { passive: true });
 
@@ -196,6 +209,13 @@ export function createSidebarListMotion(parent: HTMLUListElement) {
         suspend();
         return;
       }
+      if (released !== null && scroller !== null) {
+        // Removing drag-only overflow can clamp the viewport. Keep only the space the release
+        // position needs; scrolling back up removes it without moving any visible row.
+        const missing = released.scrollTop - (scroller.scrollHeight - scroller.clientHeight);
+        if (missing > 0) setReleasePadding(releasePadding + missing);
+        scroller.scrollTop = released.scrollTop;
+      } else trimReleasePadding();
       const next = new Map(
         Array.from(parent.children)
           .filter((node): node is HTMLElement => node instanceof HTMLElement && !exiting.has(node))
@@ -335,7 +355,7 @@ export function createSidebarListMotion(parent: HTMLUListElement) {
       if (released !== null) {
         if (!reducedMotion?.matches) {
           for (const [node, position] of next) {
-            const top = released.get(node);
+            const top = released.tops.get(node);
             if (top !== undefined) move(node, top - position.top);
           }
         }
@@ -360,11 +380,16 @@ export function createSidebarListMotion(parent: HTMLUListElement) {
     release() {
       suspend();
       const origin = parent.getBoundingClientRect().top;
-      released = new Map(
-        Array.from(parent.children)
-          .filter((node): node is HTMLElement => node instanceof HTMLElement && !exiting.has(node))
-          .map((node) => [node, node.getBoundingClientRect().top - origin]),
-      );
+      released = {
+        tops: new Map(
+          Array.from(parent.children)
+            .filter(
+              (node): node is HTMLElement => node instanceof HTMLElement && !exiting.has(node),
+            )
+            .map((node) => [node, node.getBoundingClientRect().top - origin]),
+        ),
+        scrollTop: scroller?.scrollTop ?? 0,
+      };
     },
     suspend,
     /** Drop the clamp shift: rows an app scroll brings on screen land where they belong. */
@@ -378,6 +403,7 @@ export function createSidebarListMotion(parent: HTMLUListElement) {
       if (frame !== 0) view?.cancelAnimationFrame(frame);
       scroller?.removeEventListener("scroll", trackScroll);
       if (motions.get(parent) === api) motions.delete(parent);
+      parent.style.paddingBottom = originalPaddingBottom;
       disposed = true;
     },
   };

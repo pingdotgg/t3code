@@ -8,7 +8,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId, PullRequestAction } from "@t3tools/contracts";
 import { Atom, AsyncResult } from "effect/reactivity";
-import { useGT, useMessages } from "gt-react-native";
+import { useGT, useMessages, select as gtSelect } from "gt-react-native";
 import { use, useRef, useState } from "react";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import type { MenuProps } from "../../components/ui/Menu.types";
@@ -85,12 +85,14 @@ export function usePullRequestListActions(
           !pr.viewerPermissions.requestReviewers
         )
           throw new Error(
-            gt(
-              "Review requests aren't available for this {term, select, mr {merge request} cr {change request} other {pull request}}.",
+            gt`Review requests aren't available for this ${gtSelect(
+              { term: changeRequestTermKind(terminology) },
               {
-                term: changeRequestTermKind(terminology),
+                mr: "merge request",
+                cr: "change request",
+                other: "pull request",
               },
-            ),
+            )}.`,
           );
         openDetail(
           { name: "PullRequest", params: params(entry) },
@@ -103,12 +105,14 @@ export function usePullRequestListActions(
         !canPerformPullRequestAction(pr, action)
       )
         throw new Error(
-          gt(
-            "This action isn't available for this {term, select, mr {merge request} cr {change request} other {pull request}}.",
+          gt`This action isn't available for this ${gtSelect(
+            { term: changeRequestTermKind(terminology) },
             {
-              term: changeRequestTermKind(terminology),
+              mr: "merge request",
+              cr: "change request",
+              other: "pull request",
             },
-          ),
+          )}.`,
         );
       const result = await run({ ...target, input: { ...target.input, action } });
       if (result._tag === "Failure") throw squashAtomCommandFailure(result);
@@ -127,13 +131,17 @@ export function usePullRequestListActions(
     if (AsyncResult.isFailure(result)) {
       const cause = squashAtomCommandFailure(result);
       Dialog.alert(
-        gt(
-          "Couldn't update this {term, select, mr {merge request} cr {change request} other {pull request}}",
+        gt`Couldn't update this ${gtSelect(
           { term: changeRequestTermKind(terminology) },
-        ),
+          {
+            mr: "merge request",
+            cr: "change request",
+            other: "pull request",
+          },
+        )}`,
         cause instanceof Error
           ? (errorDisplayMessage(cause, resolveMessage) ?? cause.message)
-          : gt("Try again."),
+          : gt`Try again.`,
       );
     }
   };
@@ -167,8 +175,8 @@ export function usePullRequestListActions(
       sourceControlClients.get(entry.provider).changeRequest,
       m,
     );
-    Dialog.alert(gt("{action}?", { action: label }), `#${entry.number} · ${entry.title}`, [
-      { text: gt("Cancel"), style: "cancel" },
+    Dialog.alert(gt`${{ action: label }}?`, `#${entry.number} · ${entry.title}`, [
+      { text: gt`Cancel`, style: "cancel" },
       {
         text: label,
         style: supported === "close" ? "destructive" : "default",
@@ -181,22 +189,26 @@ export function usePullRequestListActions(
     return [
       {
         id: "open",
-        title: gt(
-          "Open {term, select, mr {merge request} cr {change request} other {pull request}}",
+        title: gt`Open ${gtSelect(
           { term: changeRequestTermKind(terminology) },
-        ),
+          {
+            mr: "merge request",
+            cr: "change request",
+            other: "pull request",
+          },
+        )}`,
         image: "arrow.up.right",
       },
       ...(writableEnvironments.has(entry.environmentId) && entry.state === "open"
         ? [
             {
               id: "request-review",
-              title: gt("Request review"),
+              title: gt`Request review`,
               image: "person.badge.plus",
             },
             {
               id: entry.isDraft ? "ready" : "draft",
-              title: entry.isDraft ? gt("Mark ready for review") : gt("Convert to draft"),
+              title: entry.isDraft ? gt`Mark ready for review` : gt`Convert to draft`,
               image: "pencil",
             },
             {
@@ -217,10 +229,10 @@ export function usePullRequestListActions(
           : []),
       {
         id: "share",
-        title: gt("Share…"),
+        title: gt`Share…`,
         image: "square.and.arrow.up",
       },
-      { id: "copy", title: gt("Copy link"), image: "link" },
+      { id: "copy", title: gt`Copy link`, image: "link" },
       {
         id: "provider",
         title: openOnProviderLabel(entry.provider, m),

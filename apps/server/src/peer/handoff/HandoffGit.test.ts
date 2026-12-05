@@ -244,6 +244,75 @@ it.layer(layer)("handing a thread's git work to another checkout", (it) => {
     ),
   );
 
+  it.effect("preserves a branch ending in a nonbreaking space, even when already checked out", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const handoff = yield* HandoffGit.HandoffGit;
+        const { laptop, box, outDir, root } = yield* repos;
+        const branch = "topic\u00a0";
+        yield* sh(laptop, ["checkout", "--quiet", "-b", branch]);
+
+        const packed = yield* handoff.pack({ cwd: laptop, handoffId: "unicode-branch", outDir });
+        const worktree = path.join(root, "box-worktree");
+        const input = {
+          repoRoot: box,
+          worktreePath: worktree,
+          handoffId: "unicode-branch",
+          bundlePath: packed.bundlePath,
+          branch: packed.branch,
+          tip: packed.tip,
+          snapshot: packed.snapshot,
+        };
+        const applied = yield* handoff.apply(input);
+
+        const checkedOut = yield* sh(worktree, [
+          "for-each-ref",
+          "--format=%(HEAD) %(refname) end",
+          "refs/heads",
+        ]);
+        assert.equal(
+          checkedOut.split("\n").find((line) => line.startsWith("* ")),
+          `* refs/heads/${branch} end`,
+        );
+
+        // The destination's only worktree now takes the exact branch at the incoming tip.
+        yield* applied.undo;
+        yield* sh(box, ["checkout", "--quiet", "-b", branch, packed.tip]);
+        yield* handoff.apply(input);
+        assert.equal(yield* sh(worktree, ["rev-parse", "--abbrev-ref", "HEAD"]), "HEAD");
+        assert.equal(yield* sh(worktree, ["rev-parse", "HEAD"]), packed.tip);
+      }),
+    ),
+  );
+
+  it.effect("keeps the branch name when a tag has the same name", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const handoff = yield* HandoffGit.HandoffGit;
+        const { laptop, box, outDir, root } = yield* repos;
+        const branch = "topic";
+        yield* sh(laptop, ["checkout", "--quiet", "-b", branch]);
+        yield* sh(laptop, ["update-ref", `refs/tags/${branch}`, "HEAD"]);
+
+        const packed = yield* handoff.pack({ cwd: laptop, handoffId: "tagged-branch", outDir });
+        const worktree = path.join(root, "box-worktree");
+        yield* handoff.apply({
+          repoRoot: box,
+          worktreePath: worktree,
+          handoffId: "tagged-branch",
+          bundlePath: packed.bundlePath,
+          branch: packed.branch,
+          tip: packed.tip,
+          snapshot: packed.snapshot,
+        });
+
+        assert.equal(yield* sh(worktree, ["symbolic-ref", "HEAD"]), `refs/heads/${branch}`);
+      }),
+    ),
+  );
+
   it.effect("refuses a branch that moved on here, and leaves everything as it was", () =>
     Effect.scoped(
       Effect.gen(function* () {

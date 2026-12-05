@@ -45,6 +45,27 @@ it.layer(NodeServices.layer)("t3-sqlite-state", (it) => {
     }),
   );
 
+  it.effect("keeps infinite REAL values distinct from SQL NULL", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-sqlite-state-infinity-" });
+      yield* createFixtureDatabase(baseDir);
+
+      const result = yield* runSqliteState({
+        operation: "query",
+        baseDir,
+        sql: "SELECT 1e999 AS positive, -1e999 AS negative, NULL AS missing",
+      });
+
+      assert.equal(result.operation, "query");
+      if (result.operation === "query") {
+        assert.deepStrictEqual(result.rows, [
+          { positive: "Infinity", negative: "-Infinity", missing: null },
+        ]);
+      }
+    }),
+  );
+
   it.effect.skipIf(!symlinksSupported)(
     "backs up isolated state before writes and refuses the shared home",
     () =>

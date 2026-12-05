@@ -299,6 +299,42 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
           operation: "resolve",
           detail: expect.stringContaining("Antigravity 1.4.5 predates the Antigravity CLI"),
         });
+        // A restart keeps a valid legacy version, so the shared update flow can offer its replacement.
+        const outdated = yield* makeHarness({ baseDir, native: true, archive, platform });
+        expect(yield* outdated.installation.state).toMatchObject({
+          phase: "failed",
+          installedVersion: "1.4.5",
+        });
+        // Blank legacy metadata must not violate ProviderInstallState's non-empty version contract.
+        const blankRecord = yield* makeHarness({ native: true, archive, platform });
+        const blankDirectory = path.join(
+          blankRecord.installation.managedDirectory,
+          "versions",
+          legacyId,
+        );
+        yield* fs.makeDirectory(blankDirectory, { recursive: true });
+        yield* fs.writeFileString(
+          path.join(blankDirectory, ".install-complete.json"),
+          encodeJsonString({
+            releaseId: legacyId,
+            version: "   ",
+            executable: { name: "agy_acp_server.par", bytes: Buffer.byteLength(serverContents) },
+          }),
+        );
+        yield* fs.writeFileString(
+          path.join(blankRecord.installation.managedDirectory, "active.json"),
+          encodeJsonString({ releaseId: legacyId }),
+        );
+        const blankRestarted = yield* makeHarness({
+          baseDir: blankRecord.baseDir,
+          native: true,
+          archive,
+          platform,
+        });
+        expect(yield* blankRestarted.installation.state).toMatchObject({
+          phase: "failed",
+          installedVersion: null,
+        });
         yield* installation.start;
         expect(yield* terminalState(installation)).toMatchObject({
           phase: "succeeded",
@@ -377,6 +413,11 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
           );
           yield* installation.state;
           expect(requests).toHaveLength(1);
+          yield* installation.checkForUpdate;
+          expect(requests).toHaveLength(1);
+          yield* installation.invalidateUpdateCheck;
+          yield* installation.checkForUpdate;
+          expect(requests).toHaveLength(2);
         } else {
           yield* installation.changes.pipe(Stream.runHead);
           expect(requests).toEqual([]);

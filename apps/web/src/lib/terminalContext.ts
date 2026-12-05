@@ -78,10 +78,8 @@ export function terminalContextDisplayLabel(
   resolve: MessageResolver,
 ): string {
   return lineStart === lineEnd
-    ? resolve(msg("{terminalLabel} line {lineStart}", { terminalLabel, lineStart }))
-    : resolve(
-        msg("{terminalLabel} lines {lineStart}-{lineEnd}", { terminalLabel, lineStart, lineEnd }),
-      );
+    ? resolve(msg`${{ terminalLabel }} line ${{ lineStart }}`)
+    : resolve(msg`${{ terminalLabel }} lines ${{ lineStart }}-${{ lineEnd }}`);
 }
 
 export function terminalContextDisplayLabels(

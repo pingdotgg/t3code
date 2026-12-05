@@ -144,8 +144,6 @@ it("records the visit of the next thread at once after switching threads", async
   using _focus = vi.spyOn(document, "hasFocus").mockReturnValue(true);
   using _timers = fakeTimers();
   vi.setSystemTime(NOW);
-  // A palette pick already sent B's open with its query, so B's visit is a plain watermark advance.
-  claimThreadOpen(threadB.environmentId, threadB.threadId, NOW);
 
   await using screen = await render(
     <AppAtomRegistryProvider>
@@ -154,6 +152,8 @@ it("records the visit of the next thread at once after switching threads", async
   );
   expect(visitedThreadIds()).toEqual(["a"]);
 
+  // A palette pick already sent B's open with its query, so B's visit is a plain watermark advance.
+  claimThreadOpen(threadB.environmentId, threadB.threadId, NOW);
   await screen.rerender(
     <AppAtomRegistryProvider>
       <ThreadVisitWatermark threadRef={threadB} />

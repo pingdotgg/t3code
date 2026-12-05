@@ -20,7 +20,7 @@ import {
   isSystemDefaultDeviceId,
   microphoneOrder,
   preferMicrophone,
-  preferredMicrophoneId,
+  preferredMicrophone,
 } from "../../speech/microphoneOrder";
 import { useEnvironment } from "../../state/environments";
 import { AuthSettingsWriteScope } from "@t3tools/contracts";
@@ -33,7 +33,7 @@ import { Dialog } from "../ui/dialog";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { WizardFooter, WizardHeader, WizardPanel, WizardPopup } from "../ui/wizard";
 
-export function VoiceInputSetup(props: {
+interface VoiceInputSetupProps {
   environmentId: EnvironmentId | null;
   open: boolean;
   step: number;
@@ -48,7 +48,16 @@ export function VoiceInputSetup(props: {
   onDownload(): void;
   onCancelDownload(): void;
   onStartRecording(): void;
-}) {
+}
+
+export function VoiceInputSetup(props: VoiceInputSetupProps) {
+  const [everOpened, setEverOpened] = useState(props.open);
+  if (props.open && !everOpened) setEverOpened(true);
+  if (!everOpened) return null;
+  return <VoiceInputSetupDialog {...props} />;
+}
+
+function VoiceInputSetupDialog(props: VoiceInputSetupProps) {
   const gt = useGT();
   const locale = useLocale();
   const navigate = useNavigate();
@@ -57,7 +66,8 @@ export function VoiceInputSetup(props: {
   const canManage = useEnvironmentScope(props.environmentId, AuthSettingsWriteScope);
   const order = useClientSettings(microphoneOrder);
   const [microphones, setMicrophones] = useState<BrowserMicrophone[]>([]);
-  const selectedMicrophone = preferredMicrophoneId(order, microphones);
+  const selectedEntry = preferredMicrophone(order, microphones);
+  const selectedMicrophone = selectedEntry.kind === "device" ? selectedEntry.deviceId : "";
   const [loadingMicrophones, setLoadingMicrophones] = useState(false);
   const [microphoneError, setMicrophoneError] = useState<string | null>(null);
   const microphoneRefreshId = useRef(0);
@@ -84,13 +94,13 @@ export function VoiceInputSetup(props: {
     mediaDevices?.addEventListener?.("devicechange", refreshMicrophones);
     return () => mediaDevices?.removeEventListener?.("devicechange", refreshMicrophones);
   }, [props.open, props.step, refreshMicrophones]);
-  const selectedIsUnavailable = Boolean(
-    selectedMicrophone && !microphones.some((device) => device.deviceId === selectedMicrophone),
-  );
-  const selectedMicrophoneLabel = selectedMicrophone
-    ? (microphones.find((device) => device.deviceId === selectedMicrophone)?.label ??
-      gt("Selected microphone (Unavailable)"))
-    : gt("System default");
+  const selectedDevice = selectedMicrophone
+    ? microphones.find((device) => device.deviceId === selectedMicrophone)
+    : undefined;
+  const selectedMicrophoneLabel =
+    selectedEntry.kind === "device" && selectedMicrophone
+      ? selectedDevice?.label || selectedEntry.label || gt`Saved microphone`
+      : gt`System default`;
   const status = props.status?.supported ? props.status : null;
   const model = props.model;
   const progress =
@@ -106,17 +116,13 @@ export function VoiceInputSetup(props: {
     <Dialog open={props.open} onOpenChange={props.onOpenChange}>
       <WizardPopup>
         <WizardHeader
-          title={props.step === 0 ? gt("Set up voice input") : gt("Voice input is ready")}
+          title={props.step === 0 ? gt`Set up voice input` : gt`Voice input is ready`}
           description={
             props.step === 0
               ? environment?.label != null
-                ? gt("Download a speech model once. Your audio is transcribed on {destination}.", {
-                    destination: environment.label,
-                  })
-                : gt(
-                    "Download a speech model once. Your audio is transcribed on your transcription environment.",
-                  )
-              : gt("Pick a microphone, then start talking.")
+                ? gt`Download a speech model once. Your audio is transcribed on ${{ destination: environment.label }}.`
+                : gt`Download a speech model once. Your audio is transcribed on your transcription environment.`
+              : gt`Pick a microphone, then start talking.`
           }
         />
         <WizardPanel>
@@ -127,7 +133,7 @@ export function VoiceInputSetup(props: {
                   <div className="flex items-baseline justify-between gap-3">
                     <h3 className="min-w-0 truncate text-label">{model.name}</h3>
                     <span className="shrink-0 text-meta text-muted-foreground tabular-nums">
-                      {gt("{size} MB", { size: Math.round(model.size / 1024 / 1024) })}
+                      {gt`${{ size: Math.round(model.size / 1024 / 1024) }} MB`}
                     </span>
                   </div>
                   <p className="text-meta text-muted-foreground">
@@ -144,17 +150,17 @@ export function VoiceInputSetup(props: {
                     <div role="status" className="space-y-1.5">
                       <Meter
                         role="progressbar"
-                        aria-label={gt("Speech model download progress")}
+                        aria-label={gt`Speech model download progress`}
                         aria-valuenow={progress ?? undefined}
                         value={progress ?? 0}
                         max={100}
                       />
                       <p className="text-meta text-muted-foreground tabular-nums">
                         {model.state === "verifying"
-                          ? gt("Verifying…")
+                          ? gt`Verifying…`
                           : progress === null
-                            ? gt("Starting download…")
-                            : gt("{progress}% downloaded", { progress })}
+                            ? gt`Starting download…`
+                            : gt`${{ progress }}% downloaded`}
                       </p>
                     </div>
                   ) : null}
@@ -198,7 +204,7 @@ export function VoiceInputSetup(props: {
                   <SelectTrigger
                     id="voice-setup-microphone"
                     size="sm"
-                    aria-label={gt("Microphone")}
+                    aria-label={gt`Microphone`}
                     className="min-w-0 flex-1"
                   >
                     <MicIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
@@ -208,9 +214,9 @@ export function VoiceInputSetup(props: {
                     <SelectItem value="system-default">
                       <T>System default</T>
                     </SelectItem>
-                    {selectedIsUnavailable ? (
+                    {selectedMicrophone && !selectedDevice ? (
                       <SelectItem value={`device:${selectedMicrophone}`}>
-                        <T>Selected microphone (Unavailable)</T>
+                        {selectedMicrophoneLabel}
                       </SelectItem>
                     ) : null}
                     {microphones.map((device) => (
@@ -225,17 +231,12 @@ export function VoiceInputSetup(props: {
                   variant="ghost"
                   size="icon-sm"
                   disabled={loadingMicrophones}
-                  aria-label={gt("Refresh microphones")}
+                  aria-label={gt`Refresh microphones`}
                   onClick={() => void refreshMicrophones()}
                 >
                   <RefreshCwIcon className="size-3.5" />
                 </Button>
               </div>
-              {selectedIsUnavailable ? (
-                <p className="text-meta text-destructive-foreground">
-                  <T>That microphone is unplugged. Pick another one.</T>
-                </p>
-              ) : null}
               {microphoneError ? (
                 <p role="alert" className="text-meta text-muted-foreground">
                   {microphoneError}
@@ -248,7 +249,7 @@ export function VoiceInputSetup(props: {
           <WizardFooter
             leading={
               <Button variant="ghost" onClick={() => openSettings("speech-models")}>
-                {model ? gt("Other models") : gt("Choose a model")}
+                {model ? gt`Other models` : gt`Choose a model`}
               </Button>
             }
           >
@@ -268,12 +269,12 @@ export function VoiceInputSetup(props: {
                 onClick={props.onDownload}
               >
                 {props.downloading
-                  ? gt("Downloading…")
+                  ? gt`Downloading…`
                   : props.error
-                    ? gt("Try again")
+                    ? gt`Try again`
                     : canManage
-                      ? gt("Download model")
-                      : gt("Needs an admin to download")}
+                      ? gt`Download model`
+                      : gt`Needs an admin to download`}
               </Button>
             ) : null}
           </WizardFooter>

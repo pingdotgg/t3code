@@ -98,7 +98,7 @@ export function WizardSteps({
   const gt = useGT();
   const Step = onStepChange ? "button" : "div";
   return (
-    <ol className="flex shrink-0 items-center gap-1.5" aria-label={gt("Setup progress")}>
+    <ol className="flex shrink-0 items-center gap-1.5" aria-label={gt`Setup progress`}>
       {steps.map((step, index) => (
         <li key={step}>
           <Step
@@ -108,12 +108,8 @@ export function WizardSteps({
             aria-current={index === currentStep ? "step" : undefined}
             aria-label={
               index < currentStep && summaries?.[index]
-                ? gt("{step}, step {number}, {summary}", {
-                    step,
-                    number: index + 1,
-                    summary: summaries[index],
-                  })
-                : gt("{step}, step {number}", { step, number: index + 1 })
+                ? gt`${{ step }}, step ${{ number: index + 1 }}, ${{ summary: summaries[index] }}`
+                : gt`${{ step }}, step ${{ number: index + 1 }}`
             }
             onClick={onStepChange ? () => onStepChange(index) : undefined}
             className={cn(

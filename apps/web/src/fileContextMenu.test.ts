@@ -18,10 +18,10 @@ vi.mock("@effect/atom-react", () => ({
     environment: { platform: { os: "linux" } },
   }),
 }));
-vi.mock("gt-react", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("gt-react")>()),
-  useMessages: () => (text: string) => text,
-}));
+vi.mock("gt-react", async (importOriginal) => {
+  const gt = await importOriginal<typeof import("gt-react")>();
+  return { ...gt, useMessages: () => gt.mFallback };
+});
 vi.mock(import("./state/session"), async (original) => ({
   ...(await original()),
   useEnvironmentScope: () => true,
@@ -42,6 +42,16 @@ const BASE_TARGET = {
 };
 
 describe("resolveFileContextMenuAbsolutePath", () => {
+  it("keeps a literal tilde folder inside the repository", () => {
+    expect(
+      resolveFileContextMenuAbsolutePath({
+        ...BASE_TARGET,
+        filePath: "~/notes.txt",
+        workspaceRoot: "/home/alex/repo",
+      }),
+    ).toBe("/home/alex/repo/~/notes.txt");
+  });
+
   it("strips the repository prefix when the repo root is nested in the workspace", () => {
     expect(
       resolveFileContextMenuAbsolutePath({

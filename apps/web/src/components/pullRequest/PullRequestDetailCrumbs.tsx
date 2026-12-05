@@ -1,7 +1,7 @@
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { contextMenuSourceOf } from "../../contextMenuSource";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
-import { useGT, useMessages } from "gt-react";
+import { useGT, useMessages, select } from "gt-react";
 import { ArrowLeftIcon, ExternalLinkIcon } from "lucide-react";
 import type { MouseEvent as ReactMouseEvent, ReactNode } from "react";
 
@@ -166,7 +166,7 @@ export function WorkItemDetailCrumbs({
               }
               label={
                 subject.scopeUrl
-                  ? gt("Open {repository} repository", { repository: subject.scope })
+                  ? gt`Open ${{ repository: subject.scope }} repository`
                   : subject.scope
               }
             />
@@ -220,10 +220,14 @@ export function PullRequestDetailCrumbs({
               scope: detail.repository,
               scopeUrl: repositoryUrl,
               keyLabel: `#${detail.number}`,
-              keyAriaLabel: gt(
-                "Open {term, select, mr {merge request} cr {change request} other {pull request}} #{number} on host",
-                { term, number: detail.number },
-              ),
+              keyAriaLabel: gt`Open ${select(
+                { term },
+                {
+                  mr: "merge request",
+                  cr: "change request",
+                  other: "pull request",
+                },
+              )} #${{ number: detail.number }} on host`,
               openLabel: openOnHostLabel(sourceControlClients.get(detail.provider)),
             }
           : null
@@ -234,14 +238,22 @@ export function PullRequestDetailCrumbs({
         ? {
             back: {
               onBack,
-              label: gt(
-                "Back to this thread's {term, select, mr {merge requests} cr {change requests} other {pull requests}}",
+              label: gt`Back to this thread's ${select(
                 { term },
-              ),
-              tooltip: gt(
-                "Back to {term, select, mr {merge requests} cr {change requests} other {pull requests}}",
+                {
+                  mr: "merge requests",
+                  cr: "change requests",
+                  other: "pull requests",
+                },
+              )}`,
+              tooltip: gt`Back to ${select(
                 { term },
-              ),
+                {
+                  mr: "merge requests",
+                  cr: "change requests",
+                  other: "pull requests",
+                },
+              )}`,
             },
           }
         : {})}

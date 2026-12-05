@@ -58,9 +58,7 @@ export function composerContextSendBlockReason(
   if (!context) return null;
   if (context.records.length > COMPOSER_CONTEXT_MAX_RECORDS) {
     return m(
-      msg("Remove context items until there are at most {max}.", {
-        max: COMPOSER_CONTEXT_MAX_RECORDS,
-      }),
+      msg`Remove context items until there are at most ${{ max: COMPOSER_CONTEXT_MAX_RECORDS }}.`,
     );
   }
   return !isMessageContext(context) || decodeMessageContext(context)._tag === "None"

@@ -95,7 +95,7 @@ function itemChip(
     return { label: resolve(msg("Not installed")), variant: "unavailable" };
   if (!isProviderDiscoveryItem(item))
     return {
-      label: resolve(msg("Ready", { $context: "source control tool status" })),
+      label: resolve(msg({ context: "source control tool status" })`Ready`),
       variant: "success",
     };
   if (item.auth.status === "authenticated")
@@ -103,7 +103,7 @@ function itemChip(
   if (item.auth.status === "unauthenticated")
     return { label: resolve(msg("Not authenticated")), variant: "secondary" };
   return {
-    label: resolve(msg("Available", { $context: "source control tool status" })),
+    label: resolve(msg({ context: "source control tool status" })`Available`),
     variant: "secondary",
   };
 }
@@ -113,9 +113,9 @@ function RedactedAccount(props: { readonly account: string | null }) {
   return (
     <RedactedSensitiveText
       value={props.account}
-      ariaLabel={gt("Toggle source control account visibility")}
-      revealTooltip={gt("Click to reveal account")}
-      hideTooltip={gt("Click to hide account")}
+      ariaLabel={gt`Toggle source control account visibility`}
+      revealTooltip={gt`Click to reveal account`}
+      hideTooltip={gt`Click to hide account`}
     />
   );
 }
@@ -249,7 +249,7 @@ function itemSummary({
   return <span>{toolVersion ?? <T>Available</T>}</span>;
 }
 
-function DiscoveryItemRow({
+export function DiscoveryItemRow({
   item,
   offered,
   children,
@@ -308,7 +308,7 @@ function DiscoveryItemRow({
               variant="ghost-muted"
               onClick={() => setIsExpanded((open) => !open)}
               aria-expanded={isExpanded}
-              aria-label={gt("Toggle {label} details", { label: item.label })}
+              aria-label={gt`Toggle ${{ label: item.label }} details`}
             >
               <ChevronDownIcon
                 className={cn("size-3.5 transition-transform", isExpanded && "rotate-180")}
@@ -324,9 +324,7 @@ function DiscoveryItemRow({
                   checked={offered.checked}
                   disabled={offered.disabled}
                   onCheckedChange={offered.onChange}
-                  aria-label={gt("Offer {label} when adding or publishing a project", {
-                    label: item.label,
-                  })}
+                  aria-label={gt`Offer ${{ label: item.label }} when adding or publishing a project`}
                 />
               }
               label={
@@ -386,21 +384,19 @@ function EmptySourceControlDiscovery({
   const hasError = error !== null;
 
   return (
-    <SettingsSection id={searchableSetting("source-control").id} title={gt("Server environment")}>
+    <SettingsSection id={searchableSetting("source-control").id} title={gt`Server environment`}>
       <Empty size="compact">
         <EmptyMedia variant="icon">
           <PullRequestGlyph.pullRequest />
         </EmptyMedia>
         <EmptyHeader>
           <EmptyTitle>
-            {hasError ? gt("Could not scan the server environment") : gt("Nothing detected yet")}
+            {hasError ? gt`Could not scan the server environment` : gt`Nothing detected yet`}
           </EmptyTitle>
           <EmptyDescription>
             {hasError
               ? error
-              : gt(
-                  "Install Git on the server, add optional hosting integrations or credentials your workspace needs, then rescan.",
-                )}
+              : gt`Install Git on the server, add optional hosting integrations or credentials your workspace needs, then rescan.`}
           </EmptyDescription>
         </EmptyHeader>
         <EmptyContent>
@@ -528,7 +524,7 @@ export function SourceControlSettingsPanel() {
           variant="ghost-muted"
           onClick={handleScan}
           disabled={discovery.isPending}
-          aria-label={gt("Rescan Git and hosting integrations")}
+          aria-label={gt`Rescan Git and hosting integrations`}
         >
           <RefreshIcon refreshing={discovery.isPending} />
         </Button>
@@ -541,14 +537,14 @@ export function SourceControlSettingsPanel() {
     />
   );
 
-  const providersTitle = gt("Source control providers");
+  const providersTitle = gt`Source control providers`;
   return (
     <SettingsPageContainer className="max-w-[688px]">
       <ProjectDefaultsSettings category="source-control" />
       {environmentId === null ? (
         <SettingsSection
           id={searchableSetting("source-control").id}
-          title={gt("Source control providers")}
+          title={gt`Source control providers`}
         >
           <p className="px-4 py-3 text-sm text-muted-foreground">
             <T>
@@ -563,7 +559,7 @@ export function SourceControlSettingsPanel() {
           {hasVersionControlSystems ? (
             <SettingsSection
               id={searchableSetting("source-control").id}
-              title={gt("Version control")}
+              title={gt`Version control`}
               titleAction={environmentContext}
               headerAction={scanButton}
             >
@@ -576,7 +572,7 @@ export function SourceControlSettingsPanel() {
           {result.sourceControlProviders.length > 0 ? (
             <SettingsSection
               id={hasVersionControlSystems ? undefined : searchableSetting("source-control").id}
-              title={gt("Source control providers")}
+              title={gt`Source control providers`}
               titleAction={hasVersionControlSystems ? null : environmentContext}
               headerAction={hasVersionControlSystems ? null : scanButton}
             >

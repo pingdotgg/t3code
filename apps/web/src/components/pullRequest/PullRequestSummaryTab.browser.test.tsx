@@ -65,6 +65,7 @@ function setup() {
 import "~/index.css";
 import { workspaceAreaProps } from "~/lib/workspaceFocus";
 import { act, fakeTimers, render as renderUi } from "../../../test/render";
+import { PullRequestReadinessCard } from "./PullRequestReadinessCard";
 import { PullRequestSummaryTab } from "./PullRequestSummaryTab";
 
 const detail: PullRequestDetailView = {
@@ -121,9 +122,10 @@ const detail: PullRequestDetailView = {
 
 // The comment filter persists to localStorage, so tests that touch it start and end empty.
 
-const tab = (value = detail) => (
+const tab = (value = detail, revealUrl?: string) => (
   <PullRequestSummaryTab
     scrollerRef={() => {}}
+    revealUrl={revealUrl}
     environmentId={EnvironmentId.make("environment")}
     threadRef={null}
     reference={value}
@@ -529,6 +531,160 @@ it("keeps the chosen comment order when the right panel remounts the tab", async
     .toBeVisible();
 });
 
+let resolvedConversationAttempt = 0;
+
+it("keeps an opened resolved conversation open when the right panel remounts the tab", async () => {
+  setup();
+  // A fresh pull request per attempt, so a retry does not inherit the remembered open card.
+  resolvedConversationAttempt += 1;
+  const value: PullRequestDetailView = {
+    ...detail,
+    url: `https://github.com/owner/repo/pull/resolved-${resolvedConversationAttempt}`,
+    reviewThreads: [
+      {
+        id: "resolved-review",
+        path: "README.md",
+        line: 1,
+        side: "right",
+        isResolved: true,
+        isOutdated: false,
+        comments: [
+          {
+            id: "review-remark",
+            author: { login: "reviewer", name: null, avatarUrl: null },
+            body: Array.from({ length: 20 }, (_, index) => `Review paragraph ${index}`).join(
+              "\n\n",
+            ),
+            createdAt: "2026-09-01T00:00:00Z",
+            url: null,
+          },
+        ],
+      },
+    ],
+  };
+  localStorage.setItem(
+    "t3code:pull-request-comment-filter:v1",
+    JSON.stringify({ bots: false, resolved: true }),
+  );
+  try {
+    {
+      await using screen = await render(value);
+      await userEvent.click(screen.getByRole("button", { name: /1 resolved thread/ }));
+      await userEvent.click(
+        screen.getByRole("button", { name: /Resolved thread on README\.md:1/ }),
+      );
+      await userEvent.click(screen.getByRole("button", { name: "Show full comment" }));
+      await expect.element(screen.getByRole("button", { name: "Show less" })).toBeVisible();
+    }
+    {
+      // Switching to another right-panel tab unmounts the pull request surface.
+      await using screen = await render(value);
+      const resolved = screen.getByRole("button", { name: /Resolved thread on README\.md:1/ });
+      await expect.element(resolved).toBeVisible();
+      expect(resolved.element().getAttribute("aria-expanded")).toBe("true");
+      await expect.element(screen.getByRole("button", { name: "Show less" })).toBeVisible();
+      await userEvent.click(resolved);
+    }
+    await using screen = await render(value);
+    const resolved = screen.getByRole("button", { name: /Resolved thread on README\.md:1/ });
+    await expect.element(resolved).toBeVisible();
+    expect(resolved.element().getAttribute("aria-expanded")).toBe("false");
+  } finally {
+    localStorage.removeItem("t3code:pull-request-comment-filter:v1");
+  }
+});
+
+it("keeps a collapsed section closed when the right panel remounts the tab", async () => {
+  setup();
+  const value: PullRequestDetailView = {
+    ...detail,
+    url: "https://github.com/owner/repo/pull/section-open-state",
+  };
+  {
+    await using screen = await render(value);
+    const description = screen.getByRole("button", { name: "Description", exact: true });
+    await userEvent.click(description);
+    await expect.element(description).toHaveAttribute("aria-expanded", "false");
+  }
+  await using screen = await render(value);
+  await expect
+    .element(screen.getByRole("button", { name: "Description", exact: true }))
+    .toHaveAttribute("aria-expanded", "false");
+});
+
+it("does not replay another pull request's Checks reveal onto a collapsed Checks section", async () => {
+  setup();
+  const prA: PullRequestDetailView = {
+    ...detail,
+    number: 1001,
+    url: "https://github.com/owner/repo/pull/1001",
+  };
+  const prB: PullRequestDetailView = {
+    ...detail,
+    number: 1002,
+    url: "https://github.com/owner/repo/pull/1002",
+  };
+  // The redesign's Checks row sits in the readiness card the detail panel hands the Summary.
+  const withChecks = (value: PullRequestDetailView, revealUrl?: string) => (
+    <PullRequestSummaryTab
+      scrollerRef={() => {}}
+      revealUrl={revealUrl}
+      environmentId={EnvironmentId.make("environment")}
+      threadRef={null}
+      reference={value}
+      detail={value}
+      observedAt={value.observedAt}
+      activityPending={false}
+      activityError={null}
+      onRefresh={() => {}}
+      readiness={
+        <PullRequestReadinessCard
+          revealUrl={revealUrl}
+          environmentId={EnvironmentId.make("environment")}
+          threadRef={null}
+          reference={value}
+          detail={value}
+          activityPending={false}
+          checksState={null}
+          checksStale={false}
+          checksSummary={null}
+          canApproveWorkflows={false}
+          approvingWorkflows={false}
+          approveWorkflows={{ armed: false, onClick: () => {}, onBlur: () => {} }}
+          onRefreshChecks={() => {}}
+          pendingFinding={null}
+          fixCheckLabel=""
+          mergeMethodLabel={null}
+          freshness={null}
+          actionPending={false}
+          onUpdateBranch={() => {}}
+          resolveConflicts={null}
+          primary={null}
+          primaryMenu={null}
+        />
+      }
+    />
+  );
+  await using screen = await renderUi(withChecks(prA));
+  const checksButton = () =>
+    screen.container.querySelector<HTMLElement>(
+      '[data-pull-request-summary-section="checks"] button[aria-expanded]',
+    )!;
+  const expanded = (value: string) =>
+    vi.waitFor(() => expect(checksButton().getAttribute("aria-expanded")).toBe(value));
+
+  await userEvent.click(checksButton());
+  await expanded("true");
+  await userEvent.click(checksButton());
+  await expanded("false");
+
+  await screen.rerender(withChecks(prB, `${prB.url}/checks`));
+  await expanded("true");
+
+  await screen.rerender(withChecks(prA));
+  await expanded("false");
+});
+
 it("comes back at the scroll position it left when the right panel remounts the tab", async () => {
   setup();
   const body = Array.from({ length: 6 }, (_, index) => `Paragraph ${index}`).join("\n\n");
@@ -614,6 +770,8 @@ it("opens comment timestamps through the link-target setting, not a popup", asyn
       comments: [comment("1", null), comment("2", "DISMISSED")],
       commentCount: 2,
     });
+    // The dismissed review is folded into a quiet row; expand the fold to reach its timestamp link.
+    await userEvent.click(screen.getByRole("button", { name: /^1 dismissed review/ }));
     for (const id of ["1", "2"]) {
       const href = `${detail.url}#review-${id}`;
       const link = screen.container.querySelector(`a[href="${href}"]`);
@@ -706,4 +864,177 @@ it("opens a thread's remaining replies through the link-target setting, not a po
       event: expect.anything(),
     },
   );
+});
+
+it("folds finished and automatic runs in place, counts primary comments, and reveals linked folded comments", async () => {
+  setup();
+  localStorage.setItem(
+    "t3code:pull-request-comment-filter:v1",
+    JSON.stringify({ bots: true, resolved: true }),
+  );
+  const bot = { login: "coderabbitai", name: null, avatarUrl: null, isBot: true };
+  const human = { login: "reviewer", name: null, avatarUrl: null };
+  const foldPrUrl = "https://github.com/owner/repo/pull/98";
+  const linkedUrl = `${foldPrUrl}#discussion_r99`;
+  const value: PullRequestDetailView = {
+    ...detail,
+    url: foldPrUrl,
+    commentCount: 4,
+    comments: [
+      {
+        id: "bot-rev",
+        kind: "review",
+        author: bot,
+        body: "**Actionable comments posted: 1**",
+        createdAt: "2026-09-01T10:00:00Z",
+        url: `${foldPrUrl}#pullrequestreview-1`,
+        path: null,
+        reviewState: "COMMENTED",
+      },
+      {
+        id: "bot-walkthrough",
+        kind: "issue-comment",
+        author: bot,
+        body: "Walkthrough summary body",
+        createdAt: "2026-09-01T10:02:00Z",
+        url: `${foldPrUrl}#issuecomment-bot`,
+        path: null,
+        reviewState: null,
+      },
+      {
+        id: "human-note",
+        kind: "issue-comment",
+        author: human,
+        body: "Human note stays visible",
+        createdAt: "2026-09-01T11:00:00Z",
+        url: `${foldPrUrl}#issuecomment-1`,
+        path: null,
+        reviewState: null,
+      },
+    ],
+    reviewThreads: [
+      {
+        id: "resolved-thread",
+        path: "packages/client-runtime/src/connection/connectionManager.ts",
+        line: 42,
+        side: "right",
+        isResolved: true,
+        isOutdated: false,
+        comments: [
+          {
+            id: "rt-1",
+            author: bot,
+            body: "Resolved folded finding",
+            createdAt: "2026-09-01T10:05:00Z",
+            url: linkedUrl,
+          },
+        ],
+      },
+    ],
+  };
+  try {
+    await using screen = await render(value);
+    // Heading counts primary conversations (1 human note), not folded entries.
+    const heading = screen.container.querySelector('section[aria-label="Conversation"] button')!;
+    expect(heading.textContent).toBe("Conversation1");
+    await expect
+      .element(screen.getByText("Human note stays visible", { exact: true }))
+      .toBeVisible();
+    const foldButton = screen.getByRole("button", { name: /^3 resolved or automatic/ });
+    await expect.element(foldButton).toBeVisible();
+    expect(screen.visibleText()).not.toContain("connectionManager.ts:42");
+
+    // Expanding the fold shows the resolved thread row and keeps the bot plain comment collapsed until clicked.
+    await userEvent.click(foldButton);
+    await expect
+      .element(screen.getByText("connectionManager.ts:42", { exact: true }))
+      .toBeVisible();
+    expect(screen.visibleText()).not.toContain("Walkthrough summary body");
+    const collapsedBotRows = screen.getByRole("button", { name: "Show review text" });
+    await userEvent.click(collapsedBotRows.first());
+    await expect
+      .element(screen.getByText("Walkthrough summary body", { exact: true }))
+      .toBeVisible();
+
+    // When only folded entries exist, the heading omits the count (never "Conversation 0").
+    await screen.rerender(
+      tab({
+        ...value,
+        comments: value.comments.filter((comment) => comment.id !== "human-note"),
+      }),
+    );
+    expect(
+      screen.container.querySelector('section[aria-label="Conversation"] button')!.textContent,
+    ).toBe("Conversation");
+
+    // When more than 20 quiet entries exist, one trailing fold pages inside itself at 20.
+    const manyQuiet: PullRequestDetailView = {
+      ...detail,
+      url: "https://github.com/owner/repo/pull/99",
+      commentCount: 26,
+      comments: [
+        {
+          id: "human-middle",
+          kind: "issue-comment",
+          author: human,
+          body: "Human note stays above the single fold",
+          createdAt: "2026-09-01T12:00:00Z",
+          url: null,
+          path: null,
+          reviewState: null,
+        },
+        ...Array.from({ length: 25 }, (_, index) => ({
+          id: `bot-rev-${index + 1}`,
+          kind: "review" as const,
+          author: bot,
+          body: `Quiet review ${index + 1}`,
+          createdAt: `2026-09-01T${String(index % 24).padStart(2, "0")}:${String(index).padStart(2, "0")}:00Z`,
+          url: null,
+          path: null,
+          reviewState: "COMMENTED",
+        })),
+      ],
+    };
+    await screen.rerender(tab(manyQuiet));
+    expect(screen.container.querySelectorAll("[data-pr-conversation-fold]").length).toBe(1);
+    await userEvent.click(screen.getByRole("button", { name: /^25 automatic/ }));
+    const showMoreInsideFold = screen.getByRole("button", { name: "Show 5 more" });
+    await expect.element(showMoreInsideFold).toBeVisible();
+    await userEvent.click(showMoreInsideFold);
+    await expect.element(showMoreInsideFold).not.toBeInTheDocument();
+  } finally {
+    localStorage.removeItem("t3code:pull-request-comment-filter:v1");
+  }
+
+  // A link targeting a comment inside a fold opens both the fold and the resolved thread automatically.
+  localStorage.setItem(
+    "t3code:pull-request-comment-filter:v1",
+    JSON.stringify({ bots: true, resolved: true }),
+  );
+  try {
+    const settled = vi.fn();
+    await using screen = await renderUi(
+      <div style={{ height: 600 }}>
+        <PullRequestSummaryTab
+          scrollerRef={() => {}}
+          environmentId={EnvironmentId.make("environment")}
+          threadRef={null}
+          reference={value}
+          detail={value}
+          observedAt={value.observedAt}
+          activityPending={false}
+          activityError={null}
+          onRefresh={() => {}}
+          revealUrl={linkedUrl}
+          onRevealSettled={settled}
+        />
+      </div>,
+    );
+    await expect
+      .element(screen.getByText("Resolved folded finding", { exact: true }))
+      .toBeVisible();
+    await vi.waitFor(() => expect(settled).toHaveBeenCalledWith(linkedUrl));
+  } finally {
+    localStorage.removeItem("t3code:pull-request-comment-filter:v1");
+  }
 });

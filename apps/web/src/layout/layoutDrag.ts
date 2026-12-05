@@ -328,16 +328,16 @@ export function layoutDropLabel(
   if (target.kind === "extend") {
     return target.edge === "bottom"
       ? resolve(msg("New workspace"))
-      : resolve(msg("New column", { $context: "where a dragged pane lands" }));
+      : resolve(msg({ context: "where a dragged pane lands" })`New column`);
   }
   switch (target.side) {
     case "left":
     case "right":
-      return resolve(msg("Side by side", { $context: "where a dragged pane lands" }));
+      return resolve(msg({ context: "where a dragged pane lands" })`Side by side`);
     case "up":
-      return resolve(msg("Above", { $context: "where a dragged pane lands" }));
+      return resolve(msg({ context: "where a dragged pane lands" })`Above`);
     case "down":
-      return resolve(msg("Below", { $context: "where a dragged pane lands" }));
+      return resolve(msg({ context: "where a dragged pane lands" })`Below`);
   }
 }
 

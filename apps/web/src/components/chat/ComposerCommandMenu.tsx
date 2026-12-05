@@ -29,6 +29,7 @@ import { msg, useGT, useMessages } from "gt-react";
 import {
   Children,
   memo,
+  useEffect,
   useLayoutEffect,
   useRef,
   useState,
@@ -151,13 +152,13 @@ function composerCommandItemGroup(
       if (source === "personal") {
         return {
           key: "skills:personal",
-          label: resolve(msg("Personal", { $context: "skill source group" })),
+          label: resolve(msg({ context: "skill source group" })`Personal`),
         };
       }
       if (source === "repo" || source === "project") {
         return {
           key: "skills:project",
-          label: resolve(msg("Project", { $context: "skill source group" })),
+          label: resolve(msg({ context: "skill source group" })`Project`),
         };
       }
       if (source === "app") return { key: "skills:app", label: resolve(msg("Plugins")) };
@@ -206,6 +207,15 @@ const SLASH_COMMAND_ICONS: Record<ComposerSlashCommand, LucideIcon> = {
   btw: MessageCircleQuestionIcon,
 };
 
+const HIDDEN_BY_MODAL = '[aria-hidden="true"], [inert]';
+
+function isOwnFocusTarget(list: HTMLElement, listId: string, node: EventTarget | null) {
+  return (
+    node instanceof Element &&
+    (list.contains(node) || node.closest(`[aria-controls="${CSS.escape(listId)}"]`) !== null)
+  );
+}
+
 export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
   listId: string;
   items: ComposerCommandItem[];
@@ -228,6 +238,8 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
     props.triggerKind === "pull-request" &&
     !groups.some((group) => group.key === "pull-requests");
   const highlightScrollTopRef = useRef<number | null>(null);
+  const pointerHighlightedItemIdRef = useRef<string | null>(null);
+  const previousActiveItemIdRef = useRef(props.activeItemId);
   const [descriptionDismissed, setDescriptionDismissed] = useState(false);
   const [highlightedItemId, setHighlightedItemId] = useState(props.activeItemId);
   if (highlightedItemId !== props.activeItemId) {
@@ -235,25 +247,81 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
     setDescriptionDismissed(false);
   }
 
+  const onPointerHighlight = (itemId: string) => {
+    pointerHighlightedItemIdRef.current = itemId;
+    props.onHighlightedItemChange(itemId);
+  };
+
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- scrolls the highlighted menu item's DOM node into view
   useLayoutEffect(() => {
+    const pointerHighlightedItemId = pointerHighlightedItemIdRef.current;
+    pointerHighlightedItemIdRef.current = null;
     if (!props.activeItemId || !listRef.current) return;
     const el = listRef.current.querySelector<HTMLElement>(
       `[data-composer-item-id="${CSS.escape(props.activeItemId)}"]`,
     );
-    el?.scrollIntoView({ block: "nearest" });
+    if (pointerHighlightedItemId !== props.activeItemId) {
+      el?.scrollIntoView({ block: "nearest" });
+    }
     highlightScrollTopRef.current =
       el?.closest('[data-slot="scroll-area-viewport"]')?.scrollTop ?? null;
   }, [props.activeItemId]);
+
+  // Passive so the editor has published aria-controls for the new highlight in its own layout effect.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a highlight that arrives while focus is elsewhere keeps its tooltip closed
+  useEffect(() => {
+    const list = listRef.current;
+    const arrived = previousActiveItemIdRef.current === null;
+    previousActiveItemIdRef.current = props.activeItemId;
+    if (!arrived || !props.activeItemId || !list) return;
+    if (!isOwnFocusTarget(list, props.listId, list.ownerDocument.activeElement)) {
+      setDescriptionDismissed(true);
+    }
+  }, [props.activeItemId, props.listId]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a modal or outside focus must close the portaled tooltip too
+  useEffect(() => {
+    const list = listRef.current;
+    if (!list) return;
+    const doc = list.ownerDocument;
+    const isOwn = (node: EventTarget | null) => isOwnFocusTarget(list, props.listId, node);
+    const ac = new AbortController();
+    const onFocusIn = (event: FocusEvent) => {
+      if (!isOwn(event.target) || list.closest(HIDDEN_BY_MODAL)) return;
+      const vp = list.querySelector<HTMLElement>('[data-slot="scroll-area-viewport"]');
+      if (!vp || vp.scrollTop === highlightScrollTopRef.current) setDescriptionDismissed(false);
+    };
+    const onFocusOut = (event: FocusEvent) => {
+      if (isOwn(event.target) && !isOwn(event.relatedTarget)) setDescriptionDismissed(true);
+    };
+    const observer = new MutationObserver(() => {
+      if (list.closest(HIDDEN_BY_MODAL)) setDescriptionDismissed(true);
+    });
+    observer.observe(doc.body, {
+      subtree: true,
+      attributes: true,
+      attributeFilter: ["aria-hidden", "inert"],
+    });
+    doc.addEventListener("focusin", onFocusIn, { capture: true, signal: ac.signal });
+    doc.addEventListener("focusout", onFocusOut, { capture: true, signal: ac.signal });
+    return () => {
+      observer.disconnect();
+      ac.abort();
+    };
+  }, [props.listId]);
 
   return (
     <Command
       autoHighlight={false}
       mode="none"
-      onItemHighlighted={(highlightedValue) => {
-        props.onHighlightedItemChange(
-          typeof highlightedValue === "string" ? highlightedValue : null,
-        );
+      onItemHighlighted={(highlightedValue, { reason }) => {
+        const itemId = typeof highlightedValue === "string" ? highlightedValue : null;
+        if (reason === "pointer" && itemId !== null && itemId !== props.activeItemId) {
+          onPointerHighlight(itemId);
+          return;
+        }
+        pointerHighlightedItemIdRef.current = null;
+        props.onHighlightedItemChange(itemId);
       }}
     >
       <ComposerMenuSurface
@@ -284,13 +352,13 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
           >
             {pullRequestsPending ? (
               <CommandGroup>
-                <CommandGroupLabel>{gt("Pull requests")}</CommandGroupLabel>
+                <CommandGroupLabel>{gt`Pull requests`}</CommandGroupLabel>
                 <div
                   role="status"
                   className="flex min-h-8 items-center gap-2 px-2 text-meta text-dim-foreground"
                 >
                   <Spinner aria-hidden className="size-[15px] shrink-0" />
-                  <span className="min-w-0 truncate">{gt("Loading pull requests...")}</span>
+                  <span className="min-w-0 truncate">{gt`Loading pull requests...`}</span>
                 </div>
               </CommandGroup>
             ) : null}
@@ -306,7 +374,8 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
                     resolvedTheme={props.resolvedTheme}
                     isActive={props.activeItemId === item.id}
                     descriptionDismissed={props.activeItemId === item.id && descriptionDismissed}
-                    onHighlight={props.onHighlightedItemChange}
+                    onDescriptionDismissedChange={setDescriptionDismissed}
+                    onPointerHighlight={onPointerHighlight}
                     onSelect={props.onSelect}
                   />
                 ))}
@@ -335,16 +404,16 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
               <span className="min-w-0 truncate">
                 {props.isLoading
                   ? props.triggerKind === "skill" || props.triggerKind === "slash-command"
-                    ? gt("Searching workspace skills...")
+                    ? gt`Searching workspace skills...`
                     : props.triggerKind === "pull-request"
-                      ? gt("Finding pull request...")
-                      : gt("Searching workspace files...")
+                      ? gt`Finding pull request...`
+                      : gt`Searching workspace files...`
                   : (props.emptyStateText ??
                     (props.triggerKind === "skill"
-                      ? gt("No skills found. Try / to browse provider commands.")
+                      ? gt`No skills found. Try / to browse provider commands.`
                       : props.triggerKind === "path"
-                        ? gt("No matching files or folders.")
-                        : gt("No matching command.")))}
+                        ? gt`No matching files or folders.`
+                        : gt`No matching command.`))}
               </span>
             </div>
           </div>
@@ -360,18 +429,18 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
                         <ArrowDownIcon />
                       </>,
                     ],
-                    label: gt("Navigate"),
+                    label: gt`Navigate`,
                   },
                   {
                     keys: [<CornerDownLeftIcon key="enter" />],
                     label:
                       props.triggerKind === "slash-command"
-                        ? gt("Run", { $context: "verb, runs the highlighted command" })
-                        : gt("Insert", { $context: "verb, inserts the highlighted item" }),
+                        ? gt({ context: "verb, runs the highlighted command" })`Run`
+                        : gt({ context: "verb, inserts the highlighted item" })`Insert`,
                   },
-                  { keys: ["esc"], label: gt("Close") },
+                  { keys: ["esc"], label: gt`Close` },
                 ]
-              : [{ keys: ["esc"], label: gt("Close") }]
+              : [{ keys: ["esc"], label: gt`Close` }]
           }
         />
       </ComposerMenuSurface>
@@ -473,6 +542,36 @@ function ComposerCommandItemIcon(props: {
   }
 }
 
+const DESCRIPTION_CLASS_NAME =
+  "min-w-0 max-w-full flex-1 truncate text-left font-normal text-dim-foreground text-meta";
+
+function ActiveComposerItemDescription(props: {
+  description: string;
+  environmentLabel: string | undefined;
+  dismissed: boolean;
+}) {
+  const descriptionRef = useRef<HTMLSpanElement>(null);
+  const [descriptionTruncated, setDescriptionTruncated] = useState(false);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- measures the rendered description so only cut-off text gets a tooltip
+  useLayoutEffect(() => {
+    const description = descriptionRef.current;
+    setDescriptionTruncated(!!description && description.scrollWidth > description.clientWidth);
+  }, []);
+
+  return (
+    <Tooltip open={descriptionTruncated && !props.dismissed}>
+      <TooltipTrigger
+        tabIndex={-1}
+        render={<span ref={descriptionRef} className={DESCRIPTION_CLASS_NAME} />}
+      >
+        {props.description}
+        {props.environmentLabel ? <span className="block">{props.environmentLabel}</span> : null}
+      </TooltipTrigger>
+      <TooltipPopup>{props.description}</TooltipPopup>
+    </Tooltip>
+  );
+}
+
 const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
   optionId: string;
   item: ComposerCommandItem;
@@ -480,7 +579,8 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
   resolvedTheme: "light" | "dark";
   isActive: boolean;
   descriptionDismissed: boolean;
-  onHighlight: (itemId: string | null) => void;
+  onDescriptionDismissedChange: (dismissed: boolean) => void;
+  onPointerHighlight: (itemId: string) => void;
   onSelect: (item: ComposerCommandItem) => void;
 }) {
   const m = useMessages();
@@ -488,15 +588,6 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
     props.triggerKind === "slash-command" && props.item.type === "skill" ? props.item.skill : null;
   const pullRequestPresentation =
     props.item.type === "pull-request" ? resolvePullRequestState(props.item.pullRequest, m) : null;
-  const descriptionRef = useRef<HTMLSpanElement>(null);
-  const [descriptionTruncated, setDescriptionTruncated] = useState(false);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- measures the rendered description so only cut-off text gets a tooltip
-  useLayoutEffect(() => {
-    const description = descriptionRef.current;
-    setDescriptionTruncated(
-      props.isActive && !!description && description.scrollWidth > description.clientWidth,
-    );
-  }, [props.isActive]);
 
   return (
     <CommandItem
@@ -506,7 +597,13 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
       data-composer-item-id={props.item.id}
       active={props.isActive}
       onMouseMove={() => {
-        if (!props.isActive) props.onHighlight(props.item.id);
+        if (!props.isActive) props.onPointerHighlight(props.item.id);
+      }}
+      onMouseEnter={() => {
+        if (props.isActive) props.onDescriptionDismissedChange(false);
+      }}
+      onMouseLeave={() => {
+        if (props.isActive) props.onDescriptionDismissedChange(true);
       }}
       onClick={() => {
         props.onSelect(props.item);
@@ -536,23 +633,20 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
             props.item.label
           )}
         </span>
-        <Tooltip open={descriptionTruncated && !props.descriptionDismissed}>
-          <TooltipTrigger
-            tabIndex={-1}
-            render={
-              <span
-                ref={descriptionRef}
-                className="min-w-0 max-w-full flex-1 truncate text-left font-normal text-dim-foreground text-meta"
-              />
-            }
-          >
+        {props.isActive && props.item.description.length > 0 ? (
+          <ActiveComposerItemDescription
+            description={props.item.description}
+            environmentLabel={props.item.environmentLabel}
+            dismissed={props.descriptionDismissed}
+          />
+        ) : (
+          <span className={DESCRIPTION_CLASS_NAME}>
             {props.item.description}
             {props.item.environmentLabel ? (
               <span className="block">{props.item.environmentLabel}</span>
             ) : null}
-          </TooltipTrigger>
-          <TooltipPopup>{props.item.description}</TooltipPopup>
-        </Tooltip>
+          </span>
+        )}
       </span>
 
       {props.item.type === "thread" && props.item.updatedAt ? (

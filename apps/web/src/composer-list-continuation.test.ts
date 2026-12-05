@@ -150,12 +150,23 @@ describe("nextOrderedMarkerText", () => {
     ["001)", "002)"],
     ["99.", "100."],
     ["99999999999999999999.", "99999999999999999999."],
+    ["999999999.", "999999999."],
   ])("counts %s up to %s", (marker, expected) => {
     expect(nextOrderedMarkerText(marker)).toBe(expected);
   });
 });
 
 describe("composer list renumbering", () => {
+  it("keeps generated markers within Markdown's nine digits", () => {
+    expect(applyEdit("999999999. a", listContinuationForEnter("999999999. a", 12)!)).toBe(
+      "999999999. a\n999999999. ",
+    );
+    const value = "999999998. a\n999999999. b";
+    expect(applyEdit(value, listContinuationForEnter(value, value.indexOf("\n"))!)).toBe(
+      "999999998. a\n999999999. \n999999999. b",
+    );
+  });
+
   it("renumbers following items with their padding and leaves the caret after the inserted marker", () => {
     const value = "1. @README.md go\n2. two\n03. three\n10. four";
     const edit = listContinuationForEnter(value, value.indexOf("go"))!;

@@ -10,6 +10,7 @@ import {
   decodePullRequestListJson,
   decodeThreadsJson,
 } from "./azureDevOpsPullRequestJson.ts";
+import { decodeAzureDevOpsPullRequestJson } from "./azureDevOpsPullRequests.ts";
 
 const REST_URL =
   "https://dev.azure.com/acme/_apis/git/repositories/6f9c9b7f-0000-0000-0000-000000000000/pullRequests/42";
@@ -174,6 +175,22 @@ describe("decodePullRequestJson", () => {
     );
 
     expect(detail).toBeNull();
+  });
+
+  it("keeps a nonbreaking space that ends a branch name, which Git accepts", () => {
+    const raw = asJson(
+      pullRequest({
+        sourceRefName: "refs/heads/feature\u00a0",
+        targetRefName: "refs/heads/main\u00a0",
+      }),
+    );
+    const detail = expectSuccess(decodePullRequestJson(raw));
+    const checkout = expectSuccess(decodeAzureDevOpsPullRequestJson(raw));
+
+    expect(detail?.headBranch).toBe("feature\u00a0");
+    expect(detail?.baseBranch).toBe("main\u00a0");
+    expect(checkout.headRefName).toBe("feature\u00a0");
+    expect(checkout.baseRefName).toBe("main\u00a0");
   });
 });
 

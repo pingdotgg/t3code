@@ -36,6 +36,7 @@ export const threadEnvironment: ReturnType<typeof createThreadEnvironmentAtoms> 
     connectionAtomRuntime,
     threadFamilies.snapshotAtom,
     environmentShell.statusAtom,
+    environmentShell.commandHistoryAtom,
   );
 const environmentThreads = createEnvironmentThreadStateAtoms(connectionAtomRuntime);
 export const environmentThreadStateAtom = environmentThreads.stateAtom;

@@ -13,6 +13,7 @@ import {
 
 import type { SnapShotSource } from "@t3tools/contracts";
 import { hydrateImagesFromPersisted } from "../composerDraftStore";
+import { readImageColorSpace } from "./imageCanvas";
 import { resizeSnapShotSource } from "./snapShotSource";
 
 const mocks = vi.hoisted(() => ({
@@ -56,6 +57,7 @@ function makeHeicFile(options?: {
   width?: number;
   height?: number;
   lastModified?: number;
+  paddingBytes?: number;
 }): File {
   const encoder = new TextEncoder();
   const makeBox = (name: string, ...contents: Uint8Array[]) => {
@@ -79,6 +81,7 @@ function makeHeicFile(options?: {
   return new File(
     [
       makeBox("ftyp", encoder.encode("heic"), new Uint8Array(4)),
+      ...(options?.paddingBytes ? [makeBox("free", new Uint8Array(options.paddingBytes))] : []),
       makeBox("meta", new Uint8Array(4), properties),
     ],
     options?.name ?? "photo.heic",
@@ -386,6 +389,18 @@ describe("HEIC attachment preparation", () => {
     expect(mocks.heicTo).not.toHaveBeenCalled();
   });
 
+  it("finds HEIC metadata after a top-level box larger than the metadata read limit", async () => {
+    const original = makeHeicFile({ paddingBytes: 2 * 1024 * 1024 });
+    const { close } = stubCanvasPipeline(() => 4);
+    vi.mocked(createImageBitmap).mockRejectedValue(new Error("HEIC is not supported natively"));
+    mocks.heicTo.mockResolvedValueOnce({ width: 4000, height: 3000, close });
+
+    const result = await prepareImageForAttachment(original, 1024);
+
+    expect(mocks.heicTo).toHaveBeenCalledTimes(1);
+    expect(result.ok && result.file.type).toBe("image/jpeg");
+  });
+
   it("rejects unsafe HEIC sources before loading the decoder", async () => {
     const original = new File(["photo"], "large.heic", { type: "image/heic" });
     Object.defineProperty(original, "size", { value: MAX_COMPRESSIBLE_SOURCE_BYTES + 1 });
@@ -580,4 +595,68 @@ describe("snapshot coordinates after compression", () => {
       expect(source.accessibility).toMatchObject({ imageSize: { width: 2560, height: 1600 } });
     },
   );
+});
+
+describe("readImageColorSpace", () => {
+  function displayP3IccProfile(): Uint8Array {
+    const primaries = [
+      [0x7258595a, 0.5151, 0.2412, -0.0011],
+      [0x6758595a, 0.292, 0.6922, 0.0419],
+      [0x6258595a, 0.1571, 0.0666, 0.7841],
+    ];
+    const profile = new DataView(new ArrayBuffer(132 + primaries.length * 32));
+    profile.setUint32(128, primaries.length);
+    primaries.forEach(([signature, ...xyz], index) => {
+      const tag = 132 + primaries.length * 12 + index * 20;
+      profile.setUint32(132 + index * 12, signature!);
+      profile.setUint32(136 + index * 12, tag);
+      profile.setUint32(140 + index * 12, 20);
+      profile.setUint32(tag, 0x58595a20);
+      xyz.forEach((value, axis) => profile.setInt32(tag + 8 + axis * 4, Math.round(value * 65536)));
+    });
+    return new Uint8Array(profile.buffer);
+  }
+
+  function jpegIccSegment(sequence: number, count: number, chunk: Uint8Array): number[] {
+    const payload = [
+      ..."ICC_PROFILE\0".split("").map((char) => char.charCodeAt(0)),
+      sequence,
+      count,
+      ...chunk,
+    ];
+    const length = payload.length + 2;
+    return [0xff, 0xe2, length >> 8, length & 0xff, ...payload];
+  }
+
+  const jpeg = (...prefix: number[]) =>
+    new Blob([
+      new Uint8Array([
+        0xff,
+        0xd8,
+        ...prefix,
+        ...jpegIccSegment(1, 1, displayP3IccProfile()),
+        0xff,
+        0xd9,
+      ]),
+    ]);
+
+  it("skips JPEG fill bytes and standalone markers before the ICC profile", async () => {
+    await expect(readImageColorSpace(jpeg())).resolves.toBe("display-p3");
+    await expect(readImageColorSpace(jpeg(0xff))).resolves.toBe("display-p3");
+    await expect(readImageColorSpace(jpeg(0xff, 0x01, 0xff, 0xd0))).resolves.toBe("display-p3");
+  });
+
+  it("assembles JPEG ICC profile chunks by sequence number, not file order", async () => {
+    const profile = displayP3IccProfile();
+    const first = jpegIccSegment(1, 2, profile.subarray(0, 120));
+    const second = jpegIccSegment(2, 2, profile.subarray(120));
+    const jpegFrom = (...segments: number[][]) =>
+      new Blob([new Uint8Array([0xff, 0xd8, ...segments.flat(), 0xff, 0xd9])]);
+
+    await expect(readImageColorSpace(jpegFrom(first, second))).resolves.toBe("display-p3");
+    await expect(readImageColorSpace(jpegFrom(second, first))).resolves.toBe("display-p3");
+    const stray = jpegIccSegment(0, 1, profile.subarray(0, 4));
+    await expect(readImageColorSpace(jpegFrom(stray, second, first))).resolves.toBe("display-p3");
+    await expect(readImageColorSpace(jpegFrom(second))).resolves.toBe("srgb");
+  });
 });

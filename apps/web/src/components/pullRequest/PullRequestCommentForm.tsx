@@ -1,7 +1,7 @@
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { useAtomCommand } from "~/state/use-atom-command";
 import type { EnvironmentId, PullRequestDetailView, PullRequestRef } from "@t3tools/contracts";
-import { msg, T, useGT } from "gt-react";
+import { msg, T, useGT, select } from "gt-react";
 import type { RefObject } from "react";
 
 import { m } from "~/i18n/messages";
@@ -90,13 +90,15 @@ export function PullRequestCommentForm({
       form={form}
       textareaRef={textareaRef}
       completionScope={pullRequestCompletionScope(detail, environmentId, reference)}
-      label={gt(
-        "Comment on this {term, select, mr {merge request} cr {change request} other {pull request}}",
+      label={gt`Comment on this ${select(
+        { term: changeRequestTermKind(sourceControlClients.get(detail.provider).changeRequest) },
         {
-          term: changeRequestTermKind(sourceControlClients.get(detail.provider).changeRequest),
+          mr: "merge request",
+          cr: "change request",
+          other: "pull request",
         },
-      )}
-      placeholder={gt("Leave a comment")}
+      )}`}
+      placeholder={gt`Leave a comment`}
     >
       {followUpAction === null ? null : (
         <Button
@@ -120,16 +122,16 @@ export function PullRequestCommentForm({
               </span>
               <span className="col-start-1 row-start-1">
                 {form.submitting === "close"
-                  ? gt("Closing...")
+                  ? gt`Closing...`
                   : inlineConfirm.isArmed("close")
-                    ? gt("Confirm close?")
-                    : gt("Close with comment")}
+                    ? gt`Confirm close?`
+                    : gt`Close with comment`}
               </span>
             </span>
           ) : form.submitting === "reopen" ? (
-            gt("Reopening...")
+            gt`Reopening...`
           ) : (
-            gt("Reopen with comment")
+            gt`Reopen with comment`
           )}
         </Button>
       )}

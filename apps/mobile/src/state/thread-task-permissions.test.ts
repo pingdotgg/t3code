@@ -94,9 +94,11 @@ vi.mock("react", () => ({
 vi.mock("expo-crypto", () => ({ randomUUID: () => "uuid" }));
 vi.mock("gt-react-native", async (importOriginal) => {
   const gt = await importOriginal<typeof import("gt-react-native")>();
+  // The testing entry renders the English source with no provider and no React.
+  const sourceGT = await gt.getGT();
   return {
     ...gt,
-    useGT: () => gt.mFallback,
+    useGT: () => sourceGT,
     useLocale: () => "en",
     useMessages: () => gt.mFallback,
   };
@@ -334,6 +336,15 @@ describe("mobile task permissions", () => {
     expect(state.clearDraft).not.toHaveBeenCalled();
     composer.onChangeDraftMessage("Edited locally");
     expect(state.draft.text).toBe("Edited locally");
+  });
+
+  it("keeps the draft and blocks messages and commands while the workspace is missing", async () => {
+    state.grantedEnvironments.add("secondary");
+    const composer = useThreadComposerState({ ...NO_SIDE_CHATS, workspaceMissing: true });
+    expect(await composer.onSendMessage()).toBeNull();
+    expect(await composer.onSendCommand("/goal clear")).toBeNull();
+    expect(state.enqueue).not.toHaveBeenCalled();
+    expect(state.clearDraft).not.toHaveBeenCalled();
   });
 
   it("keeps an armed fresh session for the message after an approval redirect", async () => {

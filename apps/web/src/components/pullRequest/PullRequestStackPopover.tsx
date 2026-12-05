@@ -1,6 +1,6 @@
 import type { ChangeRequestTerminology } from "@t3tools/client-runtime/source-control-clients";
 import type { EnvironmentId, PullRequestRef, PullRequestStackMembership } from "@t3tools/contracts";
-import { T, useGT, Var } from "gt-react";
+import { T, useGT, Var, select } from "gt-react";
 import { useState } from "react";
 import { usePullRequestStack } from "~/state/usePullRequestStack";
 import { Menu, MenuTrigger, MenuPopup, MenuGroup, MenuGroupLabel, MenuItem } from "../ui/menu";
@@ -57,11 +57,15 @@ function StackBody({
       <MenuGroupLabel>
         {query.error ??
           (query.isPending
-            ? gt("Loading stack…")
-            : gt(
-                "This {term, select, mr {merge request} cr {change request} other {pull request}} is no longer in a stack.",
+            ? gt`Loading stack…`
+            : gt`This ${select(
                 { term: changeRequestTermKind(terminology) },
-              ))}
+                {
+                  mr: "merge request",
+                  cr: "change request",
+                  other: "pull request",
+                },
+              )} is no longer in a stack.`)}
       </MenuGroupLabel>
     </>
   );
@@ -95,11 +99,7 @@ export function PullRequestStackPopover({
                 className="inline-flex shrink-0 cursor-pointer items-center gap-1 text-meta text-muted-foreground"
               />
             }
-            aria-label={gt("Stack {number}, layer {position} of {size}", {
-              number: membership.number,
-              position: membership.position,
-              size: membership.size,
-            })}
+            aria-label={gt`Stack ${{ number: membership.number }}, layer ${{ position: membership.position }} of ${{ size: membership.size }}`}
             onClick={(event) => event.stopPropagation()}
             onKeyDown={(event) => event.stopPropagation()}
           >

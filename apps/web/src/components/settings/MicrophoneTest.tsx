@@ -94,7 +94,7 @@ export function MicrophoneTest({
       typeof AudioWorkletNode === "undefined"
     ) {
       setError(
-        gt("Microphone testing is unavailable in this browser. Use HTTPS or the desktop app."),
+        gt`Microphone testing is unavailable in this browser. Use HTTPS or the desktop app.`,
       );
       setPhase("idle");
       return;
@@ -123,7 +123,7 @@ export function MicrophoneTest({
         releaseCapture();
         setLevel(0);
         if (!blob.size) {
-          setError(gt("No audio was recorded. Try again."));
+          setError(gt`No audio was recorded. Try again.`);
           setPhase("idle");
           return;
         }
@@ -135,7 +135,7 @@ export function MicrophoneTest({
         if (capture.current !== current) return;
         releaseCapture();
         setLevel(0);
-        setError(gt("Could not record microphone audio. Try again."));
+        setError(gt`Could not record microphone audio. Try again.`);
         setPhase("idle");
       };
       recorder.addEventListener("error", onRecordingError);
@@ -144,7 +144,7 @@ export function MicrophoneTest({
           "ended",
           () => {
             if (capture.current !== current) return;
-            setError(gt("The microphone disconnected."));
+            setError(gt`The microphone disconnected.`);
             if (recorder.state !== "inactive") recorder.stop();
           },
           { once: true },
@@ -187,10 +187,10 @@ export function MicrophoneTest({
         name === "NotAllowedError"
           ? messages(MICROPHONE_PERMISSION_ERROR)
           : name === "NotFoundError"
-            ? gt("No microphone found.")
+            ? gt`No microphone found.`
             : cause instanceof Error
               ? (errorDisplayMessage(cause, m) ?? cause.message)
-              : gt("Could not access the microphone."),
+              : gt`Could not access the microphone.`,
       );
     }
   };
@@ -205,7 +205,7 @@ export function MicrophoneTest({
       <Button
         size="sm"
         variant="secondary"
-        aria-label={gt("Stop recording")}
+        aria-label={gt`Stop recording`}
         disabled={phase !== "recording"}
         onClick={() => {
           const recorder = capture.current?.recorder;
@@ -218,7 +218,7 @@ export function MicrophoneTest({
     ) : (
       <Button size="sm" variant="secondary" onClick={() => void start()}>
         {phase === "ready" ? <RotateCcwIcon /> : <MicIcon />}
-        {phase === "ready" ? gt("Record again") : gt("Record")}
+        {phase === "ready" ? gt`Record again` : gt`Record`}
       </Button>
     );
   const panel = error ? (
@@ -237,12 +237,12 @@ export function MicrophoneTest({
       </div>
       <span
         className="ms-auto shrink-0 text-meta tabular-nums text-muted-foreground"
-        aria-label={gt("Recording time")}
+        aria-label={gt`Recording time`}
       >
         {formatTime(elapsed)} / {formatTime(LOOPBACK_SECONDS)}
       </span>
       <meter
-        aria-label={gt("Microphone input level")}
+        aria-label={gt`Microphone input level`}
         min={0}
         max={1}
         value={level}
@@ -256,8 +256,8 @@ export function MicrophoneTest({
   return (
     <SettingsRow
       {...searchableSetting("microphone-test")}
-      title={gt("Test microphone")}
-      description={gt("Record ten seconds and play it back. The audio stays on this device.")}
+      title={gt`Test microphone`}
+      description={gt`Record ten seconds and play it back. The audio stays on this device.`}
       control={control}
     >
       {panel ? (
@@ -271,7 +271,7 @@ export function MicrophoneTest({
           <Button
             size="icon-sm"
             variant="ghost-muted"
-            aria-label={phase === "ready" ? gt("Discard recording") : gt("Cancel microphone test")}
+            aria-label={phase === "ready" ? gt`Discard recording` : gt`Cancel microphone test`}
             onClick={cancel}
           >
             <XIcon />
@@ -320,7 +320,7 @@ function MicrophonePlayback({ src, duration }: { src: string; duration: number }
       <Button
         size="icon-sm-pill"
         variant="secondary"
-        aria-label={playing ? gt("Pause recording") : gt("Play recording")}
+        aria-label={playing ? gt`Pause recording` : gt`Play recording`}
         onClick={() => void togglePlayback()}
       >
         {playing ? <PauseIcon /> : <PlayIcon />}
@@ -337,7 +337,7 @@ function MicrophonePlayback({ src, duration }: { src: string; duration: number }
             duration,
             muted: false,
           }}
-          label={gt("Recording playback position")}
+          label={gt`Recording playback position`}
           trackClassName="bg-muted"
           playedClassName="bg-primary"
           onSeek={(next) => {

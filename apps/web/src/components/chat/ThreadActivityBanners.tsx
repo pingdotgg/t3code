@@ -259,8 +259,8 @@ export function backgroundWorkNowItem(
       only && typeof only.label !== "string" && only.task.label !== only.task.kind ? (
         <>
           {presentation.waiting
-            ? resolve(msg("Waiting", { $context: "status of background work" }))
-            : resolve(msg("Running", { $context: "status of background work" }))}{" "}
+            ? resolve(msg({ context: "status of background work" })`Waiting`)
+            : resolve(msg({ context: "status of background work" })`Running`)}{" "}
           {only.label}
         </>
       ) : (

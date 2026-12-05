@@ -1,6 +1,6 @@
 import type { ChangeRequestTerminology } from "@t3tools/client-runtime/source-control-clients";
 import type { PullRequestStack } from "@t3tools/contracts";
-import { useGT, useMessages } from "gt-react";
+import { useGT, useMessages, select } from "gt-react";
 import { cn } from "~/lib/utils";
 import { Badge } from "../ui/badge";
 import { changeRequestTermKind } from "./changeRequestTerm";
@@ -52,16 +52,21 @@ export function PullRequestStackLayerContent({
 
   const badge = current ? (
     <Badge variant="success">
-      {gt("This {term, select, mr {MR} cr {change request} other {PR}}", {
-        term: changeRequestTermKind(terminology),
-      })}
+      {gt`This ${select(
+        { term: changeRequestTermKind(terminology) },
+        {
+          mr: "MR",
+          cr: "change request",
+          other: "PR",
+        },
+      )}`}
     </Badge>
   ) : layer.state === "merged" ? (
-    <Badge variant="merged">{gt("Merged", { $context: "pull request state" })}</Badge>
+    <Badge variant="merged">{gt({ context: "pull request state" })`Merged`}</Badge>
   ) : layer.state === "closed" ? (
-    <Badge variant="secondary">{gt("Closed", { $context: "pull request state" })}</Badge>
+    <Badge variant="secondary">{gt({ context: "pull request state" })`Closed`}</Badge>
   ) : layer.isDraft ? (
-    <Badge variant="secondary">{gt("Draft", { $context: "pull request state" })}</Badge>
+    <Badge variant="secondary">{gt({ context: "pull request state" })`Draft`}</Badge>
   ) : null;
   return (
     <>

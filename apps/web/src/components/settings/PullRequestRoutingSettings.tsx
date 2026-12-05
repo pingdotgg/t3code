@@ -5,7 +5,7 @@ import {
   pullRequestRoutingPermissionFor,
   type PullRequestRoutingPermission,
 } from "@t3tools/client-runtime/connection";
-import { msg, T, useGT, useMessages } from "gt-react";
+import { msg, T, useGT, useMessages, type Msg } from "gt-react";
 import { useState } from "react";
 
 import { environmentCatalog } from "~/connection/catalog";
@@ -19,15 +19,15 @@ import { FoldedSettingsSection } from "./FoldedSettingsSection";
 import { SettingsNote } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
 
-const options: ReadonlyArray<{ value: PullRequestRoutingPermission; label: string }> = [
-  { value: "off", label: msg("Off", { $context: "pull request routing permission" }) },
+const options: ReadonlyArray<{ value: PullRequestRoutingPermission; label: string | Msg }> = [
+  { value: "off", label: msg({ context: "pull request routing permission" })`Off` },
   { value: "read", label: msg("Read PRs") },
   { value: "read-write", label: msg("Read and act") },
 ];
 
 const summaryLabels = {
-  "read-write": msg("{machines} read and act"),
-  read: msg("{machines} read PRs"),
+  "read-write": ({ machines }: { machines: string }) => msg`${{ machines }} read and act`,
+  read: ({ machines }: { machines: string }) => msg`${{ machines }} read PRs`,
 } as const;
 
 function summarizePullRequestRouting(
@@ -42,9 +42,11 @@ function summarizePullRequestRouting(
     return labels.length === 0
       ? []
       : [
-          resolve(summaryLabels[permission], {
-            machines: labels.map((entry) => entry.label).join(", "),
-          }),
+          resolve(
+            summaryLabels[permission]({
+              machines: labels.map((entry) => entry.label).join(", "),
+            }),
+          ),
         ];
   });
   return groups.length === 0 ? null : (
@@ -84,7 +86,7 @@ export function PullRequestRoutingSettings({
             permission: pullRequestRoutingPermissionFor(environment.entry, permissions),
           })),
           m,
-        ) ?? gt("Off", { $context: "pull request routing permission" })
+        ) ?? gt({ context: "pull request routing permission" })`Off`
       }
     >
       <SettingsNote>
@@ -118,7 +120,7 @@ export function PullRequestRoutingSettings({
                   if (result._tag === "Failure")
                     toastManager.add({
                       type: "error",
-                      title: gt("Could not save pull request routing permission"),
+                      title: gt`Could not save pull request routing permission`,
                     });
                 },
               );
@@ -128,9 +130,7 @@ export function PullRequestRoutingSettings({
               variant="well"
               size="compact"
               className="w-32"
-              aria-label={gt("{environment} pull request routing", {
-                environment: environment.label,
-              })}
+              aria-label={gt`${{ environment: environment.label }} pull request routing`}
             >
               <SelectValue />
             </SelectTrigger>

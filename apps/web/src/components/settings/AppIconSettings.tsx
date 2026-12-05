@@ -36,7 +36,7 @@ function AppIconPickerDialog(props: {
           </DialogDescription>
         </DialogHeader>
         <DialogPanel>
-          <div aria-label={gt("App icon")} className="grid grid-cols-3 gap-3" role="group">
+          <div aria-label={gt`App icon`} className="grid grid-cols-3 gap-3" role="group">
             {APP_ICON_OPTIONS.map((option) => {
               const isActive = option.id === current.id;
               return (
@@ -77,11 +77,11 @@ export function AppIconRow() {
   return (
     <SettingsRow
       {...searchableSetting("app-icon")}
-      description={gt("Choose the icon for the Dock, taskbar, and browser tab on this device.")}
+      description={gt`Choose the icon for the Dock, taskbar, and browser tab on this device.`}
       resetAction={
         current.id !== DEFAULT_APP_ICON ? (
           <SettingResetButton
-            ariaLabel={gt("Reset app icon to default")}
+            ariaLabel={gt`Reset app icon to default`}
             onClick={() => void updateClientSettings({ appIcon: DEFAULT_APP_ICON })}
           />
         ) : null

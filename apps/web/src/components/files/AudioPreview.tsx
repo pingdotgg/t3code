@@ -9,6 +9,7 @@ import {
 } from "lucide-react";
 import { msg, useGT, useMessages } from "gt-react";
 import { createContext, useContext, useEffect, useRef, useState } from "react";
+import { audioMimeTypeFromExtension } from "@t3tools/shared/mediaPreview";
 
 import { Button } from "~/components/ui/button";
 import { MediaScrubber, useMediaPlayback } from "~/components/media/MediaTransport";
@@ -51,9 +52,9 @@ function wavSampleRate(bytes: ArrayBuffer): number | null {
 
 function channelLabel(channels: number | null, resolve: MessageResolver): string | null {
   if (channels === null) return null;
-  if (channels === 1) return resolve(msg("mono", { $context: "audio channel layout" }));
-  if (channels === 2) return resolve(msg("stereo", { $context: "audio channel layout" }));
-  return resolve(msg("{channels} channels", { $context: "audio channel count" }), { channels });
+  if (channels === 1) return resolve(msg({ context: "audio channel layout" })`mono`);
+  if (channels === 2) return resolve(msg({ context: "audio channel layout" })`stereo`);
+  return resolve(msg({ context: "audio channel count" })`${{ channels }} channels`);
 }
 
 function sampleRateLabel(sampleRate: number | null): string | null {
@@ -134,6 +135,15 @@ function useAudioSummary(src: string, duration: number): AudioSummary | null {
 export const AudioPreviewUnmountContext = createContext<((audio: HTMLAudioElement) => void) | null>(
   null,
 );
+
+/** Chromium has no AIFF demuxer, so a known audio extension does not make a file playable. */
+export function browserCanPlayAudio(file: { readonly name: string; readonly mimeType?: string }) {
+  const mime = file.mimeType?.split(";", 1)[0]?.trim().toLowerCase();
+  const type = mime?.startsWith("audio/")
+    ? mime
+    : audioMimeTypeFromExtension(file.name.slice(file.name.lastIndexOf(".")));
+  return type == null || document.createElement("audio").canPlayType(type) !== "";
+}
 
 type AudioPreviewProps = {
   readonly src: string;
@@ -245,7 +255,7 @@ function StandardAudioPreview(props: AudioPreviewProps) {
             type="button"
             variant="default"
             size="icon-sm"
-            aria-label={state.paused ? gt("Play") : gt("Pause")}
+            aria-label={state.paused ? gt`Play` : gt`Pause`}
             onClick={togglePlay}
           >
             {state.paused ? (
@@ -260,7 +270,7 @@ function StandardAudioPreview(props: AudioPreviewProps) {
           <MediaScrubber
             state={state}
             onSeek={seek}
-            label={gt("Seek audio")}
+            label={gt`Seek audio`}
             trackClassName="bg-foreground/10"
             playedClassName="bg-warning-foreground"
           />
@@ -271,7 +281,7 @@ function StandardAudioPreview(props: AudioPreviewProps) {
             type="button"
             variant="ghost-muted"
             size="icon-xs"
-            aria-label={state.muted ? gt("Unmute") : gt("Mute")}
+            aria-label={state.muted ? gt`Unmute` : gt`Mute`}
             aria-pressed={state.muted}
             onClick={toggleMuted}
           >
@@ -328,13 +338,13 @@ function AudioChip(props: AudioPreviewProps) {
   const open = props.onOpen ?? (props.failed ? props.onRetry : undefined);
   const actionLabel = props.failed
     ? props.onOpen
-      ? gt("Audio unavailable. Open {name}", { name: props.name })
-      : gt("Audio unavailable. Retry {name}", { name: props.name })
+      ? gt`Audio unavailable. Open ${{ name: props.name }}`
+      : gt`Audio unavailable. Retry ${{ name: props.name }}`
     : loading
-      ? gt("Loading {name}", { name: props.name })
+      ? gt`Loading ${{ name: props.name }}`
       : playing
-        ? gt("Pause {name}", { name: props.name })
-        : gt("Play {name}", { name: props.name });
+        ? gt`Pause ${{ name: props.name }}`
+        : gt`Play ${{ name: props.name }}`;
   const Icon = props.failed
     ? TriangleAlertIcon
     : loading
@@ -349,7 +359,7 @@ function AudioChip(props: AudioPreviewProps) {
       {...(props.failed ? { state: "invalid" as const } : {})}
       {...(props.variant === "bubble" ? { shape: "bubble" as const } : {})}
       className="relative isolate overflow-hidden"
-      title={props.failed ? gt("Audio unavailable. Open the file or retry playback.") : props.name}
+      title={props.failed ? gt`Audio unavailable. Open the file or retry playback.` : props.name}
     >
       <span
         aria-hidden
@@ -384,8 +394,8 @@ function AudioChip(props: AudioPreviewProps) {
             onClick={open}
             aria-label={
               props.failed && !props.onOpen
-                ? gt("Retry {name}", { name: props.name })
-                : gt("Preview {name}", { name: props.name })
+                ? gt`Retry ${{ name: props.name }}`
+                : gt`Preview ${{ name: props.name }}`
             }
           >
             <span className="block truncate text-left">
@@ -398,7 +408,7 @@ function AudioChip(props: AudioPreviewProps) {
       </ContextChipLabel>
       <span dir="ltr" className="shrink-0 text-micro text-current">
         {props.failed
-          ? gt("Unavailable")
+          ? gt`Unavailable`
           : loading
             ? "..."
             : duration > 0

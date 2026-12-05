@@ -58,7 +58,7 @@ export function ChatPaneStandIn({ target }: { target: ThreadRouteTarget }) {
             <ChatHeader
               activeThreadEnvironmentId={threadRef.environmentId}
               activeThreadId={threadRef.threadId}
-              activeThreadTitle={thread?.title ?? gt("New thread")}
+              activeThreadTitle={thread?.title ?? gt`New thread`}
               isServerThread={target.kind === "server"}
               activeProject={project ?? null}
               parentThreadLink={null}

@@ -381,7 +381,7 @@ function Sidebar({
             }
           >
             <SheetHeader className="sr-only">
-              <SheetTitle>{props["aria-label"] ?? gt("Sidebar")}</SheetTitle>
+              <SheetTitle>{props["aria-label"] ?? gt`Sidebar`}</SheetTitle>
               <SheetDescription>
                 <T>Displays the mobile sidebar.</T>
               </SheetDescription>
@@ -593,7 +593,7 @@ function SidebarRestoreHandle({ options }: { options: SidebarResolvedResizableOp
       onPointerLeave={() => setNear(false)}
     >
       <button
-        aria-label={gt("Show sidebar")}
+        aria-label={gt`Show sidebar`}
         className={cn(
           "absolute inset-0 cursor-e-resize before:absolute before:inset-y-0 before:left-0 before:w-1/2 before:rounded-row before:bg-sidebar-border",
           !near && "opacity-0",
@@ -636,8 +636,8 @@ function SidebarRail({
   const suppressClickRef = React.useRef(false);
   const resolvedResizable = sidebarInstance?.resizable ?? null;
   const canResize = resolvedResizable !== null && open;
-  const railLabel = canResize ? gt("Resize Sidebar") : gt("Toggle Sidebar");
-  const railTitle = canResize ? gt("Drag to resize sidebar") : gt("Toggle Sidebar");
+  const railLabel = canResize ? gt`Resize Sidebar` : gt`Toggle Sidebar`;
+  const railTitle = canResize ? gt`Drag to resize sidebar` : gt`Toggle Sidebar`;
   const resize = useResizeDrag<HTMLButtonElement>((event) => {
     const options = resolvedResizable;
     if (!options || !open) return null;
@@ -806,6 +806,9 @@ function SidebarRail({
   );
 }
 
+// One main landmark per window: a page's inset inside a pane's is a plain section.
+const SidebarInsetNestedContext = React.createContext(false);
+
 /**
  * `pane` draws the single inset pane. `split` keeps the same insets but draws
  * nothing, for a layout whose panes each draw their own pane with gaps.
@@ -813,10 +816,12 @@ function SidebarRail({
 function SidebarInset({
   className,
   variant = "pane",
+  children,
   ...props
 }: React.ComponentProps<"main"> & { variant?: "pane" | "split" }) {
+  const Element = React.use(SidebarInsetNestedContext) ? "section" : "main";
   return (
-    <main
+    <Element
       className={cn(
         "relative flex min-w-0 w-full flex-1 flex-col",
         variant === "pane" && "bg-background surface-grain",
@@ -830,7 +835,9 @@ function SidebarInset({
       )}
       data-slot="sidebar-inset"
       {...props}
-    />
+    >
+      <SidebarInsetNestedContext value>{children}</SidebarInsetNestedContext>
+    </Element>
   );
 }
 

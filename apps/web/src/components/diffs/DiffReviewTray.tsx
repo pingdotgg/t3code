@@ -1,5 +1,5 @@
 import type { ScopedThreadRef } from "@t3tools/contracts";
-import { T, useGT } from "gt-react";
+import { T, useGT, plural, part } from "gt-react";
 import { CornerDownLeftIcon, Undo2Icon } from "lucide-react";
 
 import { type DraftId, useComposerDraftStore } from "~/composerDraftStore";
@@ -36,10 +36,13 @@ export function DiffReviewTray({
         <p className="flex min-w-0 items-center gap-1.5 text-label text-foreground">
           <CornerDownLeftIcon aria-hidden className="size-3.5 shrink-0 text-ring" />
           <span className="truncate">
-            {gt(
-              "{count, plural, one {{count} comment added to the composer} other {{count} comments added to the composer}}",
+            {gt`${plural(
               { count: liveIds.length },
-            )}
+              {
+                one: part`${{ count: liveIds.length }} comment added to the composer`,
+                other: part`${{ count: liveIds.length }} comments added to the composer`,
+              },
+            )}`}
           </span>
         </p>
         <div className="flex items-center gap-2">

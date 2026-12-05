@@ -39,7 +39,7 @@ export function SourceControlTokenSettings({
   // Translates the GitHub definition's English `tokenAccess`.
   const tokenAccess =
     definition.kind === "github"
-      ? gt("read and write access to pull requests and contents")
+      ? gt`read and write access to pull requests and contents`
       : credentials.tokenAccess;
   const id = useId();
   const hostInputId = `${definition.kind}-token-host-${environmentId}-${id}`;
@@ -146,7 +146,7 @@ export function SourceControlTokenSettings({
             <SecretSourceInput
               id={tokenInputId}
               size="sm"
-              aria-label={gt("{host} token", { host: definition.label })}
+              aria-label={gt`${{ host: definition.label }} token`}
               environmentId={environmentId}
               configured={isSaved && !isSecretReference(savedToken)}
               value={draft}
@@ -159,11 +159,8 @@ export function SourceControlTokenSettings({
         <div className="flex items-center justify-between gap-3">
           <p className="text-meta text-muted-foreground">
             {savedHosts.length === 0
-              ? gt("No token saved; the server uses {envVar} or the {cliName} login.", {
-                  envVar: credentials.tokenEnvVar,
-                  cliName: credentials.cliName,
-                })
-              : gt("Saved for {hosts}.", { hosts: savedHosts.join(", ") })}
+              ? gt`No token saved; the server uses ${{ envVar: credentials.tokenEnvVar }} or the ${{ cliName: credentials.cliName }} login.`
+              : gt`Saved for ${{ hosts: savedHosts.join(", ") }}.`}
           </p>
           <div className="flex shrink-0 gap-2">
             {isSaved ? (

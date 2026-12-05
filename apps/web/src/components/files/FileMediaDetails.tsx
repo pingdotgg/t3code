@@ -53,7 +53,7 @@ export function FileMediaDetails(props: {
           onClick={() => addFileMentionToChat(composerRef, props.relativePath)}
         >
           <MessageSquarePlusIcon aria-hidden />
-          {gt("Add to chat")}
+          {gt`Add to chat`}
         </Button>
       ) : null}
       {revealLabel !== undefined ? (
@@ -75,7 +75,7 @@ export function FileMediaDetails(props: {
             }
           >
             <FolderOpenIcon aria-hidden />
-            {gt("Reveal", { $context: "verb, shows the file in the file manager" })}
+            {gt({ context: "verb, shows the file in the file manager" })`Reveal`}
           </TooltipTrigger>
           <TooltipPopup>{revealLabel}</TooltipPopup>
         </Tooltip>
