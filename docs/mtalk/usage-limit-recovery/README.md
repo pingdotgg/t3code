@@ -25,6 +25,10 @@ A recovery ladder in the provider-event ingestor, for any `usage_limit` failure 
 2. The hub's own cooldowns (`/v0/management/auth-files` → `cooldowns[].retry_at`). The pool refills when the first routed account clears all of its credential cooldowns and its cooldowns for this model. If a routed account has no live cooldown, nothing is inferred.
 3. Backoff, only while Auto-resume is on: 5, 15, 30, then 60 minutes, stepping up with each auto-resumed run that hits a limit again (`usageLimitContinuationOfRunId` chain). A user's own send starts over at 5 minutes. With Auto-resume off nothing retries, so no time is guessed and the thread keeps "retry manually". ChatGPT sharing caps never get a backoff: only a person can raise them.
 
+The time is decided when the turn fails: turning Auto-resume on later does not reach a thread that already failed without a reset, and a guess stored while it was on stays after it is turned off.
+
+A hub cooldown is used as reported, without the backoff, because it is the hub's own retry time; a hub that keeps reporting very short cooldowns gets retried about that often.
+
 A cooldown that ends within 10 seconds is pushed to 10 seconds out: the failed run is stamped complete after the lookup, and a reset at or before that stamp would never arm.
 
 Any `503 auth_unavailable: no auth available` from the hub counts as a usage limit, whatever the "last upstream error" says, because that text can come from a different account than the one that will recover first. Option considered: only `rate_limit_error`. That leaves mixed pools stuck; with the backoff, a pool blocked for another reason retries at most hourly. The trade-off: the thread shows "Usage limit reached", not the hub's text, which names the last upstream error.

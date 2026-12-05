@@ -499,6 +499,7 @@ it.effect("the reset fallback refreshes its hub, and a stalled hub cannot hold t
     let refresh: Effect.Effect<void> = Effect.sync(() => {
       current = [roomLeft];
     });
+    let cooldowns: Effect.Effect<string | null> = Effect.succeed(null);
     const lookup = UsageLimitSources.UsageLimitResetFallback.pipe(
       Effect.flatMap((fallback) =>
         fallback.resetAt(ProviderDriverKind.make("claudeAgent"), "http://hub.test", null),
@@ -509,7 +510,7 @@ it.effect("the reset fallback refreshes its hub, and a stalled hub cannot hold t
             Layer.mock(UsageLimitSources.UsageLimitSources)({
               current: Effect.sync(() => current),
               refresh: Effect.suspend(() => refresh),
-              cooldownResetAt: () => Effect.succeed(null),
+              cooldownResetAt: () => Effect.suspend(() => cooldowns),
             }),
           ),
           Layer.provide(ServerSettings.layerTest({})),
@@ -520,10 +521,29 @@ it.effect("the reset fallback refreshes its hub, and a stalled hub cannot hold t
     expect(yield* lookup).toBe(at(2));
     current = [cached];
     refresh = Effect.never;
+    cooldowns = Effect.never;
+    // Each hub read gets its own five seconds, then the failure is recorded without it.
     const stalled = yield* Effect.forkChild(lookup);
+    yield* TestClock.adjust("5 seconds");
     yield* TestClock.adjust("5 seconds");
     expect(yield* Fiber.join(stalled)).toBeNull();
   }),
+);
+
+it.effect.each([
+  { setting: true, expected: true },
+  { setting: false, expected: false },
+])("the reset fallback reports Auto-resume as $setting from settings", ({ setting, expected }) =>
+  UsageLimitSources.UsageLimitResetFallback.pipe(
+    Effect.flatMap((fallback) => fallback.autoResume),
+    Effect.map((autoResume) => expect(autoResume).toBe(expected)),
+    Effect.provide(
+      UsageLimitSources.layerResetFallback.pipe(
+        Layer.provide(Layer.mock(UsageLimitSources.UsageLimitSources)({})),
+        Layer.provide(ServerSettings.layerTest({ autoResumeLimitedThreads: setting })),
+      ),
+    ),
+  ),
 );
 
 const cooling = (retryAt: string, modelKey?: string) =>
