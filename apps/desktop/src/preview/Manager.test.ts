@@ -245,7 +245,7 @@ const managerLayer = (platform: NodeJS.Platform = "darwin") =>
     Layer.provideMerge(layerBrowserSession),
     Layer.provideMerge(
       Layer.mock(PreviewPasskeys.PreviewPasskeys)({
-        bridgeEnabled: false,
+        guestPasskeys: "native",
         installSessionHandlers: () => {},
         attachGuest: () => () => {},
       }),
@@ -691,7 +691,7 @@ describe("PreviewManager", () => {
                 placeDownload: () => true,
               }),
               Layer.mock(PreviewPasskeys.PreviewPasskeys)({
-                bridgeEnabled: false,
+                guestPasskeys: "native",
                 installSessionHandlers: () => {},
                 attachGuest: () => () => {},
               }),

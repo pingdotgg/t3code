@@ -1,5 +1,6 @@
 // @effect-diagnostics nodeBuiltinImport:off globalTimers:off -- Owns Playwright resources and their idle timer outside the Effect runtime.
 import { INCOGNITO_BROWSER_PROFILE_ID } from "@t3tools/contracts";
+import { previewPasskeysUnavailableScript } from "@t3tools/shared/previewPasskeys";
 import { constVoid } from "effect/Function";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeModule from "node:module";
@@ -49,6 +50,16 @@ const stubWorkerBadges = (client: Browser | BrowserContext) => {
     };
     return session;
   };
+};
+
+// Headless Chrome has no authenticator UI: a passkey request would hang the page until it times out.
+const refusePasskeys = async (context: BrowserContext) => {
+  try {
+    await context.addInitScript({ content: previewPasskeysUnavailableScript });
+  } catch (cause) {
+    await context.close().catch(constVoid);
+    throw cause;
+  }
 };
 
 interface Options {
@@ -210,6 +221,7 @@ export class ServerBrowserContexts {
     try {
       const context = await (await launched).newContext(options);
       context.on("close", () => this.retireWhenIdle(launched));
+      await refusePasskeys(context);
       return context;
     } finally {
       this.pendingSharedContexts--;
@@ -280,6 +292,7 @@ export class ServerBrowserContexts {
       }),
     );
     stubWorkerBadges(context);
+    await refusePasskeys(context);
     return context;
   }
 

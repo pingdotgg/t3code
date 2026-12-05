@@ -39,6 +39,7 @@ import {
 } from "../ipc/channels.ts";
 import {
   PASSKEY_BRIDGE_ARGUMENT,
+  PASSKEYS_UNAVAILABLE_ARGUMENT,
   PRIMARY_PASTE_DISABLED_ARGUMENT,
 } from "../preview/GuestProtocol.ts";
 import * as PreviewManager from "../preview/Manager.ts";
@@ -648,10 +649,12 @@ export const make = Effect.gen(function* () {
       webPreferences.nodeIntegrationInSubFrames = false;
       webPreferences.contextIsolation = true;
       webPreferences.disableHtmlFullscreenWindowResize = true;
-      if (previewPasskeys.bridgeEnabled) {
+      if (previewPasskeys.guestPasskeys !== "native") {
         webPreferences.additionalArguments = [
           ...(webPreferences.additionalArguments ?? []),
-          PASSKEY_BRIDGE_ARGUMENT,
+          previewPasskeys.guestPasskeys === "bridge"
+            ? PASSKEY_BRIDGE_ARGUMENT
+            : PASSKEYS_UNAVAILABLE_ARGUMENT,
         ];
       }
       if (!primaryPaste.enabled) {
