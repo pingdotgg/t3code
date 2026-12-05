@@ -3,6 +3,8 @@ on:
   schedule:
     - cron: "37 6 * * *"
       timezone: "America/Indiana/Indianapolis"
+    - cron: "17 7,12 * * *"
+      timezone: "America/Indiana/Indianapolis"
   workflow_dispatch:
     inputs:
       dry_run:
@@ -11,8 +13,10 @@ on:
         default: true
 
 permissions:
+  actions: write
   contents: read
   pull-requests: read
+  statuses: write
 
 concurrency:
   group: halo-upstream-sync
@@ -38,24 +42,20 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          SYNC_BOT_ID: ${{ vars.HALO_SYNC_BOT_ID }}
         run: |
-          open_sync="$(gh api --paginate 'repos/ColumbusLabs/halo/pulls?state=open&base=columbus%2Fmain' \
-            --jq '.[] | select(.head.repo.full_name == "ColumbusLabs/halo") |
-              select(.head.ref | startswith("halo/upstream-sync/")) | .html_url')"
-          if [[ -n "$open_sync" ]]; then
-            printf 'An upstream sync PR is already open.\n%s\n' "$open_sync" >> "$GITHUB_STEP_SUMMARY"
-            exit 0
-          fi
-
           git init --bare --quiet "$RUNNER_TEMP/halo-upstream.git"
           cd "$RUNNER_TEMP/halo-upstream.git"
           git remote add origin "$GITHUB_SERVER_URL/ColumbusLabs/halo.git"
           git remote add upstream "$GITHUB_SERVER_URL/pingdotgg/t3code.git"
           git fetch --no-tags --filter=blob:none origin refs/heads/columbus/main:refs/remotes/origin/columbus/main
           git fetch --no-tags --filter=blob:none upstream refs/heads/main:refs/remotes/upstream/main
-          # Read only the trusted default-branch script. Upstream is handled as Git objects.
-          git show "$GITHUB_SHA:scripts/halo-upstream-sync.sh" > "$RUNNER_TEMP/halo-upstream-sync.sh"
-          bash "$RUNNER_TEMP/halo-upstream-sync.sh" refs/remotes/origin/columbus/main refs/remotes/upstream/main
+          # Read only trusted default-branch scripts. Upstream is handled as Git objects.
+          for script in halo-upstream-sync.sh halo-upstream-recovery.sh; do
+            git show "$GITHUB_SHA:scripts/$script" > "$RUNNER_TEMP/$script"
+          done
+          bash "$RUNNER_TEMP/halo-upstream-recovery.sh"
 
       - name: Create an installation token for Halo
         id: token
@@ -67,7 +67,7 @@ jobs:
           permission-contents: write
           permission-pull-requests: write
 
-      - name: Open a pull request for the prepared merge
+      - name: Open or refresh the upstream PR
         if: steps.prepare.outputs.candidate != '' && !inputs.dry_run
         shell: bash
         env:
@@ -76,6 +76,7 @@ jobs:
           UPSTREAM: ${{ steps.prepare.outputs.upstream }}
           CANDIDATE: ${{ steps.prepare.outputs.candidate }}
           BRANCH: ${{ steps.prepare.outputs.branch }}
+          EXPECTED: ${{ steps.prepare.outputs.expected }}
         run: |
           cd "$RUNNER_TEMP/halo-upstream.git"
           current_base="$(git ls-remote origin refs/heads/columbus/main | cut -f1)"
@@ -84,8 +85,19 @@ jobs:
             exit 0
           fi
 
-          git -c credential.helper= -c credential.helper='!gh auth git-credential' \
-            push origin "$CANDIDATE:refs/heads/$BRANCH"
+          ref="refs/heads/$BRANCH"
+          if [[ -n "$EXPECTED" ]]; then
+            git merge-base --is-ancestor "$EXPECTED" "$CANDIDATE"
+          fi
+          current_head="$(git ls-remote origin "$ref" | cut -f1)"
+          if [[ "$current_head" != "$CANDIDATE" ]]; then
+            git -c credential.helper= -c credential.helper='!gh auth git-credential' \
+              push --force-with-lease="$ref:$EXPECTED" origin "$CANDIDATE:$ref"
+          fi
+          if [[ -n "$EXPECTED" ]]; then
+            echo "Refreshed the upstream PR against $BASE." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
           body="$RUNNER_TEMP/halo-upstream-pr.md"
           printf 'Merge T3 Code upstream %s into Halo at %s.\n' "$UPSTREAM" "$BASE" > "$body"
           gh pr create --base columbus/main --head "$BRANCH" \
