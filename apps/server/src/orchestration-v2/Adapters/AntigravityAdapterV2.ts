@@ -166,12 +166,16 @@ export function makeAntigravityAcpAdapterFlavor(
   const { profileDirectory } = options;
   const antigravityClientFileRoots = (cwd: string | null) =>
     cwd === null ? [options.host.paths.attachmentsDir] : [cwd, options.host.paths.attachmentsDir];
+  const runtimeKnownChildIds = new Set<ReadonlyMap<string, ReadonlySet<string>>>();
   const resolveChildToolCall: NonNullable<AcpAdapterV2Flavor["resolveChildToolCall"]> = Effect.fn(
     "AntigravityAdapterV2.resolveChildToolCall",
   )(function* ({ sessionId, toolCallId, knownChildSessionIds }) {
     const parsed = parseAntigravityChildToolCallId(sessionId, toolCallId);
     if (parsed === undefined) return undefined;
     if (knownChildSessionIds.has(parsed.childSessionId)) return parsed;
+    for (const map of runtimeKnownChildIds) {
+      if (map.get(sessionId)?.has(parsed.childSessionId) === true) return parsed;
+    }
     if (profileDirectory === undefined) return undefined;
     const isChild = yield* isAntigravityChildConversation({
       profileDirectory,
@@ -200,6 +204,13 @@ export function makeAntigravityAcpAdapterFlavor(
       const reads = makeAntigravityReadRepair();
       const plans = makeAntigravityUpdateStepsPlans();
       const knownChildIdsBySession = new Map<string, Set<string>>();
+      runtimeKnownChildIds.add(knownChildIdsBySession);
+      yield* Scope.addFinalizer(
+        scope,
+        Effect.sync(() => {
+          runtimeKnownChildIds.delete(knownChildIdsBySession);
+        }),
+      );
       const swarmAddCalls = new Set<string>();
       const rememberChildId = (sessionId: string, childId: string) => {
         let known = knownChildIdsBySession.get(sessionId);
