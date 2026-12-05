@@ -1552,7 +1552,7 @@ export function isPullRequestNotFound(failure: unknown): boolean {
   return isPullRequestOperationError(failure) && failure.reason === "not-found";
 }
 
-const OPERATION_PREFIX = /^Pull request operation \w+ failed:\s*/iu;
+const OPERATION_PREFIX = /^(?:Pull request|Issue) operation \w+ failed:\s*/iu;
 
 const HOST_LABELS = sourceControlClients.definitions
   .map((definition) => definition.label.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&"))

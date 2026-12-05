@@ -1732,6 +1732,29 @@ it("clears an Office metadata error when the same URL becomes previewable", asyn
   });
 });
 
+it("keeps the rendered toggle under the pointer when source view adds word wrap", async () => {
+  const file = new Blob(["# Notes"], { type: "text/markdown" });
+  await using screen = await render(
+    <AttachmentFilePreview
+      name="notes.md"
+      mimeType="text/markdown"
+      sizeBytes={file.size}
+      file={file}
+    />,
+  );
+  const toggle = () =>
+    screen.container.querySelector<HTMLButtonElement>('button[aria-label^="Show "]');
+  await vi.waitFor(() =>
+    expect(screen.container.querySelector('button[aria-label="Copy contents"]')).not.toBeNull(),
+  );
+  const renderedLeft = toggle()!.getBoundingClientRect().left;
+  await act(async () => toggle()!.click());
+  await vi.waitFor(() =>
+    expect(screen.container.querySelector('button[aria-label$="word wrap"]')).not.toBeNull(),
+  );
+  expect(toggle()!.getBoundingClientRect().left).toBe(renderedLeft);
+});
+
 describe("attachment HTML preview recovery", () => {
   const originalUrl = "data:text/html,original";
   const renewedUrl = "data:text/html,renewed";
