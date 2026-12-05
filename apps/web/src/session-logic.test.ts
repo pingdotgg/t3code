@@ -416,6 +416,11 @@ describe("V2 session presentation", () => {
       );
     });
 
+    it("keeps the first prompt after a failed, uncheckpointed run editable (#49251)", () => {
+      // Run 1 failed before capturing a checkpoint; run 2 is the context handoff target.
+      expect(targets([1, 2, 3], [checkpoint(2), checkpoint(3)])).toHaveProperty("user-2");
+    });
+
     it("hides edit for the first run after a history gap until its predecessor loads", () => {
       const prompt = makeStreamingTimelineFixture().visibleTurnItems[0]!;
       if (prompt.item.type !== "user_message") throw new Error("Expected a user message fixture.");
