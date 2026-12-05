@@ -1,6 +1,7 @@
 import { CommandId, type ModelSelection, type ThreadId } from "@t3tools/contracts";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
+import type { HttpClient } from "effect/http";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
 import {
@@ -78,12 +79,15 @@ import { connectionProjectionPhase } from "../connection/model.ts";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import * as ThreadHistoryController from "./threadHistoryController.ts";
+import { fetchEnvironmentThreadPromptHistory } from "./threadHistoryHttp.ts";
 import { bumpMcpGatewayRevision } from "./mcpGatewayRevision.ts";
 
-export type LoadEarlierThreadHistoryInput = ThreadHistoryController.ThreadHistoryRangeRequest & {
+export type LoadEarlierThreadHistoryInput = {
   readonly threadId: ThreadId;
   readonly throughEntryId?: string;
   readonly workAnchorId?: string;
+  readonly detach?: boolean;
+  readonly gapSeamItemId?: string;
 };
 
 function applySettle(
@@ -129,7 +133,10 @@ function applySnooze(
 }
 
 export function createThreadEnvironmentAtoms<R, E>(
-  runtime: Atom.AtomRuntime<EnvironmentRegistry | SecureRandom.SecureRandom | R, E>,
+  runtime: Atom.AtomRuntime<
+    EnvironmentRegistry | SecureRandom.SecureRandom | HttpClient.HttpClient | R,
+    E
+  >,
   snapshotAtom: (environmentId: EnvironmentId) => Atom.Atom<OrchestrationV2ShellSnapshot | null>,
   /** Offline settle and snooze are sent once this reports a synchronized shell. */
   shellStatusAtom: (environmentId: EnvironmentId) => Atom.Atom<EnvironmentShellStatus>,
@@ -143,12 +150,9 @@ export function createThreadEnvironmentAtoms<R, E>(
     key: ({ environmentId, input }: { environmentId: string; input: { threadId: string } }) =>
       JSON.stringify([environmentId, input.threadId]),
   };
-  const loadEarlierHistory = Effect.fn("ThreadCommands.loadEarlierHistory")(function* ({
-    threadId,
-    throughEntryId,
-    workAnchorId,
-    ...range
-  }: LoadEarlierThreadHistoryInput) {
+  const loadEarlierHistory = Effect.fn("ThreadCommands.loadEarlierHistory")(function* (
+    input: LoadEarlierThreadHistoryInput,
+  ) {
     const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
     const controller = yield* Effect.serviceOption(ThreadHistoryController.ThreadHistoryController);
     if (Option.isNone(controller)) {
@@ -158,10 +162,15 @@ export function createThreadEnvironmentAtoms<R, E>(
     }
     return yield* controller.value.loadEarlier(
       supervisor.target.environmentId,
-      threadId,
-      throughEntryId,
-      workAnchorId,
-      range,
+      input.threadId,
+      input.throughEntryId,
+      input.workAnchorId,
+      input.detach === undefined && input.gapSeamItemId === undefined
+        ? undefined
+        : {
+            ...(input.detach === undefined ? {} : { detach: input.detach }),
+            ...(input.gapSeamItemId === undefined ? {} : { gapSeamItemId: input.gapSeamItemId }),
+          },
     );
   });
 
@@ -537,6 +546,10 @@ export function createThreadEnvironmentAtoms<R, E>(
         key: ({ environmentId, input }) =>
           `history:${JSON.stringify([environmentId, input.threadId])}`,
       },
+    }),
+    loadPromptHistory: createEnvironmentCommand(runtime, {
+      label: "environment-data:commands:thread:load-prompt-history",
+      execute: fetchEnvironmentThreadPromptHistory,
     }),
     uploadFeedback: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:commands:thread:upload-feedback",

@@ -593,7 +593,7 @@ export interface ProjectionStoreV2Shape {
     cursor: string,
     throughEntryId?: string,
     conversationOnly?: boolean,
-    workMode?: "deferred" | "work" | "detached",
+    workMode?: "deferred" | "work" | "detached" | "prompts",
   ) => Effect.Effect<OrchestrationV2ThreadHistoryPage, ProjectionStoreV2Error>;
   readonly getTimelinePage: (
     threadId: ThreadId,
@@ -7929,6 +7929,113 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       readonly canonicalPosition: number;
     };
 
+    type HistoryMaterializationRow = Pick<
+      TimelineIndexRow,
+      "sourceThreadId" | "sourceItemId" | "visibility" | "synthetic"
+    > & {
+      readonly canonicalPosition: number;
+      readonly item: Pick<TimelineIndexItem, "deferredWork">;
+    };
+    const encodeHistorySources = (rows: ReadonlyArray<HistoryMaterializationRow>) =>
+      encodeTimelineSources(
+        rows.flatMap((row) =>
+          row.synthetic ? [] : [{ threadId: row.sourceThreadId, id: row.sourceItemId }],
+        ),
+      );
+    const materializeHistoryRows = Effect.fn("ProjectionStore.materializeHistoryRows")(function* (
+      threadId: ThreadId,
+      rows: ReadonlyArray<HistoryMaterializationRow>,
+    ) {
+      if (rows.length === 0) return [];
+      const sources = yield* encodeHistorySources(rows);
+      const payloads = yield* sql<{
+        thread_id: string;
+        turn_item_id: string;
+        payload_json: string;
+      }>`
+        SELECT item.thread_id, item.turn_item_id, item.payload_json
+        FROM orchestration_v2_projection_turn_items item JOIN json_each(${sources}) wanted
+        ON item.thread_id = json_extract(wanted.value, '$.threadId')
+          AND item.turn_item_id = json_extract(wanted.value, '$.id')`;
+      const byIdentity = new Map(
+        payloads.map((row) => [`${row.thread_id}:${row.turn_item_id}`, row.payload_json]),
+      );
+      // A jump can materialize thousands of rows, so decode the batch without a fiber step per row.
+      return yield* Effect.try({
+        try: () =>
+          rows.map((row): OrchestrationV2ProjectedTurnItem => {
+            const payload = byIdentity.get(`${row.sourceThreadId}:${row.sourceItemId}`);
+            if (row.synthetic === undefined && payload === undefined)
+              throw new ProjectionStoreReadError({ threadId });
+            const item = row.synthetic ?? decodeTurnItemPayloadSync(payload);
+            return {
+              position: row.canonicalPosition,
+              visibility: row.visibility,
+              sourceThreadId: row.sourceThreadId,
+              sourceItemId: row.sourceItemId,
+              item: projectTurnItemForWire(
+                row.item.deferredWork === undefined
+                  ? item
+                  : { ...item, deferredWork: row.item.deferredWork },
+              ),
+            };
+          }),
+        catch: (cause) =>
+          isProjectionStoreReadError(cause)
+            ? cause
+            : new ProjectionStoreReadError({ threadId, cause }),
+      });
+    });
+
+    const materializeBoundedHistoryRows = Effect.fn("ProjectionStore.materializeBoundedHistoryRows")(
+      function* (
+        threadId: ThreadId,
+        candidates: ReadonlyArray<HistoryMaterializationRow>,
+        maxEncodedBytes: number,
+      ) {
+        const projectedBytes = new WeakMap<OrchestrationV2ProjectedTurnItem, number>();
+        const loaded: OrchestrationV2ProjectedTurnItem[] = [];
+        if (candidates.length === 0) return { items: loaded, projectedBytes };
+        const sources = yield* encodeHistorySources(candidates);
+        const sizes = yield* sql<{ thread_id: string; turn_item_id: string; bytes: number }>`
+          SELECT item.thread_id, item.turn_item_id, octet_length(item.payload_json) AS bytes
+          FROM json_each(${sources}) AS wanted
+          CROSS JOIN orchestration_v2_projection_turn_items AS item
+            ON item.turn_item_id = json_extract(wanted.value, '$.id')
+            AND item.thread_id = json_extract(wanted.value, '$.threadId')`;
+        const rawSizes = new Map(
+          sizes.map((row) => [`${row.thread_id}:${row.turn_item_id}`, row.bytes]),
+        );
+        let wireBytes = 0;
+        let exhaustedBudget = false;
+        let end = candidates.length;
+        while (end > 0 && !exhaustedBudget) {
+          const remainingBytes = maxEncodedBytes - wireBytes;
+          let start = end;
+          let rawBytes = 0;
+          while (start > 0) {
+            const row = candidates[start - 1]!;
+            const bytes = rawSizes.get(`${row.sourceThreadId}:${row.sourceItemId}`) ?? 0;
+            if (start < end && rawBytes + bytes > remainingBytes) break;
+            rawBytes += bytes;
+            start -= 1;
+          }
+          const batch = yield* materializeHistoryRows(threadId, candidates.slice(start, end));
+          for (const row of batch.reverse()) {
+            const bytes = projectedRowEncodedBytes(row);
+            projectedBytes.set(row, bytes);
+            wireBytes += bytes;
+            // Keep the first excluded row so the selector emits a continuation.
+            exhaustedBudget = loaded.length > 0 && wireBytes > maxEncodedBytes;
+            loaded.push(row);
+            if (exhaustedBudget) break;
+          }
+          end = start;
+        }
+        return { items: loaded.reverse(), projectedBytes };
+      },
+    );
+
     /** True when a visible human user message (optionally turn-starting only) sits before the ordinal. */
     const olderUserMessage = (local: LocalTimeline, ordinal: number, turnStartsOnly: boolean) =>
       sql<{
@@ -8313,102 +8420,14 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 (row) => row.canonicalPosition < end && isThreadHistoryUserTurn(row.item),
               ) ||
                 (yield* olderUserTurn));
-            const encodeSources = (rows: ReadonlyArray<IndexedTimelineRow>) =>
-              encodeTimelineSources(
-                rows.flatMap((row) =>
-                  row.synthetic ? [] : [{ threadId: row.sourceThreadId, id: row.sourceItemId }],
-                ),
-              );
-            const materialize = Effect.fn("ProjectionStore.materializeHistoryRows")(function* (
-              rows: ReadonlyArray<IndexedTimelineRow>,
-            ) {
-              if (rows.length === 0) return [];
-              const sources = yield* encodeSources(rows);
-              const payloads = yield* sql<{
-                thread_id: string;
-                turn_item_id: string;
-                payload_json: string;
-              }>`
-          SELECT item.thread_id, item.turn_item_id, item.payload_json
-          FROM orchestration_v2_projection_turn_items item JOIN json_each(${sources}) wanted
-          ON item.thread_id = json_extract(wanted.value, '$.threadId')
-            AND item.turn_item_id = json_extract(wanted.value, '$.id')`;
-              const byIdentity = new Map(
-                payloads.map((row) => [`${row.thread_id}:${row.turn_item_id}`, row.payload_json]),
-              );
-              // One synchronous pass: a jump materializes thousands of rows, and a fiber
-              // step per row costs more than decoding it.
-              return yield* Effect.try({
-                try: () =>
-                  rows.map((row) => {
-                    const payload = byIdentity.get(`${row.sourceThreadId}:${row.sourceItemId}`);
-                    if (row.synthetic === undefined && payload === undefined)
-                      throw new ProjectionStoreReadError({ threadId });
-                    const item = row.synthetic ?? decodeTurnItemPayloadSync(payload);
-                    return {
-                      position: row.canonicalPosition,
-                      visibility: row.visibility,
-                      sourceThreadId: row.sourceThreadId,
-                      sourceItemId: row.sourceItemId,
-                      item: projectTurnItemForWire(
-                        row.item.deferredWork === undefined
-                          ? item
-                          : { ...item, deferredWork: row.item.deferredWork },
-                      ),
-                    };
-                  }),
-                catch: (cause) =>
-                  isProjectionStoreReadError(cause)
-                    ? cause
-                    : new ProjectionStoreReadError({ threadId, cause }),
-              });
-            });
             const candidates = hasUserTurns
               ? page.items.filter((row) => isConversationHistoryItem(row.item))
               : page.items;
-            const projectedBytes = new WeakMap<OrchestrationV2ProjectedTurnItem, number>();
-            const materializeBounded = Effect.gen(function* () {
-              if (candidates.length === 0) return [];
-              const sources = yield* encodeSources(candidates);
-              const sizes = yield* sql<{ thread_id: string; turn_item_id: string; bytes: number }>`
-                SELECT item.thread_id, item.turn_item_id, octet_length(item.payload_json) AS bytes
-                FROM json_each(${sources}) AS wanted
-                CROSS JOIN orchestration_v2_projection_turn_items AS item
-                  ON item.turn_item_id = json_extract(wanted.value, '$.id')
-                  AND item.thread_id = json_extract(wanted.value, '$.threadId')`;
-              const rawSizes = new Map(
-                sizes.map((row) => [`${row.thread_id}:${row.turn_item_id}`, row.bytes]),
-              );
-              const loaded: OrchestrationV2ProjectedTurnItem[] = [];
-              let wireBytes = 0;
-              let exhaustedBudget = false;
-              let end = candidates.length;
-              while (end > 0 && !exhaustedBudget) {
-                const remainingBytes = policy.maxEncodedBytes - wireBytes;
-                let start = end;
-                let rawBytes = 0;
-                while (start > 0) {
-                  const row = candidates[start - 1]!;
-                  const bytes = rawSizes.get(`${row.sourceThreadId}:${row.sourceItemId}`) ?? 0;
-                  if (start < end && rawBytes + bytes > remainingBytes) break;
-                  rawBytes += bytes;
-                  start -= 1;
-                }
-                const batch = yield* materialize(candidates.slice(start, end));
-                for (const row of batch.reverse()) {
-                  const bytes = projectedRowEncodedBytes(row);
-                  projectedBytes.set(row, bytes);
-                  wireBytes += bytes;
-                  // Keep the first excluded row so the selector knows to emit a continuation.
-                  exhaustedBudget = loaded.length > 0 && wireBytes > policy.maxEncodedBytes;
-                  loaded.push(row);
-                  if (exhaustedBudget) break;
-                }
-                end = start;
-              }
-              return loaded.reverse();
-            });
-            const items = yield* materializeBounded;
+            const { items, projectedBytes } = yield* materializeBoundedHistoryRows(
+              threadId,
+              candidates,
+              policy.maxEncodedBytes,
+            );
             const beforeStart = items[0]?.position ?? page.items[0]?.canonicalPosition;
             const beforePage =
               beforeStart === undefined
@@ -8445,7 +8464,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             const requests =
               workMode === "work"
                 ? []
-                : yield* materialize(
+                : yield* materializeHistoryRows(
+                    threadId,
                     missingInterruptRequests(
                       bounded.items.some((row) => row.item.type === "run_interrupt_result")
                         ? yield* interruptRequests
@@ -8608,14 +8628,120 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       (effect, threadId) => effect.pipe(Effect.mapError(controlReadError(threadId))),
     );
 
+    const readPromptHistoryPage = Effect.fn("ProjectionStore.readPromptHistoryPage")(
+      function* (threadId: ThreadId, encodedCursor: string) {
+        const cursor = yield* Effect.try({
+          try: () => decodeThreadHistoryCursor(encodedCursor),
+          catch: (cause) => new ProjectionStoreReadError({ threadId, cause }),
+        });
+        const pageSize = 8;
+        const local = yield* openLocalTimeline(threadId);
+        const records = local?.records ?? (yield* getThreadRecords(threadId, []));
+        if (records.thread.deletedAt !== null)
+          return yield* new ProjectionStoreThreadNotFoundError({ threadId });
+        const ordinal =
+          local === null || cursor.st !== threadId
+            ? undefined
+            : (cursor.o ??
+              (yield* sql<{ ordinal: number }>`
+                SELECT ordinal FROM orchestration_v2_projection_turn_items
+                WHERE turn_item_id = ${cursor.si} AND thread_id = ${threadId}`)[0]?.ordinal);
+        const candidates =
+          ordinal === undefined || local === null
+            ? yield* Effect.gen(function* () {
+                const index = yield* readSnapshotTimelineIndex(threadId, false);
+                const end = findCursorEndIndex(
+                  index.visible.map((row, position) => ({ ...row, position })),
+                  cursor,
+                );
+                const rows = [];
+                for (let position = end - 1; position >= 0 && rows.length <= pageSize; position--) {
+                  const row = index.visible[position]!;
+                  if (row.item.type === "user_message" && row.item.createdBy !== "agent") {
+                    rows.push({ ...row, canonicalPosition: position });
+                  }
+                }
+                return rows.toReversed();
+              })
+            : (yield* sql<{ id: TurnItemId }>`
+                SELECT turn_item_id AS id FROM orchestration_v2_projection_turn_items
+                  INDEXED BY orchestration_v2_projection_turn_items_prompt_history_idx
+                WHERE thread_id = ${threadId} AND type = 'user_message'
+                  AND json_extract(payload_json, '$.createdBy') IS NOT 'agent'
+                  AND (ordinal, turn_item_id) ${cursor.inclusive ? sql`<=` : sql`<`}
+                    (${ordinal}, ${cursor.si})
+                  AND turn_item_id NOT IN (
+                    SELECT value FROM json_each(${encodeIdList(local.hidden.map((row) => row.turn_item_id))})
+                  )
+                ORDER BY ordinal DESC, turn_item_id DESC LIMIT ${pageSize + 1}`)
+                .toReversed()
+                .map((row, position) => ({
+                  sourceThreadId: threadId,
+                  sourceItemId: row.id,
+                  visibility: "local" as const,
+                  canonicalPosition: position,
+                  item: {},
+                }));
+        const snapshotSequence = yield* latestThreadEventSequence(threadId, [threadId]);
+        const policy = {
+          ...OLDER_THREAD_HISTORY_PAGE_POLICY,
+          maxItems: pageSize,
+          maxTurnItems: pageSize,
+        };
+        const { items, projectedBytes } = yield* materializeBoundedHistoryRows(
+          threadId,
+          candidates,
+          policy.maxEncodedBytes,
+        );
+        const page = selectRecentTimelineWindow({
+          items,
+          snapshotSequence,
+          policy,
+          rowEncodedBytes: (row) => projectedBytes.get(row) ?? projectedRowEncodedBytes(row),
+        });
+        const answerRuns = page.items.flatMap(({ item }) =>
+          item.type === "user_message" &&
+          item.runId !== null &&
+          item.messageId.startsWith("async-answer:")
+            ? [item.runId]
+            : [],
+        );
+        const foldedAnswers =
+          answerRuns.length === 0
+            ? new Set<string>()
+            : new Set(
+                (yield* sql<{ id: string }>`
+                  SELECT run_id || ':async-answer:' || json_extract(payload_json, '$.questionAnswer.requestId') AS id
+                  FROM orchestration_v2_projection_turn_items
+                  WHERE type = 'user_input_request' AND run_id IN ${sql.in(answerRuns)}
+                    AND json_extract(payload_json, '$.questionAnswer.requestId') IS NOT NULL`).map(
+                  (row) => row.id,
+                ),
+              );
+        return {
+          ...page,
+          snapshotSequence,
+          items: page.items.filter(
+            ({ item }) =>
+              item.type === "user_message" &&
+              !(item.inputIntent === "queued_turn" && item.status === "pending") &&
+              !foldedAnswers.has(`${item.runId}:${item.messageId}`),
+          ),
+        };
+      },
+      (effect, threadId) =>
+        sql.withTransaction(effect).pipe(Effect.mapError(controlReadError(threadId))),
+    );
+
     const getThreadHistoryPage: ProjectionStoreV2Shape["getThreadHistoryPage"] = (
       threadId,
       cursor,
       throughEntryId,
       conversationOnly,
       mode,
-    ) =>
-      mode === "detached" && throughEntryId !== undefined
+    ) => {
+      if (mode === "prompts") return readPromptHistoryPage(threadId, cursor);
+      return mode === "detached" && throughEntryId !== undefined
         ? Effect.gen(function* () {
             const around = yield* readDetachedHistoryPage(
               threadId,
@@ -8635,6 +8761,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             );
           })
         : readThreadHistoryPage(threadId, cursor, throughEntryId, conversationOnly, mode);
+    };
 
     /**
      * The rows `getTimelinePage` matches, cut after the first `limit + 1`, with their positions
