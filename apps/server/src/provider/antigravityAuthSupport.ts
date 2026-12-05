@@ -447,9 +447,7 @@ const linkAntigravityUserPlugins = Effect.fn("linkAntigravityUserPlugins")(
     const userPlugins = path.resolve(input.userHome, ".gemini", "config", "plugins");
     const profilePlugins = path.resolve(input.profileDirectory, "config", "plugins");
     const normalizeEntryName = (name: string) =>
-      input.platform === "win32" || input.platform === "darwin" ? name.toLowerCase() : name;
-    const samePath = (left: string, right: string) =>
-      input.platform === "win32" ? left.toLowerCase() === right.toLowerCase() : left === right;
+      input.platform === "darwin" ? name.toLowerCase() : name;
     const enabled = yield* readAntigravityUserPlugins(input.userHome);
     // An old workaround linked the whole folder, so new links would land in the user's plugins.
     if (yield* isAntigravityUserPluginsLink(profilePlugins, userPlugins)) {
@@ -469,7 +467,7 @@ const linkAntigravityUserPlugins = Effect.fn("linkAntigravityUserPlugins")(
         continue;
       }
       const plugin = enabled.get(name);
-      if (plugin !== undefined && samePath(plugin.directory, target)) {
+      if (plugin !== undefined && plugin.directory === target) {
         occupied.add(normalizeEntryName(name));
         if (plugin.disabledByDefault) enableByDefault.push(name);
         continue;
@@ -490,15 +488,14 @@ const linkAntigravityUserPlugins = Effect.fn("linkAntigravityUserPlugins")(
     const toLink = [...enabled].filter(([name]) => !occupied.has(normalizeEntryName(name)));
     if (toLink.length > 0) {
       yield* fs.makeDirectory(profilePlugins, { recursive: true });
-      const directoryType = input.platform === "win32" ? "junction" : "dir";
       for (const [name, plugin] of toLink) {
         const link = path.join(profilePlugins, name);
-        const linked = yield* createAntigravitySymlink(plugin.directory, link, directoryType).pipe(
+        const linked = yield* createAntigravitySymlink(plugin.directory, link, "dir").pipe(
           Effect.as(true),
           Effect.catch((error) =>
             Effect.gen(function* () {
               const current = yield* readAntigravityUserPluginLinkTarget(link, userPlugins);
-              if (current !== undefined && samePath(plugin.directory, current)) return true;
+              if (current === plugin.directory) return true;
               yield* Effect.logWarning("Could not link Antigravity user plugin into the profile.", {
                 link,
                 target: plugin.directory,
@@ -715,8 +712,10 @@ export const prepareAntigravityProfile = Effect.fn("prepareAntigravityProfile")(
   yield* linkAntigravityUserConfig({ profileDirectory: geminiHome, userHome, platform });
   if (platform === "win32") {
     yield* copyAntigravityUserConfigFiles({ profileDirectory: geminiHome, userHome });
+  } else {
+    // agy.exe skips junctions in config/plugins, and folder symlinks need elevation on Windows.
+    yield* linkAntigravityUserPlugins({ profileDirectory: geminiHome, userHome, platform });
   }
-  yield* linkAntigravityUserPlugins({ profileDirectory: geminiHome, userHome, platform });
   return profile;
 });
 

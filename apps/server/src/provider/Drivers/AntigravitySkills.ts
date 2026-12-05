@@ -244,8 +244,7 @@ const readAntigravityPluginsFromConfig = Effect.fn("readAntigravityPluginsFromCo
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const platform = yield* HostProcess.Platform;
-  const normalizeName = (name: string) =>
-    platform === "win32" || platform === "darwin" ? name.toLowerCase() : name;
+  const normalizeName = (name: string) => (platform === "darwin" ? name.toLowerCase() : name);
   const resolvedConfigDir = path.resolve(configDirectory);
   const pluginsDirectory = path.join(resolvedConfigDir, "plugins");
   const plugins = new Map<string, AntigravityPluginEntry>();
@@ -332,11 +331,15 @@ export const readAntigravityPlugins = Effect.fn("readAntigravityPlugins")(functi
   budget?: ScanBudget,
 ) {
   const path = yield* Path.Path;
-  const userConfig = path.resolve(input.userHome, ".gemini", "config");
-  const inherited = yield* readAntigravityPluginsFromConfig(userConfig, undefined, budget);
+  // The profile linker skips Windows, so agy.exe loads the profile's plugins as they are.
   const plugins = yield* readAntigravityPluginsFromConfig(
     path.resolve(input.profileDirectory, "config"),
-    { inherited, skipLinksInto: path.join(userConfig, "plugins") },
+    (yield* HostProcess.Platform) === "win32"
+      ? undefined
+      : {
+          inherited: yield* readAntigravityUserPlugins(input.userHome, budget),
+          skipLinksInto: path.resolve(input.userHome, ".gemini", "config", "plugins"),
+        },
     budget,
   );
   return [...plugins]

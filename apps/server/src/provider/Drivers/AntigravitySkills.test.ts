@@ -210,7 +210,7 @@ it.layer(NodeServices.layer)("discoverAntigravitySkills", (it) => {
   );
 
   it.effect.skipIf(!symlinksSupported)(
-    "ignores an old link from the profile's plugins folder to the user's",
+    "reads an old link from the profile's plugins folder to the user's",
     () =>
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
@@ -238,22 +238,32 @@ it.layer(NodeServices.layer)("discoverAntigravitySkills", (it) => {
           path.join(input.profileDirectory, "config", "plugins"),
         );
 
-        assert.deepEqual(
-          (yield* readAntigravityPlugins(input)).map(({ name }) => name),
-          ["on"],
-        );
+        // Windows keeps the link, so agy.exe loads every plugin behind it.
+        for (const [platform, expected] of [
+          ["linux", ["on"]],
+          ["win32", ["off", "on"]],
+        ] as const) {
+          assert.deepEqual(
+            (yield* readAntigravityPlugins(input).pipe(
+              Effect.provideService(HostProcess.Platform, platform),
+            )).map(({ name }) => name),
+            [...expected],
+          );
+        }
       }),
   );
 
-  it.effect.each(["linux", "darwin"] as const)(
+  it.effect.each(["linux", "darwin", "win32"] as const)(
     "shadows user plugins by profile folder name on %s",
     (platform) =>
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
         const input = yield* makeWorkspace();
+        // agy.exe skips the junctions a profile could link, so Windows keeps only profile plugins.
         for (const [plugins, plugin] of [
           [path.join(input.userHome, ".gemini", "config", "plugins"), "Foo"],
+          [path.join(input.userHome, ".gemini", "config", "plugins"), "bar"],
           [path.join(input.profileDirectory, "config", "plugins"), "foo"],
         ] as const) {
           yield* fileSystem.makeDirectory(path.join(plugins, plugin), { recursive: true });
@@ -264,7 +274,7 @@ it.layer(NodeServices.layer)("discoverAntigravitySkills", (it) => {
           (yield* readAntigravityPlugins(input).pipe(
             Effect.provideService(HostProcess.Platform, platform),
           )).map(({ name }) => name),
-          platform === "linux" ? ["Foo", "foo"] : ["foo"],
+          { linux: ["Foo", "bar", "foo"], darwin: ["bar", "foo"], win32: ["foo"] }[platform],
         );
       }),
   );
