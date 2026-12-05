@@ -50,6 +50,9 @@ vi.mock(import("~/state/pullRequests"), async (original) => ({
   }),
 }));
 
+vi.mock(import("../Sidebar"), () => ({ default: (() => null) as never }));
+
+import { AppSidebarLayout } from "../AppSidebarLayout";
 import { RightPanelSheet } from "../RightPanelSheet";
 import { PullRequestMarkdownEditor } from "./PullRequestMarkdownEditor";
 
@@ -231,4 +234,42 @@ it("Escape cancels the edit without closing the right panel sheet", async () => 
 
   await userEvent.keyboard("{Escape}");
   expect(onCloseSheet).toHaveBeenCalledTimes(1);
+});
+
+it("leaves IME Escape in the markdown editor to the composition", async () => {
+  setup();
+  permissions.allowed.add(secondary);
+  await using screen = await render(
+    <AppSidebarLayout>
+      <PullRequestMarkdownEditor
+        value="Original description"
+        cwd="/repo"
+        environmentId={secondary}
+        completionScope={null}
+        label="Pull request description"
+        saving={false}
+        onSave={onSave}
+        onCancel={onCancel}
+      />
+    </AppSidebarLayout>,
+    { router: "/pull-requests" },
+  );
+  const textarea = screen.container.querySelector("textarea")!;
+  await expect.element(textarea).toHaveFocus();
+
+  for (const composing of [{ isComposing: false, keyCode: 229 }, { isComposing: true }]) {
+    const label = JSON.stringify({ key: "Escape", ...composing });
+    const event = new KeyboardEvent("keydown", {
+      key: "Escape",
+      ...composing,
+      bubbles: true,
+      cancelable: true,
+    });
+    await act(() => textarea.dispatchEvent(event));
+    expect(screen.router?.state.location.pathname, label).toBe("/pull-requests");
+    expect(event.defaultPrevented, label).toBe(false);
+    expect(onCancel).not.toHaveBeenCalled();
+    expect(textarea.value).toBe("Original description");
+    await expect.element(textarea).toHaveFocus();
+  }
 });
