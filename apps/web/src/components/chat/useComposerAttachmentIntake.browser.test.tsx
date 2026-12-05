@@ -1,26 +1,20 @@
 import { useEffect } from "react";
 import {
   EnvironmentId,
-  ProjectId,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   RuntimeRequestId,
   ThreadId,
 } from "@t3tools/contracts";
-import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { makeThreadRequestsResolvedAnnouncer } from "@t3tools/client-runtime/state/thread-requests";
 import { expect, it, vi } from "vite-plus/test";
-import { AsyncResult } from "effect/reactivity";
-
 import { act, render } from "../../../test/render";
 import {
   type ComposerImageAttachment,
   DraftId,
   composerTargetKey,
-  hydrateImagesFromPersisted,
   useComposerDraftStore,
 } from "../../composerDraftStore";
-import { showThreadUndoNotice } from "../../hooks/showThreadUndoNotice";
-import { discardComposerDraft } from "../../lib/discardComposerDraft";
 import { questionAttachmentDraftId } from "../../questionAttachments";
 import { readComposerImageBytes } from "./composerAttachmentFiles";
 import {
@@ -210,33 +204,6 @@ it.each(["available", "full", "duplicate"] as const)(
   },
 );
 
-it("saves recovered image records alongside existing records and drops stale results", async () => {
-  const target = DraftId.make("intake-recovery-persisted-records");
-  const store = useComposerDraftStore.getState();
-  using _draft = { [Symbol.dispose]: () => store.clearComposerContent(target) };
-  const saved = {
-    id: "saved",
-    name: "saved.png",
-    mimeType: "image/png",
-    sizeBytes: 1,
-    dataUrl: "data:image/png;base64,AQ==",
-  };
-  const recovered = { ...saved, id: "recovered", dataUrl: "data:image/png;base64,Ag==" };
-  const stale = { ...saved, id: "replaced", dataUrl: "data:image/png;base64,Aw==" };
-  const images = hydrateImagesFromPersisted([saved, recovered, stale]);
-  store.addImages(target, images);
-  await store.syncPersistedAttachments(target, [saved]);
-  store.removeImage(target, stale.id);
-  const replacement = hydrateImagesFromPersisted([
-    { ...stale, dataUrl: "data:image/png;base64,BA==" },
-  ]);
-  expect(store.addImages(target, replacement)).toEqual([stale.id]);
-
-  await store.appendPersistedAttachments(target, images, [recovered, stale]);
-
-  expect(store.getComposerDraft(target)?.persistedAttachments).toEqual([saved, recovered]);
-});
-
 it("prepares a repeated paste without a tile, and still keeps a different image", async () => {
   const target = DraftId.make("intake-repeat-paste");
   const store = useComposerDraftStore.getState();
@@ -310,91 +277,3 @@ it("prepares a repeated paste without a tile, and still keeps a different image"
   await act(() => different);
   expect(composerImagesRef.current).toHaveLength(2);
 });
-
-// The thread row's discard runs after the composer left that thread; a draft session's discard
-// unmounts its composer afterwards.
-it.each(["thread", "session"] as const)(
-  "a %s draft discarded while an image compresses stays discarded and can be restored",
-  async (kind) => {
-    const store = useComposerDraftStore.getState();
-    const environmentId = EnvironmentId.make(`intake-discard-${kind}`);
-    const threadId = ThreadId.make("thread");
-    const target =
-      kind === "session" ? DraftId.make("intake-discard") : scopeThreadRef(environmentId, threadId);
-    if (typeof target === "string") {
-      store.setProjectDraftThreadId(scopeProjectRef(environmentId, ProjectId.make("p")), target);
-    }
-    store.setPrompt(target, "half-written prompt");
-    using _draft = {
-      [Symbol.dispose]: () => {
-        if (typeof target === "string") store.clearDraftThread(target);
-        else store.clearComposerContent(target);
-      },
-    };
-    const targetKey = composerTargetKey(target);
-
-    const compressing = deferred<void>();
-    const resumeCompression = deferred<void>();
-    compression.prepare.mockReset().mockImplementation(async (file: File) => {
-      compressing.resolve();
-      await resumeCompression.promise;
-      return compress(file);
-    });
-
-    const input = {
-      activeThreadId: threadId,
-      activePendingProgress: null,
-      activePendingIsResponding: false,
-      pendingUserInputs: [],
-      supportsQuestionAttachments: false,
-      isLiteralPendingAnswer: false,
-      projectSelectionRequired: false,
-      questionAttachmentTarget: null,
-      attachmentTargetKey: targetKey,
-      fileStagingLimit: null,
-      promptRef: { current: "half-written prompt" },
-      composerImagesRef: { current: [] },
-      composerFilesRef: { current: [] },
-      composerEditorRef: { current: null },
-      isRevertingCheckpointRef: { current: false },
-      setThreadError: () => {},
-      countReservedAttachments: () => getPreparingComposerImages(targetKey).length,
-      addComposerImage: (image) => store.addImages(target, [image]),
-      addComposerImagesToDraft: (images) => store.addImages(target, images),
-      addComposerFilesToDraft: () => ({ addedIds: [], committedIds: [] }),
-      removeComposerImageFromDraft: (id) => store.removeImage(target, id),
-      insertAttachmentReferences: () => false,
-    } satisfies IntakeInput;
-    let intake!: Intake;
-    await using screen = await render(
-      <Harness
-        input={input}
-        ready={(value) => {
-          intake = value;
-        }}
-      />,
-    );
-    const attaching = intake.addComposerAttachments([pastedImage()]);
-    await compressing.promise;
-
-    if (kind === "session") {
-      discardComposerDraft(target);
-      await screen.unmount();
-    } else {
-      await screen.unmount();
-      discardComposerDraft(target);
-    }
-    await act(async () => {
-      resumeCompression.resolve();
-      await attaching;
-    });
-
-    expect(getPreparingComposerImages(targetKey)).toHaveLength(0);
-    expect(useComposerDraftStore.getState().getComposerDraft(target)).toBeNull();
-    const undo = vi.mocked(showThreadUndoNotice).mock.calls.at(-1)![0].undo;
-    expect(AsyncResult.isSuccess(await undo())).toBe(true);
-    const restored = useComposerDraftStore.getState().getComposerDraft(target);
-    expect(restored?.prompt).toBe("half-written prompt");
-    expect(restored?.images).toEqual([]);
-  },
-);

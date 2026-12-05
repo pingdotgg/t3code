@@ -1,10 +1,12 @@
 import { EnvironmentId, ProjectId } from "@t3tools/contracts";
-import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 import { createFileRoute } from "@tanstack/react-router";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
-import { type PullRequestListSort } from "../components/pullRequest/pullRequestListPreferences";
+import {
+  boundPullRequestFilterText,
+  type PullRequestListSort,
+} from "../components/pullRequest/pullRequestListPreferences";
 import { SORT_OPTIONS } from "../components/pullRequest/pullRequestListOptions";
 import { type PullRequestsSearch } from "../components/pullRequest/usePullRequestListView";
 import { PullRequestsPage } from "../components/pullRequest/PullRequestsPage";
@@ -12,10 +14,6 @@ import { PullRequestsPage } from "../components/pullRequest/PullRequestsPage";
 const MAX_SEARCH_LABEL_CANDIDATES = 100;
 const decodeEnvironmentId = Schema.decodeUnknownOption(EnvironmentId);
 const decodeProjectId = Schema.decodeUnknownOption(ProjectId);
-
-function sliceSearchText(value: string) {
-  return value.slice(0, splitsSurrogatePair(value, 200) ? 199 : 200);
-}
 
 function searchString(value: unknown, maxLength: number) {
   if (typeof value !== "string") return undefined;
@@ -32,7 +30,7 @@ function pullRequestSearchLabels(raw: unknown): PullRequestsSearch["labels"] {
   const seen = new Set<string>();
   for (const rawValue of values) {
     if (typeof rawValue !== "string") continue;
-    const value = sliceSearchText(rawValue.trim());
+    const value = boundPullRequestFilterText(rawValue.trim());
     const key = value.toLowerCase();
     if (value.length === 0 || seen.has(key)) continue;
     labels.push(value);
@@ -61,11 +59,17 @@ export const Route = createFileRoute("/_chat/pull-requests")({
         : undefined,
     projectId: Option.getOrUndefined(decodeProjectId(raw.projectId)),
     environmentId: Option.getOrUndefined(decodeEnvironmentId(raw.environmentId)),
-    host: searchString(raw.host, 200),
+    host:
+      typeof raw.host === "string"
+        ? boundPullRequestFilterText(raw.host.trim()) || undefined
+        : undefined,
     selectedProjectId: Option.getOrUndefined(decodeProjectId(raw.selectedProjectId)),
     selectedHost: searchString(raw.selectedHost, 200),
     selectedEnvironmentId: Option.getOrUndefined(decodeEnvironmentId(raw.selectedEnvironmentId)),
-    q: typeof raw.q === "string" && raw.q ? sliceSearchText(raw.q) : undefined,
+    q:
+      typeof raw.q === "string" && raw.q
+        ? boundPullRequestFilterText(raw.q) || undefined
+        : undefined,
     draft: raw.draft === "only" || raw.draft === "hide" ? raw.draft : undefined,
     review:
       raw.review === "approved" ||
@@ -76,7 +80,9 @@ export const Route = createFileRoute("/_chat/pull-requests")({
         : undefined,
     checks: raw.checks === "passing" || raw.checks === "failing" ? raw.checks : undefined,
     author:
-      typeof raw.author === "string" ? sliceSearchText(raw.author.trim()) || undefined : undefined,
+      typeof raw.author === "string"
+        ? boundPullRequestFilterText(raw.author.trim()) || undefined
+        : undefined,
     labels: pullRequestSearchLabels(raw.labels),
   }),
   component: PullRequestsPage,
