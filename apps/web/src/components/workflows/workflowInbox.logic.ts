@@ -59,8 +59,7 @@ const itemOf = (run: WorkflowRun | null): WorkflowInboxRow["item"] => {
   if (subject === undefined) return "other";
   if (subject.kind === "pullRequest") return "pr";
   if (subject.kind === "issue") return "issue";
-  if (subject.url === null || !URL.canParse(subject.url)) return "other";
-  const path = new URL(subject.url).pathname;
+  const path = subject.url === null ? "" : (URL.parse(subject.url)?.pathname ?? "");
   if (/\/pulls?\/\d+/.test(path)) return "pr";
   if (/\/issues\/\d+/.test(path)) return "issue";
   return "other";
