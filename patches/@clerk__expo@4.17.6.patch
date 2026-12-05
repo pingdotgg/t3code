@@ -1,5 +1,5 @@
 diff --git a/dist/provider/nativeClientSync.js b/dist/provider/nativeClientSync.js
-index c397fa7..f9728d9 100644
+index c397fa7..91a704f 100644
 --- a/dist/provider/nativeClientSync.js
 +++ b/dist/provider/nativeClientSync.js
 @@ -1,13 +1,20 @@
@@ -129,7 +129,7 @@ index c397fa7..f9728d9 100644
  	const mirror = (token) => {
  		if (token && token !== mirroredToken) {
  			mirroredToken = token;
-@@ -140,52 +197,240 @@ function createNativeClientSync(native, publishableKey, proxyUrl, getUserTokenCa
+@@ -140,52 +197,245 @@ function createNativeClientSync(native, publishableKey, proxyUrl, getUserTokenCa
  		const clientId = clientIdOf(requestToken);
  		if (!clientId || clientIdOf(token) !== clientId) return false;
  		const currentClientId = clientIdOf(current);
@@ -266,7 +266,7 @@ index c397fa7..f9728d9 100644
 +				}
 +			};
 +		};
-+		const runAbortableFapiRequests = async (paths, task) => {
++		const runAbortableFapiRequests = async (matchPath, task) => {
 +			const fapiClient = typeof clerk.getFapiClient === "function" ? clerk.getFapiClient() : null;
 +			if (abortableFapiWrapActive || !fapiClient || typeof fapiClient.request !== "function" || typeof AbortController !== "function") return task(null);
 +			abortableFapiWrapActive = true;
@@ -274,7 +274,7 @@ index c397fa7..f9728d9 100644
 +			const pending = [];
 +			const previousRequest = fapiClient.request;
 +			const wrappedRequest = (requestInit, options) => {
-+				if (!paths.includes(requestInit?.path)) return previousRequest.call(fapiClient, requestInit, options);
++				if (!matchPath(requestInit?.path)) return previousRequest.call(fapiClient, requestInit, options);
 +				const { signal, cleanup } = linkAbortSignal(requestInit?.signal, controller);
 +				let raw;
 +				try {
@@ -315,13 +315,18 @@ index c397fa7..f9728d9 100644
 +				abortableFapiWrapActive = false;
 +			}
 +		};
++		const isSessionActivationPath = (path) => path === "/client" || typeof path === "string" && path.startsWith("/client/sessions/");
++		const activateSession = (session) => runAbortableFapiRequests(isSessionActivationPath, (controller) => {
++			const activating = clerk.setActive({ session });
++			return controller ? activating : withTimeout(activating, REFETCH_TIMEOUT_MS, () => new Error("Timed out activating the Clerk session."));
++		});
 +		const refetchClient = async () => {
  			const client = clerk.client;
  			if (typeof client?.fetch === "function") {
 -				let fetched = await client.fetch({ fetchMaxTries: 1 });
 -				const sharedClientId = clientIdOf(await native.getDeviceToken().catch(() => null));
 -				if (sharedClientId && fetched.id && fetched.id !== sharedClientId) fetched = await client.fetch({ fetchMaxTries: 1 });
-+				const fetched = await runAbortableFapiRequests(["/client"], (controller) => {
++				const fetched = await runAbortableFapiRequests((path) => path === "/client", (controller) => {
 +					if (controller) return client.fetch({
 +						fetchMaxTries: 1,
 +						abortSignal: controller.signal
@@ -342,19 +347,20 @@ index c397fa7..f9728d9 100644
  				clerk.updateClient(fetched);
 -			} else await clerk.__internal_reloadInitialResources?.();
 +			} else {
-+				await runAbortableFapiRequests(["/environment", "/client"], () => clerk.__internal_reloadInitialResources?.() ?? Promise.resolve());
++				await runAbortableFapiRequests((path) => path === "/environment" || path === "/client", () => clerk.__internal_reloadInitialResources?.() ?? Promise.resolve());
 +				const latestSharedClientId = clientIdOf(await native.getDeviceToken().catch(() => null));
 +				if (latestSharedClientId && clerk.client?.id && clerk.client.id !== latestSharedClientId) throw new Error("Reloaded client did not match the shared native device token.");
 +			}
 +		};
 +		const activateDefaultSession = async () => {
  			const target = defaultSession(clerk.client);
- 			if (target && clerk.session?.id !== target.id && !reconciling && !clerk.__internal_setActiveInProgress) await clerk.setActive({ session: target });
- 		};
+-			if (target && clerk.session?.id !== target.id && !reconciling && !clerk.__internal_setActiveInProgress) await clerk.setActive({ session: target });
++			if (target && clerk.session?.id !== target.id && !reconciling && !clerk.__internal_setActiveInProgress) await activateSession(target);
++		};
 +		const pull = async () => {
 +			await refetchClient();
 +			await activateDefaultSession();
-+		};
+ 		};
  		const fromNative = singleFlight(async () => {
  			if (await ready()) {
 -				await pull();
@@ -388,7 +394,7 @@ index c397fa7..f9728d9 100644
  		const toNative = singleFlight(async () => {
  			await fromNative.current()?.catch(noop);
  			const next = fingerprint(clerk);
-@@ -200,6 +445,137 @@ function createNativeClientSync(native, publishableKey, proxyUrl, getUserTokenCa
+@@ -200,6 +450,137 @@ function createNativeClientSync(native, publishableKey, proxyUrl, getUserTokenCa
  				throw error;
  			}
  		});
@@ -526,7 +532,16 @@ index c397fa7..f9728d9 100644
  		const originalUpdateClient = clerk.updateClient;
  		const updateClient = (client, options) => {
  			const sessionId = clerk.session?.id;
-@@ -234,23 +610,56 @@ function createNativeClientSync(native, publishableKey, proxyUrl, getUserTokenCa
+@@ -208,7 +589,7 @@ function createNativeClientSync(native, publishableKey, proxyUrl, getUserTokenCa
+ 			if (!fallbackSession || !(wasRemoved || reconciling)) return originalUpdateClient(client, options);
+ 			originalUpdateClient(client, { __internal_dangerouslySkipEmit: true });
+ 			if (reconciling || clerk.__internal_setActiveInProgress) return;
+-			reconciling = clerk.setActive({ session: fallbackSession }).catch((error) => {
++			reconciling = activateSession(fallbackSession).catch((error) => {
+ 				warn("Failed to activate the remaining session.", error);
+ 				originalUpdateClient(client, options);
+ 			}).finally(() => {
+@@ -234,23 +615,56 @@ function createNativeClientSync(native, publishableKey, proxyUrl, getUserTokenCa
  			}
  			return originalHandleUnauthenticated(options);
  		};

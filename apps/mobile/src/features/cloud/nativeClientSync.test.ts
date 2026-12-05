@@ -1384,4 +1384,80 @@ describe("nativeClientSync desync prevention and recovery", () => {
     expect(h.singletonClient.signedInSessions).toEqual([signedInSession]);
     expect(h.clerk.session?.id).toBe("sess_1");
   });
+
+  it("aborts a stalled setActive request during recovery so Try Again does not wedge in waitForIdle", async () => {
+    vi.useFakeTimers();
+    const tSignedIn = makeClientToken("client_a", 1);
+    let allowTouch = false;
+    let touchAttempts = 0;
+    let abortedTouches = 0;
+
+    const h = makeHarness({
+      nativeToken: tSignedIn,
+      nativeSignedIn: true,
+      initialClient: { id: "client_a", sessions: [] },
+      fetchClient: async () => ({
+        id: "client_a",
+        sessions: [signedInSession],
+        responseToken: tSignedIn,
+      }),
+    });
+
+    const fapiClient: FapiClientStub = {
+      request: async (requestInit) => {
+        if (requestInit.path === "/client") {
+          return { payload: { id: "client_a", sessions: [signedInSession] } };
+        }
+        if (requestInit.path === "/client/sessions/sess_1/touch") {
+          touchAttempts += 1;
+          if (!allowTouch) {
+            return await new Promise((_resolve, reject) => {
+              requestInit.signal?.addEventListener("abort", () => {
+                abortedTouches += 1;
+                reject(new Error("Aborted"));
+              });
+            });
+          }
+          return { payload: { id: "sess_1" } };
+        }
+        throw new Error(`Unexpected path: ${String(requestInit.path)}`);
+      },
+    };
+    h.clerk.getFapiClient = () => fapiClient;
+    h.singletonClient.fetch = async (fetchOptions) => {
+      const resp = (await fapiClient.request({
+        path: "/client",
+        signal: fetchOptions?.abortSignal,
+      })) as { readonly payload: FakeClientPayload };
+      return h.singletonClient.fromJSON(resp.payload);
+    };
+    h.clerk.setActive = vi.fn(async ({ session }) => {
+      h.clerk.__internal_setActiveInProgress = true;
+      try {
+        if (session) {
+          await fapiClient.request({ path: `/client/sessions/${session.id}/touch` });
+        }
+        h.clerk.session = session;
+      } finally {
+        h.clerk.__internal_setActiveInProgress = false;
+      }
+    });
+
+    using _detach = { [Symbol.dispose]: h.sync.attach(h.clerk) };
+
+    // AuthView recovery stalls inside setActive() -> aborts at 4s and returns sync-failed without wedging fromNative.
+    const firstAttempt = h.clerk.__internal_reconcileNativeAuth?.();
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(await firstAttempt).toBe("sync-failed");
+    expect(abortedTouches).toBeGreaterThanOrEqual(1);
+    expect(h.clerk.__internal_setActiveInProgress).toBe(false);
+    expect(h.clerk.session).toBeNull();
+
+    // Try Again runs immediately once touch succeeds and activates sess_1 cleanly.
+    const attemptsBeforeRetry = touchAttempts;
+    allowTouch = true;
+    expect(await h.clerk.__internal_reconcileNativeAuth?.()).toBe("signed-in");
+    expect(touchAttempts).toBe(attemptsBeforeRetry + 1);
+    expect(h.clerk.session?.id).toBe("sess_1");
+  });
 });
