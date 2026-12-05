@@ -1142,19 +1142,37 @@ export function antigravitySubagentOutput(toolCall: AcpToolCallState): string | 
   return typeof output === "string" && output.trim() ? boundText(output.trim()) : undefined;
 }
 
+const TERMINAL_TOOL_CALL_STATUSES = new Set(["completed", "failed", "cancelled"]);
+
 /**
- * Antigravity ends each model reply with `usage_update`. When a prompt-steer arrives while a
- * reply is in flight, `agy acp` can finish that reply first and then handle the steer in a
- * follow-up reply within the same turn.
+ * Antigravity emits `usage_update` at the end of each model step before dispatching that step's
+ * own tool calls, and injects a mid-turn prompt-steer once those tools finish. Defer steers until
+ * the next model step begins without promoting pre-tool narration to a final answer.
  */
 export function createAntigravityPromptSteerBoundary(): AcpPromptSteerBoundary {
-  let replyOpen = false;
+  let phase: "idle" | "streaming" | "after_usage" | "in_tools" = "idle";
+  const activeTools = new Set<string>();
   return {
     onSteerQueued: ({ previousPromptSettled, hasPendingSteers, hasAssistantReply }) => {
-      if (!replyOpen && !hasPendingSteers && hasAssistantReply) {
+      if (
+        (phase === "idle" || (phase === "after_usage" && previousPromptSettled)) &&
+        !hasPendingSteers &&
+        hasAssistantReply
+      ) {
         return "finalize_prior_reply";
       }
-      if (replyOpen || hasPendingSteers || !previousPromptSettled) {
+      if (!hasPendingSteers && phase === "after_usage" && !previousPromptSettled) {
+        return "defer_at_reply_boundary";
+      }
+      if (phase === "in_tools" && activeTools.size > 0) {
+        return "defer_at_boundary";
+      }
+      if (
+        phase === "streaming" ||
+        phase === "in_tools" ||
+        hasPendingSteers ||
+        !previousPromptSettled
+      ) {
         return "defer";
       }
       return "none";
@@ -1163,35 +1181,74 @@ export function createAntigravityPromptSteerBoundary(): AcpPromptSteerBoundary {
       notification,
       ingestsOutput,
       hasPendingSteers,
-      hasCompletedPreSteerReply,
+      hasCompletedPreSteerStep,
       isKnownToolCall,
     }) => {
       const update = notification.update;
       if (update.sessionUpdate === "usage_update") {
-        replyOpen = false;
+        if (phase === "idle" && update.used === 0) return "none";
+        const startsSilentPostSteerStep =
+          hasCompletedPreSteerStep && hasPendingSteers && update.used !== 0;
+        activeTools.clear();
+        phase = "after_usage";
+        if (startsSilentPostSteerStep) return "release_deferred";
         return hasPendingSteers ? "mark_reply_complete" : "none";
       }
-      if (
-        !ingestsOutput ||
-        ((update.sessionUpdate === "tool_call" || update.sessionUpdate === "tool_call_update") &&
-          isKnownToolCall)
-      ) {
-        return "none";
+      if (!ingestsOutput) return "none";
+      const handleStepTool = () => {
+        if (phase === "after_usage") {
+          phase = "in_tools";
+          return "clear_reply_anchor" as const;
+        }
+        if (phase === "in_tools") {
+          return hasPendingSteers && !hasCompletedPreSteerStep
+            ? ("mark_step_complete" as const)
+            : ("none" as const);
+        }
+        phase = "streaming";
+        return hasCompletedPreSteerStep && hasPendingSteers
+          ? ("release_deferred" as const)
+          : ("none" as const);
+      };
+      if (update.sessionUpdate === "tool_call" || update.sessionUpdate === "tool_call_update") {
+        const isTerminal =
+          typeof update.status === "string" && TERMINAL_TOOL_CALL_STATUSES.has(update.status);
+        if (isKnownToolCall) {
+          if (isTerminal) activeTools.delete(update.toolCallId);
+          return "none";
+        }
+        if (!isTerminal && (phase === "after_usage" || phase === "in_tools")) {
+          activeTools.add(update.toolCallId);
+        }
+        return handleStepTool();
       }
-      replyOpen = true;
-      return hasCompletedPreSteerReply && hasPendingSteers ? "release_deferred" : "none";
+      if (
+        update.sessionUpdate === "plan" ||
+        update.sessionUpdate === "plan_update" ||
+        update.sessionUpdate === "plan_removed"
+      ) {
+        return handleStepTool();
+      }
+      activeTools.clear();
+      phase = "streaming";
+      return hasCompletedPreSteerStep && hasPendingSteers ? "release_deferred" : "none";
     },
-    onPermissionRequest: ({ hasPendingSteers, hasCompletedPreSteerReply, isKnownToolCall }) => {
-      if (isKnownToolCall) return "none";
-      replyOpen = true;
-      return hasCompletedPreSteerReply && hasPendingSteers ? "release_deferred" : "none";
+    onPermissionRequest: ({ hasPendingSteers, hasCompletedPreSteerStep, isKnownToolCall }) => {
+      if (isKnownToolCall || (phase === "in_tools" && activeTools.size > 0)) return "none";
+      activeTools.clear();
+      phase = "streaming";
+      return hasCompletedPreSteerStep && hasPendingSteers ? "release_deferred" : "none";
     },
-    onUserInputRequest: ({ hasPendingSteers, hasCompletedPreSteerReply }) => {
-      replyOpen = true;
-      return hasCompletedPreSteerReply && hasPendingSteers ? "release_deferred" : "none";
+    onUserInputRequest: ({ hasPendingSteers, hasCompletedPreSteerStep }) => {
+      if (phase === "in_tools" && activeTools.size > 0) return "none";
+      activeTools.clear();
+      phase = "streaming";
+      return hasCompletedPreSteerStep && hasPendingSteers ? "release_deferred" : "none";
     },
     onReplyResumed: () => {
-      replyOpen = true;
+      if (phase !== "in_tools" || activeTools.size === 0) {
+        phase = "streaming";
+      }
     },
   };
 }
