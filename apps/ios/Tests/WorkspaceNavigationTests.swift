@@ -317,7 +317,14 @@ final class WorkspaceNavigationTests: XCTestCase, UINavigationControllerDelegate
             input.inputView = UIView(frame: .zero)
             terminal.view.addSubview(input)
             XCTAssertTrue(input.becomeFirstResponder())
-            let resumed = expectation(forNotification: UITextView.textDidBeginEditingNotification, object: input)
+            // UIKit also restores focus briefly in the original column as the split expands.
+            // Wait for the input in its destination before checking that typing can continue.
+            let resumed = expectation(forNotification: UITextView.textDidBeginEditingNotification, object: input) { _ in
+                MainActor.assumeIsolated {
+                    guard let page = terminal.navigationController?.parent as? PairedToolPage else { return false }
+                    return page.navigationController === second.navigationController
+                }
+            }
             await resize(root, .regular)
             await fulfillment(of: [resumed], timeout: 3)
             XCTAssertTrue(root.besideMachine?.chat === second)
@@ -326,6 +333,8 @@ final class WorkspaceNavigationTests: XCTestCase, UINavigationControllerDelegate
             XCTAssertEqual(terminal.view.bounds.width, second.view.bounds.width, accuracy: 1)
             XCTAssertTrue(input.isFirstResponder, "Keep typing when a cover tool moves beside its chat")
             XCTAssertNil(second.viewIfLoaded?.window)
+            input.insertText("Continue here")
+            XCTAssertEqual(input.text, "Continue here")
             root.closeTool(from: original)
             await layout(root)
             XCTAssertNotNil(second.viewIfLoaded?.window)
