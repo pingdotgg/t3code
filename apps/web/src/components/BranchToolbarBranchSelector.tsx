@@ -70,6 +70,7 @@ import {
 import {
   ThreadPullRequestBadgeControl,
   resolveDisplayedThreadPr,
+  useBranchPullRequestLinkedElsewhere,
   useThreadDisplayedPullRequest,
 } from "./ThreadStatusIndicators";
 
@@ -767,11 +768,17 @@ export function BranchToolbarBranchSelector({
     activeThreadBranch,
     resolvedActiveBranch,
   });
-  const branchPr = resolveDisplayedThreadPr({
+  const detectedBranchPr = resolveDisplayedThreadPr({
     threadBranch: branchPrBranch,
     gitStatus: branchStatusQuery.data,
     pullRequests: serverThread?.pullRequests,
   });
+  const branchPrLinkedElsewhere = useBranchPullRequestLinkedElsewhere(
+    environmentId,
+    serverThread ?? null,
+    detectedBranchPr,
+  );
+  const branchPr = branchPrLinkedElsewhere ? null : detectedBranchPr;
   const {
     badge: prBadge,
     number: prNumber,
