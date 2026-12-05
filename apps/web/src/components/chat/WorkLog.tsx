@@ -65,6 +65,14 @@ export function WorkLogBranch({ last, children }: { last: boolean; children: Rea
   );
 }
 
+/**
+ * The top of the rail, drawn by an expanded group's header from just under its icon to its
+ * bottom edge so the rail reads as one line into the first row. The header must be `relative`.
+ */
+export function WorkLogBranchStem() {
+  return <span aria-hidden className={cn(branchRailClassName, "top-[22px] bottom-0 border-l")} />;
+}
+
 type RowContent = {
   icon?: ReactNode;
   label: ReactNode;
