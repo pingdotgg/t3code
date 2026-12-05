@@ -9,7 +9,7 @@ import {
   type VcsListRefsResult,
   type VcsRef,
 } from "@t3tools/contracts";
-import { sanitizeNewRefName } from "@t3tools/shared/git";
+import { foldRefSearchText, sanitizeNewRefName } from "@t3tools/shared/git";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import { useEffect, useMemo, useState } from "react";
@@ -179,9 +179,9 @@ export function ScheduledTaskBranchScreen() {
 
   if (session === null) return <MissingDraft />;
 
-  const needle = query.trim().toLowerCase();
+  const needle = foldRefSearchText(query.trim());
   const visibleBranches = pages.branches.filter(
-    (branch) => !branch.isRemote && branch.name.toLowerCase().includes(needle),
+    (branch) => !branch.isRemote && foldRefSearchText(branch.name).includes(needle),
   );
   const selectedBranchName =
     trimAsciiWhitespace(session.draft.baseRef) || sanitizedQuery.length > 0 || !pages.loaded
@@ -300,7 +300,9 @@ export function ScheduledTaskThreadScreen() {
   useThreadSearch(
     environmentId !== null && projectId !== null ? [environmentId] : [],
     query,
-    projectId === null ? { titlesOnly: true } : { titlesOnly: true, projectIds: [projectId] },
+    environmentId === null || projectId === null
+      ? { titlesOnly: true }
+      : { titlesOnly: true, projectIdsByEnvironment: { [environmentId]: [projectId] } },
   );
 
   if (session === null) return <MissingDraft />;

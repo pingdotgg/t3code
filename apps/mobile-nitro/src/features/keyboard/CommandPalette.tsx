@@ -851,8 +851,6 @@ export function openCommandPalette(): void {
     paletteController,
     mNow(msg("Command palette")),
     "",
-    [],
-    () => {},
     () => {},
     () => {
       appAtomRegistry.set(commandPaletteOpenAtom, false);
