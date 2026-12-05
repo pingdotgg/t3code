@@ -13444,5 +13444,6 @@
   "92ec6fee3f2afee1": "Logga in på T3 Connect innan du lägger till eller avvisar en dator.",
   "611649c1d00f4088": "Verifieringsord",
   "462486dc954fb3d8": "Nyckeln i begäran matchar inte dess fingeravtryck. Avvisa den.",
-  "ed5a32eddd489a9d": "Väntar på att datorn ansluter"
+  "ed5a32eddd489a9d": "Väntar på att datorn ansluter",
+  "cab5612872559eea": "Det gick inte att läsa in väntande datorer"
 }

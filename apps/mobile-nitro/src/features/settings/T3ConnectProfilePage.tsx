@@ -154,7 +154,7 @@ function HostRequestRows() {
     }
   }, [requests.accountId, requests.data]);
 
-  if (open.length === 0) return null;
+  if (open.length === 0 && requests.error === null) return null;
 
   const run = async (request: RelayHostRequest, decision: "approve" | "reject") => {
     const accountId = requests.accountId;
@@ -214,6 +214,36 @@ function HostRequestRows() {
         {m(msg("Machines waiting to join")).toLocaleUpperCase()}
       </Text>
       <View layout={{ height: 1 }} style={{ background: theme.clerkBorder }} />
+      {requests.error !== null ? (
+        <>
+          <ClerkRow
+            key="host-requests-error"
+            title={m(msg("Could not load pending machines"))}
+            subtitle={requests.error}
+          />
+          <Pressable key="host-requests-retry" onPress={requests.refresh}>
+            <ClerkCell>
+              <Text fontSize={16} fontWeight="semibold" color={theme.clerkForeground}>
+                {m(msg("Retry"))}
+              </Text>
+            </ClerkCell>
+          </Pressable>
+          {requests.errorTraceId !== null ? (
+            <Pressable
+              key="host-requests-trace"
+              onPress={() => {
+                if (requests.errorTraceId !== null) copyText(requests.errorTraceId);
+              }}
+            >
+              <ClerkCell>
+                <Text fontSize={16} fontWeight="semibold" color={theme.clerkForeground}>
+                  {m(msg("Copy trace ID"))}
+                </Text>
+              </ClerkCell>
+            </Pressable>
+          ) : null}
+        </>
+      ) : null}
       {open.map((request) => {
         const { words, keyMatches } = describeHostRequest(request);
         const wordText = words.join(" ");

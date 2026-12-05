@@ -13574,5 +13574,6 @@
   "92ec6fee3f2afee1": "Entre no T3 Connect antes de adicionar ou rejeitar uma máquina.",
   "611649c1d00f4088": "Palavras de verificação",
   "462486dc954fb3d8": "A chave desta solicitação não corresponde à impressão digital. Rejeite-a.",
-  "ed5a32eddd489a9d": "Aguardando a máquina se conectar"
+  "ed5a32eddd489a9d": "Aguardando a máquina se conectar",
+  "cab5612872559eea": "Não foi possível carregar as máquinas pendentes"
 }

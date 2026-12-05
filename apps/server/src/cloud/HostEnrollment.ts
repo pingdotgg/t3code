@@ -9,6 +9,7 @@ import {
 import {
   hostInviteDigest,
   hostKeyThumbprint,
+  hostRequestAddressDigest,
   hostRequestWords,
   maskHostRequestAddress,
 } from "@t3tools/shared/hostRequest";
@@ -57,6 +58,7 @@ export const LocalHostRequest = Schema.Struct({
   hostKeyThumbprint: Schema.String,
   words: Schema.Array(Schema.String),
   maskedAddress: Schema.String,
+  addressDigest: Schema.optionalKey(Schema.String),
   managedTunnelsEnabled: Schema.Boolean,
   status: RelayHostRequestStatus,
   expiresAt: Schema.String,
@@ -376,16 +378,17 @@ export const createHostRequest = Effect.fn("cloud.host_enrollment.create")(funct
   return yield* withHostRequestLock(
     Effect.gen(function* () {
       const maskedAddress = maskHostRequestAddress(address);
+      const addressDigest = hostRequestAddressDigest(address);
       const existing = yield* readLocalHostRequest;
       const linkStatus = yield* readLocalCloudLinkStatus();
 
       // If an approved request is still recovering after a partial install or failed connector
-      // startup, reuse it instead of filing a replacement that would discard the recovery path.
+      // startup, reuse it only for the same normalized recipient instead of discarding recovery.
       if (
         existing !== null &&
         existing.status === "approved" &&
         existing.relayUrl === input.relayUrl &&
-        existing.maskedAddress === maskedAddress &&
+        existing.addressDigest === addressDigest &&
         inviteCode === null
       ) {
         const fresh = yield* pollHostRequest(existing).pipe(
@@ -479,6 +482,7 @@ export const createHostRequest = Effect.fn("cloud.host_enrollment.create")(funct
         hostKeyThumbprint: thumbprint,
         words: hostRequestWords({ requestId: view.requestId, hostKeyThumbprint: thumbprint }),
         maskedAddress,
+        addressDigest,
         managedTunnelsEnabled: true,
         status: view.status,
         expiresAt: view.expiresAt,

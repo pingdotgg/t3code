@@ -13631,5 +13631,6 @@
   "92ec6fee3f2afee1": "Connectez-vous à T3 Connect avant d'ajouter ou de refuser une machine.",
   "611649c1d00f4088": "Mots de vérification",
   "462486dc954fb3d8": "La clé de cette demande ne correspond pas à son empreinte. Refusez-la.",
-  "ed5a32eddd489a9d": "En attente de la connexion de la machine"
+  "ed5a32eddd489a9d": "En attente de la connexion de la machine",
+  "cab5612872559eea": "Impossible de charger les machines en attente"
 }

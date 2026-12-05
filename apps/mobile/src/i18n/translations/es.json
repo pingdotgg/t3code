@@ -13586,5 +13586,6 @@
   "92ec6fee3f2afee1": "Inicia sesión en T3 Connect antes de añadir o rechazar un equipo.",
   "611649c1d00f4088": "Palabras de verificación",
   "462486dc954fb3d8": "La clave de esta solicitud no coincide con su huella. Recházala.",
-  "ed5a32eddd489a9d": "Esperando a que el equipo se conecte"
+  "ed5a32eddd489a9d": "Esperando a que el equipo se conecte",
+  "cab5612872559eea": "No se pudieron cargar los equipos pendientes"
 }

@@ -12,6 +12,7 @@ import { AppState, Pressable, Text, View } from "react-native";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import * as Dialog from "../../components/ui/Dialog";
 import { useNowMinuteMs } from "../../lib/clock";
+import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
 import { relativeTime } from "../../lib/time";
 import { relayEnvironmentDiscovery } from "../../state/relay";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -97,7 +98,7 @@ export function HostRequestsSection() {
     }
   }, [requests.accountId, requests.data, refreshRelayEnvironments]);
 
-  if (open.length === 0) return null;
+  if (open.length === 0 && !requests.error) return null;
 
   const run = async (request: RelayHostRequest, decision: Decision) => {
     const accountId = requests.accountId;
@@ -139,6 +140,40 @@ export function HostRequestsSection() {
       <Text className="min-h-4 border-b border-clerk-border px-6 pt-8 pb-4 text-xs font-medium tracking-[0.3px] text-clerk-foreground-muted uppercase">
         {gt`Machines waiting to join`}
       </Text>
+      {requests.error ? (
+        <>
+          <View collapsable={false} className="gap-0.5 border-b border-clerk-border px-6 py-4">
+            <Text className="min-h-[22px] text-base text-clerk-foreground" numberOfLines={1}>
+              {gt`Could not load pending machines`}
+            </Text>
+            <Text className="min-h-5 text-sm text-clerk-foreground-muted" numberOfLines={2}>
+              {requests.error}
+            </Text>
+          </View>
+          <Pressable
+            accessibilityRole="button"
+            onPress={requests.refresh}
+            className="border-b border-clerk-border px-6 py-4 active:opacity-60"
+          >
+            <Text className="text-base font-semibold text-clerk-foreground">{gt`Retry`}</Text>
+          </Pressable>
+          {requests.errorTraceId ? (
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => {
+                if (requests.errorTraceId) {
+                  copyTextWithHaptic(requests.errorTraceId, { target: "connection-trace-id" });
+                }
+              }}
+              className="border-b border-clerk-border px-6 py-4 active:opacity-60"
+            >
+              <Text className="text-base font-semibold text-clerk-foreground">
+                {gt`Copy trace ID`}
+              </Text>
+            </Pressable>
+          ) : null}
+        </>
+      ) : null}
       {open.map((request) => {
         const { words, keyMatches } = describeHostRequest(request);
         const wordText = words.join(" ");

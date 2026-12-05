@@ -139,6 +139,7 @@ function makeHarness() {
   const activeLinks = new Map<string, string>();
   const linkCalls: Array<{ userId: string; challengeUserId: string | null }> = [];
   let onLink: (() => void) | undefined;
+  let onTouch: (() => void) | undefined;
   let failActiveLinkLookup = false;
 
   const store = HostRequests.HostRequestStore.of({
@@ -195,12 +196,13 @@ function makeHarness() {
         return { _tag: "created" as const, row: { ...row } };
       }),
     get: (id) => Effect.sync(() => rows.get(id) ?? null),
-    listForAddresses: (digests) =>
+    listForAddresses: (digests, _now) =>
       Effect.sync(() => [...rows.values()].filter((r) => digests.includes(r.addressDigest))),
     transition: (input) =>
       Effect.sync(() => {
         const row = rows.get(input.requestId);
         if (!row || !input.from.includes(row.status)) return null;
+        if (input.expiresAtLte !== undefined && row.expiresAt > input.expiresAtLte) return null;
         const next = { ...row, ...input.set, status: input.to };
         rows.set(row.requestId, next);
         return next;
@@ -209,6 +211,7 @@ function makeHarness() {
       Effect.sync(() => {
         const row = rows.get(input.requestId);
         if (row) rows.set(row.requestId, { ...row, lastSeenAt: input.lastSeenAt });
+        onTouch?.();
       }),
     deleteExpiredBefore: () => Effect.succeed(0),
   });
@@ -328,6 +331,9 @@ function makeHarness() {
     linkCalls,
     setOnLink: (fn: (() => void) | undefined) => {
       onLink = fn;
+    },
+    setOnTouch: (fn: (() => void) | undefined) => {
+      onTouch = fn;
     },
     setFailActiveLinkLookup: (value: boolean) => {
       failActiveLinkLookup = value;
@@ -651,6 +657,35 @@ describe("HostRequests", () => {
       harness.setOnLink(undefined);
       expect(raced).toMatchObject({ _tag: "HostRequestConflict", status: "rejected" });
       expect(harness.activeLinks.size).toBe(0);
+
+      // A stale poll that read a request past its old deadline must not expire an approval
+      // that concurrently extended `expiresAt`.
+      const raceExpire = yield* requests.create({ proof: yield* createProof(), observed: null });
+      const extendedExpiry = DateTime.formatIso(
+        DateTime.add(DateTime.makeUnsafe(START), { days: 14 }),
+      );
+      yield* TestClock.adjust("7 days");
+      yield* TestClock.adjust("1 second");
+      harness.setOnTouch(() => {
+        const current = harness.rows.get(raceExpire.requestId);
+        if (current) {
+          harness.rows.set(raceExpire.requestId, {
+            ...current,
+            status: "approved",
+            approverUserId: OWNER,
+            expiresAt: extendedExpiry,
+          });
+        }
+      });
+      const polledAfterRace = yield* requests.poll({
+        requestId: raceExpire.requestId,
+        proof: yield* actionProof(raceExpire.requestId, "poll"),
+        observed: null,
+      });
+      harness.setOnTouch(undefined);
+      expect(polledAfterRace.status).toBe("approved");
+      expect(polledAfterRace.challenge).not.toBeNull();
+      expect(harness.rows.get(raceExpire.requestId)!.status).toBe("approved");
     }).pipe(Effect.provide(harness.layer));
   });
 

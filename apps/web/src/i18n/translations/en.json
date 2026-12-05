@@ -22511,5 +22511,6 @@
   "ed5a32eddd489a9d": "Waiting for the machine to connect",
   "556779c34139c65b": "Add it only if these words match the ones shown on the machine. Anyone signed in to this account can then control it as the user who ran setup.",
   "462486dc954fb3d8": "This request's key does not match its fingerprint. Reject it.",
-  "cd54512f1e4f9f95": "Machines waiting to join"
+  "cd54512f1e4f9f95": "Machines waiting to join",
+  "53b34392e4b7e96c": "Could not load pending machines"
 }

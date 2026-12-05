@@ -22819,5 +22819,6 @@
   "ed5a32eddd489a9d": "Aguardando a máquina se conectar",
   "556779c34139c65b": "Adicione-a só se estas palavras forem iguais às mostradas na máquina. Depois, qualquer pessoa conectada a esta conta poderá controlá-la como o usuário que fez a configuração.",
   "462486dc954fb3d8": "A chave desta solicitação não corresponde à impressão digital. Rejeite-a.",
-  "cd54512f1e4f9f95": "Máquinas aguardando entrada"
+  "cd54512f1e4f9f95": "Máquinas aguardando entrada",
+  "53b34392e4b7e96c": "Não foi possível carregar as máquinas pendentes"
 }

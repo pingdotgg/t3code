@@ -22914,5 +22914,6 @@
   "ed5a32eddd489a9d": "En attente de la connexion de la machine",
   "556779c34139c65b": "Ajoutez-la seulement si ces mots correspondent à ceux affichés sur la machine. Toute personne connectée à ce compte pourra ensuite la contrôler en tant qu'utilisateur ayant lancé la configuration.",
   "462486dc954fb3d8": "La clé de cette demande ne correspond pas à son empreinte. Refusez-la.",
-  "cd54512f1e4f9f95": "Machines en attente d'ajout"
+  "cd54512f1e4f9f95": "Machines en attente d'ajout",
+  "53b34392e4b7e96c": "Impossible de charger les machines en attente"
 }

@@ -202,6 +202,19 @@ it.effect("keeps retrying when linking fails after approval or during recovery r
     assert.strictEqual(reused.status, "approved");
     assert.strictEqual(relay.state.created.length, createdBeforeRetry);
 
+    // A different recipient that shares the same masked prefix (`t***@example.com`) must NOT
+    // reuse the approved request.
+    const collisionError = yield* Effect.flip(
+      HostEnrollment.createHostRequest({
+        relayUrl: RELAY,
+        address: "tina@example.com",
+        inviteCode: null,
+        reported,
+      }),
+    );
+    assert.strictEqual(collisionError._tag, "HostEnrollmentInputError");
+    assert.include(collisionError.message, "incomplete T3 Connect link");
+
     // If recovery expires while the local managed link is still incomplete, createHostRequest
     // reports the incomplete link instead of silently treating it as linked.
     relay.state.relinkChallenge = false;

@@ -24440,5 +24440,6 @@
   "ed5a32eddd489a9d": "Oczekiwanie na połączenie komputera",
   "556779c34139c65b": "Dodaj go tylko wtedy, gdy te słowa zgadzają się z tymi na komputerze. Potem każdy zalogowany na to konto może sterować nim jako użytkownik, który uruchomił konfigurację.",
   "462486dc954fb3d8": "Klucz tego żądania nie pasuje do jego odcisku. Odrzuć je.",
-  "cd54512f1e4f9f95": "Komputery czekające na dołączenie"
+  "cd54512f1e4f9f95": "Komputery czekające na dołączenie",
+  "53b34392e4b7e96c": "Nie udało się wczytać oczekujących komputerów"
 }

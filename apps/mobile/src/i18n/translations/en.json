@@ -13371,5 +13371,6 @@
   "92ec6fee3f2afee1": "Sign in to T3 Connect before adding or rejecting a machine.",
   "611649c1d00f4088": "Verification words",
   "462486dc954fb3d8": "This request's key does not match its fingerprint. Reject it.",
-  "ed5a32eddd489a9d": "Waiting for the machine to connect"
+  "ed5a32eddd489a9d": "Waiting for the machine to connect",
+  "cab5612872559eea": "Could not load pending machines"
 }

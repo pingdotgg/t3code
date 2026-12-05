@@ -11,15 +11,15 @@ import {
   RelayHostRequestStatus,
   RelayEnvironmentLinkProofPayload,
 } from "@t3tools/contracts/relay";
-import { sha256 } from "@noble/hashes/sha2";
-import { hostKeyThumbprint } from "@t3tools/shared/hostRequest";
+import { hostKeyThumbprint, hostRequestAddressDigest } from "@t3tools/shared/hostRequest";
 import {
   decodeRelayJwt,
   normalizeRelayIssuer,
   RELAY_HOST_REQUEST_TYP,
   verifyRelayJwt,
 } from "@t3tools/shared/relayJwt";
-import { and, eq, inArray, lt, notInArray, sql } from "drizzle-orm";
+import { and, eq, inArray, lt, lte, notInArray, sql } from "drizzle-orm";
+import { unionAll } from "drizzle-orm/pg-core";
 import * as Context from "effect/Context";
 import * as Signature from "effect/crypto/Signature";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -47,12 +47,7 @@ const MAX_PENDING_PER_ADDRESS = 10;
 export const HOST_REQUEST_CREATE_RATE_LIMIT = { limit: 20, periodSeconds: 60 } as const;
 const ACTIVE: ReadonlyArray<RelayHostRequestStatus> = ["pending", "approved"];
 
-const encoder = new TextEncoder();
-const digest = (value: string) => Base64Url.encode(sha256(encoder.encode(value)));
-
-/** The relay never stores an address, only this digest of its normalized form. */
-export const hostRequestAddressDigest = (address: string) =>
-  digest(`t3-host-request-address-v1:${address.trim().toLowerCase()}`);
+export { hostRequestAddressDigest };
 
 const ADDRESS_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/u;
 const INVITE_DIGEST_PATTERN = /^[A-Za-z0-9_-]{43}$/u;
@@ -153,12 +148,14 @@ export class HostRequestStore extends Context.Service<
     ) => Effect.Effect<HostRequestRow | null, HostRequestPersistenceError>;
     readonly listForAddresses: (
       addressDigests: ReadonlyArray<string>,
+      now: string,
     ) => Effect.Effect<ReadonlyArray<HostRequestRow>, HostRequestPersistenceError>;
     /** Moves a row out of one of `from`. `null` when it was not in any of them. */
     readonly transition: (input: {
       readonly requestId: string;
       readonly from: ReadonlyArray<RelayHostRequestStatus>;
       readonly to: RelayHostRequestStatus;
+      readonly expiresAtLte?: string;
       readonly set?: Partial<Pick<HostRequestRow, "approverUserId" | "decidedAt" | "expiresAt">>;
     }) => Effect.Effect<HostRequestRow | null, HostRequestPersistenceError>;
     readonly touch: (input: {
@@ -240,7 +237,13 @@ export const layerStore = Layer.effect(
                 yield* db
                   .update(t)
                   .set({ status: "expired" })
-                  .where(and(inArray(t.requestId, expiredIds), inArray(t.status, [...ACTIVE])));
+                  .where(
+                    and(
+                      inArray(t.requestId, expiredIds),
+                      inArray(t.status, [...ACTIVE]),
+                      lte(t.expiresAt, now),
+                    ),
+                  );
               }
               const matched = stillActive.find((current) => sameHostRequest(current, row));
               if (matched !== undefined) {
@@ -327,22 +330,43 @@ export const layerStore = Layer.effect(
             persistence("get"),
           );
       }),
-      listForAddresses: Effect.fn("HostRequestStore.listForAddresses")(function* (addressDigests) {
-        return yield* addressDigests.length === 0
-          ? Effect.succeed([])
-          : db
+      listForAddresses: Effect.fn("HostRequestStore.listForAddresses")(
+        function* (addressDigests, now) {
+          if (addressDigests.length === 0) return [];
+          const addressesFilter = inArray(t.addressDigest, [...addressDigests]);
+          const liveActive = and(
+            addressesFilter,
+            inArray(t.status, [...ACTIVE]),
+            sql`${t.expiresAt} > ${now}`,
+          );
+          const recentHistory = and(
+            addressesFilter,
+            sql`not (${t.status} in ('pending', 'approved') and ${t.expiresAt} > ${now})`,
+          );
+          // Fetch live active requests independently of the 100-row terminal history cap in one snapshot.
+          const rows = yield* unionAll(
+            db.select().from(t).where(liveActive),
+            db
               .select()
               .from(t)
-              .where(inArray(t.addressDigest, [...addressDigests]))
+              .where(recentHistory)
               .orderBy(sql`${t.createdAt} desc`)
-              .limit(100)
-              .pipe(persistence("list-for-addresses"));
-      }),
+              .limit(100),
+          ).pipe(persistence("list-for-addresses"));
+          return rows.toSorted((a, b) => b.createdAt.localeCompare(a.createdAt));
+        },
+      ),
       transition: Effect.fn("HostRequestStore.transition")(function* (input) {
         return yield* db
           .update(t)
           .set({ ...input.set, status: input.to })
-          .where(and(eq(t.requestId, input.requestId), inArray(t.status, [...input.from])))
+          .where(
+            and(
+              eq(t.requestId, input.requestId),
+              inArray(t.status, [...input.from]),
+              ...(input.expiresAtLte !== undefined ? [lte(t.expiresAt, input.expiresAtLte)] : []),
+            ),
+          )
           .returning()
           .pipe(
             Effect.map((rows) => rows[0] ?? null),
@@ -550,9 +574,14 @@ const make = Effect.gen(function* () {
 
   const expireIfDue = Effect.fnUntraced(function* (row: HostRequestRow, now: string) {
     if (effectiveStatus(row, now) !== "expired" || row.status === "expired") return row;
-    return (
-      (yield* store.transition({ requestId: row.requestId, from: ACTIVE, to: "expired" })) ?? row
-    );
+    const expired = yield* store.transition({
+      requestId: row.requestId,
+      from: ACTIVE,
+      to: "expired",
+      expiresAtLte: now,
+    });
+    // Re-read if a concurrent approval extended `expiresAt` or another transition won.
+    return expired ?? (yield* store.get(row.requestId)) ?? row;
   });
 
   /** A linked request may hand out another challenge only while its link is still active. */
@@ -792,7 +821,7 @@ const make = Effect.gen(function* () {
   const list: HostRequests["Service"]["list"] = Effect.fn("relay.host_requests.list")(
     function* (userId) {
       const now = yield* nowIso;
-      const rows = yield* store.listForAddresses(yield* addresses.verifiedDigests(userId));
+      const rows = yield* store.listForAddresses(yield* addresses.verifiedDigests(userId), now);
       return rows.map((row) => toClientRecord(row, now));
     },
   );

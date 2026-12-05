@@ -22656,5 +22656,6 @@
   "ed5a32eddd489a9d": "Väntar på att datorn ansluter",
   "556779c34139c65b": "Lägg bara till den om orden stämmer med dem som visas på datorn. Sedan kan alla som är inloggade på kontot styra den som användaren som körde konfigurationen.",
   "462486dc954fb3d8": "Nyckeln i begäran matchar inte dess fingeravtryck. Avvisa den.",
-  "cd54512f1e4f9f95": "Datorer som väntar på att ansluta"
+  "cd54512f1e4f9f95": "Datorer som väntar på att ansluta",
+  "53b34392e4b7e96c": "Det gick inte att läsa in väntande datorer"
 }

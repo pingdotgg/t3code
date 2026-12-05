@@ -22803,5 +22803,6 @@
   "ed5a32eddd489a9d": "Esperando a que el equipo se conecte",
   "556779c34139c65b": "Añádelo solo si estas palabras coinciden con las que muestra el equipo. Después, cualquier persona con sesión en esta cuenta podrá controlarlo como el usuario que hizo la configuración.",
   "462486dc954fb3d8": "La clave de esta solicitud no coincide con su huella. Recházala.",
-  "cd54512f1e4f9f95": "Equipos que esperan unirse"
+  "cd54512f1e4f9f95": "Equipos que esperan unirse",
+  "53b34392e4b7e96c": "No se pudieron cargar los equipos pendientes"
 }
