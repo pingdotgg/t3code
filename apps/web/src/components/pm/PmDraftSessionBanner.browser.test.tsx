@@ -8,6 +8,7 @@ const queries = vi.hoisted(() => ({ board: vi.fn(), workspace: vi.fn() }));
 vi.mock("~/state/pmBoard", () => ({
   usePmBoard: (environmentId: unknown, threadId: unknown) => queries.board(environmentId, threadId),
   usePmBoardActions: () => ({}),
+  usePmRoleChangePending: () => false,
   pmBoardEnvironment: {},
 }));
 vi.mock("~/state/metaProjects", () => ({

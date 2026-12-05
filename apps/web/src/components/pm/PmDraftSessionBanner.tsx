@@ -7,12 +7,16 @@ import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { MetaProjectId, type EnvironmentId, type ThreadId } from "@t3tools/contracts";
 import { useGT } from "gt-react";
 import { BotIcon } from "lucide-react";
-import { useState } from "react";
 
 import { resolvePmDraftSession } from "~/pmBoard.logic";
 import { usePrimaryEnvironmentId } from "~/state/environments";
 import { useMetaProject } from "~/state/metaProjects";
-import { pmBoardEnvironment, usePmBoard, usePmBoardActions } from "~/state/pmBoard";
+import {
+  pmBoardEnvironment,
+  usePmBoard,
+  usePmBoardActions,
+  usePmRoleChangePending,
+} from "~/state/pmBoard";
 import type { ComposerBannerStackItem } from "../chat/ComposerBannerStack";
 import { Button } from "../ui/button";
 import { stackedThreadToast, toastManager } from "../ui/toast";
@@ -24,16 +28,14 @@ function StartStandardThreadButton(props: {
   const gt = useGT();
   const actions = usePmBoardActions();
   const canSetRole = useAtomValue(pmBoardEnvironment.setRole.permissionAtom(props.environmentId));
-  const [busy, setBusy] = useState(false);
+  const busy = usePmRoleChangePending(props.environmentId, props.threadId);
 
   const startStandardThread = async () => {
-    setBusy(true);
     const result = await actions.setRole({
       environmentId: props.environmentId,
       threadId: props.threadId,
       role: "standard",
     });
-    setBusy(false);
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
       toastManager.add(
         stackedThreadToast({

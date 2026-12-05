@@ -414,7 +414,7 @@ it("a new draft does not load its reserved thread before the server lists it", a
   expect(threadRequests).toEqual([]);
 });
 
-it.each(["pm", "standard"] as const)(
+it.each(["pm", "standard", "standard-failed"] as const)(
   "Start PM Session opens a named draft and sends as %s under the same thread",
   async (sendRole) => {
     using _environment = installFakeEnvironment([]);
@@ -431,6 +431,7 @@ it.each(["pm", "standard"] as const)(
       directEditSuppressedProviders: [],
     };
     const records = new Map<ThreadId, { role: string; metaProjectId: string | null }>();
+    const roleChange = Promise.withResolvers<void>();
     const boardReads: ThreadId[] = [];
     using _board = answerRpc(WS_METHODS.pmGetBoard, (input: { readonly pmThreadId: ThreadId }) => {
       boardReads.push(input.pmThreadId);
@@ -454,21 +455,30 @@ it.each(["pm", "standard"] as const)(
         readonly metaProjectId?: string | null;
       }) => {
         roleWrites.push({ threadId: input.threadId, role: input.role });
-        const record = {
-          role: input.role,
-          metaProjectId: input.metaProjectId ?? records.get(input.threadId)?.metaProjectId ?? null,
-        };
-        records.set(input.threadId, record);
-        return Effect.succeed({
-          threadId: input.threadId,
-          ...record,
-          delegationDepth: 0,
-          policy,
-          killSwitchActive: false,
-          delegatedTurnCount: 0,
-          createdAt: "2026-03-17T19:12:28.000Z",
-          updatedAt: "2026-03-17T19:12:28.000Z",
-        });
+        const ready =
+          input.role === "standard" ? Effect.promise(() => roleChange.promise) : Effect.void;
+        return ready.pipe(
+          Effect.flatMap(() => {
+            if (input.role === "standard" && sendRole === "standard-failed")
+              return Effect.fail(new LaunchRefused());
+            const record = {
+              role: input.role,
+              metaProjectId:
+                input.metaProjectId ?? records.get(input.threadId)?.metaProjectId ?? null,
+            };
+            records.set(input.threadId, record);
+            return Effect.succeed({
+              threadId: input.threadId,
+              ...record,
+              delegationDepth: 0,
+              policy,
+              killSwitchActive: false,
+              delegatedTurnCount: 0,
+              createdAt: "2026-03-17T19:12:28.000Z",
+              updatedAt: "2026-03-17T19:12:28.000Z",
+            });
+          }),
+        );
       },
     );
     using _workspaces = answerRpc(WS_METHODS.metaProjectsList, () =>
@@ -516,6 +526,7 @@ it.each(["pm", "standard"] as const)(
       // AppRoot brings its own router.
       router: false,
     });
+    using _releaseRoleChange = { [Symbol.dispose]: () => roleChange.resolve() };
     const start = page.getByRole("button", { name: "Start PM session for Platform" });
     await expect.element(start).toBeEnabled();
     await userEvent.click(start);
@@ -525,14 +536,27 @@ it.each(["pm", "standard"] as const)(
     const pmThreadId = roleWrites[0]?.threadId;
     expect(roleWrites).toEqual([{ threadId: pmThreadId, role: "pm" }]);
 
-    if (sendRole === "standard") {
+    if (sendRole !== "pm") {
       await userEvent.click(page.getByRole("button", { name: "Start a standard thread instead" }));
-      await expect.element(page.getByText("PM session for Platform")).not.toBeInTheDocument();
       expect(roleWrites[1]).toEqual({ threadId: pmThreadId, role: "standard" });
+      await userEvent.click(page.getByTestId("composer-editor"));
+      await userEvent.keyboard("plan the release{Enter}");
+      expect(launches).toHaveLength(0);
+      await expect
+        .element(page.getByTestId("composer-editor"))
+        .toHaveTextContent("plan the release");
+      roleChange.resolve();
+      if (sendRole === "standard") {
+        await expect.element(page.getByText("PM session for Platform")).not.toBeInTheDocument();
+      } else {
+        await expect.element(page.getByText("Could not change thread role")).toBeVisible();
+        await expect.element(page.getByText("PM session for Platform")).toBeVisible();
+      }
+      await userEvent.keyboard("{Enter}");
+    } else {
+      await userEvent.click(page.getByTestId("composer-editor"));
+      await userEvent.keyboard("plan the release{Enter}");
     }
-
-    await userEvent.click(page.getByTestId("composer-editor"));
-    await userEvent.keyboard("plan the release{Enter}");
     await vi.waitFor(() => expect(launches).toHaveLength(1));
     // The role, the notice and the send must name one thread, or the notice describes another.
     expect(launches[0]).toMatchObject({ threadId: pmThreadId, projectId: PROJECT_ID });
@@ -543,8 +567,11 @@ it.each(["pm", "standard"] as const)(
     // The persisted view reads the PM record after launch, while the draft banner has gone.
     await expect
       .element(page.getByRole("switch", { name: "Toggle PM role for this thread" }))
-      .toHaveAttribute("aria-checked", String(sendRole === "pm"));
-    expect(records.get(pmThreadId!)).toEqual({ role: sendRole, metaProjectId: "meta-platform" });
+      .toHaveAttribute("aria-checked", String(sendRole !== "standard"));
+    expect(records.get(pmThreadId!)).toEqual({
+      role: sendRole === "standard" ? "standard" : "pm",
+      metaProjectId: "meta-platform",
+    });
     expect(new Set(boardReads)).toEqual(new Set([pmThreadId]));
   },
 );
