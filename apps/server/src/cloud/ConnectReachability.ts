@@ -47,6 +47,13 @@ const RECHECK_INTERVAL = Duration.minutes(5);
 // lasts, and wait longer after each restart that did not help.
 const DEAD_CONNECTOR_RESTART_AFTER = Duration.minutes(2);
 const DEAD_CONNECTOR_RESTART_AFTER_MAX = Duration.hours(1);
+// Timers stop while the host sleeps but the wall clock does not, so a poll that returns well
+// past its interval means the host slept. Its tunnel connections are then likely stale, and
+// the periodic check would not look again for minutes.
+const WAKE_POLL_INTERVAL = Duration.seconds(15);
+const WAKE_DETECTION_SLACK = Duration.seconds(30);
+// Wi-Fi usually rejoins within a few seconds of a wake.
+const WAKE_SETTLE = Duration.seconds(10);
 
 export type EndpointProbe =
   | { readonly kind: "status"; readonly status: number; readonly cloudflareError?: string }
@@ -417,11 +424,13 @@ const make = Effect.gen(function* () {
     );
 
   // Runs inside the check span; the runtime restart has its own. Returns the streak a dead
-  // connector just started and when to confirm it.
+  // connector just started and when to confirm it. After a wake the sleep is the evidence
+  // a streak waits for, so a dead connector restarts at once.
   const restartDeadConnector = Effect.fnUntraced(function* (
     facts: ReachabilityFacts,
     result: EnvironmentConnectReachability,
     order: number,
+    afterWake: boolean,
   ) {
     const now = yield* Clock.currentTimeMillis;
     const { connector } = facts;
@@ -445,13 +454,16 @@ const make = Effect.gen(function* () {
         };
         if (!(yield* isLatest(order))) return [null, state] as const;
         if (dead === null) return [null, { ...state, streak: null }] as const;
-        if (state.streak?.pid !== dead.pid) {
-          const started = { ...state, streak: { pid: dead.pid, since: now, order } };
-          return [{ order, after: Duration.millis(state.restartAfterMillis) }, started] as const;
+        let streakOrder = order;
+        if (!afterWake) {
+          if (state.streak?.pid !== dead.pid) {
+            const started = { ...state, streak: { pid: dead.pid, since: now, order } };
+            return [{ order, after: Duration.millis(state.restartAfterMillis) }, started] as const;
+          }
+          if (now - state.streak.since < state.restartAfterMillis) return [null, state] as const;
+          streakOrder = state.streak.order;
         }
-        if (now - state.streak.since < state.restartAfterMillis) return [null, state] as const;
         // Checks can invalidate the streak while this request waits for the runtime's lock.
-        const streakOrder = state.streak.order;
         const stillDead = Effect.gen(function* () {
           if (!(yield* isLatest(order))) return false;
           return (yield* Ref.get(lastHealthyOrder)) < streakOrder;
@@ -472,7 +484,9 @@ const make = Effect.gen(function* () {
     );
   });
 
-  const check: Effect.Effect<EnvironmentConnectReachability> = Effect.gen(function* () {
+  const runCheck = Effect.fn("ConnectReachability.check")(function* (
+    afterWake: boolean,
+  ): Effect.fn.Return<EnvironmentConnectReachability> {
     const order = yield* Ref.updateAndGet(checkCounter, (count) => count + 1);
     const facts = yield* gatherFacts;
     const result = classifyReachability(facts, DateTime.formatIso(yield* DateTime.now));
@@ -485,7 +499,7 @@ const make = Effect.gen(function* () {
         : [current, Option.some({ order, result })],
     );
     if (previous === null) return result;
-    const started = yield* restartDeadConnector(facts, result, order);
+    const started = yield* restartDeadConnector(facts, result, order, afterWake);
     // Nothing else would look again until the next periodic check.
     if (started !== null) {
       const confirm = SynchronizedRef.get(deadConnectorRef).pipe(
@@ -519,7 +533,8 @@ const make = Effect.gen(function* () {
       );
     }
     return result;
-  }).pipe(Effect.withSpan("ConnectReachability.check"));
+  });
+  const check = runCheck(false);
 
   yield* runtime.readinessChanged.pipe(
     Stream.debounce(READINESS_CHANGE_DEBOUNCE),
@@ -531,6 +546,16 @@ const make = Effect.gen(function* () {
     Effect.forever,
     Effect.forkScoped,
   );
+  yield* Effect.gen(function* () {
+    const before = yield* Clock.currentTimeMillis;
+    yield* Effect.sleep(WAKE_POLL_INTERVAL);
+    const elapsed = (yield* Clock.currentTimeMillis) - before;
+    if (elapsed < Duration.toMillis(WAKE_POLL_INTERVAL) + Duration.toMillis(WAKE_DETECTION_SLACK)) {
+      return;
+    }
+    yield* Effect.sleep(WAKE_SETTLE);
+    yield* runCheck(true);
+  }).pipe(Effect.forever, Effect.forkScoped);
 
   return ConnectReachability.of({
     check,
