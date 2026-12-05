@@ -31,12 +31,30 @@ describe("chat canvas layout", () => {
   it("stops leftward dragging before the player can push the chat past a 40rem lane", () => {
     const centered = resolve(1_344, null).chat;
     for (const x of [1_100, 800, 700, 400, 12]) {
-      const { frame, chat } = resolve(1_344, { ...player, position: { x, y: 500 } });
+      const { frame, chat } = resolve(1_344, { ...player, width: null, position: { x, y: 500 } });
       expect(frame!.x).toBeGreaterThanOrEqual(700);
       expect(chat.left).toBeLessThanOrEqual(centered.left);
       expect(chat.width).toBeGreaterThanOrEqual(640);
       expect(frame!.x).toBeGreaterThanOrEqual(chat.left + chat.width + gap);
     }
+  });
+
+  it("folds the top-right card when a dragged preview crosses it", () => {
+    const result = resolveChatCanvasLayout({
+      container: { width: 1584, height: 988 },
+      maxChatWidth: 736,
+      composerHeight: 180,
+      detailsCard: { left: 1260, right: 1572, bottom: 339 },
+      preview: {
+        ...player,
+        width: 240,
+        source: { width: 240, height: 365 },
+        position: { x: 1260, y: 240 },
+      },
+    });
+    expect(result.frame).toEqual({ x: 1260, y: 240, width: 240, height: 365 });
+    expect(result.overlapsDetailsCard).toBe(true);
+    expect(result.chat).toEqual({ left: 424, width: 736, insetStart: 0, insetEnd: 0 });
   });
 
   it("moves the chat left only as far as a details card it would crowd requires", () => {
@@ -64,6 +82,26 @@ describe("clampPreviewMiniPlayerPosition", () => {
 });
 
 describe("resizePreviewMiniPlayer", () => {
+  it.each([
+    { width: 390, height: 844 },
+    { width: 768, height: 1024 },
+    { width: 1024, height: 768 },
+  ])("lets a $width×$height device shrink below 240 pixels wide", (device) => {
+    const requestedWidth = device.width > device.height ? 210 : 140;
+    expect(
+      resizePreviewMiniPlayer({
+        start: { x: 12, y: 12, width: 240, height: (240 * device.height) / device.width },
+        direction: "east",
+        delta: { x: requestedWidth - 240, y: 0 },
+        source: device,
+        container,
+      }),
+    ).toMatchObject({
+      width: requestedWidth,
+      height: Math.round((requestedWidth * device.height) / device.width),
+    });
+  });
+
   it("projects corner motion onto the aspect-ratio diagonal", () => {
     expect(
       resizePreviewMiniPlayer({

@@ -22,7 +22,6 @@ export const MINI_PLAYER_RESIZE_ATTRIBUTE = "data-preview-mini-player-resize";
 interface Placement {
   readonly position: PreviewMiniPlayerPosition | null;
   readonly width: number | null;
-  readonly lastInteraction?: "drag" | "resize" | undefined;
 }
 
 const remPx = (value: string) => {
@@ -134,7 +133,6 @@ export const FloatPreviewMiniPlayer = Mount.makeStream(
               width: placement.width,
               position: placement.position,
               source: source(),
-              lastInteraction: placement.lastInteraction,
             },
             padding: remPx(matchMedia("(min-width: 640px)").matches ? "3rem" : "0.75rem"),
             maxChatWidth: remPx(styles.getPropertyValue("--chat-content-max-width") || "46rem"),
@@ -233,16 +231,11 @@ export const FloatPreviewMiniPlayer = Mount.makeStream(
               if (!current.moved) gesture = { ...current, moved: true };
               const placement = placements.get(args.threadId) ?? { position: null, width: null };
               if (step.kind === "move") {
-                placements.set(args.threadId, {
-                  ...placement,
-                  position: step.position,
-                  lastInteraction: "drag",
-                });
+                placements.set(args.threadId, { ...placement, position: step.position });
               } else {
                 placements.set(args.threadId, {
                   position: { x: step.frame.x, y: step.frame.y },
                   width: step.frame.width,
-                  lastInteraction: "resize",
                 });
               }
               layout();
