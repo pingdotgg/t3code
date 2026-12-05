@@ -1439,10 +1439,18 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   // a fresh element would re-render each one whenever the row does.
   const projectFavicon = !props.project ? null : props.projectBot ? (
     <ProjectIconBotBadge bot={props.projectBot}>
-      <ProjectFavicon project={props.project} fallbackProjects={projectIconFallbacks} className="size-4 shrink-0" />
+      <ProjectFavicon
+        project={props.project}
+        fallbackProjects={projectIconFallbacks}
+        className="size-4 shrink-0"
+      />
     </ProjectIconBotBadge>
   ) : (
-    <ProjectFavicon project={props.project} fallbackProjects={projectIconFallbacks} className="size-4 shrink-0" />
+    <ProjectFavicon
+      project={props.project}
+      fallbackProjects={projectIconFallbacks}
+      className="size-4 shrink-0"
+    />
   );
   const compactEnvironment =
     props.environmentLabel === null ? null : (
@@ -1805,10 +1813,18 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
               >
                 {props.project && props.projectBot ? (
                   <ProjectIconBotBadge bot={props.projectBot}>
-                    <ProjectFavicon project={props.project} fallbackProjects={projectIconFallbacks} className="size-4" />
+                    <ProjectFavicon
+                      project={props.project}
+                      fallbackProjects={projectIconFallbacks}
+                      className="size-4"
+                    />
                   </ProjectIconBotBadge>
                 ) : props.project ? (
-                  <ProjectFavicon project={props.project} fallbackProjects={projectIconFallbacks} className="size-4" />
+                  <ProjectFavicon
+                    project={props.project}
+                    fallbackProjects={projectIconFallbacks}
+                    className="size-4"
+                  />
                 ) : null}
               </span>
             )}

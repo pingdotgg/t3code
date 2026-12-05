@@ -296,7 +296,11 @@ import { revisionedQuery } from "@t3tools/client-runtime/state/revisionedQuery";
 import { useEnvironmentScope } from "~/state/session";
 import { primaryServerKeybindingsAtom, serverEnvironment } from "../state/server";
 import { hostEnvironmentIdAtom } from "../state/primaryEnvironment";
-import { botWorkerRequestsAtom, environmentThreadDetails, threadEnvironment } from "../state/threads";
+import {
+  botWorkerRequestsAtom,
+  environmentThreadDetails,
+  threadEnvironment,
+} from "../state/threads";
 import {
   resolveProviderSkillsForCwd,
   resolveProvidersForCwd,
@@ -4439,7 +4443,9 @@ export default function ChatView(props: ChatViewProps) {
                     activeProjectName={activeProject?.title}
                     activeProjectScripts={activeProject ? activeProjectScripts : undefined}
                     preferredScriptId={
-                      activeProject ? (lastInvokedScriptByProjectId[activeProject.id] ?? null) : null
+                      activeProject
+                        ? (lastInvokedScriptByProjectId[activeProject.id] ?? null)
+                        : null
                     }
                     keybindings={keybindings}
                     availableEditors={availableEditors}
