@@ -165,7 +165,10 @@ export function usePullRequestDiff(
       input: { ...target.input, ...(pageCursor ? { cursor: pageCursor } : {}) },
     });
   const query = useEnvironmentQuery(pageAtom(cursor));
-  const loaded = restarted && firstPage._tag === "Success" ? [{ cursor: null, result: firstPage.value }] : stored;
+  const loaded =
+    restarted && firstPage._tag === "Success"
+      ? [{ cursor: null, result: firstPage.value }]
+      : stored;
   const pages = useMemo(
     () => (query.data ? retainPullRequestDiffPage(loaded, cursor, query.data) : loaded),
     [cursor, loaded, query.data],
