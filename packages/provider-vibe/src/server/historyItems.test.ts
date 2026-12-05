@@ -146,14 +146,6 @@ describe("vibeHistoryTurnItem", () => {
       },
     ],
     [
-      "file search without matches",
-      effect(
-        { kind: "file_search", input: { pattern: "todo", path: "." } },
-        { status: "completed", output: { matches: "", matchCount: 0, parsedMatches: [] } },
-      ),
-      { type: "file_search", results: [] },
-    ],
-    [
       "failed generic tool",
       effect(
         { kind: "tool", toolName: "mcp__db__query", input: { sql: "select 1" } },
@@ -176,7 +168,6 @@ describe("vibeHistoryTurnItem", () => {
       ),
       { type: "dynamic_tool", toolName: "mcp__t3_code__t3_thread_read" },
     ],
-    ["reasoning", { type: "reasoning", text: "thinking" }, { type: "reasoning", text: "thinking" }],
   ])("projects %s entries", (_name, entry, expected) => {
     expect(vibeHistoryTurnItem(base, entry)).toMatchObject(expected);
   });

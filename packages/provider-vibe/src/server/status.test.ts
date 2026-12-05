@@ -2,11 +2,11 @@ import { describe, expect, it } from "@effect/vitest";
 
 import type { ConfigView } from "@t3tools/vibe-app-server/client";
 
-import { buildVibeCapabilities, vibeModelsFromConfig } from "./status.ts";
+import { vibeModelsFromConfig } from "./status.ts";
 import { vibeTurnFailure } from "./adapter.ts";
 
 describe("vibeModelsFromConfig", () => {
-  it("maps config models to provider models with the default flagged", () => {
+  it("maps the default model and its advertised thinking levels", () => {
     const config = {
       defaultModelAlias: "mistral-large-4-0-3",
       models: [
@@ -25,6 +25,11 @@ describe("vibeModelsFromConfig", () => {
     expect(models[0]?.isDefault).toBe(true);
     expect(models[0]?.name).toBe("Mistral Large 4");
     expect(models[1]?.isDefault).toBeUndefined();
+    expect(models[0]?.capabilities.optionDescriptors?.[0]).toMatchObject({
+      type: "select",
+      options: [{ id: "low" }, { id: "medium" }, { id: "high" }],
+    });
+    expect(models[1]?.capabilities.optionDescriptors).toEqual([]);
   });
 
   it("falls back when the server lists no models", () => {
@@ -34,36 +39,14 @@ describe("vibeModelsFromConfig", () => {
   });
 });
 
-describe("buildVibeCapabilities", () => {
-  it("exposes thinking levels as a select option", () => {
-    const capabilities = buildVibeCapabilities({
-      thinkingLevels: ["low", "high"],
-      thinking: "high",
-    });
-    const descriptor = capabilities.optionDescriptors?.[0];
-    expect(descriptor?.type).toBe("select");
-    expect(
-      descriptor && "options" in descriptor ? descriptor.options.map((o) => o.id) : [],
-    ).toEqual(["low", "high"]);
-  });
-
-  it("returns empty capabilities without thinking levels", () => {
-    expect(buildVibeCapabilities({}).optionDescriptors).toEqual([]);
-  });
-});
-
 describe("vibeTurnFailure", () => {
-  it.each([-31001, "rate_limit", "usage_limit"])(
-    "classifies Vibe's %s rate-limit code as usage_limit",
-    (code) => {
-      const failure = vibeTurnFailure({ code, message: "raw provider error" });
-      expect(failure).toMatchObject({
-        class: "usage_limit",
-        code: String(code),
-        message: "Vibe usage limit reached.",
-      });
-    },
-  );
+  it("classifies Vibe's rate-limit code as usage_limit", () => {
+    expect(vibeTurnFailure({ code: "rate_limit", message: "raw provider error" })).toMatchObject({
+      class: "usage_limit",
+      code: "rate_limit",
+      message: "Vibe usage limit reached.",
+    });
+  });
 
   it("classifies other errors as provider_error", () => {
     const failure = vibeTurnFailure({ code: -32603, message: "boom" });

@@ -14,45 +14,14 @@ import * as VibeProtocol from "./protocol.ts";
 
 const isRequestError = Schema.is(VibeError.VibeAppServerRequestError);
 
-describe("parseJsonRpcLine", () => {
-  it("parses requests, notifications, successes and failures", () => {
-    const parse = VibeProtocol.parseJsonRpcLine;
-    expect(
-      VibeProtocol.isJsonRpcRequest(parse('{"jsonrpc":"2.0","id":1,"method":"session/start"}')!),
-    ).toBe(true);
-    expect(
-      VibeProtocol.isJsonRpcNotification(parse('{"jsonrpc":"2.0","method":"turn/started"}')!),
-    ).toBe(true);
-    expect(
-      VibeProtocol.isJsonRpcSuccess(parse('{"jsonrpc":"2.0","id":1,"result":{"ok":true}}')!),
-    ).toBe(true);
-    expect(
-      VibeProtocol.isJsonRpcFailure(
-        parse('{"jsonrpc":"2.0","id":1,"error":{"code":"conflict","message":"x"}}')!,
-      ),
-    ).toBe(true);
-    expect(parse("not json")).toBeUndefined();
-    expect(parse("")).toBeUndefined();
-    expect(parse('{"jsonrpc":"2.0","id":9}')).toBeUndefined();
-  });
-});
-
-/* Let queued fibers run until the in-memory pipes are drained. */
-const flushQueues = () =>
-  Effect.gen(function* () {
-    for (let i = 0; i < 10; i++) yield* Effect.yieldNow;
-  });
-
 const encoder = new TextEncoder();
 const serverLine = (input: Queue.Enqueue<Uint8Array>, payload: unknown) =>
   Queue.offer(input, encoder.encode(`${JSON.stringify(payload)}\n`));
 
-/** Fake vibe-app-server: answers initialize/account/read, fails session/stop, notifies on anything else. */
-const seenRequests: Array<{ method: string; params: unknown }> = [];
-
 const fakeServer = (
   output: Queue.Queue<string>,
   input: Queue.Enqueue<Uint8Array>,
+  seenRequests: Array<{ method: string; params: unknown }>,
 ): Effect.Effect<never> =>
   Effect.forever(
     Effect.gen(function* () {
@@ -134,6 +103,7 @@ describe("VibeAppServerClient over in-memory stdio", () => {
           const healthy = yield* Effect.forkScoped(client.request("healthy"));
           const second = VibeProtocol.parseJsonRpcLine(yield* Queue.take(output));
           if (!second || !VibeProtocol.isJsonRpcRequest(second)) throw new Error("Missing request");
+          yield* Queue.offer(input, encoder.encode("not json\n"));
           yield* serverLine(input, { jsonrpc: "2.0", id: second.id, result: { ok: true } });
           expect(yield* Fiber.join(healthy)).toEqual({ ok: true });
 
@@ -164,14 +134,15 @@ describe("VibeAppServerClient over in-memory stdio", () => {
     Effect.scoped(
       Effect.gen(function* () {
         const { stdio, input, output } = yield* VibeClient.makeInMemoryStdio();
-        const serverFiber = yield* Effect.forkScoped(fakeServer(output, input));
+        const seenRequests: Array<{ method: string; params: unknown }> = [];
+        yield* Effect.forkScoped(fakeServer(output, input, seenRequests));
         const client = yield* VibeClient.make(stdio);
 
-        const notifications: Array<{ method: string; params: unknown }> = [];
+        const turnStarted = yield* Deferred.make<unknown>();
         yield* client.handleUnknownServerNotification((method, params) =>
-          Effect.sync(() => {
-            notifications.push({ method, params });
-          }),
+          method === "turn/started"
+            ? Deferred.succeed(turnStarted, params).pipe(Effect.asVoid)
+            : Effect.void,
         );
 
         const init = yield* client.initialize({ clientName: "test", clientVersion: "0.0.0" });
@@ -195,8 +166,7 @@ describe("VibeAppServerClient over in-memory stdio", () => {
 
         // Unknown method triggers the notification path on the fake server.
         yield* client.sessionDelete("s1");
-        yield* flushQueues();
-        expect(notifications.some((n) => n.method === "turn/started")).toBe(true);
+        expect(yield* Deferred.await(turnStarted)).toEqual({ eventId: 1, sessionId: "s1" });
 
         // Pagination goes under `page`, and callback answers nest `{ callbackId, output }` in `result`.
         const history = yield* client.sessionHistoryList({
@@ -210,7 +180,6 @@ describe("VibeAppServerClient over in-memory stdio", () => {
           callbackId: "cb1",
           result: { outcome: "approved" },
         });
-        yield* flushQueues();
         const historyReq = seenRequests.find((r) => r.method === "session/history/list");
         expect(historyReq?.params).toEqual({ sessionId: "s1", page: { limit: 5, cursor: "c1" } });
         const callbackReq = seenRequests.find((r) => r.method === "callback/result");
@@ -218,8 +187,6 @@ describe("VibeAppServerClient over in-memory stdio", () => {
           sessionId: "s1",
           result: { callbackId: "cb1", output: { outcome: "approved" } },
         });
-
-        yield* Fiber.interrupt(serverFiber);
       }),
     ),
   );

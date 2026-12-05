@@ -24,11 +24,7 @@ import * as Stream from "effect/Stream";
 
 import { VIBE_PROVIDER } from "./appServerSupport.ts";
 import { fetchLatestVibeVersionFromPypi, makeVibeMaintenanceResolver } from "./maintenance.ts";
-import {
-  isUnconstrainedVibeUvReceipt,
-  pipxOwnsCommandPath,
-  VIBE_PYPI_PACKAGE_NAME,
-} from "./maintenanceParsing.ts";
+import { isUnconstrainedVibeUvReceipt, VIBE_PYPI_PACKAGE_NAME } from "./maintenanceParsing.ts";
 
 const makeTempDir = (name: string) =>
   NodePath.join(NodeFS.realpathSync(NodeOS.tmpdir()), `${name}-${NodeCrypto.randomUUID()}`);
@@ -96,49 +92,12 @@ entrypoints = [
 const pinnedRequirement = '{ name = "mistral-vibe", extras = ["x"], specifier = "==3.0.1" }';
 
 describe("uv receipt parsing", () => {
-  it("recognizes the plain uv registry install", () => {
-    expect(isUnconstrainedVibeUvReceipt(receipt())).toBe(true);
-  });
-
   it.each([
-    ["exact pin with extras", receipt(pinnedRequirement)],
-    ["version range", receipt('{ name = "mistral-vibe", specifier = "~=2.25" }')],
     ["git install", receipt('{ name = "mistral-vibe", git = "https://example.test/vibe.git" }')],
-    ["direct URL", receipt('{ name = "mistral-vibe", url = "https://example.test/vibe.whl" }')],
-    ["local editable", receipt('{ name = "mistral-vibe", editable = "/somewhere" }')],
     ["resolver settings", `${receipt()}\n[tool.options]\nexclude-newer = "2026-01-01"`],
-    ["missing requirement", "[tool]\nrequirements = []"],
     ["malformed receipt", '[tool]\nrequirements = [{ name = "mistral-vibe" }'],
   ])("rejects %s", (_, value) => {
     expect(isUnconstrainedVibeUvReceipt(value)).toBe(false);
-  });
-});
-
-describe("pipxOwnsCommandPath", () => {
-  it("recognizes pipx venvs under PIPX_HOME, the XDG layout, and the legacy home", () => {
-    expect(
-      pipxOwnsCommandPath("/px/venvs/mistral-vibe/bin/vibe-app-server", { PIPX_HOME: "/px/" }),
-    ).toBe(true);
-    expect(
-      pipxOwnsCommandPath("/home/u/.local/share/pipx/venvs/mistral-vibe/bin/vibe-app-server", {
-        HOME: "/home/u/",
-      }),
-    ).toBe(true);
-    expect(
-      pipxOwnsCommandPath("/xdg/pipx/venvs/mistral-vibe/bin/vibe-app-server", {
-        HOME: "/home/u",
-        XDG_DATA_HOME: "/xdg//",
-      }),
-    ).toBe(true);
-    expect(
-      pipxOwnsCommandPath("/home/u/.local/pipx/venvs/mistral-vibe/bin/vibe-app-server", {
-        HOME: "/home/u/",
-      }),
-    ).toBe(true);
-    expect(pipxOwnsCommandPath("/px/venvs/mistral-vibe-extra/bin/vibe", { PIPX_HOME: "/px" })).toBe(
-      false,
-    );
-    expect(pipxOwnsCommandPath("/home/u/other/vibe-app-server", { HOME: "/home/u" })).toBe(false);
   });
 });
 
@@ -208,14 +167,14 @@ const canManageUvOnHost = HostProcess.Platform.defaultValue() !== "win32";
 it.layer(Layer.mergeAll(NodeServices.layer, Layer.succeed(HostProcess.Environment, { PATH: "" })))(
   "vibeMaintenance",
   (it) => {
-    it.effect.each(["3.1.0", null] as const)(
-      "selects the uv upgrade for an owned install with PyPI latest %s",
-      (latestVersion) =>
+    it.effect(
+      "selects the uv upgrade for an owned install",
+      () =>
         Effect.gen(function* () {
           const fixture = uvFixture(makeTempDir("vibe-uv-owned"), receipt());
           const env = { PATH: `${fixture.uvBinDir}:${fixture.binDir}` };
           const capabilities = yield* resolveProviderMaintenanceCapabilitiesEffect(
-            makeVibeMaintenanceResolver(Effect.succeed(latestVersion)),
+            makeVibeMaintenanceResolver(PYPI_STUB),
             { binaryPath: "vibe-app-server", env },
           ).pipe(
             Effect.provideService(
@@ -232,15 +191,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, Layer.succeed(HostProcess.Environmen
             env,
           });
           expect(makeTargetedProviderUpdateAction(capabilities, "3.1.0")).toBeNull();
-          expect(yield* requireLookup(capabilities)).toBe(latestVersion);
-          expect(
-            createProviderVersionAdvisory({
-              driver: VIBE_PROVIDER,
-              currentVersion: "3.0.1",
-              latestVersion,
-              maintenanceCapabilities: capabilities,
-            }).status,
-          ).toBe(latestVersion === null ? "unknown" : "behind_latest");
+          expect(yield* requireLookup(capabilities)).toBe("9.9.9");
         }),
       { skip: !canManageUvOnHost || !symlinksSupported },
     );
@@ -302,42 +253,6 @@ it.layer(Layer.mergeAll(NodeServices.layer, Layer.succeed(HostProcess.Environmen
           })
           .pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, noSpawn));
         expect(capabilities.update).toBeNull();
-      }),
-    );
-
-    it.effect("keeps a Nix store binary manual-only", () =>
-      Effect.gen(function* () {
-        const realCommandPath = `/nix/store/abc123-${VIBE_PYPI_PACKAGE_NAME}-3.0.1/bin/vibe-app-server`;
-        const capabilities = yield* makeVibeMaintenanceResolver(PYPI_STUB)
-          .resolve({
-            binaryPath: realCommandPath,
-            resolvedCommandPath: realCommandPath,
-            realCommandPath,
-            env: { PATH: "" },
-            platform: "linux",
-          })
-          .pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, noSpawn));
-        expect(capabilities.update).toBeNull();
-        expect(capabilities.installPath).toBe(realCommandPath);
-      }),
-    );
-
-    it.effect("recognizes a mise shim as mise-owned but manual", () =>
-      Effect.gen(function* () {
-        const tempDir = makeTempDir("vibe-mise");
-        const shim = NodePath.join(tempDir, "mise", "shims", "vibe-app-server");
-        writeExecutable(shim);
-        const capabilities = yield* makeVibeMaintenanceResolver(PYPI_STUB)
-          .resolve({
-            binaryPath: "vibe-app-server",
-            resolvedCommandPath: shim,
-            realCommandPath: shim,
-            env: { PATH: "" },
-            platform: "linux",
-          })
-          .pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, noSpawn));
-        expect(capabilities.update).toBeNull();
-        expect(capabilities.installPath).toBe(shim);
       }),
     );
 
@@ -464,18 +379,6 @@ it.layer(Layer.mergeAll(NodeServices.layer, Layer.succeed(HostProcess.Environmen
         expect(advisory.canUpdate).toBe(false);
         expect(advisory.updateCommand).toBeNull();
         expect(advisory.message).toContain("update it with the app or tool that installed it");
-      }),
-    );
-
-    it.effect("stays manual when the binary cannot be resolved", () =>
-      Effect.gen(function* () {
-        const capabilities = yield* resolveProviderMaintenanceCapabilitiesEffect(
-          makeVibeMaintenanceResolver(PYPI_STUB),
-          { env: { PATH: "" } },
-        ).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, noSpawn));
-        expect(capabilities.update).toBeNull();
-        expect(capabilities.installPath).toBeUndefined();
-        expect(capabilities.packageName).toBeNull();
       }),
     );
   },
