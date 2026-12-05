@@ -763,7 +763,7 @@ function rangesContain(ranges: readonly OffsetRange[]): (offset: number) => bool
 
 const ASCII_PUNCT = /[!"#$%&'()*+,\-./:;<=>?@[\\\]^_`{|}~]/;
 const ANGLE_AUTOLINK_START =
-  /^<(?:[A-Za-z][A-Za-z0-9+.-]{1,31}:[^<>\s\x00-\x1f]*|[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*)>/;
+  /^<(?:[A-Za-z][A-Za-z0-9+.-]{1,31}:[^<>\s\x00-\x1f]*|[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*)>/;
 
 function scanCodeSpanEnd(
   source: string,
@@ -864,20 +864,32 @@ function nativeAtomicSpans(
   return ranges;
 }
 
+interface NativeSpoilerBounds {
+  readonly openerEnds: ReadonlySet<number>;
+  readonly closerStarts: ReadonlySet<number>;
+}
+
 /**
- * Resolve md4c dollar math (`$...$` / `$$...$$`) within one inline scope (`md_analyze_link_contents`).
- * Invalidates pending dollar openers when a nested emphasis, delete, or spoiler span closes
- * (`md_pop_openers`), and resets at native table cell boundaries (`|`) outside atomic spans.
+ * Resolve md4c Phase-C dollar math (`$...$` / `$$...$$`) and spoiler (`||...||`) spans within one
+ * inline scope (`md_analyze_link_contents`). Pops pending openers when a nested emphasis, delete,
+ * or spoiler span closes (`md_pop_openers`), and resets at native table cell boundaries (`|` or
+ * `|||+`) while keeping length-2 `||` reserved for spoilers as in `md_analyze_table_cell_boundary`.
  */
-function nativeDollarMathContains(
+function analyzeNativeInlineSpans(
   source: string,
   scope: MarkdownNode,
+  latexMath: boolean,
   atomicContains?: (offset: number) => boolean,
-): (offset: number) => boolean {
-  const ranges: OffsetRange[] = [];
+): {
+  readonly dollarMathContains?: (offset: number) => boolean;
+  readonly spoilers?: NativeSpoilerBounds;
+} {
+  const dollarRanges: OffsetRange[] = [];
+  const spoilerPairs: Array<{ readonly openerStart: number; readonly closerStart: number }> = [];
   const openers: Array<OffsetRange & { value: string }> = [];
   let spoilerOpener: number | undefined;
   const inTableRow = scope.type === "tableRow";
+  const scopeEnd = scope.position?.end.offset ?? source.length;
   const boundary = /[\s\p{P}\p{S}]/u;
 
   const popAfter = (spanStart: number) => {
@@ -890,15 +902,43 @@ function nativeDollarMathContains(
     spoilerOpener = undefined;
   };
 
+  const handlePipeRun = (runStart: number, runLength: number) => {
+    if (runLength === 2) {
+      if (spoilerOpener !== undefined) {
+        spoilerPairs.push({ openerStart: spoilerOpener, closerStart: runStart });
+        popAfter(spoilerOpener);
+        spoilerOpener = undefined;
+      } else {
+        spoilerOpener = runStart;
+      }
+    } else if (inTableRow) {
+      resetCell();
+    }
+  };
+
+  const pipeRunEnd = (start: number) => {
+    let end = start;
+    while (end < scopeEnd && source[end] === "|") {
+      if (atomicContains?.(end)) break;
+      end += 1;
+    }
+    return end;
+  };
+
   let cursor = scope.position?.start.offset ?? 0;
   const checkCellBoundaries = (until: number) => {
     if (!inTableRow || until <= cursor) return;
-    for (let pos = cursor; pos < until; pos += 1) {
+    let pos = cursor;
+    while (pos < until) {
       if (source[pos] === "|" && !isEscaped(source, pos) && !atomicContains?.(pos)) {
-        resetCell();
+        const runEnd = pipeRunEnd(pos + 1);
+        handlePipeRun(pos, runEnd - pos);
+        pos = runEnd;
+      } else {
+        pos += 1;
       }
     }
-    cursor = until;
+    cursor = Math.max(cursor, pos);
   };
 
   const collect = (node: MarkdownNode) => {
@@ -907,7 +947,7 @@ function nativeDollarMathContains(
     const nodeEnd = position?.end.offset;
     if (offset === undefined || nodeEnd === undefined) return;
     checkCellBoundaries(offset);
-    // md4c resolves links and images before dollar math and analyzes their interiors separately.
+    // md4c resolves links and images before Phase-C spans and analyzes their interiors separately.
     if (
       node !== scope &&
       (node.type === "linkReference" ||
@@ -918,39 +958,34 @@ function nativeDollarMathContains(
       cursor = Math.max(cursor, nodeEnd);
       return;
     }
-    if (node.type === "inlineCode" || node.type === "html") {
+    if (node.type === "html" || (node.type === "inlineCode" && !atomicContains)) {
       cursor = Math.max(cursor, nodeEnd);
       return;
     }
-    if (node.type === "text") {
+    if (node.type === "text" || node.type === "inlineCode") {
+      const scanStart = Math.max(offset, cursor);
       cursor = Math.max(cursor, nodeEnd);
-      const raw = source.slice(offset, nodeEnd);
+      if (scanStart >= nodeEnd) return;
+      const raw = source.slice(scanStart, nodeEnd);
       for (const match of raw.matchAll(/\\[\\$|]|\$+|\|+/g)) {
         const value = match[0];
         if (value === "\\\\" || value === "\\$" || value === "\\|") continue;
-        const start = offset + match.index;
+        const start = scanStart + match.index;
         if (atomicContains?.(start)) continue;
-        const end = start + value.length;
         if (value[0] === "|") {
-          if (inTableRow) {
-            resetCell();
-          } else if (value.length === 2) {
-            if (spoilerOpener !== undefined) {
-              popAfter(spoilerOpener);
-              spoilerOpener = undefined;
-            } else {
-              spoilerOpener = start;
-            }
-          }
+          const runEnd = inTableRow ? pipeRunEnd(start + value.length) : start + value.length;
+          if (inTableRow) cursor = Math.max(cursor, runEnd);
+          handlePipeRun(start, runEnd - start);
           continue;
         }
-        if (value.length > 2) continue;
+        if (!latexMath || value.length > 2) continue;
+        const end = start + value.length;
         // md4c cannot close a formula before a word or digit, as in a second price.
         const after = source.codePointAt(end);
         const canClose = after === undefined || boundary.test(String.fromCodePoint(after));
         if (canClose && openers.length > 0 && openers.at(-1)!.value === value) {
           const opener = openers.at(-1)!;
-          ranges.push({ start: opener.start, end });
+          dollarRanges.push({ start: opener.start, end });
           popAfter(opener.start);
           openers.length = 0;
           continue;
@@ -967,10 +1002,25 @@ function nativeDollarMathContains(
       node !== scope &&
       (node.type === "emphasis" || node.type === "strong" || node.type === "delete");
     node.children.forEach(collect);
+    if (node === scope) checkCellBoundaries(scopeEnd);
     if (isResolvedSpan) popAfter(offset);
   };
   collect(scope);
-  return rangesContain(ranges);
+
+  const dollarMathContains = dollarRanges.length > 0 ? rangesContain(dollarRanges) : undefined;
+  let spoilers: NativeSpoilerBounds | undefined;
+  if (spoilerPairs.length > 0) {
+    const openerEnds = new Set<number>();
+    const closerStarts = new Set<number>();
+    const disabledByDollar = dollarRanges.length > 0 ? rangesContain(dollarRanges) : undefined;
+    for (const pair of spoilerPairs) {
+      if (disabledByDollar?.(pair.openerStart)) continue;
+      openerEnds.add(pair.openerStart + 2);
+      closerStarts.add(pair.closerStart);
+    }
+    if (openerEnds.size > 0) spoilers = { openerEnds, closerStarts };
+  }
+  return { dollarMathContains, spoilers };
 }
 
 const PERMISSIVE_URL_START = /(?:https?|ftp):\/\/|www\./g;
@@ -1075,6 +1125,19 @@ function findBracketLabelEnd(source: string, openBracket: number, limit: number)
   return -1;
 }
 
+function isTableCellPipe(source: string, pipeOffset: number): boolean {
+  let runStart = pipeOffset;
+  while (runStart > 0 && source[runStart - 1] === "|") runStart -= 1;
+  if (isEscaped(source, runStart)) {
+    if (pipeOffset === runStart) return false;
+    runStart += 1;
+  }
+  let runEnd = pipeOffset + 1;
+  while (runEnd < source.length && source[runEnd] === "|") runEnd += 1;
+  // Length-2 `||` is reserved for spoilers in md4c, not a table cell boundary.
+  return runEnd - runStart !== 2;
+}
+
 /** Find md4c permissive URL/WWW autolinks inside one text node (matching `enrmrkd.c`). */
 function permissiveUrlAutolinks(
   source: string,
@@ -1084,6 +1147,7 @@ function permissiveUrlAutolinks(
   atInlineEnd: boolean,
   inBlockquote: boolean,
   inTableCell: boolean,
+  spoilers?: NativeSpoilerBounds,
 ): Array<{ start: number; end: number; scheme: boolean; url: string }> {
   const raw = source.slice(nodeStart, nodeEnd);
   if (!raw.includes("://") && !raw.includes("www.")) return [];
@@ -1097,7 +1161,8 @@ function permissiveUrlAutolinks(
     const prev = beg > 0 ? source[beg - 1] : undefined;
     const afterBlockquoteMarker = inBlockquote && prev === ">" && isBlockquotePrefix(source, beg);
     const afterTablePipe =
-      inTableCell && beg === nodeStart && prev === "|" && !isEscaped(source, beg - 1);
+      inTableCell && beg === nodeStart && prev === "|" && isTableCellPipe(source, beg - 1);
+    const afterSpoilerOpener = spoilers?.openerEnds.has(beg) ?? false;
     const validBefore =
       prev === undefined ||
       prev === "\r" ||
@@ -1105,7 +1170,8 @@ function permissiveUrlAutolinks(
       /[\s({[]/u.test(prev) ||
       (beg === nodeStart && atInlineStart) ||
       afterBlockquoteMarker ||
-      afterTablePipe;
+      afterTablePipe ||
+      afterSpoilerOpener;
     if (!validBefore) continue;
 
     // Limit scan to the current line; advance monotonically so long lines stay linear.
@@ -1176,7 +1242,9 @@ function permissiveUrlAutolinks(
 
     const next = end < source.length ? source[end] : undefined;
     const afterAllowed = scheme ? SCHEME_AFTER_CHARS : WWW_AFTER_CHARS;
-    const beforeTablePipe = inTableCell && end === nodeEnd && next === "|";
+    const beforeTablePipe =
+      inTableCell && end === nodeEnd && next === "|" && isTableCellPipe(source, end);
+    const beforeSpoilerCloser = spoilers?.closerStarts.has(end) ?? false;
     const validAfter =
       next === undefined ||
       next === "\r" ||
@@ -1184,7 +1252,8 @@ function permissiveUrlAutolinks(
       /\s/u.test(next) ||
       afterAllowed.includes(next) ||
       (end === nodeEnd && atInlineEnd) ||
-      beforeTablePipe;
+      beforeTablePipe ||
+      beforeSpoilerCloser;
     if (!validAfter) continue;
 
     urls.push({ start: beg, end, scheme, url: source.slice(beg, end) });
@@ -1194,13 +1263,14 @@ function permissiveUrlAutolinks(
 }
 
 function rewriteLiteralTildes(
-  source: string,
+  markdown: string,
   latexMath: boolean,
   tildeParser: typeof literalTildeParser,
   initialInsideLink: boolean,
 ): string {
-  const firstTilde = source.indexOf("~");
-  if (firstTilde === -1 || source.indexOf("~", firstTilde + 1) === -1) return source;
+  const firstTilde = markdown.indexOf("~");
+  if (firstTilde === -1 || markdown.indexOf("~", firstTilde + 1) === -1) return markdown;
+  const [, source] = splitLeadingBom(markdown);
   const edits: MarkdownEdit[] = [];
   const escapeProseRange = (
     rangeStart: number,
@@ -1228,6 +1298,8 @@ function rewriteLiteralTildes(
     insideLink = initialInsideLink,
     inBlockquote = false,
     inTableCell = false,
+    hasAtomicScan = false,
+    spoilers?: NativeSpoilerBounds,
   ) => {
     const start = node.position?.start.offset;
     const end = node.position?.end.offset;
@@ -1259,7 +1331,9 @@ function rewriteLiteralTildes(
       }
       return;
     }
-    if (node.type === "text") {
+    // When Phase-A atomic spans ran on this scope, real native code spans are already in `skip`,
+    // so any uncovered tail of a remark `inlineCode` leaf (e.g. after `\( ... `\)`) is native prose.
+    if (node.type === "text" || (hasAtomicScan && node.type === "inlineCode")) {
       const raw = source.slice(start, end);
       if (!raw.includes("~")) return;
       const urls = insideLink
@@ -1272,6 +1346,7 @@ function rewriteLiteralTildes(
             atInlineEnd,
             inBlockquote,
             inTableCell,
+            spoilers,
           );
       if (urls.length === 0) {
         escapeProseRange(start, end, skip);
@@ -1308,9 +1383,12 @@ function rewriteLiteralTildes(
     if (!("children" in node)) return;
     const isPhaseAScope =
       node.type === "paragraph" || node.type === "heading" || node.type === "tableRow";
-    const isMathScope = isPhaseAScope || node.type === "link" || node.type === "linkReference";
+    const isLinkScope = node.type === "link" || node.type === "linkReference";
+    const isInlineScope = isPhaseAScope || isLinkScope;
+    let nextHasAtomicScan = hasAtomicScan;
+    let nextSpoilers = isLinkScope ? undefined : spoilers;
     let atomicRanges: OffsetRange[] | undefined;
-    if (isMathScope) {
+    if (isInlineScope) {
       const slice = source.slice(start, end);
       if (slice.includes("~")) {
         const needsAtomicScan =
@@ -1318,6 +1396,7 @@ function rewriteLiteralTildes(
           ((node.type === "tableRow" && (slice.includes("`") || slice.includes("<"))) ||
             (latexMath && (slice.includes("\\(") || slice.includes("\\["))));
         if (needsAtomicScan) {
+          nextHasAtomicScan = true;
           atomicRanges = nativeAtomicSpans(source, start, end, latexMath);
           if (atomicRanges.length > 0) {
             const insideAtomic = rangesContain(atomicRanges);
@@ -1325,17 +1404,25 @@ function rewriteLiteralTildes(
             skip = (offset) => Boolean(outside?.(offset) || insideAtomic(offset));
           }
         }
-        if (latexMath && slice.includes("$")) {
-          const atomicCheck = atomicRanges ? rangesContain(atomicRanges) : skip;
-          const insideDollar = nativeDollarMathContains(source, node, atomicCheck);
-          const outside = skip;
-          skip = (offset) => Boolean(outside?.(offset) || insideDollar(offset));
+        if ((latexMath && slice.includes("$")) || slice.includes("||")) {
+          const atomicCheck = atomicRanges
+            ? rangesContain(atomicRanges)
+            : nextHasAtomicScan
+              ? skip
+              : undefined;
+          const inlineSpans = analyzeNativeInlineSpans(source, node, latexMath, atomicCheck);
+          if (inlineSpans.dollarMathContains) {
+            const insideDollar = inlineSpans.dollarMathContains;
+            const outside = skip;
+            skip = (offset) => Boolean(outside?.(offset) || insideDollar(offset));
+          }
+          if (inlineSpans.spoilers) nextSpoilers = inlineSpans.spoilers;
         }
       }
     }
     const isInlineContainer =
       node.type === "emphasis" || node.type === "strong" || node.type === "delete";
-    const nextInsideLink = insideLink || node.type === "link" || node.type === "linkReference";
+    const nextInsideLink = insideLink || isLinkScope;
     const nextInBlockquote = inBlockquote || node.type === "blockquote";
     const nextInTableCell = inTableCell || node.type === "tableCell";
     const before = edits.length;
@@ -1349,6 +1436,8 @@ function rewriteLiteralTildes(
         nextInsideLink,
         nextInBlockquote,
         nextInTableCell,
+        nextHasAtomicScan,
+        nextSpoilers,
       ),
     );
     if (node.type === "linkReference" && node.referenceType !== "full" && edits.length > before) {
@@ -1361,17 +1450,13 @@ function rewriteLiteralTildes(
       });
     }
   };
-  visit(tildeParser.parse(source));
-  return applyMarkdownEdits(source, edits);
+  visit(tildeParser.parse(markdown));
+  return applyMarkdownEdits(markdown, edits);
 }
 
 /** md4c accepts single-tilde strikethrough. Escape prose after the other native rewrites. */
 export function markdownWithLiteralTildes(markdown: string, latexMath: boolean): string {
-  const firstTilde = markdown.indexOf("~");
-  if (firstTilde === -1 || markdown.indexOf("~", firstTilde + 1) === -1) return markdown;
-  const [bom, source] = splitLeadingBom(markdown);
-  const rewritten = rewriteLiteralTildes(source, latexMath, literalTildeParser, false);
-  return rewritten === source ? markdown : bom + rewritten;
+  return rewriteLiteralTildes(markdown, latexMath, literalTildeParser, false);
 }
 
 /** Native media slots only cover standalone images; nested file embeds must become links. */

@@ -89,6 +89,7 @@ describe("literal tildes in native Markdown", () => {
       "[10~20][]",
       "[10~20][ref~x]",
       `![a~b~c](${url})`,
+      `![${BOM}a~b~c](${url})`,
       "![a `1~2~3` b~c~d](https://example.com/img.png)",
       "![10~20]",
       "![10~20][]",
@@ -120,6 +121,7 @@ describe("literal tildes in native Markdown", () => {
         .map((node) => [node.attributes?.url, node.children]),
     ).toEqual([
       [url, [nativeText("a~b~c")]],
+      [url, [nativeText(`${BOM}a~b~c`)]],
       [
         "https://example.com/img.png",
         [nativeText("a "), { type: "Code", children: [nativeText("1~2~3")] }, nativeText(" b~c~d")],
@@ -286,6 +288,39 @@ describe("literal tildes in native Markdown", () => {
       .children?.[0];
     expect(JSON.stringify(tightTable)).toContain('"type":"Link"');
     expect(JSON.stringify(tightTable)).toContain('"url":"https://example.com/~u/a~b"');
+
+    // Resolved spoilers bound bare URLs in md4c, while unmatched `||` pipes stay literal.
+    expect(
+      (await parseNative(render("||https://example.com/x~y|| and 10~20"))).children?.[0]?.children,
+    ).toEqual([
+      {
+        type: "Spoiler",
+        children: [
+          {
+            type: "Link",
+            attributes: { url: "https://example.com/x~y" },
+            children: [nativeText("https://example.com/x~y")],
+          },
+        ],
+      },
+      nativeText(" and 10~20"),
+    ]);
+    expect(
+      (await parseNative(render("||https://example.com/x~y and 10~20"))).children?.[0]?.children,
+    ).toEqual([nativeText("||https://example.com/x~y and 10~20")]);
+
+    // Invalid angle-email domains in tables stay prose (escaping tildes); valid ones stay links.
+    for (const badHost of ["-host", "host-", "a".repeat(64)]) {
+      const cell = `| A |\n|---|\n| <a~b~c@${badHost}> |`;
+      const badNative = render(cell);
+      expect(badNative).toBe(cell.replace("a~b~c", "a&#126;b&#126;c"));
+      expect(JSON.stringify(await parseNative(badNative))).not.toContain('"Strikethrough"');
+    }
+    const validEmailCell = "| A |\n|---|\n| <a~b~c@host> |";
+    expect(render(validEmailCell)).toBe(validEmailCell);
+    expect(JSON.stringify(await parseNative(validEmailCell))).toContain(
+      '"url":"mailto:a~b~c@host"',
+    );
   });
 
   it("leaves inline code with unescaped pipes inside table cells intact", async () => {
@@ -341,6 +376,14 @@ describe("literal tildes in native Markdown", () => {
     expect(JSON.stringify(await parseNative(tableDollarNative, true))).not.toContain(
       '"Strikethrough"',
     );
+    // Double pipes in a table cell are reserved for spoilers, keeping an enclosing dollar formula open.
+    const tableDollarDoublePipe = "| A |\n|---|\n| $a||b~c~d$ |";
+    expect(
+      markdownForNativeRendering(tableDollarDoublePipe, ENRICHED_INLINE_FILE_LINK_REGEX, true),
+    ).toBe(tableDollarDoublePipe);
+    expect(JSON.stringify(await parseNative(tableDollarDoublePipe, true))).toContain(
+      '"content":"a||b~c~d"',
+    );
 
     // Closing emphasis or spoiler pops any pending dollar opener inside it, while matching dollars inside stay math.
     for (const crossed of ["**$5** and a~b~c $", "*$5* and a~b~c $", "||$5|| and a~b~c $"]) {
@@ -372,6 +415,18 @@ describe("literal tildes in native Markdown", () => {
     expect((await parseNative(bracketCloserNative, true)).children?.[0]?.children).toEqual([
       { type: "LatexMathInline", children: [nativeText("a~b~c `")] },
       nativeText("` d~e~f"),
+    ]);
+
+    const bracketConsumedOpener = "\\(a~b~c `\\) d~e~f`";
+    const bracketConsumedNative = markdownForNativeRendering(
+      bracketConsumedOpener,
+      ENRICHED_INLINE_FILE_LINK_REGEX,
+      true,
+    );
+    expect(bracketConsumedNative).toBe(bracketConsumedOpener.replace("d~e~f", "d&#126;e&#126;f"));
+    expect((await parseNative(bracketConsumedNative, true)).children?.[0]?.children).toEqual([
+      { type: "LatexMathInline", children: [nativeText("a~b~c `")] },
+      nativeText(" d~e~f`"),
     ]);
 
     const codeBeforeBracket = "`\\(a~b~c` \\) d~e~f";
