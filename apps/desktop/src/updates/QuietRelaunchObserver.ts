@@ -269,12 +269,14 @@ export const makeQuietRelaunchController = Effect.fn("desktop.quietRelaunch.make
             })
           : Option.none<DesktopTelemetryQuietRestartProbeResult>();
 
-        // Re-verify occlusion right before executing in case a window appeared during the probe.
+        // Re-verify occlusion and tunnels right before executing in case a window or tunnel
+        // appeared while the probe was awaiting the server.
         const stillOccluded = yield* deps.isOccluded;
+        const currentTunnelCount = yield* deps.getActiveTunnelCount;
         const unprobedBackendCount = yield* getUnprobedBackendCount;
         const plan = resolveDesktopQuietRelaunchPlan({
           occluded: stillOccluded,
-          activeTunnelCount,
+          activeTunnelCount: Math.max(activeTunnelCount, currentTunnelCount),
           serverDecision,
           hasLocalBackend,
           unprobedBackendCount,

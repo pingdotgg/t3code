@@ -465,6 +465,37 @@ describe("makeQuietRelaunchController", () => {
       ),
   );
 
+  it.effect("defers a full install when a tunnel opens while the server probe runs", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const tunnels = yield* Ref.make(0);
+        const installs = yield* Ref.make<Array<DesktopQuietRestartMode>>([]);
+
+        const controller = yield* makeQuietRelaunchController({
+          isOccluded: Effect.succeed(true),
+          isScreenLocked: Effect.succeed(false),
+          getActiveTunnelCount: Ref.get(tunnels),
+          hasLocalBackend: Effect.succeed(true),
+          getAutomationMode: Effect.succeed<DesktopUpdateAutomationMode>("install-when-idle"),
+          getDownloadedVersion: Effect.succeed("1.42.0"),
+          getDownloadedProtocolVersion: Effect.succeed(null),
+          isManualArmed: Effect.succeed(false),
+          probeServer: () =>
+            Ref.set(tunnels, 1).pipe(Effect.as(makeServerDecision()), Effect.asSome),
+          releaseServerLease: () => Effect.void,
+          executeQuietInstall: (mode) =>
+            Ref.update(installs, (list) => [...list, mode]).pipe(Effect.as(true)),
+          publishStatus: () => Effect.void,
+          getDetachedBackendVersion: Effect.succeed(null),
+          rolloverDetachedBackend: Effect.succeed(false),
+        });
+
+        yield* controller.evaluate;
+        assert.deepEqual(yield* Ref.get(installs), []);
+      }),
+    ),
+  );
+
   it.effect("defers ui-only swap when downloaded protocol mismatches server protocol", () =>
     Effect.scoped(
       Effect.gen(function* () {
