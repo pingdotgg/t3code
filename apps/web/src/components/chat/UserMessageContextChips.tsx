@@ -52,6 +52,7 @@ import {
 import { TimelineRowCtx } from "./timelineRowContext";
 import { userMessageFileLabel } from "./TimelineUserMessageRow.logic";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { RenderErrorBoundary } from "../RenderErrorBoundary";
 
 const LazyUserMessageReviewCommentCard = lazy(() => import("./UserMessageReviewCommentCard"));
 
@@ -496,27 +497,31 @@ const userMessageContextPresentationRegistry = createContextPresentationRegistry
             icon={isPullRequest ? <PullRequestGlyph.pullRequest /> : <MessageCircleIcon />}
             label={label}
           >
-            <Suspense
-              fallback={<div className="h-20 w-72 rounded-md bg-muted/30" aria-busy="true" />}
-            >
-              <LazyUserMessageReviewCommentCard
-                comment={{
-                  id: record.contextId,
-                  sectionId: record.sectionId,
-                  sectionTitle: record.sectionTitle,
-                  filePath: record.filePath,
-                  startIndex: record.startIndex,
-                  endIndex: record.endIndex,
-                  rangeLabel: record.rangeLabel,
-                  text: record.text,
-                  diff: record.diff,
-                  ...(record.fenceLanguage !== undefined
-                    ? { fenceLanguage: record.fenceLanguage }
-                    : {}),
-                  ...(record.pullRequest !== undefined ? { pullRequest: record.pullRequest } : {}),
-                }}
-              />
-            </Suspense>
+            <RenderErrorBoundary fallback={null}>
+              <Suspense
+                fallback={<div className="h-20 w-72 rounded-md bg-muted/30" aria-busy="true" />}
+              >
+                <LazyUserMessageReviewCommentCard
+                  comment={{
+                    id: record.contextId,
+                    sectionId: record.sectionId,
+                    sectionTitle: record.sectionTitle,
+                    filePath: record.filePath,
+                    startIndex: record.startIndex,
+                    endIndex: record.endIndex,
+                    rangeLabel: record.rangeLabel,
+                    text: record.text,
+                    diff: record.diff,
+                    ...(record.fenceLanguage !== undefined
+                      ? { fenceLanguage: record.fenceLanguage }
+                      : {}),
+                    ...(record.pullRequest !== undefined
+                      ? { pullRequest: record.pullRequest }
+                      : {}),
+                  }}
+                />
+              </Suspense>
+            </RenderErrorBoundary>
           </UserMessageContextPopover>
         );
       },

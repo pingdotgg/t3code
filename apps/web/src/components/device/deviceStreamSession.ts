@@ -12,9 +12,7 @@ import { Atom } from "effect/reactivity";
 
 import { m } from "~/i18n/messages";
 import { refreshDeviceHubAccess } from "~/state/device";
-import { deviceScreenKey, deviceStreamScreenAtom } from "./deviceStreamScreen";
-
-export { deviceScreenKey };
+import { deviceStreamScreenAtom } from "./deviceStreamScreen";
 
 export interface DeviceStreamState {
   readonly status: DeviceStreamStatus;

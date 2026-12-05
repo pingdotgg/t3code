@@ -2,8 +2,7 @@ import type { ScopedThreadRef } from "@t3tools/contracts";
 import { lazy, Suspense } from "react";
 
 import type { PreviewMiniPlayerState } from "~/previewMiniPlayerStore";
-
-export { useThreadPreviewCanvasSource } from "./threadPreviewMiniPlayerState";
+import { RenderErrorBoundary } from "../RenderErrorBoundary";
 
 const ThreadPreviewMiniPlayerContent = lazy(() =>
   import("./ThreadPreviewMiniPlayerContent").then((module) => ({
@@ -18,8 +17,10 @@ interface Props {
 
 export function ThreadPreviewMiniPlayer({ threadRef, miniPlayer }: Props) {
   return (
-    <Suspense fallback={null}>
-      <ThreadPreviewMiniPlayerContent threadRef={threadRef} miniPlayer={miniPlayer} />
-    </Suspense>
+    <RenderErrorBoundary fallback={null}>
+      <Suspense fallback={null}>
+        <ThreadPreviewMiniPlayerContent threadRef={threadRef} miniPlayer={miniPlayer} />
+      </Suspense>
+    </RenderErrorBoundary>
   );
 }
