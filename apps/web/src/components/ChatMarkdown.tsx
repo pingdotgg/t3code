@@ -435,8 +435,8 @@ type MarkdownComponents = {
   >;
 };
 
-// react-markdown's defaultUrlTransform: relative URLs, and absolute ones with a safe protocol.
-const SAFE_PROTOCOL = /^(?:https?|ircs?|mailto|xmpp)$/i;
+// react-markdown's defaultUrlTransform plus tel:: relative URLs, and absolute ones with a safe protocol.
+const SAFE_PROTOCOL = /^(?:https?|ircs?|mailto|tel|xmpp)$/i;
 function safeUrl(value: string): string {
   const colon = value.indexOf(":");
   const before = (character: string) => {
