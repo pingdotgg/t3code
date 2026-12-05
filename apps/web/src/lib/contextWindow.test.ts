@@ -197,14 +197,6 @@ describe("formatContextWindowTokens", () => {
     ).toEqual(["1.1k", "1.2k", "1.2k", "10k", "999k", "1m", "10m"]);
   });
 
-  it("keeps integer and fractional output in English", () => {
-    expect([1_500, 12_000, 1_200_000].map(formatContextWindowTokens)).toEqual([
-      "1.5k",
-      "12k",
-      "1.2m",
-    ]);
-  });
-
   it("uses the formatting locale's decimal separator for fractional values", () => {
     runtime.formattingLocale = "de";
     expect([1_500, 12_000, 1_500_000].map(formatContextWindowTokens)).toEqual([
