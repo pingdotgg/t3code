@@ -198,6 +198,7 @@ describe("searchSettings", () => {
     expect(searchSettings("hold to quit")).toEqual([]);
     expect(searchSettings("wsl")).toEqual([]);
     expect(searchSettings("update track")).toEqual([]);
+    expect(searchSettings("threads in the notch")).toEqual([]);
   });
 
   it("hides settings whose controls are unavailable", () => {
