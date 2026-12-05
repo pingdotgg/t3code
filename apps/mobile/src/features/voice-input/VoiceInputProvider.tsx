@@ -161,6 +161,9 @@ function waitForVoiceRoute(
       const label = environment.entry.target.label;
       const phase = environment.connection.phase;
       if (phase === "connected") {
+        // The connecting wait is over; a late connection still gets its full time to get ready.
+        if (connecting) clearTimeout(connecting);
+        connecting = null;
         ready ??= setTimeout(
           () => settle({ problem: { kind: "unable", label } }),
           VOICE_ROUTE_READY_WAIT_MS,
@@ -180,25 +183,36 @@ function waitForVoiceRoute(
     };
     if (signal.aborted) return abort();
     signal.addEventListener("abort", abort, { once: true });
-    unsubscribes.push(
-      registry.subscribe(voiceRouteAtom, evaluate),
-      registry.subscribe(voiceGrantAtom, evaluate),
-      registry.subscribe(presentation, evaluate),
-      registry.subscribe(environmentCatalog.catalogValueAtom, evaluate),
-    );
+    // Subscribing builds the atom, which can settle this wait before its unsubscribe is known.
+    const watch = (unsubscribe: () => void) => {
+      if (done) unsubscribe();
+      else unsubscribes.push(unsubscribe);
+    };
+    watch(registry.subscribe(voiceRouteAtom, evaluate));
+    watch(registry.subscribe(voiceGrantAtom, evaluate));
+    watch(registry.subscribe(presentation, evaluate));
+    watch(registry.subscribe(environmentCatalog.catalogValueAtom, evaluate));
     evaluate();
   });
 }
 
-function voiceTranscriberSources(registry: AtomRegistry.AtomRegistry): VoiceTranscriberSources {
+function voiceTranscriberSources(
+  registry: AtomRegistry.AtomRegistry,
+  readingRoute: { count: number },
+): VoiceTranscriberSources {
   return {
     route: async (signal) => {
-      await waitForAtom(registry, voiceGrantLoadedAtom, (loaded) => loaded || undefined, signal);
-      for (;;) {
-        const grant = registry.get(voiceGrantAtom);
-        if (!grant) return null;
-        const route = await waitForVoiceRoute(registry, grant, signal);
-        if (route !== "changed") return route;
+      readingRoute.count += 1;
+      try {
+        await waitForAtom(registry, voiceGrantLoadedAtom, (loaded) => loaded || undefined, signal);
+        for (;;) {
+          const grant = registry.get(voiceGrantAtom);
+          if (!grant) return null;
+          const route = await waitForVoiceRoute(registry, grant, signal);
+          if (route !== "changed") return route;
+        }
+      } finally {
+        readingRoute.count -= 1;
       }
     },
     deviceMethod: async (signal) => {
@@ -272,18 +286,11 @@ export const voiceInputAtom = Atom.make((get) => {
       return preferredMicrophoneInput(inputs, order);
     },
   });
-  const sources = voiceTranscriberSources(registry);
-  let resolving = 0;
+  const readingRoute = { count: 0 };
+  const sources = voiceTranscriberSources(registry, readingRoute);
   const session: VoiceInputSession = new VoiceInputSession({
     recorder,
-    getTranscriber: async ({ signal }) => {
-      resolving += 1;
-      try {
-        return await resolveVoiceTranscriber(sources, signal);
-      } finally {
-        resolving -= 1;
-      }
-    },
+    getTranscriber: ({ signal }) => resolveVoiceTranscriber(sources, signal),
     requestPermission: permission.requestPermission,
     configureRecording: async () => {
       const token = acquireAudioSession("recording");
@@ -322,10 +329,10 @@ export const voiceInputAtom = Atom.make((get) => {
     publishAudioLevels: (levels) => audioLevels.set(levels),
     keepAwake: () => keepScreenAwake(`voice-input:${++keepAwakeSequence}`),
   });
-  // A tap still choosing its transcriber reads the route itself (it may be waiting for this very
-  // change); only a dictation that already holds a transcriber is stale when the route moves.
+  // A tap that is reading the route sees this change itself (it may be waiting for it). Any other
+  // dictation chose its transcriber from the old route and is stale.
   get.subscribe(voiceRouteAtom, () => {
-    if (resolving === 0) session.controller.cancel();
+    if (readingRoute.count === 0) session.controller.cancel();
   });
   get.addFinalizer(() => {
     permission.dispose();

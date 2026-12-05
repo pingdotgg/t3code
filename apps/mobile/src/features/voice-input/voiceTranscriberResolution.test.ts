@@ -63,6 +63,7 @@ const resolve = (input: ReturnType<typeof sources>) =>
 
 beforeEach(() => {
   platform.OS = "ios";
+  platform.Version = "18.5";
 });
 
 describe("deviceVoiceMethod", () => {
