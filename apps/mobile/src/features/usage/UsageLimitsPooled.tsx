@@ -479,7 +479,7 @@ export function UsageLimitsSection({
       <Text className="text-xs text-foreground-muted">
         <T>Bars show what is left.</T>
       </Text>
-      <UsageAccountRows presentations={selected} now={now} />
+      <UsageAccountRows presentations={selected} now={now} wide={wide} />
       {pools.length === 0 &&
       notices.length === 0 &&
       failedLabels.length === 0 &&

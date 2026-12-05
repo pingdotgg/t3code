@@ -122,9 +122,11 @@ function AccountRow({ row, now }: { readonly row: UsageAccountRow; readonly now:
 export function UsageAccountRows({
   presentations,
   now,
+  wide = false,
 }: {
   readonly presentations: Parameters<typeof collectUsageAccountGroups>[0];
   readonly now: number;
+  readonly wide?: boolean;
 }) {
   const groups = collectUsageAccountGroups(presentations, now);
   const m = useMessages();
@@ -143,9 +145,13 @@ export function UsageAccountRows({
           ))}
         </View>
       ) : null}
-      {rows.map((row) => (
-        <AccountRow key={row.key} row={row} now={now} />
-      ))}
+      <View className={wide ? "flex-row flex-wrap gap-3" : "gap-3"}>
+        {rows.map((row) => (
+          <View key={row.key} className={wide ? "min-w-[320px] flex-1 basis-[45%]" : undefined}>
+            <AccountRow row={row} now={now} />
+          </View>
+        ))}
+      </View>
     </View>
   ));
 }
