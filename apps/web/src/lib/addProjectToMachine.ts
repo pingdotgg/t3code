@@ -35,6 +35,18 @@ export function isDefaultCopiedFile(path: string): boolean {
   return DEFAULT_COPIED_FILE_NAME.test(name);
 }
 
+/**
+ * A complete read decodes a leading UTF-8 BOM away; it is the only way the text can come out
+ * exactly 3 bytes shorter than the bytes read, since decoding is strict.
+ */
+export function withDecodedBom(read: {
+  readonly contents: string;
+  readonly byteLength: number;
+}): string {
+  const missingBytes = read.byteLength - new TextEncoder().encode(read.contents).length;
+  return missingBytes === 3 ? `\uFEFF${read.contents}` : read.contents;
+}
+
 export interface AddProjectToMachineInput {
   readonly source: { readonly environmentId: EnvironmentId; readonly cwd: string };
   /** Where the source project sits below its repository root, or "". */
@@ -134,10 +146,7 @@ export async function addProjectToMachine(
       );
       if (result._tag === "Failure") return { relativePath, error: failureMessage(result) };
       if (result.value.truncated) return { relativePath, error: m(msg("Too large to copy.")) };
-      const { contents, byteLength } = result.value;
-      // The read decodes a leading UTF-8 BOM away; only it accounts for exactly 3 missing bytes.
-      const hadBom = byteLength - new TextEncoder().encode(contents).length === 3;
-      return { relativePath, contents: hadBom ? `\uFEFF${contents}` : contents };
+      return { relativePath, contents: withDecodedBom(result.value) };
     }),
   );
 
