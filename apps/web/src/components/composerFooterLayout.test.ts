@@ -33,6 +33,7 @@ describe("context strip labels and resting composer controls", () => {
     expect(strip(compactLabelsWidth + 15, "branch")).toBe("branch");
     expect(strip(compactLabelsWidth + 16, "branch")).toBe("labels");
   });
+});
 
 describe("progressive composer controls", () => {
   const measurement = {
