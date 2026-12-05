@@ -4,7 +4,11 @@ import type {
   PreviewUrlResolution,
 } from "@t3tools/contracts";
 import { isLoopbackHost, normalizePreviewUrl } from "@t3tools/shared/preview";
-import { isLocalLoopbackHost, isPrivateNetworkHost } from "@t3tools/shared/hostClassification";
+import {
+  isLocalLoopbackHost,
+  isPrivateNetworkHost,
+  isWildcardHost,
+} from "@t3tools/shared/hostClassification";
 
 import type { ConnectionTarget } from "@t3tools/client-runtime/connection";
 
@@ -35,8 +39,10 @@ const resolveEnvironmentPortTarget = (
   const protocol = target.protocol ?? "http";
   const path = target.path?.startsWith("/") ? target.path : `/${target.path ?? ""}`;
   const normalizedEnvironmentHost = environmentUrl.hostname.replace(/^\[|\]$/g, "");
+  const isLocalEnvironment =
+    isLocalLoopbackHost(normalizedEnvironmentHost) || isLoopbackHost(environmentUrl.hostname);
   // localhost lets Chromium reach loopback servers bound to either IPv4 or IPv6.
-  const resolvedHost = isLocalLoopbackHost(normalizedEnvironmentHost)
+  const resolvedHost = isLocalEnvironment
     ? "localhost"
     : normalizedEnvironmentHost.includes(":")
       ? `[${normalizedEnvironmentHost}]`
@@ -45,15 +51,20 @@ const resolveEnvironmentPortTarget = (
     ? new URL(sourceUrl)
     : new URL(path, `${protocol}://${resolvedHost}:${target.port}`);
   if (sourceUrl) {
-    resolved.hostname = resolvedHost;
+    if (
+      !isLocalEnvironment ||
+      isWildcardHost(sourceUrl.hostname) ||
+      sourceUrl.hostname === "127.0.0.1" ||
+      sourceUrl.hostname === "[::1]"
+    ) {
+      resolved.hostname = resolvedHost;
+    }
     resolved.port = String(target.port);
   }
   return {
     requestedUrl: requestedUrl ?? `${protocol}://localhost:${target.port}${path}`,
     resolvedUrl: resolved.toString(),
-    resolutionKind: isLocalLoopbackHost(normalizedEnvironmentHost)
-      ? "direct"
-      : "direct-private-network",
+    resolutionKind: isLocalEnvironment ? "direct" : "direct-private-network",
     environmentId,
   };
 };

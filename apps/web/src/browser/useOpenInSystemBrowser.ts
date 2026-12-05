@@ -19,7 +19,7 @@ import {
   tunnelsEnvironmentLoopback,
 } from "./browserTargetResolver";
 
-/** The port of an http(s) URL on localhost, 127.0.0.1 or ::1; null for any other URL. */
+/** The port of an http(s) URL on a loopback host; null for any other URL. */
 export function loopbackWebPort(url: string): number | null {
   try {
     const parsed = new URL(url);

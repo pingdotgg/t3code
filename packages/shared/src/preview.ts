@@ -40,21 +40,25 @@ export function newPreviewTabId(): string {
   return `${TAB_ID_PREFIX}${nextPreviewTabSequence.toString(36)}`;
 }
 
-const LOOPBACK_HOSTS: ReadonlySet<string> = new Set(["localhost", "127.0.0.1", "0.0.0.0", "::1"]);
-
 export const LSOF_LOCAL_HOST_TOKENS: ReadonlySet<string> = new Set([
-  ...LOOPBACK_HOSTS,
+  "localhost",
+  "127.0.0.1",
+  "0.0.0.0",
+  "::1",
   "*",
   "[::]",
   "[::1]",
 ]);
 
 const LOOPBACK_PREFIX_PATTERN = /^(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1?\])(?::|\/|$)/i;
+const LOCALHOST_SUBDOMAIN_PATTERN = /^(?:[a-z\d](?:[a-z\d-]*[a-z\d])?\.)+localhost$/;
 
 export function isLoopbackHost(host: string): boolean {
-  if (LOOPBACK_HOSTS.has(host)) return true;
-  if (host === "[::1]") return true;
-  return false;
+  if (host.endsWith(".")) return false;
+  if (host.startsWith("[") || host.endsWith("]")) return host === "[::1]";
+  const normalized = normalizeHostname(host);
+  if (isLocalLoopbackHost(normalized) || normalized === "0.0.0.0") return true;
+  return LOCALHOST_SUBDOMAIN_PATTERN.test(normalized);
 }
 
 export class PreviewUrlNormalizationError extends Schema.TaggedError<PreviewUrlNormalizationError>()(
