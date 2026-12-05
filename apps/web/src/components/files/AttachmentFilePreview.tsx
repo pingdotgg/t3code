@@ -1,3 +1,5 @@
+import { useAtomValue } from "@effect/atom-react";
+import { clientHostEnvironmentAtom } from "~/state/clientHostEnvironment";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { filePreviewDelimiter } from "@t3tools/shared/delimitedPreview";
 import type { AssetResource, EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
@@ -131,6 +133,8 @@ export function AttachmentFilePreview(props: {
    */
   actionsTarget?: HTMLElement | null | undefined;
 }) {
+  const isClientHost = useAtomValue(clientHostEnvironmentAtom(props.asset?.environmentId ?? null));
+  const isLocalFile = !!props.file || isClientHost;
   const embedded = props.actionsTarget !== undefined;
   const kind = filePreviewKind(props);
   const officeKind = officePreviewKind(props);
@@ -364,6 +368,7 @@ export function AttachmentFilePreview(props: {
         name={props.name}
         src={url}
         sizeBytes={props.sizeBytes}
+        isLocalFile={isLocalFile}
         onRetry={() => setRevision((value) => value + 1)}
         delimiter={rendered ? delimiter : null}
         copyContents={copyContents}
@@ -401,6 +406,7 @@ export function AttachmentFilePreview(props: {
       src={url}
       name={props.name}
       kind={kind}
+      isLocalFile={isLocalFile}
       onRetry={() => setRevision((value) => value + 1)}
     />
   ) : kind === "font" ? (
@@ -414,6 +420,7 @@ export function AttachmentFilePreview(props: {
         name={props.name}
         kind={officeKind}
         sizeBytes={props.sizeBytes}
+        isLocalFile={isLocalFile}
       />
     </Suspense>
   ) : kind === "pdf" || kind === "html" ? (
@@ -421,6 +428,7 @@ export function AttachmentFilePreview(props: {
       src={url}
       title={props.name}
       pdf={kind === "pdf"}
+      isLocalFile={isLocalFile}
       htmlRender={props.htmlRender === true}
       threadRef={props.threadRef}
       // Each mount signs or creates a new URL, so the URL cannot identify the file across visits.
@@ -454,7 +462,8 @@ export function AttachmentFilePreview(props: {
       src={url}
       name={props.name}
       mimeType={props.mimeType}
-      onError={() => setError(gt`Unable to load image.`)}
+      isLocalFile={isLocalFile}
+      onError={setError}
     />
   ) : (
     <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-1 px-6 text-center">
