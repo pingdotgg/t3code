@@ -146,20 +146,32 @@ export function usePullRequestDiff(
     pages: readonly PullRequestDiffPage[];
     /** The first page as it stood when a reload was asked for; unset until one is. */
     reloadedFrom?: AsyncResult.AsyncResult<unknown, unknown>;
+    /** Pages past the first may be cached from an older head and must be read again. */
+    staleContinuations?: boolean;
   }>({ key, cursor: null, pages: NO_PAGES });
-  const cursor = state.key === key ? state.cursor : null;
+  const stored = state.key === key ? state.pages : NO_PAGES;
+  // A refetched first page (after a reconnect, say) may come from a newer head than the pages past it.
+  const restarted =
+    state.key === key &&
+    state.cursor !== null &&
+    firstPage._tag === "Success" &&
+    retainPullRequestDiffPage(stored, null, firstPage.value) !== stored;
+  const cursor = state.key === key && !restarted ? state.cursor : null;
   const reloadedFrom = state.key === key ? state.reloadedFrom : undefined;
+  const staleContinuations = state.key === key && (restarted || state.staleContinuations === true);
   const pageAtom = (pageCursor: string | null) =>
     composerPullRequests.diff({
       ...target,
       input: { ...target.input, ...(pageCursor ? { cursor: pageCursor } : {}) },
     });
   const query = useEnvironmentQuery(pageAtom(cursor));
-  const pages = useMemo(() => {
-    const loaded = state.key === key ? state.pages : NO_PAGES;
-    return query.data ? retainPullRequestDiffPage(loaded, cursor, query.data) : loaded;
-  }, [cursor, key, query.data, state.key, state.pages]);
-  if (state.key !== key || state.pages !== pages) setState({ key, cursor, pages, reloadedFrom });
+  const loaded = restarted && firstPage._tag === "Success" ? [{ cursor: null, result: firstPage.value }] : stored;
+  const pages = useMemo(
+    () => (query.data ? retainPullRequestDiffPage(loaded, cursor, query.data) : loaded),
+    [cursor, loaded, query.data],
+  );
+  if (state.key !== key || state.pages !== pages)
+    setState({ key, cursor, pages, reloadedFrom, staleContinuations });
 
   const [withheldLoads, setWithheldLoads] = useState<{
     readonly key: string;
@@ -220,11 +232,17 @@ export function usePullRequestDiff(
   const loadMore = () => {
     if (!canLoadMore) return;
     // Cursors are page numbers, so a page cached before the reload may hold an older head's lines.
-    if (reloadedFrom !== undefined) registry.refresh(pageAtom(nextCursor));
-    setState({ key, cursor: nextCursor, pages, reloadedFrom });
+    if (staleContinuations) registry.refresh(pageAtom(nextCursor));
+    setState({ key, cursor: nextCursor, pages, reloadedFrom, staleContinuations });
   };
   const reload = (refreshFirst: () => void) => {
-    setState({ key, cursor: null, pages: NO_PAGES, reloadedFrom: firstPage });
+    setState({
+      key,
+      cursor: null,
+      pages: NO_PAGES,
+      reloadedFrom: firstPage,
+      staleContinuations: true,
+    });
     refreshFirst();
     refreshWithheldFiles();
   };
