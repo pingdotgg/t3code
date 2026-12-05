@@ -22132,5 +22132,21 @@
   "4b0d04596075e4c8": "所有仓库都使用默认账户。添加覆盖即可为某个所有者或仓库使用其他登录账户。",
   "1c62629150f90c20": "此所有者的所有仓库",
   "d474542c17ada902": "添加覆盖",
-  "8077d6efcae6cf94": "正在加载 issues"
+  "8077d6efcae6cf94": "正在加载 issues",
+  "0c193cdb4d67f233": ["Vim ", ["label"], " 模式"],
+  "00f1852a110a4daa": "Vim 模式",
+  "c5c6fc898f39f2fe": "Vim 映射",
+  "4d63ca472d1f7c62": "使用 Vim 按键编辑提示词。按 Escape 进入普通模式。",
+  "79dacb61fe768044": "将 Vim 模式重置为默认值",
+  "719400b4f96246d1": ["未知选项 ", ["subject"]],
+  "b53fe400ae84481b": [["subject"], " 中的值无效"],
+  "f11cd9149605f249": "不支持表达式映射",
+  "8b7347c8029e5ad0": "映射需要按键及其作用",
+  "58371adb5c141716": ["没有可移除的 ", ["subject"], " 映射"],
+  "62fa06a2fb5c6446": ["此处不支持 ", ["subject"]],
+  "4b4dcc7fa6660b4d": "映射和选项，每行一条，与 vimrc 相同：map 系列命令、unmap、set 和 let mapleader。",
+  "095d29227250156d": "将 Vim 映射重置为默认值",
+  "f163bfc1c810cbf8": ["第 ", ["line"], " 行：", ["message"]],
+  "4077c0989b8b31c1": "vim neovim modal keybindings normal insert visual hjkl vimrc",
+  "a717cccca049c96b": "vimrc map nnoremap inoremap leader set vim keys"
 }

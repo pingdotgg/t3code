@@ -23467,5 +23467,21 @@
   "4b0d04596075e4c8": "Every repository uses the default account. Add an override to use another login for one owner or repository.",
   "1c62629150f90c20": "All of this owner's repositories",
   "d474542c17ada902": "Add override",
-  "8077d6efcae6cf94": "Loading issues"
+  "8077d6efcae6cf94": "Loading issues",
+  "0c193cdb4d67f233": ["Vim ", ["label"], " mode"],
+  "00f1852a110a4daa": "Vim mode",
+  "c5c6fc898f39f2fe": "Vim mappings",
+  "4d63ca472d1f7c62": "Edit prompts with vim keys. Press Escape for normal mode.",
+  "79dacb61fe768044": "Reset vim mode to default",
+  "719400b4f96246d1": ["Unknown option ", ["subject"]],
+  "b53fe400ae84481b": ["Invalid value in ", ["subject"]],
+  "f11cd9149605f249": "Expression mappings are not supported",
+  "8b7347c8029e5ad0": "A mapping needs keys and what they do",
+  "58371adb5c141716": ["No mapping for ", ["subject"], " to remove"],
+  "62fa06a2fb5c6446": [["subject"], " is not supported here"],
+  "4b4dcc7fa6660b4d": "Mappings and options, one per line, as in a vimrc: map commands, unmap, set, and let mapleader.",
+  "095d29227250156d": "Reset vim mappings to default",
+  "f163bfc1c810cbf8": ["Line ", ["line"], ": ", ["message"]],
+  "4077c0989b8b31c1": "vim neovim modal keybindings normal insert visual hjkl vimrc",
+  "a717cccca049c96b": "vimrc map nnoremap inoremap leader set vim keys"
 }

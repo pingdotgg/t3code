@@ -23608,5 +23608,21 @@
   "4b0d04596075e4c8": "Alla repon använder standardkontot. Lägg till en åsidosättning för att använda en annan inloggning för en ägare eller ett repo.",
   "1c62629150f90c20": "Alla repon som ägaren har",
   "d474542c17ada902": "Lägg till åsidosättning",
-  "8077d6efcae6cf94": "Läser in ärenden"
+  "8077d6efcae6cf94": "Läser in ärenden",
+  "0c193cdb4d67f233": ["Vim-läge ", ["label"]],
+  "00f1852a110a4daa": "Vim-läge",
+  "c5c6fc898f39f2fe": "Vim-mappningar",
+  "4d63ca472d1f7c62": "Redigera prompter med Vim-tangenter. Tryck på Escape för normalläge.",
+  "79dacb61fe768044": "Återställ Vim-läge till standard",
+  "719400b4f96246d1": ["Okänt alternativ ", ["subject"]],
+  "b53fe400ae84481b": ["Ogiltigt värde i ", ["subject"]],
+  "f11cd9149605f249": "Uttrycksmappningar stöds inte",
+  "8b7347c8029e5ad0": "En mappning behöver tangenter och vad de gör",
+  "58371adb5c141716": ["Ingen mappning för ", ["subject"], " att ta bort"],
+  "62fa06a2fb5c6446": [["subject"], " stöds inte här"],
+  "4b4dcc7fa6660b4d": "Mappningar och alternativ, ett per rad, som i en vimrc: map-kommandon, unmap, set och let mapleader.",
+  "095d29227250156d": "Återställ Vim-mappningar till standard",
+  "f163bfc1c810cbf8": ["Rad ", ["line"], ": ", ["message"]],
+  "4077c0989b8b31c1": "vim neovim modal keybindings normal insert visual hjkl vimrc",
+  "a717cccca049c96b": "vimrc map nnoremap inoremap leader set vim keys"
 }
