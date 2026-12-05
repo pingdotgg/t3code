@@ -30,8 +30,10 @@ import {
 import { resolveSidebarRowLayout } from "./sidebar/sidebarRowLayout";
 import { isMacPlatform } from "@t3tools/shared/keybindings";
 import { AsyncResult } from "effect/reactivity";
+import { useSyncExternalStore } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
+import { useState } from "react";
 
 import { act, fakeTimers, render, stubGlobal } from "../../test/render";
 import { openCommandPalette } from "../commandPaletteBus";
@@ -459,7 +461,7 @@ describe("sidebar render isolation", () => {
     vi.mocked(readThreadShell).mockImplementation((ref) =>
       ref.threadId === settledThread.id && settle.mock.calls.length > 0
         ? { ...settledThread, settledOverride: "settled", settledAt: settledThread.createdAt }
-        : null,
+        : (threads.find((thread) => thread.id === ref.threadId) ?? null),
     );
     stack.defer(() => {
       vi.mocked(useNowMinute).mockReset();
@@ -660,7 +662,9 @@ describe("sidebar settle and advance", () => {
     vi.mocked(readEnvironmentServerConfigLoaded).mockReturnValue(true);
     let childShell = child;
     vi.mocked(readThreadShell).mockImplementation((ref) =>
-      scopedThreadKey(ref) === scopedThreadKey(childRef) ? childShell : null,
+      scopedThreadKey(ref) === scopedThreadKey(childRef)
+        ? childShell
+        : ([first, parent, next].find((thread) => thread.id === ref.threadId) ?? null),
     );
     const settle = vi.fn().mockImplementation(() => {
       childShell = { ...child, settledOverride: "settled", settledAt: child.createdAt };
@@ -708,6 +712,99 @@ describe("sidebar settle and advance", () => {
     });
     await vi.waitFor(() =>
       expect(router.state.location.pathname).toBe(`/${local.environmentId}/${next.id}`),
+    );
+  });
+  it.each([
+    { change: "deleted", apply: () => [] },
+    {
+      change: "settled",
+      apply: (thread: EnvironmentThreadShell) => [
+        { ...thread, settledOverride: "settled" as const, settledAt: thread.createdAt },
+      ],
+    },
+  ])("skips a next thread $change elsewhere while the settle was pending", async ({ apply }) => {
+    using stack = new DisposableStack();
+    const previousSettings = getClientSettings();
+    stack.defer(() => __setClientSettingsForTests(previousSettings));
+    __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, sidebarWorkingShelfEnabled: false });
+
+    const local = project("local-work");
+    const current = { ...threadShell(local.id, 0), activeOrderKey: "aa" };
+    const changed = { ...threadShell(local.id, 1), activeOrderKey: "ba" };
+    const remaining = { ...threadShell(local.id, 2), activeOrderKey: "ca" };
+    const currentRef = scopeThreadRef(current.environmentId, current.id);
+    stack.defer(() => ThreadUndo.invalidate("settle", scopedThreadKey(currentRef)));
+
+    let shells: ReadonlyArray<EnvironmentThreadShell> = [current, changed, remaining];
+    const shellListeners = new Set<() => void>();
+    vi.mocked(useProjects).mockReturnValue([local]);
+    vi.mocked(useQuietThreadShells).mockImplementation(() =>
+      useSyncExternalStore(
+        (listener) => {
+          shellListeners.add(listener);
+          return () => shellListeners.delete(listener);
+        },
+        () => shells,
+      ),
+    );
+    vi.mocked(useThreadRouteTarget).mockReset();
+    vi.mocked(readEnvironmentServerConfigLoaded).mockReturnValue(true);
+    let currentShell = current;
+    vi.mocked(readThreadShell).mockImplementation((ref) =>
+      scopedThreadKey(ref) === scopedThreadKey(currentRef)
+        ? currentShell
+        : (shells.find((thread) => thread.id === ref.threadId) ?? null),
+    );
+    const settled = Promise.withResolvers<void>();
+    const settle = vi.fn().mockImplementation(async () => {
+      await settled.promise;
+      currentShell = { ...current, settledOverride: "settled", settledAt: current.createdAt };
+      return AsyncResult.success(undefined);
+    });
+    vi.mocked(useOrchestrationCommand).mockReturnValue(settle);
+    stack.defer(() => {
+      vi.mocked(useProjects).mockReset();
+      vi.mocked(useQuietThreadShells).mockReset();
+      vi.mocked(readEnvironmentServerConfigLoaded).mockReset();
+      vi.mocked(readThreadShell).mockReset();
+      vi.mocked(useOrchestrationCommand).mockReset();
+    });
+
+    const root = createRootRoute({
+      component: () => (
+        <SidebarProvider>
+          <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+        </SidebarProvider>
+      ),
+    });
+    const router = createRouter({
+      routeTree: root.addChildren([
+        createRoute({ getParentRoute: () => root, path: "/" }),
+        createRoute({ getParentRoute: () => root, path: "/$environmentId/$threadId" }),
+      ]),
+      history: createMemoryHistory({ initialEntries: [`/${local.environmentId}/${current.id}`] }),
+      disableGlobalCatchBoundary: true,
+    });
+    await using screen = await render(<RouterProvider router={router} />, {
+      // The sidebar reads the thread params from this router.
+      router: false,
+    });
+    const row = (thread: EnvironmentThreadShell) =>
+      screen.container.querySelector(
+        `[data-sidebar-row="${scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id))}"]`,
+      );
+    expect(row(current)).toHaveAttribute("aria-current", "page");
+
+    await act(() => expect(settleAndAdvance(currentRef)).toBe(true));
+    expect(settle).toHaveBeenCalledOnce();
+    await act(() => {
+      shells = [current, ...apply(changed), remaining];
+      for (const listener of shellListeners) listener();
+    });
+    await act(() => settled.resolve());
+
+    await vi.waitFor(() =>
+      expect(router.state.location.pathname).toBe(`/${local.environmentId}/${remaining.id}`),
     );
   });
 });
@@ -980,6 +1077,80 @@ describe("sidebar settled pagination", () => {
     const loadedRows = screen.container.querySelectorAll("[data-thread-item]").length;
     await act(() => moreButton.click());
     expect(screen.container.querySelectorAll("[data-thread-item]")).toHaveLength(loadedRows);
+  });
+
+  it("retries a failed page without revealing another one", async () => {
+    // Threads below `loaded` are listed; a page past them fails while `failing` is set.
+    let loaded = 0;
+    let failing = false;
+    const originalShelf = vi.mocked(shelfHooks.useOlderSettledShelf).getMockImplementation()!;
+    using _shelf = vi.spyOn(shelfHooks, "useOlderSettledShelf").mockImplementation((input) => {
+      const [, setVersion] = useState(0);
+      if (!failing) loaded = Math.max(loaded, input.visibleCount);
+      return {
+        ...originalShelf(input),
+        isListed: (thread) => Number(thread.id.split("-")[1]) < loaded,
+        failed: input.visibleCount > loaded,
+        retry: () => {
+          if (input.visibleCount <= loaded) return;
+          failing = false;
+          setVersion((version) => version + 1);
+        },
+      };
+    });
+    const activeProject = project("active");
+    const threads = Array.from({ length: 70 }, (_, index) =>
+      makeThreadFixture({
+        environmentId: activeProject.environmentId,
+        projectId: activeProject.id,
+        id: ThreadId.make(`settled-${String(index).padStart(2, "0")}`),
+        title: `Settled thread ${index}`,
+        settledOverride: "settled",
+        settledAt: "2026-01-01T00:00:00.000Z",
+      }),
+    );
+    vi.mocked(useProjects).mockReturnValue([activeProject]);
+    vi.mocked(useQuietThreadShells).mockReturnValue(threads);
+    vi.mocked(useServerConfigs).mockReturnValue(
+      new Map([
+        [
+          activeProject.environmentId,
+          {
+            scratchWorkspaceRoot: null,
+            shellThreadFamilies: false,
+          } as unknown as EnvironmentServerConfig,
+        ],
+      ]),
+    );
+    await using screen = await render(
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+    );
+    const shelf = screen.container.querySelector<HTMLElement>(
+      '[data-sidebar-row="shelf:settled"]',
+    )!;
+    if (shelf.getAttribute("aria-expanded") === "false") await act(() => shelf.click());
+    const settledRows = () =>
+      screen.container.querySelectorAll(
+        '[data-sidebar-parent="shelf:settled"][data-sidebar-row]:not([data-sidebar-row="settled:more"])',
+      ).length;
+    const retryButton = screen.getByRole("button", {
+      name: "Could not load older threads. Retry",
+      exact: true,
+    });
+    const moreButton = screen.getByRole("button", { name: /^Show \d+ more$/ });
+
+    await expect.element(moreButton).toBeInTheDocument();
+    expect(settledRows()).toBe(10);
+
+    failing = true;
+    await act(() => (moreButton.element() as HTMLButtonElement).click());
+    await expect.element(retryButton).toBeInTheDocument();
+    expect(settledRows()).toBe(10);
+    await act(() => (retryButton.element() as HTMLButtonElement).click());
+    await expect.element(moreButton).toBeInTheDocument();
+    expect(settledRows()).toBe(35);
   });
 });
 

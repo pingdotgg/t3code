@@ -233,3 +233,43 @@ describe("claimPreviewRecording", () => {
       ),
   );
 });
+
+it.effect("preview_act click does not succeed after dropping its modifiers", () =>
+  Effect.gen(function* () {
+    const broker = yield* PreviewAutomationBroker.PreviewAutomationBroker;
+    const scope = yield* McpInvocationContext.McpInvocationContext;
+    const connected = yield* Deferred.make<void>();
+    const requests: PreviewAutomationRequest[] = [];
+    const events = yield* broker.connect({
+      clientId: "client-1",
+      environmentId: scope.environmentId,
+    });
+    yield* Stream.runForEach(events, (event) => {
+      if (event.type === "connected") return Deferred.succeed(connected, undefined);
+      requests.push(event.request);
+      return broker.respond({
+        clientId: "client-1",
+        connectionId: event.connectionId,
+        requestId: event.request.requestId,
+        ok: true,
+        result: {},
+      });
+    }).pipe(Effect.forkScoped);
+    yield* Deferred.await(connected);
+    const toolkit = yield* PreviewStandardToolkit.pipe(
+      Effect.provide(McpToolAccess.HandlersLayer.layer(layerStandard)),
+    );
+    const outcome = yield* toolkit
+      .handle("preview_act", { action: "click", selector: "#b", modifiers: ["Meta"] })
+      .pipe(Stream.unwrap, Stream.runCollect, Effect.exit);
+    const clicks = requests.filter(({ operation }) => operation === "click");
+    // Either the click carries Meta to the page, or the call is refused; never a silent plain click.
+    if (outcome._tag === "Success" && !outcome.value.at(-1)?.isFailure) {
+      expect(clicks.map(({ input }) => input)).toEqual([
+        expect.objectContaining({ modifiers: ["Meta"] }),
+      ]);
+    } else {
+      expect(clicks).toEqual([]);
+    }
+  }).pipe(withPreviewScope),
+);

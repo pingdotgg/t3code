@@ -116,6 +116,40 @@ describe("FileSaveCoordinator", () => {
     expect(persist).toHaveBeenLastCalledWith("latest");
   });
 
+  it.each([true, false])(
+    "retries the newest draft once when the editor closes after an older write settles (succeeded=%s)",
+    async (olderSucceeded) => {
+      vi.useFakeTimers();
+      const inFlight = Promise.withResolvers<AtomCommandResult<void, Error>>();
+      const persist = vi
+        .fn<(contents: string) => Promise<AtomCommandResult<void, Error>>>()
+        .mockReturnValueOnce(inFlight.promise)
+        .mockResolvedValueOnce(AsyncResult.failure(Cause.fail(new Error("write failed"))))
+        .mockResolvedValue(AsyncResult.success(undefined));
+      const onPendingChange = vi.fn();
+      const coordinator = new FileSaveCoordinator({
+        debounceMs: 500,
+        persist,
+        onPendingChange,
+        onConfirmed: vi.fn(),
+      });
+
+      coordinator.change("first");
+      await vi.advanceTimersByTimeAsync(500);
+      coordinator.change("latest");
+      coordinator.dispose();
+      inFlight.resolve(
+        olderSucceeded
+          ? AsyncResult.success(undefined)
+          : AsyncResult.failure(Cause.fail(new Error("write failed"))),
+      );
+      await vi.runAllTimersAsync();
+
+      expect(persist.mock.calls).toEqual([["first"], ["latest"], ["latest"]]);
+      expect(onPendingChange).toHaveBeenLastCalledWith(false);
+    },
+  );
+
   it("retries a failed write when the editor closes", async () => {
     vi.useFakeTimers();
     const persist = vi

@@ -272,3 +272,59 @@ it.layer(services, { excludeTestServices: true })("terminal startup retention", 
       }).pipe(Effect.provide(TestClock.layer())),
   );
 });
+
+it.layer(services, { excludeTestServices: true })("terminal startup cancellation", (it) => {
+  it.effect("closes only the shell a cancelled open started, not a queued reopen's", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3-terminal-cancel-" });
+      const spawning = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      yield* Effect.addFinalizer(() => Deferred.succeed(release, undefined));
+      const killed: boolean[] = [];
+      const manager = yield* makeWithOptions({
+        logsDir: path.join(cwd, "logs"),
+        shellResolver: () => "local-shell",
+        ptyAdapter: {
+          spawn: () =>
+            Effect.gen(function* () {
+              const index = killed.push(false) - 1;
+              if (index === 0) {
+                yield* Deferred.succeed(spawning, undefined);
+                yield* Deferred.await(release);
+              }
+              const process = fakePtyProcess();
+              return {
+                ...process,
+                kill: (signal) => {
+                  killed[index] = true;
+                  process.kill(signal);
+                },
+              } satisfies PtyProcess;
+            }),
+        },
+      }).pipe(Effect.provideService(SpawnExecutableResolution, (command) => command));
+      const input = { threadId: "first", terminalId: "setup-setup", cwd };
+
+      const cancelled = yield* manager
+        .open(input, { closeOnInterrupt: true })
+        .pipe(Effect.forkChild({ startImmediately: true }));
+      yield* Deferred.await(spawning);
+      const reopening = yield* manager
+        .open({ ...input, env: { TERMINAL_TEST: "changed" } })
+        .pipe(Effect.forkChild({ startImmediately: true }));
+      const interrupting = yield* Fiber.interrupt(cancelled).pipe(
+        Effect.forkChild({ startImmediately: true }),
+      );
+      yield* Deferred.succeed(release, undefined);
+      yield* Fiber.join(interrupting);
+
+      expect((yield* Fiber.join(reopening)).status).toBe("running");
+      expect(killed).toEqual([true, false]);
+      expect(
+        (yield* manager.listMetadata).map(({ terminalId, status }) => ({ terminalId, status })),
+      ).toEqual([{ terminalId: "setup-setup", status: "running" }]);
+    }).pipe(Effect.provide(TestClock.layer())),
+  );
+});

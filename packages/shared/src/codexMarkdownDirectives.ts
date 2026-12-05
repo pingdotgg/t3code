@@ -318,13 +318,14 @@ function collectDirectiveMatches(node: MarkdownAstNode, matches: DirectiveMatch[
 function renderDirectiveMatches(
   markdown: string,
   replacementFor: (match: DirectiveMatch) => string | undefined,
+  renderLabel = (label: string) => label,
 ): string {
   const matches: DirectiveMatch[] = [];
   collectDirectiveMatches(parseCodexMarkdown(markdown), matches, bomLength(markdown));
   let rendered = markdown;
   for (const match of matches.sort((left, right) => right.start - left.start)) {
     const replacement = match.labelRange
-      ? markdown.slice(...match.labelRange)
+      ? renderLabel(markdown.slice(...match.labelRange))
       : replacementFor(match);
     if (replacement !== undefined) {
       rendered = rendered.slice(0, match.start) + replacement + rendered.slice(match.end);
@@ -341,7 +342,11 @@ export function renderCodexInlineDirectivesAsMarkdown(markdown: string): string 
     return markdown;
   }
 
-  return renderDirectiveMatches(markdown, (match) => match.markdown);
+  return renderDirectiveMatches(
+    markdown,
+    (match) => match.markdown,
+    (label) => label.replace(/^( {0,3})#(?=#{0,5}(?:[ \t\r\n]|$))/, "$1\\#"),
+  );
 }
 
 export function renderCodexDirectivesForCopy(markdown: string): string {

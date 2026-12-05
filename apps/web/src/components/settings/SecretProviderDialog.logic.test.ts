@@ -48,4 +48,12 @@ describe("secretProviderFromDraft", () => {
       },
     });
   });
+
+  it("gives a name without Latin letters or digits its own id", () => {
+    const draft = { name: "Работа", account: "team.1password.com" };
+    const first = secretProviderFromDraft(draft, new Set(), { mode: "add" });
+    expect(Result.isSuccess(first) && first.success.id).toBe("one-password");
+    const second = secretProviderFromDraft(draft, new Set(["one-password"]), { mode: "add" });
+    expect(Result.isSuccess(second) && second.success.id).toBe("one-password-2");
+  });
 });

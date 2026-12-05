@@ -51,4 +51,23 @@ describe("forwardWheelToTimeline", () => {
     vi.advanceTimersByTime(200);
     expect(timeline.scrollTop).toBe(1000);
   });
+
+  it.each([
+    ["Shift-wheel", { deltaX: 0, deltaY: -80, shiftKey: true }],
+    ["mostly horizontal trackpad gesture", { deltaX: 120, deltaY: -8, shiftKey: false }],
+  ])("ignores %s without scrolling or canceling the event", (_label, init) => {
+    using timeline = mountTimeline();
+    using _timers = fakeTimers();
+    timeline.scrollTop = 200;
+    const forwarded = vi.fn();
+    timeline.addEventListener("wheel", forwarded);
+    const event = new WheelEvent("wheel", { cancelable: true, ...init });
+
+    forwardWheelToTimeline(event, timeline);
+    vi.advanceTimersByTime(200);
+
+    expect(event.defaultPrevented).toBe(false);
+    expect(forwarded).not.toHaveBeenCalled();
+    expect(timeline.scrollTop).toBe(200);
+  });
 });

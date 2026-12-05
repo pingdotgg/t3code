@@ -70,8 +70,9 @@ describe("command palette shortcuts", () => {
     expect(useCommandPaletteStore.getState().open).toBe(false);
   });
 
-  it("keep a child search open on a composing Escape", async () => {
+  it("ignore composing keydowns, keeping a child search open", async () => {
     setup();
+    using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
     await using screen = await render(
       <>
         <MountedPalette />
@@ -90,6 +91,8 @@ describe("command palette shortcuts", () => {
     for (const composition of [
       { key: "Escape", isComposing: true, keyCode: 27 },
       { key: "Escape", isComposing: false, keyCode: 229 },
+      { key: "k", ctrlKey: true, isComposing: true, keyCode: 75 },
+      { key: "k", ctrlKey: true, isComposing: false, keyCode: 229 },
     ]) {
       const event = new KeyboardEvent("keydown", {
         ...composition,

@@ -94,12 +94,14 @@ function makeProcess(options?: {
   readonly kill?: ChildProcessSpawner.ChildProcessHandle["kill"];
   readonly getOutputFd?: ChildProcessSpawner.ChildProcessHandle["getOutputFd"];
 }): ChildProcessSpawner.ChildProcessHandle {
+  const exitCode = options?.exitCode ?? Effect.succeed(ChildProcessSpawner.ExitCode(0));
   return ChildProcessSpawner.makeHandle({
     pid: ChildProcessSpawner.ProcessId(123),
     stdout: options?.stdout ?? Stream.empty,
     stderr: options?.stderr ?? Stream.empty,
     all: Stream.merge(options?.stdout ?? Stream.empty, options?.stderr ?? Stream.empty),
-    exitCode: options?.exitCode ?? Effect.succeed(ChildProcessSpawner.ExitCode(0)),
+    exitCode,
+    exitStatus: Effect.map(exitCode, (code) => ({ _tag: "Exited", code })),
     isRunning: Effect.succeed(false),
     kill: options?.kill ?? (() => Effect.void),
     stdin: Sink.drain,
@@ -364,11 +366,11 @@ describe("DesktopBackendManager", () => {
             spawnedCommand = command;
             if (command._tag === "StandardCommand") {
               const fd3 = command.options.additionalFds?.fd3;
-              if (fd3?.type === "input" && fd3.stream) {
+              if (typeof fd3 === "object" && fd3.type === "input" && fd3.stream) {
                 bootstrapJson = yield* fd3.stream.pipe(Stream.decodeText(), Stream.mkString);
               }
               const fd4 = command.options.additionalFds?.fd4;
-              if (fd4?.type === "input" && fd4.stream) {
+              if (typeof fd4 === "object" && fd4.type === "input" && fd4.stream) {
                 telemetryJson = yield* fd4.stream.pipe(Stream.decodeText(), Stream.mkString);
               }
             }
@@ -414,8 +416,8 @@ describe("DesktopBackendManager", () => {
       assert.equal(spawnedCommand.options.stderr, "pipe");
       assert.equal(spawnedCommand.options.killSignal, "SIGTERM");
       assert.isDefined(spawnedCommand.options.forceKillAfter);
-      assert.equal(spawnedCommand.options.additionalFds?.fd4?.type, "input");
-      assert.equal(spawnedCommand.options.additionalFds?.fd5?.type, "output");
+      assert.include(spawnedCommand.options.additionalFds?.fd4, { type: "input" });
+      assert.include(spawnedCommand.options.additionalFds?.fd5, { type: "output" });
       assert.equal(
         Duration.toMillis(Duration.fromInputUnsafe(spawnedCommand.options.forceKillAfter)),
         5_000,
@@ -445,7 +447,7 @@ describe("DesktopBackendManager", () => {
               return yield* Effect.die("Expected a standard local backend command");
             }
             const fd = command.options.additionalFds?.fd3;
-            if (fd?.type !== "input" || fd.stream === undefined) {
+            if (typeof fd !== "object" || fd.type !== "input" || fd.stream === undefined) {
               return yield* Effect.die("Expected a bootstrap stream on fd 3");
             }
             yield* fd.stream.pipe(

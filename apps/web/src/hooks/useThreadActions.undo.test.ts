@@ -60,7 +60,7 @@ vi.mock("../lib/announce", () => ({ announce: vi.fn(), cancelAnnouncement: vi.fn
 vi.mock("../lib/archivedThreadsState", () => ({ refreshArchivedThreadsForEnvironment: vi.fn() }));
 const threadShell = vi.hoisted(() => ({
   title: "Thread",
-  pinOrderKey: "a0",
+  pinOrderKey: "a0" as string | null,
   pinnedAt: null as string | null,
   activeOrderKey: null as string | null,
   unsettledAt: null as string | null,
@@ -71,10 +71,12 @@ const threadShell = vi.hoisted(() => ({
 }));
 // Archived rows have no loaded shell, so deleting one takes the unresolved path.
 const shellLoaded = vi.hoisted(() => ({ current: true }));
+const waitForThreadShell = vi.hoisted(() => vi.fn(async (_ref: unknown) => true));
 vi.mock("../state/entities", async (original) => ({
   ...(await original<typeof import("../state/entities")>()),
   readEnvironmentServerConfigLoaded: () => true,
   readThreadShell: () => (shellLoaded.current ? threadShell : null),
+  waitForThreadShell,
 }));
 vi.mock("../state/use-atom-command", () => ({
   useAtomCommand: (command: unknown) => {
@@ -123,6 +125,7 @@ beforeEach(() => {
   router.navigate.mockClear();
   router.state.location.href = "/";
   router.state.matches[0]!.params = {};
+  threadShell.pinOrderKey = "a0";
   threadShell.pinnedAt = null;
   threadShell.activeOrderKey = null;
   threadShell.unsettledAt = null;
@@ -187,6 +190,17 @@ describe("unpin Undo", () => {
     );
   });
 
+  it("restores a pin saved without an order key in its place instead of at the top", async () => {
+    threadShell.pinnedAt = "2026-01-01T00:00:00.000Z";
+    threadShell.pinOrderKey = null;
+    await useThreadActions().unpinThread(target);
+    await currentUndo()();
+    expect(commands.pin).toHaveBeenCalledExactlyOnceWith({
+      environmentId: target.environmentId,
+      input: { threadId: target.threadId },
+    });
+  });
+
   it("restores the pin without an already expired snooze", async () => {
     threadShell.pinnedAt = "2026-01-01T00:00:00.000Z";
     threadShell.snoozedUntil = "2000-01-01T09:00:00.000Z";
@@ -218,7 +232,10 @@ describe("unpin Undo", () => {
 });
 
 describe("archive Undo", () => {
-  it("unarchives and returns to the thread when archiving left it", async () => {
+  it.each([
+    { name: "returns to the thread when archiving left it", leaves: false },
+    { name: "stays where the user went while the thread was relisted", leaves: true },
+  ])("unarchives and $name", async ({ leaves }) => {
     const add = vi.spyOn(toastManager, "add").mockReturnValue("toast");
     router.state.matches[0]!.params = {
       environmentId: target.environmentId,
@@ -228,26 +245,42 @@ describe("archive Undo", () => {
     await actions.archiveThread(target);
     expect(useThreadUndoNotice.getState().notice).toMatchObject({ action: "Archived", count: 1 });
     expect(add).not.toHaveBeenCalled();
-    await currentUndo()();
+    // The unarchive reply arrives before the shell stream lists the thread again.
+    let listThread!: () => void;
+    waitForThreadShell.mockReturnValueOnce(
+      new Promise((resolve) => {
+        listThread = () => resolve(true);
+      }),
+    );
+    const undone = currentUndo()();
+    await vi.advanceTimersByTimeAsync(0);
     expect(commands.unarchive).toHaveBeenCalledExactlyOnceWith({
       environmentId: target.environmentId,
       input: { threadId: target.threadId },
     });
-    expect(router.navigate).toHaveBeenCalledWith(
-      expect.objectContaining({
-        to: "/$environmentId/$threadId",
-        params: { environmentId: target.environmentId, threadId: target.threadId },
-      }),
-    );
+    expect(router.navigate).not.toHaveBeenCalled();
+    if (leaves) router.state.location.href = "/settings";
+    listThread();
+    await undone;
+    if (leaves) {
+      expect(router.navigate).not.toHaveBeenCalled();
+    } else {
+      expect(router.navigate).toHaveBeenCalledWith(
+        expect.objectContaining({
+          to: "/$environmentId/$threadId",
+          params: { environmentId: target.environmentId, threadId: target.threadId },
+        }),
+      );
+    }
   });
 });
 
 describe("archive navigation", () => {
   it.each([
-    { destination: "/undo-env/thread", expected: "/draft/project" },
-    { destination: "/undo-env/other-thread", expected: "/undo-env/other-thread" },
-    { destination: "/settings", expected: "/settings" },
-  ])("ends at $expected after opening $destination while archiving", async (route) => {
+    { type: "REPLACE", destination: "/", expected: "/draft/project" },
+    { type: "PUSH", destination: "/undo-env/other-thread", expected: "/undo-env/other-thread" },
+    { type: "PUSH", destination: "/settings", expected: "/settings" },
+  ])("ends at $expected after a $type to $destination while archiving", async (route) => {
     router.state.location.href = "/undo-env/thread";
     router.state.matches[0]!.params = {
       environmentId: target.environmentId,
@@ -261,6 +294,7 @@ describe("archive navigation", () => {
     );
     const archived = useThreadActions().archiveThread(target);
     router.state.location.href = route.destination;
+    for (const listener of router.history.listeners) listener({ action: { type: route.type } });
     finishArchive();
     expect((await archived)._tag).toBe("Success");
     expect(useThreadUndoNotice.getState().notice).toMatchObject({ action: "Archived" });

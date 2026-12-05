@@ -30,6 +30,27 @@ describe("nativePullRequestMarkdown", () => {
     );
   });
 
+  it("ignores quoted HTML attributes that look like closing code tags", () => {
+    const text = 'See <code title="> </code>">#41</code> and #42.';
+    expect(nativePullRequestMarkdown(text, github, false).markdown).toBe(
+      'See <code title="> </code>">#41</code> and [#42](https://github.com/team/repo/issues/42).',
+    );
+  });
+
+  it("ignores quoted HTML attributes that look like opening code tags", () => {
+    const text = 'See <span title="<code>">example</span>, then #42.';
+    expect(nativePullRequestMarkdown(text, github, false).markdown).toBe(
+      'See <span title="<code>">example</span>, then [#42](https://github.com/team/repo/issues/42).',
+    );
+  });
+
+  it("does not carry HTML block protection into the next paragraph", () => {
+    const text = '<pre title="> <code>">#41</pre>\n\nSee #42.';
+    expect(nativePullRequestMarkdown(text, github, false).markdown).toBe(
+      '<pre title="> <code>">#41</pre>\n\nSee [#42](https://github.com/team/repo/issues/42).',
+    );
+  });
+
   it("leaves markdown unchanged for a host that links nothing", () => {
     const forgejo = changeRequestReferenceAutolinker({
       provider: "forgejo",

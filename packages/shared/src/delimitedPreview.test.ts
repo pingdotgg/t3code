@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vite-plus/test";
-import { filePreviewDelimiter, parseDelimitedPreview } from "./delimitedPreview.ts";
+import {
+  createCsvPreviewDetector,
+  filePreviewDelimiter,
+  parseDelimitedPreview,
+} from "./delimitedPreview.ts";
 
 describe("delimited file previews", () => {
   it("falls back to the file name under generic MIME types", () => {
@@ -58,10 +62,13 @@ describe("delimited file previews", () => {
     ]);
     expect(parseDelimitedPreview("a;b\tvalue", "\t").rows).toEqual([["a;b", "value"]]);
     expect(parseDelimitedPreview("\ufeff\r\n\r\nItem;Price\r\nBolt;3,5\r\n", ",").rows).toEqual([
-      [""],
-      [""],
       ["Item", "Price"],
       ["Bolt", "3,5"],
+    ]);
+    expect(parseDelimitedPreview("\n\nA\tB\n\n1\t2\n", "\t").rows).toEqual([
+      ["A", "B"],
+      [""],
+      ["1", "2"],
     ]);
   });
   it.each([
@@ -94,6 +101,31 @@ describe("delimited file previews", () => {
         inputComplete: false,
       }).rows[0],
     ).toEqual(["Name", " full;Role"]);
+  });
+  it("detects the delimiter immediately after a record-start closing quote", () => {
+    const sample = 'head;other,notes\r\n"first;value\r\nwith ""quotes""";last,more\r\n';
+    expect(parseDelimitedPreview(sample, ",")).toEqual({
+      rows: [
+        ["head", "other,notes"],
+        ['first;value\r\nwith "quotes"', "last,more"],
+      ],
+      truncated: false,
+    });
+
+    const splitAt = sample.indexOf(";last");
+    const detector = createCsvPreviewDetector();
+    expect(detector.push(sample.slice(0, splitAt))).toBeUndefined();
+    expect(detector.push(sample.slice(splitAt))).toBe(";");
+
+    const doubledQuoteSplit = createCsvPreviewDetector();
+    const quoteSplitAt = sample.indexOf('""quotes') + 1;
+    expect(doubledQuoteSplit.push(sample.slice(0, quoteSplitAt))).toBeUndefined();
+    expect(doubledQuoteSplit.push(sample.slice(quoteSplitAt))).toBe(";");
+
+    expect(parseDelimitedPreview('head,other;notes\nfoo;"bar";baz,qux\n', ",").rows).toEqual([
+      ["head", "other;notes"],
+      ['foo;"bar";baz', "qux"],
+    ]);
   });
   describe.each([",", "\t"] as const)("with delimiter %j", (delimiter) => {
     it("preserves a final quoted empty record without requiring a line ending", () => {
