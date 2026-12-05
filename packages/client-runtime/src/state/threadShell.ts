@@ -303,11 +303,11 @@ export function childThreadInputsTitle(
   );
 }
 
-// While a run streams, the server bumps the shell's timestamps, item counts and
-// latest message several times a second. Only the zero crossing of the counts
-// says anything (whether the thread has started). Once the run stops every
-// field counts again, so snooze wakes and failure times read the current value.
-function sameApartFromStreaming(
+// Quiet shells hold through recorded opens (which only rank search, read from live
+// shells) and, while a run streams, through timestamps, item counts and latest message.
+// Only the zero crossing of the counts says whether a running thread has started. Once
+// the run stops every other field counts again, so snooze wakes and failure times update.
+function sameQuietThreadShell(
   previous: EnvironmentThreadShell,
   next: EnvironmentThreadShell,
 ): boolean {
@@ -315,19 +315,22 @@ function sameApartFromStreaming(
     previous.environmentId !== next.environmentId ||
     previous.connectionPhase !== next.connectionPhase ||
     previous.pendingSubagentRequest !== next.pendingSubagentRequest ||
-    previous.remoteWorking !== next.remoteWorking ||
-    !threadRuntimeIsActive(next.runtime)
+    previous.remoteWorking !== next.remoteWorking
   ) {
     return false;
   }
   const before = previous.source;
   const after = next.source;
+  if (!threadRuntimeIsActive(next.runtime)) {
+    return sameData({ ...before, opens: after.opens }, after);
+  }
   return (
     before.itemCount > 0 === after.itemCount > 0 &&
     before.visibleItemCount > 0 === after.visibleItemCount > 0 &&
     sameData(
       {
         ...before,
+        opens: after.opens,
         updatedAt: after.updatedAt,
         itemCount: after.itemCount,
         visibleItemCount: after.visibleItemCount,
@@ -609,14 +612,13 @@ export function createEnvironmentThreadShellAtoms(input: {
     }).pipe(Atom.withLabel(`environment-thread-shell:${key}`));
   });
 
-  // Keeps the previous shell while only streaming ticks changed. During a run,
-  // its timestamps, item counts and latest message are as of the last kept
-  // change; anything that needs them current reads threadShellAtom.
+  // Keeps the previous shell while only recorded opens or (during a run) streaming
+  // ticks changed; anything that needs live opens or counts reads threadShellAtom.
   const quietThreadShellAtomFamily = Atom.family((key: string) => {
     let previous: EnvironmentThreadShell | null = null;
     return Atom.make((get) => {
       const next = get(threadShellAtomFamily(key));
-      if (previous !== null && next !== null && sameApartFromStreaming(previous, next)) {
+      if (previous !== null && next !== null && sameQuietThreadShell(previous, next)) {
         return previous;
       }
       previous = next;
@@ -943,14 +945,14 @@ export function createEnvironmentThreadShellAtoms(input: {
       next.length = 0;
       next.push(...listed);
     }
-    // A tick moves no row, so the row's previous shell sits at the same index.
+    // A tick or open moves no row, so the row's previous shell sits at the same index.
     for (const [index, shell] of next.entries()) {
       const held = previous[index];
       if (
         held !== undefined &&
         held !== shell &&
         held.id === shell.id &&
-        sameApartFromStreaming(held, shell)
+        sameQuietThreadShell(held, shell)
       ) {
         next[index] = held;
       }
