@@ -11,6 +11,7 @@ import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import {
   createProviderWorkspaceSnapshotRefreshAtomFamily,
   getProviderSkillsForSlashMenu,
+  getProviderSlashCommandsForSlashMenu,
   isProviderWorkspaceSnapshotScanning,
   resolveProviderSkillsForCwd,
   resolveProviderSlashCommandsForCwd,
@@ -56,6 +57,24 @@ describe("getProviderSkillsForSlashMenu", () => {
     ];
 
     expect(getProviderSkillsForSlashMenu(skills, true)).toEqual([enabledSkill]);
+  });
+});
+
+describe("getProviderSlashCommandsForSlashMenu", () => {
+  // Claude Code reports each user-invocable skill both as a skill and as a native command.
+  const skills = [
+    { name: "pstack:bro", path: "/plugins/pstack/skills/bro/SKILL.md", enabled: true },
+  ];
+  const slashCommands = [{ name: "pstack:bro", description: "(pstack) bro" }, { name: "compact" }];
+
+  it("hides a skill's same-named command when skills are hidden from the slash menu", () => {
+    const visibleSkills = getProviderSkillsForSlashMenu(skills, false);
+
+    expect(
+      getProviderSlashCommandsForSlashMenu(slashCommands, visibleSkills).map(
+        (command) => command.name,
+      ),
+    ).toEqual(["compact"]);
   });
 });
 
