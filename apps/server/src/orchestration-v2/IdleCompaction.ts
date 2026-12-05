@@ -3,9 +3,9 @@ import { derivePendingBackgroundWork } from "@t3tools/shared/orchestrationV2Pend
 import * as DateTime from "effect/DateTime";
 
 import {
-  DEFAULT_IDLE_COMPACTION_LEVELS,
+  DEFAULT_IDLE_COMPACTION_POLICY,
   idleCompactionStart,
-  type IdleCompactionLevels,
+  type IdleCompactionPolicy,
 } from "../fork/idleCompaction/idleCompactionLevels.ts";
 
 // Start this long before the cache expires: enough for the session to resume
@@ -42,7 +42,7 @@ export function idleCompactionWindow(
     contextTransfers,
   }: IdleCompactionRecords,
   nowMs: number,
-  levels: IdleCompactionLevels = DEFAULT_IDLE_COMPACTION_LEVELS,
+  policy: IdleCompactionPolicy = DEFAULT_IDLE_COMPACTION_POLICY,
   lastUserInputMs: number | null = null,
 ): {
   readonly runId: (typeof runs)[number]["id"];
@@ -91,25 +91,32 @@ export function idleCompactionWindow(
   const providerThread = providerThreads.find(
     (candidate) => candidate.id === thread.activeProviderThreadId,
   );
-  // The thread's current selection receives the /compact, so it must still be this Claude session.
+  // The thread's current selection receives the /compact, so it must still be this session.
   if (
-    providerThread?.driver !== "claudeAgent" ||
+    providerThread?.driver !== policy.driver ||
     providerThread.id !== latestRun.providerThreadId ||
     providerThread.providerInstanceId !== thread.providerInstanceId ||
     latestRun.providerInstanceId !== thread.providerInstanceId
   )
     return null;
-  const usages = providerTurns
-    .filter((turn) => turn.providerThreadId === providerThread.id && turn.tokenUsage !== undefined)
-    .map((turn) => turn.tokenUsage!)
-    .toSorted((left, right) => Date.parse(right.updatedAt) - Date.parse(left.updatedAt));
+  const usages =
+    policy.driver === "claudeAgent"
+      ? providerTurns
+          .filter(
+            (turn) => turn.providerThreadId === providerThread.id && turn.tokenUsage !== undefined,
+          )
+          .map((turn) => turn.tokenUsage!)
+          .toSorted((left, right) => Date.parse(right.updatedAt) - Date.parse(left.updatedAt))
+      : [];
   // A request served fully from cache creates no cache entry and reports no
   // TTL, but it still refreshes the cache. Treat it as unknown and skip.
   // Only the cache level is skipped. The idle level can still run.
   const expiresAt = usages[0]?.promptCacheExpiresAt;
   const endMs = expiresAt === undefined ? Number.NaN : Date.parse(expiresAt);
-  const start = idleCompactionStart(levels, {
+  const start = idleCompactionStart(policy, {
+    nowMs,
     usedTokens: usages[0]?.usedTokens ?? 0,
+    contextUsedTokens: providerThread.contextUsage?.usedTokens ?? 0,
     lastUserInputMs,
     beforeCacheExpiresMs: !Number.isFinite(endMs) || nowMs >= endMs ? null : endMs - LEAD_MS,
   });

@@ -1,4 +1,5 @@
 import {
+  AUTO_WINDOW_COMPACTION_ID_PREFIX,
   EnvironmentId,
   MessageId,
   type OrchestrationV2ProjectedTurnItem,
@@ -16,8 +17,8 @@ import { deriveMessagesTimelineRows } from "../components/chat/MessagesTimeline.
 import { deriveTimelineEntriesFromVisibleTurnItems } from "../session-logic";
 import { makeStreamingTimelineFixture } from "../test-fixtures";
 
-// The compaction's wire marker stays "beforeCacheExpires"; only its message id names the idle level.
-function whileIdleCompaction() {
+// The compaction's wire marker stays "beforeCacheExpires"; only its message id names the level.
+function forkCompaction(prefix: string) {
   const fixture = makeStreamingTimelineFixture();
   const [history0, history1, history2, liveUser, , liveAssistant] = fixture.visibleTurnItems;
   if (liveUser?.item.type !== "user_message" || liveAssistant?.item.type !== "assistant_message")
@@ -26,7 +27,7 @@ function whileIdleCompaction() {
     ...liveUser,
     item: {
       ...liveUser.item,
-      messageId: MessageId.make(`${WHILE_IDLE_COMPACTION_ID_PREFIX}thread:run`),
+      messageId: MessageId.make(`${prefix}thread:run`),
       text: "/compact",
       idleCompaction: "beforeCacheExpires",
     },
@@ -58,39 +59,57 @@ function whileIdleCompaction() {
   return { fixture, prompt, compaction, latestRun, entries };
 }
 
-describe("whileIdle compaction in the timeline", () => {
-  it("shows one live status, then a divider titled for the idle level", () => {
-    const { fixture, prompt, compaction, latestRun, entries } = whileIdleCompaction();
-    const liveRows = (live: OrchestrationV2ProjectedTurnItem[], completed = false) => {
-      const rows = deriveMessagesTimelineRows({
-        timelineEntries: entries(live),
-        isWorking: !completed,
-        runningRunId: fixture.runId,
-        latestRun: latestRun(completed),
-        activeTurnStartedAt: fixture.time(5),
-        turnDiffSummaries: [],
-        supportsConversationRollback: false,
-      });
-      return rows.slice(rows.findIndex((row) => row.id.includes("history-assistant")) + 1);
-    };
+describe("whileIdle and autoWindow compaction in the timeline", () => {
+  it.each([
+    {
+      name: "whileIdle",
+      prefix: WHILE_IDLE_COMPACTION_ID_PREFIX,
+      liveLabel: "Compacting while idle…",
+      doneTitle: "Context automatically compacted while idle",
+    },
+    {
+      name: "autoWindow",
+      prefix: AUTO_WINDOW_COMPACTION_ID_PREFIX,
+      liveLabel: "Auto-compacting context…",
+      doneTitle: "Context automatically compacted",
+    },
+  ])(
+    "shows one live status, then a divider titled for $name",
+    ({ prefix, liveLabel, doneTitle }) => {
+      const { fixture, prompt, compaction, latestRun, entries } = forkCompaction(prefix);
+      const liveRows = (live: OrchestrationV2ProjectedTurnItem[], completed = false) => {
+        const rows = deriveMessagesTimelineRows({
+          timelineEntries: entries(live),
+          isWorking: !completed,
+          runningRunId: fixture.runId,
+          latestRun: latestRun(completed),
+          activeTurnStartedAt: fixture.time(5),
+          turnDiffSummaries: [],
+          supportsConversationRollback: false,
+        });
+        return rows.slice(rows.findIndex((row) => row.id.includes("history-assistant")) + 1);
+      };
 
-    for (const live of [[prompt], [prompt, compaction(false)]]) {
-      expect(liveRows(live)).toMatchObject([
-        { kind: "context-compaction", active: true, label: "Compacting while idle…" },
+      for (const live of [[prompt], [prompt, compaction(false)]]) {
+        expect(liveRows(live)).toMatchObject([
+          { kind: "context-compaction", active: true, label: liveLabel },
+        ]);
+      }
+      expect(liveRows([prompt, compaction(true)], true)).toMatchObject([
+        {
+          kind: "context-compaction",
+          active: false,
+          title: doneTitle,
+          tokenCounts: { before: "899K", after: "19K" },
+        },
       ]);
-    }
-    expect(liveRows([prompt, compaction(true)], true)).toMatchObject([
-      {
-        kind: "context-compaction",
-        active: false,
-        title: "Context automatically compacted while idle",
-        tokenCounts: { before: "899K", after: "19K" },
-      },
-    ]);
-  });
+    },
+  );
 
   it("renders the idle level's live divider and finished token delta", async () => {
-    const { fixture, prompt, compaction, latestRun, entries } = whileIdleCompaction();
+    const { fixture, prompt, compaction, latestRun, entries } = forkCompaction(
+      WHILE_IDLE_COMPACTION_ID_PREFIX,
+    );
     const ui = (completed: boolean) => (
       <MessagesTimeline
         timelineEntries={entries([prompt, compaction(completed)])}

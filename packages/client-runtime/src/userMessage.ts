@@ -19,12 +19,18 @@ import { imageMimeType } from "@t3tools/shared/image";
 import { videoMimeType } from "@t3tools/shared/video";
 import { msg } from "gt-i18n";
 
-import { WHILE_IDLE_COMPACTING_LABEL, WHILE_IDLE_COMPACTION_TITLE } from "./fork/forkCopy.ts";
+import {
+  AUTO_WINDOW_COMPACTING_LABEL,
+  AUTO_WINDOW_COMPACTION_TITLE,
+  WHILE_IDLE_COMPACTING_LABEL,
+  WHILE_IDLE_COMPACTION_TITLE,
+} from "./fork/forkCopy.ts";
 
 /** The working row while T3 Code's own compaction runs. */
 export const IDLE_COMPACTING_LABELS = {
   beforeCacheExpires: msg("Compacting before the cache expires…"),
   whileIdle: WHILE_IDLE_COMPACTING_LABEL,
+  autoWindow: AUTO_WINDOW_COMPACTING_LABEL,
   onReturn: msg("Compacting…"),
 } satisfies Record<IdleCompactionLevel, string>;
 
@@ -32,6 +38,7 @@ export const IDLE_COMPACTING_LABELS = {
 export const IDLE_COMPACTION_TITLES = {
   beforeCacheExpires: msg("Auto-compacted before cache expiry"),
   whileIdle: WHILE_IDLE_COMPACTION_TITLE,
+  autoWindow: AUTO_WINDOW_COMPACTION_TITLE,
   onReturn: msg("Context compacted before sending"),
 } satisfies Record<IdleCompactionLevel, string>;
 

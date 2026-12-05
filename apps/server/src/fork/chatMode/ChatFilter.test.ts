@@ -1,5 +1,6 @@
 import { assert, describe, it } from "@effect/vitest";
 import {
+  AUTO_WINDOW_COMPACTION_ID_PREFIX,
   CHAT_THREAD_TAG,
   ChatAttachmentId,
   SILENT_TRIGGER_MESSAGE_ID_PREFIX,
@@ -137,6 +138,13 @@ describe("ChatFilter", () => {
     assert.isFalse(
       isChatVisibleMessage(
         baseMessage(`${WHILE_IDLE_COMPACTION_ID_PREFIX}1`, {
+          text: "/compact",
+        }),
+      ),
+    );
+    assert.isFalse(
+      isChatVisibleMessage(
+        baseMessage(`${AUTO_WINDOW_COMPACTION_ID_PREFIX}1`, {
           text: "/compact",
         }),
       ),
@@ -770,6 +778,14 @@ describe("ChatFilter", () => {
           {
             label: "while-idle prefix with attachment-free /compact is hidden",
             msg: baseMessage(`${WHILE_IDLE_COMPACTION_ID_PREFIX}real`, {
+              threadId: chatThreadId,
+              text: "  /COMPACT\u00a0",
+            }),
+            expectedVisible: false,
+          },
+          {
+            label: "auto-window prefix with attachment-free /compact is hidden",
+            msg: baseMessage(`${AUTO_WINDOW_COMPACTION_ID_PREFIX}real`, {
               threadId: chatThreadId,
               text: "  /COMPACT\u00a0",
             }),

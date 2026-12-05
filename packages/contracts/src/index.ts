@@ -29,9 +29,11 @@ export * from "./keybindings.ts";
 export * from "./server.ts";
 export * from "./settings.ts";
 export {
+  AUTO_WINDOW_COMPACTION_ID_PREFIX,
   COMPACT_WHEN_IDLE_DEFAULTS,
   COMPACT_WHEN_IDLE_MAX,
   type IdleCompactionLevel,
+  parseAntigravityAutoCompactWindow,
   parseCompactWhenIdleCount,
   WHILE_IDLE_COMPACTION_ID_PREFIX,
 } from "./fork/idleCompactionLevels.ts";
