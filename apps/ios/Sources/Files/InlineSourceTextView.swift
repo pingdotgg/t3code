@@ -85,7 +85,7 @@ final class InlineSourceTextView: UITextView {
         guard let first = closestPosition(to: CGPoint(x: textContainerInset.left, y: top)) else { return nil }
         return SourcePosition(selection: selectedRange, anchor: offset(from: beginningOfDocument, to: first),
                               distance: caretRect(for: first).minY - top,
-                              showsCaret: insertion.map { bounds.intersects($0) })
+                              showsCaret: insertion.map { followedInsertion == selectedRange || bounds.intersects($0) })
     }
 
     func restore(_ saved: SourcePosition) {

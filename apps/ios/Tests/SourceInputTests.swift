@@ -61,6 +61,10 @@ final class SourceInputTests: XCTestCase {
         editor.finishAutomaticScroll()
         XCTAssertEqual(editor.contentOffset.y, 450, accuracy: 1)
         editor.revealInsertionOnLayout()
+        // The recovery write can run before the first layout after a keystroke.
+        let pending = try XCTUnwrap(editor.sourcePosition)
+        XCTAssertEqual(pending.showsCaret, true)
+        editor.restore(pending)
         editor.layoutIfNeeded()
         XCTAssertTrue(editor.bounds.contains(caret()))
     }
