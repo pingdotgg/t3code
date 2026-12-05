@@ -145,6 +145,7 @@ const REMOTE_HEAD_REFRESH_INTERVAL = Duration.minutes(5);
 // Git's own `gc.autoPackLimit` default.
 const SMALL_PACK_MERGE_THRESHOLD = 50;
 const SMALL_PACK_MERGE_TIMEOUT = Duration.minutes(10);
+const SMALL_PACK_MERGE_INTERVAL = Duration.hours(1);
 const SMALL_PACK_MERGE_FAILURE_COOLDOWN = Duration.days(1);
 
 const STATUS_UPSTREAM_REFRESH_FAILURE_BASE_COOLDOWN = Duration.seconds(30);
@@ -2050,7 +2051,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
 
   // Every background download of 100 objects or more adds a pack, and T3 turns Git's automatic
   // maintenance off, so nothing else merges them. A geometric repack rewrites only the small
-  // packs, never the large one, and keeps every object. A failed one waits a day to retry.
+  // packs, never the large one, and keeps every object. Packs it can't merge (`.keep`, or files
+  // Windows won't delete) stay counted, so even a merge that succeeds waits before the next.
   const mergeSmallPacks = Effect.fn("GitVcsDriver.mergeSmallPacks")(
     function* (gitCommonDir: string, packCount: number) {
       if (packCount <= SMALL_PACK_MERGE_THRESHOLD) return;
@@ -2076,7 +2078,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         ],
         { timeoutMs: Duration.toMillis(SMALL_PACK_MERGE_TIMEOUT) },
       );
-      smallPackMergeRetryAt.delete(gitCommonDir);
+      smallPackMergeRetryAt.set(gitCommonDir, now + Duration.toMillis(SMALL_PACK_MERGE_INTERVAL));
     },
     (effect) =>
       effect.pipe(

@@ -4265,18 +4265,35 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         yield* git(cwd, ["remote", "add", "origin", remote]);
         yield* git(cwd, ["push", "-u", "origin", initialBranch]);
         const blobs: string[] = [];
-        for (let index = 0; index < 60; index++) {
-          const blob = yield* gitWithStdin(cwd, ["hash-object", "-w", "--stdin"], `${index}\n`);
-          yield* gitWithStdin(cwd, ["pack-objects", "-q", ".git/objects/pack/pack"], blob);
-          blobs.push(blob.trim());
-        }
+        const addSmallPacks = Effect.fnUntraced(function* () {
+          for (let index = 0; index < 60; index++) {
+            const blob = yield* gitWithStdin(
+              cwd,
+              ["hash-object", "-w", "--stdin"],
+              `${blobs.length}\n`,
+            );
+            yield* gitWithStdin(cwd, ["pack-objects", "-q", ".git/objects/pack/pack"], blob);
+            blobs.push(blob.trim());
+          }
+        });
         const packCount = git(cwd, ["count-objects", "-v"]).pipe(
           Effect.map((stdout) => Number(stdout.match(/^packs: (\d+)$/m)?.[1])),
         );
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        yield* addSmallPacks();
         assert.isAtLeast(yield* packCount, 60);
 
-        yield* (yield* GitVcsDriver.GitVcsDriver).statusDetailsRemote(cwd);
+        yield* driver.statusDetailsRemote(cwd);
+        assert.isAtMost(yield* packCount, 2);
 
+        // A repository whose packs can't all be merged must not repack on every poll.
+        yield* addSmallPacks();
+        yield* TestClock.adjust("1 minute");
+        yield* driver.statusDetailsRemote(cwd);
+        assert.isAtLeast(yield* packCount, 60);
+
+        yield* TestClock.adjust("1 hour");
+        yield* driver.statusDetailsRemote(cwd);
         assert.isAtMost(yield* packCount, 2);
         yield* gitWithStdin(cwd, ["cat-file", "--batch-check"], blobs.join("\n"));
       }),
