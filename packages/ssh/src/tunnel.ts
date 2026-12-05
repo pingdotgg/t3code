@@ -13,6 +13,7 @@ import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import * as NetService from "@t3tools/shared/Net";
 import { extractJsonObject, fromLenientJson } from "@t3tools/shared/schemaJson";
 import { satisfiesSemverRange } from "@t3tools/shared/semver";
+import { isSshAuthFailure } from "@t3tools/shared/sshAuthFailure";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -1279,6 +1280,9 @@ export const launchOrReuseRemoteServer = Effect.fn("ssh/tunnel.launchOrReuseRemo
         ? REMOTE_LAUNCH_TIMEOUT_MS
         : REMOTE_ARCHIVE_LAUNCH_TIMEOUT_MS,
       ...(input?.authSecret === undefined ? {} : { authSecret: input.authSecret }),
+      ...(input?.answeredPromptsPath === undefined
+        ? {}
+        : { answeredPromptsPath: input.answeredPromptsPath }),
       ...(input?.batchMode === undefined ? {} : { batchMode: input.batchMode }),
       ...(input?.interactiveAuth === undefined ? {} : { interactiveAuth: input.interactiveAuth }),
     });
@@ -1338,6 +1342,9 @@ export const issueRemotePairingToken = Effect.fn("ssh/tunnel.issueRemotePairingT
     stdin: buildRemotePairingScript(stateKey, runner),
     ...(isNodeScriptRunner(runner) ? {} : { timeoutMs: REMOTE_ARCHIVE_LAUNCH_TIMEOUT_MS }),
     ...(input?.authSecret === undefined ? {} : { authSecret: input.authSecret }),
+    ...(input?.answeredPromptsPath === undefined
+      ? {}
+      : { answeredPromptsPath: input.answeredPromptsPath }),
     ...(input?.batchMode === undefined ? {} : { batchMode: input.batchMode }),
     ...(input?.interactiveAuth === undefined ? {} : { interactiveAuth: input.interactiveAuth }),
   });
@@ -1390,6 +1397,9 @@ const stopRemoteServer = Effect.fn("ssh/tunnel.stopRemoteServer")(function* (
     remoteCommandArgs: ["sh", "-s"],
     stdin: buildRemoteStopScript(stateKey, validLauncherId(launcherId)),
     ...(input?.authSecret === undefined ? {} : { authSecret: input.authSecret }),
+    ...(input?.answeredPromptsPath === undefined
+      ? {}
+      : { answeredPromptsPath: input.answeredPromptsPath }),
     ...(input?.batchMode === undefined ? {} : { batchMode: input.batchMode }),
     ...(input?.interactiveAuth === undefined ? {} : { interactiveAuth: input.interactiveAuth }),
   });
@@ -1412,6 +1422,9 @@ const readRemoteServerLogTail = Effect.fn("ssh/tunnel.readRemoteServerLogTail")(
     stdin: buildRemoteLogTailScript(yield* remoteStateKey(target)),
     timeoutMs: 10_000,
     ...(input?.authSecret === undefined ? {} : { authSecret: input.authSecret }),
+    ...(input?.answeredPromptsPath === undefined
+      ? {}
+      : { answeredPromptsPath: input.answeredPromptsPath }),
     ...(input?.batchMode === undefined ? {} : { batchMode: input.batchMode }),
     ...(input?.interactiveAuth === undefined ? {} : { interactiveAuth: input.interactiveAuth }),
   });
@@ -1544,6 +1557,9 @@ const startSshTunnel = Effect.fn("ssh/tunnel.startSshTunnel")(function* (input: 
     ...(input.authOptions.authSecret === undefined
       ? {}
       : { authSecret: input.authOptions.authSecret }),
+    ...(input.authOptions.answeredPromptsPath === undefined
+      ? {}
+      : { answeredPromptsPath: input.authOptions.answeredPromptsPath }),
     ...(input.authOptions.interactiveAuth === undefined
       ? {}
       : { interactiveAuth: input.authOptions.interactiveAuth }),
@@ -1765,7 +1781,11 @@ const startSshTunnel = Effect.fn("ssh/tunnel.startSshTunnel")(function* (input: 
           net.canListenOnHost(input.localPort, "127.0.0.1"),
         );
         const remoteLogTailExit = yield* Effect.exit(
-          readRemoteServerLogTail(input.resolvedTarget, input.authOptions),
+          // The response that just signed in may be a one-time code; never send it again here.
+          readRemoteServerLogTail(input.resolvedTarget, {
+            batchMode: "yes",
+            interactiveAuth: false,
+          }),
         );
         const processRunning = Exit.isSuccess(processRunningExit) ? processRunningExit.value : null;
         const localPortAvailable = Exit.isSuccess(localPortAvailableExit)
@@ -1933,13 +1953,42 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
     return password;
   });
 
+  // The prompt takes a password or a one-time code, and only what ssh then asks for tells them
+  // apart. A response typed for this attempt is kept for later connections only once it has
+  // answered nothing but password prompts.
+  const runWithTypedSecret = Effect.fn("ssh/tunnel.runWithTypedSecret")(function* <T>(
+    input: SshAuthOperationInput<T>,
+    authSecret: string,
+  ): Effect.fn.Return<T, SshEnvironmentEffectError, SshEnvironmentEffectContext | Scope.Scope> {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const answeredPromptsPath = yield* fileSystem
+      .makeTempFileScoped({ prefix: "t3code-ssh-prompts-" })
+      .pipe(Effect.orElseSucceed(() => undefined));
+    const result = yield* input.operation({
+      authSecret,
+      batchMode: "no",
+      interactiveAuth: true,
+      ...(answeredPromptsPath === undefined ? {} : { answeredPromptsPath }),
+    });
+    const answeredPrompts =
+      answeredPromptsPath === undefined
+        ? ""
+        : yield* fileSystem
+            .readFileString(answeredPromptsPath)
+            .pipe(Effect.orElseSucceed(() => ""));
+    if (SshAuth.answeredOnlyReusableSecretPrompts(answeredPrompts)) {
+      authSecrets.set(input.key, authSecret);
+    }
+    return result;
+  }, Effect.scoped);
+
   const handleSshAuthFailure = Effect.fn("ssh/tunnel.runWithSshAuthAttempt.handleFailure")(
     function* <T>(
       input: SshAuthAttemptInput<T> & {
         readonly error: SshEnvironmentEffectError;
       },
     ): Effect.fn.Return<T, SshEnvironmentEffectError, SshEnvironmentEffectContext> {
-      if (!SshAuth.isSshAuthFailure(input.error)) {
+      if (!isSshAuthFailure(input.error)) {
         return yield* input.error;
       }
 
@@ -1962,7 +2011,6 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
 
       const nextPromptCount = input.promptCount + 1;
       const nextAuthSecret = yield* promptForPassword(input.target, nextPromptCount);
-      authSecrets.set(input.key, nextAuthSecret);
       return yield* runWithSshAuthAttempt({
         ...input,
         promptCount: nextPromptCount,
@@ -1975,21 +2023,17 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
     input: SshAuthAttemptInput<T>,
   ): Effect.fn.Return<T, SshEnvironmentEffectError, SshEnvironmentEffectContext> {
     const promptService = yield* SshAuth.SshPasswordPrompt;
-    const authOptions =
-      input.authSecret === null
-        ? {
-            batchMode: promptService.isAvailable ? ("yes" as const) : ("no" as const),
+    const { authSecret } = input;
+    const attempt =
+      authSecret === null
+        ? input.operation({
+            batchMode: promptService.isAvailable ? "yes" : "no",
             interactiveAuth: !promptService.isAvailable,
-          }
-        : {
-            authSecret: input.authSecret,
-            batchMode: "no" as const,
-            interactiveAuth: true,
-          };
-
-    return yield* input
-      .operation(authOptions)
-      .pipe(Effect.catch((error) => handleSshAuthFailure({ ...input, error })));
+          })
+        : input.promptCount === 0
+          ? input.operation({ authSecret, batchMode: "no", interactiveAuth: true })
+          : runWithTypedSecret(input, authSecret);
+    return yield* attempt.pipe(Effect.catch((error) => handleSshAuthFailure({ ...input, error })));
   });
 
   const runWithSshAuth = Effect.fn("ssh/tunnel.runWithSshAuth")(function* <T>(
@@ -2056,7 +2100,7 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
         // A fresh login cannot answer a second factor such as Duo, but the user's signed-in
         // ControlMaster already has. Without one, the auth failure goes on to the password prompt.
         return start(null).pipe(
-          Effect.catchIf(SshAuth.isSshAuthFailure, (error) =>
+          Effect.catchIf(isSshAuthFailure, (error) =>
             findLiveControlPath(input.resolvedTarget).pipe(
               Effect.flatMap((controlPath) =>
                 controlPath === null ? Effect.fail(error) : start(controlPath),
