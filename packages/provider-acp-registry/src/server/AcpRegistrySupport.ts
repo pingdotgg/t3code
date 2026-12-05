@@ -1670,7 +1670,20 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
         ]))
       )
         continue;
+      const bin = path.join(prefix, "bin");
+      const commands = yield* fileSystem
+        .readDirectory(bin)
+        .pipe(Effect.orElseSucceed((): Array<string> => []));
       yield* fileSystem.remove(prefix, { recursive: true, force: true });
+      // Shells spawned by older T3 builds keep this bin on PATH; forward it to the current version.
+      yield* fileSystem.makeDirectory(bin, { recursive: true });
+      const stableBin = npmTerminalBinDirectory(path, path.dirname(realParent), agent.id);
+      for (const command of commands) {
+        yield* fileSystem.symlink(
+          path.relative(bin, path.join(stableBin, command)),
+          path.join(bin, command),
+        );
+      }
     }
   });
 
@@ -1721,6 +1734,27 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
           }),
       ),
     );
+    if (
+      distribution === "npx" &&
+      supportsNpmRetention &&
+      !(yield* fileSystem
+        .exists(path.join(packageRoot, "lib"))
+        .pipe(Effect.orElseSucceed(() => false)))
+    ) {
+      // A pruned version keeps only forwarding links, which npm refuses to overwrite.
+      yield* fileSystem
+        .remove(path.join(packageRoot, "bin"), { recursive: true, force: true })
+        .pipe(
+          Effect.mapError(
+            (cause) =>
+              new AcpRegistryError({
+                reason: "install_failed",
+                detail: `Could not reset the managed install directory for ${agent.id}.`,
+                cause,
+              }),
+          ),
+        );
+    }
     const packageEnvironment =
       distribution === "npx"
         ? { ...withoutNpmPrefix(environment, platform), npm_config_prefix: packageRoot }

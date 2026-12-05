@@ -702,6 +702,7 @@ describe("AcpRegistrySupport", () => {
           });
         });
       const prefix = (version: string) => path.join(toolsDir, "example-agent", version, "npm");
+      const packageAt = (version: string) => path.join(prefix(version), "lib");
       yield* install("1.2.3").pipe(Effect.scoped);
       const [terminalPath] = yield* AcpRegistrySupport.acpRegistryManagedBinaryDirectories({
         cacheDir,
@@ -767,13 +768,20 @@ describe("AcpRegistrySupport", () => {
 
       const failed = yield* install("1.2.5", true).pipe(Effect.flip);
       expect(failed.reason).toBe("install_failed");
-      expect(yield* fs.exists(prefix("1.2.3"))).toBe(true);
-      expect(yield* fs.exists(prefix("1.2.4"))).toBe(true);
+      expect(yield* fs.exists(packageAt("1.2.3"))).toBe(true);
+      expect(yield* fs.exists(packageAt("1.2.4"))).toBe(true);
 
       const selected = yield* install("1.2.5");
       expect(selected.spawn.command).toBe(path.join(prefix("1.2.5"), "bin", "example-agent"));
-      expect(yield* fs.exists(prefix("1.2.4"))).toBe(true);
-      expect(yield* fs.exists(prefix("1.2.3"))).toBe(false);
+      expect(yield* fs.exists(packageAt("1.2.4"))).toBe(true);
+      expect(yield* fs.exists(packageAt("1.2.3"))).toBe(false);
+      // A shell from an older T3 build has the pruned version's bin directory on PATH.
+      const legacyTerminal = yield* spawner.spawn(
+        ChildProcess.make("/bin/sh", ["-c", "example-agent"], {
+          env: { PATH: `${path.join(prefix("1.2.3"), "bin")}:/usr/bin:/bin` },
+        }),
+      );
+      expect(Number(yield* legacyTerminal.exitCode)).toBe(0);
       expect(yield* fs.realPath(terminalCommand)).toBe(yield* fs.realPath(selected.spawn.command));
       const otherCatalog = yield* AcpRegistrySupport.makeAcpRegistryCatalog({
         cacheDir,
@@ -789,7 +797,7 @@ describe("AcpRegistrySupport", () => {
         const older = yield* otherCatalog.resolve(settings(), cacheDir, toolchain.environment);
         expect(older.agent?.version).toBe("1.2.4");
         yield* install("1.2.6").pipe(Effect.scoped);
-        expect(yield* fs.exists(prefix("1.2.4"))).toBe(true);
+        expect(yield* fs.exists(packageAt("1.2.4"))).toBe(true);
       }).pipe(Effect.scoped);
 
       yield* Effect.gen(function* () {
@@ -806,13 +814,13 @@ describe("AcpRegistrySupport", () => {
           (child) => child.kill().pipe(Effect.ignore),
         );
         yield* install("1.2.7").pipe(Effect.scoped);
-        expect(yield* fs.exists(prefix("1.2.4"))).toBe(true);
+        expect(yield* fs.exists(packageAt("1.2.4"))).toBe(true);
       }).pipe(Effect.scoped);
 
       yield* install("1.2.8").pipe(Effect.scoped);
-      expect(yield* fs.exists(prefix("1.2.4"))).toBe(false);
-      expect(yield* fs.exists(prefix("1.2.5"))).toBe(true); // Still leased by selected.
-      expect(yield* fs.exists(prefix("1.2.7"))).toBe(true); // Rollback.
+      expect(yield* fs.exists(packageAt("1.2.4"))).toBe(false);
+      expect(yield* fs.exists(packageAt("1.2.5"))).toBe(true); // Still leased by selected.
+      expect(yield* fs.exists(packageAt("1.2.7"))).toBe(true); // Rollback.
       expect(yield* fs.exists(sibling)).toBe(true); // Binary distribution is separate.
       yield* Effect.gen(function* () {
         // A terminal launch runs through the stable link, which may point at any version.
@@ -829,11 +837,16 @@ describe("AcpRegistrySupport", () => {
         );
         // A partial install with a valid manifest but unusable bin cannot displace the rollback.
         yield* install("1.2.9").pipe(Effect.scoped);
-        expect(yield* fs.exists(prefix("1.2.7"))).toBe(true);
+        expect(yield* fs.exists(packageAt("1.2.7"))).toBe(true);
       }).pipe(Effect.scoped);
       yield* fs.chmod(path.join(prefix("1.2.9"), "bin", "example-agent"), 0o644);
       yield* install("1.2.10").pipe(Effect.scoped);
-      expect(yield* fs.exists(prefix("1.2.8"))).toBe(true);
+      expect(yield* fs.exists(packageAt("1.2.8"))).toBe(true);
+      // Reinstalling a pruned version replaces its forwarding links instead of writing through them.
+      yield* install("1.2.3").pipe(Effect.scoped);
+      const reinstalled = path.join(prefix("1.2.3"), "bin", "example-agent");
+      expect((yield* fs.stat(reinstalled)).type).toBe("File");
+      yield* fs.readLink(reinstalled).pipe(Effect.flip); // Not a forwarding link.
     }).pipe(
       Effect.scoped,
       Effect.provide(
