@@ -3,9 +3,11 @@
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Config from "effect/Config";
+import * as ConfigProvider from "effect/ConfigProvider";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
@@ -17,6 +19,7 @@ import { makeHaloAsc, type HaloBuild } from "./halo-testflight-asc.ts";
 import { archiveHaloNative, prepareHaloNative } from "./halo-testflight-native.ts";
 import { readHaloUploadId, uploadHaloArchive, verifyHaloArchive } from "./halo-testflight.ts";
 import { acquireDevRunnerLock } from "./lib/dev-runner-lock.ts";
+import { loadRepoEnv } from "./lib/public-config.ts";
 
 class HaloReleaseError extends Schema.TaggedError<
   HaloReleaseError,
@@ -774,9 +777,19 @@ const release = Command.make(
   }, Effect.scoped),
 );
 
+const AscKeys = ["HALO_ASC_KEY_PATH", "HALO_ASC_KEY_ID", "HALO_ASC_ISSUER_ID"] as const;
+
 if (import.meta.main) {
+  // The shell wins; otherwise read the App Store Connect key from the git-ignored repo .env files.
+  const repoEnv = loadRepoEnv({ baseEnv: {} });
+  const ascFallback = Object.fromEntries(AscKeys.map((key) => [key, repoEnv[key]]));
   Command.run(release, { version: "0.0.0" }).pipe(
-    Effect.provide(NodeServices.layer),
+    Effect.provide(
+      Layer.mergeAll(
+        NodeServices.layer,
+        ConfigProvider.layerAdd(ConfigProvider.fromEnvRecord(ascFallback)),
+      ),
+    ),
     NodeRuntime.runMain,
   );
 }

@@ -145,7 +145,7 @@ the app and widget bundles.
 Run the Halo release CLI from `apps/mobile` on the Mac that has the Columbus Labs
 distribution certificate and the Halo app, widget, and sharing provisioning profiles.
 Set `HALO_ASC_KEY_PATH`, `HALO_ASC_KEY_ID`, and `HALO_ASC_ISSUER_ID` for App Store
-Connect. The CLI checks the Halo app and internal group before selecting a build number.
+Connect, in the shell or the git-ignored repo-root `.env.local`. The CLI checks the Halo app and internal group before selecting a build number.
 
 ```bash
 vp run testflight:release --app-version 3.0.0 --compare-only
