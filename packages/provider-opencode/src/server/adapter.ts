@@ -784,14 +784,27 @@ function permissionRuleEquals(
 }
 
 /**
- * Separates the parent rules T3 writes into a child from the child's own rules. No tool has this
- * permission name, so it never decides a request; it lets a restarted server drop stale parent rules.
+ * Separates the parent rules T3 writes into a child from the child's own rules, so a restarted
+ * server can drop stale parent rules. OpenCode names tools with `[A-Za-z0-9_-]` only, so no tool
+ * has this permission, and an `ask` is neither forwarded to grandchildren nor an allow config adds.
  */
 const OPENCODE_CHILD_RULES_MARKER = {
-  permission: "t3code_child_rules",
+  permission: "t3code/child-rules",
   pattern: "*",
-  action: "allow",
+  action: "ask",
 } as const;
+
+/** The denies T3 writes for any policy below full access; in a child they came from its parent. */
+const OPENCODE_POLICY_DENIES: PermissionRuleset = [
+  { permission: "*", pattern: "*", action: "deny" },
+  ...OPENCODE_RESTRICTED_PERMISSIONS.map((permission) => ({
+    permission,
+    pattern: "*",
+    action: "deny" as const,
+  })),
+  { permission: "read", pattern: "*.env", action: "deny" },
+  { permission: "read", pattern: "*.env.*", action: "deny" },
+];
 
 /**
  * Children inherit only deny/external-directory rules; restore parent policy while retaining agent restrictions.
@@ -1647,9 +1660,16 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
             );
             const nativeChildSession = unwrapData("session.get", childSessionResponse);
             const parentRules = yield* parentPermissionRules(state, turn.runtimePolicy);
+            const knownChild = threads.get(childSessionId);
+            const resumedChild = knownChild?.parentSubagent == null ? undefined : knownChild;
+            const resumingUnknownChild =
+              resumedChild === undefined && recordString(input, "task_id") === childSessionId;
+            // A child T3 wrote before the marker existed holds parent rules T3 no longer knows.
             const childPermission = openCodeChildPermissionRules(
               parentRules,
               nativeChildSession.permission ?? [],
+              resumedChild?.inheritedPermission ??
+                (resumingUnknownChild ? OPENCODE_POLICY_DENIES : []),
             );
             yield* sdkCall(
               "session.update",
@@ -1661,11 +1681,9 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
                 }),
             );
             // A Task call with task_id resumes the child, whose earlier turns already hold ordinals.
-            const knownChild = threads.get(childSessionId);
-            const resumedChild = knownChild?.parentSubagent == null ? undefined : knownChild;
             const nextChildTurnOrdinal =
               resumedChild === undefined
-                ? recordString(input, "task_id") === childSessionId
+                ? resumingUnknownChild
                   ? null
                   : 1
                 : resumedChild.nextChildTurnOrdinal;
