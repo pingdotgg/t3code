@@ -1,6 +1,7 @@
 import { assert, it } from "@effect/vitest";
 import {
   type McpServerConfig,
+  type ResolvedMcpServer,
   ProjectId,
   McpServerName,
   ProviderInstanceId,
@@ -252,7 +253,10 @@ const toolsHarness = (
   } = {},
 ) => {
   // `old` is switched off in settings but still holds T3's sign-in.
-  const signedIn = new Set<string>(["old"]);
+  // Grants by server name and configured client, as the real store matches them.
+  const grantOf = (server: ResolvedMcpServer) =>
+    `${server.name}\n${server.transport.type === "http" ? (server.transport.oauth?.clientId ?? "") : ""}`;
+  const signedIn = new Set<string>(["old\n"]);
   const calls = { serverChanged: [] as Array<string>, notices: [] as Array<string> };
   const layer = McpSignIn.layer.pipe(
     Layer.provide(
@@ -274,13 +278,13 @@ const toolsHarness = (
           Effect.succeed(
             server.name === "docs" || server.name === "old"
               ? undefined
-              : signedIn.has(server.name)
+              : signedIn.has(grantOf(server))
                 ? ("signedIn" as const)
                 : ("signedOut" as const),
           ),
-        holdsToken: (server) => Effect.succeed(signedIn.has(server.name)),
+        holdsToken: (server) => Effect.succeed(signedIn.has(grantOf(server))),
         start: () => Effect.succeed({ authorizationUrl: "https://logs.example/authorize" }),
-        complete: (server) => Effect.sync(() => void signedIn.add(server.name)),
+        complete: (server) => Effect.sync(() => void signedIn.add(grantOf(server))),
         signOut: (server) =>
           options.signOutFails
             ? Effect.fail(
@@ -289,7 +293,7 @@ const toolsHarness = (
                   detail: `Couldn't sign out of ${server.name}.`,
                 }),
               )
-            : Effect.sync(() => void signedIn.delete(server.name)),
+            : Effect.sync(() => void signedIn.delete(grantOf(server))),
       }),
     ),
     Layer.provide(
@@ -565,5 +569,33 @@ it.effect("keeps the sign-in when a server's address is saved as the variable na
       const listed = (yield* service.gatewayServers).servers.find((s) => s.name === "named");
       assert.strictEqual(listed?.signIn, "signed-in");
     }).pipe(Effect.provideService(HostProcess.Environment, { T3_TEST_NAMED_URL: url }));
+  }),
+);
+
+it.effect("signs out a grant a project's server at the same address can't use", () =>
+  Effect.gen(function* () {
+    const url = "https://shared.example/mcp";
+    const shared = { enabled: true, transport: { type: "http" as const, url, headers: [] } };
+    const service = yield* toolsHarness(true, {
+      extraServers: { shared },
+      projectSettingsOverrides: {
+        [ProjectId.make("project-a")]: {
+          mcpServers: {
+            // Its own registered client: the environment's automatic grant isn't its to use.
+            shared: {
+              enabled: true,
+              transport: { ...shared.transport, oauth: { clientId: "project-client" } },
+            },
+          },
+        },
+      },
+    }).signIn;
+    const name = McpServerName.make("shared");
+    yield* service.gatewaySignInStart({ server: name });
+    yield* service.gatewaySignInComplete({ server: name, callbackUrl });
+    yield* service.saveServer({ threadId: undefined, name, config: null });
+    yield* service.saveServer({ threadId: undefined, name, config: shared });
+    const listed = (yield* service.gatewayServers).servers.find((s) => s.name === "shared");
+    assert.strictEqual(listed?.signIn, "signed-out");
   }),
 );
