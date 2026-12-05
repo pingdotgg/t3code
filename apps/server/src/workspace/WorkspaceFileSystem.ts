@@ -1,4 +1,5 @@
 // @effect-diagnostics nodeBuiltinImport:off
+import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 
@@ -8,6 +9,7 @@ import type {
   FilesystemGetMetadataResult,
   ProjectReadFileInput,
   ProjectReadFileResult,
+  ProjectReadFileWireResult,
   ProjectWriteFileInput,
   ProjectWriteFileResult,
 } from "@t3tools/contracts";
@@ -30,6 +32,38 @@ import { fileHeaderMimeType } from "./fileHeaderMimeType.ts";
 import { toHostDrivePath } from "./hostDrivePath.ts";
 
 const PROJECT_READ_FILE_MAX_BYTES = 1024 * 1024;
+const PROJECT_READ_FILE_MIN_REVISION_BYTES = 4096;
+
+/**
+ * Computes an exact revision digest for complete text reads at or above 4 KiB when the client
+ * opts in via `ifRevision`, returning a short unchanged reply only on an exact match.
+ */
+export function toProjectReadFileWireResult(
+  result: ProjectReadFileResult,
+  ifRevision: ProjectReadFileInput["ifRevision"],
+): ProjectReadFileWireResult {
+  if (
+    ifRevision === undefined ||
+    result.truncated ||
+    result.exists === false ||
+    result.byteLength < PROJECT_READ_FILE_MIN_REVISION_BYTES
+  ) {
+    return result;
+  }
+  const revision = NodeCrypto.createHash("sha256")
+    .update(
+      JSON.stringify([
+        result.relativePath,
+        result.byteLength,
+        result.truncated,
+        result.exists ?? true,
+        result.readOnly ?? false,
+        result.contents,
+      ]),
+    )
+    .digest("hex");
+  return ifRevision === revision ? { unchanged: true, revision } : { ...result, revision };
+}
 
 // NTFS reaches .git through trailing dots/spaces, stream suffixes and GIT~1; compare uppercased names.
 const isGitMetadataName = (segment: string) => {

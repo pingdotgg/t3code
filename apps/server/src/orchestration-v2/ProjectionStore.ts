@@ -171,6 +171,7 @@ export class ProjectionStoreThreadNotFoundError extends Schema.TaggedError<Proje
   "ProjectionStoreThreadNotFoundError",
   {
     threadId: ThreadId,
+    confirmedDeleted: Schema.optional(Schema.Literal(true)),
   },
 ) {
   override get message(): string {
@@ -7507,7 +7508,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             const projection = yield* getThreadProjection(threadId);
             // Deletion keeps the rows for surviving forks; a client reads the thread as gone.
             if (projection.thread.deletedAt !== null)
-              return yield* new ProjectionStoreThreadNotFoundError({ threadId });
+              return yield* new ProjectionStoreThreadNotFoundError({
+                threadId,
+                confirmedDeleted: true,
+              });
             const rows = yield* sql<{ readonly snapshot_sequence: number | null }>`
             SELECT MAX(sequence) AS snapshot_sequence
             FROM orchestration_events
@@ -8905,7 +8909,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               ...(historyAnchor === undefined ? {} : { historyAnchor }),
             });
             if (projection.thread.deletedAt !== null)
-              return yield* new ProjectionStoreThreadNotFoundError({ threadId });
+              return yield* new ProjectionStoreThreadNotFoundError({
+                threadId,
+                confirmedDeleted: true,
+              });
             // Pending requests outlive their turn's window; clients read their prompt from the card.
             const retainedIds = new Set(projection.turnItems.map((item) => item.id));
             const pendingCards = (yield* decodeRows(

@@ -23,7 +23,10 @@ import { AsyncResult, Atom } from "effect/reactivity";
 
 import { isConnectedWithConfig } from "../components/settings/scopedSettings";
 import { environmentCatalog } from "../connection/catalog";
-import { connectionAtomRuntime } from "../connection/runtime";
+import {
+  connectionAtomRuntime,
+  WEB_SERVER_CONFIG_SUBSCRIPTION_OPTIONS,
+} from "../connection/runtime";
 import { environmentAtomList } from "./environmentAtomList";
 import { primaryEnvironmentIdAtom, localEnvironmentIdAtom } from "./primaryEnvironment";
 import { environmentSession } from "./session";
@@ -32,11 +35,7 @@ import { reuseProvidersIgnoringCheckedAt } from "./serverProviders.logic";
 // Subscribe to every environment's themes; primary can change without reconnecting or updating the subscription.
 export const serverEnvironment = createServerEnvironmentAtoms(connectionAtomRuntime, {
   initialConfigValueAtom: environmentSession.initialConfigValueAtom,
-  environmentThemes: true,
-  usageLimitSources: true,
-  hostPressure: true,
-  usageLimitsCommand: true,
-  modelCapabilityProfiles: true,
+  ...WEB_SERVER_CONFIG_SUBSCRIPTION_OPTIONS,
 });
 export const environmentUpdateStatesAtom = environmentAtomList(
   "web-environment-update-states",

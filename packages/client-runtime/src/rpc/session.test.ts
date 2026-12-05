@@ -923,4 +923,151 @@ describe("RpcSessionFactory", () => {
       expect(config.availableEditors).toEqual(["zed"]);
     }),
   );
+
+  it.effect(
+    "recovers missing provider delta lists once on the same socket without delta flags",
+    () =>
+      Effect.gen(function* () {
+        const { factory, sockets } = yield* makeFactory({
+          providerStatusDeltasWithCheckTimes: true,
+          modelCapabilityProfiles: true,
+        });
+        const session = yield* factory.connect(PREPARED);
+        const readyFiber = yield* Effect.forkChild(session.ready);
+        const socket = yield* awaitSocket(sockets);
+        socket.open();
+
+        const firstRequest = yield* awaitRequest(socket, 0);
+        expect(firstRequest.payload).toMatchObject({
+          providerStatusDeltasWithCheckTimes: true,
+          modelCapabilityProfiles: true,
+        });
+        const fullProvider = {
+          instanceId: "codex",
+          driver: "codex",
+          provider: "codex",
+          enabled: true,
+          installed: true,
+          version: null,
+          status: "ready",
+          auth: { status: "authenticated" },
+          checkedAt: "2026-06-20T00:00:00.000Z",
+          models: [],
+          slashCommands: [],
+          skills: [],
+        };
+        socket.serverMessage(
+          encodeJson({
+            _tag: "Chunk",
+            requestId: firstRequest.id,
+            values: [
+              {
+                version: 1,
+                type: "snapshot",
+                config: { ...ENCODED_SERVER_CONFIG, providers: [] },
+              },
+            ],
+          }),
+        );
+        yield* Fiber.join(readyFiber);
+
+        const received: Array<unknown> = [];
+        const recovered = yield* Deferred.make<void>();
+        const subscriber = yield* session
+          .subscribeServerConfig({
+            providerStatusDeltasWithCheckTimes: true,
+            modelCapabilityProfiles: true,
+          })
+          .pipe(
+            Stream.runForEach((event) =>
+              Effect.sync(() => {
+                received.push(event);
+              }).pipe(
+                Effect.andThen(
+                  event.type === "snapshot" && event.config.providers.length === 1
+                    ? Deferred.succeed(recovered, undefined).pipe(Effect.asVoid)
+                    : Effect.void,
+                ),
+              ),
+            ),
+            Effect.forkChild,
+          );
+
+        // Send a delta referencing a provider whose lists were never held (e.g. skipped row).
+        socket.serverMessage(
+          encodeJson({
+            _tag: "Chunk",
+            requestId: firstRequest.id,
+            values: [
+              {
+                version: 1,
+                type: "providerStatusDeltas",
+                payload: {
+                  providers: [
+                    {
+                      instanceId: "codex",
+                      driver: "codex",
+                      provider: "codex",
+                      enabled: true,
+                      installed: true,
+                      version: null,
+                      status: "ready",
+                      auth: { status: "authenticated" },
+                      checkedAt: "2026-06-20T00:01:00.000Z",
+                    },
+                  ],
+                },
+              },
+            ],
+          }),
+        );
+
+        // Wait for the client to cancel the old subscription, then answer its Interrupt with Exit.
+        for (;;) {
+          const interrupted = socket.sent
+            .map((message) => decodeJson(message))
+            .some(
+              (frame) =>
+                typeof frame === "object" &&
+                frame !== null &&
+                (frame as { _tag?: unknown; requestId?: unknown })._tag === "Interrupt" &&
+                (frame as { _tag?: unknown; requestId?: unknown }).requestId === firstRequest.id,
+            );
+          if (interrupted) break;
+          yield* Queue.take(socket.sentChanges);
+        }
+        socket.serverMessage(
+          encodeJson({
+            _tag: "Exit",
+            requestId: firstRequest.id,
+            exit: { _tag: "Success", value: undefined },
+          }),
+        );
+
+        const replacementRequest = yield* awaitRequest(socket, 1);
+        expect(replacementRequest.tag).toBe(WS_METHODS.subscribeServerConfig);
+        expect(replacementRequest.payload).toMatchObject({ modelCapabilityProfiles: true });
+        expect(replacementRequest.payload).not.toHaveProperty("providerStatusDeltas");
+        expect(replacementRequest.payload).not.toHaveProperty("providerStatusDeltasWithCheckTimes");
+
+        socket.serverMessage(
+          encodeJson({
+            _tag: "Chunk",
+            requestId: replacementRequest.id,
+            values: [
+              {
+                version: 1,
+                type: "snapshot",
+                config: { ...ENCODED_SERVER_CONFIG, providers: [fullProvider] },
+              },
+            ],
+          }),
+        );
+        yield* Deferred.await(recovered);
+        yield* Fiber.interrupt(subscriber);
+        expect(received.some((event) => (event as { type: string }).type === "snapshot")).toBe(
+          true,
+        );
+      }),
+  );
 });

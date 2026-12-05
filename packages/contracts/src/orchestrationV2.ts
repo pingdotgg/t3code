@@ -4690,6 +4690,8 @@ export class OrchestrationV2GetThreadProjectionError extends Schema.TaggedError<
     threadId: ThreadId,
     message: Schema.String,
     cause: Schema.optional(Schema.Defect()),
+    /** Set only when the requested thread's root projection explicitly has `deletedAt`. */
+    confirmedDeleted: Schema.optional(Schema.Literal(true)),
   },
 ) {}
 

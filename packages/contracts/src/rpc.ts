@@ -37,7 +37,7 @@ import {
   ThreadHandoffError,
   PeerLinkSummary,
   PeerLinkThreadHistoryInput,
-  PeerLinkThreadInput,
+  PeerLinkSubscribeThreadInput,
   PeerLinkThreadItemInput,
   PeerLinkThreadReadError,
 } from "./peerLink.ts";
@@ -326,7 +326,7 @@ import {
   ProjectListIgnoredFilesResult,
   ProjectReadFileError,
   ProjectReadFileInput,
-  ProjectReadFileResult,
+  ProjectReadFileWireResult,
   ProjectSearchContentsError,
   ProjectSearchContentsInput,
   ProjectSearchContentsResult,
@@ -1103,7 +1103,7 @@ const WsPeerLinksUnlinkRpc = Rpc.make(WS_METHODS.peerLinksUnlink, {
 
 /** A linked environment's thread, as its own thread subscription streams it. */
 const WsPeerLinksSubscribeThreadRpc = Rpc.make(WS_METHODS.peerLinksSubscribeThread, {
-  payload: PeerLinkThreadInput,
+  payload: PeerLinkSubscribeThreadInput,
   success: OrchestrationV2RpcSchemas.subscribeThread.output,
   error: Schema.Union([PeerLinkThreadReadError, EnvironmentAuthorizationError]),
   stream: true,
@@ -1773,7 +1773,7 @@ const WsProjectsListIgnoredFilesRpc = Rpc.make(WS_METHODS.projectsListIgnoredFil
 
 const WsProjectsReadFileRpc = Rpc.make(WS_METHODS.projectsReadFile, {
   payload: ProjectReadFileInput,
-  success: ProjectReadFileResult,
+  success: ProjectReadFileWireResult,
   error: Schema.Union([ProjectReadFileError, EnvironmentAuthorizationError]),
 });
 
@@ -2495,6 +2495,8 @@ export const WsSubscribeServerConfigRpc = Rpc.make(WS_METHODS.subscribeServerCon
     providerCatalogDigests: Schema.optional(Schema.Boolean),
     /** Send provider changes as `providerStatusDeltas`; older clients reject the event type. */
     providerStatusDeltas: Schema.optional(Schema.Boolean),
+    /** Like `providerStatusDeltas`, but keeps every `checkedAt` refresh for surfaces displaying last-checked times. */
+    providerStatusDeltasWithCheckTimes: Schema.optional(Schema.Boolean),
     /**
      * Send model option descriptors that repeat once, in `modelCapabilityProfiles`, with the models
      * pointing at them by `optionProfileId`. A snapshot that uses it arrives as `compactSnapshot`.
@@ -2647,7 +2649,10 @@ const WsScheduledTasksGetWebhookDeliveryRpc = Rpc.make(
 );
 
 const WsSubscribeAuthAccessRpc = Rpc.make(WS_METHODS.subscribeAuthAccess, {
-  payload: Schema.Struct({}),
+  payload: Schema.Struct({
+    /** Skip listening to and listing active login sessions for clients that only consume approval notices. */
+    omitSessions: Schema.optional(Schema.Boolean),
+  }),
   success: AuthAccessStreamEvent,
   error: Schema.Union([AuthAccessStreamError, EnvironmentAuthorizationError]),
   stream: true,

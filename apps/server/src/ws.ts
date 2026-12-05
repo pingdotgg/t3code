@@ -168,7 +168,10 @@ import {
   toShellApplicationEvent,
   type ShellApplicationEvent,
 } from "./orchestration-v2/ShellStream.ts";
-import { ORCHESTRATION_V2_PROJECTION_SCHEMA_VERSION } from "./orchestration-v2/ProjectionStore.ts";
+import {
+  ORCHESTRATION_V2_PROJECTION_SCHEMA_VERSION,
+  ProjectionStoreThreadNotFoundError,
+} from "./orchestration-v2/ProjectionStore.ts";
 import {
   coalesceLiveUpdatedEvents,
   coalesceThreadLiveStream,
@@ -321,6 +324,7 @@ const isProviderUploadFeedbackError = Schema.is(ProviderUploadFeedbackError);
 const isOrchestratorThreadAlreadyExistsError = Schema.is(
   Orchestrator.OrchestratorThreadAlreadyExistsError,
 );
+const isProjectionStoreThreadNotFoundError = Schema.is(ProjectionStoreThreadNotFoundError);
 
 const resolveDiscoveryForConfig = <A, E, R>(
   discovery: Effect.Effect<A, E, R>,
@@ -599,7 +603,10 @@ const withModelCapabilityProfiles = (event: ServerConfigStreamEvent): ServerConf
 };
 
 // Deltas are taken from the list this client last received, which a late snapshot replaces.
-const withProviderStatusDeltas = (sent: ReadonlyArray<ServerProvider>) =>
+const withProviderStatusDeltas = (
+  sent: ReadonlyArray<ServerProvider>,
+  options: { readonly skipCheckedAtOnly: boolean },
+) =>
   Stream.mapAccum(
     () => sent,
     (
@@ -609,7 +616,9 @@ const withProviderStatusDeltas = (sent: ReadonlyArray<ServerProvider>) =>
       if (event.type === "snapshot") return [event.config.providers, [event]];
       if (event.type !== "providerStatuses") return [previous, [event]];
       const { providers } = event.payload;
-      if (onlyCheckedAtChanged(previous, providers)) return [previous, []];
+      if (options.skipCheckedAtOnly && onlyCheckedAtChanged(previous, providers)) {
+        return [previous, []];
+      }
       return [
         providers,
         [
@@ -1107,14 +1116,19 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
             })
           : threadManagement.getThreadSnapshot(input.threadId)
       ).pipe(
-        Effect.mapError(
-          (cause) =>
-            new OrchestrationV2GetThreadProjectionError({
-              threadId: input.threadId,
-              message: `Failed to load orchestration V2 thread ${input.threadId}`,
-              cause,
-            }),
-        ),
+        Effect.mapError((cause) => {
+          const confirmedDeleted =
+            cause._tag === "OrchestratorProjectionError" &&
+            isProjectionStoreThreadNotFoundError(cause.cause) &&
+            cause.cause.confirmedDeleted === true &&
+            cause.cause.threadId === input.threadId;
+          return new OrchestrationV2GetThreadProjectionError({
+            threadId: input.threadId,
+            message: `Failed to load orchestration V2 thread ${input.threadId}`,
+            cause,
+            ...(confirmedDeleted ? { confirmedDeleted: true as const } : {}),
+          });
+        }),
       );
       const { snapshotSequence } = snapshot;
       const snapshotItem = useBoundedSnapshot
@@ -1953,10 +1967,12 @@ export const layerWsRpc = (
         yield* providerRegistry.refreshInstance(input.instanceId);
         return { disabled: true } as const;
       });
-      const loadAuthAccessSnapshot = () =>
+      const loadAuthAccessSnapshot = (omitSessions = false) =>
         Effect.all({
           pairingLinks: serverAuth.listPairingLinks(),
-          clientSessions: serverAuth.listClientSessions(currentSessionId),
+          clientSessions: omitSessions
+            ? Effect.succeed([])
+            : serverAuth.listClientSessions(currentSessionId),
           connectDevices: serverAuth.listConnectDevices(),
         }).pipe(
           Effect.mapError(
@@ -3378,6 +3394,9 @@ export const layerWsRpc = (
           ),
         [WS_METHODS.projectsReadFile]: (input) =>
           workspaceFileSystem.readFile(input).pipe(
+            Effect.map((result) =>
+              WorkspaceFileSystem.toProjectReadFileWireResult(result, input.ifRevision),
+            ),
             Effect.mapError(
               (cause) =>
                 new ProjectReadFileError({
@@ -3959,8 +3978,13 @@ export const layerWsRpc = (
                 rpcInitialItems([
                   { version: 1 as const, type: "snapshot" as const, config: initialConfig },
                 ]),
-                input.providerStatusDeltas === true
-                  ? updates.pipe(withProviderStatusDeltas(initialConfig.providers))
+                input.providerStatusDeltas === true ||
+                  input.providerStatusDeltasWithCheckTimes === true
+                  ? updates.pipe(
+                      withProviderStatusDeltas(initialConfig.providers, {
+                        skipCheckedAtOnly: input.providerStatusDeltasWithCheckTimes !== true,
+                      }),
+                    )
                   : updates,
               );
               return input.modelCapabilityProfiles === true
@@ -3988,26 +4012,29 @@ export const layerWsRpc = (
               return Stream.concat(rpcInitialItems(snapshotEvents), liveEvents);
             }),
           ),
-        [WS_METHODS.subscribeAuthAccess]: (_input) =>
+        [WS_METHODS.subscribeAuthAccess]: (input) =>
           Stream.unwrap(
             Effect.gen(function* () {
+              const omitSessions = input.omitSessions === true;
               const liveBuffer = yield* Queue.unbounded<
                 PairingGrantStore.BootstrapCredentialChange | SessionStore.SessionCredentialChange
               >();
-              // Each store subscribes only when consumed, so start both before the snapshot read.
+              // Each store subscribes only when consumed, so start listeners before the snapshot read.
               yield* Effect.forkScoped(
                 Stream.runForEach(bootstrapCredentials.streamChanges, (change) =>
                   Queue.offer(liveBuffer, change),
                 ),
                 { startImmediately: true },
               );
-              yield* Effect.forkScoped(
-                Stream.runForEach(sessions.streamChanges, (change) =>
-                  Queue.offer(liveBuffer, change),
-                ),
-                { startImmediately: true },
-              );
-              const initialSnapshot = yield* loadAuthAccessSnapshot();
+              if (!omitSessions) {
+                yield* Effect.forkScoped(
+                  Stream.runForEach(sessions.streamChanges, (change) =>
+                    Queue.offer(liveBuffer, change),
+                  ),
+                  { startImmediately: true },
+                );
+              }
+              const initialSnapshot = yield* loadAuthAccessSnapshot(omitSessions);
               const revisionRef = yield* Ref.make(1);
 
               const liveEvents: Stream.Stream<AuthAccessStreamEvent, AuthAccessStreamError> =
@@ -4017,7 +4044,7 @@ export const layerWsRpc = (
                       Effect.flatMap((revision) =>
                         // Device trust has no incremental event older clients could decode.
                         change.type === "connectDevicesChanged"
-                          ? loadAuthAccessSnapshot().pipe(
+                          ? loadAuthAccessSnapshot(omitSessions).pipe(
                               Effect.map((payload): AuthAccessStreamEvent => ({
                                 version: 1,
                                 revision,

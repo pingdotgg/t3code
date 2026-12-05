@@ -5,6 +5,7 @@ import {
   MessageId,
   NodeId,
   ORCHESTRATION_V2_WS_METHODS,
+  OrchestrationV2GetThreadProjectionError,
   OrchestrationV2ProjectedTurnItem,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -143,7 +144,7 @@ const makeHarness = Effect.fn("TestEnvironmentThreads.makeHarness")(function* (o
   }) => Effect.Effect<{ readonly item: OrchestrationV2TurnItem | null }>;
   readonly streamFor?: (
     subscription: number,
-  ) => Stream.Stream<OrchestrationV2ThreadStreamItem> | undefined;
+  ) => Stream.Stream<OrchestrationV2ThreadStreamItem, unknown> | undefined;
 }) {
   const inputs = yield* Queue.unbounded<TestThreadInput>();
   const observed = yield* Queue.unbounded<EnvironmentThreadState>();
@@ -158,6 +159,7 @@ const makeHarness = Effect.fn("TestEnvironmentThreads.makeHarness")(function* (o
   const wakeups = yield* Queue.unbounded<ConnectionWakeups.ConnectionWakeup>();
   const savedThreads = yield* Ref.make<ReadonlyArray<OrchestrationV2ThreadDetailSnapshot>>([]);
   const removedThreads = yield* Ref.make<ReadonlyArray<ThreadId>>([]);
+  const invalidatedThreads = yield* Ref.make<ReadonlyArray<ThreadId>>([]);
   const supervisorState = yield* SubscriptionRef.make<SupervisorConnectionState>(
     AVAILABLE_CONNECTION_STATE,
   );
@@ -258,6 +260,8 @@ const makeHarness = Effect.fn("TestEnvironmentThreads.makeHarness")(function* (o
       ),
     removeThread: (_environmentId, threadId) =>
       Ref.update(removedThreads, (current) => [...current, threadId]),
+    invalidateThreadWrites: (_environmentId, threadId) =>
+      Ref.update(invalidatedThreads, (current) => [...current, threadId]),
     loadServerConfig: () => Effect.succeedNone,
     saveServerConfig: () => Effect.void,
     loadVcsRefs: () => Effect.succeedNone,
@@ -330,6 +334,7 @@ const makeHarness = Effect.fn("TestEnvironmentThreads.makeHarness")(function* (o
     supervisorSession,
     savedThreads,
     removedThreads,
+    invalidatedThreads,
     wakeups,
     replaceSession: SubscriptionRef.set(
       supervisorSession,
@@ -2193,5 +2198,107 @@ describe("EnvironmentThreads", () => {
       expect(yield* SubscriptionRef.get(harness.subscriptionCount)).toBe(2);
       expect(yield* Ref.get(harness.lastSubscribeAfterSequence)).toBe(CACHED_SNAPSHOT_SEQUENCE + 4);
     }),
+  );
+
+  it.effect(
+    "stops retrying on confirmedDeleted without removing disk cache, checks once via socket when HTTP is unavailable, and parks on a second confirmed deletion",
+    () =>
+      Effect.gen(function* () {
+        const resumeCache: NonNullable<Parameters<typeof makeEnvironmentThreadState>[1]> = {
+          snapshot: undefined,
+          owner: undefined,
+        };
+        const confirmedDeletedError = new OrchestrationV2GetThreadProjectionError({
+          threadId: THREAD_ID,
+          message: "Deleted on host",
+          confirmedDeleted: true,
+        });
+        const harness = yield* makeHarness({
+          cached: BASE_PROJECTION,
+          httpSnapshot: { _tag: "unavailable" },
+          resumeCache,
+          streamFor: () => Stream.fail(confirmedDeletedError),
+        });
+
+        const deletedState = yield* awaitThreadState(
+          harness.observed,
+          (value) => value.status === "deleted",
+        );
+        expect(Option.isNone(deletedState.data)).toBe(true);
+        // One initial attempt + one fresh socket recheck when HTTP is unavailable, then parked.
+        yield* awaitSubscriptionCount(harness, 2);
+        yield* TestClock.adjust("5 seconds");
+        expect(yield* SubscriptionRef.get(harness.subscriptionCount)).toBe(2);
+        expect(yield* Ref.get(harness.lastSubscribeAfterSequence)).toBeUndefined();
+        expect(yield* Ref.get(harness.removedThreads)).toEqual([]);
+        expect(yield* Ref.get(harness.invalidatedThreads)).toEqual([THREAD_ID, THREAD_ID]);
+        expect(resumeCache.snapshot).toBeUndefined();
+      }),
+  );
+
+  it.effect(
+    "reloads a mounted deleted thread once when thread.created arrives without advancing cursor past ignored events",
+    () =>
+      Effect.gen(function* () {
+        const restoredProjection: OrchestrationV2ThreadProjection = {
+          ...BASE_PROJECTION,
+          thread: { ...BASE_PROJECTION.thread, title: "Restored import" },
+        };
+        const occurredAt = DateTime.makeUnsafe("2026-06-20T02:00:00.000Z");
+        let streamAttempt = 0;
+        const attempt2Queue = yield* Queue.unbounded<OrchestrationV2ThreadStreamItem | Error>();
+        const harness = yield* makeHarness({
+          cached: BASE_PROJECTION,
+          httpSnapshot: {
+            _tag: "present",
+            snapshot: {
+              snapshotSequence: 3,
+              projection: restoredProjection,
+            },
+          },
+          streamFor: (count) => {
+            streamAttempt = count;
+            if (count === 1) {
+              return Stream.make(
+                synchronized(),
+                deleted(CACHED_SNAPSHOT_SEQUENCE + 1),
+                {
+                  kind: "event",
+                  sequence: CACHED_SNAPSHOT_SEQUENCE + 2,
+                  event: {
+                    id: EventId.make("event-recreated"),
+                    type: "thread.created",
+                    threadId: THREAD_ID,
+                    occurredAt,
+                    payload: restoredProjection.thread,
+                  },
+                },
+                titleUpdated("Pinned after restore", CACHED_SNAPSHOT_SEQUENCE + 3),
+              );
+            }
+            return Stream.concat(
+              Stream.make(synchronized()),
+              Stream.fromQueue(attempt2Queue).pipe(
+                Stream.mapEffect((item) =>
+                  item instanceof Error ? Effect.fail(item) : Effect.succeed(item),
+                ),
+              ),
+            );
+          },
+        });
+
+        yield* awaitSubscriptionCount(harness, 2);
+        const restored = yield* awaitThreadState(
+          harness.observed,
+          (value) =>
+            value.status === "live" &&
+            Option.isSome(value.data) &&
+            value.data.value.thread.title === "Restored import",
+        );
+        expect(streamAttempt).toBe(2);
+        expect(yield* Ref.get(harness.loaderCalls)).toBe(1);
+        expect(yield* Ref.get(harness.lastSubscribeAfterSequence)).toBe(3);
+        expect(restored.sequence).toBe(3);
+      }),
   );
 });
