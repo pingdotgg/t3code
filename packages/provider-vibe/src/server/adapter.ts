@@ -1350,21 +1350,21 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
       );
       attached.attachedSessionId = undefined;
       const nativeThreadId = started.state.session.id;
+      const sameNativeSession = nativeThreadId === sessionIdOf();
+      // A same-session resume can settle the tracked turn even if adoption fails.
+      attached.unreconciledSessionId = nativeId && sameNativeSession ? nativeThreadId : undefined;
+      const watermark = started.state.eventId ?? started.lastEventId;
+      if (attached.unreconciledSessionId !== undefined) {
+        adoption.snapshot = { state: started.state, watermark };
+      }
       if (agent.autoApprove) {
         const effectiveRuntime = yield* attached.client
           .request("runtime/read", { sessionId: nativeThreadId })
           .pipe(Effect.timeoutOption("2 seconds"), Effect.orElseSucceed(Option.none));
         const runtime = asRecord(asRecord(Option.getOrUndefined(effectiveRuntime))?.["runtime"]);
-        if (runtime?.["bypassToolPermissions"] === false) {
+        if (runtime?.["bypassToolPermissions"] !== true) {
           return yield* protocolError(new VibeFullAccessUnavailableError());
         }
-      }
-      const sameNativeSession = nativeThreadId === sessionIdOf();
-      // A same-session resume can settle the tracked turn while its history is unavailable.
-      attached.unreconciledSessionId = nativeId && sameNativeSession ? nativeThreadId : undefined;
-      const watermark = started.state.eventId ?? started.lastEventId;
-      if (attached.unreconciledSessionId !== undefined) {
-        adoption.snapshot = { state: started.state, watermark };
       }
       const retainedHistory = nativeId ? yield* readAllHistoryEntries(nativeThreadId) : [];
       const nativeTurns = started.state.turns ?? [];
@@ -1504,9 +1504,14 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
                 { concurrency: "unbounded" },
               );
               if (outcomes.some((settled) => !settled)) {
-                const failed = connection;
-                failed.closing = true;
-                yield* Scope.close(failed.scope, Exit.void);
+                yield* retireConnection(connection);
+                yield* Deferred.fail(
+                  termination,
+                  new ProviderAdapter.ProviderAdapterProtocolError({
+                    driver: VIBE_PROVIDER,
+                    detail: "Could not cancel a pending Vibe callback during session recovery.",
+                  }),
+                );
               }
             });
           }),

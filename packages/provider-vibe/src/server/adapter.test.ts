@@ -132,6 +132,7 @@ const fakeVibeProcess = Effect.fn("fakeVibeProcess")(function* (
               let result: unknown = {};
               if (method === "initialize")
                 result = { serverInfo: { name: "vibe-app-server", version: "3.1.0" } };
+              if (method === "runtime/read") result = { runtime: { bypassToolPermissions: true } };
               if (method === "session/start" || method === "session/resume") {
                 const agentConfig = params["agentConfig"] as { cwd?: string } | undefined;
                 result = { state: { session: { id: "native-session", cwd: agentConfig?.cwd } } };
@@ -1013,6 +1014,7 @@ describe("Vibe adapter against an in-memory app-server", () => {
   it.effect("projects completed output from a running turn when a fresh runtime resumes it", () =>
     Effect.scoped(
       Effect.gen(function* () {
+        const { providerThread } = yield* openFakeVibe();
         const vibe = yield* openFakeVibe((method) => {
           if (method === "session/resume") {
             return {
@@ -1039,7 +1041,7 @@ describe("Vibe adapter against an in-memory app-server", () => {
           }
           if (method === "session/history/list") return { result: { items: [] } };
           return undefined;
-        });
+        }, providerThread);
         yield* vibe.runtime.resumeThread({ providerThread: vibe.providerThread });
         const { providerTurn } = yield* vibe.takeEvent("provider_turn.updated");
         expect(providerTurn.nativeTurnRef?.nativeId).toBe("running-turn");
@@ -1408,13 +1410,13 @@ describe("Vibe adapter against an in-memory app-server", () => {
     ),
   );
 
-  it.effect("reports when a Vibe policy refuses Full Access", () =>
+  it.effect.each([false, undefined])("requires Vibe to confirm Full Access (%s)", (bypass) =>
     Effect.scoped(
       Effect.gen(function* () {
         const error = yield* Effect.flip(
           openFakeVibe((method) =>
             method === "runtime/read"
-              ? { result: { runtime: { bypassToolPermissions: false } } }
+              ? { result: { runtime: { bypassToolPermissions: bypass } } }
               : undefined,
           ),
         );
@@ -2054,7 +2056,7 @@ describe("Vibe adapter against an in-memory app-server", () => {
     ),
   );
 
-  it.effect.each(["rejected", "malformed", "malformed with late events"] as const)(
+  it.effect.each(["rejected", "malformed", "late malformed", "full access denied"] as const)(
     "recovers final updates when a same-session resume retry is %s",
     (failure) =>
       Effect.scoped(
@@ -2075,9 +2077,13 @@ describe("Vibe adapter against an in-memory app-server", () => {
             },
             { method: "turn/completed", params: { sessionId, turn: { id: turnId } } },
           ];
-          const late = failure === "malformed with late events";
+          const late = failure === "late malformed";
+          const accessDenied = failure === "full access denied";
           const vibe = yield* openFakeVibe((method) => {
             if (method === "turn/interrupt") interruptRequests++;
+            if (method === "runtime/read" && accessDenied && resumeAttempts > 1) {
+              return { result: { runtime: { bypassToolPermissions: false } } };
+            }
             if (method === "session/history/list") {
               return { error: { code: "unavailable", message: "History read failed" } };
             }
@@ -2089,7 +2095,7 @@ describe("Vibe adapter against an in-memory app-server", () => {
             return {
               ...(failure === "rejected"
                 ? { error: { code: "conflict", message: "Resume rejected" } }
-                : { result: { state: { session: {} } } }),
+                : { result: { state: { session: accessDenied ? { id: sessionId } : {} } } }),
               notifications: [
                 {
                   method: "history/entryAdded",
@@ -2124,7 +2130,13 @@ describe("Vibe adapter against an in-memory app-server", () => {
 
           const resume = vibe.runtime.resumeThread({ providerThread: vibe.providerThread });
           expect((yield* Effect.flip(resume))._tag).toBe("ProviderAdapterProtocolError");
-          expect((yield* Effect.flip(resume))._tag).toBe("ProviderAdapterProtocolError");
+          const retryError = yield* Effect.flip(resume);
+          expect(retryError._tag).toBe("ProviderAdapterProtocolError");
+          if (accessDenied) {
+            expect(knownProviderFailureMessage(retryError)).toContain(
+              "Vibe kept its approval prompts enabled",
+            );
+          }
           if (late) {
             for (const { method, params } of finalNotifications) yield* vibe.notify(method, params);
             yield* vibe.send({
@@ -2156,6 +2168,49 @@ describe("Vibe adapter against an in-memory app-server", () => {
           });
         }).pipe(Effect.provide(layerTest)),
       ),
+  );
+
+  it.effect("fails the runtime when recovery cannot cancel a buffered callback", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const sessionId = "native-session";
+        const turnId = "tracked-turn";
+        const vibe = yield* openFakeVibe((method) => {
+          if (method === "session/resume") {
+            return {
+              result: { state: { session: { id: sessionId } } },
+              notifications: [
+                {
+                  id: 501,
+                  method: "callback/call",
+                  params: {
+                    sessionId,
+                    turnId,
+                    callback: { callbackId: "pending", detail: { kind: "approval" } },
+                  },
+                },
+              ],
+            };
+          }
+          if (method === "session/history/list" || method === "callback/result") {
+            return { error: { code: "conflict", message: "Recovery failed" } };
+          }
+          return undefined;
+        });
+        yield* vibe.notify("turn/started", { turn: { id: turnId } });
+        yield* vibe.takeEvent("provider_turn.updated");
+
+        const resumeError = yield* Effect.flip(
+          vibe.runtime.resumeThread({ providerThread: vibe.providerThread }),
+        );
+        expect(resumeError._tag).toBe("ProviderAdapterProtocolError");
+        const streamError = yield* Effect.flip(Stream.runDrain(vibe.runtime.events));
+        expect(streamError).toMatchObject({
+          _tag: "ProviderAdapterProtocolError",
+          detail: "Could not cancel a pending Vibe callback during session recovery.",
+        });
+      }).pipe(Effect.provide(layerTest)),
+    ),
   );
 
   it.effect("keeps snapshot and live turns in order across resume and rewind", () =>

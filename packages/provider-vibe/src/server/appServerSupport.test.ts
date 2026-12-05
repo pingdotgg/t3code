@@ -90,9 +90,10 @@ describe("vibeModelWriteError", () => {
     ).toBe(
       'Vibe can\'t run the model "mistral-large-4-0-3" on your Mistral account right now. Choose another Vibe model, then retry.',
     );
-    expect(
-      failureMessage("The session's workspace could not be prepared", "conflict"),
-    ).not.toContain("mistral-large-4-0-3");
+    const rawConflict = "The session's workspace could not be prepared";
+    const conflictMessage = failureMessage(rawConflict, "conflict");
+    expect(conflictMessage).not.toContain(rawConflict);
+    expect(conflictMessage).not.toContain("mistral-large-4-0-3");
   });
 });
 

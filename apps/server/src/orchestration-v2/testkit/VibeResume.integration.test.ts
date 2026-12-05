@@ -63,6 +63,7 @@ for await (const line of createInterface({ input: process.stdin })) {
         driver,
         modelSelection: { instanceId, model: "fixture" },
         fixtureInput: {
+          runtimeMode: "approval-required",
           steps: [
             { type: "message", text: "First prompt." },
             { type: "advance_clock", duration: "31 minutes", releasesProviderSession: true },

@@ -550,6 +550,57 @@ describe("makeManagedServerProvider", () => {
       ).pipe(Effect.provide(layerAlwaysRunTest)),
   );
 
+  it.effect("keeps the newer account when a full probe finishes with an older allowance", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const probeStarted = yield* Deferred.make<void>();
+        const finishProbe = yield* Deferred.make<void>();
+        const windows = [
+          { id: "monthly", kind: "monthly", label: "Month", usedPercent: 12 },
+        ] as const;
+        const oldUsage = {
+          checkedAt: "2026-04-10T00:01:00.000Z",
+          credentialFingerprint: "account-a",
+          windows,
+        };
+        const newUsage = {
+          checkedAt: "2026-04-10T00:02:00.000Z",
+          credentialFingerprint: "account-b",
+          windows: [{ ...windows[0], usedPercent: 65 }],
+        };
+        const provider = yield* makeManagedServerProvider<TestSettings>({
+          resolveMaintenance: () => Effect.succeed(maintenanceCapabilities),
+          getSettings: Effect.succeed({ enabled: true }),
+          streamSettings: Stream.empty,
+          haveSettingsChanged: () => false,
+          initialSnapshot: () => Effect.succeed({ ...initialSnapshot, usageLimits: oldUsage }),
+          checkProvider: Deferred.succeed(probeStarted, undefined).pipe(
+            Effect.andThen(Deferred.await(finishProbe)),
+            Effect.as({
+              ...refreshedSnapshot,
+              auth: { status: "authenticated", label: "Old plan" },
+              usageLimits: oldUsage,
+            }),
+          ),
+          checkUsageLimits: Effect.succeed(newUsage),
+          refreshOnInterval: false,
+        });
+        const ready = yield* provider.streamChanges.pipe(
+          Stream.filter((snapshot) => snapshot.status === "ready"),
+          Stream.runHead,
+          Effect.forkScoped({ startImmediately: true }),
+        );
+        yield* Deferred.await(probeStarted);
+        yield* provider.refreshUsage!;
+        yield* Deferred.succeed(finishProbe, undefined);
+        yield* Fiber.join(ready);
+        const snapshot = yield* provider.getSnapshot;
+        assert.deepStrictEqual(snapshot.usageLimits, newUsage);
+        assert.strictEqual(snapshot.auth.label, undefined);
+      }),
+    ).pipe(Effect.provide(layerAlwaysRunTest)),
+  );
+
   it.effect("streams supplemental snapshot updates after the base provider check completes", () =>
     Effect.scoped(
       Effect.gen(function* () {
