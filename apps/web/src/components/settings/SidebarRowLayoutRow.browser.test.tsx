@@ -58,6 +58,13 @@ describe("SidebarRowLayoutRow", () => {
     await userEvent.click(screen.getByRole("button", { name: "Customize" }));
     const dialog = page.getByRole("dialog", { name: "Sidebar thread rows" });
     await expect.element(dialog).toBeVisible();
+    // Measure once the dialog has scaled in: a slow open would aim the pointer at a moving chip.
+    await Promise.all(
+      dialog
+        .element()
+        .getAnimations({ subtree: true })
+        .map((animation) => animation.finished),
+    );
 
     const center = (element: Element) => {
       const rect = element.getBoundingClientRect();
