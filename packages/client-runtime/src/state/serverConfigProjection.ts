@@ -1,6 +1,8 @@
 import {
   worstHostPressureLevel,
+  applyServerProviderCheckStamps,
   applyServerProviderDeltas,
+  applyUsageLimitSourceCheckStamps,
   type ServerConfig,
   type ServerConfigStreamEvent,
 } from "@t3tools/contracts";
@@ -216,5 +218,83 @@ export function applyServerConfigProjection(
         latestEvent: event,
         source: "live",
       }));
+    case "discoveryUpdated":
+      return Option.map(current, (projection) => {
+        const { payload } = event;
+        let next = projection.config;
+        if (payload.availableEditors !== undefined) {
+          const {
+            availableEditors: _editors,
+            shellRevealInFileManager: _reveal,
+            shellRevealInFileManagerKind: _revealKind,
+            ...rest
+          } = next;
+          next = {
+            ...rest,
+            availableEditors: reuseUnchanged(
+              projection.config.availableEditors,
+              payload.availableEditors,
+            ),
+            ...(payload.shellRevealInFileManager === undefined
+              ? {}
+              : { shellRevealInFileManager: payload.shellRevealInFileManager }),
+            ...(payload.shellRevealInFileManagerKind === undefined
+              ? {}
+              : { shellRevealInFileManagerKind: payload.shellRevealInFileManagerKind }),
+          };
+        }
+        if (payload.remoteOpenTargets !== undefined) {
+          next = {
+            ...next,
+            remoteOpenTargets: reuseUnchanged(
+              projection.config.remoteOpenTargets,
+              payload.remoteOpenTargets,
+            ),
+          };
+        }
+        if (payload.directEndpoints !== undefined) {
+          next = {
+            ...next,
+            directEndpoints: reuseUnchanged(
+              projection.config.directEndpoints,
+              payload.directEndpoints,
+            ),
+          };
+        }
+        return {
+          config: reuseUnchanged(projection.config, next),
+          latestEvent: event,
+          source: "live",
+        };
+      });
+    case "checkStampsUpdated":
+      return Option.map(current, (projection) => {
+        const { payload } = event;
+        let next = projection.config;
+        if (payload.providers !== undefined && payload.providers.length > 0) {
+          const providers = applyServerProviderCheckStamps(next.providers, payload.providers);
+          if (providers !== next.providers) {
+            next = { ...next, providers };
+          }
+        }
+        if (
+          payload.usageLimitSources !== undefined &&
+          payload.usageLimitSources.length > 0 &&
+          next.usageLimitSources !== undefined
+        ) {
+          const usageLimitSources = applyUsageLimitSourceCheckStamps(
+            next.usageLimitSources,
+            payload.usageLimitSources,
+          );
+          if (usageLimitSources !== next.usageLimitSources) {
+            next = { ...next, usageLimitSources };
+          }
+        }
+        return {
+          config: next,
+          latestEvent: event,
+          source: "live",
+        };
+      });
   }
 }
