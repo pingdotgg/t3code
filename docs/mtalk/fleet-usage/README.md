@@ -1,6 +1,6 @@
 # Fleet usage: one Limits view on every device
 
-Status: **plan signed off 2026-12-04. PR 1 built on local branch `t3/fleet-usage-limits` (not pushed) and approved in review; PR 2 built on local branch `t3/fleet-usage-host` (not pushed), in review.**
+Status: **plan signed off 2026-12-04. PR 1 (branch `t3/fleet-usage-limits`) and PR 2 (branch `t3/fleet-usage-host`, stacked on it) are built, approved in review and pushed; neither is merged. Choosing a host has not yet been run against a real config repo.**
 
 ## Problem & Goal
 
