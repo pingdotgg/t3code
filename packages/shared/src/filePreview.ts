@@ -111,7 +111,7 @@ export function filePreviewKind(
   if (
     mime.startsWith("text/") ||
     (extension === ".tsx" && mime === "application/x-tiled-tsx") ||
-    /^(application\/(json|.*\+json|xml|.*\+xml|javascript|x-javascript|yaml|x-yaml|toml|sql|x-shellscript|x-ruby|x-php|x-fishscript|vnd\.dart))$/.test(
+    /^(application\/(json|.*\+json|xml|.*\+xml|javascript|x-javascript|yaml|x-yaml|toml|sql|typescript|x-shellscript|x-ruby|x-php|x-perl|x-awk|x-csh|x-fishscript|vnd\.dart))$/.test(
       mime,
     )
   )
@@ -125,6 +125,7 @@ const BINARY_MIME_TYPES = new Map([
   [".tar", "application/x-tar"],
   [".gz", "application/gzip"],
   [".tgz", "application/gzip"],
+  [".dmg", "application/x-apple-diskimage"],
   [".sqlite", "application/vnd.sqlite3"],
   [".sqlite3", "application/vnd.sqlite3"],
   [".db", "application/vnd.sqlite3"],
@@ -147,6 +148,7 @@ export function binaryPreviewKind(file: {
       "application/gzip",
       "application/x-gzip",
       "application/x-compressed-tar",
+      "application/x-apple-diskimage",
     ].includes(mime)
   )
     return "archive";

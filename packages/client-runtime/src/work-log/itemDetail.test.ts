@@ -220,7 +220,63 @@ describe("tool image output parsing", () => {
   );
 });
 
+describe("viewed image previews", () => {
+  function readItem(output: unknown, viewedImagePath?: string): OrchestrationV2TurnItem {
+    return {
+      ...(toolItem(output) as Extract<OrchestrationV2TurnItem, { type: "dynamic_tool" }>),
+      toolName: "Read",
+      ...(viewedImagePath === undefined ? {} : { viewedImagePath }),
+    };
+  }
+  const PNG = "iVBORw0KGgo".repeat(8);
+
+  it.each([
+    ["stored", { data: PNG }, { base64: PNG }],
+    ["stripped", { sizeBytes: 66 }, { sizeBytes: 66 }],
+  ])("shows only the viewed image for Claude's %s Read result", (_, body, fileBody) => {
+    const output = {
+      content: [{ type: "image", source: { type: "base64", media_type: "image/png", ...body } }],
+      structuredContent: {
+        type: "image",
+        file: { type: "image/png", originalSize: 66, ...fileBody },
+      },
+    };
+    const viewed = readItem(output, "/repo/shot.png");
+
+    expect(turnItemOutputImages(viewed)).toEqual([]);
+    expect(turnItemOutputText(viewed)).toBeNull();
+    for (const viewedImagePath of [undefined, "/repo/notes.txt", "/repo/sh\not.png"]) {
+      expect(turnItemOutputImages(readItem(output, viewedImagePath))).toHaveLength(1);
+    }
+  });
+
+  it("keeps a Read's text beside the viewed image without an image marker", () => {
+    const viewed = readItem(
+      {
+        content: [
+          { type: "text", text: "Read image file [image/png]" },
+          { type: "image", mimeType: "image/png", sizeBytes: 66 },
+        ],
+      },
+      "/repo/shot.png",
+    );
+
+    expect(turnItemOutputImages(viewed)).toEqual([]);
+    expect(turnItemOutputText(viewed)).toBe("Read image file [image/png]");
+  });
+});
+
 describe("tool text output formatting", () => {
+  it("shows a Claude MCP result's JSON text once when the envelope includes metadata", () => {
+    const payload = { projects: [{ id: "project-1", title: "Example" }], nextCursor: 20 };
+    const output = {
+      content: JSON.stringify(payload),
+      _meta: { "io.modelcontextprotocol/serverInfo": { name: "T3 Code", version: "0.1.14" } },
+      structuredContent: payload,
+    };
+    expect(turnItemOutputText(toolItem(output))).toBe(JSON.stringify(payload, null, 2));
+  });
+
   it.each([
     '{"id":1234567890123456789,"name":"x"}',
     '{"id":1}\n{"id":-9007199254740993}',
@@ -229,14 +285,33 @@ describe("tool text output formatting", () => {
     '{"ratio":1e-400}',
     '{"price":123456789012345.6789}',
     '{"ratio":0.1234567890123456789}',
+    '{"reading":-0}',
+    '{"reading":-0.0e9}',
   ])("keeps %j as returned when parsing would change a number", (text) => {
     expect(turnItemOutputText(toolItem({ content: [{ type: "text", text }] }))).toBe(text);
   });
 
   it.each([
+    '{"port":80,"port":443}',
+    '{"server":{"port":80,"p\\u006frt":443}}',
+    '{"id":1}\n{"id":2,"id":3}',
+  ])("keeps %j as returned when an object repeats a key", (text) => {
+    expect(turnItemOutputText(toolItem({ content: [{ type: "text", text }] }))).toBe(text);
+  });
+
+  it.each(['{"total":2,"1":"a","0":"b"}', '{"10":1,"9":2}'])(
+    "keeps %j as returned when stringifying would reorder its keys",
+    (text) => {
+      expect(turnItemOutputText(toolItem({ content: [{ type: "text", text }] }))).toBe(text);
+    },
+  );
+
+  it.each([
     '{"id":42,"note":"12345678901234567890"}',
+    '[{"port":80},{"port":443,"note":"port"}]',
     '{"price":1.50,"rate":25e-1}',
     '{"ratio":0.00e-400}',
+    '{"2":1,"10":2,"a":3}',
   ])("still pretty-prints %j", (text) => {
     expect(turnItemOutputText(toolItem({ content: [{ type: "text", text }] }))).toBe(
       JSON.stringify(JSON.parse(text), null, 2),

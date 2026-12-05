@@ -8,6 +8,7 @@ import {
   type PreviewAnnotationPayload,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
+import { decodeComposerContextFragment } from "@t3tools/shared/composerContextClipboard";
 import { upgradeLegacyContextMessage } from "@t3tools/shared/composerContextLegacy";
 
 import {
@@ -278,6 +279,80 @@ describe("composerContextRecords", () => {
     expect(decodeMessageContext({ version: 1, records: [record] }).records).toEqual([record]);
   });
 
+  it("keeps an annotation and its target from a page with a long URL", () => {
+    const pageUrl = `http://localhost:3000/?state=${"x".repeat(2_100)}`;
+    const record = previewAnnotationContextRecord({
+      ...annotation,
+      pageUrl,
+      elements: annotation.elements.map((target) => ({
+        ...target,
+        element: { ...target.element, pageUrl },
+      })),
+    });
+    const [decoded] = decodeMessageContext({ version: 1, records: [record] }).records;
+    expect(decoded).toEqual(record);
+    expect(record.elementIds).toEqual(["el_1"]);
+    expect(record.pageUrl).toBe(`${pageUrl.slice(0, 2_047)}…`);
+  });
+
+  it("keeps an annotation and its target from a page with a long title", () => {
+    const pageTitle = "x".repeat(2_100);
+    const record = previewAnnotationContextRecord({
+      ...annotation,
+      pageTitle,
+      elements: annotation.elements.map((target) => ({
+        ...target,
+        element: { ...target.element, pageTitle },
+      })),
+    });
+    const [decoded] = decodeMessageContext({ version: 1, records: [record] }).records;
+    expect(decoded).toEqual(record);
+    expect(record.pageTitle).toBe(`${pageTitle.slice(0, 2_047)}…`);
+    expect(record.elements?.[0]?.pageTitle).toBe(`${pageTitle.slice(0, 2_047)}…`);
+  });
+
+  it("keeps an annotation whose element metadata exceeds the contract limits", () => {
+    const longSelector = `body > ${"div:nth-child(1) > ".repeat(120)}button`;
+    const longTagName = `custom-${"x".repeat(260)}`;
+    const longFileName = `/repo/${"f".repeat(2_100)}.tsx`;
+    const record = previewAnnotationContextRecord({
+      ...annotation,
+      elements: annotation.elements.map((target) => ({
+        ...target,
+        element: {
+          ...target.element,
+          tagName: longTagName,
+          selector: longSelector,
+          componentName: longSelector,
+          source: {
+            functionName: "Button",
+            fileName: longFileName,
+            lineNumber: -1,
+            columnNumber: 1.5,
+          },
+        },
+      })),
+      styleChanges: annotation.styleChanges.map((change) => ({
+        ...change,
+        selector: longSelector,
+      })),
+    });
+
+    expect(decodeMessageContext({ version: 1, records: [record] }).records).toEqual([record]);
+    expect(record.elements?.[0]).toMatchObject({
+      tagName: `${longTagName.slice(0, 254)}…`,
+      selector: `${longSelector.slice(0, 2_047)}…`,
+      componentName: `${longSelector.slice(0, 2_047)}…`,
+      source: {
+        functionName: "Button",
+        fileName: `${longFileName.slice(0, 2_047)}…`,
+        lineNumber: null,
+        columnNumber: null,
+      },
+    });
+    expect(record.styleChangeDetails?.[0]?.selector).toBe(`${longSelector.slice(0, 2_047)}…`);
+  });
+
   it("removes an expired terminal chip by its kind-scoped id, not the producer id", () => {
     const context = {
       id: "term-1",
@@ -514,5 +589,48 @@ describe("selectedMessageContextFragment", () => {
 
     expect(fragment).toContain(review.contextId);
     expect(fragment).not.toContain(terminal.contextId);
+  });
+
+  it("keeps a selected preview annotation's screenshot without pulling in unselected images", () => {
+    const unselected = { ...annotation, id: "ann_2" };
+    const image = (id: string, attachmentId: string) => ({
+      attachment: {
+        type: "image" as const,
+        id,
+        name: `${id}.png`,
+        mimeType: "image/png",
+        sizeBytes: 1,
+        file: null,
+        previewUrl: `blob:${id}`,
+      },
+      attachmentId,
+    });
+    const context = buildMessageContext({
+      terminalContexts: [],
+      reviewComments: [],
+      previewAnnotations: [annotation, unselected],
+      attachments: [
+        image(annotation.id, "uploaded-shot"),
+        image(unselected.id, "uploaded-unselected-shot"),
+        image("standalone", "uploaded-standalone"),
+      ],
+    })!;
+    const selected = context.records.find((record) => {
+      const known = asKnownContextRecord(record);
+      return known?.kind === "preview-annotation" && known.annotationId === annotation.id;
+    })!;
+    const screenshot = context.records.find((record) => {
+      const known = asKnownContextRecord(record);
+      return known?.kind === "image" && known.attachmentId === "uploaded-shot";
+    })!;
+    const fragment = selectedMessageContextFragment({
+      ...input,
+      records: context.records,
+      markdown: `Check ${formatInlineContextReference(selected)}`,
+    });
+
+    expect(
+      decodeComposerContextFragment(fragment ?? "")?.records.map((record) => record.contextId),
+    ).toEqual([selected.contextId, screenshot.contextId]);
   });
 });

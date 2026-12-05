@@ -194,6 +194,15 @@ describe("toolCallDiff", () => {
     expect(paths(windows)).toEqual(["src\\a.ts"]);
   });
 
+  it.each(['/repo"name', "/repo\tname"])("relativizes synthesized headers under %j", (root) => {
+    const diffStr = "@@ -1 +1 @@\n-x\n+y\n";
+    const { patch } = toolCallDiff({ fileName: `${root}/src/a.ts`, diffStr }, root);
+    const rendered = getRenderablePatch(patch);
+    if (rendered?.kind !== "files") throw new Error("Expected a file diff");
+    expect(patch?.endsWith(diffStr)).toBe(true);
+    expect(rendered.files.map(resolveFileDiffPath)).toEqual(["src/a.ts"]);
+  });
+
   it("keeps a tab inside a quoted Claude Write filename", () => {
     const diffStr = '--- /dev/null\n+++ "/w/name\\tpart.txt"\n@@ -0,0 +1,1 @@\n+hello\n';
     const rendered = getRenderablePatch(
@@ -262,6 +271,77 @@ describe("toolCallDiff", () => {
     if (rendered?.kind !== "files") throw new Error("Expected a file diff");
     expect(rendered.files.map(resolveFileDiffPath)).toEqual(["odd\u0007name.txt", "z-normal.txt"]);
     expect(rendered.files.map((file) => file.additionLines)).toEqual([["hello\n"], ["hello\n"]]);
+  });
+
+  it("keeps multi-file OpenCode patches whole but wraps a lone added file's Index: contents", () => {
+    // Captured from OpenCode 1.19.4 apply_patch.
+    const file = (path: string, hunk = "") =>
+      `Index: ${path}\n${"=".repeat(67)}\n--- ${path}\n+++ ${path}\n${hunk}\n`;
+    const added = file("/w/new.txt", "@@ -0,0 +1,1 @@\n+new\n");
+    const add = { operation: "add", path: "/w/new.txt" };
+    for (const [diffStr, second] of [
+      [added + file("/w/empty.txt"), { operation: "add", path: "/w/empty.txt" }],
+      [
+        added + file("/w/a.txt", "@@ -1 +1 @@\n-old\n+changed\n"),
+        { operation: "move", path: "/w/b.txt", oldPath: "/w/a.txt" },
+      ],
+      [
+        `${added}\nIndex: /w/cut.txt\n${"=".repeat(67)}\n--- /w/cut.txt\n+++ /w/c`,
+        { operation: "add", path: "/w/cut.txt" },
+      ],
+    ] as const) {
+      expect(toolCallDiff({ fileName: add.path, diffStr, changes: [add, second] }).patch).toBe(
+        diffStr,
+      );
+    }
+    expect(toolCallDiff({ fileName: add.path, diffStr: added, changes: [add] }).patch).toContain(
+      "+Index: /w/new.txt\n",
+    );
+    const paths = (patch: string | undefined) => {
+      const rendered = getRenderablePatch(patch);
+      if (rendered?.kind !== "files") throw new Error("Expected a file diff");
+      return rendered.files.map(resolveFileDiffPath);
+    };
+    const multi =
+      file("/w/new.txt", "@@ -1 +1 @@\n--- /w/x\n+++ /w/y\n") +
+      file("/w/second.txt", "@@ -1 +1 @@\n-old\n+new\n") +
+      file("/w/empty.txt");
+    const { patch: relPatch } = toolCallDiff(
+      {
+        fileName: add.path,
+        diffStr: multi,
+        changes: [
+          add,
+          { operation: "update", path: "/w/second.txt" },
+          { operation: "add", path: "/w/empty.txt" },
+        ],
+      },
+      "/w",
+    );
+    expect(paths(relPatch)).toEqual(["new.txt", "second.txt", "empty.txt"]);
+    expect(relPatch).toContain("\n--- /w/x\n+++ /w/y\n");
+  });
+
+  it("keeps a truncated multi-file git patch's complete files when cut inside a later file header", () => {
+    for (const operation of ["add", "delete"] as const) {
+      const firstFile = [
+        'diff --git "a/first.ts" "b/first.ts"',
+        `--- ${operation === "add" ? "/dev/null" : '"a/first.ts"'}`,
+        `+++ ${operation === "add" ? '"b/first.ts"' : "/dev/null"}`,
+        operation === "add" ? "@@ -0,0 +1,1 @@" : "@@ -1,1 +0,0 @@",
+        operation === "add" ? "+first" : "-first",
+        "",
+      ].join("\n");
+      const { patch } = toolCallDiff({
+        fileName: "first.ts",
+        diffStr: `${firstFile}diff --git "a/second.ts" "b/sec\n… output truncated for transport`,
+        changes: [
+          { operation, path: "first.ts" },
+          { operation: "update", path: "second.ts" },
+        ],
+      });
+      expect(patch).toBe(firstFile);
+    }
   });
 
   it("wraps one added file whose content repeats its own hunk-less header", () => {

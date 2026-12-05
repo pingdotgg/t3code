@@ -6,6 +6,7 @@ import type {
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { commandItemOutput } from "@t3tools/shared/commandOutput";
 import { MCP_APP_OUTPUT_KEY } from "@t3tools/shared/mcpApp";
+import { viewedImagePreviewPath } from "@t3tools/shared/mediaPreview";
 import {
   isJavaScriptReplTool,
   truncatedCommandNotificationPrefix,
@@ -96,7 +97,9 @@ function textFromBlocks(
     if (typeof resource.text === "string") return resource.text;
     if (typeof resource.uri === "string") return resource.uri;
   }
-  const keys = Object.keys(value).filter((key) => key !== "isError" && key !== "is_error");
+  const keys = Object.keys(value).filter(
+    (key) => key !== "isError" && key !== "is_error" && key !== "_meta",
+  );
   if (keys.length === 1 && keys[0] === "content")
     return textFromBlocks(value.content, depth + 1, imageBlocks);
   if (keys.length === 2 && keys.includes("content") && keys.includes("structuredContent")) {
@@ -162,7 +165,7 @@ export function toolArgumentLanguage(
 }
 
 // Strings match whole so numbers inside them are skipped. Scan only parsed JSON: every string closes.
-const JSON_STRING_OR_NUMBER = /"(?:[^"\\]|\\.)*"|(-?\d+(?:\.\d+)?)(?:[eE][+-]?\d+)?/g;
+const JSON_TOKEN = /("(?:[^"\\]|\\.)*")(\s*:)?|[{}[\]]|(-?\d+(?:\.\d+)?)(?:[eE][+-]?\d+)?/g;
 
 /** Normalizes a decimal to `<sign><digits>e<exponent>` so `1.50` and `15e-1` compare equal. */
 function decimalKey(number: string): string {
@@ -175,13 +178,35 @@ function decimalKey(number: string): string {
   return `${sign}${digits.slice(0, end)}e${Number(exponent) - fraction.length + digits.length - end}`;
 }
 
-/** Keep raw JSON when numbers are unsafe integers or parsing would change their value. */
-function hasLossyJsonNumber(json: string): boolean {
-  for (const [token, mantissa] of json.matchAll(JSON_STRING_OR_NUMBER)) {
+/**
+ * Keep raw JSON when parsing would drop a repeated key or change a number's value, or when
+ * stringifying would move a key: array-index keys always come first, in ascending order.
+ */
+function hasLossyJson(json: string): boolean {
+  const objectKeys: Array<{ keys: Set<unknown>; lastIndex: number } | null> = [];
+  for (const [token, string, colon, mantissa] of json.matchAll(JSON_TOKEN)) {
+    if (token === "{" || token === "[") {
+      objectKeys.push(token === "{" ? { keys: new Set(), lastIndex: -1 } : null);
+    } else if (token === "}" || token === "]") objectKeys.pop();
+    else if (string !== undefined && colon !== undefined) {
+      const object = objectKeys.at(-1);
+      if (object) {
+        const key = parseJson(string);
+        if (object.keys.has(key)) return true;
+        object.keys.add(key);
+        const index =
+          typeof key === "string" && /^(?:0|[1-9]\d*)$/.test(key) && Number(key) < 2 ** 32 - 1
+            ? Number(key)
+            : Infinity;
+        if (index < object.lastIndex) return true;
+        object.lastIndex = index;
+      }
+    }
     if (mantissa === undefined) continue;
     const value = Number(token);
     if (
       !Number.isFinite(value) ||
+      Object.is(value, -0) ||
       (Number.isInteger(value) && !Number.isSafeInteger(value)) ||
       decimalKey(token) !== decimalKey(String(value))
     ) {
@@ -196,11 +221,11 @@ function prettyJsonText(text: string): string {
   if (!/^[[{]/.test(trimmed)) return text;
   const whole = parseJson(trimmed);
   if (whole !== undefined) {
-    return hasLossyJsonNumber(trimmed) ? text : JSON.stringify(whole, null, 2);
+    return hasLossyJson(trimmed) ? text : JSON.stringify(whole, null, 2);
   }
   const lines = trimmed.split("\n").filter((line) => line.trim());
   const documents = lines.map((line) => parseJson(line.trim()));
-  if (documents.some((document) => document === undefined) || hasLossyJsonNumber(trimmed)) {
+  if (documents.some((document) => document === undefined) || hasLossyJson(trimmed)) {
     return text;
   }
   return documents.map((document) => JSON.stringify(document, null, 2)).join("\n\n");
@@ -225,7 +250,13 @@ function formatToolValue(
   previewedImageBlocks = toolOutputImageBlocks(value),
 ): string | null {
   if (value === undefined || value === null) return null;
-  if (hasImagePreview && isRecord(value) && value.type === "image") return null;
+  if (hasImagePreview && isRecord(value)) {
+    if (value.type === "image") return null;
+    // Claude pairs a structured Read image with the tool_result blocks it came from.
+    if (isRecord(value.structuredContent) && value.structuredContent.type === "image") {
+      return formatToolValue(value.content, true, previewedImageBlocks);
+    }
+  }
   const text = textFromBlocks(value, 0, previewedImageBlocks);
   if (text !== null) return text.trim() ? prettyJsonText(text) : null;
   return formatJsonValue(value);
@@ -307,7 +338,7 @@ function dynamicToolOutputText(
 ): string | null {
   const output = item.output;
   if (!isRecord(output) || !(MCP_APP_OUTPUT_KEY in output) || !("result" in output)) {
-    return formatToolValue(output, item.viewedImagePath !== undefined);
+    return formatToolValue(output, viewedImagePreviewPath(item.viewedImagePath) !== undefined);
   }
   const result = output.result;
   return formatToolValue(isRecord(result) ? mcpToolResultOutput(result) : result, false, []);
@@ -402,7 +433,13 @@ export function turnItemOutputText(item: OrchestrationV2TurnItem): string | null
 export function turnItemOutputImages(
   item: OrchestrationV2TurnItem,
 ): ReadonlyArray<Extract<AssetResource, { readonly _tag: "tool-output-image" }>> {
-  if (item.type !== "dynamic_tool" || item.outputOmitted === true) return [];
+  if (
+    item.type !== "dynamic_tool" ||
+    item.outputOmitted === true ||
+    viewedImagePreviewPath(item.viewedImagePath) !== undefined
+  ) {
+    return [];
+  }
   return toolOutputImages(item.output).map((_, index) => ({
     _tag: "tool-output-image",
     threadId: item.threadId,

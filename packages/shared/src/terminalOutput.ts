@@ -65,6 +65,7 @@ function lineLength(line: Line): number {
 const lineWidths = new WeakMap<Line, number>();
 const ZERO_WIDTH = /[\p{Mark}\p{Default_Ignorable_Code_Point}]/u;
 const ASCII = /^[\x00-\x7f]*$/u;
+const LEADING_MARKS = /^[\p{Mark}\p{Default_Ignorable_Code_Point}]*/u;
 
 const DETACHED_MARK = /[\p{Mark}\p{Default_Ignorable_Code_Point}\uDC00-\uDFFF]/u;
 const EMOJI_MODIFIER = /\p{Emoji_Modifier}/u;
@@ -146,7 +147,12 @@ function lineWidth(line: Line): number {
 // Strip oldest styles to bound work on color-per-character output.
 const MAX_LINE_RUNS = 2_048;
 
-function sliceLine(line: Line, start: number, end: number): Array<Run> {
+function sliceLine(
+  line: Line,
+  start: number,
+  end: number,
+  includeLeadingMarks = start === 0 && end > 0,
+): Array<Run> {
   const out: Array<Run> = [];
   let col = 0;
   let base = 0;
@@ -173,7 +179,9 @@ function sliceLine(line: Line, start: number, end: number): Array<Run> {
         baseEnd = col + width;
       }
       if (width === 0) {
-        if (base >= start && base < end && baseEnd <= end) text += character;
+        const keep =
+          baseEnd === 0 ? includeLeadingMarks : base >= start && base < end && baseEnd <= end;
+        if (keep) text += character;
       } else if (col < end && col + width > start) {
         // Overwriting either half of a wide glyph clears that glyph's other cell.
         text +=
@@ -240,10 +248,10 @@ function writeLine(line: Line, col: number, text: string, pen: string): Line {
     return runs;
   }
   const runs: Array<Run> = [];
-  for (const run of sliceLine(line, 0, Math.min(col, length))) pushRun(runs, run);
+  for (const run of sliceLine(line, 0, Math.min(col, length), true)) pushRun(runs, run);
   if (col > length) pushRun(runs, { pen: "", text: " ".repeat(col - length) });
   pushRun(runs, { pen, text });
-  for (const run of sliceLine(line, col + textWidth(text), length)) pushRun(runs, run);
+  for (const run of sliceLine(line, col + textWidth(text), length, false)) pushRun(runs, run);
   return runs;
 }
 
@@ -1114,13 +1122,16 @@ function lastFrame(line: string): string {
   // A tab can skip over cells left by an earlier frame.
   if (line.includes("\t")) return replaySavedLine(line, "redraw") ?? row;
   let width = textWidth(row);
+  // Marks before a line's first glyph survive every later repaint, as in appendTerminalOutput.
+  let leadingMarks = "";
   for (const frame of frames.reverse()) {
+    leadingMarks = LEADING_MARKS.exec(frame)![0] + leadingMarks;
     const frameWidth = textWidth(frame);
     if (frameWidth <= width) continue;
-    row += sliceLine([{ pen: "", text: frame }], width, frameWidth)[0]?.text ?? "";
+    row += sliceLine([{ pen: "", text: frame }], width, frameWidth, false)[0]?.text ?? "";
     width = frameWidth;
   }
-  return row;
+  return leadingMarks + row;
 }
 
 export function terminalOutputCollapseRedraws(text: string): string {
@@ -1129,9 +1140,9 @@ export function terminalOutputCollapseRedraws(text: string): string {
     : text;
 }
 
-const SAVED_CSI = /(?:\u001b\[|\u009b)([0-?]*)([ -/]*)([@-~])/uy;
-const SAVED_STRING_END = /\u001b\\?|\u009c|[\u0018\u001a]/gu;
-const SAVED_OSC_END = /\u001b\\?|\u009c|[\u0007\u0018\u001a]/gu;
+const SAVED_CSI = /(?:\u001b\0*\[|\u009b)([0-?\0]*)([ -/][ -/\0]*)?([@-~])/uy;
+const SAVED_STRING_END = /\u001b(?:\0*\\)?|\u009c|[\u0018\u001a]/gu;
+const SAVED_OSC_END = /\u001b(?:\0*\\)?|\u009c|[\u0007\u0018\u001a]/gu;
 const SAVED_TAB_WIDTH = 8;
 
 /** Replays saved horizontal edits in original columns, without a terminal scrollback limit.
@@ -1240,9 +1251,10 @@ function replaySavedLine(line: string, mode: "edits" | "redraw"): string | undef
         index = SAVED_CSI.lastIndex;
         skipControl(start, index);
         if (!replayEdits) continue;
-        const [, params, intermediates, command] = csi;
-        if (intermediates || !/^[\d;]*$/u.test(params!)) continue;
-        const [first, second] = params!.split(";", 2).map(Number);
+        const [, rawParams, intermediates, command] = csi;
+        const params = rawParams!.replaceAll("\0", "");
+        if (intermediates || !/^[\d;]*$/u.test(params)) continue;
+        const [first, second] = params.split(";", 2).map(Number);
         const distance = first || 1;
         if (command === "K" && (first === 0 || first === 1 || first === 2)) {
           if (!erase(first)) return undefined;
@@ -1264,7 +1276,9 @@ function replaySavedLine(line: string, mode: "edits" | "redraw"): string | undef
         continue;
       }
       const esc = point === 0x1b;
-      const introducer = line[index + 1] ?? "";
+      let introducerIndex = index + 1;
+      while (esc && line[introducerIndex] === "\0") introducerIndex += 1;
+      const introducer = line[introducerIndex] ?? "";
       const osc = point === 0x9d || (esc && introducer === "]");
       if (
         osc ||
@@ -1275,7 +1289,7 @@ function replaySavedLine(line: string, mode: "edits" | "redraw"): string | undef
         (esc && STRING_SEQUENCE_INTRODUCERS.has(introducer))
       ) {
         const end = osc ? SAVED_OSC_END : SAVED_STRING_END;
-        end.lastIndex = index + (esc ? 2 : 1);
+        end.lastIndex = esc ? introducerIndex + 1 : index + 1;
         const terminator = end.exec(line);
         // A bare ESC interrupts the string and begins the next command.
         index =
@@ -1283,8 +1297,9 @@ function replaySavedLine(line: string, mode: "edits" | "redraw"): string | undef
       } else if (esc) {
         if (replayEdits && introducer === "7") savedCol = col;
         else if (replayEdits && introducer === "8" && savedCol !== undefined) moveTo(savedCol);
-        const size = escapeLength(line, index);
-        index = size === -1 ? line.length : index + size;
+        const escapeStart = introducerIndex - 1;
+        const size = escapeLength(line, escapeStart);
+        index = size === -1 ? line.length : escapeStart + size;
       } else index += 1;
       skipControl(start, index);
       continue;

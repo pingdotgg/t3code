@@ -7,7 +7,13 @@ import * as NodeSqlite from "node:sqlite";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
-import { ProviderInstanceId, ProviderSessionId, ThreadId } from "@t3tools/contracts";
+import {
+  ProviderDriverKind,
+  type ProviderInstallState,
+  ProviderInstanceId,
+  ProviderSessionId,
+  ThreadId,
+} from "@t3tools/contracts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -19,6 +25,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as Stream from "effect/Stream";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as EffectAcpErrors from "effect-acp/errors";
 
@@ -615,6 +622,17 @@ it.layer(layerUsage)("Antigravity session isolation", (it) => {
 
         let selectedScript = scriptGood;
         let selectedVersion = "1.5.18";
+        const noManagedRuntime: ProviderInstallState = {
+          driver: ProviderDriverKind.make("antigravity"),
+          operationId: null,
+          phase: "idle",
+          downloadedBytes: 0,
+          totalBytes: null,
+          version: null,
+          installedVersion: null,
+          canRemove: false,
+          message: null,
+        };
         const driver = yield* AntigravityDriver.create({
           instanceId,
           displayName: "Isolation Test",
@@ -625,6 +643,9 @@ it.layer(layerUsage)("Antigravity session isolation", (it) => {
           Effect.provide(
             Layer.mock(AntigravityInstallation.AntigravityInstallation)({
               managedDirectory: root,
+              state: Effect.succeed(noManagedRuntime),
+              changes: Stream.make(noManagedRuntime),
+              invalidateUpdateCheck: Effect.void,
               compatibility: (version) =>
                 Effect.succeed(
                   version === "1.4.5"
