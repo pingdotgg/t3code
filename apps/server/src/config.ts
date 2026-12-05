@@ -17,6 +17,7 @@ import {
   processServiceInstanceId,
   type SignalExport,
 } from "@l3tools/shared/observability";
+import type { DataMode } from "@l3tools/shared/dataHome";
 import * as OtelEnvironment from "@l3tools/shared/otelEnvironment";
 import {
   type ReleaseChannel,
@@ -94,6 +95,8 @@ export class ServerConfig extends Context.Service<
     readonly privateNetworkOnly?: boolean | undefined;
     readonly cwd: string;
     readonly baseDir: string;
+    /** In place when `baseDir` is the upstream app's home; unset reads as L3's own data. */
+    readonly dataMode?: DataMode | undefined;
     readonly staticDir: string | undefined;
     readonly devUrl: URL | undefined;
     readonly devAuthToken?: Redacted.Redacted<string> | undefined;
