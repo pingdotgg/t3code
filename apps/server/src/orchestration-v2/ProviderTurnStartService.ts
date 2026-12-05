@@ -91,7 +91,7 @@ import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
 import {
   isRestartNoteContinuation,
   pendingRestartCancelledBackgroundWork,
-  cohortWasStopped,
+  stoppedRunIdsOnProviderThread,
   pendingStoppedDelegatedTasks,
   restartCancelledBackgroundWorkNote,
   stoppedDelegatedTasksNote,
@@ -124,7 +124,7 @@ const NON_COMPLETING_TERMINAL_RUN_STATUSES: ReadonlySet<OrchestrationV2Run["stat
   "rolled_back",
 ]);
 
-export function abandonedProviderTurns(
+function abandonedProviderTurns(
   projection: Pick<OrchestrationV2ThreadProjection, "runs" | "attempts" | "providerTurns">,
   run: Pick<OrchestrationV2Run, "ordinal">,
   providerThreadId: OrchestrationV2ProviderThread["id"],
@@ -709,9 +709,31 @@ export const layer: Layer.Layer<
           .filter((transfer) => transfer.type === "subagent_result")
           .map((transfer) => transfer.id),
       );
+      const forkTransferIds = new Set(
+        projection.contextTransfers
+          .filter(
+            (transfer) => transfer.type === "fork" && transfer.targetThreadId === input.threadId,
+          )
+          .map((transfer) => transfer.id),
+      );
+      const contextBoundary = contextBoundaryOrdinal(projection);
+      // Rewinding a fork to its start can swap in an empty native session, losing the turn that
+      // carried the source thread's history. Delivery skips a session that already holds it, and
+      // a later fresh-context run starts without it.
+      const isForkHistoryOfRewoundRun = (handoff: OrchestrationV2ContextHandoff) =>
+        run.freshContext !== true &&
+        handoff.transferId != null &&
+        forkTransferIds.has(handoff.transferId) &&
+        projection.runs.some(
+          (source) =>
+            source.id === handoff.targetRunId &&
+            source.status === "rolled_back" &&
+            source.ordinal >= contextBoundary,
+        );
       const isPendingForRun = (handoff: OrchestrationV2ContextHandoff, anyProviderThread = false) =>
         handoff.status === "ready" &&
         (handoff.targetRunId === run.id ||
+          isForkHistoryOfRewoundRun(handoff) ||
           ((anyProviderThread || handoff.toProviderThreadId === run.providerThreadId) &&
             projection.runs.some(
               (source) =>
@@ -1411,11 +1433,7 @@ export const layer: Layer.Layer<
       });
       // The turn start context omits settled tasks, so read them only after a Stop disposed some.
       // A failed read fails the start: a turn that ran without the note would count as telling it.
-      const stoppedRunIds = projection.runs
-        .filter(
-          (source) => source.providerThreadId === run.providerThreadId && cohortWasStopped(source),
-        )
-        .map((source) => source.id);
+      const stoppedRunIds = stoppedRunIdsOnProviderThread(projection.runs, run.providerThreadId);
       const stoppedTasks =
         stoppedRunIds.length === 0 || compactionMessageIds().has(run.userMessageId)
           ? []

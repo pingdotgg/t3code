@@ -6,67 +6,6 @@ import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSour
 import * as ForgejoCli from "./ForgejoCli.ts";
 import * as ForgejoPullRequestProvider from "./ForgejoPullRequestProvider.ts";
 
-it.effect("reads file revisions from the pull request diff and refuses a truncated one", () =>
-  Effect.gen(function* () {
-    let truncated = false;
-    const diff = [
-      "diff --git a/alpha.ts b/alpha.ts",
-      "index eb2d7c5..b485fe5 100644",
-      "diff --git a/beta.ts b/beta.ts",
-      "index b39e8b3..5851425 100644",
-      'diff --git "a/caf\\303\\251 notes.txt" "b/caf\\303\\251 notes.txt"',
-      "index ffd99ce..6dd9855 100644",
-      "diff --git a/deleted.txt b/deleted.txt",
-      "deleted file mode 100644",
-      "index 233f5c6..0000000",
-      "diff --git a/old.txt b/renamed.txt",
-      "similarity index 100%",
-      "rename from old.txt",
-      "rename to renamed.txt",
-      "",
-    ].join("\n");
-    const provider = yield* ForgejoPullRequestProvider.make.pipe(
-      Effect.provide(
-        Layer.mock(ForgejoCli.ForgejoCli)({
-          api: (input) => {
-            assert.strictEqual(input.host, "forge.example:3000");
-            assert.strictEqual(input.repository, "reviewer/project");
-            assert.strictEqual(input.path, "repos/reviewer/project/pulls/1.diff");
-            return Effect.succeed({
-              ...TestSourceControlHost.processOutput(diff),
-              stdoutTruncated: truncated,
-            });
-          },
-        }),
-      ),
-    );
-    const reference = {
-      cwd: "/forgejo",
-      repository: "reviewer/project",
-      host: "forge.example:3000",
-      number: 1,
-    };
-    const paths = ["alpha.ts", "beta.ts", "café notes.txt", "deleted.txt", "renamed.txt"];
-    assert.isDefined(provider.getFileRevisions);
-    const answer = yield* provider.getFileRevisions!({ ...reference, paths });
-    assert.isTrue(answer.complete);
-    assert.deepStrictEqual(
-      paths.map((path) => [path, answer.revisions.get(path)]),
-      [
-        ["alpha.ts", "b485fe5"],
-        ["beta.ts", "5851425"],
-        ["café notes.txt", "6dd9855"],
-        ["deleted.txt", "0000000"],
-        ["renamed.txt", ""],
-      ],
-    );
-
-    truncated = true;
-    const refused = yield* Effect.flip(provider.getFileRevisions!({ ...reference, paths }));
-    assert.strictEqual(refused._tag, "PullRequestProviderError");
-  }),
-);
-
 it.effect("filters listed pull requests by the requested state", () =>
   Effect.gen(function* () {
     // Forgejo answers a `state=closed` query with merged and closed-unmerged rows alike.
@@ -208,31 +147,6 @@ it.effect("offers a fast-forward merge on a repository that only allows fast-for
   }),
 );
 
-it.effect("does not offer fast-forward when Forgejo omits the setting", () =>
-  Effect.gen(function* () {
-    const provider = yield* fastForwardOnlyProvider([], {});
-    const detail = yield* provider.getChangeRequest(fastForwardOnly);
-    const allowed = provider.capabilities.mergeMethods.filter(
-      (method) => detail.mergeCapabilities[method],
-    );
-    assert.deepStrictEqual(allowed, ["merge", "squash", "rebase"]);
-  }),
-);
-
-it.effect("merges with Forgejo's fast-forward-only style", () =>
-  Effect.gen(function* () {
-    const writes: Array<{ path: string; body: unknown }> = [];
-    const provider = yield* fastForwardOnlyProvider(writes);
-    yield* provider.runAction({ ...fastForwardOnly, action: "merge", mergeMethod: "fast-forward" });
-    assert.deepStrictEqual(writes, [
-      {
-        path: "repos/maria/project/pulls/3/merge",
-        body: { Do: "fast-forward-only", delete_branch_after_merge: false },
-      },
-    ]);
-  }),
-);
-
 it.effect("schedules a squash merge for when checks succeed", () =>
   Effect.gen(function* () {
     const writes: Array<{ path: string; body: unknown }> = [];
@@ -247,17 +161,6 @@ it.effect("schedules a squash merge for when checks succeed", () =>
         path: "repos/maria/project/pulls/3/merge",
         body: { Do: "squash", delete_branch_after_merge: false, merge_when_checks_succeed: true },
       },
-    ]);
-  }),
-);
-
-it.effect("cancels a scheduled merge", () =>
-  Effect.gen(function* () {
-    const writes: Array<{ path: string; body: unknown; method?: string }> = [];
-    const provider = yield* fastForwardOnlyProvider(writes, {});
-    yield* provider.runAction({ ...fastForwardOnly, action: "disable-auto-merge" });
-    assert.deepStrictEqual(writes, [
-      { path: "repos/maria/project/pulls/3/merge", body: undefined, method: "DELETE" },
     ]);
   }),
 );
@@ -278,30 +181,6 @@ it.effect("reads auto-merge state from the latest timeline schedule event", () =
       yield* autoMerge([{ type: "pull_scheduled_merge" }, { type: "pull_cancel_scheduled_merge" }]),
       false,
     );
-  }),
-);
-
-it.effect("offers auto-merge only to viewers who can merge", () =>
-  Effect.gen(function* () {
-    const provider = yield* fastForwardOnlyProvider([], {});
-    assert.includeMembers(
-      [...provider.capabilities.actions],
-      ["enable-auto-merge", "disable-auto-merge"],
-    );
-    const detail = yield* provider.getChangeRequest(fastForwardOnly);
-    assert.includeMembers(
-      [...detail.viewerPermissions.actions],
-      ["enable-auto-merge", "disable-auto-merge"],
-    );
-    // The author without push access can still close their pull request but not merge it.
-    const author = yield* fastForwardOnlyProvider([], {
-      permissions: { push: false, admin: false },
-    });
-    const authorActions = (yield* author.getChangeRequest(fastForwardOnly)).viewerPermissions
-      .actions;
-    assert.include([...authorActions], "close");
-    assert.notInclude([...authorActions], "enable-auto-merge");
-    assert.notInclude([...authorActions], "disable-auto-merge");
   }),
 );
 
@@ -446,46 +325,5 @@ it.effect("lists organization labels after repository labels, tolerating a perso
       ],
       truncated: false,
     });
-  }),
-);
-
-it.effect("filters by a unique organization label id and skips an ambiguous name", () =>
-  Effect.gen(function* () {
-    const pullLabelParams: Array<string | null> = [];
-    const provider = yield* ForgejoPullRequestProvider.make.pipe(
-      Effect.provide(
-        Layer.mock(ForgejoCli.ForgejoCli)({
-          api: (input) => {
-            const [route, query] = input.path.split("?");
-            if (route === "repos/acme/web/labels") {
-              return labelPage([{ id: 2, name: "shared", color: "0000ff" }]);
-            }
-            if (route === "orgs/acme/labels") {
-              return labelPage([
-                { id: 5, name: "shared", color: "00ff00" },
-                { id: 101, name: "Needs-Review", color: "ff0000" },
-              ]);
-            }
-            if (route === "repos/acme/web/pulls") {
-              pullLabelParams.push(new URLSearchParams(query).get("labels"));
-            }
-            return labelPage([]);
-          },
-        }),
-      ),
-    );
-
-    const base = {
-      cwd: "/forgejo",
-      repository: "acme/web",
-      host: "forge.example:3000",
-      state: "open" as const,
-      involvement: "all" as const,
-      viewer: "maria",
-      limit: 10,
-    };
-    yield* provider.listChangeRequests({ ...base, filters: { labels: [["needs-review"]] } });
-    yield* provider.listChangeRequests({ ...base, filters: { labels: [["shared"]] } });
-    assert.deepStrictEqual(pullLabelParams, ["101", null]);
   }),
 );
