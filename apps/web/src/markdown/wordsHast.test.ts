@@ -98,6 +98,12 @@ describe("wordsHast", () => {
     );
   });
 
+  it("keeps single tildes in agent replies while ~~double~~ still strikes", () => {
+    expect(wordsHtml("1~3月的数据不完整，建议使用4~9月的数据进行对比。 ~~old~~")).toBe(
+      '<p dir="ltr">1~3月的数据不完整，建议使用4~9月的数据进行对比。 <del>old</del></p>',
+    );
+  });
+
   it("keeps the composer's tildes and list numbers in user messages", () => {
     const markdown = "Install as ~/a/x, then (~/b.md). ~one~ ~~two~~\n\n3. three\n5. five";
     expect(wordsHtml(markdown, { extensions: { userMessage: true } })).toBe(
