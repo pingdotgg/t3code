@@ -27,7 +27,6 @@ import {
   clampMcpAppHeight,
   MCP_APP_COLOR_SCHEME_PARAM,
   MCP_APP_DEFAULT_HEIGHT,
-  MCP_APP_DOCUMENT_MESSAGE,
   MCP_APP_MAX_HEIGHT,
   mcpAppAllowAttribute,
   mcpAppFileName,
@@ -38,6 +37,7 @@ import {
   T3_CODE_LIGHT_THEME_COLORS,
 } from "@t3tools/shared/themePalettes";
 import * as Effect from "effect/Effect";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as FiberSet from "effect/FiberSet";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
@@ -52,6 +52,7 @@ import * as ThreadApi from "../../services/ThreadApi.ts";
 import { buttonClass } from "../../ui/Button.ts";
 import { Confirmations } from "../../ui/Confirmations.ts";
 import { mergeClasses } from "../../ui/internal.ts";
+import { attachMcpAppDocumentLink } from "./mcpAppDocumentLink.ts";
 
 const decodeJson = Schema.decodeEffect(Schema.fromJsonString(Schema.Unknown));
 
@@ -150,54 +151,6 @@ export const MountHtmlRender = Mount.make(
 );
 
 const MAX_DOWNLOAD_BYTES = 25 * 1024 * 1024;
-const MAX_UNCONFIRMED_MESSAGES = 256;
-
-/**
- * Ties the bridge to the frame's first document: its bootstrap hands over a private port, and
- * the host acts on a message only after that document confirms it sent it (mirrors
- * apps/web mcpAppDocumentLink). A frame without the bootstrap gets no bridge.
- */
-function attachDocumentLink(
-  frame: HTMLIFrameElement,
-  deliver: (data: unknown) => void,
-  onMissing: () => void,
-) {
-  let link: MessagePort | false | null = null;
-  let nextProbe = 0;
-  const unconfirmed = new Map<number, unknown>();
-  return {
-    receive: (event: MessageEvent) => {
-      if (event.source === null || event.source !== frame.contentWindow || link === false) return;
-      if (link === null) {
-        const port = event.data?.t3 === MCP_APP_DOCUMENT_MESSAGE ? (event.ports[0] ?? null) : null;
-        if (port === null) {
-          link = false;
-          onMissing();
-          return;
-        }
-        link = port;
-        port.onmessage = (reply: MessageEvent) => {
-          const probe: unknown = reply.data?.alive;
-          if (typeof probe !== "number" || !unconfirmed.has(probe)) return;
-          const data = unconfirmed.get(probe);
-          unconfirmed.delete(probe);
-          deliver(data);
-        };
-        return;
-      }
-      if (unconfirmed.size >= MAX_UNCONFIRMED_MESSAGES) return;
-      unconfirmed.set(nextProbe, event.data);
-      // oxlint-disable-next-line unicorn/require-post-message-target-origin -- A MessagePort takes no target origin.
-      link.postMessage({ alive: nextProbe });
-      nextProbe += 1;
-    },
-    post: (message: unknown) => {
-      // oxlint-disable-next-line unicorn/require-post-message-target-origin -- A MessagePort takes no target origin.
-      if (link) link.postMessage({ message, origin: window.location.origin });
-    },
-  };
-}
-
 /**
  * The promise callbacks client-runtime's MCP Apps host takes, run in the mount's scope: when the
  * row goes, a tool call or confirm still in flight is interrupted and its promise rejects.
@@ -304,24 +257,38 @@ export const MountMcpApp = Mount.makeStream(
         const { run, confirm: ask } = yield* makeHostCallbacks;
         const runFork = yield* FiberSet.makeRuntime();
 
-        const mintUrl = api
-          .assetUrl({
+        // Each document gets its own id, so its proof binds the bridge to that document alone.
+        const mintDocument = Effect.suspend(() =>
+          api.mintedAsset({
             _tag: "attachment",
             attachmentId: app.attachmentId,
             fileName: mcpAppFileName(app),
             mimeType: "text/html",
             disposition: "inline",
             renderIntent: "mcp-app",
-          })
-          .pipe(Effect.option);
+            mcpAppDocumentId: SecureRandom.uuidV4Unsafe(),
+          }),
+        ).pipe(Effect.option);
         const unableToLoad = () =>
           showUnavailable(node, m(msg`Unable to load the ${{ server: app.server }} app`));
-        const minted = yield* mintUrl;
+        // Only a server that binds the app to its document gets a bridge.
+        const needsNewerServer = () =>
+          showUnavailable(
+            node,
+            m(
+              msg`The ${{ server: app.server }} app needs a newer ${{ app: "T3 Code" }} server on this environment. Update the server to use it.`,
+            ),
+          );
+        const minted = yield* mintDocument;
         if (minted._tag === "None") {
           unableToLoad();
           return;
         }
-        let url = minted.value;
+        if (minted.value.mcpAppDocumentProof === undefined) {
+          needsNewerServer();
+          return;
+        }
+        let appDocument = { url: minted.value.url, proof: minted.value.mcpAppDocumentProof };
         const toolDefinition = yield* api.mcpToolInfo({ ...target, name: app.tool }).pipe(
           Effect.map((info) => info.tool),
           Effect.orElseSucceed(() => undefined),
@@ -360,6 +327,8 @@ export const MountMcpApp = Mount.makeStream(
         let asking = 0;
         // The app closed itself and shows "Show app" until the user opens it again.
         let closed = false;
+        // The app left its page, or its document never proved itself; it stays stopped.
+        let stopped = false;
 
         const box = document.createElement("div");
         const styleBox = () => {
@@ -480,7 +449,7 @@ export const MountMcpApp = Mount.makeStream(
             show.disabled = true;
             // A fresh document gets a fresh URL.
             runFork(
-              mintUrl.pipe(
+              mintDocument.pipe(
                 Effect.flatMap((next) =>
                   Effect.sync(() => {
                     if (!closed) return;
@@ -490,7 +459,11 @@ export const MountMcpApp = Mount.makeStream(
                       unableToLoad();
                       return;
                     }
-                    url = next.value;
+                    if (next.value.mcpAppDocumentProof === undefined) {
+                      needsNewerServer();
+                      return;
+                    }
+                    appDocument = { url: next.value.url, proof: next.value.mcpAppDocumentProof };
                     close = open();
                   }),
                 ),
@@ -509,9 +482,10 @@ export const MountMcpApp = Mount.makeStream(
           // Omitting allow-same-origin isolates the app from the session.
           appFrame.setAttribute("sandbox", "allow-scripts allow-forms");
           appFrame.setAttribute("allow", mcpAppAllowAttribute(app.permissions));
+          appFrame.referrerPolicy = "no-referrer";
           appFrame.style.colorScheme = theme.appearance;
           // The app paints before `ui/initialize`, so it reads the initial scheme from its URL.
-          const src = new URL(url, window.location.href);
+          const src = new URL(appDocument.url, window.location.href);
           src.searchParams.set(MCP_APP_COLOR_SCHEME_PARAM, theme.appearance);
 
           const hostContext = (): McpAppHostContext => ({
@@ -538,17 +512,30 @@ export const MountMcpApp = Mount.makeStream(
             ...(toolDefinition === undefined ? {} : { toolInfo: { tool: toolDefinition } }),
           });
 
-          const documentLink = attachDocumentLink(
+          const documentLink = attachMcpAppDocumentLink(
             appFrame,
+            appDocument.proof,
             (data) => appHost.receive(data),
-            () =>
-              showUnavailable(
-                node,
-                m(
-                  msg`The ${{ server: app.server }} app needs a newer ${{ app: "T3 Code" }} server on this environment. Update the server to use it.`,
-                ),
-              ),
+            (reason) => {
+              leaveFullscreen();
+              stopped = true;
+              host = null;
+              frame = null;
+              close = null;
+              appHost.dispose();
+              if (reason === "missing") needsNewerServer();
+              else
+                showUnavailable(
+                  node,
+                  m(msg`The ${{ server: app.server }} app left its page and was stopped`),
+                );
+            },
           );
+          const requireCurrentDocument = () => {
+            if (host !== appHost) {
+              throw new McpAppHostRefusal({ message: "The app document was closed." });
+            }
+          };
           const appHost = makeMcpAppHost({
             app,
             hostVersion: "web-effect",
@@ -556,6 +543,7 @@ export const MountMcpApp = Mount.makeStream(
             hostContext,
             callTool: async ({ name, arguments: args }) => {
               const info = await run(api.mcpToolInfo({ ...target, name }));
+              requireCurrentDocument();
               if (!info.callable)
                 throw new McpAppHostRefusal({ message: "This app cannot call that tool." });
               if (!info.readOnly) {
@@ -564,6 +552,7 @@ export const MountMcpApp = Mount.makeStream(
                   JSON.stringify(args, null, 2),
                 );
               }
+              requireCurrentDocument();
               return run(api.mcpCallTool({ ...target, name, arguments: args }));
             },
             readResource: ({ uri }) => run(api.mcpReadResource({ ...target, uri })),
@@ -577,6 +566,7 @@ export const MountMcpApp = Mount.makeStream(
             },
             sendMessage: async (text) => {
               await confirm(m(msg`Send this message from ${{ server: app.server }}?`), text);
+              requireCurrentDocument();
               emit(McpAppEvent.RequestedSendMessage({ text }));
             },
             updateModelContext: (update) =>
@@ -614,6 +604,7 @@ export const MountMcpApp = Mount.makeStream(
                 ),
               );
               for (const file of files) {
+                requireCurrentDocument();
                 let bytes: Uint8Array | undefined;
                 let mimeType = file.mimeType ?? "application/octet-stream";
                 if (file._tag === "embedded") {
@@ -632,6 +623,7 @@ export const MountMcpApp = Mount.makeStream(
                 if (bytes.byteLength > MAX_DOWNLOAD_BYTES) {
                   throw new McpAppHostRefusal({ message: `${file.name} is too large to save.` });
                 }
+                requireCurrentDocument();
                 await run(
                   HtmlFiles.download(new File([bytes.slice()], file.name, { type: mimeType })),
                 );
@@ -662,17 +654,17 @@ export const MountMcpApp = Mount.makeStream(
             });
           }
           host = appHost;
-          window.addEventListener("message", documentLink.receive);
           appFrame.src = src.toString();
           box.replaceChildren(appFrame);
           styleBox();
           node.replaceChildren(box);
           return () => {
             leaveFullscreen();
-            window.removeEventListener("message", documentLink.receive);
-            void appHost.teardown();
             host = null;
             frame = null;
+            void appHost.teardown();
+            appHost.dispose();
+            documentLink.dispose();
             if (box.parentNode === node) node.replaceChildren();
           };
         };
@@ -684,7 +676,7 @@ export const MountMcpApp = Mount.makeStream(
             const stepAside = next.awaitingUser === true && !awaitingUser;
             awaitingUser = next.awaitingUser === true;
             if (stepAside) leaveFullscreen();
-            if (next.onScreen && close === null && !closed) close = open();
+            if (next.onScreen && close === null && !closed && !stopped) close = open();
             else if (!next.onScreen && close !== null) {
               close();
               close = null;

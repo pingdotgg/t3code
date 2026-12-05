@@ -329,6 +329,8 @@ export const threadApiErrorText = (error: { readonly _tag: string; readonly mess
 export interface MintedAsset {
   readonly url: string;
   readonly imageDimensions?: AssetImageDimensions;
+  /** What an MCP app's served document must present to get the host bridge. */
+  readonly mcpAppDocumentProof?: string;
 }
 
 export class ThreadApi extends Context.Service<
@@ -1288,11 +1290,15 @@ const make = Effect.gen(function* () {
       ),
     mintedAsset: (resource) =>
       rpc.run(minter.mint({ resource })).pipe(
-        Effect.map((result): MintedAsset =>
-          result.imageDimensions === undefined
-            ? { url: result.relativeUrl }
-            : { url: result.relativeUrl, imageDimensions: result.imageDimensions },
-        ),
+        Effect.map((result): MintedAsset => ({
+          url: result.relativeUrl,
+          ...(result.imageDimensions === undefined
+            ? {}
+            : { imageDimensions: result.imageDimensions }),
+          ...(result.mcpAppDocumentProof === undefined
+            ? {}
+            : { mcpAppDocumentProof: result.mcpAppDocumentProof }),
+        })),
         Effect.mapError((cause) => new AssetUrlError({ resource: resource._tag, cause })),
       ),
     absoluteAssetUrl: (resource) =>
