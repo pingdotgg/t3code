@@ -94,18 +94,18 @@ export function CreatePullRequestDialog({
             </div>
           ) : null}
           <div className="rounded-xl ring-1 ring-black/5 dark:ring-white/5">
-            <Command mode="none" value={query} onValueChange={setQuery} aria-label={gt("Labels")}>
-              <CommandInput placeholder={gt("Search labels")} />
+            <Command mode="none" value={query} onValueChange={setQuery} aria-label={gt`Labels`}>
+              <CommandInput placeholder={gt`Search labels`} />
               <CommandList className="max-h-60 overflow-y-auto">
                 {labelsQuery.isPending && labelsQuery.data === null ? (
                   <PullRequestPeopleGhost rows={4} />
                 ) : labelsQuery.data === null && labelsQuery.error !== null ? (
                   <p className="p-2 text-xs text-muted-foreground">
-                    {gt("The labels could not be read.")} {labelsQuery.error}
+                    {gt`The labels could not be read.`} {labelsQuery.error}
                   </p>
                 ) : candidates.length === 0 ? (
                   <p className="p-2 text-xs text-muted-foreground">
-                    {needle ? gt("No label matches that.") : gt("This repository has no labels.")}
+                    {needle ? gt`No label matches that.` : gt`This repository has no labels.`}
                   </p>
                 ) : (
                   candidates.map((label) => {
@@ -125,7 +125,7 @@ export function CreatePullRequestDialog({
                         <span className="min-w-0 flex-1 truncate">{label.name}</span>
                         {isSelected(label.name) ? (
                           <CheckIcon
-                            aria-label={gt("Applied", { $context: "label is applied" })}
+                            aria-label={gt({ context: "label is applied" })`Applied`}
                             className="size-3.5 shrink-0"
                           />
                         ) : null}
@@ -135,9 +135,7 @@ export function CreatePullRequestDialog({
                 )}
                 {labelsQuery.data?.truncated ? (
                   <p className="px-2 py-1.5 text-xs text-muted-foreground">
-                    {gt(
-                      "This repository has more labels than are listed here. Apply the rest on the host.",
-                    )}
+                    {gt`This repository has more labels than are listed here. Apply the rest on the host.`}
                   </p>
                 ) : null}
               </CommandList>

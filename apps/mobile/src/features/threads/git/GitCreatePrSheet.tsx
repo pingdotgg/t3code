@@ -79,10 +79,10 @@ export function GitCreatePrSheet(props: GitCreatePrSheetProps) {
   const needsPush = !gitStatus?.hasUpstream || (gitStatus?.aheadCount ?? 0) > 0;
   const submitLabel =
     action === "commit_push_pr"
-      ? gt("Commit, push & {shortLabel}", { shortLabel })
+      ? gt`Commit, push & ${{ shortLabel }}`
       : needsPush
-        ? gt("Push & create {shortLabel}", { shortLabel })
-        : gt("Create {shortLabel}", { shortLabel });
+        ? gt`Push & create ${{ shortLabel }}`
+        : gt`Create ${{ shortLabel }}`;
   const canSubmit = gitActions.canWriteSourceControl && gitState.gitOperationLabel === null;
 
   const handleSubmit = async () => {
@@ -109,10 +109,10 @@ export function GitCreatePrSheet(props: GitCreatePrSheetProps) {
     <FitSheet
       header={
         <SheetHeader
-          title={gt("Labels", { $context: "pull request labels sheet title" })}
+          title={gt({ context: "pull request labels sheet title" })`Labels`}
           subtitle={[repository?.name, gitStatus?.refName].filter(Boolean).join(" · ")}
           onCancel={() => navigation.goBack()}
-          accessibilityLabel={gt("Cancel")}
+          accessibilityLabel={gt`Cancel`}
         />
       }
       footer={
@@ -130,10 +130,10 @@ export function GitCreatePrSheet(props: GitCreatePrSheetProps) {
       contentContainerClassName="px-4 pt-4 pb-4 gap-3"
     >
       <TextInput
-        accessibilityLabel={gt("Search labels")}
+        accessibilityLabel={gt`Search labels`}
         value={query}
         onChangeText={setQuery}
-        placeholder={gt("Search labels")}
+        placeholder={gt`Search labels`}
         returnKeyType="search"
         className="rounded-xl bg-subtle px-4 py-2.5 text-base"
       />
@@ -141,11 +141,11 @@ export function GitCreatePrSheet(props: GitCreatePrSheetProps) {
         <AppActivityIndicator className="my-4" />
       ) : labelsQuery.data === null && labelsQuery.error !== null ? (
         <Text className="py-2 text-xs text-foreground-muted">
-          {gt("Couldn't load labels")}: {labelsQuery.error}
+          {gt`Couldn't load labels`}: {labelsQuery.error}
         </Text>
       ) : candidates.length === 0 ? (
         <Text className="py-2 text-sm text-foreground-muted">
-          {needle ? gt("No matching labels") : gt("This repository has no labels")}
+          {needle ? gt`No matching labels` : gt`This repository has no labels`}
         </Text>
       ) : (
         <View>

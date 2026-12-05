@@ -115,10 +115,7 @@ function differentMachineError(label: string) {
   return new ConnectionBlockedError({
     reason: "configuration",
     ...translatableDetail(
-      msg(
-        "That address reaches {host}, a different machine. Add it as its own environment instead.",
-        { host: label },
-      ),
+      msg`That address reaches ${{ host: label }}, a different machine. Add it as its own environment instead.`,
     ),
   });
 }
@@ -367,9 +364,6 @@ const provisionSshRegistration = Effect.fn(
     sshTunnelClaim: provisioned.bootstrap.tunnelClaim,
   };
 });
-
-export const prepareSshRegistration = (input: SshConnectionInput) =>
-  provisionSshRegistration(input).pipe(Effect.map(({ registration }) => registration));
 
 const registerSshConnection = Effect.fn(
   "clientRuntime.connection.onboarding.registerSshConnection",

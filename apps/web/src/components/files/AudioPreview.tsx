@@ -106,13 +106,13 @@ function AudioChip(props: AudioPreviewProps) {
   const open = props.onOpen ?? (props.failed ? props.onRetry : undefined);
   const actionLabel = props.failed
     ? props.onOpen
-      ? gt("Audio unavailable. Open {name}", { name: props.name })
-      : gt("Audio unavailable. Retry {name}", { name: props.name })
+      ? gt`Audio unavailable. Open ${{ name: props.name }}`
+      : gt`Audio unavailable. Retry ${{ name: props.name }}`
     : loading
-      ? gt("Loading {name}", { name: props.name })
+      ? gt`Loading ${{ name: props.name }}`
       : playing
-        ? gt("Pause {name}", { name: props.name })
-        : gt("Play {name}", { name: props.name });
+        ? gt`Pause ${{ name: props.name }}`
+        : gt`Play ${{ name: props.name }}`;
   const Icon = props.failed
     ? TriangleAlertIcon
     : loading
@@ -127,7 +127,7 @@ function AudioChip(props: AudioPreviewProps) {
       {...(props.failed ? { state: "invalid" as const } : {})}
       {...(props.variant === "bubble" ? { shape: "bubble" as const } : {})}
       className="relative isolate overflow-hidden"
-      title={props.failed ? gt("Audio unavailable. Open the file or retry playback.") : props.name}
+      title={props.failed ? gt`Audio unavailable. Open the file or retry playback.` : props.name}
     >
       <span
         aria-hidden
@@ -163,8 +163,8 @@ function AudioChip(props: AudioPreviewProps) {
             onClick={open}
             aria-label={
               props.failed && !props.onOpen
-                ? gt("Retry {name}", { name: props.name })
-                : gt("Preview {name}", { name: props.name })
+                ? gt`Retry ${{ name: props.name }}`
+                : gt`Preview ${{ name: props.name }}`
             }
           >
             {middleTruncateAttachmentName(props.name)}
@@ -175,7 +175,7 @@ function AudioChip(props: AudioPreviewProps) {
       </ContextChipLabel>
       <span dir="ltr" className="shrink-0 self-baseline text-3xs text-current">
         {props.failed
-          ? gt("Unavailable")
+          ? gt`Unavailable`
           : loading
             ? "..."
             : duration > 0

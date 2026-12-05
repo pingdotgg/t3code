@@ -193,7 +193,7 @@ export const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")
     new ConnectionTransientError({
       reason: "endpoint-unavailable",
       ...translatableDetail(
-        msg("{host} did not answer on any saved route.", { host: entry.target.label }),
+        msg`${{ host: entry.target.label }} did not answer on any saved route.`,
       ),
     })
   );
