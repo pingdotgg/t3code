@@ -1,5 +1,7 @@
 import {
   ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE,
+  ProviderDriverKind,
+  ProviderTurnId,
   RunId,
   ThreadId,
   TurnItemId,
@@ -76,6 +78,27 @@ describe("turnItemIsWorkspacePreparation", () => {
     expect(turnItemIsWorkspacePreparation(preparationFailure("failed"))).toBe(false);
     expect(turnItemIsWorkspacePreparation(preparationFailure("cancelled"))).toBe(true);
     expect(turnItemIsWorkspacePreparation(preparationFailure("cancelled", null))).toBe(false);
+  });
+
+  it("keeps a provider command named Preparing workspace", () => {
+    const providerTurnId = ProviderTurnId.make("provider-turn");
+    const nativeItemRef = {
+      driver: ProviderDriverKind.make("replay"),
+      nativeId: "cmd",
+      strength: "strong",
+    } as const;
+    const providerCommand = {
+      ...command("Preparing workspace"),
+      providerTurnId,
+      nativeItemRef,
+    };
+
+    expect(turnItemIsWorkspacePreparation(command("Preparing workspace"))).toBe(true);
+    expect(turnItemIsWorkspacePreparation(providerCommand)).toBe(false);
+    expect(turnItemIsWorkspacePreparation({ ...providerCommand, nativeItemRef: null })).toBe(false);
+    expect(turnItemIsWorkspacePreparation({ ...providerCommand, providerTurnId: null })).toBe(
+      false,
+    );
   });
 });
 
