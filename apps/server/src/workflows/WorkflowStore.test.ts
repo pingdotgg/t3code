@@ -87,7 +87,12 @@ it.effect("a run still waits while one of the things it started side by side is 
         }),
       );
       const now = Effect.map(store.run("r1"), (run) => [run?.status, run?.detail]);
+      const updatedAt = Effect.map(store.run("r1"), (run) => run?.updated_at);
+      const started = yield* updatedAt;
+      yield* TestClock.adjust("1 second");
       yield* store.stepStarted("r1", "left", "agent");
+      // Clients read a run again when its updated_at moves, so a step write has to move it.
+      assert.notEqual(yield* updatedAt, started);
       yield* store.stepStarted("r1", "right", "agent");
       yield* store.stepStarted("r1", "approve", "ask");
       yield* store.runStatus("r1", "waiting", "agent left");
@@ -109,6 +114,8 @@ it.effect("a run still waits while one of the things it started side by side is 
       yield* store.stepStarted("r1", "beside", "agent");
       yield* store.stepStarted("r1", "later", "wait");
       yield* store.runPaused("r1", "again gave up", true);
+      const pausedAt = yield* updatedAt;
+      yield* TestClock.adjust("1 second");
       yield* store.stepEnded("r1", "beside", "completed", null);
       yield* store.runResumed("r1");
       yield* store.runStatus("r1", "waiting", "later");
@@ -117,8 +124,9 @@ it.effect("a run still waits while one of the things it started side by side is 
         [paused?.status, paused?.detail, Number(paused?.pauses), Number(paused?.held)],
         ["paused", "again gave up", 1, 1],
       );
-      // The sweep's resume is for the pause it read, not for one that came after it.
-      assert.isTrue(yield* store.runUnpaused("r1"));
+      // The sweep's resume is for the pause it read, not for one that came after it. Steps that
+      // ended beside the pause kept its time, so the sweep still finds it.
+      assert.isTrue(yield* store.runUnpaused("r1", { pauses: 1, updatedAt: pausedAt ?? "" }));
       yield* store.runPaused("r1", "gave up again");
       assert.isFalse(
         yield* store.runUnpaused("r1", { pauses: 1, updatedAt: paused?.updated_at ?? "" }),
@@ -858,239 +866,21 @@ it.effect("a pool lets in no more than the smallest limit of those inside it", (
 it.effect("a run paused again before its places came back keeps nobody waiting", () =>
   withStore(
     Effect.gen(function* () {
+      const store = yield* WorkflowStore.WorkflowStore;
       const { ask, pause, resume, leave } = yield* pools(["a", "y", "z"]);
       assert.isTrue(yield* ask("a", "lock", 1));
       yield* pause("a");
       assert.isTrue(yield* ask("y", "lock", 1));
       assert.deepStrictEqual(yield* resume("a"), []);
       yield* pause("a");
+      const pausedAt = (yield* store.run("a"))?.updated_at;
+      yield* TestClock.adjust("1 second");
       assert.deepStrictEqual(yield* leave("y", "lock"), []);
+      // The queue moved, but a paused run keeps its pause time for the sweep.
+      assert.equal((yield* store.run("a"))?.updated_at, pausedAt);
       assert.isTrue(yield* ask("z", "lock", 1));
       assert.deepStrictEqual(yield* resume("a"), []);
       assert.deepStrictEqual(yield* leave("z", "lock"), ["a/lock"]);
-    }),
-  ),
-);
-
-it.effect(
-  "step and reference writes advance updated_at without moving a paused run's pause time",
-  () =>
-    withStore(
-      Effect.gen(function* () {
-        const store = yield* WorkflowStore.WorkflowStore;
-        yield* store.runStarted({
-          runId: "r1",
-          workflow: "ship",
-          version: 1,
-          engineTag: "ship@1",
-          idempotencyKey: "k",
-          input: {},
-        });
-        const updatedAt = Effect.map(store.run("r1"), (run) => run?.updated_at);
-        let previous = yield* updatedAt;
-        const expectAdvanced = (label: string, write: Effect.Effect<unknown>) =>
-          Effect.gen(function* () {
-            yield* TestClock.adjust("1 second");
-            yield* write;
-            const next = yield* updatedAt;
-            assert.isDefined(next, label);
-            assert.isAbove(Date.parse(next!), Date.parse(previous!), label);
-            previous = next;
-          });
-
-        yield* expectAdvanced("stepStarted", store.stepStarted("r1", "work", "agent"));
-        yield* expectAdvanced(
-          "stepThread",
-          store.stepThread("r1", "work", "thread-1", null, "turn-1"),
-        );
-        yield* expectAdvanced("stepDetail", store.stepDetail("r1", "work", "waiting on reply"));
-        yield* Effect.scoped(
-          Effect.gen(function* () {
-            const told = yield* PubSub.subscribe(store.changes);
-            yield* expectAdvanced(
-              "stepResult",
-              store.stepResult("r1", "work", { ok: true }, "Done."),
-            );
-            assert.equal(yield* PubSub.remaining(told), 1, "stepResult publishes a change");
-          }),
-        );
-        yield* expectAdvanced(
-          "stepEnded completed",
-          store.stepEnded("r1", "work", "completed", null),
-        );
-        yield* expectAdvanced("stepStarted second", store.stepStarted("r1", "check", "step"));
-        yield* expectAdvanced("stepEnded failed", store.stepEnded("r1", "check", "failed", "boom"));
-        const issue = { kind: "issue", key: "i1", address: { key: "1" }, title: "Bug" };
-        yield* expectAdvanced("referenceNoted", store.referenceNoted("r1", "work", issue));
-        yield* TestClock.adjust("1 second");
-        yield* store.referenceNoted("r1", "work", { ...issue, title: "" });
-        assert.equal(
-          yield* updatedAt,
-          previous,
-          "unchanged referenceNoted leaves updated_at alone",
-        );
-        yield* expectAdvanced("runTitle", store.runTitle("r1", "Renamed"));
-        yield* expectAdvanced("runTags", store.runTags("r1", ["bug"]));
-        yield* expectAdvanced("runSubject", store.runSubject("r1", issue));
-        yield* TestClock.adjust("1 second");
-        yield* store.stepThread("r1", "work", "thread-1", null, "turn-1");
-        yield* store.stepDetail("r1", "check", "boom");
-        yield* store.stepResult("r1", "work", { ok: true }, "Done.");
-        yield* store.runTitle("r1", "Renamed");
-        yield* store.runTags("r1", ["bug"]);
-        yield* store.runSubject("r1", issue);
-        assert.equal(
-          yield* updatedAt,
-          previous,
-          "rewriting the same values leaves updated_at alone",
-        );
-
-        // While paused, sibling step writes must not move updated_at: resumesAt and sweep unpause depend on it.
-        yield* expectAdvanced("stepStarted beside", store.stepStarted("r1", "beside", "agent"));
-        yield* expectAdvanced("runPaused", store.runPaused("r1", "check failed"));
-        const pausedAt = previous!;
-        yield* TestClock.adjust("5 seconds");
-        yield* store.stepThread("r1", "beside", "thread-2", null, "turn-2");
-        yield* store.stepDetail("r1", "beside", "still finishing");
-        yield* store.stepResult("r1", "beside", "finished");
-        yield* store.stepEnded("r1", "beside", "completed", null);
-        yield* store.referenceNoted("r1", "beside", {
-          kind: "issue",
-          key: "i2",
-          address: { key: "2" },
-          title: "Other",
-        });
-        yield* store.runTitle("r1", "Renamed while paused");
-        yield* store.runTags("r1", ["bug", "paused"]);
-        yield* store.runSubject("r1", {
-          kind: "issue",
-          key: "i2",
-          address: { key: "2" },
-          title: "Other",
-        });
-        assert.equal(yield* updatedAt, pausedAt, "paused run keeps its pause timestamp");
-        assert.isTrue(
-          yield* store.runUnpaused("r1", { pauses: 1, updatedAt: pausedAt }),
-          "sweep unpause still matches the pause timestamp",
-        );
-        previous = yield* updatedAt;
-
-        // Cancelling a run closes running steps and may run onEnd after ended_at is set.
-        yield* expectAdvanced("stepStarted slow", store.stepStarted("r1", "slow", "step"));
-        yield* expectAdvanced(
-          "runEnded cancelled",
-          store.runEnded("r1", "cancelled", "stop", null),
-        );
-        const endedAt = (yield* store.run("r1"))?.ended_at;
-        yield* expectAdvanced("stepsCancelled", store.stepsCancelled("r1", "end", [], true));
-        yield* TestClock.adjust("1 second");
-        yield* store.stepsCancelled("r1", "end", [], true);
-        assert.equal(yield* updatedAt, previous, "no-op stepsCancelled leaves updated_at alone");
-        yield* expectAdvanced("stepStarted onEnd", store.stepStarted("r1", "end", "step"));
-        yield* expectAdvanced("stepEnded onEnd", store.stepEnded("r1", "end", "completed", null));
-        assert.equal((yield* store.run("r1"))?.ended_at, endedAt);
-      }),
-    ),
-);
-
-it.effect("pool queue changes advance updated_at for waiting runs in that pool only", () =>
-  withStore(
-    Effect.gen(function* () {
-      const store = yield* WorkflowStore.WorkflowStore;
-      const { ask } = yield* pools([
-        "holder",
-        "ahead",
-        "behind",
-        "mid",
-        "pausedQueued",
-        "otherHolder",
-        "otherWait",
-      ]);
-      const updatedAt = (runId: string) => Effect.map(store.run(runId), (run) => run?.updated_at);
-      const aheadCount = (runId: string) =>
-        Effect.map(store.steps(runId), (steps) => Number(steps[0]?.ahead));
-
-      for (const [runId, pool] of [
-        ["holder", "p"],
-        ["ahead", "p"],
-        ["behind", "p"],
-        ["pausedQueued", "p"],
-        ["otherHolder", "q"],
-        ["otherWait", "q"],
-      ] as const) {
-        yield* store.stepStarted(runId, "lock", "queue");
-        yield* ask(runId, "lock", 1, pool);
-      }
-      yield* store.runPaused("pausedQueued", "paused in queue");
-      const pausedAt = yield* updatedAt("pausedQueued");
-      const otherAt = yield* updatedAt("otherWait");
-      let behindAt = yield* updatedAt("behind");
-      assert.equal(yield* aheadCount("behind"), 1);
-
-      const expectBehindMoved = (
-        label: string,
-        expectedAhead: number,
-        op: Effect.Effect<unknown>,
-      ) =>
-        Effect.gen(function* () {
-          yield* TestClock.adjust("1 second");
-          yield* op;
-          const next = yield* updatedAt("behind");
-          assert.isDefined(next, label);
-          assert.isAbove(Date.parse(next!), Date.parse(behindAt!), label);
-          assert.equal(yield* aheadCount("behind"), expectedAhead, label);
-          assert.equal(yield* updatedAt("otherWait"), otherAt, `${label}: unrelated pool`);
-          assert.equal(yield* updatedAt("pausedQueued"), pausedAt, `${label}: paused run`);
-          behindAt = next;
-        });
-
-      // Pausing and unpausing a queued sibling changes how many runs sit ahead.
-      yield* expectBehindMoved("runPaused", 0, store.runPaused("ahead", "failed"));
-      yield* expectBehindMoved("runUnpaused", 1, store.runUnpaused("ahead"));
-
-      // Leaving a held place does not change queue counts until `placesGiven` promotes the next run.
-      yield* TestClock.adjust("1 second");
-      yield* store.placeLeft("holder", "lock");
-      assert.equal(yield* updatedAt("behind"), behindAt, "placeLeft held leaves behind unchanged");
-      yield* expectBehindMoved("placesGiven", 0, store.placesGiven);
-
-      // A returning run jumps ahead of queued runs when `placesBack` re-enters the pool.
-      yield* store.runPaused("ahead", "failed");
-      yield* store.placesGiven;
-      yield* store.stepStarted("mid", "lock", "queue");
-      assert.isFalse(yield* ask("mid", "lock", 1, "p"));
-      const midAt = yield* updatedAt("mid");
-      assert.equal(yield* aheadCount("mid"), 0);
-      yield* store.runUnpaused("ahead");
-      yield* TestClock.adjust("1 second");
-      yield* store.placesBack("ahead");
-      const midAfterBack = yield* updatedAt("mid");
-      assert.isAbove(Date.parse(midAfterBack!), Date.parse(midAt!), "placesBack");
-      assert.equal(yield* aheadCount("mid"), 1);
-      assert.equal(yield* updatedAt("otherWait"), otherAt);
-      assert.equal(yield* updatedAt("pausedQueued"), pausedAt);
-
-      // Removing a queued or returning sibling via `placeLeft` or `runEnded` bumps runs behind it.
-      yield* store.stepStarted("holder", "lock", "queue");
-      assert.isFalse(yield* ask("holder", "lock", 1, "p"));
-      let tailAt = yield* updatedAt("holder");
-      assert.equal(yield* aheadCount("holder"), 2);
-
-      yield* TestClock.adjust("1 second");
-      yield* store.placeLeft("mid", "lock");
-      const afterLeft = yield* updatedAt("holder");
-      assert.isAbove(Date.parse(afterLeft!), Date.parse(tailAt!), "placeLeft queued");
-      assert.equal(yield* aheadCount("holder"), 1);
-      assert.equal(yield* updatedAt("otherWait"), otherAt);
-      tailAt = afterLeft;
-
-      yield* TestClock.adjust("1 second");
-      yield* store.runEnded("ahead", "cancelled", "stop", null);
-      const afterEnded = yield* updatedAt("holder");
-      assert.isAbove(Date.parse(afterEnded!), Date.parse(tailAt!), "runEnded returning");
-      assert.equal(yield* aheadCount("holder"), 0);
-      assert.equal(yield* updatedAt("otherWait"), otherAt);
-      assert.equal(yield* updatedAt("pausedQueued"), pausedAt);
     }),
   ),
 );

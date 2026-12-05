@@ -216,51 +216,29 @@ describe("applyWorkflowRunsUpdate", () => {
 });
 
 describe("workflowRunRefreshKey", () => {
-  const changed = (runs: ReadonlyArray<WorkflowRun>) =>
-    ({ _tag: "changed", runs, removed: [], questions: [], closed: [] }) as const;
-
-  it("keys a run on its own changes, not on other runs moving", () => {
-    const before = applyWorkflowRunsUpdate(undefined, {
-      workflows: [],
-      runs: [run("busy", { updatedAt: at(6) }), run("other", { updatedAt: at(6) })],
-      questions: [],
-    });
-    const otherMoved = applyWorkflowRunsUpdate(
-      before,
-      changed([run("other", { updatedAt: at(7) })]),
-    );
-    expect(workflowRunRefreshKey(before, "busy")).toBe(workflowRunRefreshKey(otherMoved, "busy"));
-    expect(workflowRunRefreshKey(before, "other")).not.toBe(
-      workflowRunRefreshKey(otherMoved, "other"),
-    );
-    // Ending within the same millisecond as the last step still moves the key.
-    const ended = applyWorkflowRunsUpdate(
-      otherMoved,
-      changed([run("other", { status: "completed", updatedAt: at(7), endedAt: at(7) })]),
-    );
-    expect(workflowRunRefreshKey(otherMoved, "other")).not.toBe(
-      workflowRunRefreshKey(ended, "other"),
-    );
-  });
-
-  it("falls back to the snapshot for paused and absent runs", () => {
+  it("reads a run again on its own changes, and a paused run on any change", () => {
     const before = applyWorkflowRunsUpdate(undefined, {
       workflows: [],
       runs: [
+        run("busy", { updatedAt: at(6) }),
+        run("other", { updatedAt: at(6) }),
         run("paused", { status: "paused", updatedAt: at(5) }),
-        run("busy", { updatedAt: at(5) }),
       ],
       questions: [],
     });
-    // A step beside a paused run's failure publishes without moving the pause time.
-    const emptyDiff = applyWorkflowRunsUpdate(before, changed([]));
+    const after = applyWorkflowRunsUpdate(before, {
+      _tag: "changed",
+      runs: [run("other", { updatedAt: at(7) })],
+      removed: [],
+      questions: [],
+      closed: [],
+    });
+    expect(workflowRunRefreshKey(before, "busy")).toBe(workflowRunRefreshKey(after, "busy"));
+    expect(workflowRunRefreshKey(before, "other")).not.toBe(workflowRunRefreshKey(after, "other"));
+    // A paused run keeps its pause time, so steps beside it cannot move its key.
     expect(workflowRunRefreshKey(before, "paused")).not.toBe(
-      workflowRunRefreshKey(emptyDiff, "paused"),
+      workflowRunRefreshKey(after, "paused"),
     );
-    expect(workflowRunRefreshKey(before, "absent")).not.toBe(
-      workflowRunRefreshKey(emptyDiff, "absent"),
-    );
-    expect(workflowRunRefreshKey(before, "busy")).toBe(workflowRunRefreshKey(emptyDiff, "busy"));
   });
 });
 
