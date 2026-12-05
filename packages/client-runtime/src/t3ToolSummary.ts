@@ -155,10 +155,12 @@ export function summarizeT3ToolCalls(
       id(asRecord(call.output?.thread)?.threadId) ??
       id(call.input?.threadId),
   );
-  // A name means one server per project: the same name in two projects is two servers.
+  // A name means one server per environment and project: the same name elsewhere is another.
   const mcpServerIds = selected.map((call) => {
     const name = id(call.input?.name);
-    return name === undefined ? undefined : `${id(call.input?.projectId) ?? ""}\n${name}`;
+    return name === undefined
+      ? undefined
+      : `${id(call.input?.environmentId) ?? ""}\n${id(call.input?.projectId) ?? ""}\n${name}`;
   });
   let label: string;
   switch (action) {
