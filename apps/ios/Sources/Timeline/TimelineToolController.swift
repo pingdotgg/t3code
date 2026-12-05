@@ -25,6 +25,10 @@ private final class ToolOutputTextView: AccessibleTextView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
+        scheduleMatchCheck()
+    }
+
+    func scheduleMatchCheck() {
         guard match != nil, !scheduled else { return }
         scheduled = true
         DispatchQueue.main.async { [weak self] in self?.revealMatch() }
@@ -134,6 +138,7 @@ final class TimelineToolController: UIViewController, UITextViewDelegate {
         UIAction(title: String(localized: "Copy")) { [weak self] _ in self?.copyText() })
 
     private var task: Task<Void, Never>?
+    private var refresh: UIBarButtonItem?
     private var images: [JSON] = []
 
     init(item: TimelineItem, load: ((String) async throws -> JSON)?) {
@@ -186,6 +191,8 @@ final class TimelineToolController: UIViewController, UITextViewDelegate {
         let top = safe.minY + height
         let bottom = view.bounds.maxY - max(view.safeAreaInsets.bottom, view.keyboardLayoutGuide.layoutFrame.height)
         text.frame = CGRect(x: 0, y: top, width: view.bounds.width, height: max(0, bottom - top))
+        // The cover keyboard can shrink the pane without another text layout.
+        text.scheduleMatchCheck()
     }
 
     @objc func findInOutput() { find.open() }
@@ -214,7 +221,9 @@ final class TimelineToolController: UIViewController, UITextViewDelegate {
         ]
         let fetch = item.raw["outputOmitted"].bool == true || item.isStreaming
         if fetch && load != nil {
-            actions.append(UIBarButtonItem(systemItem: .refresh, primaryAction: UIAction { [weak self] _ in self?.show(fetch: true) }))
+            let button = UIBarButtonItem(systemItem: .refresh, primaryAction: UIAction { [weak self] _ in self?.show(fetch: true) })
+            refresh = button
+            actions.append(button)
         }
         navigationItem.rightBarButtonItems = actions
         show(fetch: fetch)
@@ -241,10 +250,17 @@ final class TimelineToolController: UIViewController, UITextViewDelegate {
         task?.cancel()
         copyOutput.isEnabled = false
         if text.text.isEmpty { text.text = item.text }
-        if fetch { navigationItem.prompt = String(localized: "Loading output…") }
+        refresh?.accessibilityValue = String(localized: "Loading output…")
+        refresh?.addSymbolEffect(.rotate)
         let item = self.item
         let font = outputFont
         task = Task { [weak self, load] in
+            defer {
+                if !Task.isCancelled {
+                    self?.refresh?.removeSymbolEffect(ofType: .rotate)
+                    self?.refresh?.accessibilityValue = nil
+                }
+            }
             do {
                 let raw: JSON
                 if fetch, let load { raw = try await load(item.id) } else { raw = item.raw }
