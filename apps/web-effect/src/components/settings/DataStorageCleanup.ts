@@ -45,7 +45,8 @@ export const DataStorageCleanupModel = Schema.Struct({
   lastRunOpen: Schema.Boolean,
   notice: Schema.NullOr(Schema.String),
   error: Schema.NullOr(Schema.String),
-  drafts: Schema.Record(Schema.String, Schema.Number),
+  drafts: Schema.Record(Schema.String, Schema.NullOr(Schema.Number)),
+  retentionResets: Schema.Number,
 });
 export type DataStorageCleanupModel = typeof DataStorageCleanupModel.Type;
 
@@ -57,6 +58,7 @@ export const DataStorageCleanupMessage = UiSchema.TaggedEnum({
   UpdatedRetention: { key: RetentionKey, value: Schema.NullOr(Schema.Number) },
   CommittedRetention: { key: RetentionKey, value: Schema.NullOr(Schema.Number) },
   LeftRetention: { key: RetentionKey },
+  EscapedRetention: { key: RetentionKey },
   PressedDeleteNow: {},
   SucceededRunStorageCleanup: { report: StorageCleanupReport },
   FailedRunStorageCleanup: { message: Schema.String },
@@ -237,6 +239,7 @@ export const DataStorageCleanup = Html.component({
       notice: null,
       error: null,
       drafts: {},
+      retentionResets: 0,
     }),
     update: {
       ReceivedReport: ($, { report }) =>
@@ -261,10 +264,16 @@ export const DataStorageCleanup = Html.component({
             );
       },
       UpdatedRetention: ($, { key, value }) =>
-        value === null ? $.model : $.evolve({ drafts: (d) => ({ ...d, [key]: value }) }),
+        $.evolve({ drafts: (d) => ({ ...d, [key]: value }) }),
       LeftRetention: ($, { key }) => {
         const { [key]: _discarded, ...drafts } = $.model.drafts;
         return $.evolve({ drafts });
+      },
+      EscapedRetention: ($, { key }) => {
+        const { [key]: _discarded, ...drafts } = $.model.drafts;
+        return $.evolve({ drafts, retentionResets: (resets) => resets + 1 })
+          .run(HtmlCommand.focus(RetentionInput.at(key), () => Component.noop))
+          .run(HtmlCommand.select(RetentionInput.at(key), () => Component.noop));
       },
       CommittedRetention: ($, { key, value }) => {
         const { [key]: _committed, ...drafts } = $.model.drafts;
@@ -363,10 +372,12 @@ export const DataStorageCleanup = Html.component({
             label: title,
             value: cleanup[key],
             draft: model.drafts[key],
+            resets: model.retentionResets,
             onToggle: (enabled) => DataStorageCleanupMessage.ToggledRetention({ key, enabled }),
             onUpdate: (value) => DataStorageCleanupMessage.UpdatedRetention({ key, value }),
             onCommit: (value) => DataStorageCleanupMessage.CommittedRetention({ key, value }),
             onLeave: () => DataStorageCleanupMessage.LeftRetention({ key }),
+            onEscape: () => DataStorageCleanupMessage.EscapedRetention({ key }),
           }),
         });
 

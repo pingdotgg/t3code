@@ -21,20 +21,30 @@ export const DataRetentionControl = <M>(
     readonly key: string;
     readonly label: string;
     readonly value: number | null;
-    /** The age being edited or a rule just switched on, not saved yet. */
-    readonly draft: number | undefined;
+    /**
+     * The age being edited or a rule just switched on, not saved yet; `null` while a saved age's
+     * text reads as no number.
+     */
+    readonly draft: number | null | undefined;
+    /** Bumped by `onEscape`: the field drops text it holds that reads as no number. */
+    readonly resets: number;
     readonly minimum?: number;
     readonly onToggle: (enabled: boolean) => M;
     readonly onUpdate: (value: number | null) => M;
     readonly onCommit: (value: number | null) => M;
     /** Focus left the row. An age the user never touched stays unsaved, so the draft drops. */
     readonly onLeave: () => M;
+    /** Escape in a saved rule's edited age: the draft drops and the age field is focused again. */
+    readonly onEscape: () => M;
   },
 ) => {
   const on = options.value !== null || options.draft !== undefined;
   // apps/web: saving an age can start a cleanup sweep, so a rule being switched on holds its
   // age (stepped or typed) until Enter or focus leaves the row; an untouched draft drops.
   const enabling = options.value === null && options.draft !== undefined;
+  // A held age stays while its text reads as no number.
+  const update = (value: number | null) =>
+    value === null && options.value === null ? undefined : options.onUpdate(value);
   const leave = () =>
     options.draft === undefined
       ? undefined
@@ -47,9 +57,11 @@ export const DataRetentionControl = <M>(
     .on(
       "keydown",
       (press) =>
-        // An unhandled Escape would close the settings page; a held age reverts instead.
+        // An unhandled Escape would close the settings page; a held or edited age reverts instead.
         press.key === "Escape" && options.draft !== undefined
-          ? options.onLeave()
+          ? options.value === null
+            ? options.onLeave()
+            : options.onEscape()
           : press.key === "Enter" && enabling && options.draft !== undefined
             ? options.onCommit(options.draft)
             : undefined,
@@ -59,7 +71,7 @@ export const DataRetentionControl = <M>(
       on
         ? h.div.children(
             NumberField.Root(h, {
-              key: `retention-${options.key}`,
+              key: `retention-${options.key}-${options.resets}`,
               props: {
                 value: options.draft ?? options.value,
                 min: options.minimum ?? 1,
@@ -67,9 +79,9 @@ export const DataRetentionControl = <M>(
                 step: 1,
               },
               onEmit: NumberField.events(h, {
-                onUpdate: options.onUpdate,
+                onUpdate: update,
                 // While switching on, a stepper or blur commit only moves the held age.
-                onCommit: enabling ? options.onUpdate : options.onCommit,
+                onCommit: enabling ? update : options.onCommit,
               }),
               view: (numberField) =>
                 numberField.root(h.div.class("flex items-center gap-2")).children(

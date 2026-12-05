@@ -68,7 +68,8 @@ export const WorktreesSettingsModel = Schema.Struct({
   settings: Schema.NullOr(DataServerSettings),
   error: Schema.NullOr(Schema.String),
   drafts: Schema.Record(Schema.String, Schema.String),
-  retentionDrafts: Schema.Record(Schema.String, Schema.Number),
+  retentionDrafts: Schema.Record(Schema.String, Schema.NullOr(Schema.Number)),
+  retentionResets: Schema.Number,
   openFolds: Schema.Array(Schema.String),
   /** Every environment in scope can store a project's own cleanup rules. */
   projectCleanupSupported: Schema.Boolean,
@@ -119,6 +120,7 @@ export const WorktreesSettingsMessage = UiSchema.TaggedEnum({
   UpdatedRetention: { key: RetentionKey, value: Schema.NullOr(Schema.Number) },
   CommittedRetention: { key: RetentionKey, value: Schema.NullOr(Schema.Number) },
   LeftRetention: { key: RetentionKey },
+  EscapedRetention: { key: RetentionKey },
   ToggledAdvanced: { fold: Schema.String },
   ReceivedProjectCleanupSupport: { supported: Schema.Boolean },
   ReceivedWorktreesDirectorySupport: { supported: Schema.Boolean },
@@ -263,6 +265,7 @@ export const WorktreesSettings = Html.component({
         error: null,
         drafts: {},
         retentionDrafts: {},
+        retentionResets: 0,
         // apps/web opens an Advanced fold when a settings search lands on a row inside it.
         openFolds: [
           ...($.props.searchTarget === "worktree-submodules" ? ["creation"] : []),
@@ -358,12 +361,16 @@ export const WorktreesSettings = Html.component({
         );
       },
       UpdatedRetention: ($, { key, value }) =>
-        value === null
-          ? $.model
-          : $.evolve({ retentionDrafts: (drafts) => ({ ...drafts, [key]: value }) }),
+        $.evolve({ retentionDrafts: (drafts) => ({ ...drafts, [key]: value }) }),
       LeftRetention: ($, { key }) => {
         const { [key]: _discarded, ...retentionDrafts } = $.model.retentionDrafts;
         return $.evolve({ retentionDrafts });
+      },
+      EscapedRetention: ($, { key }) => {
+        const { [key]: _discarded, ...retentionDrafts } = $.model.retentionDrafts;
+        return $.evolve({ retentionDrafts, retentionResets: (resets) => resets + 1 })
+          .run(HtmlCommand.focus(RetentionInput.at(key), () => Component.noop))
+          .run(HtmlCommand.select(RetentionInput.at(key), () => Component.noop));
       },
       CommittedRetention: ($, { key, value }) => {
         const { [key]: _committed, ...retentionDrafts } = $.model.retentionDrafts;
@@ -607,11 +614,13 @@ export const WorktreesSettings = Html.component({
           label,
           value: cleanupRules(settings)[key],
           draft: model.retentionDrafts[key],
+          resets: model.retentionResets,
           minimum: RETENTION_MINIMUM[key],
           onToggle: (enabled) => WorktreesSettingsMessage.ToggledRetention({ key, enabled }),
           onUpdate: (value) => WorktreesSettingsMessage.UpdatedRetention({ key, value }),
           onCommit: (value) => WorktreesSettingsMessage.CommittedRetention({ key, value }),
           onLeave: () => WorktreesSettingsMessage.LeftRetention({ key }),
+          onEscape: () => WorktreesSettingsMessage.EscapedRetention({ key }),
         });
       const draftInput = (key: DraftKey, value: string) => ({
         value: draft(key) ?? value,

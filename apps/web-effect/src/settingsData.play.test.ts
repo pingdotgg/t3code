@@ -386,6 +386,33 @@ it.effect("maintenance turns on a cleanup rule, runs cleanup and opens diagnosti
   }).pipe(Effect.provide(makeTestLayer(undefined, "/settings/maintenance"))),
 );
 
+it.effect("Escape discards unsaved edits to a saved retention age", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(underI18n(MaintenanceSettings), props);
+    const age = HtmlLocator.label("Delete old rotated logs in days");
+    // The row handles Escape; the test host stops a key at the age field's own handler.
+    const row = Locator.make("the age's row", (root) =>
+      Locator.all(root, Locator.className("gap-3"))
+        .filter((node) => Locator.query(node, age) !== undefined)
+        .slice(-1),
+    );
+    yield* play.click(HtmlLocator.role("switch", { name: "Delete old rotated logs" }));
+    yield* play.keydown(age, "ArrowUp");
+    yield* play.blur(age);
+    yield* play.expect(age).toHaveValue("9");
+
+    yield* play.focus(age);
+    for (const edit of ["1", ""]) {
+      yield* play.type(age, edit);
+      yield* play.keydown(row, "Escape");
+      yield* play.expect(age).toHaveValue("9");
+      yield* play.expect(age).toBeFocused();
+    }
+    yield* play.blur(age);
+    assert.strictEqual((yield* currentSettings).storageCleanup.logsAfterDays, 9);
+  }).pipe(Effect.provide(makeTestLayer(undefined, "/settings/maintenance"))),
+);
+
 it.effect("diagnostics shows the resource monitor and folds the live process tree", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(underI18n(DiagnosticsSettings), props);
