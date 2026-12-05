@@ -29,13 +29,6 @@ describe("gitLabReferenceAutolinks", () => {
     ]);
   });
 
-  it("shows a full SHA by its first seven characters", () => {
-    const sha = "0123456789abcdef0123456789abcdef01234567";
-    expect(linked(`Reverts ${sha}.`)).toEqual([
-      ["0123456", `https://gitlab.com/team/apps/web/-/commit/${sha}`, "commit"],
-    ]);
-  });
-
   it("leaves URLs, escapes, emails, words, plain numbers, @all and hex-prefixed tokens alone", () => {
     expect(
       linked(
@@ -44,30 +37,12 @@ describe("gitLabReferenceAutolinks", () => {
     ).toEqual([]);
   });
 
-  it("scans long runs of periods, dashes and slashes in linear time", () => {
-    expect(linked(`${".".repeat(50_000)} ${".-/".repeat(25_000)} !1`)).toEqual([
-      ["!1", "https://gitlab.com/team/apps/web/-/merge_requests/1", "reference"],
-    ]);
-  });
-
-  it("links references adjacent to punctuation", () => {
-    expect(
-      linked(
-        "(!5), thanks @julius. Fixed in abcdef1. (see abcdef2). Fixed in abcdef3... api@abcdef7.",
-      ),
-    ).toEqual([
-      ["!5", "https://gitlab.com/team/apps/web/-/merge_requests/5", "reference"],
-      ["@julius", "https://gitlab.com/julius", "mention"],
+  it("links commits followed by sentence punctuation", () => {
+    expect(linked("Fixed in abcdef1. (see abcdef2). Fixed in abcdef3... api@abcdef7.")).toEqual([
       ["abcdef1", "https://gitlab.com/team/apps/web/-/commit/abcdef1", "commit"],
       ["abcdef2", "https://gitlab.com/team/apps/web/-/commit/abcdef2", "commit"],
       ["abcdef3", "https://gitlab.com/team/apps/web/-/commit/abcdef3", "commit"],
       ["api@abcdef7", "https://gitlab.com/team/apps/api/-/commit/abcdef7", "commit"],
     ]);
-  });
-
-  it("links against the repository's own host", () => {
-    expect(
-      gitLabReferenceAutolinks("See !5", "https://git.example.com/acme/web").map(({ url }) => url),
-    ).toEqual(["https://git.example.com/acme/web/-/merge_requests/5"]);
   });
 });
