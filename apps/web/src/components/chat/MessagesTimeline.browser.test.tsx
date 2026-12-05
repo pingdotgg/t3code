@@ -1,6 +1,6 @@
 import { resolveTimelineIsAtEnd } from "./MessagesTimeline.logic";
 import { AudioPreview } from "../files/AudioPreview";
-import { page } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 import { RegistryContext } from "@effect/atom-react";
 import {
   ComposerContextId,
@@ -2114,6 +2114,7 @@ it("keeps concurrent approvals actionable outside collapsed work and restores se
   await expect.element(screen.getByText("Open the current tab", { exact: true })).toBeVisible();
 });
 
+describe("MessagesTimeline work rows", () => {
   it("keeps working through an async question and pauses only when it blocks", async () => {
     const runId = RunId.make("async-question-run");
     const pendingRequest = {
@@ -2333,3 +2334,4 @@ it("keeps concurrent approvals actionable outside collapsed work and restores se
     expect(screen.text()).toContain("Cited response");
     expect(screen.text()).toContain(feedback.message.text);
   });
+});

@@ -39,7 +39,9 @@ import {
   pendingApprovalSlotLabel,
   type MessagesTimelineRow,
   workEntryDisplayLabel,
+  timelineTurnFoldRunIdsByEntryId,
 } from "./MessagesTimeline.logic";
+import { presentSlashCommand } from "./timelineSlashCommands";
 
 describe("deriveMessagesTimelineRows", () => {
   it.each(["waiting"] as const)(
@@ -4197,6 +4199,81 @@ describe("live subagents after their parent turn settles", () => {
       subagents: [{ item: { id: "done" } }, { item: { id: "live" } }],
     });
   });
+});
+
+describe("slash command prompts", () => {
+  const runId = RunId.make("command-run");
+  const threadId = ThreadId.make("command-thread");
+  const at = DateTime.makeUnsafe("2026-09-20T12:00:00Z");
+  const base = {
+    threadId,
+    runId,
+    nodeId: null,
+    providerThreadId: null,
+    providerTurnId: null,
+    nativeItemRef: null,
+    parentItemId: null,
+    title: null,
+    startedAt: at,
+    completedAt: at,
+    updatedAt: at,
+    status: "completed" as const,
+  };
+  const prompt = (text: string): OrchestrationV2TurnItem => ({
+    ...base,
+    id: TurnItemId.make("prompt"),
+    ordinal: 0,
+    type: "user_message",
+    messageId: MessageId.make("prompt"),
+    createdBy: "user",
+    creationSource: "web",
+    inputIntent: "turn_start",
+    text,
+    attachments: [],
+  });
+  const compaction: OrchestrationV2TurnItem = {
+    ...base,
+    id: TurnItemId.make("compaction"),
+    ordinal: 1,
+    type: "compaction",
+    driver: null,
+    beforeTokenCount: 182_400,
+    afterTokenCount: 24_100,
+  };
+  const rowsFor = (
+    items: ReadonlyArray<OrchestrationV2TurnItem>,
+    status: "running" | "completed" | "failed" | "interrupted" = "completed",
+  ) =>
+    deriveMessagesTimelineRows({
+      timelineEntries: deriveTimelineEntriesFromVisibleTurnItems({
+        visibleTurnItems: items.map((item, position) => ({
+          position,
+          visibility: "local",
+          sourceThreadId: threadId,
+          sourceItemId: item.id,
+          item,
+        })),
+        optimisticMessages: [],
+      }),
+      isWorking: status === "running",
+      activeTurnStartedAt: status === "running" ? "2026-09-20T12:00:00Z" : null,
+      latestRun: {
+        runId,
+        status,
+        startedAt: "2026-09-20T12:00:00Z",
+        completedAt: status === "running" ? null : "2026-09-20T12:00:04Z",
+      },
+      turnDiffSummaries: [],
+      supportsConversationRollback: false,
+      slashCommands: {
+        commands: [{ name: "doctor" }],
+        skills: [{ name: "file-pr" }, { name: "compact" }],
+      },
+    });
+  const commandOf = (rows: ReadonlyArray<MessagesTimelineRow>) => {
+    const row = rows.find((candidate) => candidate.kind === "message");
+    return row?.kind === "message" ? row.command : undefined;
+  };
 
   it("shows a lone /compact and its compaction as one row with the token counts", () => {
     const rows = rowsFor([prompt("/compact"), compaction]);
@@ -4232,6 +4309,44 @@ describe("live subagents after their parent turn settles", () => {
     expect(working?.kind === "working" ? working.window?.items : null).toEqual([]);
     expect(working?.kind === "working" ? working.window?.compactCommand : false).toBe(true);
   });
+
+  it.each([
+    { text: "/compact", skill: false, ownsProgress: true, verb: "Compacting the conversation" },
+    { text: "$compact", skill: true, ownsProgress: false, verb: "Using skill" },
+  ])(
+    "keeps the correct progress owner for $text with no work yet",
+    ({ text, skill, ownsProgress, verb }) => {
+      const items = [prompt(text)];
+      const rows = rowsFor(items, "running");
+      const entries = deriveTimelineEntriesFromVisibleTurnItems({
+        visibleTurnItems: items.map((item, position) => ({
+          position,
+          visibility: "local",
+          sourceThreadId: threadId,
+          sourceItemId: item.id,
+          item,
+        })),
+        optimisticMessages: [],
+      });
+      const command = commandOf(rows)!;
+      expect(command).toMatchObject({ name: "compact", skill, standalone: true, state: "running" });
+      expect(presentSlashCommand(command, command.state, command.result).verb).toBe(verb);
+      const working = applyWorkingWindow(rows, {
+        timelineEntries: entries,
+        latestRun: {
+          runId,
+          status: "running",
+          startedAt: "2026-09-20T12:00:00Z",
+          completedAt: null,
+        },
+        isWorking: true,
+      }).find((row) => row.kind === "working");
+      expect(working).toMatchObject({
+        createdAt: "2026-09-20T12:00:00Z",
+        window: { items: [], compactCommand: ownsProgress },
+      });
+    },
+  );
 
   it("keeps a command followed by text as the user's message", () => {
     expect(commandOf(rowsFor([prompt("/goal ship snake with pause")]))).toMatchObject({
@@ -4272,5 +4387,4 @@ describe("live subagents after their parent turn settles", () => {
       expect(commandOf(rowsFor([prompt(text)])), text).toBeUndefined();
     }
   });
-
 });

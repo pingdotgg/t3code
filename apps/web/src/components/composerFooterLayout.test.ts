@@ -1,5 +1,23 @@
 import { describe, expect, it } from "vite-plus/test";
-import { resolveRestingComposerControlsLayout } from "./composerFooterLayout";
+
+import { resolveContextStripCompaction } from "./BranchToolbar.logic";
+import {
+  resolveRestingComposerControlsLayout,
+  resolveRestingComposerControlsMinimumWidth,
+  resolveRestingComposerControlsNaturalWidth,
+} from "./composerFooterLayout";
+
+describe("context strip labels and resting composer controls", () => {
+  const labelWidth = 327;
+  const chromeWidth = 125;
+  const measurement = {
+    gap: 4,
+    naturalFixedWidth: 96.3828125 + 5 + 4,
+    minimumFixedWidth: 52 + 5 + 4,
+    blockWidths: [130.6953125, 119.671875],
+    overflowWidth: 28,
+  };
+  const naturalWidth = resolveRestingComposerControlsNaturalWidth(measurement);
 
   it("compacts the branch before the full controls collapse", () => {
     const strip = (availableWidth: number, current: "labels" | "branch") =>
