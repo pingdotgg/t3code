@@ -603,11 +603,11 @@
   "51bc0e376d49308f": "1 timme",
   "e1196451c6b504c9": "I morgon",
   "c153f5c952ec25fd": [["count"], " datorer behöver uppmärksamhet"],
-  "3525064e6cf55976": ["Minnet gör agenterna långsamma på ", ["count"], " datorer"],
+  "dbf65348c52b51c2": [["count"], " datorer har ont om minne"],
   "a7bebb258ce00a08": [["count"], " datorer har nästan slut på diskutrymme"],
   "363c45212a7c270b": [["count"], " datorer är överbelastade"],
-  "847ec2ad5b53f900": "Minnet gör agenterna långsamma",
-  "4da3405f90f44f9a": ["Minnet gör agenterna långsamma på ", ["name"]],
+  "a5f1381358ff85c4": "Ont om minne",
+  "17cd422cc04c96ad": [["name"], " har ont om minne"],
   "73c1c19ec2b2398d": "Nästan slut på diskutrymme",
   "ac73cf5a2fe2e009": [["name"], " har nästan slut på diskutrymme"],
   "d931ea4a823c5243": "Datorn är överbelastad",
@@ -3678,10 +3678,10 @@
   "5ba1a795e4ccbb92": "Det gick inte att flytta tråden.",
   "f3ea92a83471df49": "Tråden flyttas med sin konversation och sin kod, inklusive commits som du inte har pushat och ändringar som inte är committade. Den här kopian blir skrivskyddad.",
   "1c0a01f61338cfd9": "Den här datorn har inga länkade datorer. Länka en i Inställningar på datorn eller webben.",
-  "d2332b6459392f0d": [
+  "0470729a34dd357e": [
     "Använder ",
     ["usage"],
-    " medan minnet gör agenterna långsamma. Att stoppa den hjälper resten."
+    " medan den här datorn har ont om minne. Att stoppa agenten hjälper resten."
   ],
   "1b5ae1eb8c0df5a5": [
     "Använder ",

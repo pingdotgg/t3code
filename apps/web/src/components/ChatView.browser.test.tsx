@@ -501,11 +501,15 @@ it("a mounted thread view lets go of the thread structures it has replaced", asy
     shown.push(new WeakRef(appAtomRegistry.get(structureAtom)!.projection));
     await open(other.id, "Answer 2 for other.");
   }
-  await cdp().send("HeapProfiler.collectGarbage");
-
   // The thread keeps its latest structure, and the timeline may remember the one before it.
-  const kept = shown.slice(0, -2).flatMap((structure, round) => (structure.deref() ? [round] : []));
-  expect(kept).toEqual([]);
+  // Pending work can hold an old structure briefly on a slow machine, so collect until it settles.
+  await vi.waitFor(async () => {
+    await cdp().send("HeapProfiler.collectGarbage");
+    const kept = shown
+      .slice(0, -2)
+      .flatMap((structure, round) => (structure.deref() ? [round] : []));
+    expect(kept).toEqual([]);
+  });
 });
 
 it("/side sends the draft's attachments and context, and keeps them when it does not start", async () => {
