@@ -759,6 +759,7 @@ export const AntigravityDriver: ProviderDriver<
       Effect.provideService(FileSystem.FileSystem, fileSystem),
       Effect.provideService(Path.Path, path),
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+      Effect.provideService(Digest.Digest, digest),
     );
     const provider = yield* makeAntigravityProvider(settings, {
       environment: processEnvironment,
