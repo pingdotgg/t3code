@@ -720,7 +720,7 @@ export interface ProjectionStoreV2Shape {
   readonly getAgentAwarenessSnapshot: (
     threadId?: ThreadId,
     options?: {
-      /** Limits catch-up scans to active listed/child threads that may be live or completed after this UTC ISO cutoff. */
+      /** Limits catch-up scans to active listed threads that may be live or completed after this UTC ISO cutoff, plus live subagent children. */
       readonly completedAfter?: string;
     },
   ) => Effect.Effect<

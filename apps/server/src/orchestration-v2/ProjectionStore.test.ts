@@ -11305,6 +11305,14 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           ),
           `Expected scope/ordinal index lookup, got: ${plan.join(" | ")}`,
         );
+        assert.isTrue(
+          plan.some((detail) =>
+            /USING INDEX orchestration_v2_projection_checkpoints_scope_ordinal_idx \(scope_id=\?\)/.test(
+              detail,
+            ),
+          ),
+          `Expected scope/ordinal index seek, got: ${plan.join(" | ")}`,
+        );
       }),
   );
 
@@ -11701,7 +11709,12 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           },
         });
         const workCount = OLDER_THREAD_HISTORY_PAGE_POLICY.maxItems * 2 + 17;
+        const expectedIds: Array<string> = [];
         for (let index = 1; index <= workCount; index += 1) {
+          const itemId = TurnItemId.make(
+            `item:backward-work-paging:cmd:${String(index).padStart(4, "0")}`,
+          );
+          expectedIds.push(itemId);
           yield* store.apply({
             id: EventId.make(`event:backward-work-paging:cmd:${index}`),
             type: "turn-item.updated",
@@ -11709,9 +11722,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
             runId,
             occurredAt: at,
             payload: {
-              id: TurnItemId.make(
-                `item:backward-work-paging:cmd:${String(index).padStart(4, "0")}`,
-              ),
+              id: itemId,
               threadId,
               runId,
               nodeId,
@@ -11731,10 +11742,8 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
             },
           });
         }
-        const firstId = TurnItemId.make("item:backward-work-paging:cmd:0001");
-        const lastId = TurnItemId.make(
-          `item:backward-work-paging:cmd:${String(workCount).padStart(4, "0")}`,
-        );
+        const firstId = TurnItemId.make(expectedIds[0]!);
+        const lastId = TurnItemId.make(expectedIds.at(-1)!);
         let cursor: string | null = encodeThreadHistoryCursor({
           snapshotSequence: 0,
           sourceThreadId: threadId,
@@ -11757,9 +11766,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           cursor = page.hasMoreHistory ? page.nextCursor : null;
         }
         assert.equal(pageCount, 3);
-        assert.equal(collectedIds.length, workCount);
-        assert.equal(collectedIds[0], firstId);
-        assert.equal(collectedIds.at(-1), lastId);
+        assert.deepEqual(collectedIds, expectedIds);
       }),
   );
 
@@ -11826,6 +11833,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           threadId: ThreadId,
           status: "completed" | "running",
           completedAt: DateTime.Utc | null,
+          occurredAt: DateTime.Utc = completedAt ?? afterCutoff,
         ) =>
           store.apply({
             id: EventId.make(`event:awareness-catchup:run:${threadId}`),
@@ -11834,7 +11842,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
             runId: RunId.make(`run:awareness-catchup:${threadId}`),
             driver,
             providerInstanceId,
-            occurredAt: completedAt ?? afterCutoff,
+            occurredAt,
             payload: {
               id: RunId.make(`run:awareness-catchup:${threadId}`),
               threadId,
@@ -11874,7 +11882,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           relationshipToParent: null,
           rootThreadId: recentCompletedId,
         });
-        yield* createRun(recentCompletedId, "completed", afterCutoff);
+        yield* createRun(recentCompletedId, "completed", afterCutoff, beforeCutoff);
 
         yield* createThread(runningParentId, afterCutoff, {
           parentThreadId: null,
@@ -12021,6 +12029,11 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         assert.isNotEmpty(delegatedParent?.pendingBackgroundTasks ?? []);
 
         const sql = yield* SqlClient.SqlClient;
+        const [recentThreadRow] = yield* sql<{ readonly updated_at: string }>`
+          SELECT updated_at FROM orchestration_v2_projection_threads
+          WHERE thread_id = ${recentCompletedId}
+        `;
+        assert.equal(recentThreadRow?.updated_at, DateTime.formatIso(beforeCutoff));
         const plan = yield* sql<{ readonly detail: string }>`
           EXPLAIN QUERY PLAN
           SELECT r.thread_id FROM orchestration_v2_projection_runs r
