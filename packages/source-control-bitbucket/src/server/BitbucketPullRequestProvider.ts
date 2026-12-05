@@ -42,7 +42,7 @@ const UNAVAILABLE_REQUIREMENT = {
   missing:
     "Bitbucket needs API credentials on the server. Add them in Settings → Source control & issues.",
   unauthenticated:
-    "Bitbucket rejected the configured credentials. Check them in Settings → Source control & issues.",
+    "Bitbucket rejected the configured credentials. An access token is used ahead of an API token, so check it first. An API token only works if it was made with Create API token with scopes and the Bitbucket app; classic Atlassian API tokens are refused. Update them in Settings → Source control & issues.",
 };
 
 /**
