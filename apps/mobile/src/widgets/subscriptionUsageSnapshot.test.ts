@@ -9,6 +9,7 @@ import {
 import { describe, expect, it, vi } from "vite-plus/test";
 import {
   buildSubscriptionUsageSnapshot,
+  subscriptionUsageTimeline,
   createWidgetRefresher,
   WIDGET_REFRESH_INTERVAL,
 } from "./subscriptionUsageSnapshot";
@@ -291,7 +292,7 @@ describe("widget refresh probes", () => {
   });
 });
 
-it("widget limits follow the fleet host and fall back to connected Macs when it is unreachable", () => {
+it("widget retains host readings until expiry when offline, falls back to retained readings if the host has none, and resumes connected fallback", () => {
   const cedar = EnvironmentId.make("cedar");
   const birch = EnvironmentId.make("birch");
   const choice = {
@@ -317,7 +318,10 @@ it("widget limits follow the fleet host and fall back to connected Macs when it 
               id: email,
               email,
               driver: ProviderDriverKind.make("codex"),
-              usageLimits: { checkedAt, windows: [{ ...window, usedPercent }] },
+              usageLimits: {
+                checkedAt,
+                windows: [{ ...window, usedPercent, resetsAt: "2026-09-05T13:00:00.000Z" }],
+              },
             },
           ],
         },
@@ -339,6 +343,25 @@ it("widget limits follow the fleet host and fall back to connected Macs when it 
   fleet.set(cedar, mac("cedar@example.com", 20));
   for (const [id, presentation] of fleet)
     fleet.set(id, { ...presentation, connection: { phase: "disconnected" } });
-  expect(buildSubscriptionUsageSnapshot(fleet, deepLink).providers).toEqual([]);
+  const retained = buildSubscriptionUsageSnapshot(fleet, deepLink);
+  expect(retained.providers[0]?.windows[0]?.remaining).toBe(80);
+  expect(retained.providers[0]?.windows[0]?.accounts).toHaveLength(1);
+  expect(retained.providers[0]?.expiresAt).toBe(now + 15 * 60_000);
+  expect(selectUsageHost(fleet).reason).toBeNull();
+  const timeline = subscriptionUsageTimeline(retained, now + 14 * 60_000);
+  expect(timeline[0]?.props.providers[0]?.windows[0]?.remaining).toBe(80);
+  expect(timeline.at(-1)?.props.providers[0]?.windows).toEqual([]);
+  fleet.set(cedar, {
+    ...fleet.get(cedar)!,
+    serverConfig: { ...fleet.get(cedar)!.serverConfig, usageLimitSources: [] },
+  });
+  expect(selectUsageHost(fleet).reason).toBe("unreadable");
+  expect(buildSubscriptionUsageSnapshot(fleet, deepLink).providers[0]?.windows[0]?.remaining).toBe(
+    30,
+  );
+  fleet.set(birch, { ...fleet.get(birch)!, connection: { phase: "connected" } });
   expect(selectUsageHost(fleet).reason).toBe("unreachable");
+  expect(buildSubscriptionUsageSnapshot(fleet, deepLink).providers[0]?.windows[0]?.remaining).toBe(
+    30,
+  );
 });

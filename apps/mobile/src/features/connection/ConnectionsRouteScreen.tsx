@@ -80,7 +80,7 @@ export function ConnectionsRouteScreen() {
             </Fragment>
           ))}
         <GitHubFleetSection
-          connectedEnvironmentIds={new Set(connectedEnvironments.map((env) => env.environmentId))}
+          savedEnvironments={connectedEnvironments}
           onConnectPairingUrl={(url, id) => onConnectPress(url, id)}
         />
         <PullRequestRoutingSettings />

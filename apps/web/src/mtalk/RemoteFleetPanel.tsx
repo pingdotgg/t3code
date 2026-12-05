@@ -275,7 +275,6 @@ export function RemoteFleetPanel() {
 
   if (!primaryEnvironmentId) return null;
 
-  const savedEnvironmentIds = new Set(connectedEnvironments.map((e) => e.environmentId));
   const remoteDiscovered = profile?.environments ?? [];
   const connectedRemoteIds = remoteDiscovered
     .filter(
@@ -478,7 +477,7 @@ export function RemoteFleetPanel() {
   const connectSingleDiscovered = async (
     env: MtalkPublishedEnvironment,
   ): Promise<{ readonly ok: boolean; readonly error: string | null }> => {
-    if (!needsFleetConnection(env.environmentId, savedEnvironmentIds))
+    if (!needsFleetConnection(env.environmentId, connectedEnvironments))
       return { ok: true, error: null };
     const ordered = sortPublishedEndpoints(env.endpoints);
     let lastError: string | null = null;
@@ -558,7 +557,7 @@ export function RemoteFleetPanel() {
 
   const handleConnectAllDiscovered = async () => {
     const pending = remoteDiscovered.filter((env) =>
-      needsFleetConnection(env.environmentId, savedEnvironmentIds),
+      needsFleetConnection(env.environmentId, connectedEnvironments),
     );
     if (pending.length === 0) return;
     setConnectingAll(true);
@@ -595,7 +594,7 @@ export function RemoteFleetPanel() {
           : gt`Not enabled`;
 
   const unlinkedCount = remoteDiscovered.filter((e) =>
-    needsFleetConnection(e.environmentId, savedEnvironmentIds),
+    needsFleetConnection(e.environmentId, connectedEnvironments),
   ).length;
 
   return (
@@ -1173,7 +1172,7 @@ export function RemoteFleetPanel() {
                 {remoteDiscovered.map((env) => {
                   const alreadySaved = !needsFleetConnection(
                     env.environmentId,
-                    savedEnvironmentIds,
+                    connectedEnvironments,
                   );
                   const bestEndpoint = sortPublishedEndpoints(env.endpoints)[0];
                   const remoteUpdate = updateChecks[env.environmentId] ?? null;

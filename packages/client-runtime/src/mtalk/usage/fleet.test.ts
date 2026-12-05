@@ -7,14 +7,13 @@ it("individual Connect and Connect all skip every saved Mac, including disabled 
     { environmentId: "birch", enabled: false, phase: "disconnected" },
     { environmentId: "aspen", enabled: true, phase: "disconnected" },
   ];
-  const savedIds = new Set(saved.map((environment) => environment.environmentId));
   for (const environment of saved)
-    expect(needsFleetConnection(environment.environmentId, savedIds)).toBe(false);
+    expect(needsFleetConnection(environment.environmentId, saved)).toBe(false);
   const discovered = [...saved, { environmentId: "maple", enabled: true, phase: "disconnected" }];
   expect(
     discovered
-      .filter((environment) => needsFleetConnection(environment.environmentId, savedIds))
+      .filter((environment) => needsFleetConnection(environment.environmentId, saved))
       .map((environment) => environment.environmentId),
   ).toEqual(["maple"]);
-  expect(needsFleetConnection("maple", undefined)).toBe(true);
+  expect(needsFleetConnection("maple")).toBe(true);
 });

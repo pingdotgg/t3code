@@ -1,6 +1,7 @@
 export function needsFleetConnection(
   environmentId: string,
-  savedEnvironmentIds: ReadonlySet<string> | undefined,
+  savedEnvironments: readonly { readonly environmentId: string }[] = [],
 ) {
-  return savedEnvironmentIds?.has(environmentId) !== true;
+  const savedIds = new Set(savedEnvironments.map((environment) => environment.environmentId));
+  return !savedIds.has(environmentId);
 }

@@ -191,9 +191,15 @@ Last synced with upstream: `a542d25f85` (2026-12-04).
   is disconnected or has no readable hub account, and preserve direct-sign-in precedence. A manual
   Usage environment selection behaves as if no host were set, including retained offline readings.
   Retained host choices survive disconnects; badges, Limits and the widget use the same enabled Macs.
+  With no Mac connected, retained host readings stay selected when readable, otherwise fallback uses
+  retained readings from other Macs. As soon as any Mac connects, fallback requires live connections.
+  Filtered own-agy sources remain as empty markers so private Antigravity readings stay suppressed;
+  `packages/shared/src/usageLimitsCopy.ts` omits empty-source notices for those markers.
   Empty or absent source snapshots trigger unreadable fallback. Fallback notices give only the reason.
   Mobile's clear action is fleet-wide and names the current host. Both clients share a saved-device
-  skip rule for Connect and Connect all, preserving disabled Macs. A separate optional writable flag prevents routing saves through
+  skip rule for Connect and Connect all, deriving saved IDs from the complete environment list and
+  preserving disabled Macs. Mobile's `features/connection/ConnectionsRouteScreen.tsx` and
+  `ConnectionsNewRouteScreen.tsx` pass that list without filtering it. A separate optional writable flag prevents routing saves through
   signed-out or failed-sync Macs, and web prefers its primary Mac. Config pushes suppress replayed
   initial reports and reuse equal host objects. Server sync/restart/concurrency tests cover the
   production profile service with a fake GitHub contents transport. Thread usage and polling remain local.

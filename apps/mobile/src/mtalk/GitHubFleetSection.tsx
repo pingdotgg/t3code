@@ -41,7 +41,7 @@ interface CachedMobileProfile {
 }
 
 export function GitHubFleetSection(props: {
-  readonly connectedEnvironmentIds?: ReadonlySet<string>;
+  readonly savedEnvironments?: readonly { readonly environmentId: string }[];
   readonly onConnectPairingUrl: (
     pairingUrl: string,
     expectedEnvironmentId?: MtalkPublishedEnvironment["environmentId"],
@@ -291,11 +291,7 @@ export function GitHubFleetSection(props: {
     env: MtalkPublishedEnvironment,
     options?: { readonly notifyOnSuccess?: boolean },
   ): Promise<boolean> => {
-    if (
-      !profile ||
-      !tokens ||
-      !needsFleetConnection(env.environmentId, props.connectedEnvironmentIds)
-    )
+    if (!profile || !tokens || !needsFleetConnection(env.environmentId, props.savedEnvironments))
       return false;
     const ordered = sortPublishedEndpoints(env.endpoints);
     if (ordered.length === 0) {
@@ -345,7 +341,7 @@ export function GitHubFleetSection(props: {
     let anyConnected = false;
     try {
       for (const env of profile.environments) {
-        if (!needsFleetConnection(env.environmentId, props.connectedEnvironmentIds)) continue;
+        if (!needsFleetConnection(env.environmentId, props.savedEnvironments)) continue;
         const ok = await handleConnectEnvironment(env, { notifyOnSuccess: false });
         if (ok) anyConnected = true;
       }
@@ -510,7 +506,7 @@ export function GitHubFleetSection(props: {
             </View>
 
             {profile.environments.filter((env) =>
-              needsFleetConnection(env.environmentId, props.connectedEnvironmentIds),
+              needsFleetConnection(env.environmentId, props.savedEnvironments),
             ).length > 1 ? (
               <Pressable
                 disabled={connectingAll || connectingEnvId !== null}
@@ -537,10 +533,7 @@ export function GitHubFleetSection(props: {
             ) : (
               <View className="gap-2">
                 {profile.environments.map((env) => {
-                  const isSaved = !needsFleetConnection(
-                    env.environmentId,
-                    props.connectedEnvironmentIds,
-                  );
+                  const isSaved = !needsFleetConnection(env.environmentId, props.savedEnvironments);
                   return (
                     <View
                       key={env.environmentId}

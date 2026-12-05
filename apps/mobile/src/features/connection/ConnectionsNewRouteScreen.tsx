@@ -249,9 +249,7 @@ function PairingForm({
         <View collapsable={false} className="gap-6.5">
           {!routeFor && !linked ? (
             <GitHubFleetSection
-              connectedEnvironmentIds={
-                new Set(connectedEnvironments.map((env) => env.environmentId))
-              }
+              savedEnvironments={connectedEnvironments}
               onConnectPairingUrl={(pairingUrl, expectedEnvironmentId) =>
                 onConnectPress(pairingUrl, expectedEnvironmentId)
               }

@@ -43,13 +43,14 @@ export function selectUsageHost(
   if (!choice?.environmentId && !manualEnvironmentOverride)
     return { presentations, choice, reason: null };
   const host = choice?.environmentId ? presentations.get(choice.environmentId) : null;
-  const connected =
-    host &&
-    (!host.connection || host.connection.phase === "connected") &&
-    host.serverConfig !== null;
+  const nothingConnected = ![...presentations.values()].some(
+    (presentation) => !presentation.connection || presentation.connection.phase === "connected",
+  );
+  const reachable =
+    nothingConnected || (host && (!host.connection || host.connection.phase === "connected"));
   const readable =
-    connected &&
-    host.serverConfig?.usageLimitSources?.some(
+    reachable &&
+    host?.serverConfig?.usageLimitSources?.some(
       (source) =>
         source.kind === "cliproxy" &&
         source.accounts.some(
@@ -58,7 +59,7 @@ export function selectUsageHost(
     );
   const reason = !choice?.environmentId
     ? null
-    : !connected
+    : !reachable
       ? ("unreachable" as const)
       : !readable
         ? ("unreadable" as const)
@@ -77,15 +78,22 @@ export function selectUsageHost(
                     ...presentation.serverConfig,
                     // The returned view is already selected, including explicit environment overrides.
                     mtalkUsageHost: undefined,
-                    usageLimitSources: presentation.serverConfig.usageLimitSources?.filter(
-                      (source) =>
-                        source.kind === "http" ||
-                        !choice?.environmentId ||
-                        ((!presentation.connection ||
-                          presentation.connection.phase === "connected") &&
-                          (!choice?.environmentId ||
-                            reason !== null ||
-                            id === choice.environmentId)),
+                    usageLimitSources: presentation.serverConfig.usageLimitSources?.flatMap(
+                      (source) => {
+                        if (
+                          source.kind === "http" ||
+                          !choice?.environmentId ||
+                          ((nothingConnected ||
+                            !presentation.connection ||
+                            presentation.connection.phase === "connected") &&
+                            (reason !== null || id === choice.environmentId))
+                        )
+                          return [source];
+                        // Keep the switch marker so private Antigravity readings stay hidden.
+                        return source.kind === "agy"
+                          ? [{ ...source, ownAgyUsage: undefined, error: undefined }]
+                          : [];
+                      },
                     ),
                   },
           },

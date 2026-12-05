@@ -1,6 +1,9 @@
+import { collectLimitNotices } from "../../usageLimitsCopy.ts";
 import {
   EnvironmentId,
   ProviderDriverKind,
+  ProviderInstanceId,
+  type ServerProvider,
   UsageLimitSourceId,
   type UsageHostChoice,
   type UsageLimitSourceSnapshot,
@@ -71,7 +74,7 @@ describe("usage host selection", () => {
     ]);
     expect(
       view.presentations.get(second)?.serverConfig?.usageLimitSources?.map((source) => source.kind),
-    ).toEqual(["http"]);
+    ).toEqual(["agy", "http"]);
     expect(fleet().get(second)?.serverConfig?.usageLimitSources).toHaveLength(3);
   });
   it("falls back for an unreachable, never paired, or retired host", () => {
@@ -149,7 +152,7 @@ describe("usage host selection", () => {
   });
 });
 
-it("retains the host choice from offline configs and returns empty limits plus the unreachable reason when every Mac disconnects", () => {
+it("uses the host retained readings when nothing is connected, then switches to connected fallback when a Mac returns", () => {
   const all = new Map(
     [...fleet()].map(([id, presentation]) => [
       id,
@@ -157,8 +160,11 @@ it("retains the host choice from offline configs and returns empty limits plus t
     ]),
   );
   expect(latestUsageHost(all)).toEqual(choice);
-  expect(selectUsageHost(all).reason).toBe("unreachable");
-  expect(collectLimitAccounts(all)).toEqual([]);
+  expect(selectUsageHost(all).reason).toBeNull();
+  expect(collectLimitAccounts(all).map((row) => row.email ?? row.displayName)).toEqual([
+    "cedar@example.com",
+    "cedar Mac",
+  ]);
   all.set(second, {
     ...all.get(second)!,
     connection: { phase: "connected" },
@@ -198,3 +204,105 @@ it.each(["invalid", "+999999-01-01T00:00:00Z"])(
     expect(latestUsageHost(all)).toEqual(choice);
   },
 );
+
+it.each(["connected", "disconnected"])(
+  "host filtering keeps private Antigravity rows and notices suppressed on a %s non-host Mac",
+  (phase) => {
+    const third = EnvironmentId.make("aspen");
+    for (const unavailable of [false, true]) {
+      const all = new Map(fleet());
+      const privateLimits = {
+        checkedAt,
+        windows: unavailable
+          ? []
+          : [{ id: "weekly", kind: "weekly" as const, label: "Weekly", usedPercent: 99 }],
+        ...(unavailable
+          ? {
+              unavailable: {
+                reason: "unsupported" as const,
+                message: "Sign in with Google to see Antigravity limits.",
+              },
+            }
+          : {}),
+      };
+      const provider: ServerProvider = {
+        instanceId: ProviderInstanceId.make("agy"),
+        driver: ProviderDriverKind.make("antigravity"),
+        enabled: true,
+        installed: true,
+        version: null,
+        status: "ready",
+        auth: { status: "authenticated" },
+        checkedAt,
+        models: [],
+        slashCommands: [],
+        skills: [],
+        usageLimits: privateLimits,
+      };
+      all.set(second, {
+        ...all.get(second)!,
+        connection: { phase },
+        serverConfig: {
+          ...all.get(second)!.serverConfig!,
+          providers: [provider],
+          usageLimitSources: [{ ...sources("birch")[1]!, error: "Non-host agy error" }],
+        },
+      });
+      if (phase === "disconnected") {
+        all.set(first, {
+          ...all.get(first)!,
+          serverConfig: { providers: [], usageLimitSources: [], mtalkUsageHost: choice },
+        });
+        all.set(third, {
+          entry: { target: { label: "Aspen Mac" } },
+          connection: { phase: "connected" },
+          serverConfig: { providers: [], usageLimitSources: sources("aspen") },
+        });
+      }
+      const selected = selectUsageHost(all);
+      expect(selected.reason).toBe(phase === "connected" ? null : "unreadable");
+      expect(
+        collectLimitAccounts(selected.presentations).some(
+          (account) =>
+            account.driver === "antigravity" &&
+            account.environments.some((entry) => entry.environmentId === second),
+        ),
+      ).toBe(false);
+      expect(
+        collectLimitNotices(selected.presentations).filter(
+          (notice) =>
+            notice.includes("birch") ||
+            notice.includes("Non-host agy error") ||
+            notice.includes("Sign in with Google"),
+        ),
+      ).toEqual([]);
+    }
+  },
+);
+
+it("with nothing connected and no retained host accounts, falls back over retained readings or shows the existing empty state", () => {
+  const all = new Map(
+    [...fleet()].map(([id, presentation]) => [
+      id,
+      { ...presentation, connection: { phase: "disconnected" } },
+    ]),
+  );
+  all.set(first, {
+    ...all.get(first)!,
+    serverConfig: { providers: [], mtalkUsageHost: choice, usageLimitSources: [] },
+  });
+  expect(selectUsageHost(all).reason).toBe("unreadable");
+  expect(collectLimitAccounts(all).map((row) => row.email ?? row.displayName)).toEqual([
+    "birch@example.com",
+    "birch Mac",
+  ]);
+  all.delete(first);
+  expect(selectUsageHost(all).reason).toBe("unreadable");
+  expect(collectLimitAccounts(all)).toHaveLength(2);
+  all.set(second, {
+    ...all.get(second)!,
+    serverConfig: { providers: [], mtalkUsageHost: choice, usageLimitSources: [] },
+  });
+  expect(selectUsageHost(all).reason).toBe("unreadable");
+  expect(collectLimitAccounts(all)).toEqual([]);
+});
