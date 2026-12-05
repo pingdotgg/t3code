@@ -367,7 +367,7 @@ export function PendingUserInputCard(props: {
             <Text fontSize={12} fontWeight="bold" color={theme.muted}>
               {question.header.toUpperCase()}
             </Text>
-            <MessageMarkdown threadRef={props.threadRef} text={question.question} />
+            <MessageMarkdown threadRef={props.threadRef} text={question.question} chat />
             <View layout={{ gap: 8 }}>
               {question.options.map((option) => {
                 const value = option.value ?? option.label.trim();
@@ -411,7 +411,7 @@ export function PendingUserInputCard(props: {
                     </Pressable>
                     {option.preview ? (
                       <View layout={{ paddingLeft: 14, paddingRight: 14 }}>
-                        <MessageMarkdown threadRef={props.threadRef} text={option.preview} />
+                        <MessageMarkdown threadRef={props.threadRef} text={option.preview} chat />
                       </View>
                     ) : null}
                   </View>

@@ -16,6 +16,11 @@ import { isWindowsAbsolutePath } from "@t3tools/shared/path";
 import { hasRightToLeftLetter, textDirection } from "@t3tools/shared/textDirection";
 
 const parser = unified().use(remarkParse).use(remarkGfm).use(remarkKeepWindowsProsePaths);
+// Chat shows a single `~` as text; see markdownWithLiteralSingleTildes.
+const chatParser = unified()
+  .use(remarkParse)
+  .use(remarkGfm, { singleTilde: false })
+  .use(remarkKeepWindowsProsePaths);
 export type MarkdownNode = Root | RootContent;
 
 // A message usually reaches native unchanged by the HTML pass, so the file link pass after it
@@ -660,8 +665,8 @@ export function markdownForNativeParsing(markdown: string): string {
   return markdownWithImageParagraphs(markdownWithNativeAutolinks(normalizedMarkdown(markdown)));
 }
 
-export function parseMarkdownDocument(markdown: string): Root {
-  return parser.parse(normalizedMarkdown(markdown));
+export function parseMarkdownDocument(markdown: string, chat = false): Root {
+  return (chat ? chatParser : parser).parse(normalizedMarkdown(markdown));
 }
 
 export function markdownForNativeRendering(markdown: string, fileLink: RegExp): string {

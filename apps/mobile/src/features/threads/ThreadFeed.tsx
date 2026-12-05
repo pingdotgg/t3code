@@ -1546,6 +1546,7 @@ function AssistantMarkdownBlocks(props: {
           markdown={renderCodexInlineDirectivesAsMarkdown(
             withReferenceDefinitions(segment.markdown, definitions),
           )}
+          chat
           skills={props.skills}
           models={props.models}
           textStyle={props.markdownStyles.nativeTextStyle}
@@ -2994,6 +2995,7 @@ function UserMessageMarkdownContent(props: UserMessageContentProps) {
     return (
       <SelectableMarkdownText
         markdown={text}
+        chat
         contextClipboardFragment={contextClipboardFragment}
         skills={props.skills}
         models={models}
@@ -3027,6 +3029,7 @@ function UserMessageMarkdownContent(props: UserMessageContentProps) {
           <SelectableMarkdownText
             key={segment.id}
             markdown={text}
+            chat
             contextClipboardFragment={contextClipboardFragment}
             skills={props.skills}
             models={models}

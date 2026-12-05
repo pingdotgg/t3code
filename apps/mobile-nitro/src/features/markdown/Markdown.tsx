@@ -8,6 +8,8 @@ import {
   viewPropsSetters,
 } from "nitro-ui-renderer";
 
+import { markdownWithLiteralSingleTildes } from "@t3tools/shared/markdownChatTildes";
+
 import { type MessageResolver, useMessages } from "../../i18n/messages.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { appearanceTypographyAtom, useAppearanceTypography } from "../../ui/fonts.ts";
@@ -53,6 +55,23 @@ const NativeMarkdown = registerView("T3MarkdownView", () => new T3MarkdownView()
   },
 });
 
+const chatMarkdown = new Map<string, string>();
+
+/**
+ * The text the native view parses. It always strikes `~one~`, so chat escapes single tildes,
+ * last: the passes before it read the authored text.
+ */
+function nativeMarkdown(text: string, chat: boolean | undefined): string {
+  const prepared = markdownWithMultilineFileLinks(text);
+  if (!chat || !prepared.includes("~")) return prepared;
+  let escaped = chatMarkdown.get(prepared);
+  if (escaped === undefined) {
+    if (chatMarkdown.size >= 256) chatMarkdown.delete(chatMarkdown.keys().next().value!);
+    chatMarkdown.set(prepared, (escaped = markdownWithLiteralSingleTildes(prepared)));
+  }
+  return escaped;
+}
+
 let prewarmHost: T3MarkdownView | null = null;
 
 /** Pre-parses and pre-lays out non-streaming markdown off the scroll critical path. */
@@ -60,7 +79,7 @@ export function prewarmMarkdown(
   text: string,
   theme: Theme,
   m: MessageResolver,
-  options?: { readonly splitImages?: boolean; readonly width?: number },
+  options?: { readonly splitImages?: boolean; readonly width?: number; readonly chat?: boolean },
 ): void {
   if (text.trim().length === 0) return;
   prewarmHost ??= new T3MarkdownView();
@@ -72,12 +91,12 @@ export function prewarmMarkdown(
     const parts = markdownParts(text);
     for (const part of parts) {
       if (part.kind !== "markdown" || part.text.trim().length === 0) continue;
-      const prepared = markdownWithMultilineFileLinks(part.text);
+      const prepared = nativeMarkdown(part.text, options.chat);
       prewarmHost.prewarm(prepared, styleJson, markdownLinksJson(prepared, fileColor), width);
     }
     return;
   }
-  const prepared = markdownWithMultilineFileLinks(text);
+  const prepared = nativeMarkdown(text, options?.chat);
   prewarmHost.prewarm(prepared, styleJson, markdownLinksJson(prepared, fileColor), width);
 }
 
@@ -85,6 +104,11 @@ export type { MarkdownImage };
 
 export interface MarkdownProps {
   readonly text: string;
+  /**
+   * Chat text, where a single `~` is text (`1~3`, `~/a`) and only `~~two~~` strikes. Files and
+   * forge bodies leave it off and keep GFM's `~one~`.
+   */
+  readonly chat?: boolean;
   readonly streaming?: boolean;
   /** A link tapped or opened from its menu; without it, web links open in Safari. */
   readonly onLinkPress?: (url: string) => void;
@@ -112,6 +136,7 @@ export const Markdown = memo(function Markdown(props: MarkdownProps) {
     ) : (
       <MarkdownText
         text={props.text}
+        chat={props.chat}
         streaming={props.streaming}
         onLinkPress={props.onLinkPress}
         onImagePress={props.onImagePress}
@@ -133,6 +158,7 @@ export const Markdown = memo(function Markdown(props: MarkdownProps) {
           <MarkdownText
             key={`md:${part.line}`}
             text={part.text}
+            chat={props.chat}
             streaming={props.streaming === true && index === parts.length - 1}
             onLinkPress={props.onLinkPress}
             onImagePress={props.onImagePress}
@@ -148,6 +174,7 @@ export const Markdown = memo(function Markdown(props: MarkdownProps) {
 
 const MarkdownText = memo(function MarkdownText(props: {
   readonly text: string;
+  readonly chat?: boolean | undefined;
   readonly streaming?: boolean | undefined;
   readonly onLinkPress?: ((url: string) => void) | undefined;
   readonly onImagePress?: ((url: string) => void) | undefined;
@@ -162,7 +189,7 @@ const MarkdownText = memo(function MarkdownText(props: {
   const requestLayout = useContext(RootLayoutContext);
   const m = useMessages();
   const styleJson = markdownStyleJson(theme, m, typography);
-  const preparedText = markdownWithMultilineFileLinks(props.text);
+  const preparedText = nativeMarkdown(props.text, props.chat);
   const linksJson = markdownLinksJson(preparedText, fileLinkColor(theme));
   const { onLinkPress, onImagePress, onTaskListItemPress, onBlockSlotsLayout } = props;
   const imagePress = onImagePress ?? onLinkPress;

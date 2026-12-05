@@ -659,6 +659,10 @@
       "types": "./src/markdownMath.ts",
       "import": "./src/markdownMath.ts"
     },
+    "./markdownChatTildes": {
+      "types": "./src/markdownChatTildes.ts",
+      "import": "./src/markdownChatTildes.ts"
+    },
     "./url": {
       "types": "./src/url.ts",
       "import": "./src/url.ts"

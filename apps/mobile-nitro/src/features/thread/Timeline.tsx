@@ -575,7 +575,7 @@ const AssistantMessage = memo(function AssistantMessage(props: {
   return (
     <View layout={props.showMeta ? ASSISTANT_OUTER_META : ASSISTANT_OUTER_COMPACT}>
       {hasText ? (
-        <MessageMarkdown threadRef={threadRef} text={text} streaming={message.streaming} />
+        <MessageMarkdown threadRef={threadRef} text={text} streaming={message.streaming} chat />
       ) : null}
       {attachments.map((attachment) =>
         isImage(attachment) ? (
@@ -816,7 +816,7 @@ function WorkRowDetail(props: {
   if (reasoning) {
     return (
       <View layout={{ paddingLeft: 28, paddingTop: 4, paddingBottom: 4 }}>
-        <MessageMarkdown threadRef={threadRef} text={reasoning.text} />
+        <MessageMarkdown threadRef={threadRef} text={reasoning.text} chat />
       </View>
     );
   }
@@ -1057,7 +1057,11 @@ function ProposedPlan(props: { readonly markdown: string }) {
           </Text>
           <CopyButton text={contents} size={30} />
         </View>
-        <MessageMarkdown threadRef={threadRef} text={stripDisplayedPlanMarkdown(props.markdown)} />
+        <MessageMarkdown
+          threadRef={threadRef}
+          text={stripDisplayedPlanMarkdown(props.markdown)}
+          chat
+        />
         <View layout={{ flexDirection: "row" }}>
           <Button
             label={saving ? m(msg("Saving...")) : m(msg("Save to workspace"))}
@@ -1334,7 +1338,7 @@ function SentMessageEntry(props: { readonly text: string }) {
   const { threadRef } = useActions();
   return (
     <View layout={SENT_MESSAGE_OUTER}>
-      <MessageMarkdown threadRef={threadRef} text={props.text} />
+      <MessageMarkdown threadRef={threadRef} text={props.text} chat />
     </View>
   );
 }

@@ -218,6 +218,7 @@ interface InlineAssetEntry {
  */
 function InlineResolvedMarkdown(props: {
   readonly text: string;
+  readonly chat?: boolean | undefined;
   readonly streaming?: boolean | undefined;
   readonly environmentId: EnvironmentId;
   readonly inlineAssets: ReadonlyArray<InlineAssetEntry>;
@@ -260,6 +261,7 @@ function InlineResolvedMarkdown(props: {
       ))}
       <Markdown
         text={rewrittenText}
+        chat={props.chat}
         streaming={props.streaming}
         onLinkPress={props.onLinkPress}
         onImagePress={props.onImagePress}
@@ -273,6 +275,8 @@ function InlineResolvedMarkdown(props: {
 export const MessageMarkdown = memo(function MessageMarkdown(props: {
   readonly threadRef: ScopedThreadRef;
   readonly text: string;
+  /** Chat text rather than a file's: see `MarkdownProps.chat`. */
+  readonly chat?: boolean;
   readonly streaming?: boolean;
   readonly directory?: string | null;
 }) {
@@ -384,6 +388,7 @@ export const MessageMarkdown = memo(function MessageMarkdown(props: {
     return (
       <InlineResolvedMarkdown
         text={text}
+        chat={props.chat}
         streaming={props.streaming}
         environmentId={threadRef.environmentId}
         inlineAssets={inlineAssets}
@@ -397,6 +402,7 @@ export const MessageMarkdown = memo(function MessageMarkdown(props: {
   return (
     <Markdown
       text={text}
+      chat={props.chat}
       streaming={props.streaming}
       onLinkPress={onLinkPress}
       onImagePress={onImagePress}

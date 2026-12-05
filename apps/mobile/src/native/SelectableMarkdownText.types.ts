@@ -73,6 +73,11 @@ export interface MarkdownLinkCustomization {
 
 export interface SelectableMarkdownTextProps {
   readonly markdown: string;
+  /**
+   * Chat text, where a single `~` is text (`1~3`, `~/a`) and only `~~two~~` strikes. Files and
+   * forge bodies leave it off and keep GFM's `~one~`.
+   */
+  readonly chat?: boolean;
   readonly textStyle: NativeMarkdownTextStyle;
   readonly skills?: ReadonlyArray<SelectableMarkdownSkill>;
   readonly models?: ReadonlyArray<SelectableMarkdownModel>;

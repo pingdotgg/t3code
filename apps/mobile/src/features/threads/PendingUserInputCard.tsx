@@ -109,6 +109,7 @@ function QuestionText(props: {
   return (
     <SelectableMarkdownText
       markdown={markdown}
+      chat
       textStyle={styles.nativeTextStyle}
       writingDirection={markdownProseDirection(markdown)}
       // Android's renderer aligns relative to each paragraph's direction.

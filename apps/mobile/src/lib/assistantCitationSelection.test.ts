@@ -82,3 +82,12 @@ it("offers distinct source choices within a block and maps recursive folds witho
     }
   }
 });
+
+it("finds a selection that holds the single tildes the reply shows", () => {
+  const [found] = collectMobileAssistantTextSelectors(
+    "Use 1~3 and 4~9 here.",
+    "0:0",
+    "1~3 and 4~9",
+  );
+  expect(found?.count).toBe(1);
+});

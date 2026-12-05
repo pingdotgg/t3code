@@ -1,4 +1,5 @@
 import ChatMarkdown from "./ChatMarkdown";
+import { DOCUMENT_MARKDOWN } from "../markdown/wordsHast";
 import { isSvgAttachment } from "@t3tools/shared/image";
 import { ReadOnlySourcePreview } from "./files/AttachmentFilePreview";
 import type {
@@ -441,7 +442,13 @@ function ComposerReviewCommentDetails({ comment }: { comment: ReviewCommentConte
         </div>
       </div>
       {comment.text.trim() ? (
-        <ChatMarkdown text={comment.text.trim()} cwd={undefined} parseRawHtml={false} lineBreaks />
+        <ChatMarkdown
+          text={comment.text.trim()}
+          cwd={undefined}
+          parseRawHtml={false}
+          lineBreaks
+          extensions={DOCUMENT_MARKDOWN}
+        />
       ) : null}
       {comment.diff.trim() ? (
         <div className="flex h-64 min-h-0 flex-col overflow-hidden rounded-md border border-border">
