@@ -1765,6 +1765,7 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
   const usage = { sessionUpdate: "usage_update", used: 9000, size: 1048576 } as const;
   const offers: Array<ProviderContinuationRequests.ProviderContinuationRequest> = [];
   const scheduledFinalizes = yield* Queue.unbounded<Duration.Input>();
+  const inactivityChecks = yield* Queue.unbounded<"done" | "rearm" | "retired">();
   const promptSettledWithBackgroundWork = yield* Queue.unbounded<void>();
   const instanceId = ProviderInstanceId.make("antigravity-wake-test");
   const threadId = ThreadId.make("thread-antigravity-wake");
@@ -1939,6 +1940,7 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
             : { continuationRequests: adapterOptions.continuationRequests }),
           testHooks: {
             onDeferredFinalizeScheduled: (debounce) => Queue.offer(scheduledFinalizes, debounce),
+            onPromptInactivityCheck: (outcome) => Queue.offer(inactivityChecks, outcome),
             afterPromptSettledWithBackgroundWork: () =>
               Queue.offer(promptSettledWithBackgroundWork, undefined),
           },
@@ -2027,6 +2029,7 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
     usage,
     offers,
     scheduledFinalizes,
+    inactivityChecks,
     promptSettledWithBackgroundWork,
     send,
     events,
@@ -2917,6 +2920,139 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
       assert.isDefined(steer.pollUnsafe(), "a steer awaiting dispatch should end with the turn");
       assert.isTrue(Exit.isFailure(yield* Fiber.join(steer)));
     }).pipe(Effect.provide(layerSession)),
+  );
+
+  // regression: #45844 coordinator wakes an existing idle swarm worker and waits on the board
+  // without launching a new subagent, leaving no open tools or subagents while the worker works.
+  it.effect(
+    "keeps a silent coordinator turn open while a woken swarm worker makes progress and retires once it parks or stalls",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const profile = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "t3-antigravity-swarm-watchdog-",
+        });
+        const workerId = "11111111-1111-4000-8000-111111111111";
+        const writeFile = (
+          conversationId: string,
+          kind: string,
+          name: string,
+          contents: string,
+        ) => {
+          const directory = path.join(
+            profile,
+            "antigravity-acp",
+            "brain",
+            conversationId,
+            ".system_generated",
+            kind,
+          );
+          return fileSystem
+            .makeDirectory(directory, { recursive: true })
+            .pipe(Effect.andThen(fileSystem.writeFileString(path.join(directory, name), contents)));
+        };
+        const writeMembers = (workerWakeMode: "working" | "mentions") =>
+          writeFile(
+            "mock-session-1",
+            "swarm",
+            "members.json",
+            JSON.stringify({
+              title: "Follow-up swarm",
+              members: {
+                coordinator: {
+                  conversation_id: "mock-session-1",
+                  role: "coordinator",
+                  wake_mode: "mentions",
+                },
+                worker: {
+                  conversation_id: workerId,
+                  role: "worker",
+                  desired_state: "RUNNING",
+                  phase: "RUNNING",
+                  wake_mode: workerWakeMode,
+                },
+              },
+            }),
+          );
+        const stepLine = (stepIndex: number, content: string) =>
+          `${JSON.stringify({ step_index: stepIndex, type: "PLANNER_RESPONSE", status: "DONE", content })}\n`;
+
+        yield* writeMembers("working");
+        yield* writeFile(workerId, "logs", "transcript.jsonl", stepLine(0, "Starting work"));
+
+        const opened = yield* openSessionWithRunningCommand(
+          {},
+          profile,
+          { agentVersion: "1.5.11", holdsFirstPrompt: true },
+          {
+            initialToolCalls: [
+              {
+                sessionUpdate: "tool_call",
+                toolCallId: "call_post_message",
+                kind: "other",
+                title: "Post to swarm board",
+                status: "completed",
+                rawInput: { text: "@worker take the follow-up" },
+              },
+              {
+                sessionUpdate: "tool_call",
+                toolCallId: "call_swarm_wait",
+                kind: "other",
+                title: "Wait for swarm board",
+                status: "completed",
+                rawInput: { since: 3 },
+              },
+            ],
+          },
+        );
+        yield* opened.startTurn(1, false);
+        yield* opened.until(
+          (event) =>
+            event.type === "turn_item.updated" && event.turnItem.type === "assistant_message",
+        );
+        const terminal = yield* opened.throughTerminal.pipe(
+          Effect.forkScoped({ startImmediately: true }),
+        );
+
+        // Worker makes progress before the first 15m inactivity check.
+        yield* writeFile(
+          workerId,
+          "logs",
+          "transcript.jsonl",
+          stepLine(0, "Starting work") + stepLine(1, "Editing files"),
+        );
+        yield* TestClock.adjust("15 minutes");
+        assert.equal(yield* Queue.take(opened.inactivityChecks), "rearm");
+        assert.isUndefined(
+          terminal.pollUnsafe(),
+          "an actively progressing swarm worker must keep the coordinator turn open past 15 minutes",
+        );
+
+        // Worker makes more progress before the second 15m check.
+        yield* writeFile(
+          workerId,
+          "logs",
+          "transcript.jsonl",
+          stepLine(0, "Starting work") +
+            stepLine(1, "Editing files") +
+            stepLine(2, "Running verification"),
+        );
+        yield* TestClock.adjust("15 minutes");
+        assert.equal(yield* Queue.take(opened.inactivityChecks), "rearm");
+        assert.isUndefined(
+          terminal.pollUnsafe(),
+          "continued worker progress must keep rearming the coordinator watchdog",
+        );
+
+        // Once the worker parks on mentions, 15 silent minutes must retire the turn.
+        yield* writeMembers("mentions");
+        yield* TestClock.adjust("15 minutes");
+        assert.equal(yield* Queue.take(opened.inactivityChecks), "retired");
+        const failed = (yield* Fiber.join(terminal)).at(-1);
+        assert.equal(failed?.type === "turn.terminal" && failed.status, "failed");
+        assert.include(failed?.type === "turn.terminal" && failed.failure?.message, "15 minutes");
+      }).pipe(Effect.provide(layerSession)),
   );
 
   // A wake run has no prompt of its own, yet agy can keep working in it for minutes.
