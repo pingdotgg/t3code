@@ -1,0 +1,671 @@
+diff --git a/dist/provider/nativeClientSync.js b/dist/provider/nativeClientSync.js
+index c397fa7..91a704f 100644
+--- a/dist/provider/nativeClientSync.js
++++ b/dist/provider/nativeClientSync.js
+@@ -1,13 +1,20 @@
+ Object.defineProperty(exports, Symbol.toStringTag, { value: 'Module' });
+ let src_utils_runtime = require("../utils/runtime");
+ let src_cache_MemoryTokenCache = require("../cache/MemoryTokenCache");
++let _clerk_shared_error = require("@clerk/shared/error");
+ let _clerk_shared_isomorphicAtob = require("@clerk/shared/isomorphicAtob");
++let _clerk_shared_retry = require("@clerk/shared/retry");
++let react_native = require("react-native");
+ let src_constants = require("../constants");
+ 
+ //#region src/provider/nativeClientSync.ts
+ const CONFIGURE_TIMEOUT_MS = 3e3;
+ const IDLE_TIMEOUT_MS = 5e3;
++const REFETCH_TIMEOUT_MS = 4e3;
++const DRAIN_TIMEOUT_MS = 500;
++const AUTH_VIEW_RECONCILE_TIMEOUT_MS = 8e3;
+ const INVALIDATED_EVENT = "clerkNativeClientInvalidated";
++const AUTH_FLOW_CHANGED_EVENT = "clerkNativeAuthFlowChanged";
+ const noop = () => void 0;
+ let configuration = null;
+ let activeEngine = null;
+@@ -79,6 +86,28 @@ function clientIdOf(token) {
+ 		return null;
+ 	}
+ }
++async function canReplaceCrossClientToken(native, nextToken, previousToken) {
++	const nextClientId = clientIdOf(nextToken);
++	const previousClientId = clientIdOf(previousToken);
++	if (!previousClientId || !nextClientId || previousClientId === nextClientId) return true;
++	if (typeof native.getAuthFlowState !== "function") return false;
++	const authFlow = await native.getAuthFlowState().catch(() => null);
++	return Boolean(authFlow?.isLoaded && !authFlow.isAuthFlowComplete);
++}
++async function readNativeDeviceToken(native) {
++	try {
++		return {
++			ok: true,
++			token: await native.getDeviceToken() ?? null
++		};
++	} catch (error) {
++		warn("Failed to read the native device token.", error);
++		return {
++			ok: false,
++			token: null
++		};
++	}
++}
+ async function readSeedDeviceToken(tokenCache) {
+ 	try {
+ 		return await tokenCache.getToken(src_constants.CLERK_CLIENT_JWT_KEY) ?? null;
+@@ -87,30 +116,52 @@ async function readSeedDeviceToken(tokenCache) {
+ 	}
+ 	return await tokenCache.getToken(src_constants.CLERK_CLIENT_JWT_KEY) ?? null;
+ }
+-function configureOnce(native, publishableKey, proxyUrl, tokenCache, updateRequiredViewEnabled) {
+-	if (configuration?.publishableKey !== publishableKey || configuration.proxyUrl !== proxyUrl) {
++function configureOnce(native, publishableKey, proxyUrl, tokenCache, updateRequiredViewEnabled, retryFailed = false) {
++	if (configuration?.publishableKey !== publishableKey || configuration.proxyUrl !== proxyUrl || retryFailed && configuration.failed()) {
+ 		let configured = false;
+ 		let timedOut = false;
+-		const startup = withTimeout((async () => {
++		let failed = false;
++		const configuring = (async () => {
+ 			const seed = await readSeedDeviceToken(tokenCache);
+ 			await native.setUpdateRequiredViewEnabled?.(updateRequiredViewEnabled).catch((error) => warn("Failed to set whether the native SDK shows its update screen.", error));
+ 			await native.configureNative(publishableKey, seed, proxyUrl).catch(() => native.configureNative(publishableKey, seed, proxyUrl));
+-			const latest = timedOut ? await tokenCache.getToken(src_constants.CLERK_CLIENT_JWT_KEY) ?? null : seed;
+-			const didHandOff = !!latest && latest !== seed && await native.setDeviceToken(latest, seed);
++			let didHandOff = false;
++			let didReadFallback = false;
++			let latest = seed;
++			if (timedOut) {
++				try {
++					latest = await tokenCache.getToken(src_constants.CLERK_CLIENT_JWT_KEY) ?? null;
++					didReadFallback = true;
++					didHandOff = !!latest && latest !== seed && await canReplaceCrossClientToken(native, latest, seed) && await native.setDeviceToken(latest, seed);
++				} catch (error) {
++					warn("Failed to hand off the fallback device token to native.", error);
++				}
++			}
+ 			configured = true;
+ 			if (didHandOff) native.refreshClient().catch((error) => warn("Failed to refresh the native client.", error));
++			else if (timedOut) {
++				const nativeToken = await native.getDeviceToken().catch(() => null);
++				if (nativeToken && (!didReadFallback || nativeToken !== latest)) Promise.resolve(tokenCache.saveToken(src_constants.CLERK_CLIENT_JWT_KEY, nativeToken)).catch(noop);
++			}
+ 		})().catch((error) => {
++			failed = true;
+ 			warn("Native client sync is disabled because the native Clerk SDK failed to configure.", error);
+-		}), CONFIGURE_TIMEOUT_MS, () => /* @__PURE__ */ new Error("Timed out configuring the native Clerk SDK.")).catch((error) => {
++		});
++		const startup = withTimeout(configuring, CONFIGURE_TIMEOUT_MS, () => /* @__PURE__ */ new Error("Timed out configuring the native Clerk SDK.")).catch((error) => {
+ 			timedOut = true;
+ 			warn("Native client sync is waiting for the native Clerk SDK to configure.", error);
+ 		});
+ 		configuration = {
+ 			publishableKey,
+ 			proxyUrl,
++			failed: () => failed,
+ 			ready: async () => {
+ 				await startup;
+ 				return configured;
++			},
++			settled: async () => {
++				await configuring;
++				return configured;
+ 			}
+ 		};
+ 	}
+@@ -122,10 +173,16 @@ function configureOnce(native, publishableKey, proxyUrl, tokenCache, updateRequi
+ */
+ function createNativeClientSync(native, publishableKey, proxyUrl, getUserTokenCache, getNativeUpdateRequiredViewEnabled = () => true) {
+ 	const fallback = () => getUserTokenCache() ?? src_cache_MemoryTokenCache.MemoryTokenCache;
+-	const ready = () => configureOnce(native, publishableKey, proxyUrl, fallback(), getNativeUpdateRequiredViewEnabled());
++	const ready = (retryFailed = false) => configureOnce(native, publishableKey, proxyUrl, fallback(), getNativeUpdateRequiredViewEnabled(), retryFailed);
+ 	let mirroredToken = null;
+ 	let lastFingerprint;
+ 	let refreshFailure = null;
++	let pendingPull = false;
++	let triggerPull = null;
++	const requestPullFromNative = () => {
++		if (triggerPull) triggerPull();
++		else pendingPull = true;
++	};
+ 	const mirror = (token) => {
+ 		if (token && token !== mirroredToken) {
+ 			mirroredToken = token;
+@@ -140,52 +197,245 @@ function createNativeClientSync(native, publishableKey, proxyUrl, getUserTokenCa
+ 		const clientId = clientIdOf(requestToken);
+ 		if (!clientId || clientIdOf(token) !== clientId) return false;
+ 		const currentClientId = clientIdOf(current);
+-		return !!currentClientId && currentClientId !== clientId && setDeviceToken(token, current);
++		if (!currentClientId || currentClientId === clientId) return false;
++		if (!await canReplaceCrossClientToken(native, token, current)) return false;
++		return setDeviceToken(token, current);
+ 	};
+ 	const tokenCache = {
+-		getToken: async (key) => {
+-			if (key !== src_constants.CLERK_CLIENT_JWT_KEY || !await ready()) return fallback().getToken(key);
+-			return native.getDeviceToken().catch((error) => {
++		getClientToken: async () => {
++			if (!await ready()) {
++				const token = await fallback().getToken(src_constants.CLERK_CLIENT_JWT_KEY) ?? null;
++				return {
++					token,
++					fromNative: false
++				};
++			}
++			try {
++				const token = await native.getDeviceToken() ?? null;
++				return {
++					token,
++					fromNative: true
++				};
++			} catch (error) {
+ 				warn("Failed to read the native device token.", error);
+-				return fallback().getToken(key);
+-			});
++				const token = await fallback().getToken(src_constants.CLERK_CLIENT_JWT_KEY) ?? null;
++				return {
++					token,
++					fromNative: false
++				};
++			}
++		},
++		getToken: async (key) => {
++			if (key !== src_constants.CLERK_CLIENT_JWT_KEY) return fallback().getToken(key);
++			return (await tokenCache.getClientToken()).token;
+ 		},
+ 		saveToken: async (key, token) => {
+ 			if (key !== src_constants.CLERK_CLIENT_JWT_KEY || !await ready()) return fallback().saveToken(key, token);
+-			await tokenCache.saveClientToken(token, await native.getDeviceToken().catch(() => null));
++			let expected = null;
++			let fromNative = false;
++			try {
++				expected = await native.getDeviceToken() ?? null;
++				fromNative = true;
++			} catch {
++				expected = null;
++			}
++			await tokenCache.saveClientToken(token, expected, fromNative);
+ 		},
+ 		clearToken: (key) => fallback().clearToken?.(key),
+-		saveClientToken: async (token, requestToken) => {
++		saveClientToken: async (token, requestToken, fromNative = false) => {
+ 			if (!await ready()) return fallback().saveToken(src_constants.CLERK_CLIENT_JWT_KEY, token);
+-			if (token === requestToken || await setDeviceToken(token, requestToken)) {
++			if (token === requestToken) {
++				const read = await readNativeDeviceToken(native);
++				if (!read.ok) {
++					requestPullFromNative();
++					throw new Error("Could not verify native Clerk device token.");
++				}
++				if (read.token && read.token !== token) {
++					mirror(read.token);
++					requestPullFromNative();
++					throw new Error("Rejected stale Clerk client response.");
++				}
++				mirror(read.token ?? token);
++				return;
++			}
++			if (!await canReplaceCrossClientToken(native, token, requestToken)) {
++				const current = await native.getDeviceToken().catch(() => null);
++				mirror(current);
++				requestPullFromNative();
++				throw new Error("Rejected stale Clerk client response.");
++			}
++			if (await setDeviceToken(token, requestToken)) {
+ 				mirror(token);
+ 				return;
+ 			}
+-			const current = await native.getDeviceToken().catch(() => null);
+-			const didReclaim = await reclaimRotatedToken(token, requestToken, current);
+-			mirror(didReclaim ? token : current);
++			const read = await readNativeDeviceToken(native);
++			if (!read.ok) {
++				requestPullFromNative();
++				throw new Error("Could not verify native Clerk device token.");
++			}
++			const current = read.token;
++			const didReclaim = fromNative === true && await reclaimRotatedToken(token, requestToken, current);
++			const activeToken = didReclaim ? token : current;
++			mirror(activeToken);
+ 			if (didReclaim) native.refreshClient().catch((error) => warn("Failed to refresh the native client.", error));
++			else if (token !== current) {
++				requestPullFromNative();
++				throw new Error("Rejected stale Clerk client response.");
++			}
+ 		}
+ 	};
+ 	const attach = (clerk) => {
+ 		let reconciling = null;
+-		const pull = async () => {
++		let attached = true;
++		let needsRepair = false;
++		let unloadedReconcileRequests = 0;
++		let observedInitialClient = !!clerk.client;
++		let abortableFapiWrapActive = false;
++		const detachCleanups = /* @__PURE__ */ new Set();
++		const linkAbortSignal = (existingSignal, controller) => {
++			if (!existingSignal) return {
++				signal: controller.signal,
++				cleanup: noop
++			};
++			if (existingSignal.aborted || controller.signal.aborted) {
++				const aborted = new AbortController();
++				aborted.abort();
++				return {
++					signal: aborted.signal,
++					cleanup: noop
++				};
++			}
++			const combined = new AbortController();
++			const abortCombined = () => combined.abort();
++			existingSignal.addEventListener("abort", abortCombined, { once: true });
++			controller.signal.addEventListener("abort", abortCombined, { once: true });
++			return {
++				signal: combined.signal,
++				cleanup: () => {
++					existingSignal.removeEventListener("abort", abortCombined);
++					controller.signal.removeEventListener("abort", abortCombined);
++				}
++			};
++		};
++		const runAbortableFapiRequests = async (matchPath, task) => {
++			const fapiClient = typeof clerk.getFapiClient === "function" ? clerk.getFapiClient() : null;
++			if (abortableFapiWrapActive || !fapiClient || typeof fapiClient.request !== "function" || typeof AbortController !== "function") return task(null);
++			abortableFapiWrapActive = true;
++			const controller = new AbortController();
++			const pending = [];
++			const previousRequest = fapiClient.request;
++			const wrappedRequest = (requestInit, options) => {
++				if (!matchPath(requestInit?.path)) return previousRequest.call(fapiClient, requestInit, options);
++				const { signal, cleanup } = linkAbortSignal(requestInit?.signal, controller);
++				let raw;
++				try {
++					raw = previousRequest.call(fapiClient, {
++						...requestInit,
++						signal
++					}, options);
++				} catch (error) {
++					cleanup();
++					throw error;
++				}
++				const req = Promise.resolve(raw).then((response) => {
++					if (controller.signal.aborted) throw new Error("Aborted Clerk refresh request.");
++					return response;
++				}).finally(cleanup);
++				pending.push(req);
++				return req;
++			};
++			const restoreRequest = () => {
++				if (fapiClient.request === wrappedRequest) fapiClient.request = previousRequest;
++			};
++			fapiClient.request = wrappedRequest;
++			const abortOnDetach = () => controller.abort();
++			detachCleanups.add(abortOnDetach);
++			try {
++				return await withTimeout(task(controller), REFETCH_TIMEOUT_MS, () => {
++					controller.abort();
++					return new Error("Timed out refreshing the Clerk client.");
++				});
++			} catch (error) {
++				restoreRequest();
++				controller.abort();
++				if (pending.length > 0) await withTimeout(Promise.allSettled(pending), DRAIN_TIMEOUT_MS, () => new Error("Timed out draining aborted Clerk requests.")).catch(noop);
++				throw error;
++			} finally {
++				detachCleanups.delete(abortOnDetach);
++				restoreRequest();
++				abortableFapiWrapActive = false;
++			}
++		};
++		const isSessionActivationPath = (path) => path === "/client" || typeof path === "string" && path.startsWith("/client/sessions/");
++		const activateSession = (session) => runAbortableFapiRequests(isSessionActivationPath, (controller) => {
++			const activating = clerk.setActive({ session });
++			return controller ? activating : withTimeout(activating, REFETCH_TIMEOUT_MS, () => new Error("Timed out activating the Clerk session."));
++		});
++		const refetchClient = async () => {
+ 			const client = clerk.client;
+ 			if (typeof client?.fetch === "function") {
+-				let fetched = await client.fetch({ fetchMaxTries: 1 });
+-				const sharedClientId = clientIdOf(await native.getDeviceToken().catch(() => null));
+-				if (sharedClientId && fetched.id && fetched.id !== sharedClientId) fetched = await client.fetch({ fetchMaxTries: 1 });
++				const fetched = await runAbortableFapiRequests((path) => path === "/client", (controller) => {
++					if (controller) return client.fetch({
++						fetchMaxTries: 1,
++						abortSignal: controller.signal
++					});
++					const fallbackController = typeof AbortController === "function" ? new AbortController() : null;
++					const abortOnDetach = () => fallbackController?.abort();
++					if (fallbackController) detachCleanups.add(abortOnDetach);
++					return withTimeout(client.fetch(fallbackController ? {
++						fetchMaxTries: 1,
++						abortSignal: fallbackController.signal
++					} : { fetchMaxTries: 1 }), REFETCH_TIMEOUT_MS, () => {
++						fallbackController?.abort();
++						return new Error("Timed out refreshing the Clerk client.");
++					}).finally(() => detachCleanups.delete(abortOnDetach));
++				});
++				const latestSharedClientId = clientIdOf(await native.getDeviceToken().catch(() => null));
++				if (latestSharedClientId && fetched.id && fetched.id !== latestSharedClientId) throw new Error("Refetched client did not match the shared native device token.");
+ 				clerk.updateClient(fetched);
+-			} else await clerk.__internal_reloadInitialResources?.();
++			} else {
++				await runAbortableFapiRequests((path) => path === "/environment" || path === "/client", () => clerk.__internal_reloadInitialResources?.() ?? Promise.resolve());
++				const latestSharedClientId = clientIdOf(await native.getDeviceToken().catch(() => null));
++				if (latestSharedClientId && clerk.client?.id && clerk.client.id !== latestSharedClientId) throw new Error("Reloaded client did not match the shared native device token.");
++			}
++		};
++		const activateDefaultSession = async () => {
+ 			const target = defaultSession(clerk.client);
+-			if (target && clerk.session?.id !== target.id && !reconciling && !clerk.__internal_setActiveInProgress) await clerk.setActive({ session: target });
++			if (target && clerk.session?.id !== target.id && !reconciling && !clerk.__internal_setActiveInProgress) await activateSession(target);
++		};
++		const pull = async () => {
++			await refetchClient();
++			await activateDefaultSession();
+ 		};
+ 		const fromNative = singleFlight(async () => {
+ 			if (await ready()) {
+-				await pull();
++				try {
++					await (0, _clerk_shared_retry.retry)(async () => {
++						if (attached) await refetchClient();
++					}, {
++						initialDelay: 300,
++						maxDelayBetweenRetries: 2e3,
++						shouldRetry: (error, iterations) => attached && iterations <= 2 && !(0, _clerk_shared_error.is4xxError)(error)
++					});
++					if (!attached) return;
++					await activateDefaultSession();
++					pendingPull = false;
++					needsRepair = false;
++				} catch (error) {
++					needsRepair = true;
++					throw error;
++				}
+ 				await reconciling;
+ 			}
+ 		});
++		const pullInBackground = () => {
++			if (!attached) return;
++			void fromNative.run().catch((error) => warn("Failed to refresh the client from native.", error));
++		};
++		const pullFromResponseHook = () => {
++			if (!attached || fromNative.current()) return;
++			pullInBackground();
++		};
+ 		const toNative = singleFlight(async () => {
+ 			await fromNative.current()?.catch(noop);
+ 			const next = fingerprint(clerk);
+@@ -200,6 +450,137 @@ function createNativeClientSync(native, publishableKey, proxyUrl, getUserTokenCa
+ 				throw error;
+ 			}
+ 		});
++		const reconcile = singleFlight(async () => {
++			if (!attached || !await ready()) return;
++			await toNative.current()?.catch(noop);
++			if (!attached || fromNative.current() || reconciling || clerk.__internal_setActiveInProgress) return;
++			if (unloadedReconcileRequests === 0 && !pendingPull && !needsRepair && !clerk.client) return;
++			const nativeToken = await native.getDeviceToken().catch(() => null);
++			if (!attached) return;
++			const sharedClientId = clientIdOf(nativeToken);
++			if (nativeToken) mirror(nativeToken);
++			const hasClientMismatch = !!(sharedClientId && (!clerk.client?.id || clerk.client.id !== sharedClientId));
++			const hasInactiveSession = !clerk.session && !!defaultSession(clerk.client);
++			let nativeReportsSignedIn = false;
++			if (!clerk.session && !hasClientMismatch && !hasInactiveSession) {
++				const authFlow = await native.getAuthFlowState?.().catch(() => null);
++				nativeReportsSignedIn = Boolean(authFlow?.isAuthFlowComplete);
++			}
++			if (!attached || fromNative.current() || reconciling || clerk.__internal_setActiveInProgress) return;
++			if (!pendingPull && !needsRepair && !hasClientMismatch && !hasInactiveSession && !nativeReportsSignedIn) return;
++			pendingPull = false;
++			await fromNative.run();
++			if (!attached) return;
++			if (!clerk.session) {
++				await toNative.current()?.catch(noop);
++				const refreshedAuthFlow = await native.getAuthFlowState?.().catch(() => null);
++				if (attached && refreshedAuthFlow?.isAuthFlowComplete) {
++					lastFingerprint = void 0;
++					await toNative.run();
++				}
++			}
++		});
++		const reconcileInBackground = () => {
++			if (!attached) return;
++			void reconcile.run().catch((error) => warn("Failed to reconcile the client with native.", error));
++		};
++		const waitForIdle = async () => {
++			while (toNative.current() || fromNative.current() || reconcile.current() || reconciling) await Promise.all([
++				toNative.current()?.catch(noop),
++				fromNative.current()?.catch(noop),
++				reconcile.current()?.catch(noop),
++				reconciling?.catch(noop)
++			]);
++		};
++		const waitForNativeAuthFlow = async (getRemainingMs) => {
++			if (typeof native.getAuthFlowState !== "function") return void 0;
++			let state = await native.getAuthFlowState();
++			if (state?.isLoaded || state?.isAuthFlowComplete) return state;
++			const waitMs = getRemainingMs();
++			if (!attached || waitMs <= 0) return state;
++			return await new Promise((resolve) => {
++				let settled = false;
++				let sub;
++				let timer;
++				const finish = (next) => {
++					if (settled) return;
++					settled = true;
++					clearTimeout(timer);
++					sub?.remove();
++					detachCleanups.delete(cancelOnDetach);
++					resolve(next);
++				};
++				const cancelOnDetach = () => finish(state);
++				detachCleanups.add(cancelOnDetach);
++				timer = setTimeout(() => finish(state), waitMs);
++				sub = native.addListener?.(AUTH_FLOW_CHANGED_EVENT, (next) => {
++					if (next) state = next;
++					if (!attached || next?.isLoaded || next?.isAuthFlowComplete) finish(state);
++				});
++				void native.getAuthFlowState().then((latest) => {
++					if (latest) state = latest;
++					if (!attached || latest?.isLoaded || latest?.isAuthFlowComplete) finish(state);
++				}, () => finish(state));
++			});
++		};
++		const reconcileForAuthView = async () => {
++			if (!attached) return "sync-failed";
++			const deadline = Date.now() + AUTH_VIEW_RECONCILE_TIMEOUT_MS;
++			const remainingMs = () => Math.max(0, deadline - Date.now());
++			try {
++				return await withTimeout((async () => {
++					let isReady = await ready(true);
++					if (!isReady) {
++						const activeConfig = configuration;
++						if (activeConfig?.publishableKey === publishableKey && activeConfig.proxyUrl === proxyUrl) isReady = await activeConfig.settled();
++						if (!isReady) return "sync-failed";
++					}
++					await waitForIdle();
++					if (!attached) return "sync-failed";
++					if (clerk.session) return "signed-in";
++					const initialAuthFlow = await waitForNativeAuthFlow(remainingMs);
++					if (!attached) return "sync-failed";
++					await waitForIdle();
++					if (!attached) return "sync-failed";
++					if (clerk.session) return "signed-in";
++					if (initialAuthFlow !== void 0 && !initialAuthFlow?.isLoaded && !initialAuthFlow?.isAuthFlowComplete) return "sync-failed";
++					let reconcileError = false;
++					unloadedReconcileRequests += 1;
++					try {
++						await reconcile.run();
++					} catch {
++						reconcileError = true;
++					} finally {
++						unloadedReconcileRequests -= 1;
++					}
++					await waitForIdle();
++					if (!attached) return "sync-failed";
++					if (clerk.session) return "signed-in";
++					let nativeToken;
++					try {
++						nativeToken = await native.getDeviceToken();
++					} catch {
++						return "sync-failed";
++					}
++					const sharedClientId = clientIdOf(nativeToken);
++					const hasClientMismatch = !!(sharedClientId && (!clerk.client?.id || clerk.client.id !== sharedClientId));
++					const hasInactiveSession = !!defaultSession(clerk.client);
++					if (hasClientMismatch || hasInactiveSession) return "sync-failed";
++					if (typeof native.getAuthFlowState === "function") {
++						try {
++							const authFlow = await native.getAuthFlowState();
++							if (!authFlow?.isLoaded || authFlow.isAuthFlowComplete) return "sync-failed";
++						} catch {
++							return "sync-failed";
++						}
++					} else if (reconcileError) return "sync-failed";
++					return "signed-out";
++				})(), AUTH_VIEW_RECONCILE_TIMEOUT_MS, () => new Error("Timed out reconciling native Clerk auth."));
++			} catch {
++				return "sync-failed";
++			}
++		};
++		triggerPull = pullFromResponseHook;
+ 		const originalUpdateClient = clerk.updateClient;
+ 		const updateClient = (client, options) => {
+ 			const sessionId = clerk.session?.id;
+@@ -208,7 +589,7 @@ function createNativeClientSync(native, publishableKey, proxyUrl, getUserTokenCa
+ 			if (!fallbackSession || !(wasRemoved || reconciling)) return originalUpdateClient(client, options);
+ 			originalUpdateClient(client, { __internal_dangerouslySkipEmit: true });
+ 			if (reconciling || clerk.__internal_setActiveInProgress) return;
+-			reconciling = clerk.setActive({ session: fallbackSession }).catch((error) => {
++			reconciling = activateSession(fallbackSession).catch((error) => {
+ 				warn("Failed to activate the remaining session.", error);
+ 				originalUpdateClient(client, options);
+ 			}).finally(() => {
+@@ -234,23 +615,56 @@ function createNativeClientSync(native, publishableKey, proxyUrl, getUserTokenCa
+ 			}
+ 			return originalHandleUnauthenticated(options);
+ 		};
++		const originalReconcileNativeAuth = clerk.__internal_reconcileNativeAuth;
+ 		clerk.updateClient = updateClient;
+ 		clerk.handleUnauthenticated = handleUnauthenticated;
+-		const removeClerkListener = clerk.addListener(() => void toNative.run().catch((error) => warn("Failed to refresh the native client.", error)));
+-		const subscription = native.addListener?.(INVALIDATED_EVENT, () => void fromNative.run().catch((error) => warn("Failed to refresh the client from native.", error)));
++		clerk.__internal_reconcileNativeAuth = reconcileForAuthView;
++		const removeClerkListener = clerk.addListener(() => {
++			void toNative.run().catch((error) => warn("Failed to refresh the native client.", error));
++			if (!observedInitialClient && clerk.client) {
++				observedInitialClient = true;
++				if (!clerk.session) reconcileInBackground();
++			}
++		});
++		const subscription = native.addListener?.(INVALIDATED_EVENT, pullInBackground);
++		const authFlowSubscription = native.addListener?.(AUTH_FLOW_CHANGED_EVENT, (state) => {
++			if (state?.isAuthFlowComplete && (clerk.client || pendingPull || needsRepair) && !clerk.session) reconcileInBackground();
++		});
++		const appStateSubscription = react_native.AppState?.addEventListener?.("change", (state) => {
++			if (state === "active") reconcileInBackground();
++		});
++		void ready().then((isReady) => {
++			if (!attached) return;
++			if (isReady) {
++				reconcileInBackground();
++				return;
++			}
++			const activeConfig = configuration;
++			if (activeConfig?.publishableKey === publishableKey && activeConfig.proxyUrl === proxyUrl) void activeConfig.settled().then((didConfigure) => {
++				if (attached && didConfigure) reconcileInBackground();
++			});
++		});
+ 		const engine = {
+-			settled: async () => {
+-				while (toNative.current() || fromNative.current()) await Promise.all([toNative.current()?.catch(noop), fromNative.current()?.catch(noop)]);
+-			},
++			settled: waitForIdle,
+ 			pull: fromNative.run,
+ 			refreshFailure: () => refreshFailure
+ 		};
+ 		activeEngine = engine;
+ 		return () => {
++			attached = false;
++			for (const cleanup of Array.from(detachCleanups)) cleanup();
++			detachCleanups.clear();
++			if (triggerPull === pullFromResponseHook) triggerPull = null;
+ 			removeClerkListener();
+ 			subscription?.remove();
++			authFlowSubscription?.remove();
++			appStateSubscription?.remove();
+ 			if (clerk.updateClient === updateClient) clerk.updateClient = originalUpdateClient;
+ 			if (clerk.handleUnauthenticated === handleUnauthenticated) clerk.handleUnauthenticated = originalHandleUnauthenticated;
++			if (clerk.__internal_reconcileNativeAuth === reconcileForAuthView) {
++				if (originalReconcileNativeAuth === void 0) delete clerk.__internal_reconcileNativeAuth;
++				else clerk.__internal_reconcileNativeAuth = originalReconcileNativeAuth;
++			}
+ 			if (activeEngine === engine) activeEngine = null;
+ 		};
+ 	};
+diff --git a/dist/provider/singleton/createClerkInstance.js b/dist/provider/singleton/createClerkInstance.js
+index eeec7d3..5661467 100644
+--- a/dist/provider/singleton/createClerkInstance.js
++++ b/dist/provider/singleton/createClerkInstance.js
+@@ -23,12 +23,16 @@ let __internal_clerkOptions;
+ let __internal_cancelResourceRetries;
+ let __internal_tokenCache = src_cache_MemoryTokenCache.MemoryTokenCache;
+ async function readClientJwt() {
++	const read = () => __internal_tokenCache.getClientToken ? __internal_tokenCache.getClientToken() : Promise.resolve(__internal_tokenCache.getToken(src_constants.CLERK_CLIENT_JWT_KEY)).then((token) => ({
++		token: token ?? null,
++		fromNative: true
++	}));
+ 	try {
+-		return await __internal_tokenCache.getToken(src_constants.CLERK_CLIENT_JWT_KEY);
++		return await read();
+ 	} catch {
+ 		await (0, src_utils_runtime.waitUntilAppIsActive)();
+ 	}
+-	return __internal_tokenCache.getToken(src_constants.CLERK_CLIENT_JWT_KEY);
++	return read();
+ }
+ /**
+ * Resolves the next native singleton config while preserving existing values for omitted options.
+@@ -61,9 +65,9 @@ function createClerkInstance(ClerkClass) {
+ 			__internal_cancelResourceRetries?.();
+ 			__internal_cancelResourceRetries = void 0;
+ 			if (hasConfigChanged) __internal_tokenCache.clearToken?.(src_constants.CLERK_CLIENT_JWT_KEY);
+-			const saveClientToken = (token, requestToken) => {
++			const saveClientToken = (token, requestToken, fromNative) => {
+ 				const tokenCache = __internal_tokenCache;
+-				return tokenCache.saveClientToken ? tokenCache.saveClientToken(token, requestToken) : tokenCache.saveToken(src_constants.CLERK_CLIENT_JWT_KEY, token);
++				return tokenCache.saveClientToken ? tokenCache.saveClientToken(token, requestToken, fromNative) : tokenCache.saveToken(src_constants.CLERK_CLIENT_JWT_KEY, token);
+ 			};
+ 			const requestTokens = /* @__PURE__ */ new WeakMap();
+ 			const appVersionRequestHooks = (0, src_utils_runtime.isNative)() ? (0, src_app_version_appVersionRequestHooks.createAppVersionRequestHooks)() : null;
+@@ -183,10 +187,15 @@ function createClerkInstance(ClerkClass) {
+ 				}
+ 			}
+ 			__internal_clerk.__internal_onBeforeRequest(async (requestInit) => {
++				if (requestInit.signal?.aborted) throw new Error("Aborted Clerk request.");
+ 				requestInit.credentials = "omit";
+ 				requestInit.url?.searchParams.append("_is_native", "1");
+-				const jwt = await readClientJwt();
+-				requestTokens.set(requestInit, jwt ?? null);
++				const { token: jwt, fromNative } = await readClientJwt();
++				if (requestInit.signal?.aborted) throw new Error("Aborted Clerk request.");
++				requestTokens.set(requestInit, {
++					token: jwt ?? null,
++					fromNative
++				});
+ 				requestInit.headers.set("authorization", jwt || "");
+ 				if ((0, src_utils_runtime.isNative)()) {
+ 					requestInit.headers.set("x-mobile", "1");
+@@ -196,8 +205,11 @@ function createClerkInstance(ClerkClass) {
+ 			});
+ 			let nativeApiErrorShown = false;
+ 			__internal_clerk.__internal_onAfterResponse(async (requestInit, response) => {
++				if (requestInit.signal?.aborted) throw new Error("Aborted Clerk request.");
+ 				const authHeader = response.headers.get("authorization");
+-				if (authHeader) await saveClientToken(authHeader, requestTokens.get(requestInit) ?? null);
++				const requestToken = requestTokens.get(requestInit);
++				if (authHeader) await saveClientToken(authHeader, requestToken?.token ?? null, requestToken?.fromNative);
++				if (requestInit.signal?.aborted) throw new Error("Aborted Clerk request.");
+ 				appVersionRequestHooks?.afterResponse(requestInit, response);
+ 				if (__DEV__ && !nativeApiErrorShown && response.payload?.errors?.[0]?.code === "native_api_disabled") {
+ 					console.error("Clerk: The Native API is disabled for this instance.\nGo to Clerk Dashboard > Configure > Native applications to enable it.\nOr, navigate here: https://dashboard.clerk.com/~/native-applications");

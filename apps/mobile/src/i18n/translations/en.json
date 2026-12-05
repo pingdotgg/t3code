@@ -10210,6 +10210,7 @@
   "aa738d5fa6a52e05": "This connection cannot change attachments.",
   "887ada5ce3e05577": "Remove attachments from the composer before editing this message.",
   "47405be6479f2642": "Thread",
+  "3326a14ee3ac5341": "Add to chat",
   "3751256d2cd6d469": "Copy full path",
   "a8d56811af708de0": "Copy relative path",
   "e3c66e03f487e479": "Copy URL",
@@ -10573,6 +10574,8 @@
       }
     ]
   ],
+  "ee73f305272c8fa9": "Could not save the queued message",
+  "023ea5007bca3f66": "Wait for draft changes to finish before saving.",
   "452f59906fb9d03b": "Add a message",
   "42e35a6d1296e101": "Too many attachments",
   "84c79b5ed7054100": "Queued message not updated",
@@ -10583,8 +10586,6 @@
     ["btw"],
     " to save it."
   ],
-  "ee73f305272c8fa9": "Could not save the queued message",
-  "023ea5007bca3f66": "Wait for draft changes to finish before saving.",
   "bec1ad1f8e0c8823": "Your edit is still in the composer.",
   "6523120a122f473a": "Too much context",
   "13e193600720c760": "Side chat not started",
@@ -10909,7 +10910,6 @@
   ],
   "2677b2dcc81ecb76": "Show source",
   "c308e920ea5b5be3": "Show preview",
-  "3326a14ee3ac5341": "Add to chat",
   "875b2caa1031dd9a": "Save file",
   "6df2107ecf71b549": "Too big to preview",
   "c2907381c6545c71": "Couldn't read this file",
@@ -11558,6 +11558,8 @@
   "e53efea34895f488": "Update ready",
   "e0f68c2e11d6a0a1": "Restarting…",
   "18040c4f55f3b533": "Version",
+  "1a93ad3e5fe585dd": "Couldn't sync your account",
+  "d8eff27f4194c799": "Check your internet connection and try again to load your account session.",
   "89607fc089432360": ["Clear cache for ", ["environment"], "?"],
   "439396cf73bd66d6": "This removes offline threads, server metadata, and cached branches for this environment. The saved connection and credentials stay intact.",
   "8c213eeb0e2cd68e": "Clear Cache",

@@ -258,6 +258,9 @@ patchedDependencies:
   expo-audio@58.0.12: patches/expo-audio@58.0.12.patch
   expo-video@58.0.14: patches/expo-video@58.0.14.patch
   expo-network@58.0.5: patches/expo-network@58.0.5.patch
+  # Prevents JS/native Clerk session split-brain when rotating device tokens, timing out on
+  # startup configure, or dropping a single native invalidation refetch.
+  "@clerk/expo@4.17.6": patches/@clerk__expo@4.17.6.patch
   "@clerk/expo-native-components@0.4.8": patches/@clerk__expo-native-components@0.4.8.patch
   "@alchemy.run/test@2.0.0-beta.85": patches/@alchemy.run__test@2.0.0-beta.85.patch
   "@effect/vitest@4.2.0": patches/@effect__vitest@4.2.0.patch

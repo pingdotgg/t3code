@@ -417,6 +417,7 @@ pnpmfileChecksum: sha256-G0L7+qfid3Wo9BlLIlMyF/+fqBnAnqHKSe0HlWAtlg8=
 patchedDependencies:
   '@alchemy.run/test@2.0.0-beta.85': 29c0539ea71d9cc372f0b16558640599beb9bc609605feb2a493da268d72713e
   '@clerk/expo-native-components@0.4.8': 7a808b92da8460750b85818552e13be3fb73d111691c7db76965970351e124e4
+  '@clerk/expo@4.17.6': a79667a1d754f2fcb37f875ebf58c6adf87a823a9f867a462230096ac6de722a
   '@cursor/sdk@1.5.4': 2f38a1db81226ba2173155dfd3bc94d22a9f147b9f834305287edd16622a191e
   '@effect/platform-node-shared@4.2.0': 393050df0c8016bd28dd54bd330bd658ad48bc1a7b0fc25c007d772fc430f987
   '@effect/vitest@4.2.0': ad2db0b4df808cf52800fb8320afbf7b7a008b16c9c5e3d19c97c489581b20c0
@@ -618,7 +619,7 @@ importers:
     dependencies:
       '@clerk/expo':
         specifier: 4.17.6
-        version: 4.17.6(cf1a39caf7f249451c54204fb98d7586)
+        version: 4.17.6(patch_hash=a79667a1d754f2fcb37f875ebf58c6adf87a823a9f867a462230096ac6de722a)(cf1a39caf7f249451c54204fb98d7586)
       '@clerk/expo-native-components':
         specifier: 0.4.8
         version: 0.4.8(patch_hash=7a808b92da8460750b85818552e13be3fb73d111691c7db76965970351e124e4)(expo@58.0.26)(react-native@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(bufferutil@4.1.0)(supports-color@8.1.1)(utf-8-validate@6.0.6))(@types/react@19.3.0)(bufferutil@4.1.0)(react@19.3.0)(supports-color@8.1.1)(utf-8-validate@6.0.6))(react@19.3.0)(supports-color@8.1.1)(typescript@6.0.3)
@@ -16399,7 +16400,7 @@ snapshots:
       - supports-color
       - typescript
 
-  '@clerk/expo@4.17.6(cf1a39caf7f249451c54204fb98d7586)':
+  '@clerk/expo@4.17.6(patch_hash=a79667a1d754f2fcb37f875ebf58c6adf87a823a9f867a462230096ac6de722a)(cf1a39caf7f249451c54204fb98d7586)':
     dependencies:
       '@clerk/clerk-js': 6.47.0(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
       '@clerk/react': 6.19.6(react-dom@19.3.0(react@19.3.0))(react@19.3.0)

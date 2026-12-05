@@ -10320,6 +10320,7 @@
   "aa738d5fa6a52e05": "Den här anslutningen kan inte ändra bilagor.",
   "887ada5ce3e05577": "Ta bort bilagor från inmatningsfältet innan du redigerar meddelandet.",
   "47405be6479f2642": "Tråd",
+  "3326a14ee3ac5341": "Lägg till i chatten",
   "3751256d2cd6d469": "Kopiera fullständig sökväg",
   "a8d56811af708de0": "Kopiera relativ sökväg",
   "e3c66e03f487e479": "Kopiera URL",
@@ -10683,6 +10684,8 @@
       }
     ]
   ],
+  "ee73f305272c8fa9": "Kunde inte spara det köade meddelandet",
+  "023ea5007bca3f66": "Vänta tills ändringarna i utkastet är klara innan du sparar.",
   "452f59906fb9d03b": "Lägg till ett meddelande",
   "42e35a6d1296e101": "För många bilagor",
   "84c79b5ed7054100": "Det köade meddelandet uppdaterades inte",
@@ -10693,8 +10696,6 @@
     ["btw"],
     " för att spara det."
   ],
-  "ee73f305272c8fa9": "Kunde inte spara det köade meddelandet",
-  "023ea5007bca3f66": "Vänta tills ändringarna i utkastet är klara innan du sparar.",
   "bec1ad1f8e0c8823": "Din redigering finns kvar i inmatningsfältet.",
   "6523120a122f473a": "För mycket kontext",
   "13e193600720c760": "Sidochatten startades inte",
@@ -11020,7 +11021,6 @@
   ],
   "2677b2dcc81ecb76": "Visa källa",
   "c308e920ea5b5be3": "Visa förhandsvisning",
-  "3326a14ee3ac5341": "Lägg till i chatten",
   "875b2caa1031dd9a": "Spara fil",
   "6df2107ecf71b549": "För stor för förhandsvisning",
   "c2907381c6545c71": "Kunde inte läsa filen",
@@ -11647,6 +11647,8 @@
   "e53efea34895f488": "Uppdatering klar",
   "e0f68c2e11d6a0a1": "Startar om…",
   "18040c4f55f3b533": "Version",
+  "1a93ad3e5fe585dd": "Det gick inte att synkronisera ditt konto",
+  "d8eff27f4194c799": "Kontrollera din internetanslutning och försök igen för att ladda din kontosession.",
   "89607fc089432360": ["Rensa cache för ", ["environment"], "?"],
   "439396cf73bd66d6": "Detta tar bort offlinetrådar, servermetadata och cachade grenar för den här miljön. Den sparade anslutningen och autentiseringsuppgifterna påverkas inte.",
   "8c213eeb0e2cd68e": "Rensa cache",
