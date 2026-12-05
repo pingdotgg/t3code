@@ -318,6 +318,8 @@ describe("extractMarkdownLinkHrefs", () => {
     ["[".repeat(32_000), []],
     ["[a](<foo)bar> invalid [b](ok)", ["<foo", "ok"]],
     ["[[[nested](src/main.ts) [unfinished", ["src/main.ts"]],
+    ["![x [a.ts](src/a.ts)](img.png) [a.ts](lib/a.ts)", ["img.png", "lib/a.ts"]],
+    ["[a\n# heading\nb](src/a.ts) [a.ts](lib/a.ts)", ["lib/a.ts"]],
     [
       "[![a](a.png)](src/index.ts) [![b](b.png)](lib/index.ts)",
       ["a.png", "src/index.ts", "b.png", "lib/index.ts"],
@@ -439,7 +441,8 @@ describe("extractMarkdownLinkHrefs", () => {
       "[left](./left\u00a0folder/a.ts) and [right](./right/a.ts)",
       ["./left\u00a0folder/a.ts", "./right/a.ts"],
     ],
-    ["[a](./a.ts\f) [b](./b.ts\v) [c](ok)", ["ok"]],
+    ["[a](./a.ts\f) [b](./b.ts\v) [c](ok)", ["./a.ts", "./b.ts", "ok"]],
+    ['[a](\f./one/a.ts\v"title"\f) and [b](./two/a.ts)', ["./one/a.ts", "./two/a.ts"]],
     [
       "[left](./left/a.ts\u00a0) and [right](./right/a.ts\u00a0)",
       ["./left/a.ts\u00a0", "./right/a.ts\u00a0"],

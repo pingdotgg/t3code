@@ -41,6 +41,35 @@ it("references projects by their host folder, leaving out other machines, archiv
   expect(matchComposerProjectItems({ projects, environmentId, query: "missing" })).toEqual([]);
 });
 
+it("matches a project's folder name, not the parent folders every project shares", () => {
+  const project: ComposerProjectCandidate = {
+    id: ProjectId.make("app"),
+    environmentId,
+    title: "App",
+    workspaceRoot: "/Users/me/code/web-app/",
+  };
+  const windowsProject = {
+    ...project,
+    id: ProjectId.make("tools"),
+    title: "Tools",
+    workspaceRoot: "C:\\Users\\me\\code\\Build tools",
+  };
+  const projects = [project, windowsProject];
+  for (const query of ["use", "users", "code", "/me/"]) {
+    expect(matchComposerProjectItems({ projects, environmentId, query })).toEqual([]);
+  }
+  expect(
+    matchComposerProjectItems({ projects, environmentId, query: "web-app" }).map(
+      (item) => item.label,
+    ),
+  ).toEqual(["App"]);
+  expect(
+    matchComposerProjectItems({ projects, environmentId, query: "build" }).map(
+      (item) => item.label,
+    ),
+  ).toEqual(["Tools"]);
+});
+
 function shell(
   id: string,
   title: string,
