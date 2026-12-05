@@ -106,10 +106,12 @@ const CLIENT_BOUNDED_OPT_INS = {
 const CLIENT_HISTORY_OPT_INS = { compactIds: "1", deferWork: "1" } satisfies Required<
   Omit<typeof EnvironmentOrchestrationThreadHistoryQuery.Type, "cursor" | "throughEntryId" | "view">
 >;
+const PROJECT_RECENT_HIDDEN_TAGS = ["private"] as const;
 const CLIENT_SHELL_OPT_INS = {
   omitIdleSubagents: "1",
   omitOlderSettled: "1",
   keepRecentSettledByProject: "1",
+  projectRecentHiddenTags: PROJECT_RECENT_HIDDEN_TAGS,
 } satisfies Required<Omit<typeof EnvironmentOrchestrationShellSnapshotQuery.Type, "resumeFrom">>;
 const CLIENT_THREAD_SUBSCRIPTION = {
   requestCompletionMarker: true,
@@ -125,17 +127,21 @@ const CLIENT_SHELL_SUBSCRIPTION = {
   omitIdleSubagents: true,
   omitOlderSettled: true,
   keepRecentSettledByProject: true,
+  projectRecentHiddenTags: PROJECT_RECENT_HIDDEN_TAGS,
 } satisfies Required<Omit<OrchestrationV2SubscribeShellInput, ShellResumeField>>;
 const query = (optIns: Readonly<Record<string, string>>) => new URLSearchParams(optIns).toString();
+const encodeShellQuery = Schema.encodeSync(EnvironmentOrchestrationShellSnapshotQuery);
 const CLIENT_BOUNDED_QUERY = query(CLIENT_BOUNDED_OPT_INS);
 const CLIENT_HISTORY_QUERY = query(CLIENT_HISTORY_OPT_INS);
-const CLIENT_SHELL_QUERY = query(CLIENT_SHELL_OPT_INS);
+const CLIENT_SHELL_QUERY = query(encodeShellQuery(CLIENT_SHELL_OPT_INS));
 // A client that holds shell rows names their cursor in the same request.
 const clientShellResumeQuery = (resumeFrom: number) =>
-  query({
-    ...CLIENT_SHELL_OPT_INS,
-    resumeFrom: String(resumeFrom),
-  } satisfies Required<typeof EnvironmentOrchestrationShellSnapshotQuery.Type>);
+  query(
+    encodeShellQuery({
+      ...CLIENT_SHELL_OPT_INS,
+      resumeFrom: String(resumeFrom),
+    } satisfies Required<typeof EnvironmentOrchestrationShellSnapshotQuery.Type>),
+  );
 
 const decodeThreadSnapshot = Schema.decodeUnknownEffect(
   Schema.fromJsonString(Schema.toCodecJson(OrchestrationV2ThreadDetailSnapshot)),
