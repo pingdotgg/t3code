@@ -14,7 +14,8 @@ struct DamagedFile: Error {
     }
 
     var preview: String {
-        let skip = bytes.starts(with: [0xef, 0xbb, 0xbf]) ? 3 : 0
+        let bom = WorkspaceDocument.bom
+        let skip = bytes.starts(with: bom) ? bom.count : 0
         return String(decoding: bytes.dropFirst(skip), as: UTF8.self)
     }
 

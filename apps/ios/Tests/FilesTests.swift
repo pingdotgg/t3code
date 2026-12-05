@@ -115,6 +115,25 @@ final class FilesTests: XCTestCase {
         XCTAssertEqual(retained?.text, "")
     }
 
+    func testFailedRepairKeepsTheFirstBackupThroughMergeRetryAndRelaunch() async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let key = FileEdits.Key(environment: "studio", cwd: "/repo", path: "main.swift")
+        let bytes = Data([0xef, 0xbb, 0xbf, 0xff])
+        var draft = FileEdits.Draft(original: "old", text: "replacement")
+        draft.keepBackup(bytes)
+        let partial = try WorkspaceDocument(["contents": "part", "byteLength": 4, "truncated": false])
+        draft.merge(partial.text, against: partial.text)
+        XCTAssertTrue(draft.needsRecovery(against: partial))
+        draft.text = "try again"
+        draft.keepBackup(partial.bytes)
+        try await FileEdits(root: root).save(draft, for: key)
+        let recovered = try await FileEdits(root: root).read(key)
+        XCTAssertEqual(recovered?.backup, bytes)
+        XCTAssertEqual(recovered?.text, "try again")
+        XCTAssertTrue(recovered?.matches(partial.text) == true)
+    }
+
     func testRepairUsesTheOriginalBytesEvenWhenThePreviewMatchesTheDraft() throws {
         let bytes = Data([0xef, 0xbb, 0xbf, 65, 0xf0, 66])
         var response: JSON = [
@@ -141,7 +160,7 @@ final class FilesTests: XCTestCase {
     }
 
     func testSearchLineJumpUsesTextKitOffsets() throws {
-        let file = try WorkspaceDocument(["contents": "🧩\r\nabc\r\ndef", "truncated": false])
+        let file = try WorkspaceDocument(["contents": "🧩\r\nabc\r\ndef", "byteLength": 14, "truncated": false])
         XCTAssertEqual(file.range(ofLine: 2), NSRange(location: 4, length: 5))
         XCTAssertEqual(file.range(ofLine: 3), NSRange(location: 9, length: 3))
         XCTAssertEqual(file.range(ofLine: 90), NSRange(location: 12, length: 0))

@@ -26,9 +26,10 @@ actor FileEdits {
     }
 
     struct Draft: Codable, Sendable {
-        let baseline: String
+        private(set) var baseline: String
         var text: String
         var position: SourcePosition?
+        private(set) var backup: Data?
         fileprivate var path: String?
 
         init(original: String, text: String) {
@@ -37,6 +38,30 @@ actor FileEdits {
         }
 
         func matches(_ original: String) -> Bool { baseline == digest(original) }
+
+        mutating func merge(_ merged: String, against original: String) {
+            baseline = digest(original)
+            text = merged
+        }
+
+        mutating func keepBackup(_ bytes: Data) {
+            // A retry can see only part of the file after an interrupted write.
+            if backup == nil { backup = bytes }
+        }
+
+        func needsRecovery(against document: WorkspaceDocument?) -> Bool {
+            backup != nil || document?.contains(self) != true
+        }
+
+        func saveIssue(retainingBOM: Bool) -> String? {
+            let bom = WorkspaceDocument.bom
+            let extra = retainingBOM && !text.utf8.starts(with: bom) ? bom.count : 0
+            if text.utf8.count + extra > 1024 * 1024 {
+                return String(localized: "This file would exceed the 1 MiB limit.")
+            }
+            if text.utf8.contains(0) { return String(localized: "This draft contains a NUL byte.") }
+            return nil
+        }
     }
 
     private struct Entry {

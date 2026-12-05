@@ -1,9 +1,13 @@
 import UIKit
 
 struct WorkspaceDocument {
+    static let bom = Data("\u{feff}".utf8)
     let text: String
     let editable: Bool
     let truncated: Bool
+    private let hasBOM: Bool
+    private let supportsConditionalWrite: Bool
+    var bytes: Data { hasBOM ? Self.bom + Data(text.utf8) : Data(text.utf8) }
     static let formattingLimit = 256 * 1024
     var canFormat: Bool { text.utf8.count <= Self.formattingLimit }
 
@@ -13,10 +17,27 @@ struct WorkspaceDocument {
         self.text = text
         truncated = json["truncated"].bool != false
         editable = !truncated && json["readOnly"].bool != true
+        supportsConditionalWrite = json["supportsConditionalWrite"] == true
+        // The host decodes away one UTF-8 BOM but reports the original byte count.
+        let length = json["byteLength"].int
+        hasBOM = !truncated && length == text.utf8.count + Self.bom.count
+        guard truncated || hasBOM || length == text.utf8.count else { throw CocoaError(.fileReadCorruptFile) }
+    }
+
+    init(saved: String, retainingBOM: Bool) {
+        let prefixed = saved.utf8.starts(with: Self.bom)
+        text = prefixed ? String(decoding: saved.utf8.dropFirst(Self.bom.count), as: UTF8.self) : saved
+        hasBOM = retainingBOM || prefixed
+        editable = true
+        truncated = false
+        supportsConditionalWrite = false
     }
 
     func contains(_ draft: FileEdits.Draft) -> Bool {
-        !truncated && text.utf8.elementsEqual(draft.text.utf8)
+        guard !truncated else { return false }
+        if text.utf8.elementsEqual(draft.text.utf8) { return true }
+        return hasBOM && draft.text.utf8.starts(with: Self.bom)
+            && text.utf8.elementsEqual(draft.text.utf8.dropFirst(Self.bom.count))
     }
 
     func range(ofLine number: Int) -> NSRange {
@@ -31,14 +52,16 @@ struct WorkspaceDocument {
     }
 
     enum Save {
-        case current, review, write(JSON)
+        case current, review, confirm, invalid(String), write(JSON)
     }
 
-    func save(_ draft: FileEdits.Draft, cwd: String, path: String) -> Save {
+    func save(_ draft: FileEdits.Draft, cwd: String, path: String, confirmed: Bool = false) -> Save {
         // A previous write may have reached the host even if its reply never arrived.
         if contains(draft) { return .current }
         // Older servers ignore the digest. Keep the preflight check for those hosts.
         guard editable, draft.matches(text) else { return .review }
+        if let issue = draft.saveIssue(retainingBOM: hasBOM) { return .invalid(issue) }
+        guard supportsConditionalWrite || confirmed else { return .confirm }
         return .write([
             "cwd": .string(cwd), "relativePath": .string(path), "contents": .string(draft.text),
             "expectedContentSha256": .string(draft.baseline),
@@ -110,7 +133,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
     private var edit: FileEdits.Draft?
     // The baseline can be older than the server or unavailable offline. Returning
     // to those bytes is still an edit until the server confirms it has them.
-    private var changed: Bool { edit.map { document?.contains($0) != true } ?? false }
+    private var changed: Bool { edit?.needsRecovery(against: document) == true }
     private weak var editorWindow: UIWindow?
     private(set) var writing: Task<Void, Never>?
     private var nextWrite = ContinuousClock.now
@@ -118,7 +141,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
     private let notice = UIButton(type: .system)
     private lazy var noNotice = notice.heightAnchor.constraint(equalToConstant: 0)
     private var noticeAction: UIAction?
-    private var showingRecovery = false
+    private var dismissNoticeOnEdit = false
     private var localFailure = false
     private var saving = false
     var editingFilePath: String? { edit == nil ? nil : path }
@@ -457,11 +480,11 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
             request = nil
             guard let current = edit, !saving else { return }
             document = latest
-            if latest.contains(current), stillEditing(recovered) {
+            if !current.needsRecovery(against: latest), stillEditing(recovered) {
                 finish(latest)
                 return
             }
-            if !current.matches(latest.text) { showConflict() }
+            if !latest.contains(current), !current.matches(latest.text) { showConflict() }
             configureEditorButtons()
         }
     }
@@ -550,12 +573,14 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
                 [weak self] _ in self?.copyAll()
             })
         }
-        actions.append(UIAction(title: String(localized: "Save to Files"), image: UIImage(systemName: "square.and.arrow.down")) {
-            [weak self] _ in
-            guard let self, let edit else { return }
-            let name = (path as NSString).lastPathComponent
-            performAction { try await OutputActions(self).save([(name, Data(edit.text.utf8))]) }
-        })
+        actions.append(exportDraft)
+        if edit?.backup != nil {
+            actions.append(UIAction(title: String(localized: "Save backup to Files"),
+                                    image: UIImage(systemName: "square.and.arrow.down")) { [weak self] _ in
+                guard let self, let bytes = edit?.backup else { return }
+                export(bytes, suffix: ".backup")
+            })
+        }
         actions.append(UIAction(title: String(localized: "Compare with server"), image: UIImage(systemName: "plusminus")) {
             [weak self] _ in self?.compare()
         })
@@ -580,6 +605,19 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         UIPasteboard.general.string = text.text
     }
 
+    private var exportDraft: UIAction {
+        UIAction(title: String(localized: "Save to Files"), image: UIImage(systemName: "square.and.arrow.down")) {
+            [weak self] _ in
+            guard let self, let edit else { return }
+            export(Data(edit.text.utf8))
+        }
+    }
+
+    private func export(_ bytes: Data, suffix: String = "") {
+        let name = (path as NSString).lastPathComponent + suffix
+        performAction { try await OutputActions(self).save([(name, bytes)]) }
+    }
+
     private func viewServerFile() {
         let reader = SourceFileViewController(files: files, path: path, line: nil)
         reader.serverCopy = true
@@ -589,7 +627,8 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
 
     private func stillEditing(_ draft: FileEdits.Draft) -> Bool {
         guard let current = edit, !saving else { return false }
-        return current.baseline == draft.baseline && current.text.utf8.elementsEqual(draft.text.utf8)
+        return current.baseline == draft.baseline && current.backup == draft.backup
+            && current.text.utf8.elementsEqual(draft.text.utf8)
     }
 
     private func compare() {
@@ -616,9 +655,10 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
             showError(String(localized: "Partial file. Open the full file from the menu."))
             return
         }
-        if latest.contains(draft) { finish(latest); return }
-        let changed = !draft.matches(latest.text)
+        if !draft.needsRecovery(against: latest) { finish(latest); return }
+        let changed = !latest.contains(draft) && !draft.matches(latest.text)
         if changed { showConflict() }
+        else { hideNotice() }
         configureEditorButtons()
         guard navigationController?.topViewController === self, viewIfLoaded?.window != nil else { return }
         let merge = FileComparisonViewController.Mode.merge { [weak self] page, merged in
@@ -633,14 +673,14 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
                        from page: UIViewController) {
         guard stillEditing(draft), canEditDraft, navigationController?.topViewController === page else { return }
         // Commit the local baseline first. The next explicit Save checks that exact version again.
-        var next = FileEdits.Draft(original: latest.text, text: merged)
-        next.position = edit?.position
+        guard var next = edit else { return }
+        next.merge(merged, against: latest.text)
         saving = true
         updateControls()
         writing?.cancel()
         writing = Task {
             do {
-                try await FileEdits.shared.save(latest.contains(next) ? nil : next, for: editKey)
+                try await FileEdits.shared.save(next.needsRecovery(against: latest) ? next : nil, for: editKey)
                 edit = next
                 document = latest
                 localFailure = false
@@ -682,7 +722,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         guard edit != nil, !saving else { return }
         text.revealInsertionOnLayout()
         restoredPosition = nil
-        if showingRecovery { hideNotice() }
+        if dismissNoticeOnEdit { hideNotice() }
         edit?.text = textView.text
         updateControls()
         format(delayed: true)
@@ -850,7 +890,44 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         saveDraft()
     }
 
-    private func saveDraft(repair: DamagedFile? = nil) {
+    private func confirmOlderServer(_ draft: FileEdits.Draft) {
+        saving = false
+        updateControls()
+        guard navigationController?.topViewController === self, viewIfLoaded?.window != nil else { return }
+        let alert = UIAlertController(title: String(localized: "Save on this older server?"),
+                                      message: String(localized: "This save could overwrite changes made after the file check."),
+                                      preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
+        alert.addAction(UIAlertAction(title: String(localized: "Save Anyway"), style: .destructive) { [weak self] _ in
+            guard let self, stillEditing(draft), canEditDraft else { return }
+            // Recheck the file after the user has made their choice.
+            saveDraft(confirmed: true)
+        })
+        present(alert, animated: true)
+    }
+
+    private func showInvalidDraft(_ issue: String) {
+        saving = false
+        updateControls()
+        showNotice(issue, action: exportDraft)
+        dismissNoticeOnEdit = true
+    }
+
+    private func keepLocal(_ draft: FileEdits.Draft) async -> Bool {
+        do {
+            try await FileEdits.shared.save(draft, for: editKey)
+            edit = draft
+            localFailure = false
+            return true
+        } catch {
+            saving = false
+            updateControls()
+            localCopyFailed(fallback: editorWindow?.rootViewController)
+            return false
+        }
+    }
+
+    private func saveDraft(repair: DamagedFile? = nil, confirmed: Bool = false) {
         guard var draft = edit, changed else { return }
         request?.cancel()
         request = nil
@@ -858,32 +935,30 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         draft.position = restoredPosition ?? text.sourcePosition ?? draft.position
         saving = true
         updateControls()
-        // The host writes in place. Keep these exact bytes before risking a partial write.
         writing = Task {
-            do {
-                try await FileEdits.shared.save(draft, for: editKey)
-                localFailure = false
-            } catch {
-                writing = nil
-                saving = false
-                updateControls()
-                localCopyFailed(fallback: editorWindow?.rootViewController)
-                return
-            }
+            let kept = await keepLocal(draft)
             writing = nil
-            await send(draft, repair: repair)
+            guard kept else { return }
+            await send(draft, repair: repair, confirmed: confirmed)
         }
     }
 
-    private func send(_ draft: FileEdits.Draft, repair: DamagedFile?) async {
+    private func send(_ draft: FileEdits.Draft, repair: DamagedFile?, confirmed: Bool) async {
+        // Catch invalid drafts even offline. A normal save also checks the BOM on the fresh read.
+        if let issue = draft.saveIssue(retainingBOM: repair?.bytes.starts(with: WorkspaceDocument.bom) == true) {
+            showInvalidDraft(issue)
+            return
+        }
         var attemptedWrite = false
         do {
             let payload: JSON
+            let original: Data
             if let repair {
                 payload = repair.replacement(draft, cwd: files.cwd, path: path)
+                original = repair.bytes
             } else {
                 let latest = try await files.read(path, forDraft: true)
-                switch latest.save(draft, cwd: files.cwd, path: path) {
+                switch latest.save(draft, cwd: files.cwd, path: path, confirmed: confirmed) {
                 case .current:
                     finish(latest)
                     return
@@ -891,13 +966,25 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
                     saving = false
                     review(draft, against: latest)
                     return
+                case .confirm:
+                    confirmOlderServer(draft)
+                    return
+                case .invalid(let issue):
+                    showInvalidDraft(issue)
+                    return
                 case .write(let write):
                     payload = write
+                    original = latest.bytes
                 }
+            }
+            if draft.backup == nil {
+                var protected = draft
+                protected.keepBackup(original)
+                guard await keepLocal(protected) else { return }
             }
             attemptedWrite = true
             _ = try await files.rpc.call("projects.writeFile", payload)
-            finish(try WorkspaceDocument(["contents": .string(draft.text), "truncated": false]))
+            finish(WorkspaceDocument(saved: draft.text, retainingBOM: original.starts(with: WorkspaceDocument.bom)))
         } catch let damage as DamagedFile {
             saving = false
             reviewDamage(damage, draft: draft)
@@ -928,13 +1015,13 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
     }
 
     private func hideNotice() {
-        showingRecovery = false
+        dismissNoticeOnEdit = false
         notice.isHidden = true
         noNotice.isActive = true
     }
 
     private func showNotice(_ message: String, recovery: Bool = false, action: UIAction? = nil) {
-        showingRecovery = recovery
+        dismissNoticeOnEdit = recovery
         var config = UIButton.Configuration.plain()
         config.title = message
         config.subtitle = action?.title

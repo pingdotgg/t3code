@@ -71,7 +71,10 @@ final class InlineEditorTests: XCTestCase {
     }
 
     func testConditionalWriteUsesExactOriginalBytesAndRefusesStalePreflight() throws {
-        let original = try WorkspaceDocument(["contents": "café", "truncated": false])
+        let original = try WorkspaceDocument([
+            "contents": "café", "byteLength": 8, "truncated": false, "supportsConditionalWrite": true,
+        ])
+        XCTAssertEqual(original.bytes, Data("\u{feff}café".utf8))
         let draft = FileEdits.Draft(original: original.text, text: "new contents")
         guard case .write(let payload) = original.save(draft, cwd: "/project", path: "main.swift") else {
             return XCTFail("Unchanged original should allow the write")
@@ -80,8 +83,13 @@ final class InlineEditorTests: XCTestCase {
         XCTAssertEqual(payload["expectedContentSha256"],
                        "850f7dc43910ff890f8879c0ed26fe697c93a067ad93a7d50f466a7028a9bf4e")
 
-        let changed = try WorkspaceDocument(["contents": "cafe\u{301}", "truncated": false])
-        guard case .review = changed.save(draft, cwd: "/project", path: "main.swift") else {
+        let older = try WorkspaceDocument(["contents": "café", "byteLength": 5, "truncated": false])
+        guard case .confirm = older.save(draft, cwd: "/project", path: "main.swift"),
+              case .write = older.save(draft, cwd: "/project", path: "main.swift", confirmed: true) else {
+            return XCTFail("An older host needs confirmation for each save")
+        }
+        let changed = try WorkspaceDocument(["contents": "cafe\u{301}", "byteLength": 6, "truncated": false])
+        guard case .review = changed.save(draft, cwd: "/project", path: "main.swift", confirmed: true) else {
             return XCTFail("A normalized spelling is still a different file")
         }
         XCTAssertTrue(FileEditConflict.matches(RPCError("changed", detail: [
@@ -90,9 +98,29 @@ final class InlineEditorTests: XCTestCase {
         XCTAssertFalse(FileEditConflict.matches(RPCError("offline")))
     }
 
+    func testSaveChecksTheEncodedFileIncludingOneRetainedByteOrderMark() throws {
+        let limit = 1024 * 1024
+        var draft = FileEdits.Draft(original: "", text: String(repeating: "π", count: limit / 2 - 1))
+        XCTAssertNil(draft.saveIssue(retainingBOM: false))
+        let original = try WorkspaceDocument([
+            "contents": "", "byteLength": 3, "truncated": false, "supportsConditionalWrite": true,
+        ])
+        guard case .invalid = original.save(draft, cwd: "/", path: "a") else {
+            return XCTFail("The retained BOM puts this draft over the limit")
+        }
+        draft.text = "\u{feff}" + String(draft.text.dropLast()) + "a"
+        XCTAssertEqual(draft.text.utf8.count, limit)
+        XCTAssertNil(draft.saveIssue(retainingBOM: true))
+        let saved = WorkspaceDocument(saved: draft.text, retainingBOM: true)
+        XCTAssertTrue(saved.contains(draft))
+        XCTAssertEqual(saved.bytes, Data(draft.text.utf8))
+        draft.text = "a\0b"
+        XCTAssertNotNil(draft.saveIssue(retainingBOM: false))
+    }
+
     func testLostReplyAndRelaunchRecognizeOnlyAnExactCompleteCopy() throws {
         let draft = FileEdits.Draft(original: "before", text: "café\r\n")
-        let saved = try WorkspaceDocument(["contents": .string(draft.text), "truncated": false])
+        let saved = try WorkspaceDocument(["contents": .string(draft.text), "byteLength": 7, "truncated": false])
         let recovered = try JSONDecoder().decode(FileEdits.Draft.self, from: JSONEncoder().encode(draft))
         XCTAssertTrue(saved.contains(recovered))
         guard case .current = saved.save(recovered, cwd: "/", path: "a") else {
@@ -100,9 +128,9 @@ final class InlineEditorTests: XCTestCase {
         }
         for value: JSON in [
             ["contents": .string(draft.text), "truncated": true],
-            ["contents": "café\n", "truncated": false],
-            ["contents": "cafe\u{301}\r\n", "truncated": false],
-            ["contents": "before", "truncated": false, "readOnly": true],
+            ["contents": "café\n", "byteLength": 6, "truncated": false],
+            ["contents": "cafe\u{301}\r\n", "byteLength": 8, "truncated": false],
+            ["contents": "before", "byteLength": 6, "truncated": false, "readOnly": true],
         ] {
             let latest = try WorkspaceDocument(value)
             XCTAssertFalse(latest.contains(recovered))
@@ -114,7 +142,7 @@ final class InlineEditorTests: XCTestCase {
 
     @MainActor
     func testLinkedLineInsertsWithoutReplacingAndRenumbersBeforeFormatting() async throws {
-        let file = try WorkspaceDocument(["contents": "🧩\r\nkeep\nlast", "truncated": false])
+        let file = try WorkspaceDocument(["contents": "🧩\r\nkeep\nlast", "byteLength": 15, "truncated": false])
         let text = InlineSourceTextView()
         text.frame = CGRect(x: 0, y: 0, width: 320, height: 240)
         try await text.show(in: self)
