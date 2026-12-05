@@ -428,75 +428,69 @@ export const DeviceSetup = Html.component({
                     ),
                   ),
               ),
-              // apps/web's WizardPanel: a tinted band between the steps and the actions.
-              h.div
-                .attr("data-slot", "dialog-panel")
-                .class(
-                  "min-w-0 space-y-4 bg-background/80 px-6 py-5 ring-1 ring-black/5 dark:bg-white/2 dark:ring-white/5",
-                )
-                .children(
-                  DeviceHostUpdates(h, {
-                    state,
-                    retryingHostId: model.retryingHostId,
-                    onRetry: (hostId) => DeviceSetupMessage.PressedRetryHost({ hostId }),
-                    m,
-                  }),
-                  model.step === 0
-                    ? h.section.class("space-y-3 text-sm").children(
-                        h.h3.class("font-medium").children(m(msg("Enable the device hub"))),
-                        h.div.class("flex items-start justify-between gap-4").children(
-                          h.p.class("text-muted-foreground").children(m(deviceHubDescription)),
-                          Switch(h, {
-                            checked: enabled,
-                            label: m(msg("Enable device hub")),
-                            disabled: !model.canConfigure || locked,
-                            onCheckedChange: (checked) =>
-                              DeviceSetupMessage.ToggledHub({ enabled: checked }),
-                          }),
-                        ),
-                        hubStatus(),
-                      )
-                    : null,
-                  model.step === 1 || (model.step === 0 && enabled && localPlatformsUnavailable)
-                    ? checkSection
-                    : null,
-                  model.step === 2
-                    ? h.section.class("space-y-3 text-sm").children(
-                        h.h3.class("font-medium").children(m(msg("Allow agent control"))),
-                        h.div.class("flex items-start justify-between gap-4").children(
-                          h.p.class("text-muted-foreground").children(m(agentDeviceDescription)),
-                          Switch(h, {
-                            checked: state.agentAccessEnabled,
-                            label: m(msg("Allow agents to control devices")),
-                            disabled: !model.canConfigure || !enabled || locked,
-                            onCheckedChange: (checked) =>
-                              DeviceSetupMessage.ToggledAgentAccess({ enabled: checked }),
-                          }),
-                        ),
-                        agentStatus(),
-                        h.p
-                          .class("text-xs text-muted-foreground")
-                          .children(
-                            m(
-                              msg(
-                                "Leave this off to keep manual device controls without giving agents access.",
-                              ),
+              Dialog.Panel(h, { variant: "wizard" }).children(
+                DeviceHostUpdates(h, {
+                  state,
+                  retryingHostId: model.retryingHostId,
+                  onRetry: (hostId) => DeviceSetupMessage.PressedRetryHost({ hostId }),
+                  m,
+                }),
+                model.step === 0
+                  ? h.section.class("space-y-3 text-sm").children(
+                      h.h3.class("font-medium").children(m(msg("Enable the device hub"))),
+                      h.div.class("flex items-start justify-between gap-4").children(
+                        h.p.class("text-muted-foreground").children(m(deviceHubDescription)),
+                        Switch(h, {
+                          checked: enabled,
+                          label: m(msg("Enable device hub")),
+                          disabled: !model.canConfigure || locked,
+                          onCheckedChange: (checked) =>
+                            DeviceSetupMessage.ToggledHub({ enabled: checked }),
+                        }),
+                      ),
+                      hubStatus(),
+                    )
+                  : null,
+                model.step === 1 || (model.step === 0 && enabled && localPlatformsUnavailable)
+                  ? checkSection
+                  : null,
+                model.step === 2
+                  ? h.section.class("space-y-3 text-sm").children(
+                      h.h3.class("font-medium").children(m(msg("Allow agent control"))),
+                      h.div.class("flex items-start justify-between gap-4").children(
+                        h.p.class("text-muted-foreground").children(m(agentDeviceDescription)),
+                        Switch(h, {
+                          checked: state.agentAccessEnabled,
+                          label: m(msg("Allow agents to control devices")),
+                          disabled: !model.canConfigure || !enabled || locked,
+                          onCheckedChange: (checked) =>
+                            DeviceSetupMessage.ToggledAgentAccess({ enabled: checked }),
+                        }),
+                      ),
+                      agentStatus(),
+                      h.p
+                        .class("text-xs text-muted-foreground")
+                        .children(
+                          m(
+                            msg(
+                              "Leave this off to keep manual device controls without giving agents access.",
                             ),
                           ),
-                      )
-                    : null,
-                  model.error
+                        ),
+                    )
+                  : null,
+                model.error
+                  ? h.p
+                      .attr("role", "alert")
+                      .class("mt-3 text-xs text-destructive")
+                      .children(model.error)
+                  : state.hostStatus === "failed" && state.hostStatusDetail
                     ? h.p
                         .attr("role", "alert")
                         .class("mt-3 text-xs text-destructive")
-                        .children(model.error)
-                    : state.hostStatus === "failed" && state.hostStatusDetail
-                      ? h.p
-                          .attr("role", "alert")
-                          .class("mt-3 text-xs text-destructive")
-                          .children(state.hostStatusDetail)
-                      : null,
-                ),
+                        .children(state.hostStatusDetail)
+                    : null,
+              ),
               Dialog.Footer(h).children(
                 model.step === 0
                   ? Button(h, {

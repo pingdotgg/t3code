@@ -424,9 +424,9 @@ const SignInStep = (
   ];
 };
 
-// apps/web's WizardPanel: a tinted band between header and footer. The whole popup scrolls.
+// apps/web's WizardPanel: a tinted band between header and footer, and the only part that scrolls.
 const PANEL_CLASS =
-  "min-w-0 space-y-4 bg-background/80 px-6 py-5 ring-1 ring-black/5 dark:bg-white/2 dark:ring-white/5";
+  "min-h-0 min-w-0 flex-1 space-y-4 overflow-y-auto bg-background/80 px-6 py-5 ring-1 ring-black/5 dark:bg-white/2 dark:ring-white/5";
 
 /** apps/web: Enter in an Identity field moves on, or adds a registry agent. */
 const identityKeydown =
@@ -768,9 +768,8 @@ export const AddProviderDialog = (
       Dialog.Content(h, dialog, {
         size: "3xl",
         resolve: m,
-        // apps/web's WizardPopup scrolls header, steps and footer together.
         children: [
-          h.div.class("flex min-h-0 flex-col overflow-y-auto").children(
+          h.div.class("flex min-h-0 flex-col overflow-x-clip").children(
             Dialog.Header(h).children(
               Dialog.Title(h, dialog).children(m(msg("Add provider"))),
               Dialog.Description(h, dialog).children(

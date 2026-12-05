@@ -440,80 +440,75 @@ const ConnectOnboardingWizard = Html.component({
                 ),
                 steps.length > 1 ? Steps(h, steps, open.step, open.applying, m) : null,
               ),
-              h.div
-                .attr("data-slot", "dialog-panel")
-                .class(
-                  "min-w-0 space-y-4 bg-background/80 px-6 py-5 ring-1 ring-black/5 dark:bg-white/2 dark:ring-white/5",
-                )
-                .children(
-                  open.step === "publish"
-                    ? h.div.class("space-y-3").children(
-                        h.div.class("rounded-lg border").children(
-                          ToggleRow(h, {
-                            title: m(msg("Publish this environment")),
-                            description: m(
-                              msg(
-                                "Make this environment available to your other devices through T3 Connect.",
-                              ),
+              Dialog.Panel(h, { variant: "wizard" }).children(
+                open.step === "publish"
+                  ? h.div.class("space-y-3").children(
+                      h.div.class("rounded-lg border").children(
+                        ToggleRow(h, {
+                          title: m(msg("Publish this environment")),
+                          description: m(
+                            msg(
+                              "Make this environment available to your other devices through T3 Connect.",
                             ),
-                            checked: open.exposeEnvironment,
-                            disabled: publishDisabled,
-                            onChange: (checked) =>
-                              WizardMessage.ToggledExposeEnvironment({ checked }),
-                          }),
-                          ToggleRow(h, {
-                            title: m(msg("Publish agent activity")),
-                            description: m(
-                              msg(
-                                "Send activity from this environment to your mobile clients for push notifications and Live Activities.",
-                              ),
-                            ),
-                            checked: open.publishAgentActivity,
-                            disabled: publishDisabled,
-                            onChange: (checked) =>
-                              WizardMessage.ToggledPublishAgentActivity({
-                                checked,
-                              }),
-                          }),
-                          open.prepared.canRequireApproval
-                            ? ToggleRow(h, {
-                                title: m(msg("Require approval for new devices")),
-                                description: m(
-                                  msg(
-                                    "Devices that sign in to your T3 Connect account wait until someone already connected here approves them.",
-                                  ),
-                                ),
-                                checked: open.requireApproval || open.prepared.approvalRequired,
-                                disabled: publishDisabled || open.prepared.approvalRequired,
-                                onChange: (checked) =>
-                                  WizardMessage.ToggledRequireApproval({
-                                    checked,
-                                  }),
-                              })
-                            : null,
-                        ),
-                        operationError === null
-                          ? null
-                          : h.p.class("text-xs text-destructive").children(operationError),
-                        open.tunnelLimit === null
-                          ? null
-                          : TunnelLimitAlert(h, {
-                              upgrade,
-                              onLinkT3Chat: WizardMessage.PressedOpenAccountPage({
-                                page: "t3-chat",
-                              }),
-                              onManageTunnels: WizardMessage.PressedOpenAccountPage({
-                                page: "t3-connect",
-                              }),
-                              m,
-                            }),
-                      )
-                    : h.div.class("overflow-hidden rounded-lg border").children(
-                        CloudEnvironmentConnectRows(h, {
-                          props: { showSavedEnvironments: true, empty: "onboarding" },
+                          ),
+                          checked: open.exposeEnvironment,
+                          disabled: publishDisabled,
+                          onChange: (checked) =>
+                            WizardMessage.ToggledExposeEnvironment({ checked }),
                         }),
+                        ToggleRow(h, {
+                          title: m(msg("Publish agent activity")),
+                          description: m(
+                            msg(
+                              "Send activity from this environment to your mobile clients for push notifications and Live Activities.",
+                            ),
+                          ),
+                          checked: open.publishAgentActivity,
+                          disabled: publishDisabled,
+                          onChange: (checked) =>
+                            WizardMessage.ToggledPublishAgentActivity({
+                              checked,
+                            }),
+                        }),
+                        open.prepared.canRequireApproval
+                          ? ToggleRow(h, {
+                              title: m(msg("Require approval for new devices")),
+                              description: m(
+                                msg(
+                                  "Devices that sign in to your T3 Connect account wait until someone already connected here approves them.",
+                                ),
+                              ),
+                              checked: open.requireApproval || open.prepared.approvalRequired,
+                              disabled: publishDisabled || open.prepared.approvalRequired,
+                              onChange: (checked) =>
+                                WizardMessage.ToggledRequireApproval({
+                                  checked,
+                                }),
+                            })
+                          : null,
                       ),
-                ),
+                      operationError === null
+                        ? null
+                        : h.p.class("text-xs text-destructive").children(operationError),
+                      open.tunnelLimit === null
+                        ? null
+                        : TunnelLimitAlert(h, {
+                            upgrade,
+                            onLinkT3Chat: WizardMessage.PressedOpenAccountPage({
+                              page: "t3-chat",
+                            }),
+                            onManageTunnels: WizardMessage.PressedOpenAccountPage({
+                              page: "t3-connect",
+                            }),
+                            m,
+                          }),
+                    )
+                  : h.div.class("overflow-hidden rounded-lg border").children(
+                      CloudEnvironmentConnectRows(h, {
+                        props: { showSavedEnvironments: true, empty: "onboarding" },
+                      }),
+                    ),
+              ),
               Dialog.Footer(h, { variant: "bare", justify: "between" }).children(
                 h.label
                   .class(

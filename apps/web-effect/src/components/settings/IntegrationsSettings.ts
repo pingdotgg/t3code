@@ -204,14 +204,6 @@ const gateOf = (model: UseInAnotherAppModel, queries: Queries, m: M): McpGate =>
 const appOf = (appId: string | null): AgentsMcpApp | null =>
   AGENTS_MCP_APPS.find((app) => app.id === appId) ?? null;
 
-/** apps/web's WizardPanel. */
-const WizardPanel = (h: H) =>
-  h.div
-    .attr("data-slot", "dialog-panel")
-    .class(
-      "min-w-0 space-y-4 bg-background/80 px-6 py-5 ring-1 ring-black/5 dark:bg-white/2 dark:ring-white/5",
-    );
-
 /** apps/web's WizardSteps. */
 const WizardSteps = (h: H, current: number, m: M) =>
   h.ol
@@ -947,7 +939,7 @@ export const UseInAnotherAppDialog = Html.component({
                 Dialog.Title(h, dialog).children(title),
                 open ? WizardSteps(h, model.step, m) : null,
               ),
-              WizardPanel(h).children(
+              Dialog.Panel(h, { variant: "wizard" }).children(
                 gate?.kind === "open"
                   ? model.step === 0
                     ? AppStep(h, model, m)
