@@ -3220,6 +3220,145 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
       }),
     );
 
+    it.effect("imports long Codex history beyond the selected-history budget", () =>
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const nowMs = Date.parse("2026-08-24T12:00:00.000Z");
+        yield* TestClock.setTime(nowMs);
+        const claudeHomePath = yield* makeTempDir("t3code-long-conversation-claude-");
+        const codexHomePath = yield* makeTempDir("t3code-long-conversation-codex-");
+        const workspace = yield* makeTempDir("t3code-long-conversation-workspace-");
+        const sessionId = "019a5f00-0000-7000-8000-0000000000aa";
+        const userRecord = (message: string) =>
+          encodeTranscriptRecord({
+            type: "event_msg",
+            timestamp: "2026-08-20T10:00:00.000Z",
+            payload: { type: "user_message", message },
+          });
+        const assistantRecord = (text: string) =>
+          encodeTranscriptRecord({
+            type: "response_item",
+            timestamp: "2026-08-20T10:00:00.000Z",
+            payload: {
+              type: "message",
+              role: "assistant",
+              content: [{ type: "output_text", text }],
+            },
+          });
+        const longText = "x".repeat(64 * 1024);
+        const middleCount = 600;
+        yield* writeTranscript({
+          filePath: path.join(
+            codexHomePath,
+            "sessions",
+            "2026",
+            "08",
+            "20",
+            `rollout-2026-08-20T10-00-00-${sessionId}.jsonl`,
+          ),
+          contents: [
+            encodeTranscriptRecord({
+              type: "session_meta",
+              payload: { id: sessionId, cwd: workspace },
+            }),
+            userRecord("First prompt"),
+            // 600 x 64 KiB exceeds the 32 MiB selected-history budget; the shown window fits.
+            ...Array.from({ length: middleCount }, (_, index) =>
+              index % 2 === 0 ? assistantRecord(longText) : userRecord(longText),
+            ),
+            userRecord("Latest prompt"),
+          ].join("\n"),
+          mtimeMs: nowMs - 60_000,
+        });
+
+        const outcomes = yield* runRecentThreadOutcomes({
+          claudeHomePath,
+          codexHomePath,
+          workspaceRoot: workspace,
+        });
+
+        expect(outcomes.map((outcome) => outcome._tag)).toEqual(["Importable"]);
+        const thread = outcomes[0]?._tag === "Importable" ? outcomes[0].thread : undefined;
+        expect(thread?.messages[0]).toMatchObject({ role: "user", text: "First prompt" });
+        expect(thread?.messages.at(-1)).toMatchObject({ role: "user", text: "Latest prompt" });
+        expect(thread?.messages).toHaveLength(200);
+        expect(thread?.omittedMessageCount).toBe(middleCount + 2 - 200);
+      }),
+    );
+
+    it.effect("counts a dropped Codex prompt once with its copies and context", () =>
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const nowMs = Date.parse("2026-08-24T12:00:00.000Z");
+        yield* TestClock.setTime(nowMs);
+        const claudeHomePath = yield* makeTempDir("t3code-codex-copies-claude-");
+        const codexHomePath = yield* makeTempDir("t3code-codex-copies-codex-");
+        const workspace = yield* makeTempDir("t3code-codex-copies-workspace-");
+        const sessionId = "019a5f00-0000-7000-8000-0000000000ab";
+        const message = (role: "user" | "assistant", text: string, turnId?: string) =>
+          encodeTranscriptRecord({
+            type: "response_item",
+            timestamp: "2026-08-20T10:00:00.000Z",
+            payload: {
+              type: "message",
+              role,
+              content: [{ type: role === "user" ? "input_text" : "output_text", text }],
+              ...(turnId === undefined
+                ? {}
+                : { internal_chat_message_metadata_passthrough: { turn_id: turnId } }),
+            },
+          });
+        // Codex sends generated context and the prompt's copy under the prompt's turn ID.
+        const prompt = (text: string) => [
+          message("user", `<environment_context>cwd ${text}</environment_context>`, text),
+          encodeTranscriptRecord({
+            type: "event_msg",
+            timestamp: "2026-08-20T10:00:00.000Z",
+            payload: { type: "user_message", message: text },
+          }),
+          message("user", text, text),
+        ];
+        const turnCount = 300;
+        yield* writeTranscript({
+          filePath: path.join(
+            codexHomePath,
+            "sessions",
+            "2026",
+            "08",
+            "20",
+            `rollout-2026-08-20T10-00-00-${sessionId}.jsonl`,
+          ),
+          contents: [
+            encodeTranscriptRecord({
+              type: "session_meta",
+              payload: { id: sessionId, cwd: workspace },
+            }),
+            ...prompt("First prompt"),
+            ...Array.from({ length: turnCount }, (_, index) => [
+              message("assistant", `Reply ${index}`),
+              ...prompt(`Prompt ${index}`),
+            ]).flat(),
+          ].join("\n"),
+          mtimeMs: nowMs - 60_000,
+        });
+
+        const outcomes = yield* runRecentThreadOutcomes({
+          claudeHomePath,
+          codexHomePath,
+          workspaceRoot: workspace,
+        });
+
+        const thread = outcomes[0]?._tag === "Importable" ? outcomes[0].thread : undefined;
+        expect(thread?.messages[0]).toMatchObject({ role: "user", text: "First prompt" });
+        expect(thread?.messages.at(-1)).toMatchObject({
+          role: "user",
+          text: `Prompt ${turnCount - 1}`,
+        });
+        expect(thread?.messages).toHaveLength(200);
+        expect(thread?.omittedMessageCount).toBe(1 + turnCount * 2 - 200);
+      }),
+    );
+
     it.effect("imports a late first Claude prompt once when older replies are dropped", () =>
       Effect.gen(function* () {
         const path = yield* Path.Path;

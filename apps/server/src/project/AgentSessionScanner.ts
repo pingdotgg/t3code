@@ -878,6 +878,107 @@ function createClaudeHistoryWindow() {
   };
 }
 
+// Codex records a prompt as an event plus response copies (the prompt and generated
+// context under its turn ID), so the window drops whole turns (an assistant message
+// and the user records after it) and counts a completed turn the way the parser does.
+function createCodexHistoryWindow() {
+  type Turn = {
+    readonly indices: Array<number>;
+    bytes: number;
+    assistantMessages: number;
+    readonly events: Array<string>;
+    readonly responses: Array<{ readonly text: string; readonly turnId: string | null }>;
+  };
+  const newTurn = (): Turn => ({
+    indices: [],
+    bytes: 0,
+    assistantMessages: 0,
+    events: [],
+    responses: [],
+  });
+  // Mirrors parseAgentSessionRecords' Codex dedupe within one turn.
+  const messageCount = (turn: Turn) => {
+    const eventTexts = new Set(turn.events);
+    const canonicalTurnIds = new Set(
+      turn.responses.flatMap((response) =>
+        response.turnId !== null && eventTexts.has(response.text) ? [response.turnId] : [],
+      ),
+    );
+    return (
+      turn.assistantMessages +
+      turn.events.length +
+      turn.responses.filter(
+        (response) =>
+          !eventTexts.has(response.text) &&
+          (response.turnId === null || !canonicalTurnIds.has(response.turnId)),
+      ).length
+    );
+  };
+  const held: Array<DecodedTranscriptRecord | undefined> = [];
+  const completed: Array<{ readonly turn: Turn; readonly messageCount: number }> = [];
+  let current: Turn | undefined;
+  let pinningFirstTurn = true;
+  let seenUser = false;
+  let completedMessageCount = 0;
+  let droppedMessageCount = 0;
+  return {
+    // Takes a record shouldRetainDecodedRecord kept; returns the bytes it released.
+    push: (record: DecodedTranscriptRecord, bytes: number): number => {
+      const index = held.push(record) - 1;
+      const isEvent = record.type === "event_msg" && record.payload?.type === "user_message";
+      const role =
+        record.type === "response_item" && record.payload?.type === "message"
+          ? record.payload.role
+          : undefined;
+      if (!isEvent && role !== "user" && role !== "assistant") return 0;
+      if (pinningFirstTurn && role === "assistant" && seenUser) pinningFirstTurn = false;
+      seenUser ||= isEvent || role === "user";
+      if (pinningFirstTurn) return 0;
+      let released = 0;
+      if (role === "assistant") {
+        if (current !== undefined) {
+          const count = messageCount(current);
+          completed.push({ turn: current, messageCount: count });
+          completedMessageCount += count;
+        }
+        current = newTurn();
+        for (
+          let oldest = completed[0];
+          oldest !== undefined &&
+          completedMessageCount - oldest.messageCount >= MAX_IMPORTED_MESSAGES;
+          oldest = completed[0]
+        ) {
+          completed.shift();
+          for (const heldIndex of oldest.turn.indices) held[heldIndex] = undefined;
+          completedMessageCount -= oldest.messageCount;
+          droppedMessageCount += oldest.messageCount;
+          released += oldest.turn.bytes;
+        }
+      }
+      if (current === undefined) return released;
+      current.indices.push(index);
+      current.bytes += bytes;
+      const text = (
+        isEvent ? (record.payload?.message ?? "") : extractText(record.payload?.content)
+      ).trim();
+      if (text.length === 0) return released;
+      if (role === "assistant") current.assistantMessages += 1;
+      else if (isEvent) current.events.push(text);
+      else {
+        current.responses.push({
+          text,
+          turnId: codexTurnId(record.payload?.internal_chat_message_metadata_passthrough),
+        });
+      }
+      return released;
+    },
+    // Counts dropped records too, so the record cap applies as it did before the window.
+    size: () => held.length,
+    records: () => held.filter((record) => record !== undefined),
+    droppedMessageCount: () => droppedMessageCount,
+  };
+}
+
 function normalizeForWorktreeMatch(value: string, caseFold: boolean): string {
   const normalized = `${value.replaceAll("\\", "/")}/`;
   return caseFold ? normalized.toLowerCase() : normalized;
@@ -1429,6 +1530,7 @@ export const make = Effect.gen(function* () {
             const readChunk = yield* transcriptChunkReader(file, filePath);
             const records: Array<DecodedTranscriptRecord> = [];
             const claudeHistory = createClaudeHistoryWindow();
+            const codexHistory = createCodexHistoryWindow();
             let cwd = Option.none<string>();
             let claudeFields = emptyClaudeFields;
             let historyBytes = prefix?.historyBytes ?? 0;
@@ -1466,6 +1568,8 @@ export const make = Effect.gen(function* () {
                 if (shouldRetainDecodedRecord(source, decoded.value)) {
                   if (source === "claudeAgent") {
                     historyBytes += recordBytes - claudeHistory.push(decoded.value, recordBytes);
+                  } else if (source === "codex") {
+                    historyBytes += recordBytes - codexHistory.push(decoded.value, recordBytes);
                   } else if (
                     source === "pi" &&
                     decoded.value.type === "message" &&
@@ -1484,7 +1588,9 @@ export const make = Effect.gen(function* () {
               reader = createTranscriptJsonReader(reserve, selectTranscriptPath);
               decoder = new TextDecoder();
               recordStarted = false;
-              return records.length <= MAX_IMPORT_RECORDS;
+              return (
+                (source === "codex" ? codexHistory.size() : records.length) <= MAX_IMPORT_RECORDS
+              );
             };
 
             while (bytesRead < readBytes) {
@@ -1533,8 +1639,16 @@ export const make = Effect.gen(function* () {
               return null;
             return sameTranscriptIdentity(expected, transcriptIdentity(filePath, yield* file.stat))
               ? {
-                  records: source === "claudeAgent" ? claudeHistory.records() : records,
-                  droppedMessageCount: claudeHistory.droppedMessageCount(),
+                  records:
+                    source === "claudeAgent"
+                      ? claudeHistory.records()
+                      : source === "codex"
+                        ? codexHistory.records()
+                        : records,
+                  droppedMessageCount:
+                    source === "codex"
+                      ? codexHistory.droppedMessageCount()
+                      : claudeHistory.droppedMessageCount(),
                   cwd,
                   claudeFields,
                   historyBytes,
@@ -2325,6 +2439,7 @@ export const make = Effect.gen(function* () {
       historyBytes: number,
     ) {
       const prefixes: Array<ReadonlyArray<DecodedTranscriptRecord>> = [];
+      let droppedMessageCount = 0;
       const visited = new Set<string>();
       for (let base = codexHistoryBase(records); base !== undefined;) {
         const filePath = visited.has(base.thread_id)
@@ -2350,11 +2465,12 @@ export const make = Effect.gen(function* () {
         );
         if (inherited === null) return null;
         historyBytes = inherited.historyBytes;
+        droppedMessageCount += inherited.droppedMessageCount;
         // The rollout's own session_meta names the thread; inherited ones may name a fork parent.
         prefixes.unshift(inherited.records.filter((record) => record.type !== "session_meta"));
         base = codexHistoryBase(inherited.records);
       }
-      return prefixes.flat();
+      return { records: prefixes.flat(), droppedMessageCount };
     });
     return Stream.fromIteratorSucceed(eligibleTranscripts.values(), 1).pipe(
       Stream.mapEffect(({ candidate, transcript }) =>
@@ -2437,9 +2553,9 @@ export const make = Effect.gen(function* () {
             },
             inheritedRecords === null
               ? snapshot.records
-              : [...inheritedRecords, ...snapshot.records],
+              : [...inheritedRecords.records, ...snapshot.records],
             snapshot.claudeFields,
-            snapshot.droppedMessageCount,
+            snapshot.droppedMessageCount + (inheritedRecords?.droppedMessageCount ?? 0),
           );
           if (parsedThread === "empty") {
             // null means an unreadable history base, which may hold the conversation.
