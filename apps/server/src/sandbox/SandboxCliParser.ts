@@ -12,27 +12,33 @@ import * as Schema from "effect/Schema";
 
 const SANDBOX_NAME_RE = /^[a-z0-9][a-z0-9-]{0,30}$/;
 
+const JsonUntrustedRepoConfigSchema = Schema.Union([
+  Schema.String,
+  Schema.Struct({
+    file: Schema.String,
+    changed: Schema.Boolean,
+  }),
+]);
+
 const JsonProfileEntrySchema = Schema.Struct({
   name: Schema.String,
-  provider: Schema.NullOr(Schema.String),
-  sandboxCount: Schema.Number,
-  plugins: Schema.Array(Schema.String),
-  isDefault: Schema.Boolean,
-  source: Schema.NullOr(Schema.String),
+  provider: Schema.optional(Schema.NullOr(Schema.String)),
+  sandboxCount: Schema.optional(Schema.Number),
+  sandboxes: Schema.optional(Schema.Number),
+  plugins: Schema.optional(Schema.Array(Schema.String)),
+  isDefault: Schema.optional(Schema.Boolean),
+  source: Schema.optional(Schema.NullOr(Schema.String)),
+  fromRepo: Schema.optional(Schema.NullOr(Schema.String)),
+  defaultRepo: Schema.optional(Schema.NullOr(Schema.String)),
   base: Schema.optional(Schema.NullOr(Schema.String)),
-  shared: Schema.Boolean,
+  shared: Schema.optional(Schema.Boolean),
   error: Schema.optional(Schema.NullOr(Schema.String)),
 });
 
 const JsonProfileListSchema = Schema.Struct({
   defaultProfile: Schema.NullOr(Schema.String),
   repoConfig: Schema.optional(Schema.NullOr(Schema.String)),
-  untrusted: Schema.NullOr(
-    Schema.Struct({
-      file: Schema.String,
-      changed: Schema.Boolean,
-    }),
-  ),
+  untrusted: Schema.optional(Schema.NullOr(JsonUntrustedRepoConfigSchema)),
   profiles: Schema.Array(JsonProfileEntrySchema),
 });
 
@@ -41,13 +47,22 @@ const JsonSandboxEntrySchema = Schema.Struct({
   profile: Schema.String,
   status: Schema.String,
   since: Schema.optional(Schema.NullOr(Schema.String)),
+  createdAt: Schema.optional(Schema.NullOr(Schema.Union([Schema.String, Schema.Number]))),
+  wokeAt: Schema.optional(Schema.NullOr(Schema.Union([Schema.String, Schema.Number]))),
+  sleptAt: Schema.optional(Schema.NullOr(Schema.Union([Schema.String, Schema.Number]))),
+  workdir: Schema.optional(Schema.NullOr(Schema.String)),
   owner: Schema.optional(Schema.NullOr(Schema.String)),
   repo: Schema.optional(Schema.NullOr(Schema.String)),
   branch: Schema.optional(Schema.NullOr(Schema.String)),
   kind: Schema.optional(Schema.NullOr(Schema.String)),
 });
 
-const JsonSandboxListSchema = Schema.Array(JsonSandboxEntrySchema);
+const JsonSandboxListSchema = Schema.Union([
+  Schema.Array(JsonSandboxEntrySchema),
+  Schema.Struct({
+    sandboxes: Schema.Array(JsonSandboxEntrySchema),
+  }),
+]);
 
 const decodeProfileListJson = decodeJsonResult(JsonProfileListSchema);
 const decodeSandboxListJson = decodeJsonResult(JsonSandboxListSchema);
@@ -150,18 +165,24 @@ export function parseProfileListOutput(stdout: string): {
     const decoded = decodeProfileListJson(trimmed);
     if (Result.isSuccess(decoded)) {
       const value = decoded.success;
+      const untrustedRepoConfig =
+        typeof value.untrusted === "string"
+          ? { file: value.untrusted, changed: false }
+          : (value.untrusted ?? null);
       return {
         defaultProfile: value.defaultProfile,
-        untrustedRepoConfig: value.untrusted,
+        untrustedRepoConfig,
         profiles: value.profiles.map((profile) =>
           buildProfileInfo({
             name: profile.name,
             provider: profile.provider ?? "",
-            sandboxCount: Math.max(0, Math.trunc(profile.sandboxCount)),
-            plugins: profile.plugins,
-            isDefault: profile.isDefault,
-            source: profile.source,
-            shared: profile.shared,
+            sandboxCount: Math.max(0, Math.trunc(profile.sandboxCount ?? profile.sandboxes ?? 0)),
+            plugins: profile.plugins ?? [],
+            isDefault:
+              profile.isDefault ??
+              (value.defaultProfile !== null && profile.name === value.defaultProfile),
+            source: profile.source ?? profile.fromRepo ?? null,
+            shared: profile.shared ?? false,
             ...(profile.error !== undefined ? { error: profile.error } : {}),
           }),
         ),
@@ -286,29 +307,47 @@ function enrichSandboxEntry(
   };
 }
 
+function formatSinceTimestamp(value: string | number | null | undefined): string | null {
+  if (value === null || value === undefined || value === "") return null;
+  const date = typeof value === "number" ? new Date(value * 1000) : new Date(value);
+  if (Number.isNaN(date.getTime())) {
+    return typeof value === "string" ? value : null;
+  }
+  const two = (n: number) => String(n).padStart(2, "0");
+  return `${two(date.getMonth() + 1)}-${two(date.getDate())} ${two(date.getHours())}:${two(date.getMinutes())}`;
+}
+
 export function parseSandboxListOutput(
   stdout: string,
   profiles: ReadonlyArray<SandboxProfileInfo>,
 ): ReadonlyArray<SandboxEntry> {
   const trimmed = stdout.trim();
-  if (trimmed.startsWith("[")) {
+  if (trimmed.startsWith("[") || trimmed.startsWith("{")) {
     const decoded = decodeSandboxListJson(trimmed);
     if (Result.isSuccess(decoded)) {
-      return decoded.success.map((entry) =>
-        enrichSandboxEntry(
+      const entries = Array.isArray(decoded.success) ? decoded.success : decoded.success.sandboxes;
+      return entries.map((entry) => {
+        const since =
+          entry.since ??
+          formatSinceTimestamp(
+            entry.status.trim().toLowerCase() === "awake"
+              ? entry.wokeAt
+              : (entry.sleptAt ?? entry.createdAt),
+          );
+        return enrichSandboxEntry(
           {
             name: entry.name,
             profile: entry.profile,
             status: entry.status,
-            since: entry.since ?? null,
+            since,
             owner: entry.owner ?? null,
             repo: entry.repo ?? null,
             branch: entry.branch ?? null,
             kind: entry.kind ?? null,
           },
           profiles,
-        ),
-      );
+        );
+      });
     }
   }
 

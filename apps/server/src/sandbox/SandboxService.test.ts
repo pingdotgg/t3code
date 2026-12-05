@@ -63,6 +63,63 @@ it("SandboxCliParser parses JSON and table outputs, pairing URLs, names, and unt
   assert.equal(jsonProfiles.profiles[0]?.hasT3Plugin, true);
   assert.equal(jsonProfiles.profiles[0]?.hasSshPlugin, true);
 
+  const upstreamJsonProfiles = parseProfileListOutput(
+    JSON.stringify({
+      defaultProfile: "dev",
+      untrusted: "/repo/.sbxctl/config.toml",
+      profiles: [
+        {
+          name: "dev",
+          provider: "Modal shv-internal/dev",
+          plugins: ["ssh", "t3-runtime", "cache"],
+          defaultRepo: "acme/app",
+          sandboxes: 3,
+        },
+        {
+          name: "broken",
+          error: "needs Modal credentials",
+          sandboxes: 0,
+        },
+      ],
+    }),
+  );
+  assert.equal(upstreamJsonProfiles.defaultProfile, "dev");
+  assert.deepEqual(upstreamJsonProfiles.untrustedRepoConfig, {
+    file: "/repo/.sbxctl/config.toml",
+    changed: false,
+  });
+  assert.equal(upstreamJsonProfiles.profiles[0]?.isDefault, true);
+  assert.equal(upstreamJsonProfiles.profiles[0]?.sandboxCount, 3);
+  assert.equal(upstreamJsonProfiles.profiles[0]?.hasSshPlugin, true);
+  assert.equal(upstreamJsonProfiles.profiles[0]?.hasT3Plugin, false);
+  assert.equal(upstreamJsonProfiles.profiles[1]?.error, "needs Modal credentials");
+
+  const upstreamJsonSandboxes = parseSandboxListOutput(
+    JSON.stringify({
+      sandboxes: [
+        {
+          name: "api-dev",
+          profile: "dev",
+          status: "awake",
+          kind: "dev",
+          repo: "acme/app",
+          branch: "main",
+          workdir: "/work/app",
+          owner: "cole",
+          createdAt: "2026-12-05T08:00:00.000Z",
+          wokeAt: "2026-12-05T09:15:00.000Z",
+          sleptAt: null,
+        },
+      ],
+    }),
+    upstreamJsonProfiles.profiles,
+  );
+  assert.equal(upstreamJsonSandboxes.length, 1);
+  assert.equal(upstreamJsonSandboxes[0]?.sshHost, "sbx-api-dev");
+  assert.equal(upstreamJsonSandboxes[0]?.hasSshPlugin, true);
+  assert.equal(upstreamJsonSandboxes[0]?.hasT3Plugin, false);
+  assert.match(upstreamJsonSandboxes[0]?.since ?? "", /^\d{2}-\d{2} \d{2}:\d{2}$/);
+
   const tableProfiles =
     parseProfileListOutput(`PROFILE        PROVIDER                     SANDBOXES   PLUGINS
 *dev           Modal shv-internal/dev       1           ssh, github
