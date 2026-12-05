@@ -955,6 +955,15 @@ export class ClaudeCodeStartupExitError extends Schema.TaggedError<ClaudeCodeSta
   }
 }
 
+class ClaudeStartRefusedError extends Schema.TaggedError<ClaudeStartRefusedError>()(
+  "ClaudeStartRefusedError",
+  { cause: Schema.Defect() },
+) {
+  override get message(): string {
+    return "Claude Code refused to start this session.";
+  }
+}
+
 class ClaudeMcpRegistrationTimeoutError extends Schema.TaggedError<ClaudeMcpRegistrationTimeoutError>()(
   "ClaudeMcpRegistrationTimeoutError",
   { phase: Schema.Literals(["initialize", "setMcpServers"]) },
@@ -6006,6 +6015,9 @@ interface ClaudeLiveQueryContext {
   readonly startedWithApiModelId: string;
   readonly closed: Deferred.Deferred<void, never>;
   lastTurn: ActiveClaudeTurnContext | null;
+  /** Opened to run a turn, not to receive a wake, so output before that turn attaches answers nothing. */
+  readonly opensForTurn: boolean;
+  startRefusal: ClaudeStartRefusedError | ClaudeConversationNotFoundError | undefined;
   // "early" echoes on the first frame; "acknowledged" confirms uuid acceptance, but resume turns can still precede the prompt.
   promptEchoMode: "unknown" | "acknowledged" | "early" | "result_only";
   // What the CLI was asked for; launch arguments can make it differ from the thread's mode.
@@ -13687,6 +13699,28 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           const message = input.message;
           const context = yield* Ref.get(activeTurn);
           const liveQuery = yield* Ref.get(queryContext);
+          // A zero-turn failure before the first turn attaches is Claude refusing to start (say, a
+          // session it cannot resume). Buffered as an idle wake, it would block provider switches.
+          if (
+            context === null &&
+            liveQuery?.query === input.query &&
+            liveQuery.opensForTurn &&
+            liveQuery.lastTurn === null &&
+            message.type === "result" &&
+            message.num_turns === 0 &&
+            !isClaudeTaskNotificationOriginResult(message) &&
+            terminalStatusFromResult(message) === "failed"
+          ) {
+            const reason = resultUserFacingError(message) ?? "Claude refused to start this turn.";
+            if (isClaudeConversationNotFoundResult(message)) {
+              // Closing the refused process can pre-empt the exit that would record this.
+              missingNativeThreads.add(liveQuery.nativeThreadId);
+              liveQuery.startRefusal = new ClaudeConversationNotFoundError({ cause: reason });
+            } else {
+              liveQuery.startRefusal = new ClaudeStartRefusedError({ cause: reason });
+            }
+            return;
+          }
           // The API answering again is recovery; a long text or tool input block emits nothing
           // else. Judged here, in arrival order: held and buffered frames are handled later.
           if (
@@ -14855,6 +14889,8 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             startedWithApiModelId: compiledSelection.apiModelId,
             closed,
             lastTurn: null,
+            opensForTurn: !isClaudeProviderContinuationTurn(turnInput),
+            startRefusal: undefined,
             promptEchoMode: "unknown",
             requestedPermissionMode: queryOptions.permissionMode,
             openedPermissionMode: queryOptions.permissionMode,
@@ -15203,6 +15239,13 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                       Effect.provideService(Path.Path, path),
                     );
             const querySession = yield* openQuery(turnInput, nativeThreadId, queryPolicy);
+            // A refused process can still be running; the next turn must not reuse it.
+            // A finalizer, so the close runs after sdkMessageLock is released.
+            yield* Effect.addFinalizer(() =>
+              querySession.startRefusal === undefined
+                ? Effect.void
+                : closeLiveQueryForNativeThread(nativeThreadId),
+            );
             yield* applySessionTitle(querySession.query, nativeThreadId, turnInput.appThread.title);
             const autoCompactWindow = yield* resolveAutoCompactWindow(
               querySession.settingsCwd,
@@ -15278,7 +15321,11 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               // Set before claiming: a query that exits after the claim finalizes this turn; one that exits before it fails the start.
               yield* Ref.set(activeTurn, context);
               const attached = yield* Ref.modify(queryContext, (current) => {
-                if (current?.query !== querySession.query || querySession.stopping) {
+                if (
+                  current?.query !== querySession.query ||
+                  querySession.stopping ||
+                  querySession.startRefusal !== undefined
+                ) {
                   return [false, current];
                 }
                 querySession.lastTurn = context;
@@ -15286,12 +15333,11 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               });
               if (!attached) {
                 yield* Ref.update(activeTurn, (current) => (current === context ? null : current));
+                const cause = querySession.startRefusal ?? querySession.exitCause;
                 return yield* new ProviderAdapter.ProviderAdapterProtocolError({
                   driver: CLAUDE_PROVIDER,
                   detail: CLAUDE_QUERY_ENDED_BEFORE_TURN_DETAIL,
-                  ...(querySession.exitCause === undefined
-                    ? {}
-                    : { cause: querySession.exitCause }),
+                  ...(cause === undefined ? {} : { cause }),
                 });
               }
               if (
@@ -15374,7 +15420,8 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                     ),
                   );
             if (userMessage !== null && !turnInput.resume) {
-              yield* attachTurn;
+              // Locked so a refusal frame being handled is recorded before the attach reads it.
+              yield* sdkMessageLock.withPermits(1)(attachTurn);
               yield* offerUserMessage;
               return;
             }
