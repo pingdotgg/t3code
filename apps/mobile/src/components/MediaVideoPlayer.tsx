@@ -1,17 +1,15 @@
 import { useEvent } from "expo";
 import { useVideoPlayer, VideoView } from "expo-video";
-import { useIsFocused } from "@react-navigation/native";
 import { T, useGT } from "gt-react-native";
-import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { Platform, Pressable, View, type LayoutChangeEvent } from "react-native";
 
 import { AppActivityIndicator } from "./ui/AppActivityIndicator";
 import { AppText } from "./ui/AppText";
 import { SymbolView } from "./ui/AppSymbol";
-import { VideoThumbnailImage } from "./VideoThumbnailImage";
+import { VideoThumbnailFrame, useVideoThumbnail } from "./VideoThumbnailImage";
 import { useMediaActions } from "../state/mediaActions";
 import { fitVideoFrame } from "../lib/videoFrameFit";
-import { loadVideoThumbnail } from "../lib/videoThumbnails";
 import { type MediaActionsSource } from "../lib/mediaActionsSource";
 import { useMediaVideoPlayback } from "../lib/useMediaVideoPlayback";
 import { MediaActionsMenu } from "./MediaActionsMenu";
@@ -308,7 +306,6 @@ const INLINE_MAX_SIZE = 480;
 function MediaVideoPlayerContent(props: MediaVideoPlayerProps) {
   const gt = useGT();
   const mediaActions = useMediaActions(props.actionsSource);
-  const isFocused = useIsFocused();
   const [playbackUri, setPlaybackUri] = useState<string | null>(props.expanded ? props.uri : null);
   // Keep an opened player mounted while signing or reconnecting temporarily has no usable URL.
   if (playbackUri === null && props.expanded && props.uri !== null) setPlaybackUri(props.uri);
@@ -318,25 +315,18 @@ function MediaVideoPlayerContent(props: MediaVideoPlayerProps) {
   const [videoSize, setVideoSize] = useState<{ width: number; height: number } | null>(null);
   const [bounds, setBounds] = useState<{ width: number; height: number } | null>(null);
   const inline = !props.expanded && !props.fitToVideo;
-  const measuresVideo = props.fitToVideo || (inline && props.thumbnailVisible !== false);
-  const sizeSource = measuresVideo && isFocused && videoSize === null ? props.uri : null;
-  // Queue before the poster so early Play cannot cancel the extraction that supplies frame dimensions.
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads native thumbnail dimensions independently of the poster's lifetime
-  useLayoutEffect(() => {
-    if (sizeSource === null) return;
-    // Thumbnails are oriented like the displayed frame, unlike VideoTrack.size.
-    const controller = new AbortController();
-    void loadVideoThumbnail(
-      props.thumbnailKey,
-      async () => ({ uri: sizeSource, dispose: () => undefined }),
-      controller.signal,
-    ).then((thumbnail) => {
-      if (thumbnail && !controller.signal.aborted) {
-        setVideoSize({ width: thumbnail.width, height: thumbnail.height });
-      }
-    });
-    return () => controller.abort();
-  }, [props.thumbnailKey, sizeSource]);
+  const measuresVideo = inline || props.fitToVideo;
+  const thumbnail = useVideoThumbnail(
+    props.thumbnailKey,
+    !props.unavailable &&
+      props.thumbnailVisible !== false &&
+      (playbackUri === null || (measuresVideo && videoSize === null))
+      ? props.uri
+      : null,
+  );
+  if (measuresVideo && videoSize === null && thumbnail) {
+    setVideoSize({ width: thumbnail.width, height: thumbnail.height });
+  }
   const fittedFrame =
     videoSize && bounds
       ? fitVideoFrame(
@@ -393,9 +383,9 @@ function MediaVideoPlayerContent(props: MediaVideoPlayerProps) {
             className="flex-1 items-center justify-center px-4"
           >
             {!props.unavailable ? (
-              <VideoThumbnailImage
+              <VideoThumbnailFrame
                 cacheKey={props.thumbnailKey}
-                source={props.thumbnailVisible === false ? null : props.uri}
+                thumbnail={thumbnail}
                 contentFit="contain"
               />
             ) : null}
