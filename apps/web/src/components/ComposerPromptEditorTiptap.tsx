@@ -350,7 +350,6 @@ function ComposerMentionNodeView({ node }: NodeViewProps) {
           </>
         }
         className="pointer-events-auto"
-        variant="path"
       />
     </NodeViewWrapper>
   );

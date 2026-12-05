@@ -1401,6 +1401,21 @@ describe("ChatMarkdown file chip tooltips", () => {
     expect(pathText.getBoundingClientRect().right).toBeLessThanOrEqual(
       popup.getBoundingClientRect().right,
     );
+
+    // The line breaks after a separator, so the file name starts a line instead of splitting a folder.
+    const walker = document.createTreeWalker(tooltip, NodeFilter.SHOW_TEXT);
+    let fileNameNode = walker.nextNode();
+    while (fileNameNode && !fileNameNode.textContent!.includes("environment-connection")) {
+      fileNameNode = walker.nextNode();
+    }
+    const fileNameOffset = fileNameNode!.textContent!.indexOf("environment-connection");
+    const fileNameStart = document.createRange();
+    fileNameStart.setStart(fileNameNode!, fileNameOffset);
+    fileNameStart.setEnd(fileNameNode!, fileNameOffset + 1);
+    expect(fileNameStart.getBoundingClientRect().left).toBeCloseTo(
+      pathText.getClientRects()[0]!.left,
+      0,
+    );
   });
 });
 

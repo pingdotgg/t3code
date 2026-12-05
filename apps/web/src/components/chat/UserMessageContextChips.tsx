@@ -109,7 +109,6 @@ function UserMessageMentionChip(props: {
         </>
       }
       className="pointer-events-auto"
-      variant="path"
     />
   );
 }
