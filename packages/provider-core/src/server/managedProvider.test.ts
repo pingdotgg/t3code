@@ -492,46 +492,62 @@ describe("makeManagedServerProvider", () => {
     ).pipe(Effect.provide(layerAlwaysRunTest)),
   );
 
-  it.effect("keeps live usage published while an unsupported status probe is in flight", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const probeStarted = yield* Deferred.make<void>();
-        const releaseProbe = yield* Deferred.make<void>();
-        const checkedAt = "2026-04-10T00:01:00.000Z";
-        const windows = [
-          { id: "five_hour", kind: "session", label: "Session", usedPercent: 42 },
-        ] as const;
-        const provider = yield* makeManagedServerProvider<TestSettings>({
-          resolveMaintenance: () => Effect.succeed(maintenanceCapabilities),
-          getSettings: Effect.succeed({ enabled: true }),
-          streamSettings: Stream.empty,
-          haveSettingsChanged: () => false,
-          initialSnapshot: () => Effect.succeed(initialSnapshot),
-          checkProvider: Deferred.succeed(probeStarted, undefined).pipe(
-            Effect.andThen(Deferred.await(releaseProbe)),
-            Effect.as({
-              ...refreshedSnapshot,
-              usageLimits: {
-                checkedAt,
-                windows: [],
-                unavailable: { reason: "unsupported" as const },
-              },
-            }),
-          ),
-          refreshOnInterval: false,
-        });
-        const ready = yield* provider.streamChanges.pipe(
-          Stream.filter((snapshot) => snapshot.status === "ready"),
-          Stream.runHead,
-          Effect.forkScoped({ startImmediately: true }),
-        );
-        yield* Deferred.await(probeStarted);
-        yield* provider.applyUsageLimits({ checkedAt, windows, complete: true });
-        yield* Deferred.succeed(releaseProbe, undefined);
-        yield* Fiber.join(ready);
-        assert.deepStrictEqual((yield* provider.getSnapshot).usageLimits?.windows, windows);
-      }),
-    ).pipe(Effect.provide(layerAlwaysRunTest)),
+  it.effect.each([true, false])(
+    "retains concurrent usage only for a verified account (%s)",
+    (sameAccount) =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const probeStarted = yield* Deferred.make<void>();
+          const releaseProbe = yield* Deferred.make<void>();
+          const checkedAt = "2026-04-10T00:01:00.000Z";
+          const windows = [
+            { id: "five_hour", kind: "session", label: "Session", usedPercent: 42 },
+          ] as const;
+          const provider = yield* makeManagedServerProvider<TestSettings>({
+            resolveMaintenance: () => Effect.succeed(maintenanceCapabilities),
+            getSettings: Effect.succeed({ enabled: true }),
+            streamSettings: Stream.empty,
+            haveSettingsChanged: () => false,
+            initialSnapshot: () =>
+              Effect.succeed({
+                ...initialSnapshot,
+                auth: { status: "authenticated", email: "example@test.invalid" },
+              }),
+            checkProvider: Deferred.succeed(probeStarted, undefined).pipe(
+              Effect.andThen(Deferred.await(releaseProbe)),
+              Effect.as({
+                ...refreshedSnapshot,
+                auth: sameAccount
+                  ? { status: "authenticated", email: "example@test.invalid" }
+                  : { status: "authenticated" },
+                usageLimits: {
+                  checkedAt,
+                  windows: [],
+                  unavailable: { reason: "unsupported" as const },
+                },
+              }),
+            ),
+            refreshOnInterval: false,
+          });
+          const ready = yield* provider.streamChanges.pipe(
+            Stream.filter((snapshot) => snapshot.status === "ready"),
+            Stream.runHead,
+            Effect.forkScoped({ startImmediately: true }),
+          );
+          yield* Deferred.await(probeStarted);
+          yield* provider.applyUsageLimits({
+            checkedAt,
+            windows,
+            complete: true,
+            authLabel: "Previous plan",
+          });
+          yield* Deferred.succeed(releaseProbe, undefined);
+          yield* Fiber.join(ready);
+          const snapshot = yield* provider.getSnapshot;
+          assert.deepStrictEqual(snapshot.usageLimits?.windows, sameAccount ? windows : []);
+          assert.strictEqual(snapshot.auth.label, sameAccount ? "Previous plan" : undefined);
+        }),
+      ).pipe(Effect.provide(layerAlwaysRunTest)),
   );
 
   it.effect("streams supplemental snapshot updates after the base provider check completes", () =>

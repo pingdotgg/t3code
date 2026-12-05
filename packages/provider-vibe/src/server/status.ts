@@ -215,7 +215,7 @@ export const readVibeAccountStatus = Effect.fn("VibeStatus.readAccountStatus")(f
   );
   const usageLimits = accountViewToUsageLimits(account, checkedAt);
   const credentialFingerprint =
-    account.status === "ready" && usageLimits.windows.length > 0
+    account.status === "ready"
       ? yield* readVibeAllowanceFingerprint(client, sessionId).pipe(
           Effect.provide(Digest.layerWebCrypto),
         )

@@ -378,6 +378,7 @@ describe("Vibe adapter against an in-memory app-server", () => {
       Effect.gen(function* () {
         let usage: number | undefined = 25;
         let accountResponse: "unavailable" | "no-budget" | "unauthorized" | undefined;
+        let accountId = "vibe-test-user";
         let signInRequired = true;
         const accountReads: unknown[] = [];
         let sessionStarts = 0;
@@ -408,7 +409,7 @@ describe("Vibe adapter against an in-memory app-server", () => {
               : { result: { account: { status: "ready", budget: { usagePercentage: usage } } } };
           }
           if (method === "identity/read") {
-            return { result: { identity: { id: "vibe-test-user" } } };
+            return { result: { identity: { id: accountId } } };
           }
           return undefined;
         });
@@ -505,6 +506,12 @@ describe("Vibe adapter against an in-memory app-server", () => {
               expect(yield* readUsage).toBe(55);
               expect((yield* snapshot.getSnapshot).auth.status).toBe("authenticated");
             }
+            accountId = "another-vibe-user";
+            yield* snapshot.refreshUsage!;
+            expect((yield* snapshot.getSnapshot).usageLimits).toMatchObject({
+              windows: [],
+              unavailable: { reason: "unsupported" },
+            });
             accountResponse = "unauthorized";
             yield* snapshot.refreshUsage!;
             expect((yield* snapshot.getSnapshot).auth.status).toBe("unauthenticated");
@@ -711,6 +718,35 @@ describe("Vibe adapter against an in-memory app-server", () => {
             expect(yield* client.configRead()).toEqual({});
           }),
         ).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
+      }),
+    ),
+  );
+
+  it.effect("fails a non-interactive operation if Vibe refuses to settle its callback", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { spawner, send } = yield* fakeVibeProcess((method) =>
+          method === "callback/result"
+            ? { error: { code: "conflict", message: "Callback still open" } }
+            : undefined,
+        );
+        const outcome = yield* withVibeAppServerClient({ cwd: process.cwd() }, () =>
+          send({
+            jsonrpc: "2.0",
+            id: 100,
+            method: "callback/call",
+            params: {
+              sessionId: "native-session",
+              callback: { callbackId: "approval", detail: { kind: "approval" } },
+            },
+          }).pipe(Effect.andThen(Effect.never)),
+        ).pipe(
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+          Effect.result,
+        );
+        expect(outcome).toMatchObject({
+          failure: { detail: "Could not settle a Vibe callback in a non-interactive operation." },
+        });
       }),
     ),
   );
@@ -1940,6 +1976,16 @@ describe("Vibe adapter against an in-memory app-server", () => {
           _tag: "ProviderAdapterProtocolError",
           detail: "Wait for the active Vibe turn to finish before starting another.",
         });
+        yield* vibe.send({
+          jsonrpc: "2.0",
+          id: 100,
+          method: "callback/call",
+          params: {
+            sessionId: oldSessionId,
+            callback: { callbackId: "old-approval", detail: { kind: "approval" } },
+          },
+        });
+        const oldRequest = (yield* vibe.takeEvent("runtime_request.updated")).runtimeRequest;
 
         const replacement = yield* runtime.ensureThread({
           threadId,
@@ -1953,8 +1999,57 @@ describe("Vibe adapter against an in-memory app-server", () => {
           nativeThreadRef: { nativeId: newSessionId },
           status: "idle",
         });
+        expect((yield* vibe.takeEvent("runtime_request.updated")).runtimeRequest).toMatchObject({
+          id: oldRequest.id,
+          status: "cancelled",
+        });
+        expect(
+          yield* Effect.flip(
+            runtime.respondToRuntimeRequest({
+              requestId: oldRequest.id,
+              decision: "accept",
+            }),
+          ),
+        ).toMatchObject({ detail: "The Vibe runtime request is no longer pending." });
         yield* runtime.startTurn({ ...turnInput, providerThread: replacement });
         expect(yield* vibe.takeRequest("turn/start")).toMatchObject({ sessionId: newSessionId });
+      }).pipe(Effect.provide(layerTest)),
+    ),
+  );
+
+  it.effect("retires the native runtime when it cannot decode an accepted turn start", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const vibe = yield* openFakeVibe((method) => {
+          if (method === "turn/start") return { result: { turn: { id: "unowned-turn" } } };
+          return undefined;
+        });
+        const { runtime, providerThread, threadId, modelSelection, runtimePolicy } = vibe;
+        const outcome = yield* runtime
+          .startTurn({
+            appThread: vibe.appThread,
+            threadId,
+            providerThread,
+            modelSelection,
+            runtimePolicy,
+            runId: RunId.make("start"),
+            attemptId: RunAttemptId.make("start-attempt"),
+            rootNodeId: NodeId.make("start-root"),
+            runOrdinal: 1,
+            providerTurnOrdinal: 1,
+            message: {
+              messageId: MessageId.make("start-message"),
+              text: "Continue the task",
+              attachments: [],
+              createdBy: "user",
+              creationSource: "web",
+            },
+          })
+          .pipe(Effect.result);
+        expect(outcome).toMatchObject({ failure: { _tag: "ProviderAdapterProtocolError" } });
+        expect(yield* vibe.takeRequest("session/stop")).toMatchObject({
+          sessionId: "native-session",
+        });
       }).pipe(Effect.provide(layerTest)),
     ),
   );

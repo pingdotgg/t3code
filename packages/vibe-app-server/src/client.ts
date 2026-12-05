@@ -282,14 +282,14 @@ const decode =
 
 export const make = Effect.fn("@t3tools/vibe-app-server/VibeAppServerClient.make")(function* (
   stdio: Stdio.Stdio,
-  terminationError?: () => VibeError.VibeAppServerError | undefined,
+  processExit?: Effect.Effect<VibeError.VibeAppServerError>,
 ): Effect.fn.Return<VibeAppServerClient["Service"], never, Scope.Scope> {
   let unknownRequestHandler: ServerRequestHandler | undefined;
   let unknownNotificationHandler: ServerNotificationHandler | undefined;
 
   const protocol = yield* VibeProtocol.makeVibeAppServerProtocol({
     stdio,
-    ...(terminationError === undefined ? {} : { terminationError }),
+    ...(processExit === undefined ? {} : { processExit }),
     onNotification: (notification) =>
       unknownNotificationHandler?.(notification.method, notification.params ?? {}) ?? Effect.void,
     onRequest: (request) => {
@@ -453,8 +453,7 @@ const makeChildProcessClient = Effect.fn(
       ),
     stderr: () => Sink.drain,
   });
-  let terminationError: VibeError.VibeAppServerError | undefined;
-  yield* handle.exitCode.pipe(
+  const processExit = handle.exitCode.pipe(
     Effect.map(
       (code): VibeError.VibeAppServerError =>
         new VibeError.VibeAppServerTerminatedError({ exitCode: Number(code) }),
@@ -462,14 +461,8 @@ const makeChildProcessClient = Effect.fn(
     Effect.catchCause((cause): Effect.Effect<VibeError.VibeAppServerError> =>
       Effect.succeed(new VibeError.VibeAppServerTerminatedError({ exitCode: null, cause })),
     ),
-    Effect.tap((error) =>
-      Effect.sync(() => {
-        terminationError = error;
-      }),
-    ),
-    Effect.forkScoped,
   );
-  return yield* make(stdio, () => terminationError);
+  return yield* make(stdio, processExit);
 });
 
 /** In-memory stdio pair for tests: feed server output via `input`, read client writes via `output`. */

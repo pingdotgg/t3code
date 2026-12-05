@@ -7,6 +7,7 @@ import {
 import { DEFAULT_VIBE_LOCAL_MODEL_ID, type VibeSettings } from "../settings.ts";
 import { vibeQuestionResult } from "./callbacks.ts";
 import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
@@ -299,6 +300,7 @@ export const withVibeAppServerClient = Effect.fn("VibeAppServerSupport.withVibeA
       },
     });
     yield* client.initialized();
+    const settlementFailed = yield* Deferred.make<never, VibeError.VibeAppServerProtocolError>();
     yield* client.handleUnknownServerRequest((method, params) => {
       if (method !== "callback/call") {
         return Effect.fail(
@@ -327,10 +329,24 @@ export const withVibeAppServerClient = Effect.fn("VibeAppServerSupport.withVibeA
           callbackId,
           result,
         })
-        .pipe(Effect.ignore, Effect.forkIn(scope), Effect.as({ callbackId, accepted: true }));
+        .pipe(
+          Effect.timeout("5 seconds"),
+          Effect.catch((cause) =>
+            Deferred.fail(
+              settlementFailed,
+              new VibeError.VibeAppServerProtocolError({
+                detail: "Could not settle a Vibe callback in a non-interactive operation.",
+                cause,
+              }),
+            ),
+          ),
+          Effect.forkIn(scope),
+          Effect.as({ callbackId, accepted: true }),
+        );
     });
-    return yield* use(client, init.serverInfo).pipe(
-      Effect.ensuring(child.kill({ forceKillAfter: "1 second" }).pipe(Effect.ignore)),
-    );
+    return yield* Effect.raceFirst(
+      use(client, init.serverInfo),
+      Deferred.await(settlementFailed),
+    ).pipe(Effect.ensuring(child.kill({ forceKillAfter: "1 second" }).pipe(Effect.ignore)));
   },
 );

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
 
 import * as Effect from "effect/Effect";
+import * as Deferred from "effect/Deferred";
 import * as Fiber from "effect/Fiber";
 import * as Queue from "effect/Queue";
 
@@ -114,34 +115,49 @@ const fakeServer = (
   );
 
 describe("VibeAppServerClient over in-memory stdio", () => {
-  it.effect("rejects a malformed reply and releases pending requests when stdout closes", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const { stdio, input, output } = yield* VibeClient.makeInMemoryStdio();
-        const client = yield* VibeClient.make(stdio, () => undefined);
-        const malformed = yield* Effect.forkScoped(Effect.result(client.request("malformed")));
-        const first = VibeProtocol.parseJsonRpcLine(yield* Queue.take(output));
-        if (!first || !VibeProtocol.isJsonRpcRequest(first)) throw new Error("Missing request");
-        yield* serverLine(input, { jsonrpc: "2.0", id: first.id, error: null });
-        expect(yield* Fiber.join(malformed)).toMatchObject({
-          failure: { _tag: "VibeAppServerProtocolError" },
-        });
+  it.effect.each(["stdout closes", "child exits"] as const)(
+    "releases pending requests when %s",
+    (mode) =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const { stdio, input, output } = yield* VibeClient.makeInMemoryStdio();
+          const exit = yield* Deferred.make<VibeError.VibeAppServerError>();
+          const client = yield* VibeClient.make(stdio, Deferred.await(exit));
+          const malformed = yield* Effect.forkScoped(Effect.result(client.request("malformed")));
+          const first = VibeProtocol.parseJsonRpcLine(yield* Queue.take(output));
+          if (!first || !VibeProtocol.isJsonRpcRequest(first)) throw new Error("Missing request");
+          yield* serverLine(input, { jsonrpc: "2.0", id: first.id, error: null });
+          expect(yield* Fiber.join(malformed)).toMatchObject({
+            failure: { _tag: "VibeAppServerProtocolError" },
+          });
 
-        const healthy = yield* Effect.forkScoped(client.request("healthy"));
-        const second = VibeProtocol.parseJsonRpcLine(yield* Queue.take(output));
-        if (!second || !VibeProtocol.isJsonRpcRequest(second)) throw new Error("Missing request");
-        yield* serverLine(input, { jsonrpc: "2.0", id: second.id, result: { ok: true } });
-        expect(yield* Fiber.join(healthy)).toEqual({ ok: true });
+          const healthy = yield* Effect.forkScoped(client.request("healthy"));
+          const second = VibeProtocol.parseJsonRpcLine(yield* Queue.take(output));
+          if (!second || !VibeProtocol.isJsonRpcRequest(second)) throw new Error("Missing request");
+          yield* serverLine(input, { jsonrpc: "2.0", id: second.id, result: { ok: true } });
+          expect(yield* Fiber.join(healthy)).toEqual({ ok: true });
 
-        const pending = yield* Effect.forkScoped(Effect.result(client.request("pending")));
-        yield* Queue.take(output);
-        yield* Queue.end(input);
-        expect(yield* Fiber.join(pending)).toMatchObject({ failure: { code: "terminated" } });
-        expect(yield* Effect.flip(client.awaitTermination)).toMatchObject({
-          detail: "vibe-app-server stdio ended",
-        });
-      }),
-    ),
+          const pending = yield* Effect.forkScoped(Effect.result(client.request("pending")));
+          yield* Queue.take(output);
+          if (mode === "stdout closes") yield* Queue.end(input);
+          else
+            yield* Deferred.succeed(
+              exit,
+              new VibeError.VibeAppServerTerminatedError({ exitCode: 1 }),
+            );
+          expect(yield* Fiber.join(pending)).toMatchObject({ failure: { code: "terminated" } });
+          const termination = yield* Effect.flip(client.awaitTermination);
+          if (mode === "stdout closes") {
+            expect(termination).toMatchObject({ detail: "vibe-app-server stdio ended" });
+          } else {
+            expect(termination).toMatchObject({ exitCode: 1 });
+          }
+          expect(yield* Effect.flip(client.initialized())).toMatchObject({ code: "terminated" });
+          expect(yield* Effect.result(client.request("late"))).toMatchObject({
+            failure: { method: "late", code: "terminated" },
+          });
+        }),
+      ),
   );
 
   it.effect("round-trips typed requests, dispatches notifications, maps errors", () =>
@@ -189,9 +205,11 @@ describe("VibeAppServerClient over in-memory stdio", () => {
           cursor: "c1",
         });
         expect(history).toEqual({ items: [{ id: "entry-1" }], nextCursor: "c2" });
-        yield* client
-          .callbackResult({ sessionId: "s1", callbackId: "cb1", result: { outcome: "approved" } })
-          .pipe(Effect.ignore);
+        yield* client.callbackResult({
+          sessionId: "s1",
+          callbackId: "cb1",
+          result: { outcome: "approved" },
+        });
         yield* flushQueues();
         const historyReq = seenRequests.find((r) => r.method === "session/history/list");
         expect(historyReq?.params).toEqual({ sessionId: "s1", page: { limit: 5, cursor: "c1" } });

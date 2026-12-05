@@ -1161,18 +1161,24 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
     });
     let connection = yield* openConnection();
 
-    const replaceConnection = Effect.fn("VibeAdapterV2.replaceConnection")(function* () {
-      const old = connection;
-      const next = yield* openConnection();
-      old.closing = true;
-      connection = next;
-      const nativeSessionId = old.attachedSessionId;
+    const retireConnection = Effect.fn("VibeAdapterV2.retireConnection")(function* (
+      retiring: typeof connection,
+    ) {
+      retiring.closing = true;
+      const nativeSessionId = retiring.attachedSessionId;
+      retiring.attachedSessionId = undefined;
       if (nativeSessionId) {
-        yield* old.client
+        yield* retiring.client
           .sessionStop({ sessionId: nativeSessionId })
           .pipe(Effect.timeoutOption("2 seconds"), Effect.ignore);
       }
-      yield* Scope.close(old.scope, Exit.void);
+      yield* Scope.close(retiring.scope, Exit.void);
+    });
+
+    const replaceConnection = Effect.fn("VibeAdapterV2.replaceConnection")(function* () {
+      const old = connection;
+      connection = yield* openConnection();
+      yield* retireConnection(old);
     });
 
     // Vibe pages newest-first and `nextCursor` points at older items, so reverse the pages.
@@ -1367,6 +1373,9 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
       );
       const updatedAt = yield* DateTime.now;
       if (!sameNativeSession) {
+        for (const requestId of state.callbackByRequest.keys()) {
+          yield* cancelCallback(requestId, updatedAt);
+        }
         state.activeTurn = undefined;
         state.observedTurns.clear();
         state.childSessions.clear();
@@ -1636,6 +1645,13 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
           message: [{ type: "text", text: promptText }, ...message.images],
         })
         .pipe(
+          Effect.tapError((cause) =>
+            cause._tag === "VibeAppServerProtocolError"
+              ? retireConnection(connection).pipe(
+                  Effect.andThen(Deferred.fail(termination, protocolError(cause))),
+                )
+              : Effect.void,
+          ),
           Effect.mapError(protocolError),
           Effect.onExit((exit) =>
             Exit.isFailure(exit)

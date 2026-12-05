@@ -66,7 +66,7 @@ export interface VibeAppServerProtocolOptions {
   readonly onNotification?: (
     notification: JsonRpcNotification,
   ) => Effect.Effect<void, VibeError.VibeAppServerError>;
-  readonly terminationError?: () => VibeError.VibeAppServerError | undefined;
+  readonly processExit?: Effect.Effect<VibeError.VibeAppServerError>;
 }
 
 export interface VibeAppServerProtocol {
@@ -145,13 +145,20 @@ export const makeVibeAppServerProtocol = Effect.fn("@t3tools/vibe-app-server/pro
     >();
     const outgoing = yield* Queue.unbounded<string>();
     const termination = yield* Deferred.make<never, VibeError.VibeAppServerError>();
+    let terminated: VibeError.VibeAppServerError | undefined;
     let nextId = 1;
+
+    const terminatedRequest = (method: string, error: VibeError.VibeAppServerError) =>
+      new VibeError.VibeAppServerRequestError({
+        method,
+        code: "terminated",
+        detail: error.message,
+      });
 
     const enqueueOutgoing = (
       message: Record<string, unknown>,
     ): Effect.Effect<void, VibeError.VibeAppServerError> =>
-      Effect.flatMap(encodeJson(message), (raw) => Queue.offer(outgoing, `${raw}\n`)).pipe(
-        Effect.asVoid,
+      encodeJson(message).pipe(
         Effect.mapError(
           (error) =>
             new VibeError.VibeAppServerProtocolError({
@@ -159,25 +166,29 @@ export const makeVibeAppServerProtocol = Effect.fn("@t3tools/vibe-app-server/pro
               cause: error,
             }),
         ),
+        Effect.flatMap((raw) =>
+          Effect.suspend(() => {
+            if (terminated)
+              return Effect.fail(terminatedRequest(String(message["method"] ?? ""), terminated));
+            Queue.offerUnsafe(outgoing, `${raw}\n`);
+            return Effect.void;
+          }),
+        ),
       );
 
     const failTermination = (error: VibeError.VibeAppServerError) =>
-      Effect.andThen(
-        Effect.forEach(
-          [...pending.entries()],
-          ([id, deferred]) =>
-            Deferred.fail(
-              deferred,
-              new VibeError.VibeAppServerRequestError({
-                method: "",
-                code: "terminated",
-                detail: error.message,
-              }),
-            ).pipe(Effect.asVoid, Effect.andThen(Effect.sync(() => pending.delete(id)))),
-          { discard: true },
-        ),
-        Deferred.fail(termination, error).pipe(Effect.asVoid),
-      );
+      Effect.suspend(() => {
+        if (terminated) return Effect.void;
+        terminated = error;
+        return Deferred.fail(termination, error).pipe(
+          Effect.andThen(Queue.shutdown(outgoing)),
+          Effect.asVoid,
+        );
+      }).pipe(Effect.uninterruptible);
+
+    if (options.processExit) {
+      yield* options.processExit.pipe(Effect.flatMap(failTermination), Effect.forkScoped);
+    }
 
     const dispatch = (
       message: JsonRpcMessage,
@@ -267,14 +278,13 @@ export const makeVibeAppServerProtocol = Effect.fn("@t3tools/vibe-app-server/pro
       ),
       Effect.onExit((exit) =>
         failTermination(
-          options.terminationError?.() ??
-            new VibeError.VibeAppServerProtocolError({
-              detail:
-                exit._tag === "Failure"
-                  ? "vibe-app-server stdio failed"
-                  : "vibe-app-server stdio ended",
-              ...(exit._tag === "Failure" ? { cause: exit.cause } : {}),
-            }),
+          new VibeError.VibeAppServerProtocolError({
+            detail:
+              exit._tag === "Failure"
+                ? "vibe-app-server stdio failed"
+                : "vibe-app-server stdio ended",
+            ...(exit._tag === "Failure" ? { cause: exit.cause } : {}),
+          }),
         ),
       ),
       Effect.forkScoped,
@@ -314,14 +324,7 @@ export const makeVibeAppServerProtocol = Effect.fn("@t3tools/vibe-app-server/pro
           Effect.raceFirst(
             Deferred.await(deferred),
             Deferred.await(termination).pipe(
-              Effect.mapError(
-                (error) =>
-                  new VibeError.VibeAppServerRequestError({
-                    method,
-                    code: "terminated",
-                    detail: error.message,
-                  }),
-              ),
+              Effect.mapError((error) => terminatedRequest(method, error)),
             ),
           ),
           (error) =>

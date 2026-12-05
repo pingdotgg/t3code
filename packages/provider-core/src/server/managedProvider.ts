@@ -347,9 +347,18 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
             : state.enrichmentGeneration;
           // Failed reads retain limits only for the same account and original workspace.
           const previous = state.snapshot.auth;
+          const previousFingerprint = state.snapshot.usageLimits?.credentialFingerprint;
+          const probedFingerprint = probedSnapshot.usageLimits?.credentialFingerprint;
           const differs = (a: string | undefined, b: string | undefined) =>
             a !== undefined && b !== undefined && a !== b;
+          const sameAccount =
+            probedFingerprint !== undefined && previousFingerprint !== undefined
+              ? probedFingerprint === previousFingerprint
+              : probedSnapshot.auth.email !== undefined &&
+                probedSnapshot.auth.email.toLowerCase() === previous.email?.toLowerCase() &&
+                probedSnapshot.auth.workspaceId === previous.workspaceId;
           const switchedAccount =
+            differs(probedFingerprint, previousFingerprint) ||
             differs(probedSnapshot.auth.email?.toLowerCase(), previous.email?.toLowerCase()) ||
             (probedSnapshot.auth.workspaceId !== undefined &&
               probedSnapshot.auth.workspaceId !== previous.workspaceId);
@@ -357,7 +366,8 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
             ? probedSnapshot.usageLimits
             : probedSnapshot.auth.status !== "unauthenticated" &&
                 (probedSnapshot.usageLimits === undefined ||
-                  probedSnapshot.usageLimits.unavailable?.reason === "unsupported") &&
+                  (sameAccount &&
+                    probedSnapshot.usageLimits.unavailable?.reason === "unsupported")) &&
                 state.snapshot.usageLimits !== usageBeforeProbe
               ? state.snapshot.usageLimits
               : resolveUsageLimitsAfterProbe({
@@ -369,7 +379,9 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
               ? undefined
               : state.snapshot.auth.workspaceId;
           const usageAuthLabel =
-            !switchedAccount && usageLimits?.checkedAt === state.snapshot.usageLimits?.checkedAt
+            !switchedAccount &&
+            (probedSnapshot.usageLimits?.unavailable?.reason !== "unsupported" || sameAccount) &&
+            usageLimits?.checkedAt === state.snapshot.usageLimits?.checkedAt
               ? state.usageAuthLabel
               : undefined;
           const labeledProbe =

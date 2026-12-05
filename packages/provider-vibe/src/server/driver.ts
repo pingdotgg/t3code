@@ -144,11 +144,12 @@ export const VibeDriver: ProviderDriver<VibeSettings, VibeDriverEnv, VibeUsageEn
           return undefined;
         }
         const previous = yield* Ref.get(account);
+        const fingerprint = status.value.usageLimits?.credentialFingerprint;
         const keepAllowance =
           status.value.auth.status === "authenticated" &&
           status.value.usageLimits?.unavailable?.reason === "unsupported" &&
-          previous?.auth.status === "authenticated" &&
-          previous.auth.label === status.value.auth.label &&
+          fingerprint !== undefined &&
+          previous?.usageLimits?.credentialFingerprint === fingerprint &&
           (previous.usageLimits?.windows.length ?? 0) > 0;
         const sample = keepAllowance
           ? { ...status.value, usageLimits: previous?.usageLimits }
@@ -215,7 +216,11 @@ export const VibeDriver: ProviderDriver<VibeSettings, VibeDriverEnv, VibeUsageEn
       onSessionAuthenticationRequired: Ref.set(account, {
         auth: { status: "unauthenticated", type: "vibe", label: "Vibe" },
         usageLimits: undefined,
-      }).pipe(Effect.andThen(snapshot.refresh.pipe(Effect.forkIn(providerScope))), Effect.asVoid),
+      }).pipe(
+        accountReadLock.withPermits(1),
+        Effect.andThen(snapshot.refresh.pipe(Effect.forkIn(providerScope))),
+        Effect.asVoid,
+      ),
       onSessionAttached: Effect.fn("VibeDriver.onSessionAttached")(
         function* (client, getSessionId) {
           if (attachedSessions.has(client)) {
