@@ -1,6 +1,6 @@
 name: Mobile Nitro CD
 
-# Builds and uploads the React Nitro iOS app (com.t3tools.nitrotrial) to TestFlight
+# Builds and uploads the Nitro UI iOS app (com.t3tools.nitrotrial) to TestFlight
 # on pushes to main that affect apps/mobile-nitro, and supports manual dispatch for
 # iOS TestFlight and/or Android release APK artifacts.
 on:

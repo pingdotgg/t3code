@@ -67,7 +67,7 @@ export interface AttachmentPickResult {
   readonly failedNames: string[];
 }
 
-/** UIKit behavior React Nitro alpha.17 does not expose: sheets, keyboard dismissal, scroll edge effects. */
+/** UIKit behavior Nitro UI does not expose directly: sheets, keyboard dismissal, scroll edge effects. */
 @iOS({ language: "swift", implementation: { className: "HybridT3UIKit" } })
 @Android({ language: "kotlin", implementation: { className: "HybridT3UIKit" } })
 export declare class T3UIKit extends HybridObject {
@@ -247,7 +247,7 @@ export declare class T3UIKit extends HybridObject {
 
   /**
    * Selects UTF-16 offsets `start`..`end` in the focused text input (a caret when equal).
-   * React Nitro's TextInput keeps its selection across `setText`, so an insertion moves it here.
+   * Nitro UI's TextInput keeps its selection across `setText`, so an insertion moves it here.
    */
   setFocusedTextSelection(start: number, end: number): void;
 
