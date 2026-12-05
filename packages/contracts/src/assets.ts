@@ -26,7 +26,11 @@ export const NativeAppIconReference = Schema.Union([
 ]);
 export type NativeAppIconReference = typeof NativeAppIconReference.Type;
 
+export const DESKTOP_WALLPAPER_MAX_BYTES = 16 * 1024 * 1024;
+export const DESKTOP_WALLPAPER_MAX_PIXELS = 40_000_000;
+
 export const AssetResource = Schema.Union([
+  Schema.TaggedStruct("desktop-wallpaper", {}),
   Schema.TaggedStruct("workspace-file", {
     threadId: ThreadId,
     path: TrimmedNonEmptyString.check(Schema.isMaxLength(ASSET_PATH_MAX_LENGTH)),
@@ -79,6 +83,16 @@ export const AssetResource = Schema.Union([
   }),
 ]);
 export type AssetResource = typeof AssetResource.Type;
+
+export function assetRequiresFilesystemRead(resource: AssetResource): boolean {
+  return (
+    resource._tag === "desktop-wallpaper" ||
+    resource._tag === "workspace-file" ||
+    resource._tag === "media-file" ||
+    resource._tag === "draft-workspace-file" ||
+    (resource._tag === "native-app-icon" && resource.app._tag === "app-path")
+  );
+}
 
 export const AssetCreateUrlInput = Schema.Struct({
   resource: AssetResource,

@@ -101,6 +101,8 @@ export const HostResourcesSnapshot = Schema.Struct({
   /** Absent from older servers. */
   diskFreeBytes: Schema.optionalKey(Schema.NullOr(NonNegativeInt)),
   diskTotalBytes: Schema.optionalKey(Schema.NullOr(NonNegativeInt)),
+  /** Seconds since the machine booted. Absent from older servers. */
+  uptimeSeconds: Schema.optionalKey(NonNegativeInt),
 });
 export type HostResourcesSnapshot = typeof HostResourcesSnapshot.Type;
 

@@ -49,6 +49,14 @@ import { useSearchableSetting } from "./settingsSearch";
 import { ConnectDeviceApprovalSettings } from "./ConnectDeviceApprovalSettings";
 import { EnvironmentIconMenu } from "./EnvironmentIconPicker";
 import { FoldedSettingsSection } from "./FoldedSettingsSection";
+import {
+  clearEnvironmentListPreferences,
+  EnvironmentList,
+  EnvironmentListToolbar,
+  useEnvironmentListControls,
+} from "./EnvironmentList";
+import { useLocalStorage } from "~/hooks/useLocalStorage";
+import * as Schema from "effect/Schema";
 import { EnvironmentsMap } from "./EnvironmentsMap";
 import { LinkedEnvironmentsSettings } from "./LinkedEnvironmentsSettings";
 import { type AddEnvironmentPrefill, addEnvironmentPrefillAtom } from "~/state/linkedThreadView";
@@ -177,6 +185,8 @@ function LocalVersionStatusLabel() {
     </span>
   );
 }
+
+const environmentsViewSchema = Schema.Literals(["map", "list"]);
 
 /** Environments lists the machines this app connects to; access covers who may reach one of them. */
 export function ConnectionsSettings({ view }: { readonly view: "environments" | "access" }) {
@@ -386,8 +396,13 @@ function ConnectionsSettingsContent({
   };
   // The map is the page's main view where there is room; the list is its equivalent everywhere.
   const roomForMap = useMediaQuery("md");
-  const [pickedEnvironmentsView, setPickedEnvironmentsView] = useState<"map" | "list" | null>(null);
-  const environmentsView = roomForMap ? (pickedEnvironmentsView ?? "map") : "list";
+  const [pickedEnvironmentsView, setPickedEnvironmentsView] = useLocalStorage(
+    "t3code:environments:view",
+    "map",
+    environmentsViewSchema,
+  );
+  const environmentsView = roomForMap ? pickedEnvironmentsView : "list";
+  const listControls = useEnvironmentListControls();
   const [removingSavedEnvironmentId, setRemovingSavedEnvironmentId] =
     useState<EnvironmentId | null>(null);
   const [isUpdatingDesktopServerExposure, setIsUpdatingDesktopServerExposure] = useState(false);
@@ -753,6 +768,7 @@ function ConnectionsSettingsContent({
     setRemovingSavedEnvironmentId(environmentId);
     setSavedBackendError(null);
     const result = await removeEnvironment(environmentId);
+    if (result._tag === "Success") clearEnvironmentListPreferences(environmentId);
     setRemovingSavedEnvironmentId(null);
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
       const error = squashAtomCommandFailure(result);
@@ -1799,7 +1815,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
   if (showsAccess) return <SettingsPageContainer>{primarySettings}</SettingsPageContainer>;
 
   return (
-    <SettingsPageContainer>
+    <SettingsPageContainer width={environmentsView === "list" ? "expanded" : "readable"}>
       {desktopBridge ? (
         <SettingsSection id="this-app" title={gt`This app`}>
           <LocalEnvironmentSetting />
@@ -1829,6 +1845,9 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
         }
         headerAction={
           <div className="flex items-center gap-1">
+            {environmentsView === "list" ? (
+              <EnvironmentListToolbar controls={listControls} />
+            ) : null}
             {savedServerUpdateTargets.length > 0 ? (
               <ServerUpdatesAction targets={savedServerUpdateTargets} variant="ghost-muted" />
             ) : null}
@@ -1875,16 +1894,14 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
           />
         ) : (
           <>
-            {listedEnvironments.map((environment) => (
-              <SavedBackendListRow
-                key={environment.environmentId}
-                environment={environment}
-                removingEnvironmentId={removingSavedEnvironmentId}
-                onSetEnabled={handleSetSavedBackendEnabled}
-                onRemove={handleRemoveSavedBackend}
-                onAddRoute={openAddRoute}
-              />
-            ))}
+            <EnvironmentList
+              environments={environments}
+              controls={listControls}
+              removingEnvironmentId={removingSavedEnvironmentId}
+              onSetEnabled={handleSetSavedBackendEnabled}
+              onRemove={handleRemoveSavedBackend}
+              onAddRoute={openAddRoute}
+            />
             <CloudRemoteEnvironmentRows
               primaryEnvironmentId={primaryEnvironmentId}
               savedEnvironments={savedEnvironments}

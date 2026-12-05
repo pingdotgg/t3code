@@ -8,7 +8,7 @@ import {
   RouteIcon,
 } from "lucide-react";
 import { useAtomValue } from "@effect/atom-react";
-import { useEffect, useEffectEvent, useState } from "react";
+import { type ComponentProps, type ReactNode, useEffect, useEffectEvent, useState } from "react";
 import {
   AuthRelayWriteScope,
   type EnvironmentId,
@@ -80,7 +80,14 @@ import {
 import { CloudEnvironmentConnectRows } from "../cloud/CloudEnvironmentConnectList";
 import { useT3ConnectAuthPrompt } from "../clerk/useT3ConnectAuthPrompt";
 
-type SavedBackendListRowProps = {
+type SavedRowProps = ComponentProps<typeof EnvironmentRow>;
+type SavedRowRenderer = { renderRow?: ((props: SavedRowProps) => ReactNode) | undefined };
+
+function SavedRow({ renderRow, ...row }: SavedRowProps & SavedRowRenderer) {
+  return renderRow ? renderRow(row) : <EnvironmentRow {...row} />;
+}
+
+export type SavedBackendListRowProps = SavedRowRenderer & {
   environment: EnvironmentPresentation;
   removingEnvironmentId: EnvironmentId | null;
   onSetEnabled: (environmentId: EnvironmentId, enabled: boolean) => void;
@@ -164,6 +171,7 @@ export function SavedBackendListRow({
   onRemove,
   onAddRoute,
   initialRoutesOpen = false,
+  renderRow,
 }: SavedBackendListRowProps) {
   const messages = useMessages();
   const gt = useGT();
@@ -271,7 +279,8 @@ export function SavedBackendListRow({
   }`;
 
   return (
-    <EnvironmentRow
+    <SavedRow
+      renderRow={renderRow}
       kind={machineKind}
       label={environment.label}
       dimmed={!enabled}
@@ -491,7 +500,7 @@ export function SavedBackendListRow({
         environmentId={environmentId}
         label={environment.label}
       />
-    </EnvironmentRow>
+    </SavedRow>
   );
 }
 
