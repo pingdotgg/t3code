@@ -6,6 +6,7 @@ import {
 } from "@t3tools/contracts";
 import { CHATGPT_USAGE_URL } from "@t3tools/shared/usageLimits";
 import { describe, expect, it } from "vite-plus/test";
+import { page } from "vite-plus/test/browser";
 
 import "~/index.css";
 
@@ -102,4 +103,47 @@ describe("UsageLimitsPooled next refill", () => {
     );
     await expect.element(screen.getByText(/^↻ \+\d+%$/)).not.toBeInTheDocument();
   });
+});
+
+it("identifies a zero-cap account in both compact and wide monthly bars", async () => {
+  await page.viewport(1280, 900);
+  const weekly = { id: "weekly", label: "Weekly", kind: "weekly", usedPercent: 25 } as const;
+  const monthly = { id: "monthly", label: "Monthly", kind: "monthly", usedPercent: 10 } as const;
+  const providers = ["Alpha", "Bravo", "Charlie", "Delta", "Echo"].map((name): ServerProvider => {
+    return {
+      ...managedChatGpt(name, name),
+      driver: ProviderDriverKind.make("claudeAgent"),
+      usageLimits:
+        name === "Echo"
+          ? { checkedAt, windows: [weekly], zeroSpendCap: true }
+          : { checkedAt, windows: [weekly, monthly] },
+    };
+  });
+  const presentations = new Map([
+    [
+      EnvironmentId.make("desk"),
+      { entry: { target: { label: "Desk" } }, serverConfig: { providers } },
+    ],
+  ]);
+  const container = document.createElement("div");
+  container.style.width = "60rem";
+  await using screen = await render(
+    <UsageLimitsPooled presentations={presentations} now={Date.parse(checkedAt)} />,
+    { container },
+  );
+  const grid = screen
+    .getByText(/\$0 cap/)
+    .first()
+    .element()
+    .closest<HTMLElement>('[style*="grid-template-columns"]')!;
+  const cells = Array.from(grid.children) as HTMLElement[];
+  const tile = cells.find((cell) => cell.style.gridColumn === "5" && cell.style.gridRow === "1")!;
+  expect(tile.innerText.trim()).toBe("5");
+  const row = cells.find((cell) => cell.style.gridRow === "6")!;
+  expect(row).toBeVisible();
+  expect(row.innerText).toMatch(/5\s+Echo\s+\$0 cap/);
+
+  container.style.width = "80rem";
+  expect(tile.innerText).toMatch(/Echo\s+\$0 cap/);
+  expect(row).not.toBeVisible();
 });
