@@ -1486,17 +1486,36 @@ const decodeInboxPriorityMessage = Schema.decodeUnknownOption(
   ),
 );
 
-async function hasUnreadWakingInboxMessage(
+interface AntigravityPendingReplyBaseline {
+  readonly unreadMessageIds: ReadonlySet<string>;
+  readonly trailingSystemStepIndex: number | undefined;
+}
+
+function isWakingSystemStep(step: TranscriptStep | undefined): step is TranscriptStep {
+  if (step === undefined || step.type !== "SYSTEM_MESSAGE") return false;
+  return (
+    step.content === undefined ||
+    step.content.includes(`priority=${HIGH_PRIORITY_MESSAGE}`) ||
+    !step.content.includes(`priority=${LOW_PRIORITY_MESSAGE}`)
+  );
+}
+
+async function readUnreadWakingInboxIds(
   profileRoot: string,
   sessionId: string,
-): Promise<boolean> {
+  options?: {
+    readonly ignoredMessageIds?: ReadonlySet<string> | undefined;
+    readonly stopOnFirst?: boolean | undefined;
+  },
+): Promise<ReadonlySet<string>> {
+  const unread = new Set<string>();
   const directory = ["antigravity-acp", "brain", sessionId, ".system_generated", "messages"];
   const inbox = await antigravityManagedPath(profileRoot, directory, "directory");
-  if (inbox === undefined) return false;
+  if (inbox === undefined) return unread;
   const entries = await NodeFSP.readdir(inbox.path).catch(() => undefined);
-  if (entries === undefined) return false;
+  if (entries === undefined) return unread;
   const messageNames = entries.filter((name) => name.endsWith(".json") && name !== "read.json");
-  if (messageNames.length === 0 || messageNames.length > MAX_MESSAGE_FILES) return false;
+  if (messageNames.length === 0 || messageNames.length > MAX_MESSAGE_FILES) return unread;
   let readReceipts: Readonly<Record<string, boolean>> = {};
   if (entries.includes("read.json")) {
     const receiptFile = await antigravityManagedPath(
@@ -1504,16 +1523,16 @@ async function hasUnreadWakingInboxMessage(
       [...directory, "read.json"],
       "file",
     );
-    if (receiptFile === undefined || receiptFile.info.size > MAX_STEP_BYTES) return false;
+    if (receiptFile === undefined || receiptFile.info.size > MAX_STEP_BYTES) return unread;
     const rawReceipts = await NodeFSP.readFile(receiptFile.path, "utf8").catch(() => undefined);
-    if (rawReceipts === undefined) return false;
+    if (rawReceipts === undefined) return unread;
     const decodedReceipts = decodeReadReceipts(rawReceipts);
-    if (Option.isNone(decodedReceipts)) return false;
+    if (Option.isNone(decodedReceipts)) return unread;
     readReceipts = decodedReceipts.value;
   }
   for (const name of messageNames) {
     const fileId = name.slice(0, -5);
-    if (readReceipts[fileId] === true) continue;
+    if (readReceipts[fileId] === true || options?.ignoredMessageIds?.has(fileId)) continue;
     const file = await antigravityManagedPath(profileRoot, [...directory, name], "file");
     if (file === undefined || file.info.size > MAX_STEP_BYTES) continue;
     const raw = await NodeFSP.readFile(file.path, "utf8").catch(() => undefined);
@@ -1521,9 +1540,12 @@ async function hasUnreadWakingInboxMessage(
     const decoded = decodeInboxPriorityMessage(raw);
     if (Option.isNone(decoded)) continue;
     if (decoded.value.id !== undefined && readReceipts[decoded.value.id] === true) continue;
-    if (decoded.value.priority === HIGH_PRIORITY_MESSAGE) return true;
+    if (decoded.value.priority === HIGH_PRIORITY_MESSAGE) {
+      unread.add(fileId);
+      if (options?.stopOnFirst) return unread;
+    }
   }
-  return false;
+  return unread;
 }
 
 async function readLastTranscriptLine(
@@ -1620,25 +1642,55 @@ export const readAntigravityExecutedModel = Effect.fn("readAntigravityExecutedMo
   },
 );
 
+const readAntigravityPendingReplyBaseline = Effect.fn("readAntigravityPendingReplyBaseline")(
+  function* (input: { readonly profileDirectory: string; readonly sessionId: string }) {
+    const empty: AntigravityPendingReplyBaseline = {
+      unreadMessageIds: new Set(),
+      trailingSystemStepIndex: undefined,
+    };
+    if (!NATIVE_ID.test(input.sessionId)) return empty;
+    const read = async (): Promise<AntigravityPendingReplyBaseline> => {
+      const profileRoot = await antigravityProfileRoot(input.profileDirectory);
+      if (profileRoot === undefined) return empty;
+      const unreadMessageIds = await readUnreadWakingInboxIds(profileRoot, input.sessionId);
+      const lastStep = await readLastTranscriptLine(profileRoot, input.sessionId);
+      return {
+        unreadMessageIds,
+        trailingSystemStepIndex: isWakingSystemStep(lastStep) ? lastStep.step_index : undefined,
+      };
+    };
+    return yield* Effect.tryPromise({
+      try: read,
+      catch: (cause) => new AntigravityChildWorkReadError({ cause }),
+    }).pipe(Effect.orElseSucceed(() => empty));
+  },
+);
+
 /**
  * True when `agy` has a high-priority wake queued in the session's inbox or already dequeued as
  * the trailing `SYSTEM_MESSAGE` step in `transcript.jsonl` with no `PLANNER_RESPONSE` yet.
+ * Ignores orphaned messages and trailing steps already captured in `baseline`.
  * Fails closed when records are missing, linked, or unreadable.
  */
 export const readAntigravityPendingReply = Effect.fn("readAntigravityPendingReply")(
-  function* (input: { readonly profileDirectory: string; readonly sessionId: string }) {
+  function* (input: {
+    readonly profileDirectory: string;
+    readonly sessionId: string;
+    readonly baseline?: AntigravityPendingReplyBaseline | undefined;
+  }) {
     if (!NATIVE_ID.test(input.sessionId)) return false;
     const read = async (): Promise<boolean> => {
       const profileRoot = await antigravityProfileRoot(input.profileDirectory);
       if (profileRoot === undefined) return false;
-      if (await hasUnreadWakingInboxMessage(profileRoot, input.sessionId)) return true;
+      const unread = await readUnreadWakingInboxIds(profileRoot, input.sessionId, {
+        ignoredMessageIds: input.baseline?.unreadMessageIds,
+        stopOnFirst: true,
+      });
+      if (unread.size > 0) return true;
       const lastStep = await readLastTranscriptLine(profileRoot, input.sessionId);
-      if (lastStep === undefined || lastStep.type !== "SYSTEM_MESSAGE") return false;
-      return (
-        lastStep.content === undefined ||
-        lastStep.content.includes(`priority=${HIGH_PRIORITY_MESSAGE}`) ||
-        !lastStep.content.includes(`priority=${LOW_PRIORITY_MESSAGE}`)
-      );
+      if (!isWakingSystemStep(lastStep)) return false;
+      const baselineStepIndex = input.baseline?.trailingSystemStepIndex;
+      return baselineStepIndex === undefined || lastStep.step_index > baselineStepIndex;
     };
     return yield* Effect.tryPromise({
       try: read,
@@ -1646,6 +1698,39 @@ export const readAntigravityPendingReply = Effect.fn("readAntigravityPendingRepl
     }).pipe(Effect.orElseSucceed(() => false));
   },
 );
+
+export function createAntigravityPendingReplyWatch(profileDirectory: string) {
+  const baselines = new Map<string, AntigravityPendingReplyBaseline>();
+  return {
+    captureBaseline: Effect.fn("AntigravityPendingReplyWatch.captureBaseline")(function* (
+      sessionId: string,
+    ) {
+      const snapshot = yield* readAntigravityPendingReplyBaseline({
+        profileDirectory,
+        sessionId,
+      });
+      return () => {
+        const previous = baselines.get(sessionId);
+        const unreadMessageIds = new Set(previous?.unreadMessageIds);
+        for (const id of snapshot.unreadMessageIds) unreadMessageIds.add(id);
+        const trailingSystemStepIndex =
+          previous?.trailingSystemStepIndex === undefined
+            ? snapshot.trailingSystemStepIndex
+            : snapshot.trailingSystemStepIndex === undefined
+              ? previous.trailingSystemStepIndex
+              : Math.max(previous.trailingSystemStepIndex, snapshot.trailingSystemStepIndex);
+        if (unreadMessageIds.size === 0 && trailingSystemStepIndex === undefined) return;
+        baselines.set(sessionId, { unreadMessageIds, trailingSystemStepIndex });
+      };
+    }),
+    hasPendingReply: (sessionId: string) =>
+      readAntigravityPendingReply({
+        profileDirectory,
+        sessionId,
+        baseline: baselines.get(sessionId),
+      }),
+  };
+}
 
 /**
  * agy 1.5 children outlive their `invoke_subagent` call and the agent reports no end for them:
