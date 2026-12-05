@@ -3373,13 +3373,16 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
 
     yield* flushPersist(threadId, terminalId);
 
-    if (Option.isSome(session)) {
-      closedHistories.add(session.value.history);
-    }
-
     const removed = yield* modifyManagerState((state) => {
       closedSessionKeys.add(key);
-      if (!state.sessions.has(key)) {
+      const current = state.sessions.get(key);
+      if (current !== undefined) {
+        closedHistories.add(current.history);
+      }
+      if (Option.isSome(session)) {
+        closedHistories.add(session.value.history);
+      }
+      if (current === undefined) {
         return [false, state] as const;
       }
       const sessions = new Map(state.sessions);
