@@ -2318,6 +2318,9 @@ internal class MarkdownTextView(context: Context) : TextView(context) {
       setLinkTextColor(style.linkColor)
     }
     blockImages = segment.blockImages
+    // A view that already has a width lays the new text out at once, before it is measured again.
+    val known = width - paddingLeft - paddingRight
+    if (known > 0) for (image in blockImages) image.availablePx = known
     text = segment.text
   }
 
