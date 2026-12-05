@@ -210,10 +210,10 @@ async function writeExisting(
     if (!(await stillNamesFile(requestedPath, filePath, stat))) return false;
     const next = Buffer.from(keepsBom ? UTF8_BOM + input.contents : input.contents);
     await handle.writeFile(next);
-    if (stat.isFile() && stat.size > next.length) await handle.truncate(next.length);
+    if (stat.size > next.length) await handle.truncate(next.length);
     return true;
   }
-  if (!stat.isFile() || stat.size > PROJECT_READ_FILE_MAX_BYTES) return false;
+  if (stat.size > PROJECT_READ_FILE_MAX_BYTES) return false;
   const size = Number(stat.size);
   const bytes = await readBytes(handle, size + 1);
   if (bytes.length !== size || bytes.includes(0)) return false;
@@ -799,18 +799,14 @@ export const make = Effect.gen(function* () {
     }
 
     const requestedPath = path.resolve(input.cwd, input.relativePath);
-    // Hard links share bytes but have different real paths. Lock the opened file
-    // before checking its contents or truncating it. Writing in place preserves
-    // links, ACLs and extended attributes.
-    const access = conditional
-      ? NodeFS.constants.O_RDWR | (NodeFS.constants.O_NONBLOCK ?? 0)
-      : NodeFS.constants.O_WRONLY;
+    // A write-only open of a FIFO waits for a reader before we can check the file type.
+    const flags =
+      (conditional ? NodeFS.constants.O_RDWR : NodeFS.constants.O_WRONLY) |
+      (NodeFS.constants.O_NONBLOCK ?? 0) |
+      (NodeFS.constants.O_NOFOLLOW ?? 0);
     const saved = yield* Effect.acquireUseRelease(
       Effect.tryPromise({
-        try: () =>
-          NodeFSP.open(realTargetPath, access | (NodeFS.constants.O_NOFOLLOW ?? 0)).catch(
-            changedPathAsNull,
-          ),
+        try: () => NodeFSP.open(realTargetPath, flags).catch(changedPathAsNull),
         catch: writeError,
       }),
       // Keep the lease wait interruptible. Once a write starts, hold the lease
@@ -821,6 +817,17 @@ export const make = Effect.gen(function* () {
           try: () => handle.stat({ bigint: true }),
           catch: writeError,
         });
+        if (!stat.isFile()) {
+          if (conditional) return false;
+          return yield* new WorkspacePathNotFileError({
+            workspaceRoot: input.cwd,
+            relativePath: input.relativePath,
+            resolvedPath: realTargetPath,
+          });
+        }
+        // Hard links share bytes but have different real paths. Lock the opened
+        // file before checking its contents. Writing in place preserves links,
+        // ACLs and extended attributes.
         return yield* withWorkspaceLease(
           `file:${stat.dev}:${stat.ino}`,
           Effect.tryPromise({
