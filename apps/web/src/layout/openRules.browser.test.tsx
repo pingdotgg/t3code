@@ -17,7 +17,7 @@ import {
 } from "./layoutModel";
 import { setLayoutStripViewportWidth, useLayoutStore } from "./layoutStore";
 import { followLayoutCompanions, toggleThreadSidePaneFill } from "./openRules";
-import { requestLayoutSurfacePlacement, useLayoutSurfaceSync } from "./surfaceSync";
+import { openLayoutSurfaceAt, useLayoutSurfaceSync } from "./surfaceSync";
 
 function SurfaceSync() {
   useLayoutSurfaceSync();
@@ -72,13 +72,15 @@ it.each(["terminal", "panel"] as const)(
     const chatTab = findLayoutTabByContent(useLayoutStore.getState().layout, chat)!;
     store.focusTab(chatTab.tab.id);
     await using _screen = await render(<SurfaceSync />);
-    requestLayoutSurfacePlacement(threadRef, {
-      kind: "column",
-      workspaceId: chatTab.workspace.id,
-      index: 1,
-    });
-    if (kind === "terminal") useTerminalUiStateStore.getState().setTerminalOpen(threadRef, true);
-    else useRightPanelStore.getState().open(threadRef, "files");
+    openLayoutSurfaceAt(
+      threadRef,
+      { kind: "column", workspaceId: chatTab.workspace.id, index: 1 },
+      () => {
+        if (kind === "terminal") {
+          useTerminalUiStateStore.getState().setTerminalOpen(threadRef, true);
+        } else useRightPanelStore.getState().open(threadRef, "files");
+      },
+    );
     store.focusTab(chatTab.tab.id);
     store.resizeColumnEdge(chatTab.column.id, 1, 1000);
     const widths = () =>
@@ -117,12 +119,11 @@ it("restores both resized columns when a sidebar open replaced the thread's ghos
   const chatTab = findLayoutTabByContent(useLayoutStore.getState().layout, chat)!;
   expect(isLayoutGhostTab(chatTab.tab)).toBe(true);
   await using _screen = await render(<SurfaceSync />);
-  requestLayoutSurfacePlacement(threadRef, {
-    kind: "column",
-    workspaceId: chatTab.workspace.id,
-    index: 1,
-  });
-  useRightPanelStore.getState().open(threadRef, "files");
+  openLayoutSurfaceAt(
+    threadRef,
+    { kind: "column", workspaceId: chatTab.workspace.id, index: 1 },
+    () => useRightPanelStore.getState().open(threadRef, "files"),
+  );
   store.focusTab(chatTab.tab.id);
   store.resizeColumnEdge(chatTab.column.id, 1, 1000);
   const widths = () => useLayoutStore.getState().layout.workspaces[0]!.columns.map((c) => c.width);
