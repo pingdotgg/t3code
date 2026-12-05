@@ -40,6 +40,7 @@ export const ingestMcpA2uiSurfaces = Effect.fn("McpA2uiResources.ingest")(functi
     readonly threadId: ThreadId;
     readonly server: string;
     readonly tool: string;
+    readonly callId: string;
     readonly result: unknown;
   },
 ) {
@@ -49,7 +50,7 @@ export const ingestMcpA2uiSurfaces = Effect.fn("McpA2uiResources.ingest")(functi
     .apply({
       threadId: input.threadId,
       messages,
-      origin: { type: "mcp", server: input.server, tool: input.tool },
+      origin: { type: "mcp", server: input.server, tool: input.tool, callId: input.callId },
     })
     .pipe(
       Effect.map(({ references }) => (references.length === 0 ? undefined : references)),

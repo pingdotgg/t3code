@@ -3,7 +3,7 @@ import * as Schema from "effect/Schema";
 /**
  * The A2UI regex dialect: a portable subset of ECMAScript `u`-mode patterns plus a static check
  * that rejects patterns prone to catastrophic backtracking. A pattern that passes compiles to a
- * native `RegExp` with the `u` flag, whose semantics are exactly the dialect's.
+ * linear-time NFA with the dialect's ECMAScript `u`-mode semantics.
  */
 
 const A2UI_REGEX_MAX_PATTERN_LENGTH = 256;
@@ -13,8 +13,8 @@ type Ranges = ReadonlyArray<readonly [number, number]>;
 
 type Node =
   | { readonly type: "chars"; readonly set: Ranges }
-  | { readonly type: "assert" }
-  | { readonly type: "look"; readonly alt: Alternation }
+  | { readonly type: "assert"; readonly kind: "^" | "$" | "b" | "B" }
+  | { readonly type: "look"; readonly negate: boolean; readonly alt: Alternation }
   | { readonly type: "group"; readonly alt: Alternation }
   | { readonly type: "repeat"; readonly node: Node; readonly min: number; readonly max: number };
 
@@ -134,11 +134,12 @@ class Parser {
     const char = this.peek();
     if (char === "^" || char === "$") {
       this.index++;
-      return this.noQuantifier({ type: "assert" });
+      return this.noQuantifier({ type: "assert", kind: char });
     }
-    if (char === "\\" && (this.peek(1) === "b" || this.peek(1) === "B")) {
+    const boundary = this.peek(1);
+    if (char === "\\" && (boundary === "b" || boundary === "B")) {
       this.index += 2;
-      return this.noQuantifier({ type: "assert" });
+      return this.noQuantifier({ type: "assert", kind: boundary });
     }
     if (char === "(" && this.peek(1) === "?") {
       const kind = this.peek(2);
@@ -146,7 +147,7 @@ class Parser {
         this.index += 3;
         const alt = this.disjunction();
         this.expect(")");
-        return this.noQuantifier({ type: "look", alt });
+        return this.noQuantifier({ type: "look", negate: kind === "!", alt });
       }
       if (kind === "<") {
         this.fail(
@@ -403,21 +404,18 @@ function consumedSet(node: Node): Ranges {
   }
 }
 
-// The spec's rules only cover unbounded quantifiers, yet bounded ones backtrack just as badly
-// ((?:a?a?){30}b, (?:a|aa){1,40}). These rules treat every variable-length quantifier (max > min)
-// as the spec treats unbounded ones; a few safe patterns are refused and can be written unrolled.
-const isVariable = (node: Extract<Node, { type: "repeat" }>) => node.max > node.min;
-
-function containsVariable(node: Node): boolean {
+// The spec's static check. It rejects the patterns the spec names; matching itself is what keeps
+// any accepted pattern from hanging (see `compileProgram`).
+function containsUnbounded(node: Node): boolean {
   switch (node.type) {
     case "chars":
     case "assert":
       return false;
     case "look":
     case "group":
-      return node.alt.some((branch) => branch.some(containsVariable));
+      return node.alt.some((branch) => branch.some(containsUnbounded));
     case "repeat":
-      return isVariable(node) || containsVariable(node.node);
+      return node.max === Infinity || containsUnbounded(node.node);
   }
 }
 
@@ -430,29 +428,27 @@ function unwrap(node: Node): Node {
   return current;
 }
 
-function variableAtom(node: Node): Extract<Node, { type: "repeat" }> | undefined {
+function unboundedAtom(node: Node): Extract<Node, { type: "repeat" }> | undefined {
   const atom = unwrap(node);
-  return atom.type === "repeat" && isVariable(atom) ? atom : undefined;
+  return atom.type === "repeat" && atom.max === Infinity ? atom : undefined;
 }
 
 const unsafe = (message: string): never => {
-  throw new A2uiRegexError({
-    message: `${message} Write the pattern so each character has one way to match.`,
-  });
+  throw new A2uiRegexError({ message });
 };
 
 function checkSafety(alt: Alternation) {
   for (const branch of alt) {
     for (const node of branch) checkNode(node);
-    // Rule 4: overlapping variable atoms with only empty-matching items between them.
+    // Rule 4: overlapping unbounded atoms with only empty-matching items between them.
     for (let i = 0; i < branch.length; i++) {
-      const left = variableAtom(branch[i]!);
+      const left = unboundedAtom(branch[i]!);
       if (left === undefined) continue;
       for (let j = i + 1; j < branch.length; j++) {
-        const right = variableAtom(branch[j]!);
-        if (right !== undefined && overlaps(consumedSet(left), firstSet(right))) {
+        const right = unboundedAtom(branch[j]!);
+        if (right !== undefined && overlaps(consumedSet(left), consumedSet(right))) {
           unsafe(
-            "Two variable-length quantifiers over overlapping characters are adjacent (as in \\d+\\s*\\d+ or a?a?).",
+            "Two unbounded quantifiers over overlapping characters are adjacent (as in \\d+\\s*\\d+).",
           );
         }
         if (!nullable(branch[j]!)) break;
@@ -471,19 +467,17 @@ function checkNode(node: Node) {
       checkSafety(node.alt);
       return;
     case "repeat": {
-      if (node.max > 1 && containsVariable(node.node)) {
-        unsafe(
-          "A repeated group contains a variable-length quantifier (as in (a+)+ or (a{1,3}){2,5}).",
-        );
+      if (node.max > 1 && containsUnbounded(node.node)) {
+        unsafe("A repeated group contains an unbounded quantifier (as in (a+)+).");
       }
       const inner = unwrap(node.node);
-      if (node.max > 1 && inner.type === "group" && inner.alt.length > 1) {
+      if (node.max === Infinity && inner.type === "group" && inner.alt.length > 1) {
         const firsts = inner.alt.map((branch) => sequenceFirstSet(branch));
         for (let i = 0; i < firsts.length; i++) {
           for (let j = i + 1; j < firsts.length; j++) {
             if (overlaps(firsts[i]!, firsts[j]!)) {
               unsafe(
-                "A quantifier repeats alternatives that can start with the same character (as in (a|ab)*).",
+                "An unbounded quantifier repeats alternatives that can start with the same character (as in (a|ab)*).",
               );
             }
           }
@@ -495,25 +489,177 @@ function checkNode(node: Node) {
   }
 }
 
-/** Parses and safety-checks a pattern, then compiles it. Throws `A2uiRegexError` when rejected. */
-export function compileA2uiRegex(pattern: string): RegExp {
-  const chars = Array.from(pattern);
-  if (chars.length > A2UI_REGEX_MAX_PATTERN_LENGTH) {
-    throw new A2uiRegexError({
-      message: `Pattern is longer than ${A2UI_REGEX_MAX_PATTERN_LENGTH} code points.`,
-    });
-  }
-  checkSafety(new Parser(chars).parse());
-  try {
-    return new RegExp(pattern, "u");
-  } catch (cause) {
-    throw new A2uiRegexError({
-      message: cause instanceof Error ? cause.message : "Invalid pattern.",
-    });
-  }
+// A pattern is run as a Thompson NFA: time grows with value length times program size, never
+// exponentially, so no accepted pattern can hang a client. Counted quantifiers are unrolled, and
+// a program or a run past these bounds fails closed.
+const MAX_PROGRAM_STATES = 4_000;
+const MAX_MATCH_STEPS = 2_000_000;
+
+type State =
+  | { readonly type: "chars"; readonly set: Ranges; readonly out: number }
+  | { type: "split"; out: number; readonly out2: number }
+  | { readonly type: "assert"; readonly kind: "^" | "$" | "b" | "B"; readonly out: number }
+  | {
+      readonly type: "look";
+      readonly negate: boolean;
+      readonly start: number;
+      readonly out: number;
+    }
+  | { readonly type: "match" };
+
+interface Program {
+  readonly states: ReadonlyArray<State>;
+  readonly start: number;
 }
 
-const compiled = new Map<string, RegExp | A2uiRegexError>();
+function compileProgram(alt: Alternation): Program {
+  const states: State[] = [];
+  const push = (state: State) => {
+    if (states.length >= MAX_PROGRAM_STATES)
+      unsafe("The pattern is too large once its counts are expanded.");
+    states.push(state);
+    return states.length - 1;
+  };
+  const compileAlt = (branches: Alternation, next: number): number => {
+    const starts = branches.map((branch) => compileSeq(branch, next));
+    let start = starts.at(-1)!;
+    for (let i = starts.length - 2; i >= 0; i--)
+      start = push({ type: "split", out: starts[i]!, out2: start });
+    return start;
+  };
+  const compileSeq = (nodes: ReadonlyArray<Node>, next: number): number => {
+    let start = next;
+    for (let i = nodes.length - 1; i >= 0; i--) start = compileNode(nodes[i]!, start);
+    return start;
+  };
+  const compileNode = (node: Node, next: number): number => {
+    switch (node.type) {
+      case "chars":
+        return push({ type: "chars", set: node.set, out: next });
+      case "assert":
+        return push({ type: "assert", kind: node.kind, out: next });
+      case "look": {
+        const start = compileAlt(node.alt, push({ type: "match" }));
+        return push({ type: "look", negate: node.negate, start, out: next });
+      }
+      case "group":
+        return compileAlt(node.alt, next);
+      case "repeat": {
+        let start = next;
+        if (node.max === Infinity) {
+          const loop = push({ type: "split", out: -1, out2: next });
+          (states[loop] as Extract<State, { type: "split" }>).out = compileNode(node.node, loop);
+          start = loop;
+        } else {
+          for (let i = node.min; i < node.max; i++) {
+            start = push({ type: "split", out: compileNode(node.node, start), out2: next });
+          }
+        }
+        for (let i = 0; i < node.min; i++) start = compileNode(node.node, start);
+        return start;
+      }
+    }
+  };
+  return { states, start: compileAlt(alt, push({ type: "match" })) };
+}
+
+const inSet = (set: Ranges, code: number) => set.some(([lo, hi]) => code >= lo && code <= hi);
+const isWord = (code: number | undefined) => code !== undefined && inSet(WORD, code);
+
+function runProgram(program: Program, codes: ReadonlyArray<number>): boolean {
+  let steps = 0;
+  const looks = new Map<string, boolean>();
+  const spend = () => {
+    if (++steps > MAX_MATCH_STEPS) unsafe("The pattern is too costly to check against this value.");
+  };
+  /** Whether the program matches from `from`, anywhere after it when `search`. */
+  const run = (start: number, from: number, search: boolean): boolean => {
+    let current: number[] = [];
+    let seen = new Set<number>();
+    const add = (list: number[], seenAt: Set<number>, state: number, pos: number): boolean => {
+      const stack = [state];
+      while (stack.length > 0) {
+        const index = stack.pop()!;
+        if (seenAt.has(index)) continue;
+        seenAt.add(index);
+        spend();
+        const node = program.states[index]!;
+        switch (node.type) {
+          case "match":
+            return true;
+          case "chars":
+            list.push(index);
+            break;
+          case "split":
+            stack.push(node.out2, node.out);
+            break;
+          case "assert": {
+            const ok =
+              node.kind === "^"
+                ? pos === 0
+                : node.kind === "$"
+                  ? pos === codes.length
+                  : (isWord(codes[pos - 1]) !== isWord(codes[pos])) === (node.kind === "b");
+            if (ok) stack.push(node.out);
+            break;
+          }
+          case "look": {
+            const key = `${node.start}:${pos}`;
+            let found = looks.get(key);
+            if (found === undefined) {
+              found = run(node.start, pos, false);
+              looks.set(key, found);
+            }
+            if (found !== node.negate) stack.push(node.out);
+            break;
+          }
+        }
+      }
+      return false;
+    };
+    for (let pos = from; pos <= codes.length; pos++) {
+      if ((search || pos === from) && add(current, seen, start, pos)) return true;
+      if (pos === codes.length) break;
+      const next: number[] = [];
+      const nextSeen = new Set<number>();
+      for (const index of current) {
+        const node = program.states[index] as Extract<State, { type: "chars" }>;
+        spend();
+        if (inSet(node.set, codes[pos]!) && add(next, nextSeen, node.out, pos + 1)) return true;
+      }
+      current = next;
+      seen = nextSeen;
+      if (!search && current.length === 0) return false;
+    }
+    return false;
+  };
+  return run(program.start, 0, true);
+}
+
+export interface A2uiRegex {
+  /** Search semantics: true when the pattern matches anywhere in the value. */
+  readonly test: (value: string) => boolean;
+}
+
+/** Parses and safety-checks a pattern, then compiles it. Throws `A2uiRegexError` when rejected. */
+export function compileA2uiRegex(pattern: string): A2uiRegex {
+  const chars = Array.from(pattern);
+  if (chars.length > A2UI_REGEX_MAX_PATTERN_LENGTH) {
+    unsafe(`Pattern is longer than ${A2UI_REGEX_MAX_PATTERN_LENGTH} code points.`);
+  }
+  const alt = new Parser(chars).parse();
+  checkSafety(alt);
+  const program = compileProgram(alt);
+  return {
+    test: (value) =>
+      runProgram(
+        program,
+        Array.from(value, (char) => char.codePointAt(0)!),
+      ),
+  };
+}
+
+const compiled = new Map<string, A2uiRegex | A2uiRegexError>();
 const MAX_CACHED_PATTERNS = 256;
 
 /** Search semantics: valid when the pattern matches anywhere. Long values never match. */

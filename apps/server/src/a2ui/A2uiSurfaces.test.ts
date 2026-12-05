@@ -90,7 +90,8 @@ layer("A2uiSurfaces", (it) => {
       assert.strictEqual(second.outcome, "already_submitted");
       const submitted = yield* surfaces.get(threadId, "once");
       assert.strictEqual(submitted?.status, "submitted");
-      assert.deepEqual(submitted?.dataModel, { name: "Ada" });
+      assert.deepEqual(submitted?.submission?.dataModel, { name: "Ada" });
+      assert.deepEqual(submitted?.dataModel, { name: "" });
 
       yield* surfaces.apply({
         threadId,
@@ -210,6 +211,7 @@ layer("McpA2uiResources", (it) => {
         threadId,
         server: "recipes",
         tool: "get_recipe",
+        callId: "call-1",
         result,
       });
       assert.deepEqual(references, [
@@ -221,34 +223,28 @@ layer("McpA2uiResources", (it) => {
           mcp: { server: "recipes", tool: "get_recipe" },
         },
       ]);
-      // A re-emitted call keeps the surface; a new payload from the server replaces it.
+      // A re-emitted call keeps the surface; a new call from the server replaces it.
       const again = yield* ingestMcpA2uiSurfaces(surfaces, {
         threadId,
         server: "recipes",
         tool: "get_recipe",
+        callId: "call-1",
         result,
       });
       assert.strictEqual(again?.[0]?.generation, 0);
-      const changed = form("recipe");
-      changed[0]!.createSurface.dataModel = { name: "Grace" };
       const replaced = yield* ingestMcpA2uiSurfaces(surfaces, {
         threadId,
         server: "recipes",
         tool: "get_recipe",
-        result: {
-          content: [
-            {
-              type: "resource",
-              resource: { mimeType: "application/a2ui+json", text: JSON.stringify(changed) },
-            },
-          ],
-        },
+        callId: "call-2",
+        result,
       });
       assert.strictEqual(replaced?.[0]?.generation, 1);
       const invalid = yield* ingestMcpA2uiSurfaces(surfaces, {
         threadId,
         server: "recipes",
         tool: "get_recipe",
+        callId: "call-3",
         result: {
           content: [
             { type: "resource", resource: { mimeType: "application/a2ui+json", text: "[{}]" } },

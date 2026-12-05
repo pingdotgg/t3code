@@ -30,9 +30,9 @@ import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as Stream from "effect/Stream";
 
 import * as ServerSettings from "../serverSettings.ts";
-import * as Stream from "effect/Stream";
 
 // What an action may carry back: its resolved context plus the data model behind it.
 const MAX_ACTION_BYTES = 64 * 1024;
@@ -204,10 +204,6 @@ export function a2uiDeliveredActionText(delivered: A2uiDeliveredAction): string 
   return `${heading}${source}\n\n\`\`\`json\n${JSON.stringify(message, null, 2)}\n\`\`\``;
 }
 
-// States are plain JSON this module wrote, so their serializations compare them.
-const sameState = (left: A2uiSurfaceState | null, right: A2uiSurfaceState | null) =>
-  JSON.stringify(left) === JSON.stringify(right);
-
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const settings = yield* ServerSettings.ServerSettingsService;
@@ -332,7 +328,10 @@ const make = Effect.gen(function* () {
           if (
             replacedIds.has(surfaceId) &&
             before?.state != null &&
-            sameState(before.state, state)
+            input.origin.type === "mcp" &&
+            input.origin.callId !== undefined &&
+            before.origin.type === "mcp" &&
+            before.origin.callId === input.origin.callId
           ) {
             unchanged.add(surfaceId);
             entries.push({ surfaceId, surface: before });
@@ -436,7 +435,15 @@ const make = Effect.gen(function* () {
         waiter === undefined
           ? Effect.void
           : releaseWaiter(waiter).pipe(
-              Effect.andThen(exit._tag === "Failure" ? reopenUndelivered(waiter) : Effect.void),
+              Effect.andThen(
+                Effect.gen(function* () {
+                  // Only an answer this call took and could not return opens the surface again.
+                  if (exit._tag !== "Failure") return;
+                  if (Option.isSome(yield* Deferred.poll(waiter.deferred))) {
+                    yield* reopenUndelivered(waiter);
+                  }
+                }),
+              ),
             ),
     );
   });
@@ -518,10 +525,10 @@ const make = Effect.gen(function* () {
           const submitted: StoredSurface = {
             ...surface,
             status: "submitted",
-            // Every client then shows the values the user submitted.
-            state: { ...state, dataModel },
             submission: {
               action,
+              // Every client shows these on the locked surface; the agent's own data stays as sent.
+              dataModel,
               delivery,
               submittedAt: DateTime.formatIso(yield* DateTime.now),
             },

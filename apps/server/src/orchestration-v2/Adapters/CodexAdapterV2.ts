@@ -2258,8 +2258,6 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
 ) {
   const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
   const a2uiSurfaces = yield* Effect.serviceOption(A2uiSurfaces.A2uiSurfaces);
-  // A completed call can be emitted again; its surfaces are stored once.
-  const a2uiReferences = new Map<string, ReadonlyArray<A2uiSurfaceReference> | undefined>();
   // The elicitation handler shows T3 Code's own requests and passes on the person's answer to each.
   yield* mcpSessions.showsApprovalRequests(adapterOptions.instanceId);
   const gatewaySignInRequired = (threadId: ThreadId, server: string) =>
@@ -4902,23 +4900,14 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               item.error == null &&
               Option.isSome(a2uiSurfaces)
             ) {
-              const key = `${context.projectionThreadId}\u0000${item.id}`;
-              if (!a2uiReferences.has(key)) {
-                // Only a re-emitted recent call needs its answer; keep the map bounded.
-                if (a2uiReferences.size >= 256) {
-                  a2uiReferences.delete(a2uiReferences.keys().next().value!);
-                }
-                a2uiReferences.set(
-                  key,
-                  yield* ingestMcpA2uiSurfaces(a2uiSurfaces.value, {
-                    threadId: context.projectionThreadId,
-                    server: item.server,
-                    tool: item.tool,
-                    result: item.result,
-                  }),
-                );
-              }
-              references = a2uiReferences.get(key);
+              // A call emitted again carries its id, so its stored surface and answer stay.
+              references = yield* ingestMcpA2uiSurfaces(a2uiSurfaces.value, {
+                threadId: context.projectionThreadId,
+                server: item.server,
+                tool: item.tool,
+                callId: item.id,
+                result: item.result,
+              });
             }
             const projection =
               references === undefined

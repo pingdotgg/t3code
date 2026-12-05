@@ -79,9 +79,12 @@ export function a2uiDateInputType(component: A2uiComponent): "date" | "time" | "
 /** Local edits survive until the agent changes the surface, whose data then wins. */
 export function a2uiLocalModel(
   held: { readonly revision: number; readonly dataModel: A2uiDataModel } | null,
-  surface: Pick<A2uiSurfaceSnapshot, "revision" | "dataModel" | "status">,
+  surface: Pick<A2uiSurfaceSnapshot, "revision" | "dataModel" | "status" | "submission">,
 ): A2uiDataModel {
-  if (surface.status === "submitted" || held === null || held.revision !== surface.revision) {
+  if (surface.status === "submitted") {
+    return (surface.submission?.dataModel ?? surface.dataModel) as A2uiDataModel;
+  }
+  if (held === null || held.revision !== surface.revision) {
     return surface.dataModel as A2uiDataModel;
   }
   return held.dataModel;

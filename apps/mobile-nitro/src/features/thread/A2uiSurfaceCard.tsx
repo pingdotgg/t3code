@@ -50,7 +50,14 @@ export function A2uiSurfaceCard(props: {
       </Card>
     );
   }
-  const summary = summarizeA2uiSurface(surface);
+  const summary = summarizeA2uiSurface({
+    components: surface.components,
+    // A locked surface shows what the user submitted.
+    dataModel:
+      surface.status === "submitted"
+        ? (surface.submission?.dataModel ?? surface.dataModel)
+        : surface.dataModel,
+  });
   const answerable =
     surface.status === "open" &&
     !summary.hasInputs &&

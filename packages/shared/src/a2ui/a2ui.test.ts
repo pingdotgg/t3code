@@ -9,7 +9,7 @@ import {
   rootA2uiScope,
 } from "./expressions.ts";
 import type { A2uiSurfaceState } from "./protocol.ts";
-import { compileA2uiRegex } from "./regex.ts";
+import { compileA2uiRegex, testA2uiRegex } from "./regex.ts";
 import { applyA2uiMessages } from "./surface.ts";
 import { resolveA2uiChildren } from "./tree.ts";
 import { a2uiSurfacesFromToolItem } from "../toolOutput.ts";
@@ -124,24 +124,30 @@ describe("validateA2uiMessages", () => {
 });
 
 describe("compileA2uiRegex", () => {
-  it.each(["^[a-z]+@[a-z]+\\.com$", "^(?=.*\\d).{8,}$", "^v?\\d+\\.\\d+\\.\\d+(-[a-z0-9.]+)?$"])(
-    "accepts the safe pattern %s",
+  it.each([
+    "^[a-z]+@[a-z]+\\.com$",
+    "^(?=.*\\d).{8,}$",
+    "^(?:\\d{1,3}\\.){3}\\d{1,3}$",
+    "^v?\\d+\\.\\d+\\.\\d+(-[a-z0-9.]+)?$",
+  ])("accepts the safe pattern %s", (pattern) => {
+    expect(() => compileA2uiRegex(pattern)).not.toThrow();
+  });
+
+  it.each(["(a+)+$", "(a|ab)*c", "\\d+\\s*\\d+", "(\\w)\\1", "a".repeat(257)])(
+    "rejects the unsafe or out-of-dialect pattern %s",
     (pattern) => {
-      expect(() => compileA2uiRegex(pattern)).not.toThrow();
+      expect(() => compileA2uiRegex(pattern)).toThrow();
     },
   );
 
+  // A backtracking engine takes minutes on each of these; the NFA answers at once.
   it.each([
-    "(a+)+$",
-    "(a|ab)*c",
-    "\\d+\\s*\\d+",
-    // Bounded quantifiers backtrack too: each of these took seconds to minutes on short input.
-    "^(?:a?a?){30}b$",
-    "^(?:a|aa){1,40}$",
-    "(\\w)\\1",
-    "a".repeat(257),
-  ])("rejects the unsafe or out-of-dialect pattern %s", (pattern) => {
-    expect(() => compileA2uiRegex(pattern)).toThrow();
+    ["^(?:(?:a|\\w)c){30}$", `${"ac".repeat(30)}!`, false],
+    ["x(?:a*y?)(?:a*y?)(?:a*y?)z", `x${"a".repeat(4000)}`, false],
+    ["^(?:a*|b)(?:a*|b)(?:a*|b)(?:a*|b)$", `${"a".repeat(600)}!`, false],
+    ["^(?!admin)\\w+$", "user_1", true],
+  ] as const)("matches %s without backtracking", (pattern, value, matches) => {
+    expect(testA2uiRegex(pattern, value)).toBe(matches);
   });
 });
 

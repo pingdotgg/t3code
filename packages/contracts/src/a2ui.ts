@@ -13,7 +13,13 @@ export type A2uiSurfaceStatus = typeof A2uiSurfaceStatus.Type;
 export const A2uiSurfaceOrigin = Schema.Union([
   Schema.Struct({ type: Schema.Literal("t3") }),
   /** Embedded `application/a2ui+json` resources from another MCP server's tool result. */
-  Schema.Struct({ type: Schema.Literal("mcp"), server: Schema.String, tool: Schema.String }),
+  Schema.Struct({
+    type: Schema.Literal("mcp"),
+    server: Schema.String,
+    tool: Schema.String,
+    /** The provider's id for the call, so a call emitted again leaves its surface as it is. */
+    callId: Schema.optional(Schema.String),
+  }),
 ]);
 export type A2uiSurfaceOrigin = typeof A2uiSurfaceOrigin.Type;
 
@@ -36,6 +42,8 @@ export type A2uiActionPayload = typeof A2uiActionPayload.Type;
 
 export const A2uiSubmission = Schema.Struct({
   action: A2uiActionPayload,
+  /** The values the user submitted, which every client shows on the locked surface. */
+  dataModel: Schema.optional(A2uiJsonRecord),
   delivery: A2uiActionDelivery,
   submittedAt: IsoDateTime,
 });
