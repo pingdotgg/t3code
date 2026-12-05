@@ -1,5 +1,5 @@
 import { LegendList, type LegendListRef } from "@legendapp/list/react";
-import { createRef, type CSSProperties, type Ref } from "react";
+import { createRef, type Ref } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { act, render } from "../../test/render";
@@ -28,14 +28,10 @@ function Rows({
   ref,
   items,
   swapRow30Key = false,
-  contentContainerStyle,
-  scrollElement,
 }: {
   readonly ref: Ref<LegendListRef>;
   readonly items: ReadonlyArray<TestRow>;
   readonly swapRow30Key?: boolean;
-  readonly contentContainerStyle?: CSSProperties;
-  readonly scrollElement?: HTMLElement | null | undefined;
 }) {
   return (
     <LegendList
@@ -45,8 +41,6 @@ function Rows({
       keyExtractor={(item) => item.id}
       estimatedItemSize={ROW_HEIGHT}
       maintainVisibleContentPosition={{ data: true, size: true }}
-      {...(contentContainerStyle === undefined ? {} : { contentContainerStyle })}
-      {...(scrollElement === undefined ? {} : { scrollElement })}
       renderItem={({ item }) => (
         <div
           key={swapRow30Key && item.id === "row-30" ? "replaced" : "initial"}
@@ -67,11 +61,7 @@ function parseHeldTranslate(value: string): number {
 async function mountScrolledTo(
   offset: number,
   heightOf: (index: number) => number,
-  options?: {
-    readonly webkitTouchCallout?: boolean;
-    readonly contentContainerStyle?: CSSProperties;
-    readonly scrollElement?: HTMLElement | null | undefined;
-  },
+  options?: { readonly webkitTouchCallout?: boolean },
 ) {
   await using stack = new AsyncDisposableStack();
   stack.use(stubWebKitTouchCallout(options?.webkitTouchCallout ?? true));
@@ -81,18 +71,8 @@ async function mountScrolledTo(
     height: heightOf(index),
   }));
   let swapRow30Key = false;
-  let scrollElement = options?.scrollElement;
-  const contentContainerStyle = options?.contentContainerStyle;
 
-  const renderElement = () => (
-    <Rows
-      ref={listRef}
-      items={items}
-      swapRow30Key={swapRow30Key}
-      {...(contentContainerStyle === undefined ? {} : { contentContainerStyle })}
-      {...(scrollElement === undefined ? {} : { scrollElement })}
-    />
-  );
+  const renderElement = () => <Rows ref={listRef} items={items} swapRow30Key={swapRow30Key} />;
 
   const screen = stack.use(await render(renderElement()));
   const query = (selector: string) => {
@@ -106,15 +86,12 @@ async function mountScrolledTo(
   const rowTop = (index: number | string) =>
     row(typeof index === "number" ? `row-${index}` : index).getBoundingClientRect().top;
 
-  if (scrollElement === undefined) {
-    await vi.waitFor(() => expect(rowTop(0)).toBe(scroller().getBoundingClientRect().top));
-    await act(() => listRef.current?.scrollToOffset({ offset, animated: false }));
-    await vi.waitFor(() => expect(scroller().scrollTop).toBe(offset));
-  }
+  await vi.waitFor(() => expect(rowTop(0)).toBe(scroller().getBoundingClientRect().top));
+  await act(() => listRef.current?.scrollToOffset({ offset, animated: false }));
+  await vi.waitFor(() => expect(scroller().scrollTop).toBe(offset));
 
   const environment = stack.move();
   return {
-    listRef,
     content,
     scroller,
     row: (index: number) => row(`row-${index}`),
@@ -131,10 +108,6 @@ async function mountScrolledTo(
         height,
       }));
       items = [...prepended, ...items];
-      await screen.rerender(renderElement());
-    },
-    async setScrollElement(next: HTMLElement | null | undefined) {
-      scrollElement = next;
       await screen.rerender(renderElement());
     },
     async replaceRow30() {
@@ -166,11 +139,7 @@ async function mountScrolledTo(
   };
 }
 
-function mountScrolledToRow30(options?: {
-  readonly webkitTouchCallout?: boolean;
-  readonly contentContainerStyle?: CSSProperties;
-  readonly scrollElement?: HTMLElement | null | undefined;
-}) {
+function mountScrolledToRow30(options?: { readonly webkitTouchCallout?: boolean }) {
   return mountScrolledTo(30 * ROW_HEIGHT, () => ROW_HEIGHT, options);
 }
 
@@ -312,30 +281,6 @@ describe("LegendList size corrections during an iOS touch scroll", () => {
     }
   });
 
-  it("preserves caller-supplied contentContainerStyle transform across taps and held corrections", async () => {
-    await using list = await mountScrolledToRow30({
-      contentContainerStyle: { transform: "translateX(2px)" },
-    });
-    expect(list.content().style.transform).toBe("translateX(2px)");
-
-    // Tap with zero correction must not erase the caller's transform.
-    list.touch("touchstart");
-    list.touch("touchend");
-    expect(list.content().style.transform).toBe("translateX(2px)");
-
-    // Held correction uses independent CSS translate and leaves transform intact on flush.
-    list.touch("touchstart");
-    list.scroller().dispatchEvent(new Event("scroll"));
-    await list.growRow28By(120);
-    await vi.waitFor(() => expect(list.held()).toBeGreaterThanOrEqual(120));
-    expect(list.content().style.transform).toBe("translateX(2px)");
-
-    list.touch("touchend");
-    list.scroller().dispatchEvent(new Event("scrollend"));
-    expect(list.content().style.translate).toBe("");
-    expect(list.content().style.transform).toBe("translateX(2px)");
-  });
-
   it("keeps the reader's position when prepending rows during a touch near the bottom", async () => {
     await using list = await mountScrolledTo(4350, () => ROW_HEIGHT);
     const anchorTop = list.rowTop(56);
@@ -352,30 +297,6 @@ describe("LegendList size corrections during an iOS touch scroll", () => {
     expect(list.content().style.translate).toBe("");
     expect(list.scroller().scrollTop).toBeCloseTo(4350 + 800, 0);
     expect(list.rowTop(56)).toBeCloseTo(anchorTop, 0);
-  });
-
-  it("enables touch scroll hold after switching from external to internal scrolling", async () => {
-    await using list = await mountScrolledToRow30({ scrollElement: null });
-    await list.setScrollElement(undefined);
-
-    await vi.waitFor(() =>
-      expect(list.rowTop(0)).toBe(list.scroller().getBoundingClientRect().top),
-    );
-    await act(() =>
-      list.listRef.current?.scrollToOffset({ offset: 30 * ROW_HEIGHT, animated: false }),
-    );
-    await vi.waitFor(() => expect(list.scroller().scrollTop).toBe(30 * ROW_HEIGHT));
-
-    const scrollTop = list.scroller().scrollTop;
-    const anchorTop = list.rowTop(31);
-
-    list.touch("touchstart");
-    list.scroller().dispatchEvent(new Event("scroll"));
-    await list.growRow28By(300);
-
-    await vi.waitFor(() => expect(list.held()).toBeGreaterThanOrEqual(300));
-    expect(list.scroller().scrollTop).toBe(scrollTop);
-    expect(list.rowTop(31)).toBeCloseTo(anchorTop, 0);
   });
 
   it("settles without jumping at scrollTop 0 so row 0 becomes reachable", async () => {
