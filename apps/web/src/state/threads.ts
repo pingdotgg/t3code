@@ -9,10 +9,16 @@ import {
   EMPTY_ENVIRONMENT_THREAD_STATE,
   type EnvironmentThreadState,
   createOlderSettledThreadAtoms,
+  createProjectRecentDelegatedAtoms,
   createThreadEnvironmentAtoms,
   createThreadFamilyAtoms,
 } from "@t3tools/client-runtime/state/threads";
-import type { EnvironmentId, OrchestrationV2ThreadShell, ThreadId } from "@t3tools/contracts";
+import type {
+  EnvironmentId,
+  OrchestrationV2ThreadShell,
+  ScopedThreadRef,
+  ThreadId,
+} from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
 
@@ -42,6 +48,35 @@ export const environmentThreadShells = createEnvironmentThreadShellAtoms({
   snapshotAtom: threadEnvironment.snapshotAtom,
   hiddenThreadTagsAtom: serverEnvironment.hiddenThreadTagsAtom,
 });
+const linkedParentIndexAtom = Atom.family((environmentId: EnvironmentId) =>
+  Atom.make((get) => {
+    if (!get(enabledIdsAtom).has(environmentId)) return new Set<ThreadId>();
+    const shell = AsyncResult.getOrElse(get(environmentShell.stateAtom(environmentId)), () => null);
+    return new Set(
+      shell === null
+        ? []
+        : Option.getOrElse(
+            Option.map(shell.snapshot, (snapshot) => snapshot.threads),
+            () => [],
+          )
+            .filter((thread) => thread.archivedAt === null)
+            .map((thread) => thread.id),
+    );
+  }),
+);
+const enabledIdsAtom = Atom.map(
+  environmentCatalog.catalogValueAtom,
+  (catalog) => new Set(enabledEnvironmentIds(catalog)),
+);
+// The base shell retains parents of remote tasks. Reading merged rows would depend on this query.
+const listedRecentParentAtom = ({ environmentId, threadId }: ScopedThreadRef) =>
+  Atom.map(linkedParentIndexAtom(environmentId), (ids) => ids.has(threadId));
+
+export const projectRecentDelegated = createProjectRecentDelegatedAtoms(
+  connectionAtomRuntime,
+  environmentShell.stateAtom,
+  listedRecentParentAtom,
+);
 export const childThreadApprovalsAtom = createChildThreadApprovalsAtom({
   childThreadInputsAtom: environmentThreadShells.childThreadInputsAtom,
   pendingRequestsAtom: environmentThreadDetails.pendingRequestsAtom,

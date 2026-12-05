@@ -78,5 +78,18 @@ test(
       new RegExp(otherNewer.threadId),
     );
     await app.screenshot("after-keyboard-reorder-and-reopen");
+
+    const source = (await row(newer).boundingBox())!;
+    await browser.mouse.move(source.x + source.width / 2, source.y + source.height / 2);
+    await browser.mouse.down();
+    await browser.mouse.move(source.x + source.width / 2, source.y + source.height / 2 + 10);
+    const settleTarget = browser.locator('[data-testid="sidebar-settled-placeholder"]');
+    await expect(settleTarget).toBeVisible();
+    const target = (await settleTarget.boundingBox())!;
+    await browser.mouse.move(target.x + target.width / 2, target.y + target.height / 2);
+    await app.screenshot("project-settle-drop-target");
+    await browser.mouse.up();
+    await expect(row(newer).getByRole("button", "Un-settle thread")).toBeVisible();
+    await expect(browser).toHaveURL(url);
   },
 );

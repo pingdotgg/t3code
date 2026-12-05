@@ -50,12 +50,13 @@ export function SidebarSectionPlaceholder(props: {
   label: string;
   showHint: boolean;
   isDropTarget: boolean;
+  inline?: boolean;
 }) {
   return (
     <SortableSidebarMarker
       marker={props.marker}
       data-testid={`sidebar-${props.marker}`}
-      className="relative mx-0.5 -mb-px h-0"
+      className={cn("relative mx-0.5 -mb-px", props.inline ? "h-9" : "h-0")}
       // Revealing on every drag scrolls the list out from under the pointer.
       revealOverflow={
         props.marker === "settled-placeholder" && props.showHint && props.isDropTarget

@@ -3334,6 +3334,88 @@ it.effect("SQL list older settled threads below a cursor", () =>
   }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect("recent delegated threads exclude listed parents before limiting each project", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const now = yield* DateTime.now;
+    const parent = (environment: string) => ({
+      environmentId: EnvironmentId.make(environment),
+      threadId: ThreadId.make("same-parent-id"),
+    });
+    const visible = parent("linked");
+    const absent = parent("unlisted");
+    const first = ProjectId.make("project:first");
+    const second = ProjectId.make("project:second");
+    const other = ProjectId.make("project:other");
+    const id = ThreadId.make;
+    const put = Effect.fn("test.seedRecentDelegatedThread")(function* (
+      name: string,
+      projectId: ProjectId,
+      delegatedFrom: ReturnType<typeof parent>,
+      age: number,
+      options: { readonly archived?: boolean; readonly snoozed?: boolean } = {},
+    ) {
+      const settledAt = DateTime.add(now, { seconds: -age });
+      yield* store.apply({
+        id: EventId.make(`test:recent-delegated:${name}`),
+        type: "thread.created",
+        threadId: id(name),
+        occurredAt: now,
+        payload: {
+          createdBy: "user",
+          creationSource: "web",
+          id: id(name),
+          projectId,
+          title: name,
+          providerInstanceId,
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+          activeProviderThreadId: null,
+          delegatedFrom: { ...delegatedFrom, title: "Parent" },
+          lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: id(name) },
+          forkedFrom: null,
+          createdAt: settledAt,
+          updatedAt: settledAt,
+          archivedAt: options.archived ? now : null,
+          settledOverride: "settled",
+          settledAt,
+          snoozedUntil: options.snoozed ? DateTime.add(now, { days: 1 }) : null,
+          lastVisitedAt: null,
+          deletedAt: null,
+        },
+      });
+    });
+    for (const name of ["nested-a", "nested-b", "nested-c", "nested-d"]) {
+      yield* put(name, first, visible, 2);
+    }
+    for (const name of ["standalone-d", "standalone-c", "standalone-b", "standalone-a"]) {
+      yield* put(name, first, absent, 3);
+    }
+    yield* put("other-project", second, absent, 3);
+    yield* put("outside-scope", other, parent("other-project"), 3);
+    yield* put("at-cut", first, parent("at-cut"), 1);
+    yield* put("archived", first, parent("archived"), 3, { archived: true });
+    yield* put("snoozed", first, parent("snoozed"), 3, { snoozed: true });
+
+    const query = {
+      before: DateTime.formatIso(DateTime.add(now, { seconds: -1 })),
+      projectIds: [first, second],
+    };
+    assert.deepEqual(yield* store.listRecentDelegatedParents(query), [visible, absent]);
+    assert.deepEqual(
+      yield* store.listRecentDelegatedThreadIds({ ...query, standaloneParents: [absent] }),
+      ["other-project", "standalone-a", "standalone-b", "standalone-c"].map((name) => id(name)),
+    );
+    assert.deepEqual(
+      yield* store.listRecentDelegatedThreadIds({ ...query, standaloneParents: [] }),
+      [],
+    );
+  }).pipe(Effect.provide(layerTest)),
+);
+
 // regression: #25806 pending request cards outlive the history window that drops their turn
 it.effect("SQL snapshot windows keep cards for requests still pending", () =>
   Effect.gen(function* () {

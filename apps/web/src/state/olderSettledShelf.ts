@@ -14,7 +14,7 @@ import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
 import { useEffect, useState } from "react";
 
 import { appAtomRegistry } from "../rpc/atomRegistry";
-import { olderSettledThreads, threadFamilies } from "./threads";
+import { olderSettledThreads, projectRecentDelegated, threadFamilies } from "./threads";
 
 const NO_PAGES: ReadonlyMap<EnvironmentId, number> = new Map();
 
@@ -80,6 +80,33 @@ export function useOlderSettledShelf(input: {
       }
     },
   };
+}
+
+export function useProjectRecentDelegatedThreads(
+  scopes: ReadonlyMap<EnvironmentId, ReadonlySet<ProjectId>>,
+) {
+  const keys = JSON.stringify(
+    Array.from(
+      scopes,
+      ([environmentId, projectIds]) =>
+        [environmentId, projectRecentDelegated.scopeKey(environmentId, [...projectIds])] as const,
+    ).sort(([left], [right]) => left.localeCompare(right)),
+  );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- mounts recent delegated rows into the thread family registry while the folder view is active
+  useEffect(() => {
+    const releases = (JSON.parse(keys) as ReadonlyArray<readonly [EnvironmentId, string]>).map(
+      ([environmentId, key]) =>
+        threadFamilies.mountRows(
+          appAtomRegistry,
+          environmentId,
+          `recent-delegated:${key}`,
+          projectRecentDelegated.rowsAtom(key),
+        ),
+    );
+    return () => {
+      for (const release of releases) release();
+    };
+  }, [keys]);
 }
 
 /** Reads the next pages while the shelf lists fewer rows than it shows. */

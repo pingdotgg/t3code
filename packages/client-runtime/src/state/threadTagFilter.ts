@@ -3,6 +3,7 @@ import {
   isListedThreadLineage,
   type OrchestrationV2ThreadShell,
   type ScopedThreadRef,
+  type ServerSettings,
   type ThreadId,
 } from "@t3tools/contracts";
 
@@ -21,6 +22,15 @@ export interface TagFilteredEnvironment {
 }
 
 export const NO_HIDDEN_THREADS: ReadonlySet<string> = new Set();
+
+export function getHiddenThreadTags(
+  settings: Pick<ServerSettings, "hideTaggedThreads" | "hiddenThreadTags"> | null | undefined,
+): ReadonlyArray<string> | null {
+  if (settings?.hideTaggedThreads !== true) return null;
+  // Tags are trimmed on write; hand-edited settings may still contain whitespace.
+  const tags = settings.hiddenThreadTags.map((tag) => tag.trim()).filter((tag) => tag !== "");
+  return tags.length > 0 ? tags : null;
+}
 
 /** The thread a subagent, side chat or delegated task takes its visibility from, if any. */
 export function visibilityParentKey(

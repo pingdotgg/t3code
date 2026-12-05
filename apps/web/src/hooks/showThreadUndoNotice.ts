@@ -62,9 +62,8 @@ export function threadUndoLabel(
 
 let announcedSummary: string | null = null;
 
-// A live region that mounts already filled is skipped by screen readers, and settling
-// usually moves focus to the next thread at the same moment, so the notice is announced
-// separately from the alert that shows it.
+// Screen readers can skip a live region that mounts already filled, so announce the
+// notice separately from the alert that shows it.
 function setNotice(notice: UndoNotice | null) {
   useThreadUndoNotice.setState({ notice });
   const summary = notice ? threadUndoNoticeSummary(notice) : null;

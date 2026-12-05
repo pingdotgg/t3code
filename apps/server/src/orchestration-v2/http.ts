@@ -84,10 +84,16 @@ export const layer = HttpApiBuilder.group(
       function* (options: {
         readonly omitIdleSubagents: boolean;
         readonly omitOlderSettled: boolean;
+        readonly keepRecentSettledByProject: boolean;
+        readonly projectRecentHiddenTags?: ReadonlyArray<string>;
       }) {
         const { snapshot } = yield* loadSubscriberShellSnapshot({
           sql,
-          listShellIndex: threadManagement.listActiveShellIndex(),
+          listShellIndex: threadManagement.listActiveShellIndex(
+            options.keepRecentSettledByProject
+              ? (options.projectRecentHiddenTags ?? [])
+              : undefined,
+          ),
           readThreads: (threadIds) =>
             threadManagement.readShellSnapshot({
               location: "active",
@@ -106,6 +112,8 @@ export const layer = HttpApiBuilder.group(
     const answerShellSnapshot = Effect.fn("http.orchestration.answerShellSnapshot")((query: {
       readonly omitIdleSubagents?: string;
       readonly omitOlderSettled?: string;
+      readonly keepRecentSettledByProject?: string;
+      readonly projectRecentHiddenTags?: ReadonlyArray<string>;
       readonly resumeFrom?: string;
     }) => {
       const resumeFrom = query.resumeFrom === undefined ? Number.NaN : Number(query.resumeFrom);
@@ -115,6 +123,10 @@ export const layer = HttpApiBuilder.group(
         loadSnapshot: loadShellSnapshot({
           omitIdleSubagents: query.omitIdleSubagents === "1",
           omitOlderSettled: query.omitOlderSettled === "1",
+          keepRecentSettledByProject: query.keepRecentSettledByProject === "1",
+          ...(query.projectRecentHiddenTags === undefined
+            ? {}
+            : { projectRecentHiddenTags: query.projectRecentHiddenTags }),
         }),
       });
     });
