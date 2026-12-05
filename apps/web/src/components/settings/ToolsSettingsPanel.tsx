@@ -30,11 +30,11 @@ import {
   AlertDialogTitle,
 } from "../ui/alert-dialog";
 import { Button } from "../ui/button";
-import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { Spinner } from "../ui/spinner";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { toastManager } from "../ui/toast";
+import { ManagedControl, ManagedNotice } from "../ManagedPolicy";
 import { useMcpServerDialog } from "./McpServerDialog";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
 import { useSettingsScope } from "./SettingsScopeContext";
@@ -101,17 +101,12 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
         title={gt`MCP servers`}
         headerAction={
           canManage ? (
-            <ManagedHint reason={addLockedReason}>
-              <Button
-                size="sm"
-                variant="outline"
-                disabled={!canEdit || addLockedReason !== undefined}
-                onClick={servers.add}
-              >
+            <ManagedControl reason={addLockedReason}>
+              <Button size="sm" variant="outline" disabled={!canEdit} onClick={servers.add}>
                 <PlusIcon aria-hidden />
                 <T>Add server</T>
               </Button>
-            </ManagedHint>
+            </ManagedControl>
           ) : null
         }
       >
@@ -347,20 +342,20 @@ function McpGatewayServerRow({
       {signInControl}
       {config === undefined ? null : (
         <Menu>
-          <ManagedHint reason={lockedReason}>
+          <ManagedControl reason={lockedReason}>
             <MenuTrigger
               render={
                 <Button
                   size="icon-sm"
                   variant="ghost"
-                  disabled={!canEdit || lockedReason !== undefined}
+                  disabled={!canEdit}
                   aria-label={gt`More for ${{ server: server.name }}`}
                 />
               }
             >
               <EllipsisIcon aria-hidden />
             </MenuTrigger>
-          </ManagedHint>
+          </ManagedControl>
           <MenuPopup align="end">
             <MenuItem onClick={() => onEdit(server.name, config)}>
               <T>Edit</T>
@@ -385,7 +380,16 @@ function McpGatewayServerRow({
           />
         }
         description={server.summary}
-        status={<McpGatewayServerStatus server={server} config={config} />}
+        status={
+          lockedReason === undefined ? (
+            <McpGatewayServerStatus server={server} config={config} />
+          ) : (
+            <div className="grid gap-1">
+              <McpGatewayServerStatus server={server} config={config} />
+              <ManagedNotice>{lockedReason}</ManagedNotice>
+            </div>
+          )
+        }
         control={control}
       />
       {dialog}
@@ -629,17 +633,17 @@ function AgentMcpServerRows({
         }
         control={
           added || server.transport === undefined ? null : (
-            <ManagedHint reason={addLockedReason}>
+            <ManagedControl reason={addLockedReason}>
               <Button
                 size="sm"
                 variant="outline"
                 aria-label={gt`Add ${{ server: server.name }} to T3 Code`}
-                disabled={!canAdd || addLockedReason !== undefined}
+                disabled={!canAdd}
                 onClick={() => onImport(server, suggestMcpServerName(server.name, names))}
               >
                 <T>Add to T3 Code</T>
               </Button>
-            </ManagedHint>
+            </ManagedControl>
           )
         }
         serverScoped
@@ -704,29 +708,5 @@ function AgentOption({ source }: { readonly source: AgentMcpServerSource | undef
       />
       {source.agent}
     </span>
-  );
-}
-
-/** A disabled button takes no pointer events, so the policy's reason sits on a wrapper. */
-function ManagedHint({
-  reason,
-  children,
-}: {
-  readonly reason: string | undefined;
-  readonly children: ReactNode;
-}) {
-  if (reason === undefined) return children;
-  return (
-    <SharedTooltipTrigger
-      render={
-        <span
-          tabIndex={0}
-          className="inline-flex rounded-md outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-        />
-      }
-      label={reason}
-    >
-      {children}
-    </SharedTooltipTrigger>
   );
 }
