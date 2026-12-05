@@ -513,6 +513,16 @@ it("lints an Astro component and runs knip when only it changed", () => {
   expect(calls.map(({ args }) => args)).toContainEqual(["run", "knip:check"]);
 });
 
+it("checks the i18n catalogs when a client catalog changed, as CI's Lint job does", () => {
+  using project = launcherFixture();
+  project.write("pnpm-workspace.yaml", "packages:\n  - apps/*\n  - packages/*\n");
+  project.write("apps/web/package.json", JSON.stringify({ name: "@t3tools/web" }));
+  project.write("apps/web/src/i18n/translations/de.json", "{}\n");
+  const result = project.run();
+  expect(result.status, result.stdout + result.stderr).toBe(0);
+  expect(project.calls().map(({ args }) => args)).toContainEqual(["run", "i18n:check"]);
+});
+
 it.each(["install", "lint"])("reports a failing %s step with its output", (step) => {
   using project = launcherFixture();
   project.write(project.source, "export const value = 2;\n");
