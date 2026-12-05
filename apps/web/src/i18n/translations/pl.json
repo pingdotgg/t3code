@@ -436,6 +436,18 @@
   "3b19d691f2c79ea8": [["names"], " zareagowali emoji rakiety"],
   "b54f5b24c2e54e66": [["names"], " zareagowali emoji oczu"],
   "282ea8ade30077e7": "Ty",
+  "f9365a94ba556723": [
+    [
+      "count",
+      "plural",
+      {
+        "few": [["label"], ", ", ["count"], " warstwy stosu przez #", ["number"]],
+        "many": [["label"], ", ", ["count"], " warstw stosu przez #", ["number"]],
+        "one": [["label"], ", ", ["count"], " warstwa stosu przez #", ["number"]],
+        "other": [["label"], ", ", ["count"], " warstw stosu przez #", ["number"]]
+      }
+    ]
+  ],
   "fdd298e5952bda51": "Odpowiedz na pytanie, aby edytować wiadomości w kolejce",
   "84207cfdd492fd97": "Kontekst, bez kodu",
   "79ffc779b271fe0b": [
@@ -476,6 +488,19 @@
   "a5d0450a81e31cfa": "Wklej sekret",
   "5b9acf8a434c232e": "Zapisane bezpiecznie i zachowane w prywatności",
   "383ec0d25615ca90": ["Użyj odwołania 1Password, na przykład ", ["example"], "."],
+  "6e0ac92f285866e9": ["Niedostępne na tym serwerze: ", ["hint"]],
+  "a033a865a7861bfe": ["Uwierzytelniono jako ", ["account"], " · ", ["detail"]],
+  "c0012a8eed24d513": ["Uwierzytelniono jako ", ["account"]],
+  "2dd1b3ac133792fd": ["Uwierzytelniono · ", ["detail"]],
+  "ba513bd51a61d626": "Uwierzytelniono",
+  "c00323370f90cbca": ["Dostępne. ", ["hint"]],
+  "42ea98e35c9634c1": ["Każdy host ", ["provider"], " jest wyłączony."],
+  "b614bcadc63db44f": [
+    "Brak uwierzytelnienia na tym serwerze. Zaloguj się narzędziem ",
+    ["tool"],
+    " na hoście serwera albo zapisz tutaj token."
+  ],
+  "98ab3de98919a4ea": ["Nie udało się zweryfikować ", ["provider"], ". ", ["detail"]],
   "449bdf8b5897d197": [
     [
       "count",
@@ -1939,6 +1964,78 @@
         "many": ["Próbowano ustawić motyw ", ["count"], " razy"],
         "one": ["Próbowano ustawić motyw ", ["count"], " raz"],
         "other": ["Próbowano ustawić motyw ", ["count"], " razy"]
+      }
+    ]
+  ],
+  "aef5df95b3f3c660": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Sprawdzono serwery MCP ", ["count"], " raz"],
+        "few": ["Sprawdzono serwery MCP ", ["count"], " razy"],
+        "many": ["Sprawdzono serwery MCP ", ["count"], " razy"],
+        "other": ["Sprawdzono serwery MCP ", ["count"], " razy"]
+      }
+    ]
+  ],
+  "888e374f90f72c5c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Próbowano sprawdzić serwery MCP ", ["count"], " raz"],
+        "few": ["Próbowano sprawdzić serwery MCP ", ["count"], " razy"],
+        "many": ["Próbowano sprawdzić serwery MCP ", ["count"], " razy"],
+        "other": ["Próbowano sprawdzić serwery MCP ", ["count"], " razy"]
+      }
+    ]
+  ],
+  "e9b9f9db57cc859f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Skonfigurowano ", ["count"], " serwer MCP"],
+        "few": ["Skonfigurowano ", ["count"], " serwery MCP"],
+        "many": ["Skonfigurowano ", ["count"], " serwerów MCP"],
+        "other": ["Skonfigurowano ", ["count"], " serwera MCP"]
+      }
+    ]
+  ],
+  "f80b4b6d124f8863": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Próbowano skonfigurować ", ["count"], " serwer MCP"],
+        "few": ["Próbowano skonfigurować ", ["count"], " serwery MCP"],
+        "many": ["Próbowano skonfigurować ", ["count"], " serwerów MCP"],
+        "other": ["Próbowano skonfigurować ", ["count"], " serwera MCP"]
+      }
+    ]
+  ],
+  "b4bd920198f2446f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Usunięto ", ["count"], " serwer MCP"],
+        "few": ["Usunięto ", ["count"], " serwery MCP"],
+        "many": ["Usunięto ", ["count"], " serwerów MCP"],
+        "other": ["Usunięto ", ["count"], " serwera MCP"]
+      }
+    ]
+  ],
+  "b9a1b086b2f18ed6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Próbowano usunąć ", ["count"], " serwer MCP"],
+        "few": ["Próbowano usunąć ", ["count"], " serwery MCP"],
+        "many": ["Próbowano usunąć ", ["count"], " serwerów MCP"],
+        "other": ["Próbowano usunąć ", ["count"], " serwera MCP"]
       }
     ]
   ],
@@ -4206,6 +4303,18 @@
   "b194c0c461e28712": ["Opinia wysłana do OpenAI.\n\nIdentyfikator wątku: `", ["feedbackId"], "`"],
   "a1dbcb6bfbe48af8": ["Nie udało się wysłać opinii do OpenAI.\n\n", ["errorMessage"]],
   "4f6f8b15315d1da7": "Wystąpił błąd.",
+  "7c3356f5c9b20257": "<1 min",
+  "be0b1613de92e6ea": [["count"], " min"],
+  "2623428ac6566efa": [["count"], " godz."],
+  "0494da6b334ce1dc": [["count"], " dni"],
+  "99176868269d7231": "Więcej",
+  "d45dc451f6f567a2": "Uporządkuj",
+  "768276567a03861e": "Dokończ",
+  "9d8419ae066f8832": "Zmień kolejność",
+  "a0e3354bdf2fe7d5": "Przypnij",
+  "08a29ac62ed7b44d": "Odepnij",
+  "912fa18b4e5bb780": "Cofnij dokończenie",
+  "1fd83569bffef27c": "Obudź",
   "0311ad49db915a1c": "Repozytoria",
   "ffb70d35dc17a8fa": "Wybierz repozytoria",
   "3b547051bce84063": "Brak repozytoriów",
@@ -4422,6 +4531,34 @@
   "db435cff553147fd": "Wykonywanie akcji kontroli wersji",
   "958ec4f90d68fdc9": "Akcja kontroli wersji nie powiodła się.",
   "826ca2fdfddfd546": ["Wykonywanie ", ["hook"], "..."],
+  "710b4429b8e77959": "Jesteś offline",
+  "73ae933280f91012": "Synchronizowanie wątków...",
+  "4b1d10bc052bf149": "Wczytywanie wątków...",
+  "b657e8b493467eb8": ["Łączenie ponownie z ", ["environment"]],
+  "d4efac8239be04b7": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Ponowne łączenie ", ["count"], " środowiska"],
+        "other": ["Ponowne łączenie ", ["count"], " środowisk"]
+      }
+    ]
+  ],
+  "db330a304b3c7a17": "Niepołączony",
+  "5bd53cc3c8ecec50": "Wczytywanie środowisk",
+  "06a6837ef2355d03": "Sprawdzanie zapisanych środowisk na tym urządzeniu.",
+  "476fd625ccf17b09": "Brak połączonych środowisk",
+  "e5739bec88e46560": "Dodaj środowisko, aby wczytać projekty i rozpocząć sesje kodowania.",
+  "b0a2aea74890dbd9": "Środowisko niedostępne",
+  "a1b1ad7638c27b05": "Zapisane środowisko jest offline. Sprawdź adres URL albo uruchom środowisko, a następnie spróbuj ponownie.",
+  "4232ec1946495fe2": "Wczytywanie wątków",
+  "45309e4e87cd56db": "Łączenie ze środowiskiem",
+  "552e6bb504844616": "Wczytywanie projektów i wątków z zapisanego środowiska.",
+  "78ae0b1006dcefe8": "Nie znaleziono projektów",
+  "f5fc4bc69775b43d": "Połączone środowisko nie zgłosiło żadnych projektów.",
+  "2451a27fb2dd15e8": "Nie ma jeszcze wątków",
+  "7c2012f984145017": "Utwórz zadanie, aby rozpocząć nową sesję kodowania w jednym z Twoich połączonych projektów.",
   "693b52d94887fcc3": "Dostęp do mikrofonu jest wymagany do wprowadzania głosowego. Zezwól na dostęp w ustawieniach przeglądarki lub systemu i spróbuj ponownie.",
   "32797e6594b78e39": "Transkrypcja głosowa jeszcze się kończy. Spróbuj ponownie za chwilę.",
   "e0296e22375fb2af": "Transkrypcja głosowa nie jest dostępna dla tego języka.",
@@ -5942,6 +6079,48 @@
       }
     ]
   ],
+  "51963f5d0bd9ccdf": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Wyświetlono serwery MCP",
+        "declined": "Odrzucono wyświetlanie serwerów MCP",
+        "failed": "Nie udało się wyświetlić serwerów MCP",
+        "inProgress": "Wyświetlanie serwerów MCP",
+        "other": "Wyświetlanie serwerów MCP",
+        "stopped": "Zatrzymano wyświetlanie serwerów MCP"
+      }
+    ]
+  ],
+  "e6cda34a73899236": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Skonfigurowano serwer MCP",
+        "declined": "Odrzucono konfigurowanie serwera MCP",
+        "failed": "Nie udało się skonfigurować serwera MCP",
+        "inProgress": "Konfigurowanie serwera MCP",
+        "other": "Konfigurowanie serwera MCP",
+        "stopped": "Zatrzymano konfigurowanie serwera MCP"
+      }
+    ]
+  ],
+  "5ab61492f25b40ff": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Usunięto serwer MCP",
+        "declined": "Odrzucono usuwanie serwera MCP",
+        "failed": "Nie udało się usunąć serwera MCP",
+        "inProgress": "Usuwanie serwera MCP",
+        "other": "Usuwanie serwera MCP",
+        "stopped": "Zatrzymano usuwanie serwera MCP"
+      }
+    ]
+  ],
   "18b653ce619754d2": [
     [
       "status",
@@ -6124,6 +6303,62 @@
       }
     ]
   ],
+  "946012c2d263ccd3": "Myślenie",
+  "e9425ec49c42b470": "Myśl",
+  "547f96861c267f10": "Odczytano plik",
+  "7e2c9d593ebbeb07": [["path"], " +", ["count"], " więcej"],
+  "571efb12978c1c17": ["Kontekst skompaktowany po ", ["age"], " bezczynności"],
+  "c2c58c0234355f79": "Subagent",
+  "812f4df4864ba0f4": "Polecenie",
+  "2f7cc468e7ae06d8": ["Zmieniono ", ["fileName"]],
+  "d4471bc42477dbff": "Przeszukano internet",
+  "9e804a6f336ca577": "Poproszono o zatwierdzenie",
+  "07f0df035a3cea89": "Poproszono o odpowiedź",
+  "8ddb4a77c3d05bb4": "Zapisano checkpoint",
+  "e2927f34730718d0": "Zażądano przerwania",
+  "bd4f319919f61b8c": "Uruchomienie przerwane",
+  "499d4cb718be8538": "Osiągnięto limit użycia",
+  "257edec5a125ff6e": "Błąd dostawcy",
+  "dd4c9171aa1932db": "Kontekst przekazany",
+  "93518930036bf744": "Wątek sforkowany",
+  "680804065f42e3a9": "Utworzono wątek",
+  "40a7e6fe2f6fce24": "Opinia dla zespołu T3",
+  "fd895c390f33d87d": "Przenieś ten wątek",
+  "804788512db53b4b": ["Podłącz ", ["target"]],
+  "3731506899160dae": "Wywołanie narzędzia",
+  "16f96e4020f1904a": "Proponowany plan",
+  "91fd96002f12aebc": "Plan zaktualizowany",
+  "dcd6d2153897f9d9": "Wiadomość użytkownika",
+  "f43267cdde770d6a": "Wiadomość asystenta",
+  "9e04b82c3fc2dbe5": [
+    [
+      "count",
+      "plural",
+      {
+        "few": [["count"], " zmienione pliki"],
+        "many": [["count"], " zmienionych plików"],
+        "one": [["count"], " zmieniony plik"],
+        "other": [["count"], " zmienionych plików"]
+      }
+    ]
+  ],
+  "1b8bff3c6b607a41": [["completed"], "/", ["total"], " ukończonych"],
+  "765df8cc0e8f9ddd": "Zmiana pliku",
+  "91c3bfc16eff1f65": "Przeszukiwanie plików",
+  "eb3d2650a8b6632a": "Wyszukiwanie w sieci",
+  "1f04bb13e0cc55da": "Narzędzie",
+  "58f82f7100dc158f": ["Zatrzymałeś po ", ["duration"]],
+  "78c7ab410041fdc3": "Zatrzymałeś tę odpowiedź",
+  "5adf4a9b90f2f182": ["Działał przez ", ["duration"]],
+  "29b81a372276b911": "Działał",
+  "dcfb78b72269e855": ["Kontynuował przez ", ["duration"]],
+  "01d648b9b0fedad7": "Kontynuował",
+  "5ede12d8455e7071": "Wcześniejsza praca",
+  "01a5a4203bb508e0": ["Uruchamianie ", ["program"]],
+  "d0afd5296ea5b685": ["Niepowodzenie ", ["program"]],
+  "fa8fc2599c4baea4": ["Odrzucono ", ["program"]],
+  "9381c8db61c7b0d4": ["Zatrzymano ", ["program"]],
+  "2916e741be39d31d": ["Uruchomiono ", ["program"]],
   "49b406b255637447": "Podgląd ograniczony do plików poniżej 50 MB.",
   "ad271893f311ae30": "To archiwum zawiera więcej niż 2048 wpisów.",
   "81cddad25a0e45f4": "Ścieżka w archiwum jest za długa do podglądu.",
@@ -6317,6 +6552,9 @@
   "4dd1e2dd1d52ded5": "Zaktualizuj preferencje środowiska",
   "ed540e076c53684e": "Przeczytaj motywy",
   "d2adc348f98c2ee6": "Ustaw motyw",
+  "97c5edf5963a188d": "Wyświetl serwery MCP",
+  "eb9a5eca00ab1289": "Skonfiguruj serwer MCP",
+  "8c543c73a3b7c3f5": "Usuń serwer MCP",
   "5d0073f8f89c6872": "Uruchom wątek projektu",
   "4409a4deca3eda41": "Wyświetl listę projektów",
   "f9e808763f69d497": "Przeczytaj projekt",
@@ -6352,7 +6590,6 @@
   "2decd7b55c7e3ff2": ["Przeszukano ", ["query"]],
   "e5019e8ccbb2fe6d": ["Przeszukano w ", ["target"]],
   "68a6002c522ab033": ["Odczytano plik +", ["count"], " więcej"],
-  "547f96861c267f10": "Odczytano plik",
   "27b24e3e8eaada60": ["Odczytano ", ["path"], " +", ["count"], " więcej"],
   "1eda8f0046341481": ["Odczytano ", ["path"]],
   "730cbd27813906fc": [
@@ -6578,8 +6815,6 @@
   "6e4e458bf87aab2f": "Wróć do dostawcy i spróbuj ponownie.",
   "6201064c845571c1": "Połącz się ponownie ze środowiskiem i spróbuj ponownie.",
   "973ddef4f49f2163": "Urządzenie",
-  "499d4cb718be8538": "Osiągnięto limit użycia",
-  "257edec5a125ff6e": "Błąd dostawcy",
   "8d7d4c2cb1e435e6": ["Ponawianie dostawcy (", ["progress"], ")"],
   "bbcaa620cee86923": [
     [
@@ -6623,18 +6858,13 @@
   "47f95f4de9ad6ad4": "Utworzono wątek",
   "087a8b438583ce99": "Myślenie",
   "506b8c7398c3eba8": "Polecenie",
-  "2f7cc468e7ae06d8": ["Zmieniono ", ["fileName"]],
   "3e46100a6e6ab6cf": "Zmiana pliku",
   "6e56a289346003a5": "Wyszukiwanie plików",
-  "d4471bc42477dbff": "Przeszukano internet",
   "c88c197f21703ff3": "Wyszukiwanie w internecie",
-  "8ddb4a77c3d05bb4": "Zapisano checkpoint",
   "35856b73c20c09cc": "Wywołanie narzędzia",
   "2f0365a92862cf13": "Narzędzie",
   "3eea9d71e49b0c3f": ["Zadania ", ["done"], "/", ["total"]],
-  "9e804a6f336ca577": "Poproszono o zatwierdzenie",
   "2f4fd2c1c3dd6a80": "Odpowiedziano na pytania",
-  "07f0df035a3cea89": "Poproszono o odpowiedź",
   "e3da1d6d6694b748": "Grupuj według repozytorium",
   "36831bc0db6942ef": "Grupuj według ścieżki repozytorium",
   "8d8e2265dc1a2795": "Zostaw osobno",
@@ -7120,6 +7350,7 @@
   "04c97ae61f290b83": "Czaty boczne uruchamiają się po pierwszej wiadomości.",
   "48b6684ebd5e0190": "Dostępne po skonfigurowaniu worktree wątku.",
   "f8abce94738017ae": "Nie udało się skompaktować kontekstu.",
+  "b5c3bd0f05b3cde3": "Czat nie jest teraz gotowy do przyjmowania danych wejściowych.",
   "a4207f6bc2774754": [
     [
       "count",
@@ -7173,7 +7404,6 @@
   "65c0e1f3e7dcdb5e": ["Klonuj ", ["source"], " ", ["hint"]],
   "7de91e99c8908488": "Otwórz Ustawienia -> Kontrola wersji i zgłoszenia, aby skonfigurować tego dostawcę.",
   "98192642bb3e48bc": "Źródła",
-  "b0a2aea74890dbd9": "Środowisko niedostępne",
   "caa7eab3d2b45bf3": [["environment"], " nie jest połączone."],
   "8f9283941fb0dbdb": "Wybrane środowisko nie jest połączone.",
   "5fc39e81d8249875": "Środowiska",
@@ -7322,6 +7552,19 @@
   "ba27d9c3929e12cb": "To działanie wymaga Twojego potwierdzenia.",
   "e74139c17fab1fa1": "Potwierdź",
   "4e1e3ca19a39d805": ["Nowe urządzenie zalogowało się do ", ["environmentLabel"]],
+  "eafabd7f251f7a5b": [
+    "Nowe urządzenie zalogowało się do ",
+    [
+      "count",
+      "plural",
+      {
+        "few": [["count"], " środowisk"],
+        "many": [["count"], " środowisk"],
+        "one": [["count"], " środowiska"],
+        "other": [["count"], " środowiska"]
+      }
+    ]
+  ],
   "2e884d1919abbaa9": [
     ["device"],
     " połączyło się przez ",
@@ -7396,7 +7639,6 @@
   "dd2bf8db8f44ab76": "Niezcommitowane",
   "bdad1a43dd00bd8f": "Zmiany",
   "47e42af053fd291e": ["Tura ", ["count"]],
-  "3731506899160dae": "Wywołanie narzędzia",
   "08ee131f304c3cfa": "Commit",
   "7a5d1c9379d91c1d": "Ostatnia tura",
   "44ef16f15cee8fc2": "Folder projektu",
@@ -8434,7 +8676,6 @@
   "90ed733a01d81862": ["Brak aktywnych wątków w ", ["project"]],
   "88ebc386a522f422": "Nie ma jeszcze wątków w tych projektach",
   "cbe7b2d6bc34a814": ["Nie ma jeszcze wątków w ", ["project"]],
-  "2451a27fb2dd15e8": "Nie ma jeszcze wątków",
   "9d9449dceadb1b2c": [
     [
       "count",
@@ -9619,7 +9860,6 @@
   "a00152beb1dfb9b0": "Nieobsługiwany typ obrazu",
   "945fc37af717d8d2": "Oryginalny plik nie jest już dostępny",
   "9b2c37550a7641c3": "Przesyłanie nie mogło się rozpocząć",
-  "db330a304b3c7a17": "Niepołączony",
   "387850e113c7c8fc": [["reason"]],
   "aa7388bbde62cd14": "Przesłanego załącznika nie udało się zweryfikować. Załącz plik ponownie.",
   "62fa1bcd43970758": "Przesłany załącznik wygasł. Usuń go i załącz ponownie.",
@@ -10576,7 +10816,6 @@
   "67a6525e1a64605e": "Multimedia w tej wiadomości",
   "49e543f73bb88d18": "Połącz ponownie z tym środowiskiem i otwórz multimedia ponownie.",
   "d6b607cda6d4b09c": "Środowisko zwróciło nieprawidłowy adres URL multimediów.",
-  "40a7e6fe2f6fce24": "Opinia dla zespołu T3",
   "4e0710d19dfc2e7e": "Wysłać ten raport zespołowi T3?",
   "87d0ae0723ba75d1": "To wszystko, co opuszcza Twój komputer. Nic nie zostanie wysłane, dopóki nie naciśniesz Wyślij.",
   "bf19826f81484328": "Dołącz rozmowę",
@@ -10626,7 +10865,6 @@
   "abd89e9eefedf11b": "Gotowe",
   "18d166056c1ab6ff": "Przestań udostępniać",
   "7a2d510eac9e4587": "Link gościa wygasł",
-  "fd895c390f33d87d": "Przenieś ten wątek",
   "a43197fc01c3931b": "Nie udało się przenieść wątku.",
   "f8aff030f772cdeb": "Komputer, na którym kontynuować",
   "95aa1ee493ef0d9d": "Odpytywanie powiązanych komputerów…",
@@ -10815,8 +11053,10 @@
     },
     " "
   ],
-  "03266c0790a8be16": ["Zalogowano do ", ["server"]],
   "247271111f0b1553": ["Zaloguj się do ", ["server"]],
+  "03266c0790a8be16": ["Zalogowano do ", ["server"]],
+  "f52e87345a345e4a": [["server"], " wymaga zalogowania w T3 Code"],
+  "40444c5493b45927": "Agent potrzebuje tego logowania, aby korzystać z serwera. Dokończysz je w przeglądarce.",
   "8aecbd38f1facf71": "Zatwierdź dostęp w przeglądarce. Następnie otworzy się strona, która może się nie wczytać: skopiuj adres tej strony i wklej go tutaj.",
   "2281dc87b05d4a4c": "Rozpoczynanie logowania…",
   "f91296e641fed934": "Otwórz stronę logowania",
@@ -10835,8 +11075,6 @@
   ],
   "9bbecec926c3b695": "Ponów",
   "de5331276861cb54": "Kopiuj wiadomość",
-  "e9425ec49c42b470": "Myśl",
-  "eb3d2650a8b6632a": "Wyszukiwanie w sieci",
   "4e61e6a74e395adc": [
     [
       "count",
@@ -10849,21 +11087,12 @@
       }
     ]
   ],
-  "946012c2d263ccd3": "Myślenie",
-  "01a5a4203bb508e0": ["Uruchamianie ", ["program"]],
-  "d0afd5296ea5b685": ["Niepowodzenie ", ["program"]],
-  "fa8fc2599c4baea4": ["Odrzucono ", ["program"]],
-  "9381c8db61c7b0d4": ["Zatrzymano ", ["program"]],
-  "2916e741be39d31d": ["Uruchomiono ", ["program"]],
   "bd3575f2b9426028": ["Zatrzymano po ", ["duration"]],
   "4a1f4888a3517bff": "Zatrzymano",
   "80682f5d5078ea5c": ["Niepowodzenie po ", ["duration"]],
   "e895c54fd56ae6b9": "Niepowodzenie",
   "b2fc50e9e105ccff": ["Limit po ", ["duration"]],
   "35645b95fc44cf36": "Limit",
-  "5adf4a9b90f2f182": ["Działał przez ", ["duration"]],
-  "29b81a372276b911": "Działał",
-  "571efb12978c1c17": ["Kontekst skompaktowany po ", ["age"], " bezczynności"],
   "42b5d2e261922d73": "Zastąpiona próba",
   "c2cd1abeed1da46d": "Kompaktowanie kontekstu",
   "0df3925729196cdf": "Oczekiwanie na subagentów",
@@ -10998,7 +11227,6 @@
   "c4c0a9a5a182aa6b": [["label"], ": Nie gotowe."],
   "c77fb2068a5a56ec": "Dostawcy",
   "3b205a1c17c06fbd": "Ulubione",
-  "c2c58c0234355f79": "Subagent",
   "d567966a45ff32be": "Praca subagenta",
   "4740c38b2edd194d": "Tylko do odczytu. Te subagenty nie mogą przyjmować wiadomości.",
   "5a0125dd9241cdec": "Wczytywanie…",
@@ -11044,7 +11272,6 @@
   "b2087513c8c98673": "Nie udało się skopiować planu do schowka.",
   "4ec45d8f95fdcfe2": "Nie udało się skopiować planu",
   "80a67966e7dfb289": "Wystąpił błąd podczas kopiowania.",
-  "16f96e4020f1904a": "Proponowany plan",
   "6daa4fed550a9d8e": "Ścieżka obszaru roboczego jest niedostępna",
   "59b1319c8aabaa79": "Ten wątek nie ma ścieżki obszaru roboczego do zapisu.",
   "6000c9d9d237a5f1": "Podaj ścieżkę obszaru roboczego",
@@ -11757,13 +11984,11 @@
   "f6958f38dc87c712": "Forkuj z tej odpowiedzi",
   "72f8e14b1246d224": "Odpowiedz na tę odpowiedź",
   "b4d65967585aebbc": ["Przejdź do wiadomości: ", ["text"]],
-  "dcd6d2153897f9d9": "Wiadomość użytkownika",
   "2e428efbedf8ca48": "Poprzednia tura",
   "97997b64983b4f64": "Następna tura",
   "570979af44ad1b2d": "Wiadomość użytkownika",
   "05d9e1b5134052c8": "Przewiń na koniec",
   "7b3d8a0f4282aa0f": "Polecenie",
-  "765df8cc0e8f9ddd": "Zmiana pliku",
   "869abeccaab20e89": "Zatwierdzenie odczytu pliku",
   "4c02201b4a55b4e9": "Plik do odczytania",
   "aeb4576691e3b4e5": "Zatwierdzenie uprawnienia aplikacji",
@@ -12095,7 +12320,6 @@
   "3bbfb30862ee6508": "Niepowodzenie",
   "d4eb1f779523e500": "Zatrzymano",
   "d7df88d3f5e7494c": "Zaktualizowano",
-  "bd4f319919f61b8c": "Uruchomienie przerwane",
   "cceac3a5f47e5ff0": "Sforkowane z rozmowy",
   "8a30892cbcdde512": "Fork rozmowy",
   "d62145682f19ece0": "Otwórz rozmowę źródłową",
@@ -13374,7 +13598,6 @@
   "9b06e8601b5b3727": "Skopiuj wzmiankę",
   "b0e67819483ba238": "Nie udało się skopiować wzmianki",
   "95acc5776c80a51d": "Otwórz czat dla tego projektu i spróbuj ponownie.",
-  "b5c3bd0f05b3cde3": "Czat nie jest teraz gotowy do przyjmowania danych wejściowych.",
   "da538f16f19de0d3": "Wczytywanie…",
   "4a60f865b23293c1": ["Szukaj plików ", ["projectName"]],
   "2a318dcf1e4415f9": [["error"], " Kliknij, aby ponowić próbę."],
@@ -18027,6 +18250,7 @@
   "72a07b3f7c9cb16d": "Proces potomny",
   "a87be252d4ce5239": "Agent",
   "ac786bcaa3edca41": "Proces",
+  "a12ba629b93d7100": ["Szczegóły: ", ["label"]],
   "a8f05727e4d69325": "Skopiowano Trace ID",
   "2cf70b56d2730517": "Skopiuj pełny Trace ID",
   "9af1bc483925f286": ["Zwiń ", ["name"]],
@@ -18821,6 +19045,8 @@
   "bb45f1f3e73b1a88": "Mieszane",
   "1fdf38562bbcf86e": "Pokazuj przewidywaną następną wiadomość w pustym composerze po turze Claude lub Codex. Tab ją wpisuje. Każda to dodatkowe zapisane żądanie w ramach Twojego planu. Wymaga Codex 0.165+. Wątki Claude aktualizują się po restarcie.",
   "ab8c13ed56c1c28b": "Proponuj następny prompt",
+  "4674823505f89562": "Agenci łączą się z serwerami HTTP MCP przez T3 Code, który się na nich loguje i trzyma logowanie poza konfiguracją agenta. Serwery zalogowane gdzie indziej logują się tu ponownie. Otwarte wątki przełączają się po ponownym uruchomieniu agenta.",
+  "889c35cc22f62748": "Brama MCP",
   "a9a30551ce8c448f": "Hosty urządzeń Simlock",
   "852caba091be79ab": "Na Macu nowe worktree są klonowane z checkoutu przechowywanego w folderze katalogu domowego T3, zamiast zapisywać każdy plik po kolei. Gdy nie jest to możliwe, używany jest zwykły checkout gita. Wyłączenie usuwa ten cache.",
   "eaa192350a5a77de": "Szybki checkout worktree",
@@ -19019,6 +19245,60 @@
   "e23483a27292247a": "T3 Code uruchomi się ponownie i zacznie znowu prowadzić serwer na tym komputerze.",
   "ad4c0dc7cb149010": "Uruchom ponownie i wyłącz",
   "6cf55bab5d92fa90": "Uruchom ponownie i włącz",
+  "46d479d1b152442f": ["Zapisano ", ["server"]],
+  "d4a54e392cc7b9aa": ["Dodano ", ["server"]],
+  "f59c4eab59b5c8dd": "Dodaj serwer MCP",
+  "d3262164682ff1f5": ["Edytuj ", ["server"]],
+  "66436082d2f0231b": ["Dodaj ", ["server"], " do T3 Code"],
+  "8c7e8e15a62e2dea": "Jak T3 Code się z nim łączy",
+  "b9c4c7d3dfe7987e": "Rejestracja klienta",
+  "e97d4e7821636f8b": "Zapisano. Wpisz, aby zastąpić.",
+  "29dd981bf838aad1": "Tylko jeśli klient go ma",
+  "a09e9567c6f08d66": ["T3 Code nie zachowuje tych ustawień: ", ["settings"], "."],
+  "be21b2f58d2e4c60": "Nazwa nagłówka",
+  "1894118c5ac15892": "Nazwa zmiennej",
+  "3bcdb4aa83c99ebf": "Wartość",
+  "427ae6ae4b00ea39": ["Wartość nagłówka ", ["name"]],
+  "9d81377ebcc1ad8c": ["Wartość ", ["name"]],
+  "305dbd9eab931373": "Usuń nagłówek",
+  "a8f1086a51ee475d": "Usuń zmienną",
+  "6c0859dc1af3b156": "Każdy agent dostaje go od T3 Code. Własna konfiguracja agenta pozostaje bez zmian.",
+  "c6441dec648218e1": "Każdy agent w tym środowisku go dostaje.",
+  "dc634d8a4725cea7": "URL",
+  "4b38d6d240fa28ea": "Argumenty, jeden na wiersz",
+  "6447d18e36447191": "Nagłówki",
+  "9cdd790f59a62a8e": "Zmienne środowiskowe",
+  "c9ecf66bcd100d79": "Dodaj nagłówek",
+  "68a76cecbc1e0b6d": "Dodaj zmienną",
+  "51084dc8b78ed141": [
+    "Wpisz ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": "${NAME}"
+    },
+    ", aby odczytać wartość ze zmiennych środowiska zamiast zapisywać ją tutaj."
+  ],
+  "8bc4b2121710b2ea": "Rejestracja klienta",
+  "5f35cdb6701a255d": "Automatyczna",
+  "503855211a14e0ae": "Ręczna",
+  "f119b08bc6441449": "Użyj klienta zarejestrowanego na serwerze, dla serwerów takich jak Google, które nie pozwalają T3 Code zarejestrować własnego.",
+  "86e96d05466345ab": "T3 Code sam rejestruje klienta, gdy serwer loguje przez OAuth i na to pozwala.",
+  "43c1f0f9ff920a00": "ID klienta",
+  "c684ff9c409fc8c0": "Sekret klienta",
+  "2645be659a9140fb": "Wystawca, jeśli inny niż serwer",
+  "7cdd2d273988c65d": "Endpoint tokenów, jeśli nie pod adresem wystawcy",
+  "27b44316eab62b46": "Dodaj serwer",
+  "47ad995f980033f7": "T3 Code ma już serwer o tej nazwie.",
+  "d5ae1220fef464ca": "Użyj małych liter, cyfr, - i _, zaczynając od litery.",
+  "b8f689eb90bde889": "Wpisz polecenie, które uruchamia serwer.",
+  "5997d8db800cf069": "Wpisz URL serwera.",
+  "eed34bc76fe74838": "Wpisz URL http:// lub https://.",
+  "7c9b0b2119661b39": "Wpisz zarejestrowane ID klienta.",
+  "c2ac0eee8da337ef": "Nadaj nazwę bez spacji.",
+  "25a4a012dd886310": "Ta nazwa jest już używana powyżej.",
+  "00d8e3b4b0df9b81": "Wpisz wartość lub ją usuń.",
+  "5528dc2da8d80128": "Sekret",
   "cf6dd5eb5d624b4b": "Mikrofony, preferowane najpierw",
   "77ed3a8ee4c895f3": ["Przenieś ", ["name"], " wyżej"],
   "efea9381e4240de0": ["Przenieś ", ["name"], " niżej"],
@@ -19401,7 +19681,6 @@
   "8b47a54db7cec7b7": ["Dostęp do użycia dla ", ["provider"]],
   "35ec87449559ba42": "Konfiguracja",
   "7785b9c923092c58": "Runtime",
-  "68a76cecbc1e0b6d": "Dodaj zmienną",
   "e141c49816ed7a1f": "Nadpisane dla tego projektu",
   "efdd729d1ffcfa07": [
     "Uwierzytelniono jako",
@@ -19508,7 +19787,6 @@
   "99fa02dff9a66a37": "Plik wykonywalny na tym środowisku. Dla agentów z rejestru nadpisuje to plik wykonywalny dystrybucji, zachowując jego argumenty i środowisko.",
   "1bcc50cc8d8214f3": "Opcjonalny identyfikator metody uwierzytelniania ACP. Domyślnie wybierana jest pierwsza metoda zarządzana przez agenta.",
   "cea6169a06d7fac8": "Ścieżka do pliku binarnego fx. Wszystkie instancje fx na tym komputerze współdzielą jego logowanie fx.",
-  "402ea76cc48ce536": "Ścieżka do pliku binarnego Grok CLI.",
   "49c842ce00271970": "Ścieżka do pliku binarnego Kiro CLI.",
   "8c50f508a32ef536": "Ścieżka do pliku binarnego Muse Code na tym środowisku. Zaloguj się przez muse login na tym hoście.",
   "55c5e772a15a272b": "Ścieżka do pliku binarnego OpenCode.",
@@ -20711,8 +20989,20 @@
   "df39fd80b3b9e7e7": "Wyniki wyszukiwania ustawień",
   "be82bbfef472ab44": "Nie znaleziono ustawień",
   "6dc60d2bf74253b3": "Pokaż wszystkie elementy nawigacji",
-  "16e1ad980b8f2122": ["Pokaż ", ["entry"], " w nawigacji"],
+  "4ffc7bec32e0b867": ["Elementy nawigacji: włączone ", ["enabled"], " z ", ["total"]],
   "e164e8883d084536": "Wybierz linki widoczne na pasku bocznym. Ustawienia są zawsze widoczne. Zapisano na tym urządzeniu.",
+  "7d79f3ae32610465": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " z ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " włączonych"
+  ],
   "f9f538bd9cc68303": "Wybierz, co i gdzie pokazują karty wątków na pasku bocznym.",
   "333f3ccf5decfe2b": "Przywróć domyślny układ wierszy wątków na pasku bocznym",
   "5493cf82a84deb83": ["Usunięto: ", ["item"], "."],
@@ -21147,7 +21437,6 @@
   "795283fe03fcfac4": "Dociera do repozytoriów w kontach i organizacjach, które zainstalowały aplikację.",
   "834dced9a4651f60": "Zainstaluj w organizacji",
   "d15cc7522e8d9637": "Zarządzaj na GitHubie",
-  "ba513bd51a61d626": "Uwierzytelniono",
   "70a1cf200c5e035f": "Brak uwierzytelnienia",
   "4a9aafccd5a90045": "Status nieznany",
   "00d2c8feec6306fc": ["Przełącz szczegóły ", ["label"]],
@@ -21958,21 +22247,48 @@
   "fa7d4ad3c25e571f": "Wybierz, co pokazuje karta szczegółów wątku. Na karcie kliknij prawym przyciskiem, aby otworzyć tę listę, albo przeciągnij element, aby go przenieść.",
   "924e03e2b25540c1": "Zresetuj szczegóły wątku do domyślnych",
   "6376ba05eace0f70": ["Szczegóły wątku: włączone ", ["enabled"], " z ", ["total"]],
-  "7d79f3ae32610465": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " z ",
-    {
-      "i": 2,
-      "v": "v"
-    },
-    " włączonych"
-  ],
   "101fae6e491fcc9e": "Dołączane do promptu przy nowych i ponownie generowanych tytułach wątków.",
   "c8d5543577ecec87": "Zresetuj instrukcje tytułów wątków do domyślnych",
   "4a1a459e284d0d3e": "Ograniczaj tytuły do kilku słów. Zaczynaj od głównego tematu.",
+  "66029954dc3532cb": "Serwery MCP",
+  "f0636125267e255b": ["Nie udało się wylogować z ", ["server"]],
+  "7f29049c25857579": ["Wylogowano z ", ["server"]],
+  "50c4ca8304c74866": ["Nie udało się usunąć ", ["server"]],
+  "e63d54d19bfab6c5": ["Usunięto ", ["server"]],
+  "3945df5ce3096fc9": ["Wyloguj z ", ["server"]],
+  "ca1bdac0c5379462": ["Sprawdź ponownie ", ["server"]],
+  "4f9386d0bebc066a": ["Więcej dla ", ["server"]],
+  "68175de4e6df4d1d": ["Usunąć ", ["server"], "?"],
+  "ed16b7112186fcee": "Znalezione u Twoich agentów",
+  "ac0e43322ffe0fa7": "Pokaż serwery z",
+  "7146ffd6532f52e0": ["Już w T3 Code. Z: ", ["agents"], "."],
+  "2df577e0378886e8": ["Używa SSE, którego T3 Code nie obsługuje. Z: ", ["agents"], "."],
+  "79f1be4f3baf28e9": ["Z: ", ["agents"], "."],
+  "d7bf7c4fdd617190": "Sprawdzanie serwerów MCP…",
+  "0b5843cf39b250c2": "Nie udało się sprawdzić serwerów MCP",
+  "91024f68f8908901": "Brak serwerów MCP",
+  "cdbde8a55afbeccc": "Dodaj tutaj albo spośród serwerów Twoich agentów poniżej.",
+  "ce3e67b64d87bb9c": "Wylogowywanie…",
+  "b8754f7527d78d38": "Agenci przestają go dostawać od T3 Code, a T3 Code się z niego wylogowuje.",
+  "e1c877654d08f0ac": "Agenci przestają go dostawać od T3 Code.",
+  "e9527838e38b52d1": "Wyłączony w ustawieniach. T3 Code nadal przechowuje logowanie.",
+  "3c68f10b11e4853c": "Wyłączony w ustawieniach.",
+  "17362e8085667426": "Działa na tym komputerze; agenci uruchamiają go sami.",
+  "03e5beb5c9f04c32": "Nieszyfrowane HTTP do innego komputera; T3 Code nie wyśle tam logowania.",
+  "473f599abfbde3ca": "Zalogowano. Włącz Labs → Brama MCP, aby agenci mogli z niego korzystać.",
+  "541922f7002fad01": "Włącz Labs → Brama MCP, aby zalogować się tutaj.",
+  "3813b5c58b2276b0": "Zalogowano. Każdy agent łączy się z nim przez T3 Code.",
+  "b693502ec1a40dde": "Loguje się przez OAuth. Zaloguj się raz, a każdy agent będzie mógł z niego korzystać.",
+  "42c76af5160f47ba": "Nie udało się z nim połączyć, aby sprawdzić logowanie.",
+  "eda816c2b93ad4bc": "Używa ustawionych tu nagłówków. Każdy agent go dostaje.",
+  "881e38e7ede78c94": "Nie wymaga logowania. Każdy agent go dostaje.",
+  "a50daba49bf3deeb": "Serwery, które Twoi agenci wczytują z własnej konfiguracji. Dodaj jeden do T3 Code, a dostanie go każdy agent, z jednym logowaniem przechowywanym przez T3 Code. Własna konfiguracja agenta pozostaje bez zmian.",
+  "7d15dc75ec276b91": "Odczytywanie konfiguracji agentów…",
+  "14f96c8b70800339": "Nie udało się odczytać konfiguracji agentów",
+  "afa0931235ed3081": "Nie znaleziono serwerów MCP",
+  "4002187b09b9de57": "Żaden z Claude, Codex, Grok Build, Kiro, Antigravity ani fx nie wymienia serwera w swojej konfiguracji.",
+  "3a47c1420ef44a91": "Wszyscy agenci",
+  "11d647aba8edc375": "Dodaj do T3 Code",
   "885c3f0f158e54e3": "Systemowy monospace",
   "fcb3d30a4941a9ff": "Zresetuj czcionkę interfejsu do domyślnej",
   "cd06083d34011f56": "Wszystko poza blokami kodu i terminalem.",
@@ -22358,6 +22674,7 @@
   "057b5e3a90013be0": "Diffy i pull requesty",
   "6cc80e231e32f6d3": "Skróty klawiszowe",
   "c1d65ff684515b18": "Zaplanowane zadania",
+  "6d094f19f872ffda": "Narzędzia",
   "d539069ef50b4453": "Kontrola wersji i zgłoszenia",
   "e3c934558953f8ae": "Udostępnianie i dostęp",
   "cb42df13dee0dc91": "Sekrety",
@@ -22424,6 +22741,7 @@
   "250a9fc4b7e8bbda": "beta przepływ pracy trwałe uruchomienia automatyzacja kroki harmonogram webhook folder",
   "ad9c3407cab83d7a": "workflow przepływ pracy historia retencja usuwanie stare pominięte uruchomienia webhook",
   "7e4e0b984dd8e00d": "beta tab autouzupełnianie przewiduj następną wiadomość claude codex tekst widmo",
+  "68cb5aca87d53d1d": "beta mcp serwer brama gateway logowanie oauth token claude codex konektor proxy",
   "6c09c8eca7fa5da8": "Host urządzeń Simlock (alfa)",
   "f64cfb78d6194173": "beta alfa simlock callstack symulator emulator ios android pula dzierżawa brama",
   "53893f6abff70b43": "beta szybki worktree checkout klon apfs copy-on-write pamięć podręczna macos szybkość",
@@ -22511,6 +22829,8 @@
   "4789486105d5b4aa": "model api klucz api openai openrouter anthropic ollama lm studio własny punkt końcowy bazowy url tytuły wątków komunikaty commitów",
   "ba742ef27be1950e": "Interwał sprawdzania stanu",
   "17705d2a5c2f4986": "odśwież dostępność wersje stan uwierzytelniania modele sondy w tle sekundy wyłączone",
+  "d0a704131bf21945": "narzędzia tools mcp serwer dodaj edytuj usuń zaloguj wyloguj oauth brama konektor token unieważnij",
+  "152ac21fae301582": "importuj mcp serwery claude codex grok cursor kiro antigravity konfiguracja",
   "9218dce2812c9f0d": "zezwól wyłącz włącz otwórz steruj podgląd narzędzia sesje nadpisanie projektu",
   "81aca3de1b2118ca": "hosty urządzeń ssh zdalny mac mini tożsamość klucz połączenie eas expo cloud simlock pula brama lokalne symulatory",
   "13af20be1cca2a7e": "Agenci mogą używać urządzeń",
@@ -22761,6 +23081,8 @@
   "e2d530b6975f1016": "Ukryj powiadomienie o aktualizacji dostawcy",
   "3cef7762c22f5fb1": "Ukryj do zmiany stanu dostawcy",
   "689aaab6a2ebc383": ["Nowy wątek (", ["shortcut"], ")"],
+  "ec7b0cdfbad3781b": "Ostatnie wyszukiwania",
+  "864ca44018ff0359": "Wyczyść historię wyszukiwania",
   "fb3e47fd490abb12": "Wyczyść wyszukiwanie wątków",
   "d2332b6459392f0d": [
     "Zajmuje ",
@@ -23766,6 +24088,7 @@
   "8ee0c7ef7b01eb58": ["Pokaż ", ["count"], " pominiętych"],
   "db71c0643c33a4eb": "Wybrane uruchomienie",
   "1a0156884c000be7": "Wybrane pytanie",
+  "5b89593fcd070edf": "możliwe zawieszenie",
   "e9a2106deb26d981": "Wróć do listy",
   "60fbd9ca94b40a70": ["Powód dla ", ["title"]],
   "f12c220132c148da": "Powód (r). Dołączany do wybranej odpowiedzi.",
@@ -24095,7 +24418,6 @@
     },
     " wymaga podania powodu."
   ],
-  "5b89593fcd070edf": "możliwe zawieszenie",
   "16f1a3f1b6ae2035": "Ten wątek już tam nie ma.",
   "4963c6955bddfb92": "Wczytywanie wątku…",
   "11dd359b78813cb2": "Okruszek workflowów",

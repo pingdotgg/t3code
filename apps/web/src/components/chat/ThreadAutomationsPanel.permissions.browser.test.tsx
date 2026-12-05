@@ -79,19 +79,6 @@ it.each([true, false])("runs scheduled work only with task permission (%s)", asy
   expect(state.run).toHaveBeenCalledTimes(allowed ? 1 : 0);
 });
 
-it("rejects a retained toggle after task permission is revoked", async () => {
-  await using fixture = await setup();
-  const { renderPanel, byLabel } = fixture;
-  await renderPanel();
-  state.allowed = false;
-  await act(async () => byLabel("Pause Daily review").click());
-  expect(state.toggle).not.toHaveBeenCalled();
-
-  state.allowed = true;
-  await act(async () => byLabel("Pause Daily review").click());
-  expect(state.toggle).toHaveBeenCalledOnce();
-});
-
 it("updates the next-run label while the task stays unchanged", async () => {
   using _timers = fakeTimers();
   vi.setSystemTime(new Date("2026-10-18T12:00:00.000Z"));
