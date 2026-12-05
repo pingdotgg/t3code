@@ -22,8 +22,10 @@ import { PullRequestProviderError } from "@t3tools/source-control-core/server/Pu
 import * as Cause from "effect/Cause";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Base64Url from "effect/encoding/Base64Url";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
 import * as GitManager from "../../../git/GitManager.ts";
@@ -378,6 +380,8 @@ const make = Effect.gen(function* () {
   const pullRequests = yield* PullRequestService.PullRequestService;
   const git = yield* GitManager.GitManager;
   const workspaceFolders = yield* WorkspaceFolders.WorkspaceFolders;
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
 
   const projects = yield* ProjectService.ProjectService;
   const random = yield* SecureRandom.SecureRandom;
@@ -433,6 +437,11 @@ const make = Effect.gen(function* () {
   ) {
     const own = thread.worktreePath ?? project.workspaceRoot;
     if (project.repositoryIdentity != null) return own;
+    // A repository with no remote also has no identity; its PR must not go to a nested one.
+    const ownIsRepository = yield* fileSystem
+      .exists(path.join(own, ".git"))
+      .pipe(Effect.orElseSucceed(() => false));
+    if (ownIsRepository) return own;
     const { folders } = yield* workspaceFolders
       .forThread({ projectId: thread.projectId, worktreePath: thread.worktreePath })
       .pipe(Effect.mapError(forgeFailure));

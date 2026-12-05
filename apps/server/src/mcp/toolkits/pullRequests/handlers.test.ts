@@ -22,7 +22,9 @@ import {
 } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Base64Url from "effect/encoding/Base64Url";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -239,6 +241,7 @@ const makeHarness = Effect.fn("makePullRequestsToolkitHarness")(function* (
         }),
     }),
     Layer.succeed(SecureRandom.SecureRandom, testCrypto),
+    NodeServices.layer,
     ServerSettings.layerTest({}, options.managedPolicy),
     McpToolAccessTestkit.liveThreadsLayer,
   );
@@ -1377,6 +1380,37 @@ describe("source control tools", () => {
       yield* harness.call("pull_request_create", { title: "Add tools", body: "Adds tools." });
       expect(opened).toEqual(["/workspace/project/site"]);
     }),
+  );
+
+  it.effect("opens a PR from a project folder that is a repository without a remote", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-pr-root-" });
+      yield* fs.makeDirectory(`${root}/.git`);
+      const opened: Array<string> = [];
+      const harness = yield* makeHarness({
+        project: {
+          ...makeProject(null),
+          workspaceRoot: root,
+          trackedFolders: [{ path: `${root}/site`, name: "site", discovered: true }],
+        },
+        git: {
+          createPullRequest: (input) =>
+            Effect.sync(() => opened.push(input.cwd)).pipe(
+              Effect.as({
+                status: "created" as const,
+                url: "https://github.com/t3tools/t3code/pull/43",
+                number: 43,
+                baseBranch: "main",
+                headBranch: "tools",
+                title: input.title,
+              }),
+            ),
+        },
+      });
+      yield* harness.call("pull_request_create", { title: "Add tools", body: "Adds tools." });
+      expect(opened).toEqual([root]);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
   it.effect("names the repositories when a project folder that is not one holds several", () =>
