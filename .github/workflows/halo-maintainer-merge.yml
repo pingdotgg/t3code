@@ -1,0 +1,80 @@
+name: Halo maintainer auto-merge
+on:
+  workflow_run:
+    workflows: [Halo]
+    types: [completed]
+
+permissions:
+  actions: read
+  contents: write
+  pull-requests: read
+
+jobs:
+  merge:
+    name: Merge passing maintainer PRs
+    if: >-
+      github.repository == 'ColumbusLabs/halo' &&
+      toJSON(github.event.repository.private) == 'false' &&
+      github.event.workflow_run.path == '.github/workflows/halo-ci.yml' &&
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Verify eligibility and merge the tested commit
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          HEAD_REF: ${{ github.event.workflow_run.head_branch }}
+          HEAD_REPO: ${{ github.event.workflow_run.head_repository.full_name }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+          RUN_ACTOR: ${{ github.event.workflow_run.actor.login }}
+        run: |
+          # This privileged job reads GitHub metadata and never checks out PR code.
+          is_maintainer() {
+            local role
+            role="$(gh api "repos/$GH_REPO/collaborators/$1/permission" --jq .role_name)" || exit 1
+            [[ "$role" == admin || "$role" == maintain ]]
+          }
+
+          if ! is_maintainer "$RUN_ACTOR"; then
+            echo "The CI run was started by a non-maintainer."
+            exit 0
+          fi
+
+          result="$(gh api "repos/$GH_REPO/actions/runs/$RUN_ID/attempts/$RUN_ATTEMPT/jobs" \
+            --paginate --jq '.jobs[] | select(.name == "Halo CI") | .conclusion')"
+          if [[ "$result" != success ]]; then
+            echo "There is no passing Halo CI result for this run attempt."
+            exit 0
+          fi
+
+          numbers="$(jq -r '.workflow_run.pull_requests[]?.number' "$GITHUB_EVENT_PATH")"
+          if [[ -z "$numbers" ]]; then
+            numbers="$(gh api "repos/$GH_REPO/commits/$HEAD_SHA/pulls" \
+              --paginate --jq '.[].number')"
+          fi
+
+          while IFS= read -r number; do
+            [[ -n "$number" ]] || continue
+            pr="$(gh api "repos/$GH_REPO/pulls/$number")"
+            if ! jq -e --arg sha "$HEAD_SHA" --arg ref "$HEAD_REF" \
+              --arg headRepo "$HEAD_REPO" --arg baseRepo "$GH_REPO" '
+              .state == "open" and .draft == false and .head.sha == $sha
+              and .head.ref == $ref and .head.repo.full_name == $headRepo
+              and .base.ref == "columbus/main" and .base.repo.full_name == $baseRepo
+            ' <<< "$pr" > /dev/null; then
+              continue
+            fi
+            author="$(jq -r .user.login <<< "$pr")"
+            if [[ "$author" != "$RUN_ACTOR" ]] && ! is_maintainer "$author"; then
+              echo "PR #$number was opened by a non-maintainer."
+              continue
+            fi
+            gh api --method PUT "repos/$GH_REPO/pulls/$number/merge" \
+              -f sha="$HEAD_SHA" -f merge_method=merge | jq -e '.merged == true'
+            echo "Merged PR #$number at $HEAD_SHA."
+          done <<< "$numbers"
