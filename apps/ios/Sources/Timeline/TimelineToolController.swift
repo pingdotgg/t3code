@@ -1,12 +1,68 @@
 import UIKit
 
 private final class ToolOutputTextView: AccessibleTextView {
+    // The keyboard can resize the viewport after Find scrolls. Keep UIKit's
+    // exact match until the reader scrolls away or the search changes.
+    private var match: UITextRange?
+    private var positioning = false
+
+    override func scrollRangeToVisible(_ range: UITextRange, inDocument document: (any NSCopying & NSObjectProtocol)?) {
+        match = range
+        super.scrollRangeToVisible(range, inDocument: document)
+        setNeedsLayout()
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        guard let match, findInteraction?.isFindNavigatorVisible == true, !positioning else { return }
+        let page = bounds.inset(by: adjustedContentInset)
+        guard page.height > 0 else { return }
+        positioning = true
+        defer { positioning = false }
+
+        // TextKit can revise distant line heights after Find scrolls or the
+        // output rewraps. Lay out only the destination when it is offscreen.
+        let index = offset(from: beginningOfDocument, to: match.start)
+        let y: CGFloat
+        if let layout = textLayoutManager, let content = layout.textContentManager,
+           let target = content.location(content.documentRange.location, offsetBy: index),
+           layout.textViewportLayoutController.viewportRange?.contains(target) != true {
+            y = layout.textViewportLayoutController.relocateViewport(to: target) + textContainerInset.top
+        } else {
+            let line = firstRect(for: match)
+            guard !line.isEmpty, line.minY < page.minY || line.maxY > page.maxY else { return }
+            y = line.midY
+        }
+        let top = -adjustedContentInset.top
+        let bottom = contentSize.height - bounds.height + adjustedContentInset.bottom
+        let next = max(top, min(y + top - page.height / 2, bottom))
+        if abs(next - contentOffset.y) > 0.5 { contentOffset.y = next }
+    }
+
+    override func clearAllDecoratedFoundText() {
+        stopFollowingMatch()
+        super.clearAllDecoratedFoundText()
+    }
+
+    func stopFollowingMatch() { match = nil }
+
+    override func accessibilityScroll(_ direction: UIAccessibilityScrollDirection) -> Bool {
+        stopFollowingMatch()
+        return super.accessibilityScroll(direction)
+    }
+
+    override func adjustedContentInsetDidChange() {
+        super.adjustedContentInsetDidChange()
+        if match != nil { setNeedsLayout() }
+    }
+
     // The other pane can have focus when this view leaves the window. Anchor
     // the visible text before UIKit gives the returning view its new width.
     override var frame: CGRect {
         get { super.frame }
         set {
-            guard newValue.width != bounds.width, bounds.width > 0, newValue.width > 0 else {
+            guard match == nil || findInteraction?.isFindNavigatorVisible != true,
+                  newValue.width != bounds.width, bounds.width > 0, newValue.width > 0 else {
                 super.frame = newValue
                 return
             }
@@ -42,6 +98,7 @@ final class TimelineToolController: UIViewController, UITextViewDelegate {
         text.textContainerInset = UIEdgeInsets(top: 12, left: 12, bottom: 24, right: 12)
         text.isEditable = false
         text.delegate = self
+        text.accessibilityBeginReading = { [weak self] in self?.text.stopFollowingMatch() }
         text.accessibilityOpenURL = { [weak self] url in
             guard let self, let image = attachment(at: url) else { return }
             openAttachment?(image, images)
@@ -92,7 +149,15 @@ final class TimelineToolController: UIViewController, UITextViewDelegate {
 
     deinit { task?.cancel() }
 
-    func scrollViewWillBeginDragging(_ scrollView: UIScrollView) { onRead?() }
+    func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+        text.stopFollowingMatch()
+        onRead?()
+    }
+
+    func scrollViewShouldScrollToTop(_ scrollView: UIScrollView) -> Bool {
+        text.stopFollowingMatch()
+        return true
+    }
 
     private func show(fetch: Bool) {
         task?.cancel()
@@ -108,6 +173,7 @@ final class TimelineToolController: UIViewController, UITextViewDelegate {
                 guard !Task.isCancelled, let self else { return }
                 navigationItem.prompt = raw["exitCode"].int.map { String(localized: "Exit code \($0)") }
                 images = result.images
+                text.stopFollowingMatch()
                 text.attributedText = result.text
                 if font != outputFont { updateFont() }
             } catch {
