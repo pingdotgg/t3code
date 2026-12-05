@@ -367,6 +367,8 @@ export interface SourceControlDefinition {
   readonly changeRequestHeadRef?: (number: number) => string;
   /** Null when this host does not claim the remote. Asked in the registry's recognition order. */
   readonly recognizeRemote: (remote: GitRemoteHost) => SourceControlProviderInfo | null;
+  /** Actionable hint appended when a non-interactive HTTPS clone fails authentication. */
+  readonly httpsCloneAuthHint?: (host: string) => string;
   /** The host change requests in the project are listed and keyed under. */
   readonly changeRequestHost?: (identity: ChangeRequestHostIdentity) => string;
   /**

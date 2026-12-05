@@ -242,6 +242,21 @@ function fallbackFailureDetail(
   return `${primaryDetail} Cloning over SSH instead also failed: ${sshDetail} Run \`gh auth setup-git\` on the server or add an SSH key to your GitHub account, then retry.`;
 }
 
+function cloneFailureDetail(
+  cloneUrl: string,
+  stderrTail: ReadonlyArray<string>,
+  cause: GitCommandError,
+): string {
+  const detail =
+    stderrTail.length > 0 ? stderrTail.join(" ") : "The repository could not be cloned.";
+  if (cause.reason !== "authentication_failed" || !/^https:\/\//i.test(cloneUrl)) return detail;
+  const recognized = sourceControlDefinitions.recognizeRemote(cloneUrl);
+  const host = recognized && URL.parse(recognized.baseUrl)?.hostname;
+  if (!recognized || !host) return detail;
+  const hint = sourceControlDefinitions.find(recognized.kind)?.httpsCloneAuthHint?.(host);
+  return hint ? `${detail.endsWith(".") ? detail : `${detail}.`} ${hint}` : detail;
+}
+
 function selectRemoteUrl(
   urls: SourceControlRepositoryCloneUrls,
   protocol: SourceControlCloneProtocol | undefined,
@@ -465,10 +480,7 @@ export const make = Effect.gen(function* () {
             new SourceControlRepositoryError({
               operation: "cloneRepository",
               provider,
-              detail:
-                stderrTail.length > 0
-                  ? stderrTail.join(" ")
-                  : "The repository could not be cloned.",
+              detail: cloneFailureDetail(normalizedCloneUrl, stderrTail, cause),
               cause,
             }),
         ),
