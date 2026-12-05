@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { diskChange, staleAfterSave } from "./WorkflowDefinitionEditor.logic";
+import { cancelsNaming, diskChange, staleAfterSave } from "./WorkflowDefinitionEditor.logic";
 
 describe("diskChange", () => {
   it.each([
@@ -51,5 +51,17 @@ describe("staleAfterSave", () => {
     // The disk went B → A → B while the save was out: back at the same text, but a change of its own.
     const bAgain = { source: "B" };
     expect(staleAfterSave(bAgain, b)).toBe(bAgain);
+  });
+});
+
+describe("cancelsNaming", () => {
+  it("leaves an Escape that cancels IME composition to the IME", () => {
+    expect(cancelsNaming({ key: "Escape", isComposing: true, keyCode: 27 })).toBe(false);
+    expect(cancelsNaming({ key: "Escape", isComposing: false, keyCode: 229 })).toBe(false);
+  });
+
+  it("drops the name on a plain Escape", () => {
+    expect(cancelsNaming({ key: "Escape", isComposing: false, keyCode: 27 })).toBe(true);
+    expect(cancelsNaming({ key: "r", isComposing: false, keyCode: 82 })).toBe(false);
   });
 });

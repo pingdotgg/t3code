@@ -21,3 +21,7 @@ export interface DiskChange {
 /** The warning after a save: the change the person saved over is settled, any later one stays. */
 export const staleAfterSave = (now: DiskChange | null, overwrote: DiskChange | null) =>
   now === overwrote ? null : now;
+
+/** Whether a key in the new file name field drops the name. An Escape that ends IME composition does not. */
+export const cancelsNaming = (event: Pick<KeyboardEvent, "key" | "isComposing" | "keyCode">) =>
+  event.key === "Escape" && !event.isComposing && event.keyCode !== 229;
