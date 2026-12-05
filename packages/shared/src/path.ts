@@ -212,12 +212,10 @@ function isPastedFolderPath(value: string): boolean {
  * the text already there, because `~/'/a b'` would create that nested folder.
  */
 export function resolvePastedPath(previous: string, next: string): string {
-  if (previous.startsWith(next) && next.length < previous.length) return next;
-  if (next.length === previous.length + 1) {
-    let i = 0;
-    while (i < previous.length && previous.charCodeAt(i) === next.charCodeAt(i)) i += 1;
-    if (next.slice(i + 1) === previous.slice(i)) return next;
-  }
+  const isTyping = next.startsWith(previous)
+    ? next.length === previous.length + 1
+    : previous.startsWith(next);
+  if (isTyping) return next;
 
   const match = QUOTED_PATH_AT_END.exec(next);
   // Text before the quote that wasn't in the box is a search, not a folder to paste after.
