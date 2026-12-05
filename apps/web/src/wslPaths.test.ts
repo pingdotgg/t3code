@@ -13,11 +13,17 @@ describe("parseWslUncPath", () => {
       distro: "Ubuntu-22.04",
       linuxPath: "/home/josh/repo",
     });
+    expect(parseWslUncPath("\\\\wsl$\\Debian Dev\\tmp\\demo")).toEqual({
+      distro: "Debian Dev",
+      linuxPath: "/tmp/demo",
+    });
   });
 
   it("rejects non-WSL paths and invalid distro names", () => {
     expect(parseWslUncPath("C:\\Users\\Josh\\repo")).toBeNull();
     expect(parseWslUncPath("\\\\wsl.localhost\\bad!name\\home")).toBeNull();
+    expect(parseWslUncPath("\\\\wsl.localhost\\ \\home")).toBeNull();
+    expect(parseWslUncPath("\\\\wsl.localhost\\..\\home")).toBeNull();
   });
 });
 

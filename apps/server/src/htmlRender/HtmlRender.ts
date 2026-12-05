@@ -107,7 +107,7 @@ export class HtmlRenderViewportHeightError extends Schema.TaggedError<HtmlRender
 // Check stylesheets, style attributes, and scripts (which may write either); skip comments whole.
 // Consume unclosed comments, tags, or quotes through EOF to keep every pattern linear.
 const HTML_CSS_SOURCE =
-  /<!--[\s\S]*?(?:-->|$)|<script(?=[\s/>])((?:=\s*(?:"[^"]*(?:"|$)|'[^']*(?:'|$)|[^\s>]*)|[^>])*)(?:>|$)([\s\S]*?)(?:<\/script\s*>|$)|<style(?=[\s/>])[^>]*(?:>|$)([\s\S]*?)(?:<\/style\s*>|$)|<[a-z]((?:=\s*(?:"[^"]*(?:"|$)|'[^']*(?:'|$)|[^\s>]*)|[^>])*)/gi;
+  /<!--(?:-?>|[\s\S]*?(?:--!?>|$))|<script(?=[\s/>])((?:=\s*(?:"[^"]*(?:"|$)|'[^']*(?:'|$)|[^\s>]*)|[^>])*)(?:>|$)([\s\S]*?)(?:<\/script\s*>|$)|<style(?=[\s/>])[^>]*(?:>|$)([\s\S]*?)(?:<\/style\s*>|$)|<[a-z]((?:=\s*(?:"[^"]*(?:"|$)|'[^']*(?:'|$)|[^\s>]*)|[^>])*)/gi;
 // Inside a tag, skip other attributes' quoted values, such as a title that mentions style=.
 // A quote opens a value only right after `=`; an unquoted value such as `it's` or `a="b` runs to a space.
 const TAG_STYLE =

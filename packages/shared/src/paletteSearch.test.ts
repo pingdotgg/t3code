@@ -1129,6 +1129,33 @@ describe("scoreMessageMatch", () => {
       { start: 0, end: 8 },
     ]);
     expect(scoreMessageMatch("Open APIE\u0301DITEUR", '"open api"')).toBeNull();
+    // Accents stored inside a word read as its letters, in phrases, single words and highlights.
+    for (const [text, query, expected, ranges] of [
+      ["résumé draft", '"resume draft"', { quality: 1.25, offset: 0 }, [[0, 14]]],
+      ["résumé draft", '"résumé draft"', { quality: 1.25, offset: 0 }, [[0, 14]]],
+      [
+        "résumé draft",
+        "resume draft",
+        { quality: 1.25, offset: 0 },
+        [
+          [0, 7],
+          [9, 14],
+        ],
+      ],
+      ["Open résumé", '"resume"', { quality: 1, offset: 5 }, [[5, 12]]],
+      ["Open résumé", "résumé", { quality: 1, offset: 5 }, [[5, 12]]],
+      ["résumés draft", '"resume draft"', null, []],
+      ["résumés", '"resume"', null, []],
+      ["résumés", "resume", { quality: 0.8, offset: 0 }, [[0, 7]]],
+      ["ré́́́sume draft", '"resume draft"', { quality: 1.25, offset: 0 }, [[0, 16]]],
+      // The server's index keeps this mark, so search does not read through it either.
+      ["a᪰bc draft", '"abc draft"', null, []],
+    ] as const) {
+      expect(scoreMessageMatch(text, query), `${query} in ${text}`).toEqual(expected);
+      expect(findSearchTokenRanges(text, query), `${query} in ${text}`).toEqual(
+        ranges.map(([start, end]) => ({ start, end })),
+      );
+    }
     // A word of only a mark matches no phrase across a run of marks.
     expect(
       scoreMessageMatch(`${"\u0301".repeat(64)} unrelated install`, '"\u0301 install"'),

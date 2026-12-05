@@ -84,6 +84,7 @@ const SQL_SHELL = {
     "--user",
     "--username",
     "-separator",
+    "-newline",
     "-nullvalue",
     "-init",
   ]),
@@ -137,6 +138,13 @@ const INTERPRETERS: Record<string, Interpreter> = {
       "--experimental-loader",
       "--title",
       "--inspect-port",
+      "--dns-result-order",
+      "--heapsnapshot-signal",
+      "--icu-data-dir",
+      "--test-name-pattern",
+      "--test-reporter",
+      "--trace-event-file-pattern",
+      "--v8-pool-size",
       "--disable-warning",
       "--unhandled-rejections",
       "--redirect-warnings",
@@ -154,10 +162,20 @@ const INTERPRETERS: Record<string, Interpreter> = {
   },
   ruby: {
     language: "ruby",
-    // Bundles like -ne and -lane; -i, -I, -r and -C take a value, so an e after them is that value.
+    // Bundles like -ne and -lane; -i, -I, -r, -C and -E take a value, so an e after them is that value.
     inline: flagIn("-e"),
     shortFlags: /^-(?!-)(?:[acdlnpsSUvwy]|0[0-7]{0,3}|W[0-7]?|K[\x20-\x7e]?)*/u,
-    valueOptions: new Set(["-r", "-I", "-C"]),
+    valueOptions: new Set([
+      "-r",
+      "-I",
+      "-C",
+      "-E",
+      "--encoding",
+      "--external-encoding",
+      "--internal-encoding",
+      "--enable",
+      "--disable",
+    ]),
     stdin: "without-script-file",
     repeatable: true,
   },
@@ -203,7 +221,7 @@ const INTERPRETERS: Record<string, Interpreter> = {
   sqlite3: { ...SQL_SHELL, inline: flagIn("-cmd"), positionalScript: 1 },
   duckdb: {
     ...SQL_SHELL,
-    inline: flagIn("-c", "-cmd"),
+    inline: flagIn("-c", "-cmd", "-s"),
     scriptFileOptions: new Set(["-f"]),
     positionalScript: 1,
   },
@@ -227,7 +245,7 @@ function isJxa(args: ReadonlyArray<Word>): boolean {
 }
 
 const PROGRAM_WRAPPERS: Record<string, ReadonlySet<string>> = {
-  env: new Set(["-u", "--unset", "-C", "--chdir"]),
+  env: new Set(["-a", "--argv0", "-u", "--unset", "-C", "--chdir"]),
   sudo: new Set([
     "-u",
     "--user",
@@ -381,7 +399,7 @@ function programIndex(words: ReadonlyArray<Word>): number {
           isOption &&
           (valueOptions.has(value) ||
             (isTimeout && /^-[fpv]*[ks]$/u.test(value)) ||
-            (name === "env" && /^-[i0v]+[uC]$/u.test(value)) ||
+            (name === "env" && /^-[i0v]+[auC]$/u.test(value)) ||
             (name === "sudo" && /^-[ABEHKNPSVbiklnsv]+[ugCDprtTR]$/u.test(value)));
         index += takesValue ? 2 : 1;
       } else {
@@ -539,6 +557,8 @@ const LONG_OPTIONS_FIRST = new Set(["bash", "dash", "sh"]);
 /** How many following words a shell option consumes as values. */
 function shellOptionValues(program: string, flag: string): number {
   if (flag.startsWith("--")) {
+    // zsh reads the emulation mode from the word after `--emulate`.
+    if (program === "zsh") return flag === "--emulate" ? 1 : 0;
     return (program === "bash" || program === "sh") && SHELL.valueOptions?.has(flag) ? 1 : 0;
   }
   // zsh and ksh take an `-o` value attached (`-oextendedglob`); other shells read one word per o or O in a bundle (`-oe pipefail`).

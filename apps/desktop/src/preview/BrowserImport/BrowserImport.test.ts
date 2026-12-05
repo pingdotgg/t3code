@@ -2,7 +2,7 @@ import * as NodeSqlite from "node:sqlite";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
-import { BrowserImportSource } from "@t3tools/contracts";
+import { BrowserImportSource, DesktopPreviewImportCookiesInputSchema } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import type { Session } from "electron";
 import * as Effect from "effect/Effect";
@@ -23,7 +23,8 @@ import { BROWSER_IMPORT_SOURCES, sourcePathContext } from "./Sources.ts";
 import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 
 const helium = BROWSER_IMPORT_SOURCES.find((source) => source.id === "helium")!;
-const decodeImportSource = Schema.decodeEffect(BrowserImportSource);
+const encodeImportSource = Schema.encodeSync(BrowserImportSource);
+const decodeDesktopImportInput = Schema.decodeUnknownSync(DesktopPreviewImportCookiesInputSchema);
 const chromiumKeychainSecret = "fixture-chromium-keychain-secret";
 
 vi.mock("@napi-rs/keyring", () => ({
@@ -93,12 +94,13 @@ const withImporter = Effect.fnUntraced(function* () {
 
 describe("BrowserImport.importCookies", () => {
   it.effect.each([
-    { platform: "linux", cookiePath: "Cookies" },
-    { platform: "linux", cookiePath: "Network/Cookies" },
-    { platform: "darwin", cookiePath: "Network/Cookies" },
+    { platform: "linux", cookiePath: "Cookies", directory: "Default" },
+    { platform: "linux", cookiePath: "Network/Cookies", directory: "Default" },
+    { platform: "darwin", cookiePath: "Network/Cookies", directory: "Default" },
+    { platform: "linux", cookiePath: "Cookies", directory: "Whitespace profile " },
   ] as const)(
-    "discovers and imports Chromium cookies on $platform from $cookiePath",
-    ({ platform, cookiePath }) =>
+    "discovers and imports Chromium cookies on $platform from $cookiePath in '$directory'",
+    ({ platform, cookiePath, directory }) =>
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
         const home = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3code-chromium-" });
@@ -106,10 +108,10 @@ describe("BrowserImport.importCookies", () => {
           platform === "darwin"
             ? `${home}/Library/Application Support/Chromium`
             : `${home}/.config/chromium`;
-        yield* fileSystem.makeDirectory(`${root}/Default/Network`, { recursive: true });
+        yield* fileSystem.makeDirectory(`${root}/${directory}/Network`, { recursive: true });
         yield* fileSystem.writeFileString(
           `${root}/Local State`,
-          JSON.stringify({ profile: { info_cache: { Default: { name: "Personal" } } } }),
+          JSON.stringify({ profile: { info_cache: { [directory]: { name: "Personal" } } } }),
         );
         const kdf = yield* Kdf.Kdf;
         const cipher = yield* Cipher.Cipher;
@@ -124,7 +126,7 @@ describe("BrowserImport.importCookies", () => {
         });
         const value = Buffer.concat([Buffer.from("v10"), ciphertext]);
         yield* Effect.sync(() => {
-          using database = new NodeSqlite.DatabaseSync(`${root}/Default/${cookiePath}`);
+          using database = new NodeSqlite.DatabaseSync(`${root}/${directory}/${cookiePath}`);
           database.exec(`
             create table meta (key text primary key, value text not null);
             insert into meta values ('version', '23');
@@ -178,23 +180,26 @@ describe("BrowserImport.importCookies", () => {
           (candidate) => candidate.id === "chromium",
         );
         assert.isDefined(source);
-        assert.deepEqual(yield* decodeImportSource(source!), {
-          id: "chromium",
-          name: "Chromium",
-          profiles: [{ directory: "Default", name: "Personal", cookieCount: 1 }],
+        const listed = encodeImportSource(source!);
+        const input = decodeDesktopImportInput({
+          environmentId: "env1",
+          sourceId: listed.id,
+          sourceProfileDirectory: listed.profiles[0]?.directory,
+          targetProfileId: "default",
         });
         assert.deepEqual(
           yield* importer.importCookies({
-            input: {
-              sourceId: "chromium",
-              sourceProfileDirectory: "Default",
-              targetProfileId: "default",
-            },
+            input,
             scope: "persist:t3code-preview-test",
             persistent: true,
           }),
           { imported: 1, skipped: 0, skippedDomains: [] },
         );
+        assert.deepEqual(listed, {
+          id: "chromium",
+          name: "Chromium",
+          profiles: [{ directory, name: "Personal", cookieCount: 1 }],
+        });
         assert.deepEqual(written, [
           {
             url: "https://chromium.example/",
