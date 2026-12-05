@@ -889,6 +889,16 @@ it.effect(
     }).pipe(Effect.provide(composerLayers({}))),
 );
 
+it.effect("says so when a pasted image has not arrived yet (#47834)", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+    yield* play.mounted(MountPromptEditor, { _tag: "PastedUnreadyImage" });
+    yield* play
+      .expect(Locator.text("The pasted image has not finished copying. Paste again in a moment."))
+      .toExist();
+  }).pipe(Effect.provide(composerLayers({}))),
+);
+
 it.effect(
   "an unsaved citation comment is in the saved draft another thread returns to (#47282)",
   () =>

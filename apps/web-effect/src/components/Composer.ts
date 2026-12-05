@@ -1504,6 +1504,8 @@ const promptEditorMessage = (event: PromptEditorEvent): ComposerMessage => {
       return ComposerMessage.PastedLongText({ text: event.text, selection: event.selection });
     case "PastedTooLarge":
       return ComposerMessage.PastedTooLarge({ reason: event.reason });
+    case "PastedUnreadyImage":
+      return ComposerMessage.PastedUnreadyImage();
     case "PastedContext":
       return ComposerMessage.PastedContext({
         text: event.text,
@@ -6507,6 +6509,12 @@ export const ComposerNoDeps = ComposerDef.make({
     PastedLongText: ($, { text, selection }) =>
       attachLongPaste($, messagesFor($.reads.i18n.locale), text, selection),
     PastedTooLarge: ($, { reason }) => pasteTooLarge($, messagesFor($.reads.i18n.locale), reason),
+    PastedUnreadyImage: ($) =>
+      $.evolve({
+        uploadError: messagesFor($.reads.i18n.locale)(
+          msg("The pasted image has not finished copying. Paste again in a moment."),
+        ),
+      }),
     PastedContext: ($, { text, context, selection }) =>
       $.run(
         PreparePastedContext.make({

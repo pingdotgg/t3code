@@ -91,7 +91,7 @@ import { isMacPlatform } from "@t3tools/shared/keybindings";
 import { restorePastedMarkdownLinks } from "@t3tools/shared/markdownClipboard";
 
 import { DESKTOP_PASTE_AS_TEXT_EVENT } from "../../../lib/pasteAsText.ts";
-import { pasteDecision } from "../attachmentFiles.ts";
+import { clipboardImageNotReady, pasteDecision } from "../attachmentFiles.ts";
 import { copiedContextFragment, type CopyContext, planComposerPaste } from "../contextPaste.ts";
 import { citationBeforeCaret, citationCommentAnchorId } from "./citationAnchor.ts";
 import { reconcileControlledValue, type PromptSnapshot } from "./controlledValue.ts";
@@ -139,6 +139,8 @@ export type PromptEditorEvent =
       readonly textChanged: boolean;
     }
   | { readonly _tag: "PastedFiles"; readonly files: ReadonlyArray<File> }
+  /** A pasted image whose bytes have not arrived yet, as a Universal Clipboard photo. */
+  | { readonly _tag: "PastedUnreadyImage" }
   /** Long text to attach as a file in place of `selection` (offsets into the value). */
   | {
       readonly _tag: "PastedLongText";
@@ -892,12 +894,25 @@ export function createPromptEditor(
         if (!data) return false;
         // Folders come as files too; the composer turns them into `@path` mentions.
         const files: File[] = [];
+        const folders: File[] = [];
+        let unreadyImages = 0;
         for (const item of data.items) {
-          const file = item.kind === "file" ? item.getAsFile() : null;
-          if (file) files.push(file);
+          if (item.kind !== "file") continue;
+          const file = item.getAsFile();
+          if (file === null) {
+            if (item.type.toLowerCase().startsWith("image/")) unreadyImages += 1;
+            continue;
+          }
+          files.push(file);
+          if (item.webkitGetAsEntry()?.isDirectory === true) folders.push(file);
         }
         const asText = Date.now() <= pasteAsTextUntil;
         pasteAsTextUntil = 0;
+        if (clipboardImageNotReady({ types: data.types, files, folders, unreadyImages })) {
+          event.preventDefault();
+          emit({ _tag: "PastedUnreadyImage" });
+          return true;
+        }
         // apps/web's onComposerPaste: Word adds a picture of its text, Copy Image adds the image's
         // URL, and a chat message adds its pictures beside its text.
         const { paste, attachFiles, besideText } = planComposerPaste({

@@ -781,6 +781,8 @@ export const ComposerMessage = UiSchema.TaggedEnum({
   },
   /** Pasted text that would overflow the prompt and cannot be attached either. */
   PastedTooLarge: { reason: Schema.Literals(["message", "attachment"]) },
+  /** A pasted image whose bytes have not arrived yet, as a Universal Clipboard photo. */
+  PastedUnreadyImage: {},
   /** Text a T3 copy made, with the records its chips name, pasted in place of `selection`. */
   PastedContext: {
     text: Schema.String,
