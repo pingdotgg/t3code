@@ -130,13 +130,6 @@ jobs:
             arch: arm64
             rust_target: aarch64-apple-darwin
             resource_key: darwin-arm64
-          - label: macOS x64
-            runner: macos-latest
-            platform: mac
-            target: dmg
-            arch: x64
-            rust_target: x86_64-apple-darwin
-            resource_key: darwin-x64
           # The Windows job waits for this job's CLI archive by its label.
           - label: Linux x64
             runner: ubuntu-24.04
@@ -185,7 +178,7 @@ jobs:
       arch: ${{ matrix.arch }}
       rust_target: ${{ matrix.rust_target }}
       resource_key: ${{ matrix.resource_key }}
-      cli_archive: ${{ matrix.platform != 'mac' || matrix.arch != 'x64' }}
+      cli_archive: true
 
   desktop_mac_arm64:
     name: Desktop macOS arm64 PR validation
@@ -255,10 +248,9 @@ jobs:
         run: |
           set -euo pipefail
           node scripts/build-release-metadata.ts --version "$VERSION" --output-dir assets
-          node scripts/merge-update-manifests.ts --platform mac assets/nightly-mac.yml assets/nightly-mac-x64.yml
           node scripts/merge-update-manifests.ts --platform win assets/nightly-win-x64.yml assets/nightly-win-arm64.yml assets/nightly.yml
           cd assets
-          rm nightly-mac-x64.yml nightly-win-x64.yml nightly-win-arm64.yml
+          rm nightly-win-x64.yml nightly-win-arm64.yml
           for manifest in nightly.yml nightly-mac.yml nightly-linux.yml nightly-linux-arm64.yml; do
             test -s "$manifest"
           done
@@ -287,7 +279,7 @@ jobs:
 
           Desktop updates come from this fork's GitHub Releases. Keep the app's update channel set to Nightly.
 
-          - **macOS:** install the signed, notarized app from the \`.dmg\`.
+          - **macOS (Apple Silicon):** install the signed, notarized app from the \`.dmg\`.
           - **Windows:** run the \`.exe\` installer.
           - **Linux:** make the \`.AppImage\` executable, then run it.
           - **CLI / headless server:** extract the \`t3\` archive for your platform.
