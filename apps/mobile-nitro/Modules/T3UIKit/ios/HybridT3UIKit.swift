@@ -727,13 +727,12 @@ private final class SheetController: NSObject, UISearchResultsUpdating,
       scrollView.showsVerticalScrollIndicator = false
       scrollView.keyboardDismissMode = .onDrag
     }
-    // UIKit gives the list bound to the bars a soft edge and the other a hard strip with a
-    // hairline. Each list fades under the bar and the floating search field by its own offset,
-    // in the same style.
+    // The picker fades both lists under the bar and the search field with one overlay of its
+    // own. UIKit's edge effects stop at each list's bounds, which leaves a seam between them.
     if hasIndependentLists, #available(iOS 26.0, *) {
       for scrollView in scrollViews {
-        scrollView.topEdgeEffect.style = .soft
-        scrollView.bottomEdgeEffect.style = .soft
+        scrollView.topEdgeEffect.isHidden = true
+        scrollView.bottomEdgeEffect.isHidden = true
       }
     }
   }
