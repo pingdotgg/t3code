@@ -4,18 +4,12 @@ import {
   ProviderInstanceId,
   type ServerProvider,
 } from "@t3tools/contracts";
-import { InfoIcon } from "lucide-react";
-import type { ReactNode } from "react";
 import { expect, it, vi } from "vite-plus/test";
 
 import "~/index.css";
 
 import { render } from "../../../test/render";
-import {
-  ComposerBannerStack,
-  NoticeText,
-  type ComposerBannerStackItem,
-} from "./ComposerBannerStack";
+import { ComposerBannerStack } from "./ComposerBannerStack";
 import { useChatBannerLane } from "./ChatBannerLane";
 
 function LowUsageLane({

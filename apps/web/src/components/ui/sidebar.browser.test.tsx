@@ -1,8 +1,6 @@
 import { page, userEvent } from "vite-plus/test/browser";
 import { expect, it } from "vite-plus/test";
 
-import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
-
 import "~/index.css";
 
 import {

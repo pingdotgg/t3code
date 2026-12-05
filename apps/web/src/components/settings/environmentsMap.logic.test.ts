@@ -1,4 +1,3 @@
-import type { ConnectionRouteKind } from "@t3tools/client-runtime/connection";
 import { EnvironmentId, type PeerLinkSummary } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";

@@ -9,7 +9,6 @@ import { page } from "vite-plus/test/browser";
 
 import { act, render } from "../../../test/render";
 import {
-  type PreviewMiniPlayerSource,
   selectThreadPreviewMiniPlayer,
   usePreviewMiniPlayerStore,
 } from "../../previewMiniPlayerStore";

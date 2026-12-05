@@ -2,11 +2,7 @@ import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { retainPendingComposerMenuItems } from "./composerMenuResults";
 import { describe, expect, it } from "vite-plus/test";
 
-import {
-  groupComposerCommandItems,
-  composerSuggestionOptionId,
-  type ComposerCommandItem,
-} from "./ComposerCommandMenu";
+import { groupComposerCommandItems, type ComposerCommandItem } from "./ComposerCommandMenu";
 
 describe("groupComposerCommandItems", () => {
   it("keeps mention groups in the same order when match ranking changes", () => {
