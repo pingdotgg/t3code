@@ -327,19 +327,6 @@
   "79be67c8885af022": "Połącz ponownie",
   "d3525873a1d4f72a": "Nowa karta",
   "25ac3bfd75b701a9": ["Nowe urządzenie zalogowało się do ", ["environment"]],
-  "eafabd7f251f7a5b": [
-    "Nowe urządzenie zalogowało się do ",
-    [
-      "count",
-      "plural",
-      {
-        "few": [["count"], " środowisk"],
-        "many": [["count"], " środowisk"],
-        "one": [["count"], " środowiska"],
-        "other": [["count"], " środowiska"]
-      }
-    ]
-  ],
   "dc169b011b0738a6": [
     ["device"],
     " połączyło się przez ",
@@ -360,27 +347,6 @@
     " przez ",
     ["product"],
     ". Jeśli to nie ty, usuń je w Ustawienia → Dostęp w T3 Code na tym komputerze."
-  ],
-  "264a434905bff2fe": [
-    ["device"],
-    " połączyło się przez ",
-    ["product"],
-    ". Jeśli to nie ty, usuń je w Ustawienia → Dostęp w T3 Code na każdym komputerze."
-  ],
-  "6d9f3fb9c7f97392": [
-    [
-      "count",
-      "plural",
-      {
-        "few": ["Połączono ", ["count"], " urządzenia"],
-        "many": ["Połączono ", ["count"], " urządzeń"],
-        "one": ["Połączono ", ["count"], " urządzenie"],
-        "other": ["Połączono ", ["count"], " urządzeń"]
-      }
-    ],
-    " przez ",
-    ["product"],
-    ". Jeśli to nie ty, usuń je w Ustawienia → Dostęp w T3 Code na każdym komputerze."
   ],
   "1b724aa461039271": "Odmów",
   "24cb27df6ff1c9fc": "Zatwierdź",
@@ -6431,6 +6397,78 @@
       }
     ]
   ],
+  "aef5df95b3f3c660": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Sprawdzono serwery MCP ", ["count"], " raz"],
+        "few": ["Sprawdzono serwery MCP ", ["count"], " razy"],
+        "many": ["Sprawdzono serwery MCP ", ["count"], " razy"],
+        "other": ["Sprawdzono serwery MCP ", ["count"], " razy"]
+      }
+    ]
+  ],
+  "888e374f90f72c5c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Próbowano sprawdzić serwery MCP ", ["count"], " raz"],
+        "few": ["Próbowano sprawdzić serwery MCP ", ["count"], " razy"],
+        "many": ["Próbowano sprawdzić serwery MCP ", ["count"], " razy"],
+        "other": ["Próbowano sprawdzić serwery MCP ", ["count"], " razy"]
+      }
+    ]
+  ],
+  "e9b9f9db57cc859f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Skonfigurowano ", ["count"], " serwer MCP"],
+        "few": ["Skonfigurowano ", ["count"], " serwery MCP"],
+        "many": ["Skonfigurowano ", ["count"], " serwerów MCP"],
+        "other": ["Skonfigurowano ", ["count"], " serwera MCP"]
+      }
+    ]
+  ],
+  "f80b4b6d124f8863": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Próbowano skonfigurować ", ["count"], " serwer MCP"],
+        "few": ["Próbowano skonfigurować ", ["count"], " serwery MCP"],
+        "many": ["Próbowano skonfigurować ", ["count"], " serwerów MCP"],
+        "other": ["Próbowano skonfigurować ", ["count"], " serwera MCP"]
+      }
+    ]
+  ],
+  "b4bd920198f2446f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Usunięto ", ["count"], " serwer MCP"],
+        "few": ["Usunięto ", ["count"], " serwery MCP"],
+        "many": ["Usunięto ", ["count"], " serwerów MCP"],
+        "other": ["Usunięto ", ["count"], " serwera MCP"]
+      }
+    ]
+  ],
+  "b9a1b086b2f18ed6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Próbowano usunąć ", ["count"], " serwer MCP"],
+        "few": ["Próbowano usunąć ", ["count"], " serwery MCP"],
+        "many": ["Próbowano usunąć ", ["count"], " serwerów MCP"],
+        "other": ["Próbowano usunąć ", ["count"], " serwera MCP"]
+      }
+    ]
+  ],
   "615176df27d7c853": [
     [
       "count",
@@ -8845,6 +8883,8 @@
   "06a6837ef2355d03": "Sprawdzanie zapisanych środowisk na tym urządzeniu.",
   "476fd625ccf17b09": "Brak połączonych środowisk",
   "e5739bec88e46560": "Dodaj środowisko, aby wczytać projekty i rozpocząć sesje kodowania.",
+  "7e508daf99f898ca": "Wstrzymane przez Skupienie",
+  "50fd1e47651413b9": "Zmień lub wyłącz filtr Skupienia, aby ponownie połączyć środowiska.",
   "b0a2aea74890dbd9": "Środowisko niedostępne",
   "a1b1ad7638c27b05": "Zapisane środowisko jest offline. Sprawdź adres URL albo uruchom środowisko, a następnie spróbuj ponownie.",
   "4232ec1946495fe2": "Wczytywanie wątków",
@@ -10367,6 +10407,48 @@
       }
     ]
   ],
+  "51963f5d0bd9ccdf": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Wyświetlono serwery MCP",
+        "declined": "Odrzucono wyświetlanie serwerów MCP",
+        "failed": "Nie udało się wyświetlić serwerów MCP",
+        "inProgress": "Wyświetlanie serwerów MCP",
+        "other": "Wyświetlanie serwerów MCP",
+        "stopped": "Zatrzymano wyświetlanie serwerów MCP"
+      }
+    ]
+  ],
+  "e6cda34a73899236": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Skonfigurowano serwer MCP",
+        "declined": "Odrzucono konfigurowanie serwera MCP",
+        "failed": "Nie udało się skonfigurować serwera MCP",
+        "inProgress": "Konfigurowanie serwera MCP",
+        "other": "Konfigurowanie serwera MCP",
+        "stopped": "Zatrzymano konfigurowanie serwera MCP"
+      }
+    ]
+  ],
+  "5ab61492f25b40ff": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Usunięto serwer MCP",
+        "declined": "Odrzucono usuwanie serwera MCP",
+        "failed": "Nie udało się usunąć serwera MCP",
+        "inProgress": "Usuwanie serwera MCP",
+        "other": "Usuwanie serwera MCP",
+        "stopped": "Zatrzymano usuwanie serwera MCP"
+      }
+    ]
+  ],
   "18b653ce619754d2": [
     [
       "status",
@@ -10777,6 +10859,9 @@
   "4dd1e2dd1d52ded5": "Zaktualizuj preferencje środowiska",
   "ed540e076c53684e": "Przeczytaj motywy",
   "d2adc348f98c2ee6": "Ustaw motyw",
+  "97c5edf5963a188d": "Wyświetl serwery MCP",
+  "eb9a5eca00ab1289": "Skonfiguruj serwer MCP",
+  "8c543c73a3b7c3f5": "Usuń serwer MCP",
   "5d0073f8f89c6872": "Uruchom wątek projektu",
   "4409a4deca3eda41": "Wyświetl listę projektów",
   "f9e808763f69d497": "Przeczytaj projekt",
@@ -11152,6 +11237,7 @@
   "aa738d5fa6a52e05": "To połączenie nie może zmieniać załączników.",
   "887ada5ce3e05577": "Usuń załączniki z kompozytora przed edytowaniem tej wiadomości.",
   "47405be6479f2642": "Wątek",
+  "3326a14ee3ac5341": "Dodaj do czatu",
   "3751256d2cd6d469": "Skopiuj pełną ścieżkę",
   "a8d56811af708de0": "Skopiuj ścieżkę względną",
   "e3c66e03f487e479": "Skopiuj URL",
@@ -11711,6 +11797,8 @@
       }
     ]
   ],
+  "ee73f305272c8fa9": "Nie udało się zapisać wiadomości w kolejce",
+  "023ea5007bca3f66": "Przed zapisaniem poczekaj na zakończenie zmian w wersji roboczej.",
   "452f59906fb9d03b": "Dodaj wiadomość",
   "42e35a6d1296e101": "Za dużo załączników",
   "84c79b5ed7054100": "Wiadomość w kolejce nie została zaktualizowana",
@@ -11721,8 +11809,6 @@
     ["btw"],
     ", aby ją zapisać."
   ],
-  "ee73f305272c8fa9": "Nie udało się zapisać wiadomości w kolejce",
-  "023ea5007bca3f66": "Przed zapisaniem poczekaj na zakończenie zmian w wersji roboczej.",
   "bec1ad1f8e0c8823": "Twoja edycja jest nadal w kompozytorze.",
   "6523120a122f473a": "Za dużo kontekstu",
   "13e193600720c760": "Czat boczny nie został rozpoczęty",
@@ -11842,12 +11928,46 @@
   "df5bf028621064e9": "URL Relay nie jest skonfigurowany.",
   "73aa965230811f18": "Nie udało się wczytać identyfikatora urządzenia mobilnego.",
   "aecb67f22b3e24ad": ["Nie udało się wczytać identyfikatora urządzenia mobilnego: ", ["detail"]],
+  "6e83fbbb615c4c51": "Przytrzymaj długo, aby usunąć z tego urządzenia",
   "4bd35765a78a3771": ["Zarządzaj ", ["environment"]],
   "35d3aee0a3844ea9": ["Usuń ", ["environment"], " z tego urządzenia"],
-  "6e83fbbb615c4c51": "Przytrzymaj długo, aby usunąć z tego urządzenia",
   "607d719bf7cd6933": ["Włącz ", ["environment"]],
   "a35685d9ad9de747": "Wczytywanie połączonych środowisk chmurowych.",
   "91ca3ba7b2f9d6b6": "Brak dodatkowych połączonych środowisk chmurowych.",
+  "eafabd7f251f7a5b": [
+    "Nowe urządzenie zalogowało się do ",
+    [
+      "count",
+      "plural",
+      {
+        "few": [["count"], " środowisk"],
+        "many": [["count"], " środowisk"],
+        "one": [["count"], " środowiska"],
+        "other": [["count"], " środowiska"]
+      }
+    ]
+  ],
+  "264a434905bff2fe": [
+    ["device"],
+    " połączyło się przez ",
+    ["product"],
+    ". Jeśli to nie ty, usuń je w Ustawienia → Dostęp w T3 Code na każdym komputerze."
+  ],
+  "6d9f3fb9c7f97392": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Połączono ", ["count"], " urządzenia"],
+        "many": ["Połączono ", ["count"], " urządzeń"],
+        "one": ["Połączono ", ["count"], " urządzenie"],
+        "other": ["Połączono ", ["count"], " urządzeń"]
+      }
+    ],
+    " przez ",
+    ["product"],
+    ". Jeśli to nie ty, usuń je w Ustawienia → Dostęp w T3 Code na każdym komputerze."
+  ],
   "30da3cd3e5597bc9": "Co spróbować",
   "561f8e3097bf9636": ["Zwiń szczegóły ", ["environment"]],
   "e3bd74271920fc48": ["Rozwiń szczegóły ", ["environment"]],
@@ -12053,7 +12173,6 @@
   ],
   "2677b2dcc81ecb76": "Pokaż źródło",
   "c308e920ea5b5be3": "Pokaż podgląd",
-  "3326a14ee3ac5341": "Dodaj do czatu",
   "875b2caa1031dd9a": "Zapisz plik",
   "6df2107ecf71b549": "Za duży do podglądu",
   "c2907381c6545c71": "Nie udało się odczytać tego pliku",
@@ -14467,122 +14586,5 @@
   "1ab119761e56e578": "Ustawia zarówno jasny, jak i ciemny wygląd",
   "24acaf6376f08666": ["Motyw ", ["theme"]],
   "fc81bc22e1922b68": ["Wygląd ", ["mode"]],
-  "8d545d54c0a9e950": "Ukrywa polecenia, edycje i wyszukiwania uruchamiane przez agentów. Ukryj udane zachowuje niepowodzenia. Zen pokazuje tylko końcowe odpowiedzi. Zatwierdzenia, pytania i błędy są zawsze widoczne.",
-  "8c543c73a3b7c3f5": "Usuń serwer MCP",
-  "97c5edf5963a188d": "Wyświetl serwery MCP",
-  "aef5df95b3f3c660": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Sprawdzono serwery MCP ", ["count"], " raz"],
-        "few": ["Sprawdzono serwery MCP ", ["count"], " razy"],
-        "many": ["Sprawdzono serwery MCP ", ["count"], " razy"],
-        "other": ["Sprawdzono serwery MCP ", ["count"], " razy"]
-      }
-    ]
-  ],
-  "51963f5d0bd9ccdf": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "Wyświetlono serwery MCP",
-        "declined": "Odrzucono wyświetlanie serwerów MCP",
-        "failed": "Nie udało się wyświetlić serwerów MCP",
-        "inProgress": "Wyświetlanie serwerów MCP",
-        "other": "Wyświetlanie serwerów MCP",
-        "stopped": "Zatrzymano wyświetlanie serwerów MCP"
-      }
-    ]
-  ],
-  "b4bd920198f2446f": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Usunięto ", ["count"], " serwer MCP"],
-        "few": ["Usunięto ", ["count"], " serwery MCP"],
-        "many": ["Usunięto ", ["count"], " serwerów MCP"],
-        "other": ["Usunięto ", ["count"], " serwera MCP"]
-      }
-    ]
-  ],
-  "eb9a5eca00ab1289": "Skonfiguruj serwer MCP",
-  "e6cda34a73899236": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "Skonfigurowano serwer MCP",
-        "declined": "Odrzucono konfigurowanie serwera MCP",
-        "failed": "Nie udało się skonfigurować serwera MCP",
-        "inProgress": "Konfigurowanie serwera MCP",
-        "other": "Konfigurowanie serwera MCP",
-        "stopped": "Zatrzymano konfigurowanie serwera MCP"
-      }
-    ]
-  ],
-  "e9b9f9db57cc859f": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Skonfigurowano ", ["count"], " serwer MCP"],
-        "few": ["Skonfigurowano ", ["count"], " serwery MCP"],
-        "many": ["Skonfigurowano ", ["count"], " serwerów MCP"],
-        "other": ["Skonfigurowano ", ["count"], " serwera MCP"]
-      }
-    ]
-  ],
-  "5ab61492f25b40ff": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "Usunięto serwer MCP",
-        "declined": "Odrzucono usuwanie serwera MCP",
-        "failed": "Nie udało się usunąć serwera MCP",
-        "inProgress": "Usuwanie serwera MCP",
-        "other": "Usuwanie serwera MCP",
-        "stopped": "Zatrzymano usuwanie serwera MCP"
-      }
-    ]
-  ],
-  "f80b4b6d124f8863": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Próbowano skonfigurować ", ["count"], " serwer MCP"],
-        "few": ["Próbowano skonfigurować ", ["count"], " serwery MCP"],
-        "many": ["Próbowano skonfigurować ", ["count"], " serwerów MCP"],
-        "other": ["Próbowano skonfigurować ", ["count"], " serwera MCP"]
-      }
-    ]
-  ],
-  "b9a1b086b2f18ed6": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Próbowano usunąć ", ["count"], " serwer MCP"],
-        "few": ["Próbowano usunąć ", ["count"], " serwery MCP"],
-        "many": ["Próbowano usunąć ", ["count"], " serwerów MCP"],
-        "other": ["Próbowano usunąć ", ["count"], " serwera MCP"]
-      }
-    ]
-  ],
-  "888e374f90f72c5c": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Próbowano sprawdzić serwery MCP ", ["count"], " raz"],
-        "few": ["Próbowano sprawdzić serwery MCP ", ["count"], " razy"],
-        "many": ["Próbowano sprawdzić serwery MCP ", ["count"], " razy"],
-        "other": ["Próbowano sprawdzić serwery MCP ", ["count"], " razy"]
-      }
-    ]
-  ]
+  "8d545d54c0a9e950": "Ukrywa polecenia, edycje i wyszukiwania uruchamiane przez agentów. Ukryj udane zachowuje niepowodzenia. Zen pokazuje tylko końcowe odpowiedzi. Zatwierdzenia, pytania i błędy są zawsze widoczne."
 }

@@ -25,6 +25,7 @@ export type { EnvironmentConnectionSummary as WorkspaceEnvironment } from "./pre
 export interface WorkspaceConnectionState {
   readonly isLoadingConnections: boolean;
   readonly hasConnections: boolean;
+  readonly isPausedByFocus: boolean;
   readonly hasReadyEnvironment: boolean;
   readonly hasConnectingEnvironment: boolean;
   readonly connectingEnvironments: ReadonlyArray<WorkspaceEnvironment>;
@@ -90,6 +91,9 @@ function projectWorkspaceConnectionState(input: {
   return {
     isLoadingConnections: !input.isReady,
     hasConnections: input.environments.length > 0,
+    isPausedByFocus:
+      activeEnvironments.length === 0 &&
+      input.environments.some((environment) => environment.isPausedByFocus),
     hasReadyEnvironment:
       input.networkStatus !== "offline" &&
       activeEnvironments.some((environment) => environment.connectionState === "connected"),
@@ -240,7 +244,8 @@ export function deriveHomeEmptyState(
   const emptyState = deriveEmptyState(catalogState, projectCount, resolve);
   return {
     ...emptyState,
-    showsAddEnvironment: !emptyState.loading && !catalogState.hasReadyEnvironment,
+    showsAddEnvironment:
+      !emptyState.loading && !catalogState.hasReadyEnvironment && !catalogState.isPausedByFocus,
   };
 }
 
@@ -261,6 +266,16 @@ function deriveEmptyState(
     return {
       title: resolve(msg("No environments connected")),
       detail: resolve(msg("Add an environment to load projects and start coding sessions.")),
+      loading: false,
+    };
+  }
+
+  if (catalogState.isPausedByFocus) {
+    return {
+      title: resolve(
+        msg({ context: "an iOS Focus filter leaves this environment out" })`Paused by Focus`,
+      ),
+      detail: resolve(msg("Change or turn off your Focus filter to reconnect your environments.")),
       loading: false,
     };
   }
