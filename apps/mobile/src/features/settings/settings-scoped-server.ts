@@ -16,7 +16,11 @@ import {
 import { msg } from "gt-react-native";
 
 import { m, type MessageResolver } from "../../i18n/messages";
-import type { SettingsTarget } from "./settings-environment-filter";
+import type { EnvironmentPresentation } from "../../state/environments";
+
+export type SettingsTarget = EnvironmentPresentation & {
+  readonly serverConfig: NonNullable<EnvironmentPresentation["serverConfig"]>;
+};
 
 export interface ScopedMobileSettingsTarget {
   readonly environment: SettingsTarget;
