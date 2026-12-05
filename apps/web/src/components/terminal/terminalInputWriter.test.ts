@@ -148,4 +148,31 @@ describe("createTerminalInputWriter", () => {
       undefined,
     ]);
   });
+
+  it("only reports an interrupted split write once a chunk was dispatched", async () => {
+    const write = createTerminalInputWriter();
+    const { sent, sends, send } = heldSend();
+    const interrupted = vi.fn();
+    const recover = vi.fn(async () => true);
+
+    void write("first", send);
+    const unstarted = write("p".repeat(70_000), async () => "not-dispatched", recover, interrupted);
+    sent[0]!.settle(true);
+    await unstarted;
+    expect(interrupted).not.toHaveBeenCalled();
+    expect(recover).not.toHaveBeenCalled();
+
+    let chunkIndex = 0;
+    const partial = write(
+      "q".repeat(70_000),
+      async () => (chunkIndex++ === 0 ? true : "not-dispatched"),
+      recover,
+      interrupted,
+    );
+    await partial;
+    expect(interrupted).toHaveBeenCalledTimes(1);
+    expect(recover).toHaveBeenCalledTimes(1);
+    expect(recover).toHaveBeenCalledWith(false);
+    await sends(1);
+  });
 });

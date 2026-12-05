@@ -30,6 +30,10 @@ const fixture = vi.hoisted(() => ({
   typeIntoSurface: null as ((data: string) => void) | null,
   pressKey: null as ((event: KeyboardEvent) => boolean) | null,
   writes: [] as Array<{ threadId: string; data: string; expectedPid?: number }>,
+  writeFramings: [] as Array<{
+    plainWrite?: "start" | "continue" | "end" | "abort";
+    bracketedPaste?: "start" | "continue" | "end" | "abort";
+  }>,
   messages: [] as string[],
   resets: [] as string[],
   sharedGrids: [] as Array<{ cols: number; rows: number } | null>,
@@ -66,7 +70,13 @@ const fixture = vi.hoisted(() => ({
   surfaceMounts: [] as HTMLElement[],
   reportedSize: null as { cols: number; rows: number } | null,
   resizeCommand: {},
-  runWrite: (): Promise<{ _tag: "Success" } | AsyncResult.Failure<void, unknown>> =>
+  runWrite: (_input?: {
+    threadId: string;
+    data: string;
+    expectedPid?: number;
+    plainWrite?: "start" | "continue" | "end" | "abort";
+    bracketedPaste?: "start" | "continue" | "end" | "abort";
+  }): Promise<{ _tag: "Success" } | AsyncResult.Failure<void, unknown>> =>
     Promise.resolve({ _tag: "Success" }),
   runResize: (_input: unknown): Promise<AsyncResult.AsyncResult<unknown, unknown>> =>
     Promise.resolve(AsyncResult.success(undefined)),
@@ -77,23 +87,25 @@ const fixture = vi.hoisted(() => ({
 }));
 
 // Every other surface method is a no-op; `then` stays undefined so awaiting the surface resolves to it.
-const fakeSurface: object = new Proxy(
-  {
-    input: document.createElement("textarea"),
-    write: (data: string) => fixture.messages.push(data),
-    resetAndWrite: (data: string) => fixture.resets.push(data),
-    setSharedGrid: (grid: { cols: number; rows: number } | null) => fixture.sharedGrids.push(grid),
-    // The real surface re-reports its measured grid.
-    resendSize: () => {
-      const size = fixture.reportedSize;
-      if (size) fixture.surfaceOptions.at(-1)!.onResize(size.cols, size.rows);
+const createFakeSurface = (): object =>
+  new Proxy(
+    {
+      input: document.createElement("textarea"),
+      write: (data: string) => fixture.messages.push(data),
+      resetAndWrite: (data: string) => fixture.resets.push(data),
+      setSharedGrid: (grid: { cols: number; rows: number } | null) =>
+        fixture.sharedGrids.push(grid),
+      // The real surface re-reports its measured grid.
+      resendSize: () => {
+        const size = fixture.reportedSize;
+        if (size) fixture.surfaceOptions.at(-1)!.onResize(size.cols, size.rows);
+      },
     },
-  },
-  {
-    get: (target, key) =>
-      key === "then" ? undefined : key in target ? Reflect.get(target, key) : () => undefined,
-  },
-);
+    {
+      get: (target, key) =>
+        key === "then" ? undefined : key in target ? Reflect.get(target, key) : () => undefined,
+    },
+  );
 vi.mock("~/terminal/ghostty/surface", () => ({
   GhosttyTerminalSurface: {
     create: (mount: HTMLElement, options: GhosttyTerminalSurfaceOptions) =>
@@ -103,7 +115,7 @@ vi.mock("~/terminal/ghostty/surface", () => ({
         fixture.pendingSurfaces.push(() => {
           fixture.typeIntoSurface = options.onData;
           fixture.pressKey = options.beforeKey ?? null;
-          resolve(fakeSurface);
+          resolve(createFakeSurface());
         });
       }),
   },
@@ -238,16 +250,34 @@ vi.mock("../state/session", () => ({
 vi.mock("../state/use-atom-command", () => ({
   useAtomCommand:
     (command: object) =>
-    async (args: { input: { threadId: string; data?: string; expectedPid?: number } }) => {
+    async (args: {
+      input: {
+        threadId: string;
+        data?: string;
+        expectedPid?: number;
+        plainWrite?: "start" | "continue" | "end" | "abort";
+        bracketedPaste?: "start" | "continue" | "end" | "abort";
+      };
+    }) => {
       if (command === fixture.resizeCommand) return fixture.runResize(args);
       if (args.input.data !== undefined) {
-        const { threadId, data, expectedPid } = args.input;
+        const { threadId, data, expectedPid, plainWrite, bracketedPaste } = args.input;
         fixture.writes.push({
           threadId,
           data,
           ...(expectedPid === undefined ? {} : { expectedPid }),
         });
-        return fixture.runWrite();
+        fixture.writeFramings.push({
+          ...(plainWrite === undefined ? {} : { plainWrite }),
+          ...(bracketedPaste === undefined ? {} : { bracketedPaste }),
+        });
+        return fixture.runWrite({
+          threadId,
+          data,
+          ...(expectedPid === undefined ? {} : { expectedPid }),
+          ...(plainWrite === undefined ? {} : { plainWrite }),
+          ...(bracketedPaste === undefined ? {} : { bracketedPaste }),
+        });
       }
       return { _tag: "Success" };
     },
@@ -357,6 +387,7 @@ function setup(originalStatus: "starting" | "running" | "exited" = "exited") {
   fixture.typeIntoSurface = null;
   fixture.pressKey = null;
   fixture.writes = [];
+  fixture.writeFramings = [];
   fixture.messages = [];
   fixture.resets = [];
   fixture.sharedGrids = [];
@@ -661,4 +692,358 @@ it("keeps shared grid and avoids duplicate errors while awaiting incremental re-
     fixture.setSession(threadRef, "error", 0, undefined, "Attach failed");
   });
   expect(fixture.messages.some((line) => line.includes("Attach failed"))).toBe(true);
+});
+
+it.each(["\x03", "\x04"])(
+  "cancels a queued split paste with %j without printing a superseded chunk error",
+  async (control) => {
+    const { other: threadRef } = setup();
+    let failFirstChunk = () => {};
+    fixture.runWrite = (input) => {
+      if (input?.plainWrite === "start") {
+        return new Promise((resolve) => {
+          failFirstChunk = () =>
+            resolve(
+              AsyncResult.failure(
+                Cause.die(new Error("Input cancelled before the shell was ready")),
+              ),
+            );
+        });
+      }
+      return Promise.resolve({ _tag: "Success" });
+    };
+    await using _screen = await render(
+      <Drawer threadRef={threadRef} visible onCloseTerminal={() => {}} />,
+    );
+    await act(async () => {
+      fixture.pendingSurfaces.shift()?.();
+    });
+    await act(async () => {
+      fixture.sessionEvent(threadRef, "snapshot", 123, {
+        sessionGeneration: "gen-1",
+        sequence: 1,
+      });
+    });
+
+    const large = "p".repeat(140_000);
+    fixture.typeIntoSurface?.(large);
+    fixture.typeIntoSurface?.("\r");
+    await act(async () => {
+      fixture.typeIntoSurface?.(control);
+    });
+    expect(fixture.writes.map(({ data }) => data)).toEqual([large.slice(0, 65_536), control]);
+
+    await act(async () => {
+      failFirstChunk();
+    });
+    await act(async () => {
+      fixture.typeIntoSurface?.("next");
+    });
+
+    expect(fixture.writes.map(({ data, expectedPid }) => ({ data, expectedPid }))).toEqual([
+      { data: large.slice(0, 65_536), expectedPid: 123 },
+      { data: control, expectedPid: undefined },
+      { data: "", expectedPid: 123 },
+      { data: "next", expectedPid: undefined },
+    ]);
+    expect(fixture.writeFramings).toEqual([
+      { plainWrite: "start" },
+      {},
+      { plainWrite: "abort" },
+      {},
+    ]);
+    expect(fixture.messages).toEqual([]);
+  },
+);
+
+it("drops hidden queued paste chunks without bogus errors and resumes input and interrupts when shown", async () => {
+  const { other: threadRef } = setup();
+  let settleHeld = () => {};
+  const holdNextWrite = () => {
+    fixture.runWrite = () =>
+      new Promise((resolve) => {
+        settleHeld = () => {
+          fixture.runWrite = () => Promise.resolve({ _tag: "Success" });
+          resolve({ _tag: "Success" });
+        };
+      });
+  };
+  await using screen = await render(
+    <Drawer threadRef={threadRef} visible onCloseTerminal={() => {}} />,
+  );
+  await act(async () => {
+    fixture.pendingSurfaces.shift()?.();
+  });
+  await act(async () => {
+    fixture.sessionEvent(threadRef, "snapshot", 123, {
+      sessionGeneration: "gen-1",
+      sequence: 1,
+    });
+  });
+
+  // Hide while a split paste is queued behind an in-flight write: zero paste chunks dispatch and no error prints.
+  holdNextWrite();
+  fixture.typeIntoSurface?.("first");
+  fixture.typeIntoSurface?.("p".repeat(70_000));
+  fixture.typeIntoSurface?.("queued-hidden");
+  await screen.rerender(
+    <Drawer threadRef={threadRef} visible={false} onCloseTerminal={() => {}} />,
+  );
+  await act(async () => {
+    settleHeld();
+  });
+  expect(fixture.writes.map(({ data }) => data)).toEqual(["first"]);
+  expect(fixture.messages).toEqual([]);
+
+  // Resume with incremental re-attach and confirm normal input, Ctrl+C, and Ctrl+D dispatch cleanly.
+  await act(async () => {
+    fixture.setPendingSession(threadRef);
+  });
+  await screen.rerender(<Drawer threadRef={threadRef} visible onCloseTerminal={() => {}} />);
+  await act(async () => {
+    fixture.sessionEvent(threadRef, "snapshot", 123, {
+      history: "delta\r\n",
+      incremental: true,
+      sessionGeneration: "gen-1",
+      sequence: 2,
+    });
+  });
+  expect(fixture.messages).toEqual(["delta\r\n"]);
+  fixture.messages.length = 0;
+
+  await act(async () => {
+    fixture.typeIntoSurface?.("after-resume");
+    fixture.typeIntoSurface?.("\x03");
+    fixture.typeIntoSurface?.("\x04");
+  });
+  expect(fixture.writes.map(({ data }) => data)).toEqual(["first", "after-resume", "\x03", "\x04"]);
+  expect(fixture.messages).toEqual([]);
+
+  // Hide mid-paste while chunk 0 settles hidden: chunk 1 drops via !visibleRef.current and abort still runs.
+  fixture.writes.length = 0;
+  fixture.writeFramings.length = 0;
+  const hiddenMidPaste = "h".repeat(70_000);
+  holdNextWrite();
+  fixture.typeIntoSurface?.(hiddenMidPaste);
+  await screen.rerender(
+    <Drawer threadRef={threadRef} visible={false} onCloseTerminal={() => {}} />,
+  );
+  await act(async () => {
+    settleHeld();
+  });
+  expect(fixture.writes.map(({ data, expectedPid }) => ({ data, expectedPid }))).toEqual([
+    { data: hiddenMidPaste.slice(0, 65_536), expectedPid: 123 },
+    { data: "", expectedPid: 123 },
+  ]);
+  expect(fixture.writeFramings).toEqual([{ plainWrite: "start" }, { plainWrite: "abort" }]);
+  expect(fixture.messages.some((message) => message.includes("Terminal write failed"))).toBe(false);
+  fixture.messages.length = 0;
+
+  // Resume, then hide mid-paste and immediately re-show while incremental attach is pending:
+  // remaining chunks drop via not-dispatched and plainWrite abort still releases the server's hold.
+  await act(async () => {
+    fixture.setPendingSession(threadRef);
+  });
+  await screen.rerender(<Drawer threadRef={threadRef} visible onCloseTerminal={() => {}} />);
+  await act(async () => {
+    fixture.sessionEvent(threadRef, "snapshot", 123, {
+      history: "delta-1\r\n",
+      incremental: true,
+      sessionGeneration: "gen-1",
+      sequence: 3,
+    });
+  });
+  fixture.messages.length = 0;
+  fixture.writes.length = 0;
+  fixture.writeFramings.length = 0;
+  const large = "q".repeat(70_000);
+  holdNextWrite();
+  fixture.typeIntoSurface?.(large);
+  await screen.rerender(
+    <Drawer threadRef={threadRef} visible={false} onCloseTerminal={() => {}} />,
+  );
+  await act(async () => {
+    fixture.setPendingSession(threadRef);
+  });
+  await screen.rerender(<Drawer threadRef={threadRef} visible onCloseTerminal={() => {}} />);
+  await act(async () => {
+    settleHeld();
+  });
+  expect(fixture.writes.map(({ data, expectedPid }) => ({ data, expectedPid }))).toEqual([
+    { data: large.slice(0, 65_536), expectedPid: 123 },
+    { data: "", expectedPid: 123 },
+  ]);
+  expect(fixture.writeFramings).toEqual([{ plainWrite: "start" }, { plainWrite: "abort" }]);
+  expect(fixture.messages.some((message) => message.includes("Terminal write failed"))).toBe(false);
+  fixture.messages.length = 0;
+
+  // Completing the incremental re-attach accepts fresh input and Ctrl+C cancels a pre-hide held paste cleanly.
+  await act(async () => {
+    fixture.sessionEvent(threadRef, "snapshot", 123, {
+      history: "delta-2\r\n",
+      incremental: true,
+      sessionGeneration: "gen-1",
+      sequence: 4,
+    });
+  });
+  fixture.messages.length = 0;
+  fixture.writes.length = 0;
+  fixture.writeFramings.length = 0;
+  let failHeldPaste = () => {};
+  fixture.runWrite = (input) => {
+    if (input?.plainWrite === "start") {
+      return new Promise((resolve) => {
+        failHeldPaste = () =>
+          resolve(
+            AsyncResult.failure(Cause.die(new Error("Input cancelled before the shell was ready"))),
+          );
+      });
+    }
+    return Promise.resolve({ _tag: "Success" });
+  };
+  const resumedPaste = "m".repeat(70_000);
+  fixture.typeIntoSurface?.(resumedPaste);
+  await screen.rerender(
+    <Drawer threadRef={threadRef} visible={false} onCloseTerminal={() => {}} />,
+  );
+  await act(async () => {
+    fixture.setPendingSession(threadRef);
+  });
+  await screen.rerender(<Drawer threadRef={threadRef} visible onCloseTerminal={() => {}} />);
+  await act(async () => {
+    fixture.sessionEvent(threadRef, "snapshot", 123, {
+      history: "",
+      incremental: true,
+      sessionGeneration: "gen-1",
+      sequence: 5,
+    });
+  });
+  await act(async () => {
+    fixture.typeIntoSurface?.("\x03");
+  });
+  await act(async () => {
+    failHeldPaste();
+  });
+  await act(async () => {
+    fixture.typeIntoSurface?.("resumed");
+  });
+  expect(fixture.writes.map(({ data, expectedPid }) => ({ data, expectedPid }))).toEqual([
+    { data: resumedPaste.slice(0, 65_536), expectedPid: 123 },
+    { data: "\x03", expectedPid: undefined },
+    { data: "", expectedPid: 123 },
+    { data: "resumed", expectedPid: undefined },
+  ]);
+  expect(fixture.messages).toEqual([]);
+});
+
+it("drops stale queued chunks on session reattach and terminal remount without stale errors and accepts fresh interrupts", async () => {
+  const { other: threadRef } = setup();
+  let failHeld = () => {};
+  let settleHeld = () => {};
+  const holdFirstWrite = () => {
+    fixture.runWrite = () =>
+      new Promise((resolve) => {
+        failHeld = () => {
+          fixture.runWrite = () => Promise.resolve({ _tag: "Success" });
+          resolve(AsyncResult.failure(Cause.die(new Error("stale session write error"))));
+        };
+        settleHeld = () => {
+          fixture.runWrite = () => Promise.resolve({ _tag: "Success" });
+          resolve({ _tag: "Success" });
+        };
+      });
+  };
+  await using screen = await render(
+    <Drawer threadRef={threadRef} visible onCloseTerminal={() => {}} />,
+  );
+  await act(async () => {
+    fixture.pendingSurfaces.shift()?.();
+  });
+  await act(async () => {
+    fixture.sessionEvent(threadRef, "snapshot", 123, {
+      sessionGeneration: "gen-1",
+      sequence: 1,
+    });
+  });
+
+  // Part 1: session generation / lifecycleVersion reattach while a write and queued paste are pending.
+  holdFirstWrite();
+  fixture.typeIntoSurface?.("old-input");
+  fixture.typeIntoSurface?.("p".repeat(70_000));
+  fixture.typeIntoSurface?.("stale-key");
+  await act(async () => {
+    fixture.sessionEvent(threadRef, "snapshot", 456, {
+      history: "reattached\r\n",
+      sessionGeneration: "gen-2",
+      sequence: 1,
+    });
+    failHeld();
+  });
+  expect(fixture.writes.map(({ data }) => data)).toEqual(["old-input"]);
+  expect(fixture.messages).toEqual([]);
+
+  await act(async () => {
+    fixture.typeIntoSurface?.("fresh");
+    fixture.typeIntoSurface?.("\x03");
+    fixture.typeIntoSurface?.("\x04");
+  });
+  expect(fixture.writes.map(({ data }) => data)).toEqual(["old-input", "fresh", "\x03", "\x04"]);
+  expect(fixture.messages).toEqual([]);
+
+  // Part 2: terminal instance remount (new surface identity) during an in-flight paste, then fresh input and Ctrl+C/Ctrl+D.
+  fixture.writes.length = 0;
+  fixture.writeFramings.length = 0;
+  const large = "r".repeat(70_000);
+  holdFirstWrite();
+  fixture.typeIntoSurface?.(large);
+  fixture.typeIntoSurface?.("stale-remount");
+  await screen.rerender(
+    <Drawer threadRef={threadRef} cwd="/repo-reattached" visible onCloseTerminal={() => {}} />,
+  );
+  await act(async () => {
+    fixture.pendingSurfaces.shift()?.();
+  });
+  await act(async () => {
+    settleHeld();
+  });
+  expect(fixture.writes.map(({ data, expectedPid }) => ({ data, expectedPid }))).toEqual([
+    { data: large.slice(0, 65_536), expectedPid: 456 },
+    { data: "", expectedPid: 456 },
+  ]);
+  expect(fixture.writeFramings).toEqual([{ plainWrite: "start" }, { plainWrite: "abort" }]);
+  expect(fixture.messages).toEqual([]);
+
+  // Ctrl+C cancels a new split paste on the remounted terminal without error, and Ctrl+D dispatches cleanly.
+  let failNewPaste = () => {};
+  fixture.runWrite = (input) => {
+    if (input?.plainWrite === "start") {
+      return new Promise((resolve) => {
+        failNewPaste = () =>
+          resolve(
+            AsyncResult.failure(Cause.die(new Error("Input cancelled before the shell was ready"))),
+          );
+      });
+    }
+    return Promise.resolve({ _tag: "Success" });
+  };
+  const nextPaste = "s".repeat(70_000);
+  fixture.typeIntoSurface?.(nextPaste);
+  await act(async () => {
+    fixture.typeIntoSurface?.("\x03");
+  });
+  await act(async () => {
+    failNewPaste();
+  });
+  await act(async () => {
+    fixture.typeIntoSurface?.("\x04");
+    fixture.typeIntoSurface?.("after-remount");
+  });
+  expect(fixture.writes.slice(2).map(({ data, expectedPid }) => ({ data, expectedPid }))).toEqual([
+    { data: nextPaste.slice(0, 65_536), expectedPid: 456 },
+    { data: "\x03", expectedPid: undefined },
+    { data: "", expectedPid: 456 },
+    { data: "\x04", expectedPid: undefined },
+    { data: "after-remount", expectedPid: undefined },
+  ]);
+  expect(fixture.messages).toEqual([]);
 });
