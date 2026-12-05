@@ -9550,6 +9550,52 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         `CASE WHEN json_valid(${alias}.payload_json) THEN ${read}(${alias}.payload_json, '${path}') END`,
       );
 
+    // The minute sweeps reread mostly unchanged rows; reuse a thread's decode while its payload
+    // digest matches. A full read (prune) drops threads that left the result.
+    const makeThreadDecodeCache = <A, E, R>(
+      decode: (payloadJson: string) => Effect.Effect<A, E, R>,
+    ) => {
+      const encoder = new TextEncoder();
+      const entries = new Map<string, { readonly digest: string; readonly value: A }>();
+      return (
+        rows: ReadonlyArray<{ readonly thread_id: string; readonly payload_json: string }>,
+        prune: boolean,
+      ) =>
+        Effect.gen(function* () {
+          let cacheHits = 0;
+          const values = yield* Effect.forEach(rows, (row) =>
+            Effect.gen(function* () {
+              const digest = yield* digests.digestHex(
+                Digest.sha256,
+                encoder.encode(row.payload_json),
+              );
+              const cached = entries.get(row.thread_id);
+              if (cached?.digest === digest) {
+                cacheHits++;
+                return cached.value;
+              }
+              const value = yield* decode(row.payload_json);
+              entries.set(row.thread_id, { digest, value });
+              return value;
+            }),
+          );
+          yield* Effect.annotateCurrentSpan({
+            "orchestration_v2.projection_row_count": rows.length,
+            "orchestration_v2.decode_cache_hit_count": cacheHits,
+            "orchestration_v2.decode_cache_miss_count": rows.length - cacheHits,
+          });
+          if (prune) {
+            const currentIds = new Set(rows.map((row) => row.thread_id));
+            for (const id of entries.keys()) {
+              if (!currentIds.has(id)) entries.delete(id);
+            }
+          }
+          return values;
+        });
+    };
+
+    const decodeSettlementThreads = makeThreadDecodeCache(decodeThreadPayload);
+
     const getSettlementCandidates: ProjectionStoreV2Shape["getSettlementCandidates"] = (threadId) =>
       sql
         .withTransaction(
@@ -9675,9 +9721,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 providerThreadRows: yield* selectShellProviderThreadRows(threadIds),
                 pendingTurnItemRows: yield* selectShellPendingTurnItemRows(threadIds),
               });
-            return yield* Effect.forEach(rows, (row) =>
+            const decoded = yield* decodeSettlementThreads(rows, threadId === undefined);
+            return yield* Effect.forEach(rows, (row, index) =>
               Effect.gen(function* () {
-                const thread = yield* decodeThreadPayload(row.payload_json);
+                const thread = decoded[index]!;
                 const status = shellStatusFromStoredRunStatus(row.latest_run_status);
                 const latestRunId =
                   row.latest_run_id === null ? null : RunId.make(row.latest_run_id);
@@ -10180,10 +10227,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         Effect.map(decodeShellSnapshot),
       );
 
-    const decodedPullRequestSnapshotThreads = new Map<
-      string,
-      { readonly digest: string; readonly thread: typeof PullRequestThread.Type }
-    >();
+    const decodePullRequestSnapshotThreads = makeThreadDecodeCache((payloadJson) =>
+      decodePullRequestThread(payloadJson).pipe(
+        Effect.map((thread) => ({ ...thread, pullRequests: threadPullRequestsOf(thread) })),
+      ),
+    );
     const getPullRequestSnapshot: ProjectionStoreV2Shape["getPullRequestSnapshot"] = Effect.fn(
       "ProjectionStore.getPullRequestSnapshot",
     )(function* ({ threadId, unsettledOnly = false }) {
@@ -10211,39 +10259,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         }),
       );
       // Decode after releasing the reader, keeping rows and sequence from the same transaction.
-      let cacheHits = 0;
-      const threads = yield* Effect.forEach(rows, (row) =>
-        Effect.gen(function* () {
-          const digest = yield* digests.digestHex(
-            Digest.sha256,
-            textEncoder.encode(row.payload_json),
-          );
-          const cached = decodedPullRequestSnapshotThreads.get(row.thread_id);
-          if (cached?.digest === digest) {
-            cacheHits++;
-            return cached.thread;
-          }
-          return yield* decodePullRequestThread(row.payload_json).pipe(
-            Effect.map((thread) => ({ ...thread, pullRequests: threadPullRequestsOf(thread) })),
-            Effect.tap((thread) =>
-              Effect.sync(() =>
-                decodedPullRequestSnapshotThreads.set(row.thread_id, { digest, thread }),
-              ),
-            ),
-          );
-        }),
-      );
-      yield* Effect.annotateCurrentSpan({
-        "orchestration_v2.projection_row_count": rows.length,
-        "orchestration_v2.decode_cache_hit_count": cacheHits,
-        "orchestration_v2.decode_cache_miss_count": rows.length - cacheHits,
-      });
-      if (threadId === undefined) {
-        const currentIds = new Set(rows.map((row) => row.thread_id));
-        for (const id of decodedPullRequestSnapshotThreads.keys()) {
-          if (!currentIds.has(id)) decodedPullRequestSnapshotThreads.delete(id);
-        }
-      }
+      const threads = yield* decodePullRequestSnapshotThreads(rows, threadId === undefined);
       return { snapshotSequence: sequenceRows[0]?.snapshot_sequence ?? 0, threads };
     }, Effect.mapError(shellSnapshotReadError));
 
