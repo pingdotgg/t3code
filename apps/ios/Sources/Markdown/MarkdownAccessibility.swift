@@ -1,17 +1,54 @@
 import UIKit
 
+class AccessibleTextView: UITextView {
+    var readingScroll: UIScrollView? { self }
+    var accessibilityOpenURL: ((URL) -> Void)?
+    var accessibilityBeginReading: (() -> Void)?
+    private let reading = ReadingWindow()
+
+    private var usesReadingWindow: Bool { textStorage.length > 4096 || bounds.height > 2048 }
+
+    override var isAccessibilityElement: Bool {
+        get { usesReadingWindow ? false : super.isAccessibilityElement }
+        set { super.isAccessibilityElement = newValue }
+    }
+
+    override var accessibilityElements: [Any]? {
+        get { usesReadingWindow ? reading.elements(in: self) : super.accessibilityElements }
+        set { super.accessibilityElements = newValue }
+    }
+
+    override var accessibilityValue: String? {
+        get { usesReadingWindow ? nil : super.accessibilityValue }
+        set { super.accessibilityValue = newValue }
+    }
+
+    override var accessibilityAttributedValue: NSAttributedString? {
+        get { usesReadingWindow ? nil : super.accessibilityAttributedValue }
+        set { super.accessibilityAttributedValue = newValue }
+    }
+
+    override init(frame: CGRect, textContainer: NSTextContainer?) {
+        super.init(frame: frame, textContainer: textContainer)
+        NotificationCenter.default.addObserver(reading, selector: #selector(ReadingWindow.invalidate),
+                                               name: NSTextStorage.didProcessEditingNotification, object: textStorage)
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+}
+
 // UIKit builds a paragraph element for the entire text view, then compares the
 // whole attributed string each time it visits one. Bound that work to the page
 // being read. The extra half page lets VoiceOver swipe across either edge.
 @MainActor
-final class MarkdownAccessibility: NSObject {
+private final class ReadingWindow: NSObject {
     private var page: CGRect?
     private var stops: [ReadingStop] = []
 
     @objc func invalidate(_ notification: Notification) { page = nil }
 
-    func elements(in view: MarkdownTextView) -> [UIAccessibilityElement] {
-        let scroll = view.enclosingScroll
+    func elements(in view: AccessibleTextView) -> [UIAccessibilityElement] {
+        let scroll = view.readingScroll
         let visible = scroll.map { view.convert($0.bounds.inset(by: $0.adjustedContentInset), from: $0) }
             ?? CGRect(origin: .zero, size: CGSize(width: view.bounds.width, height: 800))
         // Keep wrapped paragraphs together. Split very long ones at fixed page
@@ -19,7 +56,8 @@ final class MarkdownAccessibility: NSObject {
         let band = max(1, visible.height / 2)
         let top = (floor(visible.minY / band) - 1) * band
         let bottom = (ceil(visible.maxY / band) + 1) * band
-        let next = CGRect(x: 0, y: top, width: view.bounds.width, height: bottom - top).intersection(view.bounds)
+        let extent = scroll === view ? CGRect(origin: .zero, size: view.contentSize) : view.bounds
+        let next = CGRect(x: 0, y: top, width: view.bounds.width, height: bottom - top).intersection(extent)
         if page == next { return stops }
         page = next
         let focused = stops.first(where: \.focused)
@@ -28,21 +66,18 @@ final class MarkdownAccessibility: NSObject {
         stops.removeAll(keepingCapacity: true)
         guard !next.isEmpty else { return stops }
 
-        let layout = view.layoutManager
         let storage = view.textStorage
-        let glyphs = layout.glyphRange(forBoundingRect: next, in: view.textContainer)
-        var pieces: [(range: NSRange, link: URL?)] = []
+        var pieces: [(range: NSRange, link: URL?, frame: CGRect)] = []
         var continuation: CGFloat?
-        layout.enumerateLineFragments(forGlyphRange: glyphs) { frame, _, _, line, _ in
-            let chars = layout.characterRange(forGlyphRange: line, actualGlyphRange: nil)
+        enumerateLines(in: view, rect: next) { frame, chars in
             guard chars.length > 0 else { return }
             let section = floor(frame.midY / band)
             storage.enumerateAttribute(.link, in: chars) { value, range, _ in
                 let url = value as? URL
-                if continuation == section, let prior = pieces.last, prior.link == url {
-                    pieces[pieces.count - 1].range = NSUnionRange(prior.range, range)
+                if continuation == section, let prior = pieces.last, prior.link == url, NSMaxRange(prior.range) == range.location {
+                    pieces[pieces.count - 1] = (NSUnionRange(prior.range, range), url, prior.frame.union(frame))
                 } else {
-                    pieces.append((range, url))
+                    pieces.append((range, url, frame))
                 }
                 continuation = nil
             }
@@ -50,11 +85,15 @@ final class MarkdownAccessibility: NSObject {
             if last != 10 && last != 13 && last != 0x2028 && last != 0x2029 { continuation = section }
         }
 
-        for (range, link) in pieces {
+        for (range, link, lines) in pieces {
             let label = storage.mutableString.substring(with: range).trimmingCharacters(in: .newlines)
             guard !label.trimmingCharacters(in: .whitespaces).isEmpty else { continue }
-            let glyphs = layout.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
-            var frame = layout.boundingRect(forGlyphRange: glyphs, in: view.textContainer).intersection(view.bounds)
+            var frame = lines
+            if view.textLayoutManager == nil {
+                let layout = view.layoutManager
+                let glyphs = layout.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
+                frame = layout.boundingRect(forGlyphRange: glyphs, in: view.textContainer).intersection(extent)
+            }
             let attributes = storage.attributes(at: range.location, effectiveRange: nil)
             if attributes[.chatAccessory] as? Bool == true {
                 frame.size.width = min(frame.width, view.bounds.width - 44 - frame.minX)
@@ -77,16 +116,46 @@ final class MarkdownAccessibility: NSObject {
         }
         return stops
     }
-}
 
-private extension MarkdownTextView {
-    var enclosingScroll: UIScrollView? {
-        var ancestor = superview
-        while let view = ancestor {
-            if let scroll = view as? UIScrollView { return scroll }
-            ancestor = view.superview
+    private func enumerateLines(in view: UITextView, rect: CGRect, visit: @escaping (CGRect, NSRange) -> Void) {
+        // The transcript supplies its own glyph layout. Asking a tool sheet for
+        // that layout would permanently switch it out of TextKit 2.
+        guard let layout = view.textLayoutManager, let content = layout.textContentManager else {
+            let layout = view.layoutManager
+            let glyphs = layout.glyphRange(forBoundingRect: rect, in: view.textContainer)
+            layout.enumerateLineFragments(forGlyphRange: glyphs) { frame, _, _, line, _ in
+                visit(frame, layout.characterRange(forGlyphRange: line, actualGlyphRange: nil))
+            }
+            return
         }
-        return nil
+
+        let inset = view.textContainerInset
+        let region = rect.offsetBy(dx: -inset.left, dy: -inset.top)
+        layout.ensureLayout(for: region)
+        let point = CGPoint(x: view.textContainer.lineFragmentPadding, y: max(0, region.minY))
+        guard let first = layout.textLayoutFragment(for: point) else { return }
+        layout.enumerateTextLayoutFragments(from: first.rangeInElement.location, options: .ensuresLayout) { fragment in
+            let origin = fragment.layoutFragmentFrame.origin
+            guard origin.y < region.maxY else { return false }
+            let start = content.offset(from: content.documentRange.location, to: fragment.rangeInElement.location)
+            // One paragraph of minified output can wrap over thousands of lines.
+            let lines = fragment.textLineFragments
+            var low = 0
+            var high = lines.count
+            while low < high {
+                let mid = (low + high) / 2
+                if lines[mid].typographicBounds.maxY <= region.minY - origin.y { low = mid + 1 }
+                else { high = mid }
+            }
+            for line in lines[low...] {
+                let frame = line.typographicBounds.offsetBy(dx: origin.x + inset.left, dy: origin.y + inset.top)
+                if frame.minY >= rect.maxY { break }
+                if frame.intersects(rect) {
+                    visit(frame, NSRange(location: start + line.characterRange.location, length: line.characterRange.length))
+                }
+            }
+            return true
+        }
     }
 }
 
@@ -96,8 +165,8 @@ private final class ReadingStop: UIAccessibilityElement {
     var code = false
     var focused = false
 
-    private var view: MarkdownTextView? {
-        guard let view = accessibilityContainer as? MarkdownTextView,
+    private var view: AccessibleTextView? {
+        guard let view = accessibilityContainer as? AccessibleTextView,
               NSMaxRange(range) <= view.textStorage.length,
               view.textStorage.mutableString.substring(with: range).trimmingCharacters(in: .newlines) == accessibilityLabel
         else { return nil }
@@ -107,7 +176,7 @@ private final class ReadingStop: UIAccessibilityElement {
     override func accessibilityElementDidBecomeFocused() {
         super.accessibilityElementDidBecomeFocused()
         focused = true
-        guard let view, let scroll = view.enclosingScroll else { return }
+        guard let view, let scroll = view.readingScroll else { return }
         view.accessibilityBeginReading?()
         let rect = view.convert(accessibilityFrameInContainerSpace, to: scroll)
         let visible = scroll.bounds.inset(by: scroll.adjustedContentInset)

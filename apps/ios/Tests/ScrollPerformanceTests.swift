@@ -213,12 +213,17 @@ final class ScrollPerformanceTests: XCTestCase {
         link.invalidate()
         XCTAssertEqual(sampler.intervals.count, count)
         guard sampler.intervals.count == count else { return }
-        let values = sampler.intervals.map { $0.display }.sorted()
-        let median = values[(count - 1) / 2]
-        let slow = sampler.intervals.enumerated().filter { $0.element.display > median * 1.5 }
-        var summary = String(format: "Timeline \(name) (\(values.count) display-link intervals) ms p50 %.3f p95 %.3f max %.3f, \(slow.count) above 1.5× median",
-                             median, values[(count * 95 - 1) / 100], values[count - 1])
-        for (frame, interval) in slow {
+        let display = sampler.intervals.map { $0.display }.sorted()
+        let callbacks = sampler.intervals.map { $0.callbacks }.sorted()
+        let middle = (count - 1) / 2
+        func report(_ label: String, _ values: [Double]) -> String {
+            let slow = values.count { $0 > values[middle] * 1.5 }
+            return String(format: "Timeline \(name) (\(count) \(label)) ms p50 %.3f p95 %.3f max %.3f, \(slow) above 1.5× median",
+                          values[middle], values[(count * 95 - 1) / 100], values[count - 1])
+        }
+        var summary = report("display-link intervals", display) + "\n" + report("callback intervals", callbacks)
+        for (frame, interval) in sampler.intervals.enumerated() {
+            guard interval.display > display[middle] * 1.5 || interval.callbacks > callbacks[middle] * 1.5 else { continue }
             summary += String(format: "\nTimeline frames \(frame) to \(frame + 1) ms display %.3f, callback starts %.3f, synchronous update \(frame) %.3f",
                               interval.display, interval.callbacks, interval.update)
         }

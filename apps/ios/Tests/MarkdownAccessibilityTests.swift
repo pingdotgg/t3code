@@ -4,6 +4,66 @@ import XCTest
 
 final class MarkdownAccessibilityTests: XCTestCase {
     @MainActor
+    func testReadingWindowReachesTheEndOfOneWrappedRecord() throws {
+        let view = AccessibleTextView(frame: CGRect(x: 0, y: 0, width: 360, height: 430), textContainer: nil)
+        view.text = String(repeating: "0123456789", count: 2_000) + "last"
+        view.layoutIfNeeded()
+        view.scrollRangeToVisible(NSRange(location: view.textStorage.length - 1, length: 1))
+        view.layoutIfNeeded()
+        let stops = try XCTUnwrap(view.accessibilityElements as? [UIAccessibilityElement])
+        XCTAssertTrue(try XCTUnwrap(stops.last?.accessibilityLabel).hasSuffix("last"))
+        XCTAssertLessThan(stops.compactMap(\.accessibilityLabel).joined().count, view.textStorage.length / 2)
+    }
+
+    @MainActor
+    func testFullToolOutputReadsAcrossPagesAndOpensEachImage() async throws {
+        let log = (0..<1_500).map { "Passed test \($0)" }.joined(separator: "\n")
+        let image: JSON = ["type": "image", "mimeType": "image/png"]
+        let item = TimelineItem(id: "tests", kind: .tool, text: log,
+                                raw: ["type": "dynamic_tool", "output": .array([image, image])])
+        let controller = TimelineToolController(item: item, load: nil)
+        var opened: [Int] = []
+        controller.openAttachment = { image, _ in
+            if let index = image["resource"]["index"].int { opened.append(index) }
+        }
+        let text = try XCTUnwrap(controller.view as? UITextView)
+        let formatted = expectation(forNotification: NSTextStorage.didProcessEditingNotification,
+                                    object: text.textStorage) { note in
+            guard let storage = note.object as? NSTextStorage, storage.length > 0 else { return false }
+            return storage.attribute(.link, at: storage.length - 1, effectiveRange: nil) != nil
+        }
+        controller.view.frame = CGRect(x: 0, y: 0, width: 360, height: 430)
+        controller.view.layoutIfNeeded()
+        await fulfillment(of: [formatted], timeout: 5)
+        text.layoutIfNeeded()
+        func stops() throws -> [UIAccessibilityElement] {
+            let result = try XCTUnwrap(text.accessibilityElements as? [UIAccessibilityElement])
+            XCTAssertLessThan(result.count, 100)
+            return result
+        }
+        let first = try stops()
+        XCTAssertEqual(first.first?.accessibilityLabel, "Passed test 0")
+        XCTAssertGreaterThanOrEqual(try XCTUnwrap(first.first).accessibilityFrameInContainerSpace.minY, text.textContainerInset.top)
+        let edge = try XCTUnwrap(first.last)
+        edge.accessibilityElementDidBecomeFocused()
+        XCTAssertGreaterThan(text.contentOffset.y, 0)
+        XCTAssertTrue(try stops().contains { $0 === edge })
+        edge.accessibilityElementDidLoseFocus()
+
+        text.scrollRangeToVisible(NSRange(location: text.textStorage.length - 1, length: 1))
+        text.layoutIfNeeded()
+        let last = try stops()
+        XCTAssertTrue(last.contains { $0.accessibilityLabel == "Passed test 1499" })
+        for link in last where link.accessibilityTraits.contains(.link) {
+            XCTAssertTrue(link.accessibilityActivate())
+        }
+        XCTAssertEqual(opened, [0, 1])
+        XCTAssertNotNil(text.textLayoutManager)
+        XCTAssertTrue(text.interactions.contains { $0 is UIFindInteraction })
+        XCTAssertTrue(text.text.hasPrefix(log))
+    }
+
+    @MainActor
     private func reply() -> (UIScrollView, MarkdownTextView) {
         let source = (0..<120).map { index in
             """

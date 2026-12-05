@@ -1,32 +1,16 @@
 import UIKit
 
-final class MarkdownTextView: UITextView, UIDragInteractionDelegate {
+final class MarkdownTextView: AccessibleTextView, UIDragInteractionDelegate {
     private let storage = NSTextStorage()
     private var controls: [MarkdownAccessory: (button: UIButton, handle: UIImageView?, task: Task<Void, Never>?)] = [:]
-    var accessibilityOpenURL: ((URL) -> Void)?
-    var accessibilityBeginReading: (() -> Void)?
-    private let reading = MarkdownAccessibility()
 
-    private var usesReadingWindow: Bool { storage.length > 4096 || bounds.height > 2048 }
-
-    override var isAccessibilityElement: Bool {
-        get { usesReadingWindow ? false : super.isAccessibilityElement }
-        set { super.isAccessibilityElement = newValue }
-    }
-
-    override var accessibilityElements: [Any]? {
-        get { usesReadingWindow ? reading.elements(in: self) : super.accessibilityElements }
-        set { super.accessibilityElements = newValue }
-    }
-
-    override var accessibilityValue: String? {
-        get { usesReadingWindow ? nil : super.accessibilityValue }
-        set { super.accessibilityValue = newValue }
-    }
-
-    override var accessibilityAttributedValue: NSAttributedString? {
-        get { usesReadingWindow ? nil : super.accessibilityAttributedValue }
-        set { super.accessibilityAttributedValue = newValue }
+    override var readingScroll: UIScrollView? {
+        var ancestor = superview
+        while let view = ancestor {
+            if let scroll = view as? UIScrollView { return scroll }
+            ancestor = view.superview
+        }
+        return nil
     }
 
     init() {
@@ -46,8 +30,6 @@ final class MarkdownTextView: UITextView, UIDragInteractionDelegate {
         textContainerInset = .zero
         container.lineFragmentPadding = 0
         container.widthTracksTextView = true
-        NotificationCenter.default.addObserver(reading, selector: #selector(MarkdownAccessibility.invalidate),
-                                               name: NSTextStorage.didProcessEditingNotification, object: storage)
     }
 
     required init?(coder: NSCoder) { fatalError() }

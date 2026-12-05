@@ -6,7 +6,7 @@ final class TimelineToolController: UIViewController, UITextViewDelegate {
     var openAttachment: ((JSON, [JSON]) -> Void)?
     private let item: TimelineItem
     private let load: ((String) async throws -> JSON)?
-    private let text = UITextView()
+    private let text = OutputTextView(frame: .zero, textContainer: nil)
     private var task: Task<Void, Never>?
     private var images: [JSON] = []
 
@@ -24,9 +24,26 @@ final class TimelineToolController: UIViewController, UITextViewDelegate {
         text.textContainerInset = UIEdgeInsets(top: 12, left: 12, bottom: 24, right: 12)
         text.isEditable = false
         text.delegate = self
+        text.accessibilityOpenURL = { [weak self] url in
+            guard let self, let image = attachment(at: url) else { return }
+            openAttachment?(image, images)
+        }
         text.isFindInteractionEnabled = true
+        text.searchChanged = { [weak self] searching in
+            self?.navigationController?.setNavigationBarHidden(searching, animated: false)
+        }
+        text.keyboardDismissMode = .interactive
+        text.keyboardLayoutGuide.usesBottomSafeArea = false
         text.font = outputFont
         view = text
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        let bottom = text.keyboardLayoutGuide.layoutFrame.height
+        let safe = text.safeAreaInsets.bottom - additionalSafeAreaInsets.bottom
+        let extra = max(0, bottom - safe)
+        if abs(extra - additionalSafeAreaInsets.bottom) > 0.5 { additionalSafeAreaInsets.bottom = extra }
     }
 
     private var outputFont: UIFont {
@@ -88,10 +105,13 @@ final class TimelineToolController: UIViewController, UITextViewDelegate {
     }
 
     func textView(_ textView: UITextView, primaryActionFor textItem: UITextItem, defaultAction: UIAction) -> UIAction? {
-        guard case .link(let url) = textItem.content, url.scheme == "t3-output",
-              let index = url.host.flatMap(Int.init), images.indices.contains(index) else { return defaultAction }
-        let image = images[index]
+        guard case .link(let url) = textItem.content, let image = attachment(at: url) else { return defaultAction }
         return UIAction { [weak self, images] _ in self?.openAttachment?(image, images) }
+    }
+
+    private func attachment(at url: URL) -> JSON? {
+        guard url.scheme == "t3-output", let index = url.host.flatMap(Int.init), images.indices.contains(index) else { return nil }
+        return images[index]
     }
 
     @concurrent private static func format(_ raw: JSON, fallback: String, font: UIFont) async -> sending (text: NSAttributedString, images: [JSON]) {
@@ -132,11 +152,27 @@ final class TimelineToolController: UIViewController, UITextViewDelegate {
         contents = contents.replacingOccurrences(of: #"\x1B\[[0-?]*[ -/]*[@-~]"#, with: "", options: .regularExpression)
         let result = NSMutableAttributedString(string: contents, attributes: [.font: font, .foregroundColor: UIColor.label])
         for (index, image) in images.enumerated() {
+            guard let url = URL(string: "t3-output://\(index)") else { continue }
             result.append(NSAttributedString(string: "\n\n"))
             result.append(NSAttributedString(string: image["name"].string ?? "", attributes: [
-                .font: font, .link: "t3-output://\(index)"
+                .font: font, .link: url
             ]))
         }
         return (result, images)
+    }
+}
+
+// The sheet's navigation bar can cover the find field above a split keyboard.
+private final class OutputTextView: AccessibleTextView {
+    var searchChanged: ((Bool) -> Void)?
+
+    override func findInteraction(_ interaction: UIFindInteraction, didBegin session: UIFindSession) {
+        super.findInteraction(interaction, didBegin: session)
+        searchChanged?(true)
+    }
+
+    override func findInteraction(_ interaction: UIFindInteraction, didEnd session: UIFindSession) {
+        super.findInteraction(interaction, didEnd: session)
+        searchChanged?(false)
     }
 }
