@@ -2202,25 +2202,31 @@ export const layerWithOptions = (
                     Effect.andThen(
                       Effect.suspend(() => {
                         dropReservation();
-                        // Other live processes hold reused MCP credentials; revocation would break their clients.
-                        if (preparedForCleanup?.issued !== true) return Effect.void;
-                        const mcpCredentialId = preparedForCleanup.mcpCredentialId;
+                        if (preparedForCleanup === undefined) return Effect.void;
+                        const { issued, mcpCredentialId } = preparedForCleanup;
                         const attachedRuntime = attachedTo;
                         return Ref.get(sessions).pipe(
-                          Effect.flatMap((current) =>
-                            (mcpCredentialId !== undefined &&
-                              isMcpCredentialReserved(input.threadId, mcpCredentialId)) ||
-                            Array.from(current.values()).some(
-                              (other) =>
-                                other.runtime !== attachedRuntime &&
-                                (other.attachedThreadIds.has(input.threadId) ||
-                                  (mcpCredentialId !== undefined &&
-                                    other.mcpCredentialIdByThread.get(input.threadId) ===
-                                      mcpCredentialId)),
-                            )
-                              ? Effect.void
-                              : clearMcpSession(input.threadId, mcpCredentialId),
-                          ),
+                          Effect.flatMap((current) => {
+                            const heldElsewhere =
+                              (mcpCredentialId !== undefined &&
+                                isMcpCredentialReserved(input.threadId, mcpCredentialId)) ||
+                              Array.from(current.values()).some(
+                                (other) =>
+                                  other.runtime !== attachedRuntime &&
+                                  (other.attachedThreadIds.has(input.threadId) ||
+                                    (mcpCredentialId !== undefined &&
+                                      other.mcpCredentialIdByThread.get(input.threadId) ===
+                                        mcpCredentialId)),
+                              );
+                            if (heldElsewhere) return Effect.void;
+                            if (issued) return clearMcpSession(input.threadId, mcpCredentialId);
+                            // A reused credential stays for the processes holding it, but the
+                            // gateway route this attempt restored ends: the provider kept running
+                            // could otherwise reach upstream servers for a thread it no longer has.
+                            return mcpCredentialId !== undefined && Option.isSome(mcpGateway)
+                              ? mcpGateway.value.revokeCredential(mcpCredentialId)
+                              : Effect.void;
+                          }),
                         );
                       }),
                     ),
