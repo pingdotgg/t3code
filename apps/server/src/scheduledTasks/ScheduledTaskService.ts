@@ -912,6 +912,7 @@ export const layer = Layer.effect(
       const { runs: queuedRuns, providerThreads } = freshSession
         ? yield* threadManagement.getThreadRecords(threadId, ["runs", "providerThreads"], {
             runStatuses: ["queued"],
+            providerThreadsWithPendingBackgroundTasksOnly: true,
           })
         : {
             ...(yield* threadManagement.getThreadRecords(threadId, ["runs"], {

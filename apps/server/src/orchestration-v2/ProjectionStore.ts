@@ -447,6 +447,8 @@ const PROMPT_NARROWING_BLOCKING_FILTERS = [
 
 export interface ProjectionRecordFilter {
   readonly providerThreadIds?: ReadonlyArray<ProviderThreadId>;
+  /** Only provider threads on this thread with pending background tasks, through their partial index. */
+  readonly providerThreadsWithPendingBackgroundTasksOnly?: true;
   readonly providerTurnIds?: ReadonlyArray<ProviderTurnId>;
   /** A null attempt selects runless provider turns. */
   readonly providerTurnAttemptId?: RunAttemptId | null;
@@ -4021,14 +4023,19 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               `;
     });
 
-    const turnItemMatch = (threadId: ThreadId, filter: ProjectionRecordFilter | undefined) => sql`
-      ${threadColumn(filter?.turnItemNodeIds)} = ${threadId}
+    const turnItemPredicates = (threadId: ThreadId, filter: ProjectionRecordFilter | undefined) =>
+      sql`
         ${filter?.turnItemRequestIds === undefined ? sql`` : sql`AND json_extract(payload_json, '$.requestId') IN (SELECT value FROM json_each(${encodeIdList(filter.turnItemRequestIds)}))`}
         ${filter?.turnItemTypes === undefined ? sql`` : sql`AND type IN (SELECT value FROM json_each(${encodeIdList(filter.turnItemTypes)}))`}
         ${filter?.turnItemStatuses === undefined ? sql`` : sql`AND status IN (SELECT value FROM json_each(${encodeIdList(filter.turnItemStatuses)}))`}
         ${filter?.turnItemRunId === undefined ? sql`` : sql`AND run_id = ${filter.turnItemRunId}`}
         ${filter?.turnItemNodeIds === undefined ? sql`` : sql`AND node_id IN (SELECT value FROM json_each(${encodeIdList(filter.turnItemNodeIds)}))`}
         ${filter?.turnItemRunIds === undefined ? sql`` : turnItemRunIdsMatch(threadId, filter.turnItemRunIds)}
+      `;
+
+    const turnItemMatch = (threadId: ThreadId, filter: ProjectionRecordFilter | undefined) => sql`
+      ${threadColumn(filter?.turnItemNodeIds)} = ${threadId}
+        ${turnItemPredicates(threadId, filter)}
     `;
 
     // SQLite seeks no OR of `run_id IN (...)` and `run_id IS NULL` on the run index and walks the
@@ -4360,6 +4367,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   AND json_valid(payload_json)
                   AND json_extract(payload_json, '$.messageId') = ${filter.firstUserMessageItemForMessageId}
                   AND type = 'user_message'
+                  ${turnItemPredicates(threadId, filter)}
                 ORDER BY ordinal ASC, turn_item_id ASC
                 LIMIT 1
               `
@@ -4841,13 +4849,26 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               ? sql<PayloadRow>`
             SELECT payload_json
             FROM orchestration_v2_projection_provider_threads
+              ${
+                filter?.providerThreadsWithPendingBackgroundTasksOnly === true
+                  ? // Without the hint, SQLite can pick thread_idx and walk every historical provider thread.
+                    sql`INDEXED BY orchestration_v2_projection_provider_threads_pending_tasks_idx`
+                  : sql``
+              }
             WHERE ${
-              filter?.omitSettledSubagentRecords === true
-                ? // A dispatcher's settled tasks' provider threads belong to the child threads;
-                  // only a session this thread also uses is probed when it detaches. Most rows
-                  // lack an owner or session, so ANALYZE rates those indexes as matching every
-                  // row and SQLite scans for an OR of them; each union branch seeks instead.
-                  sql`rowid IN (
+              filter?.providerThreadsWithPendingBackgroundTasksOnly === true
+                ? // Matches migration 98's partial index: fresh-session checks need only
+                  // this thread's provider threads with pending background work.
+                  sql`thread_id = ${threadId}
+                  AND CASE WHEN json_valid(payload_json)
+                    THEN json_array_length(payload_json, '$.pendingBackgroundTasks') > 0
+                    ELSE 0 END`
+                : filter?.omitSettledSubagentRecords === true
+                  ? // A dispatcher's settled tasks' provider threads belong to the child threads;
+                    // only a session this thread also uses is probed when it detaches. Most rows
+                    // lack an owner or session, so ANALYZE rates those indexes as matching every
+                    // row and SQLite scans for an OR of them; each union branch seeks instead.
+                    sql`rowid IN (
               SELECT rowid FROM orchestration_v2_projection_provider_threads
               WHERE thread_id = ${threadId}
               UNION
@@ -4876,7 +4897,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                     AND owner.thread_id = ${threadId}
                 )
             )`
-                : sql`(thread_id = ${threadId}
+                  : sql`(thread_id = ${threadId}
                OR owner_node_id IN (${nodesOwningProviderThreads(threadId)})
                OR provider_thread_id IN (
                  SELECT provider_thread_id
@@ -6142,7 +6163,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                       CASE WHEN type IN ${sql.literal(HANDOFF_HISTORY_ITEM_TYPES_LIST)} THEN payload_json END AS payload_json
                     FROM orchestration_v2_projection_turn_items
                     WHERE thread_id = ${threadId}
-                      AND run_id IN ${sql.in(runIds)}
+                      AND run_id IN (SELECT value FROM json_each(${encodeIdList(runIds)}))
                     ORDER BY +ordinal ASC, turn_item_id ASC
                   `;
             const items: Array<ProviderSwitchHistoryItem> = [];
@@ -6972,25 +6993,38 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       function* (threadId, runId) {
         return yield* sql.withTransaction(
           Effect.gen(function* () {
-            const threads = yield* sql<{ readonly thread_id: string }>`
-              SELECT thread_id FROM orchestration_v2_projection_threads
-              WHERE thread_id = ${threadId} LIMIT 1
+            const threads = yield* sql<{
+              readonly thread_id: string;
+              readonly run_ordinal: number | null;
+            }>`
+              SELECT t.thread_id, r.ordinal AS run_ordinal
+              FROM orchestration_v2_projection_threads t
+              LEFT JOIN orchestration_v2_projection_runs r
+                ON r.run_id = ${runId} AND r.thread_id = t.thread_id
+              WHERE t.thread_id = ${threadId}
+              LIMIT 1
             `;
-            if (threads.length === 0) {
+            const thread = threads[0];
+            if (thread === undefined) {
               return yield* new ProjectionStoreThreadNotFoundError({ threadId });
             }
+            const runOrdinal = thread.run_ordinal;
             const rows = yield* sql`
               SELECT s.scope_id AS id,
                 json_extract(s.payload_json, '$.cwd') AS cwd,
-                CASE WHEN json_type(s.payload_json, '$.repositoryPath') = 'text'
+                ${
+                  runOrdinal === null
+                    ? sql`NULL`
+                    : sql`CASE WHEN json_type(s.payload_json, '$.repositoryPath') = 'text'
                 THEN (
                   SELECT 1 FROM orchestration_v2_projection_checkpoints c
                   WHERE c.scope_id = s.scope_id
+                    AND c.ordinal_within_scope = ${runOrdinal}
                     AND +c.thread_id = s.thread_id
                     AND c.run_id = ${runId}
-                  ORDER BY c.ordinal_within_scope DESC
                   LIMIT 1
-                ) END AS matched
+                ) END`
+                } AS matched
               FROM orchestration_v2_projection_checkpoint_scopes s
               WHERE s.thread_id = ${threadId}
               ORDER BY s.ordinal_within_parent ASC, s.scope_id ASC
