@@ -403,9 +403,10 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
         }
         if (received.has(data.id)) return;
         received.add(data.id);
-        // If Pi already settled, append context only; never wake an idle process.
+        // T3 only steers turns it still holds open, so a settled Pi must run again to answer.
         pi.sendMessage({ customType: "t3-delegated-result", content: data.text, display: false }, {
-          deliverAs: "followUp",
+          deliverAs: "steer",
+          triggerTurn: true,
         });
       },
     });

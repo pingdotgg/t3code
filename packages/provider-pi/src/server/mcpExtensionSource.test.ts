@@ -643,7 +643,7 @@ describe("Pi tool discovery permissions", () => {
   });
 });
 
-it("delivers an authenticated delegated result once as non-waking Pi context", async () => {
+it("delivers an authenticated delegated result once as Pi context that wakes a settled run", async () => {
   const commands = new Map<string, CommandHandler>();
   const sent: unknown[] = [];
   const key = "fixture-transport-key";
@@ -675,7 +675,7 @@ it("delivers an authenticated delegated result once as non-waking Pi context", a
   assert.deepEqual(sent, [
     [
       { customType: "t3-delegated-result", content: text, display: false },
-      { deliverAs: "followUp" },
+      { deliverAs: "steer", triggerTurn: true },
     ],
   ]);
 });
