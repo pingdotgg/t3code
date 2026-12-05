@@ -48,6 +48,7 @@ import {
   readProject,
   readThreadShell,
   readThreadShells,
+  waitForThreadShell,
 } from "../state/entities";
 import { useUiStateStore } from "../uiStateStore";
 import { useDiffPanelStore } from "../diffPanelStore";
@@ -396,6 +397,7 @@ export function useThreadActions() {
 
   const unarchiveThread = async (target: ScopedThreadRef, opts: { navigate?: boolean } = {}) => {
     ThreadUndo.invalidate("archive", scopedThreadKey(target));
+    const requestingRouteHref = router.state.location.href;
     const result = await unarchiveThreadMutation({
       environmentId: target.environmentId,
       input: { threadId: target.threadId },
@@ -405,6 +407,9 @@ export function useThreadActions() {
     }
     refreshArchivedThreadsForEnvironment(target.environmentId);
     if (opts.navigate) {
+      // The reply arrives before the shell stream, and the route sends an unlisted thread home.
+      await waitForThreadShell(target);
+      if (router.state.location.href !== requestingRouteHref) return result;
       return settlePromise(() =>
         router.navigate({
           to: "/$environmentId/$threadId",
