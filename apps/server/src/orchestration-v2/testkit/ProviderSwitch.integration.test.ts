@@ -3039,12 +3039,13 @@ describe("orchestration v2 provider switching", () => {
             for (const withheld of scenario.withholds) {
               assert.notInclude(delivered, withheld, "the session holds it or it was rewound");
             }
-            if (scenario.history === "side_chat_to_baseline" && scenario.delivers.length > 0) {
+            if (scenario.history === "side_chat_to_baseline") {
+              // After a delivery the session holds the note; after fresh context it stays dropped.
               yield* runToCompletion(first + 3, "And what did I say second?");
               assert.notInclude(
                 (yield* Ref.get(capturedTurns)).at(-1)?.text ?? "",
-                scenario.delivers[0]!,
-                "the session holds the side chat note again, so the next turn does not repeat it",
+                "You are in a side chat beside the main thread",
+                "the next turn repeats the side chat note",
               );
             }
             if (scenario.name === "an ACP rollback that starts a fresh agent session") {
