@@ -71,7 +71,7 @@ final class ChatController: UIViewController {
         UIDeferredMenuElement.uncached { [weak self] done in
             guard let self else { done([]); return }
             var items = actions()
-            if workspace?.isPaired == true, let menu = toolsMenu() { items.insert(menu, at: 0) }
+            if !showsToolsButton, let menu = toolsMenu() { items.insert(menu, at: 0) }
             done(items)
         }
     ]))
@@ -224,17 +224,29 @@ final class ChatController: UIViewController {
         return UIMenu(title: String(localized: "Workspace tools"), image: UIImage(systemName: "sidebar.right"), children: items)
     }
 
+    private var showsToolsButton: Bool {
+        if #available(iOS 27, *), view.window?.traitCollection.horizontalSizeClass == .compact { return false }
+        return workspace?.isPaired != true
+    }
+
     private func updateBarButtons() {
-        let paired = workspace?.isPaired == true
-        if navigationItem.rightBarButtonItems?.count != (paired ? 1 : 2) {
-            navigationItem.rightBarButtonItems = paired ? [actionButton] : [actionButton, toolsButton]
+        // The cover shares this row with the clock. Keep the switch in the same
+        // place in both chats and leave room for the title and its actions.
+        let swap = workspace?.switchButton(for: self)
+        let trailing: UIBarButtonItem
+        if #available(iOS 26, *), let swap { trailing = swap }
+        else { trailing = actionButton }
+        let showTools = showsToolsButton
+        if navigationItem.rightBarButtonItem !== trailing || navigationItem.rightBarButtonItems?.count != (showTools ? 2 : 1) {
+            navigationItem.rightBarButtonItems = showTools ? [trailing, toolsButton] : [trailing]
         }
         let showCompose = canWrite && thread != nil && splitViewController?.isCollapsed == false
             && (view.bounds.width >= 500 || workspace?.hasHinge == true)
         let mainRoot = workspace?.isMainRoot(self) == true
         let closeVisit = mainRoot ? workspace?.detailReturnButton : nil
-        let leading = workspace?.switchButton(for: self)
-            ?? (workspace?.sideChat === self ? sideClose : closeVisit ?? (showCompose ? composeButton : nil))
+        let leading: UIBarButtonItem?
+        if let swap { leading = trailing === swap ? nil : swap }
+        else { leading = workspace?.sideChat === self ? sideClose : closeVisit ?? (showCompose ? composeButton : nil) }
         if navigationItem.leftBarButtonItem !== leading {
             navigationItem.leftItemsSupplementBackButton = closeVisit == nil
             navigationItem.leftBarButtonItem = leading
@@ -616,10 +628,8 @@ final class ChatController: UIViewController {
                     // On Duo the system can move the main chat's buttons off
                     // the bar when a second stack takes the trailing column.
                     if let close = workspace?.closePairAction() { items.append(close) }
-                    if thread == nil || workspace?.canShowBesideChat == true || workspace?.parent is MachinePane {
-                        if let menu = toolsMenu() { items.append(menu) }
-                        items.append(UIMenu(title: String(localized: "Thread actions"), image: UIImage(systemName: "ellipsis"), children: actions()))
-                    }
+                    if let menu = toolsMenu() { items.append(menu) }
+                    items.append(UIMenu(title: String(localized: "Thread actions"), image: UIImage(systemName: "ellipsis"), children: actions()))
                     return UIMenu(children: items)
                 }
             }

@@ -123,7 +123,9 @@ final class WorkspaceSessionsTests: XCTestCase {
         await display(window)
         pair.lastUsed = .main
         let button = try XCTUnwrap(restored.switchButton(for: main))
-        XCTAssertTrue(main.navigationItem.leftBarButtonItem === button)
+        XCTAssertTrue(main.navigationItem.rightBarButtonItem === button)
+        let menu = try XCTUnwrap(main.navigationItem.titleMenuProvider?([]))
+        XCTAssertTrue(menu.children.contains { $0.title == String(localized: "Thread actions") })
         XCTAssertNil(restored.presentedViewController)
         XCTAssertTrue(restored.besideMachine === second.machine(b.id))
         XCTAssertEqual(chat.threadID, thread.id)

@@ -23,7 +23,7 @@ With two or more machines enabled, **All machines** combines their threads and s
 
 On an unfolded Duo or a wide iPad, open a chat. In **All machines**, tap the split icon beside another thread. You can also hold a thread and choose **Open beside**, or press Shift-Command-O to search. The two chats can use different machines. Check the machine name beside Send.
 
-Bend the Duo like a book to put a chat on each side of the hinge. Turn it upright to type below the fold. The composer uses one row when space is tight. On the outside display, one chat fills the screen. Use the two arrows to switch chats. You can also swipe down on the second chat’s title bar to return to the first.
+Bend the Duo like a book to put a chat on each side of the hinge. Turn it upright to type below the fold. The composer uses one row when space is tight. On the outside display, one chat fills the screen. Use the two arrows to switch chats. Tap the chat title for thread actions and workspace tools. You can also swipe down on the second chat’s title bar to return to the first.
 
 Unfold in landscape to see both chats again. The app remembers the pair and the last active chat across launches when both threads are available. If you were using a tool, it returns to the chat that opened it. To end the pairing, tap a chat title and choose **Close second chat**. To keep the second conversation on its own, choose **Open in main column** from its actions.
 
