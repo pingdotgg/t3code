@@ -520,6 +520,18 @@ describe("environment theme", () => {
     ),
   );
 
+  it.effect("keeps the syntax colors of an exported theme file", () => {
+    const syntax: EnvironmentThemeFile["syntax"] = {
+      dark: { keyword: { color: "#c586c0" }, title: { color: "#569cd6", font_weight: 700 } },
+    };
+    return withEnvironmentThemes(
+      { "dark-modern.json": JSON.stringify({ ...NIGHTFALL_THEME, syntax }) },
+      Effect.gen(function* () {
+        assert.deepEqual(yield* currentThemes, [{ id: "dark-modern", ...NIGHTFALL_THEME, syntax }]);
+      }),
+    );
+  });
+
   it.effect("puts the previous theme back when the new one cannot be selected", () =>
     withEnvironmentThemes(
       { [`${REFUSED_THEME_ID}.json`]: encodeThemeFile(NIGHTFALL_THEME) },
