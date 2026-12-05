@@ -3,7 +3,7 @@ import { EnvironmentId, ThreadId, type TerminalSummary } from "@t3tools/contract
 import { selectRunningSubprocessTerminalIds } from "@t3tools/client-runtime/state/terminal";
 import { AsyncResult } from "effect/reactivity";
 
-import { attachedTerminalSessionAtom, knownTerminalSessionsAtom, runningTerminalIdsForThreadAtom, selectKnownTerminalSessions } from "./terminalSessions";
+import { runningTerminalIdsForThreadAtom, selectKnownTerminalSessions } from "./terminalSessions";
 
 const attachCalls = vi.hoisted(() => [] as unknown[]);
 const metadataAtom = await vi.hoisted(async () => {
@@ -105,7 +105,6 @@ describe("selectKnownTerminalSessions", () => {
     expect(selectKnownTerminalSessions([other], environmentA, threadB)).toBe(beforeB);
   });
 });
-
 
 describe("runningTerminalIdsForThreadAtom", () => {
   it("preserves array identity when another thread's terminals change", () => {

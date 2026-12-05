@@ -21,7 +21,7 @@ vi.mock(import("~/hooks/useThreadActionMenu"), () => ({
   useThreadActionMenu: () => ({ openMenu, closeMenu: () => {}, readMenu: () => null }),
 }));
 
-import { render, stubGlobal } from "../../../test/render";
+import { render } from "../../../test/render";
 import { showLayoutTabMenu } from "../../layout/PaneTabs";
 import { LayoutPaneContext } from "../../layout/layoutPaneContext";
 import { findLayoutTab } from "../../layout/layoutModel";

@@ -1,10 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import {
-  RelayClientInstallConfirmationConflictError,
   cancelRelayClientInstall,
   onRelayClientInstallCancel,
-  reportRelayClientInstallProgress,
   requestRelayClientInstallConfirmation,
   resetRelayClientInstallDialogForTests,
   respondToRelayClientInstallConfirmation,

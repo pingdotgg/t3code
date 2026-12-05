@@ -1,8 +1,6 @@
 import { ProviderDriverKind, ProviderInstanceId, type ServerProvider } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
-import { deriveProviderInstanceEntries } from "../../providerInstances";
-import { hasDismissedResumeCompaction } from "@t3tools/client-runtime/state/context-window";
-import { contextWindowSegments, hasAvailableCompactionProvider } from "./compaction.logic";
+import { contextWindowSegments } from "./compaction.logic";
 
 describe("contextWindowSegments", () => {
   const usage = {
@@ -82,25 +80,3 @@ describe("contextWindowSegments", () => {
     expect(breakdown({ ...usage, breakdown: null })).toEqual(breakdown(usage));
   });
 });
-
-function claudeProvider(input: {
-  instanceId: string;
-  continuationGroupKey: string;
-  enabled?: boolean;
-}): ServerProvider {
-  return {
-    instanceId: ProviderInstanceId.make(input.instanceId),
-    driver: ProviderDriverKind.make("claudeAgent"),
-    continuation: { groupKey: input.continuationGroupKey },
-    enabled: input.enabled ?? true,
-    installed: true,
-    version: null,
-    status: "ready",
-    auth: { status: "authenticated" },
-    checkedAt: "2026-08-24T12:00:00.000Z",
-    models: [],
-    slashCommands: [{ name: "compact", description: "" }],
-    skills: [],
-  };
-}
-

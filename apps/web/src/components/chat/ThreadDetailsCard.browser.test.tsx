@@ -1,5 +1,5 @@
 import { StrictMode, createRef, useState } from "react";
-import { EnvironmentId, ProjectId, ThreadId, type ScopedThreadRef } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId, type ScopedThreadRef } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 import { act, render } from "../../../test/render";
@@ -11,8 +11,6 @@ import { ThreadDetailsCard } from "./ThreadDetailsCard";
 import { ThreadDetailsControl } from "./ThreadDetailsControl";
 import { ThreadDetailsSqueezeList } from "./ThreadDetailsSqueezeList";
 import { THREAD_DETAILS_CARD_GAP } from "./threadDetailsCardLayout";
-import { ThreadRepositorySections } from "./ThreadRepositorySections";
-import { useThreadRepositoryPinsStore } from "../../threadRepositoryPinsStore";
 import "../../index.css";
 
 vi.mock(import("~/state/query"), async (original) => ({

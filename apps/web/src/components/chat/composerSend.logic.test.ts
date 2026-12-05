@@ -3,7 +3,12 @@ import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { describe, expect, it } from "vite-plus/test";
 import type { ComposerThreadDraftState } from "../../composerDraftStore";
 import { threadContextRecord } from "@t3tools/shared/composerContextReferences";
-import { approvalRedirectNotice, composerDraftContentChanged, approvalsForComposerRedirect, composerDraftChangedSinceSend, multipleModelSendBlock } from "./composerSend.logic";
+import {
+  composerDraftContentChanged,
+  approvalsForComposerRedirect,
+  composerDraftChangedSinceSend,
+  multipleModelSendBlock,
+} from "./composerSend.logic";
 
 const local = EnvironmentId.make("local");
 const localThread = threadContextRecord(scopeThreadRef(local, ThreadId.make("a")), "Local");
@@ -97,7 +102,6 @@ describe("multipleModelSendBlock", () => {
   });
 });
 
-
 describe("approvalsForComposerRedirect", () => {
   it("leaves approvals alone when queueing and redirects only shown approvals when steering", () => {
     const shown = {
@@ -120,7 +124,6 @@ describe("approvalsForComposerRedirect", () => {
     ).toEqual([]);
   });
 });
-
 
 describe("composerDraftChangedSinceSend", () => {
   it("catches text, attachments and pastes added while the send uploads", () => {

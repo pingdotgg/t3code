@@ -773,25 +773,6 @@ export function findScopedProject<
   return matches.find((project) => project.environmentId === environmentId);
 }
 
-export function resolveQueryEnvironmentIds<Id extends string>(
-  environmentIds: ReadonlyArray<Id>,
-  projects: ReadonlyArray<{ readonly id: string; readonly environmentId: Id }>,
-  scopedProject: { readonly environmentId: Id } | undefined,
-  scopedProjectId: string | undefined,
-  projectsKnown: boolean,
-): ReadonlyArray<Id> {
-  if (scopedProject !== undefined) {
-    return environmentIds.filter((environmentId) => environmentId === scopedProject.environmentId);
-  }
-  if (scopedProjectId === undefined || !projectsKnown) return environmentIds;
-  const holders = new Set(
-    projects
-      .filter((project) => project.id === scopedProjectId)
-      .map((project) => project.environmentId),
-  );
-  return environmentIds.filter((environmentId) => holders.has(environmentId));
-}
-
 /** Retain connecting environments to avoid matching another server's project id. */
 export function resolveSelectedEnvironmentId<Id extends string>(
   namedEnvironmentId: Id | undefined,

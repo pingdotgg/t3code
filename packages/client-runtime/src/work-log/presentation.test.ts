@@ -4,7 +4,6 @@ import { ThreadId, TurnItemId, type OrchestrationV2TurnItem } from "@t3tools/con
 import * as DateTime from "effect/DateTime";
 
 import {
-  formatRunningFor,
   liveThoughtLine,
   resolveWorkEntryToolPresentation,
   summarizeToolGroup,

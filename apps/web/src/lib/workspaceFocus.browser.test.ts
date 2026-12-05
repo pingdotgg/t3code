@@ -1,12 +1,14 @@
 import { describe, expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
-import appCss from "~/index.css?inline";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { DraftId } from "../composerDraftStore";
 import { selectFocusedTab } from "../layout/layoutModel";
 import { useLayoutStore } from "../layout/layoutStore";
-import { createWorkspaceFocusController, holdSurfaceFocusOrigin, isReturnedSurfaceFocus } from "./workspaceFocus";
+import {
+  createWorkspaceFocusController,
+  holdSurfaceFocusOrigin,
+  isReturnedSurfaceFocus,
+} from "./workspaceFocus";
 
 function setup() {
   const root = document.createElement("div");
@@ -485,5 +487,4 @@ describe("workspace area focus", () => {
     expect(selectFocusedTab(useLayoutStore.getState().layout)?.id).toBe(nextTab.id);
     expect(document.activeElement).toBe(document.body);
   });
-
 });

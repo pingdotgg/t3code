@@ -1,11 +1,9 @@
 import { ThreadId, type WorktreeSetupSnapshot } from "@t3tools/contracts";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
-import { act, fakeTimers, render } from "../../../test/render";
+import { render } from "../../../test/render";
 import { WorktreeSetupRows } from "./WorktreeSetupCard";
-
-const NOW = new Date("2026-10-26T12:00:10.000Z");
 
 function snapshot(overrides: Partial<WorktreeSetupSnapshot>): WorktreeSetupSnapshot {
   return {

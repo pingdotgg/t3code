@@ -40,7 +40,6 @@ import { timelineGapDevApi } from "./TimelineGapRecorder";
 import { LayoutPaneContext, type LayoutPaneState } from "../../layout/layoutPaneContext";
 import { ScrollToEndButton } from "./TimelineOverlays";
 import { useTimelineFollow } from "./useTimelineFollow";
-import { createWorkspaceFocusController } from "../../lib/workspaceFocus";
 import { TimelineApprovalCard } from "./TimelinePendingApprovalRow";
 import { usePendingThreadRequests } from "./usePendingThreadRequests";
 import { makeStreamingTimelineFixture, makeThreadProjectionFixture } from "../../test-fixtures";
@@ -49,9 +48,7 @@ import {
   deriveTimelineEntriesFromVisibleTurnItems,
 } from "../../session-logic";
 import { thoughtPreviewMarkdown } from "./TimelineWorkEntryRow.logic";
-import { ViewedImagesTimelineRow } from "./TimelineWorkEntryRow";
 import { wordsHast } from "~/markdown/wordsHast";
-import { TimelineRowCtx } from "./timelineRowContext";
 import { collectThreadFindRanges } from "./threadFindHighlights";
 import { __setClientSettingsForTests } from "../../hooks/useSettings";
 import type { TimelineNavigation, TimelineViewport } from "./timelineViewport";
@@ -823,7 +820,6 @@ describe("MessagesTimeline work rows", () => {
 });
 
 describe("MessagesTimeline messages", () => {
-
   it.each([0.98, 1.02])("keeps row sizes in layout pixels at scale %s", async (scale) => {
     const props = baseProps();
     const entries = [
@@ -2113,8 +2109,6 @@ describe("MessagesTimeline attachments", () => {
     });
     await vi.waitFor(() => expect(one!.isConnected).toBe(false));
   });
-
-
 });
 
 describe("MessagesTimeline thread find", () => {

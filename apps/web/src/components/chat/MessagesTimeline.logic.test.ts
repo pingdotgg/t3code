@@ -30,7 +30,6 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { MessageId, RunId } from "@t3tools/contracts";
 import {
   applyWorkingWindow,
-  attachSwitchHandoffs,
   applyBackgroundActivityGroups,
   wakeUpsRailKey,
   wakeUpsRailRows,
@@ -5312,7 +5311,6 @@ describe("live subagents after their parent turn settles", () => {
     const settledRows = applyWorkingWindow(deriveMessagesTimelineRows(baseInput), baseInput);
     expect(settledRows.map((row) => row.id)).toEqual(["user", "working-indicator-row"]);
   });
-
 });
 
 describe("slash command prompts", () => {

@@ -7,32 +7,16 @@ import {
 import { InfoIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import { expect, it, vi } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 
 import { render } from "../../../test/render";
-import { ComposerBanner } from "./ComposerBanner";
 import {
   ComposerBannerStack,
   NoticeText,
   type ComposerBannerStackItem,
 } from "./ComposerBannerStack";
 import { useChatBannerLane } from "./ChatBannerLane";
-
-function notice(title: string, group?: ComposerBannerStackItem["group"]): ComposerBannerStackItem {
-  return { id: title, variant: "default", icon: <InfoIcon />, title, ...(group ? { group } : {}) };
-}
-
-function noticeRow(width: string, children: ReactNode) {
-  return (
-    <div data-testid="row" className="flex items-center gap-1.5" style={{ width }}>
-      <NoticeText detailsLabel="Show details" className="min-w-0 truncate">
-        {children}
-      </NoticeText>
-    </div>
-  );
-}
 
 function LowUsageLane({
   resetsAt,

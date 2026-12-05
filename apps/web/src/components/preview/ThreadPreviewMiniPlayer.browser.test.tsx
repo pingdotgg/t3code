@@ -2,13 +2,7 @@ import "~/index.css";
 
 import { RegistryContext } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import {
-  type DeviceServiceState,
-  type EnvironmentId,
-  type ScopedThreadRef,
-  ThreadId,
-} from "@t3tools/contracts";
-import { AsyncResult, Atom } from "effect/reactivity";
+import { type EnvironmentId, type ScopedThreadRef, ThreadId } from "@t3tools/contracts";
 import { useState } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
@@ -21,11 +15,8 @@ import {
 } from "../../previewMiniPlayerStore";
 import { applyPreviewServerSnapshot, resetPreviewStateForTests } from "../../previewStateStore";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
-import { deviceEnvironment } from "../../state/device";
 import { ChatCanvas } from "../chat/ChatCanvas";
-import { ComposerCommandMenuLayer } from "../chat/ComposerCommandMenuLayer";
 import { createChatCanvasStore } from "../chat/canvasStore";
-import { deviceStreamScreenAtom } from "../device/deviceStreamSession";
 import { acquireBrowserSurface } from "../../browser/browserSurfaceStore";
 import { PREVIEW_MINI_PLAYER_WEBVIEW_Z_INDEX } from "./previewMiniPlayerLayout";
 import { ThreadPreviewMiniPlayer, useThreadPreviewCanvasSource } from "./ThreadPreviewMiniPlayer";
@@ -38,14 +29,6 @@ vi.mock(import("../device/DeviceStreamView"), () => ({
 
 const threadRef = scopeThreadRef("env-1" as EnvironmentId, ThreadId.make("thread-1"));
 const defaultThreadRef = threadRef;
-const phone: PreviewMiniPlayerSource = {
-  kind: "device",
-  hostId: "local",
-  deviceId: "phone",
-  platform: "ios",
-  name: "Phone",
-};
-
 function Harness({ threadRef = defaultThreadRef }: { readonly threadRef?: ScopedThreadRef }) {
   const [store] = useState(createChatCanvasStore);
   const miniPlayer = usePreviewMiniPlayerStore((state) =>
@@ -214,4 +197,3 @@ it("keeps a desktop browser's controls above its hosted webview from inside an i
     selectThreadPreviewMiniPlayer(usePreviewMiniPlayerStore.getState().byThreadKey, threadRef),
   ).toBeNull();
 });
-

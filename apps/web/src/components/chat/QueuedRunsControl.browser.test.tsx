@@ -179,6 +179,27 @@ it("keeps the send shortcut without sending while editing the first queued messa
         attachments: [],
         stopBlocksPromotion: false,
       },
+      {
+        run: { id: secondRunId, userMessageId: "message:second" },
+        text: "Second follow up",
+        attachments: [],
+        stopBlocksPromotion: false,
+      },
+    ],
+  };
+  const ref = createRef<QueuedRunsControlHandle>();
+  await using screen = await renderQueue({ ref, editingRunId: firstRunId });
+
+  await expect.element(page.getByText("First follow up", { exact: true })).toBeVisible();
+  expect(ref.current?.steerNext(false)).toBe(true);
+  expect(state.command).toHaveBeenCalledTimes(0);
+
+  await screen.rerender(<QueuedRunsControl {...baseProps} ref={ref} editingRunId={secondRunId} />);
+  await act(async () => {
+    expect(ref.current?.steerNext(false)).toBe(true);
+  });
+  expect(state.command).toHaveBeenCalledTimes(1);
+});
 
 it("lets a message that is still saving be removed, on the same fill as a saved one", async () => {
   setup();
@@ -207,26 +228,4 @@ it("lets a message that is still saving be removed, on the same fill as a saved 
   await expect.element(remove).toBeEnabled();
   await remove.click();
   expect(onRemovePending).toHaveBeenCalledExactlyOnceWith("message:saving");
-});
-
-      {
-        run: { id: secondRunId, userMessageId: "message:second" },
-        text: "Second follow up",
-        attachments: [],
-        stopBlocksPromotion: false,
-      },
-    ],
-  };
-  const ref = createRef<QueuedRunsControlHandle>();
-  await using screen = await renderQueue({ ref, editingRunId: firstRunId });
-
-  await expect.element(page.getByText("First follow up", { exact: true })).toBeVisible();
-  expect(ref.current?.steerNext(false)).toBe(true);
-  expect(state.command).toHaveBeenCalledTimes(0);
-
-  await screen.rerender(<QueuedRunsControl {...baseProps} ref={ref} editingRunId={secondRunId} />);
-  await act(async () => {
-    expect(ref.current?.steerNext(false)).toBe(true);
-  });
-  expect(state.command).toHaveBeenCalledTimes(1);
 });

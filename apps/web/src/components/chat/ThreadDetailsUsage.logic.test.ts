@@ -8,7 +8,14 @@ import {
 } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { foldLimitRows, groupLimitRows, isWideLimitLabel, limitTone, poolSources, resolveThreadDetailsLimits, resolveThreadHttpQuotas } from "./ThreadDetailsUsage.logic";
+import {
+  foldLimitRows,
+  groupLimitRows,
+  isWideLimitLabel,
+  limitTone,
+  poolSources,
+  resolveThreadDetailsLimits,
+} from "./ThreadDetailsUsage.logic";
 
 const now = Date.parse("2026-10-30T12:00:00.000Z");
 const checkedAt = "2026-10-30T11:59:00.000Z";
@@ -126,7 +133,6 @@ describe("resolveThreadDetailsLimits", () => {
   });
 });
 
-
 describe("foldLimitRows", () => {
   it("shows the nearest per period when no model is selected, and never hides a low one", () => {
     const rows = [
@@ -177,7 +183,6 @@ describe("foldLimitRows", () => {
   });
 });
 
-
 describe("limitTone", () => {
   it("flags low limits and limits projected to run out before reset", () => {
     expect(limitTone(50)).toBeNull();
@@ -187,7 +192,6 @@ describe("limitTone", () => {
     expect(limitTone(10, true)).toBe("error");
   });
 });
-
 
 describe("groupLimitRows", () => {
   it("groups by provider and orders both groups and windows tightest first", () => {
@@ -210,7 +214,6 @@ describe("groupLimitRows", () => {
     expect(groups[1]?.rows.map((entry) => entry.window.id)).toEqual(["3p-5h", "3p-weekly"]);
   });
 });
-
 
 describe("isWideLimitLabel", () => {
   it("keeps short window names compact and gives shared or compound labels full width", () => {

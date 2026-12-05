@@ -133,7 +133,6 @@ vi.mock(import("~/state/issues"), async (original) => {
     },
   };
 });
-import { Sheet, SheetPopup } from "~/components/ui/sheet";
 import { IssueDetailPanel } from "./IssueDetailPanel";
 
 const reference = {

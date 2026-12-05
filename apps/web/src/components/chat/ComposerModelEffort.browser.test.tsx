@@ -12,9 +12,11 @@ import { page, userEvent } from "vite-plus/test/browser";
 import "~/index.css";
 
 import { render } from "../../../test/render";
-import { deriveProviderInstanceEntries } from "../../providerInstances";
-import { ComposerEffortColumn, ComposerReasoningPicker, describeComposerEffort } from "./ComposerModelEffort";
-import { ProviderModelPicker } from "./ProviderModelPicker";
+import {
+  ComposerEffortColumn,
+  ComposerReasoningPicker,
+  describeComposerEffort,
+} from "./ComposerModelEffort";
 import type { TraitsSelectionInput } from "./TraitsPicker";
 
 // Shaped like Devin over ACP: its session mode comes first, and its reasoning id is its own.

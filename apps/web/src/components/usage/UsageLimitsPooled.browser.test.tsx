@@ -10,8 +10,6 @@ import { describe, expect, it } from "vite-plus/test";
 
 import "~/index.css";
 
-import { render } from "../../../test/render";
-import { UsageLimitsPooled } from "./UsageLimitsPooled";
 import { resolveLowLimitSignal } from "../chat/ComposerUsageLimits";
 
 const checkedAt = "2026-10-25T16:00:00.000Z";
@@ -108,4 +106,3 @@ describe("pooled composer usage warning", () => {
     expect(signal ? 100 - signal.window.usedPercent : null).toBe(expected);
   });
 });
-

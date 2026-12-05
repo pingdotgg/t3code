@@ -5,17 +5,12 @@ import {
   ThreadId,
   type VcsStatusResult,
 } from "@t3tools/contracts";
-import type { RunVcsStackedActionInput } from "@t3tools/client-runtime/state/vcs";
-import * as Cause from "effect/Cause";
-import { AsyncResult } from "effect/reactivity";
 import * as Option from "effect/Option";
-import { useState } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
-import { act, render } from "../../test/render";
+import { render } from "../../test/render";
 import { GitActionsControl } from "./GitActionsControl";
-import { PublishRepositoryDialog } from "./PublishRepositoryDialog";
 import { SharedTooltipProvider } from "./ui/shared-tooltip";
 
 const publish = vi.hoisted(() => ({ run: vi.fn() }));
