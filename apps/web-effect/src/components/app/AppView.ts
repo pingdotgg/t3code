@@ -529,6 +529,7 @@ export function AppView(
                 case "RequestedUnarchiveThread":
                   return AppMessage.RequestedUnarchiveThread({
                     thread: event.thread,
+                    ...(event.reopen === undefined ? {} : { reopen: event.reopen }),
                   });
                 case "RequestedSnoozeThread":
                   return AppMessage.RequestedSnoozeThread({ thread: event.thread });

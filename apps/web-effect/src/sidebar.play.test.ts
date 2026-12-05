@@ -334,6 +334,11 @@ it.effect("archiving the open thread opens a draft in its own project", () => {
     yield* play.click(HtmlLocator.role("menuitem", { name: "Archive thread" }));
     yield* play.expect(row("Try Effect UI")).toBeAbsent();
     assert.deepStrictEqual(pushed, ["/new?env=local&project=proj-1"]);
+
+    // Undo brings the thread back and reopens it, since archiving left it.
+    yield* play.click(HtmlLocator.role("button", { name: "Undo" }));
+    yield* play.expect(row("Try Effect UI")).toExist();
+    assert.strictEqual(pushed.at(-1), "/local/thread-1");
   }).pipe(
     Effect.provide(
       LayersFixtures.makeTestWith(

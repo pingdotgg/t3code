@@ -539,12 +539,17 @@ function undoOf(
   );
 }
 
-/** Archives `threads`, with an undo that brings them back. */
-const archiveNow = (undo: SidebarModel["undo"], threads: ReadonlyArray<ScopedThreadRef>) => ({
+/** Archives `threads`, with an undo that brings them back and reopens the one that was open. */
+const archiveNow = (ctx: Ctx, threads: ReadonlyArray<ScopedThreadRef>) => ({
   undo: noticeWith(
-    undo,
+    ctx.model.undo,
     "Archived",
-    threads.map((thread) => ({ thread, steps: [{ action: "unarchive" as const }] })),
+    threads.map((thread) => ({
+      thread,
+      steps: [
+        { action: "unarchive" as const, ...(isSelected(ctx, thread) ? { reopen: true } : {}) },
+      ],
+    })),
   ),
   events: threads.map((thread) => SidebarEvents.RequestedArchiveThread({ thread })),
 });
@@ -689,7 +694,12 @@ export const runUndo = SidebarDef.update(($) => {
           events.push(SidebarEvents.RequestedUnsnoozeThread({ thread: entry.thread }));
           break;
         case "unarchive":
-          events.push(SidebarEvents.RequestedUnarchiveThread({ thread: entry.thread }));
+          events.push(
+            SidebarEvents.RequestedUnarchiveThread({
+              thread: entry.thread,
+              ...(step.reopen === true ? { reopen: true } : {}),
+            }),
+          );
           break;
         case "pin":
           operations.push(
@@ -1194,7 +1204,7 @@ export const confirmDialog = SidebarDef.update(($) => {
   const confirm = $.model.confirm;
   if (confirm === null) return $.model;
   if (confirm.kind === "archive-thread") {
-    const archived = archiveNow($.model.undo, confirm.threads);
+    const archived = archiveNow(ctxFor($), confirm.threads);
     return $.evolve({ confirm: null, undo: archived.undo }).emit(...archived.events);
   }
   return $.evolve({ confirm: null, selection: [] }).emit(
@@ -1214,7 +1224,7 @@ export const archiveThread = (ref: ScopedThreadRef) =>
         confirm: { kind: "archive-thread", threads: [ref], title: thread.title },
       });
     }
-    const archived = archiveNow($.model.undo, [ref]);
+    const archived = archiveNow(ctx, [ref]);
     return $.evolve({ menu: null, undo: archived.undo }).emit(...archived.events);
   });
 

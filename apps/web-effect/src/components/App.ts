@@ -847,8 +847,19 @@ export const AppNoDeps = Html.component({
           ).pipe(Command.asNoop),
         );
       },
-      RequestedUnarchiveThread: ($, { thread }) =>
-        $.run(RunThreadAction.make({ thread, action: "unarchive" })),
+      RequestedUnarchiveThread: ($, { thread, reopen }) =>
+        $.run(
+          RunThreadAction.make({
+            thread,
+            action: "unarchive",
+            ...(reopen === true ? { reopenFrom: routeKeyOf($.model.route) } : {}),
+          }),
+        ),
+      // Somewhere the user went while the thread came back wins over reopening it.
+      UnarchivedThread: ($, { thread, fromRoute }) =>
+        routeKeyOf($.model.route) === fromRoute
+          ? $.run(Router.push(AppRoute, threadRoute(thread)).pipe(Command.asNoop))
+          : $,
       RequestedSnoozeThread: ($, { thread }) =>
         $.run(RunThreadAction.make({ thread, action: "snooze" })),
       RequestedUnsnoozeThread: ($, { thread }) =>

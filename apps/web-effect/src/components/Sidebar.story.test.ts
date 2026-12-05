@@ -194,14 +194,17 @@ describe("Sidebar", () => {
     s.resolve(RunSidebarOperations, Component.noop);
   });
 
-  it("archives with an undo that unarchives", () => {
+  it("archives with an undo that unarchives, reopening only the open thread", () => {
     const s = story()
       .send(SidebarMessage.PressedArchiveThread({ thread: first!.ref }))
       .emitted(SidebarEvents.RequestedArchiveThread({ thread: first!.ref }))
-      .props((current) => ({ ...current, threads: [second!] }));
+      .send(SidebarMessage.PressedArchiveThread({ thread: second!.ref }))
+      .emitted(SidebarEvents.RequestedArchiveThread({ thread: second!.ref }))
+      .props((current) => ({ ...current, threads: [] }));
     assert.strictEqual(s.model.undo?.action, "Archived");
     s.send(SidebarMessage.PressedUndo()).emitted(
-      SidebarEvents.RequestedUnarchiveThread({ thread: first!.ref }),
+      SidebarEvents.RequestedUnarchiveThread({ thread: first!.ref, reopen: true }),
+      SidebarEvents.RequestedUnarchiveThread({ thread: second!.ref }),
     );
   });
 

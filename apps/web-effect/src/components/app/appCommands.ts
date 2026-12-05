@@ -139,6 +139,8 @@ export class RunThreadAction extends Command.Service<RunThreadAction>()("t3/RunT
   args: {
     thread: ScopedThreadRef,
     action: ThreadAction,
+    /** The route to reopen the thread from once it succeeds. */
+    reopenFrom: Schema.optional(Schema.String),
   },
   success: Schema.Union([AppMessage, Component.Noop]),
   // Settling shows at once; the shell's next push confirms it.
@@ -161,8 +163,9 @@ export class RunThreadAction extends Command.Service<RunThreadAction>()("t3/RunT
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const withServer = yield* EnvironmentServices.makeWithServer;
-      return ({ thread: { threadId, environmentId }, action }) =>
-        withServer(environmentId, (server) => {
+      return ({ thread, action, reopenFrom }) => {
+        const { threadId, environmentId } = thread;
+        return withServer(environmentId, (server) => {
           const write = {
             settle: () => server.settleThread(threadId),
             unsettle: () => server.unsettleThread(threadId),
@@ -176,12 +179,16 @@ export class RunThreadAction extends Command.Service<RunThreadAction>()("t3/RunT
           }[action];
           return write().pipe(
             Effect.match({
-              onSuccess: () => Component.noop,
+              onSuccess: () =>
+                reopenFrom === undefined
+                  ? Component.noop
+                  : AppMessage.UnarchivedThread({ thread, fromRoute: reopenFrom }),
               onFailure: (error) =>
                 AppMessage.FailedCommand({ message: T3Server.t3ServerErrorText(error) }),
             }),
           );
         });
+      };
     }),
   );
 }

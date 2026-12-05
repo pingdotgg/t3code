@@ -180,7 +180,10 @@ export const AppMessage = UiSchema.TaggedEnum({
   },
   RequestedUnsettleThread: { thread: ScopedThreadRef },
   RequestedArchiveThread: { thread: ScopedThreadRef },
-  RequestedUnarchiveThread: { thread: ScopedThreadRef },
+  /** `reopen` when the archive left the thread, so undoing it opens the thread again. */
+  RequestedUnarchiveThread: { thread: ScopedThreadRef, reopen: Schema.optional(Schema.Boolean) },
+  /** An unarchive that reopens its thread, sent from the page `fromRoute` names. */
+  UnarchivedThread: { thread: ScopedThreadRef, fromRoute: Schema.String },
   RequestedSnoozeThread: { thread: ScopedThreadRef },
   RequestedUnsnoozeThread: { thread: ScopedThreadRef },
   RequestedMarkThreadUnread: { thread: ScopedThreadRef },

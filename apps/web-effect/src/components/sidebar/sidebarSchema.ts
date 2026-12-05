@@ -73,6 +73,7 @@ export const UndoStep = Schema.Struct({
   orderKey: Schema.optional(Schema.String),
   snoozedUntil: Schema.optional(Schema.String),
   restoreUnsettledAt: Schema.optional(Schema.NullOr(Schema.String)),
+  reopen: Schema.optional(Schema.Boolean),
 });
 export type UndoStep = typeof UndoStep.Type;
 
@@ -499,7 +500,7 @@ export const SidebarEvents = UiSchema.TaggedEnum({
   },
   RequestedUnsettleThread: { thread: ScopedThreadRef },
   RequestedArchiveThread: { thread: ScopedThreadRef },
-  RequestedUnarchiveThread: { thread: ScopedThreadRef },
+  RequestedUnarchiveThread: { thread: ScopedThreadRef, reopen: Schema.optional(Schema.Boolean) },
   RequestedSnoozeThread: { thread: ScopedThreadRef },
   RequestedUnsnoozeThread: { thread: ScopedThreadRef },
   RequestedDeleteThread: { thread: ScopedThreadRef },
