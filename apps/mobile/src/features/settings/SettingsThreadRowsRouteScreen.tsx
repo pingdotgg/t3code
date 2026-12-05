@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { presentWaitingRowStatus } from "@t3tools/client-runtime/state/thread-execution";
 import { resolveThreadActivityTimestamp } from "@t3tools/client-runtime/state/thread-sort";
 import {
   MOBILE_DEFAULT_STORED_LAYOUT,
@@ -112,6 +113,14 @@ function useSampleChipContent(): ThreadRowItemContent {
       nameLabel: null,
     },
     subagents: 2,
+    waitingReason:
+      presentWaitingRowStatus(
+        [
+          { taskId: "sample-1", kind: "subagent" },
+          { taskId: "sample-2", kind: "subagent" },
+        ],
+        m,
+      )?.label ?? null,
     timeLabel: relativeTime(new Date(SAMPLE_NOW - 3 * HOUR).toISOString(), SAMPLE_NOW, m),
     metrics,
     tone: {

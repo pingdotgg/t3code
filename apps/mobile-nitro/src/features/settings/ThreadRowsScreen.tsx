@@ -17,6 +17,7 @@ import {
   type SidebarRowLine,
   type SidebarRowToken,
 } from "@t3tools/client-runtime/thread-row-layout";
+import { presentWaitingRowStatus } from "@t3tools/client-runtime/state/thread-execution";
 import { EnvironmentId, ProviderDriverKind } from "@t3tools/contracts";
 import { msg } from "gt-i18n";
 import { Fragment } from "react";
@@ -219,6 +220,14 @@ export function ThreadRowsScreen() {
       nameLabel: null,
     },
     subagents: 2,
+    waitingReason:
+      presentWaitingRowStatus(
+        [
+          { taskId: "sample-1", kind: "subagent" },
+          { taskId: "sample-2", kind: "subagent" },
+        ],
+        m,
+      )?.label ?? null,
     timeLabel: "3h",
   };
   const doneSample: ThreadRowItemContent = {
@@ -228,6 +237,7 @@ export function ThreadRowsScreen() {
     issues: undefined,
     pr: null,
     subagents: 0,
+    waitingReason: null,
     timeLabel: "1d",
   };
   const sparseSample: ThreadRowItemContent = {
@@ -240,6 +250,7 @@ export function ThreadRowsScreen() {
     environmentLabel: null,
     agents: null,
     subagents: 0,
+    waitingReason: null,
     timeLabel: "2d",
   };
 
@@ -249,8 +260,8 @@ export function ThreadRowsScreen() {
       content: fullSample,
       status: (
         <View layout={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
-          <Icon name="circle.dashed" size={13} color={theme.working} opacity={0.55} />
-          <Text fontSize={13} fontWeight="bold" color={theme.working} style={{ opacity: 0.55 }}>
+          <Icon name="circle.dashed.inset.filled" size={13} color={theme.muted} opacity={0.55} />
+          <Text fontSize={13} fontWeight="bold" color={theme.muted} style={{ opacity: 0.55 }}>
             4m
           </Text>
         </View>
