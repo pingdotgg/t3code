@@ -1,10 +1,9 @@
-import type { OlderSettledScope } from "@t3tools/client-runtime/state/threads";
+import { resolveOlderSettledScopes } from "@t3tools/client-runtime/state/thread-list";
 import type { EnvironmentId } from "@t3tools/contracts";
 import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
 import { useLocale, useMessages } from "gt-react-native";
 import { useMemo, useSyncExternalStore } from "react";
 
-import { keepMarked } from "../../i18n/messages";
 import { scopedProjectKey } from "../../lib/scopedEntities";
 import { useOlderSettledShelf, useOlderSettledShelfGrowth } from "../../state/olderSettledShelf";
 import type { PendingNewTask } from "../../state/use-pending-new-tasks";
@@ -88,6 +87,8 @@ export function useThreadListV2(input: {
   readonly settledShelfExpanded: boolean;
   readonly selectedThreadKey: string | null;
 }) {
+  // Rows hold resolved text, so two builds of an unchanged row compare equal; a language switch rebuilds them.
+  const messages = useMessages();
   const { threads, workingShelfEnabled } = input;
   const layoutTime = useMemo(
     () => threadListV2LayoutTime({ threads, now: input.now, searchQuery: input.searchQuery }),
@@ -139,10 +140,12 @@ export function useThreadListV2(input: {
   // Older settled threads load in pages; the shelf lists them only as far as they are loaded.
   const scopes = useMemo(
     () =>
-      olderSettledScopes({
-        environmentId: input.environmentId,
+      resolveOlderSettledScopes({
+        environmentIds:
+          input.environmentId === null
+            ? [...input.settlementEnvironmentIds]
+            : [input.environmentId],
         projectRefs: input.projectRefs,
-        settlementEnvironmentIds: input.settlementEnvironmentIds,
       }),
     [input.environmentId, input.projectRefs, input.settlementEnvironmentIds],
   );
@@ -250,7 +253,7 @@ export function useThreadListV2(input: {
         queuedThreadKeys: input.queuedThreadKeys,
         moveAvailability,
         shelfPreferencesLoading: !input.shelfPreferencesLoaded,
-        resolve: keepMarked,
+        resolve: messages,
       }),
     [
       layout,
@@ -263,24 +266,8 @@ export function useThreadListV2(input: {
       input.queuedThreadKeys,
       moveAvailability,
       input.shelfPreferencesLoaded,
+      messages,
     ],
   );
   return { layout, items, contentOnlyThreadKeys, olderSettledShelf };
-}
-
-/** The list's scope per environment: its projects there, or every project. */
-function olderSettledScopes(input: {
-  readonly environmentId: EnvironmentId | null;
-  readonly projectRefs: LayoutInput["projectRefs"];
-  readonly settlementEnvironmentIds: ReadonlySet<EnvironmentId>;
-}): ReadonlyArray<OlderSettledScope> {
-  const environmentIds =
-    input.environmentId === null ? [...input.settlementEnvironmentIds] : [input.environmentId];
-  return environmentIds.flatMap((environmentId): ReadonlyArray<OlderSettledScope> => {
-    if (input.projectRefs == null) return [{ environmentId, projectIds: null }];
-    const projectIds = input.projectRefs.flatMap((ref) =>
-      ref.environmentId === environmentId ? [ref.projectId] : [],
-    );
-    return projectIds.length === 0 ? [] : [{ environmentId, projectIds }];
-  });
 }

@@ -337,6 +337,55 @@ describe("resolveThreadPullRequestChains", () => {
 });
 
 describe("chain selection and badge state", () => {
+  it("does not stack PRs that merged into a branch before the PR from that branch was linked", () => {
+    // Feature PRs merged into staging, then a staging -> main PR opened from the same thread.
+    const feature = (number: number, mergedAt: string) =>
+      link(number, {
+        source: "created",
+        linkedAt: "2026-12-04T06:44:56.000Z",
+        snapshot: snapshot({
+          state: "merged",
+          headBranch: `feature-${number}`,
+          baseBranch: "staging",
+          mergedAt,
+          updatedAt: mergedAt,
+        }),
+      });
+    const promotion = link(41, {
+      source: "created",
+      linkedAt: "2026-12-04T08:25:17.000Z",
+      snapshot: snapshot({
+        state: "merged",
+        headBranch: "staging",
+        baseBranch: "main",
+        mergedAt: "2026-12-04T08:37:25.000Z",
+        updatedAt: "2026-12-04T08:37:26.000Z",
+      }),
+    });
+    const links = [
+      feature(36, "2026-12-04T06:45:45.000Z"),
+      feature(40, "2026-12-04T08:24:39.000Z"),
+      promotion,
+    ];
+    expect(resolveThreadCurrentPullRequest(links)).toMatchObject({
+      kind: "single",
+      link: { number: 41 },
+    });
+    expect(
+      resolveThreadPullRequestChains(links).map((chain) =>
+        chain.layers.map((layer) => layer.number),
+      ),
+    ).toEqual([[36], [40], [41]]);
+
+    // One that merged into the branch after that PR was linked is still a layer on it.
+    const stacked = feature(42, "2026-12-04T08:30:00.000Z");
+    expect(
+      resolveThreadPullRequestChains([promotion, stacked]).map((chain) =>
+        chain.layers.map((layer) => layer.number),
+      ),
+    ).toEqual([[41, 42]]);
+  });
+
   it.each(["open", "merged", "closed"] as const)(
     "targets the top of a derived %s chain despite a later bottom update and link",
     (state) => {
@@ -540,21 +589,34 @@ describe("threadSearchPullRequests", () => {
     }
   });
 
-  it("finds a pasted PR link while a comment link to that PR stays linked", () => {
-    const pullRequests = threadSearchPullRequests({
-      branchPullRequest,
-      pullRequests: [
-        link(42, { url: "https://github.com/pingdotgg/t3code/pull/42#issuecomment-42" }),
-      ],
-    });
-    expect(
-      scoreThreadSearch(
-        foldSearchQuery("https://github.com/pingdotgg/t3code/pull/42/files"),
-        { title: "Unrelated", activityAt: null, pullRequests },
-        0,
-      ),
-    ).not.toBeNull();
-  });
+  it.each(["#issuecomment-42", "/files#r123"])(
+    "keeps the branch PR search title and references when linked through %s",
+    (suffix) => {
+      const url = `${branchPullRequest.url}${suffix}`;
+      const pullRequests = threadSearchPullRequests({
+        branchPullRequest,
+        pullRequests: [link(42, { url, snapshot: snapshot({ title: "Fix auth" }) })],
+      });
+      const subject = { title: "Unrelated", activityAt: null, pullRequests };
+      expect(scoreThreadSearch(foldSearchQuery("#42"), subject, 0)?.explain?.()?.text).toBe(
+        "#42 Fix auth",
+      );
+      expect(pullRequests).toEqual([
+        {
+          number: 42,
+          title: "Fix auth",
+          references: ["pingdotgg/t3code#42", url, branchPullRequest.url],
+        },
+      ]);
+      expect(
+        scoreThreadSearch(
+          foldSearchQuery(`${branchPullRequest.url}/files`),
+          subject,
+          0,
+        )?.explain?.()?.field,
+      ).toBe("reference");
+    },
+  );
 });
 
 describe("threadPullRequestSearchTerms", () => {

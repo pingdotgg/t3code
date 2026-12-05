@@ -8,6 +8,8 @@ import {
 } from "@t3tools/client-runtime/environment";
 import { EnvironmentId, type ScopedThreadRef } from "@t3tools/contracts";
 import { linkOptions, useNavigate, useParams, useRouter } from "@tanstack/react-router";
+import * as Effect from "effect/Effect";
+import { AtomRegistry } from "effect/reactivity";
 import { useGT } from "gt-react";
 import { useEffect, useEffectEvent, useRef } from "react";
 
@@ -35,6 +37,7 @@ import {
   selectThreadRightPanelState,
   useRightPanelStore,
 } from "../rightPanelStore";
+import { blockConfirmationShortcut } from "../shortcuts/dispatcher";
 import { serverEnvironment } from "../state/server";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { readProject, readThreadShell } from "../state/entities";
@@ -79,6 +82,19 @@ const isGlobalPullRequests = (ref: ScopedThreadRef) =>
 const isGlobalIssues = (ref: ScopedThreadRef) =>
   scopedThreadKey(ref) === scopedThreadKey(ISSUES_PANEL_REF);
 
+/** The runs the Workflows page can open, or null when the list does not arrive. */
+const readWorkflowRunIds = (environmentId: EnvironmentId) =>
+  Effect.runPromise(
+    AtomRegistry.getResult(
+      appAtomRegistry,
+      serverEnvironment.workflowsLive({ environmentId, input: {} }),
+    ).pipe(
+      Effect.map((snapshot) => new Set(snapshot.runs.map((run) => run.runId))),
+      Effect.timeout("5 seconds"),
+      Effect.orElseSucceed(() => null),
+    ),
+  );
+
 export function ReopenClosedViewShortcut() {
   const gt = useGT();
   const navigate = useNavigate();
@@ -101,6 +117,9 @@ export function ReopenClosedViewShortcut() {
   const previewOpen = useRightPanelStore(
     (state) => selectActiveRightPanel(state.byThreadKey, threadRef) === "preview",
   );
+  const rightPanelOpen = useRightPanelStore(
+    (state) => selectThreadRightPanelState(state.byThreadKey, threadRef).isOpen,
+  );
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const hasHistory = useClosedViewStore((state) => state.entries.length > 0);
   const openPreview = useAtomCommand(previewEnvironment.open);
@@ -108,11 +127,18 @@ export function ReopenClosedViewShortcut() {
   type ReopenNavigation = { location: typeof router.history.location };
   const reopenNavigation = useRef<ReopenNavigation | null>(null);
 
-  const reopenNext = useEffectEvent(async (request: ReopenNavigation) => {
+  /** Plans from live state, limited to the history this press started with. */
+  const planReopen = (
+    requested: ReadonlySet<string>,
+    workflowRunIds: ReadonlyMap<EnvironmentId, ReadonlySet<string> | null>,
+  ) => {
     const catalog = appAtomRegistry.get(environmentCatalog.catalogValueAtom);
     const drafts = useComposerDraftStore.getState();
     const panelsByThread = useRightPanelStore.getState().byThreadKey;
-    const { drop, restore } = planNextReopen(useClosedViewStore.getState().entries, (entry) => {
+    const entries = useClosedViewStore
+      .getState()
+      .entries.filter((entry) => requested.has(entry.id));
+    return planNextReopen(entries, (entry) => {
       const ref = entry.threadRef;
       const panel = selectThreadRightPanelState(panelsByThread, ref);
       if (entry.kind === "panel-tab" && entry.surface.kind === "workflow-run") {
@@ -121,7 +147,11 @@ export function ReopenClosedViewShortcut() {
           environmentKnown: !catalog.isReady || catalog.entries.has(id),
           catalogReady: catalog.isReady,
           ownerExists: readWorkflowEnvironmentIds().includes(id),
-          sideChatExists: true,
+          // History retention removes runs, and the page could only say this one is not here.
+          // A run list that failed to load leaves the run unverified, so it is skipped but kept.
+          sideChatExists: workflowRunIds.has(id)
+            ? (workflowRunIds.get(id)?.has(entry.surface.runId) ?? false)
+            : true,
           shellLive: appAtomRegistry.get(environmentShell.stateValueAtom(id)).status === "live",
           panel,
         };
@@ -152,9 +182,29 @@ export function ReopenClosedViewShortcut() {
         panel,
       };
     });
-    for (const entry of drop) useClosedViewStore.getState().remove(entry.id);
-    if (!restore) return;
+  };
 
+  const reopenNext = useEffectEvent(async (request: ReopenNavigation) => {
+    const requested = new Set(useClosedViewStore.getState().entries.map((entry) => entry.id));
+    const workflowRunIds = new Map<EnvironmentId, ReadonlySet<string> | null>();
+    let plan = planReopen(requested, workflowRunIds);
+    // Only a workflow run about to be restored needs its environment's run list.
+    while (plan.restore?.kind === "panel-tab" && plan.restore.surface.kind === "workflow-run") {
+      const id = EnvironmentId.make(plan.restore.surface.environmentId);
+      if (workflowRunIds.has(id)) break;
+      if (appAtomRegistry.get(environmentShell.stateValueAtom(id)).status !== "live") break;
+      workflowRunIds.set(id, await readWorkflowRunIds(id));
+      plan = planReopen(requested, workflowRunIds);
+    }
+    const { drop, restore } = plan;
+    for (const entry of drop) useClosedViewStore.getState().remove(entry.id);
+    if (!restore) {
+      if ([...workflowRunIds.values()].includes(null)) {
+        toastManager.add({ type: "error", title: gt`Could not reopen view` });
+      }
+      return;
+    }
+    const drafts = useComposerDraftStore.getState();
     const ref = restore.threadRef;
     const globalPullRequests = isGlobalPullRequests(ref);
     const globalIssues = isGlobalIssues(ref);
@@ -266,7 +316,7 @@ export function ReopenClosedViewShortcut() {
       .catch((error: unknown) => {
         toastManager.add({
           type: "error",
-          title: gt("Could not reopen view"),
+          title: gt`Could not reopen view`,
           description: thrownErrorMessage(error, m) ?? String(error),
         });
       });
@@ -288,11 +338,13 @@ export function ReopenClosedViewShortcut() {
           terminalOpen,
           previewFocus: isPreviewFocused(),
           previewOpen,
+          rightPanelOpen,
           editableFocus: isEditableFocused(event.target),
           modelPickerOpen: isModelPickerOpen(),
         },
       });
       if (command !== "view.reopenClosed") return;
+      if (blockConfirmationShortcut(event)) return;
       event.preventDefault();
       event.stopPropagation();
       if (!event.repeat) enqueueReopen();
@@ -305,7 +357,7 @@ export function ReopenClosedViewShortcut() {
       window.removeEventListener("keydown", onKeyDown, true);
       unsubscribe?.();
     };
-  }, [keybindings, previewOpen, terminalOpen]);
+  }, [keybindings, previewOpen, rightPanelOpen, terminalOpen]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers forwarded shortcut chords with the desktop preview bridge and clears them on cleanup
   useEffect(() => {

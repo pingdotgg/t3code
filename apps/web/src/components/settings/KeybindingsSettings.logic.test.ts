@@ -6,15 +6,17 @@ import {
   parseKeybindingShortcut,
 } from "@t3tools/shared/keybindings";
 
-import { decodeOptions } from "gt-react";
+import { mFallback, type Msg } from "gt-react";
 
 import type { MessageResolver } from "../../i18n/messages";
+import { trackKeyboardLayout } from "../../keyboardLayout";
 import { resolveShortcutCommand } from "../../keybindings";
 
 import {
   buildKeybindingRows,
   buildWhenVariableOptions,
   commandLabel,
+  commandMatchesQuery,
   filterKeybindingRows,
   groupKeybindingRows,
   keybindingConflictLabels,
@@ -54,8 +56,8 @@ describe("KeybindingsSettings.logic", () => {
       "Linux x86_64",
     );
     const german = { Custom: "Benutzerdefiniert", Project: "Projekt" };
-    const resolve = ((message: string) => {
-      const source = decodeOptions(message)?.$_source ?? message;
+    const resolve = ((message: string | Msg) => {
+      const source = mFallback(message);
       return german[source as keyof typeof german] ?? source;
     }) as MessageResolver;
     const search = (query: string) =>
@@ -63,6 +65,29 @@ describe("KeybindingsSettings.logic", () => {
     expect(search("Benutzerdefiniert")).toEqual(["chat.new"]);
     expect(search("projekt")).toEqual(["script.build.run"]);
     expect(search("Custom")).toEqual(["chat.new"]);
+  });
+
+  it("matches command labels and source badges typed with decomposed accents", () => {
+    const rows = buildKeybindingRows(
+      compileResolvedKeybindingsConfig([
+        { command: "sidebar.toggle", key: "mod+b" },
+        { command: "chat.new", key: "mod+alt+n" },
+      ]),
+      "Linux x86_64",
+    );
+    const french = {
+      "Sidebar: Toggle": "Barre latérale : afficher/masquer",
+      Custom: "Personnalisé",
+    };
+    const resolve = ((message: string | Msg) => {
+      const source = mFallback(message);
+      return french[source as keyof typeof french] ?? source;
+    }) as MessageResolver;
+    const search = (query: string) =>
+      filterKeybindingRows(rows, query, resolve, "Linux x86_64").map((row) => row.command);
+    expect(search("late\u0301rale")).toEqual(["sidebar.toggle"]);
+    expect(search("personnalise\u0301")).toEqual(["chat.new"]);
+    expect(commandMatchesQuery("sidebar.toggle", "late\u0301rale", resolve)).toBe(true);
   });
 
   it("lists back and forward under Navigation", () => {
@@ -395,6 +420,32 @@ describe("KeybindingsSettings.logic", () => {
           { platform: "Linux x86_64" },
         ),
       ).toBe("chat.new");
+    }
+  });
+
+  it("records a letter key that types a symbol apart from the symbol's own key", async () => {
+    const layoutMap = Promise.resolve(
+      new Map([
+        ["KeyH", "."],
+        ["Period", "."],
+        ["KeyW", ","],
+        ["Comma", "w"],
+      ]),
+    );
+    const stop = trackKeyboardLayout({ getLayoutMap: () => layoutMap });
+    await layoutMap;
+    const record = (key: string, code: string) =>
+      keybindingFromKeyboardEvent(
+        { key, code, metaKey: false, ctrlKey: true, altKey: false, shiftKey: false },
+        "Linux x86_64",
+        { layoutCharacter: true },
+      );
+    try {
+      expect(record(".", "KeyH")).toBe("mod+h");
+      expect(record(".", "Period")).toBe("mod+.");
+      expect(record(",", "KeyW")).toBe("mod+,");
+    } finally {
+      stop();
     }
   });
 

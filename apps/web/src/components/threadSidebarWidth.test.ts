@@ -8,7 +8,7 @@ import {
 } from "./threadSidebarWidth";
 
 function renderedWidth(sidebarWidth: number, viewportWidth: number): number {
-  const minimumWidth = resolveThreadSidebarMinimumWidth(0);
+  const minimumWidth = resolveThreadSidebarMinimumWidth(0, 16);
   return clampThreadSidebarWidth(
     sidebarWidth,
     minimumWidth,
@@ -27,5 +27,10 @@ describe("thread sidebar width", () => {
     const sidebarWidth = resolveInitialThreadSidebarWidth(null);
     expect(renderedWidth(sidebarWidth, 840)).toBe(208);
     expect(renderedWidth(sidebarWidth, 1638)).toBe(256);
+  });
+
+  it("keeps room for rem-sized content at a larger interface font", () => {
+    expect(resolveThreadSidebarMinimumWidth(222, 20)).toBe(260);
+    expect(resolveThreadSidebarMinimumWidth(222, 12)).toBe(222);
   });
 });

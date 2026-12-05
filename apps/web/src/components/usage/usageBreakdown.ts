@@ -69,7 +69,7 @@ const TYPE_COLORS = {
 export function costTypeSegments(cost: CategoryCost): readonly ShareSegment[] {
   return [
     {
-      label: msg("Input", { $context: "input tokens" }),
+      label: msg({ context: "input tokens" })`Input`,
       value: cost.input,
       color: TYPE_COLORS.input,
     },
@@ -89,7 +89,7 @@ export function tokenTypeSegments(
 ): readonly ShareSegment[] {
   return [
     {
-      label: msg("Input", { $context: "input tokens" }),
+      label: msg({ context: "input tokens" })`Input`,
       value: tokens.uncachedInputTokens,
       color: TYPE_COLORS.input,
     },

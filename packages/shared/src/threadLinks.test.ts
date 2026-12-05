@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 import { EnvironmentId, ThreadId, type ScopedThreadRef } from "@t3tools/contracts";
 import { mFallback } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M } from "gt-i18n";
 import remarkParse from "remark-parse";
 import { unified } from "unified";
 
@@ -27,7 +27,7 @@ const titlesIn =
   (titles: Record<string, Record<string, string>>) =>
   ({ environmentId, threadId }: ScopedThreadRef) =>
     titles[environmentId]?.[threadId];
-const japanese: MFunctionType = (encodedMsg, options) => {
+const japanese: M = (encodedMsg, options) => {
   const english = mFallback(encodedMsg, options);
   return (
     english === "Thread no longer available" ? "スレッドは利用できなくなりました" : english
@@ -176,6 +176,29 @@ describe("thread links", () => {
     for (const href of ["t3-thread://v2/there/t1", "https://app.t3.codes/threads/there/t1"]) {
       const markdown = `[${label}](${href} "Title")`;
       expect(replaceThreadLinks(markdown, () => "linked")).toBe(markdown);
+    }
+  });
+
+  it.each([
+    String.raw`[Example](https://app.t3.codes/threads/there/t1 "say \"hi\"")`,
+    String.raw`[https://app.t3.codes/threads/there/t1](https://example.com 'a \'b')`,
+    "[https://app.t3.codes/threads/there/t1](t3-thread://v2/there/t2 (My Title))",
+    "[https://app.t3.codes/threads/there/t1](t3-thread://v2/there/t2 (first\nsecond))",
+    '[Example](https://app.t3.codes/threads/there/t1 "first\r\nsecond")',
+  ])("keeps titled Markdown intact: %s", (markdown) => {
+    expect(replaceThreadLinks(markdown, () => "[There](t3-thread://v2/there/t1)")).toBe(markdown);
+  });
+
+  it.each([
+    ["(", ")"],
+    ['"', '"'],
+    ["'", "'"],
+  ])("replaces bare thread URLs after a blank line in a %s...%s title", (open, close) => {
+    for (const blankLine of ["\r\r", "\n\n", "\n \t\n", "\r\n\r\n"]) {
+      const markdown = `[x](https://example.com ${open}a${blankLine}https://app.t3.codes/threads/there/t1${close})`;
+      expect(replaceThreadLinks(markdown, () => "[There](t3-thread://v2/there/t1)")).toBe(
+        `[x](https://example.com ${open}a${blankLine}[There](t3-thread://v2/there/t1)${close})`,
+      );
     }
   });
 
@@ -359,6 +382,56 @@ describe("thread links", () => {
       );
     },
   );
+
+  it.each([
+    ['<span title="`">note</span>', "`code`"],
+    ['```<b title="`">', ""],
+    [
+      '<span title="` > [Hidden](t3-thread://v2/env/attribute)">note</span>',
+      "`[Hidden](t3-thread://v2/env/code)`",
+    ],
+    ['<div title="``">\n', "`[Hidden](t3-thread://v2/env/code)`"],
+  ])("rewrites links after HTML attribute backticks (%s)", (html, code) => {
+    const markdown = `${html} [Thread](t3-thread://v2/env/id) ${code}`;
+    expect(replaceThreadLinks(markdown, (link, label) => `{${link.threadId}: ${label}}`)).toBe(
+      `${html} {id: Thread} ${code}`,
+    );
+  });
+
+  it("keeps code spans inside a raw HTML block literal when a fence follows", () => {
+    const markdown =
+      '<div title="`">\n`[Code](t3-thread://v2/env/code)` [Live](t3-thread://v2/env/live)\n</div>\n\n```\nx\n```';
+    expect(replaceThreadLinks(markdown, (link) => `{${link.threadId}}`)).toBe(
+      markdown.replace("[Live](t3-thread://v2/env/live)", "{live}"),
+    );
+  });
+
+  it("ends a raw HTML block's code-span search at the block", () => {
+    const markdown =
+      '<script title="`">\n`\n</script>\n[Live](t3-thread://v2/env/live) `\n\n```\nx\n```';
+    expect(replaceThreadLinks(markdown, (link) => `{${link.threadId}}`)).toBe(
+      markdown.replace("[Live](t3-thread://v2/env/live)", "{live}"),
+    );
+  });
+
+  it("keeps an escaped HTML opener's backtick as a code span", () => {
+    const markdown = '\\<span title="`"> [Thread](t3-thread://v2/env/id) `';
+    expect(replaceThreadLinks(markdown, () => "chip")).toBe(markdown);
+  });
+
+  it("leaves tag-like text inside a fence unmasked", () => {
+    const markdown = '~~~\n<span title="`\n~~~\n[Live](t3-thread://v2/env/live) `">';
+    expect(replaceThreadLinks(markdown, (link) => `{${link.threadId}}`)).toBe(
+      '~~~\n<span title="`\n~~~\n{live} `">',
+    );
+  });
+
+  it("leaves tag-like text inside a code span unmasked", () => {
+    const markdown = '`<span title="`"> [Live](t3-thread://v2/env/live) `x`';
+    expect(replaceThreadLinks(markdown, (link) => `{${link.threadId}}`)).toBe(
+      '`<span title="`"> {live} `x`',
+    );
+  });
 
   it("leaves links inside code spans and fences as written", () => {
     const markdown = [
@@ -653,6 +726,26 @@ describe("hosted thread links", () => {
       [`[Example](https://example.com/?next=${hosted})`],
       [`[ ${hosted} ](https://example.com)`],
       [`[${hosted}](<https://example.com/a b> "Title")`],
+      [`[${hosted}]( https://example.com "Example")`],
+      [`[${hosted}](\n<https://example.com>)`],
+      [`[${hosted}]( "two words")`],
+      [`[${hosted}](<https://example.com/a\\>b>)`],
+      [
+        `[${hosted}]( https://example.com/a(b(c))) ${hosted}`,
+        `[${hosted}]( https://example.com/a(b(c))) ${relabeled}`,
+      ],
+      [
+        `[${hosted}](https://example.com/a\\(b) ${hosted}`,
+        `[${hosted}](https://example.com/a\\(b) ${relabeled}`,
+      ],
+      [
+        `[${hosted}](https://example.com/a(b ${hosted})`,
+        `[${relabeled}](https://example.com/a(b ${relabeled})`,
+      ],
+      [
+        `[${hosted}]( https://example.com) ${hosted}`,
+        `[${hosted}]( https://example.com) ${relabeled}`,
+      ],
       [`[${hosted}](t3-thread://v2/local/id "Title")`],
       [`[a](https://example.com/x_(y)) ${hosted}`, `[a](https://example.com/x_(y)) ${relabeled}`],
       [`(${hosted}) **${hosted}**`, `(${relabeled}) **${relabeled}**`],
@@ -668,6 +761,13 @@ describe("hosted thread links", () => {
         expected === undefined ? [] : [ref("there", "t1")],
       );
     }
+  });
+
+  it("rewrites a hosted link after many unclosed website links", () => {
+    const openers = "[x](".repeat(50_000);
+    expect(replaceThreadLinks(`${openers} <t3-thread://v2/local/prose>`, () => "linked")).toBe(
+      `${openers} linked`,
+    );
   });
 
   it("keeps Markdown reference link definitions intact when relabeling", () => {
