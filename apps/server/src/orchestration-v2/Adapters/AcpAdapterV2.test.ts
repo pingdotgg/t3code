@@ -8876,6 +8876,152 @@ describe("AcpAdapterV2", () => {
       }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect(
+    "preserves a post-settle wake when hold-expiry finalizes the turn during the wake outcome check",
+    () =>
+      Effect.gen(function* () {
+        const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const selfInvocation = yield* resolveSelfInvocation();
+        const mockAgentPath = yield* bundledMockAgentPath;
+        const continuationRequests: Array<ProviderContinuationRequests.ProviderContinuationRequest> =
+          [];
+        type RuntimeService = AcpSessionRuntime.AcpSessionRuntime["Service"];
+        let sessionUpdateHandler: Parameters<RuntimeService["handleSessionUpdate"]>[0] | undefined;
+        const promptGate = yield* Deferred.make<EffectAcpSchema.PromptResponse>();
+        const deferredArmed = yield* Deferred.make<void>();
+        const wakeCheckEntered = yield* Deferred.make<void>();
+        const wakeCheckRelease = yield* Deferred.make<"completed">();
+        let outcomeChecks = 0;
+        const instanceId = ProviderInstanceId.make("acp-test");
+        const adapter = yield* makeAcpAdapterV2({
+          instanceId,
+          flavor: {
+            driver: ACP_TEST_DRIVER,
+            capabilities: AcpProviderCapabilitiesV2,
+            enablePostSettleContinuation: true,
+            deferFinalizeForBackgroundWork: true,
+            hasPendingReply: () => Effect.succeed(true),
+            postSettleCommandHold: {
+              timeout: Duration.seconds(2),
+              isCommand: (tool) => tool.toolCallId === "cmd-hold",
+            },
+            isProviderWakeNotification: (notification) =>
+              notification.update.sessionUpdate === "agent_message_chunk",
+            watchPromptOutcome: () =>
+              Effect.succeed(() => {
+                outcomeChecks += 1;
+                if (outcomeChecks === 2) {
+                  return Deferred.succeed(wakeCheckEntered, undefined).pipe(
+                    Effect.andThen(Deferred.await(wakeCheckRelease)),
+                  );
+                }
+                return Effect.succeed("completed" as const);
+              }),
+            makeRuntime: makeMockRuntime({
+              childProcessSpawner,
+              mockAgentPath,
+              environment: { T3_ACP_HANG_PROMPT_FOREVER: "1" },
+              wrapRuntime: (runtime) => ({
+                ...runtime,
+                handleSessionUpdate: (handler) =>
+                  Effect.sync(() => {
+                    sessionUpdateHandler = handler;
+                  }).pipe(Effect.andThen(runtime.handleSessionUpdate(handler))),
+                prompt: () => Deferred.await(promptGate),
+              }),
+            }),
+          },
+          selfInvocation,
+          continuationRequests: {
+            offer: (request) =>
+              Effect.sync(() => {
+                continuationRequests.push(request);
+              }),
+          },
+          testHooks: {
+            onDeferredFinalizeScheduled: () =>
+              Deferred.succeed(deferredArmed, undefined).pipe(Effect.asVoid),
+          },
+        });
+        const threadId = ThreadId.make("thread-acp-wake-hold-expiry-race");
+        const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          cwd: process.cwd(),
+        });
+        const modelSelection = { instanceId, model: "default" } as const;
+        const runtime = yield* adapter.openSession({
+          threadId,
+          providerSessionId: ProviderSessionId.make("provider-session-acp-wake-hold-expiry-race"),
+          modelSelection,
+          runtimePolicy,
+        });
+        const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+        yield* runtime.events.pipe(
+          Stream.runForEach((event) => Queue.offer(events, event)),
+          Effect.forkScoped,
+        );
+        const providerThread = yield* runtime.ensureThread({
+          threadId,
+          modelSelection,
+          runtimePolicy,
+        });
+        const awaitTerminal = (ordinal: number) =>
+          Effect.gen(function* () {
+            const providerTurnId = idAllocator.derive.providerTurn({
+              driver: ACP_TEST_DRIVER,
+              nativeTurnId: acpScopedNativeId(instanceId, `mock-session-1:turn:${ordinal}`),
+            });
+            while (true) {
+              const event = yield* Queue.take(events);
+              if (event.type === "turn.terminal" && event.providerTurnId === providerTurnId) {
+                return event.status;
+              }
+            }
+          });
+        yield* runtime.startTurn(
+          makeTurnInput({
+            threadId,
+            providerThread,
+            instanceId,
+            runtimePolicy,
+            now: yield* DateTime.now,
+          }),
+        );
+        if (sessionUpdateHandler === undefined) {
+          return yield* Effect.die("session handler must be wired");
+        }
+        yield* sessionUpdateHandler({
+          sessionId: "mock-session-1",
+          update: {
+            sessionUpdate: "tool_call",
+            toolCallId: "cmd-hold",
+            title: "Long command",
+            kind: "execute",
+            status: "in_progress",
+          },
+        });
+        yield* Deferred.succeed(promptGate, { stopReason: "end_turn" });
+        yield* Deferred.await(deferredArmed);
+
+        const wakeFiber = yield* sessionUpdateHandler({
+          sessionId: "mock-session-1",
+          update: {
+            sessionUpdate: "agent_message_chunk",
+            content: { type: "text", text: "WAKE_AFTER_HOLD_EXPIRY" },
+          },
+        }).pipe(Effect.forkScoped);
+        yield* Deferred.await(wakeCheckEntered);
+
+        yield* TestClock.adjust("3 seconds");
+        assert.equal(yield* awaitTerminal(1), "completed");
+
+        yield* Deferred.succeed(wakeCheckRelease, "completed");
+        yield* Fiber.join(wakeFiber);
+        assert.lengthOf(continuationRequests, 1);
+      }).pipe(Effect.provide(layerTest)),
+  );
   it.live("durably poisons start and resume when required hard teardown is unavailable", () =>
     Effect.gen(function* () {
       const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;

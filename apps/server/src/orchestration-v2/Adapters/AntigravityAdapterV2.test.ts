@@ -3840,6 +3840,236 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
         assert.equal(opened.cancels(), cancels);
       }).pipe(Effect.provide(layerSession)),
   );
+  const makeSessionStepAppender = Effect.fn("makeSessionStepAppender")(function* (prefix: string) {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const profileDirectory = yield* fileSystem.makeTempDirectoryScoped({ prefix });
+    const conversations = path.join(profileDirectory, "antigravity-acp", "conversations");
+    yield* fileSystem.makeDirectory(conversations, { recursive: true });
+    let nextIdx = 0;
+    const appendSteps = (steps: ReadonlyArray<readonly [number, Uint8Array]>) => {
+      const database = new NodeSqlite.DatabaseSync(path.join(conversations, "mock-session-1.db"));
+      try {
+        database.exec(
+          "CREATE TABLE IF NOT EXISTS steps (idx INTEGER PRIMARY KEY, step_type INTEGER, step_payload BLOB)",
+        );
+        const insert = database.prepare("INSERT INTO steps VALUES (?, ?, ?)");
+        for (const [type, payload] of steps) insert.run(nextIdx++, type, payload);
+      } finally {
+        database.close();
+      }
+    };
+    return { profileDirectory, appendSteps };
+  });
+
+  it.effect(
+    "fails a deferred post-settle wake when the session log ends in a non-resumable error",
+    () =>
+      Effect.gen(function* () {
+        const { profileDirectory, appendSteps } =
+          yield* makeSessionStepAppender("t3-agy-deferred-error-");
+        const quotaError = Buffer.from(
+          "Agent execution terminated due to error.\u0012agent executor error: Error 429, Message: Quota exhausted., Status: RESOURCE_EXHAUSTED, Details: [map[reason:QUOTA_EXHAUSTED]]",
+        );
+
+        const { command, send, startTurn, throughPromptSettled, throughTerminal } =
+          yield* openSessionWithRunningCommand({ WaitMsBeforeAsync: 10000 }, undefined, undefined, {
+            profileDirectory,
+          });
+        yield* startTurn(1, false);
+        yield* throughPromptSettled;
+        appendSteps([
+          [14, Buffer.from("chart")],
+          [15, Buffer.from("I'll render once the fetch finishes.")],
+          [8, Buffer.from("fetch")],
+        ]);
+
+        // Background command completes, wake hits a 429, streams the notice without usage_update.
+        yield* send({
+          sessionUpdate: "tool_call_update",
+          ...command,
+          status: "completed",
+          rawOutput: { output: "Command exited with code 0.", exit_code: 0 },
+        });
+        appendSteps([[17, quotaError]]);
+        yield* send({
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: "RESOURCE_EXHAUSTED (code 429)" },
+        });
+
+        yield* TestClock.adjust("2 minutes");
+        const terminal = (yield* throughTerminal).at(-1);
+        if (terminal?.type !== "turn.terminal") {
+          return assert.fail("expected turn.terminal");
+        }
+        assert.equal(terminal.status, "failed");
+        assert.equal(terminal.failure?.class, "usage_limit");
+      }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect(
+    "resumes a transient 404 once during a deferred post-settle wake and fails if it recurs",
+    () =>
+      Effect.gen(function* () {
+        const notFoundError = Buffer.from(
+          'NOT_FOUND (code 404): Requested entity was not found.\u001aHTTP 404 Not Found\n\n{"error":{"code":404,"message":"Requested entity was not found.","status":"NOT_FOUND"}}',
+        );
+        const runScenario = (retrySucceeds: boolean) =>
+          Effect.gen(function* () {
+            const { profileDirectory, appendSteps } =
+              yield* makeSessionStepAppender("t3-agy-deferred-404-");
+
+            const steerDispatchGate = {
+              reached: yield* Deferred.make<void>(),
+              release: yield* Deferred.make<void>(),
+            };
+            const opened = yield* openSessionWithRunningCommand(
+              { WaitMsBeforeAsync: 10000 },
+              undefined,
+              { agentVersion: "1.5.11", holdsFirstPrompt: false },
+              { profileDirectory, steerDispatchGate },
+            );
+            yield* opened.startTurn(1, false);
+            yield* opened.throughPromptSettled;
+            appendSteps([
+              [14, Buffer.from("chart")],
+              [15, Buffer.from("I'll render once the fetch finishes.")],
+              [8, Buffer.from("fetch")],
+            ]);
+
+            yield* opened.send({
+              sessionUpdate: "tool_call_update",
+              ...opened.command,
+              status: "completed",
+              rawOutput: { output: "Command exited with code 0.", exit_code: 0 },
+            });
+            appendSteps([[17, notFoundError]]);
+            yield* opened.send({
+              sessionUpdate: "agent_message_chunk",
+              content: {
+                type: "text",
+                text: "NOT_FOUND (code 404): Requested entity was not found.",
+              },
+            });
+
+            yield* TestClock.adjust("2 minutes");
+            // Wait for the one-time automatic "continue" retry (or fail fast if the turn finalized).
+            const retryEvents = yield* opened.until(
+              (event) =>
+                event.type === "turn.terminal" ||
+                (event.type === "turn_item.updated" &&
+                  event.turnItem.type === "error" &&
+                  event.turnItem.title === "Provider retry"),
+            );
+            assert.notEqual(
+              retryEvents.at(-1)?.type,
+              "turn.terminal",
+              "deferred 404 should auto-retry instead of finalizing immediately",
+            );
+            yield* Deferred.await(steerDispatchGate.reached);
+            if (retrySucceeds) {
+              appendSteps([
+                [14, Buffer.from("continue")],
+                [15, Buffer.from("Recovered answer")],
+              ]);
+              yield* opened.send({
+                sessionUpdate: "agent_message_chunk",
+                content: { type: "text", text: "Recovered answer" },
+              });
+            } else {
+              appendSteps([
+                [14, Buffer.from("continue")],
+                [17, notFoundError],
+              ]);
+            }
+            yield* Deferred.succeed(steerDispatchGate.release, undefined);
+            yield* opened.releaseSteer;
+            const tailEvents = yield* opened.throughTerminal;
+            return {
+              prompts: opened.prompts,
+              events: [...retryEvents, ...tailEvents],
+              terminal: tailEvents.at(-1),
+            };
+          });
+
+        const recovered = yield* runScenario(true);
+        assert.equal(
+          recovered.terminal?.type === "turn.terminal" && recovered.terminal.status,
+          "completed",
+        );
+        assert.lengthOf(recovered.prompts, 2);
+        assert.deepEqual(recovered.prompts[1]?.prompt, [{ type: "text", text: "continue" }]);
+        assert.isTrue(
+          recovered.events.some(
+            (event) =>
+              event.type === "turn_item.updated" &&
+              event.turnItem.type === "error" &&
+              event.turnItem.title === "Provider recovered",
+          ),
+        );
+
+        const failed = yield* runScenario(false);
+        if (failed.terminal?.type !== "turn.terminal") {
+          return assert.fail("expected turn.terminal");
+        }
+        assert.equal(failed.terminal.status, "failed");
+        assert.equal(failed.terminal.failure?.code, "NOT_FOUND");
+        assert.lengthOf(failed.prompts, 2, "must not auto-resume more than once");
+      }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect(
+    "fails a continuation run when a post-finalize daemon wake ends in an upstream error",
+    () =>
+      Effect.gen(function* () {
+        const { profileDirectory, appendSteps } = yield* makeSessionStepAppender(
+          "t3-agy-continuation-error-",
+        );
+        const badGatewayError = Buffer.from(
+          "Agent execution terminated due to error.\u0012agent executor error: Error 502, Message: Bad Gateway, Status: 502 Bad Gateway, Details: []",
+        );
+
+        const { command, offers, send, startTurn, throughTerminal } =
+          yield* openSessionWithRunningCommand(
+            { IsDaemon: true, WaitMsBeforeAsync: 500 },
+            undefined,
+            undefined,
+            { profileDirectory },
+          );
+        yield* startTurn(1, false);
+        appendSteps([
+          [14, Buffer.from("start daemon")],
+          [15, Buffer.from("Daemon running.")],
+          [8, Buffer.from("daemon")],
+        ]);
+        const firstTerminal = (yield* throughTerminal).at(-1);
+        assert.equal(firstTerminal?.type === "turn.terminal" && firstTerminal.status, "completed");
+
+        yield* send({
+          sessionUpdate: "tool_call_update",
+          ...command,
+          status: "completed",
+          rawOutput: { output: "Command exited with code 0.", exit_code: 0 },
+        });
+        assert.lengthOf(offers, 1);
+        // Error recorded before continuation run attaches (e.g. fast wake failure).
+        appendSteps([[17, badGatewayError]]);
+        yield* send({
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: "502 Bad Gateway" },
+        });
+        yield* offers[0]!.dispatchIfCurrent!(Effect.void);
+        yield* startTurn(2, true);
+        yield* TestClock.adjust("2 minutes");
+
+        const continuedTerminal = (yield* throughTerminal).at(-1);
+        if (continuedTerminal?.type !== "turn.terminal") {
+          return assert.fail("expected turn.terminal");
+        }
+        assert.equal(continuedTerminal.status, "failed");
+        assert.equal(continuedTerminal.failure?.message, "Bad Gateway");
+      }).pipe(Effect.provide(layerSession)),
+  );
 });
 
 describe("AntigravityAdapterV2 executed model", () => {
