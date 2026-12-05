@@ -75,6 +75,15 @@ struct WorkspaceGeometry: Equatable {
 }
 
 class WorkspaceColumn: UINavigationController {
+    override func viewWillLayoutSubviews() {
+        super.viewWillLayoutSubviews()
+        // Expanding a split after a cover launch can restore the outer bar
+        // over both panes. Each pane already owns its navigation controls.
+        if topViewController is ChatColumns, !isNavigationBarHidden {
+            setNavigationBarHidden(true, animated: false)
+        }
+    }
+
     #if canImport(UIKit, _version: 9127.0.85)
     // Keep the same controls on both displays.
     @available(iOS 27.1, *)

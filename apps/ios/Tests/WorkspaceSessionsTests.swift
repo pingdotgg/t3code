@@ -231,6 +231,21 @@ final class WorkspaceSessionsTests: XCTestCase {
         opened.attach(to: next)
         await opened.waitForAppearance(in: self) { control.sendActions(for: .touchUpInside) }
         XCTAssertTrue(cover.visibleWorkspace === cover.besideMachine)
+
+        // Expansion can restore the outer bar over both panes' controls.
+        cover.view.frame.size.width = 960
+        cover.traitOverrides.horizontalSizeClass = .regular
+        await display(window)
+        let outer = try XCTUnwrap(cover.viewController(for: .secondary) as? UINavigationController)
+        outer.setNavigationBarHidden(false, animated: false)
+        await display(window)
+        XCTAssertTrue(outer.isNavigationBarHidden)
+        cover.showTool(.changes, from: primary) { UIViewController() }
+        await display(window)
+        XCTAssertTrue(primary.navigationItem.rightBarButtonItem?.accessibilityLabel?.contains("Laptop") == true)
+        cover.closeInspector()
+        await display(window)
+        XCTAssertFalse(outer.isNavigationBarHidden)
     }
 
     func testExplicitNavigationAndDisablingEitherMachineCancelPendingPair() throws {

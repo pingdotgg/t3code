@@ -789,8 +789,8 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
         self.columns = nil
         lastUsed = nil
         returnSwipe.view?.removeGestureRecognizer(returnSwipe)
-        secondaryNavigation.setNavigationBarHidden(false, animated: false)
         secondaryNavigation.setViewControllers(pages, animated: false)
+        secondaryNavigation.setNavigationBarHidden(false, animated: false)
         (columns.second.viewControllers.first as? MachinePane)?.detach()
         updateSidebar()
         if chat == nil { show(.primary) }

@@ -16,6 +16,7 @@ final class ChatController: UIViewController {
     }
     var canWrite: Bool { workspace?.canWrite == true }
     private(set) var detail: ThreadDetail?
+    private(set) var hasAppeared = false
     let timeline = TimelineViewController()
     let composer = ComposerViewController()
     let prompts = PromptBar()
@@ -331,6 +332,10 @@ final class ChatController: UIViewController {
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         workspace?.showing(self)
+        if !hasAppeared {
+            hasAppeared = true
+            workspace?.sessions?.restorePairIfNeeded()
+        }
         if focusOnAppear { focusOnAppear = false; composer.focus() }
         markVisited()
         revealSearchIfReady()

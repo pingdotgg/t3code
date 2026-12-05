@@ -179,7 +179,9 @@ final class WorkspaceSessions {
                       canRestore(pair, in: active, beside: other) else { return }
                 if active.chat == nil { active.open(main) }
             }
-            guard active.chat?.threadID == pair.mainThread, readyToRestore(other),
+            // Moving a chat between navigation stacks during its first appearance
+            // can leave the cover's old bar handling updates after expansion.
+            guard active.chat?.hasAppeared == true, active.chat?.threadID == pair.mainThread, readyToRestore(other),
                   let row = await restoreThread(pair.sideThread, on: other),
                   canRestore(pair, in: active, beside: other), active.chat?.threadID == pair.mainThread else { return }
             awaitingPair = false
