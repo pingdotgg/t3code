@@ -93,6 +93,7 @@ import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { threadToolOverridesEqual } from "@t3tools/shared/agentTools";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
 import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCitations";
+import { htmlRenderAnswerWithdrawn } from "@t3tools/shared/htmlRender";
 import { modelSwitchSince } from "./modelSwitch.ts";
 import {
   contextBoundaryOrdinal,
@@ -7703,7 +7704,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   });
 
   // An html_render page takes one answer, from whichever client sends first; this runs under the
-  // thread's dispatch lock. Cancelling a queued answer reopens the page.
+  // thread's dispatch lock. Cancelling a queued answer, or rolling it back, reopens the page.
   const refuseRepeatedHtmlRenderResult = Effect.fn("Orchestrator.refuseRepeatedHtmlRenderResult")(
     function* (command: Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>) {
       const pageOf = (record: ComposerContextRecord) =>
@@ -7726,12 +7727,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             (cause) => new OrchestratorProjectionError({ threadId: command.threadId, cause }),
           ),
         );
-      const cancelled = new Set(
-        projection.runs.flatMap((run) => (run.status === "cancelled" ? [run.id] : [])),
+      const withdrawn = new Set(
+        projection.runs.flatMap((run) => (htmlRenderAnswerWithdrawn(run) ? [run.id] : [])),
       );
       const answered = projection.messages.some(
         (message) =>
-          (message.runId === null || !cancelled.has(message.runId)) &&
+          // The server re-dispatches an unread steer under its own message id.
+          message.id !== command.messageId &&
+          (message.runId === null || !withdrawn.has(message.runId)) &&
           (message.context?.records ?? []).some((record) =>
             pageOf(record).some((page) => pages.has(page)),
           ),

@@ -22738,5 +22738,7 @@
   "b3bd3e3a0d6aa5bb": "La respuesta de esta página ya se envió.",
   "2d6d6f854d66af0d": "Ya se está enviando.",
   "a4225916e0fa848d": "Envía con un clic en la página.",
-  "8f46d266b48f6ce9": "No se pudo enviar la respuesta de la página."
+  "8f46d266b48f6ce9": "No se pudo enviar la respuesta de la página.",
+  "6b1f740c0c4e1244": ["¿Enviar tu respuesta desde ", ["title"], "?"],
+  "66d798472680bf85": "No enviado."
 }

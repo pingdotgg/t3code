@@ -338,8 +338,10 @@ export function useThreadComposerState(input: {
     );
   })();
 
+  // An answer still in the outbox already closes its page.
   const selectedThreadHtmlRenderAnswers = htmlRenderAnswers(
     selectedThreadProjection?.projection ?? null,
+    selectedThreadQueuedMessages,
   );
 
   const preferencesResult = useAtomValue(mobilePreferencesAtom);

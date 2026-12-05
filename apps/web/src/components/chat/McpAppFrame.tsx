@@ -40,7 +40,7 @@ import { useAtomCommand } from "~/state/use-atom-command";
 import { observeResize } from "~/lib/observeResize";
 import { attachMcpAppDocumentLink } from "./mcpAppDocumentLink";
 import { useNativeTitlebarHeight } from "~/lib/windowControlsOverlay";
-import { frameHasUserActivation } from "~/lib/frameActivation";
+import { frameActivation } from "~/lib/frameActivation";
 
 const commandFailure = (result: {
   readonly cause: Parameters<typeof squashAtomCommandFailure>[0]["cause"];
@@ -335,7 +335,7 @@ export function McpAppFrame(props: {
         if (
           mode === "fullscreen" &&
           (!fullscreenSupported ||
-            !frameHasUserActivation(frameRef.current) ||
+            frameActivation(frameRef.current) !== "frame" ||
             readLive().props.awaitingUser === true ||
             isConfirmDialogActive() ||
             (otherFullscreen !== null && otherFullscreen !== boxRef.current))

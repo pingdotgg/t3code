@@ -279,7 +279,7 @@ export const HTML_RENDER_LAYOUT_GUIDE = [
 export const HTML_RENDER_SUBMIT_GUIDE = [
   "For the user's answer (choices, checklist, form), call `t3.submit(value, {label})` from a button click; never add a copy button or ask them to paste.",
   `It sends JSON value (max ${HTML_RENDER_RESULT_MAX_CHARS} chars) to you once, as their next message; label is its short visible summary, like 'Update all but Plex'.`,
-  "Show a rejection's message in the page. After rendering, end your turn.",
+  "Show a rejection's message in the page. After rendering a page that calls it, end your turn.",
 ].join(" ");
 
 const HOST_CONTEXT_CHANGED_METHOD = "ui/notifications/host-context-changed";
@@ -470,6 +470,17 @@ export function readHtmlRenderSubmitRequest(data: unknown): HtmlRenderSubmitRequ
   return { id, value: parsed, summary };
 }
 
+/**
+ * Whether the run carrying a page's answer gave the page back: rolled back, or cancelled while
+ * still queued. A run cancelled after it started reached the agent, so its page stays answered.
+ */
+export function htmlRenderAnswerWithdrawn(run: {
+  readonly status: string;
+  readonly startedAt: unknown;
+}): boolean {
+  return run.status === "rolled_back" || (run.status === "cancelled" && run.startedAt === null);
+}
+
 export function htmlRenderError(id: string | number, message: string) {
   return { jsonrpc: "2.0", id, error: { code: -32000, message } } as const;
 }
@@ -547,8 +558,8 @@ const openImageListener = (post: (message: string) => string) =>
 
 // `t3.submit` posts to the frame's host, or to the native WebView when the page is the top document.
 // The host says whether sending works here and whether this page already sent; once sent, the
-// page's controls are disabled until the host reopens it (a queued result was cancelled).
-const SUBMIT_API = `var Y={},G=0,V=false,Z=null,F=function(m){return new Error(m);},H=function(on){if(on===(Z!==null))return;if(on){Z=Array.prototype.filter.call(document.querySelectorAll("button,input,select,textarea"),function(c){return !c.disabled;});Z.forEach(function(c){c.disabled=true;});document.documentElement.setAttribute("data-t3-sent","");}else{Z.forEach(function(c){c.disabled=false;});Z=null;document.documentElement.removeAttribute("data-t3-sent");}},Q=function(d){if(window.parent!==window)window.parent.postMessage(d,"*");else if(window.ReactNativeWebView)window.ReactNativeWebView.postMessage(JSON.stringify(d));};window.addEventListener("message",function(e){var d=e.data,p=d&&d.params,r;if(e.source!==window.parent||!d||d.jsonrpc!=="2.0")return;if(d.method===${JSON.stringify(SUBMIT_STATE_METHOD)}&&p){V=p.available===true;H(p.sent===true);return;}r=typeof d.id==="string"&&Object.prototype.hasOwnProperty.call(Y,d.id)?Y[d.id]:null;if(!r)return;delete Y[d.id];if(d.error)r[1](F(String(d.error.message||"Not sent.")));else{H(true);r[0]();}});window.t3={submit:function(v,o){return new Promise(function(s,j){var l=o&&typeof o.label==="string"?o.label:"",i="t3-submit-"+(++G),m;if(Z!==null)return j(F("Already sent."));if(!V)return j(F("Sending is not available here."));if(Object.keys(Y).length)return j(F("Already sending."));try{m=JSON.parse(JSON.stringify({jsonrpc:"2.0",id:i,method:${JSON.stringify(SUBMIT_METHOD)},params:{value:v===undefined?null:v,label:l}}));}catch(x){return j(x);}Y[i]=[s,j];Q(m);});}};`;
+// page's controls are disabled, once parsed, until the host reopens it (a queued result was cancelled).
+const SUBMIT_API = `var Y={},G=0,V=false,Z=null,F=function(m){return new Error(m);},H=function(on){if(on===(Z!==null))return;if(on){Z=Array.prototype.filter.call(document.querySelectorAll("button,input,select,textarea"),function(c){return !c.disabled;});Z.forEach(function(c){c.disabled=true;});document.documentElement.setAttribute("data-t3-sent","");}else{Z.forEach(function(c){c.disabled=false;});Z=null;document.documentElement.removeAttribute("data-t3-sent");}},Q=function(d){if(window.parent!==window)window.parent.postMessage(d,"*");else if(window.ReactNativeWebView)window.ReactNativeWebView.postMessage(JSON.stringify(d));};window.addEventListener("message",function(e){var d=e.data,p=d&&d.params,r;if(e.source!==window.parent||!d||d.jsonrpc!=="2.0")return;if(d.method===${JSON.stringify(SUBMIT_STATE_METHOD)}&&p){V=p.available===true;r=p.sent===true;if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",function(){H(r);});else H(r);return;}r=typeof d.id==="string"&&Object.prototype.hasOwnProperty.call(Y,d.id)?Y[d.id]:null;if(!r)return;delete Y[d.id];if(d.error)r[1](F(String(d.error.message||"Not sent.")));else{H(true);r[0]();}});window.t3={submit:function(v,o){return new Promise(function(s,j){var l=o&&typeof o.label==="string"?o.label:"",i="t3-submit-"+(++G),m;if(Z!==null)return j(F("Already sent."));if(!V)return j(F("Sending is not available here."));if(Object.keys(Y).length)return j(F("Already sending."));try{m=JSON.parse(JSON.stringify({jsonrpc:"2.0",id:i,method:${JSON.stringify(SUBMIT_METHOD)},params:{value:v===undefined?null:v,label:l}}));}catch(x){return j(x);}Y[i]=[s,j];Q(m);});}};`;
 
 // Apply overridable theme CSS before paint and strip the fragment before routing; framed navigation uses the client.
 // Forward shortcuts after page handlers; text fields retain their keys.

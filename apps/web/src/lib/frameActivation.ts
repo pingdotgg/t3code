@@ -14,12 +14,13 @@ if (typeof window !== "undefined") {
   }
 }
 
-/** Whether the reader's current activation came from input inside this sandboxed frame. */
-export function frameHasUserActivation(frame: HTMLIFrameElement | null): boolean {
-  return (
-    frame !== null &&
-    document.activeElement === frame &&
-    navigator.userActivation?.isActive === true &&
-    performance.now() - lastHostInputAt >= PAGE_ACTIVATION_MS
-  );
+/**
+ * Where the reader's current activation may have come from: input inside this sandboxed frame,
+ * possibly input elsewhere in T3 (recent, while the frame holds focus), or none at all.
+ */
+export function frameActivation(frame: HTMLIFrameElement | null): "frame" | "maybe-host" | "none" {
+  if (frame === null || document.activeElement !== frame || !navigator.userActivation?.isActive) {
+    return "none";
+  }
+  return performance.now() - lastHostInputAt >= PAGE_ACTIVATION_MS ? "frame" : "maybe-host";
 }
