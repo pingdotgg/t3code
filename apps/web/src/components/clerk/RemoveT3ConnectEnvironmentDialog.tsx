@@ -13,8 +13,7 @@ import {
   AlertDialogPopup,
   AlertDialogTitle,
 } from "../ui/alert-dialog";
-import { Button, InlineButton } from "../ui/button";
-import { useT3ConnectAccountPage } from "./T3ConnectAccountPages";
+import { Button } from "../ui/button";
 
 export function RemoveT3ConnectEnvironmentDialog({
   environmentLabel,
@@ -27,7 +26,6 @@ export function RemoveT3ConnectEnvironmentDialog({
   readonly onCancel: () => void;
   readonly onConfirm: () => void;
 }) {
-  const accountPage = useT3ConnectAccountPage();
   const gt = useGT();
   const discovery = useRelayEnvironmentDiscovery();
   const registration = environmentId
@@ -40,20 +38,6 @@ export function RemoveT3ConnectEnvironmentDialog({
   ) {
     setShown({ label: environmentLabel, registration });
   }
-  const openAccountPage = accountPage.open;
-  const accountPageLink = openAccountPage ? (
-    <InlineButton
-      onClick={() => {
-        onCancel();
-        openAccountPage();
-      }}
-    >
-      <T>T3 Connect settings</T>
-    </InlineButton>
-  ) : (
-    gt`T3 Connect settings`
-  );
-
   return (
     <>
       <AlertDialog
@@ -74,17 +58,11 @@ export function RemoveT3ConnectEnvironmentDialog({
             </AlertDialogDescription>
             <AlertDialogDescription>
               {shown.registration === "registered" ? (
-                <T>
-                  It stays on your T3 Connect account and keeps its host space. Deregister it in{" "}
-                  <Var>{accountPageLink}</Var> to free it.
-                </T>
+                <T>It stays registered on your cloud account until deregistered there.</T>
               ) : shown.registration === "unregistered" ? (
-                gt`It's no longer on your T3 Connect account.`
+                gt`It's no longer on your cloud account.`
               ) : (
-                <T>
-                  This doesn't change your T3 Connect account. To deregister it there, use{" "}
-                  <Var>{accountPageLink}</Var>.
-                </T>
+                <T>This only removes the connection from this device.</T>
               )}
             </AlertDialogDescription>
           </AlertDialogHeader>
@@ -98,7 +76,6 @@ export function RemoveT3ConnectEnvironmentDialog({
           </AlertDialogFooter>
         </AlertDialogPopup>
       </AlertDialog>
-      {accountPage.portals}
     </>
   );
 }

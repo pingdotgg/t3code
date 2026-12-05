@@ -1,7 +1,4 @@
-import {
-  clerkFrontendApiHostnameFromPublishableKey,
-  relayClerkTokenOptions,
-} from "@t3tools/shared/relayAuth";
+import { relayClerkTokenOptions } from "@t3tools/shared/relayAuth";
 import { normalizeSecureRelayUrl } from "@t3tools/shared/relayUrl";
 import * as Schema from "effect/Schema";
 
@@ -19,6 +16,7 @@ export class CloudPublicConfigMissingError extends Schema.TaggedError<CloudPubli
 }
 
 export interface CloudPublicConfig {
+  readonly workosClientId: string | null;
   readonly clerkPublishableKey: string | null;
   readonly clerkJwtTemplate: string | null;
   readonly relayUrl: string | null;
@@ -44,6 +42,7 @@ function normalizeSecureUrl(value: string): string | null {
 
 export function resolveCloudPublicConfig(): CloudPublicConfig {
   return {
+    workosClientId: trimNonEmpty(import.meta.env.VITE_WORKOS_CLIENT_ID as string | undefined),
     clerkPublishableKey: trimNonEmpty(
       import.meta.env.VITE_CLERK_PUBLISHABLE_KEY as string | undefined,
     ),
@@ -94,36 +93,16 @@ export function resolveRelayTracingConfig() {
     : null;
 }
 
+export function hasWorkosAuthConfig(): boolean {
+  return resolveCloudPublicConfig().workosClientId !== null;
+}
+
+/**
+ * T3 Connect and the Clerk-backed relay stay disabled until Phase 3 migrates the relay to WorkOS.
+ * LAN, Tailscale, and SSH connections remain unaffected.
+ */
 export function hasCloudPublicConfig(): boolean {
-  const config = resolveCloudPublicConfig();
-  if (!config.clerkPublishableKey || !config.clerkJwtTemplate || !config.relayUrl) {
-    return false;
-  }
-
-  // Electron has its own auth runtime; development keys also support private browser origins.
-  if (
-    typeof window === "undefined" ||
-    window.desktopBridge !== undefined ||
-    !config.clerkPublishableKey.startsWith("pk_live_")
-  ) {
-    return true;
-  }
-
-  try {
-    // Custom Frontend API hosts use clerk.<production domain>.
-    const domain = clerkFrontendApiHostnameFromPublishableKey(config.clerkPublishableKey).replace(
-      /^clerk\./u,
-      "",
-    );
-    const { hostname, protocol, port } = window.location;
-    return (
-      protocol === "https:" &&
-      port === "" &&
-      (hostname === domain || hostname.endsWith(`.${domain}`))
-    );
-  } catch {
-    return false;
-  }
+  return false;
 }
 
 export function resolveRelayClerkTokenOptions() {

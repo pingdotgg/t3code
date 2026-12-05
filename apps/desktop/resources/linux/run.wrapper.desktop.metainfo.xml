@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>run.wrapper.desktop</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <name>Wrapper</name>
+  <summary>Desktop GUI for coding agents</summary>
+  <developer id="run.wrapper">
+    <name>Wrapper</name>
+  </developer>
+  <description>
+    <p>
+      Wrapper is an open-source desktop app for coding agents. Work with your
+      existing agent subscriptions, review code changes, and run commands in
+      your projects.
+    </p>
+    <p>
+      Connect from desktop, web, or mobile to continue working remotely.
+    </p>
+  </description>
+  <launchable type="desktop-id">wrapper.desktop</launchable>
+  <icon type="stock">wrapper</icon>
+  <provides>
+    <binary>wrapper</binary>
+  </provides>
+  <categories>
+    <category>Development</category>
+  </categories>
+  <url type="homepage">https://wrapper.run</url>
+  <url type="bugtracker">https://github.com/darknightdesigner/wrapper-run/issues</url>
+  <url type="vcs-browser">https://github.com/darknightdesigner/wrapper-run</url>
+</component>

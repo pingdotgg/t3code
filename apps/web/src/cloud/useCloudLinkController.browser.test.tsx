@@ -47,9 +47,19 @@ vi.mock(import("@effect/atom-react"), async (original) => ({
     ),
   })) as never,
 }));
-vi.mock(import("@clerk/react"), async (original) => ({
+vi.mock(import("../components/auth/WrapperAuthContext"), async (original) => ({
   ...(await original()),
-  useAuth: (() => ({ getToken: testState.getToken, isSignedIn: true })) as never,
+  useWrapperAuth: () => ({
+    isConfigured: true,
+    isLoaded: true,
+    isSignedIn: true,
+    user: null,
+    userId: "user-1",
+    error: null,
+    signIn: async () => {},
+    signOut: async () => {},
+    getAccessToken: testState.getToken,
+  }),
 }));
 vi.mock(import("../components/ui/toast"), async (original) => {
   const actual = await original();

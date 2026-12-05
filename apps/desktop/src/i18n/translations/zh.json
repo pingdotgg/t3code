@@ -1,6 +1,6 @@
 {
-  "eb8939d7f18bd058": "T3 Code 启动失败",
-  "eb7a98801da6a8d7": "此 T3 主目录不可用",
+  "9098c9005bbef2f8": "Wrapper failed to start",
+  "115fb8fea7985970": "This Wrapper home is unavailable",
   "0d4569fb5cff90e0": "正在检查新版本…",
   "be924a534cb8ecc5": ["版本 ", ["version"], " 可用。它可能包含修复。"],
   "72dea87608e4858d": ["更新到 ", ["version"]],

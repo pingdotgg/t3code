@@ -61,14 +61,19 @@ vi.mock(import("~/state/session"), async (original) => ({
   useEnvironmentScope: () => true,
   useEnvironmentCanConfigureRelay: () => true,
 }));
-vi.mock(import("@clerk/react"), async (original) => ({
+vi.mock(import("../auth/WrapperAuthContext"), async (original) => ({
   ...(await original()),
-  useAuth: (() => ({ getToken: async () => null, isSignedIn: true })) as never,
-  useClerk: (() => ({})) as never,
-}));
-vi.mock(import("../clerk/useT3ConnectAuthPrompt"), async (original) => ({
-  ...(await original()),
-  useT3ConnectAuthPrompt: (() => ({ openAuthPrompt: () => {} })) as never,
+  useWrapperAuth: () => ({
+    isConfigured: true,
+    isLoaded: true,
+    isSignedIn: true,
+    user: null,
+    userId: "user-1",
+    error: null,
+    signIn: async () => {},
+    signOut: async () => {},
+    getAccessToken: async () => null,
+  }),
 }));
 
 /** Stands in for the onboarding dialog, which reads the same link state from app start. */

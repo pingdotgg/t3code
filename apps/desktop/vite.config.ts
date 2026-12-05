@@ -22,8 +22,8 @@ const devElectronCommand =
     ? "node scripts/dev-electron.mjs"
     : "exec node scripts/dev-electron.mjs";
 const publicConfigDefine = {
-  __T3CODE_BUILD_CLERK_PUBLISHABLE_KEY__: JSON.stringify(
-    repoEnv.T3CODE_CLERK_PUBLISHABLE_KEY?.trim() ?? "",
+  __WRAPPER_BUILD_WORKOS_CLIENT_ID__: JSON.stringify(
+    repoEnv.WRAPPER_WORKOS_CLIENT_ID?.trim() ?? "",
   ),
 };
 
@@ -148,8 +148,9 @@ export default defineConfig({
       define: publicConfigDefine,
       entry: ["src/preload.ts"],
       deps: {
-        // Sandboxed preloads cannot resolve imports inside ASAR; bundle Clerk's bridge.
-        alwaysBundle: (id) => id === "@clerk/electron" || id.startsWith("@clerk/electron/"),
+        // Sandboxed preloads cannot resolve imports inside ASAR; bundle WorkOS AuthKit's bridge.
+        alwaysBundle: (id) =>
+          id === "@workos/authkit-electron" || id.startsWith("@workos/authkit-electron/"),
       },
     },
     {
@@ -186,6 +187,12 @@ export default defineConfig({
     // The Windows lane runs workspace suites concurrently; filesystem-heavy
     // desktop integration tests can exceed Vitest's 5 second default there.
     testTimeout: 15_000,
+    // Route @workos/authkit-electron's named `electron` imports through Vitest so vi.mock("electron") applies.
+    server: {
+      deps: {
+        inline: ["@workos/authkit-electron"],
+      },
+    },
     // `require("electron")` downloads a missing binary, so concurrent workers race to
     // extract it into the same dist/. Install it once before any worker starts.
     globalSetup: ["./scripts/ensure-electron-runtime.mjs"],

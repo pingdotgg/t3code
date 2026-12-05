@@ -5,6 +5,7 @@ import * as NodeURL from "node:url";
 import * as NodeUtil from "node:util";
 
 export interface T3CodePublicConfig {
+  readonly workosClientId: string | undefined;
   readonly clerkPublishableKey: string | undefined;
   readonly clerkJwtTemplate: string | undefined;
   readonly clerkCliOAuthClientId: string | undefined;
@@ -36,6 +37,12 @@ export function loadRepoEnv({
     ...rootEnv,
     ...localEnv,
     ...baseEnv,
+    ...(config.workosClientId
+      ? {
+          WRAPPER_WORKOS_CLIENT_ID: config.workosClientId,
+          VITE_WORKOS_CLIENT_ID: config.workosClientId,
+        }
+      : {}),
     ...(config.clerkPublishableKey
       ? {
           T3CODE_CLERK_PUBLISHABLE_KEY: config.clerkPublishableKey,
@@ -103,6 +110,12 @@ export function loadRepoEnv({
 
 function resolvePublicConfig(...sources: readonly Environment[]): T3CodePublicConfig {
   return {
+    workosClientId: firstNonEmpty(
+      sources,
+      "WRAPPER_WORKOS_CLIENT_ID",
+      "VITE_WORKOS_CLIENT_ID",
+      "WORKOS_CLIENT_ID",
+    ),
     clerkPublishableKey: firstNonEmpty(
       sources,
       "T3CODE_CLERK_PUBLISHABLE_KEY",

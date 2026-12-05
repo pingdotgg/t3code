@@ -1,4 +1,6 @@
 export const CLIENT_NAMES = [
+  "run.wrapper.Wrapper.SnapShot",
+  "run.wrapper.Wrapper.Development.SnapShot",
   "com.t3tools.T3Code.SnapShot",
   "com.t3tools.T3Code.Development.SnapShot",
 ];

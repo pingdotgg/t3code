@@ -512,6 +512,61 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService
       assert.deepEqual(capturedPaths, []);
     }),
   );
+
+  it.effect("disables telemetry when ingest key or host is empty or whitespace", () =>
+    Effect.gen(function* () {
+      const cases = [
+        { T3CODE_TELEMETRY_ENABLED: true },
+        {
+          T3CODE_TELEMETRY_ENABLED: true,
+          T3CODE_TELEMETRY_KEY: "   ",
+          T3CODE_TELEMETRY_HOST: "http://localhost",
+        },
+        {
+          T3CODE_TELEMETRY_ENABLED: true,
+          T3CODE_TELEMETRY_KEY: "phc_test_key",
+          T3CODE_TELEMETRY_HOST: "   ",
+        },
+      ] as const;
+
+      for (const configValues of cases) {
+        const capturedPaths: Array<string> = [];
+        const layerServerConfig = ServerConfig.ServerConfig.layerTest(process.cwd(), {
+          prefix: "t3-telemetry-empty-defaults-",
+        });
+        const layerTelemetry = AnalyticsService.layer.pipe(Layer.provideMerge(layerServerConfig));
+        const layerConfig = ConfigProvider.layer(ConfigProvider.fromUnknown(configValues));
+        const layerBatchServer = HttpServer.serve(
+          Effect.gen(function* () {
+            const request = yield* HttpServerRequest.HttpServerRequest;
+            capturedPaths.push(request.url);
+            return HttpServerResponse.jsonUnsafe({});
+          }),
+        );
+        const layerRuntime = layerTelemetry.pipe(
+          Layer.provide(layerConfig),
+          Layer.provide(
+            Layer.mergeAll(
+              Layer.succeed(HostProcess.Platform, "linux"),
+              Layer.succeed(HostProcess.Architecture, "arm64"),
+              ManagedPolicy.layerTest(),
+            ),
+          ),
+          Layer.provideMerge(NodeHttpServer.layerTest),
+        );
+
+        yield* Effect.gen(function* () {
+          yield* Layer.launch(layerBatchServer).pipe(Effect.forkScoped);
+          const analytics = yield* AnalyticsService.AnalyticsService;
+          const recorded = yield* analytics.record("test.empty.defaults", { index: 1 });
+          assert.isFalse(recorded);
+          yield* analytics.flush;
+        }).pipe(Effect.provide(layerRuntime));
+
+        assert.deepEqual(capturedPaths, []);
+      }
+    }),
+  );
 });
 
 it("reports a WSL distro by its family, never by a name its user chose", () => {

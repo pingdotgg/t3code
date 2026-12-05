@@ -51,6 +51,43 @@ describe("loadRepoEnv", () => {
       VITE_T3CODE_RELAY_URL: "https://ci.example.test",
     });
   });
+
+  it("resolves WorkOS client ID with WRAPPER_ > VITE_ > WORKOS_ precedence and mirrors keys", () => {
+    const repoRoot = makeTemporaryDirectory();
+    NodeFS.writeFileSync(
+      NodePath.join(repoRoot, ".env"),
+      "WORKOS_CLIENT_ID=client_workos\n",
+    );
+
+    expect(loadRepoEnv({ baseEnv: {}, repoRoot })).toMatchObject({
+      WRAPPER_WORKOS_CLIENT_ID: "client_workos",
+      VITE_WORKOS_CLIENT_ID: "client_workos",
+    });
+
+    expect(
+      loadRepoEnv({
+        baseEnv: { VITE_WORKOS_CLIENT_ID: "client_vite" },
+        repoRoot,
+      }),
+    ).toMatchObject({
+      WRAPPER_WORKOS_CLIENT_ID: "client_vite",
+      VITE_WORKOS_CLIENT_ID: "client_vite",
+    });
+
+    expect(
+      loadRepoEnv({
+        baseEnv: {
+          WRAPPER_WORKOS_CLIENT_ID: "client_wrapper",
+          VITE_WORKOS_CLIENT_ID: "client_vite",
+          WORKOS_CLIENT_ID: "client_workos",
+        },
+        repoRoot,
+      }),
+    ).toMatchObject({
+      WRAPPER_WORKOS_CLIENT_ID: "client_wrapper",
+      VITE_WORKOS_CLIENT_ID: "client_wrapper",
+    });
+  });
 });
 
 function makeTemporaryDirectory() {
