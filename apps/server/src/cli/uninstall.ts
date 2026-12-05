@@ -131,8 +131,10 @@ export const findRecordedLaunchers = Effect.fn("cli.uninstall.find_recorded_laun
 
 // cmd.exe needs verbatim quoting and literal paths, with delayed expansion disabled. The shell
 // starts in System32 and runs ping from there, whatever directory `t3 uninstall` was run in.
+// Detached, it has no console, so ping would open a window of its own without headless conhost.
 export function spawnWindowsRemoval(environment: NodeJS.ProcessEnv, dir: string) {
   const ping = windowsSystem32Path(environment, "ping.exe");
+  const conhost = windowsSystem32Path(environment, "conhost.exe");
   return NodeChildProcess.spawn(
     environment["ComSpec"] ?? environment["COMSPEC"] ?? windowsSystem32Path(environment, "cmd.exe"),
     [
@@ -140,11 +142,16 @@ export function spawnWindowsRemoval(environment: NodeJS.ProcessEnv, dir: string)
       "/v:off",
       "/s",
       "/c",
-      '""%T3_UNINSTALL_PING%" -n 3 127.0.0.1 >nul & rmdir /s /q "%T3_UNINSTALL_RUNTIME%""',
+      '"start "" /wait "%T3_UNINSTALL_CONHOST%" --headless "%T3_UNINSTALL_PING%" -n 3 127.0.0.1 >nul & rmdir /s /q "%T3_UNINSTALL_RUNTIME%""',
     ],
     {
       cwd: NodePath.win32.dirname(ping),
-      env: { ...process.env, T3_UNINSTALL_PING: ping, T3_UNINSTALL_RUNTIME: dir },
+      env: {
+        ...process.env,
+        T3_UNINSTALL_CONHOST: conhost,
+        T3_UNINSTALL_PING: ping,
+        T3_UNINSTALL_RUNTIME: dir,
+      },
       windowsVerbatimArguments: true,
       detached: true,
       stdio: "ignore",

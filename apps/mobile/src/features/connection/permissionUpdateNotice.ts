@@ -67,7 +67,7 @@ export function installPermissionUpdateNotice(): () => void {
       presentNext();
     };
     Dialog.alert(
-      m(msg("Permissions have changed for {environment}", { environment: environment.label })),
+      m(msg`Permissions have changed for ${{ environment: environment.label }}`),
       m(
         msg(
           "This connection still uses the old permissions, so some actions may no longer be available. Pair again using a new link with the permissions you need.",

@@ -39,7 +39,7 @@ export async function applyLinkedPromptToThreadDraft(
   Dialog.alert(m(msg("Linked prompt ready. Replace draft?")), notice, [
     { text: m(msg("Keep mine")), style: "cancel" },
     {
-      text: m(msg("Replace", { $context: "verb, replaces the draft" })),
+      text: m(msg({ context: "verb, replaces the draft" })`Replace`),
       onPress: () => setComposerDraftText(draftKey, prompt.text),
     },
   ]);
