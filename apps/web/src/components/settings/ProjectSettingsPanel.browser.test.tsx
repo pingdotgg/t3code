@@ -654,6 +654,33 @@ describe("project settings scope", () => {
   const primaryOption = () => page.getByRole("menuitemradio", { name: /^primary/ });
   const remoteOption = () => page.getByRole("menuitemradio", { name: /^remote/ });
 
+  it("finds composed project names with decomposed accents", async () => {
+    setup();
+    state.projects = [
+      "Préprod",
+      "Pre\u0301vu",
+      ...Array.from({ length: 6 }, (_, index) => `Project ${index}`),
+    ].map((title, index) => ({
+      ...state.projects[0]!,
+      id: ProjectId.make(`project-${index}`),
+      title,
+      workspaceRoot: `/work/project-${index}`,
+      repositoryIdentity: null,
+    }));
+    await using _screen = await mountSettings({});
+
+    await userEvent.click(page.getByLabelText("Project scope: All projects"));
+    const match = page.getByRole("option", { name: /^Préprod/ });
+    await expect.element(match).toBeVisible();
+    await page.getByPlaceholder("Search projects").fill("Pre\u0301prod");
+
+    await expect.element(page.getByRole("option", { name: /^Project 0/ })).not.toBeInTheDocument();
+    await expect.element(match).toBeVisible();
+
+    await page.getByPlaceholder("Search projects").fill("Pre");
+    await expect.element(page.getByRole("option", { name: /^Pre\u0301vu/ })).toBeVisible();
+  });
+
   it("offers every environment while no project is selected", async () => {
     setup();
     state.projects = state.projects.filter((project) => project.environmentId === primaryId);

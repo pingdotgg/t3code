@@ -113,3 +113,47 @@ it("keeps ArrowUp in the editor after a recalled prompt changes outside the edit
   expect(load).not.toHaveBeenCalled();
   expect(handled).toBe(false);
 });
+
+it("loads at most one earlier history page per ArrowUp", async () => {
+  class FakeElement {
+    readonly ownerDocument = { activeElement: this as unknown };
+  }
+  vi.stubGlobal("HTMLElement", FakeElement);
+  try {
+    const { input } = setup("", true);
+    // Agent-started pages: each load reveals no prompt to recall, only a cursor further back.
+    const cursors = ["page-1", "page-2", "page-3", "page-4"];
+    let loaded = 0;
+    const load = vi.fn(async () => {
+      loaded += 1;
+    });
+    let markReadAfterLoad!: () => void;
+    // The handler re-reads history once its page has loaded; the rest of the press is synchronous.
+    const readAfterLoad = new Promise<void>((resolve) => {
+      markReadAfterLoad = resolve;
+    });
+    const onKey = composerCommandKeyHandler({
+      ...input,
+      canRecallPromptHistory: () => true,
+      readPromptHistory: () => {
+        if (loaded > 0) markReadAfterLoad();
+        return {
+          entries: [],
+          earlier: loaded < cursors.length ? { cursor: cursors[loaded]!, load } : null,
+        };
+      },
+    });
+
+    const handled = onKey("ArrowUp", {
+      ...keyEvent("ArrowUp", false),
+      target: new FakeElement(),
+    } as unknown as KeyboardEvent);
+    await readAfterLoad;
+
+    expect(handled).toBe(true);
+    expect(input.pendingPromptHistoryRef.current).toBeNull();
+    expect(load).toHaveBeenCalledTimes(1);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});

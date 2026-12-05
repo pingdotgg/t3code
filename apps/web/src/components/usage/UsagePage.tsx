@@ -702,6 +702,7 @@ function UsageOverview({
   // Copy the primitive; JSX reads of loading.partial would merge all derivations into one compiler cache
   // scope.
   const loadingPartial = loading.partial === true;
+  const unpricedShare = formatPercent(merged.costQuality.unpricedShare, undefined, locale);
   const loadingProviders = new Set(
     PROVIDER_ORDER.filter((provider) => loading.everyProvider || loading.providers.has(provider)),
   );
@@ -808,8 +809,7 @@ function UsageOverview({
                   </PopoverTrigger>
                   <PopoverPopup side="top" tooltipStyle>
                     <T>
-                      API estimate excludes{" "}
-                      <Var>{formatPercent(merged.costQuality.unpricedShare)}</Var> unpriced records.
+                      API estimate excludes <Var>{unpricedShare}</Var> unpriced records.
                     </T>
                   </PopoverPopup>
                 </Popover>
@@ -890,8 +890,8 @@ function UsageOverview({
                   <Tooltip>
                     <TooltipTrigger render={<span tabIndex={0} />}>
                       {metric === "cost"
-                        ? gt`${{ share: formatPercent(share) }} of cost`
-                        : gt`${{ share: formatPercent(share) }} of tokens`}
+                        ? gt`${{ share: formatPercent(share, undefined, locale) }} of cost`
+                        : gt`${{ share: formatPercent(share, undefined, locale) }} of tokens`}
                     </TooltipTrigger>
                     <TooltipPopup>
                       {metric === "cost"
@@ -1111,7 +1111,7 @@ function UsageOverview({
                       <td
                         className={cn("text-right text-muted-foreground tabular-nums", rowFigures)}
                       >
-                        {share === null ? "-" : formatPercent(share)}
+                        {share === null ? "-" : formatPercent(share, undefined, locale)}
                       </td>
                       <td
                         className={cn("text-right text-muted-foreground tabular-nums", rowFigures)}
