@@ -103,7 +103,7 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
         headerAction={
           canManage ? (
             <ManagedControl reason={addLockedReason}>
-              <Button size="sm" variant="outline" disabled={!canEdit} onClick={servers.add}>
+              <Button size="sm" variant="secondary" disabled={!canEdit} onClick={servers.add}>
                 <PlusIcon aria-hidden />
                 <T>Add server</T>
               </Button>
@@ -177,7 +177,7 @@ function McpServerRows({
         title={<T>Couldn't check your MCP servers</T>}
         description={<span role="alert">{query.error}</span>}
         control={
-          <Button variant="outline" size="sm" onClick={() => query.refresh()}>
+          <Button variant="secondary" size="sm" onClick={() => query.refresh()}>
             <T>Try again</T>
           </Button>
         }
@@ -311,7 +311,7 @@ function McpGatewayServerRow({
   const signInControl =
     server.signIn === "signed-in" ? (
       <Button
-        variant="outline"
+        variant="secondary"
         size="sm"
         disabled={signingOut}
         aria-busy={signingOut}
@@ -330,7 +330,7 @@ function McpGatewayServerRow({
       </Button>
     ) : server.signIn === "unreachable" ? (
       <Button
-        variant="outline"
+        variant="secondary"
         size="sm"
         aria-label={gt`Check ${{ server: server.name }} again`}
         onClick={onRecheck}
@@ -414,7 +414,7 @@ function McpGatewayServerRow({
           <AlertDialogFooter>
             <AlertDialogClose
               disabled={removing === "busy"}
-              render={<Button variant="outline" disabled={removing === "busy"} />}
+              render={<Button variant="secondary" disabled={removing === "busy"} />}
             >
               <T>Cancel</T>
             </AlertDialogClose>
@@ -529,7 +529,7 @@ function AgentMcpServerRows({
           title={<T>Couldn't read your agents' configs</T>}
           description={<span role="alert">{query.error}</span>}
           control={
-            <Button variant="outline" size="sm" onClick={() => query.refresh()}>
+            <Button variant="secondary" size="sm" onClick={() => query.refresh()}>
               <T>Try again</T>
             </Button>
           }
@@ -605,7 +605,7 @@ function AgentMcpServerRows({
   const rows = servers.map((server) => {
     const sources = server.sources
       .map((source) =>
-        source.project === undefined ? source.agent : `${source.agent} · ${source.project}`,
+        source.project === undefined ? source.agent : `${source.agent} (${source.project})`,
       )
       .join(", ");
     const added = inT3(server);
@@ -637,7 +637,7 @@ function AgentMcpServerRows({
             <ManagedControl reason={addLockedReason}>
               <Button
                 size="sm"
-                variant="outline"
+                variant="secondary"
                 aria-label={gt`Add ${{ server: server.name }} to T3 Code`}
                 disabled={!canAdd}
                 onClick={() => onImport(server, suggestMcpServerName(server.name, names))}

@@ -597,7 +597,7 @@ export function SettingsNote({
   readonly children: ReactNode;
 }) {
   if (icon === undefined) {
-    return <p className="px-3 py-2.5 text-xs text-muted-foreground sm:px-4">{children}</p>;
+    return <p className="px-3 py-2.5 text-meta text-muted-foreground sm:px-4">{children}</p>;
   }
   return (
     <div className="flex items-center gap-2 px-3 py-2.5 text-meta text-muted-foreground sm:px-4 [&>svg]:size-3.5 [&>svg]:shrink-0">

@@ -57,7 +57,7 @@ export function McpSignInAction({
   return (
     <>
       {signedIn ? (
-        <span className="shrink-0 text-sm text-success-foreground">
+        <span className="shrink-0 text-body text-success-foreground">
           <T>Signed in</T>
         </span>
       ) : (

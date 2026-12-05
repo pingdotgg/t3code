@@ -260,7 +260,7 @@ function McpServerForm({
               <Button
                 type="button"
                 size="sm"
-                variant="outline"
+                variant="secondary"
                 onClick={() => update({ variables: [...draft.variables, newVariableDraft()] })}
               >
                 <PlusIcon aria-hidden />
@@ -281,7 +281,7 @@ function McpServerForm({
                 }
               />
             ))}
-            <p className="text-xs text-muted-foreground">
+            <p className="text-meta text-muted-foreground">
               <T>
                 Write <code>{"${NAME}"}</code> to read a value from the environment's variables
                 instead of saving it here.
@@ -312,7 +312,7 @@ function McpServerForm({
                   </ToggleGroupItem>
                 </ToggleGroup>
               </div>
-              <p className="text-xs text-muted-foreground">
+              <p className="text-meta text-muted-foreground">
                 {draft.oauth.manual ? (
                   <T>
                     Use a client you registered with the server, for servers such as Google's that
@@ -394,19 +394,19 @@ function McpServerForm({
             </div>
           ) : null}
           {mode.kind === "import" && mode.server.dropped.length > 0 ? (
-            <p className="text-xs text-muted-foreground">
+            <p className="text-meta text-muted-foreground">
               {gt`T3 Code doesn't keep these settings: ${{ settings: mode.server.dropped.join(", ") }}.`}
             </p>
           ) : null}
           {failure !== null ? (
-            <p role="alert" className="text-sm text-destructive-foreground">
+            <p role="alert" className="text-body text-destructive-foreground">
               {failure}
             </p>
           ) : null}
         </form>
       </DialogPanel>
       <DialogFooter variant="bare">
-        <Button variant="outline" onClick={onClose}>
+        <Button variant="secondary" onClick={onClose}>
           <T>Cancel</T>
         </Button>
         <Button type="submit" form={formId} disabled={saving} aria-busy={saving}>
@@ -427,8 +427,8 @@ function Field({
   readonly children: React.ReactNode;
 }) {
   return (
-    <label className="grid gap-1.5 text-sm">
-      <span className="font-medium">{label}</span>
+    <label className="grid gap-1.5 text-body">
+      <span className="text-label">{label}</span>
       {children}
       {problem === undefined ? null : <ProblemText problem={problem} />}
     </label>
@@ -468,7 +468,7 @@ function ProblemText({ problem }: { readonly problem: McpServerDraftProblem }) {
     }
   })();
   return (
-    <span role="alert" className="text-xs text-destructive-foreground">
+    <span role="alert" className="text-meta text-destructive-foreground">
       {message}
     </span>
   );
@@ -520,7 +520,7 @@ function VariableRow({
           aria-invalid={problem?.reason === "value"}
           onChange={(event) => onChange({ value: event.target.value })}
         />
-        <label className="flex shrink-0 items-center gap-2 text-sm">
+        <label className="flex shrink-0 items-center gap-2 text-body">
           <Checkbox
             checked={variable.sensitive}
             // A saved secret becomes plain text only once its value is typed again.
