@@ -219,9 +219,9 @@ const fitPictureInPictureContentSize = (
   return [Math.round(width), Math.round(height)];
 };
 
-// Resizing costs about as much as encoding the source, so it only pays off when the
-// window shows at most half the capture's width and height; object-fit: contain does the rest.
-const PICTURE_IN_PICTURE_MAX_RESIZE_SCALE = 0.5;
+// Resizing costs about as much as encoding the source; measured resize plus encode stops
+// beating a full-size encode above 0.6 of the capture's width and height. object-fit: contain does the rest.
+const PICTURE_IN_PICTURE_MAX_RESIZE_SCALE = 0.6;
 const fitPictureInPictureFrameSize = (
   frame: Electron.Size,
   contentSize: ReadonlyArray<number>,
