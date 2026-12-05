@@ -40,22 +40,13 @@ private final class ToolOutputTextView: AccessibleTextView {
         let page = bounds.inset(by: adjustedContentInset)
         guard page.height > 0 else { return }
 
-        // TextKit can revise distant line heights after Find scrolls or the
-        // output rewraps. Lay out only the destination when it is offscreen.
-        let index = offset(from: beginningOfDocument, to: match.start)
-        let y: CGFloat
-        if let layout = textLayoutManager, let content = layout.textContentManager,
-           let target = content.location(content.documentRange.location, offsetBy: index),
-           layout.textViewportLayoutController.viewportRange?.contains(target) != true {
-            y = layout.textViewportLayoutController.relocateViewport(to: target) + textContainerInset.top
-        } else {
-            let line = firstRect(for: match)
-            guard !line.isEmpty, line.minY < page.minY || line.maxY > page.maxY else { return }
-            y = line.midY
-        }
+        // Relocating TextKit's viewport can leave it empty when the scroll
+        // offset is already at its limit. Let the text view own the viewport.
+        let line = firstRect(for: match)
+        guard !line.isEmpty, line.minY < page.minY || line.maxY > page.maxY else { return }
         let top = -adjustedContentInset.top
         let bottom = contentSize.height - bounds.height + adjustedContentInset.bottom
-        let next = max(top, min(y + top - page.height / 2, bottom))
+        let next = max(top, min(line.midY + top - page.height / 2, bottom))
         if abs(next - contentOffset.y) > 0.5 { contentOffset.y = next }
     }
 
