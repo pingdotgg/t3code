@@ -180,7 +180,7 @@ class MintAttachmentUrl extends Command.Service<MintAttachmentUrl>()("t3/files/M
 }
 
 /** apps/web's text read: the first 1 MB, even when the host ignores the range. */
-class ReadAttachmentText extends Command.Service<ReadAttachmentText>()(
+export class ReadAttachmentText extends Command.Service<ReadAttachmentText>()(
   "t3/files/ReadAttachmentText",
   {
     args: { url: Schema.String, sizeBytes: Schema.Number },
@@ -360,8 +360,9 @@ export const AttachmentPreviewNoDeps = Html.component({
     const rendered = mode !== null && model.rendered;
     const wrap = wrapOf(model);
     const url = model.url;
-    const content = model.content;
     const textNeeded = needsText(attachment, model.rendered);
+    // A rendered HTML page keeps its loaded source, which must not leave its notice or copy behind.
+    const content = textNeeded ? model.content : null;
     // Past 1 MB a text file shows in full from its URL, as apps/web's large text viewer.
     const largeText = kind === "text" && content?.truncated === true;
     const showsRawText =
