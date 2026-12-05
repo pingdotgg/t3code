@@ -11,6 +11,7 @@ import {
   type WorkflowBeat,
   type WorkflowQuestionChoice,
   type WorkflowRunNode,
+  withWorkflowRun,
 } from "@t3tools/client-runtime/workflows";
 import type { EnvironmentId, WorkflowQuestion } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
@@ -247,8 +248,7 @@ function RunBody(props: { readonly environmentId: EnvironmentId; readonly node: 
     navigation.push("WorkflowStep", { environmentId, runId: run.runId, step, title });
 
   const state = workflowRunState(node, m);
-  const steps = detail?.steps;
-  const feed = steps === undefined ? null : workflowRunFeedOf(node, steps);
+  const feed = detail === null ? null : workflowRunFeedOf(node, detail);
   const beats = (feed ?? []).flatMap((row) =>
     row.kind === "quick" ? [] : row.kind === "together" ? row.beats : [row],
   );
@@ -436,7 +436,22 @@ export function WorkflowRunScreen() {
   const params = useRoute().params as DetailRoutes["WorkflowRun"];
   const { environmentId, runId } = params;
   const liveResult = useAtomValue(serverEnvironment.workflowsLive({ environmentId, input: {} }));
-  const snapshot = AsyncResult.getOrElse(liveResult, () => null);
+  // A run the list leaves out is read on its own: the list holds only the newest runs.
+  const detailResult = useAtomValue(
+    serverEnvironment.workflowRun({ environmentId, input: { runId } }),
+  );
+  const live = AsyncResult.getOrElse(liveResult, () => null);
+  const lookingUp =
+    live !== null &&
+    !live.runs.some((run) => run.runId === runId) &&
+    detailResult._tag === "Initial";
+  const snapshot =
+    live === null || lookingUp
+      ? null
+      : withWorkflowRun(
+          live,
+          AsyncResult.getOrElse(detailResult, () => null),
+        );
   const liveError = liveResult._tag === "Failure" ? workflowQueryError(liveResult.cause, m) : null;
   const node =
     snapshot === null
