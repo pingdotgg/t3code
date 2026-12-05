@@ -208,6 +208,15 @@ it.effect(
         });
         yield* writeOutside("hold.ts", hold);
         yield* told(false);
+        // A change outside the app that defines a version twice in one file is held back too.
+        yield* writeOutside("hold.ts", hold + hold);
+        yield* told(true);
+        assert.deepStrictEqual(
+          (yield* definitions.read).files.map((file) => file.workflows),
+          [["hold@1"]],
+        );
+        yield* writeOutside("hold.ts", hold);
+        yield* told(false);
 
         // A new file that passes is there from now on, and what it defines can be started.
         const saved = { changed: true, problems: [] };

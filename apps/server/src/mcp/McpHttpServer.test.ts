@@ -56,6 +56,7 @@ import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerHttp from "../http.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
 import * as AnalyticsService from "../telemetry/AnalyticsService.ts";
 import * as ToolFailures from "./ToolFailures.ts";
 import { advertisedJsonSchema } from "./advertisedJsonSchema.ts";
@@ -73,6 +74,7 @@ import * as Feedback from "../feedback/FeedbackService.ts";
 import * as FeedbackHandlers from "./toolkits/feedback/handlers.ts";
 import { FeedbackToolkit } from "./toolkits/feedback/tools.ts";
 import { OrchestratorToolkit } from "./toolkits/orchestrator/tools.ts";
+import { PullRequestsToolkit } from "./toolkits/pullRequests/tools.ts";
 import { PreviewToolkit } from "./toolkits/preview/tools.ts";
 import { PreviewControlsToolkit } from "./toolkits/previewControls/tools.ts";
 import { ProjectToolkit } from "./toolkits/project/tools.ts";
@@ -122,6 +124,7 @@ const layerPullRequestsTest = McpHttpServer.layerPullRequestsToolkit.pipe(
       Layer.mock(PullRequestReviewGuideService.PullRequestReviewGuideService)({}),
       Layer.mock(PullRequestService.PullRequestService)({}),
       Layer.mock(GitManager.GitManager)({}),
+      Layer.mock(WorkspaceFolders.WorkspaceFolders)({}),
       Layer.mock(Orchestrator.OrchestratorV2)({}),
       Layer.mock(ProjectionStore.ProjectionStoreV2)({}),
       ServerSettings.layerTest(),
@@ -939,6 +942,14 @@ it("keeps cross-tool routing out of the delegate_task description", () => {
   expect(description).not.toContain("Prefer native");
 });
 
+it("only promises settle-on-merge in link_pull_request when Auto-settle merged threads is on", () => {
+  const description = PullRequestsToolkit.tools.link_pull_request.description ?? "";
+  // With the setting off a merged PR leaves the thread active, and agents read this text literally.
+  if (/settles? the thread on merge/i.test(description)) {
+    expect(description).toMatch(/auto-settle merged threads/i);
+  }
+});
+
 it.effect(
   "registers the pull request toolkit and surfaces a missing capability as a tool error",
   () =>
@@ -956,7 +967,6 @@ it.effect(
       expect(linkTool?.tool.annotations?.idempotentHint).toBe(true);
       expect(linkTool?.tool.annotations?.openWorldHint).toBe(false);
       expect(linkTool?.tool.description).toContain("Link a PR to this thread");
-      expect(linkTool?.tool.description).toContain("settles the thread on merge");
 
       const denied = yield* server
         .callTool({ name: "list_thread_pull_requests", arguments: {} })
@@ -2154,6 +2164,7 @@ it.effect(
                 servesProject: (projectId) => Effect.succeed(projectId !== "project-noForgeToken"),
               }),
               Layer.mock(GitManager.GitManager)({}),
+              Layer.mock(WorkspaceFolders.WorkspaceFolders)({}),
               Layer.mock(Orchestrator.OrchestratorV2)({}),
               Layer.mock(ProjectionStore.ProjectionStoreV2)({
                 getThreadShell: (threadId) =>
@@ -2270,6 +2281,7 @@ it.effect("admits an MCP request while the thread's forge lookup has not answere
                 Deferred.succeed(lookupStarted, undefined).pipe(Effect.andThen(Effect.never)),
             }),
             Layer.mock(GitManager.GitManager)({}),
+            Layer.mock(WorkspaceFolders.WorkspaceFolders)({}),
             Layer.mock(Orchestrator.OrchestratorV2)({}),
             Layer.mock(ProjectionStore.ProjectionStoreV2)({
               getThreadShell: () =>

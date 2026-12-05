@@ -112,6 +112,30 @@ describe("environment voice input", () => {
     expect(harness.deleted).toEqual(["file:///voice.m4a"]);
   });
 
+  it("reports a saved recording's failed cloud transcription as retryable", async () => {
+    const harness = createHarness({
+      retryFailedRecording: true,
+      getTranscriber: () => ({
+        prepare: async () =>
+          preparedTranscription(async () => {
+            throw new VoiceTranscriptionError({
+              code: "transcription-failed",
+              message: "Google couldn’t transcribe this recording. Try again later.",
+            });
+          }),
+      }),
+    });
+    await harness.controller.start();
+    await harness.controller.stop();
+    expect(harness.deleted).toEqual([]);
+    expect(harness.controller.currentState).toMatchObject({
+      phase: "error",
+      error: "Google couldn’t transcribe this recording. Try again later.",
+      errorAction: "retry",
+      errorCode: "transcription-failed",
+    });
+  });
+
   it("deletes retained failed audio when the user cancels instead of retrying", async () => {
     const harness = createHarness({
       retryFailedRecording: true,
