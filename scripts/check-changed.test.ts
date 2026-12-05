@@ -406,6 +406,7 @@ function launcherFixture() {
   write("pnpm-workspace.yaml", "packages:\n  - packages/*\n");
   write("package.json", JSON.stringify({ type: "module" }));
   write("packages/example/package.json", JSON.stringify({ name: "example" }));
+  write("packages/web/package.json", JSON.stringify({ name: "@t3tools/web" }));
   const source = "packages/example/space & (draft) %PATH% ! 研究.ts";
   write(source, "export const value = 1;\n");
   write(
@@ -521,7 +522,6 @@ it("checks the i18n catalogs once a client app is affected", () => {
   expect(unrelated.status, unrelated.stdout + unrelated.stderr).toBe(0);
   expect(i18n()).toEqual([]);
 
-  project.write("packages/web/package.json", JSON.stringify({ name: "@t3tools/web" }));
   project.write("packages/web/src/i18n/translations/de.json", "{}\n");
   const result = project.run("run");
   expect(i18n()).toEqual([{ args: ["run", "i18n:check"], cwd: project.root }]);
