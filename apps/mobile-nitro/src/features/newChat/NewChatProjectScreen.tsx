@@ -18,7 +18,7 @@ import {
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentId } from "@t3tools/contracts";
 import { msg, part, plural } from "gt-i18n";
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
 
@@ -120,6 +120,14 @@ function ProjectPicker(props: { readonly draft: NewChatDraft }) {
   const projectGroupingMode = useAtomValue(preferencesAtom, (p) => p.projectGroupingMode);
   const [query, setQuery] = useState("");
   const openingScratch = useRef(false);
+  // A scratch folder still being created must not land after another choice or after leaving.
+  const scratchRequest = useRef(0);
+  useEffect(
+    () => () => {
+      scratchRequest.current += 1;
+    },
+    [],
+  );
 
   const scopes = useMemo(
     () =>
@@ -136,11 +144,15 @@ function ProjectPicker(props: { readonly draft: NewChatDraft }) {
       ),
     [allProjects, projectGroupingMode, threads, m],
   );
+  // The scratch folder has its own row above the list.
+  const listed = scopes.filter(
+    (scope) => !scope.projects.every((project) => project.id === context.scratchProject?.id),
+  );
   const needle = query.trim().toLowerCase();
   const visible =
     needle === ""
-      ? scopes
-      : scopes.filter(
+      ? listed
+      : listed.filter(
           (scope) =>
             scope.title.toLowerCase().includes(needle) ||
             scope.projects.some(
@@ -158,6 +170,7 @@ function ProjectPicker(props: { readonly draft: NewChatDraft }) {
     navigation.push("AddProject", environmentId === null ? undefined : { environmentId });
   };
   const choose = (project: EnvironmentProject) => {
+    scratchRequest.current += 1;
     dismissKeyboard();
     updateNewChat({
       environmentId: project.environmentId,
@@ -170,6 +183,7 @@ function ProjectPicker(props: { readonly draft: NewChatDraft }) {
   const startScratch = async () => {
     if (environmentId === null || !context.scratchReady || openingScratch.current) return;
     openingScratch.current = true;
+    const request = (scratchRequest.current += 1);
     const result = await runAtomCommand(
       appAtomRegistry,
       projectEnvironment.openScratch,
@@ -177,6 +191,7 @@ function ProjectPicker(props: { readonly draft: NewChatDraft }) {
       { reportFailure: false },
     );
     openingScratch.current = false;
+    if (scratchRequest.current !== request) return;
     if (result._tag === "Failure") {
       if (!isAtomCommandInterrupted(result)) {
         alert(
@@ -212,7 +227,7 @@ function ProjectPicker(props: { readonly draft: NewChatDraft }) {
             })}
       />
       <ScrollPage gap={12} paddingTop={8} paddingBottom={36} paddingHorizontal={20}>
-        {context.scratchOffered && scopes.length > 0 ? (
+        {context.scratchOffered && listed.length > 0 ? (
           <GroupedSection key="scratch">
             <PickerRow
               leading={<Icon name="text.bubble" size={18} color={theme.iconMuted} />}
@@ -223,7 +238,7 @@ function ProjectPicker(props: { readonly draft: NewChatDraft }) {
             />
           </GroupedSection>
         ) : null}
-        {scopes.length === 0 ? (
+        {listed.length === 0 ? (
           <View
             key="empty"
             layout={{

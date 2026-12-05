@@ -27,6 +27,8 @@ import {
   quickActionIcon,
 } from "../thread/git/useThreadGitMenu.ts";
 
+let toastTimer: ReturnType<typeof setTimeout> | undefined;
+
 const NO_STATUS = Atom.make(AsyncResult.initial<VcsStatusResult | null>()).pipe(
   Atom.withLabel("nitro:draft-git:no-status"),
 );
@@ -116,7 +118,13 @@ export function useDraftGitMenu(
     const result = await runAtomCommand(
       appAtomRegistry,
       vcsActionManager.runStackedAction({ environmentId, cwd }),
-      { actionId: randomUUID(), action: quickAction.action, projectId: project.id },
+      {
+        actionId: randomUUID(),
+        action: quickAction.action,
+        projectId: project.id,
+        // The server refuses if the checkout moved off the branch this menu showed.
+        ...(status?.refName ? { expectedBranch: status.refName } : {}),
+      },
       { reportFailure: false },
     );
     if (AsyncResult.isFailure(result)) {
@@ -124,13 +132,14 @@ export function useDraftGitMenu(
       return;
     }
     const { title, description } = result.value.toast;
+    clearTimeout(toastTimer);
     showToast({
       message: description ? `${title}\n${description}` : title,
       actionTitle: "",
       onAction: () => {},
-      onDismiss: () => {},
+      onDismiss: () => clearTimeout(toastTimer),
     });
-    setTimeout(hideToast, 5_000);
+    toastTimer = setTimeout(hideToast, 5_000);
   };
 
   const afterFirstMessage = m(msg("Available after the first message"));
