@@ -603,8 +603,8 @@ export const layerExecutor: Layer.Layer<
                   }
                   return willRetry || Cause.hasInterruptsOnly(cause)
                     ? Effect.void
-                    : threads
-                        .dispatch({
+                    : Effect.suspend(() =>
+                        threads.dispatch({
                           type: "checkpoint.rollback.fail",
                           commandId: CommandId.make(`${effect.commandId}:rollback-failed`),
                           threadId: effect.threadId,
@@ -613,15 +613,16 @@ export const layerExecutor: Layer.Layer<
                             onNone: () => CheckpointRollbackService.ROLLBACK_FAILED_MESSAGE,
                             onSome: CheckpointRollbackService.rollbackFailureClientMessage,
                           }),
-                        })
-                        .pipe(
-                          Effect.catchCause((recordCause) =>
-                            Effect.logWarning("Failed to record rollback failure", {
-                              effectId: effect.id,
-                              cause: recordCause,
-                            }),
-                          ),
-                        );
+                        }),
+                      ).pipe(
+                        Effect.retry({ times: 2 }),
+                        Effect.catchCause((recordCause) =>
+                          Effect.logWarning("Failed to record rollback failure", {
+                            effectId: effect.id,
+                            cause: recordCause,
+                          }),
+                        ),
+                      );
                 }),
                 Effect.catchIf(
                   (error) =>
@@ -638,17 +639,9 @@ export const layerExecutor: Layer.Layer<
                       }),
                     );
                     if (error.reason === "rollback-partially-applied") {
-                      return recordFailure.pipe(
-                        Effect.retry({ times: 2 }),
-                        Effect.asVoid,
-                        // Never replay provider-thread.rollback after files or provider already rewound.
-                        Effect.catchCause((recordCause) =>
-                          Effect.logWarning("Failed to record partial rollback failure", {
-                            effectId: effect.id,
-                            cause: recordCause,
-                          }),
-                        ),
-                      );
+                      // Fail if recording keeps failing so the worker retries without marking the
+                      // effect succeeded; CheckpointRollbackService guards against re-rewinding.
+                      return recordFailure.pipe(Effect.retry({ times: 2 }), Effect.asVoid);
                     }
                     return recordFailure.pipe(Effect.asVoid);
                   },

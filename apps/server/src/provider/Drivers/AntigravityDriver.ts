@@ -94,7 +94,7 @@ import {
 } from "@t3tools/provider-core/server/driver";
 import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
 import { withInstanceIdentity } from "@t3tools/provider-core/server/instanceIdentity";
-import { readProviderStatusCache, resolveProviderStatusCachePath } from "../providerStatusCache.ts";
+import { readProviderStatusCacheForInstance } from "../providerStatusCache.ts";
 import { discoverAntigravitySkills, resolveAntigravityUserHome } from "./AntigravitySkills.ts";
 
 const DRIVER = ProviderDriverKind.make("antigravity");
@@ -258,11 +258,10 @@ export const AntigravityDriver: ProviderDriver<
       Effect.orElseSucceed(() => undefined),
     );
     // The health check does not run a PATH agy, so start from the version and commands last saved.
-    const cachedStatus = yield* resolveProviderStatusCachePath({
+    const { cachedProvider: cachedStatus } = yield* readProviderStatusCacheForInstance({
       cacheDir: host.paths.providerStatusCacheDir,
       instanceId,
     }).pipe(
-      Effect.flatMap(readProviderStatusCache),
       Effect.provideService(FileSystem.FileSystem, fileSystem),
       Effect.provideService(Path.Path, path),
     );

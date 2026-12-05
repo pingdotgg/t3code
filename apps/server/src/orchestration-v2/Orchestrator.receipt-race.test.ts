@@ -167,3 +167,66 @@ it.effect("a command id reused concurrently for two threads succeeds for only on
     }
   }).pipe(Effect.provide(layerTest)),
 );
+
+it.effect(
+  "a transient thread read failure during checkpoint.rollback.fail does not store a rejected receipt",
+  () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const threadId = ThreadId.make("thread:rollback-fail-transient-read");
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("create:rollback-fail-transient-read"),
+        threadId,
+        projectId: ProjectId.make("project:receipt-race"),
+        title: "Rollback fail retry",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        createdBy: "user",
+        creationSource: "web",
+      });
+
+      const requestId = CommandId.make("cmd:rollback-request");
+      const currentThread = yield* projections.getThread(threadId);
+      const originalGetThread = projections.getThread;
+      let failOnce = true;
+      using _getThread = vi.spyOn(projections, "getThread").mockImplementation((requestedId) => {
+        if (requestedId === threadId && failOnce) {
+          failOnce = false;
+          return Effect.fail(
+            new ProjectionStore.ProjectionStoreReadError({
+              threadId,
+              cause: new Error("simulated SQLITE_BUSY"),
+            }),
+          );
+        }
+        if (requestedId === threadId) {
+          return Effect.succeed({ ...currentThread, rollbackRequestId: requestId });
+        }
+        return originalGetThread(requestedId);
+      });
+
+      const failCommand = {
+        type: "checkpoint.rollback.fail" as const,
+        commandId: CommandId.make(`${requestId}:rollback-failed`),
+        threadId,
+        requestId,
+        message: "The rewind may have already changed your files.",
+      };
+      const firstError = yield* Effect.flip(orchestrator.dispatch(failCommand));
+      assert.equal(firstError._tag, "OrchestratorProjectionError");
+
+      // Retrying with the exact same commandId must not replay a cached rejection.
+      const second = yield* orchestrator.dispatch(failCommand);
+      assert.isAbove(second.storedEvents.length, 0);
+      const persisted = yield* originalGetThread(threadId);
+      assert.deepEqual(persisted.rollbackFailure, {
+        requestId,
+        message: failCommand.message,
+      });
+    }).pipe(Effect.provide(layerTest)),
+);

@@ -240,6 +240,25 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
               }
               const obsolete = candidates.filter((sequence) => !referenced.has(sequence));
               if (obsolete.length === 0) return 0;
+              // Reclassify legacy no-op onlyIfUnused delete receipts before deleting their non-delete witness.
+              yield* sql`
+                UPDATE orchestration_command_receipts
+                SET command_type = 'thread.delete.noop'
+                WHERE result_sequence IN ${sql.in(obsolete)}
+                  AND aggregate_kind = 'thread'
+                  AND command_type = 'thread.delete'
+                  AND status = 'accepted'
+                  AND EXISTS (
+                    SELECT 1
+                    FROM orchestration_events AS evt
+                    WHERE evt.sequence = orchestration_command_receipts.result_sequence
+                      AND evt.application_event_version = 2
+                      AND evt.aggregate_kind = 'thread'
+                      AND evt.stream_id = orchestration_command_receipts.aggregate_id
+                      AND evt.event_type <> 'thread.deleted'
+                      AND (evt.command_id IS NULL OR evt.command_id <> orchestration_command_receipts.command_id)
+                  )
+              `;
               yield* sql`DELETE FROM orchestration_events WHERE sequence IN ${sql.in(obsolete)}`;
               return obsolete.length;
             }),

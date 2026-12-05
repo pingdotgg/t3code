@@ -44,7 +44,7 @@ import {
   hydrateCachedProvider,
   isCachedProviderCorrelated,
   orderProviderSnapshots,
-  readProviderStatusCache,
+  readProviderStatusCacheForInstance,
   resolveProviderStatusCachePath,
   toPersistedProviderStatus,
   writeProviderStatusCache,
@@ -61,6 +61,12 @@ import {
 import type { ProviderSnapshotSource } from "./builtInProviderCatalog.ts";
 
 export type ProviderMaintenanceActionKind = "update";
+
+export const PersistProviderLock = Context.Reference<
+  KeyedLock.KeyedLock<ProviderInstanceId> | undefined
+>("t3/provider/ProviderRegistry/PersistProviderLock", {
+  defaultValue: () => undefined,
+});
 
 export class ProviderRegistry extends Context.Service<
   ProviderRegistry,
@@ -520,10 +526,6 @@ export const layer = Layer.effect(
       bootSources,
       (source, index) =>
         Effect.gen(function* () {
-          const filePath = yield* resolveProviderStatusCachePath({
-            cacheDir: config.providerStatusCacheDir,
-            instanceId: source.instanceId,
-          }).pipe(Effect.provideService(Path.Path, path));
           const fallbackProvider = fallbackByInstance.get(source.instanceId);
           if (fallbackProvider === undefined) {
             return undefined;
@@ -532,9 +534,13 @@ export const layer = Layer.effect(
           const placeholder = awaitingBootInstances.has(bootInstances[index]!)
             ? fallbackProvider
             : undefined;
-          return yield* readProviderStatusCache(filePath).pipe(
+          return yield* readProviderStatusCacheForInstance({
+            cacheDir: config.providerStatusCacheDir,
+            instanceId: source.instanceId,
+          }).pipe(
             Effect.provideService(FileSystem.FileSystem, fileSystem),
-            Effect.flatMap((cachedProvider) => {
+            Effect.provideService(Path.Path, path),
+            Effect.flatMap(({ filePath, cachedProvider, fromLegacyPath }) => {
               if (cachedProvider === undefined) {
                 return Effect.succeed(placeholder);
               }
@@ -551,7 +557,10 @@ export const layer = Layer.effect(
                   cachedDriver: cachedProvider.driver ?? null,
                 }).pipe(Effect.as(placeholder));
               }
-              bootLastSaved.set(source.instanceId, toPersistedProviderStatus(cachedProvider));
+              // Only seed lastSaved from the canonical file so legacy mixed-case caches migrate on next save.
+              if (!fromLegacyPath) {
+                bootLastSaved.set(source.instanceId, toPersistedProviderStatus(cachedProvider));
+              }
               return Effect.succeed(hydrateCachedProvider(correlation));
             }),
           );
@@ -595,7 +604,8 @@ export const layer = Layer.effect(
       new Map(),
     );
     const syncSemaphore = yield* Semaphore.make(1);
-    const persistLocks = yield* KeyedLock.make<ProviderInstanceId>();
+    const persistLocks =
+      (yield* PersistProviderLock) ?? (yield* KeyedLock.make<ProviderInstanceId>());
     const persistCacheState = {
       latest: new Map<
         ProviderInstanceId,

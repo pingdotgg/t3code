@@ -3,6 +3,7 @@ import { assert, it, vi } from "@effect/vitest";
 import {
   CheckpointId,
   CheckpointRef,
+  CommandId,
   EventId,
   MessageId,
   NodeId,
@@ -28,6 +29,7 @@ import * as Path from "effect/Path";
 import * as Option from "effect/Option";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as Layer from "effect/Layer";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerConfig from "../config.ts";
@@ -45,6 +47,7 @@ import {
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import * as EventSink from "./EventSink.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import * as ProjectionMaintenance from "./ProjectionMaintenance.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -1087,6 +1090,9 @@ it.layer(layerProjections)("rollback history reads", (it) => {
             readonly addLegacyNoopDeleteReceipt?: boolean;
             readonly moveToProjectId?: ProjectId;
             readonly failVerifyOnCalls?: ReadonlyArray<number>;
+            readonly failWriteOnCalls?: ReadonlyArray<number>;
+            readonly requestId?: CommandId;
+            readonly rollbackFailure?: { readonly requestId: CommandId; readonly message: string };
           },
         ) {
           const threadId = ThreadId.make(`import:${providerInstanceId}:${sessionKey}`);
@@ -1122,6 +1128,10 @@ it.layer(layerProjections)("rollback history reads", (it) => {
             settledOverride: null,
             settledAt: null,
             lastVisitedAt: null,
+            ...(options?.requestId === undefined ? {} : { rollbackRequestId: options.requestId }),
+            ...(options?.rollbackFailure === undefined
+              ? {}
+              : { rollbackFailure: options.rollbackFailure }),
             deletedAt: null,
           };
           const createdPayloadJson = JSON.stringify({
@@ -1158,6 +1168,18 @@ it.layer(layerProjections)("rollback history reads", (it) => {
               )
             `;
           }
+          if (options?.requestId !== undefined) {
+            yield* sql`
+              INSERT INTO orchestration_command_receipts (
+                command_id, aggregate_kind, aggregate_id, command_type,
+                accepted_at, result_sequence, status, error
+              )
+              VALUES (
+                ${options.requestId}, 'thread', ${threadId}, 'checkpoint.rollback',
+                ${nowIso}, ${latestSeq}, 'accepted', NULL
+              )
+            `;
+          }
           if (options?.addLegacyNoopDeleteReceipt) {
             const nonDeleteEvent = yield* sql<{ readonly sequence: number }>`
               INSERT INTO orchestration_events (
@@ -1172,6 +1194,21 @@ it.layer(layerProjections)("rollback history reads", (it) => {
               )
               RETURNING sequence
             `;
+            // A later event advances the stream head so compaction can prune the witness above.
+            const headEvent = yield* sql<{ readonly sequence: number }>`
+              INSERT INTO orchestration_events (
+                event_id, application_event_version, aggregate_kind, stream_id, stream_version,
+                event_type, occurred_at, command_id, causation_event_id, correlation_id,
+                actor_kind, payload_json, metadata_json
+              )
+              VALUES (
+                ${`evt-msg-head-${sessionKey}`}, 2, 'thread', ${threadId}, ${creationEventIds.length + 2},
+                'message.appended', ${nowIso}, ${`cmd-msg-head-${sessionKey}`}, NULL, NULL,
+                'user', '{}', '{}'
+              )
+              RETURNING sequence
+            `;
+            latestSeq = headEvent[0]!.sequence;
             yield* sql`
               INSERT INTO orchestration_command_receipts (
                 command_id, aggregate_kind, aggregate_id, command_type,
@@ -1337,6 +1374,7 @@ it.layer(layerProjections)("rollback history reads", (it) => {
           let checks = 0;
           let writes = 0;
           const failVerifyCalls = new Set(options?.failVerifyOnCalls ?? []);
+          const failWriteCalls = new Set(options?.failWriteOnCalls ?? []);
           const projectionService: ProjectionStore.ProjectionStoreV2Shape = {
             ...store,
             verifyImportedThreadRollbackHistory: (verifyInput) =>
@@ -1360,10 +1398,19 @@ it.layer(layerProjections)("rollback history reads", (it) => {
                 Layer.succeed(ProjectionStore.ProjectionStoreV2, projectionService),
                 IdAllocator.layer,
                 Layer.mock(EventSink.EventSinkV2)({
-                  write: () => {
-                    writes += 1;
-                    return Effect.succeed([]);
-                  },
+                  write: (writeInput) =>
+                    Effect.suspend(() => {
+                      writes += 1;
+                      if (failWriteCalls.has(writes)) {
+                        return Effect.fail(
+                          new EventSink.EventSinkWriteError({
+                            eventCount: writeInput.events.length,
+                            cause: new Error(`simulated SQLITE_BUSY on write ${writes}`),
+                          }),
+                        );
+                      }
+                      return Effect.succeed([]);
+                    }),
                 }),
                 Layer.mock(RuntimePolicy.RuntimePolicyV2)({
                   resolve: () =>
@@ -1399,21 +1446,37 @@ it.layer(layerProjections)("rollback history reads", (it) => {
               ),
             ),
           );
+          const rollbackInput = (restoreFiles: boolean) => ({
+            threadId,
+            providerThreadId,
+            checkpointId: checkpoint0,
+            scopeId,
+            restoreFiles,
+            ...(options?.requestId === undefined ? {} : { requestId: options.requestId }),
+          });
           const runRollback = (restoreFiles: boolean) =>
             CheckpointRollbackService.CheckpointRollbackServiceV2.pipe(
+              Effect.flatMap((service) => service.execute(rollbackInput(restoreFiles))),
+              Effect.provide(Layer.orDie(rollbackLayer)),
+            );
+          const withService = <A, E, R>(
+            use: (
+              execute: (
+                restoreFiles: boolean,
+              ) => Effect.Effect<void, CheckpointRollbackService.CheckpointRollbackExecutionError>,
+            ) => Effect.Effect<A, E, R>,
+          ) =>
+            CheckpointRollbackService.CheckpointRollbackServiceV2.pipe(
               Effect.flatMap((service) =>
-                service.execute({
-                  threadId,
-                  providerThreadId,
-                  checkpointId: checkpoint0,
-                  scopeId,
-                  restoreFiles,
-                }),
+                use((restoreFiles) => service.execute(rollbackInput(restoreFiles))),
               ),
               Effect.provide(Layer.orDie(rollbackLayer)),
             );
           return {
+            threadId,
+            latestSeq,
             runRollback,
+            withService,
             counts: () => ({ opens, rewinds, restores, checks, writes }),
           };
         });
@@ -1533,13 +1596,43 @@ it.layer(layerProjections)("rollback history reads", (it) => {
           writes: 1,
         });
 
-        // 8. No-op onlyIfUnused delete receipts (both legacy and thread.delete.noop) do not block rollback.
+        // 8. Legacy no-op onlyIfUnused delete receipts are reclassified before compaction prunes
+        // their non-delete witness event, so rollback still succeeds after pruning.
         const id8 = ThreadId.make(`import:${providerInstanceId}:noop-delete`);
         const noopDelete = yield* setupImportedThread(
           "noop-delete",
           [originalImportCreationEventId(id8)],
           { addLegacyNoopDeleteReceipt: true },
         );
+        yield* sql`
+          INSERT INTO orchestration_v2_projection_metadata (
+            projection_name, schema_version, last_sequence, updated_at
+          )
+          VALUES (
+            'thread-projections',
+            ${ProjectionStore.ORCHESTRATION_V2_PROJECTION_SCHEMA_VERSION},
+            ${noopDelete.latestSeq},
+            ${nowIso}
+          )
+          ON CONFLICT(projection_name) DO UPDATE SET
+            last_sequence = excluded.last_sequence,
+            updated_at = excluded.updated_at
+        `;
+        yield* Effect.gen(function* () {
+          const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
+          yield* maintenance.pruneEventStore();
+          yield* TestClock.adjust("2 days");
+          yield* maintenance.pruneEventStore();
+        }).pipe(Effect.provide(ProjectionMaintenance.layer));
+        const remainingWitness = yield* sql<{ readonly sequence: number }>`
+          SELECT sequence FROM orchestration_events WHERE event_id = 'evt-msg-noop-delete'
+        `;
+        assert.deepEqual(remainingWitness, []);
+        const reclassified = yield* sql<{ readonly command_type: string }>`
+          SELECT command_type FROM orchestration_command_receipts
+          WHERE command_id = 'cmd-noop-delete-noop-delete'
+        `;
+        assert.equal(reclassified[0]?.command_type, "thread.delete.noop");
         yield* noopDelete.runRollback(true);
         assert.deepEqual(noopDelete.counts(), {
           opens: 1,
@@ -1547,6 +1640,65 @@ it.layer(layerProjections)("rollback history reads", (it) => {
           restores: 1,
           checks: 2,
           writes: 1,
+        });
+
+        // 9. When eventSink.write fails after rewind, retrying the same requestId resumes only the
+        // commit phase without repeating provider rollback or file restore.
+        const id9 = ThreadId.make(`import:${providerInstanceId}:resume-commit`);
+        const resumeCommitRequestId = CommandId.make("cmd:rollback:resume-commit");
+        const resumeCommit = yield* setupImportedThread(
+          "resume-commit",
+          [originalImportCreationEventId(id9)],
+          { requestId: resumeCommitRequestId, failWriteOnCalls: [1, 2, 3] },
+        );
+        yield* resumeCommit.withService((execute) =>
+          Effect.gen(function* () {
+            const firstErr = yield* Effect.flip(execute(true));
+            assert.equal(firstErr.reason, "rollback-commit-failed");
+            assert.equal(
+              CheckpointRollbackService.rollbackFailureClientMessage(firstErr),
+              CheckpointRollbackService.PARTIAL_ROLLBACK_RECORDING_FAILED_MESSAGE,
+            );
+            assert.deepEqual(resumeCommit.counts(), {
+              opens: 1,
+              rewinds: 1,
+              restores: 1,
+              checks: 2,
+              writes: 3,
+            });
+
+            yield* execute(true);
+            assert.deepEqual(resumeCommit.counts(), {
+              opens: 1,
+              rewinds: 1,
+              restores: 1,
+              checks: 3,
+              writes: 4,
+            });
+          }),
+        );
+
+        // 10. A replayed rollback whose failure notice already committed skips provider and file work.
+        const id10 = ThreadId.make(`import:${providerInstanceId}:already-failed`);
+        const alreadyFailedRequestId = CommandId.make("cmd:rollback:already-failed");
+        const alreadyFailed = yield* setupImportedThread(
+          "already-failed",
+          [originalImportCreationEventId(id10)],
+          {
+            requestId: alreadyFailedRequestId,
+            rollbackFailure: {
+              requestId: alreadyFailedRequestId,
+              message: CheckpointRollbackService.PARTIAL_ROLLBACK_RECORDING_FAILED_MESSAGE,
+            },
+          },
+        );
+        yield* alreadyFailed.runRollback(true);
+        assert.deepEqual(alreadyFailed.counts(), {
+          opens: 0,
+          rewinds: 0,
+          restores: 0,
+          checks: 0,
+          writes: 0,
         });
       }),
   );

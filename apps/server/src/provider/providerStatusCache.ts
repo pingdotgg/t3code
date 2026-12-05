@@ -93,6 +93,20 @@ export const hydrateCachedProvider = (input: {
     : hydratedProvider;
 };
 
+function providerStatusCacheFileName(instanceId: ProviderInstanceId): string {
+  // Encode uppercase bit positions so case-only IDs never share a file on case-insensitive volumes.
+  let upperBits = 0n;
+  for (let index = 0; index < instanceId.length; index++) {
+    const code = instanceId.charCodeAt(index);
+    if (code >= 65 && code <= 90) {
+      upperBits |= 1n << BigInt(index);
+    }
+  }
+  return upperBits === 0n
+    ? `${instanceId}.json`
+    : `${instanceId.toLowerCase()}.${upperBits.toString(16)}.json`;
+}
+
 /** Require matching instanceId and driver before hydration; filenames alone cannot authorize routing. */
 export const resolveProviderStatusCachePath = Effect.fn("resolveProviderStatusCachePath")(
   function* (input: {
@@ -100,7 +114,7 @@ export const resolveProviderStatusCachePath = Effect.fn("resolveProviderStatusCa
     readonly instanceId: ProviderInstanceId;
   }): Effect.fn.Return<string, never, Path.Path> {
     const path = yield* Path.Path;
-    return path.join(input.cacheDir, `${input.instanceId}.json`);
+    return path.join(input.cacheDir, providerStatusCacheFileName(input.instanceId));
   },
 );
 
@@ -130,6 +144,38 @@ export const readProviderStatusCache = Effect.fn("providerStatusCache.readProvid
     );
   },
 );
+
+export const readProviderStatusCacheForInstance = Effect.fn(
+  "providerStatusCache.readProviderStatusCacheForInstance",
+)(function* (input: {
+  readonly cacheDir: string;
+  readonly instanceId: ProviderInstanceId;
+}): Effect.fn.Return<
+  {
+    readonly filePath: string;
+    readonly cachedProvider: ServerProvider | undefined;
+    readonly fromLegacyPath: boolean;
+  },
+  never,
+  FileSystem.FileSystem | Path.Path
+> {
+  const path = yield* Path.Path;
+  const canonicalPath = yield* resolveProviderStatusCachePath(input);
+  const canonicalCached = yield* readProviderStatusCache(canonicalPath);
+  if (canonicalCached !== undefined) {
+    return { filePath: canonicalPath, cachedProvider: canonicalCached, fromLegacyPath: false };
+  }
+  const legacyPath = path.join(input.cacheDir, `${input.instanceId}.json`);
+  if (legacyPath === canonicalPath) {
+    return { filePath: canonicalPath, cachedProvider: undefined, fromLegacyPath: false };
+  }
+  const legacyCached = yield* readProviderStatusCache(legacyPath);
+  return {
+    filePath: legacyCached === undefined ? canonicalPath : legacyPath,
+    cachedProvider: legacyCached,
+    fromLegacyPath: legacyCached !== undefined,
+  };
+});
 
 export const toPersistedProviderStatus = (provider: ServerProvider): ServerProvider => {
   const {

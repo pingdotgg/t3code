@@ -15,6 +15,7 @@ import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as PlatformError from "effect/PlatformError";
 import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
@@ -39,6 +40,7 @@ import {
 import { HttpClient, HttpClientResponse } from "effect/http";
 import { ChildProcessSpawner } from "effect/process";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { WindowsShellEnvironment } from "@t3tools/shared/shell";
 import { deepMerge } from "@t3tools/shared/Struct";
 import { createModelCapabilities } from "@t3tools/shared/model";
@@ -65,6 +67,7 @@ import * as ServerSettingsModule from "../serverSettings.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import {
   readProviderStatusCache,
+  readProviderStatusCacheForInstance,
   resolveProviderStatusCachePath,
   writeProviderStatusCache,
 } from "./providerStatusCache.ts";
@@ -1779,7 +1782,13 @@ it.layer(
                   if (newPath === filePath) {
                     yield* Ref.update(renames, (n) => n + 1);
                     if (yield* Ref.getAndSet(failNextRename, false)) {
-                      return yield* Effect.fail(new Error("simulated rename failure") as never);
+                      return yield* PlatformError.systemError({
+                        _tag: "Unknown",
+                        module: "FileSystem",
+                        method: "rename",
+                        pathOrDescriptor: newPath,
+                        cause: Object.assign(new Error("ENOSPC, rename"), { code: "ENOSPC" }),
+                      });
                     }
                   }
                   return yield* realFs.rename(oldPath, newPath);
@@ -1879,6 +1888,30 @@ it.layer(
                 (yield* readProviderStatusCache(filePath))?.auth.label,
                 "account-b@example.com",
               );
+
+              // Case-only instance ID differences map to distinct lowercase filenames, and legacy
+              // mixed-case files remain readable on upgrade while rejecting another instance's row.
+              const lowerPath = yield* resolveProviderStatusCachePath({
+                cacheDir: config.providerStatusCacheDir,
+                instanceId: ProviderInstanceId.make("work"),
+              });
+              const upperPath = yield* resolveProviderStatusCachePath({
+                cacheDir: config.providerStatusCacheDir,
+                instanceId: ProviderInstanceId.make("Work"),
+              });
+              assert.notStrictEqual(lowerPath.toLowerCase(), upperPath.toLowerCase());
+              const pathService = yield* Path.Path;
+              const legacyUpperPath = pathService.join(config.providerStatusCacheDir, "Work.json");
+              yield* writeProviderStatusCache({
+                filePath: legacyUpperPath,
+                provider: { ...accountB, instanceId: ProviderInstanceId.make("Work") },
+              });
+              const legacyRead = yield* readProviderStatusCacheForInstance({
+                cacheDir: config.providerStatusCacheDir,
+                instanceId: ProviderInstanceId.make("Work"),
+              });
+              assert.strictEqual(legacyRead.fromLegacyPath, true);
+              assert.strictEqual(legacyRead.cachedProvider?.instanceId, "Work");
             }).pipe(
               Effect.provide(
                 ProviderRegistry.layer.pipe(
@@ -1909,8 +1942,31 @@ it.layer(
           const pauseOnLabel = yield* Ref.make<string | null>(null);
           const paused = yield* Ref.make<Deferred.Deferred<void> | null>(null);
           const release = yield* Ref.make<Deferred.Deferred<void> | null>(null);
+          const bPaused = yield* Ref.make(false);
+          const concurrentWriteStarted = yield* Ref.make(0);
+          const baseLock = yield* KeyedLock.make<ProviderInstanceId>();
+          const waitForQueuedSave = yield* Ref.make<Deferred.Deferred<void> | null>(null);
+          const observedLock: KeyedLock.KeyedLock<ProviderInstanceId> = {
+            activeKeys: baseLock.activeKeys,
+            withLock: (key, effect) =>
+              Effect.gen(function* () {
+                const queued = yield* Ref.get(waitForQueuedSave);
+                if (queued !== null) {
+                  yield* Ref.set(waitForQueuedSave, null);
+                  yield* Deferred.succeed(queued, undefined);
+                }
+                return yield* baseLock.withLock(key, effect);
+              }),
+          };
           const wrappedFs: FileSystem.FileSystem = {
             ...realFs,
+            readLink: (targetPath) =>
+              Effect.gen(function* () {
+                if (targetPath === filePath && (yield* Ref.get(bPaused))) {
+                  yield* Ref.update(concurrentWriteStarted, (count) => count + 1);
+                }
+                return yield* realFs.readLink(targetPath);
+              }),
             rename: (oldPath, newPath) =>
               Effect.gen(function* () {
                 if (newPath === filePath) {
@@ -1919,10 +1975,13 @@ it.layer(
                     const text = yield* realFs.readFileString(oldPath);
                     if (text.includes(targetLabel)) {
                       yield* Ref.set(pauseOnLabel, null);
+                      yield* Ref.set(bPaused, true);
                       const entered = yield* Ref.get(paused);
                       const gate = yield* Ref.get(release);
-                      if (entered !== null) yield* Deferred.succeed(entered, undefined);
-                      if (gate !== null) yield* Deferred.await(gate);
+                      yield* Effect.gen(function* () {
+                        if (entered !== null) yield* Deferred.succeed(entered, undefined);
+                        if (gate !== null) yield* Deferred.await(gate);
+                      }).pipe(Effect.ensuring(Ref.set(bPaused, false)));
                     }
                   }
                 }
@@ -2001,11 +2060,23 @@ it.layer(
                 .pipe(Effect.forkChild({ startImmediately: true }));
               yield* Deferred.await(enteredB);
 
+              yield* Ref.set(concurrentWriteStarted, 0);
+              const finalQueued = yield* Deferred.make<void>();
+              yield* Ref.set(waitForQueuedSave, finalQueued);
               yield* Ref.set(nextProvider, finalAccount);
               const writeFinal = yield* registry
                 .refreshInstance(instance.instanceId)
                 .pipe(Effect.forkChild({ startImmediately: true }));
-              yield* Effect.yieldNow;
+              const milestone = yield* Effect.raceFirst(
+                Deferred.await(finalQueued).pipe(Effect.as("queued-on-lock" as const)),
+                Fiber.await(writeFinal).pipe(Effect.as("finished-without-lock" as const)),
+              );
+              assert.strictEqual(milestone, "queued-on-lock");
+              assert.strictEqual(
+                (yield* registry.getProviders)[0]?.auth.label,
+                finalAccount.auth.label,
+              );
+              assert.strictEqual(yield* Ref.get(concurrentWriteStarted), 0);
               yield* Deferred.succeed(releaseB, undefined);
               yield* Fiber.join(writeB);
               yield* Fiber.join(writeFinal);
@@ -2021,6 +2092,7 @@ it.layer(
                 Layer.provide(layerInstanceRegistry),
                 Layer.provide(layerUnusedMutator),
                 Layer.provide(Layer.succeed(FileSystem.FileSystem, wrappedFs)),
+                Layer.provide(Layer.succeed(ProviderRegistry.PersistProviderLock, observedLock)),
               ),
             ),
             Effect.scoped,

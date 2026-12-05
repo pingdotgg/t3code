@@ -747,7 +747,7 @@ it.effect(
 );
 
 it.effect(
-  "settles rollback-partially-applied without replaying the rollback effect even if recording the failure fails",
+  "retries recording rollback-partially-applied, keeps it failed when recording fails, and delays rollback-commit-failed notice until the last attempt",
   () =>
     Effect.gen(function* () {
       const now = yield* DateTime.now;
@@ -775,13 +775,15 @@ it.effect(
       const dispatched: Array<string> = [];
       let dispatchAttempts = 0;
       let failAttemptsRemaining = 1;
+      let rollbackReason: "rollback-partially-applied" | "rollback-commit-failed" =
+        "rollback-partially-applied";
       const events = yield* Ref.make<ReadonlyArray<string>>([]);
       const layer = layerExecutorFor({
         events,
         rollback: (input) =>
           Effect.fail(
             new CheckpointRollbackService.CheckpointRollbackExecutionError({
-              reason: "rollback-partially-applied",
+              reason: rollbackReason,
               threadId: input.threadId,
               providerThreadId: input.providerThreadId,
               checkpointId: input.checkpointId,
@@ -813,14 +815,35 @@ it.effect(
         CheckpointRollbackService.PARTIAL_ROLLBACK_RECORDING_FAILED_MESSAGE,
       ]);
 
-      // Even if checkpoint.rollback.fail keeps failing, settle so the worker never replays provider rollback.
+      // If checkpoint.rollback.fail keeps failing, propagate failure instead of marking the effect succeeded.
       dispatchAttempts = 0;
       failAttemptsRemaining = 10;
-      const settledOnPersistentDispatchFailure = yield* Effect.gen(function* () {
+      const failedOnPersistentDispatchFailure = yield* Effect.gen(function* () {
         const executor = yield* EffectWorker.OrchestrationEffectExecutorV2;
         return yield* executor.execute(rollbackEffect, { willRetry: true });
       }).pipe(Effect.provide(layer), Effect.exit);
-      assert.isTrue(Exit.isSuccess(settledOnPersistentDispatchFailure));
+      assert.isTrue(Exit.isFailure(failedOnPersistentDispatchFailure));
       assert.equal(dispatchAttempts, 3);
+
+      // A retryable post-rewind commit failure stays retryable while attempts remain, then records the partial warning on the final attempt.
+      rollbackReason = "rollback-commit-failed";
+      dispatched.length = 0;
+      dispatchAttempts = 0;
+      failAttemptsRemaining = 0;
+      const retryableCommit = yield* Effect.gen(function* () {
+        const executor = yield* EffectWorker.OrchestrationEffectExecutorV2;
+        return yield* executor.execute(rollbackEffect, { willRetry: true });
+      }).pipe(Effect.provide(layer), Effect.exit);
+      assert.isTrue(Exit.isFailure(retryableCommit));
+      assert.equal(dispatchAttempts, 0);
+
+      const finalCommitFailure = yield* Effect.gen(function* () {
+        const executor = yield* EffectWorker.OrchestrationEffectExecutorV2;
+        return yield* executor.execute(rollbackEffect, { willRetry: false });
+      }).pipe(Effect.provide(layer), Effect.exit);
+      assert.isTrue(Exit.isFailure(finalCommitFailure));
+      assert.deepEqual(dispatched, [
+        CheckpointRollbackService.PARTIAL_ROLLBACK_RECORDING_FAILED_MESSAGE,
+      ]);
     }),
 );

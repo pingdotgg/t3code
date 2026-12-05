@@ -16004,9 +16004,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       >,
       events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
     ) {
-      const thread = yield* projectionStore
-        .getThread(command.threadId)
-        .pipe(mapDispatchError(command));
+      const thread = yield* projectionStore.getThread(command.threadId).pipe(
+        Effect.mapError((cause) =>
+          cause._tag === "ProjectionStoreThreadNotFoundError"
+            ? new OrchestratorDispatchError({
+                commandId: command.commandId,
+                commandType: command.type,
+                cause,
+              })
+            : new OrchestratorProjectionError({ threadId: command.threadId, cause }),
+        ),
+      );
       if (thread.deletedAt !== null) return;
       if (thread.rollbackRequestId !== command.requestId) {
         return yield* new OrchestratorDispatchError({
@@ -17725,9 +17733,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       Effect.catch((cause) =>
         Effect.gen(function* () {
           // Refusals depend on modes the user can change; a recorded rejection would block the retry.
+          // Transient projection reads on rollback failure notices must also stay retryable.
           if (
             cause._tag === "OrchestratorThreadAboveModeLimitError" ||
-            cause._tag === "OrchestratorRuntimeModeAboveCeilingError"
+            cause._tag === "OrchestratorRuntimeModeAboveCeilingError" ||
+            (command.type === "checkpoint.rollback.fail" &&
+              cause._tag === "OrchestratorProjectionError")
           ) {
             return yield* cause;
           }
