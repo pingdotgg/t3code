@@ -13396,5 +13396,138 @@
         "other": ["Försökte kontrollera MCP-servrar ", ["count"], " gånger"]
       }
     ]
-  ]
+  ],
+  "6fa3b1e6ed0c6710": "Blender-förhandsvisning är inte tillgänglig",
+  "5c7f9f4eecf6f337": "Blender-förhandsvisningar kräver att .blend-filen ligger i en arbetsyta. Spara den i ett projekts mapp och öppna den från arbetsytans filer.",
+  "ee758bfdcfcfb4b8": "Blender-förhandsvisningar öppnas när tråden har startat. Skicka ett meddelande och öppna sedan filen igen.",
+  "fada2f9bd282f967": ["Sparad miniatyr av ", ["name"]],
+  "c81fffce0f10fa67": ["Blender-förhandsvisningar är av på ", ["environment"]],
+  "f42f55947b5d629b": "Inställningar → Labs",
+  "27e2a7070231db49": "Aktivera förhandsvisningar",
+  "d355d0d993931f9a": "Viewport",
+  "c17f620d5be9bfe3": "Kamerarendering",
+  "a1e31c4f53382ee3": "Förhandsvisning av .blend-filer kräver behörighet att köra Blender i den här miljön.",
+  "8ab25634f420cdc6": "Renderingen kunde inte skickas till chatten.",
+  "846dbb7083828898": "Uppdaterar från Blender",
+  "d29b36fcd91d25c6": [["problem"], " Tryck för att försöka igen."],
+  "7a0a72ea59913504": "Exporterar från Blender…",
+  "6c603b305f0f94c0": "Renderingen avbröts.",
+  "bbc388afb879470f": ["Kamerarendering av ", ["name"]],
+  "9e686385d1237aa6": "Renderar genom scenens kamera…",
+  "a70a4d999f28752a": "Rendera scenens aktiva kamera med dess egen renderingsmotor.",
+  "8a53647ab10f9e62": "Renderingsförlopp",
+  "a63a7d2246359eb3": "Avbryt",
+  "2e4b3c6f61b069c8": "Rendera igen",
+  "53e39aa2515b39af": "Rendera",
+  "9107de4f22cd5322": "Skicka renderingen till chatten",
+  "2495f58faa692508": "Blender-förhandsvisningar är av i den här miljön. Slå på dem under Inställningar → Labs.",
+  "610124e9c07c7658": "Blender saknas eller är för gammal i den här miljön. Kontrollera Inställningar → Labs.",
+  "a5916c121937b42d": "Filen finns inte längre.",
+  "5b85376539c18a3a": "Bara .blend-filer i trådens arbetsyta kan förhandsvisas.",
+  "4cfe7195af3e0489": "Tråden är inte längre tillgänglig.",
+  "d3c5e444730eeb5f": "För många Blender-jobb körs. Försök igen när ett är klart.",
+  "a90a53240cf5332f": "Det Blender-jobbet har avslutats.",
+  "cc2ea1e4689d27f6": "Scenen har ingen aktiv kamera. Ange en i Blender och rendera sedan igen.",
+  "4b15ba27d2789164": ["Renderingen tog längre än ", ["minutes"], " minuter och stoppades."],
+  "cfbcc29e78d87e3d": "Blender tog för lång tid att exportera scenen.",
+  "7d88c1aa9bdec238": "Blender startade inte i den här miljön.",
+  "a192a8114877a589": "Blender kunde inte slutföra.",
+  "8b175ea8c647a19d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " objekt"],
+        "other": [["count"], " objekt"]
+      }
+    ]
+  ],
+  "1cca2533da113c23": [["triangles"], " trianglar"],
+  "ddd28bdeee70b8be": "Skuggad",
+  "a0ebe30c37e7b870": "Lera",
+  "c5001074f494975c": "Trådmodell",
+  "b062a7aa4861a6dc": "Iso",
+  "1f45417933ec1504": "Framifrån",
+  "f5fbdebd9d0cfc73": "Vänster",
+  "74e5d6f67adddcb2": "Höger",
+  "69e96dad1074204d": "Ovanifrån",
+  "39ffa14cd2534f52": "Anpassa",
+  "3bf009c9b12b7fec": "Det gick inte att läsa den här 3D-modellen.",
+  "b6fa58dceb1f4a4d": "Den här 3D-modellen är för stor för förhandsvisning.",
+  "1b5855ab98eb4827": "Geometridata för den här 3D-modellen saknas eller ligger utanför arbetsytan.",
+  "eb80c7655b699bef": "3D-förhandsvisningar kräver WebGL, som inte är tillgängligt.",
+  "c2674e49083d3ae7": "3D-modellen kunde inte laddas ned.",
+  "f4fb9ca0bb27ab47": "3D-visaren stoppades.",
+  "3a4cdb5f6bf489cc": "3D-förhandsvisning är inte tillgänglig",
+  "eb924c906eded27a": "Anpassa modellen till vyn",
+  "f6abb10dbe18035c": "Fånga igen",
+  "65a6346bae293402": "Skuggning",
+  "378a6955664085ef": "Golvrutnät",
+  "03db396549005c5a": "Kamera",
+  "e55e993c46080291": "Kommentera",
+  "df0e5b95c1425f9a": "Fånga vy",
+  "02d629041dacfe3c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " mesh"],
+        "other": [["count"], " meshar"]
+      }
+    ],
+    " · ",
+    ["triangles"],
+    " trianglar · ",
+    ["dimensions"]
+  ],
+  "0f08701520650d01": "Läser in 3D-modell…",
+  "6ea9c289bb97c514": "Det gick inte att fånga vyn.",
+  "559b9c2584333c37": "Vy",
+  "d606df59b4ebb5e5": [
+    "Vy · ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " nål"],
+        "other": [["count"], " nålar"]
+      }
+    ]
+  ],
+  "ce41d565ff647aa9": "Ta bort 3D-bild",
+  "1a17a3b7ceee4110": ["Anteckning ", ["number"]],
+  "b506ac441d03826c": "Lägg till en anteckning",
+  "554ee751adf634f0": ["Ta bort anteckning ", ["number"]],
+  "35f16b5452140293": "Inaktuell",
+  "712c8e64c19ee86f": ["Öppna vy av ", ["name"]],
+  "79cc4ca243f297a7": "Öppna vy",
+  "a2574f8f3909bcee": "Ladda ned",
+  "ba618a2068d78fe5": "Det gick inte att bifoga 3D-bilden",
+  "6f090fa56b86ee43": "Ta bort några bilagor eller lite kontext från utkastet och försök igen.",
+  "76cb621ff019d5d8": "Anteckningarna är för långa för att skickas",
+  "1842bc879900be53": "Korta ner eller ta bort en anteckning och spara sedan den här igen.",
+  "a06f81df2ed0a5ca": "Blender",
+  "d7afb0942693fedd": [
+    "Förhandsvisa .blend-filer i arbetsytan och rendera deras kamera. Blender ",
+    ["minimum"],
+    " LTS eller senare körs i varje miljö som slår på detta."
+  ],
+  "41fa7468c7add496": "Letar efter Blender…",
+  "4674696dcaf49135": "Ange sökväg",
+  "1d99d955970297d3": ["Blender-förhandsvisningar på ", ["environment"]],
+  "5082c44c910c3cfd": ["Blenders körbara fil på ", ["environment"]],
+  "33b016108bfbec4d": "Egen körbar fil: identifiera automatiskt",
+  "aab2d07bb3709b84": "Ingen Blender på den angivna sökvägen.",
+  "cf9285b8fbc37990": ["Hittades inte. Kräver ", ["minimum"], " LTS eller senare."],
+  "8b389be7aa8aa28d": [
+    "Blender ",
+    ["version"],
+    " är för gammal. Kräver ",
+    ["minimum"],
+    " LTS eller senare."
+  ],
+  "339e844206197226": [["path"], " kunde inte startas."],
+  "21ab7d1e99850da1": [["path"], " svarade inte i tid."],
+  "56acbcd23c231022": [["path"], " avslutades med kod ", ["code"], "."],
+  "a3cf52a3fe2b733e": [["path"], " rapporterade ingen Blender-version."]
 }

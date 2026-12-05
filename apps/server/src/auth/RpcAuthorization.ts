@@ -254,6 +254,10 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.deviceConfigure]: AuthSettingsWriteScope,
   [WS_METHODS.deviceTestHost]: AuthSettingsWriteScope,
   [WS_METHODS.deviceEasAccount]: AuthSettingsWriteScope,
+  // Probing runs only the executable this environment's settings chose, as provider checks do.
+  [WS_METHODS.blenderGetStatus]: AuthOrchestrationReadScope,
+  [WS_METHODS.blenderReadSceneFile]: AuthFilesystemReadScope,
+  [WS_METHODS.blenderSubscribeJobs]: AuthOrchestrationReadScope,
   [WS_METHODS.deviceSimlockIdentity]: AuthSettingsWriteScope,
   [WS_METHODS.deviceList]: AuthOrchestrationReadScope,
   [WS_METHODS.deviceOpen]: AuthOrchestrationOperateScope,
@@ -343,6 +347,8 @@ const requiredScopesForRpcCall = (
       resource._tag === "workspace-file" ||
       resource._tag === "media-file" ||
       resource._tag === "draft-workspace-file" ||
+      resource._tag === "blender-output" ||
+      resource._tag === "blender-thumbnail" ||
       (resource._tag === "native-app-icon" && resource.app._tag === "app-path")
         ? AuthFilesystemReadScope
         : AuthOrchestrationReadScope,

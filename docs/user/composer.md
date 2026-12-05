@@ -181,3 +181,15 @@ Following an agent's file link to a file outside the workspace opens it read-onl
 ## HTML and PDF files in the file viewer
 
 On web and desktop, HTML and PDF files open rendered (HTML previews are sandboxed from your T3 Code session; line-specific HTML links open source view). On mobile, PDFs open in the native iOS viewer or an installed Android viewer.
+
+## Notes on 3D models
+
+On web and desktop, open a `.glb`, `.gltf`, `.obj`, `.stl` or `.3mf` file and select **Annotate** in the viewer's dock. Click the model to place a numbered pin, type a note, and press Enter (Escape cancels). Each note becomes a numbered line in the composer, alongside a transparent picture of the view with the pins on it; edit a line there to change what the agent reads. **Capture view** adds the current view on its own, even without pins, and **Send to chat** sends right away.
+
+A sent view has an **Open view** link that reopens a workspace file at the same camera. If the file changes before you send, earlier pins turn **Stale**: their text stays in the composer, and you can remove them there.
+
+### Blender scenes
+
+To preview a workspace `.blend`, turn on Blender for its environment in **Settings → Labs**. Each environment finds Blender 4.2 LTS or newer on its own, or uses the executable path you set there. With previews on, the scene opens in the same 3D viewer and follows saves to the file. **Camera Render** renders the scene's active camera with its own render engine only when you ask; renders stop after five minutes, and **Send render to chat** sends the picture. A `.blend` attached to a message, rather than opened from a workspace, cannot be previewed.
+
+With Blender on, agents can also read, edit and render the environment's `.blend` files. An agent's edit replaces the file only when its Python code succeeds, and an open scene updates while it runs. Running Python in Blender needs a thread with full access. **Stop** ends the agent's Blender work. Agents only see these tools while Blender is on, so they take up no room in an agent's context otherwise.

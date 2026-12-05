@@ -13526,5 +13526,138 @@
         "other": ["Tentou verificar os servidores MCP ", ["count"], " vezes"]
       }
     ]
-  ]
+  ],
+  "6fa3b1e6ed0c6710": "Pré-visualização do Blender indisponível",
+  "5c7f9f4eecf6f337": "As pré-visualizações do Blender precisam do .blend em um workspace. Salve-o na pasta de um projeto e abra-o pelos arquivos do workspace.",
+  "ee758bfdcfcfb4b8": "As pré-visualizações do Blender abrem quando esta conversa começar. Envie uma mensagem e abra o arquivo de novo.",
+  "fada2f9bd282f967": ["Miniatura salva de ", ["name"]],
+  "c81fffce0f10fa67": ["As pré-visualizações do Blender estão desativadas em ", ["environment"]],
+  "f42f55947b5d629b": "Configurações → Labs",
+  "27e2a7070231db49": "Ativar pré-visualizações",
+  "d355d0d993931f9a": "Viewport",
+  "c17f620d5be9bfe3": "Render da câmera",
+  "a1e31c4f53382ee3": "Pré-visualizar arquivos .blend exige permissão para executar o Blender neste ambiente.",
+  "8ab25634f420cdc6": "Não foi possível enviar o render ao chat.",
+  "846dbb7083828898": "Atualizando pelo Blender",
+  "d29b36fcd91d25c6": [["problem"], " Toque para tentar novamente."],
+  "7a0a72ea59913504": "Exportando do Blender…",
+  "6c603b305f0f94c0": "O render foi cancelado.",
+  "bbc388afb879470f": ["Render da câmera de ", ["name"]],
+  "9e686385d1237aa6": "Renderizando pela câmera da cena…",
+  "a70a4d999f28752a": "Renderize a câmera ativa da cena com o próprio motor de render dela.",
+  "8a53647ab10f9e62": "Progresso do render",
+  "a63a7d2246359eb3": "Cancelar",
+  "2e4b3c6f61b069c8": "Renderizar novamente",
+  "53e39aa2515b39af": "Renderizar",
+  "9107de4f22cd5322": "Enviar render ao chat",
+  "2495f58faa692508": "As pré-visualizações do Blender estão desativadas neste ambiente. Ative-as em Configurações → Labs.",
+  "610124e9c07c7658": "O Blender está ausente ou desatualizado neste ambiente. Verifique Configurações → Labs.",
+  "a5916c121937b42d": "Este arquivo não existe mais.",
+  "5b85376539c18a3a": "Só é possível pré-visualizar arquivos .blend do workspace desta conversa.",
+  "4cfe7195af3e0489": "Esta conversa não está mais disponível.",
+  "d3c5e444730eeb5f": "Há trabalhos do Blender demais em execução. Tente novamente quando um terminar.",
+  "a90a53240cf5332f": "Esse trabalho do Blender já terminou.",
+  "cc2ea1e4689d27f6": "Esta cena não tem câmera ativa. Defina uma no Blender e renderize novamente.",
+  "4b15ba27d2789164": ["O render levou mais de ", ["minutes"], " minutos e foi interrompido."],
+  "cfbcc29e78d87e3d": "O Blender demorou demais para exportar esta cena.",
+  "7d88c1aa9bdec238": "O Blender não iniciou neste ambiente.",
+  "a192a8114877a589": "O Blender não conseguiu terminar.",
+  "8b175ea8c647a19d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " objeto"],
+        "other": [["count"], " objetos"]
+      }
+    ]
+  ],
+  "1cca2533da113c23": [["triangles"], " triângulos"],
+  "ddd28bdeee70b8be": "Sombreado",
+  "a0ebe30c37e7b870": "Argila",
+  "c5001074f494975c": "Aramado",
+  "b062a7aa4861a6dc": "Iso",
+  "1f45417933ec1504": "Frente",
+  "f5fbdebd9d0cfc73": "Esquerda",
+  "74e5d6f67adddcb2": "Direita",
+  "69e96dad1074204d": "Topo",
+  "39ffa14cd2534f52": "Ajustar",
+  "3bf009c9b12b7fec": "Não foi possível ler este modelo 3D.",
+  "b6fa58dceb1f4a4d": "Este modelo 3D é grande demais para a pré-visualização.",
+  "1b5855ab98eb4827": "Os dados de geometria deste modelo 3D estão ausentes ou fora do espaço de trabalho.",
+  "eb80c7655b699bef": "As pré-visualizações 3D precisam de WebGL, que não está disponível.",
+  "c2674e49083d3ae7": "Não foi possível baixar o modelo 3D.",
+  "f4fb9ca0bb27ab47": "O visualizador 3D parou.",
+  "3a4cdb5f6bf489cc": "Pré-visualização 3D indisponível",
+  "eb924c906eded27a": "Enquadrar o modelo",
+  "f6abb10dbe18035c": "Capturar novamente",
+  "65a6346bae293402": "Sombreamento",
+  "378a6955664085ef": "Grade do piso",
+  "03db396549005c5a": "Câmera",
+  "e55e993c46080291": "Anotar",
+  "df0e5b95c1425f9a": "Capturar visualização",
+  "02d629041dacfe3c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " malha"],
+        "other": [["count"], " malhas"]
+      }
+    ],
+    " · ",
+    ["triangles"],
+    " triângulos · ",
+    ["dimensions"]
+  ],
+  "0f08701520650d01": "Carregando modelo 3D…",
+  "6ea9c289bb97c514": "Não foi possível capturar a visualização.",
+  "559b9c2584333c37": "Visualização",
+  "d606df59b4ebb5e5": [
+    "Visualização · ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " marcador"],
+        "other": [["count"], " marcadores"]
+      }
+    ]
+  ],
+  "ce41d565ff647aa9": "Remover captura 3D",
+  "1a17a3b7ceee4110": ["Nota ", ["number"]],
+  "b506ac441d03826c": "Adicionar uma nota",
+  "554ee751adf634f0": ["Remover nota ", ["number"]],
+  "35f16b5452140293": "Desatualizada",
+  "712c8e64c19ee86f": ["Abrir visualização de ", ["name"]],
+  "79cc4ca243f297a7": "Abrir visualização",
+  "a2574f8f3909bcee": "Baixar",
+  "ba618a2068d78fe5": "Não foi possível anexar a captura 3D",
+  "6f090fa56b86ee43": "Remova alguns anexos ou contexto do rascunho e tente novamente.",
+  "76cb621ff019d5d8": "Estas notas são longas demais para enviar",
+  "1842bc879900be53": "Encurte ou remova uma nota e salve esta novamente.",
+  "a06f81df2ed0a5ca": "Blender",
+  "d7afb0942693fedd": [
+    "Pré-visualize arquivos .blend do workspace e renderize a câmera deles. O Blender ",
+    ["minimum"],
+    " LTS ou mais recente roda em cada ambiente que ativar isto."
+  ],
+  "41fa7468c7add496": "Procurando o Blender…",
+  "4674696dcaf49135": "Definir caminho",
+  "1d99d955970297d3": ["Pré-visualizações do Blender em ", ["environment"]],
+  "5082c44c910c3cfd": ["Executável do Blender em ", ["environment"]],
+  "33b016108bfbec4d": "Executável personalizado: detecção automática",
+  "aab2d07bb3709b84": "Não há Blender no caminho indicado.",
+  "cf9285b8fbc37990": ["Não encontrado. Requer ", ["minimum"], " LTS ou mais recente."],
+  "8b389be7aa8aa28d": [
+    "O Blender ",
+    ["version"],
+    " é antigo demais. Requer ",
+    ["minimum"],
+    " LTS ou mais recente."
+  ],
+  "339e844206197226": ["Não foi possível iniciar ", ["path"], "."],
+  "21ab7d1e99850da1": [["path"], " não respondeu a tempo."],
+  "56acbcd23c231022": [["path"], " encerrou com o código ", ["code"], "."],
+  "a3cf52a3fe2b733e": [["path"], " não informou uma versão do Blender."]
 }

@@ -13576,5 +13576,142 @@
         "other": ["Versucht, MCP-Server ", ["count"], "-mal zu prüfen"]
       }
     ]
-  ]
+  ],
+  "6fa3b1e6ed0c6710": "Blender-Vorschau nicht verfügbar",
+  "5c7f9f4eecf6f337": "Blender-Vorschauen brauchen die .blend-Datei in einem Workspace. Speichere sie im Ordner eines Projekts und öffne sie über die Workspace-Dateien.",
+  "ee758bfdcfcfb4b8": "Blender-Vorschauen öffnen sich, sobald dieser Thread begonnen hat. Sende eine Nachricht und öffne die Datei dann erneut.",
+  "fada2f9bd282f967": ["Gespeichertes Vorschaubild von ", ["name"]],
+  "c81fffce0f10fa67": ["Blender-Vorschauen sind auf ", ["environment"], " aus"],
+  "f42f55947b5d629b": "Einstellungen → Labs",
+  "27e2a7070231db49": "Vorschauen aktivieren",
+  "d355d0d993931f9a": "Viewport",
+  "c17f620d5be9bfe3": "Kamera-Render",
+  "a1e31c4f53382ee3": "Für die Vorschau von .blend-Dateien brauchst du die Berechtigung, Blender in dieser Umgebung auszuführen.",
+  "8ab25634f420cdc6": "Der Render konnte nicht an den Chat gesendet werden.",
+  "846dbb7083828898": "Wird aus Blender aktualisiert",
+  "d29b36fcd91d25c6": [["problem"], " Tippe, um es erneut zu versuchen."],
+  "7a0a72ea59913504": "Export aus Blender läuft…",
+  "6c603b305f0f94c0": "Das Rendern wurde abgebrochen.",
+  "bbc388afb879470f": ["Kamera-Render von ", ["name"]],
+  "9e686385d1237aa6": "Rendern durch die Szenenkamera…",
+  "a70a4d999f28752a": "Rendere die aktive Kamera der Szene mit ihrer eigenen Render-Engine.",
+  "8a53647ab10f9e62": "Render-Fortschritt",
+  "a63a7d2246359eb3": "Abbrechen",
+  "2e4b3c6f61b069c8": "Erneut rendern",
+  "53e39aa2515b39af": "Rendern",
+  "9107de4f22cd5322": "Render an Chat senden",
+  "2495f58faa692508": "Blender-Vorschauen sind in dieser Umgebung aus. Aktiviere sie unter Einstellungen → Labs.",
+  "610124e9c07c7658": "Blender fehlt in dieser Umgebung oder ist zu alt. Prüfe Einstellungen → Labs.",
+  "a5916c121937b42d": "Diese Datei existiert nicht mehr.",
+  "5b85376539c18a3a": "Nur .blend-Dateien im Workspace dieses Threads lassen sich anzeigen.",
+  "4cfe7195af3e0489": "Dieser Thread ist nicht mehr verfügbar.",
+  "d3c5e444730eeb5f": "Es laufen zu viele Blender-Jobs. Versuche es erneut, wenn einer fertig ist.",
+  "a90a53240cf5332f": "Dieser Blender-Job ist beendet.",
+  "cc2ea1e4689d27f6": "Diese Szene hat keine aktive Kamera. Lege in Blender eine fest und rendere dann erneut.",
+  "4b15ba27d2789164": [
+    "Das Rendern dauerte länger als ",
+    ["minutes"],
+    " Minuten und wurde gestoppt."
+  ],
+  "cfbcc29e78d87e3d": "Blender hat für den Export dieser Szene zu lange gebraucht.",
+  "7d88c1aa9bdec238": "Blender ist in dieser Umgebung nicht gestartet.",
+  "a192a8114877a589": "Blender konnte nicht abschließen.",
+  "8b175ea8c647a19d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Objekt"],
+        "other": [["count"], " Objekte"]
+      }
+    ]
+  ],
+  "1cca2533da113c23": [["triangles"], " Dreiecke"],
+  "ddd28bdeee70b8be": "Schattiert",
+  "a0ebe30c37e7b870": "Ton",
+  "c5001074f494975c": "Drahtgitter",
+  "b062a7aa4861a6dc": "Iso",
+  "1f45417933ec1504": "Vorne",
+  "f5fbdebd9d0cfc73": "Links",
+  "74e5d6f67adddcb2": "Rechts",
+  "69e96dad1074204d": "Oben",
+  "39ffa14cd2534f52": "Einpassen",
+  "3bf009c9b12b7fec": "Dieses 3D-Modell konnte nicht gelesen werden.",
+  "b6fa58dceb1f4a4d": "Dieses 3D-Modell ist zu groß für die Vorschau.",
+  "1b5855ab98eb4827": "Die Geometriedaten dieses 3D-Modells fehlen oder liegen außerhalb des Arbeitsbereichs.",
+  "eb80c7655b699bef": "3D-Vorschauen benötigen WebGL, das nicht verfügbar ist.",
+  "c2674e49083d3ae7": "Das 3D-Modell konnte nicht heruntergeladen werden.",
+  "f4fb9ca0bb27ab47": "Der 3D-Viewer wurde beendet.",
+  "3a4cdb5f6bf489cc": "3D-Vorschau nicht verfügbar",
+  "eb924c906eded27a": "Modell einpassen",
+  "f6abb10dbe18035c": "Erneut aufnehmen",
+  "65a6346bae293402": "Schattierung",
+  "378a6955664085ef": "Bodenraster",
+  "03db396549005c5a": "Kamera",
+  "e55e993c46080291": "Annotieren",
+  "df0e5b95c1425f9a": "Ansicht aufnehmen",
+  "02d629041dacfe3c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Mesh"],
+        "other": [["count"], " Meshes"]
+      }
+    ],
+    " · ",
+    ["triangles"],
+    " Dreiecke · ",
+    ["dimensions"]
+  ],
+  "0f08701520650d01": "3D-Modell wird geladen…",
+  "6ea9c289bb97c514": "Die Ansicht konnte nicht aufgenommen werden.",
+  "559b9c2584333c37": "Ansicht",
+  "d606df59b4ebb5e5": [
+    "Ansicht · ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Pin"],
+        "other": [["count"], " Pins"]
+      }
+    ]
+  ],
+  "ce41d565ff647aa9": "3D-Aufnahme entfernen",
+  "1a17a3b7ceee4110": ["Notiz ", ["number"]],
+  "b506ac441d03826c": "Notiz hinzufügen",
+  "554ee751adf634f0": ["Notiz entfernen ", ["number"]],
+  "35f16b5452140293": "Veraltet",
+  "712c8e64c19ee86f": ["Ansicht von ", ["name"], " öffnen"],
+  "79cc4ca243f297a7": "Ansicht öffnen",
+  "a2574f8f3909bcee": "Herunterladen",
+  "ba618a2068d78fe5": "Die 3D-Aufnahme konnte nicht angehängt werden",
+  "6f090fa56b86ee43": "Entferne einige Anhänge oder Kontext aus dem Entwurf und versuche es erneut.",
+  "76cb621ff019d5d8": "Diese Notizen sind zu lang zum Senden",
+  "1842bc879900be53": "Kürze oder entferne eine Notiz und speichere diese dann erneut.",
+  "a06f81df2ed0a5ca": "Blender",
+  "d7afb0942693fedd": [
+    "Zeige .blend-Dateien im Workspace an und rendere ihre Kamera. Blender ",
+    ["minimum"],
+    " LTS oder neuer läuft auf jeder Umgebung, die dies aktiviert."
+  ],
+  "41fa7468c7add496": "Suche nach Blender…",
+  "4674696dcaf49135": "Pfad festlegen",
+  "1d99d955970297d3": ["Blender-Vorschauen auf ", ["environment"]],
+  "5082c44c910c3cfd": ["Blender-Programm auf ", ["environment"]],
+  "33b016108bfbec4d": "Programmpfad: automatisch erkennen",
+  "aab2d07bb3709b84": "Unter dem angegebenen Pfad gibt es kein Blender.",
+  "cf9285b8fbc37990": ["Nicht gefunden. Benötigt ", ["minimum"], " LTS oder neuer."],
+  "8b389be7aa8aa28d": [
+    "Blender ",
+    ["version"],
+    " ist zu alt. Benötigt ",
+    ["minimum"],
+    " LTS oder neuer."
+  ],
+  "339e844206197226": [["path"], " konnte nicht gestartet werden."],
+  "21ab7d1e99850da1": [["path"], " hat nicht rechtzeitig geantwortet."],
+  "56acbcd23c231022": [["path"], " wurde mit Code ", ["code"], " beendet."],
+  "a3cf52a3fe2b733e": [["path"], " hat keine Blender-Version gemeldet."]
 }

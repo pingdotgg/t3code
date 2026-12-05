@@ -7,8 +7,10 @@ export async function readBoundedDocument(
   cache: RequestCache = "default",
 ) {
   const response = await fetch(src, { signal, cache });
-  if (!response.ok || Number(response.headers.get("content-length")) > limit)
+  if (!response.ok || Number(response.headers.get("content-length")) > limit) {
+    await response.body?.cancel().catch(() => {});
     throw new PreviewError({ code: "document-unavailable-or-too-large" });
+  }
   const reader = response.body?.getReader();
   if (!reader) throw new PreviewError({ code: "document-unavailable" });
   const chunks: Uint8Array<ArrayBuffer>[] = [];

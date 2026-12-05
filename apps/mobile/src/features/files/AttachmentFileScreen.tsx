@@ -1,6 +1,7 @@
 import * as Dialog from "../../components/ui/Dialog";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope, EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { modelPreviewKind } from "@t3tools/shared/filePreview";
 import {
   clampFileAttachmentUploadBytes,
   formatAttachmentSize,
@@ -20,10 +21,13 @@ import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
 import { removeComposerDraftAttachment, useComposerDraft } from "../../state/use-composer-drafts";
 import { useEnvironmentServerConfig } from "../../state/entities";
 import { useRefreshAssetUrl } from "../../state/assets";
+import { useEnvironmentScope } from "../../state/session";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { isZipFile, ZipArchiveView } from "./ZipArchiveView";
 import { AttachmentDocumentBody, nativeViewerKind } from "./AttachmentDocumentBody";
+import { EmptyState } from "../../components/ui/EmptyState";
+import { ModelFilePreview } from "./ModelFilePreview";
 
 export type AttachmentFileRouteParams = {
   readonly environmentId?: string;
@@ -162,7 +166,8 @@ export function AttachmentFileScreen(props: AttachmentFileScreenProps) {
           onPress: () => void share(),
         } as const)
       : null,
-    uri
+    // A model has its own viewer here; the system file viewer cannot show it.
+    uri && document.kind !== "model"
       ? ({
           id: "open-viewer",
           title: gt`Open in file viewer`,
@@ -228,12 +233,13 @@ export function AttachmentFileScreen(props: AttachmentFileScreenProps) {
         : gt`Attachment`;
   const refresh = useRefreshAssetUrl(environmentId, resource);
   const capabilities = useEnvironmentServerConfig(environmentId)?.environment.capabilities;
+  const threadDraftKey =
+    environmentId && params.threadId
+      ? scopedThreadKey(environmentId, ThreadId.make(params.threadId))
+      : null;
+  const canOperateThread = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
 
   if (document.kind === "archive" && isZipFile(params) && !document.error) {
-    const threadDraftKey =
-      environmentId && params.threadId
-        ? scopedThreadKey(environmentId, ThreadId.make(params.threadId))
-        : null;
     return (
       <ZipArchiveView
         name={params.name}
@@ -253,6 +259,44 @@ export function AttachmentFileScreen(props: AttachmentFileScreenProps) {
         onSave={() => void share()}
         onRemove={draftKey ? removeFromDraft : null}
       />
+    );
+  }
+
+  // Blender runs in a thread's workspace, so a `.blend` sent as an attachment has nothing to export it.
+  if (/\.blend$/i.test(params.name)) {
+    return (
+      <View className="flex-1 bg-sheet">
+        <AppBar title={params.name} subtitle={subtitle} onBack={handleBack} menus={[fileMenu]} />
+        <View className="flex-1 items-center justify-center px-6">
+          <EmptyState
+            title={gt`Blender preview unavailable`}
+            detail={gt`Blender previews need the .blend in a workspace. Save it in a project's folder and open it from Workspace Files.`}
+          />
+        </View>
+      </View>
+    );
+  }
+
+  const modelFormat = document.kind === "model" ? modelPreviewKind(params) : null;
+  if (modelFormat && !document.error) {
+    return (
+      <View className="flex-1 bg-sheet">
+        <AppBar title={params.name} subtitle={subtitle} onBack={handleBack} menus={[fileMenu]} />
+        <ModelFilePreview
+          name={params.name}
+          format={modelFormat}
+          uri={uri}
+          environmentId={localAttachment ? null : environmentId}
+          attachmentKey={params.attachmentId}
+          // A chat attachment has no workspace, so its companions are never looked up.
+          workspace={null}
+          // A draft attachment names its own composer draft; a sent one writes to its thread's.
+          draftKey={canOperateThread ? (draftKey ?? threadDraftKey) : null}
+          initialView={null}
+          onRetry={document.retry}
+          onOpenThread={handleBack}
+        />
+      </View>
     );
   }
 

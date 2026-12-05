@@ -107,6 +107,7 @@ import {
   serverProviderDeltas,
   type FilesystemBrowseFailure,
   FilesystemBrowseError,
+  AssetWorkspaceAssetNotFoundError,
   AssetWorkspaceContextNotFoundError,
   AssetWorkspaceContextResolutionError,
   SOURCE_CONTROL_MEDIA_ASSET,
@@ -288,6 +289,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as PullRequestSyncReactor from "./orchestration-v2/PullRequestSyncReactor.ts";
 import * as SourceControlDiscovery from "./sourceControl/SourceControlDiscovery.ts";
 import * as OtlpEndpointCheck from "./observability/OtlpEndpointCheck.ts";
+import * as Blender from "./blender/Blender.ts";
 import * as TextGenerators from "./textGeneration/TextGenerators.ts";
 import * as SourceControlRepositoryService from "./sourceControl/SourceControlRepositoryService.ts";
 import * as SourceControlSignIn from "./sourceControl/SourceControlSignIn.ts";
@@ -1717,6 +1719,7 @@ export const layerWsRpc = (
       const sourceControlDiscovery = yield* SourceControlDiscovery.SourceControlDiscovery;
       const secretCheck = yield* SecretCheck.SecretCheck;
       const otlpEndpointCheck = yield* OtlpEndpointCheck.OtlpEndpointCheck;
+      const blender = yield* Blender.Blender;
       const textGenerators = yield* TextGenerators.TextGenerators;
       const sourceControlRepositories =
         yield* SourceControlRepositoryService.SourceControlRepositoryService;
@@ -3119,6 +3122,12 @@ export const layerWsRpc = (
               ),
             ),
           ),
+        [WS_METHODS.blenderGetStatus]: (input) => blender.status(input),
+        [WS_METHODS.blenderReadSceneFile]: (input) => blender.readSceneFile(input),
+        [WS_METHODS.blenderOpenScene]: (input) => blender.openScene(input),
+        [WS_METHODS.blenderRenderScene]: (input) => blender.renderScene(input),
+        [WS_METHODS.blenderCancelJob]: (input) => blender.cancelJob(input),
+        [WS_METHODS.blenderSubscribeJobs]: (input) => blender.streamThreadJobs(input.threadId),
         [WS_METHODS.cloudGetRelayClientStatus]: (_input) => relayClient.resolve,
         [WS_METHODS.cloudInstallRelayClient]: (_input) =>
           Stream.callback<RelayClientInstallProgressEvent, RelayClientInstallFailedError>((queue) =>
@@ -3462,6 +3471,18 @@ export const layerWsRpc = (
                 !isNetworkPath(input.resource.path))
             ) {
               return yield* issueAssetUrl({ resource: input.resource });
+            }
+            if (
+              input.resource._tag === "blender-output" ||
+              input.resource._tag === "blender-thumbnail"
+            ) {
+              const resource = input.resource;
+              const outputPath = yield* (
+                resource._tag === "blender-output"
+                  ? blender.outputFile(resource)
+                  : blender.thumbnailFile(resource)
+              ).pipe(Effect.mapError(() => new AssetWorkspaceAssetNotFoundError({ resource })));
+              return yield* issueAssetUrl({ resource, outputPath });
             }
             if (input.resource._tag === "draft-workspace-file") {
               return yield* issueAssetUrl({

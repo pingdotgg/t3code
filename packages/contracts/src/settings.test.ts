@@ -12,6 +12,7 @@ import {
   ClaudeSettings,
   DEFAULT_SERVER_SETTINGS,
   requiredScopesForProjectMutation,
+  requiredScopesForServerSettingsPatch,
   resolveIdleCompaction,
   resolveProjectProviderInstanceEnabled,
   resolveProviderInstanceEnabled,
@@ -316,5 +317,20 @@ describe("server model preferences", () => {
     const input = { favorites: [], providerModelPreferences: {} };
     expect(encodeServerSettings(decodeServerSettings(input))).toMatchObject(input);
     expect(decodeServerSettingsPatch(input)).toEqual(input);
+  });
+});
+
+describe("ServerSettings Blender", () => {
+  it("is off with automatic detection by default", () => {
+    expect(DEFAULT_SERVER_SETTINGS.blender).toEqual({ enabled: false, executablePath: "" });
+  });
+
+  it("needs settings write to toggle and provider authority to choose the executable", () => {
+    expect(requiredScopesForServerSettingsPatch({ blender: { enabled: true } })).toEqual([
+      "settings:write",
+    ]);
+    expect(
+      requiredScopesForServerSettingsPatch({ blender: { executablePath: "/opt/blender" } }),
+    ).toEqual(["providers:manage"]);
   });
 });

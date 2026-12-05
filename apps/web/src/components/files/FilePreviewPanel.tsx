@@ -21,6 +21,7 @@ import {
   isWorkspaceImagePreviewPath,
   isWorkspaceFontPreviewPath,
   isWorkspaceVideoPreviewPath,
+  modelPreviewKind,
   officePreviewKind,
   binaryPreviewKind,
 } from "@t3tools/shared/filePreview";
@@ -64,7 +65,9 @@ import {
 } from "react";
 
 import { isBrowserPreviewFile, openFileInPreview } from "~/browser/openFileInPreview";
-import { useAssetUrlRefresh, useAssetUrlState } from "~/assets/assetUrls";
+import { useAssetUrlCreator, useAssetUrlRefresh, useAssetUrlState } from "~/assets/assetUrls";
+import { BlenderFilePreview } from "./BlenderFilePreview";
+import { LIVE_REFRESH_MIN_INTERVAL_MS, useLiveRefresh } from "~/hooks/useLiveRefresh";
 import { OpenInPicker } from "~/components/chat/OpenInPicker";
 import { fileManagerActionForPath } from "~/components/chat/OpenInPicker.logic";
 import { MediaVideoPlayer } from "~/components/media/MediaVideoPlayer";
@@ -80,7 +83,7 @@ import { PREFERRED_HIGHLIGHTER } from "~/lib/syntaxHighlighting";
 import { cn } from "~/lib/utils";
 import { requestWorkspaceFocus } from "~/lib/workspaceFocus";
 import type { ChatFileAttachment } from "~/types";
-import { isHostPath } from "@t3tools/shared/path";
+import { isHostPath, workspaceRelativeFilePath } from "@t3tools/shared/path";
 import { resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
 import { ScrollArea } from "~/components/ui/scroll-area";
 import { stackedThreadToast, toastManager } from "~/components/ui/toast";
@@ -565,12 +568,74 @@ function WorkspaceDocumentPreview(props: {
           ...(props.document ? {} : { disposition: "attachment" as const }),
         };
   const gt = useGT();
-  // Drafts keep reloading on every workspace mutation, as before.
-  const revisioned = resource._tag === "media-file";
+  const modelPath = modelPreviewKind({ name: props.name })
+    ? workspaceRelativeFilePath(props.absolutePath, props.workspaceRoot)
+    : null;
+  const companionResource = (path: string): AssetResource =>
+    props.draft
+      ? { _tag: "draft-workspace-file", cwd: props.workspaceRoot, path, companion: true }
+      : { _tag: "workspace-file", threadId: props.threadRef.threadId, path, companion: true };
+  // The companions the shown scene was read from; a check that finds one changed reloads it.
+  // They stay until a replacement loads, so a check after a failed reload retries it.
+  const [companions, setCompanions] = useState<{
+    readonly revisions: ReadonlyMap<string, string>;
+    readonly changes: number;
+    readonly reloading: boolean;
+  }>({ revisions: new Map(), changes: 0, reloading: false });
+  // The server signs companions only while they resolve inside the workspace, links included.
+  const modelWorkspace =
+    modelPath && modelPath !== "."
+      ? {
+          path: modelPath,
+          resource: companionResource,
+          onCompanionRevisions: (revisions: ReadonlyMap<string, string>) =>
+            setCompanions((current) => ({ ...current, revisions, reloading: false })),
+          onReloadFailed: () => setCompanions((current) => ({ ...current, reloading: false })),
+        }
+      : undefined;
+  // Both grants report the file's revision for the absolute path Workspace Files opens.
+  const revisionResource = resource._tag === "media-file" || modelWorkspace ? resource : null;
+  // Other draft files keep reloading on every workspace mutation, as before.
+  const revisioned = revisionResource !== null;
+  const signAsset = useAssetUrlCreator(props.environmentId);
+  const checkCompanions = async (shown: ReadonlyMap<string, string>) => {
+    const changed = await Promise.all(
+      Array.from(shown, async ([path, revision]) => {
+        const signed = await signAsset(companionResource(path)).catch(() => null);
+        return signed?.fileRevision !== undefined && signed.fileRevision !== revision;
+      }),
+    );
+    if (!changed.includes(true)) return;
+    // The reload reports the revisions it read; a scene loaded meanwhile was already checked.
+    setCompanions((current) =>
+      current.revisions === shown && !current.reloading
+        ? { ...current, changes: current.changes + 1, reloading: true }
+        : current,
+    );
+  };
+  // A model can be saved by Blender or another editor without a thread turn, so its revision
+  // and its companions' are re-read while it is open; unchanged ones leave the scene alone.
+  const [changeCheck, setChangeCheck] = useState(0);
+  useLiveRefresh(
+    () => {
+      setChangeCheck((value) => value + 1);
+      if (companions.revisions.size > 0 && !companions.reloading) {
+        void checkCompanions(companions.revisions);
+      }
+    },
+    {
+      enabled: modelWorkspace !== undefined && revisioned,
+      key: `model-file:${props.absolutePath}`,
+      intervalMs: LIVE_REFRESH_MIN_INTERVAL_MS,
+    },
+  );
+  const assetRevision = modelWorkspace
+    ? `${withRefreshRevision(props.workspaceMutationId, props.refreshRevision)}:check:${changeCheck}`
+    : props.workspaceMutationId;
   const assetUrl = useAssetUrlState(
     props.environmentId,
-    revisioned ? resource : null,
-    props.workspaceMutationId ?? undefined,
+    revisionResource,
+    assetRevision ?? undefined,
   );
   const resolved =
     assetUrl._tag === "Success" ? (assetUrl.fileRevision ?? props.workspaceMutationId) : undefined;
@@ -589,7 +654,16 @@ function WorkspaceDocumentPreview(props: {
   }
   return (
     <AttachmentFilePreview
-      key={`${revision}:${props.refreshRevision}`}
+      // A model stays mounted across revisions: the viewer swaps in the new scene once it has
+      // loaded, keeping the camera, and its pins can tell the file changed under them.
+      key={
+        modelWorkspace
+          ? String(assetUrl._tag === "Failure")
+          : `${revision}:${props.refreshRevision}`
+      }
+      {...(modelWorkspace
+        ? { contentRevision: `${revision}:${props.refreshRevision}:${companions.changes}` }
+        : {})}
       name={props.name}
       mimeType="application/octet-stream"
       sizeBytes={0}
@@ -597,6 +671,7 @@ function WorkspaceDocumentPreview(props: {
       origin={gt({ context: "label for a file opened from the workspace" })`File`}
       sourceOnly={props.sourceOnly}
       actionsTarget={props.actionsTarget}
+      {...(modelWorkspace ? { modelWorkspace } : {})}
     />
   );
 }
@@ -1355,11 +1430,14 @@ function FilePreviewPanelContent({
   const isImage = relativePath !== null && !isVideo && isWorkspaceImagePreviewPath(relativePath);
   const isMedia = isImage || isVideo || isAudio;
   const isPdf = relativePath !== null && isPdfPreviewFile(relativePath);
+  const isBlend = relativePath !== null && /\.blend$/i.test(relativePath);
   const isDocument =
     relativePath !== null &&
-    ((isAudioPath && !isAudio) ||
+    (isBlend ||
+      (isAudioPath && !isAudio) ||
       binaryPreviewKind({ name: relativePath }) !== null ||
       officePreviewKind({ name: relativePath }) !== null ||
+      modelPreviewKind({ name: relativePath }) !== null ||
       isWorkspaceFontPreviewPath(relativePath));
   const isHtml = relativePath !== null && !isPdf && isBrowserPreviewFile(relativePath);
   const isHostFile =
@@ -1923,6 +2001,17 @@ function FilePreviewPanelContent({
               revealLine={revealLine}
               revealRequestId={revealRequestId}
               wordWrap={wordWrap}
+            />
+          ) : relativePath && isBlend && !isHostFile ? (
+            <BlenderFilePreview
+              key={`${environmentId}:${threadRef.threadId}:${relativePath}`}
+              environmentId={environmentId}
+              threadRef={threadRef}
+              path={relativePath}
+              name={relativePath.split(/[\\/]/).at(-1) || relativePath}
+              draft={draft}
+              workspaceMutationId={workspaceMutationId}
+              actionsTarget={showsHeader ? documentActionsSlot : undefined}
             />
           ) : relativePath &&
             absolutePath &&

@@ -58,17 +58,33 @@ export function useAssetUrlRefresh(
   environmentId: EnvironmentId | null,
   resource: AssetResource | null,
 ): () => Promise<string | null> {
+  const create = useAssetUrlCreator(environmentId);
+  return async () => (resource === null ? null : ((await create(resource))?.url ?? null));
+}
+
+/**
+ * Signs a fresh URL for any resource on the environment, with the file's revision when the
+ * server reports one; null while it is disconnected.
+ */
+export function useAssetUrlCreator(
+  environmentId: EnvironmentId | null,
+): (
+  resource: AssetResource,
+) => Promise<{ readonly url: string | null; readonly fileRevision: string | undefined } | null> {
   const connection = usePreparedConnection(environmentId);
   const httpBaseUrl = connection._tag === "Some" ? connection.value.httpBaseUrl : null;
   const refresh = useAtomQueryRunner(assetEnvironment.createUrl, {
     reportFailure: false,
     refresh: true,
   });
-  return async () => {
-    if (environmentId === null || resource === null || httpBaseUrl === null) return null;
+  return async (resource) => {
+    if (environmentId === null || httpBaseUrl === null) return null;
     const result = await refresh({ environmentId, input: { resource } });
     if (result._tag === "Failure") throw squashAtomCommandFailure(result);
-    return resolveAssetUrl(httpBaseUrl, result.value.relativeUrl);
+    return {
+      url: resolveAssetUrl(httpBaseUrl, result.value.relativeUrl),
+      fileRevision: result.value.fileRevision,
+    };
   };
 }
 
@@ -111,6 +127,8 @@ function isFileResource(resource: AssetResource): boolean {
     resource._tag === "workspace-file" ||
     resource._tag === "media-file" ||
     resource._tag === "draft-workspace-file" ||
+    resource._tag === "blender-output" ||
+    resource._tag === "blender-thumbnail" ||
     (resource._tag === "native-app-icon" && resource.app._tag === "app-path")
   );
 }

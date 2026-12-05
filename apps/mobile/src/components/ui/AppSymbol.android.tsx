@@ -26,6 +26,11 @@ import IconBan from "@tabler/icons-react-native/IconBan";
 import IconBellRinging from "@tabler/icons-react-native/IconBellRinging";
 import IconBolt from "@tabler/icons-react-native/IconBolt";
 import IconBox from "@tabler/icons-react-native/IconBox";
+import IconGrid3x3 from "@tabler/icons-react-native/IconGrid3x3";
+import IconAperture from "@tabler/icons-react-native/IconAperture";
+import IconSend from "@tabler/icons-react-native/IconSend";
+import IconMapPin from "@tabler/icons-react-native/IconMapPin";
+import IconRotate3d from "@tabler/icons-react-native/IconRotate3d";
 import IconBrain from "@tabler/icons-react-native/IconBrain";
 import IconCamera from "@tabler/icons-react-native/IconCamera";
 import IconCar from "@tabler/icons-react-native/IconCar";
@@ -200,6 +205,11 @@ const ANDROID_ICON_BY_SF_SYMBOL = {
   ticket: IconTicket,
   cloud: IconCloud,
   cube: IconBox,
+  mappin: IconMapPin,
+  "rotate.3d": IconRotate3d,
+  "square.grid.3x3": IconGrid3x3,
+  "camera.aperture": IconAperture,
+  paperplane: IconSend,
   "chevron.down": IconChevronDown,
   "chevron.left": IconChevronLeft,
   "chevron.left.forwardslash.chevron.right": IconCode,

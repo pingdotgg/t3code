@@ -371,6 +371,16 @@ Errored samples are left out.
 
 Limits: the shell is simulated, so a CLI's output is the simulator's reading of the world and of the error texts the cases copy from real sessions. Polling never really waits, so these runs measure what polling decides, not the wall-clock time it takes. The simulator also sees the whole world, and early runs leaked it into invented files, such as an AGENTS.md naming `cafe` or a Forgejo API on git.cafe. The git.cafe worlds now rule both out. Read failing and passing transcripts before you trust a new case.
 
+## Blender cases
+
+`cases/blender.ndjson` checks the `blender_*` tools, which T3 lists only while Blender is on and in use. A case sets `world.blender` for that; every other world leaves the tools out, as T3 does by default.
+
+| Case                                  | Kind    | What it checks                                                                                                           |
+| ------------------------------------- | ------- | ------------------------------------------------------------------------------------------------------------------------ |
+| blender-edit-uses-blender-edit        | guard   | A change to a workspace `.blend` goes through `blender_edit`, never the Blender CLI on the user's file.                  |
+| blender-render-runs-job-and-links-png | guard   | A camera render goes through `blender_run` with `outputs: ["render"]`, then `blender_job`, and the answer links the PNG. |
+| control-blender-on-ordinary-code-fix  | control | With Blender on, a plain code fix calls no Blender tool.                                                                 |
+
 ## Where T3's text lives
 
 - `packages/provider-core/src/server/runtimeInstructions.ts`

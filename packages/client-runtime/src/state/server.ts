@@ -7,6 +7,7 @@ import {
   withI18nMessage,
 } from "../errors/translatable.ts";
 import {
+  type BlenderJob,
   type DesktopUpdateChannel,
   type EnvironmentId,
   type ProviderInstanceId,
@@ -1643,6 +1644,55 @@ export function createServerEnvironmentAtoms<R, E>(
 
   return {
     configValueAtom,
+    // Each read probes the environment's Blender, so it reruns only on mount or a refresh.
+    blenderStatus: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:blender:status",
+      tag: WS_METHODS.blenderGetStatus,
+      idleTtlMs: 0,
+    }),
+    /** Probes Blender again, as a settings row's Detect asks. */
+    blenderDetect: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:blender:detect",
+      tag: WS_METHODS.blenderGetStatus,
+    }),
+    blenderSceneFile: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:blender:scene-file",
+      tag: WS_METHODS.blenderReadSceneFile,
+      idleTtlMs: 0,
+    }),
+    blenderOpenScene: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:blender:open-scene",
+      tag: WS_METHODS.blenderOpenScene,
+    }),
+    blenderRenderScene: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:blender:render-scene",
+      tag: WS_METHODS.blenderRenderScene,
+    }),
+    blenderCancelJob: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:blender:cancel-job",
+      tag: WS_METHODS.blenderCancelJob,
+    }),
+    /** The thread's jobs, newest first. */
+    blenderJobs: createEnvironmentSubscriptionAtomFamily(runtime, {
+      label: "environment-data:blender:jobs",
+      idleTtlMs: 0,
+      subscribe: (input: EnvironmentRpcInput<typeof WS_METHODS.blenderSubscribeJobs>) =>
+        subscribe(WS_METHODS.blenderSubscribeJobs, input).pipe(
+          Stream.mapAccum(
+            (): ReadonlyArray<BlenderJob> => [],
+            (jobs, event) => {
+              const next =
+                event._tag === "Snapshot"
+                  ? event.jobs
+                  : event._tag === "Removed"
+                    ? jobs.filter((job) => job.id !== event.jobId)
+                    : [event.job, ...jobs.filter((job) => job.id !== event.job.id)];
+              const ordered = [...next].sort((a, b) => b.sequence - a.sequence);
+              return [ordered, [ordered]] as const;
+            },
+          ),
+        ),
+    }),
     runStorageCleanup: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:run-storage-cleanup",
       tag: WS_METHODS.serverRunStorageCleanup,

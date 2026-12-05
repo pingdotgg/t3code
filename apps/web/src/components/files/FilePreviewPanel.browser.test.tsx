@@ -9,6 +9,8 @@ import { AsyncResult } from "effect/reactivity";
 import { StrictMode, type ReactNode } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { cdp, userEvent } from "vite-plus/test/browser";
+import { ModelScene } from "@t3tools/client-runtime/model-preview/scene";
+import { cubeStl, externalBinGltf, triangleBin } from "../../../test/fixtures/modelFiles";
 import { act, fakeTimers, render } from "../../../test/render";
 import appCss from "~/index.css?inline";
 import { isMacPlatform } from "~/lib/utils";
@@ -26,9 +28,16 @@ const state = vi.hoisted(() => ({
     | null,
   assetResources: [] as Array<import("@t3tools/contracts").AssetResource>,
   mintUrl: vi.fn<() => Promise<string | null>>(),
+  signAsset:
+    vi.fn<
+      (
+        resource: import("@t3tools/contracts").AssetResource,
+      ) => Promise<{ url: string | null; fileRevision: string | undefined } | null>
+    >(),
   browserAssetMints: 0,
   openedBrowserUrls: [] as string[],
   diffWorkersReady: true,
+  modelFileCheck: null as (() => void) | null,
 }));
 
 vi.mock(import("@t3tools/client-runtime/state/runtime"), async (original) => ({
@@ -71,9 +80,20 @@ vi.mock(import("~/hooks/useTheme"), async (original) => ({
 vi.mock(import("~/hooks/useWorkspaceMutationRefresh"), () => ({
   useWorkspaceMutationRefresh: vi.fn(),
 }));
+vi.mock(import("~/hooks/useLiveRefresh"), async (original) => {
+  const actual = await original();
+  return {
+    ...actual,
+    useLiveRefresh: (refresh, options) => {
+      if (options?.key?.startsWith("model-file:")) state.modelFileCheck = () => void refresh?.();
+      actual.useLiveRefresh(refresh, options);
+    },
+  };
+});
 vi.mock(import("~/assets/assetUrls"), async (original) => ({
   ...(await original()),
   useAssetUrlRefresh: () => state.mintUrl,
+  useAssetUrlCreator: () => state.signAsset,
   useAssetUrlState: (
     _environmentId: unknown,
     resource: import("@t3tools/contracts").AssetResource | null,
@@ -187,6 +207,9 @@ vi.mock(import("./projectFilesQueryState"), async (original) => ({
 
 import { __resetClientSettingsPersistenceForTests } from "~/hooks/useSettings";
 import FilePreviewPanel from "./FilePreviewPanel";
+import type { DraftId } from "~/composerDraftStore";
+import { useComposerDraftStore } from "~/composerDraftStore";
+import { ModelNotesTargetContext } from "./modelNotes";
 
 const environmentId = EnvironmentId.make("markdown-preview-test");
 const threadRef = { environmentId, threadId: ThreadId.make("thread") };
@@ -206,6 +229,7 @@ function setup() {
   state.diffWorkersReady = true;
   let mints = 0;
   state.mintUrl.mockReset().mockImplementation(async () => `/assets/report.docx?mint=${++mints}`);
+  state.signAsset.mockReset().mockResolvedValue(null);
   state.writeFile.mockReset().mockResolvedValue(AsyncResult.success(undefined));
   return {
     [Symbol.dispose]() {
@@ -805,4 +829,173 @@ describe("rendered Markdown relative images", () => {
       );
     },
   );
+});
+
+describe("workspace model revisions", () => {
+  function sized(children: ReactNode) {
+    return (
+      <div style={{ width: 500, height: 400, display: "flex", flexDirection: "column" }}>
+        {children}
+      </div>
+    );
+  }
+
+  it("keeps the open model and its camera until a file changed outside a turn has loaded", async () => {
+    using _setup = setup();
+    using mount = vi.spyOn(ModelScene, "mount");
+    let fileRevision = "rev-1";
+    state.assetUrlForRevision = () => ({
+      _tag: "Success",
+      url: "/assets/part.stl",
+      expiresAt: Number.MAX_SAFE_INTEGER,
+      fileRevision,
+    });
+    let release = (_url: string) => {};
+    state.mintUrl
+      .mockReset()
+      .mockResolvedValueOnce(URL.createObjectURL(cubeStl(20, "part.stl")))
+      .mockImplementationOnce(() => new Promise((resolve) => (release = resolve)));
+
+    await using screen = await render(sized(filePreview("assets/part.stl")));
+    await vi.waitFor(() => expect(mount).toHaveBeenCalledTimes(1));
+    const first = mount.mock.results[0]!.value as ModelScene;
+    const saved = { position: [31.25, 12.5, -40.125], target: [1, -2, 0.5] } as const;
+    first.setView(saved);
+    const canvas = screen.container.querySelector("canvas");
+    expect(canvas).not.toBeNull();
+
+    // Saved by another program: the next check sees a new revision and re-signs the same viewer.
+    fileRevision = "rev-2";
+    await act(() => state.modelFileCheck?.());
+    await vi.waitFor(() => expect(state.mintUrl).toHaveBeenCalledTimes(2));
+    expect(screen.container.querySelector("canvas")).toBe(canvas);
+    expect(mount).toHaveBeenCalledTimes(1);
+
+    release(URL.createObjectURL(cubeStl(30, "part.stl")));
+    await vi.waitFor(() => expect(mount).toHaveBeenCalledTimes(2));
+    expect((mount.mock.results[1]!.value as ModelScene).cameraView).toEqual(saved);
+    await vi.waitFor(() => expect(screen.container.querySelectorAll("canvas")).toHaveLength(1));
+
+    // A check that finds the same revision leaves the scene alone.
+    await act(() => state.modelFileCheck?.());
+    expect(state.mintUrl).toHaveBeenCalledTimes(2);
+    expect(mount).toHaveBeenCalledTimes(2);
+  });
+
+  it("reloads a model open in a new-thread draft when another program saves it", async () => {
+    using _setup = setup();
+    using mount = vi.spyOn(ModelScene, "mount");
+    let fileRevision = "rev-1";
+    state.assetUrlForRevision = () => ({
+      _tag: "Success",
+      url: "/assets/part.stl",
+      expiresAt: Number.MAX_SAFE_INTEGER,
+      fileRevision,
+    });
+    state.mintUrl
+      .mockReset()
+      .mockResolvedValueOnce(URL.createObjectURL(cubeStl(20, "part.stl")))
+      .mockResolvedValueOnce(URL.createObjectURL(cubeStl(30, "part.stl")));
+    const draftTarget = "draft-model" as DraftId;
+
+    await using _screen = await render(
+      sized(
+        <FilePreviewPanel
+          environmentId={environmentId}
+          cwd="/workspace"
+          projectName="Project"
+          relativePath="assets/part.stl"
+          threadRef={threadRef}
+          composerDraftTarget={draftTarget}
+          keybindings={[]}
+          availableEditors={[]}
+          openInShortcutEnabled={false}
+          revealLine={null}
+          revealRequestId={0}
+          onOpenFile={vi.fn()}
+          onNavigateFolder={vi.fn()}
+          folderTrail={undefined}
+          onPendingChange={vi.fn()}
+          selectedFilePending={false}
+          workspaceMutationId={null}
+        />,
+      ),
+    );
+    await vi.waitFor(() => expect(mount).toHaveBeenCalledTimes(1));
+    // The check reads the revision the draft's own preview grant reports.
+    expect(state.assetResources).toContainEqual({
+      _tag: "draft-workspace-file",
+      cwd: "/workspace",
+      path: "/workspace/assets/part.stl",
+    });
+    expect(state.assetResources).not.toContainEqual(
+      expect.objectContaining({ disposition: "attachment" }),
+    );
+
+    fileRevision = "rev-2";
+    await act(() => state.modelFileCheck?.());
+    await vi.waitFor(() => expect(mount).toHaveBeenCalledTimes(2));
+    expect(state.mintUrl).toHaveBeenCalledTimes(2);
+  });
+
+  it("reloads a glTF and marks its pins stale when only its .bin changes", async () => {
+    using _setup = setup();
+    using mount = vi.spyOn(ModelScene, "mount");
+    useComposerDraftStore.getState().clearComposerContent(threadRef);
+    state.assetUrlForRevision = () => ({
+      _tag: "Success",
+      url: "/assets/part.gltf",
+      expiresAt: Number.MAX_SAFE_INTEGER,
+      // The .gltf itself never changes.
+      fileRevision: "gltf-rev",
+    });
+    state.mintUrl
+      .mockReset()
+      .mockImplementation(async () => URL.createObjectURL(externalBinGltf()));
+    let bin = { file: triangleBin(1), revision: "bin-1" };
+    state.signAsset.mockReset().mockImplementation(async (resource) => {
+      if (!("path" in resource) || resource.path !== "assets/part.bin") return null;
+      return { url: URL.createObjectURL(bin.file), fileRevision: bin.revision };
+    });
+
+    await using screen = await render(
+      <ModelNotesTargetContext value={{ composerTarget: threadRef, onSend: vi.fn() }}>
+        {sized(filePreview("assets/part.gltf"))}
+      </ModelNotesTargetContext>,
+    );
+    await vi.waitFor(() => expect(mount).toHaveBeenCalledTimes(1));
+    await userEvent.click(screen.getByRole("button", { name: "Annotate" }));
+    await userEvent.click(screen.getByRole("application"));
+    await userEvent.type(screen.getByRole("textbox", { name: "Note 1" }), "Thicken this face");
+    await userEvent.keyboard("{Enter}");
+    await expect
+      .element(screen.getByRole("button", { name: "Note 1: Thicken this face" }))
+      .toBeInTheDocument();
+
+    // An unchanged .bin leaves the scene alone.
+    await act(() => state.modelFileCheck?.());
+    await vi.waitFor(() =>
+      expect(
+        state.signAsset.mock.calls.filter(([resource]) => "path" in resource).length,
+      ).toBeGreaterThanOrEqual(2),
+    );
+    expect(mount).toHaveBeenCalledTimes(1);
+
+    bin = { file: triangleBin(2), revision: "bin-2" };
+    // The first reload cannot reauthorize the file, as when the connection drops meanwhile.
+    state.mintUrl.mockRejectedValueOnce(new Error("Disconnected"));
+    await act(() => state.modelFileCheck?.());
+    await vi.waitFor(() => expect(state.mintUrl).toHaveBeenCalledTimes(2));
+    expect(mount).toHaveBeenCalledTimes(1);
+    await expect
+      .element(screen.getByRole("button", { name: "Note 1: Thicken this face" }))
+      .toBeInTheDocument();
+
+    // A later check still sees the changed .bin and retries the reload.
+    await act(() => state.modelFileCheck?.());
+    await vi.waitFor(() => expect(mount).toHaveBeenCalledTimes(2));
+    await expect
+      .element(screen.getByRole("button", { name: "Stale note 1: Thicken this face" }))
+      .toBeInTheDocument();
+  });
 });

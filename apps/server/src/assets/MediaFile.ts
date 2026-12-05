@@ -48,6 +48,22 @@ const realpathLikeFileSystem = (filePath: string) =>
 export const realPathWithoutNativeResolver = (filePath: string) =>
   Effect.promise(() => realpathLikeFileSystem(filePath).catch(() => null));
 
+/**
+ * A directory's device and inode, read only while `directoryPath` is its canonical path: null when
+ * the directory or any ancestor is now a link, or nothing is there.
+ */
+export const canonicalDirectoryIdentity = (directoryPath: string) =>
+  Effect.promise(async () => {
+    try {
+      const info = await NodeFSP.lstat(directoryPath, { bigint: true });
+      if (!info.isDirectory() || info.ino === 0n) return null;
+      if ((await realpathLikeFileSystem(directoryPath)) !== directoryPath) return null;
+      return { device: info.dev.toString(), inode: info.ino.toString() };
+    } catch {
+      return null;
+    }
+  });
+
 export const openMediaFile = Effect.fn("openMediaFile")(function* (
   filePath: string,
   identity?: { readonly device: string; readonly inode: string },

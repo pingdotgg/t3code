@@ -78,6 +78,8 @@ import {
   useCompactComposerEditor,
 } from "../../components/ComposerSurface";
 import { fileRoutePathSegments } from "../files/filePath";
+import { ModelNotesCard } from "../files/ModelNotesCard";
+import { draftModelAnnotations, registerComposerSender } from "../files/modelNotes";
 import {
   ComposerActionButton,
   ComposerInlineControl,
@@ -334,8 +336,14 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     AuthOrchestrationOperateScope,
   );
   const uploadStates = useAtomValue(composerAttachmentUploadsAtom);
+  const modelAnnotations = draftModelAnnotations({
+    attachments: draftAttachments,
+    context: draftContext,
+  });
+  // A model capture shows in its own card with the notes.
+  const modelCaptureIds = new Set(modelAnnotations.map(({ screenshot }) => screenshot?.id));
   const stripAttachments = composerStripAttachments(
-    draftAttachments,
+    draftAttachments.filter((attachment) => !modelCaptureIds.has(attachment.id)),
     (attachment) => uploadStates[composerAttachmentUploadKey(props.environmentId, attachment.id)],
   );
   const attachmentsUploading =
@@ -627,6 +635,13 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     onSubmit: (followUp) => void handleSend(followUp),
   });
 
+  const sendFromModelViewer = useEffectEvent(() => void handleSend());
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a 3D viewer on another screen sends this draft through the composer that owns it
+  useEffect(
+    () => registerComposerSender(composerDraftKey, sendFromModelViewer, canSend),
+    [composerDraftKey, canSend],
+  );
+
   const lockedProviderInstanceId = props.canSwitchProvider
     ? undefined
     : currentModelSelection.instanceId;
@@ -837,6 +852,21 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
             error={voiceInput.state.phase === "error" ? voiceInput.state.error : null}
             onDismiss={voiceInput.cancel}
           />
+          {modelAnnotations.map(({ record, screenshot }) => (
+            <Animated.View
+              key={record.contextId}
+              className="px-[14px] pb-2 pt-2"
+              entering={COMPOSER_ATTACHMENT_ENTERING}
+              exiting={FadeOut.duration(120)}
+            >
+              <ModelNotesCard
+                draftKey={composerDraftKey}
+                record={record}
+                screenshot={screenshot}
+                disabled={isSubmissionLocked}
+              />
+            </Animated.View>
+          ))}
           {isExpanded ? editingAttachments : null}
           {attachmentBlockReason !== null ? (
             <View className="flex-row items-center gap-1.5 px-4 py-1.5">
@@ -908,6 +938,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                       navigation.navigate("NewTaskFile", {
                         environmentId: String(props.environmentId),
                         cwd: props.projectCwd ?? undefined,
+                        draftKey: composerDraftKey,
                         path: fileRoutePathSegments(path),
                       });
                     } else {

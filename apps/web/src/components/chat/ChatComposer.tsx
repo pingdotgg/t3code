@@ -238,6 +238,9 @@ import {
 } from "./ComposerAttachmentStrip";
 import { CollapsedComposerStopAction, ComposerPrimaryActions } from "./ComposerPrimaryActions";
 import { ComposerFooterPrimaryActions } from "./ComposerFooterControls";
+import { modelAnnotationTarget } from "@t3tools/client-runtime/model-preview/annotations";
+import { ComposerModelNotes } from "./ComposerModelNotes";
+import { removeModelAnnotation } from "../files/modelNotes";
 import { ComposerPendingUserInputPanel } from "./ComposerPendingUserInputPanel";
 import { resolveComposerMenuActiveItemId } from "./composerMenuHighlight";
 import { buildPullRequestReferenceContext } from "../pullRequest/pullRequestDetail.logic";
@@ -856,6 +859,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       if (queuedFile && isQueuedFileAttachment(queuedFile)) onFileOpen(queuedFile);
     },
     openMention: (path: string) => useRightPanelStore.getState().openFile(routeThreadRef, path),
+    removePreviewAnnotation: (annotationId: string) =>
+      removeModelAnnotation(composerDraftTarget, annotationId),
     expandVideo: (fileId: string) => {
       const file = composerFiles.find((candidate) => candidate.id === fileId);
       if (file && isVideoAttachment(file)) {
@@ -1187,12 +1192,14 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const hasMultilinePrompt = prompt.includes("\n") || hasWrappedPrompt;
   // A pending question stays expanded: its card moves into the banner dock,
   // so collapsing would leave the surface empty and squashed beneath it.
+  // A 3D view's numbered notes are edited in the composer, so they stay on screen.
   const isComposerCollapsedMobile =
     isMobileViewport &&
     !forceExpandedOnMobile &&
     !isComposerFocused &&
     !hasMultilinePrompt &&
-    pendingUserInputs.length === 0;
+    pendingUserInputs.length === 0 &&
+    !composerPreviewAnnotations.some((annotation) => modelAnnotationTarget(annotation.pageUrl));
 
   const composerEditorRef = useRef<ComposerPromptEditorHandle>(null);
   const pasteAsTextShortcutUntilRef = useRef(0);
@@ -4330,6 +4337,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                 ) : null}
               </div>
             </div>
+
+            {isComposerCollapsedMobile ? null : (
+              <ComposerModelNotes
+                target={composerDraftTarget}
+                annotations={composerPreviewAnnotations}
+              />
+            )}
 
             <ComposerPromptLengthValidation
               message={providerInputSubmissionError ?? composerSubmissionError}

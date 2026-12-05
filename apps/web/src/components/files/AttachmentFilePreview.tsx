@@ -8,9 +8,11 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Cause from "effect/Cause";
 import {
   filePreviewKind,
+  modelPreviewKind,
   officePreviewKind,
   FILE_TEXT_PREVIEW_MAX_BYTES,
 } from "@t3tools/shared/filePreview";
+import type { ModelSummary } from "@t3tools/client-runtime/model-preview/load";
 import {
   ChevronRightIcon,
   DownloadIcon,
@@ -45,6 +47,7 @@ import { cn } from "~/lib/utils";
 import type { AttachPreviewFile } from "../media/mediaContent";
 import { localFileUrl } from "./archiveImageUrl";
 import { BinaryFilePreview } from "./BinaryFilePreview";
+import { modelStatsLabel } from "./modelStats";
 import { PreviewImage } from "./PreviewImage";
 import { AudioPreview, browserCanPlayAudio } from "./AudioPreview";
 import { BrowserDocumentFrame } from "./BrowserDocumentFrame";
@@ -55,6 +58,7 @@ import {
   FileSurfaceFailure,
   FileSurfaceLoading,
   FileSurfaceNotice,
+  FileSurfaceUnavailable,
   selectRenderedContentOnSelectAll,
 } from "./fileSurfaceChrome";
 
@@ -73,6 +77,8 @@ const MermaidFilePreview = lazy(() =>
 );
 
 const SourcePreview = lazy(() => import("./ReadOnlySourcePreview"));
+
+const ModelViewer = lazy(() => import("./ModelViewer"));
 
 const STALE_URL_MS = 5 * 60_000;
 
@@ -121,6 +127,19 @@ export function AttachmentFilePreview(props: {
   /** Shows the source only, for a host that owns the rendered view and its toggle. */
   sourceOnly?: boolean;
   threadRef?: ScopedThreadRef;
+  /**
+   * Names the bytes behind `asset` for a preview that stays mounted while its file changes:
+   * a new value re-signs the file and reloads it in place.
+   */
+  contentRevision?: string;
+  /** A workspace 3D model's path and how to address its companion files beside it. */
+  modelWorkspace?: {
+    readonly path: string;
+    readonly resource: (path: string) => AssetResource;
+    readonly onCompanionRevisions?: (revisions: ReadonlyMap<string, string>) => void;
+    /** A new content revision could not be signed or loaded; the shown scene stays. */
+    readonly onReloadFailed?: () => void;
+  };
   origin?: string;
   onAttachFile?: AttachPreviewFile | undefined;
   onRemove?: () => void;
@@ -134,6 +153,8 @@ export function AttachmentFilePreview(props: {
   const embedded = props.actionsTarget !== undefined;
   const kind = filePreviewKind(props);
   const officeKind = officePreviewKind(props);
+  const modelKind = kind === "model" ? modelPreviewKind(props) : null;
+  const [modelSummary, setModelSummary] = useState<ModelSummary | null>(null);
   const delimiter = filePreviewDelimiter(props);
   const renderedMode = props.sourceOnly
     ? null
@@ -256,6 +277,31 @@ export function AttachmentFilePreview(props: {
     };
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- Retry must reauthorize the remote file.
   }, [props.file, refresh, revision]);
+  const [shownContent, setShownContent] = useState(props.contentRevision);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- re-signs a changed file without clearing the shown URL, so the open preview swaps content in place
+  useEffect(() => {
+    if (props.file || props.contentRevision === shownContent) return;
+    let cancelled = false;
+    const next = props.contentRevision;
+    void refresh()
+      .then((target) => {
+        if (cancelled) return;
+        if (!target) {
+          props.modelWorkspace?.onReloadFailed?.();
+          return;
+        }
+        authorizedAt.current = Date.now();
+        setRemoteUrl(target);
+        setShownContent(next);
+      })
+      .catch(() => {
+        if (!cancelled) props.modelWorkspace?.onReloadFailed?.();
+      });
+    return () => {
+      cancelled = true;
+    };
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- Only a new content revision re-signs; the first URL comes from the effect above.
+  }, [props.contentRevision]);
   const url = props.file ? (localUrl?.file === props.file ? localUrl.url : null) : remoteUrl;
   const streamsText =
     kind === "text" &&
@@ -350,7 +396,12 @@ export function AttachmentFilePreview(props: {
   const extension =
     dotIndex > 0 && dotIndex < basename.length - 1 ? basename.slice(dotIndex + 1) : null;
 
-  const body = failure ? (
+  // Blender runs in a thread's workspace, so a `.blend` outside one has nothing to export it.
+  const body = /\.blend$/i.test(basename) ? (
+    <FileSurfaceUnavailable
+      message={gt`Blender previews need the .blend in a workspace. Save it in a project's folder and open it from Workspace Files.`}
+    />
+  ) : failure ? (
     <FileSurfaceFailure
       message={failure}
       onRetry={() => {
@@ -404,6 +455,21 @@ export function AttachmentFilePreview(props: {
       kind={kind}
       onRetry={() => setRevision((value) => value + 1)}
     />
+  ) : modelKind ? (
+    <Suspense fallback={<FileSurfaceLoading />}>
+      <ModelViewer
+        key={revision}
+        src={url}
+        contentRevision={shownContent}
+        attachmentKey={attachmentId ?? (props.file ? blobKey(props.file) : props.name)}
+        name={props.name}
+        format={modelKind}
+        environmentId={props.asset?.environmentId ?? null}
+        workspace={props.modelWorkspace ?? null}
+        onSummary={setModelSummary}
+        onRetry={() => setRevision((value) => value + 1)}
+      />
+    </Suspense>
   ) : kind === "font" ? (
     <Suspense fallback={<FileSurfaceLoading />}>
       <FontFilePreview src={url} name={props.name} />
@@ -506,6 +572,11 @@ export function AttachmentFilePreview(props: {
         >
           <WrapTextIcon className="size-3.5" />
         </FileSurfaceAction>
+      ) : null}
+      {modelSummary ? (
+        <span className="ml-2 min-w-0 truncate px-1 text-xs text-muted-foreground">
+          {modelStatsLabel(modelSummary, gt, locale)}
+        </span>
       ) : null}
       {renderedMode ? (
         <FileSurfaceAction

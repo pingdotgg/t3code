@@ -300,6 +300,27 @@ export function normalizeMarkdownLinkDestination(value: string): string {
   return trimmed.startsWith("<") && trimmed.endsWith(">") ? trimmed.slice(1, -1) : trimmed;
 }
 
+function encodeMarkdownLinkDestination(path: string): string {
+  return encodeURI(path)
+    .replaceAll("(", "%28")
+    .replaceAll(")", "%29")
+    .replaceAll("&", "%26")
+    .replaceAll("#", "%23")
+    .replaceAll("?", "%3F")
+    .replaceAll("\\", "%5C");
+}
+
+// `parseMarkdownFileLink` reads this back as `path` even with a `#fragment` appended; `./` guards
+// names it would reject or read as a URI scheme.
+export function markdownFileLinkDestination(path: string): string {
+  const destination = encodeMarkdownLinkDestination(path);
+  const needsDotSlash =
+    path.length > 0 &&
+    !/^(?:[a-z]:[\\/]|[\\/])/i.test(path) &&
+    (/^[a-z][a-z\d+.-]*:/i.test(path) || !parseMarkdownFileLink(destination));
+  return needsDotSlash ? `./${destination}` : destination;
+}
+
 export function splitMarkdownLinkSearchAndHash(value: string): {
   readonly path: string;
   readonly hash: string;
