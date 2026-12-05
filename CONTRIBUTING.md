@@ -5,9 +5,14 @@ r-fallingstar です。このページはこのフォークでの開発の進め
 報告や貢献をする場合は、上流の
 [CONTRIBUTING.md](https://github.com/pingdotgg/t3code/blob/main/CONTRIBUTING.md) に従ってください。
 
+## 外部からの PR
+
+このフォークは外部からの PR を想定していません。運用やレビューで外部 PR を考慮する必要はありません。
+
 ## 不具合と課題
 
-このフォークの不具合や開発課題は [Issues](https://github.com/YmSaki/t3codeJP/issues) で扱います。
+このフォークの不具合、要望、開発課題は [Issues](https://github.com/YmSaki/t3codeJP/issues) で扱います。
+バグ報告、要望、ドキュメント、質問のテンプレートから選んで作成してください。
 
 メンテナが Issue を作るときは、利用者への影響と緊急度から `priority:*` ラベルを1つ、検証までの作業量
 から `size:*` ラベルを1つ選んで付けます。
