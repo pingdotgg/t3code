@@ -51,7 +51,12 @@ interface Subscriber {
 export type CommandOutputTarget = OrchestrationV2SubscribeCommandOutputInput;
 
 export interface CommandOutputHubShape {
-  readonly append: (input: CommandOutputTarget & { readonly chunk: string }) => Effect.Effect<void>;
+  readonly append: (
+    input: CommandOutputTarget & {
+      readonly chunk: string;
+      readonly replace?: true | undefined;
+    },
+  ) => Effect.Effect<void>;
   /** Retains the tail briefly for settlements without output; otherwise rows use persisted output. */
   readonly finish: (input: CommandOutputTarget) => Effect.Effect<void>;
   readonly subscribe: (
@@ -112,11 +117,14 @@ export const make = Effect.gen(function* () {
   const finished = new Map<string, TerminalOutputState>();
   const subscribers = new Map<string, Set<Subscriber>>();
 
-  const wakeAll = (key: string, chunk: string) =>
+  const wakeAll = (key: string, chunk: string, replace: boolean) =>
     Effect.forEach(
       subscribers.get(key) ?? [],
       (subscriber) => {
-        if (!subscriber.needsReplace) {
+        if (replace) {
+          subscriber.needsReplace = true;
+          subscriber.pendingAppend = "";
+        } else if (!subscriber.needsReplace) {
           subscriber.pendingAppend += chunk;
           if (subscriber.pendingAppend.length > COMMAND_OUTPUT_MAX_APPEND_CHARS) {
             subscriber.needsReplace = true;
@@ -129,11 +137,17 @@ export const make = Effect.gen(function* () {
       { discard: true },
     );
 
-  const append: CommandOutputHubShape["append"] = ({ chunk, ...target }) =>
+  const append: CommandOutputHubShape["append"] = ({ chunk, replace = false, ...target }) =>
     Effect.suspend(() => {
-      if (chunk.length === 0) return Effect.void;
+      if (chunk.length === 0 && !replace) return Effect.void;
       const key = commandKey(target);
-      const tail = appendTerminalOutput(tails.get(key) ?? EMPTY_TERMINAL_OUTPUT, chunk);
+      const current = tails.get(key) ?? finished.get(key) ?? EMPTY_TERMINAL_OUTPUT;
+      const previous = replace ? EMPTY_TERMINAL_OUTPUT : current;
+      const tail = appendTerminalOutput(previous, chunk);
+      if (finished.has(key)) {
+        setBounded(finished, key, tail, MAX_FINISHED_COMMANDS);
+        return wakeAll(key, chunk, replace);
+      }
       setBounded(tails, key, tail, MAX_LIVE_COMMANDS, (oldest) => {
         // Eviction invalidates viewers' state; resync on their next frame.
         for (const subscriber of subscribers.get(oldest) ?? []) {
@@ -141,7 +155,7 @@ export const make = Effect.gen(function* () {
           subscriber.pendingAppend = "";
         }
       });
-      return wakeAll(key, chunk);
+      return wakeAll(key, chunk, replace);
     });
 
   const finish: CommandOutputHubShape["finish"] = (target) =>

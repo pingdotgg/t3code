@@ -2779,38 +2779,50 @@ effectIt.effect("fails the run without a retry when the provider needs sign-in",
   }),
 );
 
-effectIt.effect("fails the run instead of replacing a native thread another client holds", () =>
-  Effect.gen(function* () {
-    const detail = "This conversation is open in another Codex client.";
-    const harness = makeLocalCommandHarness({
-      text: "Continue",
-      resumeFailure: new ProviderAdapter.ProviderAdapterThreadInUseError({
-        driver: ProviderDriverKind.make("codex"),
-        providerThreadId: ProviderThreadId.make("new-provider-thread"),
-        detail,
-        cause: new Error("thread native-resume-thread already has an active writer"),
-      }),
-    });
+effectIt.effect.each(["busy", "unconfirmed"] as const)(
+  "keeps the existing native thread when the resume is %s",
+  (resume) =>
+    Effect.gen(function* () {
+      const detail = "This conversation is open in another Codex client.";
+      const harness = makeLocalCommandHarness({
+        text: "Continue",
+        resumeFailure:
+          resume === "busy"
+            ? new ProviderAdapter.ProviderAdapterThreadInUseError({
+                driver: ProviderDriverKind.make("codex"),
+                providerThreadId: ProviderThreadId.make("new-provider-thread"),
+                detail,
+                cause: new Error("thread native-resume-thread already has an active writer"),
+              })
+            : new ProviderAdapter.ProviderAdapterProtocolError({
+                driver: ProviderDriverKind.make("vibe"),
+                detail: "Vibe did not confirm the session resume.",
+                outcomeUnknown: true,
+              }),
+      });
 
-    const exit = yield* Effect.exit(harness.start);
+      const exit = yield* Effect.exit(harness.start);
 
-    expect(harness.fallbackEnsureThread).not.toHaveBeenCalled();
-    expect(exit._tag).toBe("Success");
-    expect(harness.startRootRun).not.toHaveBeenCalled();
-    const projection = harness.projection();
-    expect(projection.providerThreads.at(-1)?.nativeThreadRef?.nativeId).toBe(
-      "native-resume-thread",
-    );
-    expect(projection.contextHandoffs).toEqual([]);
-    expect(projection.runs.at(-1)).toMatchObject({ status: "failed", startedAt: null });
-    expect(projection.turnItems).toMatchObject([
-      {
-        type: "error",
-        title: "Provider turn failed to start",
-        failure: { class: "provider_error", message: detail },
-      },
-    ]);
-  }),
+      expect(harness.fallbackEnsureThread).not.toHaveBeenCalled();
+      expect(exit._tag).toBe("Success");
+      expect(harness.startRootRun).not.toHaveBeenCalled();
+      const projection = harness.projection();
+      expect(projection.providerThreads.at(-1)?.nativeThreadRef?.nativeId).toBe(
+        "native-resume-thread",
+      );
+      expect(projection.contextHandoffs).toEqual([]);
+      expect(projection.runs.at(-1)).toMatchObject({ status: "failed", startedAt: null });
+      expect(projection.turnItems).toMatchObject([
+        {
+          type: "error",
+          title: "Provider turn failed to start",
+          failure: {
+            class: "provider_error",
+            ...(resume === "busy" ? { message: detail } : {}),
+          },
+        },
+      ]);
+    }),
 );
 
 effectIt.effect.each(["not_loaded"] as const)(

@@ -49,6 +49,36 @@ function withUsageLimits(
   return usageLimits ? { ...rest, usageLimits } : rest;
 }
 
+function accountEvidence(
+  auth: Pick<ServerProvider["auth"], "email" | "workspaceId"> | undefined,
+  usageLimits: ServerProvider["usageLimits"],
+) {
+  return [
+    usageLimits?.credentialFingerprint,
+    auth?.email?.toLowerCase(),
+    auth?.workspaceId,
+  ] as const;
+}
+
+type AccountEvidence = ReturnType<typeof accountEvidence>;
+
+const accountsConflict = (previous: AccountEvidence, current: AccountEvidence) =>
+  current.some(
+    (value, index) =>
+      value !== undefined && previous[index] !== undefined && value !== previous[index],
+  );
+
+const hasNewAccountEvidence = (previous: AccountEvidence, current: AccountEvidence) =>
+  current.some((value, index) => value !== undefined && value !== previous[index]);
+
+const accountsMatch = (previous: AccountEvidence, current: AccountEvidence) => {
+  const [previousFingerprint, previousEmail, previousWorkspace] = previous;
+  const [fingerprint, email, workspace] = current;
+  return fingerprint !== undefined && previousFingerprint !== undefined
+    ? fingerprint === previousFingerprint
+    : email !== undefined && email === previousEmail && workspace === previousWorkspace;
+};
+
 // A probe cannot know the latest version, so until enrichment looks it up again, keep the last
 // answer for the same installed version. Otherwise known updates blink out on every recheck.
 function keepKnownLatestVersion(previous: ServerProvider, probed: ServerProvider): ServerProvider {
@@ -319,7 +349,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
     }
 
     // A probe without usage must not erase a report published while its I/O was in flight.
-    const usageBeforeProbe = (yield* Ref.get(snapshotStateRef)).snapshot.usageLimits;
+    const { snapshot: beforeProbe } = yield* Ref.get(snapshotStateRef);
     const probedSnapshot = yield* input.checkProvider.pipe(
       Effect.provideService(DeferringFailedCheck, options?.deferFailure === true),
     );
@@ -347,36 +377,55 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
             : state.enrichmentGeneration;
           // Failed reads retain limits only for the same account and original workspace.
           const previous = state.snapshot.auth;
-          const differs = (a: string | undefined, b: string | undefined) =>
-            a !== undefined && b !== undefined && a !== b;
+          const publishedUsage = state.snapshot.usageLimits;
+          const probedUsage = probedSnapshot.usageLimits;
+          const currentAccount = accountEvidence(previous, publishedUsage);
+          const probedAccount = accountEvidence(probedSnapshot.auth, probedUsage);
+          const sameAccount = accountsMatch(currentAccount, probedAccount);
           const switchedAccount =
-            differs(probedSnapshot.auth.email?.toLowerCase(), previous.email?.toLowerCase()) ||
+            accountsConflict(currentAccount, probedAccount) ||
             (probedSnapshot.auth.workspaceId !== undefined &&
               probedSnapshot.auth.workspaceId !== previous.workspaceId);
-          const usageLimits = switchedAccount
-            ? probedSnapshot.usageLimits
-            : probedSnapshot.usageLimits === undefined &&
-                state.snapshot.usageLimits !== usageBeforeProbe
-              ? state.snapshot.usageLimits
-              : resolveUsageLimitsAfterProbe({
-                  published: state.snapshot.usageLimits,
-                  probed: probedSnapshot.usageLimits,
-                });
-          const workspaceId =
-            usageLimits === probedSnapshot.usageLimits
-              ? undefined
-              : state.snapshot.auth.workspaceId;
+          const concurrentUsage = publishedUsage !== beforeProbe.usageLimits;
+          const staleAccountProbe =
+            (switchedAccount || !sameAccount) &&
+            hasNewAccountEvidence(
+              accountEvidence(beforeProbe.auth, beforeProbe.usageLimits),
+              currentAccount,
+            ) &&
+            publishedUsage !== undefined &&
+            (probedUsage === undefined ||
+              Date.parse(publishedUsage.checkedAt) >= Date.parse(probedUsage.checkedAt));
+          const keepConcurrentUsage =
+            staleAccountProbe ||
+            (!switchedAccount &&
+              concurrentUsage &&
+              probedSnapshot.auth.status !== "unauthenticated" &&
+              (probedUsage === undefined ||
+                (sameAccount && probedUsage.unavailable?.reason === "unsupported")));
+          const usageLimits = keepConcurrentUsage
+            ? publishedUsage
+            : resolveUsageLimitsAfterProbe({
+                published: publishedUsage,
+                probed: probedUsage,
+                accountChanged: switchedAccount,
+              });
+          const workspaceId = usageLimits === probedUsage ? undefined : previous.workspaceId;
           const usageAuthLabel =
-            !switchedAccount && usageLimits?.checkedAt === state.snapshot.usageLimits?.checkedAt
+            staleAccountProbe ||
+            (!switchedAccount &&
+              (probedUsage?.unavailable?.reason !== "unsupported" || sameAccount) &&
+              usageLimits?.checkedAt === publishedUsage?.checkedAt)
               ? state.usageAuthLabel
               : undefined;
-          const labeledProbe =
-            usageAuthLabel === undefined
-              ? probedSnapshot
-              : {
-                  ...probedSnapshot,
-                  auth: { ...probedSnapshot.auth, label: usageAuthLabel ?? undefined },
-                };
+          const probeAuth = staleAccountProbe ? previous : probedSnapshot.auth;
+          const labeledProbe = {
+            ...probedSnapshot,
+            auth:
+              usageAuthLabel === undefined
+                ? probeAuth
+                : { ...probeAuth, label: usageAuthLabel ?? undefined },
+          };
           const usageSnapshot = withUsageLimits(
             workspaceId && !probedSnapshot.auth.workspaceId
               ? { ...labeledProbe, auth: { ...labeledProbe.auth, workspaceId } }
@@ -425,20 +474,19 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
   const applyUsageLimits: ManagedServerProvider["applyUsageLimits"] = Effect.fnUntraced(
     function* (update) {
       const snapshotToPublish = yield* Ref.modify(snapshotStateRef, (state) => {
+        const previous = state.snapshot.usageLimits;
+        // Runtime ticks have no account identity. Only identified probes update verified windows.
+        if (previous?.credentialFingerprint !== undefined) return [null, state] as const;
         const complete = update.complete && update.windows.length > 0;
         const usageLimits = complete
           ? makeUsageLimits(update)
-          : applyUsageLimitsUpdate({
-              previous: state.snapshot.usageLimits,
-              update,
-              checkedAt: update.checkedAt,
-            });
+          : applyUsageLimitsUpdate({ previous, update, checkedAt: update.checkedAt });
         const { auth } = state.snapshot;
         const label = update.windows.length > 0 ? update.authLabel : undefined;
         const relabel =
           (label !== undefined || (complete && state.usageAuthLabel !== undefined)) &&
           label !== auth.label;
-        if (usageLimits === state.snapshot.usageLimits && !relabel) {
+        if (usageLimits === previous && !relabel) {
           return [null, state] as const;
         }
         const snapshot = withUsageLimits(
@@ -516,31 +564,53 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
       if (!state.snapshot.enabled || state.snapshot.auth.status === "unauthenticated") {
         return [null, state] as const;
       }
-      const differs = (a: string | undefined, b: string | undefined) =>
-        a !== undefined && b !== undefined && a !== b;
-      const concurrentSwitch =
-        differs(state.snapshot.auth.email?.toLowerCase(), before.auth.email?.toLowerCase()) ||
-        differs(state.snapshot.auth.workspaceId, before.auth.workspaceId);
-      if (concurrentSwitch) return [null, state] as const;
-      const probedSwitched =
-        probedAuth !== undefined &&
-        (differs(probedAuth.email?.toLowerCase(), state.snapshot.auth.email?.toLowerCase()) ||
-          differs(probedAuth.workspaceId, state.snapshot.auth.workspaceId));
-      const usageLimits = probedSwitched
-        ? probed
-        : resolveUsageLimitsAfterProbe({
-            published: state.snapshot.usageLimits,
-            probed,
-          });
+      const beforeAccount = accountEvidence(before.auth, before.usageLimits);
+      const currentAccount = accountEvidence(state.snapshot.auth, state.snapshot.usageLimits);
+      const probedAccount = accountEvidence(probedAuth, probed);
+      const probedSwitched = accountsConflict(currentAccount, probedAccount);
+      const matchesCurrentAccount = !probedSwitched && accountsMatch(currentAccount, probedAccount);
+      const [currentFingerprint] = currentAccount;
+      const [probedFingerprint] = probedAccount;
+      const publishedAt = state.snapshot.usageLimits?.checkedAt ?? state.snapshot.checkedAt;
+      const accountAdvanced = hasNewAccountEvidence(beforeAccount, currentAccount);
+      const clearsAllowance =
+        probed.windows.length === 0 &&
+        (probed.unavailable?.reason === "unsupported" || probed.needsUsageAccess === true);
+      if (
+        (accountsConflict(beforeAccount, currentAccount) && !matchesCurrentAccount) ||
+        (clearsAllowance &&
+          matchesCurrentAccount &&
+          Date.parse(probed.checkedAt) < Date.parse(publishedAt)) ||
+        (probedSwitched &&
+          accountAdvanced &&
+          Date.parse(probed.checkedAt) <= Date.parse(publishedAt)) ||
+        (currentFingerprint !== undefined &&
+          probedFingerprint === undefined &&
+          !matchesCurrentAccount &&
+          !probedSwitched &&
+          (!clearsAllowance || accountAdvanced))
+      ) {
+        return [null, state] as const;
+      }
+      const usageLimits = resolveUsageLimitsAfterProbe({
+        published: state.snapshot.usageLimits,
+        accountChanged: probedSwitched,
+        probed:
+          matchesCurrentAccount &&
+          currentFingerprint !== undefined &&
+          probedFingerprint === undefined
+            ? { ...probed, credentialFingerprint: currentFingerprint }
+            : probed,
+      });
       const baseAuth = state.snapshot.auth;
       let nextAuth = baseAuth;
-      if (probedSwitched && probedAuth) {
+      if (probedSwitched) {
         const { email: _e, workspaceId: _w, label: _l, ...restAuth } = baseAuth;
         nextAuth = {
           ...restAuth,
-          ...(probedAuth.email ? { email: probedAuth.email } : {}),
-          ...(probedAuth.workspaceId ? { workspaceId: probedAuth.workspaceId } : {}),
-          ...(probedAuth.label ? { label: probedAuth.label } : {}),
+          ...(probedAuth?.email ? { email: probedAuth.email } : {}),
+          ...(probedAuth?.workspaceId ? { workspaceId: probedAuth.workspaceId } : {}),
+          ...(probedAuth?.label ? { label: probedAuth.label } : {}),
         };
       } else if (probedAuth) {
         const email = baseAuth.email ?? probedAuth.email;

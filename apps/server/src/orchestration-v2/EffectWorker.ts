@@ -46,6 +46,9 @@ export class OrchestrationEffectExecutionError extends Schema.TaggedError<Orches
 ) {}
 
 const isOrchestrationEffectExecutionError = Schema.is(OrchestrationEffectExecutionError);
+const isSteerBookkeeping = (effect: EffectOutbox.OrchestrationEffectV2) =>
+  effect.request.type === "provider-turn.steer" &&
+  effect.lastError === EffectOutbox.UNCONFIRMED_STEER_DELIVERY;
 
 /**
  * Do not apply this to `provider-turn.restart`: that compound effect also runs
@@ -365,6 +368,23 @@ export const layerExecutor: Layer.Layer<
               );
           }
           case "provider-turn.steer":
+            if (isSteerBookkeeping(effect)) {
+              return providerTurnControl
+                .recordUnconfirmedSteer({
+                  threadId: effect.threadId,
+                  ...effect.request,
+                })
+                .pipe(
+                  Effect.mapError(
+                    (cause) =>
+                      new OrchestrationEffectExecutionError({
+                        effectId: effect.id,
+                        effectType: effect.request.type,
+                        cause,
+                      }),
+                  ),
+                );
+            }
             return providerTurnControl
               .steer({
                 threadId: effect.threadId,
@@ -400,6 +420,7 @@ export const layerExecutor: Layer.Layer<
                   Effect.gen(function* () {
                     if (
                       !isProviderTurnControlError(error) ||
+                      error.outcomeUnknown ||
                       (!error.turnCompleted && !error.steerDeclined) ||
                       effect.request.type !== "provider-turn.steer"
                     ) {
@@ -994,9 +1015,18 @@ export const layerWithOptions = (
           if (Exit.isSuccess(exit) && exit.value === "cancelled") {
             return true;
           }
+          const steerBookkeeping = isSteerBookkeeping(effect);
           if (Exit.isSuccess(exit)) {
             return yield* Effect.gen(function* () {
-              const completed = yield* outbox.succeed({ effectId: effect.id, workerId });
+              const completed = yield* steerBookkeeping
+                ? retryWhileLocked(
+                    outbox.fail({
+                      effectId: effect.id,
+                      workerId,
+                      error: EffectOutbox.UNCONFIRMED_STEER_DELIVERY,
+                    }),
+                  )
+                : outbox.succeed({ effectId: effect.id, workerId });
               if (!completed) {
                 if (yield* wasCancelled(effect.id)) return true;
                 return yield* new OrchestrationEffectWorkerError({
@@ -1006,11 +1036,23 @@ export const layerWithOptions = (
                 });
               }
               return true;
-            }).pipe(Effect.onError((cause) => recoverPostSuccessSettlement(effect, cause)));
+            }).pipe(
+              Effect.onError((cause) =>
+                steerBookkeeping ? Effect.void : recoverPostSuccessSettlement(effect, cause),
+              ),
+            );
           }
 
           const error = Cause.pretty(exit.cause);
           const nonRetryable = isNonRetryableProviderTurnControlFailure(effect.request.type, error);
+          const uncertainSteer =
+            effect.request.type === "provider-turn.steer" &&
+            Cause.findErrorOption(exit.cause).pipe(
+              Option.exists(
+                ({ cause }) => isProviderTurnControlError(cause) && cause.outcomeUnknown === true,
+              ),
+            );
+          const retryDelayMs = Math.min(30_000, 100 * 2 ** Math.max(0, effect.attemptCount - 1));
           yield* Effect.logWarning("Orchestration effect execution failed", {
             effectId: effect.id,
             effectType: effect.request.type,
@@ -1018,23 +1060,33 @@ export const layerWithOptions = (
             nonRetryable,
             error,
           });
-          const updated = nonRetryable
-            ? yield* outbox
-                .succeed({ effectId: effect.id, workerId })
-                .pipe(Effect.onError((cause) => terminalizeClaim(effect, cause)))
-            : effect.attemptCount >= maxAttempts &&
-                (!ownsStartingRun(effect.request) || cannotSettleRun(exit.cause))
-              ? yield* outbox
-                  .fail({ effectId: effect.id, workerId, error })
-                  .pipe(Effect.onError((cause) => terminalizeClaim(effect, cause)))
-              : yield* outbox
-                  .retry({
+          const updated =
+            uncertainSteer || steerBookkeeping
+              ? yield* retryWhileLocked(
+                  outbox.retry({
                     effectId: effect.id,
                     workerId,
-                    error,
-                    delayMs: Math.min(30_000, 100 * 2 ** Math.max(0, effect.attemptCount - 1)),
-                  })
-                  .pipe(Effect.onError((cause) => requeueClaim(effect, cause)));
+                    error: EffectOutbox.UNCONFIRMED_STEER_DELIVERY,
+                    delayMs: uncertainSteer ? 0 : retryDelayMs,
+                  }),
+                )
+              : nonRetryable
+                ? yield* outbox
+                    .succeed({ effectId: effect.id, workerId })
+                    .pipe(Effect.onError((cause) => terminalizeClaim(effect, cause)))
+                : effect.attemptCount >= maxAttempts &&
+                    (!ownsStartingRun(effect.request) || cannotSettleRun(exit.cause))
+                  ? yield* outbox
+                      .fail({ effectId: effect.id, workerId, error })
+                      .pipe(Effect.onError((cause) => terminalizeClaim(effect, cause)))
+                  : yield* outbox
+                      .retry({
+                        effectId: effect.id,
+                        workerId,
+                        error,
+                        delayMs: retryDelayMs,
+                      })
+                      .pipe(Effect.onError((cause) => requeueClaim(effect, cause)));
           if (!updated) {
             if (yield* wasCancelled(effect.id)) return true;
             return yield* new OrchestrationEffectWorkerError({

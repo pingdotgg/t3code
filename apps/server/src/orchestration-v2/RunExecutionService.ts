@@ -617,6 +617,21 @@ export class RunExecutionStartError extends Schema.TaggedError<RunExecutionStart
 
 const isProviderEventStreamError = Schema.is(ProviderAdapter.ProviderAdapterEventStreamError);
 
+function providerStartUncertainty(cause: unknown) {
+  return ProviderAdapter.isProviderRequestOutcomeUnknown(cause)
+    ? {
+        message: "The provider did not confirm the turn start. It may have received your message.",
+        retryable: false,
+      }
+    : undefined;
+}
+
+const runFinalizationRetrySchedule = Schedule.exponential("1 second").pipe(
+  Schedule.modifyDelay(({ duration }) =>
+    Effect.succeed(Duration.min(duration, Duration.seconds(30))),
+  ),
+);
+
 export class RunExecutionIngestError extends Schema.TaggedError<RunExecutionIngestError>()(
   "RunExecutionIngestError",
   {
@@ -2235,9 +2250,11 @@ export const layer: Layer.Layer<
                       ...makeFailedTerminalEvent(
                         makeProviderFailure({
                           cause: squashed,
-                          message:
-                            knownProviderFailureMessage(squashed) ??
-                            userFacingDatabaseErrorMessage(squashed),
+                          ...(providerStartUncertainty(squashed) ?? {
+                            message:
+                              knownProviderFailureMessage(squashed) ??
+                              userFacingDatabaseErrorMessage(squashed),
+                          }),
                           class: "unknown",
                         }),
                         latestItemOrdinal + 1,
@@ -2269,13 +2286,7 @@ export const layer: Layer.Layer<
                         return yield* Effect.fail(writeCause);
                       }),
                     ),
-                    Effect.retry({
-                      schedule: Schedule.exponential("1 second").pipe(
-                        Schedule.modifyDelay(({ duration }) =>
-                          Effect.succeed(Duration.min(duration, Duration.seconds(30))),
-                        ),
-                      ),
-                    }),
+                    Effect.retry({ schedule: runFinalizationRetrySchedule }),
                     // Startup may cancel the consumer and fail its own terminal
                     // write. Only service shutdown or the atomic gate ends recovery.
                     Effect.forkIn(scope),
@@ -2394,54 +2405,62 @@ export const layer: Layer.Layer<
               Effect.forkDetach,
             ),
           ),
-          Effect.catchCause((cause) =>
-            Effect.logError("orchestration V2 provider turn start failed", {
-              runId: input.run.id,
-              cause,
-            }).pipe(
-              Effect.andThen(Fiber.interrupt(providerEventFiber)),
-              Effect.andThen(Ref.get(latestProviderThread)),
-              Effect.flatMap((providerThread) =>
-                Ref.get(latestTurnItemOrdinal).pipe(
-                  Effect.flatMap((latestItemOrdinal) =>
-                    Ref.get(openRunOwnedSubagents).pipe(
-                      Effect.flatMap((openSubagents) =>
-                        writeFinalRunEvents({
-                          run: input.run,
-                          rootNode: input.rootNode,
-                          checkpointScope: input.checkpointScope,
-                          providerThread,
-                          attempt: input.attempt,
-                          writeIfRunCurrent: {
-                            activeAttemptId: input.attempt.id,
-                            expectedStatus: "running",
-                          },
-                          openRunOwnedSubagents: openSubagents,
-                          terminal: makeFailedTerminalEvent(
-                            makeProviderFailure({
-                              cause: Cause.squash(cause),
-                              class: Exit.isFailure(shouldStart) ? "unknown" : "provider_error",
-                            }),
-                            latestItemOrdinal + 1,
-                          ),
-                          failureItemPersisted: false,
-                          refreshAfterTurn,
-                        }),
-                      ),
-                    ),
+          Effect.catchCause((cause) => {
+            const failureCause = Cause.squash(cause);
+            const uncertainty = providerStartUncertainty(failureCause);
+            const settleStartFailure = Effect.gen(function* () {
+              yield* Effect.logError("orchestration V2 provider turn start failed", {
+                runId: input.run.id,
+                cause,
+              });
+              yield* Fiber.interrupt(providerEventFiber);
+              const providerThread = yield* Ref.get(latestProviderThread);
+              const latestItemOrdinal = yield* Ref.get(latestTurnItemOrdinal);
+              const openSubagents = yield* Ref.get(openRunOwnedSubagents);
+              const failedToWrite = (writeCause: unknown) =>
+                new RunExecutionStartError({
+                  commandId: input.commandId,
+                  runId: input.run.id,
+                  cause: { start: cause, write: writeCause },
+                });
+              const finalize = writeFinalRunEvents({
+                run: input.run,
+                rootNode: input.rootNode,
+                checkpointScope: input.checkpointScope,
+                providerThread,
+                attempt: input.attempt,
+                writeIfRunCurrent: { activeAttemptId: input.attempt.id, expectedStatus: "running" },
+                openRunOwnedSubagents: openSubagents,
+                terminal: makeFailedTerminalEvent(
+                  makeProviderFailure({
+                    cause: failureCause,
+                    ...uncertainty,
+                    class: Exit.isFailure(shouldStart) ? "unknown" : "provider_error",
+                  }),
+                  latestItemOrdinal + 1,
+                ),
+                failureItemPersisted: false,
+                refreshAfterTurn,
+              }).pipe(Effect.mapError(failedToWrite));
+              if (!uncertainty) return yield* finalize;
+              const attemptFinalization = finalize.pipe(
+                Effect.catchDefect((defect) => Effect.fail(failedToWrite(defect))),
+              );
+              yield* attemptFinalization.pipe(
+                Effect.catch(() =>
+                  attemptFinalization.pipe(
+                    Effect.delay("1 second"),
+                    Effect.retry({ schedule: runFinalizationRetrySchedule }),
+                    Effect.forkIn(scope),
+                    Effect.asVoid,
                   ),
                 ),
-              ),
-              Effect.mapError(
-                (writeCause) =>
-                  new RunExecutionStartError({
-                    commandId: input.commandId,
-                    runId: input.run.id,
-                    cause: { start: cause, write: writeCause },
-                  }),
-              ),
-            ),
-          ),
+              );
+            });
+            return uncertainty
+              ? settleStartFailure.pipe(Effect.forkIn(scope), Effect.flatMap(Fiber.join))
+              : settleStartFailure;
+          }),
         );
       }),
     } satisfies RunExecutionServiceV2Shape);

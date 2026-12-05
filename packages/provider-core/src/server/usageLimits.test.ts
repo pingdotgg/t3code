@@ -78,6 +78,7 @@ describe("resolveUsageLimitsAfterProbe", () => {
   it("uses read order for windows while taking metadata from the successful probe", () => {
     const live = {
       checkedAt: "2026-09-03T12:00:05.000Z",
+      credentialFingerprint: "live-account",
       windows: [
         { ...session, usedPercent: 95 },
         { ...weekly, usedPercent: 70 },
@@ -96,12 +97,22 @@ describe("resolveUsageLimitsAfterProbe", () => {
       ...probed,
       checkedAt: live.checkedAt,
       windows: live.windows,
+      credentialFingerprint: live.credentialFingerprint,
     });
 
     const sameTime = { ...probed, checkedAt: live.checkedAt };
     const newer = { ...probed, checkedAt: "2026-09-03T12:00:06.000Z" };
     expect(resolveUsageLimitsAfterProbe({ published: live, probed: sameTime })).toEqual(sameTime);
     expect(resolveUsageLimitsAfterProbe({ published: live, probed: newer })).toEqual(newer);
+    const denied = { checkedAt: live.checkedAt, needsUsageAccess: true as const, windows: [] };
+    expect(resolveUsageLimitsAfterProbe({ published: denied, probed })).toBe(denied);
+    expect(resolveUsageLimitsAfterProbe({ published: denied, probed, accountChanged: true })).toBe(
+      denied,
+    );
+    expect(resolveUsageLimitsAfterProbe({ published: denied, probed: newer })).toBe(newer);
+    const olderDenial = { ...denied, checkedAt };
+    expect(resolveUsageLimitsAfterProbe({ published: live, probed: olderDenial })).toBe(live);
+    expect(resolveUsageLimitsAfterProbe({ published: live, probed: denied })).toBe(denied);
   });
 
   it("keeps the last good windows through a failed probe but not an unsupported one", () => {

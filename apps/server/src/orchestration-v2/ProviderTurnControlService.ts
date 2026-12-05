@@ -10,7 +10,7 @@ import {
   ThreadId,
   withMessageSenderNote,
 } from "@t3tools/contracts";
-import type * as DateTime from "effect/DateTime";
+import * as DateTime from "effect/DateTime";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -18,6 +18,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
 import * as EventSink from "./EventSink.ts";
@@ -43,6 +44,7 @@ export class ProviderTurnControlError extends Schema.TaggedError<ProviderTurnCon
     providerTurnId: ProviderTurnId,
     turnCompleted: Schema.optional(Schema.Boolean),
     steerDeclined: Schema.optional(Schema.Boolean),
+    outcomeUnknown: Schema.optional(Schema.Boolean),
     /** The provider never confirmed the stop; Force stop is the way out. */
     unresponsive: Schema.optional(Schema.Boolean),
     cause: Schema.optional(Schema.Defect()),
@@ -50,6 +52,13 @@ export class ProviderTurnControlError extends Schema.TaggedError<ProviderTurnCon
 ) {}
 
 const isProviderTurnControlError = Schema.is(ProviderTurnControlError);
+
+interface SteerTarget {
+  readonly threadId: ThreadId;
+  readonly providerThreadId: ProviderThreadId;
+  readonly providerTurnId: ProviderTurnId;
+  readonly messageId: MessageId;
+}
 
 export interface ProviderTurnControlServiceV2Shape {
   readonly interrupt: (input: {
@@ -66,14 +75,15 @@ export interface ProviderTurnControlServiceV2Shape {
     void | ProviderAdapter.ProviderAdapterV2SubagentOutcome,
     ProviderTurnControlError
   >;
-  readonly steer: (input: {
-    readonly threadId: ThreadId;
-    readonly providerSessionId: ProviderSessionId;
-    readonly providerThreadId: ProviderThreadId;
-    readonly providerTurnId: ProviderTurnId;
-    readonly messageId: MessageId;
-    readonly modelSelection?: ModelSelection;
-  }) => Effect.Effect<void, ProviderTurnControlError>;
+  readonly steer: (
+    input: SteerTarget & {
+      readonly providerSessionId: ProviderSessionId;
+      readonly modelSelection?: ModelSelection;
+    },
+  ) => Effect.Effect<void, ProviderTurnControlError>;
+  readonly recordUnconfirmedSteer: (
+    input: SteerTarget,
+  ) => Effect.Effect<void, ProviderTurnControlError>;
   /** Best effort: a turn that ended or moved sessions picks the selection up when it next starts. */
   readonly applyModelSelection: (input: {
     readonly threadId: ThreadId;
@@ -121,6 +131,7 @@ export const layer: Layer.Layer<
 > = Layer.effect(
   ProviderTurnControlServiceV2,
   Effect.gen(function* () {
+    const ids = yield* IdAllocator.IdAllocatorV2;
     const eventSink = yield* EventSink.EventSinkV2;
     const projections = yield* ProjectionStore.ProjectionStoreV2;
     const sessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
@@ -314,6 +325,7 @@ export const layer: Layer.Layer<
             .interruptTurn({
               providerThread: loaded.providerThread,
               providerTurnId: loaded.providerTurn.id,
+              providerTurn: loaded.providerTurn,
               requestRuntimeRestart: true,
             })
             .pipe(
@@ -375,6 +387,7 @@ export const layer: Layer.Layer<
           yield* loaded.session.value.interruptTurn({
             providerThread: loaded.providerThread,
             providerTurnId: loaded.providerTurn.id,
+            providerTurn: loaded.providerTurn,
           });
 
           for (let remaining = 1_000; remaining > 0; remaining -= 1) {
@@ -498,6 +511,15 @@ export const layer: Layer.Layer<
               Effect.catch((cause) =>
                 Effect.gen(function* () {
                   if (isProviderTurnControlError(cause)) return yield* cause;
+                  if (cause._tag === "ProviderAdapterProtocolError" && cause.outcomeUnknown) {
+                    return yield* new ProviderTurnControlError({
+                      threadId: input.threadId,
+                      operation: "steer",
+                      providerTurnId: input.providerTurnId,
+                      outcomeUnknown: true,
+                      cause,
+                    });
+                  }
                   const current = yield* projections.getProviderControlContext(
                     input.threadId,
                     input,
@@ -528,6 +550,91 @@ export const layer: Layer.Layer<
             ),
           ),
       ),
+      recordUnconfirmedSteer: Effect.fn("ProviderTurnControlService.recordUnconfirmedSteer")(
+        function* (input) {
+          const thread = yield* projections.getThreadShell(input.threadId);
+          if (!thread || thread.deletedAt !== null) return;
+          const { message, providerThread } = yield* projections.getProviderControlContext(
+            input.threadId,
+            input,
+          );
+          const runId = message?.runId;
+          if (!message || runId == null) return;
+          const noticeId = ids.derive.runSignalTurnItem({
+            runId,
+            signal: `unconfirmed-steer:${message.id}`,
+          });
+          const steerItemId = ids.derive.userTurnItem({ messageId: message.id });
+          const [notice, steerItem] = yield* Effect.all([
+            projections.getTurnItem({ threadId: input.threadId, itemId: noticeId }),
+            projections.getTurnItem({ threadId: input.threadId, itemId: steerItemId }),
+          ]);
+          if (notice !== null) return;
+          const now = yield* DateTime.now;
+          const eventBase = {
+            type: "turn-item.updated" as const,
+            threadId: input.threadId,
+            runId,
+            providerInstanceId: providerThread?.providerInstanceId ?? thread.providerInstanceId,
+            occurredAt: now,
+          };
+          yield* eventSink.write({
+            events: [
+              ...(steerItem?.type === "user_message" &&
+              steerItem.runId === runId &&
+              steerItem.status === "pending"
+                ? [
+                    {
+                      ...eventBase,
+                      id: yield* ids.allocate.event({ threadId: input.threadId }),
+                      payload: {
+                        ...steerItem,
+                        status: "completed" as const,
+                        completedAt: now,
+                        updatedAt: now,
+                      },
+                    },
+                  ]
+                : []),
+              {
+                ...eventBase,
+                id: yield* ids.allocate.event({ threadId: input.threadId }),
+                payload: {
+                  id: noticeId,
+                  threadId: input.threadId,
+                  runId,
+                  nodeId: message.nodeId,
+                  providerThreadId: input.providerThreadId,
+                  providerTurnId: input.providerTurnId,
+                  nativeItemRef: null,
+                  parentItemId: steerItemId,
+                  ordinal: 0,
+                  type: "system_notice",
+                  status: "completed",
+                  title: "Steer delivery not confirmed",
+                  message:
+                    "The provider did not confirm receipt. It may still have received your message.",
+                  startedAt: now,
+                  completedAt: now,
+                  updatedAt: now,
+                },
+              },
+            ],
+          });
+        },
+        (effect, input) =>
+          effect.pipe(
+            Effect.mapError(
+              (cause) =>
+                new ProviderTurnControlError({
+                  threadId: input.threadId,
+                  operation: "steer",
+                  providerTurnId: input.providerTurnId,
+                  cause,
+                }),
+            ),
+          ),
+      ),
     });
   }),
-);
+).pipe(Layer.provide(IdAllocator.layer));

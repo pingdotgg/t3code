@@ -462,6 +462,8 @@ const runProbe = Effect.fn("runProbe")(function* (
   );
 });
 
+export { runProbe as runProviderMaintenanceProbe };
+
 const decodeOutdated = Schema.decodeUnknownOption(
   Schema.fromJsonString(
     Schema.Record(Schema.String, Schema.Struct({ latest: Schema.optional(Schema.String) })),

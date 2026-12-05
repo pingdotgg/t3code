@@ -34,6 +34,7 @@ import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
@@ -529,6 +530,9 @@ const nextTurnSelectionHarness = Effect.fn("nextTurnSelectionHarness")(function*
   ) => Effect.Effect<void, ProviderAdapter.ProviderAdapterV2Error> = () => Effect.void,
   extraAdapters: ReadonlyArray<ProviderAdapter.ProviderAdapterV2["Service"]> = [],
   needsOwnTurn?: ProviderAdapter.ProviderAdapterV2["Service"]["needsOwnTurn"],
+  databaseLayer?: NonNullable<
+    Parameters<typeof ProviderReplayHarness.layerWithRegistry>[2]
+  >["databaseLayer"],
 ) {
   const driver = ProviderDriverKind.make(nativeGoals === undefined ? "codex" : "opencode");
   const cwd = yield* checkpointWorkspace(name);
@@ -667,7 +671,10 @@ const nextTurnSelectionHarness = Effect.fn("nextTurnSelectionHarness")(function*
   const layer = ProviderReplayHarness.layerWithRegistry(
     { name },
     ProviderAdapterRegistry.layerFromAdapters([adapter, ...extraAdapters]),
-    { runEffectWorker: false },
+    {
+      runEffectWorker: false,
+      ...(databaseLayer === undefined ? {} : { databaseLayer }),
+    },
   );
   const startFirstTurn = Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -1525,6 +1532,8 @@ it.effect.each(["complete", "stop-before-end"] as const)(
 
 const declinedSteerTimings = [
   "complete",
+  "unconfirmed",
+  "unconfirmed write fails",
   "stop-before-decline",
   "stop-after-decline",
   "queued-model",
@@ -1532,11 +1541,17 @@ const declinedSteerTimings = [
 ] as const;
 
 it.effect.each(declinedSteerTimings)(
-  "persists a declined steer without blocking the worker: %s",
+  "settles a declined or unconfirmed steer without blocking the worker: %s",
   (timing) =>
     Effect.gen(function* () {
       let beforeDecline: Effect.Effect<void> = Effect.void;
-      const { events, started, layer, startFirstTurn } = yield* nextTurnSelectionHarness(
+      const unconfirmed = timing === "unconfirmed" || timing === "unconfirmed write fails";
+      const database = yield* Deferred.make<SqlClient.SqlClient>();
+      const databaseLayer = Layer.effect(
+        SqlClient.SqlClient,
+        SqlClient.SqlClient.pipe(Effect.tap((sql) => Deferred.succeed(database, sql))),
+      ).pipe(Layer.provide(SqlitePersistence.layerMemory));
+      const { events, started, steered, layer, startFirstTurn } = yield* nextTurnSelectionHarness(
         `steering-declined-${timing}`,
         false,
         true,
@@ -1547,20 +1562,62 @@ it.effect.each(declinedSteerTimings)(
           Effect.suspend(() => beforeDecline).pipe(
             Effect.andThen(
               Effect.fail(
-                new ProviderAdapter.ProviderAdapterSteerDeclinedError({
-                  driver,
-                  providerThreadId: turn.providerThread.id,
-                  providerTurnId: turn.providerTurnId,
-                }),
+                unconfirmed
+                  ? new ProviderAdapter.ProviderAdapterProtocolError({
+                      driver,
+                      detail: "The provider did not confirm the steering message.",
+                      outcomeUnknown: true,
+                    })
+                  : new ProviderAdapter.ProviderAdapterSteerDeclinedError({
+                      driver,
+                      providerThreadId: turn.providerThread.id,
+                      providerTurnId: turn.providerTurnId,
+                    }),
               ),
             ),
           ),
+        [],
+        undefined,
+        databaseLayer,
       );
       yield* Effect.gen(function* () {
         const orchestrator = yield* Orchestrator.OrchestratorV2;
         const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
         const threadId = yield* startFirstTurn;
         const first = started[0]!;
+        const completeTurn = Effect.scoped(
+          Effect.gen(function* () {
+            const settled = yield* orchestrator.streamDomainEvents.pipe(
+              Stream.filter(
+                (event) =>
+                  event.type === "run.updated" &&
+                  event.payload.id === first.runId &&
+                  event.payload.status === "completed",
+              ),
+              Stream.take(1),
+              Stream.runDrain,
+              Effect.forkScoped({ startImmediately: true }),
+            );
+            const turn = (yield* orchestrator.getThreadProjection(threadId)).providerTurns[0]!;
+            yield* Queue.offer(events, {
+              type: "provider_turn.updated",
+              driver,
+              providerTurn: { ...turn, status: "completed", completedAt: yield* DateTime.now },
+            });
+            yield* Queue.offer(events, {
+              type: "turn.terminal",
+              driver,
+              providerThreadId: turn.providerThreadId,
+              providerTurnId: turn.id,
+              runOrdinal: first.runOrdinal,
+              status: "completed",
+              failure: null,
+              threadDisposition: "reusable",
+            });
+            yield* Fiber.join(settled);
+          }),
+        );
+        if (unconfirmed) beforeDecline = completeTurn.pipe(Effect.orDie);
         const stop = orchestrator
           .dispatch({
             type: "run.interrupt",
@@ -1635,14 +1692,61 @@ it.effect.each(declinedSteerTimings)(
           createdBy: "user",
           creationSource: "web",
         });
+        const outbox = yield* EffectOutbox.EffectOutboxV2;
+        if (timing === "unconfirmed write fails") {
+          const sql = yield* Deferred.await(database);
+          yield* sql`
+            CREATE TRIGGER reject_unconfirmed_notice BEFORE INSERT ON orchestration_events
+            WHEN json_extract(NEW.payload_json, '$.title') = 'Steer delivery not confirmed'
+            BEGIN SELECT RAISE(ABORT, 'notice temporarily unavailable'); END
+          `;
+          yield* worker.drain();
+          yield* outbox.reconcileAfterProcessLoss;
+          const [pending] = yield* outbox.listByCommandId(CommandId.make("steer"));
+          assert.equal(pending?.status, "pending");
+          assert.equal(pending?.lastError, EffectOutbox.UNCONFIRMED_STEER_DELIVERY);
+          yield* TestClock.adjust("1 second");
+          const claimed = yield* outbox.claimNext({ workerId: "lost-bookkeeping-worker" });
+          assert.equal(claimed._tag === "Some" ? claimed.value.id : null, pending?.id);
+          yield* outbox.reconcileAfterProcessLoss;
+          yield* sql`DROP TRIGGER reject_unconfirmed_notice`;
+        }
         yield* worker.drain();
         const pending = yield* orchestrator.getThreadProjection(threadId);
         const queued = pending.runs.find(
           (run) => run.userMessageId === messageId && run.id !== first.runId,
         );
-        const effects = yield* (yield* EffectOutbox.EffectOutboxV2).listByCommandId(
-          CommandId.make("steer"),
-        );
+        const effects = yield* outbox.listByCommandId(CommandId.make("steer"));
+        if (unconfirmed) {
+          assert.isUndefined(queued);
+          assert.equal(started.length, 1);
+          assert.lengthOf(steered, 1);
+          assert.equal(pending.runs.find((run) => run.id === first.runId)?.status, "completed");
+          const steerItem = pending.turnItems.find(
+            (item) => item.type === "user_message" && item.messageId === messageId,
+          );
+          assert.isDefined(steerItem);
+          assert.equal(steerItem.status, "completed");
+          assert.include(
+            pending.turnItems.find((item) => item.title === "Steer delivery not confirmed"),
+            {
+              type: "system_notice",
+              runId: first.runId,
+              parentItemId: steerItem.id,
+            },
+          );
+          assert.deepEqual(
+            effects.map((effect) => [effect.status, effect.attemptCount, effect.lastError]),
+            [
+              [
+                "failed",
+                timing === "unconfirmed write fails" ? 4 : 2,
+                EffectOutbox.UNCONFIRMED_STEER_DELIVERY,
+              ],
+            ],
+          );
+          return;
+        }
         assert.deepEqual(
           effects.map((effect) => [effect.request.type, effect.status]),
           [["provider-turn.steer", "succeeded"]],
@@ -1697,34 +1801,7 @@ it.effect.each(declinedSteerTimings)(
           assert.equal(started.length, 1);
           return;
         }
-        const settled = yield* orchestrator.streamDomainEvents.pipe(
-          Stream.filter(
-            (event) =>
-              event.type === "run.updated" &&
-              event.payload.id === first.runId &&
-              event.payload.status === "completed",
-          ),
-          Stream.take(1),
-          Stream.runDrain,
-          Effect.forkScoped,
-        );
-        const turn = pending.providerTurns[0]!;
-        yield* Queue.offer(events, {
-          type: "provider_turn.updated",
-          driver,
-          providerTurn: { ...turn, status: "completed", completedAt: yield* DateTime.now },
-        });
-        yield* Queue.offer(events, {
-          type: "turn.terminal",
-          driver,
-          providerThreadId: turn.providerThreadId,
-          providerTurnId: turn.id,
-          runOrdinal: first.runOrdinal,
-          status: "completed",
-          failure: null,
-          threadDisposition: "reusable",
-        });
-        yield* Fiber.join(settled);
+        yield* completeTurn;
         yield* worker.drain();
         yield* orchestrator.resumeQueuedRuns;
         yield* worker.drain();

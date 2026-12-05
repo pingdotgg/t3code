@@ -97,6 +97,7 @@ function usageWindowEquals(a: ServerProviderUsageWindow, b: ServerProviderUsageW
     a.kind === b.kind &&
     a.label === b.label &&
     a.usedPercent === b.usedPercent &&
+    a.informational === b.informational &&
     (a.modelIds === b.modelIds ||
       (a.modelIds !== undefined &&
         b.modelIds !== undefined &&
@@ -115,8 +116,25 @@ function usageWindowEquals(a: ServerProviderUsageWindow, b: ServerProviderUsageW
 export function resolveUsageLimitsAfterProbe(input: {
   readonly published: ServerProviderUsageLimits | undefined;
   readonly probed: ServerProviderUsageLimits | undefined;
+  readonly accountChanged?: boolean;
 }): ServerProviderUsageLimits | undefined {
   const { published, probed } = input;
+  if (
+    published?.needsUsageAccess &&
+    (probed === undefined || Date.parse(published.checkedAt) >= Date.parse(probed.checkedAt))
+  ) {
+    return published;
+  }
+  if (
+    probed?.needsUsageAccess &&
+    !input.accountChanged &&
+    published &&
+    !published.unavailable &&
+    Date.parse(published.checkedAt) > Date.parse(probed.checkedAt)
+  ) {
+    return published;
+  }
+  if (input.accountChanged || probed?.needsUsageAccess) return probed;
   if (probed?.unavailable?.reason === "probeFailed" && published && !published.unavailable) {
     return published;
   }
@@ -127,7 +145,15 @@ export function resolveUsageLimitsAfterProbe(input: {
     !probed.unavailable &&
     Date.parse(published.checkedAt) > Date.parse(probed.checkedAt)
   ) {
-    return { ...probed, checkedAt: published.checkedAt, windows: published.windows };
+    const { credentialFingerprint: _probedFingerprint, ...metadata } = probed;
+    return {
+      ...metadata,
+      checkedAt: published.checkedAt,
+      windows: published.windows,
+      ...(published.credentialFingerprint === undefined
+        ? {}
+        : { credentialFingerprint: published.credentialFingerprint }),
+    };
   }
   return probed;
 }

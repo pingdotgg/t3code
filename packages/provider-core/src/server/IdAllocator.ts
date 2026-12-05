@@ -179,10 +179,12 @@ export interface IdAllocatorV2Derive {
   readonly messageFromProviderItem: (input: {
     readonly driver: ProviderDriverKind;
     readonly nativeItemId: string;
+    readonly providerThreadId?: ProviderThreadId;
   }) => MessageId;
   readonly turnItemFromProviderItem: (input: {
     readonly driver: ProviderDriverKind;
     readonly nativeItemId: string;
+    readonly providerThreadId?: ProviderThreadId;
   }) => TurnItemId;
   readonly approvalNode: (input: { readonly requestId: RuntimeRequestId }) => NodeId;
   readonly approvalTurnItem: (input: { readonly requestId: RuntimeRequestId }) => TurnItemId;
@@ -316,10 +318,30 @@ export const derive: IdAllocatorV2Derive = {
   nodeFromProviderItem: (input) =>
     NodeId.make(joinId("node", "provider", input.driver, "native-item", input.nativeItemId)),
   messageFromProviderItem: (input) =>
-    MessageId.make(joinId("message", "provider", input.driver, "native-item", input.nativeItemId)),
+    MessageId.make(
+      joinId(
+        "message",
+        "provider",
+        input.driver,
+        ...(input.providerThreadId === undefined
+          ? []
+          : ["provider-thread", input.providerThreadId]),
+        "native-item",
+        input.nativeItemId,
+      ),
+    ),
   turnItemFromProviderItem: (input) =>
     TurnItemId.make(
-      joinId("turn-item", "provider", input.driver, "native-item", input.nativeItemId),
+      joinId(
+        "turn-item",
+        "provider",
+        input.driver,
+        ...(input.providerThreadId === undefined
+          ? []
+          : ["provider-thread", input.providerThreadId]),
+        "native-item",
+        input.nativeItemId,
+      ),
     ),
   approvalNode: (input) => NodeId.make(joinId("node", "runtime-request", input.requestId)),
   approvalTurnItem: (input) =>
