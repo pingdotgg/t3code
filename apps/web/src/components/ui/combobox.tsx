@@ -5,6 +5,7 @@ import * as React from "react";
 import { cn } from "~/lib/utils";
 import { Input } from "~/components/ui/input";
 import { ScrollArea } from "~/components/ui/scroll-area";
+import { OpenPopupRegistration, PopupActionsProvider, usePopupActionsRef } from "./open-popups";
 
 const ComboboxContext = React.createContext<{
   chipsRef: React.RefObject<Element | null> | null;
@@ -18,10 +19,13 @@ function Combobox<Value, Multiple extends boolean | undefined = false>(
   props: ComboboxPrimitive.Root.Props<Value, Multiple>,
 ) {
   const chipsRef = React.useRef<Element | null>(null);
+  const actionsRef = usePopupActionsRef(props.actionsRef);
   const value = { chipsRef, multiple: !!props.multiple };
   return (
     <ComboboxContext value={value}>
-      <ComboboxPrimitive.Root {...props} />
+      <PopupActionsProvider value={actionsRef}>
+        <ComboboxPrimitive.Root {...props} actionsRef={actionsRef} />
+      </PopupActionsProvider>
     </ComboboxContext>
   );
 }
@@ -155,12 +159,13 @@ function ComboboxPopup({
 
   return (
     <ComboboxPrimitive.Portal>
+      <OpenPopupRegistration />
       <ComboboxPrimitive.Positioner
         align={align}
         alignOffset={alignOffset}
         anchor={anchor}
         collisionAvoidance={collisionAvoidance}
-        className="z-[130] select-none"
+        className="z-[130] select-none data-anchor-hidden:pointer-events-none data-anchor-hidden:opacity-0"
         data-slot="combobox-positioner"
         side={side}
         sideOffset={sideOffset}

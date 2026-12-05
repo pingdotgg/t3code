@@ -1,7 +1,7 @@
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SchemaTransformation from "effect/SchemaTransformation";
-import { TrimmedNonEmptyString } from "./baseSchemas.ts";
+import { NonBlankString, TrimmedNonEmptyString } from "./baseSchemas.ts";
 
 export const CloudSpeechApiKey = TrimmedNonEmptyString.check(
   Schema.isMaxLength(4096),
@@ -214,7 +214,7 @@ export type EnvironmentSpeechModelDownload = typeof EnvironmentSpeechModelDownlo
 export const EnvironmentSpeechModelRequest = Schema.Struct({ modelId: SpeechModelId });
 /** A model file, or a folder to search for them, on the environment's own disk. */
 export const EnvironmentSpeechModelLinkRequest = Schema.Struct({
-  path: TrimmedNonEmptyString.check(Schema.isMaxLength(4096)),
+  path: NonBlankString.check(Schema.isMaxLength(4096)),
 });
 
 export const EnvironmentSpeechState = Schema.Literals(["missing-model", "ready", "transcribing"]);
@@ -235,6 +235,7 @@ const SupportedSpeechStatus = Schema.Struct({
   acceleration: SpeechAcceleration,
   benchmarkTier: SpeechBenchmarkTier,
   modelUnloadTimeout: SpeechModelUnloadTimeout,
+  modelLoadState: Schema.optionalKey(Schema.Literals(["unloaded", "loaded", "busy"])),
   gpuDevices: Schema.Array(SpeechGpuDevice),
 });
 const SupportedSpeechStatusWire = SupportedSpeechStatus.mapFields((fields) => ({
@@ -308,7 +309,8 @@ export const DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS: SpeechTranscriptionOptions = 
   speechRemoveFillerWords: true,
   speechSilenceFiltering: true,
 };
-export const SPEECH_MAX_OPTIONS_BYTES = 128_000;
+// Fits the largest valid options in a stream start frame, with every spelling JSON-escaped.
+export const SPEECH_MAX_OPTIONS_BYTES = 300_000;
 
 export const SpeechPostProcessingOptions = Schema.Struct({
   speechCustomWords: SpeechCustomWords,

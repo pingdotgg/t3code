@@ -26,8 +26,14 @@ describe("terminalOutputCollapseRedraws", () => {
     ["12345\r进度", "进度5"],
     ["a界b\rXY", "XY b"],
     ["e\u0301a\rZ", "Za"],
+    ["e\u0301\rx", "x"],
+    ["a\r\u0301\ra done", "\u0301a done"],
+    ["\u0301\r\u0302ab\rx", "\u0301\u0302xb"],
+    ["\u0301abc\r", "\u0301abc"],
+    ["\u0301abc\r\u0302", "\u0301\u0302abc"],
   ])("uses terminal columns for a saved redraw: %j", (input, expected) => {
     expect(terminalOutputCollapseRedraws(input)).toBe(expected);
+    expect(terminalOutputPlainText(feed([input]).text)).toBe(expected);
   });
 });
 
@@ -101,6 +107,18 @@ describe("appendTerminalOutput", () => {
     expect(
       terminalOutputSpans(feed(["\u001b[38:2::12:", "34:56mR"]).text, TERMINAL_PALETTES.dark),
     ).toEqual([{ text: "R", style: { color: "rgb(12,34,56)" } }]);
+  });
+
+  it.each([
+    ["A\u001b\u0000", "[31mB\u001b[0mC"],
+    ["A\u001b[3\u0000", "1mB\u001b[0mC"],
+    ["A\u001b(\u0000", "B\u001b[31mB\u001b[0mC"],
+    [`A\u001b(${"\u0000".repeat(63)}`, "B\u001b[31mB\u001b[0mC"],
+    [`A\u001b[3${"\u0000".repeat(63)}`, "1mB\u001b[0mC"],
+  ])("ignores NUL padding inside a split escape: %j", (first, second) => {
+    const expected = feed(["A\u001b[31mB\u001b[0mC"]).text;
+    expect(feed([first, second]).text).toBe(expected);
+    expect(feed([first + second]).text).toBe(expected);
   });
 
   it.each(["\u001b[3", "\u001b]0;title"])(
@@ -201,6 +219,25 @@ describe("appendTerminalOutput", () => {
       const state = feed([dcs.slice(0, cut)]);
       expect(appendTerminalOutput(state, dcs.slice(cut)).text).toBe("OK");
       expect(feed([terminalOutputResumeText(state), dcs.slice(cut)]).text).toBe("OK");
+    }
+  });
+
+  it.each([
+    ["\u001b]8;;https://example.test\u009cvisible\u001b]8;;\u009c", "visible"],
+    ["\u009b31mRED\u009b0m", "\u001b[0;31mRED\u001b[0m"],
+    [
+      "\u001bPq\u009cOK\u009dhidden\u0007\u0090\u009c\u009e\u009c\u009f\u009c\u0098\u009cdone",
+      "OKdone",
+    ],
+    [`\u001b]0;${"a".repeat(100)}8;left\u009cright\u0007visible`, "rightvisible"],
+  ])("treats C1 introducers and ST like their ESC forms at every split: %j", (input, expected) => {
+    expect(normalizeTerminalOutput(input).text).toBe(expected);
+    for (let cut = 0; cut <= input.length; cut += 1) {
+      const state = feed([input.slice(0, cut)]);
+      const done = appendTerminalOutput(state, input.slice(cut));
+      expect(done.text).toBe(expected);
+      expect(done.pending).toBe("");
+      expect(feed([terminalOutputResumeText(state), input.slice(cut)]).text).toBe(expected);
     }
   });
 
@@ -349,6 +386,7 @@ describe("appendTerminalOutput under adversarial output", () => {
       }
     }
     expect(feed(["abcdef", "\rX"], 3).text).toBe(feed(["abcdef\rX"], 3).text);
+    expect(feed(["a\r\u0301", "a"]).text).toBe("\u0301a");
   });
 });
 
