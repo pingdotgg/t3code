@@ -1429,7 +1429,7 @@
 "Turn off" = "オフにする";
 "Turn on" = "オンにする";
 "Turn on T3 Connect in Sharing & access on your computer." = "コンピュータの「共有とアクセス」で T3 Connect をオンにしてください。";
-"Turn on the machines you want to use together." = "同時に使うマシンをオンにしてください。";
+"Choose one or more machines" = "マシンを1台以上選択";
 "Ultrafast" = "超高速";
 "Unarchive" = "アーカイブ解除";
 "Uncached input" = "キャッシュされていない入力";

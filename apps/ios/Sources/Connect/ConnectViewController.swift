@@ -270,8 +270,14 @@ final class ConnectViewController: UITableViewController {
 
     override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int { rows.count }
 
-    override func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
-        listing && !rows.isEmpty ? String(localized: "Turn on the machines you want to use together.") : nil
+    override func tableView(_ tableView: UITableView, viewForHeaderInSection section: Int) -> UIView? {
+        guard listing, !rows.isEmpty else { return nil }
+        let header = UITableViewHeaderFooterView(reuseIdentifier: nil)
+        var content = header.defaultContentConfiguration()
+        content.text = String(localized: "Choose one or more machines")
+        content.textProperties.numberOfLines = 0
+        header.contentConfiguration = content
+        return header
     }
 
     override func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? {
