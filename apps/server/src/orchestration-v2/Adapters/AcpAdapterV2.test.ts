@@ -6888,25 +6888,37 @@ describe("AcpAdapterV2", () => {
       }).pipe(Effect.provide(layerTest)),
   );
 
-  it.effect("delivers a follow-up the agent rejects while it is still processing", () =>
+  it.effect.each([
+    {
+      label: "oh-my-pi still processing",
+      error: EffectAcpErrors.AcpRequestError.internalError(
+        "Agent is already processing. Use steer() or followUp() to queue messages, or wait for completion.",
+      ),
+      expectedStatus: "completed",
+    },
+    {
+      label: "Kimi turn.agent_busy",
+      error: EffectAcpErrors.AcpRequestError.invalidRequest(
+        "Invalid request: another turn is already in progress",
+        { code: "turn.agent_busy" },
+      ),
+      expectedStatus: "completed",
+    },
+    {
+      label: "unrelated invalid request",
+      error: EffectAcpErrors.AcpRequestError.invalidRequest("Invalid request: invalid session"),
+      expectedStatus: "failed",
+    },
+  ])("settles a follow-up after $label", ({ error, expectedStatus }) =>
     Effect.gen(function* () {
-      let promptCalls = 0;
+      const prompts: unknown[] = [];
       const rejected = yield* Deferred.make<void>();
       const harness = yield* makePromptInactivityHarness({
         environment: () => ({}),
-        // pi-agent-core based agents (oh-my-pi) end a turn but keep background work running.
         wrapPrompt: (prompt) => (payload, options) => {
-          promptCalls += 1;
-          return promptCalls === 2
-            ? Deferred.succeed(rejected, undefined).pipe(
-                Effect.andThen(
-                  Effect.fail(
-                    EffectAcpErrors.AcpRequestError.internalError(
-                      "Agent is already processing. Use steer() or followUp() to queue messages, or wait for completion.",
-                    ),
-                  ),
-                ),
-              )
+          prompts.push(payload.prompt);
+          return prompts.length === 2
+            ? Deferred.succeed(rejected, undefined).pipe(Effect.andThen(Effect.fail(error)))
             : prompt(payload, options);
         },
       });
@@ -6919,8 +6931,9 @@ describe("AcpAdapterV2", () => {
       yield* Deferred.await(rejected);
       yield* TestClock.adjust("1 minute");
       const [delivered] = yield* Fiber.join(followUp);
-      assert.equal(delivered?.status, "completed");
-      assert.equal(promptCalls, 3);
+      assert.equal(delivered?.status, expectedStatus);
+      assert.lengthOf(prompts, expectedStatus === "completed" ? 3 : 2);
+      if (expectedStatus === "completed") assert.deepEqual(prompts[2], prompts[1]);
     }).pipe(Effect.provide(layerTest)),
   );
 
