@@ -515,17 +515,22 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
       const file = path.join(directory, name);
       const source = yield* fileSystem.readFileString(file).pipe(Effect.option);
       if (Option.isNone(source)) continue;
-      if (seen.get(name) === (yield* snapshot(source.value, helpers.get(name) ?? []))) continue;
-      changed = true;
+      const unchanged =
+        seen.get(name) === (yield* snapshot(source.value, helpers.get(name) ?? []));
+      // A failed load does not know every file it would import, such as a helper not yet created.
+      if (unchanged && !broken.has(name)) continue;
       const loaded = yield* load(file, name);
       helpers.set(name, loaded.helpers);
       seen.set(name, yield* snapshot(source.value, loaded.helpers));
       if (loaded.definitions === undefined) {
+        if (unchanged && broken.get(name)?.message === loaded.problem.message) continue;
+        changed = true;
         broken.set(name, loaded.problem);
         pending.delete(name);
         yield* Effect.logWarning("A workflow definitions file was not loaded", loaded.problem);
         continue;
       }
+      changed = true;
       broken.delete(name);
       pending.set(name, loaded.definitions);
     }
