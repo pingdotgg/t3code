@@ -319,8 +319,8 @@ function TextGeneratorWizard({
     ? textGeneratorDisplayName(config.value, messages)
     : messages(preset.label);
 
-  // A check still running when the wizard unmounts (Cancel, navigation) must not save it.
   const closed = useRef(false);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a pending connection check must not save after the wizard unmounts (Cancel, navigation)
   useEffect(() => {
     closed.current = false;
     return () => {
