@@ -105,6 +105,8 @@ export type McpServerDraftProblem =
 
 const isServerName = Schema.is(McpServerName);
 const VARIABLE_NAME = /^[^\s=:]+$/;
+// The server expands `${NAME}`, `${NAME:-default}` and `${env:NAME}` when a session starts.
+const ENVIRONMENT_REFERENCE = /\$\{(?:env:)?[A-Za-z_][A-Za-z0-9_]*(?::-[^}]*)?\}/;
 
 /** The first thing stopping a save, if any. `taken` holds the other servers' names. */
 export function draftProblem(
@@ -118,8 +120,12 @@ export function draftProblem(
     return { field: "command", reason: "missing" };
   }
   if (draft.kind === "http") {
-    if (draft.url.trim().length === 0) return { field: "url", reason: "missing" };
-    if (!URL.canParse(draft.url.trim()) || !/^https?:$/.test(new URL(draft.url.trim()).protocol)) {
+    const url = draft.url.trim();
+    if (url.length === 0) return { field: "url", reason: "missing" };
+    if (
+      !ENVIRONMENT_REFERENCE.test(url) &&
+      (!URL.canParse(url) || !/^https?:$/.test(new URL(url).protocol))
+    ) {
       return { field: "url", reason: "invalid" };
     }
     const { oauth } = draft;
