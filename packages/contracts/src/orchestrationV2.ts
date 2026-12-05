@@ -688,6 +688,7 @@ export function isProviderNativeSubagentThread(
 }
 
 export const IDLE_COMPACTION_TEXT = "/compact";
+export const USAGE_LIMIT_RESUME_TEXT = "Continue where you left off.";
 
 /**
  * Clients send Stop without a reason; server callers acting for an agent always set one, so a
