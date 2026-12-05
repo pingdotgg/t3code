@@ -818,6 +818,8 @@ export interface AcpAdapterV2Flavor {
   readonly promptInactivityTimeout?: Duration.Input;
   /** Grok can retain task_already_running until process exit. */
   readonly restartRuntimeAfterInterrupt?: boolean;
+  /** Session configuration failures after which the agent process must be replaced. */
+  readonly restartRuntimeAfterConfigurationError?: (error: unknown) => boolean;
   /** Prompt failures after which the agent process keeps failing until replaced. */
   readonly restartRuntimeAfterPromptError?: (error: unknown) => boolean;
   readonly restartRuntimeOnEveryInterrupt?: boolean;
@@ -9928,7 +9930,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           }
         });
 
-        const configureSession = Effect.fnUntraced(function* (
+        const configureSessionInner = Effect.fnUntraced(function* (
           startResult: AcpSessionRuntime.AcpSessionRuntimeStartResult,
           modelSelection: ModelSelection,
           runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy,
@@ -10219,6 +10221,24 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           yield* Ref.set(configuredRuntimeMode, runtimePolicy.runtimeMode);
           yield* publishSessionConfiguration(runtime);
         });
+        const configureSession = (
+          startResult: AcpSessionRuntime.AcpSessionRuntimeStartResult,
+          modelSelection: ModelSelection,
+          runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy,
+          unsetOptionDefaults: NonNullable<ModelSelection["options"]> = [],
+        ) =>
+          configureSessionInner(
+            startResult,
+            modelSelection,
+            runtimePolicy,
+            unsetOptionDefaults,
+          ).pipe(
+            Effect.tapError((error) =>
+              flavor.restartRuntimeAfterConfigurationError?.(error) === true
+                ? requireRuntimeRestart
+                : Effect.void,
+            ),
+          );
 
         yield* configureSession(
           started,
@@ -11850,7 +11870,10 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     cause,
                     // The prompt is sent from a forked fiber, and its failures settle the turn
                     // instead of reaching here, so no prompt was sent when this fails.
-                    ...(refusedWithSessionIntact(cause) ? { refusedBeforePrompt: true } : {}),
+                    ...(refusedWithSessionIntact(cause) ||
+                    flavor.restartRuntimeAfterConfigurationError?.(cause) === true
+                      ? { refusedBeforePrompt: true }
+                      : {}),
                   }),
               ),
             ),
