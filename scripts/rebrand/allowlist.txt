@@ -1,5 +1,7 @@
 # Upstream repo name and its PR/issue/release links: R1 rule 1 rewrites pingdotgg/t3code to the fork.
 pingdotgg/t3code
+# Upstream PR, issue and commit links and refs (pingdotgg/t3code#N), any case, also escaped in a regex.
+[Pp]ing[Dd]ot[Gg][Gg]\\?/[Tt]3[Cc]ode
 # Upstream maintainer forks the vendored tarballs were built from (provenance, not a hosted service).
 pingdotgg/(react-native-screens|enriched-markdown|pierre)
 # Test, eval and fixture data use "pingdotgg" as a sample GitHub owner; no network calls.
@@ -29,3 +31,21 @@ com\.t3tools\.
 ^apps/(marketing|docs)/
 # Upstream maintainer skills, kept as reference.
 ^\.agents/skills/
+# The rebrand plan, decisions and codemod name the T3 spellings they replace.
+^scripts/rebrand/
+# Legal entity name, kept verbatim (LICENSE and attribution lines).
+T3 Tools,? Inc
+# T3 Chat is another product; its name, domain and the t3-chat theme ids stay.
+T3 Chat|t3\.chat|T3_CHAT|T3Chat|t3Chat|t3-chat
+# Versions of the vendored third-party fork tarballs (react-native-screens, enriched-markdown, pierre-words).
+-t3\.[0-9]+
+# Persisted-format compat: the one module that names legacy T3 spellings so old refs, events, themes, tool names, storage keys and links still read.
+^packages/shared/src/legacyT3(\.test)?\.ts:
+# Shipped migrations only get import-path rewrites; their SQL matches strings stored by T3 Code.
+^apps/server/src/persistence/Migrations/
+# Base64 data URIs (embedded images) contain "t3" by chance.
+;base64,[A-Za-z0-9+/]{64}
+# A tab escape followed by the digit 3 in test data, not the brand.
+\\t3(\\t|m)
+# Theo's GitHub and X handle, a person rather than the product.
+t3dotgg
