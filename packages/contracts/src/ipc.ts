@@ -1305,7 +1305,7 @@ export interface DesktopBridge {
   /** With a version, installs only that downloaded build. */
   installUpdate: (expectedVersion?: string) => Promise<DesktopUpdateActionResult>;
   setUpdateAutomation?: (mode: DesktopUpdateAutomationMode) => Promise<DesktopUpdateState>;
-  armQuietRelaunch?: () => Promise<DesktopUpdateActionResult>;
+  armQuietRelaunch?: () => Promise<DesktopUpdateState>;
   onUpdateState: (listener: (state: DesktopUpdateState) => void) => () => void;
   cliCommand: {
     getState: () => Promise<DesktopCliCommandState>;
