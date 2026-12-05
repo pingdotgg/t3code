@@ -582,8 +582,8 @@ it.effect.each([
           assert.equal(created.failure.exitCode, hookExitCode);
         }
         const metadataQueries = spawnedArgs.filter((args) => args.includes("--git-common-dir"));
-        // Rollback reads it to find the registration, and again to vet the worktree it removes.
-        const rollbackQueries = hookExitCode === 0 ? 0 : commonDirFailure === "none" ? 2 : 1;
+        // Rollback reads it to find the registration, then from both sides to vet the worktree it removes.
+        const rollbackQueries = hookExitCode === 0 ? 0 : commonDirFailure === "none" ? 3 : 1;
         assert.deepStrictEqual(
           metadataQueries,
           Array.from({ length: 2 + rollbackQueries }, () => ["rev-parse", "--git-common-dir"]),
