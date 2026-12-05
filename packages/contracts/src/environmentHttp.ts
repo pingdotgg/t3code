@@ -525,9 +525,12 @@ export const T3_CONNECT_TROUBLESHOOTING_SECTIONS = [
 ] as const;
 export type T3ConnectTroubleshootingSection = (typeof T3_CONNECT_TROUBLESHOOTING_SECTIONS)[number];
 
+/** This fork's user guides on GitHub. In-app help links point here, never at upstream docs. */
+export const USER_DOCS_URL = "https://github.com/YmSaki/t3codeJP/blob/main/docs/user";
+
 /** Clients, the CLI, and server logs link here as "More info". */
 export function t3ConnectTroubleshootingUrl(section: T3ConnectTroubleshootingSection): string {
-  return `https://github.com/pingdotgg/t3code/blob/main/docs/user/t3-connect-troubleshooting.md#${section}`;
+  return `${USER_DOCS_URL}/t3-connect-troubleshooting.md#${section}`;
 }
 
 const REACHABILITY_SECTION = {
