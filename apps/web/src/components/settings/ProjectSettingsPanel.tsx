@@ -35,6 +35,7 @@ import { useThreadShells, waitForProjectRemoval } from "../../state/entities";
 import { refreshProjectFaviconUrl } from "../../state/assets";
 import { projectEnvironment } from "../../state/projects";
 import { ProjectFavicon } from "../ProjectFavicon";
+import { ProjectWorkbenchSettings } from "../WorkbenchThreads";
 import { Alert, AlertDescription } from "../ui/alert";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
@@ -690,6 +691,14 @@ function ProjectDetail({
           ) : null}
         </SettingsSection>
         <ProjectDefaultsSettings category="project" />
+        {group.memberProjects.map((member) => (
+          <ProjectWorkbenchSettings
+            key={member.physicalProjectKey}
+            environmentId={member.environmentId}
+            projectId={member.id}
+            label={group.memberProjects.length === 1 ? group.displayName : member.workspaceRoot}
+          />
+        ))}
         <ProjectActionsSettings />
         <ProjectRepositoriesSettings members={group.memberProjects} />
         <ProjectWorktreeLayoutSettings members={group.memberProjects} />

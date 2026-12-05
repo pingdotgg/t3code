@@ -317,6 +317,21 @@ import * as UsageLimitSources from "./usage/UsageLimitSources.ts";
 import { requestUrl } from "./requestUrl.ts";
 
 const CONFIG_DISCOVERY_TIMEOUT = Duration.seconds(5);
+const isWorkbenchSession = Schema.is(
+  Schema.Struct({
+    workspaceId: Schema.NonEmptyString.check(Schema.isMaxLength(256)),
+    threadNumber: Schema.Int,
+    createdBy: Schema.optional(
+      Schema.NullOr(
+        Schema.Struct({
+          name: Schema.optional(Schema.NullOr(Schema.String)),
+          email: Schema.optional(Schema.NullOr(Schema.String)),
+          id: Schema.String,
+        }),
+      ),
+    ),
+  }),
+);
 const isProviderUploadFeedbackError = Schema.is(ProviderUploadFeedbackError);
 const isOrchestratorThreadAlreadyExistsError = Schema.is(
   Orchestrator.OrchestratorThreadAlreadyExistsError,
@@ -1774,7 +1789,20 @@ export const layerWsRpc = (
         });
         const sessions = yield* Effect.forEach(
           listed.sessions,
-          (session) => {
+          ({ metadata, ...session }) => {
+            const concord = metadata?.concord;
+            const workbench = isWorkbenchSession(concord)
+              ? {
+                  workspaceId: concord.workspaceId,
+                  threadNumber: concord.threadNumber,
+                  creator:
+                    (
+                      concord.createdBy?.name ||
+                      concord.createdBy?.email ||
+                      concord.createdBy?.id
+                    )?.slice(0, 256) ?? null,
+                }
+              : undefined;
             const idInput = {
               driver: instance.driverKind,
               instanceId: input.instanceId,
@@ -1786,6 +1814,7 @@ export const layerWsRpc = (
                 return threadManagement.getThreadShell(threadId).pipe(
                   Effect.map((thread) => ({
                     ...session,
+                    ...(workbench ? { workbench } : {}),
                     importedThreadId: thread === null ? null : threadId,
                     ...(thread !== null &&
                     AgentSessionImporter.isNativeHistoryPending({

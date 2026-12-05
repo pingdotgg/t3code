@@ -4,7 +4,6 @@ import {
   ACP_REGISTRY_SESSION_CURSOR_MAX_LENGTH,
   AcpRegistryListProvidersResult,
   AcpRegistryOperationError,
-  type AcpRegistryListSessionsResult,
   AcpRegistryProbeResult,
   type AcpRegistryProbeAuthMethod,
   type AcpRegistryProbeModel,
@@ -14,6 +13,7 @@ import {
   type ServerProviderSlashCommand,
 } from "@t3tools/contracts";
 import { AcpRegistrySettings } from "../settings.ts";
+import type { NativeSessionPage } from "@t3tools/provider-core/server/driver";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
@@ -885,6 +885,7 @@ export const listAcpRegistrySessions = Effect.fn("AcpRegistryProbe.listSessions"
       const sessionId = boundedOpaqueValue(session.sessionId, 1_024);
       const cwd = boundedNonBlankPath(session.cwd, 4_096);
       if (sessionId === undefined || cwd === undefined) return [];
+      const metadata = session._meta;
       return [
         {
           sessionId,
@@ -904,6 +905,7 @@ export const listAcpRegistrySessions = Effect.fn("AcpRegistryProbe.listSessions"
               ? null
               : boundedText(session.updatedAt, 128) || null,
           importedThreadId: null,
+          ...(metadata ? { metadata } : {}),
         },
       ];
     });
@@ -912,7 +914,7 @@ export const listAcpRegistrySessions = Effect.fn("AcpRegistryProbe.listSessions"
     const isLong =
       nextCursor !== null && nextCursor.length > ACP_REGISTRY_LEGACY_SESSION_CURSOR_MAX_LENGTH;
     // Uncapped: the driver's session pages split a large agent page into list results.
-    const result: AcpRegistryListSessionsResult = {
+    const result: NativeSessionPage = {
       sessions,
       nextCursor: isLong ? null : nextCursor,
       ...(isLong ? { longNextCursor: nextCursor } : {}),

@@ -279,6 +279,7 @@ describe("ACP Registry probe", () => {
               T3_ACP_SESSION_LIFECYCLE: "1",
               T3_ACP_AUTH_METHOD_ID: "mock-login",
               T3_ACP_LIST_ADDITIONAL_DIRECTORY: "/tmp/extra ",
+              T3_ACP_CONCORD_SESSION: "1",
             },
           },
         }),
@@ -304,6 +305,9 @@ describe("ACP Registry probe", () => {
             sessionId: "mock-session-1",
             cwd,
             additionalDirectories: ["/tmp/extra "],
+            metadata: {
+              concord: { workspaceId: "rubix", threadNumber: 42, createdBy: { name: "Alice" } },
+            },
             importedThreadId: null,
           },
         ],

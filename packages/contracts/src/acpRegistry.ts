@@ -156,6 +156,13 @@ export const AcpRegistrySession = Schema.Struct({
   title: Schema.NullOr(Schema.String.check(Schema.isMaxLength(1_024))),
   updatedAt: Schema.NullOr(Schema.String.check(Schema.isMaxLength(128))),
   importedThreadId: Schema.NullOr(ThreadId),
+  workbench: Schema.optionalKey(
+    Schema.Struct({
+      workspaceId: TrimmedNonEmptyString.check(Schema.isMaxLength(256)),
+      threadNumber: Schema.Int,
+      creator: Schema.NullOr(Schema.String.check(Schema.isMaxLength(256))),
+    }),
+  ),
   /** The imported thread still lacks the session's history, so importing again copies it. */
   nativeHistoryPending: Schema.optionalKey(Schema.Boolean),
 });

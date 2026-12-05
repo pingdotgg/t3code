@@ -1,4 +1,5 @@
-import { AcpRegistryOperationError, type AcpRegistryListSessionsResult } from "@t3tools/contracts";
+import { AcpRegistryOperationError } from "@t3tools/contracts";
+import type { NativeSessionPage } from "@t3tools/provider-core/server/driver";
 import * as Clock from "effect/Clock";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
@@ -11,7 +12,7 @@ const CONTINUATION_PREFIX = "t3-sessions-";
 
 interface Continuation {
   readonly cwd: string;
-  readonly listed: AcpRegistryListSessionsResult;
+  readonly listed: NativeSessionPage;
   readonly expiresAt: number;
 }
 
@@ -26,7 +27,7 @@ export const makeAcpRegistrySessionPages = Effect.gen(function* () {
 
   const list = Effect.fn("AcpRegistrySessionPages.list")(function* <E, R>(
     input: { readonly cwd: string; readonly cursor?: string },
-    fetch: (cursor: string | undefined) => Effect.Effect<AcpRegistryListSessionsResult, E, R>,
+    fetch: (cursor: string | undefined) => Effect.Effect<NativeSessionPage, E, R>,
   ) {
     const now = yield* Clock.currentTimeMillis;
     // Only membership marks a continuation: agent cursors are opaque and may look like ours.

@@ -22798,5 +22798,17 @@
       }
     ]
   ],
-  "4ffc7bec32e0b867": ["Navigationseinträge: ", ["enabled"], " von ", ["total"], " an"]
+  "4ffc7bec32e0b867": ["Navigationseinträge: ", ["enabled"], " von ", ["total"], " an"],
+  "7e627e31455bd9dc": "Open Workbench thread…",
+  "38ae37d7044df68c": ["Workbench threads for ", ["project"]],
+  "4e218894374d8bd5": "Imported history is readable by authorized clients of this T3 environment.",
+  "597a4d7105255f3f": "Disconnect workspace",
+  "643f9250043db681": "Concord provider instance",
+  "cb87de046aab9a59": "Choose Concord provider",
+  "4904cb2e0257b749": "Concord workspace ID",
+  "7f0f5e75a0213658": "Connect workspace",
+  "384695753060152b": "This connection cannot list threads.",
+  "7ab9db5b66377745": "No recent threads in this workspace.",
+  "d451bd19743e5999": "Unknown creator",
+  "323f73b6314ecf46": "Unknown activity"
 }

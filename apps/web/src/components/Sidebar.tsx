@@ -4,6 +4,7 @@ import { m } from "../i18n/messages";
 import { useSearchQueryHistoryStore } from "../searchQueryHistoryStore";
 import { attachSidebarTree } from "../lib/sidebarTree";
 import { type EnvironmentId, type ScopedProjectRef } from "@t3tools/contracts";
+import { WorkbenchThreadPicker } from "./WorkbenchThreads";
 import type { EnvironmentServerConfig } from "@t3tools/client-runtime/connection";
 import {
   dropThreadContext,
@@ -1070,6 +1071,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const [optimisticDrop, setOptimisticDrop] = useState<SidebarOptimisticDrop | null>(null);
   const threadSearchInputRef = useRef<HTMLInputElement>(null);
   const [threadSearchQuery, setThreadSearchQuery] = useState("");
+  const [workbenchProject, setWorkbenchProject] = useState<ScopedProjectRef | null>(null);
+  const workbenchBinding =
+    workbenchProject &&
+    serverConfigs.get(workbenchProject.environmentId)?.settings.projectSettingsOverrides[
+      workbenchProject.projectId
+    ]?.workbench;
   const [searchHighlightKey, setSearchHighlightKey] = useState<string | null>(null);
   const [scrollActiveSearchResult, setScrollActiveSearchResult] = useState(true);
   const connectedEnvironmentIds = useConnectedEnvironmentIds();
@@ -1353,6 +1360,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           api.contextMenu.show(
             [
               { id: "new-thread", label: gt`New thread` },
+              ...(group.memberProjects.length === 1 &&
+              serverConfigs.get(group.environmentId)?.settings.projectSettingsOverrides[group.id]
+                ?.workbench
+                ? [{ id: "open-workbench", label: gt`Open Workbench thread…` }]
+                : []),
               { id: "copy-path", label: gt`Copy path` },
               ...(canPinProject(group)
                 ? [
@@ -1371,6 +1383,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         switch (clicked.value) {
           case "new-thread":
             startThreadInProjectFolder(group);
+            return;
+          case "open-workbench":
+            setWorkbenchProject(scopeProjectRef(group.environmentId, group.id));
             return;
           case "copy-path":
             copyPathToClipboard(group.workspaceRoot, { path: group.workspaceRoot });
@@ -3253,6 +3268,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const newThreadInProjectShortcutLabel = shortcutLabelForCommand(keybindings, "chat.newLocal");
   return (
     <SidebarFolderDrop>
+      {workbenchProject && workbenchBinding && (
+        <WorkbenchThreadPicker
+          key={JSON.stringify([workbenchProject, workbenchBinding])}
+          {...workbenchProject}
+          binding={workbenchBinding}
+          onClose={() => setWorkbenchProject(null)}
+        />
+      )}
       <SidebarChromeHeader isElectron={isElectron} />
       <SidebarContent
         ref={sidebarContentRef}
