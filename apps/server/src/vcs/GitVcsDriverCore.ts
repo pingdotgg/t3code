@@ -2107,12 +2107,18 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
               "--geometric=2",
               "--no-pack-kept-objects",
               "--no-write-bitmap-index",
+              // Otherwise `-d` rewrites a shallow clone's `shallow` file under a lock users take too.
+              "--keep-unreachable",
               ...kept,
             ],
             { timeoutMs: Duration.toMillis(SMALL_PACK_MERGE_TIMEOUT) },
           );
         }
-        smallPackMergeRetryAt.set(gitCommonDir, now + Duration.toMillis(SMALL_PACK_MERGE_INTERVAL));
+        const finished = yield* Clock.currentTimeMillis;
+        smallPackMergeRetryAt.set(
+          gitCommonDir,
+          finished + Duration.toMillis(SMALL_PACK_MERGE_INTERVAL),
+        );
       });
       yield* Semaphore.withPermitsIfAvailable(smallPackMerges, 1)(merge);
     },
