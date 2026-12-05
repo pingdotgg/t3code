@@ -88,7 +88,11 @@ const snapshot = (id: string, text: string, streaming: boolean) =>
 const shown = (event: ProviderAdapter.ProviderAdapterV2Event | null) =>
   event?.type === "message.updated" ? event.message.text : null;
 
-it.each<{ readonly name: string; readonly mode?: "turn"; readonly steps: ReadonlyArray<Step> }>([
+const paragraphCases: ReadonlyArray<{
+  readonly name: string;
+  readonly mode?: "turn";
+  readonly steps: ReadonlyArray<Step>;
+}> = [
   {
     name: "an unfinished code fence",
     steps: [
@@ -232,7 +236,8 @@ it.each<{ readonly name: string; readonly mode?: "turn"; readonly steps: Readonl
     mode: "turn",
     steps: [{ at: 0, text: "A\n\nB", shows: null }, { dueAt: null }],
   },
-])("paragraph streaming holds and idle-delivers $name", ({ mode, steps }) => {
+];
+it.each(paragraphCases)("paragraph streaming holds and idle-delivers $name", ({ mode, steps }) => {
   const filter = makeAssistantStreamingFilter(mode ?? "paragraph", 800);
   for (const step of steps) {
     if ("dueAt" in step) assert.equal(filter.nextIdleFlushAt(), step.dueAt);
@@ -246,6 +251,35 @@ it.each<{ readonly name: string; readonly mode?: "turn"; readonly steps: Readonl
         step.shows,
       );
   }
+});
+
+// `holds` only predicts: asking first must leave every delivery and deadline as it was.
+it.each(paragraphCases)("predicts what the filter holds for $name", ({ mode, steps }) => {
+  const filter = makeAssistantStreamingFilter(mode ?? "paragraph", 800);
+  for (const step of steps) {
+    if ("dueAt" in step) assert.equal(filter.nextIdleFlushAt(), step.dueAt);
+    else if ("idle" in step)
+      assert.deepEqual(filter.takeIdleFlushes(step.idle).map(shown), [...step.shows]);
+    else {
+      const event =
+        "final" in step
+          ? snapshot("m", step.final, false)
+          : snapshot("id" in step ? step.id : "m", step.text, true);
+      // Asking about this snapshot, or one that is never filtered, moves no deadline.
+      const dueAt = filter.nextIdleFlushAt();
+      const held = filter.holds(event, step.at);
+      filter.holds(snapshot("never-filtered", `${step.at}\n\ntail`, true), step.at);
+      assert.equal(filter.nextIdleFlushAt(), dueAt);
+      const delivered = filter.filter(event, step.at);
+      assert.equal(held, delivered === null);
+      assert.equal(shown(delivered), "final" in step ? step.final : step.shows);
+    }
+  }
+  assert.isFalse(
+    filter
+      .takeIdleFlushes(Number.MAX_SAFE_INTEGER)
+      .some((event) => event.type === "message.updated" && event.message.id === "never-filtered"),
+  );
 });
 
 it("scans each streamed line once while a long code fence is still open", () => {
