@@ -309,7 +309,13 @@ function ChatsContent() {
     typeof selectedSplitDetail.params.threadId === "string"
       ? `${selectedSplitDetail.params.environmentId}:${selectedSplitDetail.params.threadId}`
       : null;
-  const shells = useAtomValue(environmentThreadShells.navigationThreadShellsAtom);
+  const [query, setQuery] = useState("");
+  const searchQuery = query.trim();
+  const shells = useAtomValue(
+    searchQuery.length > 0
+      ? environmentThreadShells.liveNavigationThreadShellsAtom
+      : environmentThreadShells.navigationThreadShellsAtom,
+  );
   const launching = useAtomValue(launchingChatsAtom);
   const threads = useMemo(() => withLaunchingThreads(shells, launching), [shells, launching]);
   const allPendingTasks = useAtomValue(pendingTasksAtom);
@@ -321,8 +327,6 @@ function ChatsContent() {
   const operateScopes = useAtomValue(environmentOperateScopesAtom);
   const preferences = useAtomValue(preferencesAtom);
   const connectionStatus = useConnectionStatus();
-  const [query, setQuery] = useState("");
-  const searchQuery = query.trim();
 
   // apps/mobile's list chips: one machine or all, one project group or all, saved across launches.
   const connectedEnvironments = environments.filter(
