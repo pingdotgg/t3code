@@ -2400,11 +2400,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     submissionIntent?: ComposerSubmissionIntent,
     options?: { readonly afterDictation?: boolean; readonly fromShortcut?: boolean },
   ) => {
-    // Like Claude and Codex, Enter during voice input only finishes the recording into the
-    // composer; a second Enter sends. The send button still finishes and sends in one go.
-    if (voiceInputActive && options?.fromShortcut) {
+    // Like Claude and Codex, Enter while recording only finishes the recording into the
+    // composer; a second Enter sends, queued until transcription settles if it is still
+    // running. The send button still finishes and sends in one go.
+    if (voiceInputActive && options?.fromShortcut && speechInput.state.phase === "recording") {
       event?.preventDefault();
-      if (speechInput.state.phase === "recording") void speechInput.stop();
+      void speechInput.stop();
       return false;
     }
     if (voiceInputActive && !options?.afterDictation) {
@@ -2557,6 +2558,21 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     enabled: voiceInputActive && !speechInput.preparing,
     formRef: composerFormRef,
     onKeyDown: (event) => {
+      // Finishing a recording sends nothing, so plain Enter does it whatever the send shortcut.
+      if (
+        speechInput.state.phase === "recording" &&
+        event.key === "Enter" &&
+        !event.shiftKey &&
+        !event.altKey &&
+        !event.isComposing &&
+        !event.repeat &&
+        !isSoftwareKeyboardOpen
+      ) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        void speechInput.stop();
+        return;
+      }
       const intent = composerSubmissionIntentForKey({
         event,
         keybindings,
