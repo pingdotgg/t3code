@@ -24,6 +24,15 @@ function latestUpdatedAt(link: ThreadPullRequestLink): number {
   return Number.isNaN(ms) ? 0 : ms;
 }
 
+/** A PR that landed on a branch before the PR from that branch was linked is not a layer on it. */
+function landedBeforeLinked(link: ThreadPullRequestLink, parent: ThreadPullRequestLink): boolean {
+  const snapshot = link.snapshot;
+  if (snapshot === null || snapshot.state === "open") return false;
+  const landedAt = Date.parse(snapshot.mergedAt ?? snapshot.closedAt ?? "");
+  const parentLinkedAt = Date.parse(parent.linkedAt);
+  return !Number.isNaN(landedAt) && !Number.isNaN(parentLinkedAt) && landedAt < parentLinkedAt;
+}
+
 function linkedAtMs(link: ThreadPullRequestLink): number {
   const ms = Date.parse(link.linkedAt);
   return Number.isNaN(ms) ? 0 : ms;
@@ -297,7 +306,9 @@ export function makeThreadPullRequests(
     const parentOf = (link: ThreadPullRequestLink) => {
       if (link.snapshot === null) return undefined;
       const parent = byHead.get(branchKey(link, link.snapshot.baseBranch));
-      return parent == null || parent === link ? undefined : parent;
+      return parent == null || parent === link || landedBeforeLinked(link, parent)
+        ? undefined
+        : parent;
     };
     const children = new Map<string, Array<ThreadPullRequestLink>>();
     for (const link of remaining) {

@@ -656,6 +656,53 @@ it.live.each(["needle", "wörld"])(
     }).pipe(Effect.scoped, Effect.provide(testLayer)),
 );
 
+it.live("content search skips malformed .ignore character classes in both backends", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const vcsProcess = yield* VcsProcess.VcsProcess;
+    const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-content-ignore-class-" });
+    yield* vcsProcess.run({ operation: "test.gitInit", command: "git", args: ["init"], cwd });
+    yield* fileSystem.writeFileString(path.join(cwd, ".ignore"), "[foo\n\\[bar\n");
+    for (const filename of ["[foo", "[bar"]) {
+      yield* fileSystem.writeFileString(path.join(cwd, filename), "scoutneedle\n");
+    }
+
+    const create = vi.spyOn(FileFinder, "create");
+    vi.spyOn(FileFinder.prototype, "getScanProgressAsync").mockResolvedValueOnce({
+      ok: true,
+      value: {
+        scannedFilesCount: 0,
+        isScanning: true,
+        isWatcherReady: false,
+        isWarmupComplete: false,
+      },
+    });
+    const grep = vi.spyOn(FileFinder.prototype, "grepAsync");
+    const searchIndex = yield* WorkspaceSearchIndex.make(cwd, "content");
+    const search = searchIndex.searchContents({
+      query: "scoutneedle",
+      limit: 10,
+      caseSensitive: false,
+      wholeWord: false,
+      useRegex: false,
+    });
+
+    const fallback = yield* search;
+    expect(grep).not.toHaveBeenCalled();
+    const finder = create.mock.results[0]?.value;
+    if (!finder?.ok) return yield* Effect.die("Could not get the native content index");
+    expect(yield* Effect.promise(() => finder.value.waitForIndexReady(15_000))).toEqual({
+      ok: true,
+      value: true,
+    });
+    const native = yield* search;
+    expect(grep).toHaveBeenCalledOnce();
+    expect(native.matches.map((match) => match.path)).toEqual(["[foo"]);
+    expect(fallback).toEqual(native);
+  }).pipe(Effect.scoped, Effect.provide(testLayer)),
+);
+
 // Git grep's standard excludes skip every Git-ignored file, so a folder a `.ignore` re-includes needs its own pass.
 it.live("content search while indexing finds files a .ignore re-includes", () =>
   Effect.gen(function* () {

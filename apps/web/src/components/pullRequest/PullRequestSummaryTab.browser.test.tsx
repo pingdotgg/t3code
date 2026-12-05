@@ -116,9 +116,10 @@ const detail: PullRequestDetailView = {
 
 // The comment filter persists to localStorage, so tests that touch it start and end empty.
 
-const tab = (value = detail) => (
+const tab = (value = detail, revealUrl?: string) => (
   <PullRequestSummaryTab
     scrollerRef={() => {}}
+    revealUrl={revealUrl}
     environmentId={EnvironmentId.make("environment")}
     threadRef={null}
     reference={value}
@@ -368,6 +369,51 @@ it("keeps an opened resolved conversation open when the right panel remounts the
   } finally {
     localStorage.removeItem("t3code:pull-request-comment-filter:v1");
   }
+});
+
+it("keeps a collapsed section closed when the right panel remounts the tab", async () => {
+  setup();
+  const value: PullRequestDetailView = {
+    ...detail,
+    url: "https://github.com/owner/repo/pull/section-open-state",
+  };
+  {
+    await using screen = await render(value);
+    const description = screen.getByRole("button", { name: "Description", exact: true });
+    await userEvent.click(description);
+    await expect.element(description).toHaveAttribute("aria-expanded", "false");
+  }
+  await using screen = await render(value);
+  await expect
+    .element(screen.getByRole("button", { name: "Description", exact: true }))
+    .toHaveAttribute("aria-expanded", "false");
+});
+
+it("does not replay another pull request's Checks reveal onto a collapsed Checks section", async () => {
+  setup();
+  const prA: PullRequestDetailView = {
+    ...detail,
+    number: 1001,
+    url: "https://github.com/owner/repo/pull/1001",
+  };
+  const prB: PullRequestDetailView = {
+    ...detail,
+    number: 1002,
+    url: "https://github.com/owner/repo/pull/1002",
+  };
+  await using screen = await render(prA);
+  const checksButton = () => screen.getByRole("button", { name: "Checks", exact: true });
+
+  await userEvent.click(checksButton());
+  await expect.element(checksButton()).toHaveAttribute("aria-expanded", "true");
+  await userEvent.click(checksButton());
+  await expect.element(checksButton()).toHaveAttribute("aria-expanded", "false");
+
+  await screen.rerender(tab(prB, `${prB.url}/checks`));
+  await expect.element(checksButton()).toHaveAttribute("aria-expanded", "true");
+
+  await screen.rerender(tab(prA));
+  await expect.element(checksButton()).toHaveAttribute("aria-expanded", "false");
 });
 
 it("comes back at the scroll position it left when the right panel remounts the tab", async () => {

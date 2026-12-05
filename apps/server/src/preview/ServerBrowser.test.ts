@@ -2360,6 +2360,8 @@ it.effect("a tab whose renderer crashes stays open instead of vanishing", () =>
         input: {},
       });
       expect(status.tabId).toBe(tabId);
+      expect(status.url).toBe(url.slice(0, 2048));
+      expect(status.tabs?.find((entry) => entry.tabId === tabId)?.url).toBe(url.slice(0, 2048));
       expect(status.loadError).toEqual({
         url: url.slice(0, 2048),
         code: -2,

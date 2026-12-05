@@ -648,6 +648,27 @@ describe("CloudManagedEndpointRuntime", () => {
     }),
   );
 
+  it.effect("requires post-quantum key agreement unless the user set it themselves", () =>
+    Effect.gen(function* () {
+      for (const chosen of [undefined, " ", "false"]) {
+        yield* Effect.gen(function* () {
+          const fixture = yield* makeTransportSpawner();
+          const runtime = yield* buildCloudManagedEndpointRuntime(
+            fixture.spawner,
+            layerRelayClientAvailable,
+            unusedHttpClient,
+            emptySecretStoreLayer,
+            chosen === undefined ? {} : { TUNNEL_POST_QUANTUM: chosen },
+          );
+          yield* runtime.applyConfig(tunnelConfig);
+          expect(fixture.spawned[0]!.options.env?.TUNNEL_POST_QUANTUM).toBe(
+            chosen?.trim() ? chosen : "true",
+          );
+        }).pipe(Effect.scoped);
+      }
+    }),
+  );
+
   it.effect(
     "retains automatic HTTP/2 fallback across restarts until expiry and respects overrides",
     () =>
@@ -712,6 +733,27 @@ describe("CloudManagedEndpointRuntime", () => {
           expect(next.spawned[1]!.args.slice(-3)).toEqual(["--protocol", "http2", "run"]);
         }).pipe(Effect.scoped);
       }),
+  );
+
+  it.effect("falls back to HTTP/2 when QUIC registration keeps timing out at startup", () =>
+    Effect.gen(function* () {
+      // cloudflared exits after its first QUIC registration fails, before its own fallback runs.
+      const registrationTimeout =
+        '2026-12-03T11:10:31Z ERR Register tunnel error from server side error="context deadline exceeded" connIndex=0 event=0 ip=2606:4700:a0::5\n' +
+        '2026-12-03T11:10:33Z ERR initial tunnel connection failed error="control stream error: context deadline exceeded"\n';
+      const fixture = yield* makeTransportSpawner();
+      const runtime = yield* buildCloudManagedEndpointRuntime(fixture.spawner);
+      yield* runtime.applyConfig(tunnelConfig);
+      for (let attempt = 0; attempt < 10; attempt++) {
+        expect(yield* Queue.take(fixture.started)).toBe(attempt);
+        if (fixture.spawned[attempt]!.args.includes("--protocol")) break;
+        yield* fixture.emit(attempt, registrationTimeout);
+        yield* TestClock.adjust(Duration.seconds(7));
+        yield* Deferred.succeed(fixture.exits[attempt]!, ChildProcessSpawner.ExitCode(1));
+        yield* TestClock.adjust(Duration.seconds(61));
+      }
+      expect(fixture.spawned.at(-1)!.args.slice(-3)).toEqual(["--protocol", "http2", "run"]);
+    }),
   );
 
   it.effect("remembers an HTTP/2 fallback the relay client made on its own", () =>
