@@ -508,8 +508,8 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
             ),
           ),
       ),
-      hasPendingRestartContinuation: (threadId) =>
-        sql`
+      hasPendingRestartContinuation: Effect.fn("EffectOutbox.hasPendingRestartContinuation")(
+        (threadId) => sql`
           SELECT 1
           FROM orchestration_v2_effect_outbox AS effect
           WHERE effect.thread_id = ${threadId}
@@ -522,14 +522,17 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
                 AND run.thread_id = effect.thread_id
             )
           LIMIT 1
-        `.pipe(
-          NodeSqliteClient.readOnly,
-          Effect.map((rows) => rows.length > 0),
-          Effect.mapError(
-            (cause) =>
-              new EffectOutboxError({ operation: "has-pending-restart-continuation", cause }),
+        `,
+        (effect) =>
+          effect.pipe(
+            NodeSqliteClient.readOnly,
+            Effect.map((rows) => rows.length > 0),
+            Effect.mapError(
+              (cause) =>
+                new EffectOutboxError({ operation: "has-pending-restart-continuation", cause }),
+            ),
           ),
-        ),
+      ),
       awaitAvailable: Queue.take(available),
       notifyAvailable,
       listByCommandId: (commandId) =>
