@@ -34,10 +34,20 @@ const decodeServerSettingsPatch = Schema.decodeUnknownSync(ServerSettingsPatch);
 const FOLDED_SERVER_SETTINGS = { ...DEFAULT_SERVER_SETTINGS, projectSettingsFolded: true };
 
 describe("fallbackTextGenerationModelSelection", () => {
-  it("uses Vibe's default text-generation model when only Vibe is enabled", () => {
-    expect(fallbackTextGenerationModelSelection({}, (instanceId) => instanceId === "vibe")).toEqual(
-      { instanceId: "vibe", model: "mistral-medium-3.5" },
-    );
+  it("uses Vibe for implicit text generation only when configured for a local model", () => {
+    const enabled = (instanceId: ProviderInstanceId) => instanceId === "vibe";
+    expect(fallbackTextGenerationModelSelection({}, enabled)).toBeNull();
+    expect(
+      fallbackTextGenerationModelSelection(
+        {
+          [ProviderInstanceId.make("vibe")]: {
+            driver: ProviderDriverKind.make("vibe"),
+            config: { localModelEnabled: true },
+          },
+        },
+        enabled,
+      ),
+    ).toEqual({ instanceId: "vibe", model: "local" });
   });
 
   it("uses Big Pickle when only OpenCode is enabled", () => {

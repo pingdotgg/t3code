@@ -45,7 +45,7 @@ import { makeVibeAdapterV2 } from "./adapter.ts";
 import { withVibeAppServerClient } from "./appServerSupport.ts";
 import { readVibeUsage } from "./usage.ts";
 import { makeVibeTextGeneration } from "./textGeneration.ts";
-import { checkVibeProviderStatus } from "./status.ts";
+import { checkVibeProviderStatus, readVibeAccountStatus } from "./status.ts";
 
 const decodeSettings = Schema.decodeSync(VibeSettings);
 
@@ -315,30 +315,29 @@ describe("Vibe adapter against an in-memory app-server", () => {
     ),
   );
 
-  it.effect(
-    "keeps unavailable account data unknown and reports missing credentials for installed providers",
-    () =>
-      Effect.scoped(
-        Effect.gen(function* () {
-          for (const unauthorized of [false, true]) {
-            const { spawner } = yield* fakeVibeProcess((method) => {
-              if (unauthorized && method === "session/start")
-                return { error: { code: "unauthorized", message: "Missing MISTRAL_API_KEY" } };
-              if (method === "account/read")
-                return { result: { account: { status: "unavailable" } } };
-              return undefined;
-            });
-            const status = yield* checkVibeProviderStatus(
-              decodeSettings({ enabled: true }),
-              {},
-              process.cwd(),
-            ).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
-            expect(status.installed).toBe(true);
-            expect(status.auth.status).toBe(unauthorized ? "unauthenticated" : "unknown");
-            expect(status.status).toBe("warning");
+  it.effect("probes models without starting a session and preserves the initialized version", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { spawner } = yield* fakeVibeProcess((method) => {
+          expect(["session/start", "account/read", "identity/read"]).not.toContain(method);
+          if (method === "config/read") {
+            return { error: { code: "internal_error", message: "Configuration unavailable" } };
           }
-        }),
-      ),
+          return undefined;
+        });
+        const status = yield* checkVibeProviderStatus(
+          decodeSettings({ enabled: true }),
+          {},
+          process.cwd(),
+        ).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
+        expect(status).toMatchObject({
+          installed: true,
+          version: "3.1.0",
+          auth: { status: "unknown" },
+          showInteractionModeToggle: false,
+        });
+      }),
+    ),
   );
 
   it.effect(
@@ -370,10 +369,8 @@ describe("Vibe adapter against an in-memory app-server", () => {
                 }
                 return undefined;
               });
-              return yield* checkVibeProviderStatus(
-                decodeSettings({ enabled: true }),
-                {},
-                process.cwd(),
+              return yield* withVibeAppServerClient({ cwd: process.cwd() }, (client) =>
+                readVibeAccountStatus(client, "native-session"),
               ).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
             });
           const first = yield* probe("workspace-one");
@@ -454,11 +451,13 @@ describe("Vibe adapter against an in-memory app-server", () => {
             return { result: { state: { session: { id: "native-session" } } } };
           if (method === "session/history/list") return { result: { items: nativeHistory } };
           if (method === "session/rewind") {
-            if (nativeMutations.at(-1) !== "session/resume")
+            if (!nativeMutations.includes("session/resume"))
               return { error: { code: "conflict", message: "Session is not attached" } };
-            expect(params).toEqual({ sessionId: "native-session", entryId: "u2", inplace: true });
+            expect(params).toMatchObject({ sessionId: "native-session", inplace: true });
+            const anchor = nativeHistory.findIndex((entry) => entry.id === params["entryId"]);
+            expect(anchor).toBeGreaterThanOrEqual(0);
             nativeMutations.push(method);
-            nativeHistory.splice(1);
+            nativeHistory.splice(anchor);
             return { result: {} };
           }
           return undefined;
@@ -479,6 +478,17 @@ describe("Vibe adapter against an in-memory app-server", () => {
           providerThread: resumed,
         });
         expect(restoredNative.messages.map((message) => message.text)).toEqual(["one"]);
+        const empty = yield* restarted.runtime.rollbackThread({
+          providerThread: resumed,
+          providerThreadTurns: [firstTurn],
+          target: {
+            type: "thread_start",
+            checkpointId: CheckpointId.make("initial"),
+            appRunOrdinal: 0,
+          },
+        });
+        expect(empty.messages).toEqual([]);
+        expect(nativeHistory).toEqual([]);
       }).pipe(Effect.provide(layerTest)),
     ),
   );
@@ -663,9 +673,14 @@ describe("Vibe adapter against an in-memory app-server", () => {
         yield* notify("turn/started", { turn: { id: "next-turn" } });
         yield* sendApproval(101, "after-resume");
         yield* Queue.take(responses);
-        expect(
-          (yield* takeEvent("runtime_request.updated")).runtimeRequest.nativeRequestRef,
-        ).toMatchObject({ nativeId: "during-resume" });
+        const allocator = yield* IdAllocator.IdAllocatorV2;
+        expect((yield* takeEvent("runtime_request.updated")).runtimeRequest).toMatchObject({
+          nativeRequestRef: { nativeId: "during-resume" },
+          providerTurnId: allocator.derive.providerTurn({
+            driver: ProviderDriverKind.make("vibe"),
+            nativeTurnId: "next-turn",
+          }),
+        });
       }).pipe(Effect.provide(layerTest)),
     ),
   );
@@ -751,12 +766,26 @@ describe("Vibe adapter against an in-memory app-server", () => {
     Effect.scoped(
       Effect.gen(function* () {
         let interruptCalls = 0;
-        const vibe = yield* openFakeVibe((method) =>
-          method === "turn/interrupt" && interruptCalls++ === 0
-            ? { error: { code: "conflict", message: "Cannot interrupt this turn" } }
-            : undefined,
-        );
+        const vibe = yield* openFakeVibe((method) => {
+          if (method === "turn/interrupt" && interruptCalls++ === 0) {
+            return { error: { code: "conflict", message: "Cannot interrupt this turn" } };
+          }
+          if (method === "callback/result") {
+            return {
+              result: {},
+              notifications: [
+                {
+                  method: "turn/completed",
+                  params: { sessionId: "native-session", turn: { id: "question-turn" } },
+                },
+              ],
+            };
+          }
+          return undefined;
+        });
         const { runtime, takeEvent, takeRequest } = vibe;
+        yield* vibe.notify("turn/started", { turn: { id: "question-turn" } });
+        yield* takeEvent("provider_turn.updated");
 
         yield* vibe.send({
           jsonrpc: "2.0",
@@ -820,6 +849,7 @@ describe("Vibe adapter against an in-memory app-server", () => {
             createdAt: pending.runtimeRequest.createdAt,
           },
         });
+        expect((yield* takeEvent("turn.terminal")).status).toBe("completed");
         yield* vibe.notify("turn/started", { turn: { id: "native-turn" } });
         const started = yield* takeEvent("provider_turn.updated");
         const interruptInput = {
@@ -838,6 +868,38 @@ describe("Vibe adapter against an in-memory app-server", () => {
         expect(yield* takeRequest("turn/interrupt")).toEqual({
           sessionId: "native-session",
           expectedTurnId: "native-turn",
+        });
+      }).pipe(Effect.provide(layerTest)),
+    ),
+  );
+
+  it.effect("refuses a Vibe callback when a runtime request cannot be allocated", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const allocator = yield* IdAllocator.IdAllocatorV2;
+        const vibe = yield* openFakeVibe().pipe(
+          Effect.provideService(IdAllocator.IdAllocatorV2, {
+            ...allocator,
+            allocate: {
+              ...allocator.allocate,
+              runtimeRequest: () =>
+                Effect.fail(
+                  new IdAllocator.IdAllocatorV2AllocationError({
+                    kind: "runtime_request",
+                  }),
+                ),
+            },
+          }),
+        );
+        yield* vibe.send({
+          jsonrpc: "2.0",
+          id: 100,
+          method: "callback/call",
+          params: { callback: { callbackId: "unallocated", detail: { kind: "approval" } } },
+        });
+        expect((yield* Queue.take(vibe.responses))["result"]).toEqual({
+          callbackId: "unallocated",
+          accepted: false,
         });
       }).pipe(Effect.provide(layerTest)),
     ),
@@ -912,6 +974,7 @@ describe("Vibe adapter against an in-memory app-server", () => {
         yield* notify("history/entryAdded", {
           entry: {
             id: "answer",
+            turnId: "native-turn",
             type: "message",
             role: "assistant",
             content: [{ type: "text", text: "Hel" }],
@@ -953,6 +1016,7 @@ describe("Vibe adapter against an in-memory app-server", () => {
         yield* notify("history/entryAdded", {
           entry: {
             id: "thought",
+            turnId: "native-turn",
             type: "reasoning",
             text: "Hmm",
             generationStatus: "in_progress",
@@ -1242,6 +1306,19 @@ describe("Vibe adapter against an in-memory app-server", () => {
           ordinal: 3,
           nodeId: input(3).rootNodeId,
           runAttemptId: input(3).attemptId,
+        });
+        yield* notify("history/entryAdded", {
+          entry: answer("turn-1", "Hello world", "completed"),
+        });
+        expect((yield* takeEvent("message.updated")).message.runId).toBe(input(1).runId);
+        yield* notify("history/entryUpdated", {
+          entryId: "answer-turn-1",
+          patch: [{ op: "append", path: "/content/0/text", value: "!" }],
+        });
+        expect((yield* takeEvent("message.updated")).message).toMatchObject({
+          text: "Hello world!",
+          runId: input(1).runId,
+          nodeId: input(1).rootNodeId,
         });
         const stale = { providerThread, providerTurnId: first.id };
         expect((yield* Effect.flip(runtime.interruptTurn(stale)))._tag).toBe(

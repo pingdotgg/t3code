@@ -255,7 +255,7 @@ export const withVibeAppServerClient = Effect.fn("VibeAppServerSupport.withVibeA
           // A server that ignores SIGTERM must not block scope close (and the request timeout).
           forceKillAfter: "1 second",
           ...(spawn.cwd !== undefined ? { cwd: spawn.cwd } : {}),
-          ...(spawn.env !== undefined ? { env: spawn.env } : {}),
+          ...(spawn.env !== undefined ? { env: spawn.env, extendEnv: false } : {}),
         }),
       )
       .pipe(

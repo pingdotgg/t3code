@@ -27,7 +27,7 @@ import { accountViewToUsageLimits } from "./usageLimits.ts";
 const VIBE_PRESENTATION = {
   displayName: "Vibe",
   badgeLabel: "Early Access",
-  showInteractionModeToggle: true,
+  showInteractionModeToggle: false,
   supportedRuntimeModes: ["approval-required", "auto-accept-edits", "auto", "full-access"] as const,
 } as const;
 
@@ -180,23 +180,53 @@ export interface VibeProbeResult {
   readonly auth: ServerProviderAuth;
   readonly usageLimits: ServerProviderUsageLimits | undefined;
   readonly models: ReadonlyArray<ServerProviderModel>;
-  readonly defaultAgent: string | undefined;
   readonly installed: boolean;
   readonly message?: string;
 }
 
-/**
- * Probes a live `vibe-app-server`: starts an ephemeral session in `probeCwd`,
- * then reads the account (auth + budget limits) and the config (models).
- */
+export type VibeAccountStatus = Pick<VibeProbeResult, "auth" | "usageLimits">;
+
+export const readVibeAccountStatus = Effect.fn("VibeStatus.readAccountStatus")(function* (
+  client: VibeAppServerClient["Service"],
+  sessionId: string,
+) {
+  const checkedAt = DateTime.formatIso(yield* DateTime.now);
+  const account = yield* client.accountRead(sessionId).pipe(
+    Effect.catchTags({
+      VibeAppServerRequestError: (error) =>
+        error.code === "unauthorized"
+          ? Effect.succeed({ status: "unauthorized" as const })
+          : Effect.fail(error),
+    }),
+  );
+  const usageLimits = accountViewToUsageLimits(account, checkedAt);
+  const credentialFingerprint =
+    account.status === "ready" && usageLimits.windows.length > 0
+      ? yield* readVibeAllowanceFingerprint(client, sessionId).pipe(
+          Effect.provide(Digest.layerWebCrypto),
+        )
+      : undefined;
+  return {
+    auth: authFromAccount(account),
+    usageLimits: credentialFingerprint ? { ...usageLimits, credentialFingerprint } : usageLimits,
+  } satisfies VibeAccountStatus;
+});
+
 const probeVibeAppServer = Effect.fn("VibeStatus.probeVibeAppServer")(function* (
   settings: VibeSettings,
   environment: NodeJS.ProcessEnv,
   probeCwd: string,
+  cachedAccount?: VibeAccountStatus,
 ): Effect.fn.Return<VibeProbeResult, never, ChildProcessSpawner.ChildProcessSpawner> {
-  const checkedAt = DateTime.formatIso(yield* DateTime.now);
-  // The timeout wraps the whole scoped probe, including initialize, so a stalled
-  // app server cannot hold the refresh semaphore forever.
+  let version: string | null = null;
+  const fallback = (message: string): VibeProbeResult => ({
+    version,
+    auth: cachedAccount?.auth ?? { status: "unknown" },
+    usageLimits: cachedAccount?.usageLimits,
+    models: FALLBACK_MODELS,
+    installed: version !== null,
+    message,
+  });
   return yield* Effect.scoped(
     withVibeAppServerClient(
       {
@@ -207,80 +237,26 @@ const probeVibeAppServer = Effect.fn("VibeStatus.probeVibeAppServer")(function* 
       },
       (client, serverInfo) =>
         Effect.gen(function* () {
-          const version = serverInfo.version;
-          const started = yield* client.sessionStart({
-            kind: "ephemeral",
-            agentConfig: {
-              cwd: probeCwd,
-              headless: true,
-              // Probes must not mutate the user's persisted workspace trust.
-              trustWorkspace: false,
-            },
-          });
-          const sessionId = started.state.session.id;
-          const account = yield* client.accountRead(sessionId);
-          const config = yield* client
-            .configRead(sessionId)
-            .pipe(Effect.orElseSucceed(() => ({}) as ConfigView));
-          const usageLimits = accountViewToUsageLimits(account, checkedAt);
-          const credentialFingerprint =
-            account.status === "ready" && usageLimits.windows.length > 0
-              ? yield* readVibeAllowanceFingerprint(client, sessionId).pipe(
-                  Effect.provide(Digest.layerWebCrypto),
-                )
-              : undefined;
-          yield* client.sessionDelete(sessionId).pipe(Effect.ignore);
+          version = serverInfo.version;
+          const config = yield* client.configRead();
           return {
             version,
-            auth: authFromAccount(account),
-            usageLimits: credentialFingerprint
-              ? { ...usageLimits, credentialFingerprint }
-              : usageLimits,
+            auth: cachedAccount?.auth ?? { status: "unknown" },
+            usageLimits: cachedAccount?.usageLimits,
             models: vibeModelsFromConfig(config),
-            defaultAgent: config.defaultAgent ?? undefined,
             installed: true,
           } satisfies VibeProbeResult;
-        }).pipe(
-          Effect.catchTags({
-            VibeAppServerRequestError: (error) =>
-              error.code === "unauthorized"
-                ? Effect.succeed({
-                    version: serverInfo.version,
-                    auth: authFromAccount({ status: "unauthorized" }),
-                    usageLimits: undefined,
-                    models: [...FALLBACK_MODELS],
-                    defaultAgent: undefined,
-                    installed: true,
-                  } satisfies VibeProbeResult)
-                : Effect.fail(error),
-          }),
-        ),
+        }),
     ),
   ).pipe(
     Effect.timeoutOption(resolveProviderProbeTimeoutMs("vibe", PROBE_TIMEOUT_MS, environment)),
     Effect.map((option) =>
-      option._tag === "None"
-        ? ({
-            version: null,
-            auth: { status: "unknown" },
-            usageLimits: undefined,
-            models: [...FALLBACK_MODELS],
-            defaultAgent: undefined,
-            installed: true,
-            message: "Vibe app server timed out while probing.",
-          } satisfies VibeProbeResult)
-        : option.value,
+      Option.getOrElse(option, () => fallback("Vibe app server timed out while probing.")),
     ),
     Effect.catchCause((cause) =>
-      Effect.as(Effect.logWarning("Vibe app server probe failed", { cause }), {
-        version: null,
-        auth: { status: "unknown" },
-        usageLimits: undefined,
-        models: [...FALLBACK_MODELS],
-        defaultAgent: undefined,
-        installed: false,
-        message: "Vibe app server probe failed.",
-      } satisfies VibeProbeResult),
+      Effect.logWarning("Vibe app server probe failed", { cause }).pipe(
+        Effect.map(() => fallback("Vibe app server probe failed.")),
+      ),
     ),
   );
 });
@@ -289,6 +265,7 @@ export const checkVibeProviderStatus = Effect.fn("VibeStatus.checkVibeProviderSt
   settings: VibeSettings,
   environment: NodeJS.ProcessEnv = process.env,
   probeCwd: string = process.cwd(),
+  cachedAccount?: VibeAccountStatus,
 ): Effect.fn.Return<ServerProviderDraft, never, ChildProcessSpawner.ChildProcessSpawner> {
   const checkedAt = DateTime.formatIso(yield* DateTime.now);
   const fallbackModels = providerModelsFromSettings(
@@ -299,7 +276,7 @@ export const checkVibeProviderStatus = Effect.fn("VibeStatus.checkVibeProviderSt
   if (!settings.enabled) {
     return yield* buildInitialVibeProviderSnapshot(settings);
   }
-  const probe = yield* probeVibeAppServer(settings, environment, probeCwd);
+  const probe = yield* probeVibeAppServer(settings, environment, probeCwd, cachedAccount);
   const models =
     probe.models.length > 0
       ? providerModelsFromSettings(probe.models, settings.customModels ?? [], EMPTY_CAPABILITIES)

@@ -178,7 +178,6 @@ export const DEFAULT_TEXT_GENERATION_MODEL_BY_PROVIDER: Partial<
   [CLAUDE_DRIVER_KIND]: "claude-haiku-5-5",
   [CURSOR_DRIVER_KIND]: "composer-2",
   [OPENCODE_DRIVER_KIND]: "opencode/big-pickle",
-  [VIBE_DRIVER_KIND]: "mistral-medium-3.5",
 };
 
 export const MODEL_SLUG_ALIASES_BY_PROVIDER: Partial<

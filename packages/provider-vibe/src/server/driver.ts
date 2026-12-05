@@ -1,9 +1,11 @@
 import { VibeSettings } from "../settings.ts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as HttpClient from "effect/http/HttpClient";
 import * as Path from "effect/Path";
+import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
@@ -12,7 +14,12 @@ import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderL
 import { makeVibeTextGeneration } from "./textGeneration.ts";
 import { makeVibeAdapterV2, type VibeAdapterV2Env } from "./adapter.ts";
 import { ProviderDriverError } from "@t3tools/provider-core/server/errors";
-import { buildInitialVibeProviderSnapshot, checkVibeProviderStatus } from "./status.ts";
+import {
+  buildInitialVibeProviderSnapshot,
+  checkVibeProviderStatus,
+  readVibeAccountStatus,
+  type VibeAccountStatus,
+} from "./status.ts";
 import { makeManagedServerProvider } from "@t3tools/provider-core/server/managedProvider";
 import {
   defaultProviderContinuationIdentity,
@@ -73,7 +80,15 @@ export const VibeDriver: ProviderDriver<VibeSettings, VibeDriverEnv, VibeUsageEn
     const path = yield* Path.Path;
     const host = yield* ProviderHost.ProviderHost;
     const { cwd } = host.paths;
-    const processEnv = yield* mergeProviderInstanceEnvironment(environment);
+    const hostEnvironment = yield* HostProcess.Environment;
+    const processEnv = yield* mergeProviderInstanceEnvironment(
+      environment,
+      Object.fromEntries(
+        Object.entries(hostEnvironment).filter(
+          ([name]) => name.toUpperCase() !== "MISTRAL_API_KEY",
+        ),
+      ),
+    );
     const continuationIdentity = defaultProviderContinuationIdentity({
       driverKind: DRIVER_KIND,
       instanceId,
@@ -105,30 +120,15 @@ export const VibeDriver: ProviderDriver<VibeSettings, VibeDriverEnv, VibeUsageEn
         Effect.provideService(Path.Path, path),
       ),
     );
-    const orchestrationAdapter = yield* makeVibeAdapterV2({
-      instanceId,
-      settings: effectiveConfig,
-      environment: processEnv,
-    }).pipe(
-      Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-      Effect.provideService(SecureRandom.SecureRandom, random),
-      Effect.provideService(FileSystem.FileSystem, fileSystem),
-      Effect.provideService(Path.Path, path),
-      Effect.mapError(
-        (cause) =>
-          new ProviderDriverError({
-            driver: DRIVER_KIND,
-            instanceId,
-            detail: "Failed to build Mistral Vibe orchestration adapter.",
-            cause,
-          }),
-      ),
-    );
     const textGeneration = yield* makeVibeTextGeneration(effectiveConfig, processEnv).pipe(
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
     );
 
-    const checkProvider = checkVibeProviderStatus(effectiveConfig, processEnv, cwd).pipe(
+    const account = yield* Ref.make<VibeAccountStatus | undefined>(undefined);
+    const checkProvider = Ref.get(account).pipe(
+      Effect.flatMap((cachedAccount) =>
+        checkVibeProviderStatus(effectiveConfig, processEnv, cwd, cachedAccount),
+      ),
       Effect.map(stampIdentity),
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
     );
@@ -160,6 +160,36 @@ export const VibeDriver: ProviderDriver<VibeSettings, VibeDriverEnv, VibeUsageEn
             driver: DRIVER_KIND,
             instanceId,
             detail: "Failed to build Mistral Vibe snapshot.",
+            cause,
+          }),
+      ),
+    );
+
+    const orchestrationAdapter = yield* makeVibeAdapterV2({
+      instanceId,
+      settings: effectiveConfig,
+      environment: processEnv,
+      onSessionAttached: (client, sessionId) =>
+        readVibeAccountStatus(client, sessionId).pipe(
+          Effect.timeoutOption("5 seconds"),
+          Effect.flatMap((status) =>
+            status._tag === "Some"
+              ? Ref.set(account, status.value).pipe(Effect.andThen(snapshot.refresh), Effect.asVoid)
+              : Effect.void,
+          ),
+          Effect.ignore,
+        ),
+    }).pipe(
+      Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+      Effect.provideService(SecureRandom.SecureRandom, random),
+      Effect.provideService(FileSystem.FileSystem, fileSystem),
+      Effect.provideService(Path.Path, path),
+      Effect.mapError(
+        (cause) =>
+          new ProviderDriverError({
+            driver: DRIVER_KIND,
+            instanceId,
+            detail: "Failed to build Mistral Vibe orchestration adapter.",
             cause,
           }),
       ),

@@ -83,7 +83,12 @@ export function fallbackTextGenerationModelSelection(
   const selectionsFor = (instanceId: ProviderInstanceId, driver: ProviderDriverKind) => {
     const instance = providerInstances[instanceId];
     if (instance && instance.driver !== driver) return [];
-    const config = instance?.config as { customModels?: unknown } | undefined;
+    const config = instance?.config as
+      | { customModels?: unknown; localModelEnabled?: unknown }
+      | undefined;
+    if (driver === "vibe") {
+      return config?.localModelEnabled === true ? [{ instanceId, model: "local" }] : [];
+    }
     const driverDefault = { instanceId, model: defaultTextGenerationModel(driver) };
     return threadDefault?.instanceId === instanceId &&
       readCustomModelEntries(config?.customModels).some(
