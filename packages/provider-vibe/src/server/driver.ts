@@ -78,7 +78,7 @@ export const VibeDriver: ProviderDriver<VibeSettings, VibeDriverEnv, VibeUsageEn
       driverKind: DRIVER_KIND,
       instanceId,
     });
-    const stampIdentity = withInstanceIdentity({
+    const identity = withInstanceIdentity({
       instanceId,
       driverKind: DRIVER_KIND,
       displayName,
@@ -86,6 +86,17 @@ export const VibeDriver: ProviderDriver<VibeSettings, VibeDriverEnv, VibeUsageEn
       continuationGroupKey: continuationIdentity.continuationKey,
     });
     const effectiveConfig = { ...config, enabled } satisfies VibeSettings;
+    const stampIdentity = (snapshot: Parameters<typeof identity>[0]) =>
+      identity({
+        ...snapshot,
+        setup: {
+          canInstall:
+            !effectiveConfig.binaryPath || effectiveConfig.binaryPath === "vibe-app-server",
+          canAuthenticate: false,
+          documentationUrl:
+            "https://docs.mistral.ai/getting-started/quickstarts/vibe-code/install-cli",
+        },
+      });
     // Vibe ships as the PyPI package `mistral-vibe`; only an installer proven to own the effective
     // `vibe-app-server` binary (uv's receipt, Homebrew's keg) gets an executable update command.
     const resolveMaintenance = yield* makeCachedProviderMaintenanceResolution(

@@ -22587,5 +22587,8 @@
         "other": ["Försökte kontrollera MCP-servrar ", ["count"], " gånger"]
       }
     ]
-  ]
+  ],
+  "46f9e9a679a45290": "Vibes körmiljö",
+  "a057ea6e79ef7760": "Installera Vibe med uv i den här miljön.",
+  "b848773fd942cc02": "Installera"
 }

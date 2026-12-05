@@ -22442,5 +22442,8 @@
         "other": ["Tried to check MCP servers ", ["count"], " times"]
       }
     ]
-  ]
+  ],
+  "46f9e9a679a45290": "Vibe runtime",
+  "a057ea6e79ef7760": "Install Vibe with uv on this environment.",
+  "b848773fd942cc02": "Install"
 }

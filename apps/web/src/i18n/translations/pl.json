@@ -24369,5 +24369,8 @@
         "other": ["Próbowano sprawdzić serwery MCP ", ["count"], " razy"]
       }
     ]
-  ]
+  ],
+  "46f9e9a679a45290": "Środowisko uruchomieniowe Vibe",
+  "a057ea6e79ef7760": "Zainstaluj Vibe w tym środowisku za pomocą uv.",
+  "b848773fd942cc02": "Zainstaluj"
 }

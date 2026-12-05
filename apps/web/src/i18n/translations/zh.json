@@ -21156,5 +21156,10 @@
   "b9a1b086b2f18ed6": [
     ["count", "plural", { "other": ["尝试移除 ", ["count"], " 个 MCP 服务器"] }]
   ],
-  "888e374f90f72c5c": [["count", "plural", { "other": ["尝试检查 MCP 服务器 ", ["count"], " 次"] }]]
+  "888e374f90f72c5c": [
+    ["count", "plural", { "other": ["尝试检查 MCP 服务器 ", ["count"], " 次"] }]
+  ],
+  "46f9e9a679a45290": "Vibe 运行时",
+  "a057ea6e79ef7760": "使用 uv 在此环境中安装 Vibe。",
+  "b848773fd942cc02": "安装"
 }

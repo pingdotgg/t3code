@@ -25,11 +25,15 @@ import { deriveProviderInstanceConfigMap } from "./ProviderInstanceRegistryHydra
 import * as ProviderInstanceRegistry from "./ProviderInstanceRegistry.ts";
 import * as ProviderRegistry from "./ProviderRegistry.ts";
 import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
+import { VibeSettings } from "@t3tools/provider-vibe/settings";
+import * as VibeInstallation from "./VibeInstallation.ts";
 
 const ANTIGRAVITY = ProviderDriverKind.make("antigravity");
+const VIBE = ProviderDriverKind.make("vibe");
 const hasBinaryPath = Schema.is(Schema.Struct({ binaryPath: Schema.String }));
 const decodeCodexSettings = Schema.decodeUnknownEffect(CodexSettings);
 const decodeAntigravitySettings = Schema.decodeUnknownEffect(AntigravitySettings);
+const decodeVibeSettings = Schema.decodeUnknownEffect(VibeSettings);
 
 export class ProviderInstallation extends Context.Service<
   ProviderInstallation,
@@ -52,6 +56,10 @@ export class ProviderInstallation extends Context.Service<
 const make = Effect.fn("makeProviderInstallation")(function* () {
   const antigravityInstallation = yield* AntigravityInstallation.AntigravityInstallation;
   const codexInstallation = yield* CodexInstallation.CodexInstallation;
+  const vibeInstallation = {
+    ...(yield* VibeInstallation.VibeInstallation),
+    checkForUpdate: Effect.void,
+  };
   const instances = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
   const providers = yield* ProviderRegistry.ProviderRegistry;
   const settings = yield* ServerSettings.ServerSettingsService;
@@ -83,14 +91,19 @@ const make = Effect.fn("makeProviderInstallation")(function* () {
   ) {
     const instance = yield* instances.getInstance(instanceId);
     const isCodex = instance?.driverKind === ProviderDriverKind.make("codex");
-    if (instance?.driverKind !== ANTIGRAVITY && !isCodex) {
+    const isVibe = instance?.driverKind === VIBE;
+    if (instance?.driverKind !== ANTIGRAVITY && !isCodex && !isVibe) {
       return yield* new ProviderSetupError({
         instanceId,
         operation,
         detail: "Managed installation is not available for this provider instance.",
       });
     }
-    const installation = isCodex ? codexInstallation : antigravityInstallation;
+    const installation = isCodex
+      ? codexInstallation
+      : isVibe
+        ? vibeInstallation
+        : antigravityInstallation;
     const entries = yield* readEntries(instanceId, operation);
     const invalidConfig = () =>
       new ProviderSetupError({
@@ -102,9 +115,13 @@ const make = Effect.fn("makeProviderInstallation")(function* () {
       ? yield* decodeCodexSettings(entries[instanceId]?.config ?? {}).pipe(
           Effect.mapError(invalidConfig),
         )
-      : yield* decodeAntigravitySettings(entries[instanceId]?.config ?? {}).pipe(
-          Effect.mapError(invalidConfig),
-        );
+      : isVibe
+        ? yield* decodeVibeSettings(entries[instanceId]?.config ?? {}).pipe(
+            Effect.mapError(invalidConfig),
+          )
+        : yield* decodeAntigravitySettings(entries[instanceId]?.config ?? {}).pipe(
+            Effect.mapError(invalidConfig),
+          );
     if (isCodex && (!("setupMode" in config) || config.setupMode !== "managed")) {
       return yield* new ProviderSetupError({
         instanceId,
@@ -112,7 +129,8 @@ const make = Effect.fn("makeProviderInstallation")(function* () {
         detail: "Choose managed setup to install Codex in T3 Code.",
       });
     }
-    if (managedOnly && config.binaryPath && (!isCodex || config.binaryPath !== "codex")) {
+    const defaultBinaryPath = isCodex ? "codex" : isVibe ? "vibe-app-server" : "";
+    if (managedOnly && config.binaryPath && config.binaryPath !== defaultBinaryPath) {
       return yield* new ProviderSetupError({
         instanceId,
         operation,
@@ -128,7 +146,8 @@ const make = Effect.fn("makeProviderInstallation")(function* () {
     (
       error:
         | AntigravityInstallation.AntigravityInstallationError
-        | CodexInstallation.CodexInstallationError,
+        | CodexInstallation.CodexInstallationError
+        | VibeInstallation.VibeInstallationError,
     ) =>
       new ProviderSetupError({ instanceId, operation: error.operation, detail: error.detail });
 
@@ -157,6 +176,20 @@ const make = Effect.fn("makeProviderInstallation")(function* () {
     Stream.filter((state) => state.operationId !== null && state.phase === "succeeded"),
     Stream.changesWith((previous, next) => previous.operationId === next.operationId),
     Stream.runForEach(() => checkManagedRuntimeInstances().pipe(Effect.ignore({ log: true }))),
+    Effect.forkIn(scope),
+  );
+  yield* vibeInstallation.changes.pipe(
+    Stream.filter((state) => state.operationId !== null && state.phase === "succeeded"),
+    Stream.changesWith((previous, next) => previous.operationId === next.operationId),
+    Stream.runForEach(() =>
+      Effect.gen(function* () {
+        for (const instance of yield* instances.listInstances) {
+          if (instance.driverKind === VIBE && instance.enabled) {
+            yield* providers.refreshInstance(instance.instanceId);
+          }
+        }
+      }).pipe(Effect.ignore({ log: true })),
+    ),
     Effect.forkIn(scope),
   );
 
@@ -199,6 +232,13 @@ const make = Effect.fn("makeProviderInstallation")(function* () {
       "remove-install",
       true,
     );
+    if (!("remove" in installation)) {
+      return yield* new ProviderSetupError({
+        instanceId: input.instanceId,
+        operation: "remove-install",
+        detail: "Use uv tool uninstall mistral-vibe to remove a Vibe installation managed by uv.",
+      });
+    }
     const entries = yield* readEntries(input.instanceId, "remove-install");
     const protectedPaths = yield* Effect.forEach(
       Object.values(entries),
