@@ -2097,6 +2097,11 @@ code {
   border-radius: 1px;
   background-color: color-mix(in oklab, var(--warning) 35%, transparent);
 }
+/* The engine colors every message red; most are information. */
+.composer-vim-panel .cm-vim-message {
+  color: var(--muted-foreground) !important;
+  white-space: pre-wrap !important;
+}
 .composer-vim-panel input {
   min-width: 0;
   flex: 1;
