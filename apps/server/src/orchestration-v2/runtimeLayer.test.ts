@@ -13403,6 +13403,68 @@ it.layer(layerSharedApplicationDataPlaneTest)("pending provider interruption", (
     }),
   );
 
+  it.effect("a first prompt stopped before provider start keeps a thread-start checkpoint", () =>
+    Effect.gen(function* () {
+      const projects = yield* ProjectService.ProjectService;
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const threadManagement = yield* ThreadManagementService.ThreadManagementService;
+      const effectWorker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const projectId = ProjectId.make("runtime-layer-unsent-edit-project");
+      const threadId = ThreadId.make("runtime-layer-unsent-edit-thread");
+
+      yield* projects.create({
+        commandId: CommandId.make("runtime-layer-unsent-edit-project-create"),
+        projectId,
+        title: "Unsent edit project",
+        workspaceRoot: "/tmp/runtime-layer-unsent-edit-project",
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("runtime-layer-unsent-edit-create"),
+        threadId,
+        projectId,
+        title: "Unsent edit",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+      });
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("runtime-layer-unsent-edit-message"),
+        threadId,
+        messageId: MessageId.make("runtime-layer-unsent-edit-message"),
+        text: "Stopped while the provider was starting.",
+        attachments: [],
+        modelSelection,
+        dispatchMode: { type: "start_immediately" },
+      });
+      const run = (yield* orchestrator.getThreadProjection(threadId)).runs[0]!;
+      assert.equal(run.status, "starting");
+
+      yield* threadManagement.interruptThread({
+        projectId,
+        commandId: CommandId.make("runtime-layer-unsent-edit-interrupt"),
+        threadId,
+        runId: run.id,
+      });
+      yield* effectWorker.drain();
+
+      // The web offers "Edit from here" on the first prompt only when this baseline exists.
+      const { checkpoints } = yield* orchestrator.getThreadProjection(threadId);
+      assert.isTrue(
+        checkpoints.some(
+          (checkpoint) => checkpoint.ordinalWithinScope === 0 && checkpoint.appRunOrdinal === null,
+        ),
+      );
+    }),
+  );
+
   it.effect("cancels a named queued run and leaves the active one running", () =>
     Effect.gen(function* () {
       const projects = yield* ProjectService.ProjectService;
