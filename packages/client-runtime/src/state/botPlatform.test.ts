@@ -372,6 +372,7 @@ describe("createBotPlatformEnvironmentAtoms", () => {
     ] as const;
     const manageCommands = [
       [atoms.connectionsAdd, BOT_PLATFORM_WS_METHODS.connectionsAdd],
+      [atoms.connectionsRefresh, BOT_PLATFORM_WS_METHODS.connectionsRefresh],
       [atoms.connectionsRemove, BOT_PLATFORM_WS_METHODS.connectionsRemove],
       [atoms.connectionsSetBotSwitch, BOT_PLATFORM_WS_METHODS.connectionsSetBotSwitch],
       [atoms.signInStart, BOT_PLATFORM_WS_METHODS.signInStart],

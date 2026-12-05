@@ -277,6 +277,9 @@ export const BotMcpToolSummary = Schema.Struct({
 });
 export type BotMcpToolSummary = typeof BotMcpToolSummary.Type;
 
+export const BotMcpAuthMode = Schema.Literals(["none", "oauth", "bearer", "headers"]);
+export type BotMcpAuthMode = typeof BotMcpAuthMode.Type;
+
 // Client-visible connection state never carries access tokens, refresh tokens, or other secrets.
 export const BotMcpConnection = Schema.Struct({
   id: BotMcpConnectionId,
@@ -284,6 +287,7 @@ export const BotMcpConnection = Schema.Struct({
   name: TrimmedNonEmptyString,
   serverUrl: TrimmedNonEmptyString,
   state: BotMcpConnectionState,
+  authMode: Schema.optional(BotMcpAuthMode),
   tools: Schema.Array(BotMcpToolSummary),
   createdAt: IsoDateTime,
   updatedAt: IsoDateTime,
@@ -514,8 +518,21 @@ export const BotMcpConnectionAddInput = Schema.Struct({
   name: TrimmedNonEmptyString,
   serverUrl: TrimmedNonEmptyString,
   enabledBotIds: Schema.optional(Schema.Array(BotId)),
+  /** Static bearer token stored server-side in the 0600 credential store; never returned on wire. */
+  bearerToken: Schema.optional(TrimmedNonEmptyString),
+  /** Static request headers stored server-side in the 0600 credential store; never returned on wire. */
+  headers: Schema.optional(Schema.Record(TrimmedNonEmptyString, Schema.String)),
 });
 export type BotMcpConnectionAddInput = typeof BotMcpConnectionAddInput.Type;
+
+export const BotMcpConnectionRefreshInput = Schema.Struct({
+  connectionId: BotMcpConnectionId,
+  /** Optional replacement bearer token (omit to keep stored credentials). */
+  bearerToken: Schema.optional(TrimmedNonEmptyString),
+  /** Optional replacement static headers (omit to keep stored credentials). */
+  headers: Schema.optional(Schema.Record(TrimmedNonEmptyString, Schema.String)),
+});
+export type BotMcpConnectionRefreshInput = typeof BotMcpConnectionRefreshInput.Type;
 
 export const BotMcpConnectionRemoveInput = Schema.Struct({
   connectionId: BotMcpConnectionId,
@@ -613,6 +630,7 @@ export const BOT_PLATFORM_WS_METHODS = {
   memorySetReviewSettings: "botPlatform.memory.setReviewSettings",
   connectionsList: "botPlatform.connections.list",
   connectionsAdd: "botPlatform.connections.add",
+  connectionsRefresh: "botPlatform.connections.refresh",
   connectionsRemove: "botPlatform.connections.remove",
   connectionsSetBotSwitch: "botPlatform.connections.setBotSwitch",
   signInStart: "botPlatform.signIn.start",
@@ -680,6 +698,10 @@ export const BotPlatformRpcSchemas = {
   },
   connectionsList: { input: BotMcpConnectionListInput, output: BotMcpConnectionListResult },
   connectionsAdd: { input: BotMcpConnectionAddInput, output: BotMcpConnectionMutationResult },
+  connectionsRefresh: {
+    input: BotMcpConnectionRefreshInput,
+    output: BotMcpConnectionMutationResult,
+  },
   connectionsRemove: { input: BotMcpConnectionRemoveInput, output: BotMcpConnectionRemoveResult },
   connectionsSetBotSwitch: { input: BotMcpBotSwitch, output: BotMcpBotSwitchResult },
   signInStart: { input: BotSignInStartInput, output: BotSignInCardResult },

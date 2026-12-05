@@ -494,6 +494,11 @@ export function createBotPlatformEnvironmentAtoms<R, E>(
       BOT_PLATFORM_WS_METHODS.connectionsAdd,
       ["connectionsChanged"],
     ),
+    connectionsRefresh: command(
+      "environment-command:bot-platform:connections:refresh",
+      BOT_PLATFORM_WS_METHODS.connectionsRefresh,
+      ["connectionsChanged"],
+    ),
     connectionsRemove: command(
       "environment-command:bot-platform:connections:remove",
       BOT_PLATFORM_WS_METHODS.connectionsRemove,

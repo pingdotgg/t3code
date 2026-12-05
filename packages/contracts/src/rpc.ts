@@ -2671,6 +2671,12 @@ const WsBotPlatformConnectionsAddRpc = Rpc.make(BOT_PLATFORM_WS_METHODS.connecti
   error: Schema.Union([BotPlatformError, EnvironmentAuthorizationError]),
 });
 
+const WsBotPlatformConnectionsRefreshRpc = Rpc.make(BOT_PLATFORM_WS_METHODS.connectionsRefresh, {
+  payload: BotPlatformRpcSchemas.connectionsRefresh.input,
+  success: BotPlatformRpcSchemas.connectionsRefresh.output,
+  error: Schema.Union([BotPlatformError, EnvironmentAuthorizationError]),
+});
+
 const WsBotPlatformConnectionsRemoveRpc = Rpc.make(BOT_PLATFORM_WS_METHODS.connectionsRemove, {
   payload: BotPlatformRpcSchemas.connectionsRemove.input,
   success: BotPlatformRpcSchemas.connectionsRemove.output,
@@ -3023,6 +3029,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsBotPlatformMemorySetReviewSettingsRpc,
   WsBotPlatformConnectionsListRpc,
   WsBotPlatformConnectionsAddRpc,
+  WsBotPlatformConnectionsRefreshRpc,
   WsBotPlatformConnectionsRemoveRpc,
   WsBotPlatformConnectionsSetBotSwitchRpc,
   WsBotPlatformSignInStartRpc,
