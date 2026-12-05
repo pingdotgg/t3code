@@ -22777,7 +22777,7 @@
   "de084fd63932f3e4": "Actualiser le lien T3 Chat",
   "a885d7a6496134b9": "Chargement du lien T3 Chat",
   "3cda739aa992e44e": ["Jusqu’à ", ["pro"], " tunnels avec Pro, ", ["premier"], " avec Premier."],
-  "d9f19c364ec37e32": [
+  "417f9f2d585d92f4": [
     "Pro · jusqu’à ",
     {
       "i": 1,
@@ -22789,16 +22789,24 @@
       "t": "a",
       "i": 2,
       "c": "Passer à Premier"
+    },
+    " ",
+    "pour ",
+    {
+      "i": 3,
+      "v": "v"
     }
   ],
-  "29631568b4a28a67": [
+  "b3482a3443da0596": [
     "Gratuit ·",
     " ",
     {
       "t": "a",
       "i": 1,
-      "c": "Mettre à niveau pour plus de tunnels"
-    }
+      "c": "Mettre à niveau sur T3 Chat"
+    },
+    " ",
+    "pour plus de tunnels"
   ],
   "55a0600565ae8175": "L’association T3 Chat n’est pas disponible sur ce serveur.",
   "eafa9c54d8dd4a40": [
@@ -22811,19 +22819,17 @@
     },
     ", puis actualisez."
   ],
-  "55609bdda476ec2f": "Obtenir plus",
   "e5dab25fcbd77654": "Actualiser les environnements T3 Connect",
   "15626962540c3b12": "Aucun environnement enregistré",
   "b9e13e2c35f46d67": "Associez un environnement depuis Environnements pour y accéder via T3 Connect.",
-  "6051b6fbca33a6a5": [
+  "aad49cde0ff3a568": [
     "Supprime « ",
     {
       "i": 1,
       "v": "v"
     },
-    " » de ce compte, révoque l’accès T3 Connect et libère un emplacement d’hôte. Les connexions locales restent inchangées."
+    " » de ce compte, révoque l’accès T3 Connect, supprime tout tunnel géré et libère un emplacement d’hôte. Les connexions locales restent inchangées."
   ],
-  "3befbe3dae383b10": "Mettre à niveau",
   "a4a1e81e2dd9d211": "compte t3 profil sécurité connexion déconnexion mot de passe clé d'accès e-mail clerk",
   "5d5f830fa162c4af": "t3 connect serveurs enregistrés environnements emplacements hôte désinscrire tunnels utilisation limite",
   "c3bd49592d9caaee": "T3 Chat",

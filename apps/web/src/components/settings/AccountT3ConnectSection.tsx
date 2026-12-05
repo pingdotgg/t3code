@@ -97,7 +97,8 @@ function T3ConnectEnvironmentRow(props: {
               <p className="text-xs leading-4.5 text-muted-foreground">
                 <T>
                   Removes “<Var>{environment.label}</Var>” from this account, revokes T3 Connect
-                  access, and frees a host space. Local connections stay unchanged.
+                  access, removes any managed tunnel, and frees a host space. Local connections stay
+                  unchanged.
                 </T>
               </p>
               <div className="mt-3 flex justify-end gap-2">
@@ -134,7 +135,7 @@ function T3ConnectTunnelUsageRow() {
   const action =
     usage.upgrade === "link" && !t3Chat.linkUrl ? (
       <InlineButton disabled={t3Chat.pending !== null} onClick={() => void t3Chat.link()}>
-        {t3Chat.pending === "link" ? gt`Opening…` : gt`Get more`}
+        {t3Chat.pending === "link" ? gt`Opening…` : gt`Link T3 Chat`}
       </InlineButton>
     ) : usage.upgrade === "pro" || usage.upgrade === "premier" ? (
       <a
@@ -143,7 +144,7 @@ function T3ConnectTunnelUsageRow() {
         target="_blank"
         rel="noopener noreferrer"
       >
-        <T>Upgrade</T>
+        <T>Upgrade on T3 Chat</T>
       </a>
     ) : null;
   return (

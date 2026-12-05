@@ -22374,7 +22374,7 @@
   "de084fd63932f3e4": "Refresh T3 Chat link",
   "a885d7a6496134b9": "Loading T3 Chat link",
   "3cda739aa992e44e": ["Up to ", ["pro"], " tunnels with Pro, ", ["premier"], " with Premier."],
-  "d9f19c364ec37e32": [
+  "417f9f2d585d92f4": [
     "Pro · up to ",
     {
       "i": 1,
@@ -22386,16 +22386,24 @@
       "t": "a",
       "i": 2,
       "c": "Upgrade to Premier"
+    },
+    " ",
+    "for ",
+    {
+      "i": 3,
+      "v": "v"
     }
   ],
-  "29631568b4a28a67": [
+  "b3482a3443da0596": [
     "Free ·",
     " ",
     {
       "t": "a",
       "i": 1,
-      "c": "Upgrade for more tunnels"
-    }
+      "c": "Upgrade on T3 Chat"
+    },
+    " ",
+    "for more tunnels"
   ],
   "55a0600565ae8175": "T3 Chat linking isn't available on this server.",
   "eafa9c54d8dd4a40": [
@@ -22408,19 +22416,17 @@
     },
     ", then refresh."
   ],
-  "55609bdda476ec2f": "Get more",
   "e5dab25fcbd77654": "Refresh T3 Connect environments",
   "15626962540c3b12": "No registered environments",
   "b9e13e2c35f46d67": "Link an environment from Environments to reach it through T3 Connect.",
-  "6051b6fbca33a6a5": [
+  "aad49cde0ff3a568": [
     "Removes “",
     {
       "i": 1,
       "v": "v"
     },
-    "” from this account, revokes T3 Connect access, and frees a host space. Local connections stay unchanged."
+    "” from this account, revokes T3 Connect access, removes any managed tunnel, and frees a host space. Local connections stay unchanged."
   ],
-  "3befbe3dae383b10": "Upgrade",
   "a4a1e81e2dd9d211": "t3 account profile security sign in sign out login password passkey email clerk",
   "5d5f830fa162c4af": "t3 connect registered servers environments host spaces deregister tunnels usage limit",
   "c3bd49592d9caaee": "T3 Chat",

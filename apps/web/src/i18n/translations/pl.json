@@ -24301,7 +24301,7 @@
   "de084fd63932f3e4": "Odśwież powiązanie z T3 Chat",
   "a885d7a6496134b9": "Wczytywanie powiązania z T3 Chat",
   "3cda739aa992e44e": ["Do ", ["pro"], " tuneli w Pro i ", ["premier"], " w Premier."],
-  "d9f19c364ec37e32": [
+  "417f9f2d585d92f4": [
     "Pro · do ",
     {
       "i": 1,
@@ -24313,16 +24313,24 @@
       "t": "a",
       "i": 2,
       "c": "Przejdź na Premier"
+    },
+    " ",
+    "do ",
+    {
+      "i": 3,
+      "v": "v"
     }
   ],
-  "29631568b4a28a67": [
+  "b3482a3443da0596": [
     "Darmowy ·",
     " ",
     {
       "t": "a",
       "i": 1,
-      "c": "Ulepsz, aby uzyskać więcej tuneli"
-    }
+      "c": "Ulepsz w T3 Chat"
+    },
+    " ",
+    "po więcej tuneli"
   ],
   "55a0600565ae8175": "Powiązanie z T3 Chat nie jest dostępne na tym serwerze.",
   "eafa9c54d8dd4a40": [
@@ -24335,19 +24343,17 @@
     },
     ", a następnie odśwież."
   ],
-  "55609bdda476ec2f": "Zdobądź więcej",
   "e5dab25fcbd77654": "Odśwież środowiska T3 Connect",
   "15626962540c3b12": "Brak zarejestrowanych środowisk",
   "b9e13e2c35f46d67": "Powiąż środowisko w sekcji Środowiska, aby łączyć się z nim przez T3 Connect.",
-  "6051b6fbca33a6a5": [
+  "aad49cde0ff3a568": [
     "Usuwa „",
     {
       "i": 1,
       "v": "v"
     },
-    "” z tego konta, cofa dostęp T3 Connect i zwalnia miejsce na hosta. Połączenia lokalne pozostają bez zmian."
+    "” z tego konta, cofa dostęp T3 Connect, usuwa zarządzany tunel i zwalnia miejsce na hosta. Połączenia lokalne pozostają bez zmian."
   ],
-  "3befbe3dae383b10": "Ulepsz",
   "a4a1e81e2dd9d211": "konto t3 profil bezpieczeństwo zaloguj wyloguj hasło klucz dostępu e-mail clerk",
   "5d5f830fa162c4af": "t3 connect zarejestrowane serwery środowiska miejsca host wyrejestruj tunele użycie limit",
   "c3bd49592d9caaee": "T3 Chat",

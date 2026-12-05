@@ -22519,7 +22519,7 @@
   "de084fd63932f3e4": "Uppdatera T3 Chat-koppling",
   "a885d7a6496134b9": "Läser in T3 Chat-koppling",
   "3cda739aa992e44e": ["Upp till ", ["pro"], " tunnlar med Pro, ", ["premier"], " med Premier."],
-  "d9f19c364ec37e32": [
+  "417f9f2d585d92f4": [
     "Pro · upp till ",
     {
       "i": 1,
@@ -22531,16 +22531,24 @@
       "t": "a",
       "i": 2,
       "c": "Uppgradera till Premier"
+    },
+    " ",
+    "för ",
+    {
+      "i": 3,
+      "v": "v"
     }
   ],
-  "29631568b4a28a67": [
+  "b3482a3443da0596": [
     "Gratis ·",
     " ",
     {
       "t": "a",
       "i": 1,
-      "c": "Uppgradera för fler tunnlar"
-    }
+      "c": "Uppgradera på T3 Chat"
+    },
+    " ",
+    "för fler tunnlar"
   ],
   "55a0600565ae8175": "T3 Chat-koppling är inte tillgänglig på den här servern.",
   "eafa9c54d8dd4a40": [
@@ -22553,19 +22561,17 @@
     },
     " och uppdatera sedan."
   ],
-  "55609bdda476ec2f": "Få fler",
   "e5dab25fcbd77654": "Uppdatera T3 Connect-miljöer",
   "15626962540c3b12": "Inga registrerade miljöer",
   "b9e13e2c35f46d67": "Koppla en miljö under Miljöer för att nå den via T3 Connect.",
-  "6051b6fbca33a6a5": [
+  "aad49cde0ff3a568": [
     "Tar bort ”",
     {
       "i": 1,
       "v": "v"
     },
-    "” från det här kontot, återkallar T3 Connect-åtkomst och frigör en värdplats. Lokala anslutningar påverkas inte."
+    "” från det här kontot, återkallar T3 Connect-åtkomst, tar bort eventuella hanterade tunnlar och frigör en värdplats. Lokala anslutningar påverkas inte."
   ],
-  "3befbe3dae383b10": "Uppgradera",
   "a4a1e81e2dd9d211": "t3 konto profil säkerhet logga in logga ut lösenord nyckel e-post clerk",
   "5d5f830fa162c4af": "t3 connect registrerade servrar miljöer värdplatser avregistrera tunnlar användning gräns",
   "c3bd49592d9caaee": "T3 Chat",

@@ -22734,7 +22734,7 @@
   "de084fd63932f3e4": "T3 Chat-Verknüpfung aktualisieren",
   "a885d7a6496134b9": "T3 Chat-Verknüpfung wird geladen",
   "3cda739aa992e44e": ["Bis zu ", ["pro"], " Tunnel mit Pro, ", ["premier"], " mit Premier."],
-  "d9f19c364ec37e32": [
+  "417f9f2d585d92f4": [
     "Pro · bis zu ",
     {
       "i": 1,
@@ -22746,16 +22746,24 @@
       "t": "a",
       "i": 2,
       "c": "Auf Premier upgraden"
+    },
+    " ",
+    "für ",
+    {
+      "i": 3,
+      "v": "v"
     }
   ],
-  "29631568b4a28a67": [
+  "b3482a3443da0596": [
     "Free ·",
     " ",
     {
       "t": "a",
       "i": 1,
-      "c": "Für mehr Tunnel upgraden"
-    }
+      "c": "Auf T3 Chat upgraden"
+    },
+    " ",
+    "für mehr Tunnel"
   ],
   "55a0600565ae8175": "Die T3 Chat-Verknüpfung ist auf diesem Server nicht verfügbar.",
   "eafa9c54d8dd4a40": [
@@ -22768,19 +22776,17 @@
     },
     " bestätigen und dann aktualisieren."
   ],
-  "55609bdda476ec2f": "Mehr erhalten",
   "e5dab25fcbd77654": "T3 Connect-Umgebungen aktualisieren",
   "15626962540c3b12": "Keine registrierten Umgebungen",
   "b9e13e2c35f46d67": "Verknüpfe eine Umgebung unter Umgebungen, um sie über T3 Connect zu erreichen.",
-  "6051b6fbca33a6a5": [
+  "aad49cde0ff3a568": [
     "Entfernt „",
     {
       "i": 1,
       "v": "v"
     },
-    "“ aus diesem Konto, widerruft den T3 Connect-Zugriff und gibt einen Host-Platz frei. Lokale Verbindungen bleiben unverändert."
+    "“ aus diesem Konto, widerruft den T3 Connect-Zugriff, entfernt jeden verwalteten Tunnel und gibt einen Host-Platz frei. Lokale Verbindungen bleiben unverändert."
   ],
-  "3befbe3dae383b10": "Upgraden",
   "a4a1e81e2dd9d211": "t3 konto profil sicherheit anmelden abmelden login passwort passkey e-mail clerk",
   "5d5f830fa162c4af": "t3 connect registrierte server umgebungen host-plätze abmelden deregistrieren tunnel nutzung limit",
   "c3bd49592d9caaee": "T3 Chat",

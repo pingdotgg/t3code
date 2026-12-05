@@ -194,6 +194,9 @@ describe("AccountSettingsPanel", () => {
     await expect.element(page.getByText("ada@t3.chat")).toBeVisible();
     await expect.element(page.getByRole("heading", { name: "Mobile clients" })).toBeVisible();
     await expect.element(page.getByText("Ada's iPhone")).toBeVisible();
+    await expect
+      .element(page.getByText("Alerts enabled for approvals, completions."))
+      .toBeVisible();
 
     await userEvent.click(page.getByRole("button", { name: "Manage profile" }));
     expect(mockState.openUserProfile).toHaveBeenCalledWith();

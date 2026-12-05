@@ -22666,7 +22666,7 @@
   "de084fd63932f3e4": "Actualizar vínculo con T3 Chat",
   "a885d7a6496134b9": "Cargando vínculo con T3 Chat",
   "3cda739aa992e44e": ["Hasta ", ["pro"], " túneles con Pro y ", ["premier"], " con Premier."],
-  "d9f19c364ec37e32": [
+  "417f9f2d585d92f4": [
     "Pro · hasta ",
     {
       "i": 1,
@@ -22678,16 +22678,24 @@
       "t": "a",
       "i": 2,
       "c": "Mejorar a Premier"
+    },
+    " ",
+    "para ",
+    {
+      "i": 3,
+      "v": "v"
     }
   ],
-  "29631568b4a28a67": [
+  "b3482a3443da0596": [
     "Gratis ·",
     " ",
     {
       "t": "a",
       "i": 1,
-      "c": "Mejora para obtener más túneles"
-    }
+      "c": "Mejora en T3 Chat"
+    },
+    " ",
+    "para más túneles"
   ],
   "55a0600565ae8175": "La vinculación con T3 Chat no está disponible en este servidor.",
   "eafa9c54d8dd4a40": [
@@ -22700,19 +22708,17 @@
     },
     " y luego actualiza."
   ],
-  "55609bdda476ec2f": "Obtener más",
   "e5dab25fcbd77654": "Actualizar entornos de T3 Connect",
   "15626962540c3b12": "No hay entornos registrados",
   "b9e13e2c35f46d67": "Vincula un entorno desde Entornos para acceder a él mediante T3 Connect.",
-  "6051b6fbca33a6a5": [
+  "aad49cde0ff3a568": [
     "Elimina «",
     {
       "i": 1,
       "v": "v"
     },
-    "» de esta cuenta, revoca el acceso a T3 Connect y libera un espacio de host. Las conexiones locales no cambian."
+    "» de esta cuenta, revoca el acceso a T3 Connect, elimina cualquier túnel gestionado y libera un espacio de host. Las conexiones locales no cambian."
   ],
-  "3befbe3dae383b10": "Mejorar",
   "a4a1e81e2dd9d211": "cuenta t3 perfil seguridad iniciar sesión cerrar sesión contraseña clave de acceso correo clerk",
   "5d5f830fa162c4af": "t3 connect servidores registrados entornos espacios host anular registro túneles uso límite",
   "c3bd49592d9caaee": "T3 Chat",

@@ -31,7 +31,8 @@ function planLabel(link: RelayT3ChatLink): ReactNode {
             rel="noopener noreferrer"
           >
             Upgrade to Premier
-          </a>
+          </a>{" "}
+          for <Var>{T3CHAT_PLAN_TUNNEL_LIMITS.premier}</Var>
         </T>
       );
     case "free":
@@ -44,8 +45,9 @@ function planLabel(link: RelayT3ChatLink): ReactNode {
             target="_blank"
             rel="noopener noreferrer"
           >
-            Upgrade for more tunnels
-          </a>
+            Upgrade on T3 Chat
+          </a>{" "}
+          for more tunnels
         </T>
       );
   }

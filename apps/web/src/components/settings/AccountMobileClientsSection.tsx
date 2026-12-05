@@ -7,7 +7,6 @@ import { useClientSettings } from "../../hooks/useSettings";
 import { useFormattingLocale } from "../../i18n/I18nProvider";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
-import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Skeleton } from "../ui/skeleton";
 import {
   mobileClientNotificationDetail,
@@ -32,28 +31,20 @@ function MobileClientRow({ device }: { readonly device: RelayClientDeviceRecord 
     : gt`Live Activities off`;
 
   return (
-    <AccountItemRow icon={<SmartphoneIcon className="size-4" />}>
-      <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
+    <AccountItemRow icon={<SmartphoneIcon className="size-4" />} align="start">
+      <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
         <div className="min-w-0">
           <h3 className="truncate text-sm leading-4.5 font-medium text-foreground">
             {device.label}
           </h3>
-          <p className="mt-0.5 truncate text-xs leading-4.5 text-muted-foreground">
+          <p className="mt-0.5 text-xs leading-4.5 text-muted-foreground">
             {mobileClientPlatformLabel(device)} ·{" "}
             {mobileClientUpdatedAtLabel(device.updatedAt, locale, timestampFormat, resolve)}
           </p>
+          <p className="mt-1 text-xs leading-4.5 text-muted-foreground/80">{notificationDetail}</p>
         </div>
         <div className="flex shrink-0 flex-wrap items-center gap-1.5">
-          <SharedTooltipTrigger
-            render={
-              <span className="inline-flex">
-                <Badge variant={device.notifications.enabled ? "success" : "outline"}>
-                  {pushLabel}
-                </Badge>
-              </span>
-            }
-            label={notificationDetail}
-          />
+          <Badge variant={device.notifications.enabled ? "success" : "outline"}>{pushLabel}</Badge>
           <Badge variant={device.liveActivities.enabled ? "success" : "outline"}>
             {liveActivitiesLabel}
           </Badge>
