@@ -194,7 +194,11 @@ export const make = () => {
           address.family === "IPv6" && address.scopeid !== 0
             ? `${address.address}%${name}`
             : address.address;
-        if (!(yield* canListenOnHost(port, scopedAddress))) return false;
+        // Only EADDRINUSE counts; an address that cannot be bound (e.g. detached IPv6) is skipped.
+        const available = yield* probeListenOnHost(port, scopedAddress).pipe(
+          Effect.catchTags({ NetListenError: () => Effect.succeed(true) }),
+        );
+        if (!available) return false;
       }
     }
     return true;
