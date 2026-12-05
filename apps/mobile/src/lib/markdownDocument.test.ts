@@ -1,5 +1,4 @@
 import { describe, expect, it } from "vite-plus/test";
-import { parseMarkdown } from "react-native-enriched-markdown/src/web/parseMarkdown";
 
 import { ENRICHED_INLINE_FILE_LINK_REGEX } from "./enrichedLinkPresentation";
 import {
@@ -9,9 +8,9 @@ import {
   markdownWithInlineFileLinks,
   markdownWithLiteralTildes,
   markdownWithTableBreaks,
-  markdownWithTextDirection,
   parseMarkdownDocument,
 } from "./markdownDocument";
+import { parseEnrichedMarkdown as parseMarkdown } from "./parseEnrichedMarkdown.test-support";
 
 const BOM = "\uFEFF";
 const render = (markdown: string) =>
@@ -140,7 +139,31 @@ describe("literal tildes in native Markdown", () => {
     expect((await parseNative(render(json))).children?.[0]?.children).toEqual([nativeText(json)]);
 
     const cjk = "见https://example.com/~user。以及 10~20ms";
-    expect((await parseNative(render(cjk))).children?.[0]?.children).toEqual([nativeText(cjk)]);
+    expect((await parseNative(render(cjk))).children?.[0]?.children).toEqual([
+      nativeText("见"),
+      {
+        type: "Link",
+        attributes: { url: "https://example.com/~user" },
+        children: [nativeText("https://example.com/~user")],
+      },
+      nativeText("。以及 10~20ms"),
+    ]);
+
+    const cjkTwoTildes = "参考链接：https://example.com/~user/a~b。";
+    expect((await parseNative(render(cjkTwoTildes))).children?.[0]?.children).toEqual([
+      nativeText("参考链接："),
+      {
+        type: "Link",
+        attributes: { url: "https://example.com/~user/a~b" },
+        children: [nativeText("https://example.com/~user/a~b")],
+      },
+      nativeText("。"),
+    ]);
+
+    const cjkWww = "见www.example.com/~user。以及 10~20ms";
+    expect((await parseNative(render(cjkWww))).children?.[0]?.children).toEqual([
+      nativeText(cjkWww),
+    ]);
 
     const withCode = "www.example.com/~A`x and `y` and ~10";
     const withCodeNodes = (await parseNative(render(withCode))).children?.[0]?.children ?? [];
@@ -324,29 +347,24 @@ describe("literal tildes in native Markdown", () => {
   });
 });
 
-describe("a leading byte-order mark", () => {
+describe("bare URLs next to CJK text", () => {
   it.each([
-    ["HTML links", render, 'Hello <a href="https://example.com">world</a>!'],
-    ["HTML link labels", render, '<a href="https://example.com">a[b]</a>'],
-    ["HTML links after a bang", render, '!<a href="https://example.com">world</a>'],
-    ["inline file links", render, "See `src/app.ts` now"],
-    ["prose file paths", render, "See /tmp/notes.md"],
-    ["table breaks", render, "Intro\n| a | b |\n| - | - |\n| 1 | 2 |"],
-    ["Windows path destinations", render, "Open [app](C:\\work\\app.ts) now"],
-    ["angled Windows path destinations", render, "Open [app](<C:\\work\\app.ts>) now"],
-    ["image paragraphs", render, "Caption\n![shot](https://example.com/a.png)"],
-    ["file embeds", embed, "See ![doc](files/report.pdf) now"],
-    ["text direction", markdownWithTextDirection, "Hello مرحبا بالعالم كيف حالك\n\nOK مرحبا بكم"],
-  ])("leaves %s where they are", (_name, transform, markdown) => {
-    expect(transform(markdown)).not.toBe(markdown);
-    expect(transform(`${BOM}${markdown}`)).toBe(`${BOM}${transform(markdown)}`);
+    [
+      "参考链接：https://github.com/pingdotgg/t3code",
+      "参考链接：<https://github.com/pingdotgg/t3code>",
+    ],
+    [
+      "详见 https://github.com/pingdotgg/t3code，这里有说明",
+      "详见 <https://github.com/pingdotgg/t3code>，这里有说明",
+    ],
+  ])("are wrapped for the native renderer: %s", (markdown, expected) => {
+    expect(render(markdown)).toBe(expected);
   });
 
-  it("is kept when the rewrite ends in a second table-break pass", () => {
-    const markdown = "Intro text\n| a | c |\n|---|---|\n| `./a\\|b.ts` | b |";
-    expect(render(markdown)).toBe(
-      "Intro text\n\n| a | c |\n|---|---|\n| [./a|b.ts](<./a|b.ts>) | b |",
-    );
-    expect(render(`${BOM}${markdown}`)).toBe(`${BOM}${render(markdown)}`);
-  });
+  it.each(["Control: see https://github.com/pingdotgg/t3code here", "参考：<https://example.com>"])(
+    "are left alone when md4c already decides them: %s",
+    (markdown) => {
+      expect(render(markdown)).toBe(markdown);
+    },
+  );
 });

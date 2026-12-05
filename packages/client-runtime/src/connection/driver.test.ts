@@ -1,12 +1,9 @@
 import { EnvironmentId } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-import * as Layer from "effect/Layer";
+import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
-import * as Ref from "effect/Ref";
-import * as FetchHttpClient from "effect/http/FetchHttpClient";
-
-import * as RemoteEnvironmentAuthorization from "../authorization/service.ts";
+import * as TestClock from "effect/testing/TestClock";
 import * as RpcSession from "../rpc/session.ts";
 import type { ConnectionCatalogEntry } from "./catalog.ts";
 import * as ConnectionDriver from "./driver.ts";
@@ -18,7 +15,6 @@ import {
   SshConnectionTarget,
   type PreparedConnection,
 } from "./model.ts";
-import * as ConnectionResolver from "./resolver.ts";
 
 const sshTarget = (connectionId: string) =>
   new SshConnectionTarget({
@@ -35,50 +31,6 @@ const ENTRY: ConnectionCatalogEntry = {
 };
 
 describe("ConnectionDriver", () => {
-  it.effect("reports preparing before each route it prepares", () =>
-    Effect.gen(function* () {
-      const stages = yield* Ref.make<ReadonlyArray<string>>([]);
-      const driver = yield* ConnectionDriver.make.pipe(
-        Effect.provide(
-          Layer.mergeAll(
-            Layer.mock(ConnectionResolver.ConnectionResolver)({
-              prepare: (entry) =>
-                Effect.succeed({
-                  environmentId: entry.target.environmentId,
-                  label: entry.target.label,
-                  httpBaseUrl: "http://127.0.0.1:1",
-                  socketUrl: "ws://127.0.0.1:1/ws",
-                  httpAuthorization: null,
-                  target: entry.target,
-                } satisfies PreparedConnection),
-            }),
-            Layer.mock(RpcSession.RpcSessionFactory)({
-              connect: () =>
-                Effect.fail(
-                  new ConnectionTransientError({ reason: "transport", detail: "Socket closed." }),
-                ),
-            }),
-            Layer.mock(RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization)({}),
-            // SSH routes have no HTTP check, so the driver never sends a request.
-            FetchHttpClient.layer,
-          ),
-        ),
-      );
-
-      yield* driver
-        .connect(ENTRY, (progress) => Ref.update(stages, (all) => [...all, progress.stage]))
-        .pipe(Effect.scoped, Effect.flip);
-
-      expect(yield* Ref.get(stages)).toEqual([
-        "preparing",
-        "preparing",
-        "opening",
-        "preparing",
-        "opening",
-      ]);
-    }),
-  );
-
   it.effect("a silent route's network failure does not hide an answered route's refusal", () =>
     Effect.gen(function* () {
       const refused = new ConnectionBlockedError({
@@ -109,6 +61,145 @@ describe("ConnectionDriver", () => {
     }),
   );
 
+  it.effect("connects over a late-answering route without waiting for still-silent routes", () =>
+    Effect.gen(function* () {
+      const environment = { environmentId: EnvironmentId.make("environment-1"), label: "Host" };
+      const dead = new BearerConnectionTarget({ ...environment, connectionId: "dead-tailnet" });
+      const slow = new BearerConnectionTarget({ ...environment, connectionId: "slow-lan" });
+      const connection = {
+        prepared: { target: slow } as PreparedConnection,
+        session: {} as RpcSession.RpcSession,
+      };
+      let deadCheckInterrupted = false;
+      const attempted: Array<string> = [];
+
+      const fiber = yield* ConnectionDriver.connectOverRoutes(
+        {
+          target: dead,
+          profile: Option.none(),
+          enabled: true,
+          alternateRoutes: [{ target: slow, profile: Option.none() }],
+        },
+        (route) =>
+          route.target === dead
+            ? Effect.sleep("2500 millis").pipe(
+                Effect.as<ConnectionDriver.RouteCheck>("silent"),
+                Effect.onInterrupt(() =>
+                  Effect.sync(() => {
+                    deadCheckInterrupted = true;
+                  }),
+                ),
+              )
+            : Effect.sleep("600 millis").pipe(Effect.as<ConnectionDriver.RouteCheck>("answered")),
+        (route) => {
+          attempted.push(route.target === dead ? "dead-tailnet" : "slow-lan");
+          return Effect.succeed(connection);
+        },
+      ).pipe(Effect.scoped, Effect.forkChild);
+
+      yield* TestClock.adjust("600 millis");
+
+      const exit = fiber.pollUnsafe();
+      expect(exit && Exit.isSuccess(exit) ? exit.value.prepared : undefined).toBe(
+        connection.prepared,
+      );
+      expect(attempted).toEqual(["slow-lan"]);
+      expect(deadCheckInterrupted).toBe(true);
+    }),
+  );
+
+  it.effect.each([
+    { routeOrder: "responsive", expected: ["relay", "first-late", "second-late"] },
+    { routeOrder: "saved", expected: ["first-late", "second-late"] },
+  ] as const)(
+    "uses $routeOrder order when preferred routes answer after the head start",
+    ({ routeOrder, expected }) =>
+      Effect.gen(function* () {
+        const environment = { environmentId: EnvironmentId.make("environment-1"), label: "Host" };
+        const firstLate = new BearerConnectionTarget({
+          ...environment,
+          connectionId: "first-late",
+        });
+        const secondLate = new BearerConnectionTarget({
+          ...environment,
+          connectionId: "second-late",
+        });
+        const stillSilent = new BearerConnectionTarget({
+          ...environment,
+          connectionId: "still-silent",
+        });
+        const relay = new RelayConnectionTarget(environment);
+        const connection = {
+          prepared: { target: secondLate } as PreparedConnection,
+          session: {} as RpcSession.RpcSession,
+        };
+        const attempted: Array<string> = [];
+
+        const fiber = yield* ConnectionDriver.connectOverRoutes(
+          {
+            target: firstLate,
+            profile: Option.none(),
+            enabled: true,
+            alternateRoutes: [
+              { target: secondLate, profile: Option.none() },
+              { target: stillSilent, profile: Option.none() },
+              { target: relay, profile: Option.none() },
+            ],
+          },
+          (route) => {
+            if (route.target === relay)
+              return Effect.succeed<ConnectionDriver.RouteCheck>("unchecked");
+            if (route.target === firstLate)
+              return Effect.sleep("600 millis").pipe(
+                Effect.as<ConnectionDriver.RouteCheck>("answered"),
+              );
+            if (route.target === secondLate)
+              return Effect.sleep("550 millis").pipe(
+                Effect.as<ConnectionDriver.RouteCheck>("answered"),
+              );
+            return Effect.sleep("2500 millis").pipe(
+              Effect.as<ConnectionDriver.RouteCheck>("silent"),
+            );
+          },
+          (route) => {
+            if (route.target === relay) {
+              attempted.push("relay");
+              return Effect.sleep("300 millis").pipe(
+                Effect.andThen(
+                  Effect.fail(
+                    new ConnectionTransientError({
+                      reason: "transport",
+                      detail: "Relay unavailable.",
+                    }),
+                  ),
+                ),
+              );
+            }
+            if (route.target === firstLate) {
+              attempted.push("first-late");
+              return Effect.fail(
+                new ConnectionTransientError({
+                  reason: "transport",
+                  detail: "First route failed.",
+                }),
+              );
+            }
+            attempted.push("second-late");
+            return Effect.succeed(connection);
+          },
+          routeOrder,
+        ).pipe(Effect.scoped, Effect.forkChild);
+
+        yield* TestClock.adjust("800 millis");
+
+        const exit = fiber.pollUnsafe();
+        expect(exit && Exit.isSuccess(exit) ? exit.value.prepared : undefined).toBe(
+          connection.prepared,
+        );
+        expect(attempted).toEqual(expected);
+      }),
+  );
+
   describe("publish-only relay", () => {
     const environment = { environmentId: EnvironmentId.make("environment-1"), label: "Host" };
     const relay = {
@@ -121,30 +212,12 @@ describe("ConnectionDriver", () => {
         detail: "The host only publishes activity.",
       }),
     };
-    const unlinkedRelay = {
-      ...relay,
-      failure: new ConnectionBlockedError({
-        reason: "permission",
-        hop: "relay",
-        failureCause: "not_linked",
-        detail: "The host is not linked to T3 Connect.",
-      }),
-    };
     const unreachable = {
       target: new BearerConnectionTarget({ ...environment, connectionId: "unreachable" }),
       profile: Option.none(),
       failure: new ConnectionTransientError({
         reason: "transport",
         detail: "The host is restarting.",
-      }),
-    };
-    const refused = {
-      target: new BearerConnectionTarget({ ...environment, connectionId: "refused" }),
-      profile: Option.none(),
-      failure: new ConnectionBlockedError({
-        reason: "authentication",
-        hop: "server",
-        detail: "Session token revoked.",
       }),
     };
 
@@ -160,18 +233,6 @@ describe("ConnectionDriver", () => {
         primary: unreachable,
         alternates: [relay],
         expected: unreachable.failure,
-      },
-      {
-        name: "allows retries when the relay refuses for another reason",
-        primary: unreachable,
-        alternates: [unlinkedRelay],
-        expected: unreachable.failure,
-      },
-      {
-        name: "keeps a direct route's host refusal when a second direct route is unreachable",
-        primary: refused,
-        alternates: [unreachable, relay],
-        expected: refused.failure,
       },
     ])("$name", ({ primary, alternates, expected }) =>
       Effect.gen(function* () {

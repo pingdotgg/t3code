@@ -37,7 +37,7 @@ export function ThreadDetailsCard({
   children: (density: "full" | "compact" | "essential") => ReactNode;
 }) {
   const gt = useGT();
-  const detailsArea = workspaceAreaProps("details", 3, gt("Thread details"));
+  const detailsArea = workspaceAreaProps("details", 3, gt`Thread details`);
   const canvas = useChatCanvas();
   const preferredPlacement = canvas?.preferredDetailsCard ?? null;
   const placement = canvas?.detailsCardPlacement ?? null;
@@ -135,6 +135,17 @@ export function ThreadDetailsCard({
       handle={handle}
       open={mode === "popover" && popoverOpen}
       onOpenChange={(open, details) => {
+        // Escape during a block drag cancels the drag, which listens on the document.
+        if (
+          !open &&
+          details.reason === "escape-key" &&
+          details.event.target instanceof Element &&
+          details.event.target.closest("[aria-roledescription='sortable'][aria-pressed='true']")
+        ) {
+          details.cancel();
+          details.allowPropagation();
+          return;
+        }
         const target =
           details.reason === "focus-out"
             ? (details.event as FocusEvent).relatedTarget

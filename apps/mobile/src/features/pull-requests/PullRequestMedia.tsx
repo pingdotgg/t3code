@@ -7,6 +7,7 @@ import { createContext, useContext, useState } from "react";
 import {
   pullRequestMediaSource,
   pullRequestImageSource,
+  pullRequestMediaUri,
   type PullRequestMediaLocation,
 } from "./pullRequestMediaSource";
 import { useFilePreviewGallery } from "../../components/ui/FilePreviewGallery";
@@ -39,12 +40,17 @@ export function usePullRequestMediaUrl(url: string) {
   const resource = "resource" in source ? (source.resource ?? null) : null;
   const asset = useAssetUrlState(context?.environmentId ?? null, resource);
   const refresh = useRefreshAssetUrl(context?.environmentId ?? null, resource);
+  const { uri, proxied, unavailable } = pullRequestMediaUri(url, resource !== null, asset);
   return {
-    uri: asset._tag === "Success" ? asset.url : resource ? null : url,
-    cacheKey: context && resource ? assetImageCacheKey(context.environmentId, resource) : undefined,
-    unavailable: resource !== null && asset._tag === "Failure",
-    source,
-    resolvePlaybackUri: resource ? async () => (await refresh()) ?? null : undefined,
+    uri,
+    cacheKey:
+      context && resource && proxied
+        ? assetImageCacheKey(context.environmentId, resource)
+        : undefined,
+    unavailable,
+    // Media the server will not proxy plays and previews from its own URL, as it shows inline.
+    source: proxied ? source : { uri: url },
+    resolvePlaybackUri: resource && proxied ? async () => (await refresh()) ?? null : undefined,
   };
 }
 
@@ -67,7 +73,7 @@ export function PullRequestMedia(props: {
   const detectedKind = detected._tag === "Success" ? detected.value : null;
   if (kind === null && detectedKind !== null) setKnownKind(detectedKind);
   const name =
-    props.caption || mediaReferenceFileName({ kind: "url", url: props.url }) || gt("Attachment");
+    props.caption || mediaReferenceFileName({ kind: "url", url: props.url }) || gt`Attachment`;
   if (kind === null) {
     return (
       <Pressable
@@ -161,7 +167,7 @@ export function PullRequestImageAttachment(props: {
     <>
       <Pressable
         accessibilityRole="imagebutton"
-        accessibilityLabel={gt("View attachment: {caption}", { caption: props.caption })}
+        accessibilityLabel={gt`View attachment: ${{ caption: props.caption }}`}
         onPress={() => setPreview({ ...props.source, gallery: props.gallery })}
         className="gap-2 active:opacity-70"
         style={{ width: 176 }}
