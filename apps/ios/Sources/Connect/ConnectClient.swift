@@ -1,6 +1,11 @@
 import ClerkKit
 import Foundation
 
+struct ConnectSession: Equatable, Sendable {
+    let id: String
+    let account: Data
+}
+
 @MainActor
 final class ConnectClient {
     static let shared = ConnectClient()
@@ -17,11 +22,19 @@ final class ConnectClient {
     private let relay = ConnectRelay()
     private let auth = EnvironmentAuth.shared
     private var approvals = ConnectApprovals()
+    private var chooseAccount: Bool {
+        get { UserDefaults.standard.bool(forKey: "connect-choose-account") }
+        set { UserDefaults.standard.set(newValue, forKey: "connect-choose-account") }
+    }
 
     private init() {}
 
     var email: String? { clerk.user?.primaryEmailAddress?.emailAddress }
-    var hasSession: Bool { clerk.session?.status == .active }
+    var session: ConnectSession? {
+        guard let session = clerk.session, session.status == .active, let id = clerk.user?.id else { return nil }
+        return ConnectSession(id: session.id, account: Data(id.utf8))
+    }
+    var hasSession: Bool { session != nil }
     var supportsEmailCode: Bool {
         clerk.environment?.userSettings.attributes["email_address"]?.firstFactors?.contains("email_code") == true
     }
@@ -38,14 +51,16 @@ final class ConnectClient {
 
     func isSignedIn() async throws -> Bool {
         try await clerk.refreshClient()
+        try await finishSignOut()
         return hasSession
     }
 
     func signIn(provider: String? = nil) async throws {
         if let provider {
-            _ = try await clerk.auth.signInWithOAuth(provider: OAuthProvider(strategy: provider))
+            _ = try await clerk.auth.signInWithOAuth(provider: OAuthProvider(strategy: provider),
+                                                    prefersEphemeralWebBrowserSession: chooseAccount)
         } else {
-            try await clerk.auth.startHostedAuth()
+            try await clerk.auth.startHostedAuth(prefersEphemeralWebBrowserSession: chooseAccount)
         }
         guard hasSession else { throw ConnectError.incompleteSignIn }
     }
@@ -58,56 +73,72 @@ final class ConnectClient {
             .sorted { $0.name < $1.name } ?? []
     }
 
-    func signOut(detach: @MainActor @Sendable ([SavedEnvironment]) -> Void) async throws {
-        if clerk.session != nil { try await clerk.auth.signOut() }
+    func signOut(_ current: ConnectSession, detach: @MainActor @Sendable ([SavedEnvironment]) -> Void) async throws {
+        guard clerk.session == nil || clerk.session?.id == current.id else { throw ConnectError.signedOut }
         approvals = ConnectApprovals()
-        try await auth.removeCloud(detach: detach)
-        try Keychain.write(nil, for: "connect-account")
+        try await auth.signOut(current, detach: detach)
+        try await finishSignOut()
     }
 
-    // Clerk sessions can expire between launches. Never retain the last user's
-    // environment credentials if the next sign-in belongs to a different account.
-    func removePreviousAccountIfNeeded(detach: @MainActor @Sendable ([SavedEnvironment]) -> Void) async throws -> Bool {
-        guard let id = clerk.user?.id else { throw ConnectError.signedOut }
-        let account = Data(id.utf8)
-        let previous = try Keychain.read("connect-account")
-        let pending = await auth.needsCloudRemoval
-        guard previous != account || pending else { return false }
-        approvals = ConnectApprovals()
-        try await auth.removeCloud(detach: detach)
-        try Keychain.write(account, for: "connect-account")
-        return previous != nil
+    func cancelSwitch(_ change: EnvironmentAuth.AccountSwitch) async throws {
+        guard session == change.session else { throw ConnectError.signedOut }
+        try await auth.cancelSwitch(change)
+        try await finishSignOut()
     }
 
-    private func token() async throws -> String {
+    func finishSignOut() async throws {
+        try await auth.finishSignOut { [self] id in
+            chooseAccount = true
+            if clerk.client?.sessions.contains(where: { $0.id == id && $0.status == .active }) == true {
+                try await clerk.auth.signOut(sessionId: id)
+            }
+        }
+    }
+
+    func switchAccount(_ change: EnvironmentAuth.AccountSwitch,
+                       detach: @MainActor @Sendable ([SavedEnvironment]) -> Void) async throws {
+        guard session == change.session else { throw ConnectError.signedOut }
+        approvals = ConnectApprovals()
+        try await auth.switchAccount(change, detach: detach)
+    }
+
+    private func token(for current: ConnectSession) async throws -> String {
+        try Task.checkCancellation()
         // Match the other clients. A retry must not reuse a grant request's rejected token.
-        guard let token = try await clerk.auth.getToken(.init(template: "t3-relay", skipCache: true)) else {
+        guard session == current,
+              let token = try await clerk.auth.getToken(.init(template: "t3-relay", skipCache: true)),
+              session == current else {
             throw ConnectError.signedOut
         }
         return token
     }
 
-    func environments() async throws -> [LinkedEnvironment] {
-        try await relay.list(token: token())
+    func environments(for current: ConnectSession) async throws -> [LinkedEnvironment] {
+        try await auth.requireAccount(current.account)
+        let result = try await relay.list(token: token(for: current))
+        guard session == current else { throw ConnectError.signedOut }
+        chooseAccount = false
+        return result
     }
 
     func connect(environmentID: String) async throws -> SavedEnvironment {
         if !hasSession { try await clerk.refreshClient() }
-        guard let session = clerk.session?.id, hasSession, let id = clerk.user?.id,
-              try Keychain.read("connect-account") == Data(id.utf8) else { throw ConnectError.signedOut }
-        return try await approvals.connect(environmentID: environmentID, session: session) {
-            try await relay.grant(environmentID: environmentID, token: token(), thumbprint: auth.thumbprint()) {
+        guard let current = session else { throw ConnectError.signedOut }
+        try await auth.requireAccount(current.account)
+        return try await approvals.connect(environmentID: environmentID, session: current.id) {
+            try await relay.grant(environmentID: environmentID, token: token(for: current), thumbprint: auth.thumbprint()) {
                 [auth] url, accessToken in
                 try await auth.proof(method: "POST", url: url, accessToken: accessToken)
             }
         } redeem: { grant in
-            guard clerk.session?.id == session else { throw ConnectError.signedOut }
+            guard session == current else { throw ConnectError.signedOut }
             let saved = try await auth.connect(
                 baseURL: grant.endpoint.httpBaseUrl,
                 environmentID: environmentID,
-                credential: grant.credential
+                credential: grant.credential,
+                account: current.account
             )
-            guard clerk.session?.id == session else { throw ConnectError.signedOut }
+            guard session == current else { throw ConnectError.signedOut }
             return saved
         }
     }

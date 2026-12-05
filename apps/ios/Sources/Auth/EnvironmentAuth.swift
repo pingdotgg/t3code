@@ -88,7 +88,13 @@ actor EnvironmentAuth {
         didSet { UserDefaults.standard.set(pendingCloudRemoval, forKey: storageKey + ".pendingCloudRemoval") }
     }
 
-    var needsCloudRemoval: Bool { pendingCloudRemoval != nil }
+    private var needsCloudRemoval: Bool { pendingCloudRemoval != nil }
+
+    // A failed or interrupted Clerk request must be retried before reopening that session.
+    private(set) var pendingSignOut: String? {
+        get { UserDefaults.standard.string(forKey: storageKey + ".pendingSignOut") }
+        set { UserDefaults.standard.set(newValue, forKey: storageKey + ".pendingSignOut") }
+    }
 
     private func key() throws -> ProofKey {
         if let deviceKey { return deviceKey }
@@ -141,12 +147,70 @@ actor EnvironmentAuth {
         try save(sessions().filter { $0.environment.id != id })
     }
 
-    func removeCloud(detach: @MainActor @Sendable ([SavedEnvironment]) -> Void) async throws {
+    struct AccountSwitch: Sendable {
+        let session: ConnectSession
+        fileprivate let previous: Data?
+        fileprivate let generation: Int
+    }
+
+    // The Clerk session can change while the phone still owns the previous account's drafts.
+    // Leave both the owner and the durable cleanup marker untouched until the user agrees.
+    func prepareAccount(_ session: ConnectSession) async throws -> AccountSwitch? {
+        if needsCloudRemoval { try await removeCloud { _ in } }
+        try Task.checkCancellation()
+        guard pendingSignOut != session.id else { throw ConnectError.signedOut }
+        let previous = try read("connect-account")
+        if previous == session.account { return nil }
+        if try sessions().contains(where: { $0.environment.isCloud }) {
+            return AccountSwitch(session: session, previous: previous, generation: cloudGeneration)
+        }
+        cloudGeneration += 1
+        try write(session.account, "connect-account")
+        return nil
+    }
+
+    func requireAccount(_ account: Data) throws {
+        guard !needsCloudRemoval, try read("connect-account") == account else { throw ConnectError.signedOut }
+    }
+
+    private func validate(_ change: AccountSwitch) throws {
+        guard change.generation == cloudGeneration, pendingSignOut != change.session.id,
+              try read("connect-account") == change.previous else {
+            throw ConnectError.signedOut
+        }
+    }
+
+    func cancelSwitch(_ change: AccountSwitch) throws {
+        try validate(change)
+        pendingSignOut = change.session.id
+    }
+
+    func switchAccount(_ change: AccountSwitch, detach: @MainActor @Sendable ([SavedEnvironment]) -> Void) async throws {
+        try Task.checkCancellation()
+        try validate(change)
+        try await removeCloud(nextAccount: change.session.account, detach: detach)
+    }
+
+    func signOut(_ session: ConnectSession, detach: @MainActor @Sendable ([SavedEnvironment]) -> Void) async throws {
+        guard try read("connect-account") == session.account else { throw ConnectError.signedOut }
+        try await removeCloud(signingOut: session.id, detach: detach)
+    }
+
+    func finishSignOut(_ endSession: @MainActor @Sendable (String) async throws -> Void) async throws {
+        guard let id = pendingSignOut else { return }
+        if needsCloudRemoval { try await removeCloud { _ in } }
+        try await endSession(id)
+        if pendingSignOut == id { pendingSignOut = nil }
+    }
+
+    private func removeCloud(nextAccount: Data? = nil, signingOut: String? = nil,
+                             detach: @MainActor @Sendable ([SavedEnvironment]) -> Void) async throws {
         guard !removingCloud else { throw CancellationError() }
         removingCloud = true
         defer { removingCloud = false }
         cloudGeneration += 1
         pendingCloudRemoval = pendingCloudRemoval ?? []
+        if let signingOut { pendingSignOut = signingOut }
         let direct: [SavedEnvironment]
         do { direct = try sessions().map(\.environment) }
         catch {
@@ -161,6 +225,7 @@ actor EnvironmentAuth {
             catch { failure = failure ?? error }
         }
         if let failure { throw failure }
+        try write(nextAccount, "connect-account")
         pendingCloudRemoval = nil
     }
 
@@ -184,31 +249,33 @@ actor EnvironmentAuth {
     }
 
     func pair(baseURL: URL, credential: String) async throws -> SavedEnvironment {
-        try await redeem(baseURL: PairingLink.origin(baseURL), credential: credential, expectedID: nil)
+        try await redeem(baseURL: PairingLink.origin(baseURL), credential: credential, cloud: nil)
     }
 
-    func connect(baseURL: URL, environmentID: String, credential: String) async throws -> SavedEnvironment {
+    func connect(baseURL: URL, environmentID: String, credential: String, account: Data) async throws -> SavedEnvironment {
         let origin = try PairingLink.origin(baseURL)
         guard origin.scheme == "https" else { throw EnvironmentAuthError.invalidLink }
-        return try await redeem(baseURL: origin, credential: credential, expectedID: environmentID)
+        return try await redeem(baseURL: origin, credential: credential, cloud: (environmentID, account))
     }
 
-    private func redeem(baseURL: URL, credential: String, expectedID: String?) async throws -> SavedEnvironment {
+    private func redeem(baseURL: URL, credential: String, cloud: (id: String, account: Data)?) async throws -> SavedEnvironment {
+        if let cloud { try requireAccount(cloud.account) }
         let generation = cloudGeneration
         let code = credential.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !code.isEmpty else { throw EnvironmentAuthError.missingCode }
-        let descriptor = try await descriptor(at: baseURL, expectedID: expectedID)
+        let descriptor = try await descriptor(at: baseURL, expectedID: cloud?.id)
+        guard cloud == nil || generation == cloudGeneration else { throw CancellationError() }
         // Finish a failed local cleanup before spending a one-use grant for the same host.
         if let pending = pendingCloudRemoval {
-            guard expectedID == nil else { throw CancellationError() }
+            guard cloud == nil else { throw CancellationError() }
             if pending.contains(descriptor.environmentId) { try await removeCloud { _ in } }
         }
         let entry = try await exchange(
             baseURL: baseURL, id: descriptor.environmentId, name: descriptor.label,
-            isCloud: expectedID != nil, credential: code, renewing: false
+            isCloud: cloud != nil, credential: code, renewing: false
         )
         try Task.checkCancellation()
-        guard expectedID == nil || generation == cloudGeneration else { throw CancellationError() }
+        guard cloud == nil || generation == cloudGeneration else { throw CancellationError() }
         if !entry.environment.isCloud { renewals.removeValue(forKey: entry.environment.id)?.cancel() }
         var entries = try sessions()
         if let pending = pendingCloudRemoval, entry.environment.isCloud || pending.contains(entry.environment.id) {

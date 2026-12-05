@@ -18,6 +18,7 @@ final class ConnectViewController: UITableViewController {
     private var started = false
     private var listing = false
     private var resettingAccount = false
+    private var acceptedSession: ConnectSession?
     private var accountEmail: String?
     private var pendingEmail: String?
 
@@ -71,20 +72,27 @@ final class ConnectViewController: UITableViewController {
     }
 
     private func loadEnvironments() async throws {
-        let changed = try await client.removePreviousAccountIfNeeded { self.detachCloud($0) }
-        resettingAccount = false
-        if changed {
-            accounts.onChangedAccount()
-            return
-        }
-        if case .signIn = rows.first {
+        guard let session = client.session else { throw ConnectError.signedOut }
+        if session != acceptedSession {
+            requests.cancelAll()
+            acceptedSession = nil
+            listing = false
             rows = []
-            tableView.reloadData()
+            render()
             emptyState(String(localized: "Loading servers…"))
         }
-        let environments = try await client.environments()
+        let change = try await EnvironmentAuth.shared.prepareAccount(session)
+        try Task.checkCancellation()
+        guard client.session == session else { throw ConnectError.signedOut }
+        if let change {
+            confirmSwitch(change)
+            return
+        }
+        acceptedSession = session
+        let environments = try await client.environments(for: session)
         try await accounts.reloadSaved()
         try Task.checkCancellation()
+        guard client.session == session else { throw ConnectError.signedOut }
         show(environments, email: client.email)
     }
 
@@ -110,6 +118,7 @@ final class ConnectViewController: UITableViewController {
 
     private func showSignInOptions() async {
         requests.cancelAll()
+        acceptedSession = nil
         listing = false
         accountEmail = nil
         let providers = await client.socialProviders()
@@ -141,6 +150,16 @@ final class ConnectViewController: UITableViewController {
                     let close = self.accounts.onRemoved
                     guard self.viewIfLoaded?.window != nil else { close(); return }
                     let alert = UIAlertController(title: "T3 Connect", message: error.localizedDescription, preferredStyle: .alert)
+                    if await EnvironmentAuth.shared.pendingSignOut != nil {
+                        alert.addAction(UIAlertAction(title: String(localized: "Retry"), style: .default) { [weak self] _ in
+                            self?.run(String(localized: "Signing out…")) { controller in
+                                controller.resettingAccount = true
+                                try await controller.client.finishSignOut()
+                                controller.resettingAccount = false
+                                close()
+                            }
+                        })
+                    }
                     alert.addAction(UIAlertAction(title: String(localized: "OK"), style: .default) { _ in close() })
                     self.present(alert, animated: true)
                     return
@@ -170,7 +189,7 @@ final class ConnectViewController: UITableViewController {
                 self?.accounts.finishConnecting()
             }))
         }
-        if listing || client.hasSession {
+        if acceptedSession != nil {
             let signOut = UIAction(title: String(localized: "Sign Out"), image: UIImage(systemName: "rectangle.portrait.and.arrow.right"),
                                    attributes: .destructive) { [weak self] _ in self?.confirmSignOut() }
             actions.append(UIBarButtonItem(image: UIImage(systemName: "ellipsis.circle"), menu: UIMenu(children: [signOut])))
@@ -186,16 +205,40 @@ final class ConnectViewController: UITableViewController {
         tableView.reloadData()
     }
 
+    private func confirmSwitch(_ change: EnvironmentAuth.AccountSwitch) {
+        let title = String(localized: "Switch T3 Connect accounts?")
+        let warning = String(localized: "Switching removes the previous account’s T3 Connect connections from this device. For machines without a direct connection, this permanently deletes drafts and unsaved file edits. Cancel to sign in again and keep your work.")
+        emptyState(title, retry: true)
+        let alert = UIAlertController(title: title, message: [client.email, warning].compactMap { $0 }.joined(separator: "\n\n"),
+                                      preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel) { [weak self] _ in
+            self?.run(String(localized: "Signing out…")) { controller in
+                try await controller.client.cancelSwitch(change)
+                controller.pendingEmail = nil
+                await controller.showSignInOptions()
+            }
+        })
+        alert.addAction(UIAlertAction(title: String(localized: "Delete and Switch"), style: .destructive) { [weak self] _ in
+            self?.run(String(localized: "Loading servers…")) { controller in
+                try await controller.client.switchAccount(change) { controller.detachCloud($0) }
+                controller.resettingAccount = false
+                controller.accounts.onChangedAccount()
+            }
+        })
+        present(alert, animated: true)
+    }
+
     private func confirmSignOut() {
+        guard let session = acceptedSession else { return }
         let alert = UIAlertController(
             title: String(localized: "Sign out of T3 Connect?"),
-            message: String(localized: "This removes T3 Connect sessions and their drafts from this device."),
+            message: String(localized: "Signing out removes T3 Connect connections from this device. For machines without a direct connection, this permanently deletes drafts and unsaved file edits."),
             preferredStyle: .alert
         )
         alert.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
         alert.addAction(UIAlertAction(title: String(localized: "Sign Out"), style: .destructive) { [weak self] _ in
             self?.run(String(localized: "Signing out…")) { controller in
-                try await controller.client.signOut { controller.detachCloud($0) }
+                try await controller.client.signOut(session) { controller.detachCloud($0) }
                 controller.resettingAccount = false
                 controller.pendingEmail = nil
                 controller.accounts.onRemoved()
@@ -256,9 +299,10 @@ final class ConnectViewController: UITableViewController {
     }
 
     private func connect(_ id: String) {
-        guard listing, operation == nil else { return }
+        guard listing, operation == nil, let session = acceptedSession else { return }
         requests.start(id) { [client] in
-            try await client.connect(environmentID: id)
+            guard client.session == session else { throw ConnectError.signedOut }
+            return try await client.connect(environmentID: id)
         } approvalCode: {
             ConnectRelay.verificationCode(try await EnvironmentAuth.shared.thumbprint())
         } saved: { [accounts] in
