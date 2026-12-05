@@ -1,5 +1,7 @@
 import {
   EnvironmentId,
+  UsageLimitSourceId,
+  ProviderDriverKind,
   ServerConfig,
   ServerConfigStreamEvent,
   type UsageHostChoice,
@@ -8,7 +10,8 @@ import { expect, it } from "vite-plus/test";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { applyServerConfigProjection } from "../../state/serverConfigProjection.ts";
-import { latestUsageHost } from "@t3tools/shared/mtalk/usage/host";
+import { collectLimitAccounts } from "@t3tools/shared/usageLimits";
+import { latestUsageHost, selectUsageHost } from "@t3tools/shared/mtalk/usage/host";
 
 const encodeConfig = Schema.encodeSync(ServerConfig);
 const decodeConfig = Schema.decodeUnknownSync(ServerConfig);
@@ -103,4 +106,56 @@ it("accepts old configs and ignores unknown host versions without failing the co
   expect(
     latestUsageHost(new Map([[EnvironmentId.make("cedar"), { serverConfig: unknown }]])),
   ).toBeNull();
+});
+
+it("empty source projection falls back to another connected Mac with the unreadable reason", () => {
+  const snapshot = applyServerConfigProjection(Option.none(), {
+    version: 1,
+    type: "snapshot",
+    config: { ...config, mtalkUsageHost: choice },
+  });
+  const empty = applyServerConfigProjection(snapshot, {
+    version: 1,
+    type: "usageLimitSourcesUpdated",
+    payload: { sources: [] },
+  });
+  const other = applyServerConfigProjection(snapshot, {
+    version: 1,
+    type: "usageLimitSourcesUpdated",
+    payload: {
+      sources: [
+        {
+          id: UsageLimitSourceId.make("hub"),
+          kind: "cliproxy",
+          label: "Hub",
+          checkedAt: choice.savedAt,
+          accounts: [
+            {
+              id: "birch",
+              email: "birch@example.com",
+              driver: ProviderDriverKind.make("codex"),
+              usageLimits: {
+                checkedAt: choice.savedAt,
+                windows: [{ id: "weekly", kind: "weekly", label: "Weekly", usedPercent: 25 }],
+              },
+            },
+          ],
+        },
+      ],
+    },
+  });
+  expect(Option.getOrThrow(empty).config.usageLimitSources).toBeUndefined();
+  const presentation = (projection: typeof empty) => ({
+    entry: { target: { label: "Example Mac" } },
+    connection: { phase: "connected" },
+    serverConfig: Option.getOrThrow(projection).config,
+  });
+  const fleet = new Map([
+    [EnvironmentId.make("cedar"), presentation(empty)],
+    [EnvironmentId.make("birch"), presentation(other)],
+  ]);
+  expect(selectUsageHost(fleet).reason).toBe("unreadable");
+  expect(collectLimitAccounts(fleet).map((account) => account.email)).toEqual([
+    "birch@example.com",
+  ]);
 });

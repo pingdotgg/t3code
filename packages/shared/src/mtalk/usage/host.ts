@@ -39,8 +39,7 @@ export function selectUsageHost(
   choice: UsageHostChoice | null;
   reason: "unreachable" | "unreadable" | null;
 } {
-  const configuredHost = latestUsageHost(presentations);
-  const choice = manualEnvironmentOverride ? null : configuredHost;
+  const choice = manualEnvironmentOverride ? null : latestUsageHost(presentations);
   if (!choice?.environmentId && !manualEnvironmentOverride)
     return { presentations, choice, reason: null };
   const host = choice?.environmentId ? presentations.get(choice.environmentId) : null;
@@ -48,7 +47,6 @@ export function selectUsageHost(
     host &&
     (!host.connection || host.connection.phase === "connected") &&
     host.serverConfig !== null;
-  const pending = connected && host.serverConfig?.usageLimitSources === undefined;
   const readable =
     connected &&
     host.serverConfig?.usageLimitSources?.some(
@@ -62,7 +60,7 @@ export function selectUsageHost(
     ? null
     : !connected
       ? ("unreachable" as const)
-      : !readable && !pending
+      : !readable
         ? ("unreadable" as const)
         : null;
   const selected = new Map(
@@ -82,7 +80,7 @@ export function selectUsageHost(
                     usageLimitSources: presentation.serverConfig.usageLimitSources?.filter(
                       (source) =>
                         source.kind === "http" ||
-                        !configuredHost?.environmentId ||
+                        !choice?.environmentId ||
                         ((!presentation.connection ||
                           presentation.connection.phase === "connected") &&
                           (!choice?.environmentId ||
@@ -94,5 +92,5 @@ export function selectUsageHost(
         ] as const,
     ),
   );
-  return { presentations: selected, choice: pending ? null : choice, reason };
+  return { presentations: selected, choice, reason };
 }

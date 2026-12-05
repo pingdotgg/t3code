@@ -189,9 +189,11 @@ Last synced with upstream: `a542d25f85` (2026-12-04).
   `usage-host.json`, sync every five minutes, and travel on the existing config stream. Conflicting
   writes retry once. Limits and the widget use the newest host choice, fall back with a reason if it
   is disconnected or has no readable hub account, and preserve direct-sign-in precedence. A manual
-  Usage environment selection overrides the host. Retained host choices survive disconnects; without
-  a host, manual selection preserves retained readings. Connected hosts wait for source-stream
-  initialization before fallback. A separate optional writable flag prevents routing saves through
+  Usage environment selection behaves as if no host were set, including retained offline readings.
+  Retained host choices survive disconnects; badges, Limits and the widget use the same enabled Macs.
+  Empty or absent source snapshots trigger unreadable fallback. Fallback notices give only the reason.
+  Mobile's clear action is fleet-wide and names the current host. Both clients share a saved-device
+  skip rule for Connect and Connect all, preserving disabled Macs. A separate optional writable flag prevents routing saves through
   signed-out or failed-sync Macs, and web prefers its primary Mac. Config pushes suppress replayed
   initial reports and reuse equal host objects. Server sync/restart/concurrency tests cover the
   production profile service with a fake GitHub contents transport. Thread usage and polling remain local.

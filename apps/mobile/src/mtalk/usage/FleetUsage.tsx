@@ -14,34 +14,29 @@ import { usageSourceAtoms, usageHostWriterAtom } from "./state";
 export function FleetUsage({
   environmentId,
   writerId: fallbackWriterId,
-  allowClear = false,
 }: {
   readonly environmentId: EnvironmentId;
   readonly writerId: EnvironmentId | undefined;
-  readonly allowClear?: boolean;
 }) {
   const gt = useGT();
   const messages = useMessages();
   const writableId = useAtomValue(usageHostWriterAtom);
   const writerId = writableId ?? fallbackWriterId ?? environmentId;
-  const presentations = useAtomValue(environmentPresentations.presentationsAtom);
+  const presentations = useAtomValue(environmentPresentations.presentationsWithProvidersAtom);
   const choice = latestUsageHost(presentations);
   const presentation = presentations.get(environmentId);
   const connected = presentation?.connection.phase === "connected";
   const canManage = useAtomValue(usageSourceAtoms.setHost.permissionAtom(writerId));
   const setHost = useAtomCommand(usageSourceAtoms.setHost, { reportFailure: false });
-  const clearHost = useAtomCommand(usageSourceAtoms.clearHost, { reportFailure: false });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const writer = presentations.get(writerId)?.serverConfig;
   const supported = writer?.mtalkUsageHostWritable === true;
   const host = choice?.environmentId === environmentId;
-  const save = async (clear: boolean) => {
+  const save = async () => {
     setBusy(true);
     setError(null);
-    const result = clear
-      ? await clearHost({ environmentId: writerId, input: undefined })
-      : await setHost({ environmentId: writerId, input: { environmentId } });
+    const result = await setHost({ environmentId: writerId, input: { environmentId } });
     setError(usageCommandError(result, messages));
     setBusy(false);
   };
@@ -71,26 +66,63 @@ export function FleetUsage({
           </Text>
         )
       ) : null}
-      {canManage && supported ? (
-        <View className="flex-row flex-wrap gap-2">
-          {!host ? (
-            <Button
-              size="compact"
-              disabled={busy}
-              onPress={() => void save(false)}
-              label={gt`Make usage host`}
-            />
-          ) : null}
-          {host || (allowClear && choice?.environmentId) ? (
-            <Button
-              size="compact"
-              disabled={busy}
-              onPress={() => void save(true)}
-              label={gt`No usage host`}
-            />
-          ) : null}
-        </View>
+      {canManage && supported && !host ? (
+        <Button
+          size="compact"
+          disabled={busy}
+          onPress={() => void save()}
+          label={gt`Make usage host`}
+        />
       ) : null}
+      {error ? (
+        <Text accessibilityRole="alert" className="text-xs text-danger-foreground">
+          {error}
+        </Text>
+      ) : null}
+    </View>
+  );
+}
+
+export function FleetUsageHost() {
+  const presentations = useAtomValue(environmentPresentations.presentationsWithProvidersAtom);
+  const choice = latestUsageHost(presentations);
+  const writerId = useAtomValue(usageHostWriterAtom);
+  if (!choice?.environmentId) return null;
+  return (
+    <View className="gap-2 rounded-2xl bg-subtle p-3">
+      <Text className="text-sm font-t3-medium text-foreground">
+        <T>Usage host</T>
+        {": "}
+        {choice.label ?? choice.environmentId}
+      </Text>
+      {writerId ? <ClearUsageHost environmentId={writerId} /> : null}
+    </View>
+  );
+}
+
+function ClearUsageHost({ environmentId }: { readonly environmentId: EnvironmentId }) {
+  const gt = useGT();
+  const messages = useMessages();
+  const allowed = useAtomValue(usageSourceAtoms.clearHost.permissionAtom(environmentId));
+  const clearHost = useAtomCommand(usageSourceAtoms.clearHost, { reportFailure: false });
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const clear = async () => {
+    setBusy(true);
+    setError(null);
+    const result = await clearHost({ environmentId, input: undefined });
+    setError(usageCommandError(result, messages));
+    setBusy(false);
+  };
+  if (!allowed) return null;
+  return (
+    <View className="gap-2">
+      <Button
+        size="compact"
+        disabled={busy}
+        onPress={() => void clear()}
+        label={gt`No usage host`}
+      />
       {error ? (
         <Text accessibilityRole="alert" className="text-xs text-danger-foreground">
           {error}

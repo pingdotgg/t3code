@@ -19,7 +19,7 @@ export function FleetUsage({
   const messages = useMessages();
   const writableId = useAtomValue(usageHostWriterAtom);
   const writerId = writableId ?? fallbackWriterId ?? environmentId;
-  const presentations = useAtomValue(environmentPresentations.presentationsAtom);
+  const presentations = useAtomValue(environmentPresentations.presentationsWithProvidersAtom);
   const choice = latestUsageHost(presentations);
   const presentation = presentations.get(environmentId);
   const connected = presentation?.connection.phase === "connected";

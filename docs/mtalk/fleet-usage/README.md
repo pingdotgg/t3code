@@ -169,21 +169,26 @@ Claude Fable 5.2 and Gemini 4 Neon. Changes made from their findings:
   choice those Macs reported. With GitHub sign-in it can list the full published fleet. The panel
   now also lives in Connections; Add Environment remains usable.
 - A readable hub account means one with limit windows and no unreadable marker. A connected host
-  waits for its sources to arrive before deciding whether to fall back. An empty source list is a
-  completed read, so it falls back to other connected Macs and explains why.
+  with no sources falls back to other connected Macs and explains why. Missing source data counts
+  as empty too, since the app represents an empty read that way. A brief fallback notice during a
+  host restart is accepted. The notice states the reason without claiming another Mac has readings.
 - Host choices keep the Mac's label as well as its identity. An unpaired or retired host can still
   be named. A disconnected Mac's last reported choice still counts; the latest save wins, and if
   all Macs disconnect the retained choice explains the empty Limits view.
-- Choosing environments by hand overrides the host for that view. Without a host, disconnected
-  Macs' retained readings stay visible, including when environments are chosen by hand.
+- Choosing environments by hand behaves exactly as if no host were set for that view, including
+  showing a disconnected Mac's retained readings. Automatic host selection uses the same enabled
+  Macs for badges, Limits and the widget, so disabled Macs' cached choices cannot disagree.
 - Saving requires a connected Mac that can manage access and has a working GitHub config repo.
   Web prefers the panel's primary Mac. The saving Mac syncs once if it has not learned about the
   chosen Mac yet. Phone GitHub credentials never write the host file directly.
 - A save is dated later than the record it replaces, even if the saving Mac's clock is behind.
   One conflicting write is retried; another failure is shown without changing the local choice.
   Newer saved choices survive older sync results. Clearing the host is a dated choice too.
-- Mobile can clear an unreachable host from the connected-only list. Controls wrap on narrow
-  screens, and the signed-out list waits until saved credentials have loaded.
+- Mobile puts No usage host below the fleet list, labelled with the current host's name. It stays
+  available for an unreachable host without attaching the action to another Mac's row. Controls
+  wrap on narrow screens, and the signed-out list waits until saved credentials have loaded.
+- Connect and Connect all skip every Mac already saved on this device, including disabled Macs.
+  The row's connection text describes the live connection; a saved Mac does not get a Connected pill.
 - The fleet rows show source names and errors; editing a source stays in the existing source screen.
   The widget keeps its existing Claude/Codex coverage, refresh behavior and expiry; it applies the
   same host choice to the readings it already displays.

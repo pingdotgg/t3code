@@ -15,12 +15,11 @@ export function UsageHostNotice({
     <Text className="text-xs text-foreground-muted">
       {reason === "unreachable" ? (
         <T>
-          Usage host <Var>{mac}</Var> is not connected from this device. Showing other connected
-          Macs.
+          Usage host <Var>{mac}</Var> is not connected from this device.
         </T>
       ) : reason === "unreadable" ? (
         <T>
-          Usage host <Var>{mac}</Var> has no readable hub accounts. Showing other connected Macs.
+          Usage host <Var>{mac}</Var> has no readable hub accounts.
         </T>
       ) : (
         <T>

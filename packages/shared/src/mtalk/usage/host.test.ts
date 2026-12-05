@@ -171,31 +171,20 @@ it("retains the host choice from offline configs and returns empty limits plus t
     "birch Mac",
   ]);
 });
-it("manual selection preserves disconnected Macs' retained readings without a host", () => {
-  const all = new Map(
-    [...fleet(null)].map(([id, presentation]) => [
-      id,
-      { ...presentation, connection: { phase: "disconnected" } },
-    ]),
-  );
-  const selected = selectUsageHost(all, true);
-  expect(selected.reason).toBeNull();
-  expect(collectLimitAccounts(selected.presentations)).toHaveLength(4);
-});
-it("waits for a connected host's source stream before choosing fallback or showing a notice", () => {
-  const all = new Map(fleet());
-  all.set(first, { ...all.get(first)!, serverConfig: { providers: [], mtalkUsageHost: choice } });
-  const pending = selectUsageHost(all);
-  expect(pending.choice).toBeNull();
-  expect(pending.reason).toBeNull();
-  expect(collectLimitAccounts(pending.presentations)).toEqual([]);
-  all.set(first, {
-    ...all.get(first)!,
-    serverConfig: { ...all.get(first)!.serverConfig!, usageLimitSources: [] },
-  });
-  expect(selectUsageHost(all).reason).toBe("unreadable");
-  expect(collectLimitAccounts(all)).toHaveLength(2);
-});
+it.each([null, choice])(
+  "manual selection preserves disconnected Macs' retained readings regardless of the fleet host: %j",
+  (configuredHost) => {
+    const all = new Map(
+      [...fleet(configuredHost)].map(([id, presentation]) => [
+        id,
+        { ...presentation, connection: { phase: "disconnected" } },
+      ]),
+    );
+    const selected = selectUsageHost(all, true);
+    expect(selected.reason).toBeNull();
+    expect(collectLimitAccounts(selected.presentations)).toHaveLength(4);
+  },
+);
 it.each(["invalid", "+999999-01-01T00:00:00Z"])(
   "ignores an invalid savedAt without letting it beat valid choices: %s",
   (savedAt) => {

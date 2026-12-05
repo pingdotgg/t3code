@@ -403,3 +403,18 @@ it.effect("syncs the fleet once when a chosen Mac is missing before saving or fa
     }),
   ),
 );
+
+it.effect("fleet sync propagates a newer saved host from the repo", () =>
+  provided(
+    Effect.gen(function* () {
+      const f = yield* fixture();
+      f.host(old);
+      yield* f.signIn;
+      expect((yield* f.service.usageHostState).mtalkUsageHost).toEqual(old);
+      const newer = usageHostRecord(birch, "Birch Mac", "2026-12-04T00:01:00.000Z");
+      f.host(newer);
+      yield* f.service.syncNow();
+      expect((yield* f.service.usageHostState).mtalkUsageHost).toEqual(newer);
+    }),
+  ),
+);

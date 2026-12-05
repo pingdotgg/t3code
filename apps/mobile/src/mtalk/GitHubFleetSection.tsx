@@ -1,6 +1,7 @@
+import { needsFleetConnection } from "@t3tools/client-runtime/mtalk/usage/fleet";
 import { useAtomValue } from "@effect/atom-react";
 import { environmentPresentations } from "../state/presentation";
-import { FleetUsage } from "./usage/FleetUsage";
+import { FleetUsage, FleetUsageHost } from "./usage/FleetUsage";
 import type { MtalkConfigRepoRef, MtalkPublishedEnvironment } from "@t3tools/contracts";
 import { sortPublishedEndpoints } from "@t3tools/client-runtime/mtalk/remote";
 import {
@@ -290,7 +291,12 @@ export function GitHubFleetSection(props: {
     env: MtalkPublishedEnvironment,
     options?: { readonly notifyOnSuccess?: boolean },
   ): Promise<boolean> => {
-    if (!profile || !tokens) return false;
+    if (
+      !profile ||
+      !tokens ||
+      !needsFleetConnection(env.environmentId, props.connectedEnvironmentIds)
+    )
+      return false;
     const ordered = sortPublishedEndpoints(env.endpoints);
     if (ordered.length === 0) {
       setStatusError(gt`No endpoints published for ${{ label: env.label }}.`);
@@ -339,7 +345,7 @@ export function GitHubFleetSection(props: {
     let anyConnected = false;
     try {
       for (const env of profile.environments) {
-        if (props.connectedEnvironmentIds?.has(env.environmentId)) continue;
+        if (!needsFleetConnection(env.environmentId, props.connectedEnvironmentIds)) continue;
         const ok = await handleConnectEnvironment(env, { notifyOnSuccess: false });
         if (ok) anyConnected = true;
       }
@@ -503,8 +509,8 @@ export function GitHubFleetSection(props: {
               </View>
             </View>
 
-            {profile.environments.filter(
-              (env) => !props.connectedEnvironmentIds?.has(env.environmentId),
+            {profile.environments.filter((env) =>
+              needsFleetConnection(env.environmentId, props.connectedEnvironmentIds),
             ).length > 1 ? (
               <Pressable
                 disabled={connectingAll || connectingEnvId !== null}
@@ -531,7 +537,10 @@ export function GitHubFleetSection(props: {
             ) : (
               <View className="gap-2">
                 {profile.environments.map((env) => {
-                  const isSaved = props.connectedEnvironmentIds?.has(env.environmentId) === true;
+                  const isSaved = !needsFleetConnection(
+                    env.environmentId,
+                    props.connectedEnvironmentIds,
+                  );
                   return (
                     <View
                       key={env.environmentId}
@@ -573,16 +582,17 @@ export function GitHubFleetSection(props: {
 
         {!tokens && writerId ? (
           <View className="gap-3">
-            {connected.map(([id, presentation], index) => (
+            {connected.map(([id, presentation]) => (
               <View key={id} className="gap-2 rounded-2xl bg-subtle p-3">
                 <Text className="text-sm font-t3-medium text-foreground">
                   {presentation.entry.target.label}
                 </Text>
-                <FleetUsage environmentId={id} writerId={writerId} allowClear={index === 0} />
+                <FleetUsage environmentId={id} writerId={writerId} />
               </View>
             ))}
           </View>
         ) : null}
+        <FleetUsageHost />
         {statusError ? <Text className="text-xs text-danger-foreground">{statusError}</Text> : null}
       </View>
     </View>
