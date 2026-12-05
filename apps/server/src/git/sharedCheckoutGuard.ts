@@ -66,12 +66,12 @@ export const assertCheckoutIdle = Effect.fn("sharedCheckoutGuard.assertCheckoutI
   // A multi-repository thread records the task folder that holds each repository's checkout.
   const enclosingPaths = new Set<string>();
   for (const checkoutPath of checkoutPaths) {
-    for (
-      let parent = path.dirname(checkoutPath);
-      isStrictlyInside(checkoutPath, parent);
-      parent = path.dirname(parent)
-    ) {
+    let child = checkoutPath;
+    let parent = path.dirname(child);
+    while (parent !== child && isStrictlyInside(checkoutPath, parent)) {
       enclosingPaths.add(parent);
+      child = parent;
+      parent = path.dirname(child);
     }
   }
   const matchesCheckout = (folderPath: string) =>
