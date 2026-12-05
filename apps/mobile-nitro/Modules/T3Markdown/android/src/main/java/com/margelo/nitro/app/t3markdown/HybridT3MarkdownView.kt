@@ -32,7 +32,6 @@ import android.text.style.ForegroundColorSpan
 import android.text.style.LeadingMarginSpan
 import android.text.style.LineBackgroundSpan
 import android.text.style.LineHeightSpan
-import android.text.style.MetricAffectingSpan
 import android.text.style.ReplacementSpan
 import android.text.style.StrikethroughSpan
 import android.text.style.StyleSpan
@@ -296,7 +295,6 @@ private constructor(
         iconTint = parseCssColor(obj.optString("iconTint"))?.let {
           PorterDuffColorFilter(it, PorterDuff.Mode.SRC_IN)
         },
-        medium = obj.optString("fontFamily").isNotEmpty(),
         pill = pill?.let {
           LinkPill(it.optString("label"), it.optDouble("paddingHorizontal", 5.0).toFloat())
         },
@@ -939,7 +937,7 @@ private constructor(
             val checked = task != null && task.groupValues[1].equals("x", true)
             val marker = when {
               task != null -> if (checked) "☑ " else "☐ "
-              u != null -> "• "
+              u != null -> if (indentDepth > 0) "◦ " else "• "
               else -> "${o!!.groupValues[2]}. "
             }
             itemIndent = context.dp((indentDepth * 14).toFloat())
@@ -1056,7 +1054,6 @@ private constructor(
             icon,
             variant.iconTint,
             pill.padHDp * context.density,
-            variant.medium,
           ),
           start,
           sb.length,
@@ -1075,7 +1072,6 @@ private constructor(
           EXCLUSIVE,
         )
       }
-      if (variant?.medium == true) sb.setSpan(MediumWeightSpan(), start, sb.length, EXCLUSIVE)
       sb.setSpan(MarkdownLinkSpan(url, color, style.linkUnderline), start, sb.length, EXCLUSIVE)
     }
 
@@ -1403,7 +1399,6 @@ private class LinkVariant(
   val color: Int?,
   val icon: String,
   val iconTint: ColorFilter?,
-  val medium: Boolean,
   val pill: LinkPill?,
 )
 
@@ -1477,19 +1472,6 @@ private const val ICON_SLOT_RATIO = 1.25f
 private const val TASK_BOX_DP = 14f
 private const val TASK_MARKER_DP = 22f
 
-private val MEDIUM_TYPEFACE: Typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-
-/** `base` at medium weight, the weight a chip's label has; bold text keeps its own. */
-private fun mediumTypeface(base: Typeface?): Typeface {
-  if (base == null || base == Typeface.DEFAULT) return MEDIUM_TYPEFACE
-  if (base.isBold) return base
-  return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-    Typeface.create(base, 500, base.isItalic)
-  } else {
-    Typeface.create(MEDIUM_TYPEFACE, base.style)
-  }
-}
-
 // Drawing happens on the main thread only, so every icon shares these.
 private val iconPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
 private val iconRect = RectF()
@@ -1512,16 +1494,6 @@ private fun drawLinkIcon(
   canvas.drawBitmap(icon, null, iconRect, iconPaint)
 }
 
-private class MediumWeightSpan : MetricAffectingSpan() {
-  override fun updateDrawState(paint: TextPaint) {
-    paint.typeface = mediumTypeface(paint.typeface)
-  }
-
-  override fun updateMeasureState(paint: TextPaint) {
-    paint.typeface = mediumTypeface(paint.typeface)
-  }
-}
-
 /** A link as one unbreakable box: its icon, then `label` in place of the link's text. */
 private class MarkdownPillLinkSpan(
   val url: String,
@@ -1530,14 +1502,12 @@ private class MarkdownPillLinkSpan(
   private val icon: Bitmap?,
   private val iconTint: ColorFilter?,
   private val padHPx: Float,
-  private val medium: Boolean,
 ) : ReplacementSpan() {
   private val textPaint = TextPaint(Paint.ANTI_ALIAS_FLAG)
 
   // The run's paint carries the size and weight of the text around the pill (a heading, bold).
   private fun labelPaint(source: Paint): TextPaint {
     textPaint.set(source)
-    if (medium) textPaint.typeface = mediumTypeface(source.typeface)
     textPaint.color = color
     textPaint.isUnderlineText = false
     return textPaint
