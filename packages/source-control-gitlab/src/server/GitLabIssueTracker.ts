@@ -699,7 +699,9 @@ export const make: Effect.Effect<IssueTrackerApi, never, GitLabCli.GitLabCli> = 
         ),
 
       setState: (input) => {
-        const wanted = ISSUE_STATES.find((state) => state.name === input.state);
+        const wanted = ISSUE_STATES.find(
+          (state) => state.name.toLowerCase() === input.state.toLowerCase(),
+        );
         if (wanted === undefined) {
           return Effect.fail(refused("setState", `A GitLab issue has no "${input.state}" state.`));
         }

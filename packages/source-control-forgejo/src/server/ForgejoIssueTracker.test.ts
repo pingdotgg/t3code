@@ -365,8 +365,7 @@ describe("ForgejoIssueTracker", () => {
       const target = { cwd: "/w", host: "forgejo.test:3000", scope: "acme/web", key: "42" };
       yield* api.setState!({ ...target, state: "Closed" });
       yield* api.setState!({ ...target, state: "Open" });
-      // The category is not a state name: nothing is sent for it.
-      const error = yield* Effect.flip(api.setState!({ ...target, state: "closed" }));
+      const error = yield* Effect.flip(api.setState!({ ...target, state: "Merged" }));
       expect(error).toMatchObject({ operation: "setState", reason: "failed" });
       expect(writes).toEqual([
         ["PATCH", "repos/acme/web/issues/42", { state: "closed" }],

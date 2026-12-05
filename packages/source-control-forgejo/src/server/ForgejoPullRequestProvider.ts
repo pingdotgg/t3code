@@ -2,6 +2,7 @@ import { resolvePullRequestAuthorFilter, SourceControlProviderKind } from "@t3to
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Result from "effect/Result";
+import * as Schedule from "effect/Schedule";
 import type {
   PullRequestAction,
   PullRequestCapabilities,
@@ -327,20 +328,31 @@ export const make = Effect.gen(function* () {
     whenChecksSucceed: boolean,
   ) {
     const deleteBranch = (yield* getRepo(input)).default_delete_branch_after_merge ?? false;
-    yield* write({
-      ...input,
-      path: `${pullPath(input)}/merge`,
-      method: "POST",
-      body: {
-        Do:
-          input.mergeMethod === "fast-forward"
-            ? "fast-forward-only"
-            : (input.mergeMethod ?? "merge"),
-        delete_branch_after_merge: deleteBranch,
-        ...(input.expectedHeadSha === undefined ? {} : { head_commit_id: input.expectedHeadSha }),
-        ...(whenChecksSucceed ? { merge_when_checks_succeed: true } : {}),
-      },
-    }).pipe(
+    yield* Effect.suspend(() =>
+      write({
+        ...input,
+        path: `${pullPath(input)}/merge`,
+        method: "POST",
+        body: {
+          Do:
+            input.mergeMethod === "fast-forward"
+              ? "fast-forward-only"
+              : (input.mergeMethod ?? "merge"),
+          delete_branch_after_merge: deleteBranch,
+          ...(input.expectedHeadSha === undefined ? {} : { head_commit_id: input.expectedHeadSha }),
+          ...(whenChecksSucceed ? { merge_when_checks_succeed: true } : {}),
+        },
+      }),
+    ).pipe(
+      // Forgejo refuses a merge while it is still computing mergeability, e.g. just after a push.
+      Effect.retry({
+        times: 5,
+        schedule: Schedule.exponential("500 millis"),
+        while: (error) =>
+          isForgejoCliError(error.cause) &&
+          error.cause.httpStatus === 405 &&
+          /try again later/i.test(error.detail),
+      }),
       Effect.catchTags({
         // Forgejo merges before deleting the branch, so a refused deletion still merged.
         PullRequestProviderError: (error) =>
@@ -638,6 +650,25 @@ export const make = Effect.gen(function* () {
         return { oldContents, newContents };
       },
     ),
+    // Forgejo's API has no endpoint for Actions logs or re-runs; its web routes refuse tokens.
+    getCheckLogs: (input) =>
+      Effect.succeed(
+        input.checks.map(({ name, url }) => ({
+          name,
+          url,
+          log: null,
+          truncated: false,
+          detail: "Forgejo has no API for reading check logs. Open the check's URL to read it.",
+        })),
+      ),
+    rerunChecks: (input) =>
+      Effect.succeed(
+        input.checks.map(({ name }) => ({
+          name,
+          rerun: false,
+          detail: "Forgejo has no API for re-running checks. Push a new commit to run them again.",
+        })),
+      ),
     runAction: (input) => {
       switch (input.action) {
         case "merge":
