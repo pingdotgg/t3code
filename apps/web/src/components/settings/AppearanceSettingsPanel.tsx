@@ -21,7 +21,7 @@ import {
   useEnvironmentStageLabel,
 } from "../SidebarStageBackdrop";
 import { useCustomThemes } from "../../hooks/useCustomThemes";
-import { useEnvironmentIdentificationMode } from "../../hooks/useSettings";
+import { useClientSettings, useEnvironmentIdentificationMode, updateClientSettings } from "../../hooks/useSettings";
 import { useTheme } from "../../hooks/useTheme";
 import { useScopedSettings, useUpdateScopedSettings } from "./useScopedSettings";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
@@ -38,6 +38,12 @@ import { AdvancedSettings } from "./AdvancedSettings";
 import { PanelAnimationsPreview } from "./PanelAnimationsPreview";
 import { TypographySection } from "./TypographySettings";
 import { ThreadDetailsItemsRow } from "./ThreadDetailsItemsRow";
+import { ThreadDetailsLayoutEditor } from "../chat/threadDetailsLayout/ThreadDetailsLayoutEditor";
+import {
+  resolveLayout,
+  toStoredLayout,
+  type StoredThreadDetailsLayout,
+} from "../chat/threadDetailsLayout/layoutModel";
 import { SidebarRowLayoutRow } from "./SidebarRowLayoutRow";
 
 const ENVIRONMENT_IDENTIFICATION_LABELS: Record<EnvironmentIdentificationMode, string> = {
@@ -110,6 +116,9 @@ export function AppearanceSettingsPanel() {
   const customThemes = useCustomThemes();
   const [isImportThemeOpen, setIsImportThemeOpen] = useState(false);
   const settings = useScopedSettings();
+  const storedThreadDetailsLayout = useClientSettings(
+    (clientSettings) => clientSettings.threadDetailsLayout,
+  ) as StoredThreadDetailsLayout;
   const updateSettings = useUpdateScopedSettings();
   const environmentStageLabel = useEnvironmentStageLabel();
   const environmentStageVariant = resolveSidebarStageBackdropVariant(environmentStageLabel);
@@ -343,6 +352,20 @@ export function AppearanceSettingsPanel() {
           }
         />
         <ThreadDetailsItemsRow />
+        <SettingsRow
+          title={gt`Thread details layout`}
+          description={gt`Reorder sections, choose what stays visible when collapsed, and set the default panel visibility.`}
+          control={
+            <ThreadDetailsLayoutEditor
+              value={resolveLayout(storedThreadDetailsLayout)}
+              onChange={(next) => {
+                void updateClientSettings({
+                  threadDetailsLayout: toStoredLayout(next) as Record<string, unknown>,
+                });
+              }}
+            />
+          }
+        />
         <SidebarRowLayoutRow />
         <SettingsRow
           {...searchableSetting("effort-display")}

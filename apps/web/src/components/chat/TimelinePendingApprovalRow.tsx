@@ -6,10 +6,12 @@ import {
 } from "@t3tools/client-runtime/state/thread-requests";
 import { msg, T, useMessages, type Msg } from "gt-react";
 import { ShieldIcon } from "lucide-react";
-import { memo, use } from "react";
+import { memo, use, useMemo } from "react";
 import { type PendingApproval } from "../../session-logic";
 import { InlineButton } from "../ui/button";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
+import { ApprovalDigestCard } from "./approvals/ApprovalDigestCard";
+import { type ApprovalDigestEntry, type DigestApproval } from "./approvals/approvalDigest";
 import { ApprovalText } from "./ApprovalText";
 import { ComposerPendingApprovalActions } from "./ComposerPendingApprovalActions";
 import { PushHooksApprovalDetails } from "./PushHooksApprovalDetails";
@@ -44,18 +46,45 @@ const APPROVAL_PRESENTATION = {
   { icon: WorkEntryIconName; label: string; detailLabel: string | Msg }
 >;
 
+function toDigestApproval(approval: PendingApproval): DigestApproval {
+  const options = approval.options?.map(({ decision, label, warning }) => ({
+    decision,
+    label,
+    ...(warning === undefined ? {} : { warning }),
+  }));
+  return {
+    requestId: approval.requestId,
+    requestKind: approval.requestKind,
+    responseCapability: approval.responseCapability,
+    ...(approval.detail === undefined ? {} : { detail: approval.detail }),
+    ...(approval.reason === undefined ? {} : { reason: approval.reason }),
+    ...(approval.pushHooks === undefined ? {} : { pushHooks: approval.pushHooks }),
+    ...(options === undefined ? {} : { options }),
+  };
+}
+
 export const TimelinePendingApprovalRow = memo(function TimelinePendingApprovalRow({
   approval,
 }: {
   approval: PendingApproval;
 }) {
-  const { respondingRequestIds, canOperateThread, onRespondToApproval } = use(TimelineRowCtx);
+  const { pendingApprovals, respondingRequestIds, canOperateThread, onRespondToApproval } =
+    use(TimelineRowCtx);
   const m = useMessages();
   const presentation = APPROVAL_PRESENTATION[approval.requestKind];
   // T3 Code's own question reads as the app asking: a plain sentence, then what it names.
   const { pushHooks } = approval;
   const label = pushHooks ? PUSH_HOOKS_APPROVAL_LABEL : presentation.label;
   const canRespond = approval.responseCapability === "live";
+  // A pending approval carries no turn attribution, so null is the honest value here.
+  const digestEntries = useMemo<ReadonlyArray<ApprovalDigestEntry>>(
+    () =>
+      [...pendingApprovals.values()].map((pending) => ({
+        approval: toDigestApproval(pending),
+        turnId: null,
+      })),
+    [pendingApprovals],
+  );
   return (
     <WorkLogRow
       role="group"
@@ -132,6 +161,16 @@ export const TimelinePendingApprovalRow = memo(function TimelinePendingApprovalR
             </Popover>
           ) : null}
         </div>
+        {digestEntries.length > 0 ? (
+          <ApprovalDigestCard
+            className="border-t border-border pt-1"
+            entries={digestEntries}
+            currentTurnId={null}
+            respondingRequestIds={respondingRequestIds}
+            canOperateThread={canOperateThread}
+            onRespondToApproval={onRespondToApproval}
+          />
+        ) : null}
       </div>
     </WorkLogRow>
   );
