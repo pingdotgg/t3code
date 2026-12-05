@@ -150,4 +150,24 @@ describe("claudeRateLimitEventToUpdate", () => {
       ],
     });
   });
+
+  it("reads below-threshold windows from unifiedWindows", () => {
+    // Claude Code 2.1.337 sends per-window readings only in unifiedWindows until a warning threshold.
+    const info = {
+      status: "allowed",
+      resetsAt: 1796346600,
+      rateLimitType: "five_hour",
+      overageStatus: "rejected",
+      overageDisabledReason: "org_level_disabled",
+      isUsingOverage: false,
+      unifiedWindows: {
+        five_hour: { utilization: 0.21, resetsAt: 1796346600, status: "allowed" },
+        seven_day: { utilization: 0.56, resetsAt: 1796587200, status: "allowed" },
+      },
+    } as Parameters<typeof claudeRateLimitEventToUpdate>[0];
+    expect(claudeRateLimitEventToUpdate(info, noNames)?.windows).toEqual([
+      expect.objectContaining({ id: "five_hour", usedPercent: 21 }),
+      expect.objectContaining({ id: "seven_day", usedPercent: 56 }),
+    ]);
+  });
 });
