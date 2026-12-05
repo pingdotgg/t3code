@@ -146,7 +146,13 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
 
     private lazy var secondChatButton = ChatSwitch { [weak self] in self?.showFoldedChat() }
     private lazy var returnButton = ChatSwitch { [weak self] in self?.returnFromSecondChat() }
-    var foldedChatButton: UIButton? { hasChatPair && !canShowBesideChat && !showingSecond ? secondChatButton.button : nil }
+    private lazy var coveredChatButton = ChatSwitch { [weak self] in
+        guard let self, let source = pairedTool?.tools.source else { return }
+        closeTool(from: source)
+        if let typing, typing.isFirstResponder, typing.isDescendant(of: source.view) { return }
+        remember(source === chat ? .second : .main)
+    }
+    var foldedChatButton: ChatSwitch? { hasChatPair && !canShowBesideChat && !showingSecond ? secondChatButton : nil }
 
     func showFoldedChat() {
         guard hasChatPair, !canShowBesideChat else { return }
@@ -170,10 +176,15 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
         if showingSecond { returnFromSecondChat() }
     }
 
-    func switchButton(for page: ChatController) -> UIButton? {
+    func switchButton(for page: ChatController) -> ChatSwitch? {
         let root = pairedRoot
-        guard root.hasChatPair, !root.canShowBesideChat else { return nil }
-        return root.chat === page ? root.foldedChatButton : root.returnButton.button
+        guard root.hasChatPair else { return nil }
+        if root.canShowBesideChat {
+            guard let tool = root.pairedTool, tool.tools.source === page,
+                  tool.navigationController?.topViewController === tool else { return nil }
+            return root.coveredChatButton
+        }
+        return root.chat === page ? root.foldedChatButton : root.returnButton
     }
 
     private func destination(_ pane: WorkspacePair.Pane) -> ChatDestination {
@@ -200,6 +211,8 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
         if !root.canShowBesideChat {
             root.secondChatButton.show(root.switchDestination(.second))
             root.returnButton.show(root.switchDestination(.main))
+        } else if let source = root.pairedTool?.tools.source {
+            root.coveredChatButton.show(root.destination(source === root.chat ? .second : .main))
         }
         root.pairedTool?.tools.updateReturnButton()
     }

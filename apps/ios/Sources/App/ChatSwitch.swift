@@ -38,6 +38,7 @@ struct ChatDestination: Equatable {
 @MainActor
 final class ChatSwitch {
     let button = UIButton(type: .system)
+    let barItem = UIBarButtonItem()
     private let name = UILabel()
     private let status = UILabel()
     private let select: () -> Void
@@ -86,5 +87,17 @@ final class ChatSwitch {
         let action = UIAction(title: next.title) { [select] _ in select() }
         action.subtitle = next.machine + " · " + next.status
         button.menu = UIMenu(children: [action])
+        barItem.primaryAction = UIAction(title: "⇄ " + next.machine) { [select] _ in select() }
+        barItem.accessibilityLabel = button.accessibilityLabel
+        barItem.accessibilityIdentifier = "chat.switch"
+        barItem.menu = button.menu
+        if #available(iOS 26, *) {
+            barItem.badge = next.badge.map {
+                var badge = UIBarButtonItem.Badge.string($0)
+                badge.backgroundColor = next.color
+                badge.foregroundColor = .black
+                return badge
+            }
+        }
     }
 }

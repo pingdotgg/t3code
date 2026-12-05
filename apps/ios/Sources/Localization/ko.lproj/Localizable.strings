@@ -17,7 +17,6 @@
 "%@ Pull to retry." = "%@ 아래로 당겨 다시 시도하세요.";
 "%@ This uses one credit and cannot be undone." = "%@ 크레딧 1개를 사용하며 되돌릴 수 없습니다.";
 "%@ tokens" = "토큰 %@개";
-"%@ tokens · %@" = "%@ 토큰 · %@";
 "%@ · %@\nThis review includes %lld inline comments." = "%@ · %@\n이 리뷰에는 인라인 댓글이 %lld개 있습니다.";
 "%@ · %@ for reasoning" = "%@ · 이 중 추론에 %@ 사용";
 "%@ · %@ of observed input" = "%@ · 기록된 입력의 %@";
@@ -36,12 +35,8 @@
 "%lld steps" = "%lld단계";
 "%lld/%lld completed" = "%lld/%lld 완료";
 " (old)" = " (이전 버전)";
-" (removed)" = " (삭제됨)";
 "1 day" = "1일";
 "1 token" = "토큰 1개";
-"30 days" = "30일";
-"7 days" = "7일";
-"90 days" = "90일";
 "[Image]" = "[이미지]";
 "A guest sees the full thread, including command output and reasoning. You review each message before it goes to the agent." = "게스트는 명령 출력과 추론을 포함한 전체 스레드를 볼 수 있습니다. 각 메시지를 검토한 후 에이전트에게 보냅니다.";
 "A new draft includes this URL. Check the branch before sending." = "새 초안에 이 URL이 포함됩니다. 보내기 전에 브랜치를 확인하세요.";
@@ -243,7 +238,6 @@
 "Clone into host folders" = "호스트 폴더에 복제";
 "Cloned" = "복제 완료";
 "Clones" = "복제";
-"Cloning" = "복제하는 중";
 "Cloning…" = "복제하는 중…";
 "Close" = "닫기";
 "Close second chat" = "두 번째 채팅 닫기";
@@ -300,6 +294,7 @@
 "Copy address" = "주소 복사";
 "Copy All" = "모두 복사";
 "Copy as Markdown" = "Markdown으로 복사";
+"Drag code" = "코드 드래그";
 "Copy code" = "코드 복사";
 "Copy command" = "명령 복사";
 "Copy guest link" = "게스트 링크 복사";
@@ -383,7 +378,6 @@
 "Customize list" = "목록 사용자화";
 "Customize toolbar" = "도구 막대 사용자화";
 "Daily" = "매일";
-"Daily tokens relative to peak" = "최댓값 대비 일별 토큰 수";
 "Daily usage" = "일별 사용량";
 "Dark" = "다크";
 "Date created" = "생성일";
@@ -459,7 +453,6 @@
 "Earlier steps are not shown." = "이전 단계는 표시되지 않습니다.";
 "Edit" = "편집";
 "Edit Claude account" = "Claude 계정 편집";
-"Edit against this version?" = "이 버전을 기준으로 편집할까요?";
 "Edit comment" = "댓글 편집";
 "Edit draft" = "초안 편집";
 "Edit from here" = "여기서부터 편집";
@@ -889,7 +882,6 @@
 "Plan mode" = "계획 모드";
 "Post" = "게시";
 "Preparing triage on %@…" = "%@에서 문제 진단 준비 중…";
-"Preview" = "미리 보기";
 "Processed tokens" = "처리된 토큰";
 "Product" = "제품";
 "Progress" = "진행 상황";
@@ -1031,7 +1023,6 @@
 "Return on a hardware keyboard" = "하드웨어 키보드의 Return 키";
 "Return to %@" = "%@ 화면으로 돌아가기";
 "Return to draft" = "초안으로 돌아가기";
-"Return to first chat" = "첫 번째 채팅으로 돌아가기";
 "Return to project folder" = "프로젝트 폴더로 돌아가기";
 "Review" = "검토 필요";
 "Review approval" = "승인 요청 검토";
@@ -1085,7 +1076,6 @@
 "Save original HTML to Files" = "원본 HTML을 파일 앱에 저장";
 "Save plan to workspace" = "계획을 작업 영역에 저장";
 "Save to workspace…" = "작업 영역에 저장…";
-"Save will replace the server file with your draft. Copy any server changes you want to keep into your draft first." = "저장하면 초안으로 서버 파일을 덮어씁니다. 서버의 변경 사항 중 유지할 내용은 먼저 초안에 복사하세요.";
 "Saved %@" = "%@ 저장됨";
 "Saved address" = "저장된 주소";
 "Saved previews" = "저장된 미리 보기";
@@ -1143,7 +1133,6 @@
 "Settled thread" = "정리된 스레드";
 "Share" = "공유";
 "Share guest link" = "게스트 링크 공유";
-"Share of tokens by model" = "모델별 토큰 비율";
 "Share text, links or files to T3 Native from another app." = "다른 앱에서 텍스트, 링크 또는 파일을 T3 Native로 공유하세요.";
 "Share thread" = "스레드 공유";
 "Share thread link" = "스레드 링크 공유";
@@ -1166,7 +1155,6 @@
 "Show less" = "간략히 보기";
 "Show Preview" = "미리 보기 표시";
 "Show replies" = "답글 표시";
-"Show second chat" = "두 번째 채팅 보기";
 "Show skipped" = "건너뛴 항목 표시";
 "Show Source" = "소스 표시";
 "Show the full range" = "전체 기간 보기";
@@ -1333,7 +1321,6 @@
 "The workspace changed. Check it before sending." = "작업 영역이 변경되었습니다. 보내기 전에 확인하세요.";
 "The worktree is not at the pull request head. Check for local changes and try again." = "워크트리가 풀 리퀘스트의 최신 커밋과 일치하지 않습니다. 로컬 변경 사항을 확인하고 다시 시도하세요.";
 "There is nothing to share." = "공유할 항목이 없습니다.";
-"These edits can’t replace the current file. Copy them before discarding." = "이 수정 내용으로 현재 파일을 덮어쓸 수 없습니다. 버리기 전에 수정 내용을 복사하세요.";
 "These repositories kept their changes" = "다음 저장소의 변경 사항은 유지되었습니다";
 "Thinking" = "생각 중";
 "This account cannot be changed." = "이 계정은 변경할 수 없습니다.";
@@ -1363,7 +1350,6 @@
 "This ends all sessions for this device, including this connection if it belongs to the device." = "이 기기의 모든 세션이 종료됩니다. 현재 연결도 이 기기의 것이라면 종료됩니다.";
 "This ends the current guest’s access. The new link lets one person read this thread for 24 hours." = "현재 게스트의 접근 권한이 사라집니다. 새 링크로 한 사람이 24시간 동안 이 스레드를 읽을 수 있습니다.";
 "This ends the session. For a T3 Connect device, it also revokes the device and ends its other sessions." = "세션을 종료합니다. T3 Connect 기기라면 접근 권한을 취소하고 다른 세션도 종료합니다.";
-"This file changed on the server. Copy your edits, then reopen the file." = "서버에서 파일이 변경되었습니다. 수정 내용을 복사한 후 파일을 다시 여세요.";
 "This file is already open for editing." = "이 파일은 이미 편집 중입니다.";
 "This file is unavailable in the diff. Open the pull request in the browser." = "변경 사항에서 이 파일을 볼 수 없습니다. 브라우저에서 풀 리퀘스트를 여세요.";
 "This folder tracks separate repositories." = "이 폴더는 별도의 저장소들을 추적합니다.";
@@ -1414,7 +1400,6 @@
 "Time" = "시간";
 "Time of day" = "시각";
 "Title" = "제목";
-"Today" = "오늘";
 "Toggle sidebar" = "사이드바 전환";
 "Token usage and cost" = "토큰 사용량 및 비용";
 "Tokens" = "토큰";
@@ -1529,7 +1514,6 @@
 "What happened" = "진행 내역";
 "What should we plan?" = "무엇을 계획할까요?";
 "When on, this thread follows your auto-settle settings." = "켜면 이 스레드에 자동 정리 설정이 적용됩니다.";
-"While running" = "실행 중";
 "While the agent is running" = "에이전트 실행 중";
 "Why did you choose this answer?" = "이 답변을 선택한 이유는 무엇인가요?";
 "Withdrawn" = "철회됨";
@@ -1561,4 +1545,3 @@
 " · Conflicts" = " · 충돌";
 " · Outdated" = " · 오래됨";
 " · Resolved" = " · 해결됨";
-"− Server file   + Draft" = "− 서버 파일   + 초안";

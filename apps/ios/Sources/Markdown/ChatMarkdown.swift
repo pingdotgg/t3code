@@ -278,7 +278,7 @@ private final class MarkdownRenderer {
             let header = NSMutableParagraphStyle()
             let font = UIFont.monospacedSystemFont(ofSize: body.pointSize * 0.78, weight: .medium)
             header.firstLineHeadIndent = indent + 10
-            header.tailIndent = -52
+            header.tailIndent = -96
             header.lineBreakMode = .byTruncatingTail
             header.minimumLineHeight = max(44, font.lineHeight + 12)
             let name = String((language ?? "").prefix(32))

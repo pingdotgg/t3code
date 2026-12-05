@@ -190,7 +190,8 @@ extension ChatController {
             }
             sheet.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
             if let switchControl { sheet.popoverPresentationController?.sourceView = switchControl }
-            else { sheet.popoverPresentationController?.sourceItem = navigationItem.rightBarButtonItem }
+            else if let item = navigationItem.rightBarButtonItem { sheet.popoverPresentationController?.sourceItem = item }
+            else { sheet.popoverPresentationController?.sourceView = navigationController?.navigationBar ?? view }
             present(sheet, animated: true)
         }
     }

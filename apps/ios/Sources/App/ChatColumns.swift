@@ -65,6 +65,8 @@ final class ChatColumns: UIViewController {
 
     private func remove(_ column: WorkspaceColumn) {
         guard column.parent === self else { return }
+        // The container stays visible, so UIKit can skip the departing chat's
+        // disappearance callback when its machine is detached in the same pass.
         let visible = column.viewIfLoaded?.window != nil
         if visible { column.beginAppearanceTransition(false, animated: false) }
         column.willMove(toParent: nil)

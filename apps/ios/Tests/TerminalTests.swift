@@ -5,13 +5,12 @@ import XCTest
 
 final class TerminalTests: XCTestCase {
     @MainActor
-    func testFocusedTerminalKeepsKeysInItsPaneAndRestoresTheGridOnDismissal() throws {
+    func testFocusedTerminalKeepsKeysInItsPaneAndRestoresTheGridOnDismissal() async throws {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let previous = scene.keyWindow
         let window = UIWindow(windowScene: scene)
-        let host = UIViewController()
+        let host = AppearanceObserver()
         window.rootViewController = host
-        window.makeKeyAndVisible()
         defer {
             window.isHidden = true
             previous?.makeKey()
@@ -25,6 +24,7 @@ final class TerminalTests: XCTestCase {
         page.view.frame = CGRect(x: 0, y: 0, width: 320, height: 360)
         host.view.addSubview(page.view)
         page.didMove(toParent: host)
+        await host.waitForAppearance(in: self) { window.makeKeyAndVisible() }
         let stack = try XCTUnwrap(page.view.subviews.compactMap { $0 as? UIStackView }.first)
         let surface = try XCTUnwrap(stack.arrangedSubviews.compactMap { $0 as? TerminalSurface }.first)
         let input = try XCTUnwrap(surface.subviews.compactMap { $0 as? TerminalKeyboard }.first)

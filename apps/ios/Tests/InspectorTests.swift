@@ -37,9 +37,8 @@ final class InspectorTests: XCTestCase {
         guard #available(iOS 26, *) else { throw XCTSkip("Inspector columns require iOS 26.") }
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)
-        let host = UIViewController()
+        let host = AppearanceObserver()
         window.rootViewController = host
-        window.isHidden = false
         let environment = SavedEnvironment(id: UUID().uuidString, name: "Layout",
             baseURL: try XCTUnwrap(URL(string: "https://example.invalid")), isCloud: false, permissions: [])
         let workspace = WorkspaceController(environment: environment)
@@ -52,47 +51,53 @@ final class InspectorTests: XCTestCase {
             UIView.setAnimationsEnabled(animated)
         }
         host.addChild(workspace)
+        workspace.traitOverrides.horizontalSizeClass = .regular
+        workspace.view.frame = CGRect(x: 0, y: 0, width: 960, height: 700)
         host.view.addSubview(workspace.view)
         workspace.didMove(toParent: host)
-        func resize(_ width: CGFloat, _ size: UIUserInterfaceSizeClass) async {
+        await host.waitForAppearance(in: self) { window.isHidden = false }
+        func resize(_ width: CGFloat, _ size: UIUserInterfaceSizeClass) {
             workspace.traitOverrides.horizontalSizeClass = size
             workspace.view.frame = CGRect(x: 0, y: 0, width: width, height: 700)
             workspace.view.setNeedsLayout()
             workspace.view.layoutIfNeeded()
-            await withCheckedContinuation { continuation in
-                DispatchQueue.main.async { continuation.resume() }
-            }
-            workspace.view.layoutIfNeeded()
         }
-        await resize(960, .regular)
-        workspace.newThread(Project(id: "project", title: "Layout"))
-        let root = UIViewController()
+        let chat = ChatController(workspace: workspace, project: Project(id: "project", title: "Layout"), thread: nil)
+        let conversation = AppearanceObserver()
+        conversation.attach(to: chat)
+        await conversation.waitForAppearance(in: self) { workspace.showChat(chat, linked: false) }
+        let root = AppearanceObserver()
         let file = AppearanceObserver()
-        workspace.showTool(.files) { root }
+        await root.waitForAppearance(in: self) { workspace.showTool(.files) { root } }
         let nav = try XCTUnwrap(root.navigationController)
-        nav.pushViewController(file, animated: false)
-        let changes = UIViewController()
-        workspace.showTool(.changes) { changes }
+        await file.waitForAppearance(in: self) { nav.pushViewController(file, animated: false) }
+        let changes = AppearanceObserver()
+        await changes.waitForAppearance(in: self) { workspace.showTool(.changes) { changes } }
         XCTAssertTrue(nav.topViewController === changes)
-        workspace.closeInspector()
-        workspace.showTool(.files) { UIViewController() }
+        let sidebar = AppearanceObserver()
+        sidebar.attach(to: workspace.sidebar)
+        await sidebar.waitForAppearance(in: self) { workspace.closeInspector() }
+        await file.waitForAppearance(in: self) { workspace.showTool(.files) { UIViewController() } }
         XCTAssertTrue(nav.topViewController === file)
-        await resize(960, .regular)
         XCTAssertNotNil(file.viewIfLoaded?.window)
         XCTAssertFalse(workspace.isShowing(.primary))
-        await resize(390, .compact)
+        let hidden = expectation(description: "The compact split leaves only the file visible")
+        conversation.onDisappear = { hidden.fulfill() }
+        resize(390, .compact)
+        await fulfillment(of: [hidden], timeout: 3)
+        conversation.onDisappear = nil
         XCTAssertTrue(workspace.isCollapsed)
         XCTAssertNil(workspace.presentedViewController)
         XCTAssertTrue(nav.topViewController === file)
         XCTAssertNotNil(file.viewIfLoaded?.window)
-        XCTAssertNil(workspace.chat?.viewIfLoaded?.window)
-        await resize(960, .regular)
+        XCTAssertTrue(workspace.chat === chat)
+        XCTAssertNil(chat.viewIfLoaded?.window)
+        await conversation.waitForAppearance(in: self) { resize(960, .regular) }
         XCTAssertFalse(workspace.isCollapsed)
         XCTAssertTrue(file.navigationController === nav)
         XCTAssertNotNil(file.viewIfLoaded?.window)
         XCTAssertNotNil(workspace.chat?.viewIfLoaded?.window)
-        workspace.closeInspector()
-        await resize(960, .regular)
+        await sidebar.waitForAppearance(in: self) { workspace.closeInspector() }
         XCTAssertTrue(workspace.isShowing(.primary))
         XCTAssertFalse(workspace.hasInspector)
         XCTAssertNotNil(workspace.chat?.viewIfLoaded?.window)

@@ -3,6 +3,24 @@ import XCTest
 
 @testable import T3Code
 
+extension InlineSourceTextView {
+    func show(in test: XCTestCase) async throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let previous = scene.keyWindow
+        let window = UIWindow(windowScene: scene)
+        let host = AppearanceObserver()
+        window.rootViewController = host
+        inputView = UIView(frame: .zero)
+        host.view.addSubview(self)
+        await host.waitForAppearance(in: test) { window.makeKeyAndVisible() }
+        test.addTeardownBlock { @MainActor in
+            self.resignFirstResponder()
+            window.isHidden = true
+            previous?.makeKey()
+        }
+    }
+}
+
 final class InlineEditorTests: XCTestCase {
     @MainActor
     func testOfflineResumeOpensTheLocalCopyInTheFilePaneAndBackKeepsIt() async throws {
@@ -20,8 +38,10 @@ final class InlineEditorTests: XCTestCase {
         await rpc.close()
         let files = WorkspaceFiles(rpc: rpc, environment: environment, cwd: "/project")
         let key = FileEdits.Key(environment: environment.id, cwd: files.cwd, path: "main.swift")
-        try await FileEdits.shared.save(.init(original: "old", text: "unsent"), for: key)
-        let file = SourceFileViewController(files: files, path: "main.swift", line: nil, resumeEdit: true)
+        var draft = FileEdits.Draft(original: "old", text: "unsent")
+        draft.position = SourcePosition(selection: NSRange(location: 0, length: 6), anchor: 0, distance: 0)
+        try await FileEdits.shared.save(draft, for: key)
+        let file = SourceFileViewController(files: files, path: "main.swift", line: 1, resumeEdit: true)
         let window = UIWindow(windowScene: scene)
         let root = AppearanceObserver()
         let navigation = WorkspaceColumn(rootViewController: root)
@@ -36,8 +56,8 @@ final class InlineEditorTests: XCTestCase {
         let text = try XCTUnwrap(file.view.subviews.compactMap { $0 as? InlineSourceTextView }.first)
         XCTAssertEqual(text.text, "unsent")
         XCTAssertEqual(text.isEditable, writable)
+        XCTAssertEqual(text.selectedRange, draft.position?.selection)
         if writable {
-            text.selectedRange = NSRange(location: 0, length: 6)
             // The server may have changed since the original was read.
             text.insertText("old")
             XCTAssertEqual(text.text, "old")
@@ -93,23 +113,42 @@ final class InlineEditorTests: XCTestCase {
     }
 
     @MainActor
-    func testRecoveryNumbersVisibleLinesBeforeTyping() throws {
-        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
-        let previous = scene.keyWindow
-        let window = UIWindow(windowScene: scene)
-        let host = UIViewController()
-        window.rootViewController = host
+    func testLinkedLineInsertsWithoutReplacingAndRenumbersBeforeFormatting() async throws {
+        let file = try WorkspaceDocument(["contents": "🧩\r\nkeep\nlast", "truncated": false])
         let text = InlineSourceTextView()
-        text.inputView = UIView(frame: .zero)
+        text.frame = CGRect(x: 0, y: 0, width: 320, height: 240)
+        try await text.show(in: self)
+        text.isEditable = false
+        text.font = .monospacedSystemFont(ofSize: 14, weight: .regular)
+        text.text = file.text
+        text.showLines(InlineSourceTextView.lines(in: file.text), font: .systemFont(ofSize: 14))
+        text.revealLine(file.range(ofLine: 2))
+        let selection = text.editingSelection
+        XCTAssertEqual(selection, NSRange(location: 4, length: 0))
+        text.isEditable = true
+        XCTAssertTrue(text.becomeFirstResponder())
+        text.selectedRange = selection
+        text.insertCode("first\nsecond\r\n")
+        XCTAssertEqual(text.text, "🧩\r\nfirst\nsecond\r\nkeep\nlast")
+        text.layoutIfNeeded()
+        let last = try XCTUnwrap(text.subviews.compactMap { $0 as? UILabel }.first { !$0.isHidden && $0.text == "5" })
+        XCTAssertEqual(last.frame.midY, text.caretRect(for: text.endOfDocument).midY, accuracy: 1)
+
+        let deliberate = (text.text as NSString).range(of: "second\r\nkeep")
+        text.selectedRange = deliberate
+        XCTAssertEqual(text.editingSelection, deliberate)
+        text.insertCode("joined")
+        XCTAssertEqual(text.text, "🧩\r\nfirst\njoined\nlast")
+        text.layoutIfNeeded()
+        XCTAssertTrue(last.isHidden)
+    }
+
+    @MainActor
+    func testRecoveryNumbersVisibleLinesBeforeTyping() async throws {
+        let text = InlineSourceTextView()
         text.contentInsetAdjustmentBehavior = .never
         text.frame = CGRect(x: 0, y: 0, width: 430, height: 560)
-        host.view.addSubview(text)
-        window.makeKeyAndVisible()
-        defer {
-            text.resignFirstResponder()
-            window.isHidden = true
-            previous?.makeKey()
-        }
+        try await text.show(in: self)
 
         let font = UIFont.monospacedSystemFont(ofSize: 14, weight: .regular)
         let source = String(repeating: "    4, // Request\n", count: 182)
@@ -145,7 +184,7 @@ final class InlineEditorTests: XCTestCase {
         // Fold with the recovered editor focused. Check the visible line before another key can reveal it.
         for size in [CGSize(width: 598, height: 104), CGSize(width: 455, height: 270)] {
             text.frame.size = size
-            window.layoutIfNeeded()
+            text.window?.layoutIfNeeded()
             CATransaction.flush()
             let last = try XCTUnwrap(text.subviews.compactMap { $0 as? UILabel }.first {
                 !$0.isHidden && $0.text == "184"
@@ -160,22 +199,10 @@ final class InlineEditorTests: XCTestCase {
     }
 
     @MainActor
-    func testColoringKeepsSelectionAndUndoAcrossWrappedUnicodeLines() throws {
-        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
-        let previous = scene.keyWindow
-        let window = UIWindow(windowScene: scene)
-        let host = UIViewController()
-        window.rootViewController = host
+    func testColoringKeepsSelectionAndUndoAcrossWrappedUnicodeLines() async throws {
         let text = InlineSourceTextView()
-        text.inputView = UIView(frame: .zero)
         text.frame = CGRect(x: 0, y: 0, width: 240, height: 320)
-        host.view.addSubview(text)
-        window.makeKeyAndVisible()
-        defer {
-            text.resignFirstResponder()
-            window.isHidden = true
-            previous?.makeKey()
-        }
+        try await text.show(in: self)
         let original = "// 🧩 " + String(repeating: "wrapped ", count: 15) + "\r\nlet value = 1\n"
         text.text = original
         XCTAssertTrue(text.becomeFirstResponder())

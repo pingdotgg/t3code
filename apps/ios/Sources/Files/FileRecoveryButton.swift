@@ -22,7 +22,7 @@ final class FileRecoveryButton: UIButton {
         let center = NotificationCenter.default
         center.addObserver(self, selector: #selector(updateButton), name: Self.editorChanged, object: nil)
         for name in [FileEdits.didChange, UIApplication.protectedDataDidBecomeAvailableNotification] {
-            center.addObserver(self, selector: #selector(load), name: name, object: nil)
+            center.addObserver(self, selector: #selector(load(_:)), name: name, object: nil)
         }
     }
 
@@ -40,9 +40,14 @@ final class FileRecoveryButton: UIButton {
         load()
     }
 
-    @objc private func load() {
+    @objc private func load(_ notification: Notification? = nil) {
         guard let environment = chat?.environment.id, let directory else { return }
         request?.cancel()
+        if !paths.isEmpty, let removed = notification?.object as? FileEdits.Key,
+           let path = removed.path(in: environment, cwd: directory) {
+            paths.removeAll { $0.utf8.elementsEqual(path.utf8) }
+            updateButton()
+        }
         request = Task { [weak self] in
             let paths = await FileEdits.shared.paths(environment: environment, cwd: directory)
             guard !Task.isCancelled, let self else { return }

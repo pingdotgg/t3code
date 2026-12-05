@@ -5,22 +5,10 @@ import XCTest
 
 final class SourceInputTests: XCTestCase {
     @MainActor
-    func testKeyboardRowKeepsTheInsertionVisibleUnlessTheReaderScrolledAway() throws {
-        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
-        let previous = scene.keyWindow
-        let window = UIWindow(windowScene: scene)
-        let host = UIViewController()
-        window.rootViewController = host
+    func testKeyboardRowKeepsTheInsertionVisibleUnlessTheReaderScrolledAway() async throws {
         let editor = InlineSourceTextView()
-        editor.inputView = UIView(frame: .zero)
         editor.frame = CGRect(x: 0, y: 0, width: 430, height: 300)
-        host.view.addSubview(editor)
-        window.makeKeyAndVisible()
-        defer {
-            editor.resignFirstResponder()
-            window.isHidden = true
-            previous?.makeKey()
-        }
+        try await editor.show(in: self)
         editor.font = .monospacedSystemFont(ofSize: 15, weight: .regular)
         editor.text = String(repeating: "let value = 1\n", count: 180) + "// Fold notes: abcdefghijklmnopqrstuvwxyzabcdefghijklm"
         XCTAssertTrue(editor.becomeFirstResponder())
@@ -104,21 +92,9 @@ final class SourceInputTests: XCTestCase {
 
     @MainActor
     func testCodeKeysKeepSelectedUnicodeAndIndentCRLFLinesAsOneEdit() async throws {
-        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
-        let previous = scene.keyWindow
-        let window = UIWindow(windowScene: scene)
-        let host = UIViewController()
-        window.rootViewController = host
         let editor = InlineSourceTextView()
-        editor.inputView = UIView(frame: .zero)
         editor.frame = CGRect(x: 0, y: 0, width: 320, height: 240)
-        host.view.addSubview(editor)
-        window.makeKeyAndVisible()
-        defer {
-            editor.resignFirstResponder()
-            window.isHidden = true
-            previous?.makeKey()
-        }
+        try await editor.show(in: self)
         let original = "if ready {\r\n\tshow(🧩)\r\n\treturn\r\n}"
         let draft = Draft()
         editor.delegate = draft

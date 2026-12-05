@@ -17,7 +17,6 @@
 "%@ Pull to retry." = "%@ Pull to retry.";
 "%@ This uses one credit and cannot be undone." = "%@ This uses one credit and cannot be undone.";
 "%@ tokens" = "%@ tokens";
-"%@ tokens · %@" = "%@ tokens · %@";
 "%@ · %@\nThis review includes %lld inline comments." = "%@ · %@\nThis review includes %lld inline comments.";
 "%@ · %@ for reasoning" = "%@ · %@ for reasoning";
 "%@ · %@ of observed input" = "%@ · %@ of observed input";

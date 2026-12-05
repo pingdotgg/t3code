@@ -124,8 +124,10 @@ final class PairedToolPage: UIViewController {
 
     override func didMove(toParent parent: UIViewController?) {
         super.didMove(toParent: parent)
-        if parent == nil { detachTools() }
-        else if isViewLoaded { attachTools() }
+        if parent == nil {
+            detachTools()
+            tools.source?.viewIfLoaded?.setNeedsLayout()
+        } else if isViewLoaded { attachTools() }
     }
 
     func close() {

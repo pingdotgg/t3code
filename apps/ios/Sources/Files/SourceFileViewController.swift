@@ -4,7 +4,7 @@ struct WorkspaceDocument {
     let text: String
     let editable: Bool
     let truncated: Bool
-    private static let formattingLimit = 256 * 1024
+    static let formattingLimit = 256 * 1024
     var canFormat: Bool { text.utf8.count <= Self.formattingLimit }
 
     init(_ json: JSON) throws {
@@ -54,16 +54,16 @@ struct WorkspaceDocument {
     }
 
     @concurrent static func format(
-        _ text: String, markdown: Bool, language: String, font: UIFont,
+        _ text: String, markdown: Bool, indexed: Bool, language: String, font: UIFont,
         sizes: ReadingSizes, category: UIContentSizeCategory, width: CGFloat
-    ) async -> sending (NSAttributedString, [Int]) {
+    ) async -> sending (NSAttributedString, [Int]?) {
         if text.utf8.count > formattingLimit {
             return (NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: UIColor.label]), [])
         }
         if markdown {
             return (ChatMarkdown.render(text, category: category, width: width, sizes: sizes), [])
         }
-        return (ChatCode.highlight(text, language: language, font: font), InlineSourceTextView.lines(in: text))
+        return (ChatCode.highlight(text, language: language, font: font), indexed ? nil : InlineSourceTextView.lines(in: text))
     }
 }
 
@@ -224,7 +224,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         render?.cancel()
         document = nil
         navigationItem.pinnedTrailingGroup = nil
-        navigationItem.titleMenuProvider = nil
+        navigationItem.titleMenuProvider = { [weak self] _ in self?.fileMenu([]) }
         navigationItem.prompt = nil
         if !keepingPosition { text.attributedText = nil }
         contentUnavailableConfiguration = UIContentUnavailableConfiguration.loading()
@@ -277,10 +277,18 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
     }
 
     private func fileMenu(_ actions: [UIMenuElement]) -> UIMenu {
-        if let close = navigationItem.leftBarButtonItem, close.isHidden, let action = close.primaryAction {
-            return UIMenu(children: [action] + actions)
+        let copy = UIAction(title: String(localized: "Copy Path"), subtitle: path,
+                            image: UIImage(systemName: "doc.on.doc")) { [path] _ in
+            UIPasteboard.general.string = path
         }
-        return UIMenu(children: actions)
+        var items = [copy] + actions
+        if let close = navigationItem.leftBarButtonItem, close.isHidden, let action = close.primaryAction {
+            items.insert(action, at: 0)
+        }
+        let machine: String
+        if #available(iOS 26, *) { machine = navigationItem.subtitle ?? files.environment.name }
+        else { machine = files.environment.name }
+        return UIMenu(title: "\(machine) · \(files.cwd)", children: items)
     }
 
     func textView(_ textView: UITextView, primaryActionFor textItem: UITextItem, defaultAction: UIAction) -> UIAction? {
@@ -337,6 +345,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         let sizes = ReadingSizes.current
         let font = sizes.codeFont(for: category, base: 14)
         let markdown = edit == nil && renderedMarkdown && document?.canFormat == true
+        let indexed = edit != nil && text.hasLineNumbers
         let available = max(1, width)
         let language = ext
         let target = line.flatMap { document?.range(ofLine: $0) }
@@ -344,7 +353,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
             if delayed { try? await Task.sleep(for: .milliseconds(150)) }
             guard !Task.isCancelled else { return }
             let (styled, starts) = await WorkspaceDocument.format(
-                source, markdown: markdown, language: language, font: font,
+                source, markdown: markdown, indexed: indexed, language: language, font: font,
                 sizes: sizes, category: category, width: available)
             guard let self, !Task.isCancelled, text.markedTextRange == nil else { return }
             text.preservingReadingPosition {
@@ -356,10 +365,9 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
             if let position = restoredPosition {
                 restoredPosition = nil
                 text.restore(position)
-            } else if let target, NSMaxRange(target) <= text.textStorage.length {
+            } else if let target {
                 line = nil
-                text.selectedRange = target
-                text.scrollRangeToVisible(target)
+                text.revealLine(target)
             }
         }
     }
@@ -450,27 +458,36 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
             showNotice(String(localized: "Recovered unsaved edits"), recovery: true)
         }
         text.findInteraction?.dismissFindNavigator()
-        if !text.text.utf8.elementsEqual(draft.text.utf8) || renderedMarkdown {
+        let replace = !text.text.utf8.elementsEqual(draft.text.utf8) || renderedMarkdown
+        if replace || !text.hasLineNumbers {
+            let font = ReadingSizes.current.codeFont(for: traitCollection.preferredContentSizeCategory, base: 14)
             text.preservingReadingPosition {
-                self.text.font = ReadingSizes.current.codeFont(for: self.traitCollection.preferredContentSizeCategory, base: 14)
-                self.text.textColor = .label
-                self.text.text = draft.text
+                if replace {
+                    self.text.font = font
+                    self.text.textColor = .label
+                    self.text.text = draft.text
+                }
+                let starts = draft.text.utf8.count <= WorkspaceDocument.formattingLimit
+                    ? InlineSourceTextView.lines(in: draft.text) : []
+                self.text.showLines(starts, font: font)
             }
         }
-        let selection = line.flatMap { original?.range(ofLine: $0) } ?? text.editingSelection
+        let target = line.flatMap { original?.range(ofLine: $0) }
+        let selection = text.editingSelection
         line = nil
-        restoredPosition = recovered?.position
         configureEditorButtons()
+        if text.isEditable { text.becomeFirstResponder() }
+        if let position = recovered?.position {
+            text.restore(position)
+            restoredPosition = position
+        } else if let target {
+            text.revealLine(target)
+        } else if text.isEditable, NSMaxRange(selection) <= text.textStorage.length {
+            text.selectedRange = selection
+            text.scrollRangeToVisible(selection)
+        }
         updateFormatting()
         notifyEditorChanged()
-        if text.isEditable {
-            text.becomeFirstResponder()
-            if let position = restoredPosition { text.restore(position) }
-            else if NSMaxRange(selection) <= text.textStorage.length {
-                text.selectedRange = selection
-                text.scrollRangeToVisible(selection)
-            }
-        }
     }
 
     private func configureEditorButtons() {
@@ -508,6 +525,11 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         actions.append(UIAction(title: String(localized: "Find"), image: UIImage(systemName: "magnifyingglass")) {
             [weak self] _ in self?.text.findInteraction?.presentFindNavigator(showingReplace: false)
         })
+        if canEditDraft {
+            actions.append(UIAction(title: String(localized: "Replace"), image: UIImage(systemName: "arrow.left.arrow.right")) {
+                [weak self] _ in self?.text.findInteraction?.presentFindNavigator(showingReplace: true)
+            })
+        }
         actions.append(UIAction(title: String(localized: "Compare with server"), image: UIImage(systemName: "plusminus")) {
             [weak self] _ in self?.compare()
         })
@@ -639,6 +661,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
     }
 
     func textViewDidChangeSelection(_ textView: UITextView) {
+        if let restoredPosition, restoredPosition.selection != textView.selectedRange { self.restoredPosition = nil }
         if changed { persist() }
     }
 

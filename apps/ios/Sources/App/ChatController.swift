@@ -132,7 +132,6 @@ final class ChatController: UIViewController {
         timeline.view.translatesAutoresizingMaskIntoConstraints = false
         timeline.didMove(toParent: self)
         setContentScrollView(timeline.scrollView, for: .top)
-        if #available(iOS 26, *) { timeline.scrollView.topEdgeEffect.style = .hard }
         empty.font = .preferredFont(forTextStyle: .title3)
         empty.adjustsFontForContentSizeCategory = true
         empty.textAlignment = .center
@@ -146,6 +145,11 @@ final class ChatController: UIViewController {
         banner.addAction(UIAction { [weak self] _ in self?.workspace?.retry() }, for: .touchUpInside)
         queue.isHidden = true
         queue.showsMenuAsPrimaryAction = true
+        for button in [banner, queue, start] {
+            let height = button.heightAnchor.constraint(greaterThanOrEqualToConstant: 44)
+            height.priority = .init(999)
+            height.isActive = true
+        }
         start.addAction(UIAction { [weak self] _ in self?.chooseWorkspace() }, for: .touchUpInside)
         guest.addAction(UIAction { [weak self] _ in self?.shareThread() }, for: .touchUpInside)
         controls.axis = .vertical
@@ -233,8 +237,20 @@ final class ChatController: UIViewController {
         return workspace?.isPaired != true
     }
 
+    private var switchInBar: Bool {
+        if workspace?.pairedRoot.canShowBesideChat == true || view.bounds.height < 520 { return true }
+        #if canImport(UIKit, _version: 9127.0.85)
+        if #available(iOS 27.1, *) {
+            return view.reservedRegions(kind: .division).contains { $0.frame.width > $0.frame.height }
+        }
+        #endif
+        return false
+    }
+
     private func updateBarButtons() {
-        let swap = workspace?.switchButton(for: self)
+        let destination = workspace?.switchButton(for: self)
+        let compact = destination != nil && switchInBar
+        let swap = compact ? nil : destination?.button
         let leading: UIBarButtonItem?
         let closeVisit = workspace?.isMainRoot(self) == true ? workspace?.detailReturnButton : nil
         if swap !== switchControl || (swap != nil && swap?.superview !== view) || timelineTop == nil {
@@ -250,17 +266,24 @@ final class ChatController: UIViewController {
                     swap.trailingAnchor.constraint(equalTo: safe.trailingAnchor)
                 ])
             }
-            timelineTop = timeline.view.topAnchor.constraint(equalTo: swap?.bottomAnchor ?? view.topAnchor)
+            timelineTop = timeline.view.topAnchor.constraint(equalTo: swap?.bottomAnchor ?? view.safeAreaLayoutGuide.topAnchor)
             timelineTop?.isActive = true
         }
-        if swap != nil {
-            if navigationItem.rightBarButtonItems != nil { navigationItem.rightBarButtonItems = nil }
-            leading = showList
+        if workspace?.isPaired == true {
+            // The title menu already contains thread actions and workspace tools.
+            let item = compact ? destination?.barItem : nil
+            if navigationItem.rightBarButtonItem !== item || (navigationItem.rightBarButtonItems?.count ?? 0) > 1 {
+                navigationItem.rightBarButtonItems = item.map { [$0] }
+            }
         } else {
             let showTools = showsToolsButton
             if navigationItem.rightBarButtonItem !== actionButton || navigationItem.rightBarButtonItems?.count != (showTools ? 2 : 1) {
                 navigationItem.rightBarButtonItems = showTools ? [actionButton, toolsButton] : [actionButton]
             }
+        }
+        if destination != nil && workspace?.pairedRoot.canShowBesideChat == false {
+            leading = showList
+        } else {
             let showCompose = canWrite && thread != nil && splitViewController?.isCollapsed == false
                 && (view.bounds.width >= 500 || workspace?.hasHinge == true)
             leading = workspace?.sideChat === self ? sideClose : closeVisit ?? (workspace?.hasInspector == true ? showList : (showCompose ? composeButton : nil))

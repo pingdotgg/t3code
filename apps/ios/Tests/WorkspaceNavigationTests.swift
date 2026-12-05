@@ -201,12 +201,11 @@ final class WorkspaceNavigationTests: XCTestCase, UINavigationControllerDelegate
     private func withDraft(_ check: (WorkspaceController, UINavigationController, ChatController) async throws -> Void) async throws {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)
-        let host = UIViewController()
+        let host = AppearanceObserver()
         window.rootViewController = host
         let previous = scene.keyWindow
         let animations = UIView.areAnimationsEnabled
         UIView.setAnimationsEnabled(false)
-        window.makeKeyAndVisible()
         defer {
             window.isHidden = true
             previous?.makeKey()
@@ -223,9 +222,12 @@ final class WorkspaceNavigationTests: XCTestCase, UINavigationControllerDelegate
             UserDefaults.standard.removeObject(forKey: "openThread/" + environment.id)
         }
         host.addChild(workspace)
+        workspace.traitOverrides.horizontalSizeClass = .regular
+        workspace.view.frame = CGRect(x: 0, y: 0, width: 960, height: 700)
         host.view.addSubview(workspace.view)
         workspace.didMove(toParent: host)
-        await resize(workspace, .regular)
+        await host.waitForAppearance(in: self) { window.makeKeyAndVisible() }
+        XCTAssertFalse(workspace.isCollapsed)
         workspace.newThread(Project(id: "project", title: "Orbit"))
         await layout(workspace)
         let nav = try XCTUnwrap(workspace.viewController(for: .secondary) as? UINavigationController)
@@ -250,6 +252,13 @@ final class WorkspaceNavigationTests: XCTestCase, UINavigationControllerDelegate
         workspace.view.setNeedsLayout()
         await layout(workspace)
         XCTAssertEqual(workspace.isCollapsed, size == .compact)
+    }
+
+    @MainActor
+    private func fold(_ workspace: WorkspaceController) async {
+        // Duo keeps the split regular on the cover. Only one chat fits.
+        await resize(workspace, .regular, viewport: CGSize(width: 466, height: 678))
+        XCTAssertFalse(workspace.canShowBesideChat)
     }
 
     @MainActor
@@ -278,7 +287,8 @@ final class WorkspaceNavigationTests: XCTestCase, UINavigationControllerDelegate
                 XCTAssertTrue(other.shortcutWorkspace === owner)
                 XCTAssertNotNil(source.viewIfLoaded?.window)
                 XCTAssertNil(covered.viewIfLoaded?.window)
-                XCTAssertEqual(source.navigationItem.rightBarButtonItems?.count, 1)
+                let menu = try XCTUnwrap(source.navigationItem.titleMenuProvider?([]))
+                XCTAssertTrue(menu.children.contains { $0.title == String(localized: "Thread actions") })
                 let input = UITextField()
                 file.view.addSubview(input)
                 XCTAssertTrue(input.becomeFirstResponder())
@@ -290,9 +300,12 @@ final class WorkspaceNavigationTests: XCTestCase, UINavigationControllerDelegate
                 XCTAssertTrue(file.navigationItem.subtitle?.contains(owner.environment.name) == true)
                 let close = try XCTUnwrap(file.navigationItem.leftBarButtonItem)
                 XCTAssertTrue(close.accessibilityLabel?.contains(covered.environment.name) == true)
+                let partner = try XCTUnwrap(source.navigationItem.rightBarButtonItem)
+                XCTAssertTrue(partner.accessibilityLabel?.contains(covered.environment.name) == true)
                 owner.closeTool(from: source)
                 await layout(root)
                 XCTAssertNotNil(covered.viewIfLoaded?.window)
+                XCTAssertNil(source.navigationItem.rightBarButtonItem)
                 XCTAssertNil(file.viewIfLoaded?.window)
             }
             for (owner, source, covered) in [(root, original, second), (other, second, original)] {
@@ -310,7 +323,7 @@ final class WorkspaceNavigationTests: XCTestCase, UINavigationControllerDelegate
                 XCTAssertTrue(root.besideMachine === other)
             }
             original.composer.focus()
-            await resize(root, .compact)
+            await fold(root)
             root.showFoldedChat()
             await layout(root)
             other.closeVisit()
@@ -381,7 +394,7 @@ final class WorkspaceNavigationTests: XCTestCase, UINavigationControllerDelegate
             await layout(root)
             XCTAssertTrue(original.composer.hasFocus)
             XCTAssertTrue(second.view.constraints.contains { $0.identifier == "chat.followKeyboard" && $0.isActive })
-            await resize(root, .compact)
+            await fold(root)
             XCTAssertNotNil(root.foldedChatButton)
             XCTAssertTrue(original.composer.hasFocus)
             XCTAssertNotNil(original.viewIfLoaded?.window)
@@ -394,7 +407,7 @@ final class WorkspaceNavigationTests: XCTestCase, UINavigationControllerDelegate
             root.reading(original)
             let stack = second.navigationController
             observer.onDisappear = { XCTFail("The active chat must stay attached during the fold") }
-            await resize(root, .compact)
+            await fold(root)
             XCTAssertTrue(root.visibleWorkspace === other)
             XCTAssertNil(original.viewIfLoaded?.window)
             XCTAssertTrue(second.composer.hasFocus, "Continue typing in the second chat on the cover")
@@ -403,7 +416,7 @@ final class WorkspaceNavigationTests: XCTestCase, UINavigationControllerDelegate
             XCTAssertTrue(second.composer.hasFocus, "Continue typing after reopening")
             observer.onDisappear = nil
             original.composer.focus()
-            await resize(root, .compact)
+            await fold(root)
             root.showFoldedChat()
             await layout(root)
             XCTAssertFalse(original.composer.hasFocus, "The covered chat must release the keyboard")
@@ -422,6 +435,35 @@ final class WorkspaceNavigationTests: XCTestCase, UINavigationControllerDelegate
             XCTAssertTrue(root.chat === original)
             XCTAssertEqual(ComposerDrafts.read(original.draftID).text, "Keep this draft")
             XCTAssertEqual(ComposerDrafts.read(second.draftID).text, "Laptop draft")
+            try await focusSidebarSearch(root)
+        }
+    }
+
+    @MainActor
+    func testCompactSplitCanSwitchChatsAndReopenTheSidebarAfterExpansion() async throws {
+        guard #available(iOS 26, *) else { throw XCTSkip("Inspector columns require iOS 26.") }
+        try await withDraft { workspace, _, first in
+            let second = ChatController(workspace: workspace, project: first.project,
+                                        thread: ThreadSummary(id: "second", projectId: first.project.id, title: "Second"))
+            let observer = AppearanceObserver()
+            observer.attach(to: second)
+            await observer.waitForAppearance(in: self) { workspace.showChat(second, linked: true) }
+            first.composer.focus()
+            await resize(workspace, .compact)
+            XCTAssertNotNil(first.viewIfLoaded?.window)
+            XCTAssertNil(second.viewIfLoaded?.window)
+            let button = try XCTUnwrap(first.switchControl)
+            XCTAssertNotNil(button.window)
+            await observer.waitForAppearance(in: self) { button.sendActions(for: .touchUpInside) }
+            XCTAssertNil(first.viewIfLoaded?.window)
+            XCTAssertNotNil(second.viewIfLoaded?.window)
+
+            await resize(workspace, .regular)
+            XCTAssertNotNil(first.viewIfLoaded?.window)
+            XCTAssertNotNil(second.viewIfLoaded?.window)
+            XCTAssertNil(second.switchControl)
+            workspace.closeInspector()
+            try await focusSidebarSearch(workspace)
         }
     }
 
@@ -445,6 +487,18 @@ final class WorkspaceNavigationTests: XCTestCase, UINavigationControllerDelegate
     }
 
     @MainActor
+    private func focusSidebarSearch(_ workspace: WorkspaceController) async throws {
+        let search = try XCTUnwrap(workspace.sidebar.tableView.tableHeaderView as? UISearchBar)
+        let searching = expectation(forNotification: UITextField.textDidBeginEditingNotification,
+                                    object: search.searchTextField)
+        workspace.sidebar.focusSearch()
+        await fulfillment(of: [searching], timeout: 3)
+        await layout(workspace)
+        XCTAssertNotNil(search.window)
+        XCTAssertTrue(search.searchTextField.isFirstResponder)
+    }
+
+    @MainActor
     func testOnlyTheFocusedPaneMovesItsComposer() async throws {
         try await withDraft { workspace, _, chat in
             workspace.show(.primary)
@@ -455,13 +509,7 @@ final class WorkspaceNavigationTests: XCTestCase, UINavigationControllerDelegate
                 chat.view.constraints.contains { $0.identifier == "chat.followKeyboard" && $0.isActive }
             }
             XCTAssertTrue(followsKeyboard())
-            let search = try XCTUnwrap(workspace.sidebar.tableView.tableHeaderView as? UISearchBar)
-            let searching = expectation(forNotification: UITextField.textDidBeginEditingNotification,
-                                        object: search.searchTextField)
-            workspace.sidebar.focusSearch()
-            await fulfillment(of: [searching], timeout: 3)
-            await layout(workspace)
-            XCTAssertTrue(search.searchTextField.isFirstResponder)
+            try await focusSidebarSearch(workspace)
             XCTAssertFalse(followsKeyboard())
             chat.composer.focus()
             await layout(workspace)
@@ -595,9 +643,10 @@ final class WorkspaceNavigationTests: XCTestCase, UINavigationControllerDelegate
             let editor = WorkspaceColumn(rootViewController: UIViewController())
             editor.modalPresentationStyle = .pageSheet
             editor.isModalInPresentation = true
-            file.present(editor, animated: false)
-            await layout(workspace)
-            await resize(workspace, .compact)
+            await withCheckedContinuation { done in
+                file.present(editor, animated: false) { done.resume() }
+            }
+            await fold(workspace)
             let restored = expectation(description: "The chat returns beside the open editor")
             observer.onAppear = { restored.fulfill() }
             await resize(workspace, .regular)
@@ -627,7 +676,7 @@ final class WorkspaceNavigationTests: XCTestCase, UINavigationControllerDelegate
             let nav = try XCTUnwrap(tool.navigationController)
             let settings = AppearanceObserver()
             await settings.waitForAppearance(in: self) { tool.present(settings, animated: false) }
-            await resize(workspace, .compact)
+            await fold(workspace)
             XCTAssertNotNil(settings.viewIfLoaded?.window)
             XCTAssertTrue(tool.navigationController === nav)
             await resize(workspace, .regular)

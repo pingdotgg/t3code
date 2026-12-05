@@ -18,6 +18,11 @@ actor FileEdits {
             self.path = WorkspaceFiles.isAbsolute(path) ? path : relative
             file = digest(cwd + "\0" + relative)
         }
+
+        func path(in environment: String, cwd: String) -> String? {
+            guard machine == digest(environment), Entry(file: file, path: path).belongs(to: cwd) else { return nil }
+            return path
+        }
     }
 
     struct Draft: Codable, Sendable {
@@ -67,12 +72,12 @@ actor FileEdits {
         return FileManager.default.fileExists(atPath: file.path)
     }
 
-    func read(_ key: Key) throws -> Draft? {
+    func read(_ key: Key) async throws -> Draft? {
         guard let file = url(key) else { return nil }
         do {
             let draft = try JSONDecoder().decode(Draft.self, from: Data(contentsOf: file))
             // Older drafts only stored a hash. Opening the file gives us its path again.
-            if draft.path == nil { try? save(draft, for: key) }
+            if draft.path == nil { try? await save(draft, for: key) }
             return draft
         } catch CocoaError.fileReadNoSuchFile { return nil }
     }
@@ -109,12 +114,13 @@ actor FileEdits {
         return entries
     }
 
-    func save(_ draft: Draft?, for key: Key) throws {
+    func save(_ draft: Draft?, for key: Key) async throws {
         guard !Task.isCancelled, let file = url(key) else { return }
         guard var draft else {
             try delete(file)
             recent[key.machine]?.removeAll { $0.file == key.file }
-            changed()
+            // The editor can close as soon as save returns. Drop its cached recovery path first.
+            await Self.changed(removing: key)
             return
         }
         var folder = file.deletingLastPathComponent()
@@ -130,21 +136,21 @@ actor FileEdits {
         guard recent[key.machine]?.first?.file != key.file else { return }
         recent[key.machine]?.removeAll { $0.file == key.file }
         recent[key.machine]?.insert(Entry(file: key.file, path: key.path), at: 0)
-        changed()
+        await Self.changed()
     }
 
-    func remove(environment: String) throws {
+    func remove(environment: String) async throws {
         let machine = Self.digest(environment)
         // An editor can outlive its account while a write is in flight.
         removed[machine] = .now
         prepared.remove(machine)
         try delete(root.appending(path: machine))
         recent[machine] = nil
-        changed()
+        await Self.changed()
     }
 
-    private func changed() {
-        Task { @MainActor in NotificationCenter.default.post(name: Self.didChange, object: nil) }
+    @MainActor private static func changed(removing key: Key? = nil) {
+        NotificationCenter.default.post(name: didChange, object: key)
     }
 
     private func delete(_ file: URL) throws {

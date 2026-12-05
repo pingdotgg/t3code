@@ -17,7 +17,6 @@
 "%@ Pull to retry." = "%@ Ziehe die Liste nach unten, um es erneut zu versuchen.";
 "%@ This uses one credit and cannot be undone." = "%@ Das verbraucht ein Guthaben und kann nicht rückgängig gemacht werden.";
 "%@ tokens" = "%@ Tokens";
-"%@ tokens · %@" = "%@ Token · %@";
 "%@ · %@\nThis review includes %lld inline comments." = "%@ · %@\nDieses Review enthält %lld Zeilenkommentare.";
 "%@ · %@ for reasoning" = "%@ · davon %@ für das Denken";
 "%@ · %@ of observed input" = "%@ · %@ der erfassten Eingabe";
@@ -36,12 +35,8 @@
 "%lld steps" = "Schritte (%lld)";
 "%lld/%lld completed" = "%lld/%lld abgeschlossen";
 " (old)" = " (alt)";
-" (removed)" = " (entfernt)";
 "1 day" = "1 Tag";
 "1 token" = "1 Token";
-"30 days" = "30 Tage";
-"7 days" = "7 Tage";
-"90 days" = "90 Tage";
 "[Image]" = "[Bild]";
 "A guest sees the full thread, including command output and reasoning. You review each message before it goes to the agent." = "Ein Gast sieht den ganzen Thread samt Befehlsausgaben und Überlegungen. Du prüfst jede Nachricht, bevor sie an den Agenten geht.";
 "A new draft includes this URL. Check the branch before sending." = "Ein neuer Entwurf enthält diese URL. Prüfe vor dem Senden den Branch.";
@@ -243,7 +238,6 @@
 "Clone into host folders" = "In Host-Ordner klonen";
 "Cloned" = "Geklont";
 "Clones" = "Klone";
-"Cloning" = "Wird geklont";
 "Cloning…" = "Wird geklont…";
 "Close" = "Schließen";
 "Close second chat" = "Zweiten Chat schließen";
@@ -300,6 +294,7 @@
 "Copy address" = "Adresse kopieren";
 "Copy All" = "Alles kopieren";
 "Copy as Markdown" = "Als Markdown kopieren";
+"Drag code" = "Code ziehen";
 "Copy code" = "Code kopieren";
 "Copy command" = "Befehl kopieren";
 "Copy guest link" = "Gastlink kopieren";
@@ -383,7 +378,6 @@
 "Customize list" = "Liste anpassen";
 "Customize toolbar" = "Symbolleiste anpassen";
 "Daily" = "Täglich";
-"Daily tokens relative to peak" = "Tägliche Token im Vergleich zum Höchstwert";
 "Daily usage" = "Nutzung pro Tag";
 "Dark" = "Dunkel";
 "Date created" = "Erstellungsdatum";
@@ -459,7 +453,6 @@
 "Earlier steps are not shown." = "Frühere Schritte werden nicht angezeigt.";
 "Edit" = "Bearbeiten";
 "Edit Claude account" = "Claude-Konto bearbeiten";
-"Edit against this version?" = "Diese Version als Grundlage verwenden?";
 "Edit comment" = "Kommentar bearbeiten";
 "Edit draft" = "Entwurf bearbeiten";
 "Edit from here" = "Ab hier bearbeiten";
@@ -889,7 +882,6 @@
 "Plan mode" = "Planungsmodus";
 "Post" = "Posten";
 "Preparing triage on %@…" = "Diagnose auf %@ wird vorbereitet…";
-"Preview" = "Vorschau";
 "Processed tokens" = "Verarbeitete Tokens";
 "Product" = "Produkt";
 "Progress" = "Fortschritt";
@@ -1031,7 +1023,6 @@
 "Return on a hardware keyboard" = "Eingabetaste auf externer Tastatur";
 "Return to %@" = "Zurück zu %@";
 "Return to draft" = "Zurück zum Entwurf";
-"Return to first chat" = "Zurück zum ersten Chat";
 "Return to project folder" = "Zurück zum Projektordner";
 "Review" = "Prüfen";
 "Review approval" = "Anfrage prüfen";
@@ -1085,7 +1076,6 @@
 "Save original HTML to Files" = "Original-HTML in „Dateien“ sichern";
 "Save plan to workspace" = "Plan im Arbeitsbereich speichern";
 "Save to workspace…" = "Im Arbeitsbereich speichern…";
-"Save will replace the server file with your draft. Copy any server changes you want to keep into your draft first." = "Beim Speichern überschreibst du die Datei auf dem Server mit deinem Entwurf. Kopiere zuerst alle Änderungen vom Server, die du behalten möchtest, in deinen Entwurf.";
 "Saved %@" = "%@ gespeichert";
 "Saved address" = "Gespeicherte Adresse";
 "Saved previews" = "Gespeicherte Vorschauen";
@@ -1143,7 +1133,6 @@
 "Settled thread" = "Erledigter Thread";
 "Share" = "Teilen";
 "Share guest link" = "Gastlink teilen";
-"Share of tokens by model" = "Tokenanteil je Modell";
 "Share text, links or files to T3 Native from another app." = "Teile Text, Links oder Dateien aus einer anderen App mit T3 Native.";
 "Share thread" = "Thread teilen";
 "Share thread link" = "Thread-Link teilen";
@@ -1166,7 +1155,6 @@
 "Show less" = "Weniger anzeigen";
 "Show Preview" = "Vorschau anzeigen";
 "Show replies" = "Antworten anzeigen";
-"Show second chat" = "Zweiten Chat anzeigen";
 "Show skipped" = "Übersprungene anzeigen";
 "Show Source" = "Quelltext anzeigen";
 "Show the full range" = "Gesamten Zeitraum anzeigen";
@@ -1333,7 +1321,6 @@
 "The workspace changed. Check it before sending." = "Der Arbeitsbereich hat sich geändert. Prüfe ihn vor dem Senden.";
 "The worktree is not at the pull request head. Check for local changes and try again." = "Der Worktree entspricht nicht dem letzten Commit des Pull Requests. Prüfe, ob es lokale Änderungen gibt, und versuche es erneut.";
 "There is nothing to share." = "Es gibt nichts zu teilen.";
-"These edits can’t replace the current file. Copy them before discarding." = "Die aktuelle Datei kann mit diesen Änderungen nicht überschrieben werden. Kopiere die Änderungen, bevor du sie verwirfst.";
 "These repositories kept their changes" = "Diese Repositorys behielten ihre Änderungen";
 "Thinking" = "Denkt nach";
 "This account cannot be changed." = "Dieses Konto kann nicht geändert werden.";
@@ -1363,7 +1350,6 @@
 "This ends all sessions for this device, including this connection if it belongs to the device." = "Alle Sitzungen dieses Geräts werden beendet. Dazu gehört auch diese Verbindung, falls sie zu diesem Gerät gehört.";
 "This ends the current guest’s access. The new link lets one person read this thread for 24 hours." = "Der aktuelle Gast verliert den Zugriff. Über den neuen Link kann eine Person diesen Thread 24 Stunden lang lesen.";
 "This ends the session. For a T3 Connect device, it also revokes the device and ends its other sessions." = "Die Sitzung wird beendet. Bei einem T3 Connect-Gerät wird auch der Zugriff entzogen und alle weiteren Sitzungen werden beendet.";
-"This file changed on the server. Copy your edits, then reopen the file." = "Die Datei wurde auf dem Server geändert. Kopiere deine Änderungen und öffne die Datei erneut.";
 "This file is already open for editing." = "Diese Datei ist bereits zur Bearbeitung geöffnet.";
 "This file is unavailable in the diff. Open the pull request in the browser." = "Diese Datei ist im Diff nicht verfügbar. Öffne den Pull Request im Browser.";
 "This folder tracks separate repositories." = "Dieser Ordner verfolgt mehrere separate Repositorys.";
@@ -1414,7 +1400,6 @@
 "Time" = "Uhrzeit";
 "Time of day" = "Uhrzeit";
 "Title" = "Titel";
-"Today" = "Heute";
 "Toggle sidebar" = "Seitenleiste umschalten";
 "Token usage and cost" = "Tokenverbrauch und Kosten";
 "Tokens" = "Tokens";
@@ -1529,7 +1514,6 @@
 "What happened" = "Was passiert ist";
 "What should we plan?" = "Was sollen wir planen?";
 "When on, this thread follows your auto-settle settings." = "Wenn aktiviert, gelten deine Einstellungen zum automatischen Erledigen für diesen Thread.";
-"While running" = "Während der Ausführung";
 "While the agent is running" = "Während der Agent arbeitet";
 "Why did you choose this answer?" = "Warum hast du diese Antwort gewählt?";
 "Withdrawn" = "Zurückgezogen";
@@ -1561,4 +1545,3 @@
 " · Conflicts" = " · Konflikte";
 " · Outdated" = " · Veraltet";
 " · Resolved" = " · Erledigt";
-"− Server file   + Draft" = "− Serverdatei   + Entwurf";

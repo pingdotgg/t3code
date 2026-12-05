@@ -42,11 +42,11 @@ final class WorkspaceSessionsTests: XCTestCase {
         let previous = scene.keyWindow
         let shortcuts = UIApplication.shared.shortcutItems
         let window = UIWindow(windowScene: scene)
-        let container = UIViewController()
+        let container = AppearanceObserver()
         window.rootViewController = container
         let animations = UIView.areAnimationsEnabled
         UIView.setAnimationsEnabled(false)
-        window.makeKeyAndVisible()
+        await container.waitForAppearance(in: self) { window.makeKeyAndVisible() }
         let key = UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: key))
         let a = host("Studio"), b = host("Laptop")
@@ -133,10 +133,10 @@ final class WorkspaceSessionsTests: XCTestCase {
         XCTAssertNil(restored.presentedViewController)
         XCTAssertNil(main.viewIfLoaded?.window)
         XCTAssertNotNil(chat.viewIfLoaded?.window)
-        let back = try XCTUnwrap(restored.switchButton(for: chat))
+        let back = try XCTUnwrap(restored.switchButton(for: chat)?.button)
         XCTAssertTrue(back.accessibilityLabel?.contains("Studio") == true)
         let observer = AppearanceObserver()
-        observer.attach(to: chat)
+        await observer.waitForAppearance(in: self) { observer.attach(to: chat) }
         let hidden = expectation(description: "Return to the first conversation")
         observer.onDisappear = { hidden.fulfill() }
         restored.returnFromSecondChat()
@@ -144,7 +144,7 @@ final class WorkspaceSessionsTests: XCTestCase {
         observer.onDisappear = nil
         await display(window)
         pair.lastUsed = .main
-        let button = try XCTUnwrap(restored.switchButton(for: main))
+        let button = try XCTUnwrap(restored.switchButton(for: main)?.button)
         XCTAssertFalse(restored.view.accessibilityElementsHidden)
         let label = try XCTUnwrap(button.accessibilityLabel)
         XCTAssertTrue(label.contains("Laptop"))

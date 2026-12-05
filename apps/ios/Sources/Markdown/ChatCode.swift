@@ -16,41 +16,98 @@ enum ChatCode {
 
     private static let keyword = UIColor(red: 1, green: 0.52, blue: 0.55, alpha: 1)
     private static let literal = UIColor(red: 0.65, green: 0.84, blue: 1, alpha: 1)
+    private static let label = UIColor(red: 0.43, green: 0.85, blue: 0.76, alpha: 1)
     private static let number = UIColor(red: 0.47, green: 0.75, blue: 1, alpha: 1)
     private static let function = UIColor(red: 0.82, green: 0.66, blue: 1, alpha: 1)
     private static let type = UIColor(red: 1, green: 0.72, blue: 0.44, alpha: 1)
     private static let tag = UIColor(red: 0.49, green: 0.91, blue: 0.53, alpha: 1)
     private static let comment = UIColor(red: 0.58, green: 0.63, blue: 0.68, alpha: 1)
 
-    private static let hashComments: Set<String> = [
-        "bash", "sh", "zsh", "shell", "python", "py", "ruby", "rb", "yaml", "yml", "toml", "r", "perl",
-    ]
-
-    private static let slashTokens = tokens(comment: #"//[^\n]*|/\*(?:[^*]++|\*(?!/))*+(?:\*/|\z)"#)
-    private static let hashTokens = tokens(comment: "#[^\\n]*")
-    private static let sqlTokens = tokens(comment: "--[^\\n]*")
-    private static let markupTokens = tokens(comment: #"<!--(?:[^-]++|-(?!->))*+(?:-->|\z)"#)
+    private static let blockComment = #"/\*(?:[^*]++|\*(?!/))*+(?:\*/|\z)"#
+    private static let slashComment = #"//[^\n]*|"# + blockComment
+    private static let hashComment = #"#[^\n]*"#
     private static let diffLines = try! NSRegularExpression(pattern: #"(?m)^(?:[+-]|@@).*"#)
 
-    private static func tokens(comment pattern: String) -> (regex: NSRegularExpression, colors: [UIColor]) {
-        let keywords = """
-        actor|as|async|await|break|case|catch|class|const|continue|def|default|defer|do|else|enum|export|\
-        extends|extension|fallthrough|final|finally|fn|for|from|func|function|go|guard|if|implements|\
-        import|in|init|interface|internal|is|let|match|mut|new|of|override|package|private|protocol|pub|\
-        public|raise|repeat|return|self|some|static|struct|super|switch|this|throw|throws|try|type|typeof|\
-        var|void|while|with|yield|select|where|join|order|by|group|insert|into|update|delete|values|and|or
+    private static let swiftTokens = tokens(keywords: """
+        actor|any|as|associatedtype|async|await|break|case|catch|class|continue|default|defer|deinit|do|else|\
+        enum|extension|fallthrough|fileprivate|final|for|func|get|guard|if|import|in|init|inout|internal|\
+        is|isolated|let|mutating|nonisolated|open|operator|override|private|protocol|public|repeat|required|\
+        rethrows|return|self|Self|set|some|static|struct|subscript|super|switch|throw|throws|try|typealias|var|where|while
+        """, values: "true|false|nil")
+
+    private static let javascriptKeywords = """
+        as|async|await|break|case|catch|class|const|continue|debugger|default|delete|do|else|export|extends|\
+        finally|for|from|function|if|import|in|instanceof|let|new|of|return|static|super|switch|this|throw|\
+        try|typeof|var|void|while|with|yield
         """
-        let patterns: [(String, UIColor)] = [
-            (pattern, comment),
-            (#"(?:"(?:[^"\\\n]++|\\.)*+"|\b[A-Za-z_][\w-]*)(?=[ \t]*:)"#, number),
+    private static let typescriptKeywords = javascriptKeywords + """
+        |abstract|declare|enum|implements|infer|interface|keyof|namespace|override|private|protected|public|readonly|satisfies|type
+        """
+    private static let jsValues = "true|false|null|undefined"
+    private static let javascriptTokens = tokens(keywords: javascriptKeywords, values: jsValues, tags: true)
+    private static let typescriptTokens = tokens(keywords: typescriptKeywords, values: jsValues, tags: true)
+
+    private static let pythonTokens = tokens(comment: hashComment, keywords: """
+        and|as|assert|async|await|break|case|class|continue|def|del|elif|else|except|finally|for|from|global|\
+        if|import|in|is|lambda|match|nonlocal|not|or|pass|raise|return|try|while|with|yield
+        """, values: "True|False|None")
+
+    private static let rustTokens = tokens(keywords: """
+        as|async|await|break|const|continue|crate|dyn|else|enum|extern|fn|for|if|impl|in|let|loop|match|\
+        mod|move|mut|pub|ref|return|self|Self|static|struct|super|trait|type|unsafe|use|where|while
+        """)
+
+    private static let goTokens = tokens(keywords: """
+        break|case|chan|const|continue|default|defer|else|fallthrough|for|func|go|goto|if|import|\
+        interface|map|package|range|return|select|struct|switch|type|var
+        """, values: "true|false|nil")
+
+    private static let shellTokens = tokens(
+        comment: hashComment, keywords: "case|do|done|elif|else|esac|export|fi|for|function|if|in|local|return|then|until|while"
+    )
+
+    private static let sqlTokens = tokens(comment: #"--[^\n]*|"# + blockComment, keywords: """
+        (?i:all|alter|and|as|asc|by|case|create|cross|delete|desc|distinct|drop|else|end|exists|from|full|\
+        group|having|in|index|inner|insert|into|is|join|left|like|limit|not|offset|on|or|order|outer|\
+        returning|right|select|set|table|then|union|update|values|when|where|with)
+        """, values: "(?i:true|false|null)")
+
+    private static let jsonTokens = tokens(values: "true|false|null")
+    private static let configTokens = tokens(comment: hashComment, values: "true|false|null")
+    private static let markupTokens = tokens(comment: #"<!--(?:[^-]++|-(?!->))*+(?:-->|\z)"#, tags: true)
+
+    private static let commonKeywords = """
+        actor|as|async|await|break|case|catch|class|const|continue|def|default|defer|do|else|end|enum|export|\
+        extends|extension|fallthrough|final|finally|fn|for|from|func|function|go|guard|if|implements|import|in|\
+        init|interface|internal|is|let|match|mut|new|of|override|package|private|protected|protocol|pub|public|\
+        raise|repeat|return|self|some|static|struct|super|switch|this|throw|throws|try|type|typeof|var|void|while|with|yield
+        """
+    private static let commonValues = "true|false|nil|null|undefined|True|False|None"
+    private static let fallbackTokens = tokens(keywords: commonKeywords, values: commonValues, tags: true)
+    private static let hashTokens = tokens(comment: hashComment, keywords: commonKeywords, values: commonValues)
+
+    private static func tokens(
+        comment pattern: String = slashComment, keywords: String? = nil, values: String = "true|false", tags: Bool = false
+    ) -> (regex: NSRegularExpression, colors: [UIColor]) {
+        var patterns: [(String, UIColor)] = [(pattern, comment)]
+        if let keywords {
+            patterns.append((#"\b(?:\#(keywords))\b"#, keyword))
+        }
+        patterns += [
+            (#"\b(?:0x[\da-fA-F_]+|\d[\d_]*(?:\.\d+)?|\#(values))\b"#, number),
+            (#"(?:"(?:[^"\\\n]++|\\.)*+"|'(?:[^'\\\n]++|\\.)*+'|\b[A-Za-z_][\w-]*)(?=[ \t]*:(?!:))"#, label),
             (#""(?:[^"\\\n]++|\\.)*+"?|'(?:[^'\\\n]++|\\.)*+'?|`(?:[^`\\]++|\\.)*+`?"#, literal),
-            (#"</?[A-Za-z][\w.-]*(?=[\s/>])"#, tag),
-            (#"@[A-Za-z_]\w*|\$\{?[A-Za-z_]\w*\}?"#, type),
-            (#"\b(?:0x[\da-fA-F_]+|\d[\d_]*(?:\.\d+)?|true|false|nil|null|undefined|True|False|None)\b"#, number),
-            (#"\b(?i:\#(keywords))\b"#, keyword),
-            (#"\b[A-Za-z_]\w*(?=\()"#, function),
-            (#"\b[A-Z]\w*"#, type),
         ]
+        if tags {
+            patterns.append((#"</?[A-Za-z][\w.-]*(?=[\s/>])"#, tag))
+        }
+        if keywords != nil {
+            patterns += [
+                (#"@[A-Za-z_]\w*|\$\{?[A-Za-z_]\w*\}?"#, type),
+                (#"\b[A-Za-z_]\w*(?=\()"#, function),
+                (#"\b[A-Z]\w*"#, type),
+            ]
+        }
         let regex = try! NSRegularExpression(pattern: patterns.map { "(\($0.0))" }.joined(separator: "|"))
         return (regex, patterns.map(\.1))
     }
@@ -95,9 +152,19 @@ enum ChatCode {
             }
         } else {
             let tokens = switch language {
+            case "swift": swiftTokens
+            case "js", "jsx", "mjs", "cjs", "javascript": javascriptTokens
+            case "ts", "tsx", "mts", "cts", "typescript": typescriptTokens
+            case "py", "pyi", "python", "python3": pythonTokens
+            case "rs", "rust": rustTokens
+            case "go", "golang": goTokens
+            case "bash", "sh", "zsh", "shell": shellTokens
+            case "sql", "sqlite", "mysql", "postgres", "postgresql": sqlTokens
+            case "json", "jsonc", "json5": jsonTokens
+            case "yaml", "yml", "toml": configTokens
             case "html", "xml", "svg": markupTokens
-            case "sql": sqlTokens
-            default: hashComments.contains(language) ? hashTokens : slashTokens
+            case "ruby", "rb", "r", "perl": hashTokens
+            default: fallbackTokens
             }
             tokens.regex.enumerateMatches(in: source, range: range) { match, _, _ in
                 guard let match else { return }

@@ -86,9 +86,10 @@ final class ThreadTools: WorkspaceColumn, UINavigationControllerDelegate {
         guard let file = topViewController, file is SourceFileViewController || file is FileComparisonViewController,
               let window = view.window, let close = file.navigationItem.leftBarButtonItem,
               close.accessibilityIdentifier == "tools.close" else { return }
-        // On the cover, Back and Close together push the file title off the bar.
-        let compact = window.traitCollection.horizontalSizeClass == .compact && viewControllers.count > 1
-            && file.navigationItem.titleMenuProvider != nil
+        // Keep Close in the filename menu when Back already takes a slot.
+        // In a pair the other pane also has a named return button.
+        let narrow = window.traitCollection.horizontalSizeClass == .compact || parent is PairedToolPage
+        let compact = narrow && viewControllers.count > 1 && file.navigationItem.titleMenuProvider != nil
         if close.isHidden != compact { close.isHidden = compact }
     }
 

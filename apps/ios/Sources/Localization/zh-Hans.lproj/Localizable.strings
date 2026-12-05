@@ -17,7 +17,6 @@
 "%@ Pull to retry." = "%@ 下拉重试。";
 "%@ This uses one credit and cannot be undone." = "%@ 这会消耗 1 个额度，且无法撤销。";
 "%@ tokens" = "%@ token";
-"%@ tokens · %@" = "%@ 个令牌 · %@";
 "%@ · %@\nThis review includes %lld inline comments." = "%@ · %@\n本次审核包含 %lld 条行内评论。";
 "%@ · %@ for reasoning" = "%@ · 其中 %@ 用于推理";
 "%@ · %@ of observed input" = "%@ · 占已记录输入的 %@";
@@ -36,12 +35,8 @@
 "%lld steps" = "%lld 个步骤";
 "%lld/%lld completed" = "已完成 %lld/%lld";
 " (old)" = "（更改前）";
-" (removed)" = "（已移除）";
 "1 day" = "1 天";
 "1 token" = "1 token";
-"30 days" = "30 天";
-"7 days" = "7 天";
-"90 days" = "90 天";
 "[Image]" = "[图片]";
 "A guest sees the full thread, including command output and reasoning. You review each message before it goes to the agent." = "访客可以查看完整会话，包括命令输出和推理过程。每条消息都需你审核后才会发送给智能体。";
 "A new draft includes this URL. Check the branch before sending." = "新草稿包含此网址。请先检查分支，再发送。";
@@ -243,7 +238,6 @@
 "Clone into host folders" = "克隆到主机文件夹";
 "Cloned" = "已克隆";
 "Clones" = "克隆";
-"Cloning" = "正在克隆";
 "Cloning…" = "正在克隆…";
 "Close" = "关闭";
 "Close second chat" = "关闭第二个会话";
@@ -300,6 +294,7 @@
 "Copy address" = "复制地址";
 "Copy All" = "全部复制";
 "Copy as Markdown" = "复制为 Markdown";
+"Drag code" = "拖动代码";
 "Copy code" = "复制代码";
 "Copy command" = "复制命令";
 "Copy guest link" = "复制访客链接";
@@ -383,7 +378,6 @@
 "Customize list" = "自定义列表";
 "Customize toolbar" = "自定义工具栏";
 "Daily" = "每天";
-"Daily tokens relative to peak" = "每日令牌数占峰值的比例";
 "Daily usage" = "每日用量";
 "Dark" = "深色";
 "Date created" = "创建日期";
@@ -459,7 +453,6 @@
 "Earlier steps are not shown." = "更早的步骤未显示。";
 "Edit" = "编辑";
 "Edit Claude account" = "编辑 Claude 账户";
-"Edit against this version?" = "基于此版本编辑？";
 "Edit comment" = "编辑评论";
 "Edit draft" = "编辑草稿";
 "Edit from here" = "从这里编辑";
@@ -889,7 +882,6 @@
 "Plan mode" = "计划模式";
 "Post" = "发布";
 "Preparing triage on %@…" = "正在 %@ 上准备问题诊断…";
-"Preview" = "预览版";
 "Processed tokens" = "已处理的 token";
 "Product" = "产品";
 "Progress" = "进度";
@@ -1031,7 +1023,6 @@
 "Return on a hardware keyboard" = "实体键盘上的回车键";
 "Return to %@" = "返回 %@";
 "Return to draft" = "返回草稿";
-"Return to first chat" = "返回第一个会话";
 "Return to project folder" = "返回项目文件夹";
 "Review" = "待审查";
 "Review approval" = "审核批准请求";
@@ -1085,7 +1076,6 @@
 "Save original HTML to Files" = "将原始 HTML 保存到“文件”";
 "Save plan to workspace" = "将计划保存到工作区";
 "Save to workspace…" = "保存到工作区…";
-"Save will replace the server file with your draft. Copy any server changes you want to keep into your draft first." = "保存时，草稿会覆盖服务器上的文件。请先将服务器上要保留的更改复制到草稿中。";
 "Saved %@" = "已保存 %@";
 "Saved address" = "已保存的地址";
 "Saved previews" = "已保存的预览";
@@ -1143,7 +1133,6 @@
 "Settled thread" = "已搞定的会话";
 "Share" = "分享";
 "Share guest link" = "分享访客链接";
-"Share of tokens by model" = "各模型令牌占比";
 "Share text, links or files to T3 Native from another app." = "从其他 App 将文本、链接或文件共享到 T3 Native。";
 "Share thread" = "分享会话";
 "Share thread link" = "分享会话链接";
@@ -1166,7 +1155,6 @@
 "Show less" = "收起";
 "Show Preview" = "显示预览";
 "Show replies" = "显示回复";
-"Show second chat" = "显示第二个会话";
 "Show skipped" = "显示已跳过的步骤";
 "Show Source" = "显示源码";
 "Show the full range" = "显示整个时间段";
@@ -1333,7 +1321,6 @@
 "The workspace changed. Check it before sending." = "工作区已更改。请先检查，再发送。";
 "The worktree is not at the pull request head. Check for local changes and try again." = "工作树未指向此 PR 的最新提交。请检查本地更改后重试。";
 "There is nothing to share." = "没有可共享的内容。";
-"These edits can’t replace the current file. Copy them before discarding." = "无法用这些更改覆盖当前文件。放弃更改前，请先复制修改内容。";
 "These repositories kept their changes" = "以下仓库保留了更改";
 "Thinking" = "正在思考";
 "This account cannot be changed." = "无法更改此账户。";
@@ -1363,7 +1350,6 @@
 "This ends all sessions for this device, including this connection if it belongs to the device." = "这会结束此设备的所有会话。如果当前连接属于该设备，也会一并断开。";
 "This ends the current guest’s access. The new link lets one person read this thread for 24 hours." = "当前访客将失去访问权限。新链接允许一人在 24 小时内阅读此会话。";
 "This ends the session. For a T3 Connect device, it also revokes the device and ends its other sessions." = "这会结束当前会话。如果是 T3 Connect 设备，还会撤销该设备的访问权限并结束其余会话。";
-"This file changed on the server. Copy your edits, then reopen the file." = "服务器上的文件已更改。请复制你的修改，再重新打开文件。";
 "This file is already open for editing." = "此文件已在编辑中。";
 "This file is unavailable in the diff. Open the pull request in the browser." = "无法在差异中查看此文件。请在浏览器中打开拉取请求。";
 "This folder tracks separate repositories." = "此文件夹跟踪多个独立仓库。";
@@ -1414,7 +1400,6 @@
 "Time" = "时间";
 "Time of day" = "每日时间";
 "Title" = "标题";
-"Today" = "今天";
 "Toggle sidebar" = "切换侧边栏";
 "Token usage and cost" = "令牌用量和费用";
 "Tokens" = "token";
@@ -1529,7 +1514,6 @@
 "What happened" = "经过";
 "What should we plan?" = "要规划什么？";
 "When on, this thread follows your auto-settle settings." = "开启后，此会话会按你的设置自动标为已搞定。";
-"While running" = "运行时";
 "While the agent is running" = "智能体运行时";
 "Why did you choose this answer?" = "为什么选择此答案？";
 "Withdrawn" = "已撤回";
@@ -1561,4 +1545,3 @@
 " · Conflicts" = " · 有冲突";
 " · Outdated" = " · 已过时";
 " · Resolved" = " · 已解决";
-"− Server file   + Draft" = "− 服务器文件   + 草稿";

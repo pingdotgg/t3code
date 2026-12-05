@@ -1,8 +1,8 @@
 import UIKit
 
-final class MarkdownTextView: UITextView {
+final class MarkdownTextView: UITextView, UIDragInteractionDelegate {
     private let storage = NSTextStorage()
-    private var controls: [MarkdownAccessory: (button: UIButton, task: Task<Void, Never>?)] = [:]
+    private var controls: [MarkdownAccessory: (button: UIButton, handle: UIImageView?, task: Task<Void, Never>?)] = [:]
     var accessibilityOpenURL: ((URL) -> Void)?
     var accessibilityBeginReading: (() -> Void)?
     private let reading = MarkdownAccessibility()
@@ -59,6 +59,7 @@ final class MarkdownTextView: UITextView {
         for (key, control) in controls where accessories[key] == nil {
             control.task?.cancel()
             control.button.removeFromSuperview()
+            control.handle?.removeFromSuperview()
             controls.removeValue(forKey: key)
         }
         for accessory in accessories.keys where controls[accessory] == nil {
@@ -80,7 +81,7 @@ final class MarkdownTextView: UITextView {
                     preview.contentMode = .scaleAspectFit
                     button.addSubview(preview)
                 }
-                controls[accessory] = (button, task)
+                controls[accessory] = (button, nil, task)
             } else {
                 guard accessory.image == nil else { continue }
                 button.tintColor = UIColor(white: 0.72, alpha: 1)
@@ -88,7 +89,7 @@ final class MarkdownTextView: UITextView {
                 button.setImage(UIImage(systemName: "doc.on.doc"), for: .normal)
                 let copy = UIAction(title: String(localized: "Copy code"), image: UIImage(systemName: "doc.on.doc")) {
                     [weak self, weak button] _ in
-                    guard let self, let block = MarkdownCodeBlock(storage, at: accessory.index) else { return }
+                    guard let block = self?.code(for: button) else { return }
                     UIPasteboard.general.string = block.source
                     UINotificationFeedbackGenerator().notificationOccurred(.success)
                     button?.setImage(UIImage(systemName: "checkmark"), for: .normal)
@@ -98,16 +99,46 @@ final class MarkdownTextView: UITextView {
                     }
                 }
                 let markdown = UIAction(title: String(localized: "Copy as Markdown"), image: UIImage(systemName: "doc.text")) {
-                    [weak self] _ in
-                    guard let self, let block = MarkdownCodeBlock(storage, at: accessory.index) else { return }
+                    [weak self, weak button] _ in
+                    guard let block = self?.code(for: button) else { return }
                     UIPasteboard.general.string = block.markdown
                     UINotificationFeedbackGenerator().notificationOccurred(.success)
                 }
                 button.addAction(copy, for: .touchUpInside)
                 button.menu = UIMenu(children: [copy, markdown])
-                controls[accessory] = (button, nil)
+                // Holding Copy opens its menu before UIKit can lift the drag.
+                let handle = UIImageView(image: UIImage(systemName: "line.3.horizontal"))
+                handle.contentMode = .center
+                handle.tintColor = button.tintColor
+                handle.isUserInteractionEnabled = true
+                handle.isAccessibilityElement = true
+                let label = String(localized: "Drag code")
+                handle.accessibilityLabel = label
+                handle.accessibilityDragSourceDescriptors = [
+                    UIAccessibilityLocationDescriptor(name: label, point: CGPoint(x: 22, y: 22), in: handle)
+                ]
+                let drag = UIDragInteraction(delegate: self)
+                drag.isEnabled = true
+                handle.addInteraction(drag)
+                controls[accessory] = (button, handle, nil)
             }
         }
+    }
+
+    private func code(for view: UIView?) -> MarkdownCodeBlock? {
+        guard let view, let accessory = controls.first(where: {
+            $0.value.button === view || $0.value.handle === view
+        })?.key else { return nil }
+        return MarkdownCodeBlock(storage, at: accessory.index)
+    }
+
+    func dragInteraction(_ interaction: UIDragInteraction, itemsForBeginning session: UIDragSession) -> [UIDragItem] {
+        guard let block = code(for: interaction.view) else { return [] }
+        return [UIDragItem(itemProvider: NSItemProvider(object: block.source as NSString))]
+    }
+
+    func dragInteraction(_ interaction: UIDragInteraction, sessionAllowsMoveOperation session: UIDragSession) -> Bool {
+        false
     }
 
     override func layoutSubviews() {
@@ -126,6 +157,11 @@ final class MarkdownTextView: UITextView {
             let visible = rect.intersection(CGRect(origin: .zero, size: bounds.size))
             control.button.isHidden = isHidden || visible.width < 44 || visible.height < 44
             if !control.button.isHidden { control.button.frame = visible.offsetBy(dx: frame.minX, dy: frame.minY) }
+            if let handle = control.handle {
+                if handle.superview !== cell { cell.addSubview(handle) }
+                handle.isHidden = control.button.isHidden || visible.minX < 44
+                if !handle.isHidden { handle.frame = control.button.frame.offsetBy(dx: -44, dy: 0) }
+            }
         }
     }
 }

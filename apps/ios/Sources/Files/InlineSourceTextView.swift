@@ -9,14 +9,19 @@ struct SourcePosition: Codable, Sendable, Equatable {
 
 final class InlineSourceTextView: UITextView {
     private var lineStarts: [Int] = []
+    var hasLineNumbers: Bool { !lineStarts.isEmpty }
     private var labels: [UILabel] = []
     private var numberFont = UIFont.monospacedDigitSystemFont(ofSize: 12, weight: .regular)
+    private var gutterWidth: CGFloat = 12
     private weak var keys: SourceKeys?
     private var lastSize = CGSize.zero
     private var caretWasVisible = false
     private var followedInsertion: NSRange?
     private var reading: SourcePosition?
     private var positioning = false
+    private var highlight: (start: Int, end: Int, view: UIView)? {
+        didSet { oldValue?.view.removeFromSuperview() }
+    }
 
     init() {
         // UITextView's class factory can bypass Swift subclass initialization.
@@ -33,6 +38,8 @@ final class InlineSourceTextView: UITextView {
         smartDashesType = .no
         smartQuotesType = .no
         smartInsertDeleteType = .no
+        NotificationCenter.default.addObserver(self, selector: #selector(sourceChanged),
+                                               name: NSTextStorage.didProcessEditingNotification, object: textStorage)
     }
 
     @available(*, unavailable)
@@ -66,6 +73,7 @@ final class InlineSourceTextView: UITextView {
     }
 
     func beginReadingScroll() {
+        highlight = nil
         followedInsertion = nil
         reading = nil
     }
@@ -106,6 +114,26 @@ final class InlineSourceTextView: UITextView {
         if saved.showsCaret == true { revealInsertionOnLayout() }
     }
 
+    // A link marks a line without selecting text that the first keystroke would replace.
+    func revealLine(_ range: NSRange) {
+        guard NSMaxRange(range) <= textStorage.length else { return }
+        let caret = NSRange(location: range.location, length: 0)
+        selectedRange = caret
+        scrollRangeToVisible(caret)
+        var end = range.location
+        textStorage.mutableString.getLineStart(nil, end: nil, contentsEnd: &end, for: caret)
+        let marker = UIView()
+        marker.isUserInteractionEnabled = false
+        marker.backgroundColor = UIColor.systemYellow.withAlphaComponent(0.2)
+        highlight = (range.location, end, marker)
+        addSubview(marker)
+        setNeedsLayout()
+        Task { [weak self, weak marker] in
+            try? await Task.sleep(for: .seconds(3))
+            if self?.highlight?.view === marker { self?.highlight = nil }
+        }
+    }
+
     private func showAnchor(_ saved: SourcePosition) {
         guard let anchor = position(from: beginningOfDocument, offset: saved.anchor) else { return }
         let minimum = -adjustedContentInset.top
@@ -117,7 +145,7 @@ final class InlineSourceTextView: UITextView {
 
     // If the reader scrolled away from an empty caret, start editing where they are reading.
     var editingSelection: NSRange {
-        guard selectedRange.length == 0,
+        guard selectedRange.length == 0, highlight?.start != selectedRange.location,
               let caret = selectedTextRange?.start, !bounds.intersects(caretRect(for: caret)),
               let visible = closestPosition(to: CGPoint(x: textContainerInset.left, y: bounds.minY + 12)) else {
             return selectedRange
@@ -157,14 +185,42 @@ final class InlineSourceTextView: UITextView {
         return result
     }
 
-    func showLines(_ starts: [Int], font: UIFont) {
-        lineStarts = starts
-        numberFont = .monospacedDigitSystemFont(ofSize: max(11, font.pointSize - 2), weight: .regular)
-        let digits = max(2, String(starts.count).count)
-        let width = ceil(("0" as NSString).size(withAttributes: [.font: numberFont]).width) * CGFloat(digits)
-        let inset = starts.isEmpty ? 12 : width + 16
-        if textContainerInset.left != inset { textContainerInset.left = inset }
+    @objc private func sourceChanged() {
+        guard textStorage.editedMask.contains(.editedCharacters) else { return }
+        highlight = nil
+        guard hasLineNumbers else { return }
+        guard isEditable, textStorage.length <= WorkspaceDocument.formattingLimit else {
+            lineStarts = []
+            updateGutterWidth()
+            setNeedsLayout()
+            return
+        }
+        let range = textStorage.editedRange
+        let delta = textStorage.changeInLength
+        // Include one character on each side so splitting or joining CRLF counts correctly.
+        let start = max(0, range.location - 1), end = NSMaxRange(range)
+        let sample = textStorage.mutableString.substring(with: NSRange(start..<min(end + 1, textStorage.length)))
+        let added = Self.lines(in: sample).dropFirst().map { start + $0 }.prefix { $0 <= end }
+        let first = firstLine(after: start), next = firstLine(after: end - delta)
+        if delta != 0 {
+            for i in next..<lineStarts.count { lineStarts[i] += delta }
+        }
+        lineStarts.replaceSubrange(first..<next, with: added)
+        if next - first != added.count { updateGutterWidth() }
         setNeedsLayout()
+    }
+
+    func showLines(_ starts: [Int]?, font: UIFont) {
+        if let starts { lineStarts = starts }
+        numberFont = .monospacedDigitSystemFont(ofSize: max(11, font.pointSize - 2), weight: .regular)
+        updateGutterWidth()
+        setNeedsLayout()
+    }
+
+    private func updateGutterWidth() {
+        let digits = max(2, String(lineStarts.count).count)
+        let width = ceil(("0" as NSString).size(withAttributes: [.font: numberFont]).width) * CGFloat(digits)
+        gutterWidth = lineStarts.isEmpty ? 12 : width + 16
     }
 
     // The coding keys can shorten the editor after UIKit scrolls to the caret.
@@ -219,21 +275,23 @@ final class InlineSourceTextView: UITextView {
     }
 
     private func lineRect(_ index: Int) -> CGRect? {
-        // Offsets can still describe the previous edit while highlighting runs.
         guard lineStarts[index] <= textStorage.length,
               let position = position(from: beginningOfDocument, offset: lineStarts[index]) else { return nil }
         return caretRect(for: position)
     }
 
-    private func firstVisibleLine() -> Int {
-        let start = topOffset()
+    private func firstLine(after offset: Int) -> Int {
         var index = 0, end = lineStarts.count
         while index < end {
             let middle = (index + end) / 2
-            if lineStarts[middle] <= start { index = middle + 1 }
+            if lineStarts[middle] <= offset { index = middle + 1 }
             else { end = middle }
         }
-        var first = max(0, index - 1)
+        return index
+    }
+
+    private func firstVisibleLine() -> Int {
+        var first = max(0, firstLine(after: topOffset()) - 1)
         while first > 0, let previous = lineRect(first - 1), previous.maxY >= bounds.minY {
             first -= 1
         }
@@ -241,6 +299,7 @@ final class InlineSourceTextView: UITextView {
     }
 
     override func layoutSubviews() {
+        if textContainerInset.left != gutterWidth { textContainerInset.left = gutterWidth }
         super.layoutSubviews()
         positionLines()
     }
@@ -259,6 +318,12 @@ final class InlineSourceTextView: UITextView {
         positioning = true
         defer { positioning = false }
         keepPosition()
+        if let highlight,
+           let start = position(from: beginningOfDocument, offset: highlight.start),
+           let end = position(from: beginningOfDocument, offset: highlight.end) {
+            let rect = caretRect(for: start).union(caretRect(for: end))
+            highlight.view.frame = CGRect(x: 0, y: rect.minY, width: bounds.width, height: rect.height)
+        }
         var used = 0
         defer { for label in labels.dropFirst(used) { label.isHidden = true } }
         guard !lineStarts.isEmpty, bounds.height > 0, bounds.width > 0 else { return }
