@@ -392,6 +392,7 @@ it.effect("lists and summarizes open pull requests with their rolled-up checks s
       limit: 10,
     });
     assert.strictEqual(listed.items[0]?.checksState, "failing");
+    assert.isDefined(provider.getChangeRequestSummary);
     const summary = yield* provider.getChangeRequestSummary({ ...repository, number: 4 });
     assert.strictEqual(summary.checksState, "failing");
   }),
