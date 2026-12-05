@@ -118,6 +118,7 @@
 "Append" = "追加";
 "Append to draft" = "追加到草稿";
 "Append to the existing draft?" = "追加到现有草稿末尾？";
+"Apply" = "应用";
 "Approval closed" = "审批已结束";
 "Approval from %@" = "来自 %@ 的审批";
 "Approval request" = "审批请求";
@@ -152,6 +153,7 @@
 "Background work" = "后台任务";
 "Background work · %lld" = "后台任务 · %lld";
 "Base branch" = "基础分支";
+"Braces" = "花括号";
 "Branch" = "分支";
 "Branch and worktree actions" = "分支和工作树操作";
 "Branch changes" = "分支更改";
@@ -220,6 +222,7 @@
 "Choose files totaling less than 100 MB." = "所选文件总大小须小于 100 MB。";
 "Choose up to 20 files." = "最多可选择 20 个文件。";
 "Choose up to four shortcuts. Drag to reorder." = "最多选择四个快捷操作。拖动可调整顺序。";
+"Choose what to keep for each change. Apply updates only your draft." = "逐项选择要保留的内容。点按“应用”只会更新草稿。";
 "Claude config folder" = "Claude 配置文件夹";
 "Clear" = "清除";
 "Clear all previews" = "清除所有预览";
@@ -597,6 +600,7 @@
 "Include projects" = "包含的项目";
 "Include server resources" = "包含服务器资源信息";
 "Included automatically" = "已自动包含";
+"Indent" = "增加缩进";
 "Initialize Git here?" = "在此初始化 Git？";
 "Initialize Git repository" = "初始化 Git 仓库";
 "Initializing…" = "正在初始化…";
@@ -619,7 +623,9 @@
 "Its agents will stop. You cannot resume this run." = "其智能体将停止，且此运行无法再继续。";
 "Jump to change" = "跳至更改";
 "Jump to latest message" = "跳至最新消息";
+"Keep both, draft first" = "两者都保留，草稿在前";
 "Keep cloning" = "继续克隆";
+"Keep draft" = "保留草稿";
 "Keep Editing" = "继续编辑";
 "Keep editing" = "继续编辑";
 "Keep it here" = "留在这里";
@@ -769,8 +775,10 @@
 "No changes to show" = "无更改";
 "No deliveries yet." = "暂无投递记录。";
 "No devices are open in this thread." = "此会话中没有打开的设备。";
+"No final newline" = "末尾无换行符";
 "No groups" = "不分组";
 "No limit" = "不限";
+"No lines" = "没有任何行";
 "No linked machines. Link one on desktop or web." = "这台机器没有已关联的机器。请在桌面端或网页端的设置中关联一台。";
 "No linked servers" = "没有已关联的服务器";
 "No longer available" = "已不可用";
@@ -862,6 +870,7 @@
 "Pairing link or server URL" = "配对链接或服务器 URL";
 "Parent folder" = "上级文件夹";
 "Parent run" = "上级运行";
+"Parentheses" = "圆括号";
 "Partial file. Open the full file from the menu." = "仅显示部分文件。可从菜单打开完整文件。";
 "Passing" = "通过";
 "Paste" = "粘贴";
@@ -968,6 +977,7 @@
 "Replace guest link" = "替换访客链接";
 "Replace guest link?" = "替换访客链接？";
 "Replace the webhook?" = "替换 Webhook？";
+"Replace with server version" = "替换为服务器版本";
 "Reply" = "回复";
 "Reply to customer" = "回复客户";
 "Report preview" = "报告预览";
@@ -1070,6 +1080,7 @@
 "Save current view…" = "保存当前视图…";
 "Save draft" = "保存草稿";
 "Save files from %@?" = "保存来自 %@ 的文件？";
+"Save not confirmed. Tap Save to check the file and try again." = "无法确认是否已保存。请点按“保存”以检查文件并重试。";
 "Save or share" = "保存或分享";
 "Save original HTML to Files" = "将原始 HTML 保存到“文件”";
 "Save plan to workspace" = "将计划保存到工作区";
@@ -1118,6 +1129,7 @@
 "Sending…" = "正在发送…";
 "Sent by T3 Code" = "由 T3 Code 发送";
 "Server controls" = "服务器控制";
+"Server file" = "服务器上的文件";
 "Server resources" = "服务器资源";
 "Server settings" = "服务器设置";
 "Server time" = "服务器时间";
@@ -1195,6 +1207,7 @@
 "Sort" = "排序";
 "Sort by" = "排序方式";
 "Source" = "源码";
+"Square brackets" = "方括号";
 "Squash" = "压缩提交";
 "Squash and merge" = "压缩并合并";
 "Stack" = "堆叠";

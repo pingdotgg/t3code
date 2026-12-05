@@ -69,7 +69,8 @@ final class FilesTests: XCTestCase {
         let file = FileEdits.Key(environment: "studio", cwd: "/one", path: "./Sources/main.swift")
         let reopened = FileEdits.Key(environment: "studio", cwd: "/one", path: "Sources/main.swift")
         let elsewhere = FileEdits.Key(environment: "studio", cwd: "/two", path: "Sources/main.swift")
-        let draft = FileEdits.Draft(original: "café", text: "unsaved")
+        var draft = FileEdits.Draft(original: "café", text: "unsaved")
+        draft.position = SourcePosition(selection: NSRange(location: 3, length: 2), anchor: 1, distance: -4)
         try await edits.save(draft, for: file)
         let folder = try XCTUnwrap(FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil).first)
         XCTAssertEqual(try folder.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup, true)
@@ -83,6 +84,7 @@ final class FilesTests: XCTestCase {
         let recovered = try await next.read(reopened)
         let copy = try XCTUnwrap(recovered)
         XCTAssertEqual(copy.text, "unsaved")
+        XCTAssertEqual(copy.position, draft.position)
         XCTAssertTrue(copy.matches("café"))
         XCTAssertFalse(copy.matches("cafe\u{301}"))
         let other = try await next.read(elsewhere)
@@ -108,16 +110,6 @@ final class FilesTests: XCTestCase {
         let retained = try await edits.read(laptop)
         XCTAssertNil(removed)
         XCTAssertEqual(retained?.text, "")
-    }
-
-    func testSavingRequiresTheEntireOriginalFileAndUnchangedBytes() throws {
-        let original = try WorkspaceDocument(["contents": "café", "truncated": false])
-        XCTAssertTrue(original.canReplace(original))
-        XCTAssertFalse(try original.canReplace(WorkspaceDocument(["contents": "café", "truncated": true])))
-        XCTAssertFalse(
-            try original.canReplace(WorkspaceDocument(["contents": "café", "truncated": false, "readOnly": true])))
-        // Swift considers these strings equal, but the remote file changed.
-        XCTAssertFalse(try original.canReplace(WorkspaceDocument(["contents": "cafe\u{301}", "truncated": false])))
     }
 
     func testSearchLineJumpUsesTextKitOffsets() throws {

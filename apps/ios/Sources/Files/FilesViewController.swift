@@ -81,6 +81,9 @@ final class FilesViewController: UITableViewController, UISearchBarDelegate {
     private let files: WorkspaceFiles
     private let directory: String
     private let search = UISearchBar()
+    private let searchHeader = UIView()
+    private lazy var searchHeight = search.heightAnchor.constraint(equalToConstant: 0)
+    private let scope = UISegmentedControl(items: [String(localized: "Names"), String(localized: "Contents")])
     private var entries: [WorkspaceFiles.Entry] = []
     private var showsPaths = false
     private var truncated = false
@@ -128,9 +131,29 @@ final class FilesViewController: UITableViewController, UISearchBarDelegate {
         search.placeholder = String(localized: "Search workspace")
         search.autocapitalizationType = .none
         search.autocorrectionType = .no
-        search.scopeButtonTitles = [String(localized: "Names"), String(localized: "Contents")]
         search.delegate = self
+        scope.selectedSegmentIndex = 0
+        scope.addTarget(self, action: #selector(refresh), for: .valueChanged)
+        // UISearchBar can leave its hidden scope control at the full display width after a fold.
+        searchHeader.addSubview(search)
+        searchHeader.addSubview(scope)
+        search.translatesAutoresizingMaskIntoConstraints = false
+        scope.translatesAutoresizingMaskIntoConstraints = false
+        let safe = searchHeader.safeAreaLayoutGuide
+        NSLayoutConstraint.activate([
+            searchHeight,
+            search.topAnchor.constraint(equalTo: searchHeader.topAnchor),
+            search.leadingAnchor.constraint(equalTo: safe.leadingAnchor),
+            search.trailingAnchor.constraint(equalTo: safe.trailingAnchor),
+            scope.topAnchor.constraint(equalTo: search.bottomAnchor),
+            scope.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: 12),
+            scope.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -12),
+            scope.heightAnchor.constraint(equalToConstant: 44)
+        ])
         layoutSearch(editing: false)
+        registerForTraitChanges([UITraitPreferredContentSizeCategory.self, UITraitVerticalSizeClass.self]) {
+            (self: FilesViewController, _) in self.layoutSearch(editing: self.search.searchTextField.isFirstResponder)
+        }
         refreshControl = UIRefreshControl()
         refreshControl?.addTarget(self, action: #selector(refresh), for: .valueChanged)
         refresh()
@@ -146,24 +169,26 @@ final class FilesViewController: UITableViewController, UISearchBarDelegate {
     }
 
     private func layoutSearch(editing: Bool) {
-        search.showsScopeBar = editing || search.text?.isEmpty == false
+        scope.isHidden = !editing && search.text?.isEmpty != false
         search.showsCancelButton = editing
-        search.sizeToFit()
-        tableView.tableHeaderView = search
+        searchHeight.constant = search.sizeThatFits(tableView.bounds.size).height
+        let height = searchHeight.constant + (scope.isHidden ? 0 : 52)
+        guard searchHeader.frame.height != height else { return }
+        searchHeader.frame.size = CGSize(width: tableView.bounds.width, height: height)
+        tableView.tableHeaderView = searchHeader
     }
 
     func searchBarTextDidBeginEditing(_ searchBar: UISearchBar) { layoutSearch(editing: true) }
     func searchBarTextDidEndEditing(_ searchBar: UISearchBar) { layoutSearch(editing: false) }
-    func searchBar(_ searchBar: UISearchBar, textDidChange searchText: String) { load(debounce: true) }
+    func searchBar(_ searchBar: UISearchBar, textDidChange searchText: String) {
+        if searchText.isEmpty && !searchBar.searchTextField.isFirstResponder { layoutSearch(editing: false) }
+        load(debounce: true)
+    }
     func searchBarSearchButtonClicked(_ searchBar: UISearchBar) { searchBar.resignFirstResponder() }
 
     func searchBarCancelButtonClicked(_ searchBar: UISearchBar) {
         searchBar.text = ""
         searchBar.resignFirstResponder()
-        refresh()
-    }
-
-    func searchBar(_ searchBar: UISearchBar, selectedScopeButtonIndexDidChange selectedScope: Int) {
         refresh()
     }
 
@@ -192,7 +217,7 @@ final class FilesViewController: UITableViewController, UISearchBarDelegate {
     private func load(debounce: Bool) {
         request?.cancel()
         loadEdits()
-        let contents = search.selectedScopeButtonIndex == 1
+        let contents = scope.selectedSegmentIndex == 1
         let raw = search.text ?? ""
         let query = contents ? raw : raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard query.utf16.count <= 256 else {

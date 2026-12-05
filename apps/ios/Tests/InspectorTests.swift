@@ -6,6 +6,14 @@ final class AppearanceObserver: UIViewController {
     var onAppear: (() -> Void)?
     var onDisappear: (() -> Void)?
 
+    func waitForAppearance(in test: XCTestCase, after action: () -> Void) async {
+        let shown = test.expectation(description: "The page finished appearing")
+        onAppear = { shown.fulfill() }
+        defer { onAppear = nil }
+        action()
+        await test.fulfillment(of: [shown], timeout: 3)
+    }
+
     func attach(to page: UIViewController) {
         page.addChild(self)
         page.view.addSubview(view)

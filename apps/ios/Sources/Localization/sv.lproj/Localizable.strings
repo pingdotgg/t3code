@@ -118,6 +118,7 @@
 "Append" = "Lägg till sist";
 "Append to draft" = "Lägg till sist i utkastet";
 "Append to the existing draft?" = "Lägg till sist i det befintliga utkastet?";
+"Apply" = "Använd";
 "Approval closed" = "Godkännande avslutat";
 "Approval from %@" = "Godkännande från %@";
 "Approval request" = "Begäran om godkännande";
@@ -152,6 +153,7 @@
 "Background work" = "Bakgrundsarbete";
 "Background work · %lld" = "Bakgrundsarbete · %lld";
 "Base branch" = "Basgren";
+"Braces" = "Klammerparenteser";
 "Branch" = "Gren";
 "Branch and worktree actions" = "Åtgärder för gren och arbetsträd";
 "Branch changes" = "Grenändringar";
@@ -220,6 +222,7 @@
 "Choose files totaling less than 100 MB." = "Välj filer på sammanlagt mindre än 100 MB.";
 "Choose up to 20 files." = "Välj upp till 20 filer.";
 "Choose up to four shortcuts. Drag to reorder." = "Välj upp till fyra genvägar. Dra dem för att ändra ordningen.";
+"Choose what to keep for each change. Apply updates only your draft." = "Välj vad du vill behålla för varje ändring. ”Använd” uppdaterar bara ditt utkast.";
 "Claude config folder" = "Konfigurationsmapp för Claude";
 "Clear" = "Rensa";
 "Clear all previews" = "Rensa alla förhandsvisningar";
@@ -597,6 +600,7 @@
 "Include projects" = "Ta med projekt";
 "Include server resources" = "Ta med serverresurser";
 "Included automatically" = "Ingår automatiskt";
+"Indent" = "Öka indrag";
 "Initialize Git here?" = "Initiera Git här?";
 "Initialize Git repository" = "Initiera Git-arkiv";
 "Initializing…" = "Initierar…";
@@ -619,7 +623,9 @@
 "Its agents will stop. You cannot resume this run." = "Dess agenter stoppas och körningen kan inte återupptas.";
 "Jump to change" = "Gå till ändring";
 "Jump to latest message" = "Gå till senaste meddelandet";
+"Keep both, draft first" = "Behåll båda, utkastet först";
 "Keep cloning" = "Fortsätt kloningen";
+"Keep draft" = "Behåll utkastet";
 "Keep Editing" = "Fortsätt redigera";
 "Keep editing" = "Fortsätt redigera";
 "Keep it here" = "Behåll den här";
@@ -769,8 +775,10 @@
 "No changes to show" = "Inga ändringar";
 "No deliveries yet." = "Inga leveranser än.";
 "No devices are open in this thread." = "Inga enheter är öppna i den här tråden.";
+"No final newline" = "Ingen avslutande radbrytning";
 "No groups" = "Inga grupper";
 "No limit" = "Ingen gräns";
+"No lines" = "Inga rader";
 "No linked machines. Link one on desktop or web." = "Den här datorn har inga länkade datorer. Länka en i Inställningar på datorn eller webben.";
 "No linked servers" = "Inga länkade servrar";
 "No longer available" = "Inte längre tillgängligt";
@@ -862,6 +870,7 @@
 "Pairing link or server URL" = "Parkopplingslänk eller serveradress";
 "Parent folder" = "Överordnad mapp";
 "Parent run" = "Överordnad körning";
+"Parentheses" = "Parenteser";
 "Partial file. Open the full file from the menu." = "En del av filen visas. Öppna hela filen från menyn.";
 "Passing" = "Godkända";
 "Paste" = "Klistra in";
@@ -968,6 +977,7 @@
 "Replace guest link" = "Ersätt gästlänk";
 "Replace guest link?" = "Ersätta gästlänken?";
 "Replace the webhook?" = "Ersätta webhooken?";
+"Replace with server version" = "Ersätt med serverversionen";
 "Reply" = "Svara";
 "Reply to customer" = "Svara kunden";
 "Report preview" = "Förhandsvisning av rapporten";
@@ -1070,6 +1080,7 @@
 "Save current view…" = "Spara aktuell vy…";
 "Save draft" = "Spara utkast";
 "Save files from %@?" = "Spara filer från %@?";
+"Save not confirmed. Tap Save to check the file and try again." = "Det gick inte att bekräfta att filen sparades. Tryck på ”Spara” för att kontrollera filen och försöka igen.";
 "Save or share" = "Spara eller dela";
 "Save original HTML to Files" = "Spara ursprunglig HTML i Filer";
 "Save plan to workspace" = "Spara planen i arbetsytan";
@@ -1118,6 +1129,7 @@
 "Sending…" = "Skickar…";
 "Sent by T3 Code" = "Skickat av T3 Code";
 "Server controls" = "Serverkontroller";
+"Server file" = "Fil på servern";
 "Server resources" = "Serverresurser";
 "Server settings" = "Serverinställningar";
 "Server time" = "Servertid";
@@ -1195,6 +1207,7 @@
 "Sort" = "Sortering";
 "Sort by" = "Sortera efter";
 "Source" = "Källa";
+"Square brackets" = "Hakparenteser";
 "Squash" = "Slå ihop incheckningar";
 "Squash and merge" = "Squasha och merga";
 "Stack" = "Stack";

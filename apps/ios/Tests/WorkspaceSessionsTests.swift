@@ -18,6 +18,24 @@ final class WorkspaceSessionsTests: XCTestCase {
                          isCloud: false, permissions: ["orchestration:read", "orchestration:operate"])
     }
 
+    func testParkedChatUsesLiveShellForRenamesAndApprovalWhileRunning() {
+        let parked = ThreadSummary(id: "thread", projectId: "project", title: "Original")
+        var live = parked
+        live.title = "Check patch"
+        live.isRunning = true
+        var shell = ShellSnapshot(threads: [live])
+        func destination() -> ChatDestination {
+            ChatDestination(machine: "Studio", sameMachine: true, thread: parked, shell: shell,
+                            connected: true, needsAccount: false)
+        }
+        XCTAssertEqual(destination().name, live.title)
+        XCTAssertEqual(destination().status, String(localized: "Working"))
+        shell.threads[0].needsAttention = true
+        XCTAssertEqual(destination().status, String(localized: "Needs attention"))
+        shell.isCached = true
+        XCTAssertEqual(destination().status, String(localized: "Offline"))
+    }
+
     func testPairRestoresOnTheOuterDisplayAndUnfoldsWithTheSameDraft() async throws {
         guard #available(iOS 26, *) else { throw XCTSkip("Inspector columns require iOS 26.") }
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
@@ -113,6 +131,9 @@ final class WorkspaceSessionsTests: XCTestCase {
         XCTAssertTrue(restored.visibleWorkspace === restored.besideMachine,
                       "Return to the last active machine when only one chat fits")
         XCTAssertEqual(restored.presentedViewController?.modalPresentationStyle, .overFullScreen)
+        XCTAssertTrue(restored.view.accessibilityElementsHidden)
+        let back = try XCTUnwrap(restored.switchButton(for: chat))
+        XCTAssertTrue(back.accessibilityLabel?.contains("Studio") == true)
         let observer = AppearanceObserver()
         observer.attach(to: chat)
         let hidden = expectation(description: "Return to the first conversation")
@@ -123,7 +144,12 @@ final class WorkspaceSessionsTests: XCTestCase {
         await display(window)
         pair.lastUsed = .main
         let button = try XCTUnwrap(restored.switchButton(for: main))
-        XCTAssertTrue(main.navigationItem.rightBarButtonItem === button)
+        XCTAssertFalse(restored.view.accessibilityElementsHidden)
+        let label = try XCTUnwrap(button.customView?.accessibilityLabel)
+        XCTAssertTrue(label.contains("Laptop"))
+        XCTAssertTrue(label.contains(thread.title))
+        XCTAssertTrue(label.contains(String(localized: "Offline")))
+        XCTAssertTrue(main.navigationItem.pinnedTrailingGroup?.barButtonItems.first === button)
         let menu = try XCTUnwrap(main.navigationItem.titleMenuProvider?([]))
         XCTAssertTrue(menu.children.contains { $0.title == String(localized: "Thread actions") })
         XCTAssertNil(restored.presentedViewController)
@@ -138,6 +164,7 @@ final class WorkspaceSessionsTests: XCTestCase {
         await fulfillment(of: [shown], timeout: 3)
         observer.onAppear = nil
         XCTAssertNotNil(chat.viewIfLoaded?.window)
+        XCTAssertTrue(restored.view.accessibilityElementsHidden)
 
         // Unfold before UIKit finishes dismissing the second chat. The same stack
         // must leave its presenter before it joins the split view.
@@ -156,9 +183,11 @@ final class WorkspaceSessionsTests: XCTestCase {
         observer.onAppear = nil
         XCTAssertNil(restored.presentedViewController)
         XCTAssertTrue(restored.isShowing(.inspector))
+        XCTAssertFalse(restored.view.accessibilityElementsHidden)
         XCTAssertTrue(restored.chat === main)
         XCTAssertTrue(restored.besideMachine?.chat === chat)
         XCTAssertNil(restored.switchButton(for: main))
+        XCTAssertNil(main.navigationItem.pinnedTrailingGroup)
         second.onActivate = { _, _ in XCTFail("Changing the visible list must keep the paired workspace active") }
         second.select(a.id, combined: false) { workspace in
             XCTAssertTrue(workspace === restored)
@@ -180,6 +209,31 @@ final class WorkspaceSessionsTests: XCTestCase {
                        WorkspacePair(mainMachine: a.id, mainThread: thread.id, sideMachine: a.id, sideThread: local.id))
         restored.closeInspector()
         XCTAssertNil(WorkspacePair.load(from: defaults))
+
+        // Cold launch on the primary chat adds Back beside the clock. Checking
+        // the navigation item alone misses a switch that UIKit put in More.
+        restored.willMove(toParent: nil)
+        restored.view.removeFromSuperview()
+        restored.removeFromParent()
+        second.stop()
+        WorkspacePair.save(pair, in: defaults)
+        let third = WorkspaceSessions(defaults: defaults)
+        defer { third.stop() }
+        let cover = try await mount(third, compact: true)
+        XCTAssertTrue(cover.visibleWorkspace === cover)
+        XCTAssertFalse(cover.view.accessibilityElementsHidden)
+        let primary = try XCTUnwrap(cover.chat)
+        let next = try XCTUnwrap(cover.besideMachine?.chat)
+        let item = try XCTUnwrap(primary.navigationItem.pinnedTrailingGroup?.barButtonItems.first)
+        let control = try XCTUnwrap(item.customView as? UIButton)
+        XCTAssertTrue(control.accessibilityLabel?.contains("Laptop") == true)
+        let center = control.convert(CGPoint(x: control.bounds.midX, y: control.bounds.midY), to: window)
+        let hit = try XCTUnwrap(window.hitTest(center, with: nil))
+        XCTAssertTrue(hit.isDescendant(of: control))
+        let opened = AppearanceObserver()
+        opened.attach(to: next)
+        await opened.waitForAppearance(in: self) { control.sendActions(for: .touchUpInside) }
+        XCTAssertTrue(cover.visibleWorkspace === cover.besideMachine)
     }
 
     func testExplicitNavigationAndDisablingEitherMachineCancelPendingPair() throws {

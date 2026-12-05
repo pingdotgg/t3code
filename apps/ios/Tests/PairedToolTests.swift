@@ -4,18 +4,18 @@ import XCTest
 
 @MainActor
 final class PairedToolTests: XCTestCase {
-    func testReturningToThePairReleasesTheToolStackForReuse() throws {
+    func testReturningToThePairReleasesTheToolStackForReuse() async throws {
         let environment = SavedEnvironment(id: UUID().uuidString, name: "Laptop",
             baseURL: try XCTUnwrap(URL(string: "https://example.invalid")), isCloud: false, permissions: [])
         let workspace = WorkspaceController(environment: environment)
         defer { workspace.stop() }
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)
-        let original = UIViewController()
+        let original = AppearanceObserver()
         let otherColumn = WorkspaceColumn(rootViewController: original)
         window.rootViewController = otherColumn
-        window.isHidden = false
         defer { window.isHidden = true }
+        await original.waitForAppearance(in: self) { window.isHidden = false }
 
         let tools = ThreadTools(workspace: workspace)
         let context = ThreadTools.Context(thread: "thread", directory: "/project")
@@ -47,8 +47,10 @@ final class PairedToolTests: XCTestCase {
         XCTAssertNotNil(diff.viewIfLoaded?.window)
         page.close()
         XCTAssertTrue(otherColumn.isNavigationBarHidden)
-        otherColumn.setViewControllers([original], animated: false)
-        XCTAssertFalse(otherColumn.isNavigationBarHidden)
-        XCTAssertNil(tools.parent)
+        await original.waitForAppearance(in: self) {
+            otherColumn.setViewControllers([original], animated: false)
+            XCTAssertFalse(otherColumn.isNavigationBarHidden)
+            XCTAssertNil(tools.parent)
+        }
     }
 }

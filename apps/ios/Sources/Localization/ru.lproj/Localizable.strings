@@ -118,6 +118,7 @@
 "Append" = "Добавить в конец";
 "Append to draft" = "Дополнить черновик";
 "Append to the existing draft?" = "Добавить в конец текущего черновика?";
+"Apply" = "Применить";
 "Approval closed" = "Запрос на одобрение закрыт";
 "Approval from %@" = "Подтверждение от %@";
 "Approval request" = "Запрос на одобрение";
@@ -152,6 +153,7 @@
 "Background work" = "Фоновая работа";
 "Background work · %lld" = "Фоновые задачи · %lld";
 "Base branch" = "Базовая ветка";
+"Braces" = "Фигурные скобки";
 "Branch" = "Ветка";
 "Branch and worktree actions" = "Действия с веткой и рабочим деревом";
 "Branch changes" = "Изменения ветки";
@@ -220,6 +222,7 @@
 "Choose files totaling less than 100 MB." = "Выберите файлы общим размером менее 100 МБ.";
 "Choose up to 20 files." = "Выберите до 20 файлов.";
 "Choose up to four shortcuts. Drag to reorder." = "Выберите до четырёх команд. Перетаскивайте их, чтобы изменить порядок.";
+"Choose what to keep for each change. Apply updates only your draft." = "Для каждого изменения выберите, что оставить. Кнопка «Применить» обновит только черновик.";
 "Claude config folder" = "Папка конфигурации Claude";
 "Clear" = "Очистить";
 "Clear all previews" = "Удалить все превью";
@@ -597,6 +600,7 @@
 "Include projects" = "Включить проекты";
 "Include server resources" = "Включить сведения о ресурсах сервера";
 "Included automatically" = "Добавлено автоматически";
+"Indent" = "Увеличить отступ";
 "Initialize Git here?" = "Инициализировать Git здесь?";
 "Initialize Git repository" = "Инициализировать репозиторий Git";
 "Initializing…" = "Инициализация…";
@@ -619,7 +623,9 @@
 "Its agents will stop. You cannot resume this run." = "Его агенты остановятся, и запуск нельзя будет возобновить.";
 "Jump to change" = "Перейти к изменению";
 "Jump to latest message" = "К последнему сообщению";
+"Keep both, draft first" = "Оставить обе версии, сначала черновик";
 "Keep cloning" = "Продолжить клонирование";
+"Keep draft" = "Оставить черновик";
 "Keep Editing" = "Продолжить редактирование";
 "Keep editing" = "Продолжить редактирование";
 "Keep it here" = "Оставить здесь";
@@ -769,8 +775,10 @@
 "No changes to show" = "Нет изменений";
 "No deliveries yet." = "Доставок пока нет.";
 "No devices are open in this thread." = "В этом треде нет открытых устройств.";
+"No final newline" = "Нет переноса строки в конце";
 "No groups" = "Без группировки";
 "No limit" = "Без ограничений";
+"No lines" = "Нет строк";
 "No linked machines. Link one on desktop or web." = "У этой машины нет привязанных машин. Привяжите машину в Настройках на компьютере или в веб-версии.";
 "No linked servers" = "Нет привязанных серверов";
 "No longer available" = "Больше недоступно";
@@ -862,6 +870,7 @@
 "Pairing link or server URL" = "Ссылка для сопряжения или URL сервера";
 "Parent folder" = "Родительская папка";
 "Parent run" = "Родительский запуск";
+"Parentheses" = "Круглые скобки";
 "Partial file. Open the full file from the menu." = "Показана часть файла. Откройте весь файл через меню.";
 "Passing" = "Пройдены";
 "Paste" = "Вставить";
@@ -968,6 +977,7 @@
 "Replace guest link" = "Заменить гостевую ссылку";
 "Replace guest link?" = "Заменить гостевую ссылку?";
 "Replace the webhook?" = "Заменить вебхук?";
+"Replace with server version" = "Заменить версией с сервера";
 "Reply" = "Ответить";
 "Reply to customer" = "Ответить клиенту";
 "Report preview" = "Предпросмотр отчёта";
@@ -1070,6 +1080,7 @@
 "Save current view…" = "Сохранить текущее представление…";
 "Save draft" = "Сохранить черновик";
 "Save files from %@?" = "Сохранить файлы с сервера %@?";
+"Save not confirmed. Tap Save to check the file and try again." = "Не удалось подтвердить сохранение. Нажмите «Сохранить», чтобы проверить файл и повторить попытку.";
 "Save or share" = "Сохранить или поделиться";
 "Save original HTML to Files" = "Сохранить исходный HTML в «Файлы»";
 "Save plan to workspace" = "Сохранить план в рабочую область";
@@ -1118,6 +1129,7 @@
 "Sending…" = "Отправка…";
 "Sent by T3 Code" = "Отправлено T3 Code";
 "Server controls" = "Управление сервером";
+"Server file" = "Файл на сервере";
 "Server resources" = "Ресурсы сервера";
 "Server settings" = "Настройки сервера";
 "Server time" = "Время сервера";
@@ -1195,6 +1207,7 @@
 "Sort" = "Сортировка";
 "Sort by" = "Сортировать по";
 "Source" = "Источник";
+"Square brackets" = "Квадратные скобки";
 "Squash" = "Объединить коммиты";
 "Squash and merge" = "Squash и слияние";
 "Stack" = "Стек";

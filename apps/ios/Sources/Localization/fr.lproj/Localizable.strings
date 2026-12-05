@@ -118,6 +118,7 @@
 "Append" = "Ajouter à la fin";
 "Append to draft" = "Ajouter à la fin du brouillon";
 "Append to the existing draft?" = "Ajouter à la fin du brouillon actuel ?";
+"Apply" = "Appliquer";
 "Approval closed" = "Approbation close";
 "Approval from %@" = "Approbation de %@";
 "Approval request" = "Demande d’approbation";
@@ -152,6 +153,7 @@
 "Background work" = "Travail en arrière-plan";
 "Background work · %lld" = "Tâches en arrière-plan · %lld";
 "Base branch" = "Branche de base";
+"Braces" = "Accolades";
 "Branch" = "Branche";
 "Branch and worktree actions" = "Actions de branche et d’arbre de travail";
 "Branch changes" = "Modifications de la branche";
@@ -220,6 +222,7 @@
 "Choose files totaling less than 100 MB." = "Choisissez des fichiers de moins de 100 Mo au total.";
 "Choose up to 20 files." = "Choisissez jusqu’à 20 fichiers.";
 "Choose up to four shortcuts. Drag to reorder." = "Choisissez jusqu’à quatre raccourcis. Faites-les glisser pour changer leur ordre.";
+"Choose what to keep for each change. Apply updates only your draft." = "Pour chaque modification, choisissez ce que vous voulez garder. « Appliquer » modifie uniquement votre brouillon.";
 "Claude config folder" = "Dossier de configuration de Claude";
 "Clear" = "Effacer";
 "Clear all previews" = "Effacer tous les aperçus";
@@ -597,6 +600,7 @@
 "Include projects" = "Inclure les projets";
 "Include server resources" = "Inclure les ressources du serveur";
 "Included automatically" = "Inclus automatiquement";
+"Indent" = "Indenter";
 "Initialize Git here?" = "Initialiser Git ici ?";
 "Initialize Git repository" = "Initialiser le dépôt Git";
 "Initializing…" = "Initialisation…";
@@ -619,7 +623,9 @@
 "Its agents will stop. You cannot resume this run." = "Ses agents s’arrêtent et l’exécution ne pourra pas être reprise.";
 "Jump to change" = "Aller à la modification";
 "Jump to latest message" = "Aller au dernier message";
+"Keep both, draft first" = "Garder les deux, brouillon en premier";
 "Keep cloning" = "Poursuivre le clonage";
+"Keep draft" = "Garder le brouillon";
 "Keep Editing" = "Continuer la modification";
 "Keep editing" = "Continuer la modification";
 "Keep it here" = "Le garder ici";
@@ -769,8 +775,10 @@
 "No changes to show" = "Aucune modification";
 "No deliveries yet." = "Aucun envoi pour le moment.";
 "No devices are open in this thread." = "Aucun appareil n’est ouvert dans ce fil.";
+"No final newline" = "Pas de saut de ligne final";
 "No groups" = "Sans regroupement";
 "No limit" = "Sans limite";
+"No lines" = "Aucune ligne";
 "No linked machines. Link one on desktop or web." = "Cette machine n’a aucune machine associée. Associez-en une dans les Paramètres de l’app de bureau ou du web.";
 "No linked servers" = "Aucun serveur associé";
 "No longer available" = "Plus disponible";
@@ -862,6 +870,7 @@
 "Pairing link or server URL" = "Lien d’appairage ou URL du serveur";
 "Parent folder" = "Dossier parent";
 "Parent run" = "Exécution parente";
+"Parentheses" = "Parenthèses";
 "Partial file. Open the full file from the menu." = "Fichier partiel. Ouvrez le fichier complet depuis le menu.";
 "Passing" = "Réussies";
 "Paste" = "Coller";
@@ -968,6 +977,7 @@
 "Replace guest link" = "Remplacer le lien invité";
 "Replace guest link?" = "Remplacer le lien invité ?";
 "Replace the webhook?" = "Remplacer le webhook ?";
+"Replace with server version" = "Remplacer par la version du serveur";
 "Reply" = "Répondre";
 "Reply to customer" = "Répondre au client";
 "Report preview" = "Aperçu du rapport";
@@ -1070,6 +1080,7 @@
 "Save current view…" = "Enregistrer la vue actuelle…";
 "Save draft" = "Enregistrer le brouillon";
 "Save files from %@?" = "Enregistrer les fichiers de %@ ?";
+"Save not confirmed. Tap Save to check the file and try again." = "L’enregistrement n’a pas été confirmé. Touchez « Enregistrer » pour vérifier le fichier et réessayer.";
 "Save or share" = "Enregistrer ou partager";
 "Save original HTML to Files" = "Enregistrer le HTML d’origine dans Fichiers";
 "Save plan to workspace" = "Enregistrer le plan dans l’espace de travail";
@@ -1118,6 +1129,7 @@
 "Sending…" = "Envoi…";
 "Sent by T3 Code" = "Envoyé par T3 Code";
 "Server controls" = "Commandes du serveur";
+"Server file" = "Fichier sur le serveur";
 "Server resources" = "Ressources du serveur";
 "Server settings" = "Paramètres du serveur";
 "Server time" = "Heure du serveur";
@@ -1195,6 +1207,7 @@
 "Sort" = "Tri";
 "Sort by" = "Trier par";
 "Source" = "Source";
+"Square brackets" = "Crochets";
 "Squash" = "Regrouper les commits";
 "Squash and merge" = "Squash and merge";
 "Stack" = "Pile";

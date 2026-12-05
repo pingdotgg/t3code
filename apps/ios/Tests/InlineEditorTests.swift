@@ -6,45 +6,63 @@ import XCTest
 final class InlineEditorTests: XCTestCase {
     @MainActor
     func testOfflineResumeOpensTheLocalCopyInTheFilePaneAndBackKeepsIt() async throws {
+        try await checkOfflineResume(writable: false)
+        try await checkOfflineResume(writable: true)
+    }
+
+    @MainActor
+    private func checkOfflineResume(writable: Bool) async throws {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let environment = SavedEnvironment(id: UUID().uuidString, name: "Laptop",
-            baseURL: try XCTUnwrap(URL(string: "https://example.invalid")), isCloud: false, permissions: ["filesystem:read"])
+            baseURL: try XCTUnwrap(URL(string: "https://example.invalid")), isCloud: false,
+            permissions: writable ? ["filesystem:read", "filesystem:write"] : ["filesystem:read"])
         let rpc = RPCClient(environmentID: environment.id)
         await rpc.close()
         let files = WorkspaceFiles(rpc: rpc, environment: environment, cwd: "/project")
         let key = FileEdits.Key(environment: environment.id, cwd: files.cwd, path: "main.swift")
         try await FileEdits.shared.save(.init(original: "old", text: "unsent"), for: key)
         let file = SourceFileViewController(files: files, path: "main.swift", line: nil, resumeEdit: true)
-        let opened = expectation(forNotification: FileRecoveryButton.editorChanged, object: file)
         let window = UIWindow(windowScene: scene)
-        let navigation = WorkspaceColumn(rootViewController: UIViewController())
+        let root = AppearanceObserver()
+        let navigation = WorkspaceColumn(rootViewController: root)
         window.rootViewController = navigation
-        window.isHidden = false
         defer { window.isHidden = true }
+        await root.waitForAppearance(in: self) { window.isHidden = false }
+        let opened = expectation(forNotification: FileRecoveryButton.editorChanged, object: file)
         navigation.pushViewController(file, animated: false)
         await fulfillment(of: [opened], timeout: 3)
         XCTAssertNil(navigation.presentedViewController)
         XCTAssertEqual(file.editingFilePath, "main.swift")
         let text = try XCTUnwrap(file.view.subviews.compactMap { $0 as? InlineSourceTextView }.first)
         XCTAssertEqual(text.text, "unsent")
-        XCTAssertFalse(text.isEditable)
-        navigation.popViewController(animated: false)
+        XCTAssertEqual(text.isEditable, writable)
+        if writable {
+            text.selectedRange = NSRange(location: 0, length: 6)
+            // The server may have changed since the original was read.
+            text.insertText("old")
+            XCTAssertEqual(text.text, "old")
+        }
+        await root.waitForAppearance(in: self) { navigation.popViewController(animated: false) }
+        await file.writing?.value
         let retained = try await FileEdits.shared.read(key)
         try await FileEdits.shared.remove(environment: environment.id)
-        XCTAssertEqual(retained?.text, "unsent")
+        XCTAssertEqual(retained?.text, writable ? "old" : "unsent")
+        XCTAssertTrue(retained?.matches("old") == true)
     }
 
     func testConditionalWriteUsesExactOriginalBytesAndRefusesStalePreflight() throws {
         let original = try WorkspaceDocument(["contents": "café", "truncated": false])
         let draft = FileEdits.Draft(original: original.text, text: "new contents")
-        let payload = try original.writePayload(draft: draft, cwd: "/project", path: "main.swift", latest: original)
+        guard case .write(let payload) = original.save(draft, cwd: "/project", path: "main.swift") else {
+            return XCTFail("Unchanged original should allow the write")
+        }
         XCTAssertEqual(payload["contents"], "new contents")
         XCTAssertEqual(payload["expectedContentSha256"],
                        "850f7dc43910ff890f8879c0ed26fe697c93a067ad93a7d50f466a7028a9bf4e")
 
         let changed = try WorkspaceDocument(["contents": "cafe\u{301}", "truncated": false])
-        XCTAssertThrowsError(try original.writePayload(draft: draft, cwd: "/project", path: "main.swift", latest: changed)) {
-            XCTAssertTrue(FileEditConflict.matches($0))
+        guard case .review = changed.save(draft, cwd: "/project", path: "main.swift") else {
+            return XCTFail("A normalized spelling is still a different file")
         }
         XCTAssertTrue(FileEditConflict.matches(RPCError("changed", detail: [
             "_tag": "ProjectWriteFileError", "failure": "content_changed"
@@ -52,28 +70,26 @@ final class InlineEditorTests: XCTestCase {
         XCTAssertFalse(FileEditConflict.matches(RPCError("offline")))
     }
 
-    func testComparisonKeepsBothSidesAndOmitsDistantUnchangedLines() {
-        let middle = (1...100).map(String.init).joined(separator: "\n")
-        let server = "café\nserver\n" + middle + "\nlast\n"
-        let draft = "cafe\u{301}\ndraft\n" + middle + "\nlast"
-        let patch = FileComparison.patch(path: "main.swift", server: server, draft: draft)
-        XCTAssertEqual(patch.lines.filter { $0.kind == .header }.count, 2)
-        XCTAssertFalse(patch.lines.contains { $0.text == "50" })
-        XCTAssertEqual(patch.lines.filter { $0.kind == .deletion }.map(\.text), ["café", "server", ""])
-        XCTAssertEqual(patch.lines.filter { $0.kind == .addition }.map(\.text), ["cafe\u{301}", "draft"])
-        XCTAssertEqual(patch.lines.last?.number, 104)
-    }
-
-    func testReviewKeepsTheDraftAndOnlyAcceptsTheReviewedServerVersion() throws {
-        let reviewed = try WorkspaceDocument(["contents": "server", "truncated": false])
-        let newer = try WorkspaceDocument(["contents": "later edit", "truncated": false])
-        let draft = FileEdits.Draft(original: "old", text: "my edits")
-        let updated = try XCTUnwrap(FileComparison.keep(draft, against: reviewed))
-        XCTAssertEqual(updated.text, draft.text)
-        XCTAssertTrue(updated.matches(reviewed.text))
-        XCTAssertThrowsError(try reviewed.writePayload(draft: updated, cwd: "/", path: "a", latest: newer))
-        let partial = try WorkspaceDocument(["contents": "part", "truncated": true])
-        XCTAssertNil(FileComparison.keep(draft, against: partial))
+    func testLostReplyAndRelaunchRecognizeOnlyAnExactCompleteCopy() throws {
+        let draft = FileEdits.Draft(original: "before", text: "café\r\n")
+        let saved = try WorkspaceDocument(["contents": .string(draft.text), "truncated": false])
+        let recovered = try JSONDecoder().decode(FileEdits.Draft.self, from: JSONEncoder().encode(draft))
+        XCTAssertTrue(saved.contains(recovered))
+        guard case .current = saved.save(recovered, cwd: "/", path: "a") else {
+            return XCTFail("A lost acknowledgement must not prompt a merge or repeat the write")
+        }
+        for value: JSON in [
+            ["contents": .string(draft.text), "truncated": true],
+            ["contents": "café\n", "truncated": false],
+            ["contents": "cafe\u{301}\r\n", "truncated": false],
+            ["contents": "before", "truncated": false, "readOnly": true],
+        ] {
+            let latest = try WorkspaceDocument(value)
+            XCTAssertFalse(latest.contains(recovered))
+            guard case .review = latest.save(recovered, cwd: "/", path: "a") else {
+                return XCTFail("Preserve the local draft and the server file")
+            }
+        }
     }
 
     @MainActor

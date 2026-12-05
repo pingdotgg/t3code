@@ -189,7 +189,8 @@ extension ChatController {
                 sheet.addAction(action)
             }
             sheet.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
-            sheet.popoverPresentationController?.sourceItem = navigationItem.rightBarButtonItem
+            sheet.popoverPresentationController?.sourceItem = navigationItem.pinnedTrailingGroup?.barButtonItems.first
+                ?? navigationItem.rightBarButtonItem
             present(sheet, animated: true)
         }
     }

@@ -230,23 +230,27 @@ final class ChatController: UIViewController {
     }
 
     private func updateBarButtons() {
-        // The cover shares this row with the clock. Keep the switch in the same
-        // place in both chats and leave room for the title and its actions.
         let swap = workspace?.switchButton(for: self)
-        let trailing: UIBarButtonItem
-        if #available(iOS 26, *), let swap { trailing = swap }
-        else { trailing = actionButton }
-        let showTools = showsToolsButton
-        if navigationItem.rightBarButtonItem !== trailing || navigationItem.rightBarButtonItems?.count != (showTools ? 2 : 1) {
-            navigationItem.rightBarButtonItems = showTools ? [trailing, toolsButton] : [trailing]
-        }
-        let showCompose = canWrite && thread != nil && splitViewController?.isCollapsed == false
-            && (view.bounds.width >= 500 || workspace?.hasHinge == true)
-        let mainRoot = workspace?.isMainRoot(self) == true
-        let closeVisit = mainRoot ? workspace?.detailReturnButton : nil
         let leading: UIBarButtonItem?
-        if let swap { leading = trailing === swap ? nil : swap }
-        else { leading = workspace?.sideChat === self ? sideClose : closeVisit ?? (showCompose ? composeButton : nil) }
+        let closeVisit = workspace?.isMainRoot(self) == true ? workspace?.detailReturnButton : nil
+        if #available(iOS 26, *), let swap {
+            // The cover shares this row with the clock. UIKit can move even a
+            // single unpinned switch into More when the primary chat has Back.
+            if navigationItem.pinnedTrailingGroup?.barButtonItems.first !== swap {
+                navigationItem.rightBarButtonItems = nil
+                navigationItem.pinnedTrailingGroup = UIBarButtonItemGroup(barButtonItems: [swap], representativeItem: nil)
+            }
+            leading = nil
+        } else {
+            if navigationItem.pinnedTrailingGroup != nil { navigationItem.pinnedTrailingGroup = nil }
+            let showTools = showsToolsButton
+            if navigationItem.rightBarButtonItem !== actionButton || navigationItem.rightBarButtonItems?.count != (showTools ? 2 : 1) {
+                navigationItem.rightBarButtonItems = showTools ? [actionButton, toolsButton] : [actionButton]
+            }
+            let showCompose = canWrite && thread != nil && splitViewController?.isCollapsed == false
+                && (view.bounds.width >= 500 || workspace?.hasHinge == true)
+            leading = swap ?? (workspace?.sideChat === self ? sideClose : closeVisit ?? (showCompose ? composeButton : nil))
+        }
         if navigationItem.leftBarButtonItem !== leading {
             navigationItem.leftItemsSupplementBackButton = closeVisit == nil
             navigationItem.leftBarButtonItem = leading
@@ -598,6 +602,7 @@ final class ChatController: UIViewController {
     }
 
     func updateHeading() {
+        workspace?.updatePairIndicators()
         let title = thread?.title ?? String(localized: "New thread")
         let branch = thread?.branch.map { " · " + $0 } ?? ""
         let machines = workspace?.sessions?.machines.map(\.environment) ?? []

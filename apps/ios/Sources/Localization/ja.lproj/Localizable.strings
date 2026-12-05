@@ -118,6 +118,7 @@
 "Append" = "末尾に追加";
 "Append to draft" = "下書きに追記";
 "Append to the existing draft?" = "既存の下書きの末尾に追加しますか？";
+"Apply" = "適用";
 "Approval closed" = "承認受付終了";
 "Approval from %@" = "%@ からの承認";
 "Approval request" = "承認リクエスト";
@@ -152,6 +153,7 @@
 "Background work" = "バックグラウンドの作業";
 "Background work · %lld" = "バックグラウンド処理 · %lld";
 "Base branch" = "ベースブランチ";
+"Braces" = "波かっこ";
 "Branch" = "ブランチ";
 "Branch and worktree actions" = "ブランチとワークツリーの操作";
 "Branch changes" = "ブランチの変更";
@@ -220,6 +222,7 @@
 "Choose files totaling less than 100 MB." = "ファイルの合計を100 MB未満にしてください。";
 "Choose up to 20 files." = "ファイルは20個まで選択できます。";
 "Choose up to four shortcuts. Drag to reorder." = "ショートカットを最大4つ選択できます。ドラッグして並べ替えられます。";
+"Choose what to keep for each change. Apply updates only your draft." = "変更ごとに残す内容を選んでください。「適用」で更新されるのは下書きだけです。";
 "Claude config folder" = "Claude の設定フォルダー";
 "Clear" = "クリア";
 "Clear all previews" = "すべてのプレビューを削除";
@@ -597,6 +600,7 @@
 "Include projects" = "含めるプロジェクト";
 "Include server resources" = "サーバーのリソース情報を含める";
 "Included automatically" = "自動で追加済み";
+"Indent" = "インデント";
 "Initialize Git here?" = "ここで Git を初期化しますか？";
 "Initialize Git repository" = "Git リポジトリを初期化";
 "Initializing…" = "初期化しています…";
@@ -619,7 +623,9 @@
 "Its agents will stop. You cannot resume this run." = "エージェントは停止し、この実行は再開できなくなります。";
 "Jump to change" = "変更箇所へ移動";
 "Jump to latest message" = "最新のメッセージへ";
+"Keep both, draft first" = "両方を残す（下書きが先）";
 "Keep cloning" = "クローンを続ける";
+"Keep draft" = "下書きを残す";
 "Keep Editing" = "編集を続ける";
 "Keep editing" = "編集を続ける";
 "Keep it here" = "ここに残す";
@@ -769,8 +775,10 @@
 "No changes to show" = "変更なし";
 "No deliveries yet." = "配信履歴はまだありません。";
 "No devices are open in this thread." = "このスレッドで開いているデバイスはありません。";
+"No final newline" = "末尾に改行なし";
 "No groups" = "グループなし";
 "No limit" = "無制限";
+"No lines" = "行なし";
 "No linked machines. Link one on desktop or web." = "このマシンにはリンクされたマシンがありません。デスクトップまたは Web の設定でリンクしてください。";
 "No linked servers" = "リンクされたサーバーがありません";
 "No longer available" = "利用できなくなりました";
@@ -862,6 +870,7 @@
 "Pairing link or server URL" = "ペアリングリンクまたはサーバー URL";
 "Parent folder" = "親フォルダー";
 "Parent run" = "親の実行";
+"Parentheses" = "丸かっこ";
 "Partial file. Open the full file from the menu." = "ファイルの一部を表示しています。メニューからファイル全体を開けます。";
 "Passing" = "成功";
 "Paste" = "貼り付け";
@@ -968,6 +977,7 @@
 "Replace guest link" = "ゲストリンクを置換";
 "Replace guest link?" = "ゲストリンクを置き換えますか？";
 "Replace the webhook?" = "Webhook を置き換えますか？";
+"Replace with server version" = "サーバーの内容に置き換える";
 "Reply" = "返信";
 "Reply to customer" = "顧客に返信";
 "Report preview" = "レポートのプレビュー";
@@ -1070,6 +1080,7 @@
 "Save current view…" = "現在のビューを保存…";
 "Save draft" = "下書きを保存";
 "Save files from %@?" = "%@ からのファイルを保存しますか？";
+"Save not confirmed. Tap Save to check the file and try again." = "保存を確認できませんでした。「保存」をタップすると、ファイルを確認してから再度保存を試みます。";
 "Save or share" = "保存または共有";
 "Save original HTML to Files" = "元の HTML を「ファイル」に保存";
 "Save plan to workspace" = "プランをワークスペースに保存";
@@ -1118,6 +1129,7 @@
 "Sending…" = "送信しています…";
 "Sent by T3 Code" = "T3 Code から送信";
 "Server controls" = "サーバー操作";
+"Server file" = "サーバー上のファイル";
 "Server resources" = "サーバーのリソース";
 "Server settings" = "サーバー設定";
 "Server time" = "サーバー時刻";
@@ -1195,6 +1207,7 @@
 "Sort" = "並べ替え";
 "Sort by" = "並べ替え";
 "Source" = "ソース";
+"Square brackets" = "角かっこ";
 "Squash" = "コミットをまとめる";
 "Squash and merge" = "スカッシュしてマージ";
 "Stack" = "スタック";

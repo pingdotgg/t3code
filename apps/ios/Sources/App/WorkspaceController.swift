@@ -57,6 +57,7 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
     private var inspector: WorkspaceColumn? {
         willSet {
             if newValue !== inspector {
+                if inspector?.modalPresentationStyle == .overFullScreen { viewIfLoaded?.accessibilityElementsHidden = false }
                 pairedTool?.close()
                 (inspector?.viewControllers.first as? MachinePane)?.detach()
                 foldedChat = nil
@@ -119,12 +120,14 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
 
     // The other stack stays alive while the outer display shows one chat.
     private var foldedChat: WorkspaceColumn? {
-        didSet { chat?.viewIfLoaded?.setNeedsLayout() }
+        didSet {
+            chat?.viewIfLoaded?.setNeedsLayout()
+            updatePairIndicators()
+        }
     }
-    private lazy var secondChatButton = UIBarButtonItem(primaryAction: UIAction(
-        title: String(localized: "Show second chat"), image: UIImage(systemName: "arrow.left.arrow.right")
-    ) { [weak self] _ in self?.showFoldedChat() })
-    var foldedChatButton: UIBarButtonItem? { foldedChat == nil ? nil : secondChatButton }
+    private lazy var secondChatButton = ChatSwitch { [weak self] in self?.showFoldedChat() }
+    private lazy var returnButton = ChatSwitch { [weak self] in self?.returnFromSecondChat() }
+    var foldedChatButton: UIBarButtonItem? { foldedChat == nil ? nil : secondChatButton.item }
 
     func showFoldedChat() {
         guard let foldedChat, presentedViewController == nil else { return }
@@ -148,14 +151,37 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
         if !canShowBesideChat, presentedViewController === inspector { returnFromSecondChat() }
     }
 
-    private lazy var returnButton = UIBarButtonItem(primaryAction: UIAction(
-        title: String(localized: "Return to first chat"), image: UIImage(systemName: "arrow.left.arrow.right")
-    ) { [weak self] _ in self?.returnFromSecondChat() })
-
     func switchButton(for page: ChatController) -> UIBarButtonItem? {
         let root = pairedRoot
         guard root.hasChatPair, !root.canShowBesideChat else { return nil }
-        return root.chat === page ? root.foldedChatButton : root.returnButton
+        return root.chat === page ? root.foldedChatButton : root.returnButton.item
+    }
+
+    private func destination(_ pane: WorkspacePair.Pane) -> ChatDestination {
+        let owner = pane == .main ? self : besideMachine ?? self
+        let page = pane == .main ? chat : sideChat ?? owner.chat
+        let name = MachineInbox.name(owner.environment, among: sessions?.machines.map(\.environment) ?? [])
+        return ChatDestination(machine: name, sameMachine: besideMachine == nil, thread: page?.thread,
+                               shell: owner.snapshot, connected: owner.connected,
+                               needsAccount: owner.environment.isCloud && owner.needsAccount)
+    }
+
+    func updatePairIndicators() {
+        let root = pairedRoot
+        guard root.hasChatPair else { return }
+        if !root.canShowBesideChat {
+            root.secondChatButton.show(root.destination(.second))
+            root.returnButton.show(root.destination(.main))
+        }
+        root.pairedTool?.tools.updateReturnButton()
+    }
+
+    func toolDestination(for source: ChatController) -> ChatDestination? {
+        let root = pairedRoot
+        guard root.hasChatPair else { return nil }
+        // On the cover, Close returns to the source. Inside, it reveals the other chat.
+        if !root.canShowBesideChat { return root.destination(root.chat === source ? .main : .second) }
+        return root.destination(root.chat === source ? .second : .main)
     }
 
     func closePairAction() -> UIAction? {
@@ -264,6 +290,12 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
 
     func start() {
         if !stopped && tasks.isEmpty { subscribe() }
+    }
+
+    override func viewWillTransition(to size: CGSize, with coordinator: UIViewControllerTransitionCoordinator) {
+        // A display change can interrupt the keyboard before the next draft flush.
+        ComposerDrafts.persist()
+        super.viewWillTransition(to: size, with: coordinator)
     }
 
     override func viewWillLayoutSubviews() {
@@ -650,6 +682,7 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
         guard sideChat === controller || (chat === controller && selectedChat !== controller) else { return }
         if let current = project(controller.project.id) { controller.updateProject(current) }
         controller.setConnectionMessage(connectionMessage)
+        updatePairIndicators()
         guard chat === controller else { sessions?.pairChanged(); return }
         selectedChat = controller
         closeInspector()
@@ -779,6 +812,7 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
             foldedChat = nil
             returnSwipe.view?.removeGestureRecognizer(returnSwipe)
             nav.viewIfLoaded?.accessibilityViewIsModal = false
+            view.accessibilityElementsHidden = false
             if viewController(for: .inspector) !== nav || !isShowing(.inspector) {
                 updateSidebar()
                 if viewController(for: .inspector) !== nav { setViewController(nav, for: .inspector) }
@@ -800,9 +834,22 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
             nav.presentationController?.delegate = self
             present(nav, animated: animated) { [weak self, weak nav] in
                 guard let self, let nav, self.inspector === nav else { return }
+                if self.hasChatPair {
+                    let dismissal = SheetDismissal()
+                    dismissal.onDismiss = { [weak self] in
+                        guard let self else { return }
+                        if let next = self.inspector, self.presentedViewController === next,
+                           next.isBeingPresented || next.viewIfLoaded?.window != nil { return }
+                        self.viewIfLoaded?.accessibilityElementsHidden = false
+                    }
+                    nav.view.addSubview(dismissal)
+                }
                 if self.canShowBesideChat { self.adaptInspector() }
                 else if self.foldedChat === nav { self.park(nav) }
             }
+            // UIKit exposes the cover before the presentation completion runs.
+            // Hide the split as soon as UIKit accepts the presentation.
+            if hasChatPair, presentedViewController === nav { view.accessibilityElementsHidden = true }
         }
     }
 
@@ -891,6 +938,7 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
                         }) { self.pendingPin = nil }
                         linkReview?.update(projects: projects, threads: value.threads, catalog: catalog)
                         sidebar.display(value)
+                        updatePairIndicators()
                         sessions?.changed(self)
                         let writable = canWrite && !value.isCached
                         if sidebar.canWrite != writable { sidebar.canWrite = writable }
@@ -955,6 +1003,7 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
 
     private func updateStatus() {
         updateWorkspaceButtons()
+        updatePairIndicators()
         for page in openChats { page.threadTools?.updateButtons() }
         sidebar.statusMessage = transportError ?? shellError ?? catalogError ?? cachedMessage
         sessions?.changed(self, status: true)

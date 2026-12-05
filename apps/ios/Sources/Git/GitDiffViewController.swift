@@ -315,7 +315,8 @@ final class GitDiffViewController: UITableViewController {
     }
 }
 
-private final class GitLineCell: UITableViewCell {
+final class GitLineCell: UITableViewCell {
+    nonisolated static let previewLimit = 2_048
     private let gutter = UILabel()
     private let code = UILabel()
     private(set) var needsHighlight = false
@@ -362,7 +363,7 @@ private final class GitLineCell: UITableViewCell {
         let textColor: UIColor = line.number == nil ? .secondaryLabel : .label
         code.font = fonts.code
         needsHighlight = line.number != nil && !line.text.isEmpty
-        let preview = line.text.prefix(2_048)
+        let preview = line.text.prefix(Self.previewLimit)
         let tail = preview.endIndex == line.text.endIndex ? "" : " …"
         let source = preview.isEmpty ? " " : preview.replacingOccurrences(of: "\t", with: "    ") + tail
         code.attributedText = NSAttributedString(string: source, attributes: [

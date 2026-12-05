@@ -118,6 +118,7 @@
 "Append" = "끝에 추가";
 "Append to draft" = "초안 끝에 추가";
 "Append to the existing draft?" = "기존 초안 끝에 추가할까요?";
+"Apply" = "적용";
 "Approval closed" = "승인 종료";
 "Approval from %@" = "%@의 승인 요청";
 "Approval request" = "승인 요청";
@@ -152,6 +153,7 @@
 "Background work" = "백그라운드 작업";
 "Background work · %lld" = "백그라운드 작업 · %lld";
 "Base branch" = "기준 브랜치";
+"Braces" = "중괄호";
 "Branch" = "브랜치";
 "Branch and worktree actions" = "브랜치 및 작업 트리 작업";
 "Branch changes" = "브랜치 변경 사항";
@@ -220,6 +222,7 @@
 "Choose files totaling less than 100 MB." = "파일의 총 크기가 100MB 미만이어야 합니다.";
 "Choose up to 20 files." = "파일을 최대 20개까지 선택하세요.";
 "Choose up to four shortcuts. Drag to reorder." = "바로 가기를 최대 4개까지 선택하세요. 드래그하여 순서를 바꿀 수 있습니다.";
+"Choose what to keep for each change. Apply updates only your draft." = "변경 사항마다 유지할 내용을 선택하세요. ‘적용’을 탭하면 초안만 바뀝니다.";
 "Claude config folder" = "Claude 설정 폴더";
 "Clear" = "지우기";
 "Clear all previews" = "모든 미리 보기 삭제";
@@ -597,6 +600,7 @@
 "Include projects" = "포함할 프로젝트";
 "Include server resources" = "서버 리소스 정보 포함";
 "Included automatically" = "자동으로 포함됨";
+"Indent" = "들여쓰기";
 "Initialize Git here?" = "여기에서 Git을 초기화할까요?";
 "Initialize Git repository" = "Git 저장소 초기화";
 "Initializing…" = "초기화하는 중…";
@@ -619,7 +623,9 @@
 "Its agents will stop. You cannot resume this run." = "에이전트가 중지되며 이 실행은 재개할 수 없습니다.";
 "Jump to change" = "변경 사항으로 이동";
 "Jump to latest message" = "최근 메시지로 이동";
+"Keep both, draft first" = "둘 다 유지(초안 먼저)";
 "Keep cloning" = "복제 계속";
+"Keep draft" = "초안 유지";
 "Keep Editing" = "계속 편집";
 "Keep editing" = "계속 편집";
 "Keep it here" = "여기에 유지";
@@ -769,8 +775,10 @@
 "No changes to show" = "변경 사항 없음";
 "No deliveries yet." = "아직 전송 기록이 없습니다.";
 "No devices are open in this thread." = "이 스레드에 열려 있는 기기가 없습니다.";
+"No final newline" = "마지막 줄 바꿈 없음";
 "No groups" = "그룹 없음";
 "No limit" = "제한 없음";
+"No lines" = "줄 없음";
 "No linked machines. Link one on desktop or web." = "이 머신에는 연결된 머신이 없습니다. 데스크톱 또는 웹의 설정에서 연결하세요.";
 "No linked servers" = "연결된 서버가 없습니다";
 "No longer available" = "더 이상 사용할 수 없음";
@@ -862,6 +870,7 @@
 "Pairing link or server URL" = "페어링 링크 또는 서버 URL";
 "Parent folder" = "상위 폴더";
 "Parent run" = "상위 실행";
+"Parentheses" = "소괄호";
 "Partial file. Open the full file from the menu." = "파일의 일부입니다. 메뉴에서 전체 파일을 여세요.";
 "Passing" = "통과";
 "Paste" = "붙여넣기";
@@ -968,6 +977,7 @@
 "Replace guest link" = "게스트 링크 교체";
 "Replace guest link?" = "게스트 링크를 교체할까요?";
 "Replace the webhook?" = "웹훅을 교체할까요?";
+"Replace with server version" = "서버 버전으로 교체";
 "Reply" = "답글";
 "Reply to customer" = "고객에게 답변";
 "Report preview" = "보고서 미리보기";
@@ -1070,6 +1080,7 @@
 "Save current view…" = "현재 보기 저장…";
 "Save draft" = "초안 저장";
 "Save files from %@?" = "%@에서 받은 파일을 저장할까요?";
+"Save not confirmed. Tap Save to check the file and try again." = "저장 여부를 확인하지 못했습니다. ‘저장’을 탭해 파일을 확인하고 다시 시도하세요.";
 "Save or share" = "저장 또는 공유";
 "Save original HTML to Files" = "원본 HTML을 파일 앱에 저장";
 "Save plan to workspace" = "계획을 작업 영역에 저장";
@@ -1118,6 +1129,7 @@
 "Sending…" = "보내는 중…";
 "Sent by T3 Code" = "T3 Code에서 보냄";
 "Server controls" = "서버 제어";
+"Server file" = "서버 파일";
 "Server resources" = "서버 리소스";
 "Server settings" = "서버 설정";
 "Server time" = "서버 시간";
@@ -1195,6 +1207,7 @@
 "Sort" = "정렬 순서";
 "Sort by" = "정렬 기준";
 "Source" = "소스";
+"Square brackets" = "대괄호";
 "Squash" = "커밋 합치기";
 "Squash and merge" = "스쿼시 후 병합";
 "Stack" = "스택";

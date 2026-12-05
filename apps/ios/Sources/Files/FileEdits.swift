@@ -23,6 +23,7 @@ actor FileEdits {
     struct Draft: Codable, Sendable {
         let baseline: String
         var text: String
+        var position: SourcePosition?
         fileprivate var path: String?
 
         init(original: String, text: String) {
@@ -52,6 +53,7 @@ actor FileEdits {
     private let root: URL
     private var removed: [String: ContinuousClock.Instant] = [:]
     private var recent: [String: [Entry]] = [:]
+    private var prepared: Set<String> = []
 
     init(root: URL) { self.root = root }
 
@@ -109,17 +111,20 @@ actor FileEdits {
 
     func save(_ draft: Draft?, for key: Key) throws {
         guard !Task.isCancelled, let file = url(key) else { return }
-        guard var draft, !draft.matches(draft.text) else {
+        guard var draft else {
             try delete(file)
             recent[key.machine]?.removeAll { $0.file == key.file }
             changed()
             return
         }
         var folder = file.deletingLastPathComponent()
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        var values = URLResourceValues()
-        values.isExcludedFromBackup = true
-        try folder.setResourceValues(values)
+        if !prepared.contains(key.machine) {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            var values = URLResourceValues()
+            values.isExcludedFromBackup = true
+            try folder.setResourceValues(values)
+            prepared.insert(key.machine)
+        }
         draft.path = key.path
         try JSONEncoder().encode(draft).write(to: file, options: [.atomic, .completeFileProtection])
         guard recent[key.machine]?.first?.file != key.file else { return }
@@ -132,6 +137,7 @@ actor FileEdits {
         let machine = Self.digest(environment)
         // An editor can outlive its account while a write is in flight.
         removed[machine] = .now
+        prepared.remove(machine)
         try delete(root.appending(path: machine))
         recent[machine] = nil
         changed()

@@ -1,9 +1,16 @@
 import UIKit
 
+struct SourcePosition: Codable, Sendable, Equatable {
+    let selection: NSRange
+    let anchor: Int
+    let distance: CGFloat
+}
+
 final class InlineSourceTextView: UITextView {
     private var lineStarts: [Int] = []
     private var labels: [UILabel] = []
     private var numberFont = UIFont.monospacedDigitSystemFont(ofSize: 12, weight: .regular)
+    private weak var keys: SourceKeys?
 
     init() {
         // UITextView's class factory can bypass Swift subclass initialization.
@@ -24,6 +31,39 @@ final class InlineSourceTextView: UITextView {
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
+
+    // Keep the keys in this column. A system input accessory spans both halves of the Duo.
+    func keyboardConstraint(in container: UIView) -> NSLayoutConstraint {
+        let row = SourceKeys(editor: self, container: container)
+        keys = row
+        return row.bottom
+    }
+
+    var sourcePosition: SourcePosition? {
+        guard bounds.width > 0, bounds.height > 0, selectedRange.location != NSNotFound else { return nil }
+        let top = bounds.minY + adjustedContentInset.top
+        guard let first = closestPosition(to: CGPoint(x: textContainerInset.left, y: top)) else { return nil }
+        return SourcePosition(selection: selectedRange, anchor: offset(from: beginningOfDocument, to: first),
+                              distance: caretRect(for: first).minY - top)
+    }
+
+    func restore(_ saved: SourcePosition) {
+        let source = textStorage.mutableString
+        func valid(_ offset: Int) -> Bool {
+            (0...source.length).contains(offset) &&
+                (offset == source.length || source.rangeOfComposedCharacterSequence(at: offset).location == offset)
+        }
+        let range = saved.selection
+        guard valid(range.location), (0...(source.length - range.location)).contains(range.length),
+              valid(NSMaxRange(range)), valid(saved.anchor), saved.distance.isFinite else { return }
+        selectedRange = range
+        layoutIfNeeded()
+        guard let anchor = position(from: beginningOfDocument, offset: saved.anchor) else { return }
+        let minimum = -adjustedContentInset.top
+        let maximum = contentSize.height - bounds.height + adjustedContentInset.bottom
+        let y = caretRect(for: anchor).minY - saved.distance + minimum
+        contentOffset.y = max(minimum, min(y, maximum))
+    }
 
     // If the reader scrolled away from an empty caret, start editing where they are reading.
     var editingSelection: NSRange {
@@ -81,6 +121,7 @@ final class InlineSourceTextView: UITextView {
     // line gets one number, even when its first fragment has scrolled away.
     override func layoutSubviews() {
         super.layoutSubviews()
+        keys?.update()
         var used = 0
         defer { for label in labels.dropFirst(used) { label.isHidden = true } }
         guard !lineStarts.isEmpty, bounds.height > 0, bounds.width > 0 else { return }

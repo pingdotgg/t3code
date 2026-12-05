@@ -5,6 +5,7 @@ final class FileRecoveryButton: UIButton {
 
     private weak var chat: ChatController?
     private var directory: String?
+    private var paths: [String] = []
     private var path: String?
     private var request: Task<Void, Never>?
 
@@ -28,15 +29,12 @@ final class FileRecoveryButton: UIButton {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
-    private var editor: SourceFileViewController? {
-        chat?.threadTools?.topViewController as? SourceFileViewController
-    }
-
     func update() {
         guard let chat, chat.environment.permissions.contains("filesystem:read") else { return }
         let cwd = chat.cwd
         guard directory?.utf8.elementsEqual(cwd.utf8) != true else { return }
         directory = cwd
+        paths = []
         path = nil
         isHidden = true
         load()
@@ -46,15 +44,29 @@ final class FileRecoveryButton: UIButton {
         guard let environment = chat?.environment.id, let directory else { return }
         request?.cancel()
         request = Task { [weak self] in
-            let path = await FileEdits.shared.paths(environment: environment, cwd: directory).first
+            let paths = await FileEdits.shared.paths(environment: environment, cwd: directory)
             guard !Task.isCancelled, let self else { return }
-            self.path = path
+            self.paths = paths
             updateButton()
         }
     }
 
+    private var resumablePath: String? {
+        guard let chat, let directory else { return nil }
+        guard let tools = chat.threadTools, tools.isVisible, tools.viewIfLoaded?.window != nil else { return paths.first }
+        // A comparison can sit above the editor. A different saved file is still worth offering.
+        let editing = tools.viewControllers.compactMap { ($0 as? SourceFileViewController)?.editingFileID }
+        guard !editing.isEmpty else { return paths.first }
+        return paths.first {
+            !editing.contains(FileEdits.Key(environment: chat.environment.id, cwd: directory, path: $0).file)
+        }
+    }
+
     @objc private func updateButton() {
-        guard let path, editor?.viewIfLoaded?.window == nil || editor?.editingFilePath == nil else {
+        let next = resumablePath
+        if let path, let next, path.utf8.elementsEqual(next.utf8) { return }
+        path = next
+        guard let path else {
             isHidden = true
             return
         }

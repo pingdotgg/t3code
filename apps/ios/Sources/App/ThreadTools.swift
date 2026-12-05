@@ -12,6 +12,7 @@ final class ThreadTools: WorkspaceColumn, UINavigationControllerDelegate {
     private var buttons: [UIBarButtonItem] = []
     private weak var input: UIView?
     private weak var movingInput: UIView?
+    private(set) var isVisible = false
 
     struct Context: Equatable {
         let thread: String?
@@ -49,6 +50,14 @@ final class ThreadTools: WorkspaceColumn, UINavigationControllerDelegate {
         super.viewDidAppear(animated)
         if let movingInput, movingInput.isDescendant(of: view) { movingInput.becomeFirstResponder() }
         movingInput = nil
+        isVisible = true
+        NotificationCenter.default.post(name: FileRecoveryButton.editorChanged, object: self)
+    }
+
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        isVisible = false
+        NotificationCenter.default.post(name: FileRecoveryButton.editorChanged, object: self)
     }
 
     func select(_ action: WorkspaceAction, context: Context, replacing: Bool, preserveStack: Bool = false,
@@ -80,11 +89,12 @@ final class ThreadTools: WorkspaceColumn, UINavigationControllerDelegate {
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         if selected != nil { updateToolbar(topViewController) }
+        updateReturnButton()
     }
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
-        guard let file = topViewController as? SourceFileViewController,
+        guard let file = topViewController, file is SourceFileViewController || file is FileComparisonViewController,
               let window = view.window, let close = file.navigationItem.leftBarButtonItem,
               close.accessibilityIdentifier == "tools.close" else { return }
         // On the cover, Back and Close together push the file title off the bar.
@@ -153,8 +163,30 @@ final class ThreadTools: WorkspaceColumn, UINavigationControllerDelegate {
 
     func navigationController(_ navigationController: UINavigationController, willShow viewController: UIViewController, animated: Bool) {
         configureNavigation(viewController)
+        updateReturnButton(viewController)
         // Reviews, Usage and other standalone inspectors own their toolbar.
         if selected != nil { updateToolbar(viewController) }
+    }
+
+    func updateReturnButton(_ page: UIViewController? = nil) {
+        guard let close = (page ?? topViewController)?.navigationItem.leftBarButtonItem,
+              close.accessibilityIdentifier == "tools.close" else { return }
+        let destination = source.flatMap { workspace?.toolDestination(for: $0) }
+        let label = destination.map { String(localized: "Return to \($0.detail)") } ?? String(localized: "Close")
+        guard close.accessibilityLabel != label else { return }
+        close.accessibilityLabel = label
+        if #available(iOS 26, *) {
+            close.badge = destination?.badge.map {
+                var badge = UIBarButtonItem.Badge.string($0)
+                badge.backgroundColor = destination?.color
+                badge.foregroundColor = .black
+                return badge
+            }
+        }
+    }
+
+    func navigationController(_ navigationController: UINavigationController, didShow viewController: UIViewController, animated: Bool) {
+        NotificationCenter.default.post(name: FileRecoveryButton.editorChanged, object: self)
     }
 
     override func didReceiveMemoryWarning() {

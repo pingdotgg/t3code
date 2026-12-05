@@ -71,6 +71,7 @@ final class TimelineCell: UICollectionViewCell, UITextViewDelegate {
         body.isSelectable = true
         body.textContainerInset = .zero
         body.textContainer.lineFragmentPadding = 0
+        body.textContainer.widthTracksTextView = false
         body.linkTextAttributes = [.foregroundColor: UIColor.systemBlue]
         contentView.addSubview(body)
     }
@@ -293,7 +294,18 @@ final class TimelineCell: UICollectionViewCell, UITextViewDelegate {
         let height = max(0, contentView.bounds.height - y - (user ? 19 : 10) - attachments - footer)
         bubble.frame = CGRect(x: x - 13, y: headerHeight + 9, width: width + 26, height: max(0, contentView.bounds.height - headerHeight - 18))
         let start = min(previewTop ?? 0, height)
-        body.frame = CGRect(x: x, y: y + start, width: width, height: height - start)
+        let frame = CGRect(x: x, y: y + start, width: width, height: height - start)
+        if body.textContainer.size.width != width {
+            // During a split transition UIKit can keep the old line breaks until
+            // the animation ends, even after it clips the view to the new width.
+            UIView.performWithoutAnimation {
+                body.textContainer.size.width = width
+                body.frame = frame
+                body.layoutIfNeeded()
+            }
+        } else {
+            body.frame = frame
+        }
         if let text { body.layoutAccessories(text.accessories, in: contentView) }
         more?.frame = CGRect(x: x, y: y + height, width: width, height: footer)
         var next = y + height + footer

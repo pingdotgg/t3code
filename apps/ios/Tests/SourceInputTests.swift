@@ -1,0 +1,90 @@
+import UIKit
+import XCTest
+
+@testable import T3Code
+
+final class SourceInputTests: XCTestCase {
+    private final class Draft: NSObject, UITextViewDelegate {
+        var text: String?
+        func textViewDidChange(_ textView: UITextView) { text = textView.text }
+    }
+
+    @MainActor
+    func testRestoringAfterReflowKeepsTheSameTextAtTheTopAndTheSelection() throws {
+        let editor = InlineSourceTextView()
+        editor.font = .monospacedSystemFont(ofSize: 14, weight: .regular)
+        editor.frame = CGRect(x: 0, y: 0, width: 320, height: 240)
+        editor.text = (0..<80).map { "let value\($0) = computeResult(\($0), options: .all) // 🗺️" }.joined(separator: "\n")
+        let selection = (editor.text as NSString).range(of: "value20")
+        editor.selectedRange = selection
+        editor.layoutIfNeeded()
+        let start = try XCTUnwrap(editor.position(from: editor.beginningOfDocument, offset: selection.location))
+        editor.contentOffset.y = editor.caretRect(for: start).minY - 80
+        let saved = try XCTUnwrap(editor.sourcePosition)
+        XCTAssertGreaterThan(saved.anchor, 0)
+
+        let copy = try JSONDecoder().decode(SourcePosition.self, from: JSONEncoder().encode(saved))
+        editor.frame.size.width = 580
+        editor.selectedRange = NSRange(location: 0, length: 0)
+        editor.contentOffset = .zero
+        editor.restore(copy)
+        let anchor = try XCTUnwrap(editor.position(from: editor.beginningOfDocument, offset: saved.anchor))
+        XCTAssertEqual(editor.selectedRange, selection)
+        XCTAssertEqual(editor.caretRect(for: anchor).minY - editor.bounds.minY - editor.adjustedContentInset.top,
+                       saved.distance, accuracy: 1)
+
+        editor.restore(SourcePosition(selection: NSRange(location: 1, length: .max), anchor: 0, distance: 0))
+        XCTAssertEqual(editor.selectedRange, selection)
+    }
+
+    @MainActor
+    func testCodeKeysKeepSelectedUnicodeAndIndentCRLFLinesAsOneEdit() async throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let previous = scene.keyWindow
+        let window = UIWindow(windowScene: scene)
+        let host = UIViewController()
+        window.rootViewController = host
+        let editor = InlineSourceTextView()
+        editor.inputView = UIView(frame: .zero)
+        editor.frame = CGRect(x: 0, y: 0, width: 320, height: 240)
+        host.view.addSubview(editor)
+        window.makeKeyAndVisible()
+        defer {
+            editor.resignFirstResponder()
+            window.isHidden = true
+            previous?.makeKey()
+        }
+        let original = "if ready {\r\n\tshow(🧩)\r\n\treturn\r\n}"
+        let draft = Draft()
+        editor.delegate = draft
+        editor.text = original
+        XCTAssertTrue(editor.becomeFirstResponder())
+        let undo = try XCTUnwrap(editor.undoManager)
+        let symbol = (original as NSString).range(of: "🧩")
+        editor.selectedRange = symbol
+        // Separate taps arrive in separate events. Let UIKit finish the first edit.
+        let closed = expectation(forNotification: .NSUndoManagerDidCloseUndoGroup, object: undo)
+        editor.wrapSelection("[", "]")
+        await fulfillment(of: [closed], timeout: 2)
+        XCTAssertEqual(editor.text, "if ready {\r\n\tshow([🧩])\r\n\treturn\r\n}")
+        XCTAssertEqual(draft.text, editor.text)
+        XCTAssertEqual((editor.text as NSString).substring(with: editor.selectedRange), "🧩")
+        editor.moveCaret(.left)
+        XCTAssertEqual(editor.selectedRange, NSRange(location: symbol.location + 1, length: 0))
+        editor.moveCaret(.right)
+        XCTAssertEqual(editor.selectedRange, NSRange(location: NSMaxRange(symbol) + 1, length: 0))
+        let wrapped = try XCTUnwrap(editor.text)
+        editor.selectedRange = (wrapped as NSString).range(of: "show([🧩])\r\n\treturn")
+        editor.indentSelection()
+        XCTAssertEqual(editor.text, "if ready {\r\n\t\tshow([🧩])\r\n\t\treturn\r\n}")
+        XCTAssertEqual(draft.text, editor.text)
+        undo.undo()
+        XCTAssertEqual(editor.text, wrapped)
+        undo.undo()
+        XCTAssertEqual(editor.text, original)
+        undo.redo()
+        XCTAssertEqual(editor.text, wrapped)
+        undo.redo()
+        XCTAssertEqual(editor.text, "if ready {\r\n\t\tshow([🧩])\r\n\t\treturn\r\n}")
+    }
+}

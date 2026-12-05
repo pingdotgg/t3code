@@ -118,6 +118,7 @@
 "Append" = "Dopisz";
 "Append to draft" = "Dopisz do wersji roboczej";
 "Append to the existing draft?" = "Dopisać do istniejącego szkicu?";
+"Apply" = "Zastosuj";
 "Approval closed" = "Zamknięto prośbę o zgodę";
 "Approval from %@" = "Zatwierdzenie od %@";
 "Approval request" = "Prośba o zgodę";
@@ -152,6 +153,7 @@
 "Background work" = "Praca w tle";
 "Background work · %lld" = "Praca w tle · %lld";
 "Base branch" = "Gałąź bazowa";
+"Braces" = "Nawiasy klamrowe";
 "Branch" = "Gałąź";
 "Branch and worktree actions" = "Operacje na gałęzi i drzewie roboczym";
 "Branch changes" = "Zmiany w gałęzi";
@@ -220,6 +222,7 @@
 "Choose files totaling less than 100 MB." = "Wybierz pliki o łącznym rozmiarze poniżej 100 MB.";
 "Choose up to 20 files." = "Wybierz maksymalnie 20 plików.";
 "Choose up to four shortcuts. Drag to reorder." = "Wybierz maksymalnie cztery skróty. Przeciągnij je, aby zmienić kolejność.";
+"Choose what to keep for each change. Apply updates only your draft." = "Przy każdej zmianie wybierz, co zachować. Przycisk „Zastosuj” zmienia tylko szkic.";
 "Claude config folder" = "Folder konfiguracji Claude";
 "Clear" = "Wyczyść";
 "Clear all previews" = "Usuń wszystkie podglądy";
@@ -597,6 +600,7 @@
 "Include projects" = "Uwzględnij projekty";
 "Include server resources" = "Dołącz dane o zasobach serwera";
 "Included automatically" = "Uwzględniono automatycznie";
+"Indent" = "Zwiększ wcięcie";
 "Initialize Git here?" = "Zainicjować tu Git?";
 "Initialize Git repository" = "Zainicjuj repozytorium Git";
 "Initializing…" = "Inicjalizowanie…";
@@ -619,7 +623,9 @@
 "Its agents will stop. You cannot resume this run." = "Jego agenci się zatrzymają i uruchomienia nie będzie można wznowić.";
 "Jump to change" = "Przejdź do zmiany";
 "Jump to latest message" = "Przejdź do najnowszej wiadomości";
+"Keep both, draft first" = "Zachowaj obie wersje, najpierw szkic";
 "Keep cloning" = "Kontynuuj klonowanie";
+"Keep draft" = "Zachowaj szkic";
 "Keep Editing" = "Kontynuuj edycję";
 "Keep editing" = "Kontynuuj edycję";
 "Keep it here" = "Zostaw tutaj";
@@ -769,8 +775,10 @@
 "No changes to show" = "Brak zmian";
 "No deliveries yet." = "Brak dostarczeń.";
 "No devices are open in this thread." = "W tym wątku nie ma otwartych urządzeń.";
+"No final newline" = "Brak końcowego znaku nowego wiersza";
 "No groups" = "Bez grupowania";
 "No limit" = "Bez limitu";
+"No lines" = "Brak wierszy";
 "No linked machines. Link one on desktop or web." = "Ten komputer nie ma powiązanych komputerów. Powiąż jeden w Ustawieniach w aplikacji na komputer lub w przeglądarce.";
 "No linked servers" = "Brak powiązanych serwerów";
 "No longer available" = "Już niedostępne";
@@ -862,6 +870,7 @@
 "Pairing link or server URL" = "Link parowania lub adres URL serwera";
 "Parent folder" = "Folder nadrzędny";
 "Parent run" = "Uruchomienie nadrzędne";
+"Parentheses" = "Nawiasy okrągłe";
 "Partial file. Open the full file from the menu." = "To fragment pliku. Otwórz cały plik z menu.";
 "Passing" = "Zaliczone";
 "Paste" = "Wklej";
@@ -968,6 +977,7 @@
 "Replace guest link" = "Zastąp link dla gościa";
 "Replace guest link?" = "Zastąpić link dla gościa?";
 "Replace the webhook?" = "Zastąpić webhook?";
+"Replace with server version" = "Zastąp wersją z serwera";
 "Reply" = "Odpowiedz";
 "Reply to customer" = "Odpowiedz klientowi";
 "Report preview" = "Podgląd raportu";
@@ -1070,6 +1080,7 @@
 "Save current view…" = "Zapisz bieżący widok…";
 "Save draft" = "Zapisz szkic";
 "Save files from %@?" = "Zapisać pliki z serwera %@?";
+"Save not confirmed. Tap Save to check the file and try again." = "Nie udało się potwierdzić zapisu. Stuknij „Zapisz”, aby sprawdzić plik i spróbować ponownie.";
 "Save or share" = "Zapisz lub udostępnij";
 "Save original HTML to Files" = "Zachowaj oryginalny HTML w aplikacji Pliki";
 "Save plan to workspace" = "Zapisz plan w obszarze roboczym";
@@ -1118,6 +1129,7 @@
 "Sending…" = "Wysyłanie…";
 "Sent by T3 Code" = "Wysłane przez T3 Code";
 "Server controls" = "Sterowanie serwerem";
+"Server file" = "Plik na serwerze";
 "Server resources" = "Zasoby serwera";
 "Server settings" = "Ustawienia serwera";
 "Server time" = "Czas serwera";
@@ -1195,6 +1207,7 @@
 "Sort" = "Sortuj";
 "Sort by" = "Sortuj według";
 "Source" = "Źródło";
+"Square brackets" = "Nawiasy kwadratowe";
 "Squash" = "Połącz commity";
 "Squash and merge" = "Squash i scal";
 "Stack" = "Stos";
