@@ -373,11 +373,29 @@ const make = Effect.gen(function* () {
     });
     const host = input.host?.trim().toLowerCase();
     const limit = input.limit ?? DEFAULT_LIST_LIMIT;
+    const onHost = supported.filter((project) => host === undefined || project.host === host);
+    // A clone made before its repository was renamed keeps the old name, which search no longer
+    // matches; read the current one, or the registered one when the tracker cannot say.
+    const renamed = new Map<string, string>();
+    yield* Effect.forEach(
+      new Map(onHost.map((project) => [listCursorKey(project.host, project.scope), project])),
+      ([key, project]) =>
+        project.api.getRepositoryIdentity === undefined
+          ? Effect.void
+          : project.api.getRepositoryIdentity({ host: project.host, scope: project.scope }).pipe(
+              Effect.option,
+              Effect.map((identity) => {
+                if (Option.isSome(identity)) renamed.set(key, identity.value.scope);
+              }),
+            ),
+      { concurrency: SCOPE_CONCURRENCY, discard: true },
+    );
     // Worktrees of one repository are separate projects, and every repository of an Azure
     // DevOps project shares its work items; read each scope once.
     const scopes = new Map<string, SupportedProject>();
-    for (const project of supported) {
-      if (host !== undefined && project.host !== host) continue;
+    for (const registered of onHost) {
+      const current = renamed.get(listCursorKey(registered.host, registered.scope));
+      const project = current === undefined ? registered : { ...registered, scope: current };
       const key = listCursorKey(project.host, project.scope);
       if (!scopes.has(key)) scopes.set(key, project);
     }
@@ -470,7 +488,10 @@ const make = Effect.gen(function* () {
             recordFailure(project, page.failure);
             // A fork or a multi-team binding reads several scopes; the failure names its own.
             const forked = supported.some(
-              (other) => other.project.id === project.project.id && other.scope !== project.scope,
+              (other) =>
+                other.project.id === project.project.id &&
+                (renamed.get(listCursorKey(other.host, other.scope)) ?? other.scope) !==
+                  project.scope,
             );
             errors.push({
               projectId: project.project.id,

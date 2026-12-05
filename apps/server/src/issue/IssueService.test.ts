@@ -205,8 +205,9 @@ function makeService(input: {
 }
 
 describe("IssueService", () => {
-  it.effect("reconciles a renamed GitHub repository in detail and comment RPCs", () =>
+  it.effect("reconciles a renamed GitHub repository in list, detail and comment RPCs", () =>
     Effect.gen(function* () {
+      const searched: string[] = [];
       const writes: string[] = [];
       const originUrl = "https://github.com/YmSaki/t3code.git";
       const checkout = project({ id: "checkout", repository: "pingdotgg/t3code" });
@@ -218,6 +219,12 @@ describe("IssueService", () => {
       });
       const github = {
         ...fakeTracker({
+          // Search matches only the current name, as GitHub's does.
+          listIssues: ({ scope }) =>
+            Effect.sync(() => {
+              searched.push(scope);
+              return { items: scope === "YmSaki/t3codeJP" ? [issue("156")] : [], nextCursor: null };
+            }),
           comment: ({ scope }) => Effect.sync(() => void writes.push(scope)),
         }),
         getRepositoryIdentity: ({ scope }: { readonly scope: string }) => {
@@ -247,9 +254,17 @@ describe("IssueService", () => {
               },
             },
           },
+          project({ id: "current", repository: "YmSaki/t3codeJP" }),
         ],
         trackers: [github],
       });
+      const listed = yield* service.list({ state: "open" });
+      expect(searched.sort()).toEqual(["YmSaki/t3codeJP", "pingdotgg/t3code"]);
+      expect(listed.entries.map((entry) => [entry.projectId, entry.scope, entry.key])).toEqual([
+        ["checkout", "YmSaki/t3codeJP", "156"],
+      ]);
+      expect(listed.errors).toEqual([]);
+
       const tested = [WS_METHODS.issuesDetail, WS_METHODS.issuesComment] as const;
       const group = WsRpcGroup.omit(
         ...[...WsRpcGroup.requests.keys()].filter(
