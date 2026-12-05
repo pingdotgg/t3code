@@ -465,6 +465,29 @@ static const NSUInteger kT3BlockViewPoolLimit = 3;
   return config;
 }
 
+/** The document's `textLinkPattern` entry: plain text the parser links, such as a `$skill` mention. */
+- (nullable ENRMLinkRegexConfig *)textLinkRegexForLinksJSON:(NSString *)linksJSON
+{
+  // Checked on the string first: nearly every document has none, and parsed entries are not kept.
+  if (linksJSON.length == 0 || ![linksJSON containsString:@"textLinkPattern"]) {
+    return nil;
+  }
+  id entries = T3ParseJSON(linksJSON);
+  if (![entries isKindOfClass:[NSArray class]]) {
+    return nil;
+  }
+  for (id entry in (NSArray *)entries) {
+    if (![entry isKindOfClass:[NSDictionary class]]) {
+      continue;
+    }
+    NSString *pattern = T3String(entry[@"textLinkPattern"]);
+    if (pattern.length > 0) {
+      return [ENRMLinkRegexConfig cachedConfigWithPattern:pattern caseInsensitive:NO dotAll:NO];
+    }
+  }
+  return nil;
+}
+
 @end
 
 @interface T3NitroMarkdownView () <ENRMImageLayoutObserver, UITextViewDelegate, ENRMLinkContextMenuSource>
@@ -482,6 +505,9 @@ static const NSUInteger kT3BlockViewPoolLimit = 3;
   NSString *_styleJSON;
   T3MarkdownStyle *_style;
   NSString *_linksJSON;
+  NSString *_linkMenusJSON;
+  // By pattern, then by item title: the id JS gave each item of a link's own menu.
+  NSDictionary<NSString *, NSDictionary<NSString *, NSString *> *> *_linkMenuItemIds;
   NSString *_blockSlotsJSON;
   NSSet<NSString *> *_activeBlockSlotIds;
   NSDictionary<NSString *, NSNumber *> *_blockSlotHeights;
@@ -530,10 +556,15 @@ static NSString *T3DocumentCacheKey(NSString *markdown, NSString *linksJSON)
   return [NSString stringWithFormat:@"%@\x1F%@", linksJSON, markdown];
 }
 
+// ENRMTapRecognizer is UITapGestureRecognizer, and a text view holds UIKit's own, so this view's
+// recognizer is found by name. Matching by class retargeted one of UIKit's instead: a tap on a
+// link then never reached textTapped:, and UIKit acted on the link by itself.
+static NSString *const T3TextTapRecognizerName = @"T3MarkdownTextTap";
+
 static void T3BindTextTapRecognizer(EnrichedMarkdownInternalText *view, id target, SEL action)
 {
   for (UIGestureRecognizer *recognizer in view.textView.gestureRecognizers) {
-    if ([recognizer isKindOfClass:[ENRMTapRecognizer class]]) {
+    if ([recognizer.name isEqualToString:T3TextTapRecognizerName]) {
       [recognizer removeTarget:nil action:NULL];
       if (target != nil && action != NULL) {
         [recognizer addTarget:target action:action];
@@ -543,6 +574,7 @@ static void T3BindTextTapRecognizer(EnrichedMarkdownInternalText *view, id targe
   }
   if (target != nil && action != NULL) {
     ENRMTapRecognizer *tap = [[ENRMTapRecognizer alloc] initWithTarget:target action:action];
+    tap.name = T3TextTapRecognizerName;
     [view.textView addGestureRecognizer:tap];
   }
 }
@@ -621,6 +653,8 @@ static void T3UpdateNestedViewports(UIView *view, ENRMVisibleArea *area, BOOL fo
   if (self = [super initWithFrame:frame]) {
     _markdown = @"";
     _linksJSON = @"";
+    _linkMenusJSON = @"";
+    _linkMenuItemIds = @{};
     _blockSlotsJSON = @"";
     _parser = [[ENRMMarkdownParser alloc] init];
     _flags = [ENRMMd4cFlags defaultFlags];
@@ -636,7 +670,7 @@ static void T3UpdateNestedViewports(UIView *view, ENRMVisibleArea *area, BOOL fo
     _linkMenus = [[ENRMLinkContextMenus alloc] init];
     __weak T3NitroMarkdownView *weakSelf = self;
     _linkMenus.onPress = ^(NSString *url, NSString *pattern, NSString *itemText) {
-      [weakSelf linkMenuItem:itemText pressedForURL:url];
+      [weakSelf linkMenuItem:itemText pressedForURL:url pattern:pattern];
     };
     _visibleArea = [[ENRMVisibleArea alloc] initWithView:self onChange:^{ [weakSelf updateDrawnSegmentsFromScroll]; }];
     _segmentViews = [NSMutableArray array];
@@ -1189,8 +1223,16 @@ static void T3UpdateNestedViewports(UIView *view, ENRMVisibleArea *area, BOOL fo
   }
 }
 
-- (void)linkMenuItem:(NSString *)itemText pressedForURL:(NSString *)url
+- (void)linkMenuItem:(NSString *)itemText pressedForURL:(NSString *)url pattern:(NSString *)pattern
 {
+  NSDictionary<NSString *, NSString *> *itemIds = _linkMenuItemIds[pattern];
+  if (itemIds != nil) {
+    NSString *itemId = itemIds[itemText];
+    if (itemId != nil && _onLinkMenuAction) {
+      _onLinkMenuAction(url, itemId);
+    }
+    return;
+  }
   if ([itemText isEqualToString:[_style label:@"openLink" fallback:@"Open link"]]) {
     [self emitLinkPress:url];
   } else if ([itemText isEqualToString:[_style label:@"copyLink" fallback:@"Copy link"]]) {
@@ -1217,8 +1259,59 @@ static void T3UpdateNestedViewports(UIView *view, ENRMVisibleArea *area, BOOL fo
   [presenter presentViewController:share animated:YES completion:nil];
 }
 
+- (void)applyLinkMenusJSON:(NSString *)json
+{
+  if ([_linkMenusJSON isEqualToString:json]) {
+    return;
+  }
+  _linkMenusJSON = [json copy];
+  [self updateLinkMenus];
+}
+
+/** A link's own menu from `linkMenusJson` first, then Open, Copy and Share for every other link. */
 - (void)updateLinkMenus
 {
+  NSMutableArray<ENRMLinkContextMenuEntry *> *entries = [NSMutableArray array];
+  NSMutableDictionary<NSString *, NSDictionary<NSString *, NSString *> *> *itemIds = [NSMutableDictionary dictionary];
+  id custom = _linkMenusJSON.length > 0 ? T3ParseJSON(_linkMenusJSON) : nil;
+  if ([custom isKindOfClass:[NSArray class]]) {
+    for (id value in (NSArray *)custom) {
+      if (![value isKindOfClass:[NSDictionary class]]) {
+        continue;
+      }
+      NSString *url = T3String(value[@"url"]);
+      NSArray *itemValues = value[@"items"];
+      if (url.length == 0 || ![itemValues isKindOfClass:[NSArray class]]) {
+        continue;
+      }
+      NSMutableArray<ENRMLinkContextMenuItem *> *items = [NSMutableArray array];
+      NSMutableDictionary<NSString *, NSString *> *ids = [NSMutableDictionary dictionary];
+      for (id itemValue in itemValues) {
+        if (![itemValue isKindOfClass:[NSDictionary class]]) {
+          continue;
+        }
+        NSString *itemId = T3String(itemValue[@"id"]);
+        NSString *label = T3String(itemValue[@"label"]);
+        if (itemId.length == 0 || label.length == 0) {
+          continue;
+        }
+        ENRMLinkContextMenuItem *menuItem = [[ENRMLinkContextMenuItem alloc] init];
+        menuItem.text = label;
+        menuItem.icon = T3String(itemValue[@"icon"]) ?: @"";
+        menuItem.disabled = [itemValue[@"disabled"] boolValue];
+        [items addObject:menuItem];
+        ids[label] = itemId;
+      }
+      if (items.count == 0) {
+        continue;
+      }
+      ENRMLinkContextMenuEntry *entry = [[ENRMLinkContextMenuEntry alloc] init];
+      entry.pattern = [NSString stringWithFormat:@"^%@$", [NSRegularExpression escapedPatternForString:url]];
+      entry.items = items;
+      [entries addObject:entry];
+      itemIds[entry.pattern] = ids;
+    }
+  }
   ENRMLinkContextMenuEntry *entry = [[ENRMLinkContextMenuEntry alloc] init];
   entry.pattern = @"^";
   NSMutableArray<ENRMLinkContextMenuItem *> *items = [NSMutableArray array];
@@ -1233,20 +1326,16 @@ static void T3UpdateNestedViewports(UIView *view, ENRMVisibleArea *area, BOOL fo
     [items addObject:menuItem];
   }
   entry.items = items;
-  _linkMenus.entries = @[ entry ];
+  [entries addObject:entry];
+  _linkMenuItemIds = itemIds;
+  _linkMenus.entries = entries;
   _dynamicBlockProps.linkContextMenus = _linkMenus;
 }
 
 #pragma mark - UITextViewDelegate
 
-// Taps go through textTapped:, so UIKit's own link action (opening the URL) must not run too.
-- (UIAction *)textView:(UITextView *)textView
-    primaryActionForTextItem:(UITextItem *)textItem
-               defaultAction:(UIAction *)defaultAction API_AVAILABLE(ios(17.0))
-{
-  return textItem.contentType == UITextItemContentTypeLink ? nil : defaultAction;
-}
-
+// No `primaryActionForTextItem:` here, as in the fork's own views: a nil primary action makes UIKit
+// present the link's menu on a tap. A tap is textTapped:'s; only a long press opens the menu.
 - (UITextItemMenuConfiguration *)textView:(UITextView *)textView
              menuConfigurationForTextItem:(UITextItem *)textItem
                               defaultMenu:(UIMenu *)defaultMenu API_AVAILABLE(ios(17.0))
@@ -1538,7 +1627,7 @@ static void T3UpdateNestedViewports(UIView *view, ENRMVisibleArea *area, BOOL fo
       MarkdownASTNode *ast = [_parser parseMarkdown:renderable
                                               flags:_flags
                                               isGFM:YES
-                                          linkRegex:nil
+                                          linkRegex:[_style textLinkRegexForLinksJSON:_linksJSON]
                                 inlineCodeLinkRegex:_style.inlineCodeLinkRegex
                                  activeBlockSlotIds:_activeBlockSlotIds
                                      annotateImages:NO];
@@ -1740,6 +1829,34 @@ static void T3UpdateNestedViewports(UIView *view, ENRMVisibleArea *area, BOOL fo
   os_signpost_interval_end(log, signpost, "Markdown measure");
   CGFloat scale = UIScreen.mainScreen.scale;
   return CGSizeMake(width, ceil(height * scale) / scale);
+}
+
+- (CGFloat)contentWidthForWidth:(CGFloat)width
+{
+  [self renderIfNeeded];
+  if (_segmentViews.count == 0 || width <= 0) {
+    return width;
+  }
+  CGFloat height = [self measureSegmentsForWidth:width];
+  CGFloat widest = 0;
+  for (UIView *segment in _segmentViews) {
+    // Only text knows a width narrower than the one it was offered.
+    if (![segment isKindOfClass:[EnrichedMarkdownInternalText class]]) {
+      return width;
+    }
+    UITextView *textView = ((EnrichedMarkdownInternalText *)segment).textView;
+    CGRect used = [textView.layoutManager usedRectForTextContainer:textView.textContainer];
+    UIEdgeInsets inset = textView.textContainerInset;
+    widest = MAX(widest, CGRectGetMaxX(used) + inset.left + inset.right);
+  }
+  CGFloat scale = UIScreen.mainScreen.scale;
+  CGFloat hugged = MIN(width, ceil(widest * scale) / scale + 1);
+  // The used rect leaves out paragraph indents, so text may wrap again in the narrower width. The
+  // caller sized the view for `width`; keep that width unless the text is exactly as tall here.
+  if (hugged < width && fabs([self measureSegmentsForWidth:hugged] - height) > 0.5) {
+    return width;
+  }
+  return hugged;
 }
 
 - (void)layoutSubviews
@@ -2030,6 +2147,7 @@ static void T3RunIdleWarmStep(void)
     return;
   }
   ENRMLinkRegexConfig *inlineCodeLinkRegex = style.inlineCodeLinkRegex;
+  ENRMLinkRegexConfig *textLinkRegex = [style textLinkRegexForLinksJSON:safeLinks];
   NSWritingDirection layoutDirection =
       UIApplication.sharedApplication.userInterfaceLayoutDirection == UIUserInterfaceLayoutDirectionRightToLeft
           ? NSWritingDirectionRightToLeft
@@ -2092,7 +2210,7 @@ static void T3RunIdleWarmStep(void)
         MarkdownASTNode *ast = [bgParser parseMarkdown:mdCopy
                                                  flags:bgFlags
                                                  isGFM:YES
-                                             linkRegex:nil
+                                             linkRegex:textLinkRegex
                                    inlineCodeLinkRegex:inlineCodeLinkRegex
                                     activeBlockSlotIds:nil
                                         annotateImages:NO];

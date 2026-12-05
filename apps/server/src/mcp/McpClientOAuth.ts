@@ -247,16 +247,21 @@ export class McpClientOAuth extends Context.Service<
       server: ResolvedMcpServer,
       callbackUrl: string,
     ) => Effect.Effect<void, McpClientOAuthError>;
-    /** Undefined: the server takes no OAuth sign-in, or it couldn't be reached. */
+    /**
+     * `noSignIn`: it answers but offers no OAuth sign-in; `unreachable`: nothing answered.
+     * Undefined for a server with no address, which runs as a command.
+     */
     readonly status: (
       server: ResolvedMcpServer,
-    ) => Effect.Effect<"signedIn" | "signedOut" | undefined>;
+    ) => Effect.Effect<"signedIn" | "signedOut" | "noSignIn" | "unreachable" | undefined>;
     /** A fresh access token; undefined when T3 holds no usable sign-in for the server's URL. */
     readonly accessToken: (
       server: ResolvedMcpServer,
       refused?: string,
     ) => Effect.Effect<string | undefined>;
     readonly holdsToken: (server: ResolvedMcpServer) => Effect.Effect<boolean>;
+    /** Forgets T3's sign-in to the server, and any sign-in still waiting for its address. */
+    readonly signOut: (server: ResolvedMcpServer) => Effect.Effect<void, McpClientOAuthError>;
   }
 >()("t3/mcp/McpClientOAuth") {}
 
@@ -271,6 +276,8 @@ const make = Effect.gen(function* () {
   const refreshLock = yield* KeyedLock.make<string>();
   /** Grants a refresh rotated that couldn't be saved yet; they stay authoritative until saved. */
   const unsaved = new Map<string, StoredToken>();
+  /** Sign-outs per server, so a start that began before one never publishes its attempt. */
+  const signOuts = new Map<string, number>();
 
   // Name and URL: two projects can give one name different servers, each with its own grant.
   const keyOf = (server: ResolvedMcpServer) =>
@@ -478,6 +485,8 @@ const make = Effect.gen(function* () {
   });
 
   const start = Effect.fn("McpClientOAuth.start")(function* (server: ResolvedMcpServer) {
+    const key = yield* keyOf(server);
+    const signOutsAtStart = signOuts.get(key) ?? 0;
     const url = urlOf(server);
     if (url === undefined) {
       return yield* fail(server, `${server.name} runs locally; it has no sign-in.`);
@@ -526,8 +535,13 @@ const make = Effect.gen(function* () {
       params.set("access_type", "offline");
       params.set("prompt", "consent");
     }
-    pending.set(yield* keyOf(server), {
-      startedAt: yield* Clock.currentTimeMillis,
+    const startedAt = yield* Clock.currentTimeMillis;
+    // Checked and published with nothing in between, so a sign-out can't land between the two.
+    if ((signOuts.get(key) ?? 0) !== signOutsAtStart) {
+      return yield* fail(server, `Start the sign-in to ${server.name} again.`);
+    }
+    pending.set(key, {
+      startedAt,
       configuredClient: registered !== undefined,
       state,
       verifier,
@@ -719,11 +733,29 @@ const make = Effect.gen(function* () {
       ),
     );
 
+  /**
+   * Whether anything answers at the server's address, whatever the status. HEAD, since a GET to
+   * an MCP endpoint may open an event stream nobody reads; even a 405 is an answer.
+   */
+  const answers = (url: string) =>
+    http.execute(HttpClientRequest.head(url)).pipe(
+      Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }),
+      Effect.provideService(HttpClient.TracerPropagationEnabled, false),
+      Effect.provideService(HttpClient.TracerDisabledWhen, () => true),
+      Effect.timeout(REQUEST_TIMEOUT),
+      Effect.as(true),
+      Effect.orElseSucceed(() => false),
+    );
+
   const status = Effect.fn("McpClientOAuth.status")(function* (server: ResolvedMcpServer) {
     const url = urlOf(server);
     if (url === undefined) return undefined;
     if ((yield* freshToken(server)) !== undefined) return "signedIn" as const;
-    return (yield* discover(url)) === null ? undefined : ("signedOut" as const);
+    if ((yield* discover(url)) !== null) return "signedOut" as const;
+    if (yield* answers(url)) return "noSignIn" as const;
+    // Asked again next time, rather than reporting a server that's back as having no sign-in.
+    discovered.delete(url);
+    return "unreachable" as const;
   });
 
   /** A token a request can carry now; one the upstream just refused is refreshed first. */
@@ -746,7 +778,24 @@ const make = Effect.gen(function* () {
     );
   });
 
-  return McpClientOAuth.of({ start, complete, status, accessToken, holdsToken });
+  const signOut = Effect.fn("McpClientOAuth.signOut")(function* (server: ResolvedMcpServer) {
+    const key = yield* keyOf(server);
+    yield* refreshLock.withLock(
+      key,
+      Effect.gen(function* () {
+        signOuts.set(key, (signOuts.get(key) ?? 0) + 1);
+        pending.delete(key);
+        // Unlike a lapsed grant's cleanup, a sign-out the user asked for must not pretend.
+        yield* store
+          .remove(key)
+          .pipe(Effect.mapError(() => fail(server, `Couldn't sign out of ${server.name}.`)));
+        // Only now: if the removal failed, a rotated grant held here is still the current one.
+        unsaved.delete(key);
+      }),
+    );
+  });
+
+  return McpClientOAuth.of({ start, complete, status, accessToken, holdsToken, signOut });
 });
 
 export const layer = Layer.effect(McpClientOAuth, make).pipe(Layer.provide(FetchHttpClient.layer));
