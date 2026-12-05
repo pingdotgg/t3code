@@ -409,8 +409,9 @@ export function applyServerSettingsPatch(
     usagePriceOverrides: usagePriceOverridesPatch,
     usageModelAliases: usageModelAliasesPatch,
     mcpServers: mcpServersPatch,
-    // The source sends the complete profile inventory, including removals.
+    // Clients send the complete profile inventory and policy, including removed profiles and roles.
     placementProfiles,
+    placementPolicy,
     // Entry replacement: deepMerge would keep keys the client meant to clear.
     projectSettingsOverrides: projectSettingsOverridesPatch,
     projectAgentBrowserAccessOverrides: _legacyBrowserAccess,
@@ -509,6 +510,7 @@ export function applyServerSettingsPatch(
   const nextWithReplacementsBase = {
     ...next,
     ...(placementProfiles === undefined ? {} : { placementProfiles }),
+    ...(placementPolicy === undefined ? {} : { placementPolicy }),
     favorites,
     providerModelPreferences: nextModelPreferences,
     ...(worktreeCleanupPatch === undefined

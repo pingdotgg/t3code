@@ -354,6 +354,22 @@ export const SETTINGS_SEARCH_ITEMS = [
     environmentOnly: true,
   },
   {
+    id: "placement-profiles",
+    title: msg("Placement profiles"),
+    to: "/settings/threads",
+    scope: "environment-defaults",
+    searchTerms: [msg("accounts order usage limit switch move quota scheduler rotate")],
+    environmentOnly: true,
+  },
+  {
+    id: "placement-role-profiles",
+    title: msg("Delegated task profiles"),
+    to: "/settings/threads",
+    scope: "environment-defaults",
+    searchTerms: [msg("delegate subagent role implementation review research placement profile")],
+    environmentOnly: true,
+  },
+  {
     id: "fallback-available-accounts",
     title: msg("Switch to an account with usage left"),
     to: "/settings/threads",

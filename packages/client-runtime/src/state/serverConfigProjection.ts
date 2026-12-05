@@ -23,7 +23,6 @@ export function withoutEnvironmentThemes(config: ServerConfig): ServerConfig {
   if (
     config.environmentThemes === undefined &&
     config.usageLimitSources === undefined &&
-    config.prismConnection === undefined &&
     config.hostPressure === undefined
   ) {
     return config;
@@ -31,7 +30,6 @@ export function withoutEnvironmentThemes(config: ServerConfig): ServerConfig {
   const {
     environmentThemes: _themes,
     usageLimitSources: _sources,
-    prismConnection: _prism,
     hostPressure: _pressure,
     ...rest
   } = config;
