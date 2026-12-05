@@ -1,6 +1,6 @@
 # On-Device Parakeet Dictation on iOS + Always-Visible Mic
 
-> **Status:** Planned and signed off (2026-12-04). Build in progress on branch `feat/ios-parakeet-dictation`, based on `sync/upstream-2026-12-04`. See [§8 Build record](#8-build-record).
+> **Status:** Built on branch `feat/ios-parakeet-dictation` (2026-12-04); the simulator walk-through and the signed install on a phone are still to do. See [§8 Build record](#8-build-record).
 
 ## 1. Problem & Goal
 
@@ -196,4 +196,33 @@ Five models reviewed the plan before sign-off. What they changed:
 
 ## 8. Build Record
 
-Not started. To be filled in as the build lands: what was built, key files, proof results, and follow-ups.
+Built 2026-12-04. Every "this build" row in §6 is implemented; rows that need a real device are proven only as far as §8.3 says.
+
+### 8.1 What was built
+
+- **FluidAudio pod.** [`ios/vendor/FluidAudio.podspec.json`](../../../apps/mobile/modules/t3-voice-transcription/ios/vendor/FluidAudio.podspec.json) builds tag `v0.15.8` from git, registered through `extraPods` in `app.config.ts`. It is trimmed to the ASR sources: `ASR/Parakeet`, `ASR/Shared`, `Shared`, `ModelNames`, `ModelRegistry`, the eight small TTS/diarizer files that `ModelNames.swift` names types from, and the Mach C shim. Trimming was required, not optional: the TTS sources use `Bundle.module`, which exists only under SwiftPM. The Swift Package fallback was not needed.
+- **Engine.** [`ParakeetEngine.swift`](../../../apps/mobile/modules/t3-voice-transcription/ios/ParakeetEngine.swift) is one actor: `ModelHub.download` plus `ModelHub.fetchFile` for the vocabulary (the only network path; `offlineMode` is lifted only inside it), `AsrModels.loadLocal` with `.cpuOnly` per D5, a `.mtalk-ready` marker written after the first load, the models folder excluded from backup, and an async lock so load, transcribe, unload and remove never overlap. The module adds `getParakeetState`, `downloadParakeet`, `cancelParakeetDownload`, `removeParakeet`, `prepareParakeet`, `transcribeWithParakeet` and an `onParakeetState` event; leaving the app interrupts a download and unloads the model, and a memory warning unloads it.
+- **JS.** `src/native/parakeet(.ios).ts` wraps the module and maps native error codes. The method is the `deviceVoiceModelId` preference (`FluidInference/parakeet-tdt-0.6b-v3-coreml`; anything else means Apple Speech). `voiceTranscriberResolution.ts` decides what a tap uses or why it can't, and the shared controller's `getTranscriber` may now wait and reject before `requestPermission` (B2, B2b). Settings → Voice shows `DeviceVoiceMethodSection` when "This device" is chosen.
+- **Mic.** `voiceInputAvailableAtom` and every `isAvailable` hide check are gone; `useVoiceInputController` returns `busyElsewhere`, which dims the mic (B4).
+- **Licences, docs.** FluidAudio (Apache-2.0) and the Parakeet model (CC BY 4.0) are mobile notices; `third-party-licenses/spdx/v3.28.0/CC-BY-4.0.json` was added by `vp run licenses:sync`.
+
+### 8.2 Where the build differs from §7
+
+- B1/B3 messages are shorter than §6's example wording so they fit the floating control's single line (B10): "`<Mac>` isn't connected. See Settings → Voice.", "`<Mac>` can't transcribe right now. See Settings → Voice.", "Your voice environment is no longer paired. See Settings → Voice.".
+- A chosen Parakeet whose files are missing (A10) marks neither row in Settings; the Apple Speech row is checked only when Apple Speech is the stored method.
+- A load that fails while preparing a download deletes the files and reports "could not be prepared"; one found at dictation time is handled as A19.
+- "Download Parakeet in Settings → Voice." is reported for not-downloaded, incomplete and in-progress downloads alike.
+
+### 8.3 Proof
+
+- **Mac harness** (`vp run parakeet:harness` in `apps/mobile`): builds the podspec's exact 114 Swift files plus `ParakeetEngine.swift` for macOS and runs: the D5 device table; missing, damaged and unmarked caches failing locally under `sandbox-exec` with networking denied; cancel deleting and interrupt keeping partial files against a registry that never answers; a real download and prepare (30 s); and, again with networking denied, a `say` fixture transcribed to exactly "The quick brown fox jumps over the lazy dog.", again after unload, a 0.2 s clip reported as no speech, and the CPU-only path.
+- **Unit tests:** engine selection and preference parsing, B1–B4, the launch wait (B2), reason-before-permission (B2b), native error mapping, A16/A17/A19/A20b, spacing locale (`voiceTranscriberResolution.test.ts`, `parakeet.ios.test.ts`, `useVoiceInputController.test.tsx`, `controller.test.ts`).
+- **iOS Simulator build** of `mTalkDev` (Debug, generic simulator) compiles and links with FluidAudio.
+- `vp run check:mtalk` passes. `typecheck` passes for mobile, client-runtime and web.
+- Not yet proven: the simulator walk-through, a signed install, and speaking into a phone (§7 Local proof 3–4).
+
+### 8.4 Follow-ups
+
+- `extraPods` adds FluidAudio to every target that calls `use_expo_modules!`, so the widget extension links it too and `-ObjC` force-loads part of it. Upstream's #42400 has the same shape. A post-install step could drop it from the widget target.
+- `i18n:check` and `knip:check` already failed on `main` before this change (catalog keys for strings renamed to mTalk no longer match their hashes). This change adds only its own 30 keys, translated in every catalog.
+- Live words while speaking (A13), English-only v2 (A34), and a button that opens Settings → Voice from the error (B9).
