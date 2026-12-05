@@ -66,9 +66,12 @@ describe("resolveMediaSource", () => {
       },
     );
 
-    it("joins relative paths to the workspace and records the relative reference", () => {
+    it.each([
+      { source: "screens/logo.svg?v=2#mark", resolvedFilePath: undefined },
+      { source: "screens/logo.svg:12:3?v=2#mark", resolvedFilePath: "/repo/screens/logo.svg" },
+    ])("keeps $source on the workspace environment", ({ source, resolvedFilePath }) => {
       expect(
-        resolveMediaSource("screens/logo.svg?v=2#mark", { threadId, workspaceRoot: "/repo" }),
+        resolveMediaSource(source, { threadId, workspaceRoot: "/repo", resolvedFilePath }),
       ).toEqual({
         kind: "image",
         mimeType: "image/svg+xml",
