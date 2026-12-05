@@ -6,7 +6,7 @@ import { Fragment, jsx, jsxs } from "react/jsx-runtime";
 
 import { wordsHast, type WordsHastOptions } from "../../markdown/wordsHast";
 
-export type MarkdownUrlTransform = (url: string, key: string, node: Element) => string;
+export type MarkdownUrlTransform = (url: string, key: string, node: Element) => string | undefined;
 
 interface MarkdownRendererOptions {
   readonly markdown: WordsHastOptions;

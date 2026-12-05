@@ -370,20 +370,24 @@ it("preserves keyboard activation of a file-options button", async () => {
   await vi.waitFor(() => expect(state.choose.mock.lastCall?.[2]).toBe("mouse"));
 });
 
-it("opens an editor link over the desktop bridge on a click and on a middle-click", async () => {
+it.each([
+  "vscode://file/work/docs/readme.md:3",
+  "obsidian://open?vault=Example&file=notes%2FExample.md",
+])("opens %s over the desktop bridge for ordinary, modified, and middle clicks", async (href) => {
   using _setup = setup();
-  const href = "vscode://file/work/docs/readme.md:3";
-  await using screen = await renderMarkdown(`[Open in editor](${href})`);
-  for (const [type, button] of [
-    ["click", 0],
-    ["auxclick", 1],
+  await using screen = await renderMarkdown(`[Open link](${href})`);
+  for (const [type, options] of [
+    ["click", { button: 0 }],
+    ["click", { button: 0, metaKey: true }],
+    ["click", { button: 0, ctrlKey: true }],
+    ["auxclick", { button: 1 }],
   ] as const) {
-    const event = new MouseEvent(type, { bubbles: true, cancelable: true, button });
+    const event = new MouseEvent(type, { bubbles: true, cancelable: true, ...options });
     await act(async () => screen.anchor().dispatchEvent(event));
     expect(event.defaultPrevented).toBe(true);
     expect(state.openExternal).toHaveBeenLastCalledWith(href);
   }
-  expect(state.openExternal).toHaveBeenCalledTimes(2);
+  expect(state.openExternal).toHaveBeenCalledTimes(4);
 });
 
 it("cancels middle-click navigation on a file link chip", async () => {
