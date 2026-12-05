@@ -1,6 +1,6 @@
 import { HtmlFiles } from "effect/ui/html";
 import { ThreadId, TurnItemId } from "@t3tools/contracts";
-import { Component, Mount, UiSchema } from "effect/ui";
+import { Mount, UiSchema } from "effect/ui";
 import {
   makeMcpAppHost,
   McpAppHostRefusal,
@@ -21,6 +21,7 @@ import {
   htmlRenderThemeFragment,
   htmlRenderThemeMessage,
   readHtmlRenderContentHeight,
+  readHtmlRenderKeyDown,
   readHtmlRenderLinkRequest,
 } from "@t3tools/shared/htmlRender";
 import {
@@ -70,12 +71,18 @@ function showUnavailable(node: HTMLElement, text: string) {
   node.append(note);
 }
 
+export const HtmlRenderEvent = UiSchema.TaggedEnum({
+  /** The full-screen page left an Escape unhandled, so the viewer closes. */
+  PressedUnhandledEscape: {},
+});
+export type HtmlRenderEvent = typeof HtmlRenderEvent.Type;
+
 /**
  * The page an agent published with `html_render`, in a frame with an opaque origin: never
  * `allow-same-origin`, so the page stays out of the app's session. The page reports its height
  * and asks the host to open links, which only a click inside the frame may do.
  */
-export const MountHtmlRender = Mount.make(
+export const MountHtmlRender = Mount.makeStream(
   "MountHtmlRender",
   {
     args: {
@@ -88,66 +95,84 @@ export const MountHtmlRender = Mount.make(
       theme: Theme,
       /** False in the full-screen viewer, whose card scrolls the whole page. */
       containScroll: Schema.optional(Schema.Boolean),
+      /** The full-screen viewer's page: it takes focus and hands back the Escapes it leaves alone. */
+      fullscreen: Schema.optional(Schema.Boolean),
     },
   },
   (node: HTMLElement, initial, changes) =>
-    Effect.gen(function* () {
-      const api = yield* ThreadApi.ThreadApi;
-      node.style.height = `${initial.height}px`;
-      const url =
-        initial.src.length > 0
-          ? Option.some(initial.src)
-          : yield* api
-              .assetUrl({
-                _tag: "attachment",
-                attachmentId: initial.attachmentId,
-                fileName: htmlRenderFileName(initial.title),
-                mimeType: "text/html",
-                disposition: "inline",
-              })
-              .pipe(Effect.option);
-      if (url._tag === "None") {
-        showUnavailable(
-          node,
-          messagesFor(initial.locale)(msg`Unable to load ${{ title: initial.title }}`),
-        );
-        return Component.noop;
-      }
-      const frame = document.createElement("iframe");
-      frame.title = initial.title;
-      frame.setAttribute("sandbox", "allow-scripts allow-forms");
-      frame.setAttribute("allow", "fullscreen");
-      frame.loading = "lazy";
-      frame.className = "block size-full border-0";
-      let theme = renderTheme(initial.theme);
-      frame.src = `${url.value.split("#", 1)[0]}${htmlRenderThemeFragment(theme)}${initial.containScroll === false ? "" : HTML_RENDER_CONTAIN_SCROLL_FRAGMENT}`;
-      const postTheme = () => frame.contentWindow?.postMessage(htmlRenderThemeMessage(theme), "*");
-      frame.addEventListener("load", postTheme);
-      const onMessage = (event: MessageEvent) => {
-        if (event.source !== frame.contentWindow) return;
-        const height = readHtmlRenderContentHeight(event.data);
-        if (height !== undefined) {
-          node.style.height = `${Math.min(HTML_RENDER_MAX_FIT_HEIGHT, Math.max(HTML_RENDER_MIN_HEIGHT, Math.ceil(height)))}px`;
+    Stream.callback<HtmlRenderEvent, never, ThreadApi.ThreadApi>((queue) =>
+      Effect.gen(function* () {
+        const api = yield* ThreadApi.ThreadApi;
+        const fullscreen = initial.fullscreen === true;
+        node.style.height = `${initial.height}px`;
+        const url =
+          initial.src.length > 0
+            ? Option.some(initial.src)
+            : yield* api
+                .assetUrl({
+                  _tag: "attachment",
+                  attachmentId: initial.attachmentId,
+                  fileName: htmlRenderFileName(initial.title),
+                  mimeType: "text/html",
+                  disposition: "inline",
+                })
+                .pipe(Effect.option);
+        if (url._tag === "None") {
+          showUnavailable(
+            node,
+            messagesFor(initial.locale)(msg`Unable to load ${{ title: initial.title }}`),
+          );
           return;
         }
-        if (document.activeElement !== frame || navigator.userActivation?.isActive === false)
-          return;
-        const link = readHtmlRenderLinkRequest(event.data);
-        if (link !== undefined) {
-          window.open(link.url, "_blank", "noopener,noreferrer");
-          frame.contentWindow?.postMessage(htmlRenderResult(link.id), "*");
-        }
-      };
-      window.addEventListener("message", onMessage);
-      node.replaceChildren(frame);
-      yield* Stream.runForEach(changes, (next) =>
-        Effect.sync(() => {
-          theme = renderTheme(next.theme);
+        const frame = document.createElement("iframe");
+        frame.title = initial.title;
+        frame.setAttribute("sandbox", "allow-scripts allow-forms");
+        frame.setAttribute("allow", "fullscreen");
+        frame.loading = fullscreen ? "eager" : "lazy";
+        frame.className = mergeClasses("block size-full border-0", fullscreen && "outline-none");
+        let theme = renderTheme(initial.theme);
+        frame.src = `${url.value.split("#", 1)[0]}${htmlRenderThemeFragment(theme)}${initial.containScroll === false ? "" : HTML_RENDER_CONTAIN_SCROLL_FRAGMENT}`;
+        const postTheme = () =>
+          frame.contentWindow?.postMessage(htmlRenderThemeMessage(theme), "*");
+        frame.addEventListener("load", () => {
+          // A navigation can leave the frame element focused while keys still go to the old document.
+          if (fullscreen && document.activeElement === frame) frame.contentWindow?.focus();
           postTheme();
-        }),
-      ).pipe(Effect.ensuring(Effect.sync(() => window.removeEventListener("message", onMessage))));
-      return Component.noop;
-    }),
+        });
+        const onMessage = (event: MessageEvent) => {
+          if (event.source !== frame.contentWindow) return;
+          const height = readHtmlRenderContentHeight(event.data);
+          if (height !== undefined) {
+            node.style.height = `${Math.min(HTML_RENDER_MAX_FIT_HEIGHT, Math.max(HTML_RENDER_MIN_HEIGHT, Math.ceil(height)))}px`;
+            return;
+          }
+          if (document.activeElement !== frame) return;
+          // Escape does not grant transient user activation.
+          if (readHtmlRenderKeyDown(event.data)?.key === "Escape") {
+            if (fullscreen) Queue.offerUnsafe(queue, HtmlRenderEvent.PressedUnhandledEscape());
+            return;
+          }
+          if (navigator.userActivation?.isActive === false) return;
+          const link = readHtmlRenderLinkRequest(event.data);
+          if (link !== undefined) {
+            window.open(link.url, "_blank", "noopener,noreferrer");
+            frame.contentWindow?.postMessage(htmlRenderResult(link.id), "*");
+          }
+        };
+        yield* Effect.acquireRelease(
+          Effect.sync(() => window.addEventListener("message", onMessage)),
+          () => Effect.sync(() => window.removeEventListener("message", onMessage)),
+        );
+        node.replaceChildren(frame);
+        if (fullscreen) frame.focus();
+        yield* Stream.runForEach(changes, (next) =>
+          Effect.sync(() => {
+            theme = renderTheme(next.theme);
+            postTheme();
+          }),
+        ).pipe(Effect.forkScoped);
+      }),
+    ),
 );
 
 const MAX_DOWNLOAD_BYTES = 25 * 1024 * 1024;

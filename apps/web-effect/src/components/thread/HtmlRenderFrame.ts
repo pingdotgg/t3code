@@ -1,6 +1,6 @@
-import { Command, Component, UiSchema } from "effect/ui";
+import { Command, Component, Mount, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
-import { htmlRenderFileName } from "@t3tools/shared/htmlRender";
+import { HTML_RENDER_FULLSCREEN_PARAM, htmlRenderFileName } from "@t3tools/shared/htmlRender";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { msg } from "gt-i18n";
@@ -62,7 +62,11 @@ export class MintPageUrl extends Command.Service<MintPageUrl>()(
             })
         ).pipe(
           Effect.match({
-            onSuccess: (url) => Msg.SucceededOpenFullScreen({ src: url }),
+            onSuccess: (url) => {
+              const fullscreenUrl = new URL(url, window.location.href);
+              fullscreenUrl.searchParams.set(HTML_RENDER_FULLSCREEN_PARAM, "");
+              return Msg.SucceededOpenFullScreen({ src: fullscreenUrl.href });
+            },
             onFailure: () => Msg.FailedOpenFullScreen(),
           }),
         );
@@ -168,7 +172,7 @@ export const HtmlRenderFrame = Html.component({
             title: props.title,
             height: props.height,
             theme: props.theme,
-          }),
+          }).pipe(Mount.map(() => Component.noop)),
         ),
         h.div
           .class(
@@ -217,18 +221,15 @@ export const HtmlRenderFrame = Html.component({
                         // 1144px is the widest the server measures a page; pages are written for
                         // the reply column and stretch badly beyond it.
                         h.div.class("relative w-[min(92vw,1176px)]").children(
-                          dialog
-                            .initialFocus(
-                              PlainButton(h, { element: dialog.close(h.button) })
-                                .attr("type", "button")
-                                .attr("aria-label", m(msg("Close")))
-                                .class(
-                                  mergeClasses(
-                                    buttonClass({ size: "icon-xs", variant: "ghost" }),
-                                    MEDIA_CLOSE,
-                                    "absolute right-0 -top-10 z-20",
-                                  ),
-                                ),
+                          PlainButton(h, { element: dialog.close(h.button) })
+                            .attr("type", "button")
+                            .attr("aria-label", m(msg("Close")))
+                            .class(
+                              mergeClasses(
+                                buttonClass({ size: "icon-xs", variant: "ghost" }),
+                                MEDIA_CLOSE,
+                                "absolute right-0 -top-10 z-20",
+                              ),
                             )
                             .children(LucideIcon(h, X)),
                           h.div
@@ -246,7 +247,8 @@ export const HtmlRenderFrame = Html.component({
                                     height: props.height,
                                     theme: props.theme,
                                     containScroll: false,
-                                  }),
+                                    fullscreen: true,
+                                  }).pipe(Mount.map(() => Msg.RequestedCloseFullScreen())),
                                 ),
                               ),
                             ),
