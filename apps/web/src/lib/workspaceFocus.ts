@@ -297,8 +297,10 @@ export function createWorkspaceFocusController(doc: Document) {
     ).find((element) =>
       nested && !standsInFor(element, area) ? usable(element) : belongs(element),
     );
+    // A page's first control, never its pane's tabs: main's pages had no tabs in their area.
     const fallback = Array.from(area.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).find(
-      (element) => element.tabIndex >= 0 && belongs(element),
+      (element) =>
+        element.tabIndex >= 0 && belongs(element) && !element.closest(PANE_TABS_SELECTOR),
     );
     // Panel surfaces may unmount when hidden. Recover the same named control when
     // it mounts again, without sharing focus history between different surface tabs.

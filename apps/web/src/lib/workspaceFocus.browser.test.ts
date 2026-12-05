@@ -477,6 +477,9 @@ describe("workspace area focus", () => {
       "afterbegin",
       '<header data-pane-header=""><span data-layout-tab-strip-slot="" class="contents"><button>New thread</button></span><button data-layout-new-tab="" aria-label="New tab"></button></header>',
     );
+    // Entering the page, as Pull Requests and Issues request, lands in it too.
+    expect(fixture.controller.focus("workflows")).toBe(true);
+    expect(document.activeElement).toBe(page.button);
     const answer = document.createElement("button");
     answer.textContent = "Answer";
     page.element.append(answer);
