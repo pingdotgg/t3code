@@ -1932,10 +1932,12 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
       yield* runtime.startTurn(withLineage(thread));
       if (replay.includes(unseenEnd)) {
         assert.isTrue(yield* Effect.promise(() => gate.waitForReached("end")));
+        yield* watch.until(() => watch.childBackground.at(-1) === true);
         const before = watch.childBackground.length;
         gate.release("end");
         // The child stops counting as busy only once its end event has been handled.
         yield* watch.until(() => watch.childBackground.slice(before).includes(false));
+        assert.deepEqual(watch.calls.get("Sleep"), { status: "running", result: null });
         yield* TestClock.adjust("5 seconds");
       }
       yield* watch.until(
@@ -2145,38 +2147,55 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
     }),
   );
 
+  const grandError = event("session.inbox.enqueued", {
+    inboxID: "msg_grand_error",
+    sessionID: CHILD,
+    item: {
+      type: "synthetic",
+      payload: {
+        text: `<subagent sessionID="${GRAND}" state="error" description="Grand">\nCursor stream aborted\n</subagent>`,
+        description: "Grand",
+        metadata: { source: "subagent", childID: GRAND, agent: "General", state: "error" },
+      },
+      delivery: "steer",
+    },
+  });
+  const retried = [
+    childSaid("CHILD_RETRIED", 3),
+    event("session.execution.succeeded", { sessionID: CHILD }),
+    childReport("msg_report_3", running("CHILD_RETRIED"), "Sleep", "running"),
+  ];
+  const wokenToRetry = [
+    ...grandFailed,
+    grandError,
+    event("session.execution.started", { sessionID: CHILD }),
+    childStep(3),
+    ...retried,
+  ];
   it.effect.each([
     {
       name: "runs its child again",
-      rerun: [event("session.execution.started", { sessionID: GRAND })],
+      reaction: [...wokenToRetry, event("session.execution.started", { sessionID: GRAND })],
     },
-    { name: "starts work T3 can't see", rerun: [] },
-  ])("keeps a kept subagent that reacts to its own child's failure and $name", ({ rerun }) =>
+    { name: "starts work T3 can't see", reaction: wokenToRetry },
+    {
+      name: "handles it in the turn it was running",
+      reaction: [
+        event("session.execution.started", { sessionID: CHILD }),
+        childStep(3),
+        ...grandFailed,
+        grandError,
+        event("session.inbox.delivered", { sessionID: CHILD, inboxID: "msg_grand_error" }),
+        ...retried,
+      ],
+    },
+  ])("keeps a kept subagent that reacts to its own child's failure and $name", ({ reaction }) =>
     Effect.gen(function* () {
       const gate = makeProviderReplayGate(["final"]);
       const { runtime, thread } = yield* resumed(
         [
           ...keptChain,
-          ...grandFailed,
-          event("session.inbox.enqueued", {
-            inboxID: "msg_grand_error",
-            sessionID: CHILD,
-            item: {
-              type: "synthetic",
-              payload: {
-                text: `<subagent sessionID="${GRAND}" state="error" description="Grand">\nCursor stream aborted\n</subagent>`,
-                description: "Grand",
-                metadata: { source: "subagent", childID: GRAND, agent: "General", state: "error" },
-              },
-              delivery: "steer",
-            },
-          }),
-          event("session.execution.started", { sessionID: CHILD }),
-          childStep(3),
-          childSaid("CHILD_RETRIED", 3),
-          event("session.execution.succeeded", { sessionID: CHILD }),
-          childReport("msg_report_3", running("CHILD_RETRIED"), "Sleep", "running"),
-          ...rerun,
+          ...reaction,
           childReport("msg_report_4", "CHILD_DONE", "Sleep", "completed", "final"),
         ],
         { replayGate: gate },
@@ -2184,6 +2203,7 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
       const watch = yield* watchCalls(runtime, thread);
       yield* runtime.startTurn(withLineage(thread));
       assert.isTrue(yield* Effect.promise(() => gate.waitForReached("final")));
+      yield* watch.until(() => watch.childTurns.get(`${CHILD}:turn:3`) === "completed");
       yield* passGrace;
       assert.deepEqual(watch.calls.get("Sleep"), { status: "running", result: null });
       gate.release("final");
@@ -2334,6 +2354,7 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
     "after a reconnect, judges a kept subagent by OpenCode's jobs when $name",
     ({ listed, active = {}, result, cut = false }) =>
       Effect.gen(function* () {
+        const gate = makeProviderReplayGate(["late"]);
         const { runtime, thread } = yield* resumed(
           [
             ...reportedRunning,
@@ -2370,12 +2391,16 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
             out("job.list", { sessionID: CHILD, descendants: "true" }),
             reply("job.list", listed),
             // The reconnect has finished before this arrives; only a call it kept takes it.
-            childReport("msg_report_2", "TESTS_PASSED"),
+            childReport("msg_report_2", "TESTS_PASSED", "Sleep", "completed", "late"),
           ],
-          { version: "2.2.6" },
+          { version: "2.2.6", replayGate: gate },
         );
         const watch = yield* watchCalls(runtime, thread);
         yield* runtime.startTurn(withLineage(thread));
+        assert.isTrue(yield* Effect.promise(() => gate.waitForReached("late")));
+        // Nothing the reconnect kept may be released on a timer it scheduled.
+        yield* TestClock.adjust("5 seconds");
+        gate.release("late");
         yield* watch.until(() => settled(watch.calls.get("Sleep")?.status));
         assert.deepEqual(watch.calls.get("Sleep"), { status: "completed", result });
       }),
