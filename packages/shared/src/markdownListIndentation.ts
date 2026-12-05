@@ -1,5 +1,8 @@
 import { keepLeadingWhitespace, keepsLeadingWhitespace } from "./markdownLeadingWhitespace.ts";
-import { keepOrderedListNumbers, keepsOrderedListNumbers } from "./markdownOrderedListNumbers.ts";
+import {
+  alwaysKeepsOrderedListNumbers,
+  keepOrderedListNumbers,
+} from "./markdownOrderedListNumbers.ts";
 
 interface MarkdownPosition {
   readonly start?: {
@@ -124,9 +127,8 @@ function blocksFromIndentedCode(
 ): RecoveredMarkdown {
   const value = typeof node.value === "string" ? node.value.trim() : "";
   const recovered = parseRecoveredMarkdown(value, parser, refs);
-  if (keepsOrderedListNumbers(parser)) {
-    for (const block of recovered.blocks) keepOrderedListNumbers(block, recovered.source);
-  }
+  const always = alwaysKeepsOrderedListNumbers(parser);
+  for (const block of recovered.blocks) keepOrderedListNumbers(block, recovered.source, always);
   if (keepsLeadingWhitespace(parser)) {
     // The trimmed first line sets where the item's content starts.
     const indent = /^[\t ]*/.exec(String(node.value))![0];
