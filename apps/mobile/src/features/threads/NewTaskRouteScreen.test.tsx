@@ -26,6 +26,17 @@ function project(id: string, workspaceRoot: string): EnvironmentProject {
 
 const regular = project("app", "/repo/app");
 const scratch = project("scratch", "/scratch");
+const remote = {
+  ...project("remote-app", "/srv/app"),
+  environmentId: EnvironmentId.make("env-2"),
+};
+const olderRemote = {
+  ...remote,
+  workspaceRoot: "/srv/older-app",
+  id: ProjectId.make("older-app"),
+  title: "older-app",
+  updatedAt: "2026-01-01T00:00:00Z",
+};
 
 const harness = vi.hoisted(() => ({
   setProject: vi.fn(),
@@ -92,8 +103,12 @@ vi.mock("../../components/ui/AppText", () => ({
 vi.mock("../../components/ProjectFavicon", () => ({ ProjectFavicon: () => null }));
 vi.mock("../connection/environmentStatusText", () => ({ runtimeConnectionErrorText: () => null }));
 vi.mock("../../state/entities", () => ({
-  useProjects: () => [regular, scratch],
+  useProjects: () => [regular, scratch, olderRemote, remote],
+  useThreadShells: () => [],
   useServerConfigs: () => new Map([[environmentId, { scratchWorkspaceRoot: "/scratch" }]]),
+}));
+vi.mock("../../state/project-grouping", () => ({
+  useMobileProjectGroupingSettings: () => ({ sidebarProjectGroupingMode: "repository" }),
 }));
 vi.mock("../../state/projects", () => ({ projectEnvironment: { openScratch: {} } }));
 vi.mock("../../state/use-atom-command", () => ({ useAtomCommand: () => harness.openScratch }));
@@ -132,6 +147,50 @@ vi.mock("./new-task-flow-provider", () => ({
 
 import { NewTaskRouteScreen } from "./NewTaskRouteScreen";
 
+it("limits new-thread choices to the machine selected in the thread list", async () => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  harness.setProject.mockClear();
+  harness.selectDetail.mockClear();
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  using _root = { [Symbol.dispose]: () => act(() => root.unmount()) };
+  act(() =>
+    root.render(
+      <NewTaskRouteScreen
+        route={{ params: { environmentId: "env-2", requestId: "fresh-request" } } as never}
+      />,
+    ),
+  );
+
+  expect(container.querySelector('[aria-label="app"]')).toBeNull();
+  expect(container.querySelector('[aria-label="No project"]')).toBeNull();
+  const row = container.querySelector<HTMLButtonElement>('[aria-label="remote-app"]');
+  expect(row).not.toBeNull();
+  await act(async () => row?.click());
+  expect(harness.setProject).not.toHaveBeenCalled();
+  expect(harness.selectDetail.mock.calls).toEqual([
+    [
+      {
+        name: "Thread",
+        params: {
+          draft: { requestId: "fresh-request", environmentId: "env-2", projectId: remote.id },
+        },
+      },
+    ],
+  ]);
+  expect(
+    Array.from(container.querySelectorAll("button"), (button) => button.getAttribute("aria-label")),
+  ).toEqual(["remote-app", "older-app"]);
+  act(() =>
+    root.render(<NewTaskRouteScreen route={{ params: { environmentId: null } } as never} />),
+  );
+  expect(container.querySelector('[aria-label="app"]')).not.toBeNull();
+  expect(container.querySelector('[aria-label="No project"]')).not.toBeNull();
+  harness.setProject.mockClear();
+  harness.navigation.goBack.mockClear();
+  harness.selectDetail.mockClear();
+});
+
 it("keeps the project picked while No project was still opening", async () => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   const opening = Promise.withResolvers<unknown>();
@@ -149,6 +208,19 @@ it("keeps the project picked while No project was still opening", async () => {
 
   expect(harness.setProject.mock.calls).toEqual([[regular]]);
   expect(harness.navigation.goBack).toHaveBeenCalledTimes(1);
+  const nextOpening = Promise.withResolvers<unknown>();
+  harness.openScratch.mockReturnValue(nextOpening.promise);
+  act(() => row("No project").click());
+  act(() =>
+    root.render(
+      <NewTaskRouteScreen
+        route={{ params: { requestId: "fresh-request", environmentId: "env-2" } } as never}
+      />,
+    ),
+  );
+  await act(async () => nextOpening.resolve({ _tag: "Success", value: scratch }));
+  expect(harness.setProject.mock.calls).toEqual([[regular]]);
+  expect(harness.selectDetail).not.toHaveBeenCalled();
 });
 
 function renderWithSavedDraft() {
@@ -190,13 +262,20 @@ it("keeps the picked project after backing out and reopening while No project is
   using screen = renderWithSavedDraft();
 
   act(() => screen.row("No project").click());
-  act(() => screen.root.render(null));
+  await act(async () => screen.opening.resolve({ _tag: "Success", value: scratch }));
+  const scratchSignal = vi.mocked(retargetSavedNewTaskDraft).mock.lastCall?.[2];
+  act(() =>
+    screen.root.render(
+      <div
+        ref={(node) => {
+          if (node) expect(scratchSignal?.aborted).toBe(true);
+        }}
+      />,
+    ),
+  );
   act(() => screen.root.render(<NewTaskRouteScreen key="second" route={screen.route} />));
   await act(async () => screen.row("app").click());
-  await act(async () => {
-    screen.opening.resolve({ _tag: "Success", value: scratch });
-    screen.retargeting.resolve(true);
-  });
+  await act(async () => screen.retargeting.resolve(true));
 
   expect(harness.selectDetail.mock.calls).toEqual(appDraftSelection);
 });

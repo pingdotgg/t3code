@@ -307,12 +307,14 @@ describe("newTaskDestination", () => {
   function destination(options: {
     readonly useLastProject: boolean | undefined;
     readonly projects: ReadonlyArray<EnvironmentProject>;
+    readonly environmentId?: EnvironmentId | null;
     readonly current?: EnvironmentProject;
     readonly filtered?: EnvironmentProject;
     readonly last?: { readonly environmentId: string; readonly projectId: string };
   }) {
     return newTaskDestination({
       projects: options.projects,
+      environmentId: options.environmentId,
       requestId: "request",
       useLastProject: options.useLastProject,
       currentProject: options.current && {
@@ -339,6 +341,27 @@ describe("newTaskDestination", () => {
       }),
     ).toEqual({
       draft: { requestId: "request", environmentId: "other-environment", projectId: "current" },
+    });
+    expect(
+      destination({
+        useLastProject: true,
+        projects,
+        environmentId: EnvironmentId.make("environment"),
+        current: projects[1],
+        last: { environmentId: "other-environment", projectId: "current" },
+      }),
+    ).toEqual(picker);
+    expect(
+      destination({
+        useLastProject: true,
+        projects,
+        environmentId: EnvironmentId.make("environment"),
+        current: projects[1],
+        filtered: projects[0],
+        last: { environmentId: "other-environment", projectId: "current" },
+      }),
+    ).toEqual({
+      draft: { requestId: "request", environmentId: "environment", projectId: "remembered" },
     });
   });
 
