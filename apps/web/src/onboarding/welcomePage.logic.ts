@@ -4,6 +4,7 @@ import {
   type ManagedPolicySummary,
   type ProviderInstanceConfig,
   ProviderDriverKind,
+  ProviderInstanceId,
   resolveProjectProviderInstanceEnabled,
   type ServerProvider,
   type ServerSettings,
@@ -20,6 +21,9 @@ type FoundState = keyof typeof FOUND_ORDER;
 const isFoundState = (state: string): state is FoundState => state in FOUND_ORDER;
 
 const ACP_REGISTRY_DRIVER = ProviderDriverKind.make("acpRegistry");
+// Dev servers register this free agent (see ProviderInstanceRegistryHydration.ts). It is always
+// ready, so it would tell a new machine it is set up; it waits under More agents instead.
+const DEV_REPLAY_INSTANCE_ID = ProviderInstanceId.make("devReplay");
 
 /**
  * An agent's state for new threads on this computer. The server also lists agents that only some
@@ -50,6 +54,7 @@ export const isFirstClassAgentDriver = (driver: string): driver is FirstClassAge
  * Splits allowed providers into first-class agents (each driver's default instance, else its
  * first), other agents already on the computer, and agents to add. Other groups sort by state,
  * then name. Agents still being checked go with the ones to add, so a slow check drops none.
+ * `readyCount` leaves out the dev-only replay agent, which goes with the ones to add.
  */
 export function groupWelcomeAgents(
   providers: ReadonlyArray<ServerProvider> | null | undefined,
@@ -70,10 +75,11 @@ export function groupWelcomeAgents(
   let readyCount = 0;
   for (const provider of allowed) {
     const state = welcomeAgentState(provider, settings);
-    if (state === "ready") readyCount += 1;
+    const devReplay = provider.instanceId === DEV_REPLAY_INSTANCE_ID;
+    if (state === "ready" && !devReplay) readyCount += 1;
     if (state === "checking") checking = true;
     if (firstClass.includes(provider)) continue;
-    if (isFoundState(state)) found.push({ provider, state });
+    if (isFoundState(state) && !devReplay) found.push({ provider, state });
     else available.push(provider);
   }
   const byName = (a: ServerProvider, b: ServerProvider) => nameOf(a).localeCompare(nameOf(b));

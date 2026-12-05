@@ -1,6 +1,7 @@
 import type {
   EnvironmentId,
   ProviderAuthState,
+  ProviderInstallState,
   ProviderInstanceId,
   ServerProvider,
   ServerSettings,
@@ -13,9 +14,9 @@ import {
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
 import { vendorCliInstallCommand } from "@t3tools/shared/vendorCliInstall";
-import { Atom } from "effect/reactivity";
+import type { Atom } from "effect/reactivity";
 import { msg, T, useGT, useMessages } from "gt-react";
-import { CheckIcon, ChevronDownIcon, CopyIcon } from "lucide-react";
+import { CheckIcon, CopyIcon } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import { m } from "~/i18n/messages";
@@ -24,17 +25,18 @@ import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { ensureLocalApi } from "../../localApi";
 import { cn } from "../../lib/utils";
 import {
-  createWelcomeSetupQueue,
+  agentSetupSteps,
+  enqueueSetup,
   installOutcome,
   isAuthRunning,
-  signInHost,
-  signInPageToOpen,
-  welcomeSetupRow,
+  isInstallRunning,
+  NO_SETUP_MARKS,
   welcomeSetupStep,
-  type WelcomeSetupRow,
+  type AgentSetupMarks,
+  type AgentSetupStep,
   type WelcomeSetupStep,
 } from "../../onboarding/welcomeSetup.logic";
-import { isFirstClassAgentDriver } from "../../onboarding/welcomePage.logic";
+import { isFirstClassAgentDriver, welcomeAgentState } from "../../onboarding/welcomePage.logic";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
@@ -44,17 +46,14 @@ import { CommandBlock } from "../CommandBlock";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import { ProviderAuthCredentialsForm } from "../settings/ProviderAuthenticationSection";
 import { readProviderAuthCallbackMode } from "../settings/providerSignInRouting";
-import { Button } from "../ui/button";
-import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
+import { Button, InlineButton } from "../ui/button";
 import { Input } from "../ui/input";
 import { toastManager } from "../ui/toast";
-import { ToggleGroup, ToggleGroupItem } from "../ui/toggle-group";
 
 type ComputerSettings = Pick<ServerSettings, "providerInstances" | "projectSettingsOverrides">;
+type Platform = "darwin" | "linux" | "windows" | "unknown";
 
 const QUIET = { reportFailure: false, reportDefect: false } as const;
-// Stands in for a flow that a method switch is replacing, so its cancel does not end the wait.
-const SWITCHING = "switching";
 // How long Set up waits for the agent's status to show a finished step before it stops.
 const STEP_SETTLE_TIMEOUT_MS = 45_000;
 
@@ -94,9 +93,9 @@ export function AgentRowLayout({
           {name}
         </span>
         {detail ? (
-          <p className="line-clamp-2 text-xs leading-relaxed break-words text-muted-foreground">
+          <div className="line-clamp-2 text-xs leading-relaxed break-words text-muted-foreground">
             {detail}
-          </p>
+          </div>
         ) : null}
       </div>
       <div className="shrink-0">{trailing}</div>
@@ -113,46 +112,74 @@ export function ReadyMark() {
   );
 }
 
+function commandFailureMessage(result: AtomCommandResult<unknown, unknown>) {
+  if (result._tag === "Success" || isAtomCommandInterrupted(result)) return null;
+  const cause = squashAtomCommandFailure(result);
+  return cause instanceof Error ? (thrownErrorMessage(cause, m) ?? cause.message) : null;
+}
+
 /**
- * Runs Set up for the Welcome page's agents: turn on, install, then sign in, each in the app
- * when the agent says it can and in a terminal when it cannot. Reads the latest status from the
- * registry at each step, because a step can start minutes after the click that asked for it.
+ * Runs Set up for the Welcome page's agents. Set up queues agents and installs each one at once;
+ * the page opens the first queued agent that still needs work, and its sign-in starts once its
+ * sign-in step is current. Reads the latest status from the registry, because a step can finish
+ * minutes after the click that asked for it.
  */
 export function useWelcomeSetup({
   environmentId,
   setupModeLocked,
   turnOn,
-  openTerminal,
 }: {
   readonly environmentId: EnvironmentId;
   readonly setupModeLocked: (provider: ServerProvider) => boolean;
   readonly turnOn: (provider: ServerProvider) => Promise<boolean>;
-  // Resolves once the terminal closes.
-  readonly openTerminal: (provider: ServerProvider) => Promise<void>;
 }) {
   const gt = useGT();
   const startInstall = useAtomCommand(serverEnvironment.startProviderInstall, QUIET);
+  const cancelInstall = useAtomCommand(serverEnvironment.cancelProviderInstall, QUIET);
   const startAuth = useAtomCommand(serverEnvironment.startProviderAuth, QUIET);
   const cancelAuth = useAtomCommand(serverEnvironment.cancelProviderAuth, QUIET);
   const refreshProviders = useAtomCommand(serverEnvironment.refreshProviders, QUIET);
-  const [queue] = useState(createWelcomeSetupQueue);
-  const [busy, setBusy] = useState<ReadonlySet<ProviderInstanceId>>(() => new Set());
-  const busyRef = useRef(new Set<ProviderInstanceId>());
-  // The flow each agent's sign-in waits on, and the method the user picked for it.
-  const flowsRef = useRef(new Map<ProviderInstanceId, string | null>());
-  const methodsRef = useRef(new Map<ProviderInstanceId, string>());
-  // Ends an agent's wait when a method switch fails to start the new sign-in.
-  const releaseRef = useRef(new Map<ProviderInstanceId, () => void>());
-  const signalRef = useRef<AbortSignal | null>(null);
+  const [queue, setQueue] = useState<ReadonlyArray<ProviderInstanceId>>([]);
+  const [preparing, setPreparing] = useState<ReadonlySet<ProviderInstanceId>>(() => new Set());
+  const [startingSignIn, setStartingSignIn] = useState<ReadonlySet<ProviderInstanceId>>(
+    () => new Set(),
+  );
+  const [signInErrors, setSignInErrors] = useState<ReadonlyMap<ProviderInstanceId, string>>(
+    () => new Map(),
+  );
+  // Each agent's running Set up, which Cancel and the page closing stop.
+  const controllersRef = useRef(new Map<ProviderInstanceId, AbortController>());
+  // The agents whose sign-in already started for this Set up, so it starts once by itself.
+  const signInBegunRef = useRef(new Set<ProviderInstanceId>());
+  // The sign-in method the user picked under Other ways to sign in.
+  const [methods, setMethods] = useState<ReadonlyMap<ProviderInstanceId, string>>(() => new Map());
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- ends the waits on server state when the page unmounts
   useEffect(() => {
-    const controller = new AbortController();
-    signalRef.current = controller.signal;
-    return () => controller.abort();
+    const controllers = controllersRef.current;
+    return () => {
+      for (const controller of controllers.values()) controller.abort();
+    };
   }, []);
+
+  const withId = <V,>(set: ReadonlySet<V>, id: V, on: boolean) => {
+    const next = new Set(set);
+    if (on) next.add(id);
+    else next.delete(id);
+    return next;
+  };
 
   const authAtom = (instanceId: ProviderInstanceId) =>
     serverEnvironment.providerAuthState({ environmentId, input: { instanceId } });
+  const installAtom = (instanceId: ProviderInstanceId) =>
+    serverEnvironment.providerInstallState({ environmentId, input: { instanceId } });
+  const readAuth = (instanceId: ProviderInstanceId) => {
+    const result = appAtomRegistry.get(authAtom(instanceId));
+    return result._tag === "Success" ? result.value : null;
+  };
+  const readInstall = (instanceId: ProviderInstanceId) => {
+    const result = appAtomRegistry.get(installAtom(instanceId));
+    return result._tag === "Success" ? result.value : null;
+  };
 
   const read = (instanceId: ProviderInstanceId) => {
     const provider = appAtomRegistry
@@ -165,7 +192,7 @@ export function useWelcomeSetup({
     return { provider, step: welcomeSetupStep(provider, settings, setupModeLocked(provider)) };
   };
 
-  // Resolves with the agent's status once `done` holds, or null when the page closes.
+  // Resolves with the agent's status once `done` holds, or null when the wait is stopped.
   const waitFor = (
     instanceId: ProviderInstanceId,
     done: (snapshot: NonNullable<ReturnType<typeof read>>) => boolean,
@@ -196,56 +223,42 @@ export function useWelcomeSetup({
       check();
     });
 
-  const reportFailure = (title: string, result: AtomCommandResult<unknown, unknown>) => {
-    if (result._tag === "Success" || isAtomCommandInterrupted(result)) return;
-    const cause = squashAtomCommandFailure(result);
-    toastManager.add({
-      type: "error",
-      title,
-      ...(cause instanceof Error
-        ? { description: thrownErrorMessage(cause, m) ?? cause.message }
-        : {}),
-    });
-  };
-
   const install = async (provider: ServerProvider, signal: AbortSignal) => {
     const instanceId = provider.instanceId;
     const result = await startInstall({ environmentId, input: { instanceId } });
     if (result._tag !== "Success") {
-      reportFailure(gt`Could not install ${{ agent: agentName(provider) }}`, result);
+      const message = commandFailureMessage(result);
+      if (!isAtomCommandInterrupted(result)) {
+        toastManager.add({
+          type: "error",
+          title: gt`Could not install ${{ agent: agentName(provider) }}`,
+          ...(message ? { description: message } : {}),
+        });
+      }
       return false;
     }
     const outcome = await waitForQuerySettled({
       registry: appAtomRegistry,
-      atom: serverEnvironment.providerInstallState({ environmentId, input: { instanceId } }),
+      atom: installAtom(instanceId),
       settle: (current) => installOutcome(result.value, current),
       signal,
     });
     return outcome === true;
   };
 
-  // Turns the agent on and installs it. True when it needs a sign-in next.
+  // Turns the agent on and installs it. The step list shows how far it got.
   const prepare = async (instanceId: ProviderInstanceId, signal: AbortSignal) => {
     let snapshot = await waitFor(instanceId, ({ step }) => step !== "wait", signal);
     // Each pass takes one step; a step the status does not move past in time ends the run.
     for (let pass = 0; snapshot !== null && pass < 4; pass += 1) {
       const { provider, step } = snapshot;
-      switch (step) {
-        case "turnOn":
-          if (!(await turnOn(provider))) return false;
-          break;
-        case "install":
-          if (!(await install(provider, signal))) return false;
-          void refreshProviders({ environmentId, input: { instanceId } });
-          break;
-        case "terminalInstall":
-          void openTerminal(provider);
-          return false;
-        case "signIn":
-        case "terminalSignIn":
-          return true;
-        default:
-          return false;
+      if (step === "turnOn") {
+        if (!(await turnOn(provider))) return;
+      } else if (step === "install") {
+        if (!(await install(provider, signal))) return;
+        void refreshProviders({ environmentId, input: { instanceId } });
+      } else {
+        return;
       }
       // The first status after a step can still be the old one, so wait for the step to change.
       snapshot = await waitFor(
@@ -254,13 +267,43 @@ export function useWelcomeSetup({
         AbortSignal.any([signal, AbortSignal.timeout(STEP_SETTLE_TIMEOUT_MS)]),
       );
     }
-    return false;
   };
 
-  // Starts a sign-in and opens the vendor's page once the flow has one.
-  const startSignIn = async (provider: ServerProvider, signal: AbortSignal) => {
+  const runPrepare = (instanceId: ProviderInstanceId) => {
+    if (controllersRef.current.has(instanceId)) return;
+    const controller = new AbortController();
+    controllersRef.current.set(instanceId, controller);
+    setPreparing((current) => withId(current, instanceId, true));
+    void prepare(instanceId, controller.signal)
+      .catch(() => undefined)
+      .then(() => {
+        if (controllersRef.current.get(instanceId) === controller) {
+          controllersRef.current.delete(instanceId);
+        }
+        if (!controller.signal.aborted) {
+          setPreparing((current) => withId(current, instanceId, false));
+        }
+      });
+  };
+
+  /** Queues agents in the order given and starts their installs at once. */
+  const start = (instanceIds: ReadonlyArray<ProviderInstanceId>) => {
+    for (const id of instanceIds) signInBegunRef.current.delete(id);
+    setQueue((current) => enqueueSetup(current, instanceIds));
+    for (const id of instanceIds) runPrepare(id);
+  };
+
+  /** Tries the install again after it failed or stopped. */
+  const retryInstall = (instanceId: ProviderInstanceId) => runPrepare(instanceId);
+
+  const startSignIn = async (provider: ServerProvider, methodId: string | undefined) => {
     const instanceId = provider.instanceId;
-    const methodId = methodsRef.current.get(instanceId);
+    setStartingSignIn((current) => withId(current, instanceId, true));
+    setSignInErrors((current) => {
+      const next = new Map(current);
+      next.delete(instanceId);
+      return next;
+    });
     const result = await startAuth({
       environmentId,
       input: {
@@ -269,127 +312,116 @@ export function useWelcomeSetup({
         ...(methodId ? { methodId } : {}),
       },
     });
-    if (result._tag !== "Success") {
-      flowsRef.current.delete(instanceId);
-      reportFailure(gt`Could not start sign-in to ${{ agent: agentName(provider) }}`, result);
-      return null;
-    }
-    const flowId = result.value.flowId;
-    flowsRef.current.set(instanceId, flowId);
-    const page = signInPageToOpen(result.value, flowId);
-    void (
-      page !== undefined
-        ? Promise.resolve(page)
-        : waitForQuerySettled({
-            registry: appAtomRegistry,
-            atom: authAtom(instanceId),
-            settle: (state) => signInPageToOpen(state, flowId),
-            signal,
-          })
-    ).then((url) => {
-      if (url && !signal.aborted) void openSignInPage(url).catch(() => undefined);
-    });
-    return flowId;
+    setStartingSignIn((current) => withId(current, instanceId, false));
+    if (result._tag === "Success" || isAtomCommandInterrupted(result)) return;
+    const message =
+      commandFailureMessage(result) ??
+      gt`Could not start sign-in to ${{ agent: agentName(provider) }}.`;
+    setSignInErrors((current) => new Map(current).set(instanceId, message));
   };
 
-  // Signs in, then resolves once that sign-in ends, so the next agent's sign-in can start.
-  const signIn = async (instanceId: ProviderInstanceId, signal: AbortSignal) => {
-    const snapshot = read(instanceId);
-    if (snapshot?.step === "terminalSignIn") {
-      await openTerminal(snapshot.provider);
-      return;
-    }
-    if (snapshot?.step !== "signIn") return;
-    if ((await startSignIn(snapshot.provider, signal)) === null) return;
-    const released = new Promise<void>((resolve) => releaseRef.current.set(instanceId, resolve));
-    await Promise.race([
-      released,
-      waitForQuerySettled({
-        registry: appAtomRegistry,
-        atom: authAtom(instanceId),
-        settle: (state) =>
-          state !== null &&
-          state.flowId === flowsRef.current.get(instanceId) &&
-          !isAuthRunning(state)
-            ? true
-            : undefined,
-        signal,
-      }),
-    ]);
-    releaseRef.current.delete(instanceId);
-    void refreshProviders({ environmentId, input: { instanceId } });
+  /** Starts the sign-in once per Set up, when its step becomes current. */
+  const beginSignIn = (provider: ServerProvider) => {
+    if (signInBegunRef.current.has(provider.instanceId)) return;
+    signInBegunRef.current.add(provider.instanceId);
+    void startSignIn(provider, methods.get(provider.instanceId));
   };
 
-  /** Sets up each agent not already setting up, in the order given. */
-  const run = (instanceIds: ReadonlyArray<ProviderInstanceId>) => {
-    const signal = signalRef.current;
-    const ids = instanceIds.filter((id) => !busyRef.current.has(id));
-    if (signal === null || ids.length === 0) return;
-    for (const id of ids) busyRef.current.add(id);
-    setBusy(new Set(busyRef.current));
-    const runs = queue.run(ids, {
-      prepare: (id) => prepare(id, signal),
-      signIn: (id) => signIn(id, signal),
-    });
-    runs.forEach((done, index) => {
-      void done.finally(() => {
-        busyRef.current.delete(ids[index]!);
-        if (!signal.aborted) setBusy(new Set(busyRef.current));
-      });
-    });
-  };
-
-  /** Restarts a sign-in with another method, such as an API key instead of the browser. */
-  const switchMethod = async (provider: ServerProvider, methodId: string) => {
-    const signal = signalRef.current;
-    if (signal === null) return;
-    const instanceId = provider.instanceId;
-    methodsRef.current.set(instanceId, methodId);
-    const current = appAtomRegistry.get(authAtom(instanceId));
-    const state = current._tag === "Success" ? current.value : null;
-    flowsRef.current.set(instanceId, SWITCHING);
+  const cancelRunningSignIn = async (instanceId: ProviderInstanceId) => {
+    const state = readAuth(instanceId);
     if (state !== null && isAuthRunning(state) && state.flowId) {
       await cancelAuth({ environmentId, input: { instanceId, flowId: state.flowId } });
     }
-    if ((await startSignIn(provider, signal)) === null) releaseRef.current.get(instanceId)?.();
   };
 
-  return { busy, run, switchMethod };
+  /** Restarts the sign-in with another method, such as an API key instead of the browser. */
+  const switchMethod = async (provider: ServerProvider, methodId: string) => {
+    setMethods((current) => new Map(current).set(provider.instanceId, methodId));
+    await cancelRunningSignIn(provider.instanceId);
+    await startSignIn(provider, methodId);
+  };
+
+  /** Stops the agent's install or sign-in and closes it, which opens the next queued agent. */
+  const cancel = (instanceId: ProviderInstanceId) => {
+    controllersRef.current.get(instanceId)?.abort();
+    controllersRef.current.delete(instanceId);
+    setPreparing((current) => withId(current, instanceId, false));
+    setQueue((current) => current.filter((id) => id !== instanceId));
+    const running = readInstall(instanceId);
+    if (running !== null && isInstallRunning(running) && running.operationId) {
+      void cancelInstall({
+        environmentId,
+        input: { instanceId, operationId: running.operationId },
+      });
+    }
+    void cancelRunningSignIn(instanceId);
+  };
+
+  /** Hands the sign-in to a terminal: stops the one in the app first. */
+  const stopSignIn = (instanceId: ProviderInstanceId) => void cancelRunningSignIn(instanceId);
+
+  return {
+    queue,
+    preparing,
+    startingSignIn,
+    signInErrors,
+    methods,
+    start,
+    cancel,
+    retryInstall,
+    beginSignIn,
+    restartSignIn: (provider: ServerProvider) =>
+      void startSignIn(provider, methods.get(provider.instanceId)),
+    switchMethod: (provider: ServerProvider, methodId: string) =>
+      void switchMethod(provider, methodId),
+    stopSignIn,
+  };
 }
 
-/** Opens a sign-in page in the user's browser, on this device. */
-async function openSignInPage(url: string) {
-  if (!isWebUrl(url)) throw new Error("Not a web address.");
-  await ensureLocalApi().shell.openExternal(url);
+export type WelcomeSetup = ReturnType<typeof useWelcomeSetup>;
+
+/** Opens a sign-in page in the user's browser. Called straight from a click, so no popup blocker stops it. */
+function openSignInPage(url: string) {
+  if (!isWebUrl(url)) return Promise.reject(new Error("Not a web address."));
+  return ensureLocalApi().shell.openExternal(url);
 }
+
+const megabytes = (bytes: number) => Math.round(bytes / 1_000_000);
 
 /**
- * A first-class agent's row on the Welcome page, with its sign-in under it while one runs.
- * `step` is what Set up would do next; `queued` says Set up already runs for it.
+ * A first-class agent's row on the Welcome page. Closed, it is one line with a status and an
+ * action. Open, it lists the numbered steps to set the agent up, with one main action on the
+ * current step.
  */
 export function SetupAgentRow({
   environmentId,
   provider,
   settings,
-  step,
-  queued,
+  phase,
+  open,
+  waiting,
+  primary,
   canSetUp,
   terminalAvailable,
-  onSetUp,
-  onSwitchMethod,
+  platform,
+  setup,
   onOpenTerminal,
   settingsLink,
 }: {
   readonly environmentId: EnvironmentId;
   readonly provider: ServerProvider;
   readonly settings: ComputerSettings | null | undefined;
-  readonly step: WelcomeSetupStep;
-  readonly queued: boolean;
+  readonly phase: WelcomeSetupStep;
+  readonly open: boolean;
+  // Queued behind the open agent.
+  readonly waiting: boolean;
+  // The first agent to set up gets the filled Set up button.
+  readonly primary: boolean;
   readonly canSetUp: boolean;
   // Whether this agent has a terminal command to fall back on.
   readonly terminalAvailable: boolean;
-  readonly onSetUp: () => void;
-  readonly onSwitchMethod: (methodId: string) => void;
+  readonly platform: Platform;
+  readonly setup: WelcomeSetup;
   readonly onOpenTerminal: () => void;
   readonly settingsLink: (label: string) => ReactNode;
 }) {
@@ -405,163 +437,276 @@ export function SetupAgentRow({
     provider.setup?.canAuthenticate ? serverEnvironment.providerAuthState(target) : null,
     messages,
   );
-  const cancelInstall = useAtomCommand(serverEnvironment.cancelProviderInstall, QUIET);
   const install = installQuery.data;
   const auth = authQuery.data;
-  const row = welcomeSetupRow({ provider, settings, install, auth });
   const name = agentName(provider);
-  const host = signInHost(
-    auth?.interaction?.type === "browser" || auth?.interaction?.type === "deviceCode"
-      ? auth.interaction.url
-      : auth?.authorizationUrl,
-  );
-  const showPanel =
-    auth !== null &&
-    (row.kind === "waitingForSignIn" || (row.kind === "failed" && row.step === "signIn"));
-  const setUpButton = (label: string) => (
-    <Button
-      size="xs"
-      variant="outline"
-      aria-label={gt`${{ action: label }}: ${{ agent: name }}`}
-      disabled={!canSetUp || queued}
-      onClick={onSetUp}
-    >
-      {label}
-    </Button>
-  );
-  const trailing =
-    row.kind === "ready" ? (
-      <ReadyMark />
-    ) : row.kind === "checking" ? (
-      <span className="text-xs text-muted-foreground">
-        <T>Checking…</T>
-      </span>
-    ) : row.kind === "installing" ? (
-      install?.operationId ? (
+  const state = welcomeAgentState(provider, settings);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- starts the server's sign-in flow when its step becomes current, so the vendor's link is ready before the user presses Open
+  useEffect(() => {
+    if (open && phase === "signIn" && authQuery.isSuccess && !isAuthRunning(auth)) {
+      setup.beginSignIn(provider);
+    }
+  }, [open, phase, authQuery.isSuccess, auth, setup, provider]);
+
+  if (!open) {
+    const installing = isInstallRunning(install);
+    const installedLine =
+      phase === "signIn" || phase === "terminalSignIn"
+        ? gt`Installed · up next`
+        : gt({ context: "agent setup status" })`Up next`;
+    const detail =
+      state === "ready" ? (
+        <span className="inline-flex items-center gap-1.5">
+          <ReadyMark />
+          {provider.auth.label ? <span>· {provider.auth.label}</span> : null}
+        </span>
+      ) : installing ? (
+        <InstallProgressText install={install} />
+      ) : phase === "done" ? (
+        (provider.compatibilityAdvisory?.message ??
+        provider.unavailableReason ??
+        provider.message ??
+        null)
+      ) : phase === "wait" ? (
+        gt`Checking…`
+      ) : waiting ? (
+        installedLine
+      ) : (
+        gt`Not set up`
+      );
+    const trailing =
+      state === "ready" || waiting ? null : phase === "done" ? (
+        settingsLink(
+          provider.installed && provider.compatibilityAdvisory?.status === "broken"
+            ? gt({ context: "verb, updates an agent CLI" })`Update`
+            : gt`Details`,
+        )
+      ) : phase === "wait" ? null : (
         <Button
           size="xs"
-          variant="ghost-muted"
-          aria-label={gt`Cancel install: ${{ agent: name }}`}
+          variant={primary ? "default" : "outline"}
+          aria-label={gt`Set up ${{ agent: name }}`}
           disabled={!canSetUp}
-          onClick={() =>
-            void cancelInstall({
-              environmentId,
-              input: { instanceId, operationId: install.operationId! },
-            })
-          }
+          onClick={() => setup.start([instanceId])}
         >
-          <T>Cancel</T>
+          <T>Set up</T>
         </Button>
-      ) : null
-    ) : row.kind === "waitingForSignIn" ? null : row.kind === "broken" ? (
-      settingsLink(gt({ context: "verb, updates an agent CLI" })`Update`)
-    ) : row.kind === "failed" ? (
-      // A failed sign-in shows its reason and Retry in the panel under the row.
-      showPanel ? null : (
-        setUpButton(gt`Retry`)
-      )
-    ) : step === "done" ? (
-      settingsLink(gt`Details`)
-    ) : (
-      setUpButton(gt`Set up`)
-    );
+      );
+    return <AgentRowLayout provider={provider} detail={detail} trailing={trailing} />;
+  }
+
   return (
-    <div>
-      <AgentRowLayout
-        provider={provider}
-        detail={<SetupRowDetail row={row} host={host} queued={queued} />}
-        trailing={trailing}
-      />
-      {showPanel ? (
-        <SignInPanel
-          environmentId={environmentId}
-          provider={provider}
-          auth={auth}
-          host={host}
-          canSetUp={canSetUp}
-          terminalAvailable={terminalAvailable}
-          onRetry={onSetUp}
-          onSwitchMethod={onSwitchMethod}
-          onOpenTerminal={onOpenTerminal}
-        />
-      ) : null}
-    </div>
+    <OpenAgentSetup
+      key={auth?.flowId ?? "no-flow"}
+      environmentId={environmentId}
+      provider={provider}
+      phase={phase}
+      install={install}
+      auth={auth}
+      canSetUp={canSetUp}
+      terminalAvailable={terminalAvailable}
+      platform={platform}
+      setup={setup}
+      onOpenTerminal={onOpenTerminal}
+    />
   );
 }
 
-const megabytes = (bytes: number) => Math.round(bytes / 1_000_000);
-
-function SetupRowDetail({
-  row,
-  host,
-  queued,
-}: {
-  readonly row: WelcomeSetupRow;
-  readonly host: string | null;
-  readonly queued: boolean;
-}) {
+function InstallProgressText({ install }: { readonly install: ProviderInstallState | null }) {
   const gt = useGT();
-  switch (row.kind) {
-    case "checking":
-      return null;
-    case "off":
-      return gt`Turned off`;
-    case "notInstalled":
-      return gt`Not installed`;
-    case "installing":
-      return row.totalBytes === null
-        ? gt`Installing`
-        : gt`Installing · ${{ downloaded: megabytes(row.downloadedBytes) }} of ${{ total: megabytes(row.totalBytes) }} MB`;
-    case "signIn":
-      return queued ? gt`Installed. Sign-in is next.` : gt`Not signed in`;
-    case "waitingForSignIn":
-      return host === null ? gt`Waiting for sign-in` : gt`Waiting for sign-in at ${{ host }}`;
-    case "ready":
-      return row.label;
-    case "broken":
-    case "attention":
-      return row.message;
-    case "failed":
-      // The panel under the row gives a failed sign-in's reason, so the row only names it.
-      return row.step === "signIn"
-        ? gt`Could not sign in.`
-        : (row.message ?? gt`Could not install.`);
-  }
+  if (install === null || install.totalBytes === null) return gt`Installing…`;
+  return gt`Installing · ${{ downloaded: megabytes(install.downloadedBytes) }} of ${{ total: megabytes(install.totalBytes) }} MB`;
 }
 
-function SignInPanel({
+// Keyed by the sign-in flow, so what the user did on one sign-in never carries to the next.
+function OpenAgentSetup({
   environmentId,
   provider,
+  phase,
+  install,
   auth,
-  host,
   canSetUp,
   terminalAvailable,
-  onRetry,
-  onSwitchMethod,
+  platform,
+  setup,
   onOpenTerminal,
 }: {
   readonly environmentId: EnvironmentId;
   readonly provider: ServerProvider;
-  readonly auth: ProviderAuthState;
-  readonly host: string | null;
+  readonly phase: WelcomeSetupStep;
+  readonly install: ProviderInstallState | null;
+  readonly auth: ProviderAuthState | null;
   readonly canSetUp: boolean;
   readonly terminalAvailable: boolean;
-  readonly onRetry: () => void;
-  readonly onSwitchMethod: (methodId: string) => void;
+  readonly platform: Platform;
+  readonly setup: WelcomeSetup;
   readonly onOpenTerminal: () => void;
 }) {
   const gt = useGT();
   const instanceId = provider.instanceId;
+  const name = agentName(provider);
+  const [marks, setMarks] = useState<AgentSetupMarks>(NO_SETUP_MARKS);
+  const { steps, current } = agentSetupSteps({
+    phase,
+    auth,
+    marks,
+    canAuthenticate: provider.setup?.canAuthenticate === true,
+  });
+  const shown = Math.min(current, steps.length - 1);
+  return (
+    <div>
+      <AgentRowLayout
+        provider={provider}
+        detail={
+          <span className="inline-flex items-center gap-2">
+            {gt`Step ${{ step: shown + 1 }} of ${{ total: steps.length }}`}
+            <span className="inline-flex gap-0.5" aria-hidden>
+              {steps.map((step, index) => (
+                <span
+                  key={step.kind}
+                  className={cn(
+                    "h-0.5 w-4 rounded-full",
+                    index < current
+                      ? "bg-success"
+                      : index === current
+                        ? "bg-foreground"
+                        : "bg-border",
+                  )}
+                />
+              ))}
+            </span>
+          </span>
+        }
+        trailing={
+          <Button
+            size="xs"
+            variant="outline"
+            aria-label={gt`Cancel setup: ${{ agent: name }}`}
+            onClick={() => setup.cancel(instanceId)}
+          >
+            <T>Cancel</T>
+          </Button>
+        }
+      />
+      <ol className="mb-3 ml-8 grid gap-3 pt-1">
+        {steps.map((step, index) => (
+          <StepItem
+            key={step.kind}
+            number={index + 1}
+            status={index < current ? "done" : index === current ? "current" : "todo"}
+          >
+            <StepBody
+              step={step}
+              status={index < current ? "done" : index === current ? "current" : "todo"}
+              environmentId={environmentId}
+              provider={provider}
+              install={install}
+              auth={auth}
+              marks={marks}
+              onMark={(mark) => setMarks((currentMarks) => ({ ...currentMarks, [mark]: true }))}
+              canSetUp={canSetUp}
+              terminalAvailable={terminalAvailable}
+              platform={platform}
+              setup={setup}
+              onOpenTerminal={onOpenTerminal}
+            />
+          </StepItem>
+        ))}
+      </ol>
+    </div>
+  );
+}
+
+type StepStatus = "done" | "current" | "todo";
+
+function StepItem({
+  number,
+  status,
+  children,
+}: {
+  readonly number: number;
+  readonly status: StepStatus;
+  readonly children: ReactNode;
+}) {
+  return (
+    <li
+      className={cn("flex gap-3 text-sm", status === "todo" && "opacity-45")}
+      aria-current={status === "current" ? "step" : undefined}
+    >
+      <span
+        className={cn(
+          "flex size-5 shrink-0 items-center justify-center rounded-full text-xs tabular-nums",
+          status === "done"
+            ? "text-success-foreground"
+            : status === "current"
+              ? "bg-foreground font-semibold text-background"
+              : "border border-border text-muted-foreground",
+        )}
+      >
+        {status === "done" ? <CheckIcon className="size-3.5" /> : number}
+      </span>
+      <div className="min-w-0 flex-1">{children}</div>
+    </li>
+  );
+}
+
+function StepTitle({ children, done }: { readonly children: ReactNode; readonly done: boolean }) {
+  return (
+    <p className={cn("leading-5 text-foreground", done ? "font-normal" : "font-medium")}>
+      {children}
+    </p>
+  );
+}
+
+function StepText({ children }: { readonly children: ReactNode }) {
+  return <p className="mt-0.5 text-muted-foreground">{children}</p>;
+}
+
+function StepActions({ children }: { readonly children: ReactNode }) {
+  return <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-2">{children}</div>;
+}
+
+function StepBody({
+  step,
+  status,
+  environmentId,
+  provider,
+  install,
+  auth,
+  marks,
+  onMark,
+  canSetUp,
+  terminalAvailable,
+  platform,
+  setup,
+  onOpenTerminal,
+}: {
+  readonly step: AgentSetupStep;
+  readonly status: StepStatus;
+  readonly environmentId: EnvironmentId;
+  readonly provider: ServerProvider;
+  readonly install: ProviderInstallState | null;
+  readonly auth: ProviderAuthState | null;
+  readonly marks: AgentSetupMarks;
+  readonly onMark: (mark: keyof AgentSetupMarks) => void;
+  readonly canSetUp: boolean;
+  readonly terminalAvailable: boolean;
+  readonly platform: Platform;
+  readonly setup: WelcomeSetup;
+  readonly onOpenTerminal: () => void;
+}) {
+  const gt = useGT();
+  const instanceId = provider.instanceId;
+  const name = agentName(provider);
   const respond = useAtomCommand(serverEnvironment.respondProviderAuth, QUIET);
   const complete = useAtomCommand(serverEnvironment.completeProviderAuth, QUIET);
-  const cancel = useAtomCommand(serverEnvironment.cancelProviderAuth, QUIET);
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
-  const [methodId, setMethodId] = useState<string | null>(null);
-  const running = isAuthRunning(auth);
-  const interaction = running ? auth.interaction : null;
-  const flowId = auth.flowId;
-  const methods = auth.methods ?? [];
+  const [showCommand, setShowCommand] = useState(false);
+  const done = status === "done";
+  const current = status === "current";
+  const flowId = auth?.flowId ?? null;
   const disabled = !canSetUp || pending;
 
   const send = async (command: () => Promise<AtomCommandResult<unknown, unknown>>) => {
@@ -571,19 +716,20 @@ function SignInPanel({
     setPending(false);
     if (result._tag === "Success") return true;
     if (!isAtomCommandInterrupted(result)) {
-      const cause = squashAtomCommandFailure(result);
-      setError(
-        cause instanceof Error
-          ? (thrownErrorMessage(cause, m) ?? cause.message)
-          : gt`Could not sign in. Try again.`,
-      );
+      setError(commandFailureMessage(result) ?? gt`Could not sign in. Try again.`);
     }
     return false;
   };
 
-  const openPage = async (url: string) => {
+  // Opens the page in the click itself, then records it; a consent the server asks for follows.
+  const openPage = (url: string) => {
+    openSignInPage(url).catch(() =>
+      setError(gt`Could not open the sign-in page. Copy the link and open it in your browser.`),
+    );
+    onMark("opened");
+    const interaction = auth?.interaction;
     if (interaction?.type === "browser" && interaction.requiresConsent && flowId) {
-      const accepted = await send(() =>
+      void send(() =>
         respond({
           environmentId,
           input: {
@@ -594,160 +740,348 @@ function SignInPanel({
           },
         }),
       );
-      if (!accepted) return;
     }
-    await openSignInPage(url).catch(() =>
-      setError(gt`Could not open the sign-in page. Copy the link and open it in your browser.`),
-    );
   };
 
-  const browserUrl =
-    interaction?.type === "browser" ? interaction.url : running ? auth.authorizationUrl : null;
+  const otherWays = current ? (
+    <OtherWaysToSignIn
+      auth={auth}
+      activeMethod={setup.methods.get(instanceId) ?? null}
+      disabled={disabled}
+      terminalAvailable={terminalAvailable}
+      onPickMethod={(methodId) => setup.switchMethod(provider, methodId)}
+      onUseTerminal={() => {
+        setup.stopSignIn(instanceId);
+        onOpenTerminal();
+      }}
+    />
+  ) : null;
+  const errorLine = error ? (
+    <p role="alert" className="mt-1 text-xs text-destructive">
+      {error}
+    </p>
+  ) : null;
 
-  return (
-    <div className="mb-2 ml-8 grid gap-3 border-l border-border/60 py-2 pl-4 text-sm">
-      {!running ? (
-        <div role="alert" className="flex flex-wrap items-center gap-3">
-          <p className="min-w-0 flex-1 text-destructive">
-            {auth.message ?? gt`Could not sign in.`}
-          </p>
-          <Button size="xs" variant="outline" disabled={disabled} onClick={onRetry}>
-            <T>Retry</T>
-          </Button>
-        </div>
-      ) : interaction?.type === "deviceCode" ? (
-        <DeviceCodeStep
-          code={interaction.userCode}
-          host={host}
-          showCodexHint={provider.driver === "codex"}
-          disabled={disabled}
-          onOpen={() => void openPage(interaction.url)}
-        />
-      ) : interaction?.type === "credentials" ? (
-        <ProviderAuthCredentialsForm
-          key={`${flowId}:${interaction.id}`}
-          fields={interaction.fields}
-          disabled={disabled}
-          onSubmit={(values) =>
-            flowId
-              ? send(() =>
+  switch (step.kind) {
+    case "install":
+    case "terminalInstall": {
+      if (done) {
+        return (
+          <StepTitle done>
+            {provider.version
+              ? gt`Installed · ${{ version: provider.version }}`
+              : gt({ context: "agent setup step" })`Installed`}
+          </StepTitle>
+        );
+      }
+      const title = <StepTitle done={false}>{gt`Install ${{ agent: name }}`}</StepTitle>;
+      if (!current) return title;
+      if (step.kind === "terminalInstall") {
+        return (
+          <>
+            {title}
+            <StepText>
+              <T>This server cannot install it for you. Install it in a terminal here.</T>
+            </StepText>
+            <StepActions>
+              <Button size="xs" disabled={!terminalAvailable} onClick={onOpenTerminal}>
+                <T>Open terminal</T>
+              </Button>
+            </StepActions>
+          </>
+        );
+      }
+      const running = isInstallRunning(install);
+      const failed = install?.phase === "failed";
+      const command = isFirstClassAgentDriver(provider.driver)
+        ? vendorCliInstallCommand(provider.driver, platform)
+        : null;
+      return (
+        <>
+          {title}
+          {running && install?.totalBytes ? (
+            <div className="mt-2 h-0.5 w-48 max-w-full rounded-full bg-border">
+              <div
+                className="h-0.5 rounded-full bg-foreground"
+                style={{
+                  width: `${Math.min(100, Math.round((install.downloadedBytes / install.totalBytes) * 100))}%`,
+                }}
+              />
+            </div>
+          ) : null}
+          {failed ? (
+            <p role="alert" className="mt-0.5 text-destructive">
+              {install?.message ?? gt`Could not install.`}
+            </p>
+          ) : (
+            <StepText>
+              {running ? (
+                <InstallProgressText install={install} />
+              ) : setup.preparing.has(instanceId) ? (
+                gt`Starting the official installer…`
+              ) : (
+                gt`Installs with the official installer.`
+              )}
+            </StepText>
+          )}
+          <StepActions>
+            {!running && !setup.preparing.has(instanceId) ? (
+              <Button size="xs" disabled={!canSetUp} onClick={() => setup.retryInstall(instanceId)}>
+                {failed ? gt`Retry` : gt({ context: "verb, installs an agent CLI" })`Install`}
+              </Button>
+            ) : null}
+            {command !== null ? (
+              <InlineButton tone="muted" onClick={() => setShowCommand((shownNow) => !shownNow)}>
+                {showCommand ? gt`Hide command` : gt`Show command`}
+              </InlineButton>
+            ) : null}
+          </StepActions>
+          {showCommand && command !== null ? (
+            <div className="mt-2">
+              <CommandBlock command={command} />
+            </div>
+          ) : null}
+        </>
+      );
+    }
+    case "terminalSignIn": {
+      const title = <StepTitle done={done}>{gt`Sign in to ${{ agent: name }}`}</StepTitle>;
+      if (!current) return title;
+      return (
+        <>
+          {title}
+          <StepText>
+            <T>Sign in from a terminal here. This page updates when you are done.</T>
+          </StepText>
+          <StepActions>
+            <Button size="xs" disabled={!terminalAvailable} onClick={onOpenTerminal}>
+              <T>Open terminal</T>
+            </Button>
+          </StepActions>
+        </>
+      );
+    }
+    case "signIn": {
+      const title = <StepTitle done={done}>{gt`Sign in to ${{ agent: name }}`}</StepTitle>;
+      if (!current) return title;
+      const startError = setup.signInErrors.get(instanceId) ?? null;
+      const starting = setup.startingSignIn.has(instanceId);
+      const failed = startError !== null || step.status === "failed";
+      // An idle sign-in is about to start by itself; only a failed or cancelled one needs a click.
+      const canRestart = !starting && (failed || step.status === "stopped");
+      return (
+        <>
+          {title}
+          {failed ? (
+            <p role="alert" className="mt-0.5 text-destructive">
+              {startError ?? step.message ?? gt`Could not sign in.`}
+            </p>
+          ) : (
+            <StepText>
+              {step.status === "verifying"
+                ? gt`Checking your sign-in…`
+                : step.status === "stopped" && !starting
+                  ? gt`Sign-in stopped.`
+                  : gt`Getting the sign-in page ready…`}
+            </StepText>
+          )}
+          <StepActions>
+            {canRestart ? (
+              <Button size="xs" disabled={disabled} onClick={() => setup.restartSignIn(provider)}>
+                <T>Start again</T>
+              </Button>
+            ) : null}
+            {otherWays}
+          </StepActions>
+        </>
+      );
+    }
+    case "openPage": {
+      const host = step.host ?? gt`the sign-in page`;
+      if (done) {
+        return (
+          <StepTitle done>
+            {gt`${{ host }} opened`}{" "}
+            <span className="text-muted-foreground">
+              ·{" "}
+              <InlineButton tone="muted" onClick={() => openPage(step.url)}>
+                <T>Open again</T>
+              </InlineButton>
+            </span>
+          </StepTitle>
+        );
+      }
+      const title = <StepTitle done={false}>{gt`Sign in at ${{ host }}`}</StepTitle>;
+      if (!current) return title;
+      return (
+        <>
+          {title}
+          <StepText>
+            {marks.opened
+              ? gt`Finish signing in at ${{ host }}. This page updates when you are done.`
+              : gt`This opens ${{ host }} in a new tab. Sign in with your account, then come back here.`}
+          </StepText>
+          <StepActions>
+            {marks.opened ? (
+              <InlineButton tone="muted" onClick={() => openPage(step.url)}>
+                <T>Open again</T>
+              </InlineButton>
+            ) : (
+              <Button size="xs" disabled={disabled} onClick={() => openPage(step.url)}>
+                {gt`Open ${{ host }}`}
+              </Button>
+            )}
+            {otherWays}
+          </StepActions>
+          {errorLine}
+        </>
+      );
+    }
+    case "pasteCode": {
+      const host = step.host ?? gt`the sign-in page`;
+      const title = <StepTitle done={done}>{gt`Paste the code`}</StepTitle>;
+      if (!current || flowId === null) return title;
+      const via = step.via;
+      const submit = (code: string) =>
+        via.type === "complete"
+          ? send(() =>
+              complete({ environmentId, input: { instanceId, flowId, callbackUrl: code } }),
+            )
+          : send(() =>
+              respond({
+                environmentId,
+                input: {
+                  instanceId,
+                  flowId,
+                  interactionId: via.interactionId,
+                  response: { type: "credentials", values: { [via.fields[0]!.name]: code } },
+                },
+              }),
+            );
+      return (
+        <>
+          {title}
+          <StepText>{gt`${{ host }} shows a code when you finish. Paste it here.`}</StepText>
+          {via.type === "respond" && via.fields.length !== 1 ? (
+            <ProviderAuthCredentialsForm
+              fields={via.fields}
+              disabled={disabled}
+              submitLabel={gt`Finish`}
+              onSubmit={(values) =>
+                send(() =>
                   respond({
                     environmentId,
                     input: {
                       instanceId,
                       flowId,
-                      interactionId: interaction.id,
+                      interactionId: via.interactionId,
                       response: { type: "credentials", values },
                     },
                   }),
                 )
-              : Promise.resolve(false)
-          }
-        />
-      ) : browserUrl ? (
-        <p className="text-muted-foreground">
-          {host === null
-            ? gt`Finish signing in in your browser. This page updates when you are done.`
-            : gt`Finish signing in at ${{ host }} in your browser. This page updates when you are done.`}
-        </p>
-      ) : (
-        <p className="text-muted-foreground">
-          <T>Starting sign-in…</T>
-        </p>
-      )}
-      {running ? (
-        <div className="flex flex-wrap items-center gap-2">
-          {browserUrl && interaction?.type !== "deviceCode" ? (
-            <Button
-              size="xs"
-              variant="outline"
-              disabled={disabled}
-              onClick={() => void openPage(browserUrl)}
-            >
-              <T>Open again</T>
-            </Button>
-          ) : null}
-          {flowId ? (
-            <Button
-              size="xs"
-              variant="ghost-muted"
-              aria-label={gt`Cancel sign-in`}
-              disabled={disabled}
-              onClick={() =>
-                void send(() => cancel({ environmentId, input: { instanceId, flowId } }))
               }
-            >
-              <T>Cancel</T>
-            </Button>
-          ) : null}
-        </div>
-      ) : null}
-      {running && interaction?.type === "browser" && interaction.acceptsCallback && flowId ? (
-        <PastedCodeForm
-          key={flowId}
-          host={host}
-          disabled={disabled}
-          onSubmit={(code) =>
-            send(() =>
-              complete({ environmentId, input: { instanceId, flowId, callbackUrl: code } }),
-            )
-          }
+            />
+          ) : (
+            <CodeForm
+              placeholder={gt`Code from ${{ host }}`}
+              disabled={disabled || auth?.phase === "verifying"}
+              onSubmit={submit}
+            />
+          )}
+          <StepActions>{otherWays}</StepActions>
+          {errorLine}
+        </>
+      );
+    }
+    case "copyCode":
+      return (
+        <CopyCodeStep
+          code={step.code}
+          done={done}
+          current={current}
+          onCopied={() => onMark("copied")}
+          otherWays={otherWays}
         />
-      ) : null}
-      {methods.length > 1 ? (
-        <ToggleGroup
-          aria-label={gt`Sign-in method`}
-          value={[methodId ?? methods[0]!.id]}
-          onValueChange={(next) => {
-            const picked = next[0];
-            if (!picked || picked === (methodId ?? methods[0]!.id)) return;
-            setMethodId(picked);
-            onSwitchMethod(picked);
-          }}
-          disabled={disabled}
-        >
-          {methods.map((method) => (
-            <ToggleGroupItem key={method.id} value={method.id}>
-              {method.name}
-            </ToggleGroupItem>
-          ))}
-        </ToggleGroup>
-      ) : null}
-      {terminalAvailable ? (
-        <Button
-          size="xs"
-          variant="ghost-muted"
-          className="w-fit"
-          disabled={disabled}
-          onClick={() => {
-            if (running && flowId) void cancel({ environmentId, input: { instanceId, flowId } });
-            onOpenTerminal();
-          }}
-        >
-          <T>Do it in a terminal instead</T>
-        </Button>
-      ) : null}
-      {error ? (
-        <p role="alert" className="text-xs text-destructive">
-          {error}
-        </p>
-      ) : null}
-    </div>
-  );
+      );
+    case "enterCode": {
+      const host = step.host ?? gt`the sign-in page`;
+      const title = <StepTitle done={done}>{gt`Enter it at ${{ host }}`}</StepTitle>;
+      if (!current) return title;
+      return (
+        <>
+          {title}
+          <StepText>
+            {marks.opened
+              ? gt`Finish at ${{ host }}. This page updates when you are done.`
+              : gt`This opens ${{ host }} in a new tab. Paste your code there.`}
+          </StepText>
+          {/* The one place the Welcome page names ChatGPT: Codex's device code needs this setting. */}
+          {provider.driver === "codex" ? (
+            <p className="mt-1 text-xs text-muted-foreground">
+              <T>First time? Turn on device code sign-in in ChatGPT security settings.</T>
+            </p>
+          ) : null}
+          <StepActions>
+            {marks.opened ? (
+              <InlineButton tone="muted" onClick={() => openPage(step.url)}>
+                <T>Open again</T>
+              </InlineButton>
+            ) : (
+              <Button size="xs" disabled={disabled} onClick={() => openPage(step.url)}>
+                {gt`Open ${{ host }}`}
+              </Button>
+            )}
+            {otherWays}
+          </StepActions>
+          {errorLine}
+        </>
+      );
+    }
+    case "credentials": {
+      const title = <StepTitle done={done}>{gt`Sign in to ${{ agent: name }}`}</StepTitle>;
+      if (!current || flowId === null) return title;
+      return (
+        <>
+          {title}
+          <ProviderAuthCredentialsForm
+            key={step.interactionId}
+            fields={step.fields}
+            disabled={disabled}
+            submitLabel={gt`Finish`}
+            onSubmit={(values) =>
+              send(() =>
+                respond({
+                  environmentId,
+                  input: {
+                    instanceId,
+                    flowId,
+                    interactionId: step.interactionId,
+                    response: { type: "credentials", values },
+                  },
+                }),
+              )
+            }
+          />
+          <StepActions>{otherWays}</StepActions>
+          {errorLine}
+        </>
+      );
+    }
+  }
 }
 
-function DeviceCodeStep({
+function CopyCodeStep({
   code,
-  host,
-  showCodexHint,
-  disabled,
-  onOpen,
+  done,
+  current,
+  onCopied,
+  otherWays,
 }: {
   readonly code: string;
-  readonly host: string | null;
-  readonly showCodexHint: boolean;
-  readonly disabled: boolean;
-  readonly onOpen: () => void;
+  readonly done: boolean;
+  readonly current: boolean;
+  readonly onCopied: () => void;
+  readonly otherWays: ReactNode;
 }) {
   const gt = useGT();
   const { copyToClipboard, isCopied } = useCopyToClipboard({
@@ -758,36 +1092,45 @@ function DeviceCodeStep({
       failureMessage: msg("Failed to copy the sign-in code to the clipboard."),
     },
   });
+  if (done) {
+    return (
+      <StepTitle done>
+        {gt`Your code`} <code className="font-mono text-foreground select-all">{code}</code>
+      </StepTitle>
+    );
+  }
+  const title = <StepTitle done={false}>{gt`Copy your code`}</StepTitle>;
+  if (!current) return title;
   return (
-    <div className="grid gap-2">
-      <p className="text-muted-foreground">
-        {host === null ? gt`Enter this code in your browser.` : gt`Enter this code at ${{ host }}.`}
-      </p>
-      <code className="font-mono text-2xl tracking-widest text-foreground select-all">{code}</code>
-      <div className="flex flex-wrap items-center gap-2">
-        <Button size="xs" variant="outline" disabled={disabled} onClick={onOpen}>
-          {host === null ? gt`Open sign-in page` : gt`Open ${{ host }}`}
-        </Button>
-        <Button size="xs" variant="ghost-muted" onClick={() => copyToClipboard(code, undefined)}>
+    <>
+      {title}
+      <code className="mt-1 block font-mono text-2xl tracking-widest text-foreground select-all">
+        {code}
+      </code>
+      <StepActions>
+        <Button
+          size="xs"
+          onClick={() => {
+            copyToClipboard(code, undefined);
+            onCopied();
+          }}
+        >
           {isCopied ? <CheckIcon /> : <CopyIcon />}
           <T>Copy code</T>
         </Button>
-      </div>
-      {showCodexHint ? (
-        <p className="text-xs text-muted-foreground">
-          <T>First time? Turn on device code sign-in in ChatGPT security settings.</T>
-        </p>
-      ) : null}
-    </div>
+        {otherWays}
+      </StepActions>
+    </>
   );
 }
 
-function PastedCodeForm({
-  host,
+/** A pasted sign-in code. Sends the value and nothing else; it is never logged. */
+function CodeForm({
+  placeholder,
   disabled,
   onSubmit,
 }: {
-  readonly host: string | null;
+  readonly placeholder: string;
   readonly disabled: boolean;
   readonly onSubmit: (code: string) => Promise<boolean>;
 }) {
@@ -795,7 +1138,7 @@ function PastedCodeForm({
   const [code, setCode] = useState("");
   return (
     <form
-      className="grid gap-1.5"
+      className="mt-2 flex max-w-md gap-2"
       onSubmit={(event) => {
         event.preventDefault();
         const value = code.trim();
@@ -805,75 +1148,77 @@ function PastedCodeForm({
         });
       }}
     >
-      <label className="grid gap-1.5 text-xs text-muted-foreground">
-        {host === null
-          ? gt`If the page shows a code, paste it here.`
-          : gt`If ${{ host }} shows a code, paste it here.`}
-        <div className="flex gap-2">
-          <Input
-            size="sm"
-            type="password"
-            autoComplete="off"
-            value={code}
-            disabled={disabled}
-            maxLength={16_384}
-            onChange={(event) => setCode(event.target.value)}
-          />
-          <Button type="submit" size="sm" variant="outline" disabled={disabled || !code.trim()}>
-            <T>Continue</T>
-          </Button>
-        </div>
-      </label>
+      <Input
+        size="sm"
+        type="password"
+        autoComplete="off"
+        aria-label={placeholder}
+        placeholder={placeholder}
+        value={code}
+        disabled={disabled}
+        maxLength={16_384}
+        onChange={(event) => setCode(event.target.value)}
+      />
+      <Button type="submit" size="sm" disabled={disabled || !code.trim()}>
+        {gt`Finish`}
+      </Button>
     </form>
   );
 }
 
 /**
- * The vendors' install commands for the agents Set up would install, behind a disclosure, so
- * the user can see what runs before anything does.
+ * The quiet way out of the current sign-in: the server's other methods, such as an API key, and
+ * a terminal. Picking a method restarts the sign-in with it.
  */
-export function SetupCommands({
-  providers,
-  platform,
+function OtherWaysToSignIn({
+  auth,
+  activeMethod,
+  disabled,
+  terminalAvailable,
+  onPickMethod,
+  onUseTerminal,
 }: {
-  readonly providers: ReadonlyArray<ServerProvider>;
-  readonly platform: "darwin" | "linux" | "windows" | "unknown";
+  readonly auth: ProviderAuthState | null;
+  // The method the user picked; the server's first method until then.
+  readonly activeMethod: string | null;
+  readonly disabled: boolean;
+  readonly terminalAvailable: boolean;
+  readonly onPickMethod: (methodId: string) => void;
+  readonly onUseTerminal: () => void;
 }) {
-  const gt = useGT();
   const [open, setOpen] = useState(false);
-  const commands = providers.flatMap((provider) =>
-    isFirstClassAgentDriver(provider.driver)
-      ? [{ provider, command: vendorCliInstallCommand(provider.driver, platform) }]
-      : [],
-  );
-  if (commands.length === 0) return null;
+  const methods = auth?.methods ?? [];
+  const active = activeMethod ?? methods[0]?.id ?? null;
+  const others = methods.filter((method) => method.id !== active);
+  if (others.length === 0 && !terminalAvailable) return null;
+  if (!open) {
+    return (
+      <InlineButton tone="muted" aria-expanded={false} onClick={() => setOpen(true)}>
+        <T>Other ways to sign in</T>
+      </InlineButton>
+    );
+  }
   return (
-    <div className="pb-1 pl-8">
-      <Collapsible open={open} onOpenChange={setOpen}>
-        <div className="flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
-          <span>
-            <T>Set up installs each official CLI with its vendor's installer.</T>
-          </span>
-          <CollapsibleTrigger render={<Button variant="ghost-muted" size="xs" />}>
-            {open ? gt`Hide commands` : gt`Show commands`}
-            <ChevronDownIcon className={cn("size-3.5", open && "rotate-180")} />
-          </CollapsibleTrigger>
-        </div>
-        <CollapsiblePanel>
-          <div className="grid gap-2 pt-2">
-            {commands.map(({ provider, command }) => (
-              <div key={provider.instanceId} className="grid gap-1">
-                <span className="text-xs text-muted-foreground">{agentName(provider)}</span>
-                <CommandBlock command={command} />
-              </div>
-            ))}
-          </div>
-        </CollapsiblePanel>
-      </Collapsible>
-    </div>
+    <span className="flex basis-full flex-wrap items-center gap-2">
+      {others.map((method) => (
+        <Button
+          key={method.id}
+          size="xs"
+          variant="outline"
+          disabled={disabled}
+          onClick={() => {
+            setOpen(false);
+            onPickMethod(method.id);
+          }}
+        >
+          {method.name}
+        </Button>
+      ))}
+      {terminalAvailable ? (
+        <Button size="xs" variant="outline" disabled={disabled} onClick={onUseTerminal}>
+          <T>Use a terminal</T>
+        </Button>
+      ) : null}
+    </span>
   );
 }
-
-/** Whether Set up would install this agent, which the command list shows. */
-export const willInstall = (step: WelcomeSetupStep) =>
-  step === "install" || step === "terminalInstall";

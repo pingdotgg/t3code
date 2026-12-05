@@ -9,12 +9,15 @@ import {
 import { describe, expect, it } from "vite-plus/test";
 
 import {
-  createWelcomeSetupQueue,
+  agentSetupSteps,
+  enqueueSetup,
   installOutcome,
+  NO_SETUP_MARKS,
+  openSetupAgent,
   setUpInstance,
-  signInPageToOpen,
-  welcomeSetupRow,
   welcomeSetupStep,
+  type AgentSetupMarks,
+  type WelcomeSetupStep,
 } from "./welcomeSetup.logic";
 
 const CAN_SET_UP = { canInstall: true, canAuthenticate: true } as const;
@@ -142,55 +145,6 @@ describe("setUpInstance", () => {
   });
 });
 
-describe("welcomeSetupRow", () => {
-  const row = (
-    overrides: Partial<ServerProvider>,
-    live: { install?: ProviderInstallState; auth?: ProviderAuthState } = {},
-  ) =>
-    welcomeSetupRow({
-      provider: codex({ setup: CAN_SET_UP, ...overrides }),
-      settings: undefined,
-      install: live.install ?? null,
-      auth: live.auth ?? null,
-    });
-
-  it("follows a running install and sign-in over the agent's last status", () => {
-    expect(row(notInstalled)).toEqual({ kind: "notInstalled" });
-    expect(
-      row(notInstalled, {
-        install: install({ phase: "downloading", downloadedBytes: 96e6, totalBytes: 160e6 }),
-      }),
-    ).toEqual({ kind: "installing", downloadedBytes: 96e6, totalBytes: 160e6 });
-    // A vendor script does not report its size.
-    expect(row(notInstalled, { install: install({ phase: "verifying" }) })).toMatchObject({
-      kind: "installing",
-      totalBytes: null,
-    });
-    expect(row(signedOut)).toEqual({ kind: "signIn" });
-    expect(row(signedOut, { auth: auth({ phase: "waiting" }) })).toEqual({
-      kind: "waitingForSignIn",
-    });
-  });
-
-  it("shows the plan once ready, and a failed step with its message until it is tried again", () => {
-    expect(row({ auth: { status: "authenticated", label: "Pro plan" } })).toEqual({
-      kind: "ready",
-      label: "Pro plan",
-    });
-    expect(
-      row(notInstalled, { install: install({ phase: "failed", message: "No network." }) }),
-    ).toEqual({ kind: "failed", step: "install", message: "No network." });
-    expect(row(signedOut, { auth: auth({ phase: "failed", message: "Denied." }) })).toEqual({
-      kind: "failed",
-      step: "signIn",
-      message: "Denied.",
-    });
-    // Cancelling a sign-in just leaves the agent signed out.
-    expect(row(signedOut, { auth: auth({ phase: "cancelled" }) })).toEqual({ kind: "signIn" });
-    expect(row({ enabled: false, status: "disabled" })).toEqual({ kind: "off" });
-  });
-});
-
 describe("installOutcome", () => {
   it("settles only on the started operation's end", () => {
     const started = install({ phase: "downloading" });
@@ -205,127 +159,125 @@ describe("installOutcome", () => {
   });
 });
 
-describe("signInPageToOpen", () => {
-  it("opens the vendor's link but not a code to type or a link that asks for consent", () => {
-    const browser = (requiresConsent: boolean) =>
-      auth({
-        phase: "waiting",
-        interaction: {
-          type: "browser",
-          id: "i",
-          url: "https://claude.ai/oauth",
-          requiresConsent,
-        },
-      });
-    expect(signInPageToOpen(browser(false), "flow-1")).toBe("https://claude.ai/oauth");
-    expect(signInPageToOpen(browser(false), "flow-2")).toBe(undefined);
-    expect(signInPageToOpen(browser(true), "flow-1")).toBe(null);
+describe("agentSetupSteps", () => {
+  const field = { name: "code", label: "Code", secret: false };
+  const running = (overrides: Partial<ProviderAuthState>) =>
+    auth({ phase: "waiting", ...overrides });
+  const browser = (acceptsCallback: boolean) =>
+    running({
+      interaction: {
+        type: "browser",
+        id: "i",
+        url: "https://claude.ai/oauth/authorize",
+        requiresConsent: false,
+        acceptsCallback,
+      },
+    });
+  const steps = (
+    phase: WelcomeSetupStep,
+    live: ProviderAuthState | null,
+    marks: Partial<AgentSetupMarks> = {},
+    canAuthenticate = true,
+  ) => {
+    const result = agentSetupSteps({
+      phase,
+      auth: live,
+      marks: { ...NO_SETUP_MARKS, ...marks },
+      canAuthenticate,
+    });
+    return { kinds: result.steps.map((step) => step.kind), current: result.current };
+  };
+
+  it("pastes a code after opening the page when the page gives one", () => {
+    // Claude from another machine.
+    expect(steps("signIn", browser(true))).toEqual({
+      kinds: ["install", "openPage", "pasteCode"],
+      current: 1,
+    });
+    expect(steps("signIn", browser(true), { opened: true }).current).toBe(2);
+    // Antigravity's code form comes with the page to read the code from.
+    const form = running({
+      authorizationUrl: "https://accounts.google.com/o/oauth2",
+      interaction: { type: "credentials", id: "i", fields: [field] },
+    });
+    expect(steps("signIn", form, { opened: true })).toEqual({
+      kinds: ["install", "openPage", "pasteCode"],
+      current: 2,
+    });
     expect(
-      signInPageToOpen(
-        auth({
-          phase: "waiting",
-          interaction: {
-            type: "deviceCode",
-            id: "i",
-            url: "https://auth.openai.com/codex/device",
-            userCode: "K7QF-2MXD",
-          },
-        }),
-        "flow-1",
-      ),
-    ).toBe(null);
-    expect(signInPageToOpen(auth({ phase: "starting" }), "flow-1")).toBe(undefined);
-    expect(signInPageToOpen(auth({ phase: "failed" }), "flow-1")).toBe(null);
+      agentSetupSteps({ phase: "signIn", auth: form, marks: NO_SETUP_MARKS, canAuthenticate: true })
+        .steps[2],
+    ).toEqual({
+      kind: "pasteCode",
+      host: "accounts.google.com",
+      via: { type: "respond", interactionId: "i", fields: [field] },
+    });
   });
 
-  it("opens the page a code form reads its code from", () => {
-    const form = (authorizationUrl: string | null) =>
-      auth({
-        phase: "waiting",
-        authorizationUrl,
-        interaction: {
-          type: "credentials",
-          id: "i",
-          fields: [{ name: "code", label: "Code from the Antigravity page", secret: false }],
-        },
-      });
-    expect(signInPageToOpen(form("https://accounts.google.com/o/oauth2"), "flow-1")).toBe(
-      "https://accounts.google.com/o/oauth2",
-    );
-    expect(signInPageToOpen(form(null), "flow-1")).toBe(null);
+  it("has two steps when the page finishes the sign-in by itself", () => {
+    expect(steps("signIn", browser(false), { opened: true })).toEqual({
+      kinds: ["install", "openPage"],
+      current: 1,
+    });
+  });
+
+  it("copies a device code, then enters it at the vendor's page", () => {
+    const device = running({
+      interaction: {
+        type: "deviceCode",
+        id: "i",
+        url: "https://auth.openai.com/codex/device",
+        userCode: "K7QF-2MXD",
+      },
+    });
+    expect(steps("signIn", device)).toEqual({
+      kinds: ["install", "copyCode", "enterCode"],
+      current: 1,
+    });
+    expect(steps("signIn", device, { copied: true }).current).toBe(2);
+  });
+
+  it("fills in a form with no page, such as an API key", () => {
+    const form = running({ interaction: { type: "credentials", id: "i", fields: [field] } });
+    expect(steps("signIn", form)).toEqual({ kinds: ["install", "credentials"], current: 1 });
+  });
+
+  it("keeps install current until the CLI is installed, with the sign-in to come", () => {
+    expect(steps("install", null)).toEqual({ kinds: ["install", "signIn"], current: 0 });
+    expect(steps("turnOn", null).current).toBe(0);
+    // Already installed: install is done and the sign-in is current.
+    expect(steps("signIn", null)).toEqual({ kinds: ["install", "signIn"], current: 1 });
+    expect(steps("signIn", auth({ phase: "failed", message: "Expired." })).current).toBe(1);
+    expect(steps("done", null).current).toBe(2);
+  });
+
+  it("falls back to a terminal for what an older server cannot do", () => {
+    expect(steps("terminalInstall", null, {}, false)).toEqual({
+      kinds: ["terminalInstall", "terminalSignIn"],
+      current: 0,
+    });
+    expect(steps("terminalSignIn", null, {}, false)).toEqual({
+      kinds: ["install", "terminalSignIn"],
+      current: 1,
+    });
   });
 });
 
-describe("createWelcomeSetupQueue", () => {
-  function deferred() {
-    let resolve!: () => void;
-    const promise = new Promise<void>((done) => {
-      resolve = done;
-    });
-    return { promise, resolve };
-  }
-  const agents = ["claude", "codex", "antigravity"] as const;
-  type Agent = (typeof agents)[number];
-  const each = () => ({ claude: deferred(), codex: deferred(), antigravity: deferred() });
+describe("Set up queue", () => {
+  it("opens queued agents one at a time in list order, then the next once one is done", () => {
+    const needsWork = new Set(["claude", "codex", "antigravity"]);
+    const stillNeeds = (id: string) => needsWork.has(id);
+    // Set up all queues every agent; a row's Set up while one is open waits its turn.
+    let queue = enqueueSetup<string>(["codex"], ["claude", "codex", "antigravity"]);
+    expect(queue).toEqual(["codex", "claude", "antigravity"]);
+    expect(openSetupAgent(queue, stillNeeds)).toBe("codex");
 
-  it("installs at the same time and signs in one at a time in list order", async () => {
-    const queue = createWelcomeSetupQueue();
-    const log: string[] = [];
-    const installed: Record<Agent, boolean> = { claude: true, codex: true, antigravity: false };
-    const installs = each();
-    const started = each();
-    const finished = each();
-    const runs = queue.run<Agent>(agents, {
-      prepare: async (id) => {
-        log.push(`install ${id}`);
-        await installs[id].promise;
-        return installed[id];
-      },
-      signIn: async (id) => {
-        log.push(`sign in ${id}`);
-        started[id].resolve();
-        await finished[id].promise;
-      },
-    });
-    expect(log).toEqual(["install claude", "install codex", "install antigravity"]);
-
-    // Codex finishes installing first, but waits for Claude Code's sign-in to end.
-    installs.codex.resolve();
-    installs.antigravity.resolve();
-    installs.claude.resolve();
-    await started.claude.promise;
-    expect(log).not.toContain("sign in codex");
-    finished.claude.resolve();
-    await started.codex.promise;
-    finished.codex.resolve();
-    await Promise.all(runs);
-    // Antigravity's install failed, so it has no sign-in, and its run still ends.
-    expect(log.filter((entry) => entry.startsWith("sign in"))).toEqual([
-      "sign in claude",
-      "sign in codex",
-    ]);
-  });
-
-  it("puts a later Set up behind a sign-in already waiting for the user", async () => {
-    const queue = createWelcomeSetupQueue();
-    const log: string[] = [];
-    const started = each();
-    const finished = each();
-    const steps = {
-      prepare: async () => true,
-      signIn: async (id: Agent) => {
-        log.push(id);
-        started[id].resolve();
-        await finished[id].promise;
-      },
-    };
-    const [claudeRun] = queue.run<Agent>(["claude"], steps);
-    const [codexRun] = queue.run<Agent>(["codex"], steps);
-    await started.claude.promise;
-    expect(log).toEqual(["claude"]);
-    finished.claude.resolve();
-    finished.codex.resolve();
-    await Promise.all([claudeRun, codexRun]);
-    expect(log).toEqual(["claude", "codex"]);
+    needsWork.delete("codex");
+    expect(openSetupAgent(queue, stillNeeds)).toBe("claude");
+    // Cancel drops an agent from the queue, which opens the next.
+    queue = queue.filter((id) => id !== "claude");
+    expect(openSetupAgent(queue, stillNeeds)).toBe("antigravity");
+    needsWork.delete("antigravity");
+    expect(openSetupAgent(queue, stillNeeds)).toBe(null);
   });
 });

@@ -1,6 +1,6 @@
 import { createFileRoute, redirect, useLocation, useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId, ProviderInstanceId } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import * as Option from "effect/Option";
 
@@ -10,6 +10,7 @@ import { useNewThreadHandler } from "../hooks/useHandleNewThread";
 import { useEnvironments, usePrimaryEnvironmentId } from "../state/environments";
 
 const decodeEnvironmentId = Schema.decodeOption(EnvironmentId);
+const decodeProviderInstanceId = Schema.decodeUnknownOption(ProviderInstanceId);
 
 export const Route = createFileRoute("/welcome")({
   beforeLoad: ({ context }) => {
@@ -18,12 +19,17 @@ export const Route = createFileRoute("/welcome")({
       throw redirect({ to: "/pair", replace: true });
     }
   },
+  // `setup` names an agent to start setting up, as a chat banner's Set up button asks.
+  validateSearch: (raw: Record<string, unknown>): { setup?: ProviderInstanceId | undefined } => ({
+    setup: Option.getOrUndefined(decodeProviderInstanceId(raw.setup)),
+  }),
   component: WelcomeRouteView,
 });
 
 function WelcomeRouteView() {
   const navigate = useNavigate();
   const hash = useLocation({ select: (location) => location.hash });
+  const { setup: setupInstanceId } = Route.useSearch();
   const reviewProjects = hash.startsWith("projects:");
   // Sign-in and project import shortcuts carry the computer they were opened for.
   const resumeEnvironmentId =
@@ -53,6 +59,7 @@ function WelcomeRouteView() {
       key={environmentId}
       environmentId={environmentId}
       reviewProjects={reviewProjects}
+      setupInstanceId={setupInstanceId}
       onDone={async (projectRef) => {
         setDismissed(true);
         if (projectRef !== undefined) {

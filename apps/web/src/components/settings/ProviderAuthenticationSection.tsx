@@ -499,10 +499,13 @@ type CredentialsInteraction = Extract<ProviderAuthInteraction, { type: "credenti
 export function ProviderAuthCredentialsForm({
   fields,
   disabled,
+  submitLabel,
   onSubmit,
 }: {
   readonly fields: CredentialsInteraction["fields"];
   readonly disabled: boolean;
+  // Defaults to Connect.
+  readonly submitLabel?: string;
   readonly onSubmit: (values: Record<string, string>) => Promise<boolean>;
 }) {
   const [values, setValues] = useState<Record<string, string>>({});
@@ -531,7 +534,7 @@ export function ProviderAuthCredentialsForm({
         </label>
       ))}
       <Button type="submit" size="sm" variant="outline" className="w-fit" disabled={disabled}>
-        <T>Connect</T>
+        {submitLabel ?? <T>Connect</T>}
       </Button>
     </form>
   );
