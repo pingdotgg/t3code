@@ -322,6 +322,17 @@
   "79be67c8885af022": "Se reconnecter",
   "d3525873a1d4f72a": "Nouvel onglet",
   "25ac3bfd75b701a9": ["Nouvel appareil connecté à ", ["environment"]],
+  "eafabd7f251f7a5b": [
+    "Nouvel appareil connecté à ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " environnement"],
+        "other": [["count"], " environnements"]
+      }
+    ]
+  ],
   "dc169b011b0738a6": [
     ["device"],
     " s’est connecté via ",

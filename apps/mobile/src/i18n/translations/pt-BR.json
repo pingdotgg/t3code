@@ -315,6 +315,17 @@
   "79be67c8885af022": "Reconectar",
   "d3525873a1d4f72a": "Nova aba",
   "25ac3bfd75b701a9": ["Novo dispositivo conectado a ", ["environment"]],
+  "eafabd7f251f7a5b": [
+    "Novo dispositivo conectado a ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " ambiente"],
+        "other": [["count"], " ambientes"]
+      }
+    ]
+  ],
   "dc169b011b0738a6": [
     ["device"],
     " se conectou pelo ",

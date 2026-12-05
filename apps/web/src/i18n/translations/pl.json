@@ -7419,6 +7419,19 @@
   "ba27d9c3929e12cb": "To działanie wymaga Twojego potwierdzenia.",
   "e74139c17fab1fa1": "Potwierdź",
   "4e1e3ca19a39d805": ["Nowe urządzenie zalogowało się do ", ["environmentLabel"]],
+  "eafabd7f251f7a5b": [
+    "Nowe urządzenie zalogowało się do ",
+    [
+      "count",
+      "plural",
+      {
+        "few": [["count"], " środowisk"],
+        "many": [["count"], " środowisk"],
+        "one": [["count"], " środowiska"],
+        "other": [["count"], " środowiska"]
+      }
+    ]
+  ],
   "2e884d1919abbaa9": [
     ["device"],
     " połączyło się przez ",

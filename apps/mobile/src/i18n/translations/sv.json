@@ -318,6 +318,17 @@
   "79be67c8885af022": "Återanslut",
   "d3525873a1d4f72a": "Ny flik",
   "25ac3bfd75b701a9": ["Ny enhet inloggad på ", ["environment"]],
+  "eafabd7f251f7a5b": [
+    "Ny enhet inloggad på ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " miljö"],
+        "other": [["count"], " miljöer"]
+      }
+    ]
+  ],
   "dc169b011b0738a6": [
     ["device"],
     " anslöt via ",

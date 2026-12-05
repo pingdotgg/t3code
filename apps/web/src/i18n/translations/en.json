@@ -6563,6 +6563,17 @@
   "ba27d9c3929e12cb": "This action requires your confirmation.",
   "e74139c17fab1fa1": "Confirm",
   "4e1e3ca19a39d805": ["New device signed in to ", ["environmentLabel"]],
+  "eafabd7f251f7a5b": [
+    "New device signed in to ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " environment"],
+        "other": [["count"], " environments"]
+      }
+    ]
+  ],
   "2e884d1919abbaa9": [["device"], " connected through ", ["product"], ". Not you? Review it."],
   "90cc5d5cf1ea1132": [
     [

@@ -6072,6 +6072,16 @@
   "ba27d9c3929e12cb": "此操作需要你的确认。",
   "e74139c17fab1fa1": "确认",
   "4e1e3ca19a39d805": ["有新设备登录了 ", ["environmentLabel"]],
+  "eafabd7f251f7a5b": [
+    "有新设备登录了 ",
+    [
+      "count",
+      "plural",
+      {
+        "other": [["count"], " 个环境"]
+      }
+    ]
+  ],
   "2e884d1919abbaa9": [["device"], " 已通过 ", ["product"], " 连接。不是你本人？请检查。"],
   "90cc5d5cf1ea1132": [
     [
