@@ -25,11 +25,13 @@ import * as Path from "effect/Path";
 import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
+import * as Result from "effect/Result";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as Semaphore from "effect/Semaphore";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as KeyedLock from "@t3tools/shared/KeyedLock";
 
 import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
 import * as ModelManifest from "./ModelManifest.ts";
@@ -44,6 +46,7 @@ import {
   orderProviderSnapshots,
   readProviderStatusCache,
   resolveProviderStatusCachePath,
+  toPersistedProviderStatus,
   writeProviderStatusCache,
 } from "./providerStatusCache.ts";
 import type {
@@ -512,6 +515,7 @@ export const layer = Layer.effect(
       }
     }
 
+    const bootLastSaved = new Map<ProviderInstanceId, ServerProvider>();
     const bootProviders = yield* Effect.forEach(
       bootSources,
       (source, index) =>
@@ -547,6 +551,7 @@ export const layer = Layer.effect(
                   cachedDriver: cachedProvider.driver ?? null,
                 }).pipe(Effect.as(placeholder));
               }
+              bootLastSaved.set(source.instanceId, toPersistedProviderStatus(cachedProvider));
               return Effect.succeed(hydrateCachedProvider(correlation));
             }),
           );
@@ -590,25 +595,47 @@ export const layer = Layer.effect(
       new Map(),
     );
     const syncSemaphore = yield* Semaphore.make(1);
+    const persistLocks = yield* KeyedLock.make<ProviderInstanceId>();
+    const persistCacheState = {
+      latest: new Map<
+        ProviderInstanceId,
+        { readonly row: ServerProvider; readonly removalEpoch: number }
+      >(),
+      lastSaved: bootLastSaved,
+      removalEpoch: new Map<ProviderInstanceId, number>(),
+    };
 
     const persistProvider = Effect.fn("ProviderRegistry.persistProvider")(function* (
-      provider: ServerProvider,
+      key: ProviderInstanceId,
     ) {
-      const key = snapshotInstanceKey(provider);
-      const filePath = yield* resolveProviderStatusCachePath({
-        cacheDir: config.providerStatusCacheDir,
-        instanceId: key,
-      }).pipe(Effect.provideService(Path.Path, path));
-      const {
-        workspaceSnapshots: _workspaceSnapshots,
-        workspaceRescannedAt: _workspaceRescannedAt,
-        ...machineProvider
-      } = provider;
-      yield* writeProviderStatusCache({ filePath, provider: machineProvider }).pipe(
-        Effect.provideService(FileSystem.FileSystem, fileSystem),
-        Effect.provideService(Path.Path, path),
-        Effect.tapError(Effect.logError),
-        Effect.ignore,
+      yield* persistLocks.withLock(
+        key,
+        Effect.gen(function* () {
+          const target = persistCacheState.latest.get(key);
+          if (target === undefined) return;
+          const lastSaved = persistCacheState.lastSaved.get(key);
+          if (lastSaved !== undefined && Equal.equals(lastSaved, target.row)) {
+            return;
+          }
+          const filePath = yield* resolveProviderStatusCachePath({
+            cacheDir: config.providerStatusCacheDir,
+            instanceId: key,
+          }).pipe(Effect.provideService(Path.Path, path));
+          // Forget what disk had before writing so a failed or interrupted save retries next time.
+          persistCacheState.lastSaved.delete(key);
+          const result = yield* writeProviderStatusCache({ filePath, provider: target.row }).pipe(
+            Effect.provideService(FileSystem.FileSystem, fileSystem),
+            Effect.provideService(Path.Path, path),
+            Effect.tapError(Effect.logError),
+            Effect.result,
+          );
+          if (
+            Result.isSuccess(result) &&
+            (persistCacheState.removalEpoch.get(key) ?? 0) === target.removalEpoch
+          ) {
+            persistCacheState.lastSaved.set(key, target.row);
+          }
+        }),
       );
     });
 
@@ -643,7 +670,7 @@ export const layer = Layer.effect(
           concurrency: "unbounded",
         },
       );
-      const [previousProviders, providers, providersToPersist] = yield* Ref.modify(
+      const [previousProviders, providers, keysToPersist] = yield* Ref.modify(
         providersRef,
         (previousProviders) => {
           const mergedProviders = new Map(
@@ -667,20 +694,29 @@ export const layer = Layer.effect(
               classifyCompatibility(provider, manifest),
             ),
           );
-          const providersToPersist = providers.filter((provider) =>
-            updatedKeys.has(snapshotInstanceKey(provider)),
-          );
-          return [[previousProviders, providers, providersToPersist] as const, providers];
+          const keysToPersist: Array<ProviderInstanceId> = [];
+          if (options?.persist !== false) {
+            for (const provider of providers) {
+              const key = snapshotInstanceKey(provider);
+              if (!updatedKeys.has(key)) continue;
+              persistCacheState.latest.set(key, {
+                row: toPersistedProviderStatus(provider),
+                removalEpoch: persistCacheState.removalEpoch.get(key) ?? 0,
+              });
+              keysToPersist.push(key);
+            }
+          }
+          return [[previousProviders, providers, keysToPersist] as const, providers];
         },
       );
 
+      if (keysToPersist.length > 0) {
+        yield* Effect.forEach(keysToPersist, persistProvider, {
+          concurrency: "unbounded",
+          discard: true,
+        });
+      }
       if (haveProvidersChanged(previousProviders, providers)) {
-        if (options?.persist !== false) {
-          yield* Effect.forEach(providersToPersist, persistProvider, {
-            concurrency: "unbounded",
-            discard: true,
-          });
-        }
         if (options?.publish !== false) {
           // A newer upsert may have committed and published during the cache write; never republish an older array.
           yield* PubSub.publish(changesPubSub, yield* Ref.get(providersRef));
@@ -1191,6 +1227,21 @@ export const layer = Layer.effect(
                 knownInstanceIds.has(snapshotInstanceKey(provider)),
               ),
             );
+            const removedKeys = new Set<ProviderInstanceId>();
+            for (const key of persistCacheState.latest.keys()) {
+              if (!knownInstanceIds.has(key)) removedKeys.add(key);
+            }
+            for (const key of persistCacheState.lastSaved.keys()) {
+              if (!knownInstanceIds.has(key)) removedKeys.add(key);
+            }
+            for (const key of removedKeys) {
+              persistCacheState.latest.delete(key);
+              persistCacheState.lastSaved.delete(key);
+              persistCacheState.removalEpoch.set(
+                key,
+                (persistCacheState.removalEpoch.get(key) ?? 0) + 1,
+              );
+            }
             return [[previousProviders, providers] as const, providers];
           },
         );

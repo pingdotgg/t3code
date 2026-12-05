@@ -1,4 +1,4 @@
-import type { ThreadId } from "@t3tools/contracts";
+import type { ProjectId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -13,6 +13,10 @@ import {
   EVENT_LOG_PRUNE_MARK,
   EVENT_LOG_PRUNED_THROUGH,
 } from "../persistence/OrchestrationEventStore.ts";
+import {
+  validateImportedCreationChain,
+  type ImportedCreationEventRow,
+} from "./importedThreadHistory.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 
 export class ProjectionMaintenanceError extends Schema.TaggedError<ProjectionMaintenanceError>()(
@@ -44,6 +48,34 @@ export interface ProjectionMaintenanceV2Shape {
   readonly purgeDeletedThread: (
     threadId: ThreadId,
   ) => Effect.Effect<number, ProjectionMaintenanceError>;
+  /**
+   * Purges a deleted thread for clean reimport and reports whether the final tombstone update
+   * actually completed for `threadId` along with its `deleted_at` timestamp.
+   */
+  readonly purgeDeletedThreadForReimport: (
+    threadId: ThreadId,
+  ) => Effect.Effect<
+    { readonly purged: boolean; readonly deletedAt: string | null },
+    ProjectionMaintenanceError
+  >;
+  /** Writer-transaction check: true only when no thread row exists for `threadId`. */
+  readonly isThreadAbsent: (
+    threadId: ThreadId,
+  ) => Effect.Effect<boolean, ProjectionMaintenanceError>;
+  /** Writer-transaction check for updating an active, unused imported thread. */
+  readonly verifyActiveUnusedImportCommit: (input: {
+    readonly threadId: ThreadId;
+    readonly projectId: ProjectId;
+    readonly providerInstanceId: ProviderInstanceId;
+  }) => Effect.Effect<boolean, ProjectionMaintenanceError>;
+  /** Writer-transaction check for cleanly reimporting a deleted, unused imported thread. */
+  readonly verifyDeletedThreadReimportCommit: (input: {
+    readonly threadId: ThreadId;
+    readonly projectId: ProjectId;
+    readonly providerInstanceId: ProviderInstanceId;
+    readonly expectedDeletedAt?: string;
+    readonly requirePurgedContent: boolean;
+  }) => Effect.Effect<boolean, ProjectionMaintenanceError>;
 }
 
 export class ProjectionMaintenanceV2 extends Context.Service<
@@ -300,7 +332,7 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
     // A run fork shows its source's history without copying it, through any chain of forks, and a
     // pending merge-back still reads its source. Such a deleted thread keeps its content until
     // every live thread that shows it is deleted too.
-    const purgeableThreads = (deletedThreadId: ThreadId | undefined) =>
+    const purgeableThreadsQuery = (deletedThreadId: ThreadId | undefined) =>
       sql<{
         readonly thread_id: string;
       }>`
@@ -400,7 +432,10 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
                 ),
               ])
         }
-    `.pipe(NodeSqliteClient.readOnly);
+    `;
+
+    const purgeableThreads = (deletedThreadId: ThreadId | undefined) =>
+      purgeableThreadsQuery(deletedThreadId).pipe(NodeSqliteClient.readOnly);
 
     const purgeThreads = Effect.fnUntraced(function* (
       deletedThreadId: ThreadId | undefined,
@@ -409,6 +444,7 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
       const threads = yield* purgeableThreads(deletedThreadId);
       const now = DateTime.formatIso(yield* DateTime.now);
       let purged = 0;
+      let completedTargetDeletedAt: string | null = null;
       // Each statement commits on its own, so a huge thread never holds the writer for long.
       const drain = Effect.fnUntraced(function* (
         deleteBatch: Effect.Effect<ReadonlyArray<unknown>, SqlError.SqlError>,
@@ -525,22 +561,201 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
           UPDATE projection_threads SET title = ${DELETED_THREAD_TITLE}
           WHERE thread_id = ${threadId} AND ${stillDeleted}
         `;
-        yield* sql`
+        const finalized = yield* sql<{ readonly deleted_at: string | null }>`
           UPDATE orchestration_v2_projection_threads
           SET title = ${DELETED_THREAD_TITLE}, payload_json = ${tombstone}
           WHERE thread_id = ${threadId} AND deleted_at IS NOT NULL
+          RETURNING deleted_at
         `;
+        if (
+          deletedThreadId !== undefined &&
+          threadId === deletedThreadId &&
+          finalized.length === 1 &&
+          finalized[0]?.deleted_at != null
+        ) {
+          completedTargetDeletedAt = finalized[0].deleted_at;
+        }
       }
-      return purged;
+      return { purged, completedTargetDeletedAt };
     });
+
+    const hasRetainedUsage = (threadId: ThreadId) =>
+      sql<{ readonly used: number }>`
+        SELECT 1 AS used
+        WHERE EXISTS (SELECT 1 FROM orchestration_v2_projection_runs WHERE thread_id = ${threadId})
+          OR EXISTS (SELECT 1 FROM orchestration_v2_projection_run_attempts WHERE thread_id = ${threadId})
+          OR EXISTS (SELECT 1 FROM orchestration_v2_projection_checkpoint_scopes WHERE thread_id = ${threadId})
+          OR EXISTS (SELECT 1 FROM orchestration_v2_projection_checkpoints WHERE thread_id = ${threadId})
+          OR EXISTS (SELECT 1 FROM orchestration_v2_projection_provider_turns WHERE thread_id = ${threadId})
+          OR EXISTS (
+            SELECT 1 FROM orchestration_events
+              INDEXED BY idx_orchestration_events_agent_stream_sequence
+            WHERE application_event_version = 2
+              AND aggregate_kind = 'thread'
+              AND stream_id = ${threadId}
+              AND event_type = 'run.updated'
+              AND json_extract(payload_json, '$.status') = 'running'
+          )
+      `.pipe(Effect.map((rows) => rows.length > 0));
 
     const purgeDeletedThread: ProjectionMaintenanceV2Shape["purgeDeletedThread"] = (threadId) =>
       purgeThreads(threadId, Effect.void).pipe(
+        Effect.map((result) => result.purged),
         Effect.withSpan("ProjectionMaintenance.purgeDeletedThread"),
         Effect.mapError(
           (cause) => new ProjectionMaintenanceError({ operation: "purge deleted thread", cause }),
         ),
       );
+
+    const purgeDeletedThreadForReimport: ProjectionMaintenanceV2Shape["purgeDeletedThreadForReimport"] =
+      (threadId) =>
+        purgeThreads(threadId, Effect.void).pipe(
+          Effect.map((result) => ({
+            purged: result.completedTargetDeletedAt !== null,
+            deletedAt: result.completedTargetDeletedAt,
+          })),
+          Effect.withSpan("ProjectionMaintenance.purgeDeletedThreadForReimport"),
+          Effect.mapError(
+            (cause) =>
+              new ProjectionMaintenanceError({
+                operation: "purge deleted thread for reimport",
+                cause,
+              }),
+          ),
+        );
+
+    const isThreadAbsent: ProjectionMaintenanceV2Shape["isThreadAbsent"] = (threadId) =>
+      sql<{ readonly present: number }>`
+        SELECT 1 AS present
+        FROM orchestration_v2_projection_threads
+        WHERE thread_id = ${threadId}
+        LIMIT 1
+      `.pipe(
+        Effect.map((rows) => rows.length === 0),
+        Effect.mapError(
+          (cause) => new ProjectionMaintenanceError({ operation: "check thread absent", cause }),
+        ),
+      );
+
+    const verifyActiveUnusedImportCommit: ProjectionMaintenanceV2Shape["verifyActiveUnusedImportCommit"] =
+      Effect.fn("ProjectionMaintenance.verifyActiveUnusedImportCommit")(function* (input) {
+        const rows = yield* sql<{ readonly ok: number }>`
+          SELECT 1 AS ok
+          FROM orchestration_v2_projection_threads
+          WHERE thread_id = ${input.threadId}
+            AND project_id = ${input.projectId}
+            AND deleted_at IS NULL
+            AND json_extract(payload_json, '$.historyOrigin') = 'v1_import'
+            AND json_extract(payload_json, '$.providerInstanceId') = ${input.providerInstanceId}
+          LIMIT 1
+        `.pipe(
+          Effect.mapError(
+            (cause) =>
+              new ProjectionMaintenanceError({ operation: "verify active import thread", cause }),
+          ),
+        );
+        if (rows.length === 0) return false;
+        const used = yield* hasRetainedUsage(input.threadId).pipe(
+          Effect.mapError(
+            (cause) =>
+              new ProjectionMaintenanceError({ operation: "verify active import usage", cause }),
+          ),
+        );
+        return !used;
+      });
+
+    const verifyDeletedThreadReimportCommit: ProjectionMaintenanceV2Shape["verifyDeletedThreadReimportCommit"] =
+      Effect.fn("ProjectionMaintenance.verifyDeletedThreadReimportCommit")(function* (input) {
+        const rows = yield* sql<{ readonly deleted_at: string | null }>`
+          SELECT deleted_at
+          FROM orchestration_v2_projection_threads
+          WHERE thread_id = ${input.threadId}
+            AND project_id = ${input.projectId}
+            AND deleted_at IS NOT NULL
+            AND json_extract(payload_json, '$.historyOrigin') = 'v1_import'
+            AND json_extract(payload_json, '$.providerInstanceId') = ${input.providerInstanceId}
+          LIMIT 1
+        `.pipe(
+          Effect.mapError(
+            (cause) =>
+              new ProjectionMaintenanceError({ operation: "verify deleted import thread", cause }),
+          ),
+        );
+        const current = rows[0];
+        if (current?.deleted_at == null) return false;
+        if (
+          input.expectedDeletedAt !== undefined &&
+          current.deleted_at !== input.expectedDeletedAt
+        ) {
+          return false;
+        }
+        const used = yield* hasRetainedUsage(input.threadId).pipe(
+          Effect.mapError(
+            (cause) =>
+              new ProjectionMaintenanceError({ operation: "verify deleted import usage", cause }),
+          ),
+        );
+        if (used) return false;
+        const creationRows = yield* sql<ImportedCreationEventRow>`
+          SELECT sequence, event_id, payload_json
+          FROM orchestration_events INDEXED BY orchestration_events_v2_created_threads_idx
+          WHERE application_event_version = 2
+            AND aggregate_kind = 'thread'
+            AND stream_id = ${input.threadId}
+            AND event_type = 'thread.created'
+          ORDER BY sequence DESC
+          LIMIT 2
+        `.pipe(
+          Effect.mapError(
+            (cause) =>
+              new ProjectionMaintenanceError({
+                operation: "verify import creation history",
+                cause,
+              }),
+          ),
+        );
+        if (
+          validateImportedCreationChain({
+            threadId: input.threadId,
+            expectedProjectId: input.projectId,
+            expectedProviderInstanceId: input.providerInstanceId,
+            rows: creationRows,
+          }) === null
+        ) {
+          return false;
+        }
+        const eligible = yield* purgeableThreadsQuery(input.threadId).pipe(
+          Effect.mapError(
+            (cause) =>
+              new ProjectionMaintenanceError({
+                operation: "verify import purge eligibility",
+                cause,
+              }),
+          ),
+        );
+        if (!eligible.some((row) => row.thread_id === input.threadId)) return false;
+        if (input.requirePurgedContent) {
+          const remainingContent = yield* sql<{ readonly remaining: number }>`
+            SELECT 1 AS remaining
+            WHERE ${sql.or(
+              DELETED_THREAD_CONTENT_TABLES.map(
+                (table) =>
+                  sql`EXISTS (SELECT 1 FROM ${sql(table)} WHERE thread_id = ${input.threadId})`,
+              ),
+            )}
+          `.pipe(
+            Effect.mapError(
+              (cause) =>
+                new ProjectionMaintenanceError({
+                  operation: "verify purged import content",
+                  cause,
+                }),
+            ),
+          );
+          if (remainingContent.length > 0) return false;
+        }
+        return true;
+      });
 
     // A pass prunes through the mark the previous pass left once that mark is a day old, so
     // at least RETAINED_EVENT_HISTORY of events always remains. Receipts stay for idempotency.
@@ -584,7 +799,7 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
 
         // Catches threads deleted before purging existed, and any purge a crash interrupted.
         // It runs first so the legacy prune below takes the v1 events of threads it marks.
-        const purgedRowCount = yield* purgeThreads(undefined, betweenPages);
+        const purgedRowCount = (yield* purgeThreads(undefined, betweenPages)).purged;
 
         const receiptRowId = bounds[0]?.receipt_row_id ?? 0;
         const legacyReceiptsThrough = read(LEGACY_RECEIPTS_THROUGH)?.last_sequence;
@@ -615,6 +830,13 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
       ),
     );
 
-    return ProjectionMaintenanceV2.of({ pruneEventStore, purgeDeletedThread });
+    return ProjectionMaintenanceV2.of({
+      pruneEventStore,
+      purgeDeletedThread,
+      purgeDeletedThreadForReimport,
+      isThreadAbsent,
+      verifyActiveUnusedImportCommit,
+      verifyDeletedThreadReimportCommit,
+    });
   }),
 );

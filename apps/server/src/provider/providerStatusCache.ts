@@ -131,11 +131,22 @@ export const readProviderStatusCache = Effect.fn("providerStatusCache.readProvid
   },
 );
 
+export const toPersistedProviderStatus = (provider: ServerProvider): ServerProvider => {
+  const {
+    usageLimits: _usageLimits,
+    workspaceSnapshots: _workspaceSnapshots,
+    workspaceRescannedAt: _workspaceRescannedAt,
+    updateState: _updateState,
+    ...persisted
+  } = provider;
+  return persisted;
+};
+
 export const writeProviderStatusCache = (input: {
   readonly filePath: string;
   readonly provider: ServerProvider;
 }) => {
-  const { updateState: _updateState, ...cacheableProvider } = input.provider;
+  const cacheableProvider = toPersistedProviderStatus(input.provider);
   return writeFileStringAtomically({
     filePath: input.filePath,
     contents: `${JSON.stringify(cacheableProvider, null, 2)}\n`,

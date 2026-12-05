@@ -27,6 +27,12 @@ import {
   isModelSwitchCandidate,
   isShownUserMessageItem,
 } from "./modelSwitch.ts";
+import {
+  isAgentSessionImportThreadId,
+  validateImportedCreationChain,
+  type ImportedCreationEventRow,
+  type VerifiedImportedCreation,
+} from "./importedThreadHistory.ts";
 import type {
   OrchestrationV2AppThread,
   OrchestrationV2Checkpoint,
@@ -51,6 +57,7 @@ import type {
   OrchestrationV2ThreadShell,
   OrchestrationV2ThreadProjection,
   OrchestrationV2TurnItem,
+  CommandId,
   GuestShareId,
   ProviderThreadId,
   ProviderTurnId,
@@ -873,6 +880,12 @@ export interface ProjectionStoreV2Shape {
       readonly scopeId: CheckpointScopeId;
     },
   ) => Effect.Effect<ProjectionCheckpointRollbackContext, ProjectionStoreV2Error>;
+  readonly verifyImportedThreadRollbackHistory: (input: {
+    readonly threadId: ThreadId;
+    readonly projectId: ProjectId;
+    readonly historyOrigin: OrchestrationV2AppThread["historyOrigin"];
+    readonly requestId?: CommandId;
+  }) => Effect.Effect<VerifiedImportedCreation | null, ProjectionStoreV2Error>;
   readonly getRunMessage: (
     threadId: ThreadId,
     runId: RunId,
@@ -6855,6 +6868,82 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         )
         .pipe(Effect.mapError(controlReadError(threadId)));
 
+    const verifyImportedThreadRollbackHistory: ProjectionStoreV2Shape["verifyImportedThreadRollbackHistory"] =
+      (input) =>
+        sql
+          .withTransaction(
+            Effect.gen(function* () {
+              if (!isAgentSessionImportThreadId(input.threadId)) return null;
+              if (input.historyOrigin !== "v1_import") return null;
+              const creationRows = yield* sql<ImportedCreationEventRow>`
+                SELECT sequence, event_id, payload_json
+                FROM orchestration_events INDEXED BY orchestration_events_v2_created_threads_idx
+                WHERE application_event_version = 2
+                  AND aggregate_kind = 'thread'
+                  AND stream_id = ${input.threadId}
+                  AND event_type = 'thread.created'
+                ORDER BY sequence DESC
+                LIMIT 2
+              `;
+              const verified = validateImportedCreationChain({
+                threadId: input.threadId,
+                expectedProjectId: input.projectId,
+                rows: creationRows,
+              });
+              if (verified === null) return null;
+              const [deleteReceipts, deletedEvents] = yield* Effect.all([
+                sql<{ readonly deleted: number }>`
+                  SELECT 1 AS deleted
+                  FROM orchestration_command_receipts INDEXED BY idx_orch_command_receipts_aggregate
+                  WHERE aggregate_kind = 'thread'
+                    AND aggregate_id = ${input.threadId}
+                    AND command_type = 'thread.delete'
+                    AND status = 'accepted'
+                    AND result_sequence > ${verified.creationSequence}
+                  LIMIT 1
+                `,
+                sql<{ readonly deleted: number }>`
+                  SELECT 1 AS deleted
+                  FROM orchestration_events INDEXED BY idx_orchestration_events_agent_stream_sequence
+                  WHERE application_event_version = 2
+                    AND aggregate_kind = 'thread'
+                    AND stream_id = ${input.threadId}
+                    AND event_type = 'thread.deleted'
+                    AND sequence > ${verified.creationSequence}
+                  LIMIT 1
+                `,
+              ]);
+              if (deleteReceipts.length > 0 || deletedEvents.length > 0) return null;
+              if (input.requestId !== undefined) {
+                const requestRows = yield* sql<{
+                  readonly aggregate_kind: string;
+                  readonly aggregate_id: string;
+                  readonly command_type: string;
+                  readonly status: string;
+                  readonly result_sequence: number;
+                }>`
+                  SELECT aggregate_kind, aggregate_id, command_type, status, result_sequence
+                  FROM orchestration_command_receipts
+                  WHERE command_id = ${input.requestId}
+                  LIMIT 1
+                `;
+                const requestRow = requestRows[0];
+                if (
+                  requestRow === undefined ||
+                  requestRow.aggregate_kind !== "thread" ||
+                  requestRow.aggregate_id !== input.threadId ||
+                  requestRow.command_type !== "checkpoint.rollback" ||
+                  requestRow.status !== "accepted" ||
+                  requestRow.result_sequence < verified.creationSequence
+                ) {
+                  return null;
+                }
+              }
+              return verified;
+            }),
+          )
+          .pipe(Effect.mapError(controlReadError(input.threadId)));
+
     const getCheckpointRollbackContext: ProjectionStoreV2Shape["getCheckpointRollbackContext"] = (
       threadId,
       target,
@@ -10745,6 +10834,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       getCheckpointContext: readOnReader(getCheckpointContext),
       getCheckpointCaptureContext: readOnReader(getCheckpointCaptureContext),
       getCheckpointRollbackContext: readOnReader(getCheckpointRollbackContext),
+      verifyImportedThreadRollbackHistory: readOnReader(verifyImportedThreadRollbackHistory),
       getRunMessage: readOnReader(getRunMessage),
       getDelegatedChildControls: readOnReader(getDelegatedChildControls),
       getRun: readOnReader(getRun),
