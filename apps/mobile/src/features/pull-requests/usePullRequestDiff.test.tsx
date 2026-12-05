@@ -38,17 +38,19 @@ function setup() {
     resolve: (value: PullRequestDiffResult) => void;
     reject: (error: Error) => void;
   }[] = [];
+  const session = Atom.make(0);
   const queries = Atom.family((cursor: string | null) =>
-    Atom.make(
-      Effect.tryPromise({
+    Atom.make((get) => {
+      get(session);
+      return Effect.tryPromise({
         try: () =>
           new Promise<PullRequestDiffResult>((resolve, reject) => {
             requests.push({ cursor, resolve, reject });
           }),
         catch: (cause) =>
           new PullRequestOperationError({ operation: "diff", detail: "Connection lost", cause }),
-      }),
-    ).pipe(Atom.keepAlive),
+      });
+    }).pipe(Atom.keepAlive),
   );
   mocks.diff.mockImplementation((target: { input: { cursor?: string } }) =>
     queries(target.input.cursor ?? null),
@@ -79,6 +81,9 @@ function setup() {
   );
   return {
     requests,
+    reconnect() {
+      act(() => registry.set(session, registry.get(session) + 1));
+    },
     remount() {
       act(() =>
         root.render(
@@ -307,4 +312,24 @@ it("keeps only the pull request a route names", () => {
   };
   const routeParams = { ...pullRequest, commit: "abc1234", path: "src/index.ts" };
   expect(pullRequestParams(routeParams)).toEqual(pullRequest);
+});
+
+it("keeps diff pages from mixing revisions when the connection returns", async () => {
+  using screen = setup();
+  await screen.succeed(0, patch("first.ts", "second", "before-reconnect"));
+  act(() => screen.current.loadMore());
+  await screen.succeed(1, patch("second.ts", null, "before-reconnect"));
+
+  screen.reconnect();
+  expect(screen.requests.map((request) => request.cursor)).toEqual([
+    null,
+    "second",
+    null,
+    "second",
+  ]);
+  await screen.succeed(2, patch("first.ts", "second", "after-reconnect"));
+  await screen.succeed(3, patch("second.ts", null, "after-reconnect"));
+
+  expect(screen.current.patch).toContain("+after-reconnect");
+  expect(screen.current.patch).not.toContain("+before-reconnect");
 });
