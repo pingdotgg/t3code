@@ -7,7 +7,7 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 
-import { resolveSidebarThreadStatus } from "../Sidebar.logic";
+import { resolveThreadListStatus } from "@t3tools/client-runtime/state/thread-status";
 
 export interface WatchedThreadState {
   readonly environmentId: EnvironmentId;
@@ -61,7 +61,7 @@ export function diffWatchedThreads(input: {
     if (isHomeThreadId(thread.id) || thread.lineage.relationshipToParent === "subagent") continue;
     const watch = watches.get(key);
     if (!input.home.watchAll && watch === undefined) continue;
-    let status = resolveSidebarThreadStatus(thread);
+    let status = resolveThreadListStatus(thread);
     if (status === "ready" && thread.latestRun?.status === "failed") status = "failed";
     const fresh = watch?.reason === "launched" && !input.knownWatchKeys.has(key);
     const seen = input.previous.get(key);

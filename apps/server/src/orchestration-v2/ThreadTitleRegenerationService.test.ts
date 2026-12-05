@@ -357,6 +357,7 @@ describe("ThreadTitleRegenerationService", () => {
           ["named like a placeholder", "Release thread 2", true, false, undefined, false],
           ["named, then compacted", "Release notes", true, true, undefined, false],
           ["draft titled by its /compact", "/compact", false, true, seed, true],
+          ["launch named /compact", "/compact", true, true, undefined, false],
         ] as const) {
           const threadId = ThreadId.make(`thread:title:${key}`);
           yield* threads.dispatch({
