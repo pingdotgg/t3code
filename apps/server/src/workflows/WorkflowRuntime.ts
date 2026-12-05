@@ -45,7 +45,8 @@ const definitionsOverride = Config.String("T3CODE_WORKFLOWS").pipe(Config.option
 
 // An editor saves in several writes, and a save from here is followed by its own file event.
 const RELOAD_SETTLE = "300 millis";
-// How often a change held back by unfinished runs is tried again, so it goes in once they end.
+// How often a change held back by unfinished runs, or an engine that did not start, is tried
+// again, so it goes in once the runs end or the failure clears.
 const HELD_RETRY = "15 seconds";
 // A folder that could not be listed is looked at again, since no file event may follow.
 const LIST_RETRY = "30 seconds";
@@ -657,7 +658,7 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
 
   yield* Effect.sleep(HELD_RETRY).pipe(
     Effect.andThen(
-      Effect.suspend(() => (held.size > 0 ? lock.withPermits(1)(reload()) : Effect.void)),
+      Effect.suspend(() => (held.size > 0 || unstarted ? lock.withPermits(1)(reload()) : Effect.void)),
     ),
     Effect.catchCause((cause) =>
       Effect.logWarning("Reloading workflow definitions failed", Cause.pretty(cause)),
