@@ -503,6 +503,21 @@ describe("fleetLinkOffer", () => {
     expect(offer("cups", "old")).toMatchObject({ renews: false });
   });
 
+  it("renews a link at the source's own address, not one another host reports", () => {
+    const result = fleetLinkOffer(
+      build([
+        environment("nucbox", [link("vm", { urls: ["https://vm.other.example"] })]),
+        environment("cups", [link("vm")]),
+      ]),
+      node("cups"),
+      node("vm"),
+    );
+    expect(result).toMatchObject({
+      renews: true,
+      target: { kind: "address", address: "https://vm.example.ts.net", environmentId: id("vm") },
+    });
+  });
+
   it("links through a machine that holds a full-access link there and whose access the client manages", () => {
     const through = (hosts: ReadonlyArray<FleetEnvironmentInput>) => {
       const result = fleetLinkOffer(build(hosts), node("mbp"), node("vm"));

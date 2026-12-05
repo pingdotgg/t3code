@@ -649,14 +649,18 @@ export function fleetLinkOffer(
   if (source.linking !== "ready") {
     return { kind: "unavailable", reason: `source-${source.linking}` as const };
   }
-  const renews = graph.edges.some(
-    (edge) =>
+  const own = graph.edges.find(
+    (edge): edge is FleetLinkEdge =>
       edge.kind === "link" &&
       edge.from === source.id &&
       edge.to === target.id &&
       edge.health.kind !== "expired",
   );
-  const base = { kind: "link", sourceEnvironmentId: source.environmentId, renews } as const;
+  const base = {
+    kind: "link",
+    sourceEnvironmentId: source.environmentId,
+    renews: own !== undefined,
+  } as const;
   if (target.kind === "target") {
     // Only a full-access link may mint a code there, and only a session that manages access on
     // the machine holding that link may ask it to.
@@ -680,7 +684,9 @@ export function fleetLinkOffer(
       path: via === undefined ? "pairing-code" : "through-link",
       target: {
         kind: "address",
-        address: target.address,
+        // A renewal checks the machine at the source's own address for it: one another host
+        // reports could move the link.
+        address: own === undefined ? target.address : (own.link.urls[0] ?? null),
         environmentId: target.environmentId,
         label: target.label,
         ...(via === undefined
