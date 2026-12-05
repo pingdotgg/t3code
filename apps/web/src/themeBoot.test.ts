@@ -1,3 +1,4 @@
+import { LEGACY_WEB_STORAGE_PREFIX } from "@l3tools/shared/legacyT3";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import indexHtml from "../index.html?raw";
@@ -80,6 +81,9 @@ function runBootScript(options: {
         if (options.storageThrows) throw new Error("storage blocked");
         return options.storage?.[key] ?? null;
       },
+      setItem: (key: string, value: string) => {
+        if (options.storage) options.storage[key] = value;
+      },
     },
     matchMedia: () => ({ matches: options.prefersDark }),
   };
@@ -148,6 +152,32 @@ const CHARCOAL_DARK_ONLY = {
 };
 
 describe("index.html boot script", () => {
+  it("migrates legacy theme storage before choosing the first paint", () => {
+    const legacyKey = (key: string) => key.replace(/^l3code:/, LEGACY_WEB_STORAGE_PREFIX);
+    const previous = {
+      [THEME_STORAGE_KEY]: "aurora",
+      [CUSTOM_THEMES_STORAGE_KEY]: JSON.stringify([AURORA_DUAL]),
+      [ENVIRONMENT_THEMES_STORAGE_KEY]: JSON.stringify([CHARCOAL_DARK_ONLY]),
+      [THEME_FOLLOW_SYSTEM_STORAGE_KEY]: "true",
+      [THEME_APPEARANCE_MODE_STORAGE_KEY]: "light",
+      ["l3code:theme-halves:v1"]: JSON.stringify({ dark: CHARCOAL_DARK_ONLY.id }),
+    };
+    const legacy = Object.fromEntries(
+      Object.entries(previous).map(([key, value]) => [legacyKey(key), value]),
+    );
+    const storage = { ...legacy, [THEME_APPEARANCE_MODE_STORAGE_KEY]: "dark" };
+
+    const boot = runBootScript({ storage, prefersDark: false });
+
+    expect(boot.isDark).toBe(true);
+    expect(boot.themeId).toBe(CHARCOAL_DARK_ONLY.id);
+    expect(storage).toEqual({
+      ...legacy,
+      ...previous,
+      [THEME_APPEARANCE_MODE_STORAGE_KEY]: "dark",
+    });
+  });
+
   const parityCases: ReadonlyArray<{
     name: string;
     storage: Record<string, string>;

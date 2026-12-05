@@ -1,5 +1,5 @@
 import { AgentFeedbackKind, AgentFeedbackTrace } from "@l3tools/contracts";
-import { fromLegacyToolName } from "@l3tools/shared/legacyT3";
+import { fromLegacyToolName, LEGACY_DATA_COMMANDS } from "@l3tools/shared/legacyT3";
 import { resolveL3McpToolId } from "@l3tools/shared/l3McpToolPresentation";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -161,6 +161,11 @@ export const L3_CLI_COMMANDS: ReadonlyArray<string> = [
   "l3 thread show",
   "l3 feedback",
   "l3 feedback list",
+  "l3 data",
+  "l3 data status",
+  `l3 data ${LEGACY_DATA_COMMANDS.useInPlace}`,
+  `l3 data ${LEGACY_DATA_COMMANDS.copy}`,
+  "l3 data fresh",
   "l3 workflow",
   "l3 workflow start",
   "l3 workflow list",

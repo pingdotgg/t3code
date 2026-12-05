@@ -186,7 +186,9 @@ describe("domain check", () => {
   });
 
   it("accepts allowlisted lines and ignores look-alikes", () => {
-    expect(codemod.rewriteContent("docs/x.md", "see t3.codes").domainErrors).toEqual([]);
+    expect(
+      codemod.rewriteContent("scripts/rebrand/fixture.md", "see t3.codes").domainErrors,
+    ).toEqual([]);
     const lookalikes = codemod.rewriteContent("apps/x.ts", "run-t3.sh com.t3tools.composer");
     expect(lookalikes.domainErrors).toEqual([]);
     expect(lookalikes.text).toBe("run-l3.sh com.l3tools.composer");

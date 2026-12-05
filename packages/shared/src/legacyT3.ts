@@ -4,6 +4,9 @@
  * readable, including in T3 in-place mode. The rename codemod skips this file.
  */
 
+export const LEGACY_PROJECT_FILE_NAME = "t3.json";
+export const LEGACY_WEB_STORAGE_PREFIX = "t3code:";
+
 /** Git ref namespaces T3 Code wrote checkpoints under. */
 export const legacyGitRef = <Ref extends string>(ref: Ref): Ref | null => {
   const legacy = ref.replace(/^refs\/l3(code)?\//, "refs/t3$1/");

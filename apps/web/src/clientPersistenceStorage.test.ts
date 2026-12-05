@@ -1,4 +1,5 @@
 import { DEFAULT_CLIENT_SETTINGS } from "@l3tools/contracts";
+import { LEGACY_WEB_STORAGE_PREFIX } from "@l3tools/shared/legacyT3";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 function createLocalStorageStub(): Storage {
@@ -38,6 +39,25 @@ afterEach(() => {
 });
 
 describe("clientPersistenceStorage", () => {
+  it("copies legacy settings only when the current key is absent", async () => {
+    const { localStorage } = getTestWindow();
+    const legacySettings = { ...DEFAULT_CLIENT_SETTINGS, timestampFormat: "12-hour" };
+    const serializedLegacy = JSON.stringify(legacySettings);
+    const legacyKey = `${LEGACY_WEB_STORAGE_PREFIX}client-settings:v1`;
+    localStorage.setItem(legacyKey, serializedLegacy);
+    const { readBrowserClientSettings, writeBrowserClientSettings } =
+      await import("./clientPersistenceStorage");
+
+    expect(readBrowserClientSettings()).toEqual(legacySettings);
+    expect(JSON.parse(localStorage.getItem("l3code:client-settings:v1") ?? "null")).toEqual(
+      legacySettings,
+    );
+
+    writeBrowserClientSettings({ ...DEFAULT_CLIENT_SETTINGS, timestampFormat: "24-hour" });
+    expect(readBrowserClientSettings()?.timestampFormat).toBe("24-hour");
+    expect(localStorage.getItem(legacyKey)).toBe(serializedLegacy);
+  });
+
   it.each(["not-json", '{"wordWrap":"invalid"}'])(
     "does not treat invalid saved settings as absent: %s",
     async (value) => {
