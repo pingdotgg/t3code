@@ -1,7 +1,7 @@
 /**
- * A page address without the signed token an opened file's `/api/assets/<token>/` URL carries,
- * including one an EPUB viewer holds in its hash. The token grants the whole file until it
- * expires, so annotations, which persist in the thread, record the address without it.
+ * Text with each opened file's `/api/assets/<token>/` address shortened to `/api/assets/`,
+ * including the form an EPUB viewer holds in its hash. Annotations persist in the thread, so they
+ * record the file's path rather than its short-lived access URL.
  */
 export function withoutPreviewAssetToken(url: string): string {
   // Tokens are `<base64url payload>.<base64url HMAC-SHA256>` (`AssetAccess.ts`), so other sites'
