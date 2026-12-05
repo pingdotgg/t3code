@@ -2252,6 +2252,87 @@ index e0e8bc31b66e9a6494dc6d9c4e5f993fc0770987..157ab26571e32602e2df342c3bc81300
      }
    }
  
+diff --git a/android/src/main/java/com/margelo/nitro/renderer/HybridTextInput.kt b/android/src/main/java/com/margelo/nitro/renderer/HybridTextInput.kt
+index 2fce484c7c009b127135e2fa33ce62a3fbb423a4..1d261377aee7ab73278fbccfdac331ea4dfd254f 100644
+--- a/android/src/main/java/com/margelo/nitro/renderer/HybridTextInput.kt
++++ b/android/src/main/java/com/margelo/nitro/renderer/HybridTextInput.kt
+@@ -1,6 +1,5 @@
+ package com.margelo.nitro.renderer
+ 
+-import android.graphics.Color
+ import android.text.InputType
+ import android.view.Gravity
+ import android.view.inputmethod.InputMethodManager
+@@ -162,8 +161,6 @@ private constructor(
+   companion object : HybridTextInputSpec.Companion {
+     fun create(multiline: Boolean): HybridTextInput {
+       val editor = NativeTextInputView(AndroidHost.context)
+-      editor.setTextColor(Color.BLACK)
+-      editor.setHintTextColor(Color.GRAY)
+       editor.textSize = 17f
+       editor.includeFontPadding = false
+       editor.minWidth = 0
+diff --git a/android/src/main/java/com/margelo/nitro/renderer/NativeTextInputView.kt b/android/src/main/java/com/margelo/nitro/renderer/NativeTextInputView.kt
+index dddd9caf2c9c9981fb8ea73f9e1edef44eea9aa6..aa40a9a823c9988fcd689e4776dd2d48eab68730 100644
+--- a/android/src/main/java/com/margelo/nitro/renderer/NativeTextInputView.kt
++++ b/android/src/main/java/com/margelo/nitro/renderer/NativeTextInputView.kt
+@@ -1,6 +1,8 @@
+ package com.margelo.nitro.renderer
+ 
+ import android.content.Context
++import android.content.res.Configuration
++import android.os.Build
+ import android.text.Editable
+ import android.text.Selection
+ import android.text.SpannableStringBuilder
+@@ -17,6 +19,7 @@ internal class NativeTextInputView(context: Context) : EditText(context) {
+   var applyingText = false
+   private var mutationDepth = 0
+   private var compositionStart: String? = null
++  private var themedNightMode: Int? = null
+ 
+   init {
+     val factory =
+@@ -34,6 +37,39 @@ internal class NativeTextInputView(context: Context) : EditText(context) {
+         override fun afterTextChanged(s: Editable?) = changed()
+       }
+     )
++    applyThemeColors()
++  }
++
++  // A dark mode switch recreates the Activity but keeps this view, so its colors are read again
++  // from the theme of the Activity it is attached to.
++  override fun onAttachedToWindow() {
++    super.onAttachedToWindow()
++    applyThemeColors()
++  }
++
++  private fun applyThemeColors() {
++    val nightMode = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
++    if (nightMode == themedNightMode) return
++    themedNightMode = nightMode
++    val attributes =
++      intArrayOf(
++        android.R.attr.textColor,
++        android.R.attr.textColorHighlight,
++        android.R.attr.textColorHint,
++        android.R.attr.textCursorDrawable,
++      )
++    val style = context.obtainStyledAttributes(null, attributes, android.R.attr.editTextStyle, 0)
++    try {
++      style.getColorStateList(0)?.let(::setTextColor)
++      if (style.hasValue(1)) highlightColor = style.getColor(1, highlightColor)
++      style.getColorStateList(2)?.let(::setHintTextColor)
++      val cursor = style.getResourceId(3, 0)
++      if (cursor != 0 && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
++        setTextCursorDrawable(cursor)
++      }
++    } finally {
++      style.recycle()
++    }
+   }
+ 
+   val markedRange: TextRange?
 diff --git a/android/src/main/java/com/margelo/nitro/renderer/TextMeasurement.kt b/android/src/main/java/com/margelo/nitro/renderer/TextMeasurement.kt
 index d465380c57630e4480d2844a2f46eded33b1f394..db95a4d6bbea3dd1064d7c64dc4de0837de4cbc0 100644
 --- a/android/src/main/java/com/margelo/nitro/renderer/TextMeasurement.kt
