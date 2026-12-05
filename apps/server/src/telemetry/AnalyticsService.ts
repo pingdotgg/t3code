@@ -432,20 +432,37 @@ export const make = Effect.gen(function* () {
   )((owners, observedBy) =>
     Effect.forEach(
       owners,
-      ({ source, ownerId }) =>
-        Ref.modify(recordedOwnersRef, (recorded) => {
-          const key = `${source}:${ownerId}`;
-          const seen = recorded[observedBy];
-          return seen.has(key) || seen.size >= MAX_RECORDED_OWNERS
-            ? [false, recorded]
-            : [true, { ...recorded, [observedBy]: new Set(seen).add(key) }];
-        }).pipe(
-          Effect.flatMap((isNew) =>
-            isNew
-              ? record("install.owner_observed", { ownerSource: source, ownerId, observedBy })
-              : Effect.void,
+      ({ source, ownerId }) => {
+        const key = `${source}:${ownerId}`;
+        return Effect.uninterruptibleMask((restore) =>
+          Ref.modify(recordedOwnersRef, (recorded) => {
+            const seen = recorded[observedBy];
+            return seen.has(key) || seen.size >= MAX_RECORDED_OWNERS
+              ? [false, recorded]
+              : [true, { ...recorded, [observedBy]: new Set(seen).add(key) }];
+          }).pipe(
+            Effect.flatMap((isNew) =>
+              isNew
+                ? restore(
+                    record("install.owner_observed", {
+                      ownerSource: source,
+                      ownerId,
+                      observedBy,
+                    }),
+                  ).pipe(
+                    Effect.onInterrupt(() =>
+                      Ref.update(recordedOwnersRef, (recorded) => {
+                        const next = new Set(recorded[observedBy]);
+                        next.delete(key);
+                        return { ...recorded, [observedBy]: next };
+                      }),
+                    ),
+                  )
+                : Effect.void,
+            ),
           ),
-        ),
+        );
+      },
       { discard: true },
     ),
   );

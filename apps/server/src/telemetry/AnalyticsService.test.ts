@@ -562,19 +562,28 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService
             : realFileSystem.rename(from, to),
       };
 
+      const owner = { source: "device" as const, ownerId: "a".repeat(64) };
       const batches = yield* sendFor(
         0,
         respondWithStatus(204),
         Effect.gen(function* () {
           const config = yield* ServerConfig.ServerConfig;
           const analytics = yield* AnalyticsService.AnalyticsService;
-          const firstCaller = yield* analytics.record("test.first").pipe(Effect.forkChild);
+          const firstCaller = yield* analytics
+            .recordOwners([owner], "client")
+            .pipe(Effect.forkChild);
           yield* Deferred.await(renameStarted);
+          // Concurrent calls for the same owner are suppressed while the first is in flight.
+          yield* analytics.recordOwners([owner], "client");
           yield* Fiber.interrupt(firstCaller);
 
-          const secondCaller = yield* analytics.record("test.second").pipe(Effect.forkChild);
+          const secondCaller = yield* analytics
+            .recordOwners([owner], "client")
+            .pipe(Effect.forkChild);
           yield* Deferred.succeed(releaseRename, undefined);
-          assert.isTrue(yield* Fiber.join(secondCaller));
+          yield* Fiber.join(secondCaller);
+          // Once recorded, the reservation stays set so subsequent calls are skipped.
+          yield* analytics.recordOwners([owner], "client");
           yield* analytics.flush;
           persistedRawId = yield* realFileSystem
             .readFileString(config.anonymousIdPath)
@@ -585,7 +594,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService
       assert.equal(renameCount, 1);
       assert.deepEqual(
         batches.flat().map((event) => event.event),
-        ["test.second"],
+        ["install.owner_observed"],
       );
       assert.equal(batches[0]?.[0]?.properties.installId, hashTelemetryId(persistedRawId));
     }),
