@@ -1667,11 +1667,13 @@ layer("ProviderEventIngestorV2", (it) => {
       });
       const readBase64 = Buffer.alloc(30_000, 7).toString("base64");
       const screenshotBase64 = Buffer.alloc(20_000, 9).toString("base64");
+      const viewedBase64 = Buffer.alloc(25_000, 5).toString("base64");
       const toolItem = (
         id: string,
         ordinal: number,
         toolName: string,
         output: unknown,
+        viewedImagePath?: string,
       ): OrchestrationV2TurnItem => ({
         id: TurnItemId.make(id),
         threadId: threadEvent.threadId,
@@ -1691,6 +1693,7 @@ layer("ProviderEventIngestorV2", (it) => {
         toolName,
         input: {},
         output,
+        ...(viewedImagePath === undefined ? {} : { viewedImagePath }),
       });
       const read = toolItem("turn-item:read-image", 1, "Read", {
         type: "image",
@@ -1704,9 +1707,27 @@ layer("ProviderEventIngestorV2", (it) => {
           },
         ],
       });
+      const viewedRead = toolItem(
+        "turn-item:viewed-read",
+        3,
+        "Read",
+        {
+          content: [
+            {
+              type: "image",
+              source: { type: "base64", media_type: "image/png", data: viewedBase64 },
+            },
+          ],
+          structuredContent: {
+            type: "image",
+            file: { base64: viewedBase64, type: "image/png", originalSize: 25_000 },
+          },
+        },
+        "/repo/shot.png",
+      );
 
       yield* eventSink.write({ events: [threadEvent] });
-      for (const turnItem of [read, screenshot]) {
+      for (const turnItem of [read, screenshot, viewedRead]) {
         yield* ingestor.ingestNormalized({
           providerSessionId,
           providerInstanceId: modelSelection.instanceId,
@@ -1727,9 +1748,29 @@ layer("ProviderEventIngestorV2", (it) => {
         threadId: threadEvent.threadId,
         itemId: screenshot.id,
       });
+      const projectedViewedRead = yield* projectionStore.getTurnItem({
+        threadId: threadEvent.threadId,
+        itemId: viewedRead.id,
+      });
 
       assert.equal(storedJson.includes(readBase64), false);
+      assert.equal(storedJson.includes(viewedBase64), false);
       assert.equal(storedJson.includes(screenshotBase64), true);
+      assert.deepEqual(
+        projectedViewedRead?.type === "dynamic_tool" ? projectedViewedRead.output : null,
+        {
+          content: [
+            {
+              type: "image",
+              source: { type: "base64", media_type: "image/png", sizeBytes: 25_000 },
+            },
+          ],
+          structuredContent: {
+            type: "image",
+            file: { type: "image/png", originalSize: 25_000, sizeBytes: 25_000 },
+          },
+        },
+      );
       assert.deepEqual(projectedRead?.type === "dynamic_tool" ? projectedRead.output : null, {
         type: "image",
         file: { type: "image/png", originalSize: 30_000, sizeBytes: 30_000 },
