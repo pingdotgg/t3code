@@ -68,8 +68,8 @@ and `HALO_PUSH_CONFIG`. To stop accepting events, stop the watcher or rotate
 the Worker publisher secret. Test delivery and thread navigation on a locked
 iPhone with an existing reachable Halo environment.
 
-Run the focused tests with the repository's Node version.
+Run the focused tests from `apps/mobile`.
 
 ```sh
-node --test apps/mobile/push/*.test.mjs
+vp test run push/watcher-core.test.mjs push/watcher.test.mjs push/worker.test.mjs
 ```

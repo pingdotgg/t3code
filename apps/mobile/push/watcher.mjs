@@ -1,6 +1,8 @@
 #!/usr/bin/env node
-import * as NodeFSP from "node:fs/promises";
 import * as NodeCrypto from "node:crypto";
+import * as NodeFSP from "node:fs/promises";
+import * as NodePath from "node:path";
+import * as NodeURL from "node:url";
 import { ORCHESTRATION_PROTOCOL_VERSION, WsRpcGroup } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
@@ -19,78 +21,77 @@ import {
   hasReadOnlyScope,
 } from "./watcher-core.mjs";
 
-let config;
-try {
-  if (!process.env.HALO_PUSH_CONFIG) throw new Error("HALO_PUSH_CONFIG is required");
-  config = validateConfig(JSON.parse(await NodeFSP.readFile(process.env.HALO_PUSH_CONFIG, "utf8")));
-} catch {
-  console.error("Cannot read valid watcher configuration");
-  process.exit(1);
-}
-// The checkpoint holds only timestamps and opaque event IDs, never credentials or content.
-const statePath = `${process.env.HALO_PUSH_CONFIG}.state`;
 const validEventIds = (ids) =>
   Array.isArray(ids) && ids.every((id) => typeof id === "string" && id.length <= 512);
-let checkpoint;
-let isFresh = false;
-try {
-  const saved = JSON.parse(await NodeFSP.readFile(statePath, "utf8"));
-  if (
-    saved.environmentId !== config.environmentId ||
-    !Number.isFinite(saved.initializedAt) ||
-    !validEventIds(saved.acknowledged)
-  )
-    throw new Error("Invalid checkpoint");
-  checkpoint = {
-    initializedAt: saved.initializedAt,
-    acknowledged: saved.acknowledged.slice(-4096),
-    environmentId: config.environmentId,
+
+const defaultSleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+export async function loadWatcherConfig(configPath, fs = NodeFSP) {
+  if (!configPath) throw new Error("HALO_PUSH_CONFIG is required");
+  return validateConfig(JSON.parse(await fs.readFile(configPath, "utf8")));
+}
+
+// The checkpoint holds only timestamps and opaque event IDs, never credentials or content.
+export async function loadCheckpoint(statePath, environmentId, fs = NodeFSP, now = Date.now) {
+  try {
+    const saved = JSON.parse(await fs.readFile(statePath, "utf8"));
+    if (
+      saved.environmentId !== environmentId ||
+      !Number.isFinite(saved.initializedAt) ||
+      !validEventIds(saved.acknowledged)
+    )
+      throw new Error("Invalid checkpoint");
+    return {
+      checkpoint: {
+        initializedAt: saved.initializedAt,
+        acknowledged: saved.acknowledged.slice(-4096),
+        environmentId,
+      },
+      isFresh: false,
+    };
+  } catch (error) {
+    if (error?.code !== "ENOENT") throw error;
+    return {
+      checkpoint: { initializedAt: now(), acknowledged: [], environmentId },
+      isFresh: true,
+    };
+  }
+}
+
+export function createCheckpointStore(statePath, initialCheckpoint, isFresh = false, fs = NodeFSP) {
+  let checkpoint = initialCheckpoint;
+  let needsCreate = isFresh;
+  return {
+    get current() {
+      return checkpoint;
+    },
+    get isFresh() {
+      return needsCreate;
+    },
+    async save(next) {
+      const temporary = `${statePath}.${NodeCrypto.randomUUID()}.tmp`;
+      try {
+        await fs.writeFile(temporary, JSON.stringify(next), { mode: 0o600, flag: "wx" });
+        if (needsCreate) {
+          await fs.link(temporary, statePath);
+          needsCreate = false;
+        } else {
+          await fs.rename(temporary, statePath);
+        }
+        checkpoint = next;
+      } catch {
+        throw new WatcherError("checkpoint_write");
+      } finally {
+        await fs.rm(temporary, { force: true }).catch(() => {});
+      }
+    },
   };
-} catch (error) {
-  if (error?.code !== "ENOENT") {
-    console.error("Cannot read watcher checkpoint");
-    process.exit(1);
-  }
-  checkpoint = { initializedAt: Date.now(), acknowledged: [], environmentId: config.environmentId };
-  isFresh = true;
 }
 
-async function saveCheckpoint(next, first = false) {
-  const temporary = `${statePath}.${NodeCrypto.randomUUID()}.tmp`;
-  try {
-    await NodeFSP.writeFile(temporary, JSON.stringify(next), { mode: 0o600, flag: "wx" });
-    if (first) await NodeFSP.link(temporary, statePath);
-    else await NodeFSP.rename(temporary, statePath);
-    checkpoint = next;
-  } catch {
-    throw new WatcherError("checkpoint_write");
-  } finally {
-    await NodeFSP.rm(temporary, { force: true }).catch(() => {});
-  }
-}
-
-const publisher = new Publisher(config, fetch, async (id) => {
-  try {
-    const acknowledged = [...checkpoint.acknowledged, id].slice(-4096);
-    checkpoint = { ...checkpoint, acknowledged };
-    await saveCheckpoint(checkpoint);
-  } catch {
-    console.error("Cannot save notification acknowledgement (checkpoint_write)");
-  }
-});
-publisher.setRequestsPaused(true);
-const state = new WatchState(
-  config.environmentId,
-  (event) => publisher.enqueue(event),
-  isFresh ? null : checkpoint,
-  (id) => publisher.cancel(id),
-);
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-
-async function readAuthResponse(path, method, stage) {
+export async function readAuthResponse(config, path, method, stage, fetchImpl = fetch) {
   let response;
   try {
-    response = await fetch(new URL(path, config.origin), {
+    response = await fetchImpl(new URL(path, config.origin), {
       method,
       headers: { authorization: `Bearer ${config.t3Token}` },
       signal: AbortSignal.timeout(10000),
@@ -98,8 +99,14 @@ async function readAuthResponse(path, method, stage) {
   } catch {
     throw new WatcherError(`${stage}_connection`);
   }
-  if (response.status === 401 || response.status === 403) throw new WatcherError(`${stage}_auth`);
-  if (!response.ok) throw new WatcherError(`${stage}_http`);
+  if (response.status === 401 || response.status === 403) {
+    await response.body?.cancel?.().catch(() => {});
+    throw new WatcherError(`${stage}_auth`);
+  }
+  if (!response.ok) {
+    await response.body?.cancel?.().catch(() => {});
+    throw new WatcherError(`${stage}_http`);
+  }
   try {
     return await response.json();
   } catch {
@@ -107,66 +114,129 @@ async function readAuthResponse(path, method, stage) {
   }
 }
 
-async function connect() {
-  const session = await readAuthResponse("/api/auth/session", "GET", "session");
-  if (session?.authenticated !== true) throw new WatcherError("session_auth");
-  if (!hasReadOnlyScope(session)) throw new WatcherError("session_scope");
-  const response = await readAuthResponse("/api/auth/websocket-ticket", "POST", "ticket");
-  const ticket = response?.ticket;
-  if (typeof ticket !== "string" || !ticket) throw new WatcherError("ticket_payload");
-  const url = new URL("/ws", config.origin);
-  url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
-  url.searchParams.set("orchestrationProtocol", ORCHESTRATION_PROTOCOL_VERSION);
-  url.searchParams.set("wsTicket", ticket);
-  state.begin();
-  const program = Effect.scoped(
-    Effect.gen(function* () {
-      const protocol = yield* Layer.build(
-        RpcClient.layerProtocolSocket().pipe(
-          Layer.provide(Socket.layerWebSocket(url.toString())),
-          Layer.provide(RpcSerialization.layerJson),
-          Layer.provide(Socket.layerWebSocketConstructorGlobal),
-        ),
-      );
-      const client = yield* RpcClient.make(WsRpcGroup).pipe(Effect.provideContext(protocol));
-      const options = {
-        requestCompletionMarker: true,
-        ...(state.sequence === undefined ? {} : { afterSequence: state.sequence }),
-      };
-      yield* client["orchestration.subscribeShell"](options).pipe(
-        Stream.runForEach((item) =>
-          Effect.tryPromise({
-            try: async () => {
-              await acceptShellItem(state, item, (acknowledged) =>
-                saveCheckpoint({ ...checkpoint, acknowledged }, true),
-              );
-              if (item.kind === "synchronized") {
-                publisher.setRequestsPaused(false);
-                console.log("Notification watcher synchronized");
-              }
-            },
-            catch: (error) => error,
-          }),
-        ),
-      );
-    }),
+export async function handleShellItem(state, item, checkpointStore, publisher, logger = console) {
+  await acceptShellItem(state, item, (acknowledged) =>
+    checkpointStore.save({ ...checkpointStore.current, acknowledged }),
   );
-  const result = await Effect.runPromiseExit(program);
-  if (Exit.isFailure(result)) {
-    throw Option.getOrUndefined(Cause.findErrorOption(result.cause));
+  if (item.kind === "synchronized") {
+    publisher.setRequestsPaused(false);
+    logger.log("Notification watcher synchronized");
   }
 }
 
-for (;;) {
+export async function runWatcherStep({ connect, state, publisher, logger = console }) {
   try {
     await connect();
-    console.error("Notification stream ended; reconnecting");
+    logger.error("Notification stream ended; reconnecting");
+    return { ok: true };
   } catch (error) {
     const reason = error instanceof WatcherError ? error.code : "stream_failed";
     if (reason === "snapshot_required") state.sequence = undefined;
-    console.error(`Notification connection failed (${reason}); reconnecting`);
+    logger.error(`Notification connection failed (${reason}); reconnecting`);
+    return { ok: false, reason };
   } finally {
     publisher.setRequestsPaused(true);
   }
-  await sleep(5000);
+}
+
+export async function runWatcherLoop({
+  connect,
+  state,
+  publisher,
+  sleep = defaultSleep,
+  signal,
+  logger = console,
+}) {
+  for (;;) {
+    if (signal?.aborted) break;
+    await runWatcherStep({ connect, state, publisher, logger });
+    if (signal?.aborted) break;
+    await sleep(5000);
+  }
+}
+
+export async function main() {
+  let config;
+  try {
+    config = await loadWatcherConfig(process.env.HALO_PUSH_CONFIG);
+  } catch {
+    console.error("Cannot read valid watcher configuration");
+    process.exit(1);
+  }
+  const statePath = `${process.env.HALO_PUSH_CONFIG}.state`;
+  let loaded;
+  try {
+    loaded = await loadCheckpoint(statePath, config.environmentId);
+  } catch {
+    console.error("Cannot read watcher checkpoint");
+    process.exit(1);
+  }
+  const checkpointStore = createCheckpointStore(statePath, loaded.checkpoint, loaded.isFresh);
+  const publisher = new Publisher(config, fetch, async (id) => {
+    try {
+      const acknowledged = [...checkpointStore.current.acknowledged, id].slice(-4096);
+      await checkpointStore.save({ ...checkpointStore.current, acknowledged });
+    } catch {
+      console.error("Cannot save notification acknowledgement (checkpoint_write)");
+    }
+  });
+  publisher.setRequestsPaused(true);
+  const state = new WatchState(
+    config.environmentId,
+    (event) => publisher.enqueue(event),
+    loaded.isFresh ? null : checkpointStore.current,
+    (id) => publisher.cancel(id),
+  );
+
+  async function connect() {
+    const session = await readAuthResponse(config, "/api/auth/session", "GET", "session");
+    if (session?.authenticated !== true) throw new WatcherError("session_auth");
+    if (!hasReadOnlyScope(session)) throw new WatcherError("session_scope");
+    const response = await readAuthResponse(config, "/api/auth/websocket-ticket", "POST", "ticket");
+    const ticket = response?.ticket;
+    if (typeof ticket !== "string" || !ticket) throw new WatcherError("ticket_payload");
+    const url = new URL("/ws", config.origin);
+    url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
+    url.searchParams.set("orchestrationProtocol", ORCHESTRATION_PROTOCOL_VERSION);
+    url.searchParams.set("wsTicket", ticket);
+    state.begin();
+    const program = Effect.scoped(
+      Effect.gen(function* () {
+        const protocol = yield* Layer.build(
+          RpcClient.layerProtocolSocket().pipe(
+            Layer.provide(Socket.layerWebSocket(url.toString())),
+            Layer.provide(RpcSerialization.layerJson),
+            Layer.provide(Socket.layerWebSocketConstructorGlobal),
+          ),
+        );
+        const client = yield* RpcClient.make(WsRpcGroup).pipe(Effect.provideContext(protocol));
+        const options = {
+          requestCompletionMarker: true,
+          ...(state.sequence === undefined ? {} : { afterSequence: state.sequence }),
+        };
+        yield* client["orchestration.subscribeShell"](options).pipe(
+          Stream.runForEach((item) =>
+            Effect.tryPromise({
+              try: () => handleShellItem(state, item, checkpointStore, publisher),
+              catch: (error) => error,
+            }),
+          ),
+        );
+      }),
+    );
+    const result = await Effect.runPromiseExit(program);
+    if (Exit.isFailure(result)) {
+      throw Option.getOrUndefined(Cause.findErrorOption(result.cause));
+    }
+  }
+
+  await runWatcherLoop({ connect, state, publisher });
+}
+
+const isDirectEntry =
+  typeof process.argv[1] === "string" &&
+  NodeURL.pathToFileURL(NodePath.resolve(process.argv[1])).href === import.meta.url;
+
+if (isDirectEntry) {
+  await main();
 }

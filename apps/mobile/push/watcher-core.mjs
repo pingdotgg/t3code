@@ -8,6 +8,21 @@ const REQUEST_TIMEOUT_MS = 25_000;
 const APPROVALS = new Set(["command", "file-read", "file-change", "mcp-elicitation", "permission"]);
 const actionable = (event) => event.kind === "approval" || event.kind === "input";
 const fresh = (at) => at != null && at + EVENT_TTL_MS > Date.now();
+const runAlertKind = (thread) => {
+  const root =
+    thread.lineage.relationshipToParent !== "subagent" &&
+    !thread.lineage.sideChat &&
+    !thread.lineage.workflowStep;
+  return root &&
+    ["completed", "failed"].includes(thread.status) &&
+    !thread.workflowRun &&
+    !thread.latestRunBackgroundWake &&
+    !thread.latestRunStopRequested
+    ? thread.status
+    : null;
+};
+const requestAlertKind = (req) =>
+  req?.kind === "user_input" ? "input" : APPROVALS.has(req?.kind) ? "approval" : null;
 
 export class WatcherError extends Error {
   constructor(code) {
@@ -86,22 +101,10 @@ export class WatchState {
   }
   process(thread, baseline = false, runOnly = false) {
     if (!thread?.id || !thread.lineage?.rootThreadId) return;
-    const root =
-      thread.lineage.relationshipToParent !== "subagent" &&
-      !thread.lineage.sideChat &&
-      !thread.lineage.workflowStep;
     const runAt = timestamp(thread.latestRunCompletedAt);
-    const runKind =
-      root &&
-      ["completed", "failed"].includes(thread.status) &&
-      !thread.workflowRun &&
-      !thread.latestRunBackgroundWake &&
-      !thread.latestRunStopRequested
-        ? thread.status
-        : null;
+    const runKind = runAlertKind(thread);
     const req = thread.pendingRuntimeRequest;
-    const reqKind =
-      req?.kind === "user_input" ? "input" : APPROVALS.has(req?.kind) ? "approval" : null;
+    const reqKind = requestAlertKind(req);
     const requestId = reqKind && req.id ? `${reqKind}:${req.id}` : null;
     const previous = !runOnly && this.pending.get(thread.id);
     if (previous && previous !== requestId) this.cancelRequest(previous);
@@ -133,7 +136,7 @@ export class WatchState {
       const baseline = !this.initialized && !this.baselined;
       for (const row of item.snapshot.threads) {
         if (baseline) this.process(row, true);
-        else this.buffer(row);
+        else this.buffer(row, true);
       }
       if (baseline) this.baselined = true;
       return;
@@ -187,13 +190,25 @@ export class WatchState {
   cancelRequest(id) {
     if (this.cancel(id) === true) this.seen.delete(id);
   }
-  buffer(row) {
-    if (!row?.id) return;
+  buffer(row, fromSnapshot = false) {
+    if (!row?.id || !row.lineage?.rootThreadId) return;
+    const runKind = runAlertKind(row);
+    const runAt = timestamp(row.latestRunCompletedAt);
+    const runEligible =
+      runKind !== null &&
+      Boolean(row.latestRunId) &&
+      fresh(runAt) &&
+      (!this.snapshotReplay || runAt >= this.startedAt) &&
+      !this.seen.has(`${runKind}:${row.latestRunId}`);
+    const req = row.pendingRuntimeRequest;
+    const reqKind = requestAlertKind(req);
+    const hasActionableRequest = Boolean(reqKind && req?.id);
+    if (fromSnapshot && !runEligible && !hasActionableRequest) return;
     this.removedThreads.delete(row.id);
     if (!this.catchup.has(row.id) && this.catchup.size >= MAX_CATCHUP_THREADS)
       throw new WatcherError("catchup_capacity");
     this.catchup.set(row.id, row);
-    if (row.latestRunId && ["completed", "failed"].includes(row.status)) {
+    if (runEligible) {
       if (!this.catchupRuns.has(row.latestRunId) && this.catchupRuns.size >= MAX_CATCHUP_THREADS)
         throw new WatcherError("catchup_capacity");
       this.catchupRuns.set(row.latestRunId, row);
@@ -202,7 +217,7 @@ export class WatchState {
 }
 
 function retryAfterMs(response, now) {
-  const header = response?.headers.get("retry-after")?.trim();
+  const header = response?.headers?.get("retry-after")?.trim();
   if (!header) return 0;
   const delay = /^\d+$/.test(header) ? Number(header) * 1000 : Date.parse(header) - now;
   return Number.isFinite(delay) ? Math.max(0, delay) : 0;
@@ -308,11 +323,15 @@ export class Publisher {
       this.currentRequest = false;
       this.currentAbort = undefined;
     }
+    const retryable =
+      !response || response.status === 409 || response.status === 429 || response.status >= 500;
+    const retryAfter = response && retryable ? retryAfterMs(response, Date.now()) : 0;
+    await response?.body?.cancel?.().catch(() => {});
     if (this.queue.get(id) !== entry) return;
-    if (!response || response.status === 409 || response.status === 429 || response.status >= 500) {
+    if (retryable) {
       const now = Date.now();
       const backoff = Math.min(30_000, 1000 * 2 ** entry.attempts++);
-      entry.nextAttemptAt = now + Math.max(backoff, retryAfterMs(response, now));
+      entry.nextAttemptAt = now + Math.max(backoff, retryAfter);
       this.queue.delete(id);
       this.queue.set(id, entry);
       return;

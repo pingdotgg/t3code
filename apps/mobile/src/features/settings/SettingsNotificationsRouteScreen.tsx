@@ -216,12 +216,21 @@ function DeviceNotificationPermissionSection() {
               : gt("Unavailable");
 
   const openPermission = async () => {
+    if (status === "checking" || status === "unsupported") return;
     if (status === "undetermined") {
       if (requestInFlight.current) return;
       requestInFlight.current = true;
       setRequesting(true);
       const result = await settleAsyncResult(() =>
-        runtime.runPromiseExit(requestAgentNotificationPermission),
+        runtime.runPromiseExit(
+          requestAgentNotificationPermission.pipe(
+            Effect.tap((permission) =>
+              permission.type === "granted" && hasCloudPublicConfig()
+                ? refreshAgentAwarenessRegistration()
+                : Effect.void,
+            ),
+          ),
+        ),
       );
       requestInFlight.current = false;
       setRequesting(false);
@@ -254,7 +263,7 @@ function DeviceNotificationPermissionSection() {
         icon="bell.badge"
         label={gt("Notification permission")}
         value={label}
-        disabled={status === "unsupported" || requesting}
+        disabled={status === "unsupported" || status === "checking" || requesting}
         onPress={() => void openPermission()}
       />
     </SettingsSection>

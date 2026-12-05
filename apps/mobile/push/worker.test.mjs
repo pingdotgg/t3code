@@ -1,14 +1,12 @@
-import * as NodeTest from "node:test";
 import * as NodeAssert from "node:assert/strict";
 import * as NodeCrypto from "node:crypto";
 import * as NodeSqlite from "node:sqlite";
 import * as NodeFS from "node:fs";
+import { afterEach, beforeEach, test, vi } from "vitest";
 import worker from "./worker.mjs";
 
-const test = NodeTest.test;
 const assert = NodeAssert;
 const fixedNow = 1_800_000_000_000;
-NodeTest.mock.timers.enable({ apis: ["Date"], now: fixedNow });
 if (typeof crypto.subtle.timingSafeEqual !== "function") {
   Object.defineProperty(crypto.subtle, "timingSafeEqual", { value: NodeCrypto.timingSafeEqual });
 }
@@ -67,8 +65,12 @@ const req = (value = event, auth = "Bearer secret") =>
     headers: { authorization: auth },
     body: JSON.stringify(value),
   });
-test.afterEach(() => {
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"], now: fixedNow });
+});
+afterEach(() => {
   globalThis.fetch = originalFetch;
+  vi.useRealTimers();
 });
 
 test("signs and sends generic navigation payload and deduplicates", async () => {
@@ -294,4 +296,50 @@ test("reuses provider JWT and handles sanitized APNs token errors", async () => 
     new Response(JSON.stringify({ reason: "secret-token-injected" }), { status: 403 });
   const unknown = await worker.fetch(req({ ...event, eventId: "bad-reason" }), env);
   assert.deepEqual(await unknown.json(), { error: "permanent_failure" });
+});
+
+test("delayed ExpiredProviderToken does not evict a newer cached provider JWT", async () => {
+  const { env } = setup();
+  let releaseDelayed;
+  let delayedStarted;
+  const delayedInFlight = new Promise((resolve) => {
+    delayedStarted = resolve;
+  });
+  const tokens = new Map();
+
+  globalThis.fetch = async (_url, opts) => {
+    const auth = opts.headers.authorization;
+    const collapseId = opts.headers["apns-collapse-id"];
+    tokens.set(collapseId, auth);
+    if (tokens.size === 1) {
+      delayedStarted(auth);
+      return await new Promise((resolve) => {
+        releaseDelayed = resolve;
+      });
+    }
+    if (tokens.size === 2) {
+      return new Response(JSON.stringify({ reason: "ExpiredProviderToken" }), { status: 403 });
+    }
+    return new Response(null, { status: 200 });
+  };
+
+  const delayedRequest = worker.fetch(req({ ...event, eventId: "delayed-old-jwt" }), env);
+  const oldJwt = await delayedInFlight;
+  const evicting = await worker.fetch(req({ ...event, eventId: "evict-old-jwt" }), env);
+  assert.equal(evicting.status, 503);
+
+  vi.setSystemTime(fixedNow + 1_000);
+  const refreshed = await worker.fetch(req({ ...event, eventId: "mint-fresh-jwt" }), env);
+  assert.equal(refreshed.status, 200);
+  const freshJwt = [...tokens.values()][2];
+  assert.notEqual(freshJwt, oldJwt);
+
+  releaseDelayed(new Response(JSON.stringify({ reason: "ExpiredProviderToken" }), { status: 403 }));
+  assert.equal((await delayedRequest).status, 503);
+
+  vi.setSystemTime(fixedNow + 2_000);
+  const reused = await worker.fetch(req({ ...event, eventId: "reuse-fresh-jwt" }), env);
+  assert.equal(reused.status, 200);
+  const reusedJwt = [...tokens.values()][3];
+  assert.equal(reusedJwt, freshJwt);
 });

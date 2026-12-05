@@ -237,7 +237,7 @@ export default {
     let reason;
     let retryAfter;
     try {
-      const jwt = await signToken(env, now);
+      const jwt = await signToken(env, Date.now());
       if (expiration <= Math.floor(Date.now() / 1000)) {
         await env.DB.prepare(
           "UPDATE notification_events SET status = 'sent', lease_id = NULL, lease_until = 0, updated_at = ? WHERE event_key = ? AND status = 'sending' AND lease_id = ?",
@@ -267,7 +267,7 @@ export default {
         } catch {}
       }
       const expiredProviderToken = response.status === 403 && reason === "ExpiredProviderToken";
-      if (expiredProviderToken) cachedToken = undefined;
+      if (expiredProviderToken && cachedToken?.token === jwt) cachedToken = undefined;
       if (response.status === 429 || response.status >= 500)
         retryAfter = retryAfterSeconds(response.headers.get("retry-after"), Date.now());
       outcome = response.ok
