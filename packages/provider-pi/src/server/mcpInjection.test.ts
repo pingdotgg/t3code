@@ -2,6 +2,7 @@ import { assert, describe, expect, it } from "@effect/vitest";
 import { EnvironmentId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
 
 import {
+  T3_BOT_SYSTEM_PROMPT_APPEND_ENV,
   T3_MCP_BEARER_ENV,
   T3_MCP_URL_ENV,
   T3_PI_RUNTIME_MODE_ENV,
@@ -33,6 +34,27 @@ const mcpSession = {
 };
 
 describe("pi T3 MCP injection", () => {
+  it("drops an inherited bot prompt and passes only the session's own", () => {
+    const withBotPrompt = buildPiRpcLaunch({
+      launchArgs: [],
+      environment: { PATH: "/usr/bin", [T3_BOT_SYSTEM_PROMPT_APPEND_ENV]: "server prompt" },
+      mcpSession: {
+        ...mcpSession,
+        agentDeviceEnvironment: { [T3_BOT_SYSTEM_PROMPT_APPEND_ENV]: "bot prompt" },
+      },
+      extensionPath: "/tmp/cache/pi-t3-mcp-extension.ts",
+    });
+    assert.equal(withBotPrompt.env[T3_BOT_SYSTEM_PROMPT_APPEND_ENV], "bot prompt");
+
+    const withoutBotPrompt = buildPiRpcLaunch({
+      launchArgs: [],
+      environment: { PATH: "/usr/bin", [T3_BOT_SYSTEM_PROMPT_APPEND_ENV]: "server prompt" },
+      mcpSession,
+      extensionPath: "/tmp/cache/pi-t3-mcp-extension.ts",
+    });
+    assert.isUndefined(withoutBotPrompt.env[T3_BOT_SYSTEM_PROMPT_APPEND_ENV]);
+  });
+
   it("always adds the permission bridge and configures MCP when available", () => {
     const resolvedArgs = resolvePiLaunchArgs(
       "--extension=/home/user/.pi/agent/extensions/demo.ts --session-dir=/tmp/pi-sessions --provider=anthropic --model=claude-sonnet --tools='' --name=-review --extension-flag=kept",

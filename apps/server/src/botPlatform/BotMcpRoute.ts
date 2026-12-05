@@ -142,6 +142,7 @@ const handler = Effect.gen(function* () {
     body: body.value,
     runtime: botPlatform.botMcpRuntime,
     connections,
+    t3AppBridge: botPlatform.t3AppBridge,
   }).pipe(
     Effect.catchCause(() =>
       Effect.succeed({

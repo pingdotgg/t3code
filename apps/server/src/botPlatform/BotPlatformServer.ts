@@ -26,6 +26,10 @@ import type * as Stream from "effect/Stream";
 
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
+import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
+import * as ServerConfig from "../config.ts";
+import { makeBotT3AppBridge, type BotT3AppBridge } from "./BotT3AppBridge.ts";
 import type { BotSystemMcpRuntime } from "@t3tools/bot-core/mcp/system";
 
 const isBotPlatformError = Schema.is(BotPlatformError);
@@ -181,6 +185,7 @@ export class BotPlatformServer extends Context.Service<
     ) => Effect.Effect<typeof BotPlatformRpcSchemas.signInList.output.Type, BotPlatformError>;
     readonly subscribe: Stream.Stream<BotPlatformPushEvent>;
     readonly botMcpRuntime: BotSystemMcpRuntime;
+    readonly t3AppBridge: BotT3AppBridge;
   }
 >()("t3/botPlatform/BotPlatformServer") {}
 
@@ -195,6 +200,9 @@ export const layer = Layer.effect(
     const events = yield* BotPlatformEventBus;
     const projectsOption = yield* Effect.serviceOption(ProjectService.ProjectService);
     const launchThreadOption = yield* Effect.serviceOption(ThreadLaunchService.ThreadLaunchService);
+    const threadProjectionsOption = yield* Effect.serviceOption(ProjectionStore.ProjectionStoreV2);
+    const mcpSessionsOption = yield* Effect.serviceOption(McpSessionRegistry.McpSessionRegistry);
+    const config = yield* ServerConfig.ServerConfig;
     const random = yield* SecureRandom.SecureRandom;
     const nowIso = DateTime.formatIso(yield* DateTime.now);
 
@@ -209,6 +217,31 @@ export const layer = Layer.effect(
       yield* reviewer.evaluateDueBots(at);
     }).pipe(Effect.catchCause(() => Effect.void));
     yield* Effect.repeat(tick, Schedule.spaced("30 seconds")).pipe(Effect.forkScoped);
+
+    const t3AppBridge = makeBotT3AppBridge({
+      registry,
+      sessions,
+      port: config.port,
+      ...(projectsOption._tag === "Some" ? { projects: projectsOption.value } : {}),
+      ...(threadProjectionsOption._tag === "Some"
+        ? {
+            threads: {
+              getShellSnapshot: () =>
+                threadProjectionsOption.value.getShellSnapshot({ location: "active" }),
+              countPendingRequests: (threadId) =>
+                threadProjectionsOption.value
+                  .getThreadRecords(threadId, ["runtimeRequests"], {
+                    runtimeRequestStatuses: ["pending"],
+                  })
+                  .pipe(
+                    Effect.map((records) => records.runtimeRequests.length),
+                    Effect.orElseSucceed(() => 0),
+                  ),
+            },
+          }
+        : {}),
+      ...(mcpSessionsOption._tag === "Some" ? { mcpSessions: mcpSessionsOption.value } : {}),
+    });
 
     const userActor = { author: "user" as const, via: "app" as const };
     const botsChanged = publish(events, "botsChanged");
@@ -411,7 +444,15 @@ export const layer = Layer.effect(
           }),
         ),
       subscribe: events.subscribe,
-      botMcpRuntime: makeBotSystemMcpRuntime({ memory, sessions, registry, connections, events }),
+      botMcpRuntime: makeBotSystemMcpRuntime({
+        memory,
+        sessions,
+        registry,
+        connections,
+        events,
+        workContext: t3AppBridge.workContext,
+      }),
+      t3AppBridge,
     });
     return service;
   }),

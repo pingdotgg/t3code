@@ -97,6 +97,39 @@ describe("Pi orchestration prompt section", () => {
   });
 });
 
+describe("Pi bot session prompt isolation", () => {
+  const botPrompt = "You are Bridge, a durable Lieu bot.";
+
+  it("uses only the bot's system prompt when the platform supplies one", async () => {
+    const bridge = await loadMcpBridge({ botSystemPromptAppend: botPrompt });
+    const hook = bridge.handlers.get("before_agent_start")!;
+    const result = await hook({ systemPrompt: "base" }, { ui: { notify: assert.fail } });
+    assert.equal(result?.systemPrompt, `base\n\n${botPrompt}`);
+    assert.notInclude(result?.systemPrompt ?? "", "orchestrator_capabilities");
+    assert.notInclude(result?.systemPrompt ?? "", PULL_REQUEST_LINKING_INSTRUCTIONS);
+  });
+
+  it("sets the bot prompt as the guidance section on Pi builds with prompt sections", async () => {
+    const bridge = await loadMcpBridge({ botSystemPromptAppend: botPrompt });
+    const sections: Record<string, string> = {};
+    const result = await bridge.handlers.get("before_agent_start")!(
+      { systemPrompt: "base", systemPromptOptions: { sections } },
+      { ui: { notify: assert.fail } },
+    );
+    assert.isUndefined(result);
+    assert.equal(sections.t3_code_orchestration, botPrompt);
+  });
+
+  it("keeps the orchestration guidance when the platform supplies no bot prompt", async () => {
+    const bridge = await loadMcpBridge();
+    const result = await bridge.handlers.get("before_agent_start")!(
+      { systemPrompt: "base" },
+      { ui: { notify: assert.fail } },
+    );
+    assert.include(result?.systemPrompt ?? "", "orchestrator_capabilities");
+  });
+});
+
 describe("Pi project trust", () => {
   it.each([
     { name: "a trusted folder", trusted: true, argv: [], notices: 0 },

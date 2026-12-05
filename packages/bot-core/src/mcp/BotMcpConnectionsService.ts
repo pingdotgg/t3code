@@ -139,7 +139,7 @@ export type BotMcpToolCallResult =
       readonly result: unknown;
     }
   | {
-      readonly status: "sign_in_required" | "unreachable";
+      readonly status: "sign_in_required" | "unreachable" | "unavailable";
       readonly serviceKey: string;
       readonly toolName: string;
       readonly text: string;

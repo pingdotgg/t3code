@@ -638,7 +638,9 @@ export const layerWithOptions = (
                         ? ("claude" as const)
                         : providerAdapter.driver === "antigravity"
                           ? ("antigravity" as const)
-                          : null,
+                          : providerAdapter.driver === "pi"
+                            ? ("pi" as const)
+                            : null,
                   });
                   if (engine !== null) {
                     const isolation = yield* botPlatformHooksOption.value

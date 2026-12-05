@@ -6,6 +6,7 @@ import type { McpProviderSessionConfig } from "@t3tools/provider-core/server/mcp
 import {
   PI_T3_MCP_EXTENSION_FILENAME,
   PI_T3_MCP_EXTENSION_SOURCE,
+  T3_BOT_SYSTEM_PROMPT_APPEND_ENV,
   T3_MCP_BEARER_ENV,
   T3_MCP_URL_ENV,
   T3_PI_RUNTIME_MODE_ENV,
@@ -297,11 +298,22 @@ export function buildPiRpcLaunch(input: {
   delete environment[T3_MCP_URL_ENV];
   delete environment[T3_MCP_BEARER_ENV];
   delete environment[T3_PI_MCP_EXTENSION_PATH_ENV];
+  // BEGIN LILBOT-HOOK: pi-bot-session-isolation
+  // A bot's system prompt belongs to its own session; never inherit the server's.
+  delete environment[T3_BOT_SYSTEM_PROMPT_APPEND_ENV];
+  const botSystemPromptAppend =
+    input.mcpSession?.agentDeviceEnvironment?.[T3_BOT_SYSTEM_PROMPT_APPEND_ENV];
+  // END LILBOT-HOOK
 
   return {
     args,
     env: {
       ...environment,
+      // BEGIN LILBOT-HOOK: pi-bot-session-isolation
+      ...(botSystemPromptAppend === undefined
+        ? {}
+        : { [T3_BOT_SYSTEM_PROMPT_APPEND_ENV]: botSystemPromptAppend }),
+      // END LILBOT-HOOK
       ...(hasT3Extension && input.extensionPath !== undefined
         ? { [T3_PI_MCP_EXTENSION_PATH_ENV]: input.extensionPath }
         : {}),

@@ -337,6 +337,7 @@ export const makeBotSystemMcpRuntime = (input: {
   readonly registry: BotRegistryServiceModule.BotRegistryService["Service"];
   readonly connections: BotMcpConnectionsServiceModule.BotMcpConnectionsService["Service"];
   readonly events?: BotPlatformEventBus["Service"];
+  readonly workContext?: BotSystemMcpRuntime["workContext"];
 }): BotSystemMcpRuntime => ({
   memoryRecall: ({ botId, query, limit }) =>
     input.memory.recallFacts({
@@ -400,6 +401,7 @@ export const makeBotSystemMcpRuntime = (input: {
     input.connections
       .removeConnection({ connectionId: connectionId as never })
       .pipe(Effect.tap(() => input.events?.publish({ type: "connectionsChanged" }) ?? Effect.void)),
+  ...(input.workContext === undefined ? {} : { workContext: input.workContext }),
 });
 
 export const botWorkspaceMode = BOT_WORKSPACE_DIR_MODE;
