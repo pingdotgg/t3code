@@ -168,6 +168,7 @@ export function resetCreditChoices(
           msg`${{ label: option.label }}: ${{ description: option.description }} This cannot be undone.`,
         ),
         availableCount: option.availableCount,
+        expiries: option.expiries,
         input: { ...input, creditId: option.creditId },
       };
     });
@@ -210,9 +211,21 @@ export function resetCreditChoices(
         ),
       ),
       availableCount: count,
+      expiries: credits.expiries,
       input,
     },
   ];
+}
+
+/** @public */
+export function resetCreditExpiryText(
+  at: string,
+  now: number,
+  formatTimestamp: (at: string) => string,
+  resolve: M = mFallback,
+): string {
+  const expires = formatDuration(Date.parse(at) - now, resolve);
+  return `${formatTimestamp(at)} · ${resolve(msg`expires in ${{ expires }}`)}`;
 }
 
 /**

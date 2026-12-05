@@ -5636,6 +5636,7 @@
   ],
   "c654435483563cc5": "Use reset",
   "6db8626a6ba79629": "This redeems one credit on your account and clears the current rate-limit windows. It cannot be undone.",
+  "7c3ec9bc1556a95f": ["expires in ", ["expires"]],
   "83f1507db48c66df": "resets now",
   "f7824e97228dad3e": "Resets momentarily",
   "39adbae8d6cc5a6e": ["in ", ["duration"]],

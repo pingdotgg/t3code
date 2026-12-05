@@ -5740,6 +5740,7 @@
   ],
   "c654435483563cc5": "Usar redefinição",
   "6db8626a6ba79629": "Isso usa um crédito da sua conta e limpa as janelas de limite de taxa atuais. Não pode ser desfeito.",
+  "7c3ec9bc1556a95f": ["expira em ", ["expires"]],
   "83f1507db48c66df": "renova agora",
   "f7824e97228dad3e": "Renova em instantes",
   "39adbae8d6cc5a6e": ["em ", ["duration"]],
