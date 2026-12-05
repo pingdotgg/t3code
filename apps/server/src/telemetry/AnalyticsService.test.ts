@@ -4,9 +4,11 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import * as Clock from "effect/Clock";
 import * as ConfigProvider from "effect/ConfigProvider";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
@@ -19,6 +21,7 @@ import * as HttpServer from "effect/http/HttpServer";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { hashTelemetryId } from "@t3tools/shared/telemetryId";
 
 import type { ManagedPolicyDocument } from "@t3tools/contracts";
 
@@ -191,49 +194,72 @@ const sendFor = (
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService test", (it) => {
   it.effect("waits for desktop shell consent and honors a late telemetry opt-out", () =>
     Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
       const env: NodeJS.ProcessEnv = { T3CODE_DESKTOP_SHELL_DISCOVERY_PENDING: "1" };
+      const identityFileStates: Array<boolean> = [];
       const batches = yield* sendFor(
         0,
         respondWithStatus(204),
         Effect.gen(function* () {
+          const config = yield* ServerConfig.ServerConfig;
           const analytics = yield* AnalyticsService.AnalyticsService;
           yield* analytics.record("test.before-discovery");
           yield* analytics.flush;
+          identityFileStates.push(
+            yield* fileSystem.exists(config.anonymousIdPath).pipe(Effect.orDie),
+          );
           env.T3CODE_TELEMETRY_ENABLED = "false";
           delete env.T3CODE_DESKTOP_SHELL_DISCOVERY_PENDING;
           yield* analytics.record("test.opted-out");
           yield* analytics.flush;
+          identityFileStates.push(
+            yield* fileSystem.exists(config.anonymousIdPath).pipe(Effect.orDie),
+          );
           env.T3CODE_TELEMETRY_ENABLED = "true";
           yield* analytics.record("test.allowed");
           yield* analytics.flush;
+          identityFileStates.push(
+            yield* fileSystem.exists(config.anonymousIdPath).pipe(Effect.orDie),
+          );
         }),
       ).pipe(Effect.provideService(HostProcess.Environment, env));
       assert.deepEqual(
         batches.flat().map((event) => event.event),
         ["test.allowed"],
       );
+      assert.deepEqual(identityFileStates, [false, false, true]);
     }),
   );
 
   it.effect("sends nothing while DO_NOT_TRACK is set", () =>
     Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
       const env: NodeJS.ProcessEnv = { DO_NOT_TRACK: "1" };
+      const identityFileStates: Array<boolean> = [];
       const batches = yield* sendFor(
         0,
         respondWithStatus(204),
         Effect.gen(function* () {
+          const config = yield* ServerConfig.ServerConfig;
           const analytics = yield* AnalyticsService.AnalyticsService;
           yield* analytics.record("test.do-not-track");
           yield* analytics.flush;
+          identityFileStates.push(
+            yield* fileSystem.exists(config.anonymousIdPath).pipe(Effect.orDie),
+          );
           env.DO_NOT_TRACK = "0";
           yield* analytics.record("test.allowed");
           yield* analytics.flush;
+          identityFileStates.push(
+            yield* fileSystem.exists(config.anonymousIdPath).pipe(Effect.orDie),
+          );
         }),
       ).pipe(Effect.provideService(HostProcess.Environment, env));
       assert.deepEqual(
         batches.flat().map((event) => event.event),
         ["test.allowed"],
       );
+      assert.deepEqual(identityFileStates, [false, true]);
     }),
   );
 
@@ -510,6 +536,82 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService
       }).pipe(Effect.provide(layerRuntime));
 
       assert.deepEqual(capturedPaths, []);
+    }),
+  );
+
+  it.effect("keeps identity persistence single-flight when the first caller is interrupted", () =>
+    Effect.gen(function* () {
+      const realFileSystem = yield* FileSystem.FileSystem;
+      const renameStarted = yield* Deferred.make<void>();
+      const releaseRename = yield* Deferred.make<void>();
+      let renameCount = 0;
+      let persistedRawId = "";
+
+      const delayedFileSystem: FileSystem.FileSystem = {
+        ...realFileSystem,
+        rename: (from, to) =>
+          to.endsWith("anonymous-id")
+            ? Effect.gen(function* () {
+                renameCount += 1;
+                if (renameCount === 1) {
+                  yield* Deferred.succeed(renameStarted, undefined);
+                  yield* Deferred.await(releaseRename);
+                }
+                return yield* realFileSystem.rename(from, to);
+              })
+            : realFileSystem.rename(from, to),
+      };
+
+      const batches = yield* sendFor(
+        0,
+        respondWithStatus(204),
+        Effect.gen(function* () {
+          const config = yield* ServerConfig.ServerConfig;
+          const analytics = yield* AnalyticsService.AnalyticsService;
+          const firstCaller = yield* analytics.record("test.first").pipe(Effect.forkChild);
+          yield* Deferred.await(renameStarted);
+          yield* Fiber.interrupt(firstCaller);
+
+          const secondCaller = yield* analytics.record("test.second").pipe(Effect.forkChild);
+          yield* Deferred.succeed(releaseRename, undefined);
+          assert.isTrue(yield* Fiber.join(secondCaller));
+          yield* analytics.flush;
+          persistedRawId = yield* realFileSystem
+            .readFileString(config.anonymousIdPath)
+            .pipe(Effect.orDie);
+        }),
+      ).pipe(Effect.provideService(FileSystem.FileSystem, delayedFileSystem));
+
+      assert.equal(renameCount, 1);
+      assert.deepEqual(
+        batches.flat().map((event) => event.event),
+        ["test.second"],
+      );
+      assert.equal(batches[0]?.[0]?.properties.installId, hashTelemetryId(persistedRawId));
+    }),
+  );
+
+  it.effect("settles instead of hanging when recording after the service scope closes", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const scope = yield* Scope.make();
+      const context = yield* Layer.buildWithScope(
+        analyticsLayerWith(HttpClient.make(respondWithStatus(204))),
+        scope,
+      );
+      yield* Scope.close(scope, Exit.void);
+
+      const exit = yield* Effect.gen(function* () {
+        const analytics = yield* AnalyticsService.AnalyticsService;
+        return yield* analytics.record("test.after-close");
+      }).pipe(Effect.provide(context), Effect.exit);
+
+      assert.isTrue(Exit.isFailure(exit));
+      const exists = yield* Effect.gen(function* () {
+        const config = yield* ServerConfig.ServerConfig;
+        return yield* fileSystem.exists(config.anonymousIdPath);
+      }).pipe(Effect.provide(context));
+      assert.isFalse(exists);
     }),
   );
 });
