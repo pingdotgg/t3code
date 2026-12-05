@@ -831,11 +831,21 @@ export const AppNoDeps = Html.component({
       },
       RequestedUnsettleThread: ($, { thread }) =>
         $.run(RunThreadAction.make({ thread, action: "unsettle" })),
+      // Archiving the open thread opens a draft in its project, as apps/web's handleNewThread.
       RequestedArchiveThread: ($, { thread }) => {
         const step = $.run(RunThreadAction.make({ thread, action: "archive" }));
-        return isActive($.model, thread)
-          ? step.run(Router.push(AppRoute, AppRoute.Home()).pipe(Command.asNoop))
-          : step;
+        if (!isActive($.model, thread)) return step;
+        const project = threadContextOf(stateOf($.model, $.queries), thread).project;
+        return step.run(
+          Router.push(
+            AppRoute,
+            project === null
+              ? AppRoute.Home()
+              : AppRoute.NewThread({
+                  search: { env: project.environmentId, project: project.id },
+                }),
+          ).pipe(Command.asNoop),
+        );
       },
       RequestedUnarchiveThread: ($, { thread }) =>
         $.run(RunThreadAction.make({ thread, action: "unarchive" })),

@@ -47,7 +47,7 @@ const shell: ShellState = {
   threads: [
     thread("thread-1", "Try Effect UI", "2026-11-26T03:00:00.000Z"),
     thread("thread-2", "Port the sidebar", "2026-11-26T02:00:00.000Z"),
-    thread("thread-3", "Wire keybindings", "2026-11-26T01:00:00.000Z"),
+    thread("thread-3", "Wire keybindings", "2026-11-26T04:00:00.000Z"),
   ],
 };
 
@@ -295,3 +295,51 @@ it.effect("moves focus between rows by keyboard, and Back leaves a utility page"
     assert.strictEqual(router.location().url, "/threads/thread-1");
   }).pipe(Effect.provide(configuredLayer)),
 );
+
+// The home page would pick other-app, whose thread-3 is the latest.
+const twoProjectShell: ShellState = {
+  projects: [
+    {
+      id: ProjectId.make("proj-2"),
+      environmentId: memoryEnvironmentId,
+      title: "other-app",
+      workspaceRoot: "/workspace/other-app",
+      defaultProvider: ProviderInstanceId.make("devReplay"),
+      defaultModel: "showcase",
+    },
+    ...shell.projects,
+  ],
+  threads: [
+    thread("thread-1", "Try Effect UI", "2026-11-26T03:00:00.000Z"),
+    {
+      ...thread("thread-3", "Wire keybindings", "2026-11-26T04:00:00.000Z"),
+      projectId: ProjectId.make("proj-2"),
+    },
+  ],
+};
+
+it.effect("archiving the open thread opens a draft in its own project", () => {
+  const history = Router.memoryHistory("/local/thread-1");
+  const pushed: Array<string> = [];
+  const recording = {
+    ...history,
+    push: (url: string, state: unknown) => {
+      pushed.push(url);
+      history.push(url, state);
+    },
+  };
+  return Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    yield* play.fire(row("Try Effect UI"), "contextmenu", pointer);
+    yield* play.click(HtmlLocator.role("menuitem", { name: "Archive thread" }));
+    yield* play.expect(row("Try Effect UI")).toBeAbsent();
+    assert.deepStrictEqual(pushed, ["/new?env=local&project=proj-1"]);
+  }).pipe(
+    Effect.provide(
+      LayersFixtures.makeTestWith(
+        { server: { shell: twoProjectShell }, history: recording },
+        TestGlobalEvents.layer,
+      ),
+    ),
+  );
+});
