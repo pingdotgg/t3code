@@ -1136,6 +1136,29 @@ export function summarizeT3ToolCalls(
           );
       break;
     }
+    case "ui-render": {
+      const count = selected.length;
+      label = done
+        ? resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Showed ${{ count }} interactive form`,
+                other: part`Showed ${{ count }} interactive forms`,
+              },
+            )}`,
+          )
+        : resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Tried to show ${{ count }} interactive form`,
+                other: part`Tried to show ${{ count }} interactive forms`,
+              },
+            )}`,
+          );
+      break;
+    }
     case "send-to-user": {
       const count = selected.length;
       label = done

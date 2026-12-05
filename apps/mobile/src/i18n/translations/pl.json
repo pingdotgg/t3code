@@ -14591,5 +14591,39 @@
         "other": ["Próbowano sprawdzić serwery MCP ", ["count"], " razy"]
       }
     ]
-  ]
+  ],
+  "7e72b6dd14b012de": "Agent usunął ten formularz.",
+  "512522747b827da6": "Agent zastąpił ten formularz.",
+  "67630de4116bce16": "Odpowiedź wysłana.",
+  "db8e50eaf0002389": "Ten formularz jest zamknięty.",
+  "6f82680fdb84ad41": "Odpowiedz na ten formularz w T3 Code na komputerze lub w przeglądarce.",
+  "2eb09610b42aa322": "Agent czeka na Twoją odpowiedź.",
+  "fd519610d7264524": "Nie udało się wysłać odpowiedzi.",
+  "adbafc1c8852fbf1": "Agent zmienił ten formularz. Sprawdź go i wyślij ponownie.",
+  "96888ca7f111056b": "Na ten formularz już odpowiedziano.",
+  "b66ca2334ccf9cb1": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Pokazano ", ["count"], " interaktywny formularz"],
+        "few": ["Pokazano ", ["count"], " interaktywne formularze"],
+        "many": ["Pokazano ", ["count"], " interaktywnych formularzy"],
+        "other": ["Pokazano ", ["count"], " interaktywnego formularza"]
+      }
+    ]
+  ],
+  "00ccda371ad1a600": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Próba pokazania ", ["count"], " interaktywnego formularza"],
+        "few": ["Próba pokazania ", ["count"], " interaktywnych formularzy"],
+        "many": ["Próba pokazania ", ["count"], " interaktywnych formularzy"],
+        "other": ["Próba pokazania ", ["count"], " interaktywnego formularza"]
+      }
+    ]
+  ],
+  "d79754482f8523c7": "Interaktywny formularz od agenta"
 }

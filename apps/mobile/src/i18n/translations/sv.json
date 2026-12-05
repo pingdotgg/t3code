@@ -13396,5 +13396,35 @@
         "other": ["Försökte kontrollera MCP-servrar ", ["count"], " gånger"]
       }
     ]
-  ]
+  ],
+  "7e72b6dd14b012de": "Agenten tog bort det här formuläret.",
+  "512522747b827da6": "Agenten ersatte det här formuläret.",
+  "67630de4116bce16": "Svar skickat.",
+  "db8e50eaf0002389": "Det här formuläret är stängt.",
+  "6f82680fdb84ad41": "Besvara det här formuläret i T3 Code på datorn eller webben.",
+  "2eb09610b42aa322": "Agenten väntar på ditt svar.",
+  "fd519610d7264524": "Kunde inte skicka ditt svar.",
+  "adbafc1c8852fbf1": "Agenten ändrade det här formuläret. Kontrollera det och skicka igen.",
+  "96888ca7f111056b": "Det här formuläret har redan besvarats.",
+  "b66ca2334ccf9cb1": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Visade ", ["count"], " interaktivt formulär"],
+        "other": ["Visade ", ["count"], " interaktiva formulär"]
+      }
+    ]
+  ],
+  "00ccda371ad1a600": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte visa ", ["count"], " interaktivt formulär"],
+        "other": ["Försökte visa ", ["count"], " interaktiva formulär"]
+      }
+    ]
+  ],
+  "d79754482f8523c7": "Interaktivt formulär från agenten"
 }

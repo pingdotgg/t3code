@@ -22442,5 +22442,42 @@
       }
     ]
   ],
-  "4ffc7bec32e0b867": ["Navigation entries: ", ["enabled"], " of ", ["total"], " on"]
+  "4ffc7bec32e0b867": ["Navigation entries: ", ["enabled"], " of ", ["total"], " on"],
+  "b66ca2334ccf9cb1": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Showed ", ["count"], " interactive form"],
+        "other": ["Showed ", ["count"], " interactive forms"]
+      }
+    ]
+  ],
+  "00ccda371ad1a600": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to show ", ["count"], " interactive form"],
+        "other": ["Tried to show ", ["count"], " interactive forms"]
+      }
+    ]
+  ],
+  "c1febf3f688d6ee1": "Let agents here show forms, choices and cards in a thread (A2UI) and get your answer back. Agents start a session with the tool once it is on; forms already shown keep working after it is off.",
+  "772b5392893aafd4": "Interactive forms",
+  "ad3607a9b6a133d8": "beta a2ui form ui_render buttons inputs choices agent asks questions",
+  "d2b5e32ce6b418a3": "Filter options",
+  "5e6b62f360ba562f": "This form could not be loaded.",
+  "7e72b6dd14b012de": "The agent removed this form.",
+  "512522747b827da6": "The agent replaced this form.",
+  "88775e85f8c5debd": "Could not send your answer",
+  "2da2332d897df2d9": "The agent changed this form",
+  "33ed7ce19e508377": "Check it and send again.",
+  "3c9d3ab04c882b1f": "This form was already answered",
+  "d79754482f8523c7": "Interactive form from the agent",
+  "a12a0df2f325cfec": "Answer sent to the agent.",
+  "31b59b0a8ced0873": "Answer sent as your next message.",
+  "8243a1c6a3e86c76": "The agent is waiting for your answer.",
+  "cb8a362955574314": "Answer this form in the thread that shows it.",
+  "3cbc4e8e20246d67": "An interactive form. Open this thread in T3 Code to see it."
 }

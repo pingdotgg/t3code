@@ -77,6 +77,7 @@ import { resolveT3McpToolDefinition } from "@t3tools/shared/t3McpToolPresentatio
 import { compactDynamicToolOutput } from "@t3tools/shared/toolOutput";
 import { htmlRenderReferencesEqual, type HtmlRenderReference } from "@t3tools/shared/htmlRender";
 import { mcpAppReferencesEqual, type McpAppReference } from "@t3tools/shared/mcpApp";
+import type { A2uiSurfaceReference } from "@t3tools/shared/a2ui/reference";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { formatWorkspaceRelativePath } from "../../filePathDisplay";
 import { m, type MessageResolver } from "../../i18n/messages";
@@ -95,7 +96,12 @@ export function timelineEntryRunId(entry: TimelineEntry): RunId | null {
   if (entry.kind === "proposed-plan") {
     return entry.proposedPlan.runId;
   }
-  if (entry.kind === "html-render" || entry.kind === "mcp-app" || entry.kind === "sent-message") {
+  if (
+    entry.kind === "html-render" ||
+    entry.kind === "mcp-app" ||
+    entry.kind === "a2ui-surface" ||
+    entry.kind === "sent-message"
+  ) {
     return entry.runId;
   }
   return entry.kind === "work" ? (entry.entry.runId ?? null) : null;
@@ -719,6 +725,13 @@ type MessagesTimelineRowContent =
       itemId: TurnItemId;
       revision: string;
       mcpApp: McpAppReference;
+    }
+  | {
+      kind: "a2ui-surface";
+      id: string;
+      createdAt: string;
+      sourceThreadId: ThreadId;
+      surface: A2uiSurfaceReference;
     };
 
 export interface StableMessagesTimelineRowsState {
@@ -894,6 +907,7 @@ function deriveSupersededAttemptFolds(
       (entry.kind === "event" && entry.projectedItem.item.type === "handoff") ||
       entry.kind === "html-render" ||
       entry.kind === "mcp-app" ||
+      entry.kind === "a2ui-surface" ||
       entry.kind === "sent-message" ||
       timelineEntryIsPersistentResourceCard(entry) ||
       liveSubagentEntryIds.has(entry.id) ||
@@ -1777,7 +1791,10 @@ export function deriveMessagesTimelineRows(
   const timelineEntries = timelineRowEntries(input);
   const embeddedResultRunIds = new Set<RunId>();
   for (const entry of timelineEntries) {
-    if ((entry.kind === "html-render" || entry.kind === "mcp-app") && entry.runId !== null) {
+    if (
+      (entry.kind === "html-render" || entry.kind === "mcp-app" || entry.kind === "a2ui-surface") &&
+      entry.runId !== null
+    ) {
       embeddedResultRunIds.add(entry.runId);
     }
   }
@@ -2416,6 +2433,18 @@ export function deriveMessagesTimelineRows(
       continue;
     }
 
+    if (timelineEntry.kind === "a2ui-surface") {
+      nextRows.push({
+        kind: "a2ui-surface",
+        id: timelineEntry.id,
+        historyEndOrdinal: timelineEntry.historyOrdinal,
+        createdAt: timelineEntry.createdAt,
+        sourceThreadId: timelineEntry.sourceThreadId,
+        surface: timelineEntry.surface,
+      });
+      continue;
+    }
+
     if (timelineEntry.kind === "event") {
       const previous = nextRows.at(-1);
       if (
@@ -3046,6 +3075,16 @@ function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean
         a.createdAt === bm.createdAt &&
         a.revision === bm.revision &&
         mcpAppReferencesEqual(a.mcpApp, bm.mcpApp)
+      );
+    }
+
+    case "a2ui-surface": {
+      const bs = b as typeof a;
+      return (
+        a.createdAt === bs.createdAt &&
+        a.sourceThreadId === bs.sourceThreadId &&
+        a.surface.surfaceKey === bs.surface.surfaceKey &&
+        a.surface.generation === bs.surface.generation
       );
     }
 

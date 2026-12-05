@@ -13323,5 +13323,35 @@
         "other": ["Tried to check MCP servers ", ["count"], " times"]
       }
     ]
-  ]
+  ],
+  "7e72b6dd14b012de": "The agent removed this form.",
+  "512522747b827da6": "The agent replaced this form.",
+  "67630de4116bce16": "Answer sent.",
+  "db8e50eaf0002389": "This form is closed.",
+  "6f82680fdb84ad41": "Answer this form in T3 Code on desktop or the web.",
+  "2eb09610b42aa322": "The agent is waiting for your answer.",
+  "fd519610d7264524": "Could not send your answer.",
+  "adbafc1c8852fbf1": "The agent changed this form. Check it and send again.",
+  "96888ca7f111056b": "This form was already answered.",
+  "b66ca2334ccf9cb1": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Showed ", ["count"], " interactive form"],
+        "other": ["Showed ", ["count"], " interactive forms"]
+      }
+    ]
+  ],
+  "00ccda371ad1a600": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to show ", ["count"], " interactive form"],
+        "other": ["Tried to show ", ["count"], " interactive forms"]
+      }
+    ]
+  ],
+  "d79754482f8523c7": "Interactive form from the agent"
 }

@@ -13576,5 +13576,35 @@
         "other": ["Versucht, MCP-Server ", ["count"], "-mal zu prüfen"]
       }
     ]
-  ]
+  ],
+  "7e72b6dd14b012de": "Der Agent hat dieses Formular entfernt.",
+  "512522747b827da6": "Der Agent hat dieses Formular ersetzt.",
+  "67630de4116bce16": "Antwort gesendet.",
+  "db8e50eaf0002389": "Dieses Formular ist geschlossen.",
+  "6f82680fdb84ad41": "Beantworte dieses Formular in T3 Code auf dem Desktop oder im Web.",
+  "2eb09610b42aa322": "Der Agent wartet auf deine Antwort.",
+  "fd519610d7264524": "Deine Antwort konnte nicht gesendet werden.",
+  "adbafc1c8852fbf1": "Der Agent hat dieses Formular geändert. Prüfe es und sende es erneut.",
+  "96888ca7f111056b": "Dieses Formular wurde bereits beantwortet.",
+  "b66ca2334ccf9cb1": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["", ["count"], " interaktives Formular angezeigt"],
+        "other": ["", ["count"], " interaktive Formulare angezeigt"]
+      }
+    ]
+  ],
+  "00ccda371ad1a600": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Konnte ", ["count"], " interaktives Formular nicht anzeigen"],
+        "other": ["Konnte ", ["count"], " interaktive Formulare nicht anzeigen"]
+      }
+    ]
+  ],
+  "d79754482f8523c7": "Interaktives Formular vom Agenten"
 }

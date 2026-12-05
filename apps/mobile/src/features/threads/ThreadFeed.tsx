@@ -1,3 +1,4 @@
+import { A2uiSurfaceCard } from "./A2uiSurfaceCard";
 import { CollapsibleUserMessageBody } from "./CollapsibleUserMessageBody";
 import { msg, T, useGT, useLocale, useMessages } from "gt-react-native";
 import { m } from "../../i18n/messages";
@@ -2217,6 +2218,17 @@ function renderFeedEntry(
           </View>
         ))}
       </View>
+    );
+  }
+
+  if (entry.type === "a2ui-surface") {
+    return (
+      <A2uiSurfaceCard
+        environmentId={props.environmentId}
+        threadId={entry.sourceThreadId}
+        conversationThreadId={props.threadId}
+        reference={entry.surface}
+      />
     );
   }
 

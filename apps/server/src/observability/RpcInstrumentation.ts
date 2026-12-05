@@ -232,6 +232,8 @@ const RPC_AGGREGATES = {
   [WS_METHODS.mcpAppsToolInfo]: "provider",
   [WS_METHODS.mcpAppsUpdateModelContext]: "provider",
   [WS_METHODS.mcpAppsReadResource]: "provider",
+  [WS_METHODS.a2uiSubscribeSurface]: "orchestration",
+  [WS_METHODS.a2uiSubmitAction]: "orchestration",
   [WS_METHODS.subscribeVcsStatus]: "vcs",
   [WS_METHODS.subscribeVcsBranch]: "vcs",
   [WS_METHODS.vcsRefreshBranch]: "vcs",

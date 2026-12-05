@@ -22845,5 +22845,42 @@
       }
     ]
   ],
-  "4ffc7bec32e0b867": ["Éléments de navigation : ", ["enabled"], " sur ", ["total"], " activés"]
+  "4ffc7bec32e0b867": ["Éléments de navigation : ", ["enabled"], " sur ", ["total"], " activés"],
+  "b66ca2334ccf9cb1": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["", ["count"], " formulaire interactif affiché"],
+        "other": ["", ["count"], " formulaires interactifs affichés"]
+      }
+    ]
+  ],
+  "00ccda371ad1a600": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentative d'affichage de ", ["count"], " formulaire interactif"],
+        "other": ["Tentative d'affichage de ", ["count"], " formulaires interactifs"]
+      }
+    ]
+  ],
+  "c1febf3f688d6ee1": "Permet aux agents d'afficher ici des formulaires, des choix et des cartes dans un fil (A2UI) et de recevoir votre réponse. Les agents démarrent une session avec l'outil une fois activé ; les formulaires déjà affichés continuent de fonctionner après sa désactivation.",
+  "772b5392893aafd4": "Formulaires interactifs",
+  "ad3607a9b6a133d8": "bêta a2ui formulaire ui_render boutons champs choix agent pose des questions",
+  "d2b5e32ce6b418a3": "Options de filtre",
+  "5e6b62f360ba562f": "Ce formulaire n'a pas pu être chargé.",
+  "7e72b6dd14b012de": "L'agent a supprimé ce formulaire.",
+  "512522747b827da6": "L'agent a remplacé ce formulaire.",
+  "88775e85f8c5debd": "Impossible d'envoyer votre réponse",
+  "2da2332d897df2d9": "L'agent a modifié ce formulaire",
+  "33ed7ce19e508377": "Vérifiez-le et renvoyez.",
+  "3c9d3ab04c882b1f": "Ce formulaire a déjà reçu une réponse",
+  "d79754482f8523c7": "Formulaire interactif de l'agent",
+  "a12a0df2f325cfec": "Réponse envoyée à l'agent.",
+  "31b59b0a8ced0873": "Réponse envoyée comme votre prochain message.",
+  "8243a1c6a3e86c76": "L'agent attend votre réponse.",
+  "cb8a362955574314": "Répondez à ce formulaire dans le fil qui l'affiche.",
+  "3cbc4e8e20246d67": "Un formulaire interactif. Ouvrez ce fil dans T3 Code pour le voir."
 }

@@ -23,7 +23,9 @@ import { formatReadToolLabel, formatSearchToolLabel } from "@t3tools/shared/tool
 import type { HtmlRenderReference } from "@t3tools/shared/htmlRender";
 import { turnItemDetailRevision } from "@t3tools/client-runtime/work-log/item-detail";
 import type { McpAppReference } from "@t3tools/shared/mcpApp";
+import type { A2uiSurfaceReference } from "@t3tools/shared/a2ui/reference";
 import {
+  a2uiSurfacesFromToolItem,
   htmlRenderFromToolItem,
   mcpAppFromToolItem,
   sentMessageFromToolItem,
@@ -143,6 +145,14 @@ export type TimelineEntry = (
       readonly itemId: TurnItemId;
       readonly revision: string;
       readonly mcpApp: McpAppReference;
+    }
+  | {
+      readonly id: string;
+      readonly kind: "a2ui-surface";
+      readonly createdAt: string;
+      readonly runId: RunId | null;
+      readonly sourceThreadId: ThreadId;
+      readonly surface: A2uiSurfaceReference;
     }
   | {
       readonly id: string;
@@ -797,6 +807,21 @@ export function deriveTimelineEntriesFromVisibleTurnItems(
         ...attemptMetadata,
       });
     }
+    const surfaces = item.type === "dynamic_tool" ? a2uiSurfacesFromToolItem(item) : undefined;
+    for (const surface of surfaces ?? []) {
+      // A later call only updates the surface its creating call shows.
+      if (!surface.created) continue;
+      entries.push({
+        id: `a2ui-surface:${item.id}:${surface.surfaceKey}`,
+        kind: "a2ui-surface",
+        createdAt,
+        historyOrdinal: item.ordinal,
+        runId: item.runId,
+        sourceThreadId: row.sourceThreadId,
+        surface,
+        ...attemptMetadata,
+      });
+    }
   }
 
   const retainedMessageIds = new Set([
@@ -981,9 +1006,10 @@ function canRederiveInPlace(
     item.item.type !== "user_message" &&
     item.item.type !== "assistant_message" &&
     item.item.type !== "user_input_request" &&
-    // An app call projects two entries; in-place reuse replaces one.
+    // An app or surface call projects several entries; in-place reuse replaces one.
     (previousItem.item.type !== "dynamic_tool" ||
-      mcpAppFromToolItem(previousItem.item) === undefined) &&
+      (mcpAppFromToolItem(previousItem.item) === undefined &&
+        a2uiSurfacesFromToolItem(previousItem.item) === undefined)) &&
     ((input.anchoredMessages?.length ?? 0) === 0 ||
       projectedItemCreatedAt(item) === projectedItemCreatedAt(previousItem))
   );

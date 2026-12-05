@@ -13538,5 +13538,35 @@
         "other": ["Intentó revisar los servidores MCP ", ["count"], " veces"]
       }
     ]
-  ]
+  ],
+  "7e72b6dd14b012de": "El agente eliminó este formulario.",
+  "512522747b827da6": "El agente reemplazó este formulario.",
+  "67630de4116bce16": "Respuesta enviada.",
+  "db8e50eaf0002389": "Este formulario está cerrado.",
+  "6f82680fdb84ad41": "Responde este formulario en T3 Code en el escritorio o en la web.",
+  "2eb09610b42aa322": "El agente está esperando tu respuesta.",
+  "fd519610d7264524": "No se pudo enviar tu respuesta.",
+  "adbafc1c8852fbf1": "El agente cambió este formulario. Revísalo y vuelve a enviar.",
+  "96888ca7f111056b": "Este formulario ya fue respondido.",
+  "b66ca2334ccf9cb1": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Se mostró ", ["count"], " formulario interactivo"],
+        "other": ["Se mostró ", ["count"], " formularios interactivos"]
+      }
+    ]
+  ],
+  "00ccda371ad1a600": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Se intentó mostrar ", ["count"], " formulario interactivo"],
+        "other": ["Se intentó mostrar ", ["count"], " formularios interactivos"]
+      }
+    ]
+  ],
+  "d79754482f8523c7": "Formulario interactivo del agente"
 }

@@ -154,6 +154,9 @@ import {
   MCP_APP_OUTPUT_KEY,
   MCP_APP_RESOURCE_SCHEME,
 } from "@t3tools/shared/mcpApp";
+import type { A2uiSurfaceReference } from "@t3tools/shared/a2ui/reference";
+import * as A2uiSurfaces from "../../a2ui/A2uiSurfaces.ts";
+import { ingestMcpA2uiSurfaces, withA2uiSurfaceReferences } from "../../a2ui/McpA2uiResources.ts";
 import { snapshotMcpApp } from "../../mcpApps/McpAppSnapshot.ts";
 import {
   ProviderAdapterDriverCreateError,
@@ -2254,6 +2257,9 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
   adapterOptions: CodexAdapterV2Options,
 ) {
   const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+  const a2uiSurfaces = yield* Effect.serviceOption(A2uiSurfaces.A2uiSurfaces);
+  // A completed call can be emitted again; its surfaces are stored once.
+  const a2uiReferences = new Map<string, ReadonlyArray<A2uiSurfaceReference> | undefined>();
   // The elicitation handler shows T3 Code's own requests and passes on the person's answer to each.
   yield* mcpSessions.showsApprovalRequests(adapterOptions.instanceId);
   const gatewaySignInRequired = (threadId: ThreadId, server: string) =>
@@ -4886,9 +4892,34 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               nativeItemId: item.id,
             });
             const { ordinal, startedAt } = yield* resolveItemPosition(context, item.id);
-            const projection = yield* projectCodexDynamicToolItem(item).pipe(
+            const projected = yield* projectCodexDynamicToolItem(item).pipe(
               Effect.provideService(Digest.Digest, digest),
             );
+            let references: ReadonlyArray<A2uiSurfaceReference> | undefined;
+            if (
+              item.type === "mcpToolCall" &&
+              status.completed &&
+              item.error == null &&
+              Option.isSome(a2uiSurfaces)
+            ) {
+              const key = `${context.projectionThreadId}\u0000${item.id}`;
+              if (!a2uiReferences.has(key)) {
+                a2uiReferences.set(
+                  key,
+                  yield* ingestMcpA2uiSurfaces(a2uiSurfaces.value, {
+                    threadId: context.projectionThreadId,
+                    server: item.server,
+                    tool: item.tool,
+                    result: item.result,
+                  }),
+                );
+              }
+              references = a2uiReferences.get(key);
+            }
+            const projection =
+              references === undefined
+                ? projected
+                : { ...projected, output: withA2uiSurfaceReferences(references, projected.output) };
             const node: OrchestrationV2ExecutionNode = {
               id: nodeId,
               threadId: context.projectionThreadId,

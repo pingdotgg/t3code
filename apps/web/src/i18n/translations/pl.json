@@ -24371,5 +24371,46 @@
       }
     ]
   ],
-  "4ffc7bec32e0b867": ["Elementy nawigacji: włączone ", ["enabled"], " z ", ["total"]]
+  "4ffc7bec32e0b867": ["Elementy nawigacji: włączone ", ["enabled"], " z ", ["total"]],
+  "b66ca2334ccf9cb1": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Pokazano ", ["count"], " interaktywny formularz"],
+        "few": ["Pokazano ", ["count"], " interaktywne formularze"],
+        "many": ["Pokazano ", ["count"], " interaktywnych formularzy"],
+        "other": ["Pokazano ", ["count"], " interaktywnego formularza"]
+      }
+    ]
+  ],
+  "00ccda371ad1a600": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Próba pokazania ", ["count"], " interaktywnego formularza"],
+        "few": ["Próba pokazania ", ["count"], " interaktywnych formularzy"],
+        "many": ["Próba pokazania ", ["count"], " interaktywnych formularzy"],
+        "other": ["Próba pokazania ", ["count"], " interaktywnego formularza"]
+      }
+    ]
+  ],
+  "c1febf3f688d6ee1": "Pozwala agentom pokazywać tutaj w wątku formularze, opcje wyboru i karty (A2UI) oraz odbierać Twoją odpowiedź. Agenci rozpoczynają sesję za pomocą tego narzędzia, gdy jest włączone; już pokazane formularze nadal działają po jego wyłączeniu.",
+  "772b5392893aafd4": "Interaktywne formularze",
+  "ad3607a9b6a133d8": "beta a2ui formularz ui_render przyciski pola wybory agent zadaje pytania",
+  "d2b5e32ce6b418a3": "Opcje filtrowania",
+  "5e6b62f360ba562f": "Nie udało się załadować tego formularza.",
+  "7e72b6dd14b012de": "Agent usunął ten formularz.",
+  "512522747b827da6": "Agent zastąpił ten formularz.",
+  "88775e85f8c5debd": "Nie udało się wysłać odpowiedzi",
+  "2da2332d897df2d9": "Agent zmienił ten formularz",
+  "33ed7ce19e508377": "Sprawdź go i wyślij ponownie.",
+  "3c9d3ab04c882b1f": "Na ten formularz już odpowiedziano",
+  "d79754482f8523c7": "Interaktywny formularz od agenta",
+  "a12a0df2f325cfec": "Odpowiedź wysłana do agenta.",
+  "31b59b0a8ced0873": "Odpowiedź wysłana jako Twoja następna wiadomość.",
+  "8243a1c6a3e86c76": "Agent czeka na Twoją odpowiedź.",
+  "cb8a362955574314": "Odpowiedz na ten formularz w wątku, w którym jest wyświetlany.",
+  "3cbc4e8e20246d67": "Interaktywny formularz. Otwórz ten wątek w T3 Code, aby go zobaczyć."
 }

@@ -22802,5 +22802,42 @@
       }
     ]
   ],
-  "4ffc7bec32e0b867": ["Navigationseinträge: ", ["enabled"], " von ", ["total"], " an"]
+  "4ffc7bec32e0b867": ["Navigationseinträge: ", ["enabled"], " von ", ["total"], " an"],
+  "b66ca2334ccf9cb1": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["", ["count"], " interaktives Formular angezeigt"],
+        "other": ["", ["count"], " interaktive Formulare angezeigt"]
+      }
+    ]
+  ],
+  "00ccda371ad1a600": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Konnte ", ["count"], " interaktives Formular nicht anzeigen"],
+        "other": ["Konnte ", ["count"], " interaktive Formulare nicht anzeigen"]
+      }
+    ]
+  ],
+  "c1febf3f688d6ee1": "Agenten dürfen hier Formulare, Auswahlmöglichkeiten und Karten in einem Thread anzeigen (A2UI) und deine Antwort zurückbekommen. Agenten starten eine Sitzung mit dem Tool, sobald es aktiviert ist; bereits angezeigte Formulare funktionieren auch nach dem Deaktivieren weiter.",
+  "772b5392893aafd4": "Interaktive Formulare",
+  "ad3607a9b6a133d8": "beta a2ui formular ui_render schaltflächen eingaben auswahl agent stellt fragen",
+  "d2b5e32ce6b418a3": "Optionen filtern",
+  "5e6b62f360ba562f": "Dieses Formular konnte nicht geladen werden.",
+  "7e72b6dd14b012de": "Der Agent hat dieses Formular entfernt.",
+  "512522747b827da6": "Der Agent hat dieses Formular ersetzt.",
+  "88775e85f8c5debd": "Deine Antwort konnte nicht gesendet werden",
+  "2da2332d897df2d9": "Der Agent hat dieses Formular geändert",
+  "33ed7ce19e508377": "Prüfe es und sende es erneut.",
+  "3c9d3ab04c882b1f": "Dieses Formular wurde bereits beantwortet",
+  "d79754482f8523c7": "Interaktives Formular vom Agenten",
+  "a12a0df2f325cfec": "Antwort an den Agenten gesendet.",
+  "31b59b0a8ced0873": "Antwort als deine nächste Nachricht gesendet.",
+  "8243a1c6a3e86c76": "Der Agent wartet auf deine Antwort.",
+  "cb8a362955574314": "Beantworte dieses Formular in dem Thread, in dem es angezeigt wird.",
+  "3cbc4e8e20246d67": "Ein interaktives Formular. Öffne diesen Thread in T3 Code, um es zu sehen."
 }

@@ -683,6 +683,14 @@
       "types": "./src/state/mcpApps.ts",
       "default": "./src/state/mcpApps.ts"
     },
+    "./state/a2ui": {
+      "types": "./src/state/a2ui.ts",
+      "default": "./src/state/a2ui.ts"
+    },
+    "./a2ui-summary": {
+      "types": "./src/a2uiSummary.ts",
+      "default": "./src/a2uiSummary.ts"
+    },
     "./source-control-clients": {
       "types": "./src/sourceControlClients.ts",
       "default": "./src/sourceControlClients.ts"

@@ -44,6 +44,7 @@ export function LabsSettingsPanel() {
         <LinkedEnvironmentsRow />
         <WorkflowsRow />
         <WorkflowSkippedRunsRow />
+        <InteractiveFormsRow />
         <PromptSuggestionsRow />
         <McpGatewayRow />
         <SimlockHostsRow />
@@ -221,6 +222,29 @@ function WorkflowsRow() {
           checked={settings.workflowsEnabled}
           onCheckedChange={(checked) => updateSettings({ workflowsEnabled: Boolean(checked) })}
           aria-label={gt`Workflows`}
+        />
+      }
+    />
+  );
+}
+
+function InteractiveFormsRow() {
+  const searchableSetting = useSearchableSetting();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const gt = useGT();
+  return (
+    <SettingsRow
+      serverScoped
+      {...searchableSetting("interactive-forms-beta")}
+      settingKeys={["a2uiSurfacesEnabled"]}
+      description={gt`Let agents here show forms, choices and cards in a thread (A2UI) and get your answer back. Agents start a session with the tool once it is on; forms already shown keep working after it is off.`}
+      control={
+        <ScopedSwitch
+          settingKeys={["a2uiSurfacesEnabled"]}
+          checked={settings.a2uiSurfacesEnabled}
+          onCheckedChange={(checked) => updateSettings({ a2uiSurfacesEnabled: Boolean(checked) })}
+          aria-label={gt`Interactive forms`}
         />
       }
     />

@@ -1,3 +1,4 @@
+import { A2uiSurfacePlaceholder, A2uiSurfaceView } from "./a2ui/A2uiSurfaceView";
 import { shouldPreserveAssistantLineBreaks } from "@t3tools/shared/assistantInsights";
 import { MessageId, type TurnItemId } from "@t3tools/contracts";
 import { canForkProjectedAssistantItem } from "@t3tools/client-runtime/state/thread-workflows";
@@ -400,6 +401,33 @@ export function McpAppTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "
         onSendMessage={ctx.onSendAppMessage}
         awaitingUser={awaitingUser}
         onFullscreenChange={(fullscreen) => ctx.onAppFullscreenChange(row.id, fullscreen)}
+      />
+    </div>
+  );
+}
+
+export function A2uiSurfaceTimelineRow({
+  row,
+}: {
+  row: Extract<TimelineRow, { kind: "a2ui-surface" }>;
+}) {
+  const ctx = use(TimelineRowCtx);
+  // A guest link reads turns through its own route, which cannot reach surface state.
+  if (ctx.turnItemSource !== undefined) {
+    return (
+      <div className="min-w-0 px-1">
+        <A2uiSurfacePlaceholder />
+      </div>
+    );
+  }
+  return (
+    <div className="min-w-0 px-1">
+      <A2uiSurfaceView
+        environmentId={ctx.activeThreadEnvironmentId}
+        threadId={row.sourceThreadId}
+        reference={row.surface}
+        interactive={ctx.threadRef?.threadId === row.sourceThreadId}
+        threadRef={ctx.threadRef}
       />
     </div>
   );
