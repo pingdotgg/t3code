@@ -291,11 +291,6 @@ export const checkVibeProviderStatus = Effect.fn("VibeStatus.checkVibeProviderSt
     settings.customModels ?? [],
     EMPTY_CAPABILITIES,
   );
-  const status = !probe.installed
-    ? "error"
-    : probe.auth.status === "authenticated"
-      ? "ready"
-      : "warning";
   return buildServerProvider({
     presentation: VIBE_PRESENTATION,
     enabled: true,
@@ -304,7 +299,8 @@ export const checkVibeProviderStatus = Effect.fn("VibeStatus.checkVibeProviderSt
     probe: {
       installed: probe.installed,
       version: probe.version,
-      status,
+      // Only a live session can check sign-in. Keep Vibe selectable so it can open that session.
+      status: probe.installed ? "ready" : "error",
       auth: probe.auth,
       ...(probe.message ? { message: probe.message } : {}),
       ...(probe.usageLimits ? { usageLimits: probe.usageLimits } : {}),

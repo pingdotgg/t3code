@@ -16,8 +16,6 @@ import * as ProviderAdapterRegistry from "../ProviderAdapterRegistry.ts";
 import { runOrchestratorV2Scenario } from "./OrchestratorScenario.ts";
 import { layerWithRegistry } from "./ProviderReplayHarness.ts";
 import { materializeFixtureInput, projectionFor } from "./fixtures/shared.ts";
-import transcript from "./fixtures/provider_thread_resume/vibe_transcript.json" with { type: "json" };
-
 const decodeVibeSettings = Schema.decodeSync(VibeSettings);
 const driver = ProviderDriverKind.make("vibe");
 const instanceId = ProviderInstanceId.make("vibe");
@@ -30,43 +28,31 @@ it.effect(
       const directory = yield* fs
         .makeTempDirectoryScoped({ prefix: "t3-vibe-replay-" })
         .pipe(Effect.orDie);
+      const transcript = yield* fs.readFileString(
+        `${import.meta.dirname}/fixtures/provider_thread_resume/vibe_transcript.ndjson`,
+      );
       // Recorded against Vibe 3.2.1 with a local model and an isolated Vibe home.
       const binaryPath = writeFakeCli({
         directory,
         name: "vibe-app-server",
-        env: { T3_VIBE_REPLAY: JSON.stringify(transcript) },
+        env: { T3_VIBE_REPLAY: transcript },
         source: `
 import { createInterface } from "node:readline";
-const fixture = JSON.parse(process.env.T3_VIBE_REPLAY);
+const fixture = process.env.T3_VIBE_REPLAY.trimEnd().split("\\n").map((line) => JSON.parse(line));
 const send = (frame) => process.stdout.write(JSON.stringify(frame) + "\\n");
-let phase;
+let phase = "first";
 for await (const line of createInterface({ input: process.stdin })) {
   const { id, method } = JSON.parse(line);
   if (id === undefined) continue;
   const reply = (result) => send({ jsonrpc: "2.0", id, result });
-  switch (method) {
-    case "initialize":
-      reply(fixture.first.initialize);
-      break;
-    case "session/start":
-      phase = fixture.first;
-      reply(phase.opened);
-      break;
-    case "session/resume":
-      phase = fixture.second;
-      reply(phase.opened);
-      break;
-    case "session/history/list":
-      reply(phase.history ?? { items: [] });
-      break;
-    case "turn/start":
-      for (const frame of phase.turn) {
-        if ("id" in frame) reply(frame.result);
-        else send(frame);
-      }
-      break;
-    default:
-      reply({});
+  if (method === "session/resume") phase = "second";
+  const records = fixture.filter((record) => record.phase === phase && record.method === method);
+  if (records.length === 0) reply({});
+  for (const record of records) {
+    const frame = record.frame;
+    if (frame === undefined) reply(record.result);
+    else if ("id" in frame) reply(frame.result);
+    else send(frame);
   }
 }
 `,

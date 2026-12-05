@@ -2,6 +2,7 @@ import { VibeSettings } from "../settings.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import * as FileSystem from "effect/FileSystem";
 import * as HttpClient from "effect/http/HttpClient";
 import * as Path from "effect/Path";
@@ -188,6 +189,14 @@ export const VibeDriver: ProviderDriver<VibeSettings, VibeDriverEnv, VibeUsageEn
       ),
     );
 
+    const refreshAttachedAccount = Effect.gen(function* () {
+      const current = yield* snapshot.getSnapshot;
+      if (current.auth.status === "unauthenticated") yield* readLiveAccount();
+      else yield* snapshot.refreshUsage!;
+      const latest = yield* Ref.get(account);
+      if (latest && !Equal.equals(latest.auth, current.auth)) yield* snapshot.refresh;
+    });
+
     const orchestrationAdapter = yield* makeVibeAdapterV2({
       instanceId,
       settings: effectiveConfig,
@@ -203,7 +212,7 @@ export const VibeDriver: ProviderDriver<VibeSettings, VibeDriverEnv, VibeUsageEn
               () => Effect.sync(() => void attachedSessions.delete(client)),
             );
           }
-          yield* snapshot.refresh.pipe(Effect.forkScoped);
+          yield* refreshAttachedAccount.pipe(Effect.forkScoped);
         },
       ),
     }).pipe(

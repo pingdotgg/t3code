@@ -149,15 +149,12 @@ describe("VibeAppServerClient over in-memory stdio", () => {
         yield* client
           .sessionHistoryList({ sessionId: "s1", limit: 5, cursor: "c1" })
           .pipe(Effect.ignore);
-        yield* client.sessionTurnsList({ sessionId: "s1", limit: 5 }).pipe(Effect.ignore);
         yield* client
           .callbackResult({ sessionId: "s1", callbackId: "cb1", result: { outcome: "approved" } })
           .pipe(Effect.ignore);
         yield* flushQueues();
         const historyReq = seenRequests.find((r) => r.method === "session/history/list");
         expect(historyReq?.params).toEqual({ sessionId: "s1", page: { limit: 5, cursor: "c1" } });
-        const turnsReq = seenRequests.find((r) => r.method === "session/turns/list");
-        expect(turnsReq?.params).toEqual({ sessionId: "s1", page: { limit: 5 } });
         const callbackReq = seenRequests.find((r) => r.method === "callback/result");
         expect(callbackReq?.params).toEqual({
           sessionId: "s1",

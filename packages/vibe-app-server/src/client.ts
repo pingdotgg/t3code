@@ -160,54 +160,11 @@ export const ConfigView = Schema.Struct({
 export const ConfigReadResult = Schema.Struct({ config: ConfigView });
 export type ConfigView = typeof ConfigView.Type;
 
-export const GitCheckout = Schema.Struct({
-  repoLocalPath: Schema.String,
-  ok: Schema.Boolean,
-  isPrimary: Schema.optional(Schema.Boolean),
-  repoUrl: Schema.optional(Schema.NullOr(Schema.String)),
-  root: Schema.optional(Schema.NullOr(Schema.String)),
-  worktree: Schema.optional(Schema.NullOr(Schema.String)),
-  branch: Schema.optional(Schema.NullOr(Schema.String)),
-  baseBranch: Schema.optional(Schema.NullOr(Schema.String)),
-  message: Schema.optional(Schema.NullOr(Schema.String)),
-});
-export const GitCheckoutsResult = Schema.Struct({
-  checkouts: Schema.optional(Schema.Array(GitCheckout)),
-});
-export type GitCheckout = typeof GitCheckout.Type;
-
-export const TrustStatusResult = Schema.Struct({
-  status: Schema.Literals(["trusted", "session", "untrusted"]),
-  details: Schema.optional(
-    Schema.NullOr(
-      Schema.Struct({
-        cwd: Schema.String,
-        repoRoot: Schema.optional(Schema.NullOr(Schema.String)),
-        availableDecisions: Schema.optional(Schema.Array(Schema.String)),
-      }),
-    ),
-  ),
-});
-export type TrustStatusResult = typeof TrustStatusResult.Type;
-
-export const EventsReadResult = Schema.Struct({
-  type: Schema.optional(Schema.String),
-  events: Schema.Array(Schema.Unknown),
-});
-
 export const ModelWriteResult = Schema.Struct({
   rejected: Schema.optional(Schema.Boolean),
   reason: Schema.optional(Schema.NullOr(Schema.String)),
   failures: Schema.optional(Schema.Array(Schema.String)),
 });
-
-export interface VibeAppServerClientOptions {
-  readonly logIncoming?: boolean;
-  readonly logOutgoing?: boolean;
-  readonly logger?: (
-    event: VibeProtocol.VibeAppServerProtocolLogEvent,
-  ) => Effect.Effect<void, never>;
-}
 
 type ServerRequestHandler = (
   method: string,
@@ -226,18 +183,6 @@ export class VibeAppServerClient extends Context.Service<
       method: string,
       params?: unknown,
     ) => Effect.Effect<unknown, VibeError.VibeAppServerError>;
-    readonly notify: (
-      method: string,
-      params?: unknown,
-    ) => Effect.Effect<void, VibeError.VibeAppServerError>;
-    readonly handleServerRequest: (
-      method: string,
-      handler: ServerRequestHandler,
-    ) => Effect.Effect<void>;
-    readonly handleServerNotification: (
-      method: string,
-      handler: ServerNotificationHandler,
-    ) => Effect.Effect<void>;
     readonly handleUnknownServerRequest: (handler: ServerRequestHandler) => Effect.Effect<void>;
     readonly handleUnknownServerNotification: (
       handler: ServerNotificationHandler,
@@ -313,37 +258,6 @@ export class VibeAppServerClient extends Context.Service<
       cursor?: string | null | undefined;
       limit?: number;
     }) => Effect.Effect<typeof PageResult.Type, VibeError.VibeAppServerError>;
-    readonly sessionTurnsList: (input: {
-      sessionId: string;
-      cursor?: string | null | undefined;
-      limit?: number;
-    }) => Effect.Effect<
-      { readonly items: ReadonlyArray<PublicTurn>; readonly nextCursor: string | null },
-      VibeError.VibeAppServerError
-    >;
-    readonly eventsRead: (input: {
-      afterEventId?: number | null | undefined;
-      sessionIds?: ReadonlyArray<string>;
-      batchSize?: number;
-    }) => Effect.Effect<ReadonlyArray<unknown>, VibeError.VibeAppServerError>;
-    readonly workspaceTrustStatus: (
-      cwd: string,
-    ) => Effect.Effect<TrustStatusResult, VibeError.VibeAppServerError>;
-    readonly workspaceTrustDecision: (input: {
-      decision: string;
-      cwd?: string | null | undefined;
-      sessionId?: string | null | undefined;
-    }) => Effect.Effect<unknown, VibeError.VibeAppServerError>;
-    readonly workspaceGitCheckouts: (input: {
-      repoLocalPaths: ReadonlyArray<string>;
-      sessionCwd?: string | null | undefined;
-    }) => Effect.Effect<ReadonlyArray<GitCheckout>, VibeError.VibeAppServerError>;
-    readonly setupStatus: (
-      sessionId?: string,
-    ) => Effect.Effect<unknown, VibeError.VibeAppServerError>;
-    readonly providerAuthRead: (
-      sessionId: string,
-    ) => Effect.Effect<unknown, VibeError.VibeAppServerError>;
     readonly callbackResult: (input: {
       sessionId: string;
       callbackId: string;
@@ -351,8 +265,6 @@ export class VibeAppServerClient extends Context.Service<
     }) => Effect.Effect<unknown, VibeError.VibeAppServerError>;
   }
 >()("@t3tools/vibe-app-server/client/VibeAppServerClient") {}
-
-const decodeTurnItem = Schema.decodeUnknownEffect(PublicTurn as Schema.Codec<PublicTurn, unknown>);
 
 const decode =
   <A>(schema: Schema.Schema<A>, method: string) =>
@@ -369,24 +281,17 @@ const decode =
 
 export const make = Effect.fn("@t3tools/vibe-app-server/VibeAppServerClient.make")(function* (
   stdio: Stdio.Stdio,
-  options: VibeAppServerClientOptions = {},
   terminationError?: Effect.Effect<VibeError.VibeAppServerError>,
 ): Effect.fn.Return<VibeAppServerClient["Service"], never, Scope.Scope> {
-  const requestHandlers = new Map<string, ServerRequestHandler>();
-  const notificationHandlers = new Map<string, Array<ServerNotificationHandler>>();
   let unknownRequestHandler: ServerRequestHandler | undefined;
   let unknownNotificationHandler: ServerNotificationHandler | undefined;
 
   const protocol = yield* VibeProtocol.makeVibeAppServerProtocol({
     stdio,
     ...(terminationError === undefined ? {} : { terminationError }),
-    ...(options.logIncoming !== undefined ? { logIncoming: options.logIncoming } : {}),
-    ...(options.logOutgoing !== undefined ? { logOutgoing: options.logOutgoing } : {}),
-    ...(options.logger === undefined ? {} : { logger: options.logger }),
+    onNotification: (notification) =>
+      unknownNotificationHandler?.(notification.method, notification.params ?? {}) ?? Effect.void,
     onRequest: (request) => {
-      if (requestHandlers.has(request.method)) {
-        return requestHandlers.get(request.method)!(request.method, request.params ?? {});
-      }
       return unknownRequestHandler !== undefined
         ? unknownRequestHandler(request.method, request.params ?? {})
         : Effect.fail(
@@ -396,15 +301,6 @@ export const make = Effect.fn("@t3tools/vibe-app-server/VibeAppServerClient.make
               detail: `Method not found: ${request.method}`,
             }),
           );
-    },
-    onNotification: (notification) => {
-      const handlers = notificationHandlers.get(notification.method) ?? [];
-      const unknown = unknownNotificationHandler;
-      return Effect.forEach(
-        [...handlers, ...(unknown === undefined ? [] : [unknown])],
-        (handler) => handler(notification.method, notification.params ?? {}),
-        { discard: true },
-      ).pipe(Effect.asVoid);
     },
   });
 
@@ -420,23 +316,6 @@ export const make = Effect.fn("@t3tools/vibe-app-server/VibeAppServerClient.make
   return VibeAppServerClient.of({
     awaitTermination: protocol.awaitTermination,
     request: requestRaw,
-    notify: protocol.notify,
-    handleServerRequest: Effect.fn("VibeAppServerClient.handleServerRequest")(
-      function (method, handler) {
-        return Effect.sync(() => {
-          requestHandlers.set(method, handler);
-        });
-      },
-    ),
-    handleServerNotification: Effect.fn("VibeAppServerClient.handleServerNotification")(
-      function (method, handler) {
-        return Effect.sync(() => {
-          const current = notificationHandlers.get(method) ?? [];
-          current.push(handler);
-          notificationHandlers.set(method, current);
-        });
-      },
-    ),
     handleUnknownServerRequest: Effect.fn("VibeAppServerClient.handleUnknownServerRequest")(
       function (handler) {
         return Effect.sync(() => {
@@ -541,64 +420,6 @@ export const make = Effect.fn("@t3tools/vibe-app-server/VibeAppServerClient.make
         page,
       });
     }),
-    sessionTurnsList: Effect.fn("VibeAppServerClient.sessionTurnsList")(function* (input) {
-      const page: Record<string, unknown> = { limit: input.limit ?? 200 };
-      if (input.cursor !== undefined && input.cursor !== null) page["cursor"] = input.cursor;
-      const pageResult = yield* typed("session/turns/list", PageResult, {
-        sessionId: input.sessionId,
-        page,
-      });
-      const items = yield* Effect.forEach(pageResult.items, (item) =>
-        decodeTurnItem(item).pipe(
-          Effect.mapError(
-            (error) =>
-              new VibeError.VibeAppServerProtocolError({
-                detail: `session/turns/list item failed to decode: ${error.message}`,
-                cause: error,
-              }),
-          ),
-        ),
-      );
-      return { items, nextCursor: pageResult.nextCursor ?? null };
-    }),
-    eventsRead: Effect.fn("VibeAppServerClient.eventsRead")(function* (input) {
-      const filters: Record<string, unknown> = {};
-      if (input.sessionIds !== undefined) filters["sessionIds"] = [...input.sessionIds];
-      const params: Record<string, unknown> = { filters };
-      if (input.afterEventId !== undefined && input.afterEventId !== null) {
-        params["afterEventId"] = input.afterEventId;
-      }
-      if (input.batchSize !== undefined) params["batchSize"] = input.batchSize;
-      const result = yield* typed("events/read", EventsReadResult, params);
-      return result.events;
-    }),
-    workspaceTrustStatus: Effect.fn("VibeAppServerClient.workspaceTrustStatus")(function* (cwd) {
-      return yield* typed("workspace/trust/status", TrustStatusResult, { cwd });
-    }),
-    workspaceTrustDecision: Effect.fn("VibeAppServerClient.workspaceTrustDecision")(
-      function* (input) {
-        return yield* requestRaw("workspace/trust/decision", {
-          decision: input.decision,
-          ...(input.cwd !== undefined ? { cwd: input.cwd } : {}),
-          ...(input.sessionId !== undefined ? { sessionId: input.sessionId } : {}),
-        });
-      },
-    ),
-    workspaceGitCheckouts: Effect.fn("VibeAppServerClient.workspaceGitCheckouts")(
-      function* (input) {
-        const result = yield* typed("workspace/git/checkouts", GitCheckoutsResult, {
-          repoLocalPaths: [...input.repoLocalPaths],
-          ...(input.sessionCwd !== undefined ? { sessionCwd: input.sessionCwd } : {}),
-        });
-        return result.checkouts ?? [];
-      },
-    ),
-    setupStatus: Effect.fn("VibeAppServerClient.setupStatus")(function* (sessionId) {
-      return yield* requestRaw("setup/status", sessionId === undefined ? {} : { sessionId });
-    }),
-    providerAuthRead: Effect.fn("VibeAppServerClient.providerAuthRead")(function* (sessionId) {
-      return yield* requestRaw("providerAuth/read", { sessionId });
-    }),
     callbackResult: Effect.fn("VibeAppServerClient.callbackResult")(function* (input) {
       return yield* requestRaw("callback/result", {
         sessionId: input.sessionId,
@@ -613,13 +434,12 @@ export const make = Effect.fn("@t3tools/vibe-app-server/VibeAppServerClient.make
 
 export const layerChildProcess = (
   handle: ChildProcessSpawner.ChildProcessHandle,
-  options: VibeAppServerClientOptions = {},
 ): Layer.Layer<VibeAppServerClient> =>
-  Layer.effect(VibeAppServerClient, makeChildProcessClient(handle, options));
+  Layer.effect(VibeAppServerClient, makeChildProcessClient(handle));
 
 const makeChildProcessClient = Effect.fn(
   "@t3tools/vibe-app-server/VibeAppServerClient.makeChildProcessClient",
-)(function* (handle: ChildProcessSpawner.ChildProcessHandle, options: VibeAppServerClientOptions) {
+)(function* (handle: ChildProcessSpawner.ChildProcessHandle) {
   const encoder = new TextEncoder();
   // Drain the child's stderr in a scoped fiber, or a chatty server can block on a full pipe.
   yield* Effect.forkScoped(handle.stderr.pipe(Stream.runDrain));
@@ -641,7 +461,7 @@ const makeChildProcessClient = Effect.fn(
       Effect.succeed(new VibeError.VibeAppServerTerminatedError({ exitCode: null, cause })),
     ),
   );
-  return yield* make(stdio, options, terminationError);
+  return yield* make(stdio, terminationError);
 });
 
 /** In-memory stdio pair for tests: feed server output via `input`, read client writes via `output`. */

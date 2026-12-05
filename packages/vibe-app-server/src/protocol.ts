@@ -1,7 +1,6 @@
 import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
-import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
@@ -58,12 +57,6 @@ export const isJsonRpcSuccess = (message: JsonRpcMessage): message is JsonRpcSuc
 export const isJsonRpcFailure = (message: JsonRpcMessage): message is JsonRpcFailure =>
   "error" in message;
 
-export interface VibeAppServerProtocolLogEvent {
-  readonly direction: "incoming" | "outgoing";
-  readonly method?: string | undefined;
-  readonly raw: string;
-}
-
 export interface VibeAppServerProtocolOptions {
   readonly stdio: Stdio.Stdio;
   readonly onRequest?: (
@@ -72,11 +65,7 @@ export interface VibeAppServerProtocolOptions {
   readonly onNotification?: (
     notification: JsonRpcNotification,
   ) => Effect.Effect<void, VibeError.VibeAppServerError>;
-  readonly onTermination?: (error: VibeError.VibeAppServerError) => Effect.Effect<void>;
   readonly terminationError?: Effect.Effect<VibeError.VibeAppServerError>;
-  readonly logIncoming?: boolean;
-  readonly logOutgoing?: boolean;
-  readonly logger?: (event: VibeAppServerProtocolLogEvent) => Effect.Effect<void, never>;
 }
 
 export interface VibeAppServerProtocol {
@@ -88,18 +77,6 @@ export interface VibeAppServerProtocol {
     method: string,
     params?: unknown,
   ) => Effect.Effect<void, VibeError.VibeAppServerError>;
-  readonly respond: (
-    id: number | string,
-    result: unknown,
-  ) => Effect.Effect<void, VibeError.VibeAppServerError>;
-  readonly respondError: (
-    id: number | string,
-    code: string | number,
-    message: string,
-    data?: unknown,
-  ) => Effect.Effect<void, VibeError.VibeAppServerError>;
-  readonly incomingRequests: Stream.Stream<JsonRpcRequest, VibeError.VibeAppServerError>;
-  readonly incomingNotifications: Stream.Stream<JsonRpcNotification, VibeError.VibeAppServerError>;
   readonly awaitTermination: Effect.Effect<never, VibeError.VibeAppServerError>;
 }
 
@@ -126,31 +103,14 @@ export const makeVibeAppServerProtocol = Effect.fn("@t3tools/vibe-app-server/pro
       string | number,
       Deferred.Deferred<unknown, VibeError.VibeAppServerRequestError>
     >();
-    const requestPubSub = yield* PubSub.unbounded<JsonRpcRequest>();
-    const notificationPubSub = yield* PubSub.unbounded<JsonRpcNotification>();
     const outgoing = yield* Queue.unbounded<string>();
     const termination = yield* Deferred.make<never, VibeError.VibeAppServerError>();
     let nextId = 1;
 
-    const log = (direction: "incoming" | "outgoing", raw: string, method?: string) => {
-      const enabled = direction === "incoming" ? options.logIncoming : options.logOutgoing;
-      if (!enabled || !options.logger) return Effect.void;
-      return options.logger({ direction, method, raw });
-    };
-
     const enqueueOutgoing = (
       message: Record<string, unknown>,
     ): Effect.Effect<void, VibeError.VibeAppServerError> =>
-      Effect.flatMap(encodeJson(message), (raw) =>
-        Effect.andThen(
-          log(
-            "outgoing",
-            raw,
-            typeof message["method"] === "string" ? message["method"] : undefined,
-          ),
-          Queue.offer(outgoing, `${raw}\n`),
-        ),
-      ).pipe(
+      Effect.flatMap(encodeJson(message), (raw) => Queue.offer(outgoing, `${raw}\n`)).pipe(
         Effect.asVoid,
         Effect.mapError(
           (error) =>
@@ -176,10 +136,7 @@ export const makeVibeAppServerProtocol = Effect.fn("@t3tools/vibe-app-server/pro
             ).pipe(Effect.asVoid, Effect.andThen(Effect.sync(() => pending.delete(id)))),
           { discard: true },
         ),
-        Effect.andThen(
-          Deferred.fail(termination, error),
-          options.onTermination ? options.onTermination(error) : Effect.void,
-        ),
+        Deferred.fail(termination, error).pipe(Effect.asVoid),
       );
 
     const dispatch = (
@@ -222,26 +179,12 @@ export const makeVibeAppServerProtocol = Effect.fn("@t3tools/vibe-app-server/pro
                   });
                 }),
               );
-        return Effect.asVoid(
-          Effect.andThen(
-            Effect.asVoid(PubSub.publish(requestPubSub, message)),
-            Effect.flatMap(answer, (response) =>
-              "result" in response
-                ? enqueueOutgoing({ jsonrpc: "2.0", id: message.id, result: response.result })
-                : enqueueOutgoing({ jsonrpc: "2.0", id: message.id, error: response.error }),
-            ),
-          ),
+        return Effect.flatMap(answer, (response) =>
+          enqueueOutgoing({ jsonrpc: "2.0", id: message.id, ...response }),
         );
       }
       if (isJsonRpcNotification(message)) {
-        return Effect.asVoid(
-          Effect.andThen(
-            Effect.asVoid(PubSub.publish(notificationPubSub, message)),
-            options.onNotification === undefined
-              ? Effect.void
-              : Effect.ignore(options.onNotification(message)),
-          ),
-        );
+        return options.onNotification?.(message).pipe(Effect.ignore) ?? Effect.void;
       }
       return Effect.void;
     };
@@ -262,7 +205,6 @@ export const makeVibeAppServerProtocol = Effect.fn("@t3tools/vibe-app-server/pro
             remainder = "";
             start = newline + 1;
             if (line.trim().length === 0) continue;
-            yield* log("incoming", line);
             const message = parseJsonRpcLine(line);
             if (message !== undefined) {
               yield* Effect.catchCause(dispatch(message), (cause) =>
@@ -352,28 +294,9 @@ export const makeVibeAppServerProtocol = Effect.fn("@t3tools/vibe-app-server/pro
         ...(params !== undefined ? { params } : {}),
       });
 
-    const respond = (id: number | string, result: unknown) =>
-      enqueueOutgoing({ jsonrpc: "2.0", id, result });
-
-    const respondError = (
-      id: number | string,
-      code: string | number,
-      message: string,
-      data?: unknown,
-    ) =>
-      enqueueOutgoing({
-        jsonrpc: "2.0",
-        id,
-        error: { code, message, ...(data !== undefined ? { data } : {}) },
-      });
-
     return {
       request,
       notify,
-      respond,
-      respondError,
-      incomingRequests: Stream.fromPubSub(requestPubSub),
-      incomingNotifications: Stream.fromPubSub(notificationPubSub),
       awaitTermination: Deferred.await(termination),
     };
   },

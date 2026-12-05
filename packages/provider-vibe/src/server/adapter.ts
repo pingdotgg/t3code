@@ -1002,11 +1002,18 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
         }),
       );
       yield* client.handleUnknownServerRequest((method, params) =>
-        Effect.suspend(() =>
-          acceptsEvents()
-            ? onServerRequest(client, method, params)
-            : Effect.succeed<unknown>(refuseVibeCallback(params)),
-        ),
+        Effect.suspend(() => {
+          if (acceptsEvents()) return onServerRequest(client, method, params);
+          if (method === "callback/call")
+            return Effect.succeed<unknown>(refuseVibeCallback(params));
+          return Effect.fail(
+            new VibeAppServerError.VibeAppServerRequestError({
+              method,
+              code: "conflict",
+              detail: "No attached Vibe session.",
+            }),
+          );
+        }),
       );
       yield* client.awaitTermination.pipe(
         Effect.catch((cause) =>

@@ -353,6 +353,7 @@ describe("Vibe adapter against an in-memory app-server", () => {
         expect(status).toMatchObject({
           installed: true,
           version: "3.1.0",
+          status: "ready",
           auth: { status: "unknown" },
           showInteractionModeToggle: false,
         });
@@ -366,8 +367,14 @@ describe("Vibe adapter against an in-memory app-server", () => {
         let usage: number | undefined = 25;
         const accountReads: unknown[] = [];
         let sessionStarts = 0;
+        let configReads = 0;
         const { spawner } = yield* fakeVibeProcess((method, params) => {
           if (method === "session/start") sessionStarts++;
+          if (method === "config/read") {
+            configReads++;
+            return { result: { config: {} } };
+          }
+          if (method === "session/history/list") return { result: { items: [] } };
           if (method === "account/read") {
             accountReads.push(params["sessionId"]);
             return usage === undefined
@@ -412,23 +419,40 @@ describe("Vibe adapter against an in-memory app-server", () => {
         });
         yield* Effect.scoped(
           Effect.gen(function* () {
-            const firstSample = yield* snapshot.streamChanges.pipe(
-              Stream.filter((provider) => provider.usageLimits?.windows[0]?.usedPercent === 25),
-              Stream.runHead,
-              Effect.forkScoped({ startImmediately: true }),
-            );
+            const awaitUsage = (usedPercent: number) =>
+              snapshot.streamChanges.pipe(
+                Stream.filter(
+                  (provider) =>
+                    provider.auth.status === "authenticated" &&
+                    provider.usageLimits?.windows[0]?.usedPercent === usedPercent,
+                ),
+                Stream.runHead,
+                Effect.forkScoped({ startImmediately: true }),
+              );
+            const firstSample = yield* awaitUsage(25);
             const runtime = yield* orchestrationAdapter!.openSession({
               threadId,
               providerSessionId: ProviderSessionId.make("session"),
               modelSelection,
               runtimePolicy,
             });
-            yield* runtime.ensureThread({ threadId, modelSelection, runtimePolicy });
+            const providerThread = yield* runtime.ensureThread({
+              threadId,
+              modelSelection,
+              runtimePolicy,
+            });
             expect(Option.isSome(yield* Fiber.join(firstSample))).toBe(true);
 
             usage = 40;
             yield* snapshot.refreshUsage!;
             expect(yield* readUsage).toBe(40);
+
+            const configReadsBeforeResume = configReads;
+            usage = 45;
+            const resumedSample = yield* awaitUsage(45);
+            yield* runtime.resumeThread({ providerThread });
+            expect(Option.isSome(yield* Fiber.join(resumedSample))).toBe(true);
+            expect(configReads).toBe(configReadsBeforeResume);
 
             usage = 55;
             yield* snapshot.refresh;
@@ -628,7 +652,6 @@ describe("Vibe adapter against an in-memory app-server", () => {
                 output: { type: "approval", decision: { type: "deny" } },
               },
             });
-            expect(yield* client.setupStatus()).toEqual({});
           }),
         ).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
       }),
