@@ -953,6 +953,34 @@ describe("IssueService browsing connected accounts", () => {
     }),
   );
 
+  it.effect("hides a hidden project's bound scopes but not a deleted project's", () =>
+    Effect.gen(function* () {
+      const linear = fakeStandaloneTracker(recordReads([]));
+      const service = yield* makeService({
+        projects: [project({ id: "notes" }), project({ id: "hidden" })],
+        trackers: [linear],
+        bindings: {
+          ["hidden" as ProjectId]: { tracker: LINEAR, scope: "ENG" },
+          ["deleted" as ProjectId]: { tracker: LINEAR, scope: "OPS" },
+        },
+        connections: () => ({
+          trackers: [connection(linear, { workspace: "acme", scopes: ["ENG", "OPS"] })],
+          bindings: {},
+        }),
+      });
+
+      const result = yield* service.list({
+        state: "open",
+        excludeProjectIds: ["hidden" as ProjectId],
+      });
+      expect(
+        result.trackers
+          .find((tracker) => tracker.tracker === LINEAR)
+          ?.availableScopes?.map((scope) => scope.key),
+      ).toEqual(["OPS"]);
+    }),
+  );
+
   it.effect("says the account list failed instead of answering an empty listing", () =>
     Effect.gen(function* () {
       const failure = new IssueTrackerConnectionError({

@@ -721,7 +721,8 @@ const make = Effect.gen(function* () {
               if (!boundProjectByScope.has(normalized)) {
                 boundProjectByScope.set(normalized, shell);
               }
-            } else {
+            } else if (input.excludeProjectIds?.includes(projectId)) {
+              // A deleted project's binding outlives it; only an excluded project hides its scopes.
               hiddenBoundScopes.add(normalized);
             }
           }
