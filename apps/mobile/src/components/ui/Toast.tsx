@@ -45,6 +45,8 @@ export type ToastProps = {
   readonly children?: ReactNode;
   readonly expanded?: boolean;
   readonly onExpandedChange?: (expanded: boolean) => void;
+  /** The toast's height without its details, which stays put while they animate open. */
+  readonly onCollapsedHeightChange?: (height: number) => void;
 } & (
   | { readonly dismissMode: "swipe"; readonly onDismiss: () => void }
   | { readonly dismissMode?: "button"; readonly onDismiss?: () => void }
@@ -75,7 +77,9 @@ function ToastContent(props: ToastProps & { readonly glassReady?: boolean }) {
   );
   // Keep the full touch target in the layout; hitSlop cannot extend past a parent.
   const controlInset = Math.max(0, (48 - controlSize) / 2);
+  const verticalPadding = 8 - controlInset;
   const borderRadius = Platform.OS === "ios" ? 28 : controlSize / 2 + 8;
+  const { onCollapsedHeightChange } = props;
   // Explicit single-line notices reserve the action's width and truncate the text.
   const inlineAction =
     props.singleLine ||
@@ -133,98 +137,113 @@ function ToastContent(props: ToastProps & { readonly glassReady?: boolean }) {
               justifyContent: "center",
               paddingLeft: Math.max(16, 18 * layoutScale),
               paddingRight: 8,
-              paddingTop: action && !inlineAction ? 14 : 8 - controlInset,
-              paddingBottom: 8 - controlInset,
+              paddingVertical: verticalPadding,
             }
           : {}),
       }}
     >
       <View
-        className={cn(
-          "flex-row items-center gap-3",
-          // Match the leading inset to the action label's, which sits inside the button's padding.
-          Platform.OS === "ios" && inlineAction && action && "pl-5",
-          Platform.OS === "ios" && props.onExpandedChange && "pl-3",
-        )}
-        style={Platform.OS === "android" ? { gap: 12 * layoutScale } : undefined}
+        style={
+          Platform.OS === "android" && action && !inlineAction
+            ? { paddingTop: 14 - verticalPadding }
+            : undefined
+        }
+        onLayout={
+          onCollapsedHeightChange &&
+          ((event) => {
+            // The surface pads this block equally above and below.
+            const { y, height } = event.nativeEvent.layout;
+            onCollapsedHeightChange(height + y * 2);
+          })
+        }
       >
-        {props.busy ? (
-          <AppActivityIndicator size={Platform.OS === "android" ? 20 * scale : "small"} />
-        ) : (
-          <SymbolView
-            name={
-              props.tone === "danger" || props.tone === "warning"
-                ? "exclamationmark.triangle"
-                : "checkmark.circle"
-            }
-            size={20 * scale}
-            tintColorClassName={
-              props.tone === "danger"
-                ? "accent-danger-foreground"
-                : props.tone === "warning"
-                  ? "accent-warning-foreground"
-                  : "accent-icon"
-            }
-          />
-        )}
         <View
-          className="min-w-0 flex-1"
-          accessibilityLiveRegion="polite"
-          style={
-            Platform.OS === "android"
-              ? { paddingVertical: action && !inlineAction ? 0 : controlInset }
-              : undefined
-          }
+          className={cn(
+            "flex-row items-center gap-3",
+            // Match the leading inset to the action label's, which sits inside the button's padding.
+            Platform.OS === "ios" && inlineAction && action && "pl-5",
+            Platform.OS === "ios" && props.onExpandedChange && "pl-3",
+          )}
+          style={Platform.OS === "android" ? { gap: 12 * layoutScale } : undefined}
         >
-          <AppText
-            textRole="footnote"
-            className="font-t3-semibold"
-            numberOfLines={props.singleLine ? 1 : undefined}
-            accessibilityLabel={props.singleLine ? message : undefined}
+          {props.busy ? (
+            <AppActivityIndicator size={Platform.OS === "android" ? 20 * scale : "small"} />
+          ) : (
+            <SymbolView
+              name={
+                props.tone === "danger" || props.tone === "warning"
+                  ? "exclamationmark.triangle"
+                  : "checkmark.circle"
+              }
+              size={20 * scale}
+              tintColorClassName={
+                props.tone === "danger"
+                  ? "accent-danger-foreground"
+                  : props.tone === "warning"
+                    ? "accent-warning-foreground"
+                    : "accent-icon"
+              }
+            />
+          )}
+          <View
+            className="min-w-0 flex-1"
+            accessibilityLiveRegion="polite"
+            style={
+              Platform.OS === "android"
+                ? { paddingVertical: action && !inlineAction ? 0 : controlInset }
+                : undefined
+            }
           >
-            {message}
-          </AppText>
-          {props.description && !props.singleLine ? (
-            <AppText textRole="label" className="text-foreground-muted">
-              {props.description}
+            <AppText
+              textRole="footnote"
+              className="font-t3-semibold"
+              numberOfLines={props.singleLine ? 1 : undefined}
+              accessibilityLabel={props.singleLine ? message : undefined}
+            >
+              {message}
             </AppText>
+            {props.description && !props.singleLine ? (
+              <AppText textRole="label" className="text-foreground-muted">
+                {props.description}
+              </AppText>
+            ) : null}
+          </View>
+          {inlineAction && action ? <View className="self-center">{action}</View> : null}
+          {props.onExpandedChange ? (
+            <Disclosure
+              expanded={props.expanded === true}
+              onExpandedChange={props.onExpandedChange}
+            />
+          ) : null}
+          {props.onDismiss && props.dismissMode !== "swipe" ? (
+            Platform.OS === "android" ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={gt`Dismiss message`}
+                onPress={props.onDismiss}
+                className="items-center justify-center active:opacity-70"
+                style={{ width: Math.max(48, 24 * scale), height: Math.max(48, 24 * scale) }}
+              >
+                <SymbolView name="xmark" size={24 * scale} tintColorClassName="accent-foreground" />
+              </Pressable>
+            ) : (
+              <IconButton
+                accessibilityLabel={gt`Dismiss message`}
+                icon="xmark"
+                onPress={props.onDismiss}
+              />
+            )
           ) : null}
         </View>
-        {inlineAction && action ? <View className="self-center">{action}</View> : null}
-        {props.onExpandedChange ? (
-          <Disclosure
-            expanded={props.expanded === true}
-            onExpandedChange={props.onExpandedChange}
-          />
-        ) : null}
-        {props.onDismiss && props.dismissMode !== "swipe" ? (
-          Platform.OS === "android" ? (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={gt`Dismiss message`}
-              onPress={props.onDismiss}
-              className="items-center justify-center active:opacity-70"
-              style={{ width: Math.max(48, 24 * scale), height: Math.max(48, 24 * scale) }}
-            >
-              <SymbolView name="xmark" size={24 * scale} tintColorClassName="accent-foreground" />
-            </Pressable>
-          ) : (
-            <IconButton
-              accessibilityLabel={gt`Dismiss message`}
-              icon="xmark"
-              onPress={props.onDismiss}
-            />
-          )
+        {action && !inlineAction ? (
+          <View
+            className="mt-2 self-end"
+            style={Platform.OS === "android" ? { marginTop: 8 - controlInset } : undefined}
+          >
+            {action}
+          </View>
         ) : null}
       </View>
-      {action && !inlineAction ? (
-        <View
-          className="mt-2 self-end"
-          style={Platform.OS === "android" ? { marginTop: 8 - controlInset } : undefined}
-        >
-          {action}
-        </View>
-      ) : null}
       {props.children ? (
         <ToastExpansion expanded={props.expanded === true}>{props.children}</ToastExpansion>
       ) : null}

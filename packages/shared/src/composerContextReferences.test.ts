@@ -690,6 +690,35 @@ describe("threadLinkContextReferences", () => {
   const reference = (environmentId: string, threadId: string, label: string) =>
     `[${label}](t3-context://v1/thread/${threadContextRecord(thread(environmentId, threadId), label).contextId})`;
 
+  it.each([
+    [
+      '<span title="https://app.t3.codes/threads/env/id">Reference</span>',
+      "https://app.t3.codes/threads/env/id",
+    ],
+    ['<span title="<t3-thread://v2/env/id>">Reference</span>', "<t3-thread://v2/env/id>"],
+  ])("keeps pasted thread URLs in HTML attributes literal (%s)", (html, url) => {
+    const pasted = threadLinkContextReferences(
+      `Example: ${html}; real: ${url}`,
+      [],
+      () => "Target",
+    );
+    expect(pasted).toEqual({
+      text: `Example: ${html}; real: ${reference("env", "id", "Target")}`,
+      records: [threadContextRecord(thread("env", "id"), "Target")],
+    });
+  });
+
+  it("still converts bare thread URLs immediately adjacent to a masked HTML tag", () => {
+    const url = "https://app.t3.codes/threads/env/id";
+    const tag = `<span title="${url}">`;
+    const chip = reference("env", "id", "Target");
+    const pasted = threadLinkContextReferences(`${url}${tag}${url}</span>`, [], () => "Target");
+    expect(pasted).toEqual({
+      text: `${chip}${tag}${chip}</span>`,
+      records: [threadContextRecord(thread("env", "id"), "Target")],
+    });
+  });
+
   it("makes a chip of a copied link, a v2 link, and a labeled link, titled here", () => {
     const pasted = threadLinkContextReferences(
       [

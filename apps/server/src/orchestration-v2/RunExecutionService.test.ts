@@ -4725,6 +4725,11 @@ function runBackgroundItemScenario(
     ) => Effect.Effect<void>;
     // Consumes through the real commit coordinator, as the event sink does.
     readonly batched?: boolean;
+    readonly onSharedCommit?: Effect.Effect<void>;
+    readonly onBatchPrediction?: (
+      event: { readonly type: string },
+      batches: boolean,
+    ) => Effect.Effect<void>;
     readonly keepEventStreamOpen?: boolean;
     readonly hasPendingBackgroundWorkForThread?: (
       providerThread: OrchestrationV2ProviderThread,
@@ -4759,7 +4764,7 @@ function runBackgroundItemScenario(
             (work) =>
               Effect.suspend(() => {
                 inSharedCommit = true;
-                return work;
+                return Effect.andThen(options?.onSharedCommit ?? Effect.void, work);
               }).pipe(
                 Effect.ensuring(
                   Effect.sync(() => {
@@ -4778,7 +4783,24 @@ function runBackgroundItemScenario(
           Layer.mock(CheckpointService.CheckpointServiceV2)({ captureBaseline: () => Effect.void }),
           layerTurnItemPositionsTest,
           mockEventSink({
-            ...(coordinator === undefined ? {} : { consumeProviderEvents: coordinator.consume }),
+            ...(coordinator === undefined
+              ? {}
+              : {
+                  consumeProviderEvents: (source, process, after, canBatch, priority) =>
+                    coordinator.consume(
+                      source,
+                      process,
+                      after,
+                      (event) =>
+                        (Effect.isEffect(canBatch) ? canBatch : canBatch(event)).pipe(
+                          Effect.tap(
+                            (batches) =>
+                              options?.onBatchPrediction?.(event, batches) ?? Effect.void,
+                          ),
+                        ),
+                      priority,
+                    ),
+                }),
             write: () => Effect.succeed([]),
             writeWithEffects: (input) =>
               Effect.gen(function* () {
@@ -5110,6 +5132,228 @@ it.effect.each([
       `turn_item.updated:final:"First.\\n\\nWaiting on the build.\\n\\nRunning tests passed." in commit`,
     ]);
   }),
+);
+
+it.effect.each<{
+  readonly name: string;
+  // Streamed snapshots of one reply, then what ends the turn.
+  readonly streamed: ReadonlyArray<string>;
+  readonly final: string;
+  readonly lateDelta?: string;
+}>([
+  {
+    name: "many tiny deltas",
+    streamed: Array.from({ length: 400 }, (_, index) => "word ".repeat(index + 1)),
+    final: `${"word ".repeat(400)}done.`,
+  },
+  {
+    name: "a delta that arrives as the turn ends",
+    streamed: ["Almost", "Almost done"],
+    final: "Almost done.",
+    lateDelta: "Almost done. And",
+  },
+])(
+  "keeps held text out of the shared commit and stores the same events for $name",
+  ({ name, streamed, final, lateDelta }) =>
+    Effect.gen(function* () {
+      const key = `held-text-${name.replaceAll(" ", "-")}`;
+      const ids = backgroundScenarioIds(key);
+      const stored = yield* Ref.make<ReadonlyArray<string>>([]);
+      const sharedCommits = yield* Ref.make(0);
+      const reply = (text: string, streaming: boolean) =>
+        [
+          {
+            type: "node.updated",
+            driver,
+            node: {
+              ...makeRunOwnedSubagentNodeFixture({ ids, status: "running" }),
+              id: NodeId.make(`${ids.rootNodeId}:reply`),
+              kind: "assistant_message",
+              status: streaming ? "running" : "completed",
+            },
+          },
+          streamedMessageEvent({
+            id: `message:${key}`,
+            threadId: ids.threadId,
+            runId: ids.runId,
+            role: "assistant",
+            text,
+            streaming,
+          }),
+          {
+            type: "turn_item.updated",
+            driver,
+            turnItem: {
+              ...makeLinkedChildTurnItemFixture({ ids, driver, type: "assistant_message" }),
+              id: ids.itemId,
+              threadId: ids.threadId,
+              runId: ids.runId,
+              nodeId: ids.rootNodeId,
+              providerTurnId: ids.rootProviderTurnId,
+              text,
+              streaming,
+              status: streaming ? "running" : "completed",
+            },
+          },
+        ] as ReadonlyArray<ProviderAdapter.ProviderAdapterV2Event>;
+      const observed = yield* runBackgroundItemScenario(
+        key,
+        () => [
+          ...streamed.flatMap((text) => reply(text, true)),
+          ...reply(final, false),
+          rootTerminalEvent(ids, "completed"),
+          ...(lateDelta === undefined ? [] : reply(lateDelta, true)),
+        ],
+        {
+          batched: true,
+          onSharedCommit: Ref.update(sharedCommits, (count) => count + 1),
+          onIngest: (event, write) =>
+            Effect.gen(function* () {
+              const label =
+                event.type === "message.updated"
+                  ? `message:${event.message.streaming ? "streaming" : "final"}`
+                  : event.type === "turn_item.updated" &&
+                      event.turnItem.type === "assistant_message"
+                    ? `turn_item:${event.turnItem.streaming ? "streaming" : "final"}`
+                    : undefined;
+              if (label === undefined) return;
+              // Everything stored for a live turn still commits through the shared transaction.
+              const where = write.inSharedCommit ? "" : " outside the shared commit";
+              const text =
+                event.type === "message.updated" && event.message.text !== final
+                  ? " with stale text"
+                  : "";
+              yield* Ref.update(stored, (current) => [...current, `${label}${where}${text}`]);
+            }),
+        },
+      );
+      assert.deepEqual(yield* Ref.get(stored), ["message:final", "turn_item:final"]);
+      assert.isAtMost(yield* Ref.get(sharedCommits), 4);
+      assert.include(observed, "root-finalized");
+    }),
+);
+
+it.effect(
+  "stores the same writes in order when the held-text prediction and ingestion disagree",
+  () =>
+    Effect.gen(function* () {
+      const key = "held-prediction-miss";
+      const ids = backgroundScenarioIds(key);
+      const providerEvents = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+      const stored = yield* Ref.make<ReadonlyArray<string>>([]);
+      const reply = (text: string, streaming = true) =>
+        streamedMessageEvent({
+          id: `message:${key}`,
+          threadId: ids.threadId,
+          runId: ids.runId,
+          role: "assistant",
+          text,
+          streaming,
+        });
+      const other = (text: string) =>
+        streamedMessageEvent({
+          id: `message:${key}:${text}`,
+          threadId: ids.threadId,
+          runId: ids.runId,
+          role: "assistant",
+          text,
+          streaming: false,
+        });
+      const firstOtherStarted = yield* Deferred.make<void>();
+      const releaseFirstOther = yield* Deferred.make<void>();
+      const commitStarted = yield* Deferred.make<void>();
+      const releaseCommit = yield* Deferred.make<void>();
+      let holdNextCommit = false;
+      const predictions = new Map(
+        yield* Effect.forEach(["One.", "Two.", "Three.", "Four."], (ending) =>
+          Deferred.make<boolean>().pipe(Effect.map((batches) => [ending, batches] as const)),
+        ),
+      );
+      const predicted = (ending: string) => Deferred.await(predictions.get(ending)!);
+      const scenario = yield* runBackgroundItemScenario(
+        key,
+        () => Stream.fromQueue(providerEvents),
+        {
+          batched: true,
+          onBatchPrediction: (raw, batches) => {
+            const event = raw as ProviderAdapter.ProviderAdapterV2Event;
+            if (event.type !== "message.updated") return Effect.void;
+            const prediction = [...predictions].find(([ending]) =>
+              event.message.text.endsWith(`${ending}\n\nmore`),
+            );
+            return prediction === undefined
+              ? Effect.void
+              : Deferred.succeed(prediction[1], batches).pipe(Effect.asVoid);
+          },
+          onSharedCommit: Effect.suspend(() => {
+            if (!holdNextCommit) return Effect.void;
+            holdNextCommit = false;
+            return Deferred.succeed(commitStarted, undefined).pipe(
+              Effect.andThen(Deferred.await(releaseCommit)),
+            );
+          }),
+          onIngest: (event, write) =>
+            Effect.gen(function* () {
+              if (event.type !== "message.updated") return;
+              if (event.message.text === "First other") {
+                yield* Deferred.succeed(firstOtherStarted, undefined);
+                yield* Deferred.await(releaseFirstOther);
+              }
+              yield* Ref.update(stored, (current) => [
+                ...current,
+                `${JSON.stringify(event.message.text)}${write.inSharedCommit ? " in commit" : ""}`,
+              ]);
+            }),
+        },
+      ).pipe(Effect.forkChild);
+      const settle = TestClock.adjust(0);
+
+      yield* Queue.offer(providerEvents, reply("One.\n\nmore"));
+      assert.isTrue(yield* predicted("One."));
+      yield* settle;
+
+      // Predicted held 399 ms after the last delivery; ingestion runs it at 400 ms and stores it.
+      yield* TestClock.adjust("399 millis");
+      yield* Queue.offerAll(providerEvents, [other("First other"), reply("One.\n\nTwo.\n\nmore")]);
+      yield* Deferred.await(firstOtherStarted);
+      assert.isFalse(yield* predicted("Two."));
+      yield* TestClock.adjust("1 millis");
+      yield* Deferred.succeed(releaseFirstOther, undefined);
+      yield* settle;
+
+      // Predicted stored while the commit of the write ahead of it has not run; that write then
+      // makes the filter hold it.
+      yield* TestClock.adjust("400 millis");
+      holdNextCommit = true;
+      yield* Queue.offerAll(providerEvents, [
+        reply("One.\n\nTwo.\n\nThree.\n\nmore"),
+        other("Second other"),
+        reply("One.\n\nTwo.\n\nThree.\n\nFour.\n\nmore"),
+      ]);
+      yield* Deferred.await(commitStarted);
+      assert.isTrue(yield* predicted("Three."));
+      assert.isTrue(yield* predicted("Four."));
+      yield* Deferred.succeed(releaseCommit, undefined);
+      yield* settle;
+      // The held text arrives whole once the reply has been idle.
+      yield* TestClock.adjust("1 second");
+
+      yield* Queue.offerAll(providerEvents, [
+        reply("One.\n\nTwo.\n\nThree.\n\nFour.\n\nDone.", false),
+        rootTerminalEvent(ids, "completed"),
+      ]);
+      yield* Fiber.join(scenario);
+
+      assert.deepEqual(yield* Ref.get(stored), [
+        `"One.\\n\\n" in commit`,
+        `"First other" in commit`,
+        `"One.\\n\\nTwo.\\n\\n"`,
+        `"One.\\n\\nTwo.\\n\\nThree.\\n\\n" in commit`,
+        `"Second other" in commit`,
+        `"One.\\n\\nTwo.\\n\\nThree.\\n\\nFour.\\n\\nmore"`,
+        `"One.\\n\\nTwo.\\n\\nThree.\\n\\nFour.\\n\\nDone." in commit`,
+      ]);
+    }),
 );
 
 const heldChildText = "partial response";
