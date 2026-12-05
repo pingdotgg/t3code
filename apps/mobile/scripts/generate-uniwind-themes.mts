@@ -6,8 +6,6 @@ import tailwindColors from "tailwindcss/colors";
 import { BUILT_IN_THEME_IDS, type BuiltInThemeId } from "@t3tools/shared/themePalettes";
 
 import {
-  createMobileThemeVariables,
-  getMobileThemeColors,
   getMobileThemeVariables,
   DEFAULT_MOBILE_THEME_ID,
   type MobileThemeAppearance,
@@ -177,37 +175,47 @@ const variablesFor = (themeId: BuiltInThemeId, appearance: MobileThemeAppearance
 
 // Profile pages must match Clerk's build-time palette even with a named app theme.
 const clerkColorsFor = (appearance: MobileThemeAppearance) => {
-  const variables = createMobileThemeVariables(
-    getMobileThemeColors(DEFAULT_MOBILE_THEME_ID, appearance),
-    appearance,
-  );
+  const variables = getMobileThemeVariables(DEFAULT_MOBILE_THEME_ID, appearance);
+  const isDark = appearance === "dark";
   return {
     primary: variables["--color-primary"],
     background: variables["--color-sheet-solid"],
-    input: variables["--color-input"],
+    input: isDark ? "#161618" : variables["--color-grouped-card"],
     danger: variables["--color-danger-foreground"],
-    success: appearance === "dark" ? "#34d399" : "#059669",
+    success: isDark ? "#34d399" : "#059669",
     warning: variables["--color-warning-foreground"],
     foreground: variables["--color-foreground"],
     mutedForeground: variables["--color-foreground-muted"],
     primaryForeground: variables["--color-primary-foreground"],
     inputForeground: variables["--color-foreground"],
-    neutral: variables["--color-secondary"],
-    border: variables["--color-border"],
+    neutral: isDark ? "#27272a" : "#e4e4e7",
+    border: isDark ? "#2a2b2d" : variables["--color-input-border"],
     ring: variables["--color-focus"],
-    muted: variables["--color-subtle"],
+    muted: isDark ? "#121214" : variables["--color-grouped-card"],
     shadow: variables["--color-primary-shadow"],
+    secondaryButtonBackground: isDark
+      ? variables["--color-grouped-card"]
+      : variables["--color-card"],
+    secondaryButtonForeground: variables["--color-foreground"],
   };
 };
 
 const clerkVariablesFor = (appearance: MobileThemeAppearance) => {
+  const variables = getMobileThemeVariables(DEFAULT_MOBILE_THEME_ID, appearance);
   const colors = clerkColorsFor(appearance);
+  const isDark = appearance === "dark";
   return {
     "--color-clerk-page": colors.background.toLowerCase(),
+    "--color-clerk-card": variables["--color-grouped-card"].toLowerCase(),
+    "--color-clerk-card-elevated": isDark ? "#232426" : "#ffffff",
     "--color-clerk-foreground": colors.foreground.toLowerCase(),
     "--color-clerk-foreground-muted": colors.mutedForeground.toLowerCase(),
-    "--color-clerk-border": colors.border,
+    "--color-clerk-border": colors.border.toLowerCase(),
     "--color-clerk-danger": colors.danger.toLowerCase(),
+    "--color-clerk-success": colors.success.toLowerCase(),
+    "--color-clerk-success-surface": isDark
+      ? "rgba(52, 211, 153, 0.14)"
+      : "rgba(5, 150, 105, 0.12)",
   };
 };
 
@@ -264,7 +272,7 @@ export const getGeneratedUniwindThemeOutputs = (): ReadonlyArray<
   [GENERATED_DEFAULT_VARIABLES_PATH, renderDefaultThemeVariablesJSON()],
   [
     GENERATED_CLERK_THEME_PATH,
-    `${JSON.stringify({ colors: clerkColorsFor("light"), darkColors: clerkColorsFor("dark"), design: { borderRadius: 18 } }, null, 2)}\n`,
+    `${JSON.stringify({ colors: clerkColorsFor("light"), darkColors: clerkColorsFor("dark"), design: { borderRadius: 12 } }, null, 2)}\n`,
   ],
 ];
 

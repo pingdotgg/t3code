@@ -1,6 +1,4 @@
-import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import { msg, T, useGT, useMessages } from "gt-react-native";
-import { findErrorTraceId } from "@t3tools/client-runtime/errors";
+import { errorDisplayMessage, findErrorTraceId } from "@t3tools/client-runtime/errors";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -8,14 +6,16 @@ import {
 import type { MenuAction } from "@react-native-menu/menu";
 import type { EnvironmentId } from "@t3tools/contracts";
 import type { RelayClientEnvironmentRecord } from "@t3tools/contracts/relay";
+import { msg, T, useGT, useMessages } from "gt-react-native";
 import { type ReactNode, useRef, useState } from "react";
-import { Pressable, ScrollView, Text, View } from "react-native";
-import { RefreshControl } from "../../components/ui/RefreshControl";
+import { Pressable, ScrollView, View } from "react-native";
 
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { SymbolView } from "../../components/ui/AppSymbol";
+import { AppText as Text } from "../../components/ui/AppText";
 import * as Dialog from "../../components/ui/Dialog";
 import { Menu } from "../../components/ui/Menu";
+import { RefreshControl } from "../../components/ui/RefreshControl";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { m, type MessageResolver } from "../../i18n/messages";
 import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
@@ -58,11 +58,13 @@ function confirmDeregister(environment: RelayClientEnvironmentRecord, onConfirm:
   });
 }
 
-export function T3ConnectProfilePage() {
+export function T3ConnectServersSection(props: {
+  readonly environmentsState: ReturnType<typeof useManagedRelayEnvironments>;
+}) {
   const gt = useGT();
-  const m = useMessages();
+  const resolveMessage = useMessages();
   const locale = useFormattingLocale();
-  const environmentsState = useManagedRelayEnvironments();
+  const { environmentsState } = props;
   const deregisterEnvironment = useAtomCommand(deregisterManagedRelayEnvironmentCommand, {
     reportFailure: false,
   });
@@ -106,7 +108,7 @@ export function T3ConnectProfilePage() {
     const cause = squashAtomCommandFailure(result);
     const message =
       cause instanceof Error
-        ? (errorDisplayMessage(cause, m) ?? cause.message)
+        ? (errorDisplayMessage(cause, resolveMessage) ?? cause.message)
         : gt`Could not deregister the server.`;
     const traceId = findErrorTraceId(cause);
     console.error("[t3-connect] Could not deregister environment", {
@@ -155,9 +157,118 @@ Trace ID: ${{ traceId }}`
   ] satisfies MenuAction[];
 
   return (
+    <View collapsable={false} className="gap-2">
+      <View className="flex-row items-center justify-between gap-3">
+        <Text textRole="footnote" className="font-t3-medium text-foreground-muted">
+          {gt`Registered servers`}
+        </Text>
+        {environments.length > 0 ? (
+          <Text textRole="footnote" className="font-t3-medium text-foreground-muted">
+            {String(environments.length)}
+          </Text>
+        ) : null}
+      </View>
+
+      {environmentsState.error ? (
+        <View collapsable={false} className="gap-2 py-2">
+          <Text className="text-base font-t3-medium text-foreground">
+            {gt`Could not load ${{ product: "T3 Connect" }} environments`}
+          </Text>
+          <Text className="text-sm leading-normal text-foreground-muted">
+            {environmentsState.error}
+          </Text>
+          {errorTraceId ? (
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => {
+                copyTextWithHaptic(errorTraceId, { target: "connection-trace-id" });
+              }}
+              className="self-start py-1 active:opacity-60"
+            >
+              <Text className="text-sm font-t3-medium text-primary-text">{gt`Copy trace ID`}</Text>
+            </Pressable>
+          ) : null}
+        </View>
+      ) : isInitialLoad ? (
+        <View className="flex-row items-center gap-2.5 py-3">
+          <AppActivityIndicator colorClassName="accent-foreground-muted" size="small" />
+          <Text className="text-sm text-foreground-muted">
+            <T>Loading environments</T>
+          </Text>
+        </View>
+      ) : environments.length > 0 ? (
+        <View collapsable={false}>
+          {environments.map((environment, index) => {
+            const isTunnel = environment.endpoint.providerKind === "cloudflare_tunnel";
+            return (
+              <ServerRow
+                key={environment.environmentId}
+                title={environment.label}
+                subtitle={linkedAtLabel(environment.linkedAt, locale, resolveMessage)}
+                statusLabel={endpointLabel(environment, resolveMessage)}
+                statusTone={isTunnel ? "success" : "muted"}
+                isLast={index === environments.length - 1}
+                accessory={
+                  deregisteringEnvironmentId === environment.environmentId ? (
+                    <View className="size-11 items-center justify-center">
+                      <AppActivityIndicator colorClassName="accent-foreground-muted" size="small" />
+                    </View>
+                  ) : (
+                    <View pointerEvents={deregisteringEnvironmentId === null ? "auto" : "none"}>
+                      <Menu
+                        actions={environmentMenuActions}
+                        isAnchoredToRight
+                        onPressAction={() =>
+                          confirmDeregister(environment, () => void handleDeregister(environment))
+                        }
+                      >
+                        <Pressable
+                          accessibilityLabel={gt`Actions for ${{ environment: environment.label }}`}
+                          accessibilityRole="button"
+                          disabled={deregisteringEnvironmentId !== null}
+                          className="size-11 items-center justify-center active:opacity-60 disabled:opacity-50"
+                        >
+                          <View className="rotate-90">
+                            <SymbolView
+                              name="ellipsis"
+                              size={18}
+                              tintColorClassName="accent-foreground-muted"
+                              type="monochrome"
+                            />
+                          </View>
+                        </Pressable>
+                      </Menu>
+                    </View>
+                  )
+                }
+              />
+            );
+          })}
+        </View>
+      ) : (
+        <View collapsable={false} className="gap-1 py-2">
+          <Text className="text-base font-t3-medium text-foreground">
+            {gt`No servers registered`}
+          </Text>
+          <Text className="text-sm leading-normal text-foreground-muted">
+            {gt`Link a server from its local Settings to reach it through ${{ product: "T3 Connect" }}.`}
+          </Text>
+        </View>
+      )}
+
+      <Text textRole="footnote" className="pt-1 text-foreground-muted">
+        {gt`Connections on this device are managed in Settings.`}
+      </Text>
+    </View>
+  );
+}
+
+export function T3ConnectProfilePage() {
+  const environmentsState = useManagedRelayEnvironments();
+  return (
     <ScrollView
-      className="flex-1 bg-clerk-page"
-      contentContainerClassName="pb-8"
+      className="flex-1 bg-sheet"
+      contentContainerClassName="px-5 pt-4 pb-10"
       contentInsetAdjustmentBehavior="automatic"
       refreshControl={
         <RefreshControl
@@ -166,125 +277,46 @@ Trace ID: ${{ traceId }}`
         />
       }
     >
-      <ClerkSectionHeader>{gt`Registered servers`}</ClerkSectionHeader>
-
-      {environmentsState.error ? (
-        <>
-          <ClerkRow
-            title={gt`Could not load ${{ product: "T3 Connect" }} environments`}
-            subtitle={environmentsState.error}
-          />
-          {errorTraceId ? (
-            <ClerkButtonRow
-              label={gt`Copy trace ID`}
-              onPress={() => {
-                copyTextWithHaptic(errorTraceId, { target: "connection-trace-id" });
-              }}
-            />
-          ) : null}
-        </>
-      ) : isInitialLoad ? (
-        <View className="flex-row items-center gap-3 px-6 py-4">
-          <AppActivityIndicator colorClassName={"accent-clerk-foreground-muted"} size="small" />
-          <Text className="text-base text-clerk-foreground-muted">
-            <T>Loading environments</T>
-          </Text>
-        </View>
-      ) : environments.length > 0 ? (
-        environments.map((environment) => (
-          <ClerkRow
-            key={environment.environmentId}
-            title={environment.label}
-            subtitle={`${linkedAtLabel(environment.linkedAt, locale, m)} · ${endpointLabel(environment, m)}`}
-            accessory={
-              deregisteringEnvironmentId === environment.environmentId ? (
-                <AppActivityIndicator
-                  colorClassName={"accent-clerk-foreground-muted"}
-                  size="small"
-                />
-              ) : (
-                <View pointerEvents={deregisteringEnvironmentId === null ? "auto" : "none"}>
-                  <Menu
-                    actions={environmentMenuActions}
-                    isAnchoredToRight
-                    onPressAction={() =>
-                      confirmDeregister(environment, () => void handleDeregister(environment))
-                    }
-                  >
-                    <Pressable
-                      accessibilityLabel={gt`Actions for ${{ environment: environment.label }}`}
-                      accessibilityRole="button"
-                      disabled={deregisteringEnvironmentId !== null}
-                      className="size-[30px] items-center justify-center active:opacity-60 disabled:opacity-50"
-                    >
-                      <View className="rotate-90">
-                        <SymbolView
-                          name="ellipsis"
-                          size={18}
-                          tintColorClassName={"accent-clerk-foreground-muted"}
-                          type="monochrome"
-                        />
-                      </View>
-                    </Pressable>
-                  </Menu>
-                </View>
-              )
-            }
-          />
-        ))
-      ) : (
-        <ClerkRow
-          title={gt`No servers registered`}
-          subtitle={gt`Link a server from its local Settings to reach it through ${{ product: "T3 Connect" }}.`}
-        />
-      )}
-
-      <Text className="px-6 pt-6 text-xs leading-normal text-clerk-foreground-muted">
-        <T>Connections on this device are managed in Settings.</T>
-      </Text>
+      <T3ConnectServersSection environmentsState={environmentsState} />
     </ScrollView>
   );
 }
 
-function ClerkSectionHeader(props: { readonly children: string }) {
-  return (
-    <Text className="min-h-4 border-b border-clerk-border px-6 pt-8 pb-4 text-xs font-medium tracking-[0.3px] text-clerk-foreground-muted uppercase">
-      {props.children}
-    </Text>
-  );
-}
-
-function ClerkRow(props: {
+function ServerRow(props: {
   readonly title: string;
   readonly subtitle: string;
+  readonly statusLabel: string;
+  readonly statusTone: "success" | "muted";
+  readonly isLast: boolean;
   readonly accessory?: ReactNode;
 }) {
   return (
-    <View
-      collapsable={false}
-      className="flex-row items-center gap-3 border-b border-clerk-border px-6 py-4"
-    >
-      <View className="min-w-0 flex-1 gap-0.5">
-        <Text className="min-h-[22px] text-base text-clerk-foreground" numberOfLines={1}>
-          {props.title}
-        </Text>
-        <Text className="min-h-5 text-sm text-clerk-foreground-muted" numberOfLines={2}>
-          {props.subtitle}
-        </Text>
+    <View collapsable={false}>
+      <View collapsable={false} className="flex-row items-center gap-3 py-3">
+        <View className="min-w-0 flex-1 gap-1">
+          <Text className="text-base font-t3-medium text-foreground" numberOfLines={1}>
+            {props.title}
+          </Text>
+          <View className="flex-row flex-wrap items-center gap-1.5">
+            <View
+              className={
+                props.statusTone === "success"
+                  ? "size-1.5 rounded-full bg-adaptive-emerald-600-400"
+                  : "size-1.5 rounded-full bg-foreground-muted"
+              }
+            />
+            <Text className="text-xs text-foreground-muted" numberOfLines={1}>
+              {props.statusLabel}
+            </Text>
+            <Text className="text-xs text-foreground-muted">·</Text>
+            <Text className="text-xs text-foreground-muted" numberOfLines={1}>
+              {props.subtitle}
+            </Text>
+          </View>
+        </View>
+        {props.accessory}
       </View>
-      {props.accessory}
+      {!props.isLast ? <View className="h-px bg-border/60" /> : null}
     </View>
-  );
-}
-
-function ClerkButtonRow(props: { readonly label: string; readonly onPress: () => void }) {
-  return (
-    <Pressable
-      accessibilityRole="button"
-      onPress={props.onPress}
-      className="border-b border-clerk-border px-6 py-4 active:opacity-60"
-    >
-      <Text className="text-base font-semibold text-clerk-foreground">{props.label}</Text>
-    </Pressable>
   );
 }
