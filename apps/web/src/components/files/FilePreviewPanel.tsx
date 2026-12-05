@@ -990,14 +990,13 @@ function EditableFileSurface({
     editor,
     lineAnnotations: nextLineAnnotations,
   }: EditorChangeEvent<"file", FileCommentAnnotationGroup, undefined>) => {
-    // The editor reports one line ending for the whole file, so a reloaded file with mixed line
-    // endings comes back different from the file on disk without the user editing it.
+    // The editor echoes a file reloaded from disk with one line ending for the whole file, so a
+    // mixed-EOL file is not an edit. It applies the reload as an undoable edit; undoing it would
+    // autosave the earlier contents over the file on disk, so the reload starts a new history.
     if (
       editedContents === null &&
       normalizeLineBreaks(file.contents) === normalizeLineBreaks(externalFile.contents)
     ) {
-      // The editor applies a file reloaded from disk as an undoable edit. Undoing it would autosave
-      // the earlier contents over the file on disk, so the reloaded file starts a new history.
       editor.getEditState()?.document?.clearHistory();
       return;
     }
