@@ -743,7 +743,7 @@ function findTableRowLiteralRanges(text: string): ReadonlyArray<readonly [number
   return ranges;
 }
 
-function splitTableCells(line: string): string[] {
+function splitTableCells(line: string, math: boolean): string[] {
   const trimmed = line.replace(/^[ \t]+|(?<![ \t\r])[ \t\r]+$/g, "");
   const cells: string[] = [];
   let cellStart = 0;
@@ -765,7 +765,7 @@ function splitTableCells(line: string): string[] {
     const ch = trimmed[i];
     if (ch === "\\") {
       const next = trimmed[i + 1];
-      if ((next === "(" || next === "[") && !isInLiteralRange(i)) {
+      if (math && (next === "(" || next === "[") && !isInLiteralRange(i)) {
         const closed = matchTableTexMathEnd(trimmed, i, next, mathState);
         if (closed !== -1) {
           i = closed;
@@ -775,7 +775,7 @@ function splitTableCells(line: string): string[] {
       i++;
       continue;
     }
-    if (ch === "$") {
+    if (math && ch === "$") {
       let run = 1;
       while (trimmed[i + run] === "$") run++;
       if (!isInLiteralRange(i)) {
@@ -1408,7 +1408,8 @@ function splitMarkdownBlocks(
             previousIndent - contentColumn <= 3 &&
             (content.includes("|") || content.includes(":")) &&
             TABLE_DELIMITER.test(content) &&
-            splitTableCells(sourceLines[lineIndex - 1]!).length === splitTableCells(content).length;
+            splitTableCells(sourceLines[lineIndex - 1]!, math).length ===
+              splitTableCells(content, math).length;
           const continuesTable: boolean =
             paragraphOpen && staysInContainer && (inTable || startsTable);
           // An underline below a table row or a list item's lazy continuation is just text.
@@ -1709,7 +1710,7 @@ function splitMarkdownBlocks(
       for (let i = start; i < end; i++) {
         if (isBodyLine[i] === 4) {
           flushBlock();
-          const cells = splitTableCells(sourceLines[i]!);
+          const cells = splitTableCells(sourceLines[i]!, math);
           if (i === start || isBodyLine[i - 1] !== 4) tableColumns = cells.length;
           for (const cell of cells.slice(0, tableColumns))
             refs.push(...extractFootnoteRefs(cell, capturedFootnoteKeys, math, true));

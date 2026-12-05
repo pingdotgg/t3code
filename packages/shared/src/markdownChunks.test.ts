@@ -1409,15 +1409,13 @@ describe("chunked Markdown footnotes", () => {
   });
 
   it.each([
-    ["dollar math", "Tickets cost $5[^1]-$10 and $x[^2]+y$."],
-    ["TeX math in a table", "| a | b |\n| --- | --- |\n| \\([^1]\\) | $[^2]$ |"],
-  ])("keeps footnotes inside %s when math rendering is off", (_name, body) => {
+    ["dollar math", "Tickets cost $5[^1]-$10 and $x[^2]+y$.", ["1", "2"]],
+    ["TeX math in a table", "| a | b |\n| --- | --- |\n| \\([^1]\\) | $[^2]$ |", ["1", "2"]],
+    ["a table pipe inside dollars", "| a | b |\n| --- | --- |\n| $x|y|[^2]z$ |\n\nSee[^1].", ["1"]],
+  ])("matches footnotes in %s when math rendering is off", (_name, body, refs) => {
     const filler = "filler paragraph text.\n\n".repeat(10);
     const text = `${filler}${body}\n\n${filler}[^1]: note\n[^2]: other\n`;
-    expect(splitMarkdown(text, 100, { math: false }).footnotes?.chunkRefs.flat()).toEqual([
-      "1",
-      "2",
-    ]);
+    expect(splitMarkdown(text, 100, { math: false }).footnotes?.chunkRefs.flat()).toEqual(refs);
   });
 
   it.each([
