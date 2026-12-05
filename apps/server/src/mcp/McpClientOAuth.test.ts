@@ -34,6 +34,18 @@ const oauthServer = (
     readonly discovery?: "standard" | "oidc-appended" | "challenge";
     /** Metadata past the size T3 reads. */
     readonly oversizedMetadata?: boolean;
+    /** What registration answers besides the client ID. */
+    readonly registration?: {
+      readonly clientSecret: string;
+      readonly tokenEndpointAuthMethod: string;
+    };
+    readonly tokenEndpointAuthMethods?: ReadonlyArray<string>;
+    /** `scope` in the challenge to an unauthenticated request. */
+    readonly challengeScope?: string;
+    /** `code_challenge_methods_supported`; S256 when unset. */
+    readonly codeChallengeMethods?: ReadonlyArray<string>;
+    /** The host's root resource document names another resource; the challenge names this one. */
+    readonly sharedHost?: boolean;
   } = {},
 ) =>
   Effect.acquireRelease(
@@ -67,13 +79,21 @@ const oauthServer = (
                 resource: `${base}/mcp`,
                 authorization_servers: [options.authorizationServer ?? issuer],
               };
-              if (path.startsWith("/.well-known/oauth-protected-resource")) {
-                return discovery === "challenge" ? json(404, {}) : json(200, resourceDocument);
+              if (options.sharedHost && path === "/.well-known/oauth-protected-resource") {
+                return json(200, { ...resourceDocument, resource: `${base}/other` });
               }
-              if (discovery === "challenge" && path === "/prm") return json(200, resourceDocument);
-              if (discovery === "challenge" && path === "/mcp" && request.method === "GET") {
+              if (path.startsWith("/.well-known/oauth-protected-resource")) {
+                return discovery === "challenge" || options.sharedHost
+                  ? json(404, {})
+                  : json(200, resourceDocument);
+              }
+              const challenging = discovery === "challenge" || options.sharedHost === true;
+              if (challenging && path === "/prm") return json(200, resourceDocument);
+              if (challenging && path === "/mcp" && request.method === "GET") {
+                const scope =
+                  options.challengeScope === undefined ? "" : `, scope="${options.challengeScope}"`;
                 response.writeHead(401, {
-                  "www-authenticate": `Bearer resource_metadata="${base}/prm"`,
+                  "www-authenticate": `Bearer resource_metadata="${base}/prm"${scope}`,
                 });
                 return response.end();
               }
@@ -91,12 +111,25 @@ const oauthServer = (
                   authorization_endpoint: `${base}/authorize`,
                   token_endpoint: `${options.tokenEndpointBase ?? base}/token`,
                   registration_endpoint: `${options.tokenEndpointBase ?? base}/register`,
+                  code_challenge_methods_supported: options.codeChallengeMethods ?? ["S256"],
                   ...(options.basicOnly
                     ? { token_endpoint_auth_methods_supported: ["client_secret_basic"] }
-                    : {}),
+                    : options.tokenEndpointAuthMethods
+                      ? { token_endpoint_auth_methods_supported: options.tokenEndpointAuthMethods }
+                      : {}),
                 });
               }
-              if (path === "/register") return json(201, { client_id: "registered" });
+              if (path === "/register") {
+                return json(201, {
+                  client_id: "registered",
+                  ...(options.registration === undefined
+                    ? {}
+                    : {
+                        client_secret: options.registration.clientSecret,
+                        token_endpoint_auth_method: options.registration.tokenEndpointAuthMethod,
+                      }),
+                });
+              }
               if (path === "/token") {
                 const form = new URLSearchParams(body);
                 grants.push(form.get("grant_type") ?? "");
@@ -445,5 +478,66 @@ it.effect("authenticates a confidential client with Basic when the server lists 
     assert.deepStrictEqual(mock.tokenRequests, [
       { grant: "authorization_code", basic: true, secretInBody: false },
     ]);
+  }).pipe(Effect.scoped, Effect.provide(layer)),
+);
+
+it.effect(
+  "authenticates with the method registration returned, not the one discovery prefers",
+  () =>
+    Effect.gen(function* () {
+      const mock = yield* oauthServer({
+        registration: { clientSecret: "issued", tokenEndpointAuthMethod: "client_secret_basic" },
+        tokenEndpointAuthMethods: ["client_secret_basic", "client_secret_post"],
+      });
+      const server: ResolvedMcpServer = {
+        name: "registered-basic",
+        transport: { type: "http", url: mock.url, headers: [] },
+      };
+      const oauth = yield* signedIn(server);
+      assert.strictEqual(yield* oauth.accessToken(server), "second");
+      assert.deepStrictEqual(mock.tokenRequests, [
+        { grant: "authorization_code", basic: true, secretInBody: false },
+        { grant: "refresh_token", basic: true, secretInBody: false },
+      ]);
+    }).pipe(Effect.scoped, Effect.provide(layer)),
+);
+
+it.effect("asks for the scopes the server's challenge names", () =>
+  Effect.gen(function* () {
+    const mock = yield* oauthServer({ discovery: "challenge", challengeScope: "logs:read" });
+    const oauth = yield* McpClientOAuth.McpClientOAuth;
+    const server: ResolvedMcpServer = {
+      name: "challenge-scope",
+      transport: { type: "http", url: mock.url, headers: [] },
+    };
+    const { authorizationUrl } = yield* oauth.start(server);
+    assert.strictEqual(new URL(authorizationUrl).searchParams.get("scope"), "logs:read");
+  }).pipe(Effect.scoped, Effect.provide(layer)),
+);
+
+it.effect("refuses an authorization server that doesn't support PKCE S256", () =>
+  Effect.gen(function* () {
+    for (const codeChallengeMethods of [[], ["plain"]]) {
+      const mock = yield* oauthServer({ codeChallengeMethods });
+      const oauth = yield* McpClientOAuth.McpClientOAuth;
+      const server: ResolvedMcpServer = {
+        name: `pkce-${codeChallengeMethods.join(",")}`,
+        transport: { type: "http", url: mock.url, headers: [] },
+      };
+      const failure = yield* Effect.flip(oauth.start(server));
+      assert.include(failure.detail, "doesn't offer an OAuth sign-in");
+    }
+  }).pipe(Effect.scoped, Effect.provide(layer)),
+);
+
+it.effect("follows the challenge when the host's root metadata names another endpoint", () =>
+  Effect.gen(function* () {
+    const mock = yield* oauthServer({ sharedHost: true });
+    const oauth = yield* McpClientOAuth.McpClientOAuth;
+    const server: ResolvedMcpServer = {
+      name: "shared-host",
+      transport: { type: "http", url: mock.url, headers: [] },
+    };
+    assert.strictEqual(yield* oauth.status(server), "signedOut");
   }).pipe(Effect.scoped, Effect.provide(layer)),
 );
