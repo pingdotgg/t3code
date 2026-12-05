@@ -4489,6 +4489,33 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       }),
     );
 
+    it.effect("reviews only the untracked file inside a sparse-index cone", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        yield* initRepoWithCommit(cwd);
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        yield* writeTextFile(cwd, "included/tracked.ts", "inside\n");
+        yield* writeTextFile(cwd, "excluded/tracked.ts", "outside\n");
+        yield* git(cwd, ["add", "."]);
+        yield* git(cwd, ["commit", "-m", "add sparse directories"]);
+        yield* git(cwd, ["sparse-checkout", "set", "--cone", "--sparse-index", "included"]);
+        yield* writeTextFile(cwd, "included/new.ts", "inside the cone\n");
+
+        const preview = yield* driver.getReviewDiffPreview({ cwd, ignoreWhitespace: false });
+
+        const source = preview.sources.find((candidate) => candidate.kind === "working-tree")!;
+        assert.deepStrictEqual(source.files, [
+          {
+            path: "included/new.ts",
+            previousPath: null,
+            changeType: "new",
+            additions: 1,
+            deletions: 0,
+          },
+        ]);
+      }),
+    );
+
     it.effect("detects an unstaged rename with edits without mutating a split index", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();
@@ -7090,6 +7117,55 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           yield* driver.resolveWorktreeBaseRemote({ cwd, refName: "feature/a\u00a0b" }),
           { remoteName: "origin", branchName: "feature/a\u00a0b" },
         );
+      }),
+    );
+
+    it.effect("follows a remote that changed its default branch to one that still exists", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        const remote = yield* makeTmpDir("git-vcs-driver-origin-");
+        yield* initRepoWithCommit(cwd);
+        yield* git(remote, ["init", "--bare"]);
+        yield* git(cwd, ["branch", "-M", "main"]);
+        yield* git(cwd, ["remote", "add", "origin", remote]);
+        yield* git(cwd, ["push", "origin", "main", "main:develop"]);
+        yield* git(cwd, ["remote", "set-head", "origin", "main"]);
+        yield* git(remote, ["--git-dir=.", "symbolic-ref", "HEAD", "refs/heads/develop"]);
+        yield* git(cwd, ["fetch", "origin"]);
+
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        assert.equal(yield* driver.resolveDefaultBranchName(cwd, "origin"), "main");
+
+        yield* driver.fetchRemote({ cwd, remoteName: "origin" });
+
+        assert.equal(yield* driver.resolveDefaultBranchName(cwd, "origin"), "develop");
+      }),
+    );
+
+    it.effect("background status fetch moves the default in listed refs", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        const remote = yield* makeTmpDir("git-vcs-driver-origin-");
+        yield* initRepoWithCommit(cwd);
+        yield* git(remote, ["init", "--bare"]);
+        yield* git(cwd, ["branch", "-M", "main"]);
+        yield* git(cwd, ["remote", "add", "origin", remote]);
+        yield* git(cwd, ["push", "origin", "main", "main:develop", "main:feature"]);
+        yield* git(cwd, ["remote", "set-head", "origin", "main"]);
+        yield* git(cwd, ["checkout", "-b", "feature", "--track", "origin/feature"]);
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        const isDefault = (refs: ReadonlyArray<VcsRef>, name: string) =>
+          refs.find((ref) => ref.name === name)?.isDefault;
+        assert.isTrue(isDefault((yield* driver.listRefs({ cwd })).refs, "main"));
+
+        yield* git(remote, ["--git-dir=.", "symbolic-ref", "HEAD", "refs/heads/develop"]);
+        yield* driver
+          .statusDetailsRemote(cwd)
+          .pipe(Effect.provideService(GitVcsDriver.AwaitStatusFetch, true));
+
+        const refs = (yield* driver.listRefs({ cwd })).refs;
+        assert.isFalse(isDefault(refs, "main"));
+        assert.isTrue(isDefault(refs, "origin/develop"));
       }),
     );
 

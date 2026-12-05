@@ -138,6 +138,13 @@ const INTERPRETERS: Record<string, Interpreter> = {
       "--experimental-loader",
       "--title",
       "--inspect-port",
+      "--dns-result-order",
+      "--heapsnapshot-signal",
+      "--icu-data-dir",
+      "--test-name-pattern",
+      "--test-reporter",
+      "--trace-event-file-pattern",
+      "--v8-pool-size",
       "--disable-warning",
       "--unhandled-rejections",
       "--redirect-warnings",
@@ -238,7 +245,7 @@ function isJxa(args: ReadonlyArray<Word>): boolean {
 }
 
 const PROGRAM_WRAPPERS: Record<string, ReadonlySet<string>> = {
-  env: new Set(["-u", "--unset", "-C", "--chdir"]),
+  env: new Set(["-a", "--argv0", "-u", "--unset", "-C", "--chdir"]),
   sudo: new Set([
     "-u",
     "--user",
@@ -392,7 +399,7 @@ function programIndex(words: ReadonlyArray<Word>): number {
           isOption &&
           (valueOptions.has(value) ||
             (isTimeout && /^-[fpv]*[ks]$/u.test(value)) ||
-            (name === "env" && /^-[i0v]+[uC]$/u.test(value)) ||
+            (name === "env" && /^-[i0v]+[auC]$/u.test(value)) ||
             (name === "sudo" && /^-[ABEHKNPSVbiklnsv]+[ugCDprtTR]$/u.test(value)));
         index += takesValue ? 2 : 1;
       } else {

@@ -959,6 +959,7 @@ describe("chunked Markdown footnotes", () => {
     { firstLabel: "ς", secondLabel: "Σ", definitionLabel: "σ" },
     { firstLabel: "ß", secondLabel: "ẞ", definitionLabel: "ss" },
     { firstLabel: "ı", secondLabel: "I", definitionLabel: "i" },
+    { firstLabel: "a\u00a0b", secondLabel: "a\u00a0b", definitionLabel: "a\u00a0b" },
   ])(
     "matches footnote citations $firstLabel and $secondLabel to $definitionLabel across chunks",
     ({ firstLabel, secondLabel, definitionLabel }) => {

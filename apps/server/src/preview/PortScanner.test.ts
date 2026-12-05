@@ -16,6 +16,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as PlatformError from "effect/PlatformError";
 import * as Scope from "effect/Scope";
 import * as TestClock from "effect/testing/TestClock";
@@ -191,6 +192,35 @@ effectIt.effect("preserves explicit loopback hosts and bounds wildcard rewrites"
     expect(requests).toEqual([ipv4Url, ipv6Url]);
   }).pipe(Effect.provide(layer));
 });
+
+effectIt.effect("polls outside the trace that built the scanner", () =>
+  Effect.gen(function* () {
+    const owner = yield* Effect.makeSpan("owner");
+    const pollTraceIds: Array<string | undefined> = [];
+    const run: ProcessRunner.ProcessRunner["Service"]["run"] = () =>
+      Effect.option(Effect.currentSpan).pipe(
+        Effect.map((span) => {
+          pollTraceIds.push(Option.getOrUndefined(span)?.traceId);
+          return processOutput(`p1234\ncnode\nn*:${LSOF_TEST_PORT}\n`);
+        }),
+      );
+    const fetchFn = (() =>
+      Promise.resolve(new Response("not found", { status: 404 }))) as typeof globalThis.fetch;
+
+    yield* Effect.gen(function* () {
+      const scanner = yield* ownedScanner();
+      yield* scanner.retain;
+      pollTraceIds.length = 0;
+      yield* TestClock.adjust(Duration.seconds(6));
+
+      expect(pollTraceIds.length).toBeGreaterThan(0);
+      expect(pollTraceIds).not.toContain(owner.traceId);
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(layerProbeFailure(run, fetchFn).pipe(Layer.withParentSpan(owner))),
+    );
+  }),
+);
 
 effectIt.effect("projects configured paths independently for simultaneous subscribers", () => {
   const docsUrl = `http://localhost:${LSOF_TEST_PORT}/docs`;

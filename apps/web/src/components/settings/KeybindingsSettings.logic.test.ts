@@ -9,6 +9,7 @@ import {
 import { mFallback, type Msg } from "gt-react";
 
 import type { MessageResolver } from "../../i18n/messages";
+import { trackKeyboardLayout } from "../../keyboardLayout";
 import { resolveShortcutCommand } from "../../keybindings";
 
 import {
@@ -419,6 +420,32 @@ describe("KeybindingsSettings.logic", () => {
           { platform: "Linux x86_64" },
         ),
       ).toBe("chat.new");
+    }
+  });
+
+  it("records a letter key that types a symbol apart from the symbol's own key", async () => {
+    const layoutMap = Promise.resolve(
+      new Map([
+        ["KeyH", "."],
+        ["Period", "."],
+        ["KeyW", ","],
+        ["Comma", "w"],
+      ]),
+    );
+    const stop = trackKeyboardLayout({ getLayoutMap: () => layoutMap });
+    await layoutMap;
+    const record = (key: string, code: string) =>
+      keybindingFromKeyboardEvent(
+        { key, code, metaKey: false, ctrlKey: true, altKey: false, shiftKey: false },
+        "Linux x86_64",
+        { layoutCharacter: true },
+      );
+    try {
+      expect(record(".", "KeyH")).toBe("mod+h");
+      expect(record(".", "Period")).toBe("mod+.");
+      expect(record(",", "KeyW")).toBe("mod+,");
+    } finally {
+      stop();
     }
   });
 
