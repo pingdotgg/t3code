@@ -90,10 +90,15 @@ function computeGroups<P extends ProjectItem, T extends ThreadItem>(
       ...member,
       repositoryIdentity: member.repositoryIdentity ?? null,
     });
+    // An archived checkout leads the group only when every member is archived.
+    const open = members.filter((member) => member.archived !== true);
+    const candidates = open.length > 0 ? open : members;
     const representative =
       selectGroupDefaultProject(
-        members.filter((member) => member.environmentId === primaryEnvironmentId).map(asGroupable),
-      ) ?? selectGroupDefaultProject(members.map(asGroupable))!;
+        candidates
+          .filter((member) => member.environmentId === primaryEnvironmentId)
+          .map(asGroupable),
+      ) ?? selectGroupDefaultProject(candidates.map(asGroupable))!;
     const representativeRef = projectRefOf(representative);
     for (const member of members) representativeOf.set(keyOf(member), representativeRef);
     membersOf.set(projectKey(representativeRef), members.map(projectRefOf));
