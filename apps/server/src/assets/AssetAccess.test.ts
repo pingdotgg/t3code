@@ -19,6 +19,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
@@ -198,6 +199,51 @@ describe("AssetAccess", () => {
       }).pipe(Effect.flip);
       expect(oversized._tag).toBe("AssetWorkspaceAssetNotFoundError");
     }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect(
+    "pins the current wallpaper to one local image and rejects remote and non-image settings",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-wallpaper-" });
+        const file = path.join(root, "Blue sky.png");
+        const uri = (yield* path.toFileUrl(file)).href;
+        const wallpaper = (setting: string) =>
+          issueAssetUrl({ resource: { _tag: "desktop-wallpaper" } }).pipe(
+            Effect.provideService(HostProcess.Platform, "darwin"),
+            Effect.provide(
+              Layer.mock(ChildProcessSpawner.ChildProcessSpawner)({
+                string: () => Effect.succeed(setting),
+              }),
+            ),
+          );
+
+        for (const remote of [
+          "file://other-machine/share/image.png",
+          "https://example.org/image.png",
+        ]) {
+          expect((yield* wallpaper(remote).pipe(Effect.flip))._tag).toBe(
+            "AssetWorkspaceAssetNotFoundError",
+          );
+        }
+        yield* fs.writeFileString(file, "<html>not an image</html>");
+        expect((yield* wallpaper(uri).pipe(Effect.flip))._tag).toBe(
+          "AssetPreviewTypeValidationError",
+        );
+        yield* fs.writeFile(file, screenshotPng);
+        const result = yield* wallpaper(uri);
+        const suffix = result.relativeUrl.slice(`${ASSET_ROUTE_PREFIX}/`.length);
+        const token = suffix.slice(0, suffix.indexOf("/"));
+        expect(yield* resolveAsset(token, "Blue%20sky.png")).toMatchObject({
+          kind: "file",
+          path: yield* fs.realPath(file),
+        });
+        expect(yield* resolveAsset(token, "other.png")).toBeNull();
+        yield* TestClock.adjust("61 seconds");
+        expect(yield* resolveAsset(token, "Blue%20sky.png")).toBeNull();
+      }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 
   it.effect("serves the background image published beside an environment theme", () =>
