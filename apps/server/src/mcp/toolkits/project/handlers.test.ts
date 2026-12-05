@@ -407,6 +407,49 @@ it.effect("a client launches at its ceiling with the project's default model", (
   }),
 );
 
+it.effect("a launch retried with its clientRequestId replays the same launch", () =>
+  Effect.gen(function* () {
+    const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
+    const { projectId, dependencies } = clientLaunchHarness({
+      runtimeModeCeiling: "full-access",
+      launched,
+    });
+    const toolkit = yield* ProjectToolkit.pipe(
+      Effect.provide(
+        McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(Layer.provide(dependencies)),
+      ),
+    );
+    const launchThreadId = (clientRequestId?: string) =>
+      toolkit
+        .handle("t3_thread_launch", {
+          title: "Fix",
+          projectId,
+          message: "Fix the bug",
+          ...(clientRequestId === undefined ? {} : { clientRequestId }),
+        })
+        .pipe(
+          Stream.unwrap,
+          Stream.runCollect,
+          Effect.provide(dependencies),
+          Effect.map((result) => {
+            const launchResult = result.at(-1)?.result;
+            return launchResult !== undefined && "threadId" in launchResult
+              ? launchResult.threadId
+              : undefined;
+          }),
+        );
+
+    const [first, retried] = yield* Effect.all([launchThreadId("fix-1"), launchThreadId("fix-1")], {
+      concurrency: "unbounded",
+    });
+    expect(retried).toBe(first);
+    expect(launched[1]?.commandId).toBe(launched[0]?.commandId);
+    expect(launched[1]?.initialMessage?.messageId).toBe(launched[0]?.initialMessage?.messageId);
+    expect(yield* launchThreadId("fix-2")).not.toBe(first);
+    expect(yield* launchThreadId()).not.toBe(yield* launchThreadId());
+  }),
+);
+
 it.effect("a launch binds only an existing checkout that is one of the project's worktrees", () =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
