@@ -1088,6 +1088,13 @@ describe("PullRequestSyncReactor", () => {
       linked: [125],
     },
     {
+      name: "a create after a here-string writes its body file",
+      input:
+        'base64 --decode <<<VXBkYXRlCg== > /tmp/body.md\ngh pr create --repo owner/another-repository --head feature --title "Update" --body-file /tmp/body.md',
+      output: "https://github.com/owner/another-repository/pull/124",
+      linked: [124],
+    },
+    {
       name: "a read with no create",
       input: "gh pr view 124 --json url --jq .url",
       output: "https://github.com/owner/repository/pull/124",
@@ -1123,8 +1130,12 @@ describe("PullRequestSyncReactor", () => {
         const links = yield* linksFrom(fixture, reactor, [commandRan(child, input, output)]);
 
         assert.deepStrictEqual(
-          links.map((command) => [command.threadId, command.number, command.source]),
-          linked.map((number) => [child, number, "created"]),
+          links.map((command) => command.number),
+          linked,
+        );
+        assert.deepStrictEqual(
+          links.map((command) => [command.threadId, command.source]),
+          linked.map(() => [child, "created"]),
         );
       }).pipe(Effect.provide(fixture.layer));
     }),
