@@ -16,6 +16,7 @@ import {
 } from "./markdownText";
 import {
   codexDirectiveSources,
+  escapeAsterisksOutsideMath,
   markdownReferenceDefinitions,
   markdownTree,
   wordsHast,
@@ -465,6 +466,16 @@ describe("wordsHast", () => {
         extensions: { preview: { ...preview, maxLength: 120 } },
       }),
     ).toBe("Checked the cache first and it was stale.");
+    const plain = "Compare **/*.ts, packages/**/src/**/*.ts, and dist/**.";
+    expect(
+      wordsHtml(escapeAsterisksOutsideMath(plain), {
+        ...options,
+        extensions: { preview: { ...preview, maxLength: 120 } },
+      }),
+    ).toBe(plain);
+    expect(wordsHtml(escapeAsterisksOutsideMath("**x** $a*b$"), options)).toMatch(
+      /^\*\*x\*\* <span[^>]* data-markdown-math="inline"[^>]*><svg [^>]*aria-label="a\*b"/,
+    );
   });
 
   it("makes a saved file's Markdown inert", () => {

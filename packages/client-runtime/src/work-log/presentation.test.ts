@@ -54,7 +54,10 @@ describe("liveThoughtLine", () => {
       "Use **bold**, ***both***, 这是**重点**内容, **Read**/**Write**, and 2**3.",
       "Use bold, both, 这是重点内容, Read/Write, and 2**3.",
     ],
-    ["**Inspecting the repo\nCheck packages/**", "Inspecting the repo Check packages/**"],
+    ["**Inspecting the repo\n\nCheck packages/**", "Inspecting the repo Check packages/**"],
+    ["Use **API**s and run **npm test**(ci) now.", "Use APIs and run npm test(ci) now."],
+    ["Use **multiple\nlines** now.", "Use multiple lines now."],
+    ["Look at **`src/**/*.ts`** files.", "Look at src/**/*.ts files."],
   ])("strips bold markers without removing literal double asterisks: %j", (thought, expected) => {
     expect(liveThoughtLine(thought)).toBe(expected);
   });

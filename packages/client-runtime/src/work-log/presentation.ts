@@ -971,19 +971,24 @@ export function toolGroupSummaryKind(
 
 function stripBoldMarkers(text: string): string {
   if (!text.includes("**")) return text;
-  return text.replace(/[^\n]+/g, (line) => {
-    let open = false;
-    return line.replace(/(?<!\*)\*{2,3}(?!\*)/g, (run, i: number) => {
-      const prev = line[i - 1] ?? "";
-      const next = line[i + run.length] ?? "";
-      const closes = open && /\S/.test(prev) && !/[A-Za-z0-9(]/.test(next);
-      const nextOk = /[/\\]/.test(prev) ? /[\p{L}\p{N}]/u.test(next) : !/[\s/\\]/.test(next);
-      const opens = !closes && !/[A-Za-z0-9)\]]/.test(prev) && nextOk;
-      if (!closes && !opens) return run;
-      open = opens;
-      return run.slice(2);
-    });
-  });
+  // Bold can span a soft line break but not a blank line.
+  return text
+    .split(/(\n[ \t]*\n)/)
+    .map((paragraph) => {
+      let open = false;
+      return paragraph.replace(/(?<!\*)\*{2,3}(?!\*)/g, (run, i: number) => {
+        const prev = paragraph[i - 1] ?? "";
+        const next = paragraph[i + run.length] ?? "";
+        if (/[/\\]/.test(prev) && /[/\\]/.test(next)) return run;
+        const closes = open && /\S/.test(prev);
+        const nextOk = /[/\\]/.test(prev) ? /[\p{L}\p{N}]/u.test(next) : !/[\s/\\]/.test(next);
+        const opens = !closes && !/[A-Za-z0-9)\]]/.test(prev) && nextOk;
+        if (!closes && !opens) return run;
+        open = opens;
+        return run.slice(2);
+      });
+    })
+    .join("");
 }
 
 export function liveThoughtLine(markdown: string): string {
