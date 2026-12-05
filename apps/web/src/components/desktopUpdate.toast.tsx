@@ -30,7 +30,7 @@ function ReleaseNotesLink({
 }) {
   return (
     <button
-      className="ml-2 inline cursor-pointer text-muted-foreground underline decoration-dotted underline-offset-4 transition-colors hover:text-foreground"
+      className="inline cursor-pointer text-muted-foreground underline decoration-dotted underline-offset-4 transition-colors hover:text-foreground"
       onClick={() => {
         void openDesktopUpdateReleaseNotes(shell, releaseUrl);
       }}
@@ -57,7 +57,12 @@ export function showDesktopUpdateDownloadedToast(
     description: (
       <>
         <T>Restart the app from the update button to install it.</T>
-        {releaseUrl ? <ReleaseNotesLink releaseUrl={releaseUrl} shell={shell} /> : null}
+        {releaseUrl ? (
+          <>
+            {" "}
+            <ReleaseNotesLink releaseUrl={releaseUrl} shell={shell} />
+          </>
+        ) : null}
       </>
     ),
   });
