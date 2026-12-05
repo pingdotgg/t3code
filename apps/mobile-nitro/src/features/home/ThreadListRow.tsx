@@ -32,6 +32,7 @@ import {
   type ThreadListThreadRow,
   type ThreadListVariant,
 } from "@t3tools/client-runtime/state/thread-list";
+import { presentWaitingRowStatus } from "@t3tools/client-runtime/state/thread-execution";
 import {
   listedThreadGroups,
   type ThreadGroupRow,
@@ -469,6 +470,13 @@ type StatusEntry = {
   readonly color: (theme: Theme) => string;
 };
 
+const WAITING_STATUS_ICON_BY_KIND = {
+  background_task: "clock",
+  command: "terminal",
+  monitor: "eye",
+  subagent: "circle.dashed.inset.filled",
+} as const;
+
 const CONNECTION_STATUS = { icon: "wifi.slash", color: (theme: Theme) => theme.muted };
 
 const STATUS_BY_STATUS: Partial<Record<ThreadListStatus, StatusEntry>> = {
@@ -550,6 +558,11 @@ function preloadRowIcons(theme: Theme, tone: ThreadRowTone) {
       size: 13,
       color: tone.status ?? entry.color(theme),
     })),
+    ...Object.values(WAITING_STATUS_ICON_BY_KIND).map((name) => ({
+      name,
+      size: 13,
+      color: tone.status ?? theme.muted,
+    })),
     { name: "alarm.fill", size: 13, color: tone.status ?? theme.working },
     { name: "alarm", size: 12, color: tone.status === null ? theme.working : tone.muted },
     { name: "exclamationmark.triangle", size: 11, color: attention },
@@ -574,12 +587,15 @@ type StatusThread = Parameters<typeof resolveThreadListRowStatus>[0] &
 /** What a card shows of its thread's state; the list row and the Thread rows preview share it. */
 function threadCardStatus(
   thread: StatusThread,
+  m: MessageResolver,
   wokeAt: string | null,
   { selected, syncing = false, multiSelected }: CardContext,
 ) {
   const status = resolveThreadListRowStatus(thread);
   const isUnread = status === "ready" && threadHasUnseenCompletion(thread);
   const showsWoke = status === "ready" && wokeAt !== null;
+  const waitingStatus =
+    status === "waiting" ? presentWaitingRowStatus(thread.pendingBackgroundTasks ?? [], m) : null;
   const busy = status === "preparing" || status === "working" || status === "waiting";
   const recede = shouldRecedeThreadListRow({
     status,
@@ -591,6 +607,8 @@ function threadCardStatus(
   return {
     status,
     showsWoke,
+    waitingStatus,
+    waitingIcon: waitingStatus ? WAITING_STATUS_ICON_BY_KIND[waitingStatus.kind] : null,
     entry:
       status === "working" && thread.goal?.status === "active"
         ? GOAL_STATUS
@@ -830,7 +848,7 @@ function threadCardError(
  */
 export function threadCardLines(props: ThreadCardProps, theme: Theme, m: MessageResolver) {
   const { thread, context, live } = props;
-  const card = threadCardStatus(thread, props.wokeAt, context);
+  const card = threadCardStatus(thread, m, props.wokeAt, context);
   const pr = threadPrBadge(thread);
   const outline = props.outline;
   const provider = threadCardProvider(thread, context);
@@ -881,6 +899,7 @@ export function threadCardLines(props: ThreadCardProps, theme: Theme, m: Message
         environmentMachine: context.machine,
         agents: provider && outline ? { ...provider, historyDrivers: [] } : provider,
         subagents: thread.runningSubagentCount ?? 0,
+        waitingReason: card.waitingStatus?.label ?? null,
         timeLabel: props.timeLabel,
       }}
       status={
@@ -893,22 +912,24 @@ export function threadCardLines(props: ThreadCardProps, theme: Theme, m: Message
             layout={ROW_CENTER_LAYOUT}
           >
             <Icon
-              name={card.showsWoke ? "alarm.fill" : card.entry!.icon}
+              name={card.showsWoke ? "alarm.fill" : (card.waitingIcon ?? card.entry!.icon)}
               size={13}
               color={statusColor}
               opacity={fadeOpacity}
             />
-            <Text
-              fontSize={13}
-              fontWeight="bold"
-              color={statusColor}
-              layout={MARGIN_LEFT_4_LAYOUT}
-              style={fadeStyle}
-            >
-              {card.showsWoke
-                ? m(msg({ context: "thread came back from snooze" })`Woke`)
-                : m(card.entry!.label)}
-            </Text>
+            {card.waitingStatus ? null : (
+              <Text
+                fontSize={13}
+                fontWeight="bold"
+                color={statusColor}
+                layout={MARGIN_LEFT_4_LAYOUT}
+                style={fadeStyle}
+              >
+                {card.showsWoke
+                  ? m(msg({ context: "thread came back from snooze" })`Woke`)
+                  : m(card.entry!.label)}
+              </Text>
+            )}
             {card.showsTimer ? (
               <View layout={MARGIN_LEFT_4_LAYOUT}>
                 <Duration
@@ -983,24 +1004,26 @@ function renderStatusControl(input: {
       layout={ROW_CENTER_LAYOUT}
     >
       <Icon
-        name={card.showsWoke ? "alarm.fill" : (card.entry?.icon ?? "")}
+        name={card.showsWoke ? "alarm.fill" : (card.waitingIcon ?? card.entry?.icon ?? "")}
         size={hasStatus ? 13 : 0}
         color={color}
         opacity={fadeOpacity}
       />
-      <Text
-        fontSize={13}
-        fontWeight={hasStatus ? "bold" : "regular"}
-        color={color}
-        layout={hasStatus ? MARGIN_LEFT_4_LAYOUT : undefined}
-        style={fadeStyle}
-      >
-        {card.showsWoke
-          ? m(msg({ context: "thread came back from snooze" })`Woke`)
-          : card.entry === undefined
-            ? input.timeLabel
-            : m(card.entry.label)}
-      </Text>
+      {card.waitingStatus ? null : (
+        <Text
+          fontSize={13}
+          fontWeight={hasStatus ? "bold" : "regular"}
+          color={color}
+          layout={hasStatus ? MARGIN_LEFT_4_LAYOUT : undefined}
+          style={fadeStyle}
+        >
+          {card.showsWoke
+            ? m(msg({ context: "thread came back from snooze" })`Woke`)
+            : card.entry === undefined
+              ? input.timeLabel
+              : m(card.entry.label)}
+        </Text>
+      )}
       {card.showsTimer ? (
         <View layout={MARGIN_LEFT_4_LAYOUT}>
           <Duration
@@ -1025,7 +1048,7 @@ function defaultThreadCard(
   m: MessageResolver,
 ) {
   const { thread, context, live } = props;
-  const card = threadCardStatus(thread, props.wokeAt, context);
+  const card = threadCardStatus(thread, m, props.wokeAt, context);
   const cardTitleParts = searchTitleParts(thread.title, context.titleQuery);
   const pr = threadPrBadge(thread);
   const provider = threadCardProvider(thread, context);
@@ -1130,9 +1153,9 @@ function defaultThreadCard(
           >
             {error.text}
           </Text>
-        ) : context.environmentLabel !== null ? (
+        ) : context.environmentLabel !== null || card.waitingStatus ? (
           <View layout={ENV_ROW_LAYOUT}>
-            {context.machine === undefined ? null : (
+            {context.environmentLabel === null || context.machine === undefined ? null : (
               <Icon
                 name={ENVIRONMENT_MACHINE_SYMBOLS[context.machine]}
                 size={13}
@@ -1140,16 +1163,31 @@ function defaultThreadCard(
                 opacity={fadeOpacity}
               />
             )}
-            <Text
-              fontSize={13}
-              color={tone.tertiary}
-              numberOfLines={1}
-              iosRenderer="core-text"
-              layout={FLEX_SHRINK_ONE_LAYOUT}
-              style={fadeStyle}
-            >
-              {context.environmentLabel}
-            </Text>
+            {context.environmentLabel === null ? null : (
+              <Text
+                fontSize={13}
+                color={tone.tertiary}
+                numberOfLines={1}
+                iosRenderer="core-text"
+                layout={FLEX_SHRINK_ONE_LAYOUT}
+                style={fadeStyle}
+              >
+                {context.environmentLabel}
+              </Text>
+            )}
+            {card.waitingStatus ? (
+              <Text
+                fontSize={13}
+                color={tone.tertiary}
+                numberOfLines={1}
+                iosRenderer="core-text"
+                ellipsizeMode="tail"
+                layout={FLEX_SHRINK_ONE_LAYOUT}
+                style={fadeStyle}
+              >
+                {card.waitingStatus.label}
+              </Text>
+            ) : null}
           </View>
         ) : (
           <View layout={FLEX_ONE_LAYOUT} />
@@ -1633,7 +1671,7 @@ function ThreadListRowView(props: ThreadRowData) {
       : rowStyles.sidebarTone;
   preloadRowIcons(theme, tone);
   const inFolder = variant === "folder";
-  const folderCard = inFolder ? threadCardStatus(thread, item.item.wokeAt, context) : null;
+  const folderCard = inFolder ? threadCardStatus(thread, m, item.item.wokeAt, context) : null;
   const syncDimmed =
     context.syncing === true &&
     (folderCard?.syncDimmed ?? resolveThreadListRowStatus(thread) === "ready");

@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { WAITING_REASON_LABEL } from "@t3tools/client-runtime/thread-row-layout";
 import { msg, type Msg } from "gt-i18n";
 import { useMemo, useState } from "react";
 import { Platform } from "nitro-ui-core";
@@ -293,6 +294,7 @@ function settingsSections(input: {
             msg({ context: "settings search keyword" })`provider`,
             msg({ context: "settings search keyword" })`agents`,
             msg({ context: "settings search keyword" })`subagents`,
+            WAITING_REASON_LABEL,
             msg({ context: "settings search keyword" })`spacer`,
             msg({ context: "settings search keyword" })`hide`,
             msg({ context: "settings search keyword" })`row height`,
