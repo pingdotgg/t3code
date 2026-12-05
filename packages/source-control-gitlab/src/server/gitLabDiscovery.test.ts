@@ -8,10 +8,14 @@ import {
 } from "@t3tools/source-control-core/server/discovery";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { SpawnExecutableResolution } from "@t3tools/shared/shell";
+import type * as SourceControlHost from "@t3tools/source-control-core/server/SourceControlHost";
+import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
 import { processOutput } from "@t3tools/source-control-testing/TestSourceControlHost";
 import { VcsProcessSpawnError } from "@t3tools/contracts";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as PlatformError from "effect/PlatformError";
 import { ChildProcessSpawner } from "effect/process";
@@ -28,6 +32,32 @@ Logged in to gitlab.com as gitlab-user
   );
   assert.strictEqual(auth.status, "authenticated");
   assert.deepStrictEqual(auth.account, Option.some("gitlab-user"));
+});
+
+// glab reads its keyring through godbus, so with no session bus each probe would leak a dbus-daemon.
+it.effect("turns the D-Bus session bus off for the auth probes when none can be found", () => {
+  const authEnvs: Array<NodeJS.ProcessEnv | undefined> = [];
+  const run: SourceControlHost.SourceControlHost["Service"]["process"]["run"] = ({ args, env }) => {
+    if (args[0] === "auth") authEnvs.push(env);
+    return Effect.succeed(processOutput(args[0] === "--version" ? "glab 1.80.4\n" : ""));
+  };
+  return Effect.gen(function* () {
+    const discovery = yield* GitLabSourceControlProvider.makeDiscovery;
+    yield* discovery.probe("/repo");
+    assert.isNotEmpty(authEnvs);
+    for (const env of authEnvs) assert.strictEqual(env?.DBUS_SESSION_BUS_ADDRESS, "disabled:");
+  }).pipe(
+    Effect.provide(
+      Layer.mergeAll(
+        TestSourceControlHost.layer({ process: { run } }),
+        FileSystem.layerNoop({ exists: () => Effect.succeed(false) }),
+      ),
+    ),
+    Effect.provideService(SpawnExecutableResolution, onPath),
+    Effect.provideService(HostProcess.Platform, "linux"),
+    Effect.provideService(HostProcess.UserId, 1000),
+    Effect.provideService(HostProcess.Environment, {}),
+  );
 });
 
 // Without `--all`, glab 1.79+ checks only the current host unless that is gitlab.com.

@@ -17,11 +17,15 @@ import {
   firstSafeAuthLine,
   matchFirst,
   parseCliHost,
+  probeSourceControlProvider,
   providerAuth,
+  refineWithSpec,
   type SourceControlAuthProbeInput,
   type SourceControlCliDiscoverySpec,
+  type SourceControlManagedCliDiscoverySpec,
   type SourceControlUnknownRemoteRefinementInput,
 } from "@t3tools/source-control-core/server/discovery";
+import { makeKeyringCliProcess } from "@t3tools/source-control-core/server/keyringCliProcess";
 import { findAuthenticatedGitLabHost, parseGitLabAuthStatusHosts } from "./gitLabAuthStatus.ts";
 
 const decodeLinkSubject = Schema.decodeUnknownEffect(
@@ -179,6 +183,20 @@ export const discovery = {
   installHint:
     "Install the GitLab command-line tool (`glab`) from https://gitlab.com/gitlab-org/cli or your package manager (for example `brew install glab`).",
 } satisfies SourceControlCliDiscoverySpec;
+
+/** The auth probes read glab's keyring, so they spawn with the same D-Bus guard as `GitLabCli`. */
+export const makeDiscovery = Effect.gen(function* () {
+  const process = yield* makeKeyringCliProcess;
+  return {
+    type: "managed-cli",
+    kind: discovery.kind,
+    label: discovery.label,
+    installHint: discovery.installHint,
+    probe: (cwd) => probeSourceControlProvider({ spec: discovery, process, cwd }),
+    refineUnknownRemote: ({ cwd, context }) =>
+      refineWithSpec({ spec: discovery, process, cwd, context }),
+  } satisfies SourceControlManagedCliDiscoverySpec;
+});
 
 export const make = Effect.gen(function* () {
   const gitlab = yield* GitLabCli.GitLabCli;

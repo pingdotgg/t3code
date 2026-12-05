@@ -436,7 +436,7 @@ export interface UnknownRemoteVerdict {
   readonly settled: boolean;
 }
 
-function refineWithSpec(input: {
+export function refineWithSpec(input: {
   readonly spec: SourceControlProviderDiscoverySpec;
   readonly process: SourceControlHost.SourceControlHost["Service"]["process"];
   readonly cwd: string;

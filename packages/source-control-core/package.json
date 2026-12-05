@@ -23,6 +23,10 @@
       "types": "./src/server/driver.ts",
       "import": "./src/server/driver.ts"
     },
+    "./server/keyringCliProcess": {
+      "types": "./src/server/keyringCliProcess.ts",
+      "import": "./src/server/keyringCliProcess.ts"
+    },
     "./server/mergeMessage": {
       "types": "./src/server/mergeMessage.ts",
       "import": "./src/server/mergeMessage.ts"
