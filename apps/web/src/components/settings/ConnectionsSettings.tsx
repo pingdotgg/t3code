@@ -110,6 +110,7 @@ import {
   refreshDesktopNetworkAccessState,
 } from "~/state/desktopNetworkAccess";
 import { desktopWslAccessStateAtom, refreshDesktopWslState } from "~/state/desktopWslState";
+import { refreshDesktopCliCommandState } from "~/state/desktopCliCommand";
 import { useDesktopUpdateState } from "~/state/desktopUpdate";
 import {
   type EnvironmentPresentation,
@@ -908,6 +909,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
       await apply();
       refreshDesktopWslState();
     });
+    refreshDesktopCliCommandState();
     if (settled._tag === "Failure") {
       const error = Cause.squash(settled.cause);
       const message =
