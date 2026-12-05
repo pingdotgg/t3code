@@ -15,7 +15,14 @@ final class CodeDragTests: XCTestCase {
     }
 
     func testHandleDragsCurrentSourceAndKeepsItAfterReuse() async throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        let root = UIViewController()
+        window.rootViewController = root
+        window.isHidden = false
+        defer { window.isHidden = true }
         let cell = UIView(frame: CGRect(x: 0, y: 0, width: 320, height: 240))
+        root.view.addSubview(cell)
         let view = MarkdownTextView()
         view.frame = cell.bounds
         view.isEditable = false
@@ -34,7 +41,8 @@ final class CodeDragTests: XCTestCase {
         let delegate = try XCTUnwrap(drag.delegate)
         XCTAssertTrue(drag.isEnabled)
 
-        let source = "let cafe\u{301} = 1  \n\n\tprint(cafe\u{301})\n"
+        let source = "let cafe\u{301} = 1  \n\n// " + String(repeating: "wide", count: 24) + "\n"
+            + String(repeating: "\tprint(cafe\u{301})\n", count: 100)
         view.attributedText = ChatMarkdown.render("~~~swift\n\(source)\n", streamingID: id, interactive: true)
         let selection = NSRange(location: header.index, length: 2)
         view.selectedRange = selection
@@ -42,13 +50,23 @@ final class CodeDragTests: XCTestCase {
         let items = delegate.dragInteraction(drag, itemsForBeginning: session)
         XCTAssertEqual(delegate.dragInteraction?(drag, sessionAllowsMoveOperation: session), false)
         XCTAssertEqual(view.selectedRange, selection)
-        let provider = try XCTUnwrap(items.first?.itemProvider)
+        let item = try XCTUnwrap(items.first)
+        let lift = try XCTUnwrap(delegate.dragInteraction?(drag, previewForLifting: item, session: session))
+        let label = try XCTUnwrap(lift.view.subviews.compactMap { $0 as? UILabel }.first)
+        let excerpt = try XCTUnwrap(label.text)
+        XCTAssertTrue(excerpt.hasPrefix("let cafe\u{301} = 1"))
+        XCTAssertLessThan(excerpt.count, source.count)
+        XCTAssertGreaterThan(lift.size.width, handle.bounds.width)
+        XCTAssertLessThanOrEqual(lift.size.width, 320)
+        XCTAssertLessThanOrEqual(lift.size.height, 180)
 
         view.updateAccessories([:])
         view.attributedText = ChatMarkdown.render("~~~swift\nother\n~~~", interactive: true)
         XCTAssertTrue(delegate.dragInteraction(drag, itemsForBeginning: session).isEmpty)
+        let preview = try XCTUnwrap(item.previewProvider?())
+        XCTAssertEqual(preview.view.subviews.compactMap { $0 as? UILabel }.first?.text, excerpt)
         let loaded = expectation(description: "Load the original plain text after reuse")
-        provider.loadObject(ofClass: NSString.self) { value, error in
+        item.itemProvider.loadObject(ofClass: NSString.self) { value, error in
             XCTAssertNil(error)
             XCTAssertEqual((value as? String).map { Data($0.utf8) }, Data(source.utf8))
             loaded.fulfill()

@@ -857,6 +857,7 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
         guard case .item = row.id else { return nil }
         let item = items[row.range.lowerBound]
         let cell = collectionView.cellForItem(at: indexPath) as? TimelineCell
+        if cell?.hitsCodeAccessory(at: point, in: collectionView) == true { return nil }
         let code = cell?.code(at: point, in: collectionView)
         let selectable = row.body(in: items) != nil
         let title = item.createdAt?.formatted(date: .abbreviated, time: .shortened) ?? ""

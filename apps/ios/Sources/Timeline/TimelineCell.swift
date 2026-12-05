@@ -355,6 +355,11 @@ final class TimelineCell: UICollectionViewCell, UITextViewDelegate {
         return UIMenu(children: actions)
     }
 
+    func hitsCodeAccessory(at point: CGPoint, in collection: UICollectionView) -> Bool {
+        let hit = contentView.hitTest(contentView.convert(point, from: collection), with: nil)
+        return body.codeAccessory(for: hit) != nil
+    }
+
     func code(at point: CGPoint, in collection: UICollectionView) -> String? {
         let local = body.convert(point, from: collection)
         guard !body.isHidden, body.bounds.contains(local),

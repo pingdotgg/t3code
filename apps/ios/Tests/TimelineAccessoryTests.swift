@@ -56,6 +56,32 @@ final class TimelineAccessoryTests: XCTestCase {
         _ = try checkCopyButtons(list)
     }
 
+    func testMessageMenuLeavesCodeControlsToTheirOwnInteractions() async throws {
+        let timeline = TimelineViewController()
+        timeline.view.frame = CGRect(x: 0, y: 0, width: 370, height: 420)
+        timeline.view.layoutIfNeeded()
+        timeline.display([
+            TimelineItem(id: "question", kind: .user, text: "Example?"),
+            TimelineItem(id: "answer", kind: .assistant, text: "Try this.\n\n~~~swift\nlet value = 1\n~~~")
+        ])
+        while let task = timeline.rendering { await task.value }
+        let list = try XCTUnwrap(timeline.scrollView as? UICollectionView)
+        list.layoutIfNeeded()
+        let path = IndexPath(item: 1, section: 0)
+        let cell = try XCTUnwrap(list.cellForItem(at: path))
+        cell.layoutIfNeeded()
+        let views = cell.contentView.subviews
+        let handle = try XCTUnwrap(views.first { $0.accessibilityLabel == String(localized: "Drag code") })
+        let copy = try XCTUnwrap(views.first { $0.accessibilityLabel == String(localized: "Copy code") } as? UIButton)
+        XCTAssertNotNil(copy.menu)
+        func menu(at point: CGPoint) -> UIContextMenuConfiguration? {
+            timeline.collectionView(list, contextMenuConfigurationForItemAt: path, point: cell.contentView.convert(point, to: list))
+        }
+        XCTAssertNil(menu(at: handle.center))
+        XCTAssertNil(menu(at: copy.center))
+        XCTAssertNotNil(menu(at: CGPoint(x: cell.contentView.bounds.midX, y: handle.center.y)))
+    }
+
     func testDistantImageLoadsAndOpensWhenItComesIntoView() async throws {
         let timeline = TimelineViewController()
         let loaded = expectation(description: "Load the first image after jumping to it")

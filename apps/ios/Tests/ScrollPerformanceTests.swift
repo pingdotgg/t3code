@@ -85,7 +85,7 @@ final class ScrollPerformanceTests: XCTestCase {
             expected -= 36
             left.scrollView.contentOffset.y -= 36
             if frame.isMultiple(of: 6) { publish(frame) }
-            if frame == 90 {
+            if frame == FrameSampler.intervalCount / 2 {
                 for (body, length) in zip(bodies, initial) { XCTAssertGreaterThan(body.textStorage.length, length) }
             }
         }
@@ -96,16 +96,114 @@ final class ScrollPerformanceTests: XCTestCase {
         XCTAssertEqual(list.contentOffset.y + list.bounds.height, list.contentSize.height + list.adjustedContentInset.bottom, accuracy: 1)
         for (name, body) in zip(["left", "right"], bodies) {
             XCTAssertNotNil(body.window)
-            XCTAssertTrue(body.text.hasSuffix("\(name).reportProgress(180)"))
+            XCTAssertTrue(body.text.hasSuffix("\(name).reportProgress(\(FrameSampler.intervalCount))"))
+        }
+    }
+
+    @MainActor
+    func testScrollExpandedToolWhileBothLongThreadsStreamCode() async throws {
+        let key = "chat.toolVisibility"
+        let old = UserDefaults.standard.string(forKey: key)
+        UserDefaults.standard.set(ToolVisibility.showAll.rawValue, forKey: key)
+        defer { UserDefaults.standard.set(old, forKey: key) }
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        defer { window.isHidden = true }
+        let left = TimelineViewController(), right = TimelineViewController()
+        mount([left, right], in: window, size: CGSize(width: 866, height: 460))
+        let reading = try XCTUnwrap(left.scrollView as? UICollectionView)
+        let following = try XCTUnwrap(right.scrollView as? UICollectionView)
+
+        let history = Self.history(turns: 1_000)
+        let lines = (0..<1_500).map { "Passed ReportTests.testExport\($0) (0.003 seconds)" }
+        let tool = TimelineItem(id: "tests", kind: .tool, title: "Run report tests", text: lines.joined(separator: "\n"))
+        let code = (0..<300).map { "    reports.append(Report(id: \($0)))" }
+        let prefix = "Here is the catalog.\n\n~~~swift\n" + code.joined(separator: "\n")
+        let order = UUID()
+        var leftItems = history + [tool, TimelineItem(id: "left", kind: .assistant, text: prefix, isStreaming: true)]
+        var rightItems = history + [TimelineItem(id: "right", kind: .assistant, text: prefix, isStreaming: true)]
+        func publish(_ step: Int, to pane: TimelineViewController, items: inout [TimelineItem]) {
+            let last = items[items.count - 1]
+            let text = last.text + "\n    \(last.id).reportProgress(\(step))"
+            items[items.count - 1] = TimelineItem(id: last.id, kind: .assistant, text: text, isStreaming: true)
+            pane.display(items, order: order)
+        }
+        func reply(in list: UICollectionView) throws -> UITextView {
+            let path = IndexPath(item: list.numberOfItems(inSection: 0) - 1, section: 0)
+            let cell = try XCTUnwrap(list.cellForItem(at: path))
+            return try XCTUnwrap(cell.contentView.subviews.compactMap { $0 as? UITextView }.first)
+        }
+        left.display(leftItems, order: order)
+        right.display(rightItems, order: order)
+        await drain(left)
+        left.jumpToMessage(tool.id)
+        await drain(left)
+        await drain(right)
+        let path = IndexPath(item: reading.numberOfItems(inSection: 0) - 2, section: 0)
+        let collapsed = try XCTUnwrap(reading.cellForItem(at: path) as? TimelineCell)
+        collapsed.activate?()
+        await drain(left)
+        let frame = try XCTUnwrap(reading.layoutAttributesForItem(at: path)).frame
+        // Read across the tool/reply boundary so both code blocks stay close enough to render.
+        left.scrollViewWillBeginDragging(reading)
+        reading.contentOffset.y = frame.maxY - reading.bounds.height / 2
+        await drain(left)
+        let cell = try XCTUnwrap(reading.cellForItem(at: path))
+        let output = try XCTUnwrap(cell.contentView.subviews.compactMap { $0 as? UITextView }.first)
+        XCTAssertEqual(output.textStorage.length, tool.text.utf16.count)
+        let tail = try reply(in: following)
+        let start = reading.contentOffset.y
+        let ticksPerUpdate = 6
+        let updates = FrameSampler.intervalCount / ticksPerUpdate
+        let halfway = FrameSampler.intervalCount / 2
+        var previous = NSNotFound
+        let name = "scroll expanded tool (\(history.count) history items per pane, \(lines.count) output lines, " +
+            "\(tool.text.utf8.count) bytes, \(code.count) initial Swift lines and \(updates) updates per pane)"
+        await sampleFrames(name, scene: scene) { tick in
+            if tick > 0 { reading.contentOffset.y += tick <= halfway ? -8 : 8 }
+            if tick > 0, tick.isMultiple(of: ticksPerUpdate) {
+                publish(tick / ticksPerUpdate, to: left, items: &leftItems)
+                publish(tick / ticksPerUpdate, to: right, items: &rightItems)
+            }
+            guard tick.isMultiple(of: 30) else { return }
+            XCTAssertEqual(reading.contentOffset.y, start - CGFloat(min(tick, 2 * halfway - tick) * 8), accuracy: 1)
+            XCTAssertTrue(reading.cellForItem(at: path) === cell)
+            XCTAssertFalse(output.isHidden)
+            let (_, visible) = self.viewport(of: output, in: reading)
+            XCTAssertTrue(output.textStorage.mutableString.substring(with: visible).contains("Passed ReportTests.testExport"))
+            if tick <= halfway { XCTAssertLessThan(visible.location, previous) }
+            else { XCTAssertGreaterThan(visible.location, previous) }
+            previous = visible.location
+            XCTAssertEqual(following.contentOffset.y + following.bounds.height,
+                           following.contentSize.height + following.adjustedContentInset.bottom, accuracy: 1)
+            let (_, range) = self.viewport(of: tail, in: following)
+            let text = tail.textStorage.mutableString.substring(with: range)
+            XCTAssertNotNil(tail.window)
+            XCTAssertFalse(tail.isHidden)
+            XCTAssertTrue(text.contains("reports.append(") || text.contains("right.reportProgress("))
+        }
+        await drain(left)
+        await drain(right)
+        XCTAssertEqual(reading.contentOffset.y, start, accuracy: 1)
+        XCTAssertTrue(try reply(in: reading).text.hasSuffix("left.reportProgress(\(updates))"))
+        left.scrollToBottom(animated: false)
+        await drain(left)
+        for (name, list) in [("left", reading), ("right", following)] {
+            XCTAssertEqual(list.contentOffset.y + list.bounds.height,
+                           list.contentSize.height + list.adjustedContentInset.bottom, accuracy: 1)
+            let body = try reply(in: list)
+            let (_, visible) = viewport(of: body, in: list)
+            XCTAssertTrue(body.textStorage.mutableString.substring(with: visible).contains("\(name).reportProgress(\(updates))"))
         }
     }
 
     @MainActor
     private func sampleFrames(_ name: String, scene: UIWindowScene, update: @escaping (Int) -> Void) async {
+        let count = FrameSampler.intervalCount
         let finished = expectation(description: name)
         let sampler = FrameSampler { frame in
             update(frame)
-            if frame == 180 { finished.fulfill() }
+            if frame == count { finished.fulfill() }
         }
         let link = CADisplayLink(target: sampler, selector: #selector(FrameSampler.tick))
         let rate = Float(scene.screen.maximumFramesPerSecond)
@@ -113,12 +211,13 @@ final class ScrollPerformanceTests: XCTestCase {
         link.add(to: .main, forMode: .common)
         await fulfillment(of: [finished], timeout: 20)
         link.invalidate()
-        XCTAssertEqual(sampler.intervals.count, 180)
-        guard sampler.intervals.count == 180 else { return }
+        XCTAssertEqual(sampler.intervals.count, count)
+        guard sampler.intervals.count == count else { return }
         let values = sampler.intervals.sorted()
-        let slow = values.filter { $0 > values[89] * 1.5 }.count
-        let summary = String(format: "Timeline \(name) (180 intervals) ms p50 %.3f p95 %.3f max %.3f, \(slow) above 1.5× median",
-                             values[89], values[170], values[179])
+        let median = values[(count - 1) / 2]
+        let slow = values.filter { $0 > median * 1.5 }.count
+        let summary = String(format: "Timeline \(name) (\(values.count) display-link intervals) ms p50 %.3f p95 %.3f max %.3f, \(slow) above 1.5× median",
+                             median, values[(count * 95 - 1) / 100], values[count - 1])
         print(summary)
         let attachment = XCTAttachment(string: summary)
         attachment.lifetime = .keepAlways
@@ -129,6 +228,7 @@ final class ScrollPerformanceTests: XCTestCase {
     // can establish which frames the compositor actually presented.
     @MainActor
     private final class FrameSampler: NSObject {
+        static let intervalCount = 180
         private let update: (Int) -> Void
         private var last: CFTimeInterval?
         var intervals: [Double] = []
@@ -139,7 +239,7 @@ final class ScrollPerformanceTests: XCTestCase {
             if let last { intervals.append((link.timestamp - last) * 1000) }
             last = link.timestamp
             update(intervals.count)
-            if intervals.count == 180 { link.invalidate() }
+            if intervals.count == Self.intervalCount { link.invalidate() }
         }
     }
 
@@ -408,12 +508,7 @@ final class ScrollPerformanceTests: XCTestCase {
         var visible = NSRange()
         func layoutCode() {
             cell.layoutIfNeeded()
-            body.layoutIfNeeded()
-            let rect = list.bounds.inset(by: list.adjustedContentInset)
-            viewport = body.convert(rect, from: list).intersection(body.bounds)
-                .offsetBy(dx: -body.textContainerInset.left, dy: -body.textContainerInset.top)
-            let glyphs = body.layoutManager.glyphRange(forBoundingRect: viewport, in: body.textContainer)
-            visible = body.layoutManager.characterRange(forGlyphRange: glyphs, actualGlyphRange: nil)
+            (viewport, visible) = self.viewport(of: body, in: list)
         }
         func visibleCode() -> String {
             XCTAssertTrue(list.cellForItem(at: path) === cell)
@@ -481,6 +576,17 @@ final class ScrollPerformanceTests: XCTestCase {
         await drain(controller)
         layoutCode()
         checkBottom()
+    }
+
+    @MainActor
+    private func viewport(of body: UITextView, in list: UICollectionView) -> (CGRect, NSRange) {
+        body.layoutIfNeeded()
+        let rect = list.bounds.inset(by: list.adjustedContentInset)
+        let viewport = body.convert(rect, from: list).intersection(body.bounds)
+            .offsetBy(dx: -body.textContainerInset.left, dy: -body.textContainerInset.top)
+        guard !viewport.isEmpty else { return (viewport, NSRange()) }
+        let glyphs = body.layoutManager.glyphRange(forBoundingRect: viewport, in: body.textContainer)
+        return (viewport, body.layoutManager.characterRange(forGlyphRange: glyphs, actualGlyphRange: nil))
     }
 
     @MainActor

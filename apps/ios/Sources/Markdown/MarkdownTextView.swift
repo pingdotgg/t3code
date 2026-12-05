@@ -125,16 +125,57 @@ final class MarkdownTextView: UITextView, UIDragInteractionDelegate {
         }
     }
 
+    func codeAccessory(for view: UIView?) -> MarkdownAccessory? {
+        guard let view else { return nil }
+        return controls.first { entry in
+            guard let handle = entry.value.handle else { return false }
+            return view.isDescendant(of: handle) || view.isDescendant(of: entry.value.button)
+        }?.key
+    }
+
     private func code(for view: UIView?) -> MarkdownCodeBlock? {
-        guard let view, let accessory = controls.first(where: {
-            $0.value.button === view || $0.value.handle === view
-        })?.key else { return nil }
+        guard let accessory = codeAccessory(for: view) else { return nil }
         return MarkdownCodeBlock(storage, at: accessory.index)
     }
 
     func dragInteraction(_ interaction: UIDragInteraction, itemsForBeginning session: UIDragSession) -> [UIDragItem] {
         guard let block = code(for: interaction.view) else { return [] }
-        return [UIDragItem(itemProvider: NSItemProvider(object: block.source as NSString))]
+        let item = UIDragItem(itemProvider: NSItemProvider(object: block.source as NSString))
+        let text = String(block.source.prefix(512)).trimmingCharacters(in: .newlines)
+        let excerpt = ChatCode.highlight(text, language: block.language, font: .monospacedSystemFont(ofSize: 15, weight: .regular))
+        item.previewProvider = {
+            let label = UILabel()
+            label.attributedText = excerpt
+            label.numberOfLines = 7
+            label.lineBreakMode = .byTruncatingTail
+            let limit = CGSize(width: 280, height: 140)
+            let size = label.sizeThatFits(limit)
+            label.frame = CGRect(x: 12, y: 10, width: min(size.width, limit.width), height: min(size.height, limit.height)).integral
+            let view = UIView(frame: label.frame.insetBy(dx: -12, dy: -10))
+            view.overrideUserInterfaceStyle = .dark
+            view.backgroundColor = UIColor(white: 0.105, alpha: 1)
+            view.addSubview(label)
+            let parameters = UIDragPreviewParameters()
+            parameters.visiblePath = UIBezierPath(roundedRect: view.bounds, cornerRadius: 10)
+            return UIDragPreview(view: view, parameters: parameters)
+        }
+        return [item]
+    }
+
+    func dragInteraction(_ interaction: UIDragInteraction, previewForLifting item: UIDragItem,
+                         session: UIDragSession) -> UITargetedDragPreview? {
+        guard let handle = interaction.view, let window = handle.window, let preview = item.previewProvider?() else { return nil }
+        let frame = handle.convert(handle.bounds, to: window)
+        let bounds = window.safeAreaLayoutGuide.layoutFrame
+        let size = preview.view.bounds.size
+        let x = min(max(frame.midX, bounds.minX + size.width / 2), bounds.maxX - size.width / 2)
+        let y = frame.minY - size.height >= bounds.minY ? frame.minY - size.height / 2 : frame.maxY + size.height / 2
+        let target = UIDragPreviewTarget(container: window, center: CGPoint(x: x, y: y))
+        return UITargetedDragPreview(view: preview.view, parameters: preview.parameters, target: target)
+    }
+
+    func dragInteraction(_ interaction: UIDragInteraction, prefersFullSizePreviewsFor session: UIDragSession) -> Bool {
+        true
     }
 
     func dragInteraction(_ interaction: UIDragInteraction, sessionAllowsMoveOperation session: UIDragSession) -> Bool {
