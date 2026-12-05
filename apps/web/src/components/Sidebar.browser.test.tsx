@@ -982,7 +982,7 @@ describe("sidebar selection menu", () => {
         <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
       </SidebarProvider>,
     );
-    const navigate = vi.spyOn(screen.router!, "navigate").mockResolvedValue(undefined);
+    using navigate = vi.spyOn(screen.router!, "navigate").mockResolvedValue(undefined);
     await userEvent.click(screen.getByRole("button", { name: "Select threads" }));
     await userEvent.click(screen.getByRole("checkbox", { name: "Thread 0" }));
     screen
@@ -997,6 +997,65 @@ describe("sidebar selection menu", () => {
     await expect.element(screen.getByRole("button", { name: "Settle (2)" })).toBeEnabled();
     expect(navigate).not.toHaveBeenCalled();
     await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  });
+
+  it("keeps a settled thread that is also snoozed out of bulk settle", async () => {
+    using stack = new DisposableStack();
+    const snoozedShelfKey = "t3code:sidebar:snoozed-expanded";
+    const previousSnoozedShelf = localStorage.getItem(snoozedShelfKey);
+    stack.defer(() => {
+      if (previousSnoozedShelf === null) localStorage.removeItem(snoozedShelfKey);
+      else localStorage.setItem(snoozedShelfKey, previousSnoozedShelf);
+    });
+    localStorage.setItem(snoozedShelfKey, "true");
+    const activeProject = project("active");
+    const snoozedUntil = "2099-01-01T00:00:00.000Z";
+    const [settledSnoozed, snoozed, open] = [0, 1, 2].map((i) => threadShell(activeProject.id, i));
+    const threads = [
+      {
+        ...settledSnoozed!,
+        settledOverride: "settled" as const,
+        settledAt: "2026-01-01T00:00:00.000Z",
+        snoozedAt: "2026-01-01T00:00:00.000Z",
+        snoozedUntil,
+      },
+      { ...snoozed!, snoozedAt: "2026-01-01T00:00:00.000Z", snoozedUntil },
+      open!,
+    ];
+    vi.mocked(useProjects).mockReturnValue([activeProject]);
+    vi.mocked(useQuietThreadShells).mockReturnValue(threads);
+    vi.mocked(useThreadRouteTarget).mockReturnValue(null);
+    vi.mocked(useServerConfigs).mockReturnValue(
+      new Map([[activeProject.environmentId, {} as EnvironmentServerConfig]]),
+    );
+    vi.mocked(readEnvironmentServerConfigLoaded).mockReturnValue(true);
+    const dispatch = vi.fn().mockResolvedValue({ _tag: "Success" });
+    vi.mocked(useOrchestrationCommand).mockReturnValue(dispatch);
+    await using screen = await render(
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+    );
+    using navigate = vi.spyOn(screen.router!, "navigate").mockResolvedValue(undefined);
+    await userEvent.click(screen.getByRole("button", { name: "Select threads" }));
+    await expect.element(screen.getByRole("checkbox", { name: "Thread 1" })).toBeInTheDocument();
+    expect(screen.getByRole("checkbox", { name: "Thread 0" }).elements()).toHaveLength(0);
+    screen
+      .getByText("Thread 0")
+      .first()
+      .element()
+      .closest<HTMLElement>("[data-sidebar-row]")!
+      .focus();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(screen.getByRole("button", { name: "Settle (0)" })).toBeDisabled();
+    expect(navigate).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole("checkbox", { name: "Thread 1" }));
+    await userEvent.click(screen.getByRole("checkbox", { name: "Thread 2" }));
+    await userEvent.click(screen.getByRole("button", { name: "Settle (2)" }));
+    expect(dispatch.mock.calls.map(([command]) => command.input.threadId).toSorted()).toEqual([
+      threads[1]!.id,
+      threads[2]!.id,
+    ]);
   });
 
   it("settles selected threads in a folder that was collapsed after selection", async () => {

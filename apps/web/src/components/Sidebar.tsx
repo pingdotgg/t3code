@@ -1668,6 +1668,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     const threadKey = scopedThreadKey(threadRef);
     if (
       !settledThreadKeys.has(threadKey) &&
+      threadByKey.get(threadKey)?.settledOverride !== "settled" &&
       serverConfigs.has(threadRef.environmentId) &&
       threadTriagePermitted(threadRef.environmentId)
     ) {
@@ -3219,11 +3220,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
 
   // Collapsed folders and shelves drop rows from threadByKey but keep their selection.
   // A selected thread that leaves the scoped list is neither counted nor settled.
+  // A settled thread can also be snoozed; it shows in Snoozed but is already settled.
   const settleSelection = searchableThreads.filter((thread) => {
     const key = threadShellKey(thread);
     return (
       selectedKeys.has(key) &&
       !settledThreadKeys.has(key) &&
+      thread.settledOverride !== "settled" &&
       serverConfigs.has(thread.environmentId)
     );
   });
@@ -3749,6 +3752,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           showSelectionCheckbox={
                             selectingThreads &&
                             !settledThreadKeys.has(threadKey) &&
+                            thread.settledOverride !== "settled" &&
                             serverConfigs.has(thread.environmentId) &&
                             threadTriagePermitted(thread.environmentId)
                           }
