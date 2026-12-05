@@ -1317,6 +1317,12 @@ describe("chunked Markdown footnotes", () => {
   });
 
   it.each([
+    ["a price range in a table", "| Price |\n| --- |\n| $5[^1]-$10 |", ["1"]],
+    ["a price range before inline math", "Tickets cost $5[^1]-$10 and $x[^2]$.", ["1"]],
+    ["a price range before double-dollar math", "$5[^1]-$10 and $$x[^2]$$.", ["1"]],
+    ["a dollar before a code span", "Run echo $HOME[^1] and see `$PATH`", ["1"]],
+    ["double dollars around a code span", "a $$ `x` [^1] $$", ["1"]],
+    ["a comma closer at a line end", "$x[^1],$\nmore", []],
     ["inline math pipes in body", "| a | b |\n| --- | --- |\n| $|x|$ | [^1] |", ["1"]],
     [
       "math after a short HTML comment",
@@ -1383,16 +1389,18 @@ describe("chunked Markdown footnotes", () => {
       "| a | b |\n| --- | --- |\n| $$$ x|y$$$ | [^1] |",
       [],
     ],
-  ])("matches table-math footnote boundaries: %s", (_name, table, refs) => {
+  ])("matches inline math footnote boundaries: %s", (_name, body, refs) => {
     const filler = "filler paragraph text.\n\n".repeat(10);
-    const text = `${filler}${table}\n\n${filler}[^1]: note\n`;
+    const text = `${filler}${body}\n\n${filler}[^1]: note\n[^2]: hidden\n`;
     const parser = unified()
       .use(remarkParse)
       .use(remarkGfm)
       .use(remarkMath, { singleDollarTextMath: true })
       .use(remarkRehype);
     const html = toHtml(parser.runSync(parser.parse(text)));
-    expect(html.includes('href="#user-content-fn-1"')).toBe(refs.length > 0);
+    expect(
+      Array.from(html.matchAll(/href="#user-content-fn-(\d+)"/g), (match) => match[1]),
+    ).toEqual(refs);
     expect(splitMarkdown(text, 100).footnotes?.chunkRefs.flat() ?? []).toEqual(refs);
   });
 

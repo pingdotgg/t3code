@@ -496,7 +496,12 @@ function isDollarMathCloser(
   openWhitespace: boolean,
 ): boolean {
   if (isAsciiDigit(after)) return false;
-  if (before === "," && !openWhitespace && after !== undefined && !" \t.,;:)]}".includes(after)) {
+  if (
+    before === "," &&
+    !openWhitespace &&
+    after !== undefined &&
+    !" \t\r\n.,;:)]}".includes(after)
+  ) {
     return false;
   }
   const closeWhitespace = before === " " || before === "\t" || (before === "," && openWhitespace);
@@ -790,6 +795,22 @@ function splitTableCells(line: string): string[] {
   return cells.slice(cells[0] === "" ? 1 : 0, cells.at(-1) === "" ? -1 : cells.length);
 }
 
+function indexDollarMathClosers(text: string): ReadonlyMap<number, number> {
+  // A failed closer can still open math. Index the next run of each width once per line.
+  const closers = new Map<number, number>();
+  const previousRuns = new Map<number, number>();
+  for (const { 0: marker, index } of text.matchAll(/\r\n?|\n|`|:\/\/|\\[^\r\n`:]|\$+/g)) {
+    if (marker[0] === "$") {
+      const previous = previousRuns.get(marker.length);
+      if (previous !== undefined) closers.set(previous, index);
+      previousRuns.set(marker.length, index);
+    } else if (marker[0] !== "\\") {
+      previousRuns.clear();
+    }
+  }
+  return closers;
+}
+
 /** Finds matching footnote references in body prose, skipping escapes, code spans, inline math, HTML tags and comments, link destinations, and URI autolinks. */
 function extractFootnoteRefs(
   text: string,
@@ -798,8 +819,7 @@ function extractFootnoteRefs(
 ): string[] {
   if (!text.includes("[^")) return [];
   const refs: string[] = [];
-  // Scans that found no close mark where later ones would fail too, so no text is rescanned.
-  let mathUnclosedUntil = -1;
+  let dollarMathClosers: ReadonlyMap<number, number> | undefined;
   let texMathState: Pick<TableMathScanState, "parenFailedUntil" | "bracketFailedUntil"> | undefined;
   let commentUnclosed = false;
   // Unmatched `[`; a `](` without one is literal text, not the start of a destination.
@@ -841,33 +861,23 @@ function extractFootnoteRefs(
       else i += ticks - 1;
       continue;
     }
-    if (ch === "$" && text[i + 1] !== "$" && i >= mathUnclosedUntil) {
-      const next = text[i + 1];
-      if (next !== undefined && next !== " " && next !== "\t" && next !== "\n") {
-        let j = i + 1;
-        let closed = -1;
-        while (j < text.length && text[j] !== "\n") {
-          if (text[j] === "\\") {
-            j += 2;
-            continue;
-          }
-          if (
-            text[j] === "$" &&
-            text[j + 1] !== "$" &&
-            text[j - 1] !== " " &&
-            text[j - 1] !== "\t"
-          ) {
-            closed = j;
-            break;
-          }
-          j++;
+    if (ch === "$") {
+      let run = 1;
+      while (text[i + run] === "$") run++;
+      const next = text[i + run];
+      const openWhitespace = next === " " || next === "\t" || next === ",";
+      if (run > 1 || !openWhitespace) {
+        dollarMathClosers ??= indexDollarMathClosers(text);
+        const closer = dollarMathClosers.get(i);
+        if (
+          closer !== undefined &&
+          isDollarMathCloser(text[closer - 1], text[closer + run], openWhitespace)
+        ) {
+          i = closer;
         }
-        if (closed !== -1) {
-          i = closed;
-          continue;
-        }
-        mathUnclosedUntil = j;
       }
+      i += run - 1;
+      continue;
     }
     if (ch === "<") {
       let end = matchStickyAt(URI_AUTOLINK, text, i);
