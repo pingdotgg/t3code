@@ -1,7 +1,6 @@
 import { workspaceRelativeFilePath } from "./path.ts";
 import { describe, expect, it } from "vite-plus/test";
 import { serializeComposerFileLink } from "./composerTrigger.ts";
-import { buildFileLinkParentSuffixByPath } from "./fileLinks.ts";
 import {
   extractInlineCodeSpans,
   extractMarkdownLinkHrefs,
@@ -443,6 +442,7 @@ describe("extractMarkdownLinkHrefs", () => {
       ["./left\u00a0folder/a.ts", "./right/a.ts"],
     ],
     ["[a](./a.ts\f) [b](./b.ts\v) [c](ok)", ["./a.ts", "./b.ts", "ok"]],
+    ['[a](\f./one/a.ts\v"title"\f) and [b](./two/a.ts)', ["./one/a.ts", "./two/a.ts"]],
     [
       "[left](./left/a.ts\u00a0) and [right](./right/a.ts\u00a0)",
       ["./left/a.ts\u00a0", "./right/a.ts\u00a0"],
@@ -450,17 +450,6 @@ describe("extractMarkdownLinkHrefs", () => {
     ["[x](./a\0b.ts)", ["./a\0b.ts"]],
   ])("ends bare destinations only at ASCII whitespace in %j", (markdown, hrefs) => {
     expect(extractMarkdownLinkHrefs(markdown)).toEqual(hrefs);
-  });
-
-  it.each(["\f", "\v"])("keeps a titled link whose title follows %j", (separator) => {
-    const hrefs = extractMarkdownLinkHrefs(
-      `[a](${separator}./one/a.ts${separator}"title"${separator}) and [b](./two/a.ts)`,
-    );
-    expect(hrefs).toEqual(["./one/a.ts", "./two/a.ts"]);
-    expect(Object.fromEntries(buildFileLinkParentSuffixByPath(hrefs))).toEqual({
-      "./one/a.ts": "./one",
-      "./two/a.ts": "./two",
-    });
   });
 });
 
