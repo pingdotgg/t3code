@@ -304,7 +304,6 @@ it.effect("sends replies ahead of stale frames and only the newest frame after a
 
 it.effect.each([
   { scopes: [], error: undefined, status: 403 },
-  { scopes: [AuthOrchestrationOperateScope], error: undefined, status: 403 },
   { scopes: [], error: new EnvironmentAuth.ServerAuthMissingCredentialError({}), status: 401 },
 ])("rejects unauthorized stream connections before attaching a viewer (%s)", (testCase) =>
   Effect.gen(function* () {

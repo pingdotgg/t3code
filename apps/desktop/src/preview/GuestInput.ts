@@ -34,6 +34,9 @@ const FOCUSED_CROSS_SITE_FRAME = `(() => {
 /** Electron runs editing commands only for CDP keys; exclude clipboard commands to preserve the user's clipboard. */
 const EDITING_COMMANDS = new Set(["selectAll", "undo", "redo"]);
 
+/** The queued key's keydown watch, read once its key events have reached the page. */
+const KEY_DOWN = "globalThis.__t3PreviewKeyDown";
+
 const editingCommands = (params: Record<string, unknown>) =>
   Array.isArray(params["commands"])
     ? params["commands"].filter((command) => EDITING_COMMANDS.has(command))
@@ -356,6 +359,59 @@ const sendPointerCommand = async (
   }
 };
 
+const keyCommands = new WeakMap<Electron.WebContents, Promise<unknown>>();
+
+/**
+ * Electron's input skips a key's editing commands, so they run here unless the page prevented
+ * its keydown, as Chromium does. Keys queue so each reads only its own keydown.
+ */
+const sendKeyCommand = async (
+  webContents: Electron.WebContents,
+  debuggee: Electron.Debugger,
+  params: Record<string, unknown>,
+  beforeDispatch: (() => void) | undefined,
+) => {
+  const commands = editingCommands(params) ?? [];
+  const previous = keyCommands.get(webContents) ?? Promise.resolve();
+  const current = previous
+    .catch(() => {})
+    .then(async () => {
+      // The window's capture listener sees the keydown before any page listener can stop it.
+      if (commands.length > 0) {
+        await evaluate(
+          debuggee,
+          `(() => { const view = ${FOCUSED_DOCUMENT}?.defaultView; if (!view) return 0;
+            const watch = { view, event: null, listener: (event) => { watch.event ??= event; } };
+            ${KEY_DOWN} = watch; view.addEventListener("keydown", watch.listener, true); return 0; })()`,
+        );
+      }
+      const release = `(() => { const watch = ${KEY_DOWN}; delete ${KEY_DOWN};
+        watch?.view.removeEventListener("keydown", watch.listener, true); return watch; })()`;
+      try {
+        beforeDispatch?.();
+        for (const event of toKeyboardInputEvents(params)) webContents.sendInputEvent(event);
+      } catch (error) {
+        if (commands.length > 0) await evaluate(debuggee, `${release}, 0`);
+        throw error;
+      }
+      // Runs after the page handles the keys, so the reply also waits for them.
+      await evaluate(
+        debuggee,
+        commands.length === 0
+          ? "0"
+          : `(() => { if (${release}?.event?.defaultPrevented) return 0;
+              const doc = ${FOCUSED_DOCUMENT}; for (const name of ${JSON.stringify(commands)}) doc?.execCommand(name); return 0; })()`,
+      );
+      return {};
+    });
+  keyCommands.set(webContents, current);
+  try {
+    return await current;
+  } finally {
+    if (keyCommands.get(webContents) === current) keyCommands.delete(webContents);
+  }
+};
+
 /**
  * Sends one command to the guest's page, keeping reloads and input inside it. Input that waits
  * before it reaches the guest calls `beforeDispatch` once the wait ends, which throws to drop it.
@@ -412,21 +468,13 @@ export const sendPageCommand = async (
     beforeDispatch?.();
     return sendToFrame(debuggee, method, routed);
   }
-  beforeDispatch?.();
   switch (method) {
     case "Input.insertText":
+      beforeDispatch?.();
       await webContents.insertText(typeof params["text"] === "string" ? params["text"] : "");
       return {};
-    case "Input.dispatchKeyEvent": {
-      for (const event of toKeyboardInputEvents(params)) webContents.sendInputEvent(event);
-      const commands = editingCommands(params) ?? [];
-      // Runs after the page handles the keys, so the reply also waits for them.
-      await evaluate(
-        debuggee,
-        `(() => { const doc = ${FOCUSED_DOCUMENT}; for (const name of ${JSON.stringify(commands)}) doc?.execCommand(name); return 0; })()`,
-      );
-      return {};
-    }
+    case "Input.dispatchKeyEvent":
+      return sendKeyCommand(webContents, debuggee, params, beforeDispatch);
     default:
       throw new Error(`${method} needs the preview to have focus.`);
   }
