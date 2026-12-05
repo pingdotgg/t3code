@@ -128,6 +128,27 @@ describe("TimelineRow", () => {
     }),
   );
 
+  it.effect("collapses a long plan with carriage-return line endings (#49249)", () =>
+    Effect.gen(function* () {
+      const plan = ["# Plan", ...Array.from({ length: 21 }, (_, i) => `- Step ${i + 1}`)].join(
+        "\r",
+      );
+      const s = yield* HtmlScene.make(TimelineRow, {
+        ...base,
+        row: ThreadRow.ProposedPlan({
+          id: "plan-1",
+          foldId: null,
+          markdown: plan,
+          streaming: false,
+          status: "proposed",
+        }),
+      });
+      s.expect(HtmlLocator.role("button", { name: "Expand plan" }))
+        .toExist()
+        .expectMount(RevealOnFindMatch({}));
+    }),
+  );
+
   it.effect("draws the approval actions as real buttons, not text links (#47713)", () =>
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(TimelineRow, { ...base, row: approval });

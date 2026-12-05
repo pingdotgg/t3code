@@ -2164,7 +2164,8 @@ function renderPlan(
 ) {
   const title = proposedPlanTitle(row.markdown) ?? m(msg("Proposed plan"));
   const canCollapse =
-    row.markdown.length > LONG_PLAN_CHARS || row.markdown.split("\n").length > LONG_PLAN_LINES;
+    row.markdown.length > LONG_PLAN_CHARS ||
+    row.markdown.split(/\r\n?|\n/).length > LONG_PLAN_LINES;
   const state =
     props.citedPlanOpen === undefined
       ? toggle(model, "plan", false)
