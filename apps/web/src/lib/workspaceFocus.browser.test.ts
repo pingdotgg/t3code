@@ -321,6 +321,23 @@ describe("workspace area focus", () => {
     await vi.waitFor(() => expect(document.activeElement).toBe(composer.button));
   });
 
+  it("keeps focus inside an open dialog when a focused button disables", async () => {
+    using fixture = setup();
+    const composer = fixture.area("composer", 2);
+    const dialog = fixture.append('<div role="dialog" tabindex="-1"><button>Save</button></div>');
+    const button = dialog.querySelector("button")!;
+    button.focus();
+    button.disabled = true;
+    await vi.waitFor(() => expect(document.activeElement).toBe(dialog));
+
+    // A dialog that cannot take focus falls back to the workspace instead of the body.
+    dialog.removeAttribute("tabindex");
+    button.disabled = false;
+    button.focus();
+    button.disabled = true;
+    await vi.waitFor(() => expect(document.activeElement).toBe(composer.button));
+  });
+
   it("keeps focus on the control a panel tab switch came from", () => {
     using fixture = setup();
     const panel = fixture.area("panel", 3);

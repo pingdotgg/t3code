@@ -6,6 +6,7 @@ import type { ReactNode } from "react";
 import { act, render } from "../../../test/render";
 import {
   applyThemePalette,
+  createVividThemeColors,
   getAppliedThemeSyntax,
   getCustomThemes,
   installCustomTheme,
@@ -361,6 +362,55 @@ describe("ThemeEditorPanel", () => {
     await expect.element(hex).toHaveValue("#3366cc");
   });
 
+  it("rejects invalid simple colors on submit and preserves them while editing the sibling color", async () => {
+    const themeName = "Invalid simple color test";
+    using _cleanup = {
+      [Symbol.dispose]() {
+        removeCustomTheme(themeIdFromName(themeName));
+        applyThemePalette("light");
+      },
+    };
+    const onOpenChange = vi.fn();
+    const onSaved = vi.fn(() => true);
+    await using screen = await render(
+      <ThemeEditorPanel
+        open
+        onOpenChange={onOpenChange}
+        onSaved={onSaved}
+        editingTheme={null}
+        initialAppearance="dark"
+        restoreTheme={() => {}}
+      />,
+    );
+
+    const background = screen.getByRole("textbox", { name: "Background hex value" });
+    const accent = screen.getByRole("textbox", { name: "Accent hex value" });
+    await userEvent.fill(screen.getByRole("textbox", { name: "Theme name" }), themeName);
+    await userEvent.fill(background, "#112233");
+    await userEvent.keyboard("{Backspace}");
+    await expect.element(background).toHaveValue("#11223");
+
+    await userEvent.click(screen.getByRole("button", { name: "Create theme", exact: true }));
+    expect(onSaved).not.toHaveBeenCalled();
+    expect(onOpenChange).not.toHaveBeenCalled();
+    expect(getCustomThemes().find((theme) => theme.label === themeName)).toBeUndefined();
+    await expect
+      .element(screen.getByText(/The color for "canvas" must be a literal CSS color/))
+      .toBeVisible();
+
+    await userEvent.fill(accent, "#3366cc");
+    await expect.element(background).toHaveValue("#11223");
+    await expect.element(accent).toHaveValue("#3366cc");
+
+    await userEvent.fill(background, "#112233");
+    await userEvent.click(screen.getByRole("button", { name: "Create theme", exact: true }));
+    expect(onSaved).toHaveBeenCalledTimes(1);
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+    const saved = getCustomThemes().find((theme) => theme.label === themeName);
+    expect(saved?.managed).toBe(true);
+    expect(saved?.colors).toEqual(createVividThemeColors("dark", "#112233", "#3366cc"));
+  });
+
   it("commits a typed shorthand hex when inspecting an advanced color switches modes", async () => {
     await using _view = await renderPanel(<div className="bg-sidebar" data-testid="app-sidebar" />);
     await userEvent.click(page.getByRole("button", { name: "Inspect app colors" }));
@@ -441,6 +491,30 @@ describe("ThemeEditorPanel", () => {
 
     expect(view.onEditorOpenChange).toHaveBeenCalledWith(false);
     expect(view.onSettingsOpenChange).not.toHaveBeenCalled();
+  });
+
+  it("finds a French color label with decomposed accents", async () => {
+    await using screen = await render(
+      <ThemeEditorPanel
+        open
+        onOpenChange={() => {}}
+        onSaved={() => true}
+        editingTheme={null}
+        initialAppearance="dark"
+        restoreTheme={() => {}}
+      />,
+      { locale: "fr" },
+    );
+    const panel = screen.getByRole("dialog", { name: "Créer un thème" });
+    await act(() => (panel.getByRole("switch").element() as HTMLElement).click());
+
+    const filter = panel.getByRole("textbox", { name: "Filtrer les couleurs" });
+    const raisedSurface = panel.getByText("Surface surélevée", { exact: true });
+    await filter.fill("Surface surélevée");
+    await expect.element(raisedSurface).toBeVisible();
+
+    await filter.fill("Surface sure\u0301leve\u0301e");
+    expect(raisedSurface.query()).not.toBeNull();
   });
 
   it("clears the advanced color filter on Escape before closing on a second Escape", async () => {

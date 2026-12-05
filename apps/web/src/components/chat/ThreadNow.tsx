@@ -58,23 +58,16 @@ function ThreadNowLine({
   );
 }
 
-/**
- * The sync status, last at the end of the timeline. It comes and goes within a second or two, so
- * it takes no height: it sits in the gap above the composer instead of moving the whole chat by a
- * line each time it shows and hides.
- */
 export function ThreadSyncStatus({ phase }: { readonly phase: ThreadSyncPhase }) {
   const m = useMessages();
   return (
-    <div className="relative h-0">
-      <div
-        className={cn(lineClassName, "absolute inset-x-0 top-0 pb-0")}
-        role={phase === "failed" ? "alert" : "status"}
-        data-composer-sync-status={phase}
-      >
-        {phase === "failed" ? <CircleAlertIcon aria-hidden /> : <RefreshCwIcon aria-hidden />}
-        <span className="truncate">{threadSyncLabel(phase, m)}</span>
-      </div>
+    <div
+      className={cn(lineClassName, "pb-0")}
+      role={phase === "failed" ? "alert" : "status"}
+      data-composer-sync-status={phase}
+    >
+      {phase === "failed" ? <CircleAlertIcon aria-hidden /> : <RefreshCwIcon aria-hidden />}
+      <span className="truncate">{threadSyncLabel(phase, m)}</span>
     </div>
   );
 }

@@ -612,6 +612,123 @@ it.effect.each([
   }),
 );
 
+function rejectingHttps(
+  calls: Array<{ readonly url: string; readonly env: NodeJS.ProcessEnv | undefined }>,
+  sshFails: boolean,
+  reason: GitCommandError["reason"] = "authentication_failed",
+) {
+  return {
+    execute: (input: GitVcsDriver.ExecuteGitInput) =>
+      Effect.gen(function* () {
+        const url = input.args.at(-2)!;
+        calls.push({ url, env: input.env });
+        if (!url.startsWith("http") && !sshFails) return processOutput();
+        yield* (
+          input.progress?.onStderrLine?.(
+            url.startsWith("http")
+              ? "fatal: could not read Username for 'https://github.com': terminal prompts disabled"
+              : "git@github.com: Permission denied (publickey).",
+          ) ?? Effect.void
+        );
+        return yield* new GitCommandError({
+          operation: input.operation,
+          command: "git",
+          cwd: input.cwd,
+          reason,
+          detail: "Git command exited with a non-zero status.",
+        });
+      }),
+  } satisfies Partial<GitVcsDriver.GitVcsDriver["Service"]>;
+}
+
+it.effect("retries a GitHub HTTPS clone over SSH when HTTPS authentication is refused", () =>
+  Effect.gen(function* () {
+    const calls: Array<{ readonly url: string; readonly env: NodeJS.ProcessEnv | undefined }> = [];
+    const result = yield* cloneInTemporaryDirectory(rejectingHttps(calls, false), {
+      remoteUrl: "https://github.com/octocat/t3code.git",
+    });
+
+    assert.deepStrictEqual(
+      calls.map((call) => call.url),
+      ["https://github.com/octocat/t3code.git", "git@github.com:octocat/t3code.git"],
+    );
+    assert.strictEqual(calls[1]?.env?.SSH_ASKPASS, "");
+    assert.strictEqual(calls[1]?.env?.SSH_ASKPASS_REQUIRE, "never");
+    assert.strictEqual(result.remoteUrl, "git@github.com:octocat/t3code.git");
+  }),
+);
+
+it.effect("reports both failures and setup guidance when the GitHub SSH retry fails too", () =>
+  Effect.gen(function* () {
+    const calls: Array<{ readonly url: string; readonly env: NodeJS.ProcessEnv | undefined }> = [];
+    const error = yield* Effect.flip(
+      cloneInTemporaryDirectory(rejectingHttps(calls, true), {
+        remoteUrl: "https://github.com/octocat/t3code.git",
+      }),
+    );
+
+    assert.strictEqual(calls.length, 2);
+    assert.strictEqual(
+      error.detail,
+      "fatal: could not read Username for 'https://github.com': terminal prompts disabled. Cloning over SSH instead also failed: git@github.com: Permission denied (publickey). Run `gh auth setup-git` on the server or add an SSH key to your GitHub account, then retry.",
+    );
+  }),
+);
+
+it.effect.each([
+  [
+    "the caller asked for HTTPS",
+    "https://github.com/octocat/t3code.git",
+    undefined,
+    "https",
+    "authentication_failed",
+  ],
+  [
+    "git failed for another reason",
+    "https://github.com/octocat/t3code.git",
+    undefined,
+    undefined,
+    "remote_unreachable",
+  ],
+  [
+    "the remote is not GitHub",
+    "https://gitlab.com/octocat/t3code.git",
+    SourceControlProviderKind.make("github"),
+    undefined,
+    "authentication_failed",
+  ],
+  [
+    "the URL carries embedded credentials",
+    "https://token@github.com/octocat/t3code.git",
+    undefined,
+    undefined,
+    "authentication_failed",
+  ],
+  [
+    "the URL uses plain HTTP",
+    "http://github.com/octocat/t3code.git",
+    undefined,
+    undefined,
+    "authentication_failed",
+  ],
+] as const)("does not retry over SSH when %s", ([, remoteUrl, provider, protocol, reason]) =>
+  Effect.gen(function* () {
+    const calls: Array<{ readonly url: string; readonly env: NodeJS.ProcessEnv | undefined }> = [];
+    yield* Effect.flip(
+      cloneInTemporaryDirectory(rejectingHttps(calls, false, reason), {
+        remoteUrl,
+        ...(provider === undefined ? {} : { provider }),
+        ...(protocol === undefined ? {} : { protocol }),
+      }),
+    );
+
+    assert.deepStrictEqual(
+      calls.map((call) => call.url),
+      [remoteUrl],
+    );
+  }),
+);
+
 it.effect.each([
   ["a plain token", "s3cret"],
   ["a token with an apostrophe", "s3'cret"],

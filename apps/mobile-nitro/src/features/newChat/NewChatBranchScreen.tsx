@@ -1,0 +1,292 @@
+import { useAtomValue } from "@effect/atom-react";
+import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
+import {
+  AuthSourceControlWriteScope,
+  type VcsListRefsResult,
+  type VcsRef,
+} from "@t3tools/contracts";
+import { sanitizeNewRefName } from "@t3tools/shared/git";
+import { AsyncResult, Atom } from "effect/reactivity";
+import { msg } from "gt-i18n";
+import { useEffect, useMemo, useState } from "react";
+import { useNavigation } from "nitro-ui-navigation";
+import { Text, View } from "nitro-ui-renderer";
+
+import { m as mNow, type MessageResolver, useMessages } from "../../i18n/messages.ts";
+import { formatQueryError } from "../../state/forge.ts";
+import { type NewChatDraft, newChatDraftAtom, updateNewChat } from "../../state/newChat.ts";
+import { appAtomRegistry } from "../../state/registry.ts";
+import { useEnvironmentScope } from "../../state/server.ts";
+import { vcsEnvironment } from "../../state/vcs.ts";
+import { GroupedSection } from "../../ui/Grouped.tsx";
+import { Icon } from "../../ui/Icon.tsx";
+import { NavigationBar } from "../../ui/NavigationBar.tsx";
+import { Pressable } from "../../ui/Pressable.tsx";
+import { ScrollPage } from "../../ui/ScrollPage.tsx";
+import { useTheme } from "../../ui/theme.ts";
+import { alert, dismissKeyboard } from "../../ui/uikit.ts";
+import { ListMessage, TextButton } from "../forge/ForgeUI.tsx";
+import { ToggleRow } from "../settings/controls.tsx";
+import { useNewChatContext } from "./newChatContext.ts";
+
+const PAGE_SIZE = 100;
+const FIRST_PAGE: ReadonlyArray<number | undefined> = [undefined];
+const NO_PAGES = Atom.make<ReadonlyArray<AsyncResult.AsyncResult<VcsListRefsResult, unknown>>>([]);
+
+/** apps/mobile's branchBadgeLabel, as a row subtitle. */
+function branchBadge(
+  branch: VcsRef,
+  project: EnvironmentProject | null,
+  m: MessageResolver,
+): string | undefined {
+  if (branch.current) {
+    return m(msg({ context: "branch badge, the checked-out branch" })`current`);
+  }
+  if (branch.worktreePath && branch.worktreePath !== project?.workspaceRoot) {
+    return m(msg({ context: "branch badge, checked out in another worktree" })`worktree`);
+  }
+  if (branch.isRemote) {
+    return m(msg({ context: "branch badge, a remote-tracking branch" })`remote`);
+  }
+  if (branch.isDefault) {
+    return m(msg({ context: "branch badge, the repository default branch" })`default`);
+  }
+  return undefined;
+}
+
+/** Each page of the project's refs matching `query`; a new query starts again from the first. */
+function useBranchPages(project: EnvironmentProject | null, query: string) {
+  const [pagination, setPagination] = useState<{
+    readonly query: string;
+    readonly cursors: ReadonlyArray<number | undefined>;
+  }>({ query, cursors: FIRST_PAGE });
+  const cursors = pagination.query === query ? pagination.cursors : FIRST_PAGE;
+  const pagesAtom = useMemo(
+    () =>
+      project === null || project.workspaceRoot === ""
+        ? NO_PAGES
+        : Atom.make((get) =>
+            cursors.map((cursor) =>
+              get(
+                vcsEnvironment.listRefs({
+                  environmentId: project.environmentId,
+                  input: {
+                    cwd: project.workspaceRoot,
+                    limit: PAGE_SIZE,
+                    ...(query.length > 0 ? { query } : {}),
+                    ...(cursor === undefined ? {} : { cursor }),
+                  },
+                }),
+              ),
+            ),
+          ),
+    [cursors, project, query],
+  );
+  const results = useAtomValue(pagesAtom);
+  const pages = results.flatMap((result) => {
+    const page = AsyncResult.getOrElse(result, () => null);
+    return page === null ? [] : [page];
+  });
+  const refs = new Map<string, VcsRef>();
+  for (const page of pages) for (const ref of page.refs) refs.set(ref.name, ref);
+  const failed = results.find((result) => result._tag === "Failure");
+  const nextCursor = pages.length === results.length ? (pages.at(-1)?.nextCursor ?? null) : null;
+  return {
+    branches: [...refs.values()],
+    loading: results.length > 0 && pages.length < results.length && failed === undefined,
+    error: failed?._tag === "Failure" ? formatQueryError(failed.cause) : null,
+    loadMore:
+      nextCursor === null
+        ? null
+        : () => setPagination({ query, cursors: [...cursors, nextCursor] }),
+  };
+}
+
+/** Loads the next page as it scrolls into view, as apps/mobile's onEndReached does. */
+function MoreRow(props: { readonly onLoad: () => void }) {
+  const m = useMessages();
+  // The native List mounts this cell as it nears the viewport; each page gives it a new key.
+  useEffect(() => {
+    props.onLoad();
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- once per mounted footer, not per render
+  }, []);
+  return <TextButton label={m(msg("Load more"))} onPress={props.onLoad} />;
+}
+
+function BranchRow(props: {
+  readonly branch: VcsRef;
+  readonly subtitle: string | undefined;
+  readonly selected: boolean;
+  readonly disabled: boolean;
+  readonly onPress: () => void;
+}) {
+  const theme = useTheme();
+  const row = (
+    <View
+      layout={{
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 12,
+        minHeight: 52,
+        paddingLeft: 20,
+        paddingRight: 20,
+        paddingTop: 6,
+        paddingBottom: 6,
+      }}
+    >
+      <Icon name="arrow.triangle.branch" size={16} color={theme.iconMuted} />
+      <View layout={{ flex: 1, gap: 2 }}>
+        <Text
+          fontSize={16}
+          color={props.disabled ? theme.tertiary : theme.foreground}
+          numberOfLines={1}
+          ellipsizeMode="tail"
+        >
+          {props.branch.name}
+        </Text>
+        {props.subtitle === undefined ? null : (
+          <Text fontSize={12} color={theme.secondary} numberOfLines={1}>
+            {props.subtitle}
+          </Text>
+        )}
+      </View>
+      {props.selected ? <Icon name="checkmark" size={16} color={theme.primary} /> : null}
+    </View>
+  );
+  return props.disabled ? row : <Pressable onPress={props.onPress}>{row}</Pressable>;
+}
+
+function BranchPicker(props: { readonly draft: NewChatDraft }) {
+  const theme = useTheme();
+  const m = useMessages();
+  const navigation = useNavigation();
+  const context = useNewChatContext(props.draft);
+  const { project, workspaceMode } = context;
+  const worktree = workspaceMode === "worktree";
+  const canSwitch = useEnvironmentScope(context.environmentId, AuthSourceControlWriteScope);
+  const [query, setQuery] = useState("");
+  const pages = useBranchPages(project, sanitizeNewRefName(query.trim()));
+  const [switching, setSwitching] = useState<string | null>(null);
+  const selected = worktree ? context.baseBranch : context.currentBranch;
+
+  const select = async (branch: VcsRef) => {
+    if (switching !== null || project === null) return;
+    dismissKeyboard();
+    if (worktree) {
+      updateNewChat({ baseBranch: branch.name });
+      navigation.goBack();
+      return;
+    }
+    if (branch.current) {
+      navigation.goBack();
+      return;
+    }
+    setSwitching(branch.name);
+    const result = await runAtomCommand(
+      appAtomRegistry,
+      vcsEnvironment.switchRef,
+      {
+        environmentId: project.environmentId,
+        input: { cwd: project.workspaceRoot, refName: branch.name },
+      },
+      { reportFailure: false },
+    );
+    setSwitching(null);
+    if (result._tag === "Success") {
+      navigation.goBack();
+      return;
+    }
+    const error = squashAtomCommandFailure(result);
+    alert(
+      mNow(msg("Could not switch branch")),
+      (error instanceof Error ? errorDisplayMessage(error, mNow) : null) ??
+        mNow(msg("The branch could not be checked out.")),
+    );
+  };
+
+  const branches = pages.branches;
+  return (
+    <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
+      <NavigationBar
+        title={{ text: worktree ? m(msg("Base branch")) : m(msg("Branch")) }}
+        search={{ placeholder: m(msg("Find a branch")), onChange: setQuery, debounceMs: 150 }}
+      />
+      <ScrollPage paddingTop={12} paddingBottom={24}>
+        {worktree && context.isGitRepo ? (
+          <View key="origin" layout={{ paddingLeft: 16, paddingRight: 16, paddingBottom: 12 }}>
+            <GroupedSection
+              footer={m(msg("Fetches the base branch and starts the worktree from its remote."))}
+            >
+              <ToggleRow
+                title={m(msg("Start from remote"))}
+                value={context.startFromOrigin}
+                onChange={(startFromOrigin) => updateNewChat({ startFromOrigin })}
+              />
+            </GroupedSection>
+          </View>
+        ) : null}
+        {!worktree && !canSwitch ? (
+          <Text
+            key="readonly"
+            fontSize={13}
+            color={theme.secondary}
+            numberOfLines={0}
+            layout={{ paddingLeft: 20, paddingRight: 20, paddingBottom: 8 }}
+          >
+            {m(msg("This connection cannot switch branches."))}
+          </Text>
+        ) : null}
+        {branches.length === 0 ? (
+          <ListMessage
+            key="empty"
+            icon="arrow.triangle.branch"
+            title={
+              pages.loading
+                ? m(msg("Loading branches…"))
+                : pages.error !== null
+                  ? m(msg("Couldn't load branches"))
+                  : query.trim().length > 0
+                    ? m(msg("No matching branches"))
+                    : m(msg("No branches available"))
+            }
+            {...(pages.error === null ? {} : { detail: pages.error })}
+          />
+        ) : null}
+        {branches.map((branch) => {
+          // The outbox starts a checkout in the project folder, so another worktree's branch waits.
+          const elsewhere =
+            !worktree &&
+            branch.worktreePath !== null &&
+            branch.worktreePath !== project?.workspaceRoot;
+          return (
+            <BranchRow
+              key={`${branch.remoteName ?? "local"}:${branch.name}`}
+              branch={branch}
+              subtitle={
+                switching === branch.name
+                  ? m(msg("Switching…"))
+                  : elsewhere
+                    ? m(msg("Checked out in another worktree"))
+                    : branchBadge(branch, project, m)
+              }
+              selected={branch.name === selected}
+              disabled={switching !== null || elsewhere || (!worktree && !canSwitch)}
+              onPress={() => void select(branch)}
+            />
+          );
+        })}
+        {pages.loadMore === null ? null : (
+          <MoreRow key={`more:${branches.length}`} onLoad={pages.loadMore} />
+        )}
+      </ScrollPage>
+    </View>
+  );
+}
+
+/** apps/mobile's NewTaskBranch picker: searchable, paged, a worktree's base or the checkout's branch. */
+export function NewChatBranchScreen() {
+  const draft = useAtomValue(newChatDraftAtom);
+  return draft === null ? null : <BranchPicker draft={draft} />;
+}

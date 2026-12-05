@@ -93,6 +93,17 @@ it("switches tools from the keyboard after a toolbar button is clicked", () => {
   ).toBe("select");
 });
 
+it("starts on pages that require Trusted Types", () => {
+  using _innerHTML = vi.spyOn(Element.prototype, "innerHTML", "set").mockImplementation(() => {
+    throw new TypeError("This document requires 'TrustedHTML' assignment.");
+  });
+  const shadowRoot = startAnnotation();
+
+  expect(
+    shadowRoot.querySelector('button[aria-label="Expand annotation editor"] svg path'),
+  ).not.toBeNull();
+});
+
 it("keeps the tool while typing a tool key in the comment", () => {
   const shadowRoot = startAnnotation();
   const comment = shadowRoot.querySelector("textarea");
