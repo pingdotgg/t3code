@@ -15,6 +15,7 @@ import {
   withUsageLimitsCommands,
   collectLimitAccounts,
   collectLimitPools,
+  displayLimitWindows,
   elapsedShare,
   exhaustedUsageWindow,
   paceOf,
@@ -862,6 +863,29 @@ describe("pooled account columns", () => {
       });
     },
   );
+
+  // regression: #49624 Antigravity quota pools stay grouped, Gemini first
+  it("groups Antigravity windows by quota pool with Gemini first", () => {
+    const pool = (id: string, label: string) => [
+      { ...window, id: `${id}-5h`, label: `${label} · 5-hour` },
+      { ...weekly, id: `${id}-weekly`, label: `${label} · Weekly` },
+    ];
+    // The server emits windows grouped by pool, in `agy usage --json` group order.
+    const antigravity = {
+      ...account("antigravity", [
+        ...pool("gemini", "Gemini Models"),
+        ...pool("3p", "Claude and GPT models"),
+      ]),
+      driver: ProviderDriverKind.make("antigravity"),
+    };
+    const [limits] = collectLimitPools([antigravity], now);
+    expect(displayLimitWindows(limits!).map((row) => row.label)).toEqual([
+      "Gemini Models · 5-hour",
+      "Gemini Models · Weekly",
+      "Claude and GPT models · 5-hour",
+      "Claude and GPT models · Weekly",
+    ]);
+  });
 
   it("excludes weekly-blocked sessions from the pool without changing snapshots or model allowances", () => {
     const blocked = account("blocked", [
