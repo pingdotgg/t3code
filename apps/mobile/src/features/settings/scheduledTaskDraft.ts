@@ -42,7 +42,9 @@ export function scheduledTaskDefaultModel(
   return resolveNewTaskModelSelection({
     draftSelection: null,
     projectDefaultSelection,
+    mobileDefaultSelection: null,
     stickySelection: null,
+    environmentDefaultSelection: null,
     modelOptions: buildModelOptions(
       config,
       projectDefaultSelection,

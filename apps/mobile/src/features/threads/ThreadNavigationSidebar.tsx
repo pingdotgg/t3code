@@ -24,6 +24,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
+import { cn } from "../../lib/cn";
 import {
   chronologicalDrawerItems,
   drawerListOptions,
@@ -116,6 +117,7 @@ interface ThreadNavigationSidebarProps {
   readonly onToggleProject?: (key: string) => void;
   /** How the iPhone drawer lists conversations; defaults to inside their projects. */
   readonly organization?: DrawerOrganization;
+  readonly phoneDrawer?: boolean;
   readonly onNewChatInProject?: (project: HomeProjectScope) => void;
   readonly selectedThreadKey: string | null;
   readonly onOpenSettings: () => void;
@@ -507,10 +509,12 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     onScrollBeginDrag: handleScrollBeginDrag,
   });
   // Recycle equality needs project/search data for titles and favicons; keep the minute clock on items to limit updates.
+  const phoneDrawer = props.phoneDrawer === true;
   const listExtraData = {
     activeNewTask,
     expandedProjects,
     showAllProjects,
+    phoneDrawer,
     selectedThreadKey: selectedThreadKey ?? "",
     projectByKey,
     projectTitleByProjectKey,
@@ -563,7 +567,12 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     switch (item.type) {
       case "drawer-section-label":
         return (
-          <Text className="px-3 pb-1 pt-4 text-xs font-t3-medium text-drawer-foreground-muted">
+          <Text
+            className={cn(
+              "px-3 font-t3-medium text-drawer-foreground-muted",
+              phoneDrawer ? "pb-1.5 pt-6 text-base" : "pb-1 pt-4 text-xs",
+            )}
+          >
             {item.section === "pinned"
               ? gt("Pinned")
               : item.section === "projects"
@@ -573,7 +582,12 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
         );
       case "drawer-date-label":
         return (
-          <Text className="px-3 pb-1 pt-3 text-xs text-drawer-foreground-muted">
+          <Text
+            className={cn(
+              "px-3 text-drawer-foreground-muted",
+              phoneDrawer ? "pb-1.5 pt-5 text-base" : "pb-1 pt-3 text-xs",
+            )}
+          >
             {dateBucketLabel(item.bucket)}
           </Text>
         );
@@ -581,7 +595,10 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
         const scope = drawerScopeByKey.get(item.projectKey);
         const pinAllowed = scope !== undefined && canPin(scope);
         return (
-          <View testID={item.key} className="min-h-11 flex-row items-center">
+          <View
+            testID={item.key}
+            className={cn(phoneDrawer ? "min-h-[52px]" : "min-h-11", "flex-row items-center")}
+          >
             <Menu
               style={{ flex: 1 }}
               shouldOpenOnLongPress
@@ -612,20 +629,26 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
                 accessibilityLabel={item.title}
                 accessibilityHint={gt("Shows this project's chats. Touch and hold for more.")}
                 onPress={() => toggleProject(item.projectKey)}
-                className="min-h-11 flex-row items-center pl-3"
+                className={cn(
+                  phoneDrawer ? "min-h-[52px]" : "min-h-11",
+                  "flex-row items-center pl-3",
+                )}
               >
                 <SymbolView
                   name={item.expanded ? "folder.fill" : "folder"}
-                  size={15}
+                  size={phoneDrawer ? 20 : 15}
                   tintColorClassName="accent-drawer-foreground-muted"
                 />
-                <Text className="ml-3 flex-1 text-sm" numberOfLines={1}>
+                <Text
+                  className={cn("ml-3 flex-1", phoneDrawer ? "text-lg" : "text-sm")}
+                  numberOfLines={1}
+                >
                   {item.title}
                 </Text>
                 {item.pinned ? (
                   <SymbolView
                     name="pin"
-                    size={11}
+                    size={phoneDrawer ? 14 : 11}
                     tintColorClassName="accent-drawer-foreground-muted"
                   />
                 ) : null}
@@ -637,11 +660,14 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
                 accessibilityLabel={gt("New chat in {project}", { project: item.title })}
                 onPress={() => props.onNewChatInProject?.(scope)}
                 hitSlop={4}
-                className="h-11 w-11 items-center justify-center active:opacity-60"
+                className={cn(
+                  phoneDrawer ? "h-12 w-12" : "h-11 w-11",
+                  "items-center justify-center active:opacity-60",
+                )}
               >
                 <SymbolView
                   name="square.and.pencil"
-                  size={15}
+                  size={phoneDrawer ? 19 : 15}
                   tintColorClassName="accent-drawer-foreground-muted"
                 />
               </Pressable>
@@ -666,9 +692,14 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
                 return next;
               })
             }
-            className="min-h-11 justify-center pl-10 pr-3 active:opacity-60"
+            className={cn(
+              phoneDrawer ? "min-h-[52px]" : "min-h-11",
+              "justify-center pl-10 pr-3 active:opacity-60",
+            )}
           >
-            <Text className="text-sm text-drawer-foreground-muted">
+            <Text
+              className={cn(phoneDrawer ? "text-base" : "text-sm", "text-drawer-foreground-muted")}
+            >
               {item.showingAll
                 ? gt("Show less")
                 : gt("Show {count} more", { count: item.hiddenCount })}
@@ -716,6 +747,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
         return (
           <ThreadListV2Row
             compact={compact}
+            phoneDrawer={phoneDrawer}
             compactContext={
               compact === "flush"
                 ? (projectTitleByProjectKey.get(scopeKey) ??
@@ -803,6 +835,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
             expanded={item.expanded}
             onToggle={toggleWorkingShelf}
             pane="sidebar"
+            phoneDrawer={phoneDrawer}
           />
         );
       case "v2-snoozed-shelf":
@@ -813,6 +846,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
             expanded={item.expanded}
             onToggle={toggleSnoozedShelf}
             pane="sidebar"
+            phoneDrawer={phoneDrawer}
           />
         );
       case "v2-settled-shelf":
@@ -823,12 +857,14 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
             expanded={item.expanded}
             onToggle={toggleSettledShelf}
             pane="sidebar"
+            phoneDrawer={phoneDrawer}
           />
         );
       case "v2-show-more":
         return (
           <ThreadListV2ShowMoreRow
             pane="sidebar"
+            phoneDrawer={phoneDrawer}
             hiddenCount={item.hiddenCount}
             {...(item.state === undefined ? {} : { state: item.state })}
             onPress={() => {
@@ -917,7 +953,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
       <>
         {props.showProjectGroups ? null : header}
         <View className="flex-1">
-          <SwipeableScrollGateProvider enabled={swipeEnabled}>
+          <SwipeableScrollGateProvider enabled={swipeEnabled && !phoneDrawer}>
             <GestureDetector gesture={sidebarScrollGesture}>
               <AnimatedLegendList<SidebarListItem>
                 renderScrollComponent={NativeScrollView}
@@ -978,7 +1014,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
         {listItems.length === 0 ? (
           <View className="flex-1 items-center justify-center">{listEmpty}</View>
         ) : (
-          <SwipeableScrollGateProvider enabled={swipeEnabled}>
+          <SwipeableScrollGateProvider enabled={swipeEnabled && !phoneDrawer}>
             <GestureDetector gesture={sidebarScrollGesture}>
               {/* oxlint-disable-next-line t3code/require-registered-list-scroll -- The Android sidebar has no native header to register with. */}
               <AnimatedLegendList

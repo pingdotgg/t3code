@@ -7,6 +7,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { Keyboard, Pressable, StyleSheet, View, useWindowDimensions } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import Animated, {
+  cancelAnimation,
   runOnJS,
   useAnimatedStyle,
   useReducedMotion,
@@ -23,13 +24,16 @@ import { ControlPill } from "../../../components/ui/ControlPill";
 import { Menu } from "../../../components/ui/Menu";
 import { useControlTheme } from "../../../components/ui/useControlTheme";
 import { dispatchRootStackReset, rootStackState } from "../../../lib/root-stack-reset";
-import { openSettings, settingsOpenIn } from "../../settings/settings-navigation";
+import { settingsOpenIn } from "../../settings/settings-navigation";
 import { workspaceRoutesOf } from "../workspace-overlay-routes";
 import { useAdaptiveWorkspaceLayout, useWorkspacePaneState } from "../adaptive-workspace-context";
 import { useSelectWorkspaceTab } from "./useSelectWorkspaceTab";
 import { WorkspaceThreadSidebar } from "./WorkspaceThreadSidebar";
 import { PullRequestGlyph } from "../../pull-requests/pullRequestGlyphs";
-import { PhoneWorkspaceDrawerContext } from "./phone-workspace-drawer-context";
+import {
+  PhoneWorkspaceDrawerContext,
+  usePhoneDrawerSwipeBlocked,
+} from "./phone-workspace-drawer-context";
 import { WORKSPACE_TAB_LABELS } from "./navigation-tabs";
 import type { DrawerOrganization } from "../../../persistence/mobile-preferences";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../../state/preferences";
@@ -56,7 +60,7 @@ export function PhoneWorkspaceDrawer(props: {
   const keyboardHeight = useKeyboardState((keyboard) => keyboard.height);
   const keyboardVisible = useKeyboardState((keyboard) => keyboard.isVisible);
   const { width } = useWindowDimensions();
-  const drawerWidth = Math.min(340, width - 48);
+  const drawerWidth = Math.min(400, width - 48);
   const [visible, setVisible] = useState(false);
   const [mounted, setMounted] = useState(false);
   const [searchFocused, setSearchFocused] = useState(false);
@@ -84,8 +88,17 @@ export function PhoneWorkspaceDrawer(props: {
     setSearchFocused(false);
     setVisible(false);
   }
+  const swipeBlocked = usePhoneDrawerSwipeBlocked();
   const progress = useSharedValue(0);
+  const targetProgress = useSharedValue(0);
+  const dragStartProgress = useSharedValue(0);
+  const openDragging = useSharedValue(false);
+  const closeDragging = useSharedValue(false);
   const reducedMotion = useReducedMotion();
+  const beginOpenDrag = () => {
+    Keyboard.dismiss();
+    setMounted(true);
+  };
   const open = () => {
     Keyboard.dismiss();
     setMounted(true);
@@ -96,33 +109,113 @@ export function PhoneWorkspaceDrawer(props: {
     setSearchFocused(false);
     setVisible(false);
   };
+  const settleDrawer = (targetOpen: boolean) => {
+    "worklet";
+    const target = targetOpen ? 1 : 0;
+    targetProgress.set(target);
+    if (reducedMotion) {
+      progress.set(target);
+      if (!targetOpen) runOnJS(setMounted)(false);
+      return;
+    }
+    progress.set(
+      withTiming(target, { duration: 200 }, (finished) => {
+        if (finished && targetProgress.get() === 0) runOnJS(setMounted)(false);
+      }),
+    );
+  };
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps the native animation in sync with drawer visibility
   useEffect(() => {
-    progress.value = withTiming(
-      visible ? 1 : 0,
-      { duration: reducedMotion ? 0 : 200 },
-      (finished) => {
-        if (finished && !visible) runOnJS(setMounted)(false);
-      },
+    const target = visible ? 1 : 0;
+    if (targetProgress.get() === target) return;
+    targetProgress.set(target);
+    progress.set(
+      withTiming(target, { duration: reducedMotion ? 0 : 200 }, (finished) => {
+        if (finished && targetProgress.get() === 0) runOnJS(setMounted)(false);
+      }),
     );
-  }, [visible, progress, reducedMotion]);
+  }, [visible, progress, targetProgress, reducedMotion]);
   const drawerStyle = useAnimatedStyle(() => ({
-    transform: [{ translateX: (progress.value - 1) * drawerWidth }],
+    transform: [{ translateX: (progress.get() - 1) * drawerWidth }],
   }));
-  const backdropStyle = useAnimatedStyle(() => ({ opacity: progress.value }));
+  const backdropStyle = useAnimatedStyle(() => ({ opacity: progress.get() }));
   const edgeTop = insets.top + 44;
   // oxlint-disable-next-line react/capitalized-calls -- Gesture.Pan is the native gesture builder
-  const edgeGesture = Gesture.Pan()
-    .enabled(props.enabled && !mounted && canEdgeOpen)
-    .hitSlop({ left: 0, width: 20 })
+  const openGesture = Gesture.Pan()
+    .enabled(props.enabled && !visible && canEdgeOpen && !swipeBlocked)
+    .maxPointers(1)
     .activeOffsetX(12)
-    .failOffsetY([-20, 20])
+    .failOffsetX(-10)
+    .failOffsetY([-15, 15])
     .onTouchesDown((event, stateManager) => {
       const touch = event.allTouches[0];
       if (!touch || touch.absoluteY < edgeTop) stateManager.fail();
     })
+    .onStart(() => {
+      openDragging.set(true);
+      cancelAnimation(progress);
+      dragStartProgress.set(progress.get());
+      runOnJS(beginOpenDrag)();
+    })
+    .onUpdate((event) => {
+      progress.set(
+        Math.max(0, Math.min(1, dragStartProgress.get() + event.translationX / drawerWidth)),
+      );
+    })
     .onEnd((event) => {
-      if (event.translationX > 40) runOnJS(open)();
+      openDragging.set(false);
+      const next = Math.max(
+        0,
+        Math.min(1, dragStartProgress.get() + event.translationX / drawerWidth),
+      );
+      if (next > 0.33 || event.velocityX > 500) {
+        settleDrawer(true);
+        runOnJS(open)();
+      } else {
+        settleDrawer(false);
+      }
+    })
+    .onFinalize(() => {
+      if (openDragging.get()) {
+        openDragging.set(false);
+        settleDrawer(false);
+      }
+    });
+  // oxlint-disable-next-line react/capitalized-calls -- Gesture.Pan is the native gesture builder
+  const closeGesture = Gesture.Pan()
+    .enabled(props.enabled && visible)
+    .maxPointers(1)
+    .activeOffsetX(-12)
+    .failOffsetX(10)
+    .failOffsetY([-15, 15])
+    .onStart(() => {
+      closeDragging.set(true);
+      cancelAnimation(progress);
+      dragStartProgress.set(progress.get());
+    })
+    .onUpdate((event) => {
+      progress.set(
+        Math.max(0, Math.min(1, dragStartProgress.get() + event.translationX / drawerWidth)),
+      );
+    })
+    .onEnd((event) => {
+      closeDragging.set(false);
+      const next = Math.max(
+        0,
+        Math.min(1, dragStartProgress.get() + event.translationX / drawerWidth),
+      );
+      if (1 - next > 0.33 || event.velocityX < -500) {
+        settleDrawer(false);
+        runOnJS(close)();
+      } else {
+        settleDrawer(true);
+      }
+    })
+    .onFinalize(() => {
+      if (closeDragging.get()) {
+        closeDragging.set(false);
+        settleDrawer(true);
+      }
     });
   const preferences = useAtomValue(mobilePreferencesAtom);
   const organization: DrawerOrganization =
@@ -159,7 +252,15 @@ export function PhoneWorkspaceDrawer(props: {
       ? workspaceRoutesOf(state.routes.slice(0, state.index + 1)).workspace
       : [];
     if (workspace.at(-1)?.name === "SettingsScheduledTasks") return;
-    openSettings(navigation, "SettingsScheduledTasks");
+    navigation.dispatch(StackActions.push("SettingsScheduledTasks"));
+  };
+  const openUsage = () => {
+    const state = rootStackState(navigation);
+    const workspace = state
+      ? workspaceRoutesOf(state.routes.slice(0, state.index + 1)).workspace
+      : [];
+    if (workspace.at(-1)?.name === "SettingsUsage") return;
+    navigation.dispatch(StackActions.push("SettingsUsage"));
   };
   const pages: ReadonlyArray<{ id: string; title: string; image: string; open: () => void }> = [
     {
@@ -194,7 +295,7 @@ export function PhoneWorkspaceDrawer(props: {
       image: "clock",
       open: openAutomations,
     },
-    { id: "usage", title: gt("Usage"), image: "chart.bar.xaxis", open: () => selectTab("usage") },
+    { id: "usage", title: gt("Usage"), image: "chart.bar.xaxis", open: openUsage },
   ] as const;
   const menuActions = [
     {
@@ -230,7 +331,7 @@ export function PhoneWorkspaceDrawer(props: {
   return (
     <PhoneWorkspaceDrawerContext value={props.enabled ? { open } : null}>
       <View style={{ flex: 1 }}>
-        <GestureDetector gesture={edgeGesture}>
+        <GestureDetector gesture={openGesture}>
           <View
             style={{ flex: 1 }}
             accessibilityElementsHidden={visible}
@@ -240,113 +341,116 @@ export function PhoneWorkspaceDrawer(props: {
           </View>
         </GestureDetector>
         {props.enabled && mounted ? (
-          <View
-            style={StyleSheet.absoluteFill}
-            pointerEvents={visible ? "auto" : "none"}
-            accessibilityViewIsModal
-          >
-            <Animated.View style={[StyleSheet.absoluteFill, styles.backdrop, backdropStyle]}>
-              <Pressable
-                style={StyleSheet.absoluteFill}
-                accessibilityRole="button"
-                accessibilityLabel={gt("Close")}
-                onPress={close}
-              />
-            </Animated.View>
-            <Animated.View
-              style={[
-                styles.drawer,
-                {
-                  width: drawerWidth,
-                  bottom: keyboardVisible ? keyboardHeight : 0,
-                  paddingTop: insets.top,
-                  backgroundColor: colors["--color-drawer"],
-                },
-                drawerStyle,
-              ]}
+          <GestureDetector gesture={closeGesture}>
+            <View
+              style={StyleSheet.absoluteFill}
+              pointerEvents={visible ? "auto" : "none"}
+              accessibilityViewIsModal={visible}
             >
-              <View style={styles.navigation}>
-                <View style={styles.header}>
-                  <View className="flex-1 flex-row items-center gap-2.5 px-3">
-                    <Image
-                      source={HALO_ICON_SOURCE}
-                      accessibilityIgnoresInvertColors
-                      style={styles.logo}
-                    />
-                    <AppText className="text-xl font-semibold">Halo</AppText>
-                  </View>
-                  <Menu
-                    accessible
-                    accessibilityRole="button"
-                    accessibilityLabel={gt("Sidebar options")}
-                    actions={menuActions}
-                    onPressAction={({ nativeEvent }) => onMenuAction(nativeEvent.event)}
-                  >
-                    <ControlPill icon="ellipsis" accessibilityLabel={gt("Sidebar options")} />
-                  </Menu>
-                </View>
-                <AppTextInput
-                  accessibilityLabel={gt("Search threads")}
-                  placeholder={gt("Search", { $context: "search field placeholder" })}
-                  value={primarySidebarSearchQuery}
-                  onChangeText={setPrimarySidebarSearchQuery}
-                  onFocus={() => setSearchFocused(true)}
-                  onBlur={() => setSearchFocused(false)}
-                  autoCapitalize="none"
-                  returnKeyType="search"
-                  className="mb-1"
+              <Animated.View style={[StyleSheet.absoluteFill, styles.backdrop, backdropStyle]}>
+                <Pressable
+                  style={StyleSheet.absoluteFill}
+                  accessibilityRole="button"
+                  accessibilityLabel={gt("Close")}
+                  onPress={close}
                 />
-                {!searchFocused && !keyboardVisible ? (
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel={gt("New chat")}
-                    onPress={() => {
-                      close();
-                      startNewTask();
-                    }}
-                    style={styles.row}
-                  >
-                    <SymbolView
-                      name="square.and.pencil"
-                      size={18}
-                      tintColor={colors["--color-foreground"]}
-                    />
-                    <AppText className="ml-3 text-base">{gt("New chat")}</AppText>
-                  </Pressable>
-                ) : null}
-                {!searchFocused && !keyboardVisible
-                  ? shortcuts.map((shortcut) => (
-                      <Pressable
-                        key={shortcut.id}
-                        accessibilityRole="button"
-                        accessibilityLabel={shortcut.title}
-                        onPress={() => {
-                          close();
-                          shortcut.open();
-                        }}
-                        style={styles.row}
-                      >
-                        <SymbolView
-                          name={shortcut.image}
-                          size={18}
-                          tintColor={colors["--color-foreground"]}
-                        />
-                        <AppText className="ml-3 text-base">{shortcut.title}</AppText>
-                      </Pressable>
-                    ))
-                  : null}
-              </View>
-              <WorkspaceThreadSidebar
-                width={drawerWidth}
-                visible={visible}
-                onNavigate={close}
-                showProjectGroups
-                organization={organization}
-                expandedProjects={expandedProjects}
-                onToggleProject={toggleProject}
-              />
-            </Animated.View>
-          </View>
+              </Animated.View>
+              <Animated.View
+                style={[
+                  styles.drawer,
+                  {
+                    width: drawerWidth,
+                    bottom: keyboardVisible ? keyboardHeight : 0,
+                    paddingTop: insets.top,
+                    backgroundColor: colors["--color-drawer"],
+                  },
+                  drawerStyle,
+                ]}
+              >
+                <View style={styles.navigation}>
+                  <View style={styles.header}>
+                    <View className="flex-1 flex-row items-center gap-2.5 px-3">
+                      <Image
+                        source={HALO_ICON_SOURCE}
+                        accessibilityIgnoresInvertColors
+                        style={styles.logo}
+                      />
+                      <AppText className="text-xl font-semibold">Halo</AppText>
+                    </View>
+                    <Menu
+                      accessible
+                      accessibilityRole="button"
+                      accessibilityLabel={gt("Sidebar options")}
+                      actions={menuActions}
+                      onPressAction={({ nativeEvent }) => onMenuAction(nativeEvent.event)}
+                    >
+                      <ControlPill icon="ellipsis" accessibilityLabel={gt("Sidebar options")} />
+                    </Menu>
+                  </View>
+                  <AppTextInput
+                    accessibilityLabel={gt("Search threads")}
+                    placeholder={gt("Search", { $context: "search field placeholder" })}
+                    value={primarySidebarSearchQuery}
+                    onChangeText={setPrimarySidebarSearchQuery}
+                    onFocus={() => setSearchFocused(true)}
+                    onBlur={() => setSearchFocused(false)}
+                    autoCapitalize="none"
+                    returnKeyType="search"
+                    className="mb-1"
+                  />
+                  {!searchFocused && !keyboardVisible ? (
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={gt("New chat")}
+                      onPress={() => {
+                        close();
+                        startNewTask();
+                      }}
+                      style={styles.row}
+                    >
+                      <SymbolView
+                        name="square.and.pencil"
+                        size={20}
+                        tintColor={colors["--color-foreground"]}
+                      />
+                      <AppText className="ml-3 text-lg">{gt("New chat")}</AppText>
+                    </Pressable>
+                  ) : null}
+                  {!searchFocused && !keyboardVisible
+                    ? shortcuts.map((shortcut) => (
+                        <Pressable
+                          key={shortcut.id}
+                          accessibilityRole="button"
+                          accessibilityLabel={shortcut.title}
+                          onPress={() => {
+                            close();
+                            shortcut.open();
+                          }}
+                          style={styles.row}
+                        >
+                          <SymbolView
+                            name={shortcut.image}
+                            size={20}
+                            tintColor={colors["--color-foreground"]}
+                          />
+                          <AppText className="ml-3 text-lg">{shortcut.title}</AppText>
+                        </Pressable>
+                      ))
+                    : null}
+                </View>
+                <WorkspaceThreadSidebar
+                  width={drawerWidth}
+                  visible={visible}
+                  onNavigate={close}
+                  showProjectGroups
+                  phoneDrawer
+                  organization={organization}
+                  expandedProjects={expandedProjects}
+                  onToggleProject={toggleProject}
+                />
+              </Animated.View>
+            </View>
+          </GestureDetector>
         ) : null}
       </View>
     </PhoneWorkspaceDrawerContext>
@@ -359,5 +463,5 @@ const styles = StyleSheet.create({
   navigation: { paddingHorizontal: 12, paddingBottom: 4 },
   header: { flexDirection: "row", alignItems: "center", paddingBottom: 8 },
   logo: { width: 30, height: 30, borderRadius: 8 },
-  row: { minHeight: 44, paddingHorizontal: 12, flexDirection: "row", alignItems: "center" },
+  row: { minHeight: 52, paddingHorizontal: 12, flexDirection: "row", alignItems: "center" },
 });

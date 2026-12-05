@@ -24,12 +24,14 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { GlassSurface } from "../../components/ui/GlassSurface";
 import { useHardwareKeyboardCommand } from "../keyboard/hardwareKeyboardCommands";
 import { MOBILE_MOTION } from "../../lib/designTokens";
+import { acquirePhoneDrawerSwipeBlock } from "../layout/workspace/phone-workspace-drawer-context";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { presetStopForPosition } from "./model-preset-switcher";
 
-const THUMB_SIZE = 44;
+const THUMB_SIZE = 40;
 const DOT_SIZE = 7;
 const TRACK_PADDING = 8;
+const STOP_SPACING = 48;
 const TRACK_HEIGHT = THUMB_SIZE + TRACK_PADDING * 2;
 const DRAG_DISTANCE = 5;
 const DRAG_THUMB_SCALE = 1.08;
@@ -133,6 +135,7 @@ export function ModelPresetRail(props: {
   );
   const previewStop = stops[previewIndex];
   const count = stops.length;
+  const trackWidth = THUMB_SIZE + (Math.max(2, count) - 1) * STOP_SPACING + 2 * TRACK_PADDING;
   const width = useSharedValue(0);
   const gestureIndex = useSharedValue(-1);
   const dragging = useSharedValue(false);
@@ -180,6 +183,8 @@ export function ModelPresetRail(props: {
     props.registerActions({ confirm, cancel });
     return () => props.registerActions(null);
   });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- disables the phone drawer swipe while the model slider is open
+  useLayoutEffect(() => acquirePhoneDrawerSwipeBlock(), []);
 
   const updateStop = (x: number) => {
     "worklet";
@@ -353,8 +358,14 @@ export function ModelPresetRail(props: {
               if (nativeEvent.actionName === "activate") confirm();
               if (nativeEvent.actionName === "dismiss") cancel();
             }}
-            className="justify-center"
-            style={{ direction: "ltr", height: TRACK_HEIGHT, paddingHorizontal: TRACK_PADDING }}
+            className="justify-center self-center"
+            style={{
+              direction: "ltr",
+              height: TRACK_HEIGHT,
+              maxWidth: "100%",
+              paddingHorizontal: TRACK_PADDING,
+              width: trackWidth,
+            }}
           >
             <GlassSurface
               pointerEvents="none"

@@ -244,18 +244,22 @@ function ThreadListV2Section(props: {
     readonly accessibilityLabel: string;
     readonly accessibilityHint: string;
   };
+  readonly phoneDrawer?: boolean;
 }) {
   const snoozed = props.tone === "snoozed";
   const sidebarPane = props.pane === "sidebar";
+  const phoneDrawer = props.phoneDrawer === true;
   const className = cn(
-    "mb-1.5 mt-4 flex-row items-center gap-2.5",
+    phoneDrawer
+      ? "mb-2 mt-6 flex-row items-center gap-2.5"
+      : "mb-1.5 mt-4 flex-row items-center gap-2.5",
     props.pane === "sidebar" ? "px-3" : "px-5",
   );
   const content = (
     <>
       <Text
         className={cn(
-          "text-xs font-t3-medium",
+          phoneDrawer ? "text-base font-t3-medium" : "text-xs font-t3-medium",
           sidebarPane
             ? "text-drawer-foreground-muted"
             : snoozed
@@ -274,7 +278,7 @@ function ThreadListV2Section(props: {
       {props.disclosure ? (
         <SymbolView
           name="chevron.down"
-          size={10}
+          size={phoneDrawer ? 12 : 10}
           tintColorClassName={
             sidebarPane
               ? "accent-drawer-foreground-muted"
@@ -323,6 +327,7 @@ type ThreadListV2ShelfHeaderProps = {
   readonly expanded: boolean;
   readonly onToggle: () => void;
   readonly pane?: "screen" | "sidebar";
+  readonly phoneDrawer?: boolean;
 };
 
 const TRIAGE_MENU_ACTION_IDS = new Set(["settle", "snooze", "unsettle", "unsnooze"]);
@@ -359,6 +364,7 @@ function ThreadListV2ShelfHeader(
     <ThreadListV2Section
       label={props.expanded ? label : gt("{label} ({count})", { label, count: props.count })}
       pane={props.pane}
+      phoneDrawer={props.phoneDrawer}
       tone={props.kind === "snoozed" ? "snoozed" : "default"}
       disclosure={{
         expanded: props.expanded,
@@ -391,6 +397,7 @@ export const ThreadListV2SettledShelfHeader = memo(function ThreadListV2SettledS
 
 export const ThreadListV2ShowMoreRow = memo(function ThreadListV2ShowMoreRow(props: {
   readonly pane?: "screen" | "sidebar";
+  readonly phoneDrawer?: boolean;
   readonly hiddenCount: number;
   /** Older settled threads are loading, or their last read failed. */
   readonly state?: "loading" | "failed";
@@ -425,11 +432,10 @@ export const ThreadListV2ShowMoreRow = memo(function ThreadListV2ShowMoreRow(pro
       style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
     >
       <Text
-        className={
-          props.pane === "sidebar"
-            ? "text-xs font-t3-medium text-drawer-foreground-muted"
-            : "text-xs font-t3-medium text-foreground-muted"
-        }
+        className={cn(
+          props.phoneDrawer ? "text-base font-t3-medium" : "text-xs font-t3-medium",
+          props.pane === "sidebar" ? "text-drawer-foreground-muted" : "text-foreground-muted",
+        )}
       >
         {label}
       </Text>
@@ -803,6 +809,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   /** One line for the phone drawer: the title, plus a status only when the chat has one. */
   readonly compact?: "indented" | "flush";
   readonly compactContext?: string | null;
+  readonly phoneDrawer?: boolean;
 }) {
   const { width: windowWidth, fontScale } = useWindowDimensions();
   const titleTypography = useScaledTextRole("body");
@@ -1650,16 +1657,19 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     cardContent
   );
 
+  const phoneDrawer = props.phoneDrawer === true;
   const compactContent = props.compact ? (
     <View
       className={cn(
-        "min-h-11 flex-row items-center gap-2 py-2 pr-3",
+        phoneDrawer ? "min-h-[52px]" : "min-h-11",
+        "flex-row items-center gap-2 py-2 pr-3",
         props.compact === "indented" ? "pl-10" : "pl-3",
       )}
     >
       <Text
         className={cn(
-          "min-w-0 flex-1 text-sm",
+          "min-w-0 flex-1",
+          phoneDrawer ? "text-lg" : "text-sm",
           selected
             ? selectedThreadRowColors.foregroundClassName
             : recede
@@ -1672,11 +1682,12 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
         {thread.title}
         {props.compactContext ? (
           <Text
-            className={
+            className={cn(
+              phoneDrawer && "text-sm",
               selected
                 ? selectedThreadRowColors.mutedForegroundClassName
-                : rowAppearance.tertiaryForegroundClassName
-            }
+                : rowAppearance.tertiaryForegroundClassName,
+            )}
           >
             {`  ${props.compactContext}`}
           </Text>
@@ -1687,7 +1698,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
         <View className="flex-row items-center gap-1">
           <SymbolView
             name={showsWoke ? "bell.badge" : statusLabel!.icon}
-            size={12}
+            size={phoneDrawer ? 14 : 12}
             tintColorClassName={
               selected
                 ? selectedThreadRowColors.iconTintClassName
@@ -1701,7 +1712,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
           {showsWoke || statusLabel!.label ? (
             <Text
               className={cn(
-                "text-xs font-t3-medium",
+                phoneDrawer ? "text-sm font-t3-medium" : "text-xs font-t3-medium",
                 selected
                   ? selectedThreadRowColors.foregroundClassName
                   : showsWoke

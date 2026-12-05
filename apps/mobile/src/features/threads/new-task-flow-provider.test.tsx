@@ -7,6 +7,9 @@ import {
   DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
   ProjectId,
+  ProviderDriverKind,
+  ProviderInstanceId,
+  type ModelSelection,
   type VcsListRefsResult,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
@@ -34,6 +37,7 @@ const mocks = vi.hoisted(() => ({
   writeSettings: vi.fn(),
   writeText: vi.fn(),
   serverConfig: vi.fn(),
+  stickyModel: vi.fn<() => ModelSelection | null>(),
   openScratch: vi.fn(),
   prepareTriage: vi.fn(),
 }));
@@ -82,6 +86,9 @@ vi.mock("../../state/use-model-option-memory", () => ({
   rememberModelOptions: vi.fn(),
   withRememberedModelOptions: (value: unknown) => value,
 }));
+vi.mock("../../state/preferences", () => ({
+  mobilePreferencesAtom: Atom.make(AsyncResult.success({})),
+}));
 vi.mock("../../state/use-composer-drafts", () => ({
   composerDraftsLoadedAtom: Atom.make(true),
   useComposerDraft: mocks.drafts,
@@ -90,7 +97,7 @@ vi.mock("../../state/use-composer-drafts", () => ({
   retargetNewTaskDraft: mocks.retargetDraft,
   updateComposerDraftSettings: mocks.writeSettings,
   setComposerDraftText: mocks.writeText,
-  useStickyComposerModelSelection: () => null,
+  useStickyComposerModelSelection: () => mocks.stickyModel() ?? null,
   isNewTaskDraftKey: (key: string) => key.startsWith("new-task:"),
   clearComposerDraft: vi.fn(),
   appendComposerDraftAttachments: vi.fn(),
@@ -112,6 +119,7 @@ vi.mock("../../state/workspace", () => ({
 vi.mock("../../state/shell", () => ({ useEnvironmentShellReadiness: () => ({}) }));
 vi.mock("../../lib/clock", () => ({ useNowMinuteMs: () => 0 }));
 
+import { mobilePreferencesAtom } from "../../state/preferences";
 import { NewTaskFlowProvider, useNewTaskFlow } from "./new-task-flow-provider";
 
 function project(environment: string, id: string): EnvironmentProject {
@@ -461,3 +469,79 @@ it.each([
     expect(screen.current.selectedProject).toEqual(screen.projects[expectedProject]);
   },
 );
+
+it("prefers project override over mobile default, and mobile default or sticky over the server-wide default", async () => {
+  using screen = setup();
+  const claude = ProviderInstanceId.make("claudeAgent");
+  const serverWideDefault: ModelSelection = { instanceId: claude, model: "opus" };
+  const projectOverride: ModelSelection = { instanceId: claude, model: "haiku" };
+  const mobileDefault: ModelSelection = { instanceId: claude, model: "sonnet" };
+  const sticky: ModelSelection = { instanceId: claude, model: "sticky-model" };
+  const baseConfig = {
+    providers: [
+      {
+        instanceId: claude,
+        driver: ProviderDriverKind.make("claudeAgent"),
+        displayName: "Claude",
+        enabled: true,
+        installed: true,
+        auth: { status: "authenticated" },
+        models: ["opus", "haiku", "sonnet", "sticky-model"].map((slug) => ({
+          slug,
+          name: slug,
+          isCustom: false,
+          capabilities: null,
+        })),
+      },
+    ],
+    settings: {
+      ...DEFAULT_SERVER_SETTINGS,
+      providerInstances: {
+        [claude]: { driver: ProviderDriverKind.make("claudeAgent"), enabled: true },
+      },
+      defaultModelSelection: serverWideDefault,
+      projectSettingsOverrides: {},
+    },
+  };
+
+  mocks.serverConfig.mockReturnValue(baseConfig);
+  mocks.stickyModel.mockReturnValue(sticky);
+  const preferencesAtom = mobilePreferencesAtom as unknown as Atom.Writable<
+    AsyncResult.AsyncResult<{ readonly modelPresets?: readonly unknown[] }>,
+    AsyncResult.AsyncResult<{ readonly modelPresets?: readonly unknown[] }>
+  >;
+  mocks.registry().set(preferencesAtom, AsyncResult.success({}));
+
+  await screen.render(true);
+  expect(screen.current.selectedModel).toEqual(sticky);
+
+  act(() => {
+    mocks.registry().set(
+      preferencesAtom,
+      AsyncResult.success({
+        modelPresets: [
+          {
+            id: "preset-1",
+            environmentId: EnvironmentId.make("one"),
+            selection: mobileDefault,
+            isDefault: true,
+          },
+        ],
+      }),
+    );
+  });
+  await screen.render(true);
+  expect(screen.current.selectedModel).toEqual(mobileDefault);
+
+  mocks.serverConfig.mockReturnValue({
+    ...baseConfig,
+    settings: {
+      ...baseConfig.settings,
+      projectSettingsOverrides: {
+        [ProjectId.make("a")]: { defaultModelSelection: projectOverride },
+      },
+    },
+  });
+  await screen.render(true);
+  expect(screen.current.selectedModel).toEqual(projectOverride);
+});

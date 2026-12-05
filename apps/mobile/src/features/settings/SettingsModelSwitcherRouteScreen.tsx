@@ -164,7 +164,9 @@ export function SettingsModelSwitcherRouteScreen() {
           : current;
       }
       return current.map((entry) =>
-        entry.id === preset.id && entry.environmentId === preset.environmentId ? preset : entry,
+        entry.id === preset.id && entry.environmentId === preset.environmentId
+          ? { ...preset, ...(entry.isDefault ? { isDefault: true } : {}) }
+          : entry,
       );
     });
     setDraft(null);
@@ -180,6 +182,17 @@ export function SettingsModelSwitcherRouteScreen() {
       ),
     );
     if (activeDraft?.id === preset.id) setDraft(null);
+  };
+  const toggleDefault = (preset: ModelPreset) => {
+    if (!environment) return;
+    const nextDefault = !preset.isDefault;
+    void updatePresets((current) =>
+      current.map((entry) => {
+        if (entry.environmentId !== environment.environmentId) return entry;
+        const { isDefault: _, ...rest } = entry;
+        return nextDefault && entry.id === preset.id ? { ...rest, isDefault: true } : rest;
+      }),
+    );
   };
   const edit = (preset: ModelPreset) =>
     setDraft({
@@ -241,7 +254,9 @@ export function SettingsModelSwitcherRouteScreen() {
         ) : (
           <SettingsSection
             title={availableTargets.length > 1 ? environment.label : undefined}
-            footer={gt("The composer's model slider shows these, in this order.")}
+            footer={gt(
+              "The composer's model slider shows these, in this order. New chats start on your default. Without one, they start on the model you used last.",
+            )}
           >
             {presets.map((preset, index) => {
               const option = resolveModelPreset(preset, options);
@@ -295,6 +310,11 @@ export function SettingsModelSwitcherRouteScreen() {
                       shouldOpenOnLongPress
                       title={name}
                       actions={[
+                        {
+                          id: "toggleDefault",
+                          title: preset.isDefault ? gt("Remove default") : gt("Set as default"),
+                          image: preset.isDefault ? "star.slash" : "star",
+                        },
                         { id: "edit", title: gt("Edit"), image: "pencil" },
                         {
                           id: "remove",
@@ -304,13 +324,22 @@ export function SettingsModelSwitcherRouteScreen() {
                         },
                       ]}
                       onPressAction={({ nativeEvent }) => {
+                        if (nativeEvent.event === "toggleDefault") toggleDefault(preset);
                         if (nativeEvent.event === "edit") edit(preset);
                         if (nativeEvent.event === "remove") remove(preset);
                       }}
                     >
                       <Pressable
                         accessibilityRole="button"
-                        accessibilityLabel={[name, effort].filter(Boolean).join(", ")}
+                        accessibilityLabel={[
+                          name,
+                          effort,
+                          preset.isDefault
+                            ? gt("Default", { $context: "badge on the default model" })
+                            : "",
+                        ]
+                          .filter(Boolean)
+                          .join(", ")}
                         accessibilityHint={gt("Edits this model. Touch and hold for more.")}
                         disabled={!ready}
                         onPress={() => edit(preset)}
@@ -336,6 +365,11 @@ export function SettingsModelSwitcherRouteScreen() {
                             </Text>
                           ) : null}
                         </View>
+                        {preset.isDefault ? (
+                          <Text className="text-xs text-foreground-muted">
+                            {gt("Default", { $context: "badge on the default model" })}
+                          </Text>
+                        ) : null}
                         {effort ? (
                           <Text className="text-sm text-foreground-muted">{effort}</Text>
                         ) : null}

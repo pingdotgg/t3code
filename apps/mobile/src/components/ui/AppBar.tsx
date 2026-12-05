@@ -71,22 +71,23 @@ export function AppBar(props: AppBarProps) {
       : null;
   const navigation = use(NavigationContext);
   const route = use(NavigationRouteContext);
-  // A conversation drilled into from another page keeps Back.
-  const threadParent = useSyncExternalStore(
+  const parentRouteName = useSyncExternalStore(
     (onChange) => navigation?.addListener("state", onChange) ?? (() => {}),
     () => {
       const routes = navigation?.getState()?.routes;
       const index = routes?.findIndex((candidate) => candidate.key === route?.key) ?? -1;
-      const parent = routes?.[index - 1]?.name;
-      return route?.name === "Thread" && (parent === "Thread" || parent === "AgentActivity");
+      return index > 0 ? routes?.[index - 1]?.name : undefined;
     },
   );
+  // A conversation drilled into from another page keeps Back.
+  const threadParent =
+    route?.name === "Thread" &&
+    (parentRouteName === "Thread" || parentRouteName === "AgentActivity");
   const listBeside = layout.usesSplitView && props.onBackToList !== undefined && !threadParent;
-  const phoneDrawerButton =
-    phoneDrawer && route?.name === "Thread" && !threadParent && props.onBackToList
-      ? phoneDrawer
-      : null;
-  const blocksHomeSwipe = phoneDrawerButton !== null;
+  const phoneThreadAboveHome =
+    phoneDrawer !== null && route?.name === "Thread" && parentRouteName === "Home";
+  const phoneDrawerButton = phoneThreadAboveHome && props.onBackToList ? phoneDrawer : null;
+  const blocksHomeSwipe = phoneThreadAboveHome;
   const rootBack =
     !layout.usesSplitView && props.onBackToList && navigation?.canGoBack() === false
       ? props.onBackToList
