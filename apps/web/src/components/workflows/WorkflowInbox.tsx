@@ -1,5 +1,6 @@
 import * as Schema from "effect/Schema";
-import { useAtomValue } from "@effect/atom-react";
+import { Atom } from "effect/reactivity";
+import { useAtom, useAtomValue } from "@effect/atom-react";
 import { LegendList, type LegendListRef } from "@legendapp/list/react";
 import {
   isAtomCommandInterrupted,
@@ -86,6 +87,11 @@ import {
 } from "./workflowInbox.logic";
 
 const isWorkflowRequestError = Schema.is(WorkflowRequestError);
+
+// Unsent reasons outlive the inbox, which unmounts while its environment reconnects.
+const workflowReasonsAtom = Atom.family((_environmentId: EnvironmentId) =>
+  Atom.make<ReadonlyMap<string, string>>(new Map()).pipe(Atom.keepAlive),
+);
 
 const EVERY_KIND = "*";
 const EVERY_WORKFLOW = "";
@@ -256,7 +262,7 @@ export function WorkflowInbox({
   const [answered, setAnswered] = useState<ReadonlyMap<string, Answered>>(() => new Map());
   const [pending, setPending] = useState<ReadonlyMap<string, string>>(() => new Map());
   const [errors, setErrors] = useState<ReadonlyMap<string, string>>(() => new Map());
-  const [reasons, setReasons] = useState<ReadonlyMap<string, string>>(() => new Map());
+  const [reasons, setReasons] = useAtom(workflowReasonsAtom(environmentId));
   const [armed, setArmed] = useState<{ readonly key: string; readonly choice: string } | null>(
     null,
   );
