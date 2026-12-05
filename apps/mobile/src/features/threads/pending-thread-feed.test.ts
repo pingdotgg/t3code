@@ -57,6 +57,34 @@ describe("pending timeline messages", () => {
     expect(withLaterRun[1]).toBe(initial[1]);
   });
 
+  it("anchors changes after a later work segment of the same turn", () => {
+    const runId = RunId.make("run-1");
+    const first = {
+      type: "run-fold" as const,
+      id: "run-fold:run-1",
+      createdAt: "2026-09-06T10:00:00.000Z",
+      runId,
+      label: "Worked",
+      expanded: false,
+    };
+    const segment = {
+      ...first,
+      id: "run-fold:segment-2",
+      runId: RunId.make("segment-2"),
+      activityRunId: runId,
+    };
+    const summary = {
+      runId,
+      sectionId: null,
+      count: 3,
+      additions: null,
+      deletions: null,
+      groups: [],
+    };
+    const rows = appendThreadTurnChanges([first, segment], new Map([[runId, summary]]));
+    expect(rows.map(({ id }) => id)).toEqual([first.id, segment.id, "turn-changes:run-1"]);
+  });
+
   it("keeps unchanged row identities while text streams and updates adjacent grouping", () => {
     const group = createThreadFeedGrouping();
     const [first, second, third] = appendPendingThreadMessages(
@@ -266,11 +294,14 @@ describe("pending timeline messages", () => {
     const held = appendTurn(sent, { zen: false });
     expect(held.map((entry) => [entry.id, "label" in entry ? entry.label : null])).toEqual([
       ["sent", null],
-      ["pending-fold:sent", null],
-      ["live-activity-row", "Sending…"],
+      ["pending-fold:sent", "Sending…"],
     ]);
     expect(appendTurn(sent, { zen: false })[1]).toBe(held[1]);
     const delivered = sent.map((entry) => ({ ...entry, acknowledged: true }));
+    expect(appendTurn(delivered, { zen: false })[1]).toMatchObject({
+      id: "pending-fold:sent",
+      label: "Starting…",
+    });
     expect(appendTurn(delivered, { zen: true }).map((entry) => entry.id)).toEqual([
       "sent",
       "live-activity-row",

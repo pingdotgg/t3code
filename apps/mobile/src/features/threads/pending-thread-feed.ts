@@ -57,14 +57,14 @@ export function selectPendingAcknowledgedMessages(
 }
 
 /**
- * Holds the turn's fold slot while a sent message waits for its run, so the live "Working for"
- * row replaces it in place instead of being inserted.
+ * Holds the activity slot while a sent message waits for its run.
  */
 export interface PendingFoldFeedEntry {
   readonly type: "pending-fold";
   readonly id: string;
   readonly createdAt: string;
   readonly messageId: string;
+  readonly label: string;
 }
 
 /** A row of the thread feed's list. */
@@ -92,7 +92,13 @@ export function appendThreadTurnChanges(
   const answerByRun = new Map<RunId, number>();
   for (const [index, entry] of feed.entries()) {
     const runId =
-      entry.type === "message" ? entry.message.runId : "runId" in entry ? entry.runId : null;
+      entry.type === "message"
+        ? entry.message.runId
+        : entry.type === "run-fold" && entry.activityRunId !== undefined
+          ? entry.activityRunId
+          : "runId" in entry
+            ? entry.runId
+            : null;
     if (runId == null || !summaries.has(runId)) continue;
     anchorByRun.set(runId, index);
     if (
@@ -252,9 +258,7 @@ export function appendAcceptedThreadMessages(
 }
 
 /**
- * Ends the feed with the rows a starting run will fill, while its last row is a sent message no
- * run has picked up: the fold slot and the live activity row, under the activity row's own key.
- * The run's rows then replace them in place instead of being inserted.
+ * Appends a single status while the last sent message is waiting for its run.
  */
 export function createPendingTurnAppender() {
   let fold: PendingFoldFeedEntry | null = null;
@@ -280,25 +284,28 @@ export function createPendingTurnAppender() {
       return feed;
     }
     const label = last.acknowledged ? resolve(msg("Starting…")) : resolve(msg("Sending…"));
-    if (activity?.createdAt !== last.createdAt || activity.label !== label) {
-      activity = {
-        type: "thinking",
-        id: LIVE_ACTIVITY_ROW_ID,
-        createdAt: last.createdAt,
-        runId: null,
-        label,
-      };
+    if (options.zen) {
+      if (activity?.createdAt !== last.createdAt || activity.label !== label) {
+        activity = {
+          type: "thinking",
+          id: LIVE_ACTIVITY_ROW_ID,
+          createdAt: last.createdAt,
+          runId: null,
+          label,
+        };
+      }
+      return [...feed, activity];
     }
-    if (options.zen) return [...feed, activity];
-    if (fold?.messageId !== last.id) {
+    if (fold?.messageId !== last.id || fold.label !== label) {
       fold = {
         type: "pending-fold",
         id: `pending-fold:${last.id}`,
         createdAt: last.createdAt,
         messageId: last.id,
+        label,
       };
     }
-    return [...feed, fold, activity];
+    return [...feed, fold];
   };
 }
 

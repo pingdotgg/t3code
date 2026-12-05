@@ -131,6 +131,7 @@ import { isDuoDevice } from "../../lib/device-type";
 import {
   memo,
   useCallback,
+  useContext,
   useEffect,
   useEffectEvent,
   useLayoutEffect,
@@ -257,6 +258,7 @@ import type { ThreadContentPresentation } from "./threadContentPresentation";
 import { type ThreadWorkGroupScrollPosition } from "./thread-feed-scroll-position";
 import {
   collapsedWorkLogHeight,
+  ShimmeringWorkContent,
   ThreadDisclosureChevron,
   THREAD_DISCLOSURE_TRANSITION_MS,
   ThreadWorkGroupToggle,
@@ -1844,48 +1846,69 @@ function compactionLabel(
   return text.replace(/ (→|tokens)/g, "\u00A0$1").replace(/→ /g, "→\u00A0");
 }
 
-function RunFoldWorking(props: {
-  environmentId: EnvironmentId;
-  startedAt: string;
-  pausedLabel: string | null;
-  rowSizing: ReturnType<typeof deriveThreadWorkLogSizing>;
+function RunFoldWorking({
+  environmentId,
+  startedAt,
+  currentOperation,
+  pausedLabel,
+  iconColor,
+  themeAppearance,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly startedAt: string;
+  readonly currentOperation: string | undefined;
+  readonly pausedLabel: string | null;
+  readonly iconColor: ColorValue;
+  readonly themeAppearance: "light" | "dark";
 }) {
+  const visible = useContext(ThreadMediaVisibleContext);
   const nowMs = toServerClock(
-    props.environmentId,
-    useVisibleSecondClock(props.pausedLabel === null),
+    environmentId,
+    useVisibleSecondClock(visible && pausedLabel === null),
   );
-  const seconds = Math.floor((nowMs - Date.parse(props.startedAt)) / 1_000);
+  const seconds = Math.floor((nowMs - Date.parse(startedAt)) / 1_000);
   const gt = useGT();
   const messages = useMessages();
+  const duration =
+    seconds > 0 ? formatDuration(seconds * 1_000, messages) : gt("{seconds}s", { seconds: 0 });
   return (
-    <View
-      className="min-h-11 min-w-0 flex-1 flex-row items-center"
-      style={{ minHeight: Math.max(TURN_FOLD_HEIGHT - 3.5, props.rowSizing.estimatedRowHeight) }}
-    >
-      <Text
-        key={props.rowSizing.textSizeKey}
-        numberOfLines={1}
-        className="shrink font-t3-medium text-sm tabular-nums text-foreground-muted"
-      >
-        {props.pausedLabel ??
-          gt("Working for {duration}", {
-            duration:
-              seconds > 0
-                ? formatDuration(seconds * 1_000, messages)
-                : gt("{seconds}s", { seconds: 0 }),
-          })}
-      </Text>
+    <View className="min-w-0 flex-1 flex-row items-center gap-1">
+      {pausedLabel !== null || currentOperation === undefined ? (
+        <Text
+          numberOfLines={1}
+          className="shrink font-t3-medium text-sm tabular-nums text-foreground-muted"
+        >
+          {pausedLabel ?? gt("Working for {duration}", { duration })}
+        </Text>
+      ) : (
+        <>
+          <ShimmeringWorkContent
+            animate={visible}
+            icon="ellipsis"
+            iconSubtleColor={iconColor}
+            label={currentOperation}
+            showIcon={false}
+            textClassName="font-t3-medium"
+            themeAppearance={themeAppearance}
+          />
+          <Text numberOfLines={1} className="shrink-0 text-xs tabular-nums text-foreground-muted">
+            · {duration}
+          </Text>
+        </>
+      )}
     </View>
   );
 }
 
-function RunFoldButton({
+function RunFoldRow({
   entry,
   environmentId,
   threadId,
   onToggle,
   rowSizing,
   iconColor,
+  pausedLabel,
+  themeAppearance,
 }: {
   entry: Extract<ThreadFeedEntry, { type: "run-fold" }>;
   environmentId: EnvironmentId;
@@ -1893,6 +1916,8 @@ function RunFoldButton({
   onToggle: (runId: RunId) => void;
   rowSizing: ReturnType<typeof deriveThreadWorkLogSizing>;
   iconColor: ColorValue;
+  pausedLabel: string | null;
+  themeAppearance: "light" | "dark";
 }) {
   const gt = useGT();
   const loadWork = useAtomCommand(threadEnvironment.loadEarlierHistory, { reportFailure: false });
@@ -1923,31 +1948,56 @@ function RunFoldButton({
     else onToggle(entry.runId);
   };
 
+  const minHeight = Math.max(TURN_FOLD_HEIGHT - 3.5, rowSizing.estimatedRowHeight);
+  const rowClassName = "min-h-11 min-w-0 flex-1 flex-row items-center gap-2";
+  const content =
+    entry.workingSince !== undefined && error === null ? (
+      <RunFoldWorking
+        environmentId={environmentId}
+        startedAt={entry.workingSince}
+        currentOperation={entry.currentOperation}
+        pausedLabel={pausedLabel}
+        iconColor={iconColor}
+        themeAppearance={themeAppearance}
+      />
+    ) : (
+      <Text
+        key={rowSizing.textSizeKey}
+        numberOfLines={1}
+        className={cn(
+          "shrink font-t3-medium text-sm tabular-nums",
+          entry.failed ? "text-danger-foreground" : "text-foreground-muted",
+        )}
+      >
+        {entry.label}
+        {error ? ` · ${error}` : ""}
+      </Text>
+    );
+
   return (
     <View className="min-w-0 flex-1">
-      <Pressable
-        accessibilityRole="button"
-        accessibilityState={{ expanded: entry.expanded, busy: loading }}
-        onPress={toggle}
-        hitSlop={4}
-        className="min-h-11 min-w-0 flex-1 flex-row items-center gap-2"
-        style={{ minHeight: Math.max(TURN_FOLD_HEIGHT - 3.5, rowSizing.estimatedRowHeight) }}
-      >
-        <Text
-          key={rowSizing.textSizeKey}
-          numberOfLines={1}
-          className="shrink font-t3-medium text-sm tabular-nums text-foreground-muted"
+      {entry.canExpand === false ? (
+        <View className={rowClassName} style={{ minHeight }}>
+          {content}
+        </View>
+      ) : (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityState={{ expanded: entry.expanded, busy: loading }}
+          onPress={toggle}
+          hitSlop={4}
+          className={rowClassName}
+          style={{ minHeight }}
         >
-          {entry.label}
-          {error ? ` · ${error}` : ""}
-        </Text>
-        <ThreadDisclosureChevron
-          expanded={entry.expanded}
-          collapsedDirection="right"
-          size={15}
-          tintColor={iconColor}
-        />
-      </Pressable>
+          {content}
+          <ThreadDisclosureChevron
+            expanded={entry.expanded}
+            collapsedDirection="right"
+            size={15}
+            tintColor={iconColor}
+          />
+        </Pressable>
+      )}
       {loading ? (
         <View
           accessible={false}
@@ -2073,7 +2123,7 @@ function renderFeedEntry(
             numberOfLines={1}
             className="shrink font-t3-medium text-sm text-foreground-muted"
           >
-            {m(msg("Pending", { $context: "message not yet sent" }))}
+            {props.activityPauseLabel ?? entry.label}
           </Text>
         </View>
       </View>
@@ -2083,24 +2133,17 @@ function renderFeedEntry(
   if (entry.type === "run-fold") {
     return (
       <View className="mb-1 flex-row items-center px-2">
-        {entry.workingSince ? (
-          <RunFoldWorking
-            environmentId={props.environmentId}
-            startedAt={entry.workingSince}
-            pausedLabel={props.activityPauseLabel}
-            rowSizing={props.workRowSizing}
-          />
-        ) : (
-          <RunFoldButton
-            key={entry.id}
-            entry={entry}
-            environmentId={props.environmentId}
-            threadId={props.threadId}
-            onToggle={props.onToggleTurnFold}
-            rowSizing={props.workRowSizing}
-            iconColor={iconSubtleColor}
-          />
-        )}
+        <RunFoldRow
+          key={entry.id}
+          entry={entry}
+          environmentId={props.environmentId}
+          threadId={props.threadId}
+          onToggle={props.onToggleTurnFold}
+          rowSizing={props.workRowSizing}
+          iconColor={iconSubtleColor}
+          pausedLabel={props.activityPauseLabel}
+          themeAppearance={props.themeAppearance}
+        />
         {props.worktreeSetup && entry.id === props.setupFoldRowId ? (
           <WorktreeSetupFoldChip
             {...props.worktreeSetup}
@@ -3969,30 +4012,6 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     }
     return new Set(terminalIdsByTurn.values());
   })();
-  // An interrupted run unfolds; a run that is no longer latest folds back.
-  const [previousLatestRun, setPreviousLatestRun] = useState(props.latestRun);
-  if (previousLatestRun !== props.latestRun) {
-    setPreviousLatestRun(props.latestRun);
-    const latest = props.latestRun;
-    const previous = previousLatestRun;
-    if (latest && previous) {
-      if (latest.runId !== previous.runId) {
-        if (expandedTurnIds.has(previous.runId)) {
-          setInteractionState((current) => {
-            const next = new Set(current.expandedTurnIds);
-            next.delete(previous.runId);
-            return { ...current, expandedTurnIds: next };
-          });
-        }
-      } else if (previous.status === "running" && latest.status === "interrupted") {
-        setInteractionState((current) => ({
-          ...current,
-          expandedTurnIds: new Set(current.expandedTurnIds).add(latest.runId),
-        }));
-      }
-    }
-  }
-
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears copy feedback and disclosure animation timers and frames on unmount
   useEffect(
     () => () => {
@@ -4175,7 +4194,9 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     }
     switch (entry.type) {
       case "run-fold":
-        return resolveThreadFeedFixedItemSize(entry.type);
+        return entry.expanded && entry.deferredWorkItemIds?.length
+          ? undefined
+          : resolveThreadFeedFixedItemSize(entry.type);
       case "work-toggle":
         return entry.currentOperation && activityPauseLabel === null
           ? undefined
