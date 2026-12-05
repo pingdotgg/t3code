@@ -629,33 +629,54 @@ const GLOB_WORD = /[*?{]/;
 const EXTENSION_GLOB = /^\*\.([^*?{}/]+)$/;
 
 /**
- * Reads glob words out of a query the way fff does: bare `*.ext` words are case-insensitive
- * extensions ORed together, other globs must each match the whole path with `*` crossing `/`.
+ * Reads filter words out of a query the way fff does: bare `*.ext` words are case-insensitive
+ * extensions ORed together, other globs must each match the whole path, and a leading `!`
+ * excludes paths matching the rest of the word.
  */
 function parseGlobQuery(query: string) {
   const extensions: string[] = [];
-  const globs: RegExp[] = [];
+  const filters: Array<(path: string) => boolean> = [];
   const fuzzy: string[] = [];
   for (const word of query.split(/\s+/).filter(Boolean)) {
+    if (word.startsWith("!") && word.length > 1) {
+      const excluded = word.slice(1);
+      const extension = EXTENSION_GLOB.exec(excluded)?.[1]?.toLowerCase();
+      const glob = GLOB_WORD.test(excluded) ? globToRegExp(excluded) : undefined;
+      filters.push((path) =>
+        extension
+          ? !path.toLowerCase().endsWith(`.${extension}`)
+          : glob
+            ? !glob.test(path)
+            : !path.toLowerCase().includes(excluded.toLowerCase()),
+      );
+      continue;
+    }
     const extension = EXTENSION_GLOB.exec(word)?.[1];
     if (extension) extensions.push(`.${extension.toLowerCase()}`);
-    else if (GLOB_WORD.test(word)) globs.push(globToRegExp(word));
-    else fuzzy.push(word);
+    else if (GLOB_WORD.test(word)) {
+      const glob = globToRegExp(word);
+      filters.push((path) => glob.test(path));
+    } else fuzzy.push(word);
   }
   return {
     fuzzy: fuzzy.join(" "),
     matches: (path: string) =>
       (extensions.length === 0 ||
         extensions.some((extension) => path.toLowerCase().endsWith(extension))) &&
-      globs.every((glob) => glob.test(path)),
+      filters.every((filter) => filter(path)),
   };
 }
 
 function globToRegExp(glob: string): RegExp {
   let source = "";
   let braceDepth = 0;
-  for (const char of glob) {
-    if (char === "*") source += source.endsWith(".*") ? "" : ".*";
+  for (let index = 0; index < glob.length; index += 1) {
+    const char = glob[index]!;
+    // `**/` spans zero or more whole folders.
+    if (glob.startsWith("**/", index) && (index === 0 || glob[index - 1] === "/")) {
+      source += "(?:.*/)?";
+      index += 2;
+    } else if (char === "*") source += source.endsWith(".*") ? "" : ".*";
     else if (char === "?") source += "[^/]";
     else if (char === "{") {
       braceDepth += 1;
