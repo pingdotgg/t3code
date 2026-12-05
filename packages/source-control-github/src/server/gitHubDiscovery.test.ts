@@ -166,14 +166,23 @@ it.effect.each([
                 ...host,
                 settings: {
                   ...host.settings,
-                  getWithSecrets: () =>
-                    Effect.succeed(
+                  getWithSecrets: (kind, needsSecret) => {
+                    assert.strictEqual(kind, "github");
+                    if (needsSecret === undefined) {
+                      return assert.fail("discovery must select the credential it needs");
+                    }
+                    assert.isTrue(needsSecret({ field: "tokens", key: " GitHub.COM " }));
+                    assert.isFalse(
+                      needsSecret({ field: "tokens", key: "enterprise.example.test" }),
+                    );
+                    return Effect.succeed(
                       decodeSettings({
                         sourceControlHosts: {
                           github: { tokens: { "github.com": scenario.token } },
                         },
                       }),
-                    ),
+                    );
+                  },
                 },
               };
             }),
