@@ -32,6 +32,7 @@ import {
   readThemeFileGuarded,
 } from "../environmentTheme.ts";
 import { expandHomePath, resolveBaseDir } from "../os-jank.ts";
+import { withSettingsFileLock } from "../settingsFileLock.ts";
 import { isProcessAlive, readPersistedServerRuntimeState } from "../serverRuntimeState.ts";
 import { baseDirFlag } from "./config.ts";
 
@@ -64,10 +65,10 @@ export class ThemeSettingsMalformedError extends Schema.TaggedError<ThemeSetting
 
 export class ThemeSettingsBusyError extends Schema.TaggedError<ThemeSettingsBusyError>()(
   "ThemeSettingsBusyError",
-  { settingsPath: Schema.String, attempts: Schema.Number },
+  { settingsPath: Schema.String, cause: Schema.Defect() },
 ) {
   override get message(): string {
-    return `${this.settingsPath} kept changing while writing (gave up after ${this.attempts} attempts). Try again.`;
+    return `${this.settingsPath} is locked by another settings save. Try again.`;
   }
 }
 
@@ -235,17 +236,14 @@ const readSettingsObject = Effect.fn(function* (settingsPath: string) {
   return { raw, settings };
 });
 
-/** The server's in-process semaphore cannot serialize writes from this process. */
-const CONCURRENT_WRITE_ATTEMPTS = 5;
-
+/** Holds the lock the server's settings saves take, so neither replaces the other's save. */
 const writeDefaultTheme = Effect.fn(function* (input: {
   readonly settingsPath: string;
   readonly themeId: string;
 }) {
-  const fs = yield* FileSystem.FileSystem;
-
-  for (let attempt = 1; ; attempt++) {
-    const { raw, settings } = yield* readSettingsObject(input.settingsPath);
+  const { settingsPath } = input;
+  return yield* Effect.gen(function* () {
+    const { settings } = yield* readSettingsObject(settingsPath);
     const setAt = DateTime.formatIso(yield* DateTime.now);
     const next =
       input.themeId.length > 0
@@ -258,29 +256,16 @@ const writeDefaultTheme = Effect.fn(function* (input: {
           );
 
     const contents = yield* encodeSettingsJson(next);
-    const current = yield* fs
-      .readFileString(input.settingsPath)
-      .pipe(Effect.orElseSucceed(() => ""));
-    if (current !== raw) {
-      if (attempt >= CONCURRENT_WRITE_ATTEMPTS) {
-        return yield* new ThemeSettingsBusyError({
-          settingsPath: input.settingsPath,
-          attempts: CONCURRENT_WRITE_ATTEMPTS,
-        });
-      }
-      continue;
-    }
-
-    yield* writeFileStringAtomically({
-      filePath: input.settingsPath,
-      contents: `${contents}\n`,
-    }).pipe(
-      Effect.mapError(
-        (cause) => new ThemeSettingsWriteError({ settingsPath: input.settingsPath, cause }),
-      ),
+    yield* writeFileStringAtomically({ filePath: settingsPath, contents: `${contents}\n` }).pipe(
+      Effect.mapError((cause) => new ThemeSettingsWriteError({ settingsPath, cause })),
     );
-    return;
-  }
+  }).pipe(
+    withSettingsFileLock(settingsPath, (cause, heldElsewhere) =>
+      heldElsewhere
+        ? new ThemeSettingsBusyError({ settingsPath, cause })
+        : new ThemeSettingsWriteError({ settingsPath, cause }),
+    ),
+  );
 });
 
 const publishThemeFile = Effect.fn(function* (input: {
