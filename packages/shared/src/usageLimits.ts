@@ -320,13 +320,36 @@ export interface LimitAccount {
   readonly limits: ServerProviderUsageLimits;
 }
 
+const DEFAULT_WINDOW_DURATION_MINS: Readonly<Record<string, number>> = {
+  session: 300,
+  weekly: 10080,
+};
+
+function httpQuotaWindows(
+  windows: NonNullable<UsageLimitSourceSnapshot["quotaAccounts"]>[number]["windows"],
+): ServerProviderUsageWindow[] {
+  return windows.map((window) => {
+    const windowDurationMins =
+      window.windowDurationMins ?? DEFAULT_WINDOW_DURATION_MINS[window.kind];
+    return windowDurationMins !== undefined ? { ...window, windowDurationMins } : window;
+  });
+}
+
 export function collectHttpQuotaSources(presentations: Parameters<typeof collectLimitAccounts>[0]) {
-  return [...presentations].flatMap(([environmentId, presentation]) =>
-    (presentation.serverConfig?.usageLimitSources ?? []).flatMap((source) =>
-      source.kind === "http" && source.quotaAccounts?.length
+  return [...presentations].flatMap(([environmentId, presentation]) => {
+    const providerIds = new Set(
+      (presentation.serverConfig?.providers ?? []).map((provider) => provider.instanceId),
+    );
+    return (presentation.serverConfig?.usageLimitSources ?? []).flatMap((source) => {
+      if (source.kind !== "http" || !source.quotaAccounts?.length) return [];
+      const unboundAccounts = source.quotaAccounts.filter(
+        (account) => !(account.providerInstanceId && providerIds.has(account.providerInstanceId)),
+      );
+      return unboundAccounts.length > 0
         ? [
             {
               ...source,
+              quotaAccounts: unboundAccounts,
               key: `${environmentId}:${source.id}`,
               label:
                 presentations.size > 1
@@ -334,9 +357,9 @@ export function collectHttpQuotaSources(presentations: Parameters<typeof collect
                   : source.label,
             },
           ]
-        : [],
-    ),
-  );
+        : [];
+    });
+  });
 }
 
 export function collectLimitAccounts(presentations: LimitPresentations): readonly LimitAccount[] {
@@ -433,10 +456,37 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
   }
   const labelEnvironment = presentations.size > 1;
   for (const [environmentId, presentation] of presentations) {
+    const envLabel = presentation.entry.target.label;
+    const enabledProvidersById = new Map(
+      (presentation.serverConfig?.providers ?? [])
+        .filter((provider) => provider.enabled)
+        .map((provider) => [provider.instanceId, provider] as const),
+    );
     for (const source of presentation.serverConfig?.usageLimitSources ?? []) {
-      const sourceLabel = labelEnvironment
-        ? `${presentation.entry.target.label} · ${source.label}`
-        : source.label;
+      const sourceLabel = labelEnvironment ? `${envLabel} · ${source.label}` : source.label;
+      if (source.kind === "http" && source.quotaAccounts?.length) {
+        for (const quotaAccount of source.quotaAccounts) {
+          if (!quotaAccount.providerInstanceId) continue;
+          const provider = enabledProvidersById.get(quotaAccount.providerInstanceId);
+          // Native provider usageLimits take precedence to avoid double-counting.
+          if (!provider || provider.usageLimits !== undefined) continue;
+          merge(nativeRowKey(resolveKey, environmentId, provider), {
+            key: `${environmentId}:${provider.instanceId}`,
+            driver: provider.driver,
+            displayName: provider.displayName?.trim() || quotaAccount.label.trim() || null,
+            email: provider.auth.email,
+            plan: provider.auth.label,
+            accentColor: provider.accentColor,
+            environments: [{ environmentId, label: envLabel }],
+            sourceLabel: null,
+            redeem: null,
+            limits: {
+              checkedAt: source.checkedAt,
+              windows: httpQuotaWindows(quotaAccount.windows),
+            },
+          });
+        }
+      }
       for (const account of source.accounts) {
         if (limitsNotice(account.usageLimits) !== null) continue;
         const resolved = resolveKey(account);

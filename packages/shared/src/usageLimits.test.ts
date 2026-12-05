@@ -18,6 +18,7 @@ import {
   sameUsageLimitCommandCoverage,
   withUsageLimitsCommands,
   collectLimitAccounts,
+  collectHttpQuotaSources,
   collectExternalUsageLinks,
   collectLimitPools,
   elapsedShare,
@@ -2082,5 +2083,178 @@ describe("ChatGPT sharing presentation", () => {
         auth: { status: "unauthenticated", subscriptionSharing: true },
       }),
     ).toBe(false);
+  });
+});
+
+describe("provider-bound HTTP quota accounts", () => {
+  it("promotes bound HTTP quota accounts into native limit accounts and excludes them from fallback HTTP sources", () => {
+    const antigravity = provider({
+      instanceId: ProviderInstanceId.make("antigravity"),
+      driver: ProviderDriverKind.make("antigravity"),
+      displayName: "Antigravity",
+      usageLimits: undefined,
+    });
+    const presentations = new Map([
+      [
+        EnvironmentId.make("local"),
+        {
+          entry: { target: { label: "Desktop" } },
+          serverConfig: {
+            providers: [antigravity],
+            usageLimitSources: [
+              {
+                id: UsageLimitSourceId.make("http-antigravity"),
+                kind: "http" as const,
+                label: "Antigravity",
+                checkedAt: "2026-09-03T11:00:00.000Z",
+                accounts: [],
+                quotaAccounts: [
+                  {
+                    id: "antigravity",
+                    label: "Antigravity",
+                    providerInstanceId: ProviderInstanceId.make("antigravity"),
+                    windows: [
+                      {
+                        id: "gemini-5h",
+                        kind: "session" as const,
+                        label: "Gemini · 5h",
+                        usedPercent: 25,
+                        resetsAt: "2026-09-03T15:00:00.000Z",
+                      },
+                      {
+                        id: "gemini-weekly",
+                        kind: "weekly" as const,
+                        label: "Gemini · Weekly",
+                        usedPercent: 40,
+                        resetsAt: "2026-09-08T11:00:00.000Z",
+                        windowDurationMins: 10080,
+                      },
+                    ],
+                  },
+                  {
+                    id: "unbound",
+                    label: "Other Service",
+                    windows: [
+                      {
+                        id: "monthly",
+                        kind: "monthly" as const,
+                        label: "Monthly",
+                        usedPercent: 10,
+                      },
+                    ],
+                  },
+                ],
+              },
+            ],
+          },
+        },
+      ],
+    ]);
+
+    const accounts = collectLimitAccounts(presentations);
+    expect(accounts).toHaveLength(1);
+    expect(accounts[0]?.driver).toBe("antigravity");
+    expect(accounts[0]?.limits.windows).toEqual([
+      {
+        id: "gemini-5h",
+        kind: "session",
+        label: "Gemini · 5h",
+        usedPercent: 25,
+        resetsAt: "2026-09-03T15:00:00.000Z",
+        windowDurationMins: 300,
+      },
+      {
+        id: "gemini-weekly",
+        kind: "weekly",
+        label: "Gemini · Weekly",
+        usedPercent: 40,
+        resetsAt: "2026-09-08T11:00:00.000Z",
+        windowDurationMins: 10080,
+      },
+    ]);
+
+    const fallbackSources = collectHttpQuotaSources(presentations);
+    expect(fallbackSources).toHaveLength(1);
+    expect(fallbackSources[0]?.quotaAccounts.map((account) => account.id)).toEqual(["unbound"]);
+  });
+
+  it("prefers native provider usageLimits when both native and bound HTTP quota exist, and hides disabled providers", () => {
+    const nativeLimits = {
+      checkedAt: "2026-09-03T11:00:00.000Z",
+      windows: [
+        {
+          id: "5h",
+          kind: "session" as const,
+          label: "5h",
+          usedPercent: 20,
+          resetsAt: "2026-09-03T15:00:00.000Z",
+          windowDurationMins: 300,
+        },
+      ],
+    };
+    const codexWithNative = provider({
+      instanceId: ProviderInstanceId.make("codex-native"),
+      driver: ProviderDriverKind.make("codex"),
+      usageLimits: nativeLimits,
+    });
+    const disabledProvider = provider({
+      instanceId: ProviderInstanceId.make("disabled-ag"),
+      driver: ProviderDriverKind.make("antigravity"),
+      enabled: false,
+      usageLimits: undefined,
+    });
+    const presentations = new Map([
+      [
+        EnvironmentId.make("local"),
+        {
+          entry: { target: { label: "Desktop" } },
+          serverConfig: {
+            providers: [codexWithNative, disabledProvider],
+            usageLimitSources: [
+              {
+                id: UsageLimitSourceId.make("http-mixed"),
+                kind: "http" as const,
+                label: "Mixed",
+                checkedAt: "2026-09-03T12:00:00.000Z",
+                accounts: [],
+                quotaAccounts: [
+                  {
+                    id: "codex-dup",
+                    label: "Codex HTTP",
+                    providerInstanceId: ProviderInstanceId.make("codex-native"),
+                    windows: [
+                      {
+                        id: "http-5h",
+                        kind: "session" as const,
+                        label: "5h",
+                        usedPercent: 99,
+                      },
+                    ],
+                  },
+                  {
+                    id: "disabled-ag",
+                    label: "Disabled AG",
+                    providerInstanceId: ProviderInstanceId.make("disabled-ag"),
+                    windows: [
+                      {
+                        id: "ag-5h",
+                        kind: "session" as const,
+                        label: "5h",
+                        usedPercent: 50,
+                      },
+                    ],
+                  },
+                ],
+              },
+            ],
+          },
+        },
+      ],
+    ]);
+
+    const accounts = collectLimitAccounts(presentations);
+    expect(accounts).toHaveLength(1);
+    expect(accounts[0]?.limits).toEqual(nativeLimits);
+    expect(collectHttpQuotaSources(presentations)).toEqual([]);
   });
 });
