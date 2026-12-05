@@ -238,5 +238,5 @@ export const makeConstructor =
     ) {
       return new Connection(open(url, options.headers), connectionOptions);
     }
-    throw new TypeError("WebSocket subprotocols are not supported by React Nitro");
+    throw new TypeError("WebSocket subprotocols are not supported by Nitro UI");
   };
