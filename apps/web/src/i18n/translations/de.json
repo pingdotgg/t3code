@@ -21194,6 +21194,9 @@
       "v": "v"
     }
   ],
+  "b7d2b3e87fd73e81": [["remaining"], " % übrig"],
+  "19b959010380b402": ["und ", ["count"], " weitere"],
+  "8bd6f07136317c8f": "Kein Anbieter in den ausgewählten Umgebungen meldet Abo-Limits.",
   "bd552766bcbbe3b3": "Desktop-App",
   "d34613bf880c6c24": "Nichts zu aktualisieren",
   "9f1635a2f4fa4dad": [
@@ -21591,7 +21594,6 @@
     " % des Zeitfensters übrig"
   ],
   "6977df3fb154ad9c": [["remaining"], " % übrig · ", ["timeLeft"], " % des Zeitfensters übrig"],
-  "b7d2b3e87fd73e81": [["remaining"], " % übrig"],
   "8916271b7399914a": ["Zurückgesetzt ", ["resetsAt"], " · ", ["resetsIn"]],
   "655e5ff47f47156c": ["Zurückgesetzt ", ["resetsAt"]],
   "c517732cc9303a51": "Wird verwendet…",
@@ -21633,7 +21635,6 @@
       "v": "v"
     }
   ],
-  "8bd6f07136317c8f": "Kein Anbieter in den ausgewählten Umgebungen meldet Abo-Limits.",
   "87f5d0c61b335f38": "Nutzung in ChatGPT mit deinem verbundenen Konto ansehen.",
   "d57eef71f53204b9": "Kosten",
   "794c799ae95f95cd": "Ohne Preis",

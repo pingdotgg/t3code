@@ -97,6 +97,7 @@ import {
 } from "./thread-list-shelf-anchor";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
+import { QuickUsageButton } from "../usage/QuickUsageButton";
 import { useThreadSearchHistory } from "../home/useThreadSearchHistory";
 import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-context";
 
@@ -695,6 +696,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
                 onLayout={shelfAnchor.sync}
                 onLoad={shelfAnchor.sync}
                 renderScrollComponent={NativeScrollView}
+                ListHeaderComponent={<QuickUsageButton />}
                 itemLayoutAnimation={THREAD_LIST_ROW_LAYOUT}
                 data={listItems}
                 drawDistance={500}
@@ -751,6 +753,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
           overflow: "hidden",
         }}
       >
+        <QuickUsageButton />
         {listItems.length === 0 ? (
           <View className="flex-1 items-center justify-center">{listEmpty}</View>
         ) : (

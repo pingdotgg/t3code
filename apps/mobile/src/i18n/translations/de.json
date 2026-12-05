@@ -11978,6 +11978,22 @@
     },
     ". Öffne ChatGPT mit dem verbundenen Konto."
   ],
+  "5261e23d30fab800": "Limits aktualisieren",
+  "51aa0219340d940c": "Kein Anbieter in den ausgewählten Umgebungen meldet Abo-Limits.",
+  "ef6f24ec951d5f6b": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " konnte die Limits nicht aktualisieren. Die zuletzt bekannten Werte werden angezeigt."
+  ],
+  "95f25160d80b7967": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " konnte die Limits nicht aktualisieren."
+  ],
   "1f8486f9b5a75976": "Nutzungszugriff konnte nicht gespeichert werden",
   "411d9136c9e0dae3": "Agenten-Nutzung anzeigen?",
   "b8621dc367f22530": "T3 Code liest das systemweit von jedem Agenten. Wähle, welche Agenten du erlaubst.",
@@ -12049,7 +12065,6 @@
     ]
   ],
   "748868c96e771b99": "Wähle eine Umgebung, um Limits zu sehen.",
-  "51aa0219340d940c": "Kein Anbieter in den ausgewählten Umgebungen meldet Abo-Limits.",
   "1d27750e85c2b8dc": "Konto",
   "d0fa717d49d42313": "Konto-E-Mail ausblenden",
   "9028c87074e02483": "Konto-E-Mail anzeigen",
@@ -12069,13 +12084,6 @@
         " %"
       ]
     }
-  ],
-  "ef6f24ec951d5f6b": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " konnte die Limits nicht aktualisieren. Die zuletzt bekannten Werte werden angezeigt."
   ],
   "726ece0c7139ce8a": "Dieses Konto meldet in den ausgewählten Umgebungen keine Limits mehr.",
   "3ef5c308620f2dd2": [

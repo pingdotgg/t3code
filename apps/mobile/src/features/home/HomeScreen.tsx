@@ -1,4 +1,5 @@
 import { useGT, useMessages } from "gt-react-native";
+import { QuickUsageSheet, QuickUsageTrigger } from "../usage/QuickUsageButton";
 
 import { useContentTopInset } from "../../components/ui/useBarInset";
 import { usePaneRole } from "../../components/ui/Pane";
@@ -213,6 +214,16 @@ function renderHomeScrollView(props: ScrollViewProps) {
 }
 
 export function HomeScreen(props: HomeScreenProps) {
+  const [quickUsageOpen, setQuickUsageOpen] = useState(false);
+  return (
+    <>
+      <HomeScreenContent {...props} onOpenQuickUsage={() => setQuickUsageOpen(true)} />
+      {quickUsageOpen ? <QuickUsageSheet onClose={() => setQuickUsageOpen(false)} /> : null}
+    </>
+  );
+}
+
+function HomeScreenContent(props: HomeScreenProps & { readonly onOpenQuickUsage: () => void }) {
   const gt = useGT();
   const rowLayout = useThreadRowLayout();
   const m = useMessages();
@@ -716,6 +727,11 @@ export function HomeScreen(props: HomeScreenProps) {
     return (
       <View className={containerClassName}>
         <ScreenContent surface={sidebarSurface ? "drawer" : "screen"}>
+          {Platform.OS === "ios" ? (
+            <View style={{ paddingTop: emptyTopInset }}>
+              <QuickUsageTrigger onPress={props.onOpenQuickUsage} />
+            </View>
+          ) : null}
           <View
             className={cn(
               "flex-1 items-center justify-center px-8",
@@ -724,7 +740,7 @@ export function HomeScreen(props: HomeScreenProps) {
             style={{
               paddingBottom:
                 Platform.OS === "ios" ? iosBottomClearance : Math.max(insets.bottom, 24),
-              paddingTop: emptyTopInset,
+              paddingTop: Platform.OS === "ios" ? 0 : emptyTopInset,
               paddingLeft: 32 + (contentSideInsets?.left ?? 0),
               paddingRight: 32 + (contentSideInsets?.right ?? 0),
             }}
@@ -765,6 +781,7 @@ export function HomeScreen(props: HomeScreenProps) {
   const v2ListHeader = (
     <>
       {listHeader}
+      {Platform.OS === "ios" ? <QuickUsageTrigger onPress={props.onOpenQuickUsage} /> : null}
       {Platform.OS === "ios" && workspace ? (
         <ThreadListFilters
           gutter={sidebarSurface ? 8 : 0}
