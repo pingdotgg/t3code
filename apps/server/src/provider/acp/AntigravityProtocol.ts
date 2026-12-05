@@ -1094,6 +1094,20 @@ export function antigravitySwarmAddModel(toolCall: AcpToolCallState): string | n
   return null;
 }
 
+/** True for native `swarm` calls whose action is `"add"` or not yet reported. */
+export function isAntigravitySwarmLaunchCandidate(
+  toolCall: AcpToolCallState,
+  rawPayload?: unknown,
+): boolean {
+  const swarm = identifyAntigravitySwarmToolCall(toolCall, rawPayload);
+  return (
+    swarm !== undefined &&
+    !swarm.mcp &&
+    swarm.tool === "swarm" &&
+    (swarm.action === undefined || swarm.action.toLowerCase() === "add")
+  );
+}
+
 /** Classifies native Antigravity subagent and `swarm` worker launch tool calls. */
 export function classifyAntigravitySubagentToolCall(
   toolCall: AcpToolCallState,
@@ -1193,4 +1207,25 @@ export function createAntigravityPromptSteerBoundary(): AcpPromptSteerBoundary {
       replyOpen = true;
     },
   };
+}
+
+const ANTIGRAVITY_CHILD_SESSION_ID = /^[A-Za-z0-9-]{1,64}$/;
+
+/** Splits `<childConversationId>:<callId>` when the prefix is a distinct native conversation id. */
+export function parseAntigravityChildToolCallId(
+  sessionId: string,
+  toolCallId: string,
+): { readonly childSessionId: string; readonly toolCallId: string } | undefined {
+  const separator = toolCallId.indexOf(":");
+  if (separator <= 0 || separator === toolCallId.length - 1) return undefined;
+  const childSessionId = toolCallId.slice(0, separator);
+  const innerId = toolCallId.slice(separator + 1);
+  if (
+    !ANTIGRAVITY_CHILD_SESSION_ID.test(childSessionId) ||
+    childSessionId.toLowerCase() === sessionId.toLowerCase() ||
+    innerId.length === 0
+  ) {
+    return undefined;
+  }
+  return { childSessionId, toolCallId: innerId };
 }
