@@ -156,7 +156,7 @@ final class InlineEditorTests: XCTestCase {
         text.isEditable = true
         XCTAssertTrue(text.becomeFirstResponder())
         text.selectedRange = selection
-        text.insertCode("first\nsecond\r\n")
+        text.insertBlock("first\nsecond\r\n")
         XCTAssertEqual(text.text, "🧩\r\nfirst\nsecond\r\nkeep\nlast")
         text.layoutIfNeeded()
         let last = try XCTUnwrap(text.subviews.compactMap { $0 as? UILabel }.first { !$0.isHidden && $0.text == "5" })
@@ -165,7 +165,7 @@ final class InlineEditorTests: XCTestCase {
         let deliberate = (text.text as NSString).range(of: "second\r\nkeep")
         text.selectedRange = deliberate
         XCTAssertEqual(text.editingSelection, deliberate)
-        text.insertCode("joined")
+        text.insertBlock("joined")
         XCTAssertEqual(text.text, "🧩\r\nfirst\njoined\nlast")
         text.layoutIfNeeded()
         XCTAssertTrue(last.isHidden)

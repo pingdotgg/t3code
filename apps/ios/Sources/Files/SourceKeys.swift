@@ -93,20 +93,24 @@ extension InlineSourceTextView {
         // A closing Markdown fence consumes the last newline. Keep the next
         // statement on its own line when inserting a block at a line boundary.
         let range = selectedRange
-        guard range.length == 0, source.contains(where: \.isNewline) else { return insertCode(source) }
+        guard range.length == 0 else { return insertCode(source) }
         let file = textStorage.mutableString
         var start = 0, end = 0, contentsEnd = 0
         file.getLineStart(&start, end: &end, contentsEnd: &contentsEnd, for: range)
-        guard contentsEnd > start else { return insertCode(source) }
-        let separator = contentsEnd < end ? file.substring(with: NSRange(contentsEnd..<end))
-            : (start >= 2 && file.character(at: start - 2) == 13 ? "\r\n" : "\n")
-        if range.location == start, source.last?.isNewline == false {
-            insertCode(source + separator)
-        } else if range.location == contentsEnd, source.first?.isNewline == false {
-            insertCode(separator + source)
+        let before = range.location == start && source.last?.isNewline == false
+        let after = range.location == contentsEnd && source.first?.isNewline == false
+        guard contentsEnd > start, before || after else { return insertCode(source) }
+        let separator: String
+        if contentsEnd < end {
+            separator = file.substring(with: NSRange(contentsEnd..<end))
+        } else if start > 0 {
+            var previousEnd = 0
+            file.getLineStart(nil, end: nil, contentsEnd: &previousEnd, for: NSRange(location: start - 1, length: 1))
+            separator = file.substring(with: NSRange(previousEnd..<start))
         } else {
-            insertCode(source)
+            separator = "\n"
         }
+        insertCode(before ? source + separator : separator + source)
     }
 
     func insertCode(_ value: String) {

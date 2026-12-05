@@ -548,7 +548,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
                       let tools = chat.threadTools, tools.source === chat, tools.isVisible,
                       let file = tools.visibleViewController as? SourceFileViewController,
                       file.files.environment.id == chat.environment.id, file.text.window === window,
-                      file.text.isEditable, file.text.markedTextRange == nil, file.text.selectedTextRange != nil
+                      file.text.isEditable
                 else { return nil }
                 return file
             }
@@ -557,12 +557,16 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         return nil
     }
 
+    static func canInsert(from reply: UIView) -> Bool { editor(beside: reply) != nil }
+
+    private var hasInsertionPoint: Bool { text.markedTextRange == nil && text.selectedTextRange != nil }
+
     static func insertionAction(from reply: UIView, code: @escaping () -> String?) -> UIAction? {
-        guard let file = editor(beside: reply) else { return nil }
+        guard let file = editor(beside: reply), file.hasInsertionPoint else { return nil }
         let selection = file.text.selectedRange
         let title = selection.length == 0 ? String(localized: "Insert at cursor") : String(localized: "Replace selection")
         let action = UIAction(title: title, image: UIImage(systemName: "text.cursor")) { [weak reply, weak file] _ in
-            guard let reply, let file, editor(beside: reply) === file,
+            guard let reply, let file, editor(beside: reply) === file, file.hasInsertionPoint,
                   file.text.selectedRange == selection, let source = code(), !source.isEmpty else { return }
             guard file.text.becomeFirstResponder(), file.text.selectedRange == selection else { return }
             file.text.insertBlock(source)
@@ -592,7 +596,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
     }
 
     private func editActions() -> [UIMenuElement] {
-        guard edit != nil else { return [] }
+        guard let edit else { return [] }
         var actions: [UIMenuElement] = []
         actions.append(UIAction(title: String(localized: "Find"), image: UIImage(systemName: "magnifyingglass")) {
             [weak self] _ in self?.text.findInteraction?.presentFindNavigator(showingReplace: false)
@@ -614,11 +618,9 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
             })
         }
         actions.append(exportDraft)
-        if edit?.backup != nil {
-            actions.append(UIAction(title: String(localized: "Save backup to Files"),
-                                    image: UIImage(systemName: "square.and.arrow.down")) { [weak self] _ in
-                guard let self, let bytes = edit?.backup else { return }
-                export(bytes, suffix: ".backup")
+        for copy in edit.backupExports {
+            actions.append(UIAction(title: copy.title, image: UIImage(systemName: "square.and.arrow.down")) { [weak self] _ in
+                self?.export(copy.bytes, suffix: copy.suffix)
             })
         }
         actions.append(UIAction(title: String(localized: "Compare with server"), image: UIImage(systemName: "plusminus")) {
@@ -668,6 +670,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
     private func stillEditing(_ draft: FileEdits.Draft) -> Bool {
         guard let current = edit, !saving else { return false }
         return current.baseline == draft.baseline && current.backup == draft.backup
+            && current.textBackup == draft.textBackup && current.repairBackup == draft.repairBackup
             && current.text.utf8.elementsEqual(draft.text.utf8)
     }
 
@@ -834,7 +837,10 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         guard edit != nil else { return }
         navigationItem.pinnedTrailingGroup?.barButtonItems.first?.isEnabled = (!canEditDraft || changed) && !saving
         let enabled = canEditDraft && !saving
-        if text.isEditable != enabled { text.isEditable = enabled }
+        if text.isEditable != enabled {
+            text.isEditable = enabled
+            notifyEditorChanged()
+        }
     }
 
     private func done() {
@@ -902,7 +908,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         configureEditorButtons()
         guard canEditDraft, navigationController?.topViewController === self, viewIfLoaded?.window != nil else { return }
         let page = FileComparisonViewController(path: path, server: damage.preview, draft: draft.text,
-                                                mode: .repair(damage, backup: draft.backup) { [weak self] page in
+                                                mode: .repair(damage, draft: draft) { [weak self] page in
             self?.confirmRepair(damage, draft: draft, from: page)
         })
         navigationController?.pushViewController(page, animated: true)
@@ -1017,9 +1023,8 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
                     original = latest.bytes
                 }
             }
-            if draft.backup == nil {
-                var protected = draft
-                protected.keepBackup(original)
+            var protected = draft
+            if protected.keepBackup(original, repairing: repair != nil) {
                 guard await keepLocal(protected) else { return }
             }
             attemptedWrite = true

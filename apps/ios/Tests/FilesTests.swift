@@ -142,23 +142,36 @@ final class FilesTests: XCTestCase {
         XCTAssertEqual(retained?.text, "")
     }
 
-    func testFailedRepairKeepsTheFirstBackupThroughMergeRetryAndRelaunch() async throws {
+    func testInterruptedRepairsKeepTheOriginalAndMergedHostBytesThroughRelaunch() async throws {
         let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
         let key = FileEdits.Key(environment: "studio", cwd: "/repo", path: "main.swift")
-        let bytes = Data([0xef, 0xbb, 0xbf, 0xff])
+        let original = Data("old".utf8)
         var draft = FileEdits.Draft(original: "old", text: "replacement")
-        draft.keepBackup(bytes)
-        let partial = try WorkspaceDocument(["contents": "part", "byteLength": 4, "truncated": false])
-        draft.merge(partial.text, against: partial.text)
-        XCTAssertTrue(draft.needsRecovery(against: partial))
+        XCTAssertTrue(draft.keepBackup(original, repairing: false))
+        // Reopen the single-backup format used by older versions.
+        try await FileEdits(root: root).save(draft, for: key)
+        let previous = try await FileEdits(root: root).read(key)
+        draft = try XCTUnwrap(previous)
+        XCTAssertFalse(draft.keepBackup(original, repairing: false))
+        XCTAssertNil(draft.textBackup)
+
+        let host = try WorkspaceDocument(["contents": "host", "byteLength": 7, "truncated": false])
+        draft.merge(host.text, against: host.text)
+        XCTAssertTrue(draft.needsRecovery(against: host))
         draft.text = "try again"
-        draft.keepBackup(partial.bytes)
+        XCTAssertTrue(draft.keepBackup(host.bytes, repairing: false))
+        XCTAssertTrue(draft.keepBackup(Data([0xff]), repairing: true))
+        let damaged = Data([0xef, 0xbb, 0xbf, 0xf0])
+        XCTAssertTrue(draft.keepBackup(damaged, repairing: true))
+        XCTAssertFalse(draft.keepBackup(damaged, repairing: true))
         try await FileEdits(root: root).save(draft, for: key)
         let recovered = try await FileEdits(root: root).read(key)
-        XCTAssertEqual(recovered?.backup, bytes)
+        XCTAssertEqual(recovered?.backup, original)
+        XCTAssertEqual(recovered?.textBackup, WorkspaceDocument.bom + Data("host".utf8))
+        XCTAssertEqual(recovered?.repairBackup, damaged)
         XCTAssertEqual(recovered?.text, "try again")
-        XCTAssertTrue(recovered?.matches(partial.text) == true)
+        XCTAssertTrue(recovered?.matches(host.text) == true)
     }
 
     func testRepairUsesTheOriginalBytesEvenWhenThePreviewMatchesTheDraft() throws {

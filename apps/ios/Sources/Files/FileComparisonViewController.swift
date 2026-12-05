@@ -1,5 +1,19 @@
 import UIKit
 
+extension FileEdits.Draft {
+    var backupExports: [(title: String, suffix: String, bytes: Data)] {
+        guard let backup else { return [] }
+        var copies = [(title: String(localized: "Save first backup to Files"), suffix: ".backup", bytes: backup)]
+        if let textBackup {
+            copies.append((String(localized: "Save latest text backup to Files"), ".text-backup", textBackup))
+        }
+        if let repairBackup {
+            copies.append((String(localized: "Save latest repair backup to Files"), ".repair-backup", repairBackup))
+        }
+        return copies
+    }
+}
+
 final class FileComparisonViewController: UITableViewController {
     private typealias Choice = FileComparison.Choice
 
@@ -14,10 +28,11 @@ final class FileComparisonViewController: UITableViewController {
     enum Mode {
         case inspect
         case merge((FileComparisonViewController, String) -> Void)
-        case repair(DamagedFile, backup: Data?, (FileComparisonViewController) -> Void)
+        case repair(DamagedFile, draft: FileEdits.Draft, (FileComparisonViewController) -> Void)
     }
     private let mode: Mode
     private var canResolve: Bool { if case .merge = mode { return true }; return false }
+    private var firstChangeSection: Int { if case .repair = mode { return 1 }; return 0 }
     private var comparison = FileComparison(server: "", draft: "")
     private var sections: [[Row]] = []
     private var choices: [Choice?] = []
@@ -48,19 +63,17 @@ final class FileComparisonViewController: UITableViewController {
             guard let self, !Task.isCancelled else { return }
             comparison = diff
             self.sections = sections
-            if case let .repair(damage, backup, _) = mode {
-                // A real replacement character in the draft can match the lossy preview.
-                if self.sections.isEmpty { self.sections = [[]] }
+            if case let .repair(damage, draft, _) = mode {
                 var rows: [Row] = [
                     .damage,
                     .export(title: String(localized: "Save damaged file to Files"), suffix: ".damaged", bytes: damage.bytes),
                 ]
-                if let backup {
-                    rows.append(.export(title: String(localized: "Save backup to Files"), suffix: ".backup", bytes: backup))
+                for copy in draft.backupExports where copy.bytes != damage.bytes {
+                    rows.append(.export(title: copy.title, suffix: copy.suffix, bytes: copy.bytes))
                 }
-                self.sections[0].insert(contentsOf: rows, at: 0)
+                self.sections.insert(rows, at: 0)
             }
-            choices = Array(repeating: nil, count: self.sections.count)
+            choices = Array(repeating: nil, count: diff.changes.count)
             task = nil
             if isViewLoaded { display() }
         }
@@ -198,7 +211,8 @@ final class FileComparisonViewController: UITableViewController {
     override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int { sections[section].count }
 
     override func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
-        sections.count > 1 ? "\(section + 1) / \(sections.count)" : nil
+        guard section >= firstChangeSection, comparison.changes.count > 1 else { return nil }
+        return "\(section - firstChangeSection + 1) / \(comparison.changes.count)"
     }
 
     override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
@@ -219,7 +233,7 @@ final class FileComparisonViewController: UITableViewController {
         cell.tag = choiceRevision
         let section = indexPath.section
         let row = sections[section][indexPath.row]
-        let selected = choices[section]
+        let selected = canResolve ? choices[section] : nil
         if case let .line(number, side, _, text) = row {
             let cell = cell as! GitLineCell
             let offset = selected == .both ? resultOffsets[section] : 0
@@ -240,7 +254,7 @@ final class FileComparisonViewController: UITableViewController {
         cell.selectionStyle = .none
         cell.accessibilityTraits = .staticText
         if case .choice(let choice) = row {
-            let change = comparison.changes[section]
+            let change = comparison.changes[section - firstChangeSection]
             switch choice {
             case .draft:
                 content.text = canResolve ? String(localized: "Keep draft") : String(localized: "Draft")

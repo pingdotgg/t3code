@@ -1,8 +1,15 @@
 import UIKit
 
 final class MarkdownTextView: AccessibleTextView, UIDragInteractionDelegate {
+    private struct Controls {
+        let button: UIButton
+        var handle: UIImageView?
+        var insert: UIButton?
+        var task: Task<Void, Never>?
+    }
+
     private let storage = NSTextStorage()
-    private var controls: [MarkdownAccessory: (button: UIButton, handle: UIImageView?, task: Task<Void, Never>?)] = [:]
+    private var controls: [MarkdownAccessory: Controls] = [:]
 
     override var readingScroll: UIScrollView? {
         var ancestor = superview
@@ -30,9 +37,16 @@ final class MarkdownTextView: AccessibleTextView, UIDragInteractionDelegate {
         textContainerInset = .zero
         container.lineFragmentPadding = 0
         container.widthTracksTextView = true
+        NotificationCenter.default.addObserver(self, selector: #selector(updateInsertButtons),
+                                               name: FileRecoveryButton.editorChanged, object: nil)
     }
 
     required init?(coder: NSCoder) { fatalError() }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        updateInsertButtons()
+    }
 
     func updateAccessories(
         _ accessories: [MarkdownAccessory: CGRect], thumbnail: ((URL) async -> UIImage?)? = nil, open: ((URL) -> Void)? = nil
@@ -42,6 +56,7 @@ final class MarkdownTextView: AccessibleTextView, UIDragInteractionDelegate {
             control.task?.cancel()
             control.button.removeFromSuperview()
             control.handle?.removeFromSuperview()
+            control.insert?.removeFromSuperview()
             controls.removeValue(forKey: key)
         }
         for accessory in accessories.keys where controls[accessory] == nil {
@@ -63,7 +78,7 @@ final class MarkdownTextView: AccessibleTextView, UIDragInteractionDelegate {
                     preview.contentMode = .scaleAspectFit
                     button.addSubview(preview)
                 }
-                controls[accessory] = (button, nil, task)
+                controls[accessory] = Controls(button: button, task: task)
             } else {
                 guard accessory.image == nil else { continue }
                 button.tintColor = UIColor(white: 0.72, alpha: 1)
@@ -87,14 +102,7 @@ final class MarkdownTextView: AccessibleTextView, UIDragInteractionDelegate {
                     UINotificationFeedbackGenerator().notificationOccurred(.success)
                 }
                 button.addAction(copy, for: .touchUpInside)
-                let insert = UIDeferredMenuElement.uncached { [weak self, weak button] finish in
-                    guard let self, let button else { return finish([]) }
-                    let action = SourceFileViewController.insertionAction(from: self) { [weak self, weak button] in
-                        self?.code(for: button)?.source
-                    }
-                    finish(action.map { [$0] } ?? [])
-                }
-                button.menu = UIMenu(children: [insert, copy, markdown])
+                button.menu = UIMenu(children: [insertion(for: button), copy, markdown])
                 // Holding Copy opens its menu before UIKit can lift the drag.
                 let handle = UIImageView(image: UIImage(systemName: "line.3.horizontal"))
                 handle.contentMode = .center
@@ -109,8 +117,45 @@ final class MarkdownTextView: AccessibleTextView, UIDragInteractionDelegate {
                 let drag = UIDragInteraction(delegate: self)
                 drag.isEnabled = true
                 handle.addInteraction(drag)
-                controls[accessory] = (button, handle, nil)
+                controls[accessory] = Controls(button: button, handle: handle)
             }
+        }
+    }
+
+    private func insertion(for button: UIButton) -> UIDeferredMenuElement {
+        .uncached { [weak self, weak button] finish in
+            guard let self, let button else { return finish([]) }
+            let action = SourceFileViewController.insertionAction(from: self) { [weak self, weak button] in
+                self?.code(for: button)?.source
+            }
+            finish(action.map { [$0] } ?? [])
+        }
+    }
+
+    @objc private func updateInsertButtons() {
+        lazy var canInsert = SourceFileViewController.canInsert(from: self)
+        let width = MarkdownAccessory.insertWidth
+        for (accessory, control) in controls {
+            guard let handle = control.handle, !handle.isHidden, let cell = handle.superview,
+                  handle.frame.minX - frame.minX >= width, canInsert else {
+                control.insert?.isHidden = true
+                continue
+            }
+            let insert: UIButton
+            if let existing = control.insert {
+                insert = existing
+            } else {
+                insert = UIButton(type: .system)
+                insert.setTitle(String(localized: "Insert"), for: .normal)
+                insert.titleLabel?.adjustsFontSizeToFitWidth = true
+                insert.accessibilityIdentifier = "code.insert"
+                insert.menu = UIMenu(children: [insertion(for: control.button)])
+                insert.showsMenuAsPrimaryAction = true
+                controls[accessory]?.insert = insert
+            }
+            if insert.superview !== cell { cell.addSubview(insert) }
+            insert.frame = CGRect(x: handle.frame.minX - width, y: handle.frame.minY, width: width, height: handle.frame.height)
+            insert.isHidden = false
         }
     }
 
@@ -119,6 +164,7 @@ final class MarkdownTextView: AccessibleTextView, UIDragInteractionDelegate {
         return controls.first { entry in
             guard let handle = entry.value.handle else { return false }
             return view.isDescendant(of: handle) || view.isDescendant(of: entry.value.button)
+                || entry.value.insert.map { view.isDescendant(of: $0) } == true
         }?.key
     }
 
@@ -202,6 +248,7 @@ final class MarkdownTextView: AccessibleTextView, UIDragInteractionDelegate {
                 if !handle.isHidden { handle.frame = control.button.frame.offsetBy(dx: -44, dy: 0) }
             }
         }
+        updateInsertButtons()
     }
 }
 

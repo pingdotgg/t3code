@@ -40,6 +40,8 @@ actor FileEdits {
         var text: String
         var position: SourcePosition?
         private(set) var backup: Data?
+        private(set) var textBackup: Data?
+        private(set) var repairBackup: Data?
         fileprivate var path: String?
 
         init(original: String, text: String) {
@@ -54,9 +56,20 @@ actor FileEdits {
             text = merged
         }
 
-        mutating func keepBackup(_ bytes: Data) {
-            // A retry can see only part of the file after an interrupted write.
-            if backup == nil { backup = bytes }
+        mutating func keepBackup(_ bytes: Data, repairing: Bool) -> Bool {
+            // Keep the first copy. A failed repair must also leave the last text
+            // version intact, since it can contain host edits made after that copy.
+            if backup == bytes { return false }
+            if backup == nil {
+                backup = bytes
+            } else if repairing {
+                guard repairBackup != bytes else { return false }
+                repairBackup = bytes
+            } else {
+                guard textBackup != bytes else { return false }
+                textBackup = bytes
+            }
+            return true
         }
 
         func needsRecovery(against document: WorkspaceDocument?) -> Bool {

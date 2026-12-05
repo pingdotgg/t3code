@@ -271,7 +271,8 @@ final class WorkspaceNavigationTests: XCTestCase, UINavigationControllerDelegate
             await rpc.close()
             let files = WorkspaceFiles(rpc: rpc, environment: environment, cwd: "/project")
             let key = FileEdits.Key(environment: environment.id, cwd: files.cwd, path: "main.swift")
-            try await FileEdits.shared.save(.init(original: "", text: "keep"), for: key)
+            let original = "keep\r\nnext"
+            try await FileEdits.shared.save(.init(original: "", text: original), for: key)
             let file = SourceFileViewController(files: files, path: "main.swift", line: nil, resumeEdit: true)
             let opened = expectation(forNotification: FileRecoveryButton.editorChanged, object: file)
             workspace.showTool(.files, from: chat) { file }
@@ -279,20 +280,20 @@ final class WorkspaceNavigationTests: XCTestCase, UINavigationControllerDelegate
             let text = try XCTUnwrap(file.view.subviews.compactMap { $0 as? InlineSourceTextView }.first)
             let reply = chat.timeline.scrollView
             text.selectedRange = NSRange(location: 0, length: 0)
-            let action = try XCTUnwrap(SourceFileViewController.insertionAction(from: reply) { "one\ntwo" })
+            let action = try XCTUnwrap(SourceFileViewController.insertionAction(from: reply) { "one" })
             let button = UIButton(primaryAction: action)
             text.selectedRange = NSRange(location: 0, length: 4)
             button.sendActions(for: .primaryActionTriggered)
-            XCTAssertEqual(text.text, "keep")
+            XCTAssertEqual(text.text, original)
             text.selectedRange = NSRange(location: 0, length: 0)
             button.sendActions(for: .primaryActionTriggered)
-            XCTAssertEqual(text.text, "one\ntwo\nkeep")
+            XCTAssertEqual(text.text, "one\r\nkeep\r\nnext")
             text.undoManager?.undo()
-            XCTAssertEqual(text.text, "keep")
+            XCTAssertEqual(text.text, original)
             workspace.closeTool(from: chat)
             await layout(workspace)
             button.sendActions(for: .primaryActionTriggered)
-            XCTAssertEqual(text.text, "keep")
+            XCTAssertEqual(text.text, original)
             await file.writing?.value
             try await FileEdits.shared.remove(environment: environment.id)
         }

@@ -1,6 +1,8 @@
 import UIKit
 
 struct MarkdownAccessory: Hashable {
+    static let insertWidth: CGFloat = 76
+
     let index: Int
     let image: URL?
 
