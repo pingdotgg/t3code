@@ -38,6 +38,9 @@ const otherPlatform: Record<NativePlatform, RegExp> = {
   android: /\/Modules\/[^/]+\/(?:ios\/|Package\.swift$)/,
 };
 
+// Xcode writes its resolved package pins and workspace state here during a build.
+const buildState = /\.xcodeproj\/project\.xcworkspace\//;
+
 function hashFile(path: string) {
   return NodeCrypto.createHash("sha256").update(NodeFS.readFileSync(path)).digest("hex");
 }
@@ -76,7 +79,7 @@ export function nativeFingerprint(platform: NativePlatform, repo: string): strin
   );
   const entries = new Map<string, string>();
   for (const file of listed.split("\0")) {
-    if (!file || otherPlatform[platform].test(`/${file}`)) continue;
+    if (!file || otherPlatform[platform].test(`/${file}`) || buildState.test(file)) continue;
     const absolute = NodePath.join(repo, file);
     // A tracked file deleted from the working tree is listed but gone.
     const info = NodeFS.statSync(absolute, { throwIfNoEntry: false });

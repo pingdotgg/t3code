@@ -37,7 +37,9 @@ it("changes only for the platform whose native inputs changed", () => {
     write("apps/mobile-nitro/src/App.tsx", "two");
     write("pnpm-lock.yaml", "nitro-ui-core@0.3.0\neffect@4.3.0\n");
     write("apps/mobile-nitro/ios/build/Debug.o", "ignored");
-    assert.deepStrictEqual(both(), [ios, android], "JavaScript, other packages, ignored output");
+    // Untracked and not ignored: an Xcode build creates it.
+    write("apps/mobile-nitro/ios/App.xcodeproj/project.xcworkspace/Package.resolved", "{}");
+    assert.deepStrictEqual(both(), [ios, android], "JavaScript, other packages, build output");
 
     write("apps/mobile-nitro/Modules/Kit/ios/Kit.swift", "two");
     const [iosEdited] = both();
