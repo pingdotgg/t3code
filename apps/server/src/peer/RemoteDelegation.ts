@@ -786,6 +786,8 @@ const make = Effect.gen(function* () {
               !isFinal(error) &&
               Option.isSome(yield* links.get(remote.environmentId));
             if (refusedThere) {
+              // Its stop there was refused: completing it again would only owe that stop again.
+              if (task?.result != null) return yield* error;
               const result = `${remote.label} refused following the thread ${remote.threadId}, so it may still run there (task_cancel stops it): ${error.message}`;
               return yield* complete(parentThreadId, taskId, "failed", result, undefined);
             }

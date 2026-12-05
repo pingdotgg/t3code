@@ -136,6 +136,8 @@ interface BoxThread {
   readonly gone: Ref.Ref<boolean>;
   /** Waiting there is refused, as it is when the task's provider is disabled there. */
   readonly refused: Ref.Ref<boolean>;
+  /** Interrupts there that were refused, as `refused` refuses waiting; `null` accepts them. */
+  readonly refusedInterrupts: Ref.Ref<number | null>;
   readonly interrupted: Ref.Ref<number>;
   /** What each interrupt or stop there did, once per command id. */
   readonly stops: Ref.Ref<ReadonlyArray<"interrupt" | "thread.stop" | "delegated-tasks">>;
@@ -188,6 +190,7 @@ const makeBoxThread = Effect.gen(function* () {
     nestedSettled: yield* Deferred.make<void>(),
     gone: yield* Ref.make(false),
     refused: yield* Ref.make(false),
+    refusedInterrupts: yield* Ref.make<number | null>(null),
     interrupted: yield* Ref.make(0),
     stops: yield* Ref.make<ReadonlyArray<"interrupt" | "thread.stop" | "delegated-tasks">>([]),
     runless: yield* Ref.make(false),
@@ -315,6 +318,15 @@ const boxToolkitLayer = (thread: BoxThread) => {
         yield* Deferred.succeed(thread.interruptedOnce, undefined);
       }
     });
+  const refuseInterrupt = Effect.gen(function* () {
+    const refused = yield* Ref.get(thread.refusedInterrupts);
+    if (refused === null) return;
+    yield* Ref.set(thread.refusedInterrupts, refused + 1);
+    return yield* new ThreadManagement.ThreadManagementProviderInstanceDisabledError({
+      projectId: boxProject,
+      instanceId,
+    });
+  });
   type Threads = ThreadManagement.ThreadManagementService["Service"];
   // Once `thread.real` is set, each call goes to that orchestration instead of the fakes below.
   const there = <A, E, B, F>(
@@ -542,7 +554,8 @@ const boxToolkitLayer = (thread: BoxThread) => {
         };
       }),
     interruptThread: (input) =>
-      recordStop(input.commandId, "interrupt").pipe(
+      refuseInterrupt.pipe(
+        Effect.andThen(recordStop(input.commandId, "interrupt")),
         Effect.as({ type: "interrupt_requested", run: runOf("running") } as never),
       ),
     dispatch: (command) =>
@@ -2010,6 +2023,36 @@ it.effect("fails the task and wakes the parent when the box refuses to be follow
         Stream.runHead,
       );
       expect(Option.isSome(offered)).toBe(true);
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect("a stop refused there for a cancelled task is retried with back-off", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const thread = yield* makeBoxThread;
+      const b = yield* serveBox(thread);
+      const offers = yield* SubscriptionRef.make<
+        ReadonlyArray<ProviderContinuationRequests.ProviderContinuationRequest>
+      >([]);
+      const database = yield* SqlitePersistence.layerMemory.pipe(Layer.build);
+      const retries = yield* steppedRetries;
+      const a = yield* makeLaptop(database, offers).pipe(
+        Effect.provideService(RemoteDelegation.FollowRetrySchedule, retries.schedule),
+      );
+      yield* linkTo(a.links, b, "full-access");
+      yield* seedParent(a);
+
+      const delegated = yield* delegateToBox(a);
+      // A queued run is stopped by interrupting it, which the box refuses as a bad request.
+      yield* Ref.set(thread.status, "queued");
+      yield* Ref.set(thread.refusedInterrupts, 0);
+      yield* a.call("task_cancel", { taskId: delegated.taskId });
+      yield* Queue.take(retries.failed);
+      // The cancel's own stop, then the follower's, which now waits to try again.
+      expect(yield* Ref.get(thread.refusedInterrupts)).toBe(2);
+      const task = yield* taskResult(a, delegated.taskId);
+      expect(task?.status).toBe("cancelled");
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
