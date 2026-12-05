@@ -836,6 +836,8 @@ function ChatsContent() {
 
   const openEnvironments = () =>
     openAppLink({ kind: "settings", screen: { name: "Environments" } });
+  const openAddEnvironment = () =>
+    openAppLink({ kind: "settings", screen: { name: "AddEnvironment" } });
   const emptyState = deriveHomeEmptyState(workspaceState, projects.length, m);
   const splitExpanded = useIsSplitExpanded();
   const inSidebar = splitRole === "sidebar" && splitExpanded;
@@ -900,7 +902,7 @@ function ChatsContent() {
           detail={emptyState.detail}
           loading={emptyState.loading}
           {...(emptyState.showsAddEnvironment
-            ? { action: { label: m(msg("Add environment")), onPress: openEnvironments } }
+            ? { action: { label: m(msg("Add environment")), onPress: openAddEnvironment } }
             : {})}
         />
       )}
