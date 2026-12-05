@@ -161,11 +161,16 @@ private final class ToolOutputTextView: AccessibleTextView {
                 // The keyboard can shorten the pane without another text layout.
                 scheduleMatchCheck()
             }
-            guard match == nil, newValue.width != bounds.width, bounds.width > 0, newValue.width > 0 else {
+            guard newValue.width != bounds.width, bounds.width > 0, newValue.width > 0 else {
                 super.bounds = newValue
                 return
             }
-            preservingReadingPosition { super.bounds = newValue }
+            if match != nil {
+                // An animated text container can apply a stale height when the fold ends.
+                UIView.performWithoutAnimation { super.bounds = newValue }
+            } else {
+                preservingReadingPosition { super.bounds = newValue }
+            }
         }
     }
 }
