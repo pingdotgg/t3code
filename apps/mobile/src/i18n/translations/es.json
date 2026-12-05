@@ -5534,6 +5534,7 @@
   "5b2b9f7296cddea8": "Bloques",
   "980ced59ef134a1a": "Sin trabajo de agentes este día.",
   "6e84ecf5a4e51f07": "{count, plural, one {Al menos {count} hilo} other {Al menos {count} hilos}}",
+  "8e96e844c031d3e0": "Complemento",
   "4c407be0b218ac5e": "Detectar mis publicaciones en mis repositorios",
   "098bdbe23184d2a1": "Incluye las publicaciones de la cuenta de GitHub que supervisa la PR si es propietaria directa del repositorio de destino.",
   "eec2d25b83d205e4": "Detectar mis publicaciones en todos los repositorios",

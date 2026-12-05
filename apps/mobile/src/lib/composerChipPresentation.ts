@@ -40,6 +40,7 @@ const CONTEXT_CHIP_PRESENTATIONS = {
     icon: "git-pull-request-arrow",
   },
   skill: { accent: "#b261be", icon: "skill" },
+  plugin: { accent: "#0096af", icon: "skill" },
   thread: {
     accent: "#009c96",
     icon: "messages-square",

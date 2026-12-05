@@ -33,6 +33,37 @@ export function serializeComposerFileLink(path: string): string {
   return `[${label}](${encodeMarkdownLinkDestination(path)})`;
 }
 
+const PLUGIN_MENTION_PATTERN = /\[@((?:\\[\\[\]*_]|[^\r\n\\\]])+)\]\(plugin:\/\/([^\s)]+)\)/gu;
+
+export function serializeComposerPluginMention(plugin: {
+  readonly id: string;
+  readonly displayName: string;
+}): string {
+  const label = escapeMarkdownLinkLabel(plugin.displayName.replace(/[\r\n]+/g, " "));
+  return "[@" + label + "](plugin://" + encodeMarkdownLinkDestination(plugin.id) + ")";
+}
+
+export function* matchComposerPluginMentions(text: string) {
+  for (const match of text.matchAll(PLUGIN_MENTION_PATTERN)) {
+    const [, label, encodedId] = match;
+    if (!label || !encodedId) continue;
+    let id: string;
+    try {
+      id = decodeURIComponent(encodedId);
+    } catch {
+      continue;
+    }
+    if (!id.trim() || /[\r\n]/.test(id)) continue;
+    yield {
+      id,
+      name: label.replace(/\\([\\[\]*_])/g, "$1"),
+      start: match.index,
+      end: match.index + match[0].length,
+      source: match[0],
+    };
+  }
+}
+
 function clampCursor(text: string, cursor: number): number {
   if (!Number.isFinite(cursor)) return text.length;
   return Math.max(0, Math.min(text.length, Math.floor(cursor)));

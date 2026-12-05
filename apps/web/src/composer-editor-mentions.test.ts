@@ -1,3 +1,4 @@
+import { serializeComposerPluginMention } from "@t3tools/shared/composerTrigger";
 import { EnvironmentId, MessageId, ThreadId, type AssistantCitation } from "@t3tools/contracts";
 import { serializeAssistantCitation } from "@t3tools/shared/assistantCitations";
 import { describe, expect, it } from "vite-plus/test";
@@ -233,4 +234,15 @@ describe("selectionTouchesMentionBoundary", () => {
       ),
     ).toBe(true);
   });
+});
+
+it("keeps an explicitly selected plugin as a single composer segment", () => {
+  const id = "drive@team";
+  const name = "Drive [Team]";
+  const source = serializeComposerPluginMention({ id, displayName: name });
+  expect(splitPromptIntoComposerSegments("Use " + source + " please")).toEqual([
+    { type: "text", text: "Use " },
+    { type: "plugin", id, name, source },
+    { type: "text", text: " please" },
+  ]);
 });

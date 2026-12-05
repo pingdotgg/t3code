@@ -5,9 +5,15 @@ import {
   PROVIDER_WORKSPACE_SNAPSHOT_TTL_MS,
   type ProviderInstanceId,
   type ServerProvider,
+  type ServerProviderPlugin,
   type ServerProviderSkill,
   type ServerProviderSlashCommand,
 } from "@t3tools/contracts";
+import {
+  insertRankedSearchResult,
+  normalizeSearchQuery,
+  scoreQueryMatch,
+} from "@t3tools/shared/searchRanking";
 import { Atom } from "effect/reactivity";
 
 import { deadlineStore } from "./clock.ts";
@@ -124,6 +130,46 @@ export function resolveProviderSkillsForCwd(
   cwd: string | null | undefined,
 ): ServerProvider["skills"] {
   return resolveProviderWorkspaceSnapshot(provider, cwd)?.skills ?? provider.skills;
+}
+
+export function searchComposerPlugins(
+  provider: ServerProvider | null,
+  cwd: string | null,
+  query: string,
+) {
+  if (provider?.driver !== "codex" || !provider.enabled || !provider.installed) return [];
+  const plugins = resolveProviderWorkspaceSnapshot(provider, cwd)?.plugins ?? [];
+  const normalizedQuery = normalizeSearchQuery(query);
+  if (!normalizedQuery) return plugins.slice(0, 15);
+
+  const ranked: Array<{ item: ServerProviderPlugin; score: number; tieBreaker: string }> = [];
+  for (const plugin of plugins) {
+    const scores = [plugin.displayName, plugin.name, plugin.id].flatMap((value) => {
+      const score = scoreQueryMatch({
+        value: value.toLowerCase(),
+        query: normalizedQuery,
+        exactBase: 0,
+        prefixBase: 2,
+        boundaryBase: 4,
+        includesBase: 6,
+        fuzzyBase: 100,
+        boundaryMarkers: ["-", "_", " ", "@"],
+      });
+      return score === null ? [] : [score];
+    });
+    if (scores.length > 0) {
+      insertRankedSearchResult(
+        ranked,
+        {
+          item: plugin,
+          score: Math.min(...scores),
+          tieBreaker: plugin.id,
+        },
+        15,
+      );
+    }
+  }
+  return ranked.map(({ item }) => item);
 }
 
 export function resolveProviderSlashCommandsForCwd(

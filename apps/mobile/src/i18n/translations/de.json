@@ -5540,6 +5540,7 @@
   "5b2b9f7296cddea8": "Blöcke",
   "980ced59ef134a1a": "Keine Agentenarbeit an diesem Tag.",
   "6e84ecf5a4e51f07": "{count, plural, one {Mindestens {count} Thread} other {Mindestens {count} Threads}}",
+  "8e96e844c031d3e0": "Plug-in",
   "4c407be0b218ac5e": "Eigene Beiträge in meinen Repositorys erkennen",
   "098bdbe23184d2a1": "Beiträge des überwachenden GitHub-Kontos berücksichtigen, wenn ihm das Ziel-Repository des PRs direkt gehört.",
   "eec2d25b83d205e4": "Eigene Beiträge in allen Repositorys erkennen",

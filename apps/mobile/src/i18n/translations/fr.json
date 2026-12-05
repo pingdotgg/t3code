@@ -5534,6 +5534,7 @@
   "5b2b9f7296cddea8": "Blocs",
   "980ced59ef134a1a": "Aucun travail d’agent ce jour-là.",
   "6e84ecf5a4e51f07": "{count, plural, one {Au moins {count} fil} other {Au moins {count} fils}}",
+  "8e96e844c031d3e0": "Plugin",
   "4c407be0b218ac5e": "Détecter mes publications dans mes dépôts",
   "098bdbe23184d2a1": "Inclut les publications du compte GitHub de surveillance s’il possède directement le dépôt cible de la PR.",
   "eec2d25b83d205e4": "Détecter mes publications dans tous les dépôts",

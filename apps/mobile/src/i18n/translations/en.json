@@ -5542,6 +5542,7 @@
   "5b2b9f7296cddea8": "Blocks",
   "980ced59ef134a1a": "No agent work on this day.",
   "6e84ecf5a4e51f07": "{count, plural, one {At least {count} thread} other {At least {count} threads}}",
+  "8e96e844c031d3e0": "Plugin",
   "4c407be0b218ac5e": "Detect my posts in repositories I own",
   "098bdbe23184d2a1": "Include posts from the monitoring GitHub account when it directly owns the PR’s merge target.",
   "eec2d25b83d205e4": "Detect my posts in all repositories",

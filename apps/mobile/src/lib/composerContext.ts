@@ -40,6 +40,7 @@ import {
   composerMathRanges,
   type ComposerInlineToken,
 } from "@t3tools/shared/composerInlineTokens";
+import { matchComposerPluginMentions } from "@t3tools/shared/composerTrigger";
 import { markdownMathRanges } from "@t3tools/shared/markdownMath";
 
 const isMessageContext = Schema.is(OrchestrationMessageContext);
@@ -216,17 +217,20 @@ export function composerContextEditorTokens(
 ) {
   const references = collectComposerContextReferences(text);
   const citations = collectAssistantCitations(text);
+  const plugins = Array.from(matchComposerPluginMentions(text));
   const inlineTokens = tokens.filter(
     (token) =>
       // `$HOME` and other `$name` text that is not one of the provider's skills stays prose.
       (token.type !== "skill" || knownSkills.has(token.value)) &&
       !references.some((ref) => token.start < ref.end && token.end > ref.start) &&
-      !citations.some((ref) => token.start < ref.end && token.end > ref.start),
+      !citations.some((ref) => token.start < ref.end && token.end > ref.start) &&
+      !plugins.some((ref) => token.start < ref.end && token.end > ref.start),
   );
   const taken = [
     ...inlineTokens,
     ...references,
     ...citations,
+    ...plugins,
     ...composerMathRanges(text, markdownMathRanges),
   ];
   const models = modelTokens.filter(
@@ -234,6 +238,11 @@ export function composerContextEditorTokens(
   );
   return [
     ...inlineTokens,
+    ...plugins.map((mention) => ({
+      type: "plugin" as const,
+      value: mention.name,
+      ...mention,
+    })),
     ...references.map((ref) => ({
       type: "context" as const,
       value: ref.label,
