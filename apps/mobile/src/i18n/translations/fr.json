@@ -897,6 +897,8 @@
   "7b40332712128cb9": "worktree",
   "a61622d82b10ffb3": "distante",
   "547a3a91cd5fb1ea": "par défaut",
+  "ea01e5add73df554": ["Ajouter le projet à ", ["title"]],
+  "52fe31800606ec22": "Ajouter à une autre machine",
   "ffc88aef160ace4a": "Impossible de changer de branche",
   "1492ec5f1b946150": "Le checkout de la branche a échoué.",
   "53bd5713144c647c": "Branche de base",
@@ -1015,6 +1017,11 @@
   "773b27e0db18f18e": "Ajouter un projet existant",
   "ba013365eeb16a3c": "Ouvrir un dossier ou cloner un dépôt",
   "b7dc7d87177ab427": "Le projet a été créé mais n’est pas encore arrivé sur cet appareil. Il apparaîtra dans la liste des projets dès que la connexion aura rattrapé son retard.",
+  "5df76f87e1b48461": [
+    "Votre brouillon n'a pas pu être déplacé vers ",
+    ["title"],
+    ". Il est toujours là où vous l'avez laissé. Réessayez."
+  ],
   "d3f64b38320167b5": "Le projet existe déjà",
   "cbb42841a3261502": [["title"], " est toujours archivé. Réessayez plus tard."],
   "7fbd7ddab3647afc": ["Donner à ", ["app"], " l’accès à ", ["owner"]],
@@ -11225,6 +11232,7 @@
   "94085cbbb38a0351": "Élargir le volet",
   "d80ba0b64baf79e6": "Rétrécir le volet",
   "8451b629b604f32b": [["width"], " points de large"],
+  "c6ce3a822d36de40": "Brouillon non déplacé",
   "f5e7433b460e2114": "Projet non ajouté",
   "3b89afbe41e33667": "Chemin du dossier",
   "d9d9a3d7a0cf8739": ["PR #", ["number"]],

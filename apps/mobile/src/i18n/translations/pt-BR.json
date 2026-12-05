@@ -890,6 +890,8 @@
   "7b40332712128cb9": "worktree",
   "a61622d82b10ffb3": "remoto",
   "547a3a91cd5fb1ea": "padrão",
+  "ea01e5add73df554": ["Adicionar projeto a ", ["title"]],
+  "52fe31800606ec22": "Adicionar a outra máquina",
   "ffc88aef160ace4a": "Não foi possível trocar de branch",
   "1492ec5f1b946150": "Não foi possível fazer checkout do branch.",
   "53bd5713144c647c": "Branch base",
@@ -999,6 +1001,11 @@
   "773b27e0db18f18e": "Adicionar projeto existente",
   "ba013365eeb16a3c": "Abra uma pasta ou clone um repositório",
   "b7dc7d87177ab427": "O projeto foi criado, mas ainda não chegou a este dispositivo. Ele aparecerá na lista de projetos quando a conexão se atualizar.",
+  "5df76f87e1b48461": [
+    "Não foi possível mover seu rascunho para ",
+    ["title"],
+    ". Ele continua onde você o deixou. Tente novamente."
+  ],
   "d3f64b38320167b5": "O projeto já existe",
   "cbb42841a3261502": [["title"], " ainda está arquivado. Tente novamente mais tarde."],
   "7fbd7ddab3647afc": ["Dar ao ", ["app"], " acesso a ", ["owner"]],
@@ -11158,6 +11165,7 @@
   "94085cbbb38a0351": "Alargar painel",
   "d80ba0b64baf79e6": "Estreitar painel",
   "8451b629b604f32b": [["width"], " pontos de largura"],
+  "c6ce3a822d36de40": "Rascunho não movido",
   "f5e7433b460e2114": "Projeto não adicionado",
   "3b89afbe41e33667": "Caminho da pasta",
   "d9d9a3d7a0cf8739": ["PR #", ["number"]],

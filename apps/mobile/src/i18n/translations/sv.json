@@ -884,6 +884,8 @@
   "7b40332712128cb9": "worktree",
   "a61622d82b10ffb3": "fjärr",
   "547a3a91cd5fb1ea": "standard",
+  "ea01e5add73df554": ["Lägg till projekt på ", ["title"]],
+  "52fe31800606ec22": "Lägg till på en annan dator",
   "ffc88aef160ace4a": "Kunde inte byta gren",
   "1492ec5f1b946150": "Grenen kunde inte checkas ut.",
   "53bd5713144c647c": "Basgren",
@@ -993,6 +995,11 @@
   "773b27e0db18f18e": "Lägg till befintligt projekt",
   "ba013365eeb16a3c": "Öppna en mapp eller klona ett repo",
   "b7dc7d87177ab427": "Projektet skapades men har inte nått den här enheten än. Det visas i projektlistan när anslutningen har kommit ikapp.",
+  "5df76f87e1b48461": [
+    "Ditt utkast kunde inte flyttas till ",
+    ["title"],
+    ". Det finns kvar där du lämnade det. Försök igen."
+  ],
   "d3f64b38320167b5": "Projektet finns redan",
   "cbb42841a3261502": [["title"], " är fortfarande arkiverat. Försök igen senare."],
   "7fbd7ddab3647afc": ["Ge ", ["app"], " åtkomst till ", ["owner"]],
@@ -11094,6 +11101,7 @@
   "94085cbbb38a0351": "Gör panelen bredare",
   "d80ba0b64baf79e6": "Gör panelen smalare",
   "8451b629b604f32b": [["width"], " punkter bred"],
+  "c6ce3a822d36de40": "Utkastet flyttades inte",
   "f5e7433b460e2114": "Projektet lades inte till",
   "3b89afbe41e33667": "Sökväg till mappen",
   "d9d9a3d7a0cf8739": ["PR #", ["number"]],
