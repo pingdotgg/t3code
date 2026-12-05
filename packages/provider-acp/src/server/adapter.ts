@@ -7214,7 +7214,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               update.sessionUpdate === "tool_call_update"
             ) {
               const target = subagent ?? idleSubagentsBySessionId.get(notification.sessionId);
-              if (target === undefined) return;
+              // An idle child answers only to the root that launched it, not a fork's.
+              if (target === undefined || target.rootSessionId !== rootSessionId) return;
               const nativeTaskId = target.task.nativeTaskRef?.nativeId ?? String(target.task.id);
               for (const event of parseSessionUpdateEvent(notification).events) {
                 if (event._tag !== "ToolCallUpdated") continue;
