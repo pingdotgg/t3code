@@ -1,6 +1,5 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import {
-  type ConnectionRouteKind,
   connectionRouteId,
   connectionRouteKind,
   connectionRouteLabelText,
@@ -133,6 +132,7 @@ import {
 } from "./EnvironmentsMapDetails";
 import { LinkEnvironmentDialog, type LinkEnvironmentPrefill } from "./LinkedEnvironmentsSettings";
 import { LinkSeveralEnvironmentsDialog } from "./LinkSeveralEnvironments";
+import { routeLabel } from "./EnvironmentListView";
 import { savedBackendStatus } from "./SavedEnvironmentRows";
 import { SettingsSearchTarget } from "./settingsLayout";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
@@ -201,25 +201,6 @@ const ROUTE_STYLES: Record<
   },
   offered: { wire: "text-muted-foreground/50", width: 1, dash: "1 4", pill: "border-dotted" },
 };
-
-function routeKindLabel(kind: ConnectionRouteKind, gt: GT): string {
-  switch (kind) {
-    case "relay":
-      return "T3 Connect";
-    case "loopback":
-      return gt`This device`;
-    case "lan":
-      return "LAN";
-    case "tailnet":
-      return "Tailscale";
-    case "vpn":
-      return "VPN";
-    case "ssh":
-      return "SSH";
-    case "public":
-      return gt({ context: "kind of network route: a public internet address" })`Public`;
-  }
-}
 
 function routeStateLabel(state: FleetRouteState, gt: GT): string {
   switch (state) {
@@ -1764,9 +1745,7 @@ const FleetScene = memo(function FleetScene({
               fadeName(!routeLit(edge)),
             )}
           >
-            <span className="truncate">
-              {edge.routeLabel ?? routeKindLabel(edge.routeKind, gt)}
-            </span>
+            <span className="truncate">{edge.routeLabel ?? routeLabel(edge.routeKind, gt)}</span>
           </span>
         );
       })}
@@ -2178,7 +2157,7 @@ const FleetScene = memo(function FleetScene({
                   spoken,
                   ...routes.map(
                     (edge) =>
-                      `${edge.routeLabel ?? routeKindLabel(edge.routeKind, gt)}: ${routeStateLabel(edge.state, gt)}`,
+                      `${edge.routeLabel ?? routeLabel(edge.routeKind, gt)}: ${routeStateLabel(edge.state, gt)}`,
                   ),
                 ].join(", "),
               )}

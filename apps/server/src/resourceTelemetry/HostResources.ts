@@ -1174,6 +1174,7 @@ const make = Effect.fn("makeHostResources")(function* () {
       diskFreeBytes: disk?.free ?? null,
       diskTotalBytes: disk?.total ?? null,
       ...(disks.length > 0 ? { disks } : {}),
+      uptimeSeconds: Math.floor(NodeOS.uptime()),
     };
   });
 

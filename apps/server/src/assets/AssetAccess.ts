@@ -1,6 +1,8 @@
 import type { AssetResource } from "@t3tools/contracts";
 import {
   AssetAttachmentNotFoundError,
+  DESKTOP_WALLPAPER_MAX_BYTES,
+  DESKTOP_WALLPAPER_MAX_PIXELS,
   AssetSourceControlMediaUrlValidationError,
   AssetPreviewTypeValidationError,
   AssetProjectFaviconInspectionError,
@@ -53,6 +55,7 @@ import * as AssetSigner from "./AssetSigner.ts";
 import { makeIsServerInternalPath } from "../auth/serverInternalPaths.ts";
 import { parseAttachmentFileExtension, resolveAttachmentPathById } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
+import { readDesktopWallpaperPath } from "./DesktopWallpaper.ts";
 import { findThemeBackground } from "../environmentTheme.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
@@ -486,6 +489,7 @@ const finalizeAbsoluteMediaFileAsset = Effect.fn("AssetAccess.finalizeAbsoluteMe
                 ? readImageDimensionsFromOpenFile(canonicalFile, file)
                 : Effect.succeed(null),
               (dimensions) => ({
+                size: file.info.size,
                 identity: { device: file.info.dev.toString(), inode: file.info.ino.toString() },
                 fileRevision: mediaFileRevision(file.info),
                 dimensions,
@@ -502,6 +506,16 @@ const finalizeAbsoluteMediaFileAsset = Effect.fn("AssetAccess.finalizeAbsoluteMe
         resource: input.resource,
         checkedPath: input.requestedPath,
       });
+    }
+    if (
+      input.resource._tag === "desktop-wallpaper" &&
+      (opened.size > DESKTOP_WALLPAPER_MAX_BYTES ||
+        (opened.dimensions
+          ? opened.dimensions.width * opened.dimensions.height > DESKTOP_WALLPAPER_MAX_PIXELS
+          : !/\.hei[cf]$/i.test(canonicalFile)) ||
+        isNetworkPath(canonicalFile))
+    ) {
+      return yield* new AssetPreviewTypeValidationError({ resource: input.resource });
     }
     return {
       claims: {
@@ -661,6 +675,23 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
   let fileRevision: string | undefined;
 
   switch (input.resource._tag) {
+    case "desktop-wallpaper": {
+      const requestedPath = yield* readDesktopWallpaperPath();
+      if (requestedPath === null) {
+        return yield* new AssetWorkspaceAssetNotFoundError({ resource: input.resource });
+      }
+      expiresAt = (yield* Clock.currentTimeMillis) + 60_000;
+      const finalized = yield* finalizeAbsoluteMediaFileAsset({
+        requestedPath,
+        workspaceRoot: undefined,
+        resource: input.resource,
+        expiresAt,
+      });
+      claims = finalized.claims;
+      fileName = finalized.fileName;
+      imageDimensions = finalized.imageDimensions;
+      break;
+    }
     case "media-file": {
       let requestedPath = expandHomePath(
         yield* toHostDrivePath(input.resource.path),
