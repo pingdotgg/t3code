@@ -1,4 +1,5 @@
 import { enabledEnvironmentIds } from "@t3tools/client-runtime/state/connections";
+import type { EnvironmentId } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
 
 import { environmentCatalog } from "../connection/catalog";
@@ -7,9 +8,19 @@ import { environmentSession } from "./session";
 import { createThreadRowPermissionsAtom } from "./thread-row-permissions";
 import { threadHandoffEnvironment } from "./threadHandoff";
 
-const enabledEnvironmentIdsAtom = Atom.make((get) =>
-  Array.from(enabledEnvironmentIds(get(environmentCatalog.catalogValueAtom))),
-).pipe(Atom.withLabel("thread-row-permissions:environment-ids"));
+let previousEnabledEnvironmentIds: ReadonlyArray<EnvironmentId> = [];
+
+const enabledEnvironmentIdsAtom = Atom.make((get) => {
+  const next = Array.from(enabledEnvironmentIds(get(environmentCatalog.catalogValueAtom)));
+  if (
+    next.length === previousEnabledEnvironmentIds.length &&
+    next.every((id, index) => id === previousEnabledEnvironmentIds[index])
+  ) {
+    return previousEnabledEnvironmentIds;
+  }
+  previousEnabledEnvironmentIds = next;
+  return next;
+}).pipe(Atom.withLabel("thread-row-permissions:environment-ids"));
 
 export const threadRowPermissionsAtom = createThreadRowPermissionsAtom({
   environmentIdsAtom: enabledEnvironmentIdsAtom,

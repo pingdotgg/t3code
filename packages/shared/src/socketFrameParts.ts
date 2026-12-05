@@ -59,16 +59,19 @@ export function splitLargeSocketFrames(socket: Socket.Socket): Socket.Socket {
 export function joinSocketFrameParts(socket: Socket.Socket): Socket.Socket {
   return Socket.make({
     reader: Effect.map(socket.reader, (reader) => {
-      let pending = "";
+      let parts: Array<string> | undefined;
       const join = (frame: string | Uint8Array) => {
         if (typeof frame !== "string") return frame;
         if (frame.startsWith(PART_PREFIX)) {
-          pending += frame.slice(PART_PREFIX.length);
+          const part = frame.slice(PART_PREFIX.length);
+          if (parts === undefined) parts = [part];
+          else parts.push(part);
           return PART_RECEIVED_FRAME;
         }
-        if (pending === "") return frame;
-        const whole = pending + frame;
-        pending = "";
+        if (parts === undefined) return frame;
+        parts.push(frame);
+        const whole = parts.join("");
+        parts = undefined;
         return whole;
       };
       return {

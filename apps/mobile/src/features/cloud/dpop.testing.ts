@@ -14,7 +14,28 @@ function publicKeyFor(privateKey: Uint8Array) {
  * Return it from a mocked `expo` `requireNativeModule`.
  */
 export function createNodeDpopKeysModule() {
+  const dpopKeyMatchesSync = (privateKey: Uint8Array, publicKey: Uint8Array) =>
+    publicKeyFor(privateKey).equals(publicKey);
+  const signDpopSync = (privateKey: Uint8Array, signingInput: Uint8Array) => {
+    const publicKey = publicKeyFor(privateKey);
+    const key = NodeCrypto.createPrivateKey({
+      format: "jwk",
+      key: {
+        kty: "EC",
+        crv: "P-256",
+        d: Buffer.from(privateKey).toString("base64url"),
+        x: publicKey.subarray(1, 33).toString("base64url"),
+        y: publicKey.subarray(33).toString("base64url"),
+      },
+    });
+    // ieee-p1363 is the raw r‖s pair the native functions return.
+    return new Uint8Array(
+      NodeCrypto.sign("sha256", signingInput, { key, dsaEncoding: "ieee-p1363" }),
+    );
+  };
   return {
+    dpopKeyMatchesSync,
+    signDpopSync,
     generateDpopKey: () => {
       const ecdh = NodeCrypto.createECDH("prime256v1");
       const publicKey = ecdh.generateKeys();
@@ -26,23 +47,8 @@ export function createNodeDpopKeysModule() {
       );
     },
     dpopKeyMatches: (privateKey: Uint8Array, publicKey: Uint8Array) =>
-      Promise.resolve(publicKeyFor(privateKey).equals(publicKey)),
-    signDpop: (privateKey: Uint8Array, signingInput: Uint8Array) => {
-      const publicKey = publicKeyFor(privateKey);
-      const key = NodeCrypto.createPrivateKey({
-        format: "jwk",
-        key: {
-          kty: "EC",
-          crv: "P-256",
-          d: Buffer.from(privateKey).toString("base64url"),
-          x: publicKey.subarray(1, 33).toString("base64url"),
-          y: publicKey.subarray(33).toString("base64url"),
-        },
-      });
-      // ieee-p1363 is the raw r‖s pair the native functions return.
-      return Promise.resolve(
-        new Uint8Array(NodeCrypto.sign("sha256", signingInput, { key, dsaEncoding: "ieee-p1363" })),
-      );
-    },
+      Promise.resolve(dpopKeyMatchesSync(privateKey, publicKey)),
+    signDpop: (privateKey: Uint8Array, signingInput: Uint8Array) =>
+      Promise.resolve(signDpopSync(privateKey, signingInput)),
   };
 }

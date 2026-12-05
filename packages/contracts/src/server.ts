@@ -1042,13 +1042,26 @@ export const ServerConfigStreamSnapshotEvent = Schema.Struct({
   version: Schema.Literal(1),
   type: Schema.Literal("snapshot"),
   config: ServerConfig,
+  /** Stable content digest of the snapshot (excluding ephemeral serverTime); echo in `knownConfigDigest`. */
+  configDigest: Schema.optionalKey(Schema.String),
 });
 export type ServerConfigStreamSnapshotEvent = typeof ServerConfigStreamSnapshotEvent.Type;
 
+export const ServerConfigStreamSnapshotUnchangedEvent = Schema.Struct({
+  version: Schema.Literal(1),
+  type: Schema.Literal("snapshot-unchanged"),
+  configDigest: Schema.String,
+  serverTime: Schema.optionalKey(IsoDateTime),
+  environment: ExecutionEnvironmentDescriptor,
+});
+export type ServerConfigStreamSnapshotUnchangedEvent =
+  typeof ServerConfigStreamSnapshotUnchangedEvent.Type;
 export const ServerConfigStreamCompactSnapshotEvent = Schema.Struct({
   version: Schema.Literal(1),
   type: Schema.Literal("compactSnapshot"),
   config: CompactServerConfig,
+  /** Digest of the expanded snapshot; echo in `knownConfigDigest`. */
+  configDigest: Schema.optionalKey(Schema.String),
 });
 export type ServerConfigStreamCompactSnapshotEvent =
   typeof ServerConfigStreamCompactSnapshotEvent.Type;
@@ -1057,6 +1070,7 @@ export const ServerConfigStreamKeybindingsUpdatedEvent = Schema.Struct({
   version: Schema.Literal(1),
   type: Schema.Literal("keybindingsUpdated"),
   payload: ServerConfigKeybindingsUpdatedPayload,
+  configDigest: Schema.optionalKey(Schema.String),
 });
 export type ServerConfigStreamKeybindingsUpdatedEvent =
   typeof ServerConfigStreamKeybindingsUpdatedEvent.Type;
@@ -1065,6 +1079,7 @@ export const ServerConfigStreamProviderStatusesEvent = Schema.Struct({
   version: Schema.Literal(1),
   type: Schema.Literal("providerStatuses"),
   payload: ServerConfigProviderStatusesPayload,
+  configDigest: Schema.optionalKey(Schema.String),
 });
 export type ServerConfigStreamProviderStatusesEvent =
   typeof ServerConfigStreamProviderStatusesEvent.Type;
@@ -1073,6 +1088,7 @@ export const ServerConfigStreamProviderStatusDeltasEvent = Schema.Struct({
   version: Schema.Literal(1),
   type: Schema.Literal("providerStatusDeltas"),
   payload: ServerConfigProviderStatusDeltasPayload,
+  configDigest: Schema.optionalKey(Schema.String),
 });
 export type ServerConfigStreamProviderStatusDeltasEvent =
   typeof ServerConfigStreamProviderStatusDeltasEvent.Type;
@@ -1081,6 +1097,7 @@ export const ServerConfigStreamSettingsUpdatedEvent = Schema.Struct({
   version: Schema.Literal(1),
   type: Schema.Literal("settingsUpdated"),
   payload: ServerConfigSettingsUpdatedPayload,
+  configDigest: Schema.optionalKey(Schema.String),
 });
 export type ServerConfigStreamSettingsUpdatedEvent =
   typeof ServerConfigStreamSettingsUpdatedEvent.Type;
@@ -1123,6 +1140,7 @@ export type ServerConfigStreamHostPressureUpdatedEvent =
 
 export const ServerConfigStreamEvent = Schema.Union([
   ServerConfigStreamSnapshotEvent,
+  ServerConfigStreamSnapshotUnchangedEvent,
   ServerConfigStreamCompactSnapshotEvent,
   ServerConfigStreamKeybindingsUpdatedEvent,
   ServerConfigStreamProviderStatusesEvent,

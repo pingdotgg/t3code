@@ -1,6 +1,8 @@
-import { describe, expect, it } from "@effect/vitest";
+import { describe, expect, it, vi } from "@effect/vitest";
 import {
   EnvironmentId,
+  MessageId,
+  RunId,
   ThreadId,
   TurnItemId,
   type OrchestrationV2ThreadProjection,
@@ -137,5 +139,173 @@ describe("cooperative thread cache encoding", () => {
         expect(Option.isNone(yield* encode(large))).toBe(true);
       }
     }),
+  );
+
+  it.effect(
+    "trusted thread fast-decode matches Effect Schema for full and compact caches and rejects malformed dates",
+    () =>
+      Effect.gen(function* () {
+        const decodeFullSchema = Schema.decodeUnknownEffect(
+          Schema.fromJsonString(StoredOrchestrationThreadSnapshot),
+        );
+        const projection = projectionWith(25);
+        const fullRaw = Option.getOrThrow(
+          yield* makeStoredThreadSnapshotEncoder({ format: "full" })(stored(projection)),
+        );
+        const schemaDecoded = yield* decodeFullSchema(fullRaw);
+        const fastDecoded = yield* decodeStoredThreadSnapshot(fullRaw);
+
+        expect(fastDecoded.snapshot.projection).toEqual(schemaDecoded.snapshot.projection);
+        expect(DateTime.isDateTime(fastDecoded.snapshot.projection.thread.createdAt)).toBe(true);
+        expect(DateTime.isDateTime(fastDecoded.snapshot.projection.turnItems[0]!.startedAt)).toBe(
+          true,
+        );
+
+        // Tampering with an ISO date falls back and fails cleanly instead of producing raw strings.
+        const corrupted = fullRaw.replace(DateTime.formatIso(v2Now), "not-a-valid-date");
+        expect(yield* Effect.isFailure(decodeStoredThreadSnapshot(corrupted))).toBe(true);
+      }),
+  );
+
+  it.effect(
+    "normalizes legacy notification sources and accepts synthetic fork rows on the fast-decode path",
+    () =>
+      Effect.gen(function* () {
+        const decodeFullSchema = Schema.decodeUnknownEffect(
+          Schema.fromJsonString(StoredOrchestrationThreadSnapshot),
+        );
+        const childThreadId = ThreadId.make("thread-child");
+        const subagentNotificationItem = {
+          id: TurnItemId.make("notif-subagent"),
+          threadId: v2ThreadId,
+          runId: null,
+          nodeId: null,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: 0,
+          status: "completed" as const,
+          title: null,
+          startedAt: v2Now,
+          completedAt: v2Now,
+          updatedAt: v2Now,
+          type: "notification" as const,
+          source: { kind: "subagent" as const, childThreadId },
+          outcome: "completed" as const,
+          summary: "Subagent finished",
+        };
+        const commandNotificationItem = {
+          ...subagentNotificationItem,
+          id: TurnItemId.make("notif-command"),
+          ordinal: 1,
+          source: { kind: "command" as const },
+          summary: "Command finished",
+        };
+        const syntheticForkItem = {
+          id: TurnItemId.make("fork-marker"),
+          threadId: v2ThreadId,
+          runId: null,
+          nodeId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: 2,
+          status: "completed" as const,
+          title: null,
+          startedAt: v2Now,
+          completedAt: v2Now,
+          updatedAt: v2Now,
+          type: "fork" as const,
+          source: { type: "run" as const, threadId: otherThreadId, runId: RunId.make("run-1") },
+          targetThreadId: v2ThreadId,
+        };
+        const projection: OrchestrationV2ThreadProjection = {
+          ...v2Projection,
+          messages: [
+            {
+              id: MessageId.make("msg-subagent"),
+              threadId: v2ThreadId,
+              runId: null,
+              nodeId: null,
+              role: "user",
+              text: "Subagent done",
+              attachments: [],
+              streaming: false,
+              createdBy: "agent",
+              creationSource: "server",
+              createdAt: v2Now,
+              updatedAt: v2Now,
+              notification: {
+                source: { kind: "subagent", childThreadId },
+                outcome: "completed",
+                summary: "Subagent finished",
+              },
+            },
+            {
+              id: MessageId.make("msg-command"),
+              threadId: v2ThreadId,
+              runId: null,
+              nodeId: null,
+              role: "user",
+              text: "Command done",
+              attachments: [],
+              streaming: false,
+              createdBy: "agent",
+              creationSource: "server",
+              createdAt: v2Now,
+              updatedAt: v2Now,
+              notification: {
+                source: { kind: "command" },
+                outcome: "completed",
+                summary: "Command finished",
+              },
+            },
+          ],
+          turnItems: [subagentNotificationItem, commandNotificationItem, syntheticForkItem],
+          visibleTurnItems: [
+            {
+              position: 0,
+              visibility: "synthetic",
+              sourceThreadId: v2ThreadId,
+              sourceItemId: syntheticForkItem.id,
+              item: syntheticForkItem,
+            },
+            {
+              position: 1,
+              visibility: "local",
+              sourceThreadId: v2ThreadId,
+              sourceItemId: subagentNotificationItem.id,
+              item: subagentNotificationItem,
+            },
+            {
+              position: 2,
+              visibility: "local",
+              sourceThreadId: v2ThreadId,
+              sourceItemId: commandNotificationItem.id,
+              item: commandNotificationItem,
+            },
+          ],
+        };
+
+        for (const format of ["full", "compact"] as const) {
+          const raw = Option.getOrThrow(
+            yield* makeStoredThreadSnapshotEncoder({ format })(stored(projection)),
+          );
+          // Schema encodes subagent/command as legacy background_task/background_command on disk.
+          expect(raw).toContain('"background_task"');
+          expect(raw).toContain('"background_command"');
+
+          using parseSpy = vi.spyOn(JSON, "parse");
+          const decoded = yield* decodeStoredThreadSnapshot(raw);
+          // Fast path parses JSON exactly once (no double-parse fallback to Effect Schema).
+          expect(parseSpy).toHaveBeenCalledTimes(1);
+          expect(decoded.snapshot.projection).toEqual(projection);
+          if (format === "full") {
+            const schemaDecoded = yield* decodeFullSchema(raw);
+            expect(decoded.snapshot.projection).toEqual(schemaDecoded.snapshot.projection);
+          }
+        }
+      }),
   );
 });

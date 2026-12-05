@@ -27,7 +27,6 @@ import {
   type ModelSelection,
 } from "@t3tools/contracts";
 import { onTestFinished, vi } from "vite-plus/test";
-
 import { buildIncomingShareDraft } from "../features/sharing/incoming-share-model";
 import { composerContextSendBlockReason } from "../lib/composerContext";
 
@@ -219,6 +218,7 @@ import {
   undoComposerDraftMergeState,
   updateComposerDraftSettings,
 } from "./use-composer-drafts";
+import { resolveComposerDraftEnvironment } from "./new-task-draft-key";
 
 const DRAFT: ComposerDraft = {
   text: "hello",
@@ -1734,5 +1734,25 @@ describe("mobile composer drafts", () => {
       },
     });
     expect(composerAttachmentCleanupMocks.remove).not.toHaveBeenCalled();
+  });
+
+  it("tracks composer draft ownership across creation, retargeting, and environment removal", async () => {
+    const envA = EnvironmentId.make("environment-a");
+    const envB = EnvironmentId.make("environment-b");
+    const projectA = ProjectId.make("project-a");
+    const projectB = ProjectId.make("project-b");
+
+    const draftKey = createNewTaskDraft({ environmentId: envA, projectId: projectA });
+    expect(resolveComposerDraftEnvironment(draftKey)).toBe(envA);
+
+    retargetNewTaskDraft(draftKey, { environmentId: envB, projectId: projectB });
+    expect(resolveComposerDraftEnvironment(draftKey)).toBe(envB);
+
+    await clearComposerDraftsEnvironment(envA);
+    expect(resolveComposerDraftEnvironment(draftKey)).toBe(envB);
+
+    await clearComposerDraftsEnvironment(envB);
+    expect(getComposerDraftSnapshot(draftKey).project).toBeUndefined();
+    expect(resolveComposerDraftEnvironment(draftKey)).toBe(envB);
   });
 });

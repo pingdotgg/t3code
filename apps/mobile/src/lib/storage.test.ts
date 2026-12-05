@@ -102,10 +102,12 @@ vi.mock("react-native", () => ({
 }));
 
 import { loadPreferences, savePreferencesPatch } from "../persistence/imperative";
+import { resetMobilePreferencesCacheForTests } from "../persistence/mobile-preferences";
 
 describe("mobile connection storage", () => {
   beforeEach(() => {
     mocks.clear();
+    resetMobilePreferencesCacheForTests();
     vi.clearAllMocks();
   });
 

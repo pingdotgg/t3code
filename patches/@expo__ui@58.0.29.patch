@@ -1,5 +1,5 @@
 diff --git a/android/src/main/java/expo/modules/ui/RNHostView.kt b/android/src/main/java/expo/modules/ui/RNHostView.kt
-index d1fe94a23ebcbbde6ed629bb7e566d0b6a0f6714..39408ccc4c1f726dde655b17987ac80eb914ba80 100644
+index d1fe94a..39408cc 100644
 --- a/android/src/main/java/expo/modules/ui/RNHostView.kt
 +++ b/android/src/main/java/expo/modules/ui/RNHostView.kt
 @@ -847,7 +847,19 @@ private class TouchDispatchingRootViewGroup(
@@ -23,3 +23,186 @@ index d1fe94a23ebcbbde6ed629bb7e566d0b6a0f6714..39408ccc4c1f726dde655b17987ac80e
    override fun startNestedScroll(axes: Int): Boolean = childHelper.startNestedScroll(axes)
    override fun startNestedScroll(axes: Int, type: Int): Boolean = childHelper.startNestedScroll(axes, type)
    override fun stopNestedScroll() = childHelper.stopNestedScroll()
+diff --git a/build/State/index.d.ts b/build/State/index.d.ts
+index d1b7a0f..a9e1254 100644
+--- a/build/State/index.d.ts
++++ b/build/State/index.d.ts
+@@ -1,4 +1,4 @@
+-import './index.fx';
++export { ensureExpoUIWorkletsInstalled } from './index.fx';
+ export { useNativeState, type ObservableState } from './useNativeState';
+ export { useWorkletProp } from './useWorkletProp';
+ export { useWorkletCallback, type WorkletCallback } from './useWorkletCallback';
+diff --git a/build/State/index.fx.d.ts b/build/State/index.fx.d.ts
+index cb0ff5c..ab017db 100644
+--- a/build/State/index.fx.d.ts
++++ b/build/State/index.fx.d.ts
+@@ -1 +1 @@
+-export {};
++export declare function ensureExpoUIWorkletsInstalled(): void;
+diff --git a/build/State/index.fx.js b/build/State/index.fx.js
+index bba036c..63d3dee 100644
+--- a/build/State/index.fx.js
++++ b/build/State/index.fx.js
+@@ -52,13 +52,20 @@ let _serializerRegistered = false;
+         }
+     });
+ }
+-try {
+-    if (worklets) {
+-        installOnUIRuntime(worklets.getUIRuntimeHolder());
+-        registerSharedObjectSerializer();
++let _workletsInstalled = false;
++export function ensureExpoUIWorkletsInstalled() {
++    if (_workletsInstalled) {
++        return;
++    }
++    _workletsInstalled = true;
++    try {
++        if (worklets) {
++            installOnUIRuntime(worklets.getUIRuntimeHolder());
++            registerSharedObjectSerializer();
++        }
++    } catch  {
++    // Fail silently as worklet support is currently optional in Expo UI
+     }
+-} catch  {
+-// Fail silently as worklet support is currently optional in Expo UI
+ }
+ 
+ //# sourceMappingURL=index.fx.js.map
+diff --git a/build/State/index.js b/build/State/index.js
+index 1dc9d6b..3f41536 100644
+--- a/build/State/index.js
++++ b/build/State/index.js
+@@ -1,8 +1,5 @@
+-// Side-effect: installs the iOS UI worklet runtime and SharedObject
+-// support in the worklet runtime. Routed through this barrel so the
+-// installation happens exactly once per the bundler's module cache,
+-// regardless of which entry consumers import from.
+-import './index.fx';
++// Worklet installation is deferred until useNativeState or worklet props are used.
++export { ensureExpoUIWorkletsInstalled } from './index.fx';
+ export { useNativeState } from './useNativeState';
+ export { useWorkletProp } from './useWorkletProp';
+ export { useWorkletCallback } from './useWorkletCallback';
+diff --git a/build/State/useNativeState.js b/build/State/useNativeState.js
+index 777bbac..395bbe3 100644
+--- a/build/State/useNativeState.js
++++ b/build/State/useNativeState.js
+@@ -1,11 +1,13 @@
+ import { requireNativeModule, useReleasingSharedObject } from 'expo';
+ import { useRef } from 'react';
++import { ensureExpoUIWorkletsInstalled } from './index.fx';
+ import { worklets } from './optionalWorklets';
+ const ExpoUI = requireNativeModule('ExpoUI');
+ /**
+  * Creates an observable native state that is automatically cleaned up when the
+  * component unmounts. `initialValue` is captured once on the first render
+  */ export function useNativeState(initialValue) {
++    ensureExpoUIWorkletsInstalled();
+     const initialValueRef = useRef(initialValue);
+     return useReleasingSharedObject(()=>{
+         const state = new ExpoUI.ObservableState({
+diff --git a/build/State/useWorkletProp.js b/build/State/useWorkletProp.js
+index 77b8e3a..89b05e6 100644
+--- a/build/State/useWorkletProp.js
++++ b/build/State/useWorkletProp.js
+@@ -1,10 +1,12 @@
+ import { requireNativeModule, useReleasingSharedObjectWithLifecycle } from 'expo';
++import { ensureExpoUIWorkletsInstalled } from './index.fx';
+ import { worklets } from './optionalWorklets';
+ const ExpoUI = requireNativeModule('ExpoUI');
+ function createSerializable(callback, propName) {
+     if (!callback || !worklets) {
+         return null;
+     }
++    ensureExpoUIWorkletsInstalled();
+     if (!worklets.isWorkletFunction(callback)) {
+         const name = propName ? `'${propName}'` : 'The callback';
+         throw new Error(`${name} must be a worklet function. Add the 'worklet' directive as the first statement in your callback.`);
+diff --git a/src/State/index.fx.ts b/src/State/index.fx.ts
+index 4b9034c..161210a 100644
+--- a/src/State/index.fx.ts
++++ b/src/State/index.fx.ts
+@@ -60,11 +60,19 @@ function registerSharedObjectSerializer(): void {
+   });
+ }
+ 
+-try {
+-  if (worklets) {
+-    installOnUIRuntime(worklets.getUIRuntimeHolder());
+-    registerSharedObjectSerializer();
++let _workletsInstalled = false;
++
++export function ensureExpoUIWorkletsInstalled(): void {
++  if (_workletsInstalled) {
++    return;
++  }
++  _workletsInstalled = true;
++  try {
++    if (worklets) {
++      installOnUIRuntime(worklets.getUIRuntimeHolder());
++      registerSharedObjectSerializer();
++    }
++  } catch {
++    // Fail silently as worklet support is currently optional in Expo UI
+   }
+-} catch {
+-  // Fail silently as worklet support is currently optional in Expo UI
+ }
+diff --git a/src/State/index.ts b/src/State/index.ts
+index 4208682..5472862 100644
+--- a/src/State/index.ts
++++ b/src/State/index.ts
+@@ -1,8 +1,5 @@
+-// Side-effect: installs the iOS UI worklet runtime and SharedObject
+-// support in the worklet runtime. Routed through this barrel so the
+-// installation happens exactly once per the bundler's module cache,
+-// regardless of which entry consumers import from.
+-import './index.fx';
++// Worklet installation is deferred until useNativeState or worklet props are used.
++export { ensureExpoUIWorkletsInstalled } from './index.fx';
+ 
+ export { useNativeState, type ObservableState } from './useNativeState';
+ export { useWorkletProp } from './useWorkletProp';
+diff --git a/src/State/useNativeState.ts b/src/State/useNativeState.ts
+index 8056e0a..22679d2 100644
+--- a/src/State/useNativeState.ts
++++ b/src/State/useNativeState.ts
+@@ -1,6 +1,7 @@
+ import { requireNativeModule, type SharedObject, useReleasingSharedObject } from 'expo';
+ import { useRef } from 'react';
+ 
++import { ensureExpoUIWorkletsInstalled } from './index.fx';
+ import { worklets } from './optionalWorklets';
+ 
+ const ExpoUI = requireNativeModule('ExpoUI');
+@@ -58,6 +59,7 @@ export type ObservableState<T> = SharedObject & {
+  * component unmounts. `initialValue` is captured once on the first render
+  */
+ export function useNativeState<T>(initialValue: T): ObservableState<T> {
++  ensureExpoUIWorkletsInstalled();
+   const initialValueRef = useRef(initialValue);
+   return useReleasingSharedObject(() => {
+     const state = new ExpoUI.ObservableState({ value: initialValueRef.current });
+diff --git a/src/State/useWorkletProp.ts b/src/State/useWorkletProp.ts
+index c7d93d3..ed3d20f 100644
+--- a/src/State/useWorkletProp.ts
++++ b/src/State/useWorkletProp.ts
+@@ -4,6 +4,7 @@ import {
+   useReleasingSharedObjectWithLifecycle,
+ } from 'expo';
+ 
++import { ensureExpoUIWorkletsInstalled } from './index.fx';
+ import { worklets } from './optionalWorklets';
+ 
+ const ExpoUI = requireNativeModule('ExpoUI');
+@@ -12,6 +13,7 @@ function createSerializable(callback?: (...args: any[]) => void, propName?: stri
+   if (!callback || !worklets) {
+     return null;
+   }
++  ensureExpoUIWorkletsInstalled();
+   if (!worklets.isWorkletFunction(callback)) {
+     const name = propName ? `'${propName}'` : 'The callback';
+     throw new Error(

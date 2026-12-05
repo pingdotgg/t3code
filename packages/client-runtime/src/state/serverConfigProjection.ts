@@ -1,11 +1,11 @@
+import { worstHostPressureLevel } from "@t3tools/contracts/resourceTelemetry";
 import {
-  worstHostPressureLevel,
   applyServerProviderDeltas,
   expandCompactServerConfig,
   expandProviderModelCapabilities,
   type ServerConfig,
   type ServerConfigStreamEvent,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/server";
 import * as Equal from "effect/Equal";
 import * as Option from "effect/Option";
 
@@ -111,7 +111,12 @@ export function expandServerConfigStreamEvent(
 ): ServerConfigStreamEvent {
   switch (event.type) {
     case "compactSnapshot":
-      return { version: 1, type: "snapshot", config: expandCompactServerConfig(event.config) };
+      return {
+        version: 1,
+        type: "snapshot",
+        config: expandCompactServerConfig(event.config),
+        ...(event.configDigest === undefined ? {} : { configDigest: event.configDigest }),
+      };
     case "providerStatuses": {
       const { providers, modelCapabilityProfiles: profiles } = event.payload;
       return profiles === undefined
@@ -172,6 +177,16 @@ export function applyServerConfigProjection(
         source: "live" as const,
       });
     }
+    case "snapshot-unchanged":
+      return Option.map(current, (projection) => ({
+        config: {
+          ...projection.config,
+          environment: reuseUnchanged(projection.config.environment, event.environment),
+          ...(event.serverTime === undefined ? {} : { serverTime: event.serverTime }),
+        },
+        latestEvent: event,
+        source: "live" as const,
+      }));
     case "keybindingsUpdated":
       return Option.map(current, (projection) => ({
         config: {

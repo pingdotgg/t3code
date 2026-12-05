@@ -290,10 +290,25 @@ const makeHarness = Effect.fn("TestConnectionHarness.make")(function* (options?:
     return { prepared, session } satisfies ConnectionDriver.RouteConnection;
   });
 
+  const connectOptions = yield* Ref.make<
+    ReadonlyArray<{
+      readonly lastRouteId?: string | undefined;
+      readonly speculative?: boolean | undefined;
+    }>
+  >([]);
+  const committedLeases = yield* Ref.make<
+    ReadonlyArray<ConnectionDriver.EnvironmentConnectionLease>
+  >([]);
+
   const connect = Effect.fn("TestConnectionDriver.connect")(function* (
     entry: ConnectionCatalogEntry,
     reportProgress: (progress: ConnectionDriver.ConnectionDriverProgress) => Effect.Effect<void>,
+    connectOpts?: {
+      readonly lastRouteId?: string | undefined;
+      readonly speculative?: boolean | undefined;
+    },
   ) {
+    yield* Ref.update(connectOptions, (list) => [...list, connectOpts ?? {}]);
     yield* reportProgress({ stage: "preparing" });
     return yield* ConnectionDriver.connectOverRoutes(entry, checkRoute, (route) =>
       connectRoute(route.target, reportProgress),
@@ -319,6 +334,7 @@ const makeHarness = Effect.fn("TestConnectionHarness.make")(function* (options?:
       ConnectionDriver.ConnectionDriver,
       ConnectionDriver.ConnectionDriver.of({
         connect,
+        commitValidatedLease: (lease) => Ref.update(committedLeases, (list) => [...list, lease]),
         preflight: (_entry, route) =>
           options?.preflight?.(route) ??
           checkRoute(route).pipe(
@@ -338,6 +354,8 @@ const makeHarness = Effect.fn("TestConnectionHarness.make")(function* (options?:
     prepareCount,
     sessionCount,
     releaseCount,
+    connectOptions,
+    committedLeases,
     setNetworkStatus: (status: NetworkStatus) => SubscriptionRef.set(networkStatus, status),
     wake: (reason: ConnectionWakeups.ConnectionWakeup) =>
       SubscriptionRef.update(wakeups, (event) => ({
@@ -1511,9 +1529,13 @@ describe("EnvironmentSupervisor", () => {
       );
       const harness = yield* makeHarness({
         prepare: () =>
-          remoteAuthorization
-            .authorizeDpop({ expectedEnvironmentId: TARGET.environmentId })
-            .pipe(Effect.map((prepared) => ({ ...prepared, target: RELAY_TARGET }))),
+          remoteAuthorization.authorizeDpop({ expectedEnvironmentId: TARGET.environmentId }).pipe(
+            Effect.map((prepared) => ({
+              ...prepared,
+              label: prepared.label ?? RELAY_TARGET.label,
+              target: RELAY_TARGET,
+            })),
+          ),
       });
       const supervisor = yield* EnvironmentSupervisor.make(RELAY_ENTRY, {
         initiallyDesired: true,
@@ -2333,6 +2355,47 @@ describe("EnvironmentSupervisor background fibers", () => {
       yield* SubscriptionRef.set(status, "online");
       yield* TestClock.adjust("10 minutes");
       expect((yield* SubscriptionRef.get(supervisor.state)).phase).toBe("connected");
+    }).pipe(Effect.provide(TestClock.layer())),
+  );
+
+  it.effect("recovers promptly when a dead relay socket delivers one queued frame at 75 ms", () =>
+    Effect.gen(function* () {
+      const frames = yield* Ref.make(0);
+      const dials: Array<number> = [];
+      const harness = yield* makeHarness({
+        prepare: (attempt, target) =>
+          Effect.gen(function* () {
+            if (attempt > 1) {
+              dials.push(yield* Clock.currentTimeMillis);
+              yield* Effect.sleep("80 millis");
+            }
+            return preparedFor(target);
+          }),
+        initialConfig: () => Effect.succeed(PROBE_CAPABLE_CONFIG),
+        probe: (attempt) => (attempt === 1 ? Effect.never : Effect.void),
+        inboundFrames: Ref.get(frames),
+        checkHost: () => Effect.succeed("answered"),
+      });
+      const supervisor = yield* EnvironmentSupervisor.make(RELAY_ENTRY, {
+        initiallyDesired: true,
+      }).pipe(Effect.provide(harness.dependencies));
+
+      yield* awaitState(
+        supervisor.state,
+        (state) => state.phase === "connected" && state.generation === 1,
+      );
+
+      yield* harness.wake("application-active-probe");
+      yield* TestClock.adjust("75 millis");
+      yield* Ref.update(frames, (n) => n + 1);
+      yield* TestClock.adjust("2 seconds");
+
+      expect(yield* SubscriptionRef.get(supervisor.state)).toMatchObject({
+        phase: "connected",
+        generation: 2,
+      });
+      expect(dials[0]).toBeLessThanOrEqual(500);
+      expect(yield* Ref.get(harness.releaseCount)).toBe(1);
     }).pipe(Effect.provide(TestClock.layer())),
   );
 });

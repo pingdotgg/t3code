@@ -117,22 +117,57 @@ const REQUEST_ADDRESS_ATTRIBUTES = new Set([
   "server.port",
 ]);
 
+const noop = () => {};
+
+const DISABLED_SPAN_STATUS: Tracer.SpanStatus = Object.freeze({
+  _tag: "Ended",
+  startTime: 0n,
+  endTime: 0n,
+  exit: Exit.succeed(undefined),
+});
+
+const DISABLED_SPAN_ATTRIBUTES: ReadonlyMap<string, unknown> = new Map();
+const DISABLED_SPAN_LINKS: ReadonlyArray<Tracer.SpanLink> = Object.freeze([]);
+
+// Shared ended no-op span for disabled tracing so `Effect.fn` skips per-span allocation
+// and `DisablePropagation` prevents it from suppressing nested local spans.
+export const DISABLED_SPAN: Tracer.Span = Object.freeze({
+  _tag: "Span",
+  name: "noop",
+  spanId: "0000000000000000",
+  traceId: "00000000000000000000000000000000",
+  parent: Option.none(),
+  annotations: Context.make(Tracer.DisablePropagation, true),
+  status: DISABLED_SPAN_STATUS,
+  attributes: DISABLED_SPAN_ATTRIBUTES,
+  links: DISABLED_SPAN_LINKS,
+  sampled: false,
+  kind: "internal",
+  end: noop,
+  attribute: noop,
+  event: noop,
+  addLinks: noop,
+});
+
 export function nonInterferingTracer(delegate: Tracer.Tracer): Tracer.Tracer {
   return Tracer.make({
     span(options) {
       const span = delegate.span(options);
-      const end = span.end.bind(span);
-      const attribute = span.attribute.bind(span);
+      if (span.status._tag === "Ended") {
+        return span;
+      }
+      const originalEnd = span.end;
+      const originalAttribute = span.attribute;
       span.end = (endTime, exit) => {
         try {
-          end(endTime, traceSafeExit(exit));
+          originalEnd.call(span, endTime, traceSafeExit(exit));
         } catch {}
       };
       span.attribute = (key, value) => {
-        if (!REQUEST_ADDRESS_ATTRIBUTES.has(key)) attribute(key, value);
+        if (!REQUEST_ADDRESS_ATTRIBUTES.has(key)) originalAttribute.call(span, key, value);
       };
       // Effect adds raw logs to span events.
-      span.event = () => {};
+      span.event = noop;
       return span;
     },
     ...(delegate.context ? { context: delegate.context } : {}),
@@ -158,7 +193,7 @@ const layerSendWhile = (isEnabled: () => boolean) =>
 /** Spans started while `isEnabled` says no stay local instead of being exported. */
 function gatedTracer(delegate: Tracer.Tracer, isEnabled: () => boolean): Tracer.Tracer {
   return Tracer.make({
-    span: (options) => (isEnabled() ? delegate.span(options) : Tracer.nativeTracer.span(options)),
+    span: (options) => (isEnabled() ? delegate.span(options) : DISABLED_SPAN),
     ...(delegate.context ? { context: delegate.context } : {}),
   });
 }

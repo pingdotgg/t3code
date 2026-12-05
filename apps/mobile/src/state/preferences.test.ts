@@ -30,11 +30,17 @@ import { useAtomCommand } from "./use-atom-command";
 import * as MobilePreferences from "../persistence/mobile-preferences";
 
 function makePreferencesState(
-  service: Omit<MobilePreferences.MobilePreferencesStore["Service"], "update"> &
-    Partial<Pick<MobilePreferences.MobilePreferencesStore["Service"], "update">>,
+  service: Omit<
+    MobilePreferences.MobilePreferencesStore["Service"],
+    "update" | "reconcileFallback"
+  > &
+    Partial<
+      Pick<MobilePreferences.MobilePreferencesStore["Service"], "update" | "reconcileFallback">
+    >,
 ) {
   const completeService = MobilePreferences.MobilePreferencesStore.of({
     ...service,
+    reconcileFallback: service.reconcileFallback ?? Effect.succeedNone,
     update:
       service.update ??
       ((transform) =>

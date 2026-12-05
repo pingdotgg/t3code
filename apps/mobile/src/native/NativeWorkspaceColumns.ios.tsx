@@ -8,6 +8,8 @@ export { NATIVE_METRICS_TIMEOUT_MS } from "./native-layout-metrics";
 
 const nativeControls = requireOptionalNativeModule<{
   readonly supportsWorkspaceColumns?: boolean;
+  /** Known before any view reports: false on a model without a hinge, null on a first launch. */
+  readonly launchHasHinge?: boolean | null;
   readonly ViewPrototypes?: { readonly T3NativeControls_LayoutMetrics?: unknown };
 }>("T3NativeControls");
 export const NATIVE_WORKSPACE_COLUMNS_SUPPORTED =
@@ -27,7 +29,10 @@ export function useNativeWorkspaceColumnsReady() {
   const waiting =
     !(Platform.OS === "ios" && Platform.isPad) &&
     !!nativeControls?.ViewPrototypes?.T3NativeControls_LayoutMetrics &&
-    metrics === null;
+    metrics === null &&
+    // Without a hinge the metrics cannot change which navigator renders, and the first ones
+    // arrive 200 ms or more after the first commit, with nothing on screen until then.
+    nativeControls.launchHasHinge !== false;
   // Without metrics by the deadline, use the compact navigator rather than staying blank.
   const timedOut = useDeadlinePassed(waiting ? metricsDeadline : null);
   return !waiting || timedOut;

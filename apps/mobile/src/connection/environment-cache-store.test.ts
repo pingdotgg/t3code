@@ -23,8 +23,12 @@ import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
+import { vi } from "vite-plus/test";
 
-import * as MobileDatabase from "../persistence/mobile-database";
+vi.mock("expo-sqlite", () => ({ openDatabaseSync: vi.fn() }));
+
+import * as MobileDatabase from "../persistence/mobile-database-service";
+import { resetBootSnapshotMemoryCacheForTests } from "../persistence/boot-snapshot";
 import { setListScrolling } from "../lib/list-scroll-activity";
 import { make } from "./environment-cache-store";
 
@@ -591,6 +595,40 @@ describe("mobile SQLite environment cache store", () => {
       } finally {
         setListScrolling(false, scrollOwner);
       }
+    }),
+  );
+
+  it.effect("syncs boot cursors from shell/thread saves and clears them on clear()", () =>
+    Effect.gen(function* () {
+      resetBootSnapshotMemoryCacheForTests();
+      const memory = makeDatabase();
+      const store = yield* make().pipe(
+        Effect.provideService(MobileDatabase.MobileDatabase, memory.database),
+      );
+      const origin = {
+        serverVersion: "1.2.3",
+        databaseMigration: 98,
+        omitIdleSubagents: true,
+        omitOlderSettled: true,
+        snapshotAt: 1_700_000_000_000,
+        knownProjectIdentities: "identities-abc",
+      };
+      yield* store.saveShell(ENVIRONMENT_ID, SHELL_SNAPSHOT, origin);
+      yield* store.saveThread(ENVIRONMENT_ID, THREAD_SNAPSHOT);
+
+      const cursor = store.readBootSyncCursorSync?.(ENVIRONMENT_ID);
+      expect(cursor).toEqual({
+        shellSequence: SHELL_SNAPSHOT.snapshotSequence,
+        origin,
+        knownProjectIdentities: "identities-abc",
+        activeThreadId: THREAD_ID,
+        threadSequence: THREAD_SNAPSHOT.snapshotSequence,
+        threadSequences: new Map([[THREAD_ID, THREAD_SNAPSHOT.snapshotSequence]]),
+      });
+
+      yield* store.clear(ENVIRONMENT_ID);
+      expect(store.readBootSyncCursorSync?.(ENVIRONMENT_ID)).toBeUndefined();
+      resetBootSnapshotMemoryCacheForTests();
     }),
   );
 });
