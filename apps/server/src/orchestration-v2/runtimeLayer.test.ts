@@ -7833,8 +7833,9 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
     "repeated cursor",
     "missing comments",
     "thread list truncated",
+    "both lists truncated",
     "hidden reply",
-  ])("wakes a watched thread once: %s", (mode) =>
+  ])("wakes a watched thread for each new batch of remarks: %s", (mode) =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const threadId = ThreadId.make(`runtime-pull-request-watch-wake-${mode}`);
@@ -7910,6 +7911,8 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         createdAt: "2999-01-01T00:00:02.000Z",
       };
       const incomplete = mode !== "single page" && mode !== "paginated" && mode !== "hidden reply";
+      const threadsTruncated = mode === "thread list truncated" || mode === "both lists truncated";
+      const canReadTopLevel = mode === "thread list truncated";
       let recovering = false;
       let pagesRead = 0;
       const reactor = yield* PullRequestWatchReactor.make.pipe(
@@ -7919,6 +7922,10 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
             NodeCrypto.layer,
             Layer.mock(PullRequestService.PullRequestService)({
               detail: () => Effect.succeed(detail),
+              ...(threadsTruncated && {
+                invalidate: () => Effect.void,
+                watchFingerprint: () => Effect.succeed({ status: "steady", remarks: "steady" }),
+              }),
               activity: () =>
                 Effect.succeed({
                   comments:
@@ -7927,7 +7934,8 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
                       : [...firstTen, { ...remark, kind: "issue-comment" }],
                   commentCount: mode === "single page" ? 1 : 13,
                   commentsTruncated: mode !== "single page",
-                  reviewThreadsTruncated: mode === "thread list truncated" && !recovering,
+                  topLevelCommentsTruncated: mode === "both lists truncated" && !recovering,
+                  reviewThreadsTruncated: threadsTruncated && !recovering,
                   reviewThreads:
                     mode === "single page"
                       ? []
@@ -7984,7 +7992,12 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         assert.deepEqual(held?.remarkIds, initialWatch?.remarkIds);
         assert.deepEqual(held?.failedChecks, ["lint"]);
         const { messages } = yield* orchestrator.getThreadRecords(threadId, ["messages"]);
-        assert.deepEqual(messages, []);
+        if (canReadTopLevel) {
+          assert.lengthOf(messages, 1);
+          assert.include(messages[0]!.text, "One more thing.");
+        } else {
+          assert.deepEqual(messages, []);
+        }
         yield* TestClock.adjust("1 millis");
         recovering = true;
       }
@@ -7998,20 +8011,21 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         messages.flatMap((message) =>
           message.notification === undefined ? [] : [message.notification.summary],
         ),
-        ["#7: new comments"],
+        canReadTopLevel ? ["#7: new comments", "#7: new comments"] : ["#7: new comments"],
       );
       if (mode !== "single page") {
         const wake = messages.at(-1);
-        assert.include(wake?.text ?? "", "3 new comments");
+        assert.include(wake?.text ?? "", canReadTopLevel ? "2 new comments" : "3 new comments");
         assert.include(wake?.text ?? "", "Eleventh reply.");
         assert.include(wake?.text ?? "", "Twelfth reply.");
+        if (canReadTopLevel) assert.notInclude(wake?.text ?? "", "One more thing.");
       }
       const watch = (yield* orchestrator.getThreadShell(threadId))?.pullRequests?.[0]?.watch;
       assert.equal(watch?.remarksThrough, remark.createdAt);
       assert.deepEqual(watch?.remarkIds, [remark.id]);
       assert.deepEqual(
         { headSha: watch?.headSha, failedChecks: watch?.failedChecks, wakes: watch?.wakes },
-        { headSha: "abc1234def", failedChecks: ["lint"], wakes: 1 },
+        { headSha: "abc1234def", failedChecks: ["lint"], wakes: canReadTopLevel ? 2 : 1 },
       );
     }),
   );

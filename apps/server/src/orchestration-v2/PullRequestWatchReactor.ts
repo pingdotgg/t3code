@@ -49,6 +49,7 @@ import { isTerminalRunStatus } from "./ThreadManagementService.ts";
 import {
   combinePullRequestWatchWakes,
   evaluatePullRequestWatch,
+  type PartialRemarks,
   PULL_REQUEST_WATCH_NO_CHECKS_MS,
   pullRequestWatchEndMessage,
   pullRequestWatchMessage,
@@ -224,6 +225,8 @@ function watchesEqual(left: ThreadPullRequestWatch, right: ThreadPullRequestWatc
     (left.approvalAnnounced ?? false) === (right.approvalAnnounced ?? false) &&
     left.remarksThrough === right.remarksThrough &&
     left.remarkIds.join("\n") === right.remarkIds.join("\n") &&
+    left.topLevelRemarkCursor?.through === right.topLevelRemarkCursor?.through &&
+    left.topLevelRemarkCursor?.ids.join("\n") === right.topLevelRemarkCursor?.ids.join("\n") &&
     left.conflicting === right.conflicting &&
     left.rebaseRequired === right.rebaseRequired &&
     left.mergeQueueRemovalId === right.mergeQueueRemovalId &&
@@ -391,9 +394,16 @@ export const make = Effect.gen(function* () {
       now: number,
       rereadMs: number,
     ) {
-      // Comment cursors cannot account for missing threads. Only finish a truncated read
-      // when the host confirms that every thread was listed.
-      if (activity.commentsTruncated && activity.reviewThreadsTruncated !== false) return null;
+      if (activity.reviewThreadsTruncated === true) {
+        threadTails.delete(key);
+        if (activity.topLevelCommentsTruncated !== false) return null;
+        return {
+          only: "top-level",
+          remarks: activity.comments.filter((comment) => comment.kind !== "review-comment"),
+        } satisfies PartialRemarks;
+      }
+      // Older providers can report truncation without saying which list is incomplete.
+      if (activity.commentsTruncated && activity.reviewThreadsTruncated === undefined) return null;
 
       const visibleThrough = activity.comments.reduce(
         (latest, comment) => Math.max(latest, Date.parse(comment.editedAt ?? comment.createdAt)),
@@ -456,7 +466,12 @@ export const make = Effect.gen(function* () {
         visibleThrough,
         tails,
       });
-      return remarks.sort((left, right) => left.createdAt.localeCompare(right.createdAt));
+      remarks.sort((left, right) => left.createdAt.localeCompare(right.createdAt));
+      if (activity.topLevelCommentsTruncated !== true) return remarks;
+      return {
+        only: "inline",
+        remarks: remarks.filter((remark) => remark.kind === "review-comment"),
+      } satisfies PartialRemarks;
     },
     Effect.catch((error) =>
       Effect.logWarning("pull request watch comment pagination failed", { error }).pipe(
@@ -744,7 +759,11 @@ export const make = Effect.gen(function* () {
       inFlight:
         detail.mergeability === "unknown" ||
         detail.checks.some((check) => check.status === "pending"),
-      remarksComplete: plan.activity ? remarks !== null : (last?.remarksComplete ?? false),
+      // A thread list cut short is read again next pass. A top-level list past the host's page
+      // limit stays cut short, so its reads keep the regular cadence.
+      remarksComplete: plan.activity
+        ? remarks !== null && !("only" in remarks && remarks.only === "top-level")
+        : (last?.remarksComplete ?? false),
       watches: new Set(group.targets.map(watchKey)),
       status: fingerprint?.status ?? null,
       remarks: fingerprint?.remarks ?? null,

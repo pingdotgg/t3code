@@ -563,7 +563,7 @@ export const make = Effect.gen(function* () {
           (error) =>
             error._tag !== "GitHubApiRateLimitError" &&
             error._tag !== "SourceControlRateLimitPausedError",
-          () =>
+          (error) =>
             Effect.succeed({
               comments: [],
               dismissalsByReviewId: new Map<string, string>(),
@@ -579,7 +579,16 @@ export const make = Effect.gen(function* () {
               botLogins: new Set<string>(),
               commits: [],
               viewer: { canUpdate: true, didAuthor: false },
-            }),
+            }).pipe(
+              Effect.tap(() =>
+                Effect.logWarning("GitHub pull request review threads could not be read", {
+                  host: input.host,
+                  repository: input.repository,
+                  number: input.number,
+                  error,
+                }),
+              ),
+            ),
         ),
       );
       return Effect.all([cli.getPullRequestActivity(input), threadRead], {
@@ -643,6 +652,7 @@ export const make = Effect.gen(function* () {
               .toSorted((left, right) => left.createdAt.localeCompare(right.createdAt)),
             commentCount: pullRequest.comments.length + reviewThreads.commentCount,
             commentsTruncated: pullRequest.truncated || reviewThreads.truncated,
+            topLevelCommentsTruncated: pullRequest.truncated,
             reviewThreadsTruncated: reviewThreads.reviewThreadsTruncated,
             reviewThreads: reviewThreads.reviewThreads.map((thread) => ({
               ...thread,
