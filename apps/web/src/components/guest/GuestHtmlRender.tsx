@@ -67,6 +67,8 @@ export function GuestHtmlRender({
       const link = readHtmlRenderLinkRequest(event.data);
       if (
         link === undefined ||
+        // A guest has no threads to open.
+        !/^https?:/i.test(link.url) ||
         document.activeElement !== frame ||
         navigator.userActivation?.isActive === false
       ) {
