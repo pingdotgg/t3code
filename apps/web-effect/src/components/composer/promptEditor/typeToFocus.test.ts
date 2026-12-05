@@ -1,6 +1,7 @@
 import { assert, describe, it } from "@effect/vitest";
 
 import {
+  isShortcutBlockedByOpenLayer,
   openConfirmation,
   openEscapeLayer,
   openFloatingLayer,
@@ -35,6 +36,14 @@ describe("openEscapeLayer", () => {
     } as unknown as Document;
     assert.strictEqual(openEscapeLayer(page), sheet);
     assert.isNull(openFloatingLayer(page));
+  });
+});
+
+describe("isShortcutBlockedByOpenLayer", () => {
+  it("holds the right panel's maximize shortcut while a menu or dialog is open", () => {
+    const menu = documentWith([element("open menu", false)]);
+    assert.isTrue(isShortcutBlockedByOpenLayer("rightPanel.toggleMaximized", menu));
+    assert.isFalse(isShortcutBlockedByOpenLayer("rightPanel.toggleMaximized", documentWith([])));
   });
 });
 

@@ -67,6 +67,7 @@ export const openEscapeLayer = (document?: Document) => queryOnScreen(ESCAPE_LAY
 const LAYER_BLOCKED_COMMANDS: ReadonlySet<string> = new Set([
   "rightPanel.close",
   "rightPanel.toggle",
+  "rightPanel.toggleMaximized",
   "terminal.toggle",
 ]);
 
@@ -78,9 +79,9 @@ export const openConfirmation = (document?: Document) =>
  * apps/web's useChatShortcuts: these keys pass through while a menu or dialog is open, and
  * Reopen Closed Tab waits while a confirmation is open.
  */
-export const isShortcutBlockedByOpenLayer = (command: string) =>
-  (LAYER_BLOCKED_COMMANDS.has(command) && openFloatingLayer() !== null) ||
-  (command === "view.reopenClosed" && openConfirmation() !== null);
+export const isShortcutBlockedByOpenLayer = (command: string, document?: Document) =>
+  (LAYER_BLOCKED_COMMANDS.has(command) && openFloatingLayer(document) !== null) ||
+  (command === "view.reopenClosed" && openConfirmation(document) !== null);
 
 /** The part of a key press type-to-focus reads: the document listener's payload. */
 export interface TypedKey {
