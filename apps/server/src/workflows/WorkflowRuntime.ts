@@ -451,10 +451,18 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
     Effect.uninterruptible,
   );
 
+  // With no engine up no run can move, so the runs last seen still need their versions.
+  let lastUnfinished: Effect.Success<Workflows.Workflows["Service"]["unfinished"]> = [];
   const unfinished = Effect.suspend(() =>
     running.length === 0
-      ? Effect.succeed([])
-      : Effect.flatMap(Deferred.await(ready), (service) => service.unfinished),
+      ? Effect.succeed(lastUnfinished)
+      : Effect.flatMap(Deferred.await(ready), (service) => service.unfinished).pipe(
+          Effect.tap((runs) =>
+            Effect.sync(() => {
+              lastUnfinished = runs;
+            }),
+          ),
+        ),
   );
   /** The workflows the file at `from` defines, or what is wrong with it as the file `name`. */
   const load = Effect.fn("WorkflowRuntime.load")(function* (from: string, name: string) {
