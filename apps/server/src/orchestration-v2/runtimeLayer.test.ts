@@ -1192,6 +1192,414 @@ const layerSharedApplicationDataPlaneTest = Layer.mergeAll(
 );
 
 it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
+  it.effect("compacts on return only after the previous Claude compaction failed", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const sink = yield* EventSink.EventSinkV2;
+      const threadId = ThreadId.make("return-compaction-thread");
+      const selection = { instanceId: claudeInstanceId, model: "claude-opus-5-5" };
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make(`${threadId}:create`),
+        createdBy: "user",
+        creationSource: "web",
+        threadId,
+        projectId: ProjectId.make(`${threadId}:project`),
+        title: "Return compaction",
+        modelSelection: selection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: process.cwd(),
+      });
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make(`${threadId}:first`),
+        createdBy: "user",
+        creationSource: "web",
+        threadId,
+        messageId: MessageId.make(`${threadId}:first`),
+        text: "/compact keep the plan",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+      });
+      const initial = yield* orchestrator.getThreadProjection(threadId);
+      const run = initial.runs[0]!;
+      const now = yield* DateTime.now;
+      const compaction = {
+        id: TurnItemId.make(`${threadId}:compaction`),
+        threadId,
+        runId: run.id,
+        nodeId: run.rootNodeId!,
+        providerThreadId: run.providerThreadId!,
+        providerTurnId: ProviderTurnId.make(`${threadId}:turn`),
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 2,
+        status: "completed" as const,
+        title: null,
+        startedAt: now,
+        completedAt: now,
+        updatedAt: now,
+        type: "compaction" as const,
+        driver: claudeDriver,
+      };
+      yield* sink.write({
+        events: [
+          {
+            id: EventId.make(`${threadId}:completed`),
+            type: "run.updated",
+            threadId,
+            runId: run.id,
+            occurredAt: now,
+            payload: { ...run, status: "completed", startedAt: now, completedAt: now },
+          },
+          {
+            id: EventId.make(`${threadId}:usage`),
+            type: "provider-turn.updated",
+            threadId,
+            runId: run.id,
+            occurredAt: now,
+            payload: {
+              id: ProviderTurnId.make(`${threadId}:turn`),
+              providerThreadId: run.providerThreadId!,
+              nodeId: run.rootNodeId!,
+              runAttemptId: run.activeAttemptId,
+              nativeTurnRef: null,
+              ordinal: 1,
+              status: "completed",
+              startedAt: now,
+              completedAt: now,
+              tokenUsage: {
+                usedTokens: 250_000,
+                updatedAt: DateTime.formatIso(now),
+                promptCacheExpiresAt: DateTime.formatIso(DateTime.subtract(now, { minutes: 1 })),
+              },
+            },
+          },
+          {
+            id: EventId.make(`${threadId}:compaction-completed`),
+            type: "turn-item.updated",
+            threadId,
+            runId: run.id,
+            occurredAt: now,
+            payload: compaction,
+          },
+        ],
+      });
+
+      for (const [state, compacts] of [
+        ["completed", false],
+        ["failed", true],
+      ] as const) {
+        const messageId = MessageId.make(`${threadId}:${state}`);
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make(`${threadId}:${state}`),
+          createdBy: "user",
+          creationSource: "mobile",
+          threadId,
+          messageId,
+          text: "/compact",
+          attachments: [],
+          idleCompaction: "onReturn",
+          dispatchMode: { type: "queue_after_active" },
+        });
+        const projection = yield* orchestrator.getThreadProjection(threadId);
+        assert.equal(
+          projection.messages.some((message) => message.id === messageId),
+          compacts,
+        );
+        assert.lengthOf(projection.runs, compacts ? 2 : 1);
+        if (state === "completed") {
+          yield* sink.write({
+            events: [
+              {
+                id: EventId.make(`${threadId}:compaction-failed`),
+                type: "turn-item.updated",
+                threadId,
+                runId: run.id,
+                occurredAt: now,
+                payload: { ...compaction, status: "failed" },
+              },
+            ],
+          });
+        }
+      }
+    }),
+  );
+
+  it.effect("compacts on return when only a scheduled fresh run's side conversation is warm", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const sink = yield* EventSink.EventSinkV2;
+      const threadId = ThreadId.make("return-compaction-scheduled-side-thread");
+      const selection = { instanceId: claudeInstanceId, model: "claude-opus-5-5" };
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make(`${threadId}:create`),
+        createdBy: "user",
+        creationSource: "web",
+        threadId,
+        projectId: ProjectId.make(`${threadId}:project`),
+        title: "Return compaction after a scheduled run",
+        modelSelection: selection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: process.cwd(),
+      });
+      // Completes a run with Claude usage whose cache expires `cacheMinutes` from now.
+      const complete = (run: OrchestrationV2Run, cacheMinutes: number) =>
+        Effect.gen(function* () {
+          const now = yield* DateTime.now;
+          yield* sink.write({
+            events: [
+              {
+                id: EventId.make(`${run.id}:completed`),
+                type: "run.updated",
+                threadId,
+                runId: run.id,
+                occurredAt: now,
+                payload: { ...run, status: "completed", startedAt: now, completedAt: now },
+              },
+              {
+                id: EventId.make(`${run.id}:usage`),
+                type: "provider-turn.updated",
+                threadId,
+                runId: run.id,
+                occurredAt: now,
+                payload: {
+                  id: ProviderTurnId.make(`${run.id}:turn`),
+                  providerThreadId: run.providerThreadId!,
+                  nodeId: run.rootNodeId!,
+                  runAttemptId: run.activeAttemptId,
+                  nativeTurnRef: null,
+                  ordinal: 1,
+                  status: "completed",
+                  startedAt: now,
+                  completedAt: now,
+                  tokenUsage: {
+                    usedTokens: 250_000,
+                    updatedAt: DateTime.formatIso(now),
+                    promptCacheExpiresAt: DateTime.formatIso(
+                      DateTime.add(now, { minutes: cacheMinutes }),
+                    ),
+                  },
+                },
+              },
+            ],
+          });
+        });
+
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make(`${threadId}:first`),
+        createdBy: "user",
+        creationSource: "web",
+        threadId,
+        messageId: MessageId.make(`${threadId}:first`),
+        text: "Continue work.",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+      });
+      const conversation = (yield* orchestrator.getThreadProjection(threadId)).runs[0]!;
+      yield* complete(conversation, -1);
+
+      const scheduledMessageId = MessageId.make(`${threadId}:scheduled`);
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make(`${threadId}:scheduled`),
+        createdBy: "user",
+        creationSource: "web",
+        threadId,
+        messageId: scheduledMessageId,
+        scheduledTaskId: ScheduledTaskId.make(`${threadId}:task`),
+        text: "Scheduled check",
+        attachments: [],
+        freshContext: true,
+        dispatchMode: { type: "queue_after_active" },
+      });
+      const scheduledProjection = yield* orchestrator.getThreadProjection(threadId);
+      const scheduled = scheduledProjection.runs.find(
+        (run) => run.userMessageId === scheduledMessageId,
+      )!;
+      // The scheduled run's side conversation is now the active provider thread.
+      assert.notEqual(scheduled.providerThreadId, conversation.providerThreadId);
+      assert.equal(scheduledProjection.thread.activeProviderThreadId, scheduled.providerThreadId);
+      yield* complete(scheduled, 1);
+
+      const messageId = MessageId.make(`${threadId}:return`);
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make(`${threadId}:return`),
+        createdBy: "user",
+        creationSource: "mobile",
+        threadId,
+        messageId,
+        text: "/compact",
+        attachments: [],
+        idleCompaction: "onReturn",
+        dispatchMode: { type: "queue_after_active" },
+      });
+      const projection = yield* orchestrator.getThreadProjection(threadId);
+      // The side conversation's warm cache says nothing about the main conversation's, which expired.
+      assert.isTrue(projection.messages.some((message) => message.id === messageId));
+      assert.equal(
+        projection.runs.find((run) => run.userMessageId === messageId)?.providerThreadId,
+        conversation.providerThreadId,
+      );
+    }),
+  );
+
+  it.effect(
+    "drops a return compaction after the conversation compacted, past a scheduled run",
+    () =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const sink = yield* EventSink.EventSinkV2;
+        const threadId = ThreadId.make("return-compaction-after-scheduled-run");
+        const selection = { instanceId: claudeInstanceId, model: "claude-opus-5-5" };
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          commandId: CommandId.make(`${threadId}:create`),
+          createdBy: "user",
+          creationSource: "web",
+          threadId,
+          projectId: ProjectId.make(`${threadId}:project`),
+          title: "Return compaction after a compaction and a scheduled run",
+          modelSelection: selection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: process.cwd(),
+        });
+        // Completes a run with Claude usage whose cache expired, and with a compaction if asked.
+        const complete = (run: OrchestrationV2Run, compacted: boolean) =>
+          Effect.gen(function* () {
+            const now = yield* DateTime.now;
+            yield* sink.write({
+              events: [
+                {
+                  id: EventId.make(`${run.id}:completed`),
+                  type: "run.updated",
+                  threadId,
+                  runId: run.id,
+                  occurredAt: now,
+                  payload: { ...run, status: "completed", startedAt: now, completedAt: now },
+                },
+                {
+                  id: EventId.make(`${run.id}:usage`),
+                  type: "provider-turn.updated",
+                  threadId,
+                  runId: run.id,
+                  occurredAt: now,
+                  payload: {
+                    id: ProviderTurnId.make(`${run.id}:turn`),
+                    providerThreadId: run.providerThreadId!,
+                    nodeId: run.rootNodeId!,
+                    runAttemptId: run.activeAttemptId,
+                    nativeTurnRef: null,
+                    ordinal: 1,
+                    status: "completed",
+                    startedAt: now,
+                    completedAt: now,
+                    tokenUsage: {
+                      usedTokens: 250_000,
+                      updatedAt: DateTime.formatIso(now),
+                      promptCacheExpiresAt: DateTime.formatIso(
+                        DateTime.subtract(now, { minutes: 1 }),
+                      ),
+                    },
+                  },
+                },
+                ...(compacted
+                  ? [
+                      {
+                        id: EventId.make(`${run.id}:compaction`),
+                        type: "turn-item.updated" as const,
+                        threadId,
+                        runId: run.id,
+                        occurredAt: now,
+                        payload: {
+                          id: TurnItemId.make(`${run.id}:compaction`),
+                          threadId,
+                          runId: run.id,
+                          nodeId: run.rootNodeId!,
+                          providerThreadId: run.providerThreadId!,
+                          providerTurnId: ProviderTurnId.make(`${run.id}:turn`),
+                          nativeItemRef: null,
+                          parentItemId: null,
+                          ordinal: 2,
+                          status: "completed" as const,
+                          title: null,
+                          startedAt: now,
+                          completedAt: now,
+                          updatedAt: now,
+                          type: "compaction" as const,
+                          driver: claudeDriver,
+                        },
+                      },
+                    ]
+                  : []),
+              ],
+            });
+          });
+
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make(`${threadId}:first`),
+          createdBy: "user",
+          creationSource: "web",
+          threadId,
+          messageId: MessageId.make(`${threadId}:first`),
+          text: "/compact",
+          attachments: [],
+          dispatchMode: { type: "start_immediately" },
+        });
+        const conversation = (yield* orchestrator.getThreadProjection(threadId)).runs[0]!;
+        yield* complete(conversation, true);
+
+        const scheduledMessageId = MessageId.make(`${threadId}:scheduled`);
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make(`${threadId}:scheduled`),
+          createdBy: "user",
+          creationSource: "web",
+          threadId,
+          messageId: scheduledMessageId,
+          scheduledTaskId: ScheduledTaskId.make(`${threadId}:task`),
+          text: "Scheduled check",
+          attachments: [],
+          freshContext: true,
+          dispatchMode: { type: "queue_after_active" },
+        });
+        const scheduled = (yield* orchestrator.getThreadProjection(threadId)).runs.find(
+          (run) => run.userMessageId === scheduledMessageId,
+        )!;
+        assert.notEqual(scheduled.providerThreadId, conversation.providerThreadId);
+        yield* complete(scheduled, false);
+
+        const messageId = MessageId.make(`${threadId}:return`);
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make(`${threadId}:return`),
+          createdBy: "user",
+          creationSource: "mobile",
+          threadId,
+          messageId,
+          text: "/compact",
+          attachments: [],
+          idleCompaction: "onReturn",
+          dispatchMode: { type: "queue_after_active" },
+        });
+        const projection = yield* orchestrator.getThreadProjection(threadId);
+        // The main conversation's last run was a finished compaction; the side run did not touch it.
+        assert.isFalse(projection.messages.some((message) => message.id === messageId));
+        assert.lengthOf(projection.runs, 2);
+      }),
+  );
+
   const seedFailingRollbackThread = (name: string) =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
