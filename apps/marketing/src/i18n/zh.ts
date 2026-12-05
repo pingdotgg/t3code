@@ -5,7 +5,7 @@ export const zh: Messages = {
     defaultTitle: "T3 Code",
     defaultDescription: "T3 Code：面向编程智能体的开源控制中心。",
     socialImageAlt:
-      "T3 Code：面向编程智能体的开源控制中心，支持 Claude Code、Codex、OpenCode、Grok Build 和 Antigravity。",
+      "T3 Code：面向编程智能体的开源控制中心，支持 Claude Code、Codex、OpenCode、Grok Build、Muse Code 和 Antigravity。",
     homeLabel: "T3 Code 首页",
     docs: "文档",
     download: "下载",

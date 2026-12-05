@@ -6,7 +6,7 @@ export const es: Messages = {
     defaultDescription:
       "T3 Code. El panel de control de código abierto para agentes de programación.",
     socialImageAlt:
-      "T3 Code: el panel de control de código abierto para agentes de programación, con Claude Code, Codex, OpenCode, Grok Build y Antigravity.",
+      "T3 Code: el panel de control de código abierto para agentes de programación, con Claude Code, Codex, OpenCode, Grok Build, Muse Code y Antigravity.",
     homeLabel: "Inicio de T3 Code",
     docs: "Docs",
     download: "Descargar",

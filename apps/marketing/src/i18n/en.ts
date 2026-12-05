@@ -5,7 +5,7 @@ export const en = {
     defaultTitle: "T3 Code",
     defaultDescription: "T3 Code. The open-source control plane for coding agents.",
     socialImageAlt:
-      "T3 Code: the open-source control plane for coding agents, with Claude Code, Codex, OpenCode, Grok Build and Antigravity.",
+      "T3 Code: the open-source control plane for coding agents, with Claude Code, Codex, OpenCode, Grok Build, Muse Code and Antigravity.",
     homeLabel: "T3 Code home",
     docs: "Docs",
     download: "Download",

@@ -5,7 +5,7 @@ export const fr: Messages = {
     defaultTitle: "T3 Code",
     defaultDescription: "T3 Code. Le poste de pilotage open source pour agents de codage.",
     socialImageAlt:
-      "T3 Code : le poste de pilotage open source pour agents de codage, avec Claude Code, Codex, OpenCode, Grok Build et Antigravity.",
+      "T3 Code : le poste de pilotage open source pour agents de codage, avec Claude Code, Codex, OpenCode, Grok Build, Muse Code et Antigravity.",
     homeLabel: "Accueil T3 Code",
     docs: "Docs",
     download: "Télécharger",

@@ -5,7 +5,7 @@ export const ja: Messages = {
     defaultTitle: "T3 Code",
     defaultDescription: "T3 Code。オープンソースのコーディングエージェント制御プレーン。",
     socialImageAlt:
-      "T3 Code：オープンソースのコーディングエージェント制御プレーン。Claude Code、Codex、OpenCode、Grok Build、Antigravity に対応。",
+      "T3 Code：オープンソースのコーディングエージェント制御プレーン。Claude Code、Codex、OpenCode、Grok Build、Muse Code、Antigravity に対応。",
     homeLabel: "T3 Code ホーム",
     docs: "ドキュメント",
     download: "ダウンロード",

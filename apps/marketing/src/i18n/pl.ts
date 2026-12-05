@@ -6,7 +6,7 @@ export const pl: Messages = {
     defaultTitle: "T3 Code",
     defaultDescription: "T3 Code. Open source'owa płaszczyzna sterowania dla agentów kodujących.",
     socialImageAlt:
-      "T3 Code: open source'owa płaszczyzna sterowania dla agentów kodujących, z Claude Code, Codex, OpenCode, Grok Build i Antigravity.",
+      "T3 Code: open source'owa płaszczyzna sterowania dla agentów kodujących, z Claude Code, Codex, OpenCode, Grok Build, Muse Code i Antigravity.",
     homeLabel: "Strona główna T3 Code",
     docs: "Dokumentacja",
     download: "Pobierz",
