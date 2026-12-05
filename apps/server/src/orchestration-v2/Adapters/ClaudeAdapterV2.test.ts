@@ -14195,6 +14195,15 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           }),
         );
         yield* Queue.offer(harness.sdkMessages, wakeTaskStarted);
+        yield* Queue.offer(
+          harness.sdkMessages,
+          claudeSdkFrame({
+            ...wakeTaskStarted,
+            task_id: "blimitwake",
+            tool_use_id: "toolu_limit_wake_second",
+            uuid: "00000000-0000-4000-8000-000000000634",
+          }),
+        );
         yield* Queue.offer(harness.sdkMessages, turnOneResult);
         yield* Queue.take(harness.terminalReceipts);
 
@@ -14279,6 +14288,48 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           if (pause.turnItem.type !== "system_notice") return;
           assert.include(pause.turnItem.message, "This turn is paused until the 5-hour limit");
         }
+
+        // The CLI does not repeat the rejection, and a wake while it holds never reaches the
+        // model; completing that wake would drop the thread's auto-resume.
+        yield* harness.offerAndWait(
+          claudeSdkFrame({
+            ...wakeNotification,
+            task_id: "blimitwake",
+            tool_use_id: "toolu_limit_wake_second",
+            uuid: "00000000-0000-4000-8000-000000000635",
+          }),
+        );
+        yield* harness.offerAndWait(
+          claudeSdkFrame({ ...wakeTurnInit, uuid: "00000000-0000-4000-8000-000000000636" }),
+        );
+        yield* harness.offerAndWait(
+          makeResultFrame({
+            uuid: "00000000-0000-4000-8000-000000000637",
+            result: "",
+            numTurns: 0,
+            origin: { kind: "task-notification" },
+            terminalReason: null,
+          }),
+        );
+        yield* harness.awaitContinuation(2);
+        yield* harness.runtime.startTurn(
+          makeClaudeTestTurnInput({
+            threadId: harness.threadId,
+            providerThread: harness.providerThread,
+            now,
+            attemptId: RunAttemptId.make("attempt-claude-wake-limit-3"),
+            text: "Background task completed.",
+            attachments: [],
+            providerTurnOrdinal: 3,
+            messageCreatedBy: "agent",
+            messageCreationSource: "provider",
+          }),
+        );
+        const limitedWake = yield* Queue.take(harness.terminalReceipts);
+        assert.equal(limitedWake?.status, "failed");
+        if (limitedWake === undefined || limitedWake.status !== "failed") return;
+        assert.equal(limitedWake.failure.class, "usage_limit");
+        assert.equal(limitedWake.failure.resetAt, "2026-09-25T01:10:00.000Z");
       }).pipe(
         Effect.provide(
           Layer.mergeAll(
