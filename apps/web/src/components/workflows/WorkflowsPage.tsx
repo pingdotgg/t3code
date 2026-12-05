@@ -299,7 +299,7 @@ export function WorkflowsPage() {
             paneOpen ? "hidden md:flex" : "flex",
           )}
         >
-          <SettingsPaneHeader transparent trailingEdge={!paneOpen}>
+          <SettingsPaneHeader transparent trailingEdge={!paneOpen} navLabel={gt`Workflows`}>
             <SettingsTabNotch
               title={gt`Workflows`}
               icon={<WorkflowIcon aria-hidden className="size-3.5 shrink-0 text-foreground" />}
