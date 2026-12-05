@@ -20,7 +20,9 @@ export function useSettingsSectionPrefetch() {
   const environment = scope?.environment ?? null;
   const peerLinkHosts = usePeerLinkHosts();
   return (to: SettingsPath) => {
-    void router.preloadRoute({ to });
+    // The chunk only: settings routes have no loader, so a preloaded match is dropped by the next
+    // navigation, and one still loading then throws inside the router.
+    void router.loadRouteChunk(router.routesByPath[to])?.catch(() => undefined);
     if (to === "/settings/source-control" && environment?.connection.phase === "connected") {
       const input = { environmentId: environment.environmentId, input: {} };
       registry.mount(sourceControlEnvironment.discovery(input))();
