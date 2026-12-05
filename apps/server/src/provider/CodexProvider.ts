@@ -30,6 +30,7 @@ import type {
   ModelCapabilities,
   ProviderOptionDescriptor,
   ServerProviderModel,
+  ServerProviderPlugin,
   ServerProviderSkill,
 } from "@t3tools/contracts";
 import { PREFERRED_DEFAULT_CODEX_MODELS, ServerSettingsError } from "@t3tools/contracts";
@@ -906,27 +907,69 @@ const probeCodexCliVersion = Effect.fn("probeCodexCliVersion")(
   ),
 );
 
-export const probeCodexSkillsForCwd = Effect.fn("probeCodexSkillsForCwd")(function* (input: {
+const readCodexWorkspaceInventory = Effect.fn("CodexProvider.readWorkspaceInventory")(function* (
+  client: Effect.Success<ReturnType<typeof withCodexAppServerClient>>["client"],
+  cwd: string,
+  workspaceCwd: string,
+  forceReload: boolean,
+) {
+  const [skills, plugins] = yield* Effect.all(
+    [
+      client.request("skills/list", { cwds: [cwd], forceReload }),
+      client.request("plugin/installed", { cwds: [workspaceCwd] }).pipe(
+        Effect.timeout("3 seconds"),
+        Effect.orElseSucceed(() => undefined),
+      ),
+    ],
+    { concurrency: 2 },
+  );
+  const enabledPlugins = new Map<string, ServerProviderPlugin>();
+  for (const marketplace of plugins?.marketplaces ?? []) {
+    for (const plugin of marketplace.plugins) {
+      if (
+        !plugin.installed ||
+        !plugin.enabled ||
+        plugin.availability === "DISABLED_BY_ADMIN" ||
+        enabledPlugins.has(plugin.id)
+      )
+        continue;
+      const description = plugin.interface?.shortDescription?.trim();
+      enabledPlugins.set(plugin.id, {
+        id: plugin.id,
+        name: plugin.name,
+        displayName: plugin.interface?.displayName?.trim() || plugin.name,
+        marketplace: marketplace.interface?.displayName?.trim() || marketplace.name,
+        ...(description ? { description } : {}),
+      });
+    }
+  }
+  return {
+    skills: parseCodexSkillsListResponse(skills, cwd),
+    plugins: [...enabledPlugins.values()],
+  };
+});
+
+export const probeCodexWorkspaceForCwd = Effect.fn("probeCodexWorkspaceForCwd")(function* (input: {
   readonly binaryPath: string;
   readonly homePath?: string;
   readonly launchArgs?: string;
   readonly cwd: string;
+  readonly workspaceCwd: string;
   readonly environment?: NodeJS.ProcessEnv;
 }) {
   const { client } = yield* withCodexAppServerClient({
     ...input,
     environment: providerProbeEnvironment(input.environment ?? process.env),
   });
-  const skillsResponse = yield* client.request("skills/list", { cwds: [input.cwd] });
-  return parseCodexSkillsListResponse(skillsResponse, input.cwd);
+  return yield* readCodexWorkspaceInventory(client, input.cwd, input.workspaceCwd, false);
 });
 
 // Long enough for a burst of workspace switches; short because the helper holds the user's
 // binary open, and Windows refuses to overwrite or delete a running executable.
-const CODEX_SKILLS_HELPER_IDLE_TTL = "30 seconds";
+const CODEX_WORKSPACE_HELPER_IDLE_TTL = "30 seconds";
 
 /** Reuses one app-server per launch identity; each read passes its cwd and rescans from disk. */
-export const makeCodexSkillsProbe = Effect.fn("makeCodexSkillsProbe")(function* () {
+export const makeCodexWorkspaceProbe = Effect.fn("makeCodexWorkspaceProbe")(function* () {
   const helpers = yield* RcMap.make({
     lookup: (launch: {
       readonly binaryPath: string;
@@ -937,16 +980,17 @@ export const makeCodexSkillsProbe = Effect.fn("makeCodexSkillsProbe")(function* 
       withCodexAppServerClient({ ...launch, cwd: process.cwd() }).pipe(
         Effect.map(({ client }) => client),
       ),
-    idleTimeToLive: CODEX_SKILLS_HELPER_IDLE_TTL,
+    idleTimeToLive: CODEX_WORKSPACE_HELPER_IDLE_TTL,
   });
-  return Effect.fn("CodexSkillsProbe.probe")(function* (input: {
+  return Effect.fn("CodexWorkspaceProbe.probe")(function* (input: {
     readonly binaryPath: string;
     readonly homePath?: string;
     readonly launchArgs?: string;
     readonly cwd: string;
+    readonly workspaceCwd: string;
     readonly environment?: NodeJS.ProcessEnv;
   }) {
-    const { cwd, ...rest } = input;
+    const { cwd, workspaceCwd, ...rest } = input;
     const launch = {
       ...rest,
       environment: providerProbeEnvironment(rest.environment ?? process.env),
@@ -956,14 +1000,13 @@ export const makeCodexSkillsProbe = Effect.fn("makeCodexSkillsProbe")(function* 
       (key) => !Equal.equals(key, launch),
     );
     yield* Effect.forEach(stale, (key) => RcMap.invalidate(helpers, key), { discard: true });
-    const skillsResponse = yield* RcMap.get(helpers, launch).pipe(
-      Effect.flatMap((client) => client.request("skills/list", { cwds: [cwd], forceReload: true })),
+    return yield* RcMap.get(helpers, launch).pipe(
+      Effect.flatMap((client) => readCodexWorkspaceInventory(client, cwd, workspaceCwd, true)),
       Effect.scoped,
       // RcMap keeps a failed spawn, and a dead helper keeps failing; drop it so the retry respawns.
       Effect.onError(() => RcMap.invalidate(helpers, launch)),
       Effect.retry({ times: 1 }),
     );
-    return parseCodexSkillsListResponse(skillsResponse, cwd);
   });
 });
 

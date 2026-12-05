@@ -23,33 +23,37 @@ vi.mock("../../state/server", () => ({
 
 import { useComposerCommandMenu } from "./use-composer-command-menu";
 
-it("/model clears only its trigger and opens the model picker", async () => {
-  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-  const onChangeDraftMessage = vi.fn();
-  const onOpenModelPicker = vi.fn();
-  let menu: ReturnType<typeof useComposerCommandMenu> | undefined;
-  function Probe() {
-    menu = useComposerCommandMenu({
-      draftMessage: "fix this /mod",
-      ownerKey: "draft",
-      environmentId: null,
-      projectCwd: null,
-      selectedProviderStatus: null,
-      hasThread: true,
-      hasCompactableConversation: false,
-      onChangeDraftMessage,
-      onOpenModelPicker,
-    });
-    return null;
-  }
+it.each(["/mod", "@mod"])(
+  "%s clears only its trigger and opens the model picker",
+  async (trigger) => {
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    const onChangeDraftMessage = vi.fn();
+    const onOpenModelPicker = vi.fn();
+    function Probe() {
+      const menu = useComposerCommandMenu({
+        draftMessage: "fix this " + trigger,
+        ownerKey: "draft",
+        environmentId: null,
+        projectCwd: null,
+        selectedProviderStatus: null,
+        hasThread: true,
+        hasCompactableConversation: false,
+        onChangeDraftMessage,
+        onOpenModelPicker,
+      });
+      const model = menu.items.find((item) => item.id === "cmd:model");
+      return model ? <button onClick={() => menu.onSelect(model)}>/model</button> : null;
+    }
 
-  const root = createRoot(document.createElement("div"));
-  await act(async () => root.render(<Probe />));
-  const model = menu?.items.find((item) => item.id === "cmd:model");
-  if (!model) throw new Error("Expected /model in the slash menu");
-  await act(async () => menu?.onSelect(model));
+    const container = document.createElement("div");
+    const root = createRoot(container);
+    await act(async () => root.render(<Probe />));
+    const model = container.querySelector("button");
+    expect(model).not.toBeNull();
+    await act(async () => model?.click());
 
-  expect(onOpenModelPicker).toHaveBeenCalledOnce();
-  expect(onChangeDraftMessage).toHaveBeenCalledWith("fix this ");
-  act(() => root.unmount());
-});
+    expect(onOpenModelPicker).toHaveBeenCalledOnce();
+    expect(onChangeDraftMessage).toHaveBeenCalledWith("fix this ");
+    act(() => root.unmount());
+  },
+);

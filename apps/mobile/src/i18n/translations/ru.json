@@ -5613,5 +5613,6 @@
   "da143293b2d69fad": "Время агентов",
   "5b2b9f7296cddea8": "Блоки",
   "980ced59ef134a1a": "В этот день агенты не работали.",
-  "6e84ecf5a4e51f07": "{count, plural, one {Не менее {count} треда} few {Не менее {count} тредов} many {Не менее {count} тредов} other {Не менее {count} треда}}"
+  "6e84ecf5a4e51f07": "{count, plural, one {Не менее {count} треда} few {Не менее {count} тредов} many {Не менее {count} тредов} other {Не менее {count} треда}}",
+  "8e96e844c031d3e0": "Плагин"
 }

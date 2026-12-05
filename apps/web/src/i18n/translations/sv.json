@@ -3542,7 +3542,7 @@
   "a4f8a7db663bbc79": "Kodspråk: {language}",
   "249192edde7f4932": "Sök språk",
   "71d8b593668d2106": "Inga matchande språk.",
-  "326bc17df66a7f05": "Filer och mappar",
+  "d384fcf737bd3c54": "Omnämnanden",
   "13087312bc6a0b45": "Pull requests",
   "0e83c3bf28f8958e": "Kommandon",
   "75d18dac06f4f037": "Färdigheter",
@@ -13141,5 +13141,7 @@
   "035b0115bf807d00": "Flytta upp",
   "2b6c4d8b81e325b5": "Flytta ned",
   "63c9c5d51a923eee": "Alla konversationer",
-  "a7133a04c11b724c": "Alla konversationer i {project}"
+  "a7133a04c11b724c": "Alla konversationer i {project}",
+  "8e96e844c031d3e0": "Insticksprogram",
+  "4532ebb7ce1d3257": "Inga matchande omnämnanden."
 }

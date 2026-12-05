@@ -12,6 +12,7 @@ import {
   type ProviderInstanceId,
   type PullRequestContextMetadata,
   type ScopedThreadRef,
+  type ServerProviderPlugin,
   type ServerProviderSkill,
   type ServerProviderSlashCommand,
 } from "@t3tools/contracts";
@@ -68,6 +69,13 @@ export type ComposerCommandItem =
       type: "skill";
       provider: ProviderDriverKind;
       skill: ServerProviderSkill;
+      label: string;
+      description: string;
+    }
+  | {
+      id: string;
+      type: "plugin";
+      plugin: ServerProviderPlugin;
       label: string;
       description: string;
     }
@@ -251,6 +259,9 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
           className="size-4 shrink-0 text-secondary-label"
         />
       ) : null}
+      {props.item.type === "plugin" ? (
+        <BlocksIcon aria-hidden="true" className="size-4 shrink-0 text-secondary-label" />
+      ) : null}
       {props.item.type === "model" ? (
         <ProviderInstanceIcon
           driverKind={props.item.driverKind}
@@ -296,7 +307,7 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
         {skillSourceKind ? (
           <SkillSourceBadge
             kind={skillSourceKind}
-            showSkillSuffix={props.triggerKind === "skill"}
+            showSkillSuffix={props.triggerKind !== "slash-command"}
           />
         ) : null}
       </span>
@@ -310,7 +321,7 @@ export function composerSuggestionOptionId(listId: string, itemId: string): stri
 }
 
 const LISTBOX_LABEL_BY_TRIGGER: Record<ComposerTriggerKind, string> = {
-  path: msg("Files and folders"),
+  path: msg("Mentions"),
   "pull-request": msg("Pull requests"),
   "slash-command": msg("Commands"),
   skill: msg("Skills"),

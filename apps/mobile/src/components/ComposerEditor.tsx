@@ -1,3 +1,4 @@
+import { matchComposerPluginMentions } from "@t3tools/shared/composerTrigger";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import * as Dialog from "./ui/Dialog";
 import { ComposerContextId } from "@t3tools/contracts";
@@ -258,6 +259,11 @@ export function ComposerEditor({
           const path = composerMentionPath(selection.source, draft.context);
           if (path && onOpenMention) {
             onOpenMention(path);
+            return;
+          }
+          const plugin = matchComposerPluginMentions(selection.source).next().value;
+          if (plugin) {
+            Dialog.alert(plugin.name, plugin.id);
             return;
           }
           const model = enrichedModelReference(selection.source, models);
