@@ -205,7 +205,7 @@ describe("agentWorkingDirectories", () => {
         "git status",
         `/bin/zsh -lc "cd '/work/my repo'; ls"`,
         "cd -P /work/repo-a # not this; cd /work/commented",
-        "cd /work/repo-c\npwd",
+        'cat <<< "text"; cd /work/repo-c\npwd',
       ),
     ).toEqual(["/work/repo-c", "/work/repo-a", "/work/my repo", "/work/repo-b"]);
   });
@@ -219,9 +219,22 @@ describe("agentWorkingDirectories", () => {
         "echo bash -c 'cd /work/j'; cd -",
         `sh "cd /work/l"`,
         "cat <<EOF > notes\ncd /work/k\nEOF",
+        "cat <<<text; cat <<-EOF\n\tcd /work/m\n\tEOF",
         "cd /work/e\\ f && cd `pwd`/x",
       ),
     ).toEqual(["/work/d"]);
+  });
+
+  it("reads cd through every sh-family wrapper an agent runs", () => {
+    expect(
+      directories(
+        `bash -c -- "cd /work/a"`,
+        `bash -Ec 'cd /work/b'`,
+        `ksh -c 'cd /work/c'`,
+        `/bin/ash -c "cd /work/d"`,
+        `mksh -c 'cd /work/e'`,
+      ),
+    ).toEqual(["/work/e", "/work/d", "/work/c", "/work/b", "/work/a"]);
   });
 
   it("leaves network shares out of the search roots", () => {

@@ -2,10 +2,11 @@ import { ActiveNewTaskContext } from "../../state/active-new-task";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { msg, useMessages } from "gt-react-native";
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
+import { subscribeAppActive } from "../../lib/appState";
 import { useNowMinuteMs } from "../../lib/clock";
 import { m, type MessageResolver } from "../../i18n/messages";
 import * as Dialog from "../../components/ui/Dialog";
-import React, { useRef, useState } from "react";
+import React, { useEffect, useEffectEvent, useRef, useState } from "react";
 
 import type {
   EnvironmentId,
@@ -92,7 +93,11 @@ import {
   resolveNewTaskBranchWorktreePath,
   resolveNewTaskLocalWorkspaceSelection,
 } from "./new-task-context-presentation";
-import { isSameRepository, resolveEnvironmentProjectMatch } from "./new-task-project-selection";
+import {
+  isSameRepository,
+  resolveEnvironmentProjectMatch,
+  workspaceFolderName,
+} from "./new-task-project-selection";
 import { useNewTaskProjectDefaults } from "./use-new-task-project-defaults";
 import { resolveNewThreadRuntimeMode } from "./thread-settings-options";
 import { resolveProjectThreadCreationBranch } from "./projectThreadCreationValidation";
@@ -126,16 +131,16 @@ export function branchBadgeLabel(
   resolve: MessageResolver = m,
 ): string | null {
   if (input.branch.current) {
-    return resolve(msg("current", { $context: "branch badge, the checked-out branch" }));
+    return resolve(msg({ context: "branch badge, the checked-out branch" })`current`);
   }
   if (input.branch.worktreePath && input.branch.worktreePath !== input.project?.workspaceRoot) {
-    return resolve(msg("worktree", { $context: "branch badge, checked out in another worktree" }));
+    return resolve(msg({ context: "branch badge, checked out in another worktree" })`worktree`);
   }
   if (input.branch.isRemote) {
-    return resolve(msg("remote", { $context: "branch badge, a remote-tracking branch" }));
+    return resolve(msg({ context: "branch badge, a remote-tracking branch" })`remote`);
   }
   if (input.branch.isDefault) {
-    return resolve(msg("default", { $context: "branch badge, the repository default branch" }));
+    return resolve(msg({ context: "branch badge, the repository default branch" })`default`);
   }
   return null;
 }
@@ -153,6 +158,7 @@ type NewTaskFlowContextValue = {
   readonly tracksGitRepositories: boolean;
   /** The project's tracked Git folders; null while they load. */
   readonly worktreeRepositoryChoices: ReadonlyArray<WorktreeRepositoryChoice> | null;
+  readonly refreshWorktreeRepositoryChoices: () => void;
   readonly worktreeRepositorySelection: WorktreeRepositorySelection;
   readonly setWorktreeRepositories: (repositoryPaths: ReadonlyArray<string>) => void;
   readonly canChooseWorkspace: boolean;
@@ -396,8 +402,11 @@ export function NewTaskFlowProvider(
   });
   const knownIsGitRepo = projectGitStatus.data?.isRepo ?? projectBranches.data?.isRepo ?? null;
   const isGitRepo = knownIsGitRepo ?? true;
-  const { choices: worktreeRepositoryChoices, tracksGitRepositories } =
-    useWorktreeRepositoryChoices(props.active === false ? null : selectedProject);
+  const {
+    choices: worktreeRepositoryChoices,
+    tracksGitRepositories,
+    refresh: refreshWorktreeRepositoryChoices,
+  } = useWorktreeRepositoryChoices(props.active === false ? null : selectedProject);
   const projectSettings = projectDefaults.projectSettings;
   const canChooseWorkspace = !isScratchDraft;
   const defaultWorkspaceMode: WorkspaceMode = projectDefaults.defaultWorkspaceMode;
@@ -523,9 +532,10 @@ export function NewTaskFlowProvider(
     if (!option) {
       return;
     }
-    const selection = withRememberedModelOptions(
-      options ? { ...option.selection, options } : option.selection,
-    );
+    const selection = options
+      ? { ...option.selection, options }
+      : withRememberedModelOptions(option.selection);
+    rememberModelOptions(selection.instanceId, selection.model, selection.options ?? []);
     updateComposerDraftSettings(selectedProjectDraftKey, { modelSelection: selection });
     setStickyComposerModelSelection(selection);
   };
@@ -568,6 +578,7 @@ export function NewTaskFlowProvider(
     }
     return appendComposerDraftAttachments(selectedProjectDraftKey, nextAttachments, {
       appendReference: true,
+      skipImageReferencesWithoutText: true,
       insertion,
     });
   };
@@ -863,8 +874,9 @@ export function NewTaskFlowProvider(
   const selectedRepositoryKey = selectedProject?.repositoryIdentity
     ? repositoryGroupingKeyOf(selectedProject.repositoryIdentity)
     : null;
-  // Use || null: placeholder workspaceRoot can be empty, and an empty basename rejects real hosts.
-  const selectedWorkspaceBasename = selectedProject?.workspaceRoot.split("/").at(-1) || null;
+  const selectedWorkspaceBasename = selectedProject
+    ? workspaceFolderName(selectedProject.workspaceRoot)
+    : null;
   const selectedProjectTitle = selectedProject?.title ?? null;
   const environments = (() => {
     if (isScratchDraft) {
@@ -889,7 +901,8 @@ export function NewTaskFlowProvider(
         return projectKey === selectedRepositoryKey;
       }
       return (
-        project.workspaceRoot.split("/").at(-1) === selectedWorkspaceBasename ||
+        (selectedWorkspaceBasename !== null &&
+          workspaceFolderName(project.workspaceRoot) === selectedWorkspaceBasename) ||
         (selectedProjectTitle !== null && project.title === selectedProjectTitle)
       );
     };
@@ -913,6 +926,24 @@ export function NewTaskFlowProvider(
     return result;
   })();
 
+  // Also while the first read is in flight: its answer may predate the repository.
+  const awaitsRepositoryChoice =
+    canChooseWorkspace &&
+    (selectedProject?.trackedFolders?.length ?? 0) > 0 &&
+    (worktreeRepositoryChoices === null || worktreeRepositoryChoices.length === 0);
+  const offersNoRepositoryChoice =
+    workspaceMode === "worktree" && worktreeRepositoryChoices?.length === 0;
+  const refreshRepositoryChoices = useEffectEvent(refreshWorktreeRepositoryChoices);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a hidden repository picker has nothing to press; re-read the folders when it is offered, as a repository may have had its first commit since
+  useEffect(() => {
+    if (offersNoRepositoryChoice) refreshRepositoryChoices();
+  }, [offersNoRepositoryChoice]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to the app's return to re-read folders changed outside the app, whatever workspace mode the draft holds
+  useEffect(() => {
+    if (!awaitsRepositoryChoice) return;
+    return subscribeAppActive(() => refreshRepositoryChoices());
+  }, [awaitsRepositoryChoice]);
+
   const value = {
     activeNewTask,
     projectScopes,
@@ -924,6 +955,7 @@ export function NewTaskFlowProvider(
     isGitRepoKnown: knownIsGitRepo !== null,
     tracksGitRepositories,
     worktreeRepositoryChoices,
+    refreshWorktreeRepositoryChoices,
     worktreeRepositorySelection,
     setWorktreeRepositories,
     canChooseWorkspace,

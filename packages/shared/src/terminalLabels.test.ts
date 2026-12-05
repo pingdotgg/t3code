@@ -3,14 +3,14 @@ import { describe, expect, it } from "vite-plus/test";
 import { DEFAULT_TERMINAL_ID, TerminalOpenInput } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { mFallback } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M } from "gt-i18n";
 
 import { getTerminalLabel, nextTerminalId } from "./terminalLabels.ts";
 import { resolveTerminalSessionLabel } from "./terminalLabelsCopy.ts";
 
 const decodeTerminalOpen = Schema.decodeUnknownSync(TerminalOpenInput);
 
-const japanese: MFunctionType = (encodedMsg, options) => {
+const japanese: M = (encodedMsg, options) => {
   const english = mFallback(encodedMsg, options);
   return (
     typeof english === "string" ? english.replace("Terminal", "ターミナル") : english

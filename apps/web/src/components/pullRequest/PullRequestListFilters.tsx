@@ -1,9 +1,12 @@
+import { Menu as MenuPrimitive } from "@base-ui/react/menu";
 import { Spinner } from "~/components/ui/spinner";
 import type {
   EnvironmentId,
   ProjectId,
+  PullRequestActor,
   PullRequestFilterOptionsInput,
   PullRequestInvolvement,
+  PullRequestLabel,
   PullRequestListFilters,
   PullRequestListState,
   SourceControlProviderKind,
@@ -21,7 +24,7 @@ import {
   TagIcon,
   UserRoundIcon,
 } from "lucide-react";
-import { msg, T, useGT, useMessages } from "gt-react";
+import { msg, T, useGT, useMessages, plural, part } from "gt-react";
 import { type ElementType, useState } from "react";
 
 import { getSourceControlPresentationForKind } from "~/sourceControlPresentation";
@@ -53,6 +56,8 @@ import {
   selectedPullRequestLabels,
   pullRequestLabelChoices,
   pullRequestLabelColor,
+  rememberPullRequestAuthors,
+  rememberPullRequestLabels,
   type PullRequestAuthorFacet,
   type PullRequestLabelFacet,
 } from "./pullRequestList.logic";
@@ -60,6 +65,7 @@ import { resolveFilterOptions } from "./pullRequestListOptions";
 import { PullRequestActorAvatar } from "./pullRequestPresentation";
 import { PullRequestGlyph } from "./pullRequestIcons";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import type { Unresolved } from "~/i18n/messages";
 
 export interface PullRequestFilterOption<Value extends string> {
   readonly value: Value;
@@ -163,38 +169,38 @@ export const pullRequestProjectKey = (project: {
 const DRAFT_OPTIONS = [
   {
     value: UNFILTERED_VALUE,
-    label: msg("All", { $context: "pull request filter" }),
+    label: msg({ context: "pull request filter" })`All`,
     Icon: LayersIcon,
   },
   { value: "only", label: msg("Drafts only"), Icon: PullRequestGlyph.draft },
   { value: "hide", label: msg("Hide drafts"), Icon: EyeOffIcon },
-] as const satisfies ReadonlyArray<PullRequestFilterOption<string>>;
+] as const satisfies ReadonlyArray<Unresolved<PullRequestFilterOption<string>>>;
 
 const REVIEW_OPTIONS = [
   {
     value: UNFILTERED_VALUE,
-    label: msg("All", { $context: "pull request filter" }),
+    label: msg({ context: "pull request filter" })`All`,
     Icon: LayersIcon,
   },
   {
     value: "approved",
-    label: msg("Approved", { $context: "review decision" }),
+    label: msg({ context: "review decision" })`Approved`,
     Icon: CircleCheckIcon,
   },
   { value: "changes-requested", label: msg("Changes requested"), Icon: CircleXIcon },
   { value: "review-required", label: msg("Review required"), Icon: CircleDashedIcon },
   { value: "none", label: msg("No reviews"), Icon: CircleSlashIcon },
-] as const satisfies ReadonlyArray<PullRequestFilterOption<string>>;
+] as const satisfies ReadonlyArray<Unresolved<PullRequestFilterOption<string>>>;
 
 const CHECKS_OPTIONS = [
   {
     value: UNFILTERED_VALUE,
-    label: msg("All", { $context: "pull request filter" }),
+    label: msg({ context: "pull request filter" })`All`,
     Icon: LayersIcon,
   },
-  { value: "passing", label: msg("Passing", { $context: "checks filter" }), Icon: CircleCheckIcon },
-  { value: "failing", label: msg("Failing", { $context: "checks filter" }), Icon: CircleXIcon },
-] as const satisfies ReadonlyArray<PullRequestFilterOption<string>>;
+  { value: "passing", label: msg({ context: "checks filter" })`Passing`, Icon: CircleCheckIcon },
+  { value: "failing", label: msg({ context: "checks filter" })`Failing`, Icon: CircleXIcon },
+] as const satisfies ReadonlyArray<Unresolved<PullRequestFilterOption<string>>>;
 
 function PullRequestFilterRadioGroup<Value extends string>({
   label,
@@ -228,9 +234,7 @@ function PullRequestFilterRadioGroup<Value extends string>({
               <PullRequestFilterOptionIcon option={option} />
               <span className="min-w-0 flex-1 truncate">{option.label}</span>
               {option.unavailable ? (
-                <span className="shrink-0">
-                  · {gt("Unavailable", { $context: "filter option" })}
-                </span>
+                <span className="shrink-0">· {gt({ context: "filter option" })`Unavailable`}</span>
               ) : null}
               <MenuRadioItemIndicator />
             </span>
@@ -315,8 +319,11 @@ function PullRequestAuthorChoices({
   const gt = useGT();
   const [query, setQuery] = useState("");
   const hosted = useHostedFilterOptions(scope, "authors", query);
+  const [seen, setSeen] = useState<ReadonlyArray<PullRequestActor>>([]);
+  const remembered = rememberPullRequestAuthors(seen, hosted.authors);
+  if (remembered !== seen) setSeen(remembered);
   const login = value?.toLowerCase() ?? "";
-  const selected = selectedPullRequestAuthor(options, hosted.authors, value);
+  const selected = selectedPullRequestAuthor(options, remembered, value);
   const visible = [
     ...(selected ? [selected] : []),
     ...pullRequestAuthorChoices(options, hosted.authors, query).filter(
@@ -328,42 +335,49 @@ function PullRequestAuthorChoices({
     <>
       <MenuSearchInput
         autoFocus
+        render={<MenuPrimitive.Input />}
         busy={hosted.isPending}
         value={query}
         onChange={(event) => setQuery(event.currentTarget.value)}
-        placeholder={gt("Search authors")}
-        aria-label={gt("Search authors")}
+        placeholder={gt`Search authors`}
+        aria-label={gt`Search authors`}
       />
-      <MenuRadioGroup value={selected?.actor.login ?? value ?? ""} onValueChange={select}>
-        <MenuRadioItem value="">
-          <span className="flex min-w-0 items-center gap-2">
-            <LayersIcon aria-hidden className="size-3.5" />
-            <T>Anyone</T>
-          </span>
-        </MenuRadioItem>
-        {visible.map((option) => (
-          <MenuRadioItem key={option.actor.login.toLowerCase()} value={option.actor.login}>
+      <MenuPrimitive.List>
+        <MenuRadioGroup value={selected?.actor.login ?? value ?? ""} onValueChange={select}>
+          <MenuRadioItem value="">
             <span className="flex min-w-0 items-center gap-2">
-              <PullRequestActorAvatar actor={option.actor} />
-              <span className="min-w-0 flex-1 truncate">{option.actor.login}</span>
-              {option.mergedCount > 0 ? (
-                <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
-                  {gt("{count, plural, one {{count} merge loaded} other {{count} merges loaded}}", {
-                    count: option.mergedCount,
-                  })}
-                </span>
-              ) : null}
+              <LayersIcon aria-hidden className="size-3.5" />
+              <T>Anyone</T>
             </span>
           </MenuRadioItem>
-        ))}
-        {visible.length === 0 && !hosted.isPending ? (
-          <MenuItem disabled>
-            {hosted.error === null
-              ? gt("No authors found")
-              : gt("Couldn't search authors on the host")}
-          </MenuItem>
-        ) : null}
-      </MenuRadioGroup>
+          {visible.map((option) => (
+            <MenuRadioItem key={option.actor.login.toLowerCase()} value={option.actor.login}>
+              <span className="flex min-w-0 items-center gap-2">
+                <PullRequestActorAvatar actor={option.actor} />
+                <span className="min-w-0 flex-1 truncate">{option.actor.login}</span>
+                {option.mergedCount > 0 ? (
+                  <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
+                    {gt`${plural(
+                      { count: option.mergedCount },
+                      {
+                        one: part`${{ count: option.mergedCount }} merge loaded`,
+                        other: part`${{ count: option.mergedCount }} merges loaded`,
+                      },
+                    )}`}
+                  </span>
+                ) : null}
+              </span>
+            </MenuRadioItem>
+          ))}
+          {visible.length === 0 && !hosted.isPending ? (
+            <MenuItem disabled>
+              {hosted.error === null
+                ? gt`No authors found`
+                : gt`Couldn't search authors on the host`}
+            </MenuItem>
+          ) : null}
+        </MenuRadioGroup>
+      </MenuPrimitive.List>
     </>
   );
 }
@@ -381,25 +395,27 @@ function PullRequestAuthorFilter({
 }) {
   const gt = useGT();
   return (
-    <MenuSub>
-      <MenuSubTrigger>
-        <UserRoundIcon aria-hidden className="size-3.5" />
-        <span className="flex-1">
-          <T>Author</T>
-        </span>
-        <span className="min-w-0 max-w-32 truncate text-xs text-muted-foreground">
-          {value ?? gt("Anyone")}
-        </span>
-      </MenuSubTrigger>
-      <MenuSubPopup>
-        <PullRequestAuthorChoices
-          value={value}
-          options={options}
-          scope={scope}
-          onChange={onChange}
-        />
-      </MenuSubPopup>
-    </MenuSub>
+    <MenuPrimitive.FilterProvider filter={null}>
+      <MenuSub>
+        <MenuSubTrigger>
+          <UserRoundIcon aria-hidden className="size-3.5" />
+          <span className="flex-1">
+            <T>Author</T>
+          </span>
+          <span className="min-w-0 max-w-32 truncate text-xs text-muted-foreground">
+            {value ?? gt`Anyone`}
+          </span>
+        </MenuSubTrigger>
+        <MenuSubPopup>
+          <PullRequestAuthorChoices
+            value={value}
+            options={options}
+            scope={scope}
+            onChange={onChange}
+          />
+        </MenuSubPopup>
+      </MenuSub>
+    </MenuPrimitive.FilterProvider>
   );
 }
 
@@ -417,10 +433,13 @@ function PullRequestLabelChoices({
   const gt = useGT();
   const [query, setQuery] = useState("");
   const hosted = useHostedFilterOptions(scope, "labels", query);
+  const [seen, setSeen] = useState<ReadonlyArray<PullRequestLabel>>([]);
+  const remembered = rememberPullRequestLabels(seen, hosted.labels);
+  if (remembered !== seen) setSeen(remembered);
   const selected = new Set(value.map((name) => name.toLowerCase()));
   const choices = pullRequestLabelChoices(options, hosted.labels, query);
   const visible = [
-    ...selectedPullRequestLabels(options, hosted.labels, value).filter(
+    ...selectedPullRequestLabels(options, remembered, value).filter(
       (label) => !choices.some((option) => option.name.toLowerCase() === label.name.toLowerCase()),
     ),
     ...choices,
@@ -429,48 +448,51 @@ function PullRequestLabelChoices({
     <>
       <MenuSearchInput
         autoFocus
+        render={<MenuPrimitive.Input />}
         busy={hosted.isPending}
         value={query}
         onChange={(event) => setQuery(event.currentTarget.value)}
-        placeholder={gt("Search labels")}
-        aria-label={gt("Search labels")}
+        placeholder={gt`Search labels`}
+        aria-label={gt`Search labels`}
       />
-      {visible.length === 0 && !hosted.isPending ? (
-        <MenuItem disabled>
-          {hosted.error === null ? gt("No labels found") : gt("Couldn't search labels on the host")}
-        </MenuItem>
-      ) : null}
-      {visible.map((option) => {
-        const key = option.name.toLowerCase();
-        const dot = pullRequestLabelColor(option.color);
-        return (
-          <MenuCheckboxItem
-            key={key}
-            checked={selected.has(key)}
-            onCheckedChange={(next) =>
-              onChange(
-                next
-                  ? [...value, option.name]
-                  : value.filter((name) => name.toLowerCase() !== option.name.toLowerCase()),
-              )
-            }
-          >
-            <span className="flex min-w-0 items-center gap-2">
-              <span
-                aria-hidden
-                className="size-2.5 shrink-0 rounded-full bg-muted-foreground"
-                {...(dot ? { style: { backgroundColor: dot } } : {})}
-              />
-              <span className="min-w-0 flex-1 truncate">{option.name}</span>
-              {option.count > 0 ? (
-                <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
-                  {option.count}
-                </span>
-              ) : null}
-            </span>
-          </MenuCheckboxItem>
-        );
-      })}
+      <MenuPrimitive.List>
+        {visible.length === 0 && !hosted.isPending ? (
+          <MenuItem disabled>
+            {hosted.error === null ? gt`No labels found` : gt`Couldn't search labels on the host`}
+          </MenuItem>
+        ) : null}
+        {visible.map((option) => {
+          const key = option.name.toLowerCase();
+          const dot = pullRequestLabelColor(option.color);
+          return (
+            <MenuCheckboxItem
+              key={key}
+              checked={selected.has(key)}
+              onCheckedChange={(next) =>
+                onChange(
+                  next
+                    ? [...value, option.name]
+                    : value.filter((name) => name.toLowerCase() !== option.name.toLowerCase()),
+                )
+              }
+            >
+              <span className="flex min-w-0 items-center gap-2">
+                <span
+                  aria-hidden
+                  className="size-2.5 shrink-0 rounded-full bg-muted-foreground"
+                  {...(dot ? { style: { backgroundColor: dot } } : {})}
+                />
+                <span className="min-w-0 flex-1 truncate">{option.name}</span>
+                {option.count > 0 ? (
+                  <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
+                    {option.count}
+                  </span>
+                ) : null}
+              </span>
+            </MenuCheckboxItem>
+          );
+        })}
+      </MenuPrimitive.List>
     </>
   );
 }
@@ -488,29 +510,35 @@ function PullRequestLabelFilter({
 }) {
   const gt = useGT();
   return (
-    <MenuSub>
-      <MenuSubTrigger>
-        <TagIcon aria-hidden className="size-3.5" />
-        <span className="flex-1">
-          <T>Labels</T>
-        </span>
-        <span className="text-xs text-muted-foreground">
-          {value.length === 0
-            ? gt("Any", { $context: "no label filter" })
-            : gt("{count, plural, one {{count} selected} other {{count} selected}}", {
-                count: value.length,
-              })}
-        </span>
-      </MenuSubTrigger>
-      <MenuSubPopup>
-        <PullRequestLabelChoices
-          value={value}
-          options={options}
-          scope={scope}
-          onChange={onChange}
-        />
-      </MenuSubPopup>
-    </MenuSub>
+    <MenuPrimitive.FilterProvider filter={null}>
+      <MenuSub>
+        <MenuSubTrigger>
+          <TagIcon aria-hidden className="size-3.5" />
+          <span className="flex-1">
+            <T>Labels</T>
+          </span>
+          <span className="text-xs text-muted-foreground">
+            {value.length === 0
+              ? gt({ context: "no label filter" })`Any`
+              : gt`${plural(
+                  { count: value.length },
+                  {
+                    one: part`${{ count: value.length }} selected`,
+                    other: part`${{ count: value.length }} selected`,
+                  },
+                )}`}
+          </span>
+        </MenuSubTrigger>
+        <MenuSubPopup>
+          <PullRequestLabelChoices
+            value={value}
+            options={options}
+            scope={scope}
+            onChange={onChange}
+          />
+        </MenuSubPopup>
+      </MenuSub>
+    </MenuPrimitive.FilterProvider>
   );
 }
 
@@ -593,7 +621,7 @@ export function PullRequestFiltersMenu({
       ? ALL_PROJECTS_VALUE
       : pullRequestProjectKey({ id: projectId, environmentId: projectEnvironmentId });
   const projectOptions: ReadonlyArray<PullRequestFilterOption<string>> = [
-    { value: ALL_PROJECTS_VALUE, label: gt("All projects"), Icon: LayersIcon },
+    { value: ALL_PROJECTS_VALUE, label: gt`All projects`, Icon: LayersIcon },
     ...projects
       .toSorted(
         (left, right) =>
@@ -625,13 +653,13 @@ export function PullRequestFiltersMenu({
       </MenuTrigger>
       <MenuPopup align="end" side="bottom">
         <PullRequestFilterRadioSubmenu
-          label={gt("State", { $context: "pull request filter" })}
+          label={gt({ context: "pull request filter" })`State`}
           value={state}
           options={stateOptions}
           onChange={onState}
         />
         <PullRequestFilterRadioSubmenu
-          label={gt("Involvement")}
+          label={gt`Involvement`}
           value={involvement}
           options={involvementOptions}
           onChange={onInvolvement}
@@ -654,19 +682,19 @@ export function PullRequestFiltersMenu({
           }
         />
         <PullRequestFilterRadioSubmenu
-          label={gt("Draft", { $context: "pull request filter" })}
+          label={gt({ context: "pull request filter" })`Draft`}
           value={filters.draft ?? UNFILTERED_VALUE}
           options={resolveFilterOptions(DRAFT_OPTIONS, resolve)}
           onChange={(draft) => updateFilter("draft", draft)}
         />
         <PullRequestFilterRadioSubmenu
-          label={gt("Review", { $context: "pull request filter" })}
+          label={gt({ context: "pull request filter" })`Review`}
           value={filters.review ?? UNFILTERED_VALUE}
           options={resolveFilterOptions(REVIEW_OPTIONS, resolve)}
           onChange={(review) => updateFilter("review", review)}
         />
         <PullRequestFilterRadioSubmenu
-          label={gt("Checks", { $context: "pull request filter" })}
+          label={gt({ context: "pull request filter" })`Checks`}
           value={filters.checks ?? UNFILTERED_VALUE}
           options={resolveFilterOptions(CHECKS_OPTIONS, resolve)}
           onChange={(checks) => updateFilter("checks", checks)}
@@ -675,7 +703,7 @@ export function PullRequestFiltersMenu({
           <>
             <MenuSeparator />
             <PullRequestFilterRadioSubmenu
-              label={gt("Host", { $context: "pull request filter" })}
+              label={gt({ context: "pull request filter" })`Host`}
               value={host ?? ALL_HOSTS_VALUE}
               options={hostOptions}
               onChange={(next) => onHost(next === ALL_HOSTS_VALUE ? undefined : next)}
@@ -686,7 +714,7 @@ export function PullRequestFiltersMenu({
           <>
             <MenuSeparator />
             <PullRequestFilterRadioSubmenu
-              label={gt("Server", { $context: "pull request filter" })}
+              label={gt({ context: "pull request filter" })`Server`}
               value={server ?? ALL_SERVERS_VALUE}
               options={serverOptions}
               onChange={(next) =>
@@ -697,7 +725,7 @@ export function PullRequestFiltersMenu({
         ) : null}
         <MenuSeparator />
         <PullRequestFilterRadioSubmenu
-          label={gt("Project", { $context: "pull request filter" })}
+          label={gt({ context: "pull request filter" })`Project`}
           value={projectValue}
           options={projectOptions}
           onChange={(next) => {
