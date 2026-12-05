@@ -42,13 +42,16 @@ function withHardBreaks(markdown: string): string {
   const lines = text.split("\n");
   const inCodeSpan = codeSpanBreaks(text);
   let fence: string | null = null;
+  let inParagraph = false;
   let lineEnd = -1;
   for (let index = 0; index < lines.length - 1; index += 1) {
     const line = lines[index]!;
     lineEnd += line.length + 1;
+    // An indent makes code only where a paragraph is not already running: there it continues it.
+    const indentedCode: boolean = fence === null && !inParagraph && INDENTED_CODE.test(line);
+    inParagraph = fence === null && !indentedCode && line.trim() !== "";
     // Indented code is code even when it reads like a fence.
-    const marker: string | undefined =
-      fence === null && INDENTED_CODE.test(line) ? undefined : FENCE.exec(line)?.[1];
+    const marker: string | undefined = indentedCode ? undefined : FENCE.exec(line)?.[1];
     if (fence !== null) {
       // A closing fence is the marker alone: text after it makes the line code.
       if (
@@ -64,13 +67,16 @@ function withHardBreaks(markdown: string): string {
     }
     if (marker !== undefined) {
       fence = marker;
+      inParagraph = false;
       continue;
     }
     // Code keeps its lines as typed: trailing spaces there would become part of the code.
-    if (INDENTED_CODE.test(line)) continue;
+    if (indentedCode) continue;
     // A line break inside a code span is part of the span's text.
     if (inCodeSpan.has(lineEnd)) continue;
-    if (line.trim() === "" || lines[index + 1]!.trim() === "" || line.endsWith("\\")) continue;
+    if (line.trim() === "" || lines[index + 1]!.trim() === "") continue;
+    // An odd run of trailing backslashes is already a hard break; an even one is literal text.
+    if ((/\\+$/.exec(line)?.[0].length ?? 0) % 2 === 1) continue;
     lines[index] = `${line}  `;
   }
   return lines.join("\n");
