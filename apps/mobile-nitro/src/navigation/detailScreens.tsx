@@ -14,6 +14,8 @@ import { IssueFilterSearchScreen } from "../features/issues/IssueFilterSearchScr
 import { IssueAssigneesScreen, IssueLabelsScreen } from "../features/issues/IssuePickerScreens.tsx";
 import { IssueScreen } from "../features/issues/IssueScreen.tsx";
 import { NewChatBranchScreen } from "../features/newChat/NewChatBranchScreen.tsx";
+import { NewChatEnvironmentScreen } from "../features/newChat/NewChatEnvironmentScreen.tsx";
+import { NewChatProjectScreen } from "../features/newChat/NewChatProjectScreen.tsx";
 import { NewChatRepositoriesScreen } from "../features/newChat/NewChatRepositoriesScreen.tsx";
 import { NewChatScreen } from "../features/newChat/NewChatScreen.tsx";
 import { ThreadWorkspaceFolderScreen } from "../features/projects/AddProjectScreens.tsx";
@@ -81,6 +83,16 @@ export function detailScreens(m: MessageResolver) {
         name="NewChatRepositories"
         component={NewChatRepositoriesScreen}
         options={{ title: m(msg("Repositories")) }}
+      />
+      <DetailStack.Screen
+        name="NewChatProject"
+        component={NewChatProjectScreen}
+        options={{ title: m(msg("Choose project")) }}
+      />
+      <DetailStack.Screen
+        name="NewChatEnvironment"
+        component={NewChatEnvironmentScreen}
+        options={{ title: m(msg("Environment")) }}
       />
       {addProjectScreens(m)}
       <DetailStack.Screen

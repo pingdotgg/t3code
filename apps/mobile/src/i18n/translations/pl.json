@@ -29,6 +29,8 @@
   "df7afcdf1b878813": "Wybierz zgłoszenie z paska bocznego, aby je przeczytać.",
   "419f0d628cf40808": "Gałąź",
   "0311ad49db915a1c": "Repozytoria",
+  "727ca118d2b4c130": "Wybierz projekt",
+  "276c164b589875ce": "Środowisko",
   "0b03bc2c5d351a8e": "Files changed",
   "a979130bd6707a45": ["#", ["number"], " changes"],
   "6ed5a11175fd54c4": ["Stop ", ["position"]],
@@ -996,7 +998,6 @@
   "1492ec5f1b946150": "Nie udało się wykonać checkout gałęzi.",
   "53bd5713144c647c": "Gałąź bazowa",
   "2c810fe24aa3cabc": "Znajdź gałąź",
-  "d29e9f753448b92b": "Fetches the base branch and starts the worktree from its remote.",
   "1e665270ce85b8a5": "Zaczynaj od zdalnego repozytorium",
   "dad6d03305812b15": "This connection cannot switch branches.",
   "e2735f656cbb57ce": "Ładowanie gałęzi…",
@@ -1005,27 +1006,60 @@
   "cf7962a96a14d4ef": "Brak dostępnych gałęzi",
   "7d57a302bcf7ca5d": "Switching…",
   "b36c9a25b2565d47": "Checkout w innym worktree",
+  "63017a5a1c6eb4e8": "Offline",
+  "55393098bd856131": ["Następne ponowne połączenie o ", ["time"]],
+  "25182e5ca205e3b4": "Połącz ponownie",
+  "d485924edc843cf7": "Nie udało się uruchomić bez projektu",
+  "e899c19bd86a5f78": "Nie udało się utworzyć folderu dla wątków bez projektu.",
+  "985e9f1dac7c604e": "Wyszukaj projekty",
+  "6a34c0d17c259cc9": "Brak projektu",
+  "b9a1a613925b45ad": "Rozpocznij zadanie bez projektu",
+  "784b49560c5d717d": "Brak projektów",
+  "331454758e2521c6": "Dodaj nowy projekt",
+  "63c57b7d07576ea9": "Rozpocznij bez projektu",
+  "fb17f286078b53e1": "Brak pasujących projektów",
+  "494dc2579df043ac": "Spróbuj innej nazwy projektu lub ścieżki obszaru roboczego.",
+  "57068f635a61dfa4": [
+    [
+      "count",
+      "plural",
+      {
+        "few": [["count"], " obszary robocze"],
+        "many": [["count"], " obszarów roboczych"],
+        "one": [["count"], " obszar roboczy"],
+        "other": [["count"], " obszarów roboczych"]
+      }
+    ]
+  ],
   "c06519791743846f": "Ładowanie repozytoriów…",
   "93d59b8f1587be26": "Ten projekt nie śledzi żadnych repozytoriów",
   "327bba2f0381e93b": "Wybierz repozytoria, na których pracuje ten wątek.",
   "d8a076d180a42eeb": "Każde otrzyma własny worktree na gałęzi wątku.",
   "9dd213c5175c8eca": "Wybierz wszystkie",
   "7a06c344a44a1337": "Nie wybieraj żadnej",
-  "d485924edc843cf7": "Nie udało się uruchomić bez projektu",
-  "e899c19bd86a5f78": "Nie udało się utworzyć folderu dla wątków bez projektu.",
-  "6a34c0d17c259cc9": "Brak projektu",
-  "ae9e5bc012cf5d72": "Add project…",
-  "727ca118d2b4c130": "Wybierz projekt",
-  "276c164b589875ce": "Środowisko",
   "92be104537cb5f65": "Uruchamianie wątku…",
   "7787148f1b8bc2dd": "Poczekaj na zakończenie klonowania projektu.",
   "ff8f9123d05a95f9": "Still reading the project's branches.",
   "90f531e74be9f1ea": ["Co mamy zbudować w ", ["project"], "?"],
+  "4cea84cc88f5c326": [
+    [
+      "term",
+      "select",
+      {
+        "cr": ["Ze zgłoszenia zmiany #", ["number"]],
+        "mr": ["Z MR #", ["number"]],
+        "other": ["Z PR #", ["number"]]
+      }
+    ]
+  ],
+  "d7d9a6b08c864eaf": "Wybierz gałąź",
+  "9b49799013d1999f": ["Z ", ["branchName"], " (zdalna)"],
+  "9f1dabe030d1d7d5": ["Z ", ["branchName"]],
+  "f164c9289b344ca4": ["on ", ["label"]],
   "688481c7d3782a33": "Nowy worktree",
   "83a00a8b00f571db": "Bieżący checkout",
-  "9f1dabe030d1d7d5": ["Z ", ["branchName"]],
-  "8731715f1dd2fde8": "Detached HEAD",
-  "e328d0571b97557b": "Each from its default branch",
+  "715bb3406a22f84d": "Każde repozytorium zaczyna od własnej domyślnej gałęzi",
+  "5f0a36b3db7db055": "Otwórz pliki",
   "265adff271fa10c4": "Connect an environment in Settings to start a thread.",
   "428b15e099f9b590": "Choose a project to start a new thread.",
   "3d7a303d3e2151e2": "Uruchamianie…",
@@ -1040,6 +1074,17 @@
   "870b48c4ace8376f": ["Anulowano klonowanie ", ["name"]],
   "0d56a11efaf66ce6": ["Nie udało się sklonować ", ["name"]],
   "006696ad3b4cd3fd": "Usuń projekt",
+  "a788b88c997a29aa": "Git niedostępny",
+  "776aa8e1314f266d": "Ten obszar roboczy nie jest repozytorium git.",
+  "9ca614fdc51fd59d": "To połączenie nie może zmieniać kontroli wersji.",
+  "31e290fc869d43cb": "Akcja gita nie powiodła się",
+  "cf20397fb465d00d": "Wybierz gałąź funkcji",
+  "94518658fce7d46b": "Przełącz gałąź przed opublikowaniem zmian z tego szkicu.",
+  "36dae310b3c1b364": "Dostępne po pierwszej wiadomości",
+  "71c90c732af1b506": "Kontrolki git",
+  "8731715f1dd2fde8": "Detached HEAD",
+  "4c90a3a03d1720a2": "To działanie jest niedostępne.",
+  "40676cb9dd979252": "Więcej",
   "8d24ceefd60e376d": [["url"], " failed: ", ["detail"]],
   "8644905e6409f91f": [["url"], " failed"],
   "8312a274eac915b3": ["Środowisko zwróciło HTTP ", ["status"], "."],
@@ -2548,7 +2593,6 @@
   "6fd8b0f580e69288": "Shortcuts",
   "3dd3065dbcc29dd1": "Open command palette",
   "3c5d787d0d7f483a": "Jump to thread",
-  "5f0a36b3db7db055": "Otwórz pliki",
   "20651692094c6a10": "Next machine",
   "e98b74aba820f414": "Grupuj według repozytorium",
   "ce4805a94237702f": "Pasujące repozytoria pojawiają się jako jeden projekt.",
@@ -2650,6 +2694,7 @@
   "e0aa6fd386bfdbbc": "Nowy wątek przy każdym uruchomieniu",
   "8ff45796457632f4": ["Wątek ", ["id"]],
   "5d6900d755d9f5f0": "Open a scheduled task form first.",
+  "d29e9f753448b92b": "Fetches the base branch and starts the worktree from its remote.",
   "1d682d16a7fd7437": "Ten projekt nie jest już dostępny.",
   "715e17fded39a77a": "No branches found",
   "1a1bbef01a4c2aaf": "Miejsce docelowe",
@@ -3711,7 +3756,6 @@
   "dbdf2bf688ab29ef": "Zatrzymaj",
   "82da957e7e4f0b27": "Nie udało się zatrzymać workflow",
   "00dc6c25d399e444": "Nie udało się zatrzymać agenta",
-  "f164c9289b344ca4": ["on ", ["label"]],
   "db457aeeb32629cc": "Brak agentów w tej wymianie.",
   "c0ba1ec68e4e3faf": "Polecenie",
   "56a4f42d7088ad75": "Monitor",
@@ -4300,7 +4344,6 @@
   "63a7449d504a9ef5": "Uruchomić działanie na domyślnej gałęzi?",
   "8194c737edcbe310": "Wybierz, jak kontynuować.",
   "35c210355b70166d": "Gałąź funkcji i kontynuuj",
-  "9ca614fdc51fd59d": "To połączenie nie może zmieniać kontroli wersji.",
   "6a502a32df5c6bd4": [
     [
       "count",
@@ -4385,7 +4428,6 @@
   "bdb94d9f79978c6b": "Wyświetl gałęzie i worktree",
   "cd3933c4d1740135": "Worktree",
   "37266f9174b14d46": "Widok",
-  "31e290fc869d43cb": "Akcja gita nie powiodła się",
   "0fa16fcdb2476ac4": "Odświeżanie statusu kontroli wersji",
   "b743103d5dc5c071": "Couldn't refresh",
   "86d82205f1fe5f7b": "Nie udało się odświeżyć statusu gita.",
@@ -4468,19 +4510,14 @@
       }
     ]
   ],
-  "a788b88c997a29aa": "Git niedostępny",
-  "776aa8e1314f266d": "Ten obszar roboczy nie jest repozytorium git.",
   "02cf4a61e9322e9f": "Couldn't merge back",
   "84d24bf68d37e3e5": "Worktree repozytorium",
-  "4c90a3a03d1720a2": "To działanie jest niedostępne.",
   "724655f2f371ad8d": "Diffy wymian",
   "6903fa29c0537efd": "Diffy wymian i zmiany worktree",
   "95f83c7a8fca3def": "Scal z powrotem do źródła",
   "4cdb2df34a972b7a": "Przenieś najnowszą wymianę tego wątku do jej źródła",
-  "40676cb9dd979252": "Więcej",
   "2a91e070e09c10f2": "Commit, gałęzie, repozytoria",
   "0bd50ddaa62021e1": "Commit, pliki, gałęzie",
-  "71c90c732af1b506": "Kontrolki git",
   "ee478f4526b4ca8f": "Wątek",
   "e059497cb4d3306a": ["Wątek na ", ["machine"]],
   "921d084f1108785b": "Maszyna",
@@ -11152,6 +11189,7 @@
   "aa738d5fa6a52e05": "To połączenie nie może zmieniać załączników.",
   "887ada5ce3e05577": "Usuń załączniki z kompozytora przed edytowaniem tej wiadomości.",
   "47405be6479f2642": "Wątek",
+  "3326a14ee3ac5341": "Dodaj do czatu",
   "3751256d2cd6d469": "Skopiuj pełną ścieżkę",
   "a8d56811af708de0": "Skopiuj ścieżkę względną",
   "e3c66e03f487e479": "Skopiuj URL",
@@ -11711,6 +11749,8 @@
       }
     ]
   ],
+  "ee73f305272c8fa9": "Nie udało się zapisać wiadomości w kolejce",
+  "023ea5007bca3f66": "Przed zapisaniem poczekaj na zakończenie zmian w wersji roboczej.",
   "452f59906fb9d03b": "Dodaj wiadomość",
   "42e35a6d1296e101": "Za dużo załączników",
   "84c79b5ed7054100": "Wiadomość w kolejce nie została zaktualizowana",
@@ -11721,8 +11761,6 @@
     ["btw"],
     ", aby ją zapisać."
   ],
-  "ee73f305272c8fa9": "Nie udało się zapisać wiadomości w kolejce",
-  "023ea5007bca3f66": "Przed zapisaniem poczekaj na zakończenie zmian w wersji roboczej.",
   "bec1ad1f8e0c8823": "Twoja edycja jest nadal w kompozytorze.",
   "6523120a122f473a": "Za dużo kontekstu",
   "13e193600720c760": "Czat boczny nie został rozpoczęty",
@@ -12053,7 +12091,6 @@
   ],
   "2677b2dcc81ecb76": "Pokaż źródło",
   "c308e920ea5b5be3": "Pokaż podgląd",
-  "3326a14ee3ac5341": "Dodaj do czatu",
   "875b2caa1031dd9a": "Zapisz plik",
   "6df2107ecf71b549": "Za duży do podglądu",
   "c2907381c6545c71": "Nie udało się odczytać tego pliku",
@@ -13146,7 +13183,6 @@
       "v": "v"
     }
   ],
-  "36dae310b3c1b364": "Dostępne po pierwszej wiadomości",
   "cd33167e7c49cac0": "To działanie wymaga zapisanego wątku.",
   "bd011a70a5d3a000": "Nie udało się wykonać pull",
   "4e0710d19dfc2e7e": "Wysłać ten raport do zespołu T3?",
@@ -13302,10 +13338,8 @@
   "292cccd1075abd6e": "Dostawca nie ma zapisu, które subagenty uruchomiło to wywołanie.",
   "9c1ae7fa9c9b2d0d": "Wcześniejsze kroki nie są wyświetlane.",
   "19074843c7d134dc": "Brak transkrypcji.",
-  "63017a5a1c6eb4e8": "Offline",
   "49c9b8a07b7e7cf2": ["Ukryj szczegóły połączenia dla ", ["title"]],
   "c13537d20c3ff6a9": ["Pokaż szczegóły połączenia dla ", ["title"]],
-  "25182e5ca205e3b4": "Połącz ponownie",
   "dd4665158847ac53": "Wyczyść wyszukiwanie gałęzi",
   "7428cee66ea1309a": [
     "Następne ponowne połączenie o ",
@@ -13354,7 +13388,6 @@
   "3a3930717d8d73b4": "Twój szkic jest zapisany na tym urządzeniu. Połącz się ze środowiskiem, aby wybrać jego pierwszy model.",
   "8110118e77641eb1": "Dodaj środowisko przed utworzeniem zadania.",
   "bcac0eb9a240997a": "Ładowanie projektów z zapisanego środowiska.",
-  "985e9f1dac7c604e": "Wyszukaj projekty",
   "ead55509946ea5e7": "Wybierz projekt dla udostępnionej treści",
   "993aae06fd910ae5": "Wybierz projekt dla udostępnionego obrazu",
   "220234895929e582": "Wybierz projekt dla udostępnionego pliku",
@@ -13380,21 +13413,6 @@
   "c8167d85aa7c6334": "Nie udało się zmienić projektu",
   "37f13f7bf80e0cb6": "Nie udało się zaktualizować rezerwacji udostępnionej treści.",
   "65981672e5826f72": "Nie udało się załadować zapisanych szkiców. Spróbuj ponownie.",
-  "b9a1a613925b45ad": "Rozpocznij zadanie bez projektu",
-  "331454758e2521c6": "Dodaj nowy projekt",
-  "63c57b7d07576ea9": "Rozpocznij bez projektu",
-  "57068f635a61dfa4": [
-    [
-      "count",
-      "plural",
-      {
-        "few": [["count"], " obszary robocze"],
-        "many": [["count"], " obszarów roboczych"],
-        "one": [["count"], " obszar roboczy"],
-        "other": [["count"], " obszarów roboczych"]
-      }
-    ]
-  ],
   "cf13d3cec58613fb": "Brak projektu",
   "f2114d3e53c54952": "Rozpocznij zadanie bez projektu",
   "7299e21472c048ce": "Brak pasujących projektów",
@@ -13598,8 +13616,6 @@
   "7635dd64bbbe10ec": "Otwórz automatyzację",
   "36e611becc48c0fc": "Brak skryptów projektu",
   "e4cc0c9d2dab4b7a": "Ten projekt nie ma jeszcze zapisanych skryptów",
-  "cf20397fb465d00d": "Wybierz gałąź funkcji",
-  "94518658fce7d46b": "Przełącz gałąź przed opublikowaniem zmian z tego szkicu.",
   "ff14af278ec777a8": ["Odrzuć wiadomość od ", ["guestName"]],
   "8f08cbfce09b2162": ["Wyślij wiadomość od ", ["guestName"]],
   "fc276e57fc0e5c99": "Nie udało się udostępnić linku",
@@ -13790,19 +13806,6 @@
     ]
   ],
   "3156e97be5954f86": "Bieżący worktree",
-  "4cea84cc88f5c326": [
-    [
-      "term",
-      "select",
-      {
-        "cr": ["Ze zgłoszenia zmiany #", ["number"]],
-        "mr": ["Z MR #", ["number"]],
-        "other": ["Z PR #", ["number"]]
-      }
-    ]
-  ],
-  "d7d9a6b08c864eaf": "Wybierz gałąź",
-  "9b49799013d1999f": ["Z ", ["branchName"], " (zdalna)"],
   "f7f2709e6c390635": "Nie udało się przełączyć maszyny",
   "432b9348e3be0d06": "Serwer nie mógł przygotować triage.",
   "d709f5b9ca38b7d9": "Wysyłanie…",

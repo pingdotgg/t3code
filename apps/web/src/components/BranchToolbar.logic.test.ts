@@ -395,6 +395,19 @@ describe("shouldIncludeBranchPickerItem", () => {
       }),
     ).toBe(true);
   });
+
+  it("matches a Greek branch when the lowercased query ends in final sigma", () => {
+    for (const normalizedQuery of ["feature/ΟΣ".toLowerCase(), "feature/οσ"]) {
+      expect(
+        shouldIncludeBranchPickerItem({
+          itemValue: "feature/ΟΣΑ",
+          normalizedQuery,
+          createBranchItemValue: null,
+          checkoutPullRequestItemValue: null,
+        }),
+      ).toBe(true);
+    }
+  });
 });
 
 describe("isBranchHoldCurrent", () => {

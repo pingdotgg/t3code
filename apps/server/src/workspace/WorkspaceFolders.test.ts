@@ -356,10 +356,35 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
 
       assert.deepEqual(found, []);
       assert.deepEqual(
-        probed.filter((target) => target !== workspaceRoot),
+        probed.filter(
+          (target) => target !== workspaceRoot && target !== path.join(workspaceRoot, "t3.json"),
+        ),
         [],
       );
     }),
+  );
+
+  it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+    "skips a FIFO t3.json or .gitmodules instead of blocking discovery",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const workspaceRoot = yield* makeTempDir;
+        yield* fileSystem.makeDirectory(path.join(workspaceRoot, "api", ".git"), {
+          recursive: true,
+        });
+        for (const name of ["t3.json", ".gitmodules"]) {
+          NodeChildProcess.execFileSync("mkfifo", [path.join(workspaceRoot, name)]);
+        }
+
+        const found = yield* WorkspaceFolders.discoverFolders(workspaceRoot);
+
+        assert.deepEqual(
+          found.map((folder) => folder.path),
+          [path.join(workspaceRoot, "api")],
+        );
+      }),
   );
 
   it.effect("keeps the folders someone added when a project holds more than fit", () =>
