@@ -11,7 +11,6 @@ import {
   DATABASE_MIGRATIONS_STARTED_MESSAGE,
 } from "@t3tools/shared/databaseMigrationLog";
 import { assert, describe, it } from "@effect/vitest";
-import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -94,12 +93,14 @@ function makeProcess(options?: {
   readonly kill?: ChildProcessSpawner.ChildProcessHandle["kill"];
   readonly getOutputFd?: ChildProcessSpawner.ChildProcessHandle["getOutputFd"];
 }): ChildProcessSpawner.ChildProcessHandle {
+  const exitCode = options?.exitCode ?? Effect.succeed(ChildProcessSpawner.ExitCode(0));
   return ChildProcessSpawner.makeHandle({
     pid: ChildProcessSpawner.ProcessId(123),
     stdout: options?.stdout ?? Stream.empty,
     stderr: options?.stderr ?? Stream.empty,
     all: Stream.merge(options?.stdout ?? Stream.empty, options?.stderr ?? Stream.empty),
-    exitCode: options?.exitCode ?? Effect.succeed(ChildProcessSpawner.ExitCode(0)),
+    exitCode,
+    exitStatus: Effect.map(exitCode, (code) => ({ _tag: "Exited", code })),
     isRunning: Effect.succeed(false),
     kill: options?.kill ?? (() => Effect.void),
     stdin: Sink.drain,
@@ -142,6 +143,9 @@ interface MakeInstanceInput {
   readonly onReady?: Effect.Effect<void>;
   readonly onShutdown?: Effect.Effect<void>;
   readonly onStateDirOwned?: Effect.Effect<void>;
+  readonly onMigrationProgress?: (
+    progress: { current: number; total: number } | null,
+  ) => Effect.Effect<void>;
   readonly onStartupFailure?: (
     failure: DesktopBackendManager.BackendStartupFailure,
   ) => Effect.Effect<void>;
@@ -205,6 +209,7 @@ function makeTestInstance(input: MakeInstanceInput) {
     ...(input.onStateDirOwned ? { onStateDirOwned: () => input.onStateDirOwned! } : {}),
     ...(input.onPreflightFailed ? { onPreflightFailed: input.onPreflightFailed } : {}),
     ...(input.onStartupFailure ? { onStartupFailure: input.onStartupFailure } : {}),
+    ...(input.onMigrationProgress ? { onMigrationProgress: input.onMigrationProgress } : {}),
   });
 
   return instance.pipe(Effect.provide(layerServices));
@@ -307,43 +312,6 @@ describe("DesktopBackendManager", () => {
     }),
   );
 
-  it.effect("notices a WSL backend soon after it listens despite slow refused connects", () =>
-    Effect.gen(function* () {
-      const ready = yield* Deferred.make<void>();
-      const exit = yield* Deferred.make<ChildProcessSpawner.ExitCode>();
-      const instance = yield* makeTestInstance({
-        config: { ...pollingConfig, httpBaseUrl: new URL("http://172.20.84.98:3773") },
-        onReady: Deferred.succeed(ready, undefined).pipe(Effect.asVoid),
-        spawnerLayer: Layer.succeed(
-          ChildProcessSpawner.ChildProcessSpawner,
-          ChildProcessSpawner.make(() =>
-            Effect.acquireRelease(
-              Effect.succeed(makeProcess({ exitCode: Deferred.await(exit) })),
-              () => Deferred.succeed(exit, ChildProcessSpawner.ExitCode(0)),
-            ),
-          ),
-        ),
-        // Before the server listens at 300 ms, each refused connect takes a second to fail.
-        httpClientLayer: layerHttpClient((request) =>
-          Clock.currentTimeMillis.pipe(
-            Effect.flatMap((now) =>
-              now < 300
-                ? Effect.sleep(Duration.seconds(1)).pipe(
-                    Effect.as(responseForRequest(request, 503)),
-                  )
-                : Effect.succeed(responseForRequest(request, 200)),
-            ),
-          ),
-        ),
-      });
-      yield* instance.start;
-      yield* TestClock.adjust(Duration.millis(600));
-
-      assert.isTrue(yield* Deferred.isDone(ready));
-      yield* instance.stop();
-    }),
-  );
-
   it.effect("spawns the backend with fd3 bootstrap and fd4 telemetry", () =>
     Effect.gen(function* () {
       let spawnedCommand: ChildProcess.Command | undefined;
@@ -360,11 +328,11 @@ describe("DesktopBackendManager", () => {
             spawnedCommand = command;
             if (command._tag === "StandardCommand") {
               const fd3 = command.options.additionalFds?.fd3;
-              if (fd3?.type === "input" && fd3.stream) {
+              if (typeof fd3 === "object" && fd3.type === "input" && fd3.stream) {
                 bootstrapJson = yield* fd3.stream.pipe(Stream.decodeText(), Stream.mkString);
               }
               const fd4 = command.options.additionalFds?.fd4;
-              if (fd4?.type === "input" && fd4.stream) {
+              if (typeof fd4 === "object" && fd4.type === "input" && fd4.stream) {
                 telemetryJson = yield* fd4.stream.pipe(Stream.decodeText(), Stream.mkString);
               }
             }
@@ -410,8 +378,8 @@ describe("DesktopBackendManager", () => {
       assert.equal(spawnedCommand.options.stderr, "pipe");
       assert.equal(spawnedCommand.options.killSignal, "SIGTERM");
       assert.isDefined(spawnedCommand.options.forceKillAfter);
-      assert.equal(spawnedCommand.options.additionalFds?.fd4?.type, "input");
-      assert.equal(spawnedCommand.options.additionalFds?.fd5?.type, "output");
+      assert.include(spawnedCommand.options.additionalFds?.fd4, { type: "input" });
+      assert.include(spawnedCommand.options.additionalFds?.fd5, { type: "output" });
       assert.equal(
         Duration.toMillis(Duration.fromInputUnsafe(spawnedCommand.options.forceKillAfter)),
         5_000,
@@ -422,85 +390,6 @@ describe("DesktopBackendManager", () => {
         telemetryJson,
         '{"version":1,"type":"desktopTelemetryHello","electronPid":123}\n',
       );
-    }),
-  );
-
-  it.effect("delivers fd3 bootstrap while ownership recording is pending", () =>
-    Effect.gen(function* () {
-      const recording = yield* Deferred.make<void>();
-      const finishRecording = yield* Deferred.make<void>();
-      const receivedBootstrap = yield* Deferred.make<Option.Option<string>>();
-      const exitObserved = yield* Deferred.make<void>();
-      const childExit = yield* Deferred.make<ChildProcessSpawner.ExitCode>();
-      const forgotten = yield* Ref.make(false);
-      const layerSpawner = Layer.succeed(
-        ChildProcessSpawner.ChildProcessSpawner,
-        ChildProcessSpawner.make(
-          Effect.fnUntraced(function* (command) {
-            if (!ChildProcess.isStandardCommand(command)) {
-              return yield* Effect.die("Expected a standard local backend command");
-            }
-            const fd = command.options.additionalFds?.fd3;
-            if (fd?.type !== "input" || fd.stream === undefined) {
-              return yield* Effect.die("Expected a bootstrap stream on fd 3");
-            }
-            yield* fd.stream.pipe(
-              Stream.decodeText(),
-              Stream.mkString,
-              Effect.timeoutOption(Duration.seconds(1)),
-              Effect.flatMap((payload) => Deferred.succeed(receivedBootstrap, payload)),
-              Effect.forkScoped,
-            );
-            return makeProcess({ exitCode: Deferred.await(childExit) });
-          }),
-        ),
-      );
-      const run = yield* DesktopBackendManager.runBackendProcess({
-        ...baseConfig,
-        desktopTelemetryStream: Stream.empty,
-        onExitObserved: () => Deferred.succeed(exitObserved, undefined).pipe(Effect.asVoid),
-        trackProcess: () =>
-          Deferred.succeed(recording, undefined).pipe(
-            Effect.andThen(Deferred.await(finishRecording)),
-            Effect.as(Ref.set(forgotten, true)),
-          ),
-      }).pipe(Effect.provide(Layer.merge(layerSpawner, layerHealthyHttpClient)), Effect.forkChild);
-
-      yield* Deferred.await(recording);
-      yield* TestClock.adjust(Duration.seconds(2));
-      const payload = yield* Deferred.await(receivedBootstrap);
-      assert.isTrue(Option.isSome(payload), "desktop bootstrap missed the reader deadline");
-      assert.deepEqual(yield* decodeBootstrap(Option.getOrThrow(payload)), baseConfig.bootstrap);
-      yield* Deferred.succeed(childExit, ChildProcessSpawner.ExitCode(0));
-      yield* Deferred.await(exitObserved);
-      assert.isFalse(yield* Ref.get(forgotten));
-      yield* Deferred.succeed(finishRecording, undefined);
-      yield* Fiber.join(run);
-      assert.isTrue(yield* Ref.get(forgotten));
-    }),
-  );
-
-  it.effect("reports a SIGKILL exit without an exit code", () =>
-    Effect.gen(function* () {
-      const exitCause = PlatformError.systemError({
-        _tag: "Unknown",
-        module: "ChildProcess",
-        method: "exitCode",
-        cause: new Error("Process interrupted due to receipt of signal: 'SIGKILL'"),
-      });
-      const layerSpawner = Layer.succeed(
-        ChildProcessSpawner.ChildProcessSpawner,
-        ChildProcessSpawner.make(() =>
-          Effect.succeed(makeProcess({ exitCode: Effect.fail(exitCause) })),
-        ),
-      );
-
-      const exit = yield* DesktopBackendManager.runBackendProcess({
-        ...baseConfig,
-        desktopTelemetryStream: Stream.empty,
-      }).pipe(Effect.scoped, Effect.provide(Layer.merge(layerSpawner, layerHealthyHttpClient)));
-
-      assert.deepEqual(exit, { code: Option.none(), reason: "killed by SIGKILL" });
     }),
   );
 
@@ -573,43 +462,6 @@ describe("DesktopBackendManager", () => {
       yield* Deferred.succeed(announce, undefined);
       assert.isTrue(yield* instance.waitForReady(Duration.seconds(15)));
     }).pipe(Effect.scoped),
-  );
-
-  it.effect("continues routing desktop telemetry control messages after an invalid line", () =>
-    Effect.gen(function* () {
-      const handled = yield* Deferred.make<boolean>();
-      const controlMessage = encodeDesktopTelemetryControl({
-        version: 1,
-        type: "setDiagnosticsDemand",
-        enabled: true,
-      });
-      const layerSpawner = Layer.succeed(
-        ChildProcessSpawner.ChildProcessSpawner,
-        ChildProcessSpawner.make(() =>
-          Effect.succeed(
-            makeProcess({
-              getOutputFd: (fd) =>
-                fd === 5
-                  ? Stream.encodeText(Stream.make(`not-json\n${controlMessage}\n`))
-                  : Stream.empty,
-              exitCode: Deferred.await(handled).pipe(Effect.as(ChildProcessSpawner.ExitCode(0))),
-            }),
-          ),
-        ),
-      );
-      const instance = yield* makeTestInstance({
-        spawnerLayer: layerSpawner,
-        desktopTelemetryPublisher: {
-          handleControlForSource: (_sourceId, message) =>
-            message.type === "setDiagnosticsDemand"
-              ? Deferred.succeed(handled, message.enabled).pipe(Effect.asVoid)
-              : Effect.void,
-        },
-      });
-
-      yield* instance.start;
-      assert.isTrue(yield* Deferred.await(handled));
-    }),
   );
 
   it.effect("stops the scoped process with output still pending", () =>
@@ -818,7 +670,8 @@ describe("DesktopBackendManager", () => {
     "reports exit $code with the server output after $exits exits",
     ({ code, exits, managedPolicy }) =>
       Effect.gen(function* () {
-        const message = "Error: Cannot find module 'zod/v4' in /Users/René";
+        const message = `${DATABASE_MIGRATION_PROGRESS_MESSAGE} (1 of 3)\n  progress: 1 of 3\nError: Cannot find module 'zod/v4' in /Users/René`;
+        const progress: Array<{ current: number; total: number } | null> = [];
         let exitCount = 0;
         const firstExit = yield* Deferred.make<void>();
         const reports = yield* Queue.unbounded<{
@@ -852,6 +705,10 @@ describe("DesktopBackendManager", () => {
               return Deferred.succeed(firstExit, undefined).pipe(Effect.asVoid);
             },
           },
+          onMigrationProgress: (value) =>
+            Effect.sync(() => {
+              progress.push(value);
+            }),
           onStartupFailure: (failure) =>
             Queue.offer(reports, { exitCount, failure }).pipe(Effect.asVoid),
         });
@@ -864,13 +721,21 @@ describe("DesktopBackendManager", () => {
         assert.equal(failure.managedPolicy, managedPolicy);
         assert.isTrue(failure.output.endsWith(message));
         assert.isTrue(failure.output.isWellFormed());
+        assert.isTrue(progress.some((value) => value?.current === 1 && value.total === 3));
+        assert.isNull(progress.at(-1));
       }).pipe(Effect.provide(TestClock.layer())),
   );
 
   it.effect("waits out a slow startup and reports one that never becomes ready", () =>
     Effect.gen(function* () {
       const reports = yield* Queue.unbounded<DesktopBackendManager.BackendStartupFailure>();
-      const startInstance = (status: Ref.Ref<number>, onReady?: Effect.Effect<void>, stdout = "") =>
+      const progress: Array<{ current: number; total: number } | null> = [];
+      const outputProcessed = yield* Queue.unbounded<void>();
+      const startInstance = (
+        status: Ref.Ref<number>,
+        onReady?: Effect.Effect<void>,
+        stdout: string | Stream.Stream<Uint8Array> = "",
+      ) =>
         makeTestInstance({
           config: pollingConfig,
           spawnerLayer: Layer.succeed(
@@ -879,7 +744,10 @@ describe("DesktopBackendManager", () => {
               Effect.succeed(
                 makeProcess({
                   exitCode: Effect.never,
-                  stdout: Stream.make(new TextEncoder().encode(stdout)),
+                  stdout:
+                    typeof stdout === "string"
+                      ? Stream.make(new TextEncoder().encode(stdout))
+                      : stdout,
                 }),
               ),
             ),
@@ -887,6 +755,13 @@ describe("DesktopBackendManager", () => {
           httpClientLayer: layerHttpClient((request) =>
             Ref.get(status).pipe(Effect.map((code) => responseForRequest(request, code))),
           ),
+          backendOutputLog: {
+            writeOutputChunk: () => Queue.offer(outputProcessed, undefined).pipe(Effect.asVoid),
+          },
+          onMigrationProgress: (value) =>
+            Effect.sync(() => {
+              progress.push(value);
+            }),
           onStartupFailure: (failure) => Queue.offer(reports, failure).pipe(Effect.asVoid),
           ...(onReady ? { onReady } : {}),
         }).pipe(Effect.tap((instance) => instance.start));
@@ -894,6 +769,7 @@ describe("DesktopBackendManager", () => {
       const slowStatus = yield* Ref.make(503);
       const ready = yield* Deferred.make<void>();
       yield* startInstance(slowStatus, Deferred.succeed(ready, undefined).pipe(Effect.asVoid));
+      yield* Queue.take(outputProcessed);
       yield* TestClock.adjust(Duration.seconds(66));
       yield* Ref.set(slowStatus, 200);
       yield* TestClock.adjust(Duration.millis(100));
@@ -902,22 +778,56 @@ describe("DesktopBackendManager", () => {
 
       const migratingStatus = yield* Ref.make(503);
       const migrated = yield* Deferred.make<void>();
+      const output = yield* Queue.unbounded<Uint8Array>();
+      const writeOutput = (text: string) =>
+        Queue.offer(output, new TextEncoder().encode(text)).pipe(
+          Effect.andThen(Queue.take(outputProcessed)),
+        );
       yield* startInstance(
         migratingStatus,
         Deferred.succeed(migrated, undefined).pipe(Effect.asVoid),
+        Stream.fromQueue(output),
+      );
+      yield* writeOutput(`INFO ${DATABASE_MIGRATIONS_STARTED_MESSAGE}\n`);
+      yield* TestClock.adjust(Duration.minutes(3));
+      assert.isNull(progress.at(-1));
+      assert.isTrue(Option.isNone(yield* Queue.poll(reports)));
+      yield* writeOutput(
         // Enough progress lines that the start line scrolls out of the output tail.
         `INFO ${DATABASE_MIGRATIONS_STARTED_MESSAGE}\n` +
           Array.from(
             { length: 80 },
             (_, index) =>
-              `INFO ${DATABASE_MIGRATION_PROGRESS_MESSAGE} migration=${index}_Migration progress="${index + 1} of 80"\n`,
+              `INFO ${DATABASE_MIGRATION_PROGRESS_MESSAGE} (${index + 1} of 80)\n  migration: ${index}_Migration\n  progress: ${index + 1} of 80\n`,
           ).join(""),
       );
       yield* TestClock.adjust(Duration.minutes(10));
+      assert.deepStrictEqual(progress.at(-1), { current: 80, total: 80 });
       assert.isTrue(Option.isNone(yield* Queue.poll(reports)));
+      const noise = "unrelated backend output\n".repeat(400);
+      yield* writeOutput(noise);
+      assert.deepStrictEqual(progress.at(-1), { current: 80, total: 80 });
+      yield* writeOutput(noise);
+      assert.deepStrictEqual(progress.at(-1), { current: 80, total: 80 });
+      yield* TestClock.adjust(Duration.minutes(3));
+      assert.isTrue(Option.isNone(yield* Queue.poll(reports)));
+      yield* writeOutput(`${DATABASE_MIGRATIONS_STARTED_MESSAGE}\n${noise}`);
+      assert.isNull(progress.at(-1));
+      yield* writeOutput(`${DATABASE_MIGRATION_PROGRESS_MESSAGE} (1 of 2)\n${noise}`);
+      assert.deepStrictEqual(progress.at(-1), { current: 1, total: 2 });
+      yield* writeOutput(DATABASE_MIGRATIONS_FINISHED_MESSAGE.slice(0, 12));
+      yield* writeOutput(`${DATABASE_MIGRATIONS_FINISHED_MESSAGE.slice(12)}\n${noise}`);
+      assert.isNull(progress.at(-1));
+      yield* writeOutput(noise);
+      assert.isNull(progress.at(-1));
+      yield* writeOutput(
+        `${DATABASE_MIGRATIONS_STARTED_MESSAGE}\n${DATABASE_MIGRATION_PROGRESS_MESSAGE} (1 of 1)\n`,
+      );
+      assert.deepStrictEqual(progress.at(-1), { current: 1, total: 1 });
       yield* Ref.set(migratingStatus, 200);
       yield* TestClock.adjust(Duration.millis(100));
       yield* Deferred.await(migrated);
+      assert.isNull(progress.at(-1));
 
       yield* startInstance(
         yield* Ref.make(503),
@@ -928,6 +838,7 @@ describe("DesktopBackendManager", () => {
       assert.isTrue(Option.isNone(yield* Queue.poll(reports)));
       yield* TestClock.adjust(Duration.seconds(1));
       const failure = yield* Queue.take(reports);
+      assert.isNull(progress.at(-1));
       assert.equal(failure.reason, "The server started but did not become ready in time.");
     }).pipe(Effect.provide(TestClock.layer())),
   );

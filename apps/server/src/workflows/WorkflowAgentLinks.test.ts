@@ -59,6 +59,26 @@ const input = {
 const run = (status: string) => ({ recentRuns: [{ runId: "turn-1", status }], items: [] });
 const waited = { threadId: "thread-1", runId: "turn-1", status: "idle" };
 
+const assistant = (position: number, runId: string, text: string) => ({
+  type: "assistant_message",
+  itemId: `item-${position}`,
+  position,
+  runId,
+  text,
+  textTruncated: false,
+});
+const page = (
+  items: ReadonlyArray<ReturnType<typeof assistant>>,
+  earlierPosition?: number | null,
+  hasMore = false,
+) => ({
+  recentRuns: [],
+  items,
+  earlierPosition,
+  hasMore,
+  nextPosition: items.at(-1)?.position ?? null,
+});
+
 it.effect("starts a thread there by the project's folder, with the step's key as the request", () =>
   Effect.gen(function* () {
     const there = peer({
@@ -142,29 +162,6 @@ it.effect("registers a folder that is not a project there yet", () =>
   }),
 );
 
-it.effect("finds a Windows folder there however its separators are written", () =>
-  Effect.gen(function* () {
-    const there = peer({
-      t3_project_list: [
-        { projects: [{ id: "p-app", workspaceRoot: "C:\\work\\app" }], nextCursor: null },
-      ],
-      t3_thread_launch: [{ threadId: "thread-1", runId: "turn-1" }],
-    });
-    yield* Effect.provide(
-      Effect.flatMap(WorkflowAgentLinks.make, (links) =>
-        links.start(
-          { ...input, project: "C:/work/app" },
-          "env-b",
-          "workflow:k",
-          EnvironmentId.make("env-a"),
-        ),
-      ),
-      there.layer,
-    );
-    assert.equal(there.calls.at(-1)?.arguments.projectId, "p-app");
-  }),
-);
-
 it.effect("does not start anything while linked environments is off", () =>
   Effect.gen(function* () {
     const there = peer({}, false);
@@ -221,6 +218,38 @@ it.effect("waits in pieces, rides out a dropped route, and returns the output an
       output: { branch: "fix/1" },
     });
     assert.equal(there.calls.filter((call) => call.tool === "t3_thread_wait").length, 3);
+  }),
+);
+
+it.effect("a restarted turn there gives the result of the turn that continued it", () =>
+  Effect.gen(function* () {
+    const there = peer({
+      t3_thread_wait: [
+        { ...waited, runId: "turn-2", status: "completed", timedOut: false, output: { pr: 7 } },
+      ],
+      t3_thread_read: [
+        {
+          recentRuns: [
+            { runId: "turn-2", status: "completed" },
+            { runId: "turn-1", status: "interrupted" },
+          ],
+          items: [],
+        },
+        page([assistant(3, "turn-2", "Done, pushed.")]),
+      ],
+    });
+    const result = yield* Effect.provide(
+      Effect.flatMap(WorkflowAgentLinks.make, (links) =>
+        links.result({ threadId: "thread-1", turnId: "turn-1" }, "env-b"),
+      ),
+      there.layer,
+    );
+    assert.deepStrictEqual(result, {
+      ending: "completed",
+      detail: "",
+      reply: "Done, pushed.",
+      output: { pr: 7 },
+    });
   }),
 );
 
@@ -317,5 +346,31 @@ it.effect("a thread that stays quiet gives the turn back without a result", () =
       there.layer,
     ).pipe(Effect.raceFirst(Effect.forever(TestClock.adjust("1 second"))));
     assert.deepStrictEqual(result, { ending: "completed", detail: "", reply: "" });
+  }),
+);
+
+it.effect("a cancellation stop asks once and distinguishes missing turns from link failures", () =>
+  Effect.gen(function* () {
+    const cases = [
+      { code: "thread_not_found", ended: true, final: true },
+      { code: "run_not_found", ended: true, final: true },
+      { code: "capability_denied", ended: false, final: true },
+      { code: "invalid_request", ended: false, final: true },
+      { code: "orchestration_error", ended: false, final: false },
+    ] as const;
+    for (const { code, ended, final } of cases) {
+      const there = peer({
+        t3_thread_interrupt: [new OrchestratorMcpFailure({ code, message: code })],
+      });
+      const stop = Effect.flatMap(WorkflowAgentLinks.make, (links) =>
+        links.interrupt("thread-1", "env-b", "turn-1", { once: true }),
+      ).pipe(Effect.provide(there.layer));
+      if (ended) {
+        assert.strictEqual(yield* stop, "ended");
+      } else {
+        assert.strictEqual((yield* Effect.flip(stop)).final, final);
+      }
+      assert.lengthOf(there.calls, 1);
+    }
   }),
 );

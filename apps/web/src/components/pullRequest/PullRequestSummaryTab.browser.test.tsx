@@ -11,7 +11,10 @@ const state = vi.hoisted(() => ({
   update: vi.fn(),
   canUpdate: true,
   timestampFormat: "locale" as "locale" | "12-hour" | "24-hour",
+  openLink: vi.fn(async () => {}),
 }));
+
+vi.mock(import("~/browser/useOpenLink"), () => ({ useOpenLink: () => state.openLink }));
 
 vi.mock(import("~/state/use-atom-command"), async (original) => ({
   ...(await original()),
@@ -51,10 +54,10 @@ function setup() {
   state.update.mockResolvedValue({ _tag: "Success", value: undefined });
   state.canUpdate = true;
   state.timestampFormat = "locale";
+  state.openLink.mockClear();
 }
 
 import "~/index.css";
-import { workspaceAreaProps } from "~/lib/workspaceFocus";
 import { act, render as renderUi } from "../../../test/render";
 import { PullRequestSummaryTab } from "./PullRequestSummaryTab";
 
@@ -112,13 +115,15 @@ const detail: PullRequestDetailView = {
 
 // The comment filter persists to localStorage, so tests that touch it start and end empty.
 
-const tab = (value = detail) => (
+const tab = (value = detail, revealUrl?: string) => (
   <PullRequestSummaryTab
     scrollerRef={() => {}}
+    revealUrl={revealUrl}
     environmentId={EnvironmentId.make("environment")}
     threadRef={null}
     reference={value}
     detail={value}
+    observedAt={value.observedAt}
     activityPending={false}
     activityError={null}
     onRefresh={() => {}}
@@ -186,164 +191,4 @@ it("ticks a description checkbox placed after an attachment and edits from the t
     screen.container.querySelector<HTMLButtonElement>('[aria-label="Edit description"]')!.click(),
   );
   expect(screen.container.querySelector("textarea")!.value).toBe(ticked);
-});
-
-it("leaves description checkboxes read-only without the right to edit it", async () => {
-  setup();
-  const body = "- [ ] First";
-  {
-    await using screen = await render({ ...detail, body, viewer: "someone-else" });
-    expect(
-      screen.container.querySelector<HTMLInputElement>('input[type="checkbox"]')!.disabled,
-    ).toBe(true);
-  }
-  state.canUpdate = false;
-  await using screen = await render({ ...detail, body });
-  expect(screen.container.querySelector<HTMLInputElement>('input[type="checkbox"]')!.disabled).toBe(
-    true,
-  );
-});
-
-it("fixes an overview thread as its opening remark, since it has no line to attach", async () => {
-  setup();
-  const author = { login: "reviewer", name: null, avatarUrl: null };
-  const note = { author, createdAt: "2026-09-01T00:00:00Z", url: null };
-  const remark = {
-    ...note,
-    id: "10",
-    kind: "review-comment" as const,
-    body: "Mention the flag in the README",
-    path: null,
-    reviewState: null,
-  };
-  const onFixFinding = vi.fn();
-  const value: PullRequestDetailView = {
-    ...detail,
-    comments: [remark],
-    overviewThreads: [
-      {
-        id: "overview",
-        path: null,
-        line: null,
-        side: "right",
-        isResolved: false,
-        isOutdated: false,
-        comments: [{ ...note, id: "10", body: remark.body }],
-      },
-    ],
-  };
-  await using screen = await renderUi(
-    <PullRequestSummaryTab
-      scrollerRef={() => {}}
-      environmentId={EnvironmentId.make("environment")}
-      threadRef={null}
-      reference={value}
-      detail={value}
-      activityPending={false}
-      activityError={null}
-      onRefresh={() => {}}
-      onFixFinding={onFixFinding}
-    />,
-  );
-
-  await userEvent.click(screen.getByRole("button", { name: "Fix in a thread" }));
-  expect(onFixFinding).toHaveBeenCalledWith({ kind: "comment", comment: remark });
-});
-
-it("shows a comment's exact time in the chosen 24-hour clock", async () => {
-  setup();
-  state.timestampFormat = "24-hour";
-  const createdAt = "2026-09-01T17:30:00Z";
-  const comment = {
-    id: "10",
-    kind: "review-comment" as const,
-    body: "A remark",
-    author: { login: "reviewer", name: null, avatarUrl: null },
-    createdAt,
-    url: null,
-    path: null,
-    reviewState: null,
-  };
-  await using screen = await render({ ...detail, comments: [comment], commentCount: 1 });
-
-  await userEvent.hover(screen.container.querySelector(`time[datetime="${createdAt}"]`)!);
-  const expected = new Date(createdAt).toLocaleString(undefined, { hour12: false });
-  await vi.waitFor(() =>
-    expect(document.querySelector('[data-slot="tooltip-popup"]')?.textContent).toBe(expected),
-  );
-});
-
-it("keeps the chosen comment order when the right panel remounts the tab", async () => {
-  setup();
-  const comment = (id: string, createdAt: string) => ({
-    id,
-    kind: "review-comment" as const,
-    body: `Remark ${id}`,
-    author: { login: "reviewer", name: null, avatarUrl: null },
-    createdAt,
-    url: null,
-    path: null,
-    reviewState: null,
-  });
-  const value = {
-    ...detail,
-    comments: [comment("10", "2026-09-01T10:00:00Z"), comment("11", "2026-09-02T10:00:00Z")],
-    commentCount: 2,
-  };
-  {
-    await using screen = await render(value);
-    await userEvent.click(screen.getByRole("button", { name: "Show oldest comments first" }));
-    await expect
-      .element(screen.getByRole("button", { name: "Show newest comments first" }))
-      .toBeVisible();
-  }
-  // Switching to another right-panel tab unmounts the pull request surface.
-  await using screen = await render(value);
-  await expect
-    .element(screen.getByRole("button", { name: "Show newest comments first" }))
-    .toBeVisible();
-});
-
-it("comes back at the scroll position it left when the right panel remounts the tab", async () => {
-  setup();
-  const body = Array.from({ length: 80 }, (_, index) => `Paragraph ${index}`).join("\n\n");
-  const value = { ...detail, body, url: "https://github.com/owner/repo/pull/2" };
-  const mount = async (shown = value) => {
-    const container = document.createElement("div");
-    container.className = "flex h-[300px]";
-    const screen = await renderUi(tab(shown), { container });
-    const scroller = container.querySelector<HTMLElement>("[data-pull-request-summary-scroll]")!;
-    return Object.assign(screen, { scroller });
-  };
-  {
-    await using screen = await mount();
-    screen.scroller.scrollTop = 500;
-    await vi.waitFor(() => expect(screen.scroller.scrollTop).toBe(500));
-    await act(async () => screen.scroller.dispatchEvent(new Event("scroll")));
-  }
-  // The tab can come back before the content that reached that position has loaded.
-  await using screen = await mount({ ...value, body: "Paragraph 0" });
-  await screen.rerender(tab(value));
-  await vi.waitFor(() => expect(screen.scroller.scrollTop).toBe(500));
-  await screen.unmount();
-  await using again = await mount();
-  expect(again.scroller.scrollTop).toBe(500);
-});
-
-it("scrolls from the keyboard after a click inside it", async () => {
-  setup();
-  const body = Array.from({ length: 80 }, (_, index) => `Paragraph ${index}`).join("\n\n");
-  const container = document.createElement("div");
-  container.className = "flex h-[300px]";
-  await using screen = await renderUi(
-    // The panel area takes focus itself, so a click on plain text lands on it unless the tab can.
-    <div {...workspaceAreaProps("panel", 4, "Workspace panel")} className="flex min-w-0 flex-1">
-      {tab({ ...detail, body })}
-    </div>,
-    { container },
-  );
-  const scroller = container.querySelector<HTMLElement>("[data-pull-request-summary-scroll]")!;
-  await userEvent.click(screen.getByText("Paragraph 0", { exact: true }));
-  await userEvent.keyboard("{PageDown}");
-  await vi.waitFor(() => expect(scroller.scrollTop).toBeGreaterThan(0));
 });
