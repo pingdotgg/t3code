@@ -327,7 +327,7 @@ function GuestSession({ shareId }: { readonly shareId: string }) {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- opens the guest EventSource stream and closes it on cleanup
   useEffect(() => {
     const source = new EventSource(
-      `${GUEST_ROUTE_PREFIX}/stream?${GUEST_SHARE_PARAM}=${encodeURIComponent(shareId)}`,
+      `${GUEST_ROUTE_PREFIX}/stream?${GUEST_SHARE_PARAM}=${encodeURIComponent(shareId)}&compactTurnItems=1`,
     );
     source.addEventListener("message", (message) => {
       const event = parseGuestStreamEvent(message.data);

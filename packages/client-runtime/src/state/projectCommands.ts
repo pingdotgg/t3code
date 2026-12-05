@@ -4,6 +4,7 @@ import {
   type EnvironmentId,
   ProjectId,
   type ProjectReadFileResult,
+  type ProjectReadFileRevision,
   type ScopedProjectRef,
   WS_METHODS,
 } from "@t3tools/contracts";
@@ -25,6 +26,7 @@ import type { EnvironmentProject } from "./models.ts";
 import {
   createAtomCommandScheduler,
   createEnvironmentCommand,
+  createEnvironmentQueryAtomFamily,
   createEnvironmentRpcCommand,
   createEnvironmentRpcQueryAtomFamily,
 } from "./runtime.ts";
@@ -100,14 +102,69 @@ export function createProjectEnvironmentAtoms<R, E>(
       Atom.withLabel(`environment-data:projects:optimistic-file:${key}`),
     ),
   );
-  const readFile = createEnvironmentRpcQueryAtomFamily(runtime, {
+  type ReadFileInput = Omit<EnvironmentRpcInput<typeof WS_METHODS.projectsReadFile>, "ifRevision">;
+  const readFileRevisions = new WeakMap<ProjectReadFileResult, ProjectReadFileRevision>();
+  const sameReadFileResult = (left: ProjectReadFileResult, right: ProjectReadFileResult): boolean =>
+    left.relativePath === right.relativePath &&
+    left.contents === right.contents &&
+    left.byteLength === right.byteLength &&
+    left.truncated === right.truncated &&
+    left.exists === right.exists &&
+    left.readOnly === right.readOnly;
+  const rememberReadFileRevision = (
+    full: ProjectReadFileResult,
+    revision: ProjectReadFileRevision | undefined,
+    previousResult: ProjectReadFileResult | undefined,
+  ): ProjectReadFileResult => {
+    if (previousResult !== undefined && sameReadFileResult(previousResult, full)) {
+      if (revision !== undefined) readFileRevisions.set(previousResult, revision);
+      return previousResult;
+    }
+    if (revision !== undefined) readFileRevisions.set(full, revision);
+    return full;
+  };
+  const readFile = createEnvironmentQueryAtomFamily(runtime, {
     label: "environment-data:projects:read-file",
-    tag: WS_METHODS.projectsReadFile,
     // A file can change outside this client, so reopening it reads it again. The idle TTL only
     // keeps the last contents on screen while that read runs.
     staleTimeMs: 0,
     idleTtlMs: 5 * 60_000,
-    onAnswer: (target, _value, registry): Effect.Effect<void> =>
+    execute: (input: ReadFileInput, _emit, previous: Option.Option<ProjectReadFileResult>) =>
+      fileMetadata.seedAfterRead(
+        Effect.gen(function* () {
+          const previousResult = Option.getOrUndefined(previous);
+          const previousRevision =
+            previousResult === undefined ? null : (readFileRevisions.get(previousResult) ?? null);
+          const reply = yield* request(WS_METHODS.projectsReadFile, {
+            ...input,
+            ifRevision: previousRevision,
+          });
+          if ("unchanged" in reply) {
+            if (previousResult !== undefined && previousRevision === reply.revision) {
+              return previousResult;
+            }
+            const fullReply = yield* request(WS_METHODS.projectsReadFile, input);
+            if ("unchanged" in fullReply) {
+              return yield* Effect.die(
+                new Error("Server returned unchanged without a revision hint."),
+              );
+            }
+            const { revision, ...full } = fullReply;
+            return rememberReadFileRevision(full, revision, previousResult);
+          }
+          const { revision, ...full } = reply;
+          return rememberReadFileRevision(full, revision, previousResult);
+        }),
+        (result, isCurrent) =>
+          result.exists === false
+            ? Effect.void
+            : fileMetadata.rememberFile(input.cwd, result, isCurrent),
+      ),
+    onAnswer: (
+      target: { readonly environmentId: EnvironmentId; readonly input: ReadFileInput },
+      _value: ProjectReadFileResult,
+      registry: AtomRegistry.AtomRegistry,
+    ): Effect.Effect<void> =>
       Effect.sync(() => {
         const atom = optimisticFileFamily(
           optimisticProjectFileKey({ environmentId: target.environmentId, ...target.input }),
@@ -116,12 +173,6 @@ export function createProjectEnvironmentAtoms<R, E>(
         if (overlay?.saved && overlay.confirmingQuery === readFile(target))
           registry.set(atom, null);
       }),
-    execute: (input) =>
-      fileMetadata.seedAfterRead(request(WS_METHODS.projectsReadFile, input), (result, isCurrent) =>
-        result.exists === false
-          ? Effect.void
-          : fileMetadata.rememberFile(input.cwd, result, isCurrent),
-      ),
   });
   const projectConcurrency = {
     mode: "serial" as const,

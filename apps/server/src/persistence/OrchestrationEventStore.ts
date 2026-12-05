@@ -716,41 +716,60 @@ const makeEventStore = Effect.gen(function* () {
     readonly afterSequence: number;
     readonly throughSequence: number;
     readonly skipUnknownEventTypes?: boolean;
+    readonly checkPruned?: boolean;
   }): Stream.Stream<ApplicationStoredEvent, OrchestrationEventStoreError> =>
-    Stream.paginate(input.afterSequence, (afterSequence) =>
-      readApplicationRows({
-        afterSequence,
-        throughSequence: input.throughSequence,
-        limit: READ_PAGE_SIZE,
-      }).pipe(
-        Effect.mapError(
-          toPersistenceSqlError("OrchestrationEventStore.readApplicationEvents:query"),
-        ),
-        Effect.map((rows) => {
-          const last = rows.at(-1);
-          return [
-            rows,
-            last === undefined ||
-            rows.length < READ_PAGE_SIZE ||
-            last.sequence >= input.throughSequence
-              ? Option.none()
-              : Option.some(last.sequence),
-          ] as const;
-        }),
-      ),
-    ).pipe(
-      // Query the next page on the reader while this one decodes.
-      Stream.bufferArray({ capacity: 1 }),
-      input.skipUnknownEventTypes === true ? Stream.filterEffect(keepKnownEventTypeRow) : identity,
-      Stream.mapEffect((row) =>
-        rowToApplicationStoredEvent(row).pipe(
-          Effect.mapError(
-            toPersistenceDecodeError("OrchestrationEventStore.readApplicationEvents:decode"),
+    input.afterSequence >= input.throughSequence
+      ? Stream.empty
+      : Stream.paginate(input.afterSequence, (afterSequence) =>
+          Effect.gen(function* () {
+            const rows = yield* readApplicationRows({
+              afterSequence,
+              throughSequence: input.throughSequence,
+              limit: READ_PAGE_SIZE,
+            }).pipe(
+              Effect.mapError(
+                toPersistenceSqlError("OrchestrationEventStore.readApplicationEvents:query"),
+              ),
+            );
+            // Pruning publishes its boundary before deleting rows, so checking after each page
+            // catches cleanup that raced the read before any incomplete page reaches the client.
+            if (input.checkPruned === true && afterSequence < input.throughSequence) {
+              const prunedThrough = yield* prunedThroughSequence;
+              if (afterSequence < prunedThrough) {
+                return yield* toPersistenceSqlError(
+                  "OrchestrationEventStore.readApplicationEvents:pruned",
+                )(
+                  new Error(
+                    `Application events pruned through sequence ${prunedThrough} while catching up from ${afterSequence}`,
+                  ),
+                );
+              }
+            }
+            const last = rows.at(-1);
+            return [
+              rows,
+              last === undefined ||
+              rows.length < READ_PAGE_SIZE ||
+              last.sequence >= input.throughSequence
+                ? Option.none()
+                : Option.some(last.sequence),
+            ] as const;
+          }),
+        ).pipe(
+          // Query the next page on the reader while this one decodes.
+          Stream.bufferArray({ capacity: 1 }),
+          input.skipUnknownEventTypes === true
+            ? Stream.filterEffect(keepKnownEventTypeRow)
+            : identity,
+          Stream.mapEffect((row) =>
+            rowToApplicationStoredEvent(row).pipe(
+              Effect.mapError(
+                toPersistenceDecodeError("OrchestrationEventStore.readApplicationEvents:decode"),
+              ),
+            ),
           ),
-        ),
-      ),
-      Stream.withSpan("OrchestrationEventStore.readApplicationEvents"),
-    );
+          Stream.withSpan("OrchestrationEventStore.readApplicationEvents"),
+        );
 
   const streamProjectedApplicationEvents: OrchestrationEventStore["Service"]["streamProjectedApplicationEvents"] =
     (input) =>
@@ -769,6 +788,7 @@ const makeEventStore = Effect.gen(function* () {
           catchUpApplicationEvents({
             afterSequence: input?.afterSequence ?? 0,
             throughSequence,
+            checkPruned: true,
           }),
       }).pipe(
         Stream.catchTag("LiveStreamBufferError", (cause) =>

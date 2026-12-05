@@ -3,6 +3,7 @@ import type { M } from "gt-i18n";
 import {
   isOrchestrationV2WorkActive,
   ORCHESTRATION_V2_WS_METHODS,
+  OrchestrationV2GetThreadProjectionError,
   type EnvironmentId as EnvironmentIdType,
   type OrchestrationV2ThreadDetailSnapshot,
   type OrchestrationV2ThreadHistoryPage,
@@ -23,6 +24,7 @@ import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
+import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
@@ -75,6 +77,7 @@ import {
 } from "./threadState.ts";
 
 const THREAD_SUBSCRIPTION_RETRY_DELAY = "250 millis";
+const isGetThreadProjectionError = Schema.is(OrchestrationV2GetThreadProjectionError);
 
 function statusWithoutLiveData(
   data: Option.Option<OrchestrationV2ThreadProjection>,
@@ -517,7 +520,22 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
 
   // A 404 can arrive before the thread exists, so a miss asks HTTP again while mounted.
   let httpMisses = 0;
+  let recheckingConfirmedDeletion = false;
+  let allowSocketRecheck = false;
+  let reloadQueuedForAttempt = false;
+  let lastSession: unknown;
+  const isConfirmedDeletedFailure = (cause: Cause.Cause<unknown>): boolean =>
+    Cause.hasFails(cause) &&
+    cause.reasons.some(
+      (reason) =>
+        reason._tag === "Fail" &&
+        isGetThreadProjectionError(reason.error) &&
+        reason.error.confirmedDeleted === true &&
+        reason.error.threadId === threadId,
+    );
   const setDeleted = Effect.fn("EnvironmentThreadState.setDeleted")(function* () {
+    recheckingConfirmedDeletion = false;
+    allowSocketRecheck = false;
     yield* Ref.set(awaitingCompletion, false);
     yield* SubscriptionRef.set(state, {
       data: Option.none(),
@@ -572,6 +590,25 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       );
     }
     if (sequence === appliedSequence) return;
+    const currentBefore = yield* SubscriptionRef.get(state);
+    if (currentBefore.status === "deleted") {
+      // A reimported thread reuses this id while the subscription is open. Queue one fresh
+      // snapshot reload without advancing the cursor past ignored creation/follow-up events.
+      const recreated = fresh.some(
+        (item) => item.event.type === "thread.created" && item.event.threadId === threadId,
+      );
+      if (recreated) {
+        if ((resumeCache === undefined || resumeCache.owner === owner) && !reloadQueuedForAttempt) {
+          reloadQueuedForAttempt = true;
+          httpMisses = 0;
+          recheckingConfirmedDeletion = true;
+          allowSocketRecheck = true;
+          yield* Queue.offer(resubscribes, undefined);
+        }
+        return;
+      }
+      if (reloadQueuedForAttempt) return;
+    }
     yield* SubscriptionRef.set(lastSequence, sequence);
     if (fresh.length === 0) return;
 
@@ -700,6 +737,9 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     }
 
     if (item.kind === "snapshot") {
+      recheckingConfirmedDeletion = false;
+      allowSocketRecheck = false;
+      httpMisses = 0;
       yield* Ref.set(forceSnapshot, false);
       yield* SubscriptionRef.set(lastSequence, item.snapshotSequence);
       const hasProgressiveHistory =
@@ -728,6 +768,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     Effect.sync(() => {
       attempt = undefined;
       catchUp = [];
+      reloadQueuedForAttempt = false;
     }),
   );
   // Keep this per-batch streaming path untraced for the same reason as applyEventsLocked.
@@ -1081,7 +1122,15 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
   const foregroundResubscriptions = Option.match(wakeups, {
     onNone: () => Stream.never,
     onSome: (service) =>
-      service.changes.pipe(Stream.filter(ConnectionWakeups.shouldResubscribeAfterWakeup)),
+      service.changes.pipe(
+        Stream.filter(ConnectionWakeups.shouldResubscribeAfterWakeup),
+        Stream.tap(() =>
+          Effect.sync(() => {
+            recheckingConfirmedDeletion = false;
+            allowSocketRecheck = true;
+          }),
+        ),
+      ),
   });
 
   // Only the first subscription after a warm live resume keeps the retained
@@ -1135,6 +1184,11 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       ORCHESTRATION_V2_WS_METHODS.subscribeThread,
       Effect.fn("EnvironmentThreadState.makeSubscribeInput")(function* (session) {
         yield* startAttempt;
+        if (lastSession !== undefined && session !== lastSession) {
+          recheckingConfirmedDeletion = false;
+          allowSocketRecheck = true;
+        }
+        lastSession = session;
         let current = yield* SubscriptionRef.get(state);
         // Imports can restore a deleted thread under its id. Check once per attempt
         // for an event-confirmed deletion, distinct from a cold open that got a 404.
@@ -1175,6 +1229,8 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
           switch (httpResult._tag) {
             case "present": {
               httpMisses = 0;
+              recheckingConfirmedDeletion = false;
+              allowSocketRecheck = false;
               if (canLoadHistory && httpResult.history !== undefined) {
                 yield* Ref.set(acceptsBoundedSocketSnapshots, true);
               }
@@ -1196,7 +1252,11 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
               break;
             }
             case "missing": {
-              if (recheckDeletion) return yield* Effect.never;
+              if (recheckDeletion) {
+                recheckingConfirmedDeletion = false;
+                allowSocketRecheck = false;
+                return yield* Effect.never;
+              }
               if (current.status !== "deleted") yield* setDeleted();
               // A 404 also means "not created yet". Only a delete event may outlive this mount.
               if (resumeCache?.owner === owner) resumeCache.snapshot = undefined;
@@ -1207,7 +1267,10 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
               return yield* Effect.never;
             }
             case "unavailable": {
-              if (recheckDeletion) return yield* Effect.never;
+              if (recheckDeletion) {
+                if (!allowSocketRecheck) return yield* Effect.never;
+                allowSocketRecheck = false;
+              }
               break;
             }
           }
@@ -1254,6 +1317,49 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
           yield* Queue.offer(resubscribes, undefined);
         }),
         onExpectedFailure: Effect.fn("EnvironmentThreadState.onExpectedFailure")(function* (cause) {
+          if (isConfirmedDeletedFailure(cause)) {
+            const failedAttempt = attempt;
+            yield* applyLock.withPermits(1)(
+              Effect.gen(function* () {
+                if (
+                  failedAttempt === undefined ||
+                  attempt !== failedAttempt ||
+                  (resumeCache !== undefined && resumeCache.owner !== owner)
+                ) {
+                  return;
+                }
+                yield* Ref.set(awaitingCompletion, false);
+                const nextState: EnvironmentThreadState = {
+                  data: Option.none(),
+                  status: "deleted",
+                  error: Option.none(),
+                  history: EMPTY_THREAD_HISTORY_META,
+                  sequence: yield* SubscriptionRef.get(lastSequence),
+                };
+                yield* SubscriptionRef.set(state, nextState);
+                committed = {
+                  state: nextState,
+                  sequence: nextState.sequence,
+                  acceptsBoundedSnapshots: yield* Ref.get(acceptsBoundedSocketSnapshots),
+                  persisted: false,
+                };
+                if (resumeCache?.owner === owner) resumeCache.snapshot = undefined;
+                // Keep shared disk state and skip the empty request announcement so a concurrent
+                // restore and any unsent question answer in another tab stay intact.
+                yield* cache.invalidateThreadWrites?.(environmentId, threadId) ?? Effect.void;
+                if (!recheckingConfirmedDeletion) {
+                  recheckingConfirmedDeletion = true;
+                  allowSocketRecheck = true;
+                  httpMisses = 0;
+                  yield* Queue.offer(resubscribes, undefined);
+                } else {
+                  recheckingConfirmedDeletion = false;
+                  allowSocketRecheck = false;
+                }
+              }),
+            );
+            return yield* Effect.never;
+          }
           const retryOverHttp = !isAuthorizationFailure(cause) && (yield* failedSocketOnlyOpen);
           if (!retryOverHttp) yield* setStreamError(formatThreadError(cause));
         }),

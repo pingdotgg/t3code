@@ -1028,22 +1028,37 @@ const layerBase: Layer.Layer<
       readonly throughSequence: number;
       readonly threadId?: ThreadId;
       readonly eventType?: OrchestrationV2DomainEvent["type"];
+      readonly checkPruned?: boolean;
     }): Stream.Stream<OrchestrationV2StoredEvent, unknown> => {
       const pageSize = 256;
       const loop = (afterSequence: number): Stream.Stream<OrchestrationV2StoredEvent, unknown> =>
-        Stream.unwrap(
-          eventStore
-            .read({
-              afterSequence,
-              throughSequence: input.throughSequence,
-              ...(input.threadId === undefined ? {} : { threadId: input.threadId }),
-              ...(input.eventType === undefined ? {} : { eventType: input.eventType }),
-              limit: pageSize,
-            })
-            .pipe(
-              Stream.runCollect,
-              Effect.map((chunk) => Array.from(chunk)),
-              Effect.map((events) => {
+        afterSequence >= input.throughSequence
+          ? Stream.empty
+          : Stream.unwrap(
+              Effect.gen(function* () {
+                const events = Array.from(
+                  yield* eventStore
+                    .read({
+                      afterSequence,
+                      throughSequence: input.throughSequence,
+                      ...(input.threadId === undefined ? {} : { threadId: input.threadId }),
+                      ...(input.eventType === undefined ? {} : { eventType: input.eventType }),
+                      limit: pageSize,
+                    })
+                    .pipe(Stream.runCollect),
+                );
+                if (input.checkPruned === true && afterSequence < input.throughSequence) {
+                  const prunedThrough = yield* eventStore.prunedThroughSequence;
+                  if (afterSequence < prunedThrough) {
+                    return yield* new EventStore.EventStoreReadEventsError({
+                      afterSequence,
+                      ...(input.threadId === undefined ? {} : { threadId: input.threadId }),
+                      cause: new Error(
+                        `Agent events pruned through sequence ${prunedThrough} while catching up from ${afterSequence}`,
+                      ),
+                    });
+                  }
+                }
                 if (events.length === 0) {
                   return Stream.empty;
                 }
@@ -1053,8 +1068,7 @@ const layerBase: Layer.Layer<
                   ? current
                   : Stream.concat(current, loop(last));
               }),
-            ),
-        );
+            );
       return loop(input.afterSequence);
     };
 
@@ -1069,6 +1083,9 @@ const layerBase: Layer.Layer<
           throughSequence,
           ...(input?.threadId === undefined ? {} : { threadId: input.threadId }),
           ...(input?.eventType === undefined ? {} : { eventType: input.eventType }),
+          ...(input?.bounded === true && input?.throughSequence === undefined
+            ? { checkPruned: true }
+            : {}),
         }).pipe(Stream.filter(matches));
       if (input?.throughSequence !== undefined) {
         const replayed = replay(input.throughSequence);
@@ -1092,7 +1109,9 @@ const layerBase: Layer.Layer<
           if (input?.bounded === true) {
             return replayAndBufferProjectedLiveEvents({
               subscribe: PubSub.subscribe(pubsub),
-              latestSequence: eventStore.latestSequence(),
+              latestSequence: eventStore.latestSequence(
+                input.threadId === undefined ? undefined : { threadId: input.threadId },
+              ),
               afterSequence,
               filter: matches,
               replay,

@@ -407,6 +407,59 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
         expect("contents" in error).toBe(false);
       }),
     );
+
+    it("returns revision digests and short unchanged replies only for opted-in complete reads >= 4 KiB", () => {
+      const large = {
+        relativePath: "large.ts",
+        contents: "a".repeat(4096),
+        byteLength: 4096,
+        truncated: false,
+      };
+      // Unopted clients receive the exact legacy shape without a revision field.
+      expect(WorkspaceFileSystem.toProjectReadFileWireResult(large, undefined)).toEqual(large);
+      // Small, truncated, or missing files never emit revisions.
+      expect(
+        WorkspaceFileSystem.toProjectReadFileWireResult(
+          { ...large, contents: "small", byteLength: 5 },
+          null,
+        ),
+      ).not.toHaveProperty("revision");
+      expect(
+        WorkspaceFileSystem.toProjectReadFileWireResult({ ...large, truncated: true }, null),
+      ).not.toHaveProperty("revision");
+      expect(
+        WorkspaceFileSystem.toProjectReadFileWireResult(
+          { ...large, contents: "", byteLength: 0, exists: false },
+          null,
+        ),
+      ).not.toHaveProperty("revision");
+
+      const first = WorkspaceFileSystem.toProjectReadFileWireResult(large, null);
+      expect("unchanged" in first).toBe(false);
+      const revision = "revision" in first ? first.revision : undefined;
+      expect(typeof revision).toBe("string");
+
+      // Matching digest returns only the short unchanged reply.
+      expect(WorkspaceFileSystem.toProjectReadFileWireResult(large, revision)).toEqual({
+        unchanged: true,
+        revision,
+      });
+
+      // Same-size content edit or metadata change returns the full file with a new revision.
+      const edited = WorkspaceFileSystem.toProjectReadFileWireResult(
+        { ...large, contents: `b${"a".repeat(4095)}` },
+        revision,
+      );
+      expect("unchanged" in edited).toBe(false);
+      expect("revision" in edited && edited.revision).not.toBe(revision);
+
+      const flippedReadOnly = WorkspaceFileSystem.toProjectReadFileWireResult(
+        { ...large, readOnly: true },
+        revision,
+      );
+      expect("unchanged" in flippedReadOnly).toBe(false);
+      expect("revision" in flippedReadOnly && flippedReadOnly.revision).not.toBe(revision);
+    });
   });
 
   describe("writeFile", () => {

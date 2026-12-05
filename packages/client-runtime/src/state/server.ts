@@ -516,6 +516,7 @@ export interface ServerConfigSubscriptionOptions {
   readonly providerCatalogsOnDemand?: boolean;
   readonly providerCatalogDigests?: boolean;
   readonly providerStatusDeltas?: boolean;
+  readonly providerStatusDeltasWithCheckTimes?: boolean;
   readonly modelCapabilityProfiles?: boolean;
 }
 
@@ -716,6 +717,9 @@ export const makeEnvironmentServerConfigState = Effect.fn("EnvironmentServerConf
       ...(subscription.providerCatalogsOnDemand === true ? { providerCatalogsOnDemand: true } : {}),
       ...(subscription.providerCatalogDigests === true ? { providerCatalogDigests: true } : {}),
       ...(subscription.providerStatusDeltas === true ? { providerStatusDeltas: true } : {}),
+      ...(subscription.providerStatusDeltasWithCheckTimes === true
+        ? { providerStatusDeltasWithCheckTimes: true }
+        : {}),
       ...(subscription.modelCapabilityProfiles === true ? { modelCapabilityProfiles: true } : {}),
     }).pipe(
       Stream.map((event): Update => (current) => {
@@ -1049,6 +1053,7 @@ export function createServerEnvironmentAtoms<R, E>(
     readonly providerCatalogsOnDemand?: boolean;
     readonly providerCatalogDigests?: boolean;
     readonly providerStatusDeltas?: boolean;
+    readonly providerStatusDeltasWithCheckTimes?: boolean;
     readonly modelCapabilityProfiles?: boolean;
     /** Machine refresh replies carry no providers; the config stream already delivers them. */
     readonly omitRefreshedProviders?: boolean;
@@ -1083,6 +1088,9 @@ export function createServerEnvironmentAtoms<R, E>(
               : {}),
             ...(options.providerCatalogDigests === true ? { providerCatalogDigests: true } : {}),
             ...(options.providerStatusDeltas === true ? { providerStatusDeltas: true } : {}),
+            ...(options.providerStatusDeltasWithCheckTimes === true
+              ? { providerStatusDeltasWithCheckTimes: true }
+              : {}),
             ...(options.modelCapabilityProfiles === true ? { modelCapabilityProfiles: true } : {}),
           },
           // Scoped to the stream, which restarts with every new session.

@@ -210,6 +210,12 @@ export const layer = Layer.sync(Persistence.EnvironmentCacheStore, () => {
       threadWriteOrder.removeThread(environmentId, threadId);
       return remove(paths.thread(environmentId, threadId), "remove-thread");
     }),
+    invalidateThreadWrites: Effect.fn("NitroCache.invalidateThreadWrites")(
+      (environmentId, threadId) =>
+        Effect.sync(() => {
+          threadWriteOrder.removeThread(environmentId, threadId);
+        }),
+    ),
     loadServerConfig: Effect.fn("NitroCache.loadServerConfig")((environmentId) =>
       loadRecord({
         path: paths.serverConfig(environmentId),

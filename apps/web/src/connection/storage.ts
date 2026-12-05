@@ -1104,6 +1104,13 @@ export const layer = Layer.effectContext(
           ).pipe(Effect.mapError((cause) => persistenceError("remove-thread", cause)));
         },
       ),
+      invalidateThreadWrites: Effect.fn("Persistence.EnvironmentCacheStore.invalidateThreadWrites")(
+        function (environmentId, threadId) {
+          return Effect.sync(() => {
+            threadWriteOrder.removeThread(environmentId, threadId);
+          });
+        },
+      ),
       clear: Effect.fn("Persistence.EnvironmentCacheStore.clear")(function (environmentId) {
         threadWriteOrder.clearEnvironment(environmentId);
         return Effect.all(

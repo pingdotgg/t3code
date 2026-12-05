@@ -476,12 +476,17 @@ export class ProjectListEntriesError extends Schema.TaggedError<ProjectListEntri
   }
 }
 
+export const ProjectReadFileRevision = Schema.NonEmptyString;
+export type ProjectReadFileRevision = typeof ProjectReadFileRevision.Type;
+
 export const ProjectReadFileInput = Schema.Struct({
   cwd: TrimmedNonEmptyString,
   // Workspace-relative or absolute host path; only workspace-relative paths are writable.
   relativePath: Schema.NonEmptyString.check(Schema.isMaxLength(PROJECT_FILE_PATH_MAX_LENGTH)),
   // Optional files can be absent without failing the read.
   allowMissing: Schema.optional(Schema.Boolean),
+  // Opt-in revision hint: null requests a first digest, a string requests an unchanged short reply.
+  ifRevision: Schema.optional(Schema.NullOr(ProjectReadFileRevision)),
 });
 export type ProjectReadFileInput = typeof ProjectReadFileInput.Type;
 
@@ -496,6 +501,18 @@ export const ProjectReadFileResult = Schema.Struct({
   readOnly: Schema.optional(Schema.Boolean),
 });
 export type ProjectReadFileResult = typeof ProjectReadFileResult.Type;
+
+export const ProjectReadFileWireResult = Schema.Union([
+  Schema.Struct({
+    unchanged: Schema.Literal(true),
+    revision: ProjectReadFileRevision,
+  }),
+  Schema.Struct({
+    ...ProjectReadFileResult.fields,
+    revision: Schema.optional(ProjectReadFileRevision),
+  }),
+]);
+export type ProjectReadFileWireResult = typeof ProjectReadFileWireResult.Type;
 
 export const ProjectFileFailure = Schema.Literals([
   "workspace_path_outside_root",
