@@ -1095,6 +1095,12 @@ describe("PullRequestSyncReactor", () => {
       linked: [124],
     },
     {
+      name: "an escaped < before a heredoc keeps its create as data",
+      input: 'printf "%s\\n" "$PR_URL" \\<<<EOF\ngh pr create --fill\nEOF',
+      output: "https://github.com/owner/repository/pull/124\n<",
+      linked: [],
+    },
+    {
       name: "a read with no create",
       input: "gh pr view 124 --json url --jq .url",
       output: "https://github.com/owner/repository/pull/124",
