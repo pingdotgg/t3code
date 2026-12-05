@@ -648,6 +648,20 @@ private func topViewController() -> UIViewController? {
   return top
 }
 
+/// The sheet's bars stay horizontal on the iPhone Duo, like `HybridModalScreen`'s sheets: with the
+/// system's vertical rail the close and search buttons leave the sheet for the rail's column and
+/// the content is inset beside it. The window follows while the sheet is up, because the
+/// renderer's root controller defers to what it presents.
+private final class SheetNavigationController: UINavigationController {
+  #if canImport(UIKit, _version: 9127.0.85)
+  @available(iOS 27.1, *)
+  override var preferredVerticalBarBehavior: UIVerticalBarBehavior { .disabled }
+
+  @available(iOS 27.1, *)
+  override var childForPreferredVerticalBarBehavior: UIViewController? { nil }
+  #endif
+}
+
 /// A page sheet around a Nitro view controller: system close button and search field in the
 /// navigation bar (iOS 26 moves them into its toolbars), medium and large detents.
 @MainActor
@@ -669,7 +683,7 @@ private final class SheetController: NSObject, UISearchResultsUpdating,
     self.root = root
     // A controller can sit in one navigation stack at a time; reopening reuses the content.
     root.navigationController?.setViewControllers([], animated: false)
-    navigation = UINavigationController(rootViewController: root)
+    navigation = SheetNavigationController(rootViewController: root)
     self.onSearchTextChanged = onSearchTextChanged
     self.onDismiss = onDismiss
     hasIndependentLists = !searchPlaceholder.isEmpty
@@ -681,12 +695,19 @@ private final class SheetController: NSObject, UISearchResultsUpdating,
     if searchPlaceholder.isEmpty {
       root.navigationItem.searchController = nil
     } else {
+      let foldedDuo = ComposeTab.currentPosture() == "duo-folded"
       search.searchResultsUpdater = self
       search.obscuresBackgroundDuringPresentation = false
       search.searchBar.placeholder = searchPlaceholder
       SearchFieldTint.track(search.searchBar)
       root.navigationItem.searchController = search
       root.navigationItem.hidesSearchBarWhenScrolling = false
+      // The folded iPhone Duo's sheet is as wide as a phone's but shorter, so the field goes
+      // under the title instead of into a bottom toolbar over the options. It stays there while
+      // searching: in the title's row its cancel button would reach the corner the rail's clock
+      // floats over.
+      root.navigationItem.preferredSearchBarPlacement = foldedDuo ? .stacked : .automatic
+      search.hidesNavigationBarDuringPresentation = !foldedDuo
     }
     navigation.modalPresentationStyle = .pageSheet
     if let sheet = navigation.sheetPresentationController {
