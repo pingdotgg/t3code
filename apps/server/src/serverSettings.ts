@@ -506,12 +506,15 @@ const isJsonObject = (value: unknown): value is Record<string, unknown> =>
 
 /**
  * L3's value for each field its schema knows, the stored value for each it does not, through
- * every plain struct. A known field L3 omits stays omitted, keeping only its unknown fields.
+ * every plain struct. A struct L3 omits stays omitted, keeping only its unknown fields; one with
+ * required fields is then written whole from `effective`, or it would no longer decode.
+ * shortcut: records, arrays and unions keep no unknown nested fields; extend if upstream adds some.
  */
 function keepUnknownFields(
   own: unknown,
   stored: unknown,
   fields: ReadonlyArray<SchemaAST.PropertySignature>,
+  effective: unknown,
 ): unknown {
   if (!isJsonObject(stored) || (own !== undefined && !isJsonObject(own))) return own;
   const known = new Map(fields.map((field) => [field.name, field.type]));
@@ -523,17 +526,34 @@ function keepUnknownFields(
     if (typeof key !== "string" || !SchemaAST.isObjects(type) || type.indexSignatures.length > 0) {
       continue;
     }
-    const value = keepUnknownFields(own?.[key], stored[key], type.propertySignatures);
+    const value = keepUnknownFields(
+      own?.[key],
+      stored[key],
+      type.propertySignatures,
+      isJsonObject(effective) ? effective[key] : undefined,
+    );
     if (value === undefined) delete merged[key];
     else merged[key] = value;
   }
-  return own === undefined && Object.keys(merged).length === 0 ? undefined : merged;
+  if (own !== undefined) return merged;
+  if (Object.keys(merged).length === 0) return undefined;
+  return isJsonObject(effective) && requiresStoredFields(fields)
+    ? keepUnknownFields(effective, stored, fields, effective)
+    : merged;
 }
 
+/** Whether a stored struct with these fields needs a key to decode. */
+const requiresStoredFields = (fields: ReadonlyArray<SchemaAST.PropertySignature>) =>
+  fields.some((field) => !SchemaAST.isOptional(SchemaAST.toEncoded(field.type)));
+
 /** In place the upstream app shares this file, so fields only it knows survive L3's writes. */
-const keepUpstreamSettingsKeys = (json: string, stored: unknown) =>
+const keepUpstreamSettingsKeys = (json: string, stored: unknown, effectiveJson: string) =>
   isJsonObject(stored)
-    ? JSON.stringify(keepUnknownFields(JSON.parse(json), stored, OWN_SETTINGS_FIELDS), null, 2)
+    ? JSON.stringify(
+        keepUnknownFields(JSON.parse(json), stored, OWN_SETTINGS_FIELDS, JSON.parse(effectiveJson)),
+        null,
+        2,
+      )
     : json;
 
 /**
@@ -1005,7 +1025,11 @@ const make = Effect.gen(function* () {
 
       const contents =
         dataMode === IN_PLACE_MODE
-          ? keepUpstreamSettingsKeys(sparseSettingsJson, yield* readStoredSettings)
+          ? keepUpstreamSettingsKeys(
+              sparseSettingsJson,
+              yield* readStoredSettings,
+              yield* encodeServerSettingsJson(settings),
+            )
           : sparseSettingsJson;
 
       return yield* writeFileStringAtomically({
