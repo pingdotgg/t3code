@@ -402,7 +402,7 @@ export interface PullRequestProviderApi {
   readonly getViewer: (input: {
     readonly cwd: string;
     readonly host?: string;
-  }) => Effect.Effect<string, PullRequestProviderError>;
+  }) => Effect.Effect<string | null, PullRequestProviderError>;
 
   readonly listChangeRequests: (
     input: ProviderRepositoryRef & {

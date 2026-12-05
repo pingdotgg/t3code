@@ -345,6 +345,7 @@ export class BitbucketApi extends Context.Service<
   BitbucketApi,
   {
     readonly probeAuth: Effect.Effect<SourceControlProviderAuth, never>;
+    readonly hasAccessToken: Effect.Effect<boolean, SettingsSecretUnresolvedError>;
 
     readonly request: (input: {
       readonly method: "GET" | "POST" | "PUT" | "DELETE";
@@ -1046,6 +1047,9 @@ export const make = Effect.gen(function* () {
 
   return BitbucketApi.of({
     request,
+    hasAccessToken: currentCredential.pipe(
+      Effect.map((credential) => credential?.kind === "access-token"),
+    ),
     // Bitbucket answers anonymous /user with 401, so without a credential there is nothing to ask.
     probeAuth: currentCredential.pipe(
       Effect.flatMap((credential) =>

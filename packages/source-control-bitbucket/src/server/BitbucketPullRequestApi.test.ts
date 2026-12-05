@@ -6,12 +6,14 @@ import * as BitbucketApi from "./BitbucketApi.ts";
 import * as BitbucketPullRequestApi from "./BitbucketPullRequestApi.ts";
 
 const mockedRequest = vi.fn<BitbucketApi.BitbucketApi["Service"]["request"]>();
+const hasAccessToken = vi.fn(() => true);
 
 const layer = it.layer(
   BitbucketPullRequestApi.layer.pipe(
     Layer.provide(
       Layer.mock(BitbucketApi.BitbucketApi)({
         request: mockedRequest,
+        hasAccessToken: Effect.sync(() => hasAccessToken()),
       }),
     ),
   ),
@@ -75,9 +77,47 @@ function filterOfCall(index: number): string | null {
 
 afterEach(() => {
   mockedRequest.mockReset();
+  hasAccessToken.mockReset().mockReturnValue(true);
 });
 
 layer("BitbucketPullRequestApi.layer", (it) => {
+  it.effect("allows a listing to proceed when Bitbucket denies the account lookup", () =>
+    Effect.gen(function* () {
+      mockedRequest.mockReturnValueOnce(
+        Effect.fail(
+          new BitbucketApi.BitbucketResponseError({
+            operation: "request",
+            status: 403,
+            responseBodyLength: 0,
+          }),
+        ),
+      );
+      const api = yield* BitbucketPullRequestApi.BitbucketPullRequestApi;
+      assert.isNull(yield* api.getViewer());
+      hasAccessToken.mockReturnValue(false);
+      mockedRequest.mockReturnValueOnce(
+        Effect.fail(
+          new BitbucketApi.BitbucketResponseError({
+            operation: "request",
+            status: 403,
+            responseBodyLength: 0,
+          }),
+        ),
+      );
+      assert.strictEqual((yield* api.getViewer().pipe(Effect.flip))._tag, "BitbucketResponseError");
+      hasAccessToken.mockReturnValue(true);
+      mockedRequest.mockReturnValueOnce(
+        Effect.fail(
+          new BitbucketApi.BitbucketResponseError({
+            operation: "request",
+            status: 401,
+            responseBodyLength: 0,
+          }),
+        ),
+      );
+      assert.strictEqual((yield* api.getViewer().pipe(Effect.flip))._tag, "BitbucketResponseError");
+    }),
+  );
   it.effect("follows the cursor Bitbucket sends rather than counting offsets", () =>
     Effect.gen(function* () {
       const next = "https://api.bitbucket.org/2.0/repositories/acme/web/pullrequests?page=2";

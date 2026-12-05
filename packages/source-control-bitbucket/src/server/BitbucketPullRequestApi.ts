@@ -145,7 +145,7 @@ export interface BitbucketPullRequestBatch {
 export class BitbucketPullRequestApi extends Context.Service<
   BitbucketPullRequestApi,
   {
-    readonly getViewer: () => Effect.Effect<string, BitbucketPullRequestApiError>;
+    readonly getViewer: () => Effect.Effect<string | null, BitbucketPullRequestApiError>;
 
     readonly listPullRequests: (input: {
       readonly repository: string;
@@ -584,7 +584,18 @@ export const make = Effect.gen(function* () {
 
   return BitbucketPullRequestApi.of({
     getViewer: Effect.fn("BitbucketPullRequestApi.getViewer")(function () {
-      return viewer;
+      return viewer.pipe(
+        Effect.catchTags({
+          BitbucketResponseError: (error) =>
+            error.status !== 403
+              ? Effect.fail(error)
+              : bitbucket.hasAccessToken.pipe(
+                  Effect.flatMap((hasAccessToken) =>
+                    hasAccessToken ? Effect.succeed(null) : Effect.fail(error),
+                  ),
+                ),
+        }),
+      );
     }),
 
     listPullRequests: Effect.fn("BitbucketPullRequestApi.listPullRequests")(function (input) {

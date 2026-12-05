@@ -1208,6 +1208,55 @@ it.effect("retains an unavailable host's summary when it is the only queried hos
   }),
 );
 
+it.effect("lists a repository without an account identity while refusing identity filters", () =>
+  Effect.gen(function* () {
+    let reads = 0;
+    const service = yield* makeService({
+      projects: [
+        project({
+          id: "p1",
+          title: "Widget",
+          workspaceRoot: "/widget",
+          repository: "acme/widget",
+          provider: "bitbucket",
+          host: "bitbucket.org",
+        }),
+      ],
+      providers: [
+        fakePullRequestProvider(SourceControlProviderKind.make("bitbucket"), {
+          getViewer: () => Effect.succeed(null),
+          listChangeRequests: () =>
+            Effect.sync(() => {
+              reads++;
+              return {
+                items: [changeRequest(1, "2026-07-02T00:00:00Z")],
+                truncated: false,
+                continues: false,
+              };
+            }),
+        }),
+      ],
+    });
+    const result = yield* service.list({ state: "open" });
+    assert.strictEqual(result.entries.length, 1);
+    assert.deepStrictEqual(result.viewers, {});
+    assert.isTrue(result.providers[0]!.configured);
+    for (const input of [
+      { involvement: "authored" as const },
+      { involvement: "reviewing" as const },
+      { filters: { author: "@me" } },
+    ]) {
+      const filtered = yield* service.list({ state: "open", ...input });
+      assert.isEmpty(filtered.entries);
+      assert.isNotEmpty(filtered.errors);
+    }
+    assert.strictEqual(reads, 1);
+    const namedAuthor = yield* service.list({ state: "open", filters: { author: "octocat" } });
+    assert.strictEqual(namedAuthor.entries.length, 1);
+    assert.strictEqual(reads, 2);
+  }),
+);
+
 it.effect("retains a Bitbucket host summary when the provider rejects saved credentials", () =>
   Effect.gen(function* () {
     const provider = fakePullRequestProvider(SourceControlProviderKind.make("bitbucket"), {
