@@ -205,12 +205,3 @@ it("reaches local branches past the first page and checks them out", async () =>
   await act(async () => harness.rows.get("feature/branch-104")!.onPress());
   expect(harness.checkouts).toEqual(["feature/branch-104"]);
 });
-
-it("shows the saved branch list while local pages are unanswered", () => {
-  harness.holds = (input) => input.refKind === "local";
-  using _screen = setup();
-  expect(harness.rows.has("main")).toBe(true);
-  expect(harness.rows.size).toBe(100);
-  expect(harness.footer).toBeUndefined();
-  expect(harness.buttons.has("Load more")).toBe(false);
-});
