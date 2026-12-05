@@ -46,14 +46,16 @@ const environmentSupportsPush = Effect.gen(function* () {
   );
 });
 
+/** Whether the environment acknowledged; one without push support is asked again next sync. */
 const tellEnvironment = Effect.fn("pushRegistration.tellEnvironment")(function* (
   deviceId: string,
   pushToken: string | null,
 ) {
-  if (!(yield* environmentSupportsPush)) return;
+  if (!(yield* environmentSupportsPush)) return false;
   yield* pushToken === null
     ? request(WS_METHODS.mobilePushUnregister, { deviceId })
     : request(WS_METHODS.mobilePushRegister, { deviceId, pushToken });
+  return true;
 });
 
 export const layer = Layer.effectDiscard(
@@ -86,7 +88,10 @@ export const layer = Layer.effectDiscard(
           const told = yield* registry
             .run(environmentId, tellEnvironment(deviceId.value, pushToken))
             .pipe(Effect.timeout(REQUEST_TIMEOUT), Effect.exit);
-          if (Exit.isSuccess(told)) syncedTokens.set(environmentId, { entry, pushToken });
+          // The capability is read from the connection, so a server upgraded since is asked again.
+          if (Exit.isSuccess(told) && told.value) {
+            syncedTokens.set(environmentId, { entry, pushToken });
+          }
         }),
         { concurrency: "unbounded", discard: true },
       );

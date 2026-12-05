@@ -165,6 +165,25 @@ describe("push registration", () => {
     }),
   );
 
+  it.effect("registers with a server that gains push support after an upgrade", () =>
+    Effect.gen(function* () {
+      const environment = EnvironmentId.make("upgraded");
+      let capable = false;
+      yield* buildRegistration([[environment, { enabled: true }]], {
+        capable: () => capable,
+        online: () => true,
+      });
+      expect(sent).toEqual([]);
+
+      // The upgraded server reconnects and now advertises push; the token itself is unchanged.
+      capable = true;
+      yield* TestClock.adjust("61 seconds");
+      expect(sent).toEqual([registered]);
+      yield* TestClock.adjust("61 seconds");
+      expect(sent).toEqual([registered]);
+    }),
+  );
+
   it.effect("asks Expo again on return to the app and tells environments only of a change", () =>
     Effect.gen(function* () {
       const environment = EnvironmentId.make("capable");
