@@ -18,13 +18,13 @@ it("looks for a favicon at the server's own address, then its registrable domain
   ]);
 });
 
-it("follows a redirect only to HTTPS or the same origin", () => {
+it("follows a redirect only within the same origin", () => {
   const local = new URL("http://127.0.0.1:3000/favicon.ico");
   assert.isTrue(redirectAllowed(local, new URL("http://127.0.0.1:3000/static/icon.png")));
-  assert.isTrue(redirectAllowed(local, new URL("https://cdn.example.com/icon.png")));
   assert.isFalse(redirectAllowed(local, new URL("http://127.0.0.1:8080/admin")));
   const remote = new URL("https://mcp.example.com/favicon.ico");
+  assert.isTrue(redirectAllowed(remote, new URL("https://mcp.example.com/static/icon.png")));
+  // Another site's name could resolve to a private address.
+  assert.isFalse(redirectAllowed(remote, new URL("https://cdn.example.net/icon.png")));
   assert.isFalse(redirectAllowed(remote, new URL("https://127.0.0.1/admin")));
-  assert.isFalse(redirectAllowed(remote, new URL("https://localhost/admin")));
-  assert.isFalse(redirectAllowed(remote, new URL("https://[::1]/admin")));
 });
