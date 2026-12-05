@@ -460,6 +460,65 @@ const make = Effect.gen(function* () {
         },
         Effect.orElseSucceed(() => false),
       );
+      // Complete clones inside one of the worktree's ignored folders (SwiftPM checkouts,
+      // vendored dependencies) are regenerable; only work of their own keeps the worktree.
+      const isIgnoredPath = (target: string) => {
+        const relative = path.relative(root, target);
+        if (relative === "" || relative.startsWith("..") || path.isAbsolute(relative))
+          return Effect.succeed(false);
+        return git
+          .execute({
+            operation: "StorageCleanup.ignoredPath",
+            cwd: root,
+            args: ["check-ignore", "-q", "--no-index", "--", relative.split(path.sep).join("/")],
+            allowNonZeroExit: true,
+            maxOutputBytes: 1024,
+          })
+          .pipe(
+            Effect.map((result) => result.exitCode === 0),
+            Effect.orElseSucceed(() => false),
+          );
+      };
+      // A clone with no local changes and no commits outside its remotes can be cloned again.
+      const nestedRepositoryHoldsNoWork = Effect.fn("storageCleanup.nestedRepositoryHoldsNoWork")(
+        function* (target: string) {
+          if (inspectRepositories !== true) return false;
+          if (!(yield* isIgnoredPath(target))) return false;
+          const status = yield* git.execute({
+            operation: "StorageCleanup.nestedRepositoryStatus",
+            cwd: target,
+            args: [
+              "status",
+              "--porcelain=v1",
+              "-z",
+              "--untracked-files=all",
+              "--ignore-submodules=none",
+            ],
+            allowNonZeroExit: true,
+            maxOutputBytes: 64 * 1024,
+          });
+          if (status.exitCode !== 0 || status.stdoutTruncated || status.stdout.length > 0)
+            return false;
+          const unpushed = yield* git.execute({
+            operation: "StorageCleanup.nestedRepositoryUnpushed",
+            cwd: target,
+            args: ["rev-list", "--all", "--not", "--remotes", "--tags", "--count"],
+            allowNonZeroExit: true,
+            maxOutputBytes: 1024,
+          });
+          return (
+            unpushed.exitCode === 0 && !unpushed.stdoutTruncated && unpushed.stdout.trim() === "0"
+          );
+        },
+        Effect.orElseSucceed(() => false),
+      );
+      // The walk continues through a regenerable clone to count its bytes; its own internals,
+      // including `.git`, are part of that clone and not a second reason to keep the worktree.
+      const regenerableRepositories: string[] = [];
+      const insideRegenerableRepository = (target: string) =>
+        regenerableRepositories.some(
+          (repository) => target === repository || inside(repository, target),
+        );
       const pending = [root];
       let entries = 1;
       let bytes = 0;
@@ -503,14 +562,21 @@ const make = Effect.gen(function* () {
         );
         for (const result of inspected) {
           if (result === null) return incomplete;
-          if (inspectRepositories && isNestedRepository(result.target, result.names)) {
+          if (
+            inspectRepositories &&
+            !insideRegenerableRepository(result.target) &&
+            isNestedRepository(result.target, result.names)
+          ) {
             const names = yield* Effect.filter(result.names, (name) =>
               name.toLowerCase() === ".git"
                 ? Effect.map(isDanglingGitfile(result.target, name), (dangling) => !dangling)
                 : Effect.succeed(true),
             );
-            if (isNestedRepository(result.target, names))
-              return { bytes: null, reason: "contains a nested Git repository" };
+            if (isNestedRepository(result.target, names)) {
+              if (!(yield* nestedRepositoryHoldsNoWork(result.target)))
+                return { bytes: null, reason: "contains a nested Git repository" };
+              regenerableRepositories.push(result.target);
+            }
           }
           bytes += result.bytes;
           entries += result.names.length;

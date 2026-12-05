@@ -890,6 +890,27 @@ it.live.each(["repository", "uppercase", "bare"] as const)(
     ),
 );
 
+it.live("removes a worktree whose ignored nested repositories hold no work", () =>
+  runCleanupTest(
+    Effect.gen(function* () {
+      const { service, fs, repo, worktree, command, setPolicy } = yield* cleanupFixture();
+      setPolicy("tracked-changes");
+      // SwiftPM and xcodebuild clone every dependency as a full repository inside .build/.
+      const checkouts = `${worktree}/dist/checkouts`;
+      yield* fs.makeDirectory(checkouts, { recursive: true });
+      const checkout = `${checkouts}/package`;
+      yield* command(repo, ["clone", "--no-hardlinks", repo, checkout]);
+      expect((yield* command(worktree, ["status", "--porcelain"])).stdout).toBe("");
+      expect((yield* command(checkout, ["status", "--porcelain"])).stdout).toBe("");
+      const report = yield* service.runNow;
+      expect(report.entries.find((entry) => entry.path === worktree)).toMatchObject({
+        outcome: "removed",
+      });
+      expect(yield* fs.exists(worktree)).toBe(false);
+    }),
+  ),
+);
+
 const submoduleCleanupFixture = () =>
   Effect.gen(function* () {
     const fixture = yield* cleanupFixture();
