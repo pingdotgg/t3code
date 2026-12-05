@@ -111,6 +111,20 @@ vi.mock(import("~/rpc/requestLatencyState"), async (original) => ({
   trackRpcRequestSent: () => {},
 }));
 
+async function appViewport(width = 1400, height = 900) {
+  const previous = { width: window.innerWidth, height: window.innerHeight };
+  await page.viewport(width, height);
+  return {
+    [Symbol.asyncDispose]: () => page.viewport(previous.width, previous.height),
+  };
+}
+
+function appContainer() {
+  const container = document.createElement("div");
+  container.style.cssText = "height: 100dvh; width: 100%;";
+  return container;
+}
+
 it("a new draft does not load its reserved thread before the server lists it", async () => {
   await using _viewport = await appViewport();
   using _environment = installFakeEnvironment([]);

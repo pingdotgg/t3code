@@ -96,9 +96,7 @@ export function McpSignInCard({
           <McpServerIcon icon={listed?.icon} className="size-5" />
         </span>
         <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <p className="truncate text-label text-foreground">
-            {gt`Sign in to ${{ server }}`}
-          </p>
+          <p className="truncate text-label text-foreground">{gt`Sign in to ${{ server }}`}</p>
           {listed?.summary ? (
             <p className="truncate text-meta text-muted-foreground">{listed.summary}</p>
           ) : null}
