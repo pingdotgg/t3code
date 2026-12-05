@@ -1315,16 +1315,16 @@ if (context.update?.status === "pending") {
         try {
           assert.equal(restored.prepare("PRAGMA integrity_check").get()?.integrity_check, "ok");
           assert.equal(
+            restored.prepare("SELECT count(*) AS n FROM events").get()?.n,
+            observed.rows,
+          );
+          assert.equal(
             restored
               .prepare(
                 "SELECT count(*) AS n FROM events WHERE payload = 'last write before stopping'",
               )
               .get()?.n,
             1,
-          );
-          assert.equal(
-            restored.prepare("SELECT count(*) AS n FROM events").get()?.n,
-            observed.rows,
           );
         } finally {
           restored.close();
