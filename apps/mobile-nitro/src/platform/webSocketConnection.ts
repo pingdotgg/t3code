@@ -6,6 +6,13 @@ interface Subscription {
   remove(): void;
 }
 
+/** A socket native opened before JavaScript loaded, as it stood when this adapter took it. */
+export interface EarlySocket {
+  readonly opened: boolean;
+  /** The requests native already sent on it. The session adopts their replies. */
+  readonly sentBootstrapFrames: ReadonlyArray<string>;
+}
+
 /** The part of `nitro-networking`'s WebSocket this adapter drives. */
 export interface NativeSocket {
   send(data: string | ArrayBuffer): Promise<void>;
@@ -14,6 +21,9 @@ export interface NativeSocket {
   addOnMessageReceivedListener(listener: (data: string | ArrayBuffer) => void): Subscription;
   addOnClosedListener(listener: () => void): Subscription;
   addOnErrorListener(listener: (error: Error) => void): Subscription;
+  readonly early?: EarlySocket | undefined;
+  /** The HTTP status of an upgrade the host refused. */
+  readonly upgradeStatus?: (() => number | undefined) | undefined;
 }
 
 interface Listener {
@@ -26,33 +36,59 @@ const OPEN = 1;
 const CLOSING = 2;
 const CLOSED = 3;
 const DEFAULT_SEND_TIMEOUT_MS = 15_000;
+// Twice what native holds for an early socket, so its backlog and a few live frames fit.
+const MAX_HELD_MESSAGES = 1024;
+const MAX_HELD_BYTES = 8 * 1024 * 1024;
 
 export interface ConnectionOptions {
   /** Max time a single native `send()` may stay pending before the socket is treated as dead. */
   readonly sendTimeoutMs?: number;
+  readonly onOpened?: () => void;
+  readonly onFirstMessage?: () => void;
 }
 
-/** WHATWG-shaped socket over Nitro's listener-based WebSocket, for Effect's `Socket`. */
+/**
+ * WHATWG-shaped socket over Nitro's listener-based WebSocket, for Effect's `Socket`.
+ *
+ * Native delivers events on later turns, and an early socket may already hold replies or have
+ * failed. So a message, error or close waits until a listener for it has been attached, and they
+ * reach the listeners in that order.
+ */
 export class Connection implements Socket.WebSocketLike {
   readyState: number = CONNECTING;
+  readonly earlyClaimed: boolean;
+  readonly sentBootstrapFramePayloads: ReadonlyArray<string> | undefined;
+  upgradeStatus: number | undefined;
 
   readonly #native: NativeSocket;
   readonly #sendTimeoutMs: number;
+  readonly #options: ConnectionOptions | undefined;
   readonly #listeners = new Map<EventType, Array<Listener>>();
+  readonly #attached = new Set<EventType>();
   readonly #subscriptions: ReadonlyArray<Subscription>;
   // Nitro only keeps order between sends that were awaited, and Effect writes synchronously.
   readonly #outbox: Array<string | ArrayBuffer> = [];
-  // Native receive loops can deliver a frame before `didOpen` runs on JS; hold until OPEN.
-  readonly #pendingMessages: Array<string | ArrayBuffer> = [];
+  #heldMessages: Array<string | ArrayBuffer> = [];
+  #heldBytes = 0;
+  #heldError: Error | undefined;
+  #heldClose = false;
+  #flushQueued = false;
+  #receivedMessage = false;
   #draining = false;
   #localCloseCode: number | undefined;
   #failed = false;
-  #deferClose = false;
-  #deferredClosePending = false;
 
   constructor(native: NativeSocket, options?: ConnectionOptions) {
     this.#native = native;
+    this.#options = options;
     this.#sendTimeoutMs = options?.sendTimeoutMs ?? DEFAULT_SEND_TIMEOUT_MS;
+    const early = native.early;
+    this.earlyClaimed = early !== undefined;
+    this.sentBootstrapFramePayloads = early?.sentBootstrapFrames;
+    if (early?.opened === true) {
+      this.readyState = OPEN;
+      options?.onOpened?.();
+    }
     this.#subscriptions = [
       native.addOnOpenedListener(() => this.#handleOpen()),
       native.addOnMessageReceivedListener((data) => this.#handleMessage(data)),
@@ -70,6 +106,19 @@ export class Connection implements Socket.WebSocketLike {
     if (entries.some((entry) => entry.listener === listener)) return;
     entries.push({ listener, once: options?.once === true });
     this.#listeners.set(type, entries);
+    if (this.#attached.has(type)) return;
+    this.#attached.add(type);
+    // On a later microtask, so every listener added in this turn sees what was held.
+    if (
+      !this.#flushQueued &&
+      (this.#heldMessages.length > 0 || this.#heldError !== undefined || this.#heldClose)
+    ) {
+      this.#flushQueued = true;
+      queueMicrotask(() => {
+        this.#flushQueued = false;
+        this.#flush();
+      });
+    }
   }
 
   removeEventListener(type: EventType, listener: (event: Socket.WebSocketEvent) => void): void {
@@ -96,11 +145,16 @@ export class Connection implements Socket.WebSocketLike {
   }
 
   close(code = 1000, _reason = ""): void {
-    if (this.readyState >= CLOSING) return;
+    if (this.#localCloseCode !== undefined || this.readyState === CLOSED) return;
     this.readyState = CLOSING;
     this.#localCloseCode = code;
     this.#outbox.length = 0;
-    this.#pendingMessages.length = 0;
+    this.#heldMessages = [];
+    this.#heldBytes = 0;
+    if (this.#heldClose) {
+      this.#flush();
+      return;
+    }
     try {
       this.#native.close();
     } catch {
@@ -145,17 +199,10 @@ export class Connection implements Socket.WebSocketLike {
           await this.#sendWithTimeout(next);
         } catch (cause) {
           if (this.readyState >= CLOSING) return;
-          const error = cause instanceof Error ? cause : new Error(String(cause));
-          // Tear down the native socket before dispatching error, while holding any synchronous
-          // close callback until after error so listeners always observe error-then-close.
-          this.#deferClose = true;
+          // Held first, so the close this causes reaches listeners after the error.
+          this.#fail(cause instanceof Error ? cause : new Error(String(cause)));
           this.close(1006);
-          this.#deferClose = false;
-          this.#handleError(error);
-          if (this.#deferredClosePending) {
-            this.#deferredClosePending = false;
-            this.#handleClose();
-          }
+          this.#flush();
           return;
         }
       }
@@ -167,37 +214,88 @@ export class Connection implements Socket.WebSocketLike {
   #handleOpen(): void {
     if (this.readyState !== CONNECTING) return;
     this.readyState = OPEN;
+    this.#options?.onOpened?.();
     this.#dispatch("open", { type: "open" });
-    if (this.#pendingMessages.length > 0 && this.readyState === OPEN) {
-      const queued = this.#pendingMessages.splice(0);
-      for (const data of queued) {
-        if (this.readyState !== OPEN) break;
-        this.#dispatch("message", { type: "message", data });
-      }
-    }
+    this.#flush();
   }
 
   #handleMessage(data: string | ArrayBuffer): void {
-    if (this.readyState === CONNECTING) {
-      this.#pendingMessages.push(data);
+    if (this.readyState === CLOSED || this.#localCloseCode !== undefined || this.#heldClose) return;
+    if (!this.#receivedMessage) {
+      this.#receivedMessage = true;
+      this.#options?.onFirstMessage?.();
+    }
+    if (
+      this.readyState === OPEN &&
+      this.#attached.has("message") &&
+      this.#heldMessages.length === 0
+    ) {
+      this.#dispatch("message", { type: "message", data });
       return;
     }
-    if (this.readyState !== OPEN) return;
-    this.#dispatch("message", { type: "message", data });
+    const bytes = typeof data === "string" ? data.length : data.byteLength;
+    if (
+      this.#heldMessages.length >= MAX_HELD_MESSAGES ||
+      this.#heldBytes + bytes > MAX_HELD_BYTES
+    ) {
+      this.#heldMessages = [];
+      this.#heldBytes = 0;
+      this.#fail(new Error("WebSocket receive buffer is full."));
+      this.close(1008);
+      this.#flush();
+      return;
+    }
+    this.#heldMessages.push(data);
+    this.#heldBytes += bytes;
+  }
+
+  #fail(error: Error): void {
+    if (this.#failed) return;
+    this.#failed = true;
+    this.#heldError = error;
   }
 
   #handleError(error: Error): void {
     if (this.readyState === CLOSED || this.#failed) return;
-    this.#failed = true;
-    this.#dispatch("error", { type: "error", message: error.message });
+    if (this.readyState === CONNECTING) this.upgradeStatus = this.#native.upgradeStatus?.();
+    this.#fail(error);
+    this.#flush();
   }
 
   #handleClose(): void {
-    if (this.readyState === CLOSED) return;
-    if (this.#deferClose) {
-      this.#deferredClosePending = true;
-      return;
+    if (this.readyState === CLOSED || this.#heldClose) return;
+    this.#heldClose = true;
+    // Not writable from here on, also while the messages held before the close are delivered.
+    if (this.readyState === OPEN) this.readyState = CLOSING;
+    this.#outbox.length = 0;
+    this.#flush();
+  }
+
+  /** Delivers what is held to the listeners attached for it: messages, then error, then close. */
+  #flush(): void {
+    if (
+      this.#heldMessages.length > 0 &&
+      this.readyState !== CONNECTING &&
+      this.#attached.has("message")
+    ) {
+      const held = this.#heldMessages;
+      this.#heldMessages = [];
+      this.#heldBytes = 0;
+      for (const data of held) {
+        if (this.#localCloseCode !== undefined) break;
+        this.#dispatch("message", { type: "message", data });
+      }
     }
+    // A socket that never opened has no listener waiting for the messages it may hold.
+    if (this.#heldMessages.length > 0 && this.readyState !== CONNECTING) return;
+    if (this.#heldError !== undefined && this.#attached.has("error")) {
+      const error = this.#heldError;
+      this.#heldError = undefined;
+      this.#dispatch("error", { type: "error", message: error.message });
+    }
+    if (!this.#heldClose || this.readyState === CLOSED) return;
+    // A caller that closed the socket is done with it, listening or not.
+    if (!this.#attached.has("close") && this.#localCloseCode === undefined) return;
     this.readyState = CLOSED;
     for (const subscription of this.#subscriptions) subscription.remove();
     // Nitro reports no close code: 1005 is the spec's "no status received".

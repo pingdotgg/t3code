@@ -163,6 +163,9 @@ class HybridT3Platform : HybridT3PlatformSpec() {
       if (!file.isFile) null else file.readText(Charsets.UTF_8)
     }
 
+  override fun readCacheFileSync(path: String): String? =
+    runCatching { cacheFile(path).takeIf(File::isFile)?.readText(Charsets.UTF_8) }.getOrNull()
+
   override fun writeCacheFile(path: String, contents: String): Promise<Unit> =
     Promise.async {
       val file = cacheFile(path)
@@ -670,6 +673,9 @@ private object AndroidStartupPrefetch {
   fun start(appContext: Context) {
     executor.execute {
       val raw = AndroidSecureStore.getWithContext(appContext, CATALOG_KEY) ?: return@execute
+      AndroidEarlySockets.start(appContext, raw) { key ->
+        AndroidSecureStore.getWithContext(appContext, key)
+      }
       val urls = extractDescriptorUrls(raw)
       for (url in urls.take(MAX_PREFETCH_HOSTS)) {
         beginPrefetch(url)
@@ -713,6 +719,7 @@ private object AndroidStartupPrefetch {
           .build()
         client.newCall(req).execute().use { resp ->
           val body = resp.body?.string().orEmpty()
+          AndroidEarlySockets.descriptorReceived(url, resp.code, body)
           val contentType = resp.header("Content-Type") ?: "application/json"
           PrefetchedHttpResponse(
             status = resp.code.toDouble(),

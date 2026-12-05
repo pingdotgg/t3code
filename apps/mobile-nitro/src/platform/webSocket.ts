@@ -3,13 +3,23 @@ import * as Layer from "effect/Layer";
 import * as Socket from "effect/socket/Socket";
 import { ORCHESTRATION_V2_WS_METHODS } from "@t3tools/contracts";
 import { WebSocket as NitroWebSocket } from "nitro-networking";
-import { markStartupPhase, startupTraceIsActive } from "./startupTrace.ts";
+import { markPerf, markStartupPhase, startupTraceIsActive } from "./startupTrace.ts";
 
 import { makeConstructor, type NativeSocket } from "./webSocketConnection.ts";
 
+let earlySocketSettled = false;
+
 function openHeaderSocket(url: string, headers: Readonly<Record<string, string>>): NativeSocket {
   const socket = new T3WebSocket(url, { ...headers });
+  const early = socket.earlyState();
+  // Only the launch's first header socket can find one that native opened before JavaScript.
+  if (!earlySocketSettled) {
+    earlySocketSettled = true;
+    markPerf(early === undefined ? "early-socket:none" : "early-socket:claimed");
+  }
   return {
+    early,
+    upgradeStatus: () => socket.upgradeStatus(),
     send: (data) => socket.send(data),
     close: () => socket.close(),
     addOnOpenedListener: (listener) => {
@@ -31,11 +41,11 @@ function openHeaderSocket(url: string, headers: Readonly<Record<string, string>>
   };
 }
 
-const openSocket = makeConstructor((url, headers) =>
+const openNative = (url: string, headers?: Readonly<Record<string, string>>): NativeSocket =>
   headers !== undefined && Object.keys(headers).length > 0
     ? openHeaderSocket(url, headers)
-    : new NitroWebSocket(url),
-);
+    : new NitroWebSocket(url);
+const openSocket = makeConstructor(openNative);
 let tracedSocketCount = 0;
 const shellRequestTag = JSON.stringify(ORCHESTRATION_V2_WS_METHODS.subscribeShell);
 
@@ -45,7 +55,11 @@ export const layer: Layer.Layer<Socket.WebSocketConstructor> = Layer.succeed(
     if (!startupTraceIsActive()) return openSocket(url, options);
     const socketId = ++tracedSocketCount;
     markStartupPhase(`WebSocket opening #${socketId}`);
-    const socket = openSocket(url, options);
+    // Hooks, not listeners: the adapter holds events until the session attaches its own.
+    const socket = makeConstructor(openNative, {
+      onOpened: () => markStartupPhase(`WebSocket opened #${socketId}`),
+      onFirstMessage: () => markStartupPhase(`WebSocket first message #${socketId}`),
+    })(url, options);
     const send = socket.send.bind(socket);
     let firstSend = true;
     socket.send = (data) => {
@@ -61,14 +75,6 @@ export const layer: Layer.Layer<Socket.WebSocketConstructor> = Layer.succeed(
       }
       send(data);
     };
-    socket.addEventListener("open", () => markStartupPhase(`WebSocket opened #${socketId}`), {
-      once: true,
-    });
-    socket.addEventListener(
-      "message",
-      () => markStartupPhase(`WebSocket first message #${socketId}`),
-      { once: true },
-    );
     return socket;
   },
 );

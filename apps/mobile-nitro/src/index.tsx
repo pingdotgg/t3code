@@ -3,7 +3,7 @@ import "./platform/globals.ts";
 import { Component, type ComponentType, type ReactNode, useEffect, useState } from "react";
 import { registerApp, ScrollView, ScrollViewContent, Text } from "nitro-ui-renderer";
 
-import { markStartupPhase, onLiveThreadShellSubmitted } from "./platform/startupTrace.ts";
+import { markPerf, markStartupPhase, onLiveThreadShellSubmitted } from "./platform/startupTrace.ts";
 
 // Pool simulators do not stream app logs back, so startup failures render on screen.
 function FailureScreen(props: { readonly error: unknown }) {
@@ -49,9 +49,17 @@ class Boundary extends Component<{ readonly children: ReactNode }, { error: unkn
 type AppLoad = { App: ComponentType; stopPrewarming: () => void } | { error: unknown };
 
 // Start evaluating the app before the first React commit. Keep evaluation failures renderable.
-const appLoad = Promise.all([import("./state/environments.ts"), import("./state/registry.ts")])
+const appLoad = Promise.all([
+  import("./state/environments.ts"),
+  import("./state/registry.ts"),
+  import("./state/relaySessionRestore.ts"),
+])
   .then(
-    async ([{ environmentCatalog, environmentShell }, { appAtomRegistry }]): Promise<AppLoad> => {
+    async ([
+      { environmentCatalog, environmentShell },
+      { appAtomRegistry },
+      { restoreRelaySession },
+    ]): Promise<AppLoad> => {
       const prewarmStops: Array<() => void> = [];
       const prewarmedShells = new Set<string>();
       let cloudStarted = false;
@@ -72,12 +80,15 @@ const appLoad = Promise.all([import("./state/environments.ts"), import("./state/
           .catch(() => undefined);
       };
 
+      markPerf("connections-start");
       prewarmStops.push(appAtomRegistry.mount(environmentCatalog.catalogAtom));
       prewarmStops.push(
         appAtomRegistry.subscribe(
           environmentCatalog.catalogValueAtom,
           (catalog) => {
             const entries = [...catalog.entries.values()];
+            // Before Clerk loads, so a saved relay token connects without waiting for it.
+            restoreRelaySession(entries);
             const enabled = entries.filter((entry) => entry.enabled);
             for (const entry of enabled) {
               const id = entry.target.environmentId;
@@ -150,7 +161,11 @@ const appLoad = Promise.all([import("./state/environments.ts"), import("./state/
 function Root() {
   const [loaded, setLoaded] = useState<AppLoad | null>(null);
   useEffect(() => {
-    void appLoad.then(setLoaded);
+    void appLoad.then((result) => {
+      setLoaded(result);
+      // The launch screen's color gives way to the app here; there is no splash to hide.
+      markPerf("splash-hidden");
+    });
     return () => {
       void appLoad.then((result) => {
         if ("App" in result) result.stopPrewarming();

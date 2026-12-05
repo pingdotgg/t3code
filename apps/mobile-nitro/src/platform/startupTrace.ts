@@ -38,6 +38,30 @@ export function markFirstThreadRowsSubmitted(): void {
   if (firstThreadRowsSubmitted) return;
   firstThreadRowsSubmitted = true;
   markStartupPhase("First Chats thread rows submitted");
+  markPerf("home-rows-committed");
+  // The native list applies the rows it was given before the next frame.
+  requestAnimationFrame(() => markPerf("home-rows-loaded"));
+}
+
+/**
+ * A milestone under the name `apps/mobile`'s probe gives it, so both apps report the same
+ * points. Unlike a startup phase it is still recorded after the first live shell, which a
+ * return to the foreground needs.
+ */
+export function markPerf(name: string): void {
+  sink?.markStartupPhase(name);
+}
+
+/** The hooks client-runtime calls when a connection, shell or thread finishes synchronizing. */
+export function installPerfProbe(): void {
+  (globalThis as { __t3PerfProbe?: unknown }).__t3PerfProbe = {
+    mark: markPerf,
+    onEnvironmentConnected: (environmentId: string) =>
+      markPerf(`connection:${environmentId}:connected`),
+    onShellSynchronized: (environmentId: string) => markPerf(`shell:${environmentId}:live`),
+    onThreadSynchronized: (_environmentId: string, threadId: string, messageCount: number) =>
+      markPerf(`thread:${threadId}:live:${messageCount}`),
+  };
 }
 
 export function markLiveThreadShellSubmitted(): void {

@@ -2,10 +2,17 @@ internal import Foundation
 internal import NitroModules
 
 final class HybridT3WebSocket: HybridT3WebSocketSpec, @unchecked Sendable {
-  private let task: URLSessionWebSocketTask
-  private let delegate: T3WebSocketDelegate?
-  private let preconnected: T3PreconnectedWebSocket?
+  // With an early socket's backlog in hand, a few live frames still fit before JS listens.
+  private static let maxPendingMessages = T3EarlyWebSocket.maxBufferedFrames * 2
+  private static let maxPendingBytes = T3EarlyWebSocket.maxBufferedBytes * 2
+
+  private var task: URLSessionWebSocketTask!
+  private var delegate: T3WebSocketDelegate?
+  private var early: T3EarlyWebSocket?
+  private var earlyClaim: T3EarlyWebSocket.Claim?
   private let queue = DispatchQueue(label: "com.t3tools.platform.websocket")
+  private let statusLock = NSLock()
+  private var refusedStatus: Int?
 
   // Accessed only on `queue`.
   private var isOpened = false
@@ -26,50 +33,55 @@ final class HybridT3WebSocket: HybridT3WebSocketSpec, @unchecked Sendable {
     else {
       throw RuntimeError("Invalid WebSocket URL: \(url)")
     }
-    let reused = T3StartupPrefetch.shared.takePreconnectedWebSocket(url: url, headers: headers)
-    if let reused {
-      self.task = reused.task
-      self.delegate = nil
-      self.preconnected = reused
-      try super.init()
-      if let state = reused.attach(owner: self) {
-        if state.completed {
-          let message = state.error?.localizedDescription
-          queue.async { self.finish(errorMessage: message) }
-        } else {
-          if state.opened {
-            queue.async {
-              guard !self.isClosed, !self.isOpened else { return }
-              self.isOpened = true
-              self.onOpened?.callAndForget(())
-            }
-          }
-          queue.async { self.startReceiving() }
-        }
-      } else {
-        queue.async { self.finish(errorMessage: "Preconnected WebSocket expired") }
+    try super.init()
+    // An early socket that already ended is not taken over: this dial replaces it.
+    if let early = T3StartupPrefetch.shared.takeEarlySocket(url: url, headers: headers) {
+      // Before the claim: it hands `self` to the early socket, whose events use the task.
+      self.task = early.task
+      if let claim = early.claim(owner: self) {
+        self.early = early
+        self.earlyClaim = claim
+        return
       }
-      return
     }
     var request = URLRequest(url: parsed)
     for (name, value) in headers {
       request.setValue(value, forHTTPHeaderField: name)
     }
     let freshDelegate = T3WebSocketDelegate()
-    self.task = T3StartupNetwork.session.webSocketTask(with: request)
-    self.task.maximumMessageSize = 16 * 1024 * 1024
+    let task = T3StartupNetwork.session.webSocketTask(with: request)
+    task.maximumMessageSize = 16 * 1024 * 1024
+    self.task = task
     self.delegate = freshDelegate
-    self.preconnected = nil
-    try super.init()
     freshDelegate.socket = self
     task.delegate = freshDelegate
     task.resume()
     queue.async { self.startReceiving() }
   }
 
+  func earlyState() throws -> EarlySocketState? {
+    earlyClaim.map { EarlySocketState(opened: $0.opened, sentBootstrapFrames: $0.sentFrames) }
+  }
+
+  func upgradeStatus() throws -> Double? {
+    statusLock.withLock { refusedStatus.map(Double.init) }
+  }
+
+  /// Called by the early socket inside its claim, so these replies precede any later one.
+  func adoptEarly(opened: Bool, messages: [URLSessionWebSocketTask.Message]) {
+    queue.async {
+      self.isOpened = opened
+      for message in messages { self.hold(message) }
+    }
+  }
+
+  func earlyDidFinish(error: Error?) {
+    queue.async { self.finish(errorMessage: error?.localizedDescription) }
+  }
+
   deinit {
     receiveTask?.cancel()
-    task.cancel(with: .goingAway, reason: nil)
+    task?.cancel(with: .goingAway, reason: nil)
   }
 
   func send(data: Variant_ArrayBuffer_String) throws -> any Promise<Void> {
@@ -80,7 +92,8 @@ final class HybridT3WebSocket: HybridT3WebSocketSpec, @unchecked Sendable {
     case .second(let text):
       message = .string(text)
     }
-    return .async { [task] in
+    guard let task else { throw RuntimeError("WebSocket is not open") }
+    return .async {
       try await task.send(message)
     }
   }
@@ -145,8 +158,8 @@ final class HybridT3WebSocket: HybridT3WebSocketSpec, @unchecked Sendable {
   }
 
   private func startReceiving() {
-    guard !isClosed, receiveTask == nil else { return }
-    receiveTask = Task { [weak self, task] in
+    guard !isClosed, receiveTask == nil, let task else { return }
+    receiveTask = Task { [weak self] in
       do {
         while !Task.isCancelled {
           let message = try await task.receive()
@@ -161,28 +174,34 @@ final class HybridT3WebSocket: HybridT3WebSocketSpec, @unchecked Sendable {
     }
   }
 
-  private func didReceive(_ message: URLSessionWebSocketTask.Message) {
+  func didReceive(_ message: URLSessionWebSocketTask.Message) {
     queue.async {
       guard !self.isClosed else { return }
       if !self.isOpened || self.onMessage == nil {
-        let byteCount: Int
-        switch message {
-        case .string(let text): byteCount = text.utf8.count
-        case .data(let data): byteCount = data.count
-        @unknown default:
-          self.finish(errorMessage: "Unsupported WebSocket message type")
-          return
-        }
-        guard self.pendingMessages.count < 64, self.pendingByteCount + byteCount <= 1_048_576 else {
-          self.finish(errorMessage: "WebSocket receive buffer is full.")
-          return
-        }
-        self.pendingMessages.append(message)
-        self.pendingByteCount += byteCount
+        self.hold(message)
       } else {
         self.emitMessage(message)
       }
     }
+  }
+
+  private func hold(_ message: URLSessionWebSocketTask.Message) {
+    let byteCount: Int
+    switch message {
+    case .string(let text): byteCount = text.utf8.count
+    case .data(let data): byteCount = data.count
+    @unknown default:
+      finish(errorMessage: "Unsupported WebSocket message type")
+      return
+    }
+    guard pendingMessages.count < Self.maxPendingMessages,
+      pendingByteCount + byteCount <= Self.maxPendingBytes
+    else {
+      finish(errorMessage: "WebSocket receive buffer is full.")
+      return
+    }
+    pendingMessages.append(message)
+    pendingByteCount += byteCount
   }
 
   private func flushPendingMessages() {
@@ -216,6 +235,9 @@ final class HybridT3WebSocket: HybridT3WebSocketSpec, @unchecked Sendable {
 
   private func finish(errorMessage: String?) {
     guard !isClosed else { return }
+    if !isOpened, let status = (task.response as? HTTPURLResponse)?.statusCode, status != 101 {
+      statusLock.withLock { refusedStatus = status }
+    }
     isClosed = true
     receiveTask?.cancel()
     receiveTask = nil

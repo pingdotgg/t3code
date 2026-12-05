@@ -204,3 +204,49 @@ it("still closes cleanly when native close throws", () => {
   assert.strictEqual(socket.readyState, 3);
   assert.strictEqual(closedCode, 1000);
 });
+
+it("holds an early socket's replies and its close until the session listens", async () => {
+  const native = new FakeNativeSocket();
+  Object.assign(native, { early: { opened: true, sentBootstrapFrames: ["boot"] } });
+  const socket = makeConstructor(() => native)("ws://host.test/ws") as Socket.WebSocketLike & {
+    readonly sentBootstrapFramePayloads?: ReadonlyArray<string>;
+  };
+  assert.strictEqual(socket.readyState, 1);
+  assert.deepStrictEqual(socket.sentBootstrapFramePayloads, ["boot"]);
+
+  // Native delivers its backlog and the failure before Effect has attached anything.
+  native.emitMessage("reply-1");
+  native.emitMessage("reply-2");
+  native.emitError(new Error("connection reset"));
+  native.emitClosed();
+
+  const events: Array<string> = [];
+  let sentDuringReplay = false;
+  socket.addEventListener("message", (event) => {
+    events.push(`message:${String((event as { data?: unknown }).data)}`);
+    socket.send("late");
+    sentDuringReplay = native.sent.length > 0 || native.inFlight > 0;
+  });
+  socket.addEventListener("error", () => events.push("error"));
+  socket.addEventListener("close", (event) =>
+    events.push(`close:${(event as { code?: number }).code}`),
+  );
+  assert.deepStrictEqual(events, []);
+
+  await Promise.resolve();
+  assert.deepStrictEqual(events, ["message:reply-1", "message:reply-2", "error", "close:1006"]);
+  // The transport was already gone while the held replies were delivered.
+  assert.strictEqual(sentDuringReplay, false);
+  assert.strictEqual(socket.readyState, 3);
+});
+
+it("reports the HTTP status of a refused upgrade", () => {
+  const native = new FakeNativeSocket();
+  Object.assign(native, { upgradeStatus: () => 426 });
+  const socket = makeConstructor(() => native)("ws://host.test/ws") as Socket.WebSocketLike & {
+    readonly upgradeStatus?: number;
+  };
+  socket.addEventListener("error", () => undefined);
+  native.emitError(new Error("bad response"));
+  assert.strictEqual(socket.upgradeStatus, 426);
+});

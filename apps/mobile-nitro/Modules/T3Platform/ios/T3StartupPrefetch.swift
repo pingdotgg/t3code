@@ -14,106 +14,14 @@ enum T3StartupNetwork {
   }()
 }
 
-/// Holds a pre-connected direct bearer WebSocket started immediately after descriptor verification
-/// in `T3StartupPrefetch`, with race-free handoff into `HybridT3WebSocket`.
-final class T3PreconnectedWebSocket: @unchecked Sendable {
-  let task: URLSessionWebSocketTask
-  let authorization: String
-  private let delegate: T3PreconnectDelegate
-  private let lock = NSLock()
-  private var isOpened = false
-  private var isCompleted = false
-  private var completedError: Error?
-  private weak var owner: HybridT3WebSocket?
-  private var timeoutWorkItem: DispatchWorkItem?
-  private static let launchLog = OSLog(subsystem: "com.t3tools.nitrotrial", category: .pointsOfInterest)
-
-  init(request: URLRequest, authorization: String, ttl: TimeInterval) {
-    self.authorization = authorization
-    self.task = T3StartupNetwork.session.webSocketTask(with: request)
-    self.task.maximumMessageSize = 16 * 1024 * 1024
-    self.delegate = T3PreconnectDelegate()
-    self.delegate.owner = self
-    self.task.delegate = self.delegate
-
-    let timeout = DispatchWorkItem { [weak self] in
-      guard let self else { return }
-      let shouldCancel: Bool = self.lock.withLock {
-        guard self.owner == nil, !self.isCompleted else { return false }
-        self.isCompleted = true
-        return true
-      }
-      if shouldCancel {
-        self.task.cancel(with: .goingAway, reason: nil)
-      }
-    }
-    self.timeoutWorkItem = timeout
-    DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + ttl, execute: timeout)
-    os_signpost(.event, log: Self.launchLog, name: "Startup phase", "%{public}@", "Native WebSocket preconnect started")
-    self.task.resume()
-  }
-
-  func attach(owner: HybridT3WebSocket) -> (opened: Bool, completed: Bool, error: Error?)? {
-    return lock.withLock {
-      guard self.owner == nil, !self.isCompleted else { return nil }
-      self.timeoutWorkItem?.cancel()
-      self.timeoutWorkItem = nil
-      self.owner = owner
-      return (self.isOpened, self.isCompleted, self.completedError)
-    }
-  }
-
-  fileprivate func handleOpen() {
-    os_signpost(.event, log: Self.launchLog, name: "Startup phase", "%{public}@", "Native WebSocket preconnect opened")
-    let attached: HybridT3WebSocket? = lock.withLock {
-      guard !isCompleted else { return nil }
-      isOpened = true
-      return owner
-    }
-    attached?.didOpen()
-  }
-
-  fileprivate func handleComplete(error: Error?) {
-    let attached: HybridT3WebSocket? = lock.withLock {
-      guard !isCompleted else { return nil }
-      isCompleted = true
-      completedError = error
-      timeoutWorkItem?.cancel()
-      timeoutWorkItem = nil
-      return owner
-    }
-    attached?.didComplete(error: error)
-  }
-}
-
-private final class T3PreconnectDelegate: NSObject, URLSessionWebSocketDelegate, @unchecked Sendable {
-  weak var owner: T3PreconnectedWebSocket?
-
-  func urlSession(
-    _ session: URLSession,
-    webSocketTask: URLSessionWebSocketTask,
-    didOpenWithProtocol protocol: String?
-  ) {
-    owner?.handleOpen()
-  }
-
-  func urlSession(
-    _ session: URLSession,
-    webSocketTask: URLSessionWebSocketTask,
-    didCloseWith closeCode: URLSessionWebSocketTask.CloseCode,
-    reason: Data?
-  ) {
-    owner?.handleComplete(error: nil)
-  }
-
-  func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
-    owner?.handleComplete(error: error)
-  }
-}
-
 /// Reads the saved connection catalog in `AppDelegate` before Hermes finishes booting, prefetches
-/// `/.well-known/t3/environment` for enabled LAN/direct environments in parallel, and immediately
-/// pre-connects their verified direct-header WebSockets while JS is still booting.
+/// `/.well-known/t3/environment` for enabled LAN/direct environments in parallel, and opens their
+/// sockets while JS is still booting.
+///
+/// A socket opens once its host answered the descriptor with the expected environment. Only a
+/// key-bound token going to TLS or loopback opens without that read, as it does in JavaScript.
+/// Either way the address comes from a hint JavaScript saved, and is dialed only while the
+/// catalog still holds that route (`T3EarlySocketRoute`).
 public final class T3StartupPrefetch: @unchecked Sendable {
   public static let shared = T3StartupPrefetch()
 
@@ -130,6 +38,13 @@ public final class T3StartupPrefetch: @unchecked Sendable {
     let bearerToken: String?
   }
 
+  /// A saved route's socket, with the headers its credential gives it.
+  private struct HintedSocket {
+    let hint: LaunchHint
+    let target: SocketTarget
+    let headers: [String: String]
+  }
+
   private final class Entry {
     let startedAt: Date
     let task: Task<PrefetchedHttpResponse?, Never>
@@ -142,14 +57,9 @@ public final class T3StartupPrefetch: @unchecked Sendable {
     }
   }
 
-  private struct PreconnectedEntry {
-    let startedAt: Date
-    let socket: T3PreconnectedWebSocket
-  }
-
   private let lock = NSLock()
   private var entries: [String: Entry] = [:]
-  private var preconnectedSockets: [String: PreconnectedEntry] = [:]
+  private var earlySockets: [T3EarlyWebSocket] = []
   private var cachedCatalogLoaded = false
   private var cachedCatalogValue: String?
 
@@ -158,10 +68,13 @@ public final class T3StartupPrefetch: @unchecked Sendable {
   public func start() {
     DispatchQueue.global(qos: .userInitiated).async { [self] in
       guard let raw = readCatalogRaw() else { return }
-      let targets = Self.directTargets(fromCatalogJson: raw)
-      guard !targets.isEmpty else { return }
-      for target in targets.prefix(Self.maxPrefetchHosts) {
-        self.beginPrefetch(target: target)
+      var hinted = Self.hintedSockets(catalogJson: raw)
+      for socket in hinted where T3EarlyCredential.opensBeforeDescriptor(socket.hint) {
+        self.open(socket)
+      }
+      hinted.removeAll { T3EarlyCredential.opensBeforeDescriptor($0.hint) }
+      for target in Self.directTargets(fromCatalogJson: raw).prefix(Self.maxPrefetchHosts) {
+        self.beginPrefetch(target: target, hinted: hinted)
       }
     }
   }
@@ -206,22 +119,73 @@ public final class T3StartupPrefetch: @unchecked Sendable {
     return await entry.task.value
   }
 
-  func takePreconnectedWebSocket(url rawUrl: String, headers: [String: String]) -> T3PreconnectedWebSocket? {
-    guard headers.count == 1,
-      let authEntry = headers.first(where: { $0.key.lowercased() == "authorization" }),
-      let key = Self.webSocketMatchKey(url: rawUrl)
+  /// The early socket JavaScript's dial replaces: the same address and authorization, and for
+  /// a hinted socket the same parameters.
+  func takeEarlySocket(url rawUrl: String, headers: [String: String]) -> T3EarlyWebSocket? {
+    guard
+      let authorization = headers.first(where: { $0.key.lowercased() == "authorization" })?.value,
+      let target = SocketTarget(urlString: rawUrl)
     else { return nil }
+    let query = Self.negotiatedQuery(rawUrl)
+    return lock.withLock {
+      let index = earlySockets.firstIndex { socket in
+        guard socket.authorization == authorization, socket.target.hasSameAddress(as: target)
+        else { return false }
+        if socket.matchesQuery { return Self.negotiatedQuery(socket.target) == query }
+        return headers.count == 1 && query["connectionMethod"] == "direct"
+          && query["orchestrationProtocol"] == "2"
+      }
+      return index.map { earlySockets.remove(at: $0) }
+    }
+  }
 
-    let entry: PreconnectedEntry? = lock.withLock {
-      guard let candidate = preconnectedSockets[key] else { return nil }
-      guard candidate.socket.authorization == authEntry.value else { return nil }
-      preconnectedSockets.removeValue(forKey: key)
-      return candidate
+  /// The parameters that change what the server sends. The owner ids only label the client,
+  /// and the account one is missing until the cloud session has loaded.
+  private static func negotiatedQuery(_ url: String) -> [String: String] {
+    var items: [String: String] = [:]
+    for item in URLComponents(string: url)?.queryItems ?? []
+    where item.name != "clientOwner" && item.name != "clientDevice" {
+      items[item.name] = item.value ?? ""
     }
-    guard let entry, Date().timeIntervalSince(entry.startedAt) <= Self.prefetchTTL else {
-      return nil
+    return items
+  }
+
+  private static func negotiatedQuery(_ target: SocketTarget) -> [String: String] {
+    negotiatedQuery("ws://host/?\(target.query ?? "")")
+  }
+
+  private func open(_ socket: HintedSocket) {
+    guard let url = URL(string: socket.hint.url),
+      let authorization = socket.headers["authorization"]
+    else { return }
+    var request = URLRequest(url: url)
+    for (name, value) in socket.headers {
+      request.setValue(value, forHTTPHeaderField: name)
     }
-    return entry.socket
+    let early = T3EarlyWebSocket(
+      request: request,
+      target: socket.target,
+      authorization: authorization,
+      matchesQuery: true,
+      frames: T3LaunchHints.bootstrapFrames(socket.hint),
+      ttl: Self.prefetchTTL
+    )
+    lock.withLock { earlySockets.append(early) }
+  }
+
+  /// The hints whose route the catalog still holds and whose credential can be sent now.
+  private static func hintedSockets(catalogJson raw: String) -> [HintedSocket] {
+    let hints = T3LaunchHints.read()
+    guard !hints.isEmpty,
+      let catalog = try? JSONDecoder().decode(Catalog.self, from: Data(raw.utf8))
+    else { return [] }
+    return hints.compactMap { hint in
+      guard T3EarlySocketRoute.isSavedRoute(hint, in: catalog),
+        let target = SocketTarget(urlString: hint.url),
+        let headers = T3EarlyCredential.headers(for: hint, in: catalog)
+      else { return nil }
+      return HintedSocket(hint: hint, target: target, headers: headers)
+    }
   }
 
   private func readCatalogRaw() -> String? {
@@ -249,7 +213,7 @@ public final class T3StartupPrefetch: @unchecked Sendable {
     return value
   }
 
-  private func beginPrefetch(target: DirectTarget) {
+  private func beginPrefetch(target: DirectTarget, hinted: [HintedSocket]) {
     let key = Self.normalize(url: target.descriptorUrl.absoluteString)
     let now = Date()
     var createdEntry: Entry?
@@ -269,7 +233,7 @@ public final class T3StartupPrefetch: @unchecked Sendable {
         }
         os_signpost(.event, log: Self.launchLog, name: "Startup phase", "%{public}@", "Native descriptor prefetch received")
         if http.statusCode == 200 {
-          self?.maybePreconnectWebSocket(target: target, descriptorData: data)
+          self?.openVerifiedSocket(target: target, hinted: hinted, descriptorData: data)
         }
         let body = String(decoding: data, as: UTF8.self)
         let contentType = http.value(forHTTPHeaderField: "Content-Type") ?? "application/json"
@@ -295,32 +259,39 @@ public final class T3StartupPrefetch: @unchecked Sendable {
     }
   }
 
-  private func maybePreconnectWebSocket(target: DirectTarget, descriptorData: Data) {
+  /// Opens the socket of a host that just answered for the expected environment.
+  private func openVerifiedSocket(target: DirectTarget, hinted: [HintedSocket], descriptorData: Data) {
     guard let wsBaseUrl = target.wsBaseUrl,
-      let bearerToken = target.bearerToken,
-      !bearerToken.isEmpty,
       let json = try? JSONSerialization.jsonObject(with: descriptorData) as? [String: Any],
       let reportedId = json["environmentId"] as? String,
       reportedId == target.environmentId,
       let protocolVersion = json["orchestrationProtocolVersion"] as? Int,
-      protocolVersion == 2
+      protocolVersion == 2,
+      let wsUrl = Self.directWebSocketUrl(wsBaseUrl: wsBaseUrl),
+      let verified = SocketTarget(urlString: wsUrl.absoluteString)
     else { return }
 
-    guard let wsUrl = Self.directWebSocketUrl(wsBaseUrl: wsBaseUrl),
-      let matchKey = Self.webSocketMatchKey(url: wsUrl.absoluteString)
-    else { return }
-
+    // The descriptor only vouches for the address it was read from.
+    if let socket = hinted.first(where: {
+      $0.hint.environmentId == target.environmentId && $0.target.hasSameAddress(as: verified)
+    }) {
+      open(socket)
+      return
+    }
+    // No hint yet, as on the first launch after an update: a paired bearer token still opens.
+    guard let bearerToken = target.bearerToken, !bearerToken.isEmpty else { return }
     let authorization = "Bearer \(bearerToken)"
     var request = URLRequest(url: wsUrl)
     request.setValue(authorization, forHTTPHeaderField: "Authorization")
-    let preconnected = T3PreconnectedWebSocket(
+    let early = T3EarlyWebSocket(
       request: request,
+      target: verified,
       authorization: authorization,
+      matchesQuery: false,
+      frames: [],
       ttl: Self.prefetchTTL
     )
-    lock.withLock {
-      preconnectedSockets[matchKey] = PreconnectedEntry(startedAt: Date(), socket: preconnected)
-    }
+    lock.withLock { earlySockets.append(early) }
   }
 
   private static func directWebSocketUrl(wsBaseUrl: URL) -> URL? {
@@ -340,24 +311,6 @@ public final class T3StartupPrefetch: @unchecked Sendable {
       URLQueryItem(name: "clientCapabilities", value: "settingsSecretReferences,httpUsageLimitSources"),
     ]
     return components.url
-  }
-
-  private static func webSocketMatchKey(url: String) -> String? {
-    guard let components = URLComponents(string: url),
-      let scheme = components.scheme?.lowercased(),
-      (scheme == "ws" || scheme == "wss"),
-      let host = components.host?.lowercased()
-    else { return nil }
-    let port = components.port ?? (scheme == "wss" ? 443 : 80)
-    let path = components.path.isEmpty ? "/" : components.path
-    let items = Dictionary(
-      (components.queryItems ?? []).map { ($0.name, $0.value ?? "") },
-      uniquingKeysWith: { _, latest in latest }
-    )
-    guard items["connectionMethod"] == "direct",
-      items["orchestrationProtocol"] == "2"
-    else { return nil }
-    return "\(scheme)://\(host):\(port)\(path)"
   }
 
   private static func normalize(url: String) -> String {
