@@ -3,6 +3,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -51,6 +52,43 @@ const electronApp = vi.hoisted(() => {
 import * as ElectronUpdater from "./ElectronUpdater.ts";
 
 const inheritedPath = process.env.PATH ?? "";
+
+const failedDebInstall = (tools: Record<string, string>) =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const dir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-deb-install-" });
+    const bin = path.join(dir, "bin");
+    const ranPath = path.join(dir, "ran");
+    yield* fileSystem.makeDirectory(bin);
+    for (const [name, script] of Object.entries(tools)) {
+      yield* fileSystem.writeFileString(
+        path.join(bin, name),
+        `#!/bin/bash\necho ${name} >> '${ranPath}'\n${script}\n`,
+      );
+      yield* fileSystem.chmod(path.join(bin, name), 0o755);
+    }
+    yield* Effect.acquireRelease(
+      Effect.sync(() => vi.stubEnv("PATH", `${bin}:${inheritedPath}`)),
+      () => Effect.sync(() => vi.unstubAllEnvs()),
+    );
+    autoUpdater.logger = null;
+    // A previous install in this process leaves quitAndInstallCalled set.
+    Object.assign(autoUpdater, {
+      quitAndInstallCalled: false,
+      downloadedUpdateHelper: {
+        file: path.join(dir, "t3-code_1.0.1_amd64.deb"),
+        downloadedFileInfo: { isAdminRightsRequired: false },
+      },
+    });
+    const relaunchesBefore = electronApp.relaunches;
+    const electronUpdater = yield* ElectronUpdater.ElectronUpdater;
+    const exit = yield* Effect.exit(
+      electronUpdater.quitAndInstall({ isSilent: true, isForceRunAfter: true }),
+    );
+    const ran = (yield* fileSystem.readFileString(ranPath)).trim().split("\n");
+    return { exit, ran, relaunched: electronApp.relaunches - relaunchesBefore };
+  });
 
 describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
   "ElectronUpdater .deb install",
@@ -121,6 +159,30 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
           `-i ${path.join(dir, "t3-code_1.0.1_amd64.deb")}`,
         );
         assert.strictEqual(electronApp.relaunches, 1);
+      }).pipe(Effect.provide([ElectronUpdater.layer, NodeServices.layer])),
+    );
+
+    it.live("does not run apt-get when the password prompt is dismissed", () =>
+      Effect.gen(function* () {
+        const { ran, relaunched } = yield* failedDebInstall({
+          // pkexec exits 126 when the user dismisses the polkit prompt; nothing ran as root.
+          pkexec: `case "$*" in *dpkg*) echo "Request dismissed" >&2; exit 126 ;; esac\n[ "$1" = --disable-internal-agent ] && shift\nexec "$@"`,
+          dpkg: "exit 0",
+          "apt-get": "exit 0",
+        });
+        assert.deepStrictEqual(ran, ["pkexec"]);
+        assert.strictEqual(relaunched, 0);
+      }).pipe(Effect.provide([ElectronUpdater.layer, NodeServices.layer])),
+    );
+
+    it.live("reports why pkexec failed", () =>
+      Effect.gen(function* () {
+        const { exit } = yield* failedDebInstall({
+          pkexec: 'echo "pkexec must be setuid root" >&2\nexit 127',
+          dpkg: "exit 0",
+          "apt-get": "exit 0",
+        });
+        assert.include(String(Exit.isFailure(exit) && exit.cause), "pkexec must be setuid root");
       }).pipe(Effect.provide([ElectronUpdater.layer, NodeServices.layer])),
     );
   },
