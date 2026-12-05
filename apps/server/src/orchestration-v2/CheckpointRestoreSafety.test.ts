@@ -186,26 +186,64 @@ it.effect.each([
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
-it.effect("lets rollback recreate a worktree storage cleanup removed", () =>
+it.effect("lets rollback recreate a removed worktree only when isolated", () =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const parent = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-v2-restore-removed-" });
-    const worktreePath = path.join(parent, "worktree");
-    const isolated = yield* isCheckpointRestoreIsolated(
-      { id: ThreadId.make("restore-removed"), worktreePath },
-      { cwd: worktreePath },
-      null,
+    const parent = yield* fileSystem.realPath(
+      yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-v2-restore-removed-" }),
+    );
+    const real = path.join(parent, "real");
+    const linked = path.join(parent, "linked");
+    yield* fileSystem.makeDirectory(real);
+    yield* fileSystem.symlink(real, linked);
+    const worktreePath = path.join(real, "repo", "worktree");
+    const isolated = (otherWorktreePath?: string) =>
+      isCheckpointRestoreIsolated(
+        { id: ThreadId.make("restore-removed"), worktreePath },
+        { cwd: worktreePath },
+        null,
+        {
+          fileSystem,
+          path,
+          projections: {
+            getShellSnapshot: () =>
+              Effect.succeed({
+                threads:
+                  otherWorktreePath === undefined
+                    ? []
+                    : [
+                        {
+                          id: ThreadId.make("restore-removed-other"),
+                          projectId: ProjectId.make("restore-project"),
+                          deletedAt: null,
+                          worktreePath: otherWorktreePath,
+                          activeRunId: null,
+                          lineage: {},
+                        },
+                      ],
+                archivedThreads: [],
+              }),
+            getCheckpointContext: () => Effect.succeed({ checkpointScopes: [] }),
+            getThreadProviderContext: () => Effect.succeed({ providerSessions: [] }),
+          } as never,
+          projects: {} as never,
+        },
+      );
+    assert.deepEqual(
       {
-        fileSystem,
-        path,
-        projections: {
-          getShellSnapshot: () => Effect.succeed({ threads: [], archivedThreads: [] }),
-        } as never,
-        projects: {} as never,
+        alone: yield* isolated(),
+        sibling: yield* isolated(path.join(linked, "repo", "other-worktree")),
+        samePath: yield* isolated(worktreePath),
+        symlinkAlias: yield* isolated(path.join(linked, "repo", "worktree")),
+      },
+      {
+        alone: true,
+        sibling: true,
+        samePath: false,
+        symlinkAlias: false,
       },
     );
-    assert.isTrue(isolated);
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 

@@ -44,12 +44,21 @@ export const isCheckpointRestoreIsolated = Effect.fn("orchestrationV2.isCheckpoi
     const worktreePath = thread.worktreePath;
     let shared = worktreePath == null;
     if (!shared && worktreePath !== null) {
-      // Storage cleanup may have removed the worktree; rollback recreates it.
-      const resolve = (target: string) =>
+      // Storage cleanup may have removed the worktree; canonicalize its nearest existing ancestor.
+      const resolve = (target: string): ReturnType<FileSystem.FileSystem["realPath"]> =>
         fileSystem.realPath(target).pipe(
           Effect.catchIf(
             (error) => error.reason._tag === "NotFound",
-            (_error) => Effect.succeed(path.resolve(target)),
+            () => {
+              const normalized = path.resolve(target);
+              if (normalized !== target) return resolve(normalized);
+              const parent = path.dirname(normalized);
+              return parent === normalized
+                ? Effect.succeed(normalized)
+                : resolve(parent).pipe(
+                    Effect.map((resolved) => path.join(resolved, path.basename(normalized))),
+                  );
+            },
           ),
         );
       const cwd = yield* resolve(scope.cwd);
@@ -197,14 +206,8 @@ export const isCheckpointRestoreIsolated = Effect.fn("orchestrationV2.isCheckpoi
           for (const candidate of paths) {
             if (checkedPaths.has(candidate)) continue;
             checkedPaths.add(candidate);
-            const otherCwd = yield* fileSystem.realPath(candidate).pipe(
-              Effect.catchIf(
-                (error) => error.reason._tag === "NotFound",
-                (_error) => Effect.succeed(null),
-              ),
-            );
+            const otherCwd = yield* resolve(candidate);
             if (
-              otherCwd !== null &&
               restored.some((folder) => contains(folder, otherCwd) || contains(otherCwd, folder))
             ) {
               shared = true;
