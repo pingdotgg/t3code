@@ -287,7 +287,10 @@ export class WorkflowStore extends Context.Service<
       runId: string,
       current?: { readonly pauses: number; readonly updatedAt: string },
     ) => Effect.Effect<boolean>;
-    /** The person's resume has reached the engine, so the run no longer waits for one. */
+    /**
+     * The resume has reached the engine, so the run no longer waits for a person, and the places
+     * given back to it are its own again.
+     */
     readonly runUnheld: (runId: string) => Effect.Effect<void>;
     readonly runEnded: (
       runId: string,
@@ -547,9 +550,14 @@ export class WorkflowStore extends Context.Service<
     readonly placesBack: (runId: string) => Effect.Effect<boolean>;
     /** Whether the run waits for places it gave up when it paused. */
     readonly placesReturning: (runId: string) => Effect.Effect<boolean>;
+    /** Whether the run waits for places it gave up, or for the resume they were given back for. */
+    readonly placesPending: (runId: string) => Effect.Effect<boolean>;
     /** Gives out the places that are free, in every pool, and returns the places given. */
     readonly placesGiven: Effect.Effect<ReadonlyArray<PlaceRow>>;
-    /** Places given to a queued step whose wait is still not woken: a crash lost the wake. */
+    /**
+     * Places given to a queued step whose wait is still not woken, and places given back to a
+     * resumed run whose engine was not resumed yet: a crash lost the wake or the resume.
+     */
     readonly placesUnwoken: Effect.Effect<ReadonlyArray<PlaceRow>>;
   }
 >()("t3/workflows/WorkflowStore") {}
@@ -717,7 +725,7 @@ export const make = Effect.gen(function* () {
   const give = Effect.gen(function* () {
     const places = yield* sql<
       Omit<PlaceRow, "state"> & {
-        readonly state: PlaceRow["state"] | "held";
+        readonly state: PlaceRow["state"] | "held" | "back";
         readonly size: number | bigint;
         readonly paused: number | bigint;
       }
@@ -739,7 +747,9 @@ export const make = Effect.gen(function* () {
     /** The places each resumed run waits to take back, runs in the order they first asked. */
     const returning = new Map<string, Array<(typeof places)[number]>>();
     for (const place of places) {
-      if (place.state === "held") enter(place.pool, 1, Number(place.size));
+      if (place.state === "held" || place.state === "back") {
+        enter(place.pool, 1, Number(place.size));
+      }
       if (place.state !== "returning" || Number(place.paused) === 1) continue;
       returning.set(place.run_id, [...(returning.get(place.run_id) ?? []), place]);
     }
@@ -783,8 +793,12 @@ export const make = Effect.gen(function* () {
       enter(place.pool, 1, Number(place.size));
       take(place, "queued");
     }
+    // `back` is held, until the resume it was given back for reaches the engine.
     for (const place of given) {
-      yield* sql`UPDATE workflow_pool_places SET state = 'held' WHERE seq = ${place.seq}`;
+      yield* sql`
+        UPDATE workflow_pool_places
+        SET state = ${place.state === "returning" ? "back" : "held"} WHERE seq = ${place.seq}
+      `;
     }
     return given;
   });
@@ -807,7 +821,7 @@ export const make = Effect.gen(function* () {
               WHERE run_id = ${place.runId} AND name = ${place.name}
             `;
             return {
-              held: own?.state === "held",
+              held: own?.state === "held" || own?.state === "back",
               given: given.filter(
                 (other) => other.run_id !== place.runId || other.name !== place.name,
               ),
@@ -854,6 +868,13 @@ export const make = Effect.gen(function* () {
       `.pipe(Effect.orDie);
       return rows.length > 0;
     }),
+    placesPending: Effect.fn("WorkflowStore.placesPending")(function* (runId) {
+      const rows = yield* sql`
+        SELECT 1 FROM workflow_pool_places
+        WHERE run_id = ${runId} AND state IN ('returning', 'back') LIMIT 1
+      `.pipe(Effect.orDie);
+      return rows.length > 0;
+    }),
     placesGiven: Effect.gen(function* () {
       const given = yield* sql.withTransaction(give).pipe(Effect.orDie);
       for (const place of given) yield* PubSub.publish(changes, place.run_id);
@@ -864,6 +885,9 @@ export const make = Effect.gen(function* () {
       FROM workflow_pool_places p
       JOIN workflow_waits w ON w.run_id = p.run_id AND w.name = p.name
       WHERE p.state = 'held' AND w.signalled_at IS NULL
+      UNION ALL
+      SELECT seq, pool, run_id, name, 'returning' AS state
+      FROM workflow_pool_places WHERE state = 'back'
     `.pipe(Effect.orDie),
     changes,
     runStarted: Effect.fn("WorkflowStore.runStarted")(function* (run) {
@@ -938,7 +962,7 @@ export const make = Effect.gen(function* () {
             if (rows.length > 0) {
               yield* sql`
                 UPDATE workflow_pool_places SET state = 'away'
-                WHERE run_id = ${runId} AND state = 'held'
+                WHERE run_id = ${runId} AND state IN ('held', 'back')
               `;
             }
             return rows;
@@ -965,10 +989,17 @@ export const make = Effect.gen(function* () {
       return true;
     }),
     runUnheld: Effect.fn("WorkflowStore.runUnheld")(function* (runId) {
-      // A pause since then set its own `held`.
+      // A pause since then set its own `held`, and gave its places up.
       yield* write(
         runId,
-        sql`UPDATE workflow_runs SET held = 0 WHERE run_id = ${runId} AND status != 'paused'`,
+        sql.withTransaction(
+          Effect.gen(function* () {
+            yield* sql`UPDATE workflow_runs SET held = 0 WHERE run_id = ${runId} AND status != 'paused'`;
+            yield* sql`
+              UPDATE workflow_pool_places SET state = 'held' WHERE run_id = ${runId} AND state = 'back'
+            `;
+          }),
+        ),
       );
     }),
     runEnded: Effect.fn("WorkflowStore.runEnded")(function* (runId, status, detail, result) {
@@ -1861,7 +1892,7 @@ export const make = Effect.gen(function* () {
         FROM workflow_steps s
         LEFT JOIN workflow_pool_places back
           ON s.kind = 'queue' AND back.run_id = s.run_id AND back.name = s.name
-          AND back.state = 'returning'
+          AND back.state IN ('returning', 'back')
         WHERE s.run_id = ${runId} ORDER BY s.started_at, s.rowid
       `.pipe(Effect.orDie);
     }),

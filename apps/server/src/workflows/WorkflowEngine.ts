@@ -784,8 +784,8 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     if (resuming.has(row.run_id)) return;
     const engine = byTag.get(row.engine_tag);
     if (engine === undefined) return;
-    // Resumed already, and held back until it has its places again.
-    if (yield* store.placesReturning(row.run_id)) return;
+    // Resumed already, and held back until it has its places again or its engine is resumed.
+    if (yield* store.placesPending(row.run_id)) return;
     const result = yield* withEngine(engine.poll(row.run_id));
     if (Option.isNone(result) || result.value._tag !== "Suspended") return;
     if (result.value.failed !== true) return;
@@ -889,7 +889,9 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     }
     // Places a pause or an end gave back, and places whose wake a crash swallowed.
     yield* placesFreed;
-    yield* placesTaken(yield* store.placesUnwoken);
+    // A run being resumed now has its places back already and is not resumed twice.
+    const unwoken = yield* store.placesUnwoken;
+    yield* placesTaken(unwoken.filter((place) => !resuming.has(place.run_id)));
     // A cancel that was cut short before it reached what the run had invoked.
     for (const child of yield* store.orphans) {
       yield* cancelRun(child, "the run that invoked it was cancelled", false);
@@ -912,7 +914,15 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
         if (DateTime.isLessThan(at, due)) continue;
       }
       if (!cancelling.has(row.run_id) && !link.inFlight.busy(row.run_id)) {
-        yield* endCancelled(row);
+        // Forked: a cleanup can wait minutes, and the sweep delivers every other run's timeouts.
+        yield* Effect.forkIn(
+          endCancelled(row).pipe(
+            Effect.catchCause((cause) =>
+              Effect.logWarning("Could not clean up a cancelled workflow run", cause),
+            ),
+          ),
+          scope,
+        );
       }
     }
     for (const row of yield* store.everyRun("running")) yield* reconcile(row);
