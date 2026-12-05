@@ -117,8 +117,10 @@ it("keeps a heading when its line is yanked and put", async () => {
 });
 
 it("lets an open menu claim Escape, sends on Enter, and types nothing in normal mode", async () => {
+  let escapes = 0;
+  // The first Escape closes an open menu.
   const onCommandKeyDown = vi.fn<NonNullable<ComposerPromptEditorProps["onCommandKeyDown"]>>(
-    (key) => key === "Escape" && onCommandKeyDown.mock.calls.length === 1,
+    (key) => key === "Escape" && ++escapes === 1,
   );
   await using screen = await mountVimComposer({ value: "draft", onCommandKeyDown });
   await userEvent.keyboard("{Escape}");
@@ -139,3 +141,19 @@ it("returns to insert mode when focus leaves", async () => {
   });
   expect(screen.mode()).toBe("insert");
 });
+
+it.each([
+  { value: "a **bold** c", keys: "0wx", expected: "a **old** c" },
+  { value: "a **bold** c", keys: "0wdw", expected: "a c" },
+  { value: "**bold** text", keys: "0yyp", expected: "**bold** text\n**bold** text" },
+  { value: "- one", keys: "otwo{Escape}", expected: "- one\n- two" },
+  { value: "```\na\nb\n```", keys: "ggjdd", expected: "```\na\n```" },
+  { value: "one two", keys: "0cwthree{Escape}w.", expected: "three three" },
+])(
+  "edits $value with $keys as shown, keeping its Markdown whole",
+  async ({ value, keys, expected }) => {
+    await using screen = await mountVimComposer({ value });
+    await userEvent.keyboard(`{Escape}${keys}`);
+    expect(screen.value()).toBe(expected);
+  },
+);

@@ -1289,7 +1289,9 @@ function createComposerExtensions(richText: boolean) {
     ComposerImeSelectAll,
     ...(richText
       ? [
-          ComposerMarkdownSourceExtension,
+          ComposerMarkdownSourceExtension.configure({
+            canReveal: (state) => readComposerVimMode(state) === "insert",
+          }),
           ComposerItalicExtension,
           ComposerBoldExtension,
           ComposerStrikeExtension,

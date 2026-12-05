@@ -1,6 +1,13 @@
 import type { Editor } from "@tiptap/core";
 import { newlineInCode, splitBlockKeepMarks } from "@tiptap/pm/commands";
-import { isHistoryTransaction, redo, redoDepth, undo, undoDepth } from "@tiptap/pm/history";
+import {
+  closeHistory,
+  isHistoryTransaction,
+  redo,
+  redoDepth,
+  undo,
+  undoDepth,
+} from "@tiptap/pm/history";
 import { Fragment, type Node as ProseMirrorNode, Slice } from "@tiptap/pm/model";
 import { Selection, TextSelection, type Transaction } from "@tiptap/pm/state";
 import { Mapping } from "@tiptap/pm/transform";
@@ -200,16 +207,18 @@ class ComposerVimBuffer implements VimBuffer {
     return projection.positions[offset]! - projection.positions[offset - 1]! > 1;
   }
 
+  /** Deletes a range; whole lines with nothing replacing them go with their blocks. */
   private deleteRange(
     tr: Transaction,
     projection: ComposerVimProjection,
     from: number,
     to: number,
+    wholeLines = false,
   ) {
     const start = composerVimPosition(projection, from);
     if (from === to) return start;
     const lineStart = (offset: number) => offset === 0 || this.isBlockBreak(projection, offset);
-    if (lineStart(from) && to < projection.text.length && lineStart(to)) {
+    if (wholeLines && lineStart(from) && to < projection.text.length && lineStart(to)) {
       // Whole lines go with their blocks, so the next line keeps its own kind.
       const blockStart = (position: number) => {
         const $position = tr.doc.resolve(position);
@@ -283,7 +292,9 @@ class ComposerVimBuffer implements VimBuffer {
     }
     const projection = this.projection;
     const tr = this.view.state.tr;
-    const at = this.deleteRange(tr, projection, from, to);
+    // Deleted lines take their blocks along, so the next line keeps its own kind. Replaced lines
+    // keep the first block, as typing over them would.
+    const at = this.deleteRange(tr, projection, from, to, text === "");
     if (text) this.insertText(tr, at, text);
     if (tr.docChanged) this.dispatch(tr);
   }
@@ -395,7 +406,11 @@ class ComposerVimBuffer implements VimBuffer {
         continue;
       }
       const item = $start.depth > 1 ? $start.node(-1) : null;
-      if (item && LIST_ITEMS.has(item.type.name) && this.hooks?.indentList(more)) continue;
+      // List items indent the way Tab does; spaces would land inside the item's text.
+      if (item && LIST_ITEMS.has(item.type.name)) {
+        this.hooks?.indentList(more);
+        continue;
+      }
       if (more) {
         this.replace(start, start, "  ");
       } else {
@@ -412,6 +427,8 @@ class ComposerVimBuffer implements VimBuffer {
   private lastCheckpointValue = "";
 
   checkpoint() {
+    // The next edit starts its own history event, however soon it follows this one.
+    this.dispatch(closeHistory(this.view.state.tr).setMeta("addToHistory", false));
     const depth = undoDepth(this.view.state);
     const value = serializeEditorDoc(this.view.state.doc).value;
     while (this.checkpoints.length > 0 && this.checkpoints.at(-1)! > depth) this.checkpoints.pop();
@@ -497,7 +514,7 @@ function isEscapeKey(event: KeyboardEvent) {
 export function createComposerVimController(
   editor: Editor,
   options: ComposerVimOptions,
-): ComposerVimController {
+): ComposerVimController & { readonly host: VimHost } {
   const isMac = isMacPlatform(navigator.platform);
   const buffer = new ComposerVimBuffer(editor, options);
   const host = new ComposerVimHost(buffer);
@@ -544,7 +561,8 @@ export function createComposerVimController(
 
   host.on("vim-command-done", () => {
     if (host.state.vim) host.state.vim.status = "";
-    buffer.checkpoint();
+    // An insert is one change however many keys it took; the mode change closes it.
+    if (readVimMode(host) !== "insert") buffer.checkpoint();
   });
   host.on("vim-mode-change", () => {
     buffer.checkpoint();
@@ -639,6 +657,8 @@ export function createComposerVimController(
     }
     if (event.ctrlKey) {
       const key = event.key.toLowerCase();
+      // Ctrl+C cancels a command still being typed, as in vim; otherwise it copies.
+      if (key === "c" && pending) return run(event) || true;
       if (!isMac && !PORTABLE_CTRL_KEYS.has(key)) return false;
       if (hooks.isAppShortcut(event)) return false;
       return run(event);
@@ -658,6 +678,7 @@ export function createComposerVimController(
   };
 
   return {
+    host,
     handleKeyDown,
     destroy() {
       destroyed = true;
