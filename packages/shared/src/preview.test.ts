@@ -44,7 +44,7 @@ describe("previewPdfAssetUrl", () => {
     expect(previewPdfAssetUrl(source, "https://environment.test")).toBe(source);
   });
 
-  it.each(["127.0.0.2", "localhost.", "[::1]"])(
+  it.each(["127.0.0.2", "localhost.", "[::1]", "0.0.0.0", "[::]"])(
     "remaps local assets on %s through the client connection",
     (host) => {
       expect(
