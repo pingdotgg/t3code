@@ -212,11 +212,14 @@ function formatProviderList(
   );
 }
 
-export interface ProviderUpdateRun {
+export interface ProviderUpdateTarget {
   readonly environmentId: EnvironmentId;
   readonly machineLabel: string;
   readonly driver: ProviderDriverKind;
   readonly instanceId: ProviderInstanceId;
+}
+
+export interface ProviderUpdateRun extends ProviderUpdateTarget {
   readonly result: AtomCommandResult<
     { readonly providers: ReadonlyArray<ServerProvider> },
     unknown

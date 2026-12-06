@@ -19,6 +19,10 @@ import {
   resolveVersionMismatch,
   supportsDesktopAppUpdate,
 } from "~/versionSkew";
+import {
+  type getProviderUpdateRunOutcome,
+  type ProviderUpdateTarget,
+} from "../ProviderUpdateLaunchNotification.logic";
 import type { ServerUpdateOutcome, ServerUpdateTarget } from "../ServerUpdateAction";
 
 export interface UpdateEverythingMachine {
@@ -493,6 +497,26 @@ export type UpdateRunMachineStatus =
   | "done"
   | "failed";
 
+export interface ProviderUpdateFailure {
+  readonly target: ProviderUpdateTarget;
+  readonly line: string;
+}
+
+export function providerUpdateFailure(
+  { environmentId, machineLabel, driver, instanceId }: ProviderUpdateTarget,
+  outcome: Exclude<ReturnType<typeof getProviderUpdateRunOutcome>, { status: "updated" }>,
+  resolve: MessageResolver = m,
+): ProviderUpdateFailure {
+  return {
+    target: { environmentId, machineLabel, driver, instanceId },
+    line: outcome.status === "failed" ? outcome.line : resolve(msg("Provider update interrupted")),
+  };
+}
+
+export function providerUpdateFailureMessage(failures: ReadonlyArray<ProviderUpdateFailure>) {
+  return failures.map(({ line }) => line).join("\n") || null;
+}
+
 export interface UpdateRunMachine {
   readonly environmentId: EnvironmentId;
   readonly label: string;
@@ -502,7 +526,16 @@ export interface UpdateRunMachine {
   readonly startedAt: number;
   readonly result: "done" | "failed" | null;
   readonly failure: string | null;
-  readonly providerFailure: string | null;
+  readonly providerFailures: ReadonlyArray<ProviderUpdateFailure>;
+}
+
+export function canRetryProviderUpdates(machine: UpdateRunMachine): boolean {
+  return (
+    machine.result === "failed" &&
+    machine.server === null &&
+    machine.handedOffVersion === null &&
+    machine.providerFailures.length > 0
+  );
 }
 
 export interface UpdateEverythingRun {
@@ -521,7 +554,12 @@ export function resolveUpdateRunMachineStatus(
 ): UpdateRunMachineStatus {
   if (machine.result !== null) return machine.result;
   if (machine.handedOffVersion !== null) return "restarting";
-  if (phase === "providers" && machine.updatesProviders) return "providers";
+  if (
+    machine.updatesProviders &&
+    (phase === "providers" || (machine.server === null && machine.providerFailures.length > 0))
+  ) {
+    return "providers";
+  }
   if (machine.server !== null && serverState.status === "running") {
     return serverState.stage === "resuming" ? "restarting" : "downloading";
   }
@@ -661,7 +699,8 @@ export function describeUpdateCapsule(
       action:
         !run.trackSwitch &&
         failed.some(
-          ({ machine, restoredRetry }) => machine.server !== null || restoredRetry !== null,
+          ({ machine, restoredRetry }) =>
+            machine.server !== null || restoredRetry !== null || canRetryProviderUpdates(machine),
         )
           ? "retry"
           : "dismiss",

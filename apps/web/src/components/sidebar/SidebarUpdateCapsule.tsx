@@ -6,6 +6,7 @@ import type { MessageResolver } from "~/i18n/messages";
 import { cn } from "~/lib/utils";
 import { environmentIdsKey } from "~/state/environmentAtomList";
 import { environmentUpdateStatesAtom } from "~/state/server";
+import { useUpdateProviderTargets } from "../ProviderUpdatesAction";
 import { useServerUpdate } from "../ServerUpdateAction";
 import { Button } from "../ui/button";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
@@ -23,6 +24,7 @@ import {
 import {
   dismissSettledUpdateRunMachines,
   postponeUpdateRestart,
+  retryFailedUpdateRunProviders,
   retryFailedUpdateRunServers,
 } from "./updateEverythingRun";
 
@@ -98,6 +100,7 @@ export function SidebarUpdateCapsule({
   const m = useMessages();
   const view = describeUpdateCapsule(run, machines, local, now, m);
   const updateServer = useServerUpdate();
+  const updateProviders = useUpdateProviderTargets();
   const failed = machines.some(({ status }) => status === "failed");
   const settled = !hasActiveMachine && run.localVersion === null;
   const restartSeconds = restartSecondsLeft(run, now);
@@ -119,6 +122,7 @@ export function SidebarUpdateCapsule({
           ),
         ),
       );
+      void retryFailedUpdateRunProviders(updateProviders);
     } else dismissSettledUpdateRunMachines();
   };
 
@@ -220,7 +224,9 @@ export function SidebarUpdateCapsule({
                 </span>
               </div>
               {machine.failure !== null ? (
-                <span className="break-words text-muted-foreground">{machine.failure}</span>
+                <span className="break-words whitespace-pre-line text-muted-foreground">
+                  {machine.failure}
+                </span>
               ) : null}
             </div>
           ))}
