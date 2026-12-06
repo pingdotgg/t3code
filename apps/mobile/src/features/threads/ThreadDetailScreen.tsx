@@ -835,7 +835,7 @@ function ThreadDetailBody(
     const actionLabel = lifecycleSnoozed
       ? gt`Wake now`
       : settled
-        ? gt({ context: "verb, thread action" })`Un-settle`
+        ? gt({ context: "verb, thread action" })`Reopen`
         : gt`Dismiss`;
     const wake =
       lifecycleSnoozed &&
@@ -852,14 +852,14 @@ function ThreadDetailBody(
           ? gt({ context: "thread state" })`Snoozed`
           : gt`Snoozed, ${{ time: wake }} left`
         : settled
-          ? gt({ context: "thread state" })`Settled`
+          ? gt({ context: "thread state" })`Done`
           : gt`Woke from snooze`,
       action: {
         label: statusPending
           ? lifecycleSnoozed
             ? gt`Waking...`
             : settled
-              ? gt`Un-settling...`
+              ? gt`Reopening...`
               : gt`Dismissing...`
           : actionLabel,
         accessibilityLabel: actionLabel,

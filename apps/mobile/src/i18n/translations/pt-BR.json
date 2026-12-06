@@ -7589,7 +7589,6 @@
   "c4664e872a13bbbb": "Filtrar threads por ambiente",
   "52df2c66071357de": "Filtrar threads por projeto",
   "e0b74d6b4e32d3af": "Redefinir filtros de threads",
-  "b4ccae094c938f64": "Thread concluída",
   "a8fc51f0b2663813": "Thread adiada",
   "01d4c303ea0528cd": "Thread desafixada",
   "c9d86f68f5e2e61f": "Desfazer",
@@ -7622,15 +7621,10 @@
   "cd15620d82aebb2b": "Não foi possível arquivar a thread.",
   "7ce1b1a6af4ca98c": "Não foi possível desarquivar a thread.",
   "88bfd515a4849e8f": "Não foi possível excluir a thread.",
-  "aee4f63ebd0a7bc5": "Não foi possível concluir a thread.",
-  "57e709214d46e57b": "Não foi possível reabrir a thread.",
   "a2412ead2d9184c9": "Não foi possível arquivar a thread",
   "042e6c3043feea7e": "Não foi possível desarquivar a thread",
-  "909243eceb30cb0f": "Não foi possível concluir a thread",
-  "285a81db1c306669": "Não foi possível reabrir a thread",
   "aaf8d3347f250eb2": "Não foi possível excluir a thread",
   "e45dcf348dd8213e": "Esta conexão não pode alterar threads.",
-  "00fd39155f15d018": "O servidor deste ambiente ainda não permite concluir threads. Atualize o servidor para usar Concluir.",
   "1bc98082547bea7b": "Esta thread está trabalhando. Interrompa-a primeiro e tente novamente.",
   "c81f48a1488d2e78": "Excluir thread?",
   "64030fb4a166c441": [
@@ -7640,7 +7634,6 @@
   ],
   "b380e2b9067dce82": "Excluir",
   "62665fcc9d0035d5": "Não foi possível desfazer o desafixar",
-  "462b43405ff77a6b": "Não foi possível desfazer a conclusão",
   "d1d4186f433d5161": "Não foi possível restaurar o adiamento",
   "94a3b12ed12fc440": "Não foi possível adiar a thread.",
   "094a9abda77d1989": "Não foi possível desfazer a ação na thread",
@@ -7656,9 +7649,6 @@
   "621572aad5273a78": "Não foi possível fixar a thread.",
   "c677590697eb04bc": "Não foi possível desafixar a thread",
   "3dbe265bc0385cb2": "Não foi possível desafixar a thread.",
-  "0e92865e18bc4a40": "Não foi possível atualizar a conclusão automática",
-  "c773f8ffc9995bd7": "O servidor deste ambiente ainda não permite desativar a conclusão automática por thread. Atualize o servidor para usar este recurso.",
-  "3a0028d38a615336": "Não foi possível alterar a configuração de conclusão automática.",
   "6ed54762d4e20404": "Não foi possível regenerar o título",
   "576d1af7592d38b6": "O servidor deste ambiente ainda não suporta regenerar títulos. Atualize o servidor para regenerar títulos de threads.",
   "c5f3c59f030f5efb": "Não foi possível regenerar o título da thread.",
@@ -8982,7 +8972,6 @@
   "30eb15110eddb5cc": ["Abrir no ", ["provider"]],
   "8000324897b0612e": "Thread arquivada",
   "f2eb3f208fea4be1": "Iniciar uma nova thread",
-  "96e36e0333af5535": "Threads concluídas",
   "353cf4b9aaab5043": "Fazer uma pergunta",
   "fff08167428f5fd4": [
     "Explicar ",
@@ -10212,11 +10201,7 @@
   "537b13fd9a0e132a": "Retoma as threads automaticamente quando os limites de uso delas forem redefinidos. Você pode cancelar a retomada automática em cada thread.",
   "f969738f6417c716": "Adiar até os limites serem redefinidos",
   "a2311e0445c5d648": "Adia as threads até os limites de uso delas serem redefinidos. Ative a retomada automática para continuar o agente após a redefinição.",
-  "c3f360650bc87130": "Concluir automaticamente",
-  "b30df6c651944a20": "Concluir automaticamente threads mescladas",
-  "2cbe9321e5d8acd4": "Concluir automaticamente threads inativas",
   "330452831840724c": "Entre ambientes",
-  "5c596848e31e0797": "Aplicar padrões de conclusão automática",
   "6274c9c302ffafc6": "Barra lateral",
   "557a6e22489fb58d": "Seção Trabalhando",
   "bd96d1be6b0a3e4e": "Novas threads",
@@ -10232,7 +10217,6 @@
   "7649181bd2173f19": "Automático",
   "1c3550ca6f3e631a": "Os agentes também relatam por conta própria os problemas que encontram no T3 Code.",
   "c8c52fccfab3ed12": "Dias inativos",
-  "bd1801b4c1402c9f": "Os padrões de conclusão automática diferem",
   "a39859173ceced06": "Agrupa as threads em andamento e em monitoramento em uma seção Trabalhando. Elas voltam ao topo da lista quando precisam de você. Enquanto isso estiver ativado, as threads ativas são ordenadas por tempo e não podem ser movidas.",
   "3a260203f2c67208": "Os relatórios vão para a equipe do T3. Um relatório que você pede é mostrado primeiro para você em um cartão, com um resumo dos turnos recentes. Ative \"Incluir a conversa\" nele para adicionar as mensagens dos turnos de que o relatório trata.",
   "dd96626316161779": ["Baixar ", ["model"], "?"],
@@ -11169,7 +11153,6 @@
   "f633934087f0e639": "Fixadas",
   "ea787f86d6102a07": "Ativas",
   "0cf13c0cce4c25bc": "Adiadas",
-  "f8d9f7cd7fdae259": "Concluídas",
   "9f8dd2a1ed8088ef": ["Reordenar ", ["title"]],
   "dc00611d101531f3": "Mover para cima e Mover para baixo reordenam dentro desta seção. As outras ações movem entre seções.",
   "d01cbbcbbb3545c6": "Mover para cima",
@@ -11178,18 +11161,7 @@
   "667bf02685203ecc": "Fechar organização de threads",
   "7f26d39b2e4645a9": "Carregando",
   "b655b62eded46c1a": "Não foi possível carregar threads mais antigas. Tentar novamente",
-  "3869625fab56d674": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Mostrar mais (", ["count"], " concluída oculta)"],
-        "other": ["Mostrar mais (", ["count"], " concluídas ocultas)"]
-      }
-    ]
-  ],
   "1f2a2df3d9d79339": [["section"], " (", ["count"], ")"],
-  "aa485acaeb072b16": "Arraste para reordenar, fixar ou concluir. As alterações são salvas quando você solta.",
   "c0ba1ec68e4e3faf": "Comando",
   "56a4f42d7088ad75": "Monitor",
   "51501c6c2d5a471e": "Tarefa em segundo plano",
@@ -11251,13 +11223,10 @@
   "2ac326714c36ea39": "Parar",
   "8464aaadfb90bbfd": "Parar trabalho em segundo plano",
   "f10b3c4292c41962": "Despertar agora",
-  "a3f19ba5f71bb931": "Reabrir",
   "21e816caa15266ba": "Adiada",
   "c92b6506debbe40f": ["Adiada, faltam ", ["time"]],
-  "26eefc67379c4b39": "Concluída",
   "a94e98bb5f6ae323": "Despertada após o adiamento",
   "4a837115df4980bb": "Despertando...",
-  "6f1c7414253a4eeb": "Reabrindo...",
   "172c38e93cdcebc6": "Dispensando...",
   "f65f3bee24798a3c": "Não está respondendo a Parar",
   "5274e0fdc6fa45c5": "Parando…",
@@ -11490,7 +11459,6 @@
   "35e8eb2816c1f6e9": "Últimos 30 dias",
   "d440596ab64a17f7": "Mais antigos",
   "5d951bbad16901a1": "Fixadas",
-  "bd0120dfa7e34f57": "Chats",
   "61baf378ec5ec79b": "Desafixar projeto",
   "518bcedca1107e81": "Fixar projeto",
   "eab198fd6e2ab551": [
@@ -11810,7 +11778,6 @@
   "9a8534c8e2ca9b28": "Limitada",
   "52faf41995975ee3": "Pronta",
   "ceaaa8a697aee9fd": "Meta",
-  "768276567a03861e": "Concluir",
   "52bae2226f9ab016": "Excluir",
   "b4ed06cfd051c3f4": "Despertar thread",
   "d49a2e7210b8429e": "Arquivar",
@@ -11839,18 +11806,6 @@
   ],
   "5ddd049321f44c54": "Recolhe as threads adiadas.",
   "bae3401c359f4e86": "Expande as threads adiadas.",
-  "9a70900ce98fb00e": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " thread concluída"],
-        "other": [["count"], " threads concluídas"]
-      }
-    ]
-  ],
-  "212c7a5ff1b4dcb4": "Recolhe as threads concluídas.",
-  "09c38219cc596953": "Expande as threads concluídas.",
   "e7de49df44a55333": "Descartar",
   "4eee0e126aaba815": "Dispensar notificação de despertar",
   "3b5b5a99c61ce092": "Despertou",
@@ -11886,7 +11841,6 @@
   "44cce1ae2a0c6181": "Organizar threads…",
   "08a29ac62ed7b44d": "Desafixar",
   "a0e3354bdf2fe7d5": "Fixar",
-  "662e3aee2fab6995": "Comportamento da conclusão automática",
   "b342eb56e62beedd": "Seguir as configurações",
   "14d96e3d6fdce978": "Nunca",
   "675a7f43fe2f3eea": "Renomear",
@@ -11904,12 +11858,6 @@
   "9a51a5f0242574c1": "Despertar",
   "5d62b7e79f946033": "Abre a thread. Deslize para a esquerda para despertar.",
   "3f8eed427c97803b": "Abre a thread. Deslize para a esquerda para despertar e adiar.",
-  "a7795d3f8e482c38": ["Reabrir ", ["title"]],
-  "3d487b1b50bfa8ae": "Abre a thread. Deslize para a esquerda para reabrir.",
-  "2dbe79234d049223": "Abre a thread. Deslize para a esquerda para reabrir e adiar.",
-  "aad5a5d9845ece1b": ["Concluir ", ["title"]],
-  "612d4933262f05d8": "Abre a thread. Deslize para a esquerda para concluir.",
-  "b24786c2d168ef2b": "Abre a thread. Deslize para a esquerda para concluir e adiar.",
   "b457763e63509c34": ["Escolha até quando adiar ", ["title"]],
   "898d04352debc06e": "Abre a thread",
   "e121c84cdaa59e78": "Abre a thread. Toque e segure para mais opções.",
@@ -11990,20 +11938,9 @@
   "df4264a13829e7f0": "Carregando mensagens…",
   "99176868269d7231": "Mais",
   "d45dc451f6f567a2": "Organizar",
-  "ed12ae36a17a12b7": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Mostrar mais ", ["count"], " thread concluída"],
-        "other": ["Mostrar mais ", ["count"], " threads concluídas"]
-      }
-    ]
-  ],
   "c28d4acb59f3bc45": "mensagens na fila para envio",
   "c222cb94d9e147e5": "regenerando título",
   "9d8419ae066f8832": "Reordenar",
-  "912fa18b4e5bb780": "Reabrir",
   "1fd83569bffef27c": "Cancelar adiamento",
   "2dc9aa6d357cd5bd": "Remover mensagem da fila",
   "34a59f5a86403a52": "Não foi possível transformar a thread em projeto",
@@ -12739,7 +12676,6 @@
   "ebb735b9586017cf": "Receba um tour da alteração, com trechos de código e notas sobre o que merece um olhar mais atento.",
   "c91c01fe3601b4bb": "Escrever guia",
   "a28a72ca7a62c2a7": "Não foi possível iniciar o guia de revisão.",
-  "113b1ebbf6d4e2c6": "Dias antes de concluir automaticamente",
   "f9808ed6776e5b04": "Prefixo fixo",
   "6744cde782dac8f4": "Adiciona seu prefixo ao nome de branch gerado.",
   "902116e86a4329e5": "Prefixo semântico",
@@ -13098,5 +13034,72 @@
   "729aee320c60dae6": "Ocultar todas",
   "85e05be6a9ae3c23": "Zen",
   "9ef3a733ac26bb62": "Chamadas de ferramentas no chat",
-  "8d545d54c0a9e950": "Oculta os comandos, edições e pesquisas que os agentes executam. \"Ocultar bem-sucedidas\" mantém as falhas. Zen mostra só as respostas finais. Aprovações, perguntas e erros sempre aparecem."
+  "8d545d54c0a9e950": "Oculta os comandos, edições e pesquisas que os agentes executam. \"Ocultar bem-sucedidas\" mantém as falhas. Zen mostra só as respostas finais. Aprovações, perguntas e erros sempre aparecem.",
+  "2d2ba3792286dccd": "Conversa marcada como concluída",
+  "43c5f3819a358e11": "Não foi possível marcar a conversa como concluída.",
+  "8f03d6f794f58131": "Não foi possível reabrir a conversa.",
+  "47c353d79ad75029": "Não foi possível marcar a conversa como concluída",
+  "4ae715378846eaef": "Não foi possível reabrir a conversa",
+  "afc2d5da1acfd024": "O servidor deste ambiente ainda não permite marcar conversas como concluídas. Atualize o servidor para usar esta ação.",
+  "61a3b5ca9ffe16f4": "Não foi possível desfazer a conclusão da conversa",
+  "ea2474afb95f44b8": "Não foi possível atualizar a conclusão automática",
+  "eae7ea0ec783ec75": "O servidor deste ambiente ainda não permite desativar a conclusão automática por conversa. Atualize o servidor para usar este recurso.",
+  "e5993e6d7b2683c2": "Não foi possível alterar a configuração de conclusão automática.",
+  "fe54e4284443581c": "Conversa concluída",
+  "d609a9f16488de39": "Conversas concluídas",
+  "8a2f79b47d21f0eb": "Marcar como concluída automaticamente",
+  "eeb0bb8b1ee85717": "Marcar conversas como concluídas quando o pull request for mesclado",
+  "c82f061277ae8704": "Marcar conversas inativas como concluídas",
+  "a03bd0161d4fd73f": "Aplicar padrões de conclusão automática",
+  "4992bb802d1ba302": "Os padrões de conclusão automática são diferentes",
+  "3f28738713ed2b76": "marcar como concluída",
+  "6e1ac63f626f9805": "conclusão automática",
+  "8c9a4e464060ef50": "Histórico",
+  "59eaebf37aec1d2e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Mostrar mais (", ["count"], " conversa concluída oculta)"],
+        "other": ["Mostrar mais (", ["count"], " conversas concluídas ocultas)"]
+      }
+    ]
+  ],
+  "459009ee894ad8b1": "Arraste para reordenar, fixar ou marcar como concluída. As alterações são salvas ao soltar.",
+  "8a94405157b4c3f6": "Reabrir",
+  "12016d2aef1a243c": "Concluída",
+  "0757781b553d5bb3": "Reabrindo...",
+  "b2c3a4d3e363f497": "Chats independentes",
+  "2da579005b4dbde1": ["Histórico, ", ["count"]],
+  "c351a9609a8031c4": "Histórico",
+  "526acee479498d67": "Marcar como concluída",
+  "6905df6ac0664289": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " conversa concluída"],
+        "other": [["count"], " conversas concluídas"]
+      }
+    ]
+  ],
+  "2f858659b4d6eab5": "Recolhe o histórico.",
+  "d489dad48756c9b4": "Expande o histórico.",
+  "27d2e730321e3af4": ["Reabrir ", ["title"]],
+  "224927e146b9db56": "Abre a conversa. Deslize para a esquerda para reabri-la.",
+  "36e93516a37be68e": "Abre a conversa. Deslize para a esquerda para reabri-la ou adiá-la.",
+  "5e039aff1492b557": ["Marcar ", ["title"], " como concluída"],
+  "04ff6462e0a44ee2": "Abre a conversa. Deslize para a esquerda para marcá-la como concluída.",
+  "7b2b05e6beb99e5a": "Abre a conversa. Deslize para a esquerda para marcá-la como concluída ou adiá-la.",
+  "8ad06f0638131f90": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Mostrar mais ", ["count"], " conversa do histórico"],
+        "other": ["Mostrar mais ", ["count"], " conversas do histórico"]
+      }
+    ]
+  ],
+  "daee3f730bb1918f": "Dias antes de marcar como concluída"
 }

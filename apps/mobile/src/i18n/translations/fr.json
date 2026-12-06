@@ -7640,7 +7640,6 @@
   "c4664e872a13bbbb": "Filtrer les fils par environnement",
   "52df2c66071357de": "Filtrer les fils par projet",
   "e0b74d6b4e32d3af": "Réinitialiser les filtres de fils",
-  "b4ccae094c938f64": "Fil clos",
   "a8fc51f0b2663813": "Fil reporté",
   "01d4c303ea0528cd": "Fil désépinglé",
   "c9d86f68f5e2e61f": "Annuler",
@@ -7673,15 +7672,10 @@
   "cd15620d82aebb2b": "Le fil n’a pas pu être archivé.",
   "7ce1b1a6af4ca98c": "Le fil n’a pas pu être désarchivé.",
   "88bfd515a4849e8f": "Le fil n’a pas pu être supprimé.",
-  "aee4f63ebd0a7bc5": "Le fil n’a pas pu être clos.",
-  "57e709214d46e57b": "Le fil n’a pas pu être rouvert.",
   "a2412ead2d9184c9": "Impossible d’archiver le fil",
   "042e6c3043feea7e": "Impossible de désarchiver le fil",
-  "909243eceb30cb0f": "Impossible de clore le fil",
-  "285a81db1c306669": "Impossible de rouvrir le fil",
   "aaf8d3347f250eb2": "Impossible de supprimer le fil",
   "e45dcf348dd8213e": "Cette connexion ne peut pas modifier les fils.",
-  "00fd39155f15d018": "Le serveur de cet environnement ne permet pas encore de clore les fils. Mettez à jour le serveur pour utiliser Clore.",
   "1bc98082547bea7b": "Ce fil est en cours. Interrompez-le d’abord, puis réessayez.",
   "c81f48a1488d2e78": "Supprimer le fil ?",
   "64030fb4a166c441": [
@@ -7691,7 +7685,6 @@
   ],
   "b380e2b9067dce82": "Supprimer",
   "62665fcc9d0035d5": "Impossible d’annuler le désépinglage",
-  "462b43405ff77a6b": "Impossible d’annuler la clôture",
   "d1d4186f433d5161": "Impossible de rétablir le report",
   "94a3b12ed12fc440": "Le fil n’a pas pu être reporté.",
   "094a9abda77d1989": "Impossible d’annuler l’action sur le fil",
@@ -7707,9 +7700,6 @@
   "621572aad5273a78": "Le fil n’a pas pu être épinglé.",
   "c677590697eb04bc": "Impossible de désépingler le fil",
   "3dbe265bc0385cb2": "Le fil n’a pas pu être désépinglé.",
-  "0e92865e18bc4a40": "Impossible de mettre à jour la clôture automatique",
-  "c773f8ffc9995bd7": "Le serveur de cet environnement ne permet pas encore de désactiver la clôture automatique par fil. Mettez à jour le serveur pour l’utiliser.",
-  "3a0028d38a615336": "Le paramètre de clôture automatique n’a pas pu être modifié.",
   "6ed54762d4e20404": "Impossible de régénérer le titre",
   "576d1af7592d38b6": "Le serveur de cet environnement ne prend pas encore en charge la régénération des titres. Mettez à jour le serveur pour régénérer les titres des fils.",
   "c5f3c59f030f5efb": "Le titre du fil n’a pas pu être régénéré.",
@@ -9035,7 +9025,6 @@
   "30eb15110eddb5cc": ["Ouvrir sur ", ["provider"]],
   "8000324897b0612e": "Fil archivé",
   "f2eb3f208fea4be1": "Démarrer un nouveau fil",
-  "96e36e0333af5535": "Fils clos",
   "353cf4b9aaab5043": "Poser une question",
   "fff08167428f5fd4": [
     "Expliquer cette ",
@@ -10266,11 +10255,7 @@
   "537b13fd9a0e132a": "Reprend automatiquement les fils quand leurs limites d’utilisation sont réinitialisées. Vous pouvez annuler la reprise automatique dans chaque fil.",
   "f969738f6417c716": "Reporter jusqu’à la réinitialisation des limites",
   "a2311e0445c5d648": "Reporte les fils jusqu’à la réinitialisation de leurs limites d’utilisation. Activez la reprise automatique pour que l’agent continue après la réinitialisation.",
-  "c3f360650bc87130": "Clôture automatique",
-  "b30df6c651944a20": "Clore automatiquement les fils fusionnés",
-  "2cbe9321e5d8acd4": "Clore automatiquement les fils inactifs",
   "330452831840724c": "Entre environnements",
-  "5c596848e31e0797": "Appliquer les valeurs par défaut de clôture automatique",
   "6274c9c302ffafc6": "Barre latérale",
   "557a6e22489fb58d": "Section En cours",
   "bd96d1be6b0a3e4e": "Nouveaux fils",
@@ -10286,7 +10271,6 @@
   "7649181bd2173f19": "Automatique",
   "1c3550ca6f3e631a": "Les agents signalent aussi spontanément les problèmes qu'ils rencontrent dans T3 Code.",
   "c8c52fccfab3ed12": "Jours d’inactivité",
-  "bd1801b4c1402c9f": "Les valeurs par défaut de clôture automatique diffèrent",
   "a39859173ceced06": "Regroupe les fils en cours et en surveillance dans une section En cours. Ils reviennent en haut de la liste quand ils ont besoin de vous. Tant que l’option est activée, les fils actifs sont triés par date et ne peuvent pas être déplacés.",
   "3a260203f2c67208": "Les rapports sont envoyés à l'équipe T3. Un rapport demandé vous est d'abord présenté dans une carte, avec un résumé des derniers tours. Activez « Inclure la conversation » dans cette carte pour ajouter les messages des tours concernés par le rapport.",
   "dd96626316161779": ["Télécharger ", ["model"], " ?"],
@@ -11220,7 +11204,6 @@
   "f633934087f0e639": "Épinglés",
   "ea787f86d6102a07": "Actifs",
   "0cf13c0cce4c25bc": "Reportés",
-  "f8d9f7cd7fdae259": "Clos",
   "9f8dd2a1ed8088ef": ["Réordonner ", ["title"]],
   "dc00611d101531f3": "Monter et Descendre réordonnent dans cette section. Les autres actions déplacent entre les sections.",
   "d01cbbcbbb3545c6": "Monter",
@@ -11229,18 +11212,7 @@
   "667bf02685203ecc": "Fermer l’organisation des fils",
   "7f26d39b2e4645a9": "Chargement",
   "b655b62eded46c1a": "Impossible de charger les fils plus anciens. Réessayer",
-  "3869625fab56d674": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Afficher plus (", ["count"], " clos masqué)"],
-        "other": ["Afficher plus (", ["count"], " clos masqués)"]
-      }
-    ]
-  ],
   "1f2a2df3d9d79339": [["section"], " (", ["count"], ")"],
-  "aa485acaeb072b16": "Faites glisser pour réordonner, épingler ou clore. Les modifications sont enregistrées au dépôt.",
   "c0ba1ec68e4e3faf": "Commande",
   "56a4f42d7088ad75": "Surveillance",
   "51501c6c2d5a471e": "Tâche en arrière-plan",
@@ -11294,13 +11266,10 @@
   "2ac326714c36ea39": "Arrêter",
   "8464aaadfb90bbfd": "Arrêter le travail en arrière-plan",
   "f10b3c4292c41962": "Réveiller maintenant",
-  "a3f19ba5f71bb931": "Rouvrir",
   "21e816caa15266ba": "Reporté",
   "c92b6506debbe40f": ["Reporté, encore ", ["time"]],
-  "26eefc67379c4b39": "Clos",
   "a94e98bb5f6ae323": "Sorti du report",
   "4a837115df4980bb": "Réveil...",
-  "6f1c7414253a4eeb": "Réouverture...",
   "172c38e93cdcebc6": "Fermeture...",
   "f65f3bee24798a3c": "Ne répond pas à Arrêter",
   "5274e0fdc6fa45c5": "Arrêt…",
@@ -11533,7 +11502,6 @@
   "35e8eb2816c1f6e9": "30 derniers jours",
   "d440596ab64a17f7": "Plus anciens",
   "5d951bbad16901a1": "Épinglés",
-  "bd0120dfa7e34f57": "Discussions",
   "61baf378ec5ec79b": "Désépingler le projet",
   "518bcedca1107e81": "Épingler le projet",
   "eab198fd6e2ab551": [
@@ -11858,7 +11826,6 @@
   "9a8534c8e2ca9b28": "Limité",
   "52faf41995975ee3": "Terminé",
   "ceaaa8a697aee9fd": "Objectif",
-  "768276567a03861e": "Clore",
   "52bae2226f9ab016": "Supprimer",
   "b4ed06cfd051c3f4": "Réveiller le fil",
   "d49a2e7210b8429e": "Archiver",
@@ -11887,18 +11854,6 @@
   ],
   "5ddd049321f44c54": "Réduit les fils reportés.",
   "bae3401c359f4e86": "Développe les fils reportés.",
-  "9a70900ce98fb00e": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " fil clos"],
-        "other": [["count"], " fils clos"]
-      }
-    ]
-  ],
-  "212c7a5ff1b4dcb4": "Réduit les fils clos.",
-  "09c38219cc596953": "Développe les fils clos.",
   "e7de49df44a55333": "Abandonner",
   "4eee0e126aaba815": "Ignorer la notification Réveillé",
   "3b5b5a99c61ce092": "Réveillé",
@@ -11934,7 +11889,6 @@
   "44cce1ae2a0c6181": "Organiser les fils…",
   "08a29ac62ed7b44d": "Désépingler",
   "a0e3354bdf2fe7d5": "Épingler",
-  "662e3aee2fab6995": "Comportement de la clôture automatique",
   "b342eb56e62beedd": "Suivre les paramètres",
   "14d96e3d6fdce978": "Jamais",
   "675a7f43fe2f3eea": "Renommer",
@@ -11952,12 +11906,6 @@
   "9a51a5f0242574c1": "Réveiller",
   "5d62b7e79f946033": "Ouvre le fil. Balayez vers la gauche pour le réveiller.",
   "3f8eed427c97803b": "Ouvre le fil. Balayez vers la gauche pour les actions de réveil et de report.",
-  "a7795d3f8e482c38": ["Rouvrir ", ["title"]],
-  "3d487b1b50bfa8ae": "Ouvre le fil. Balayez vers la gauche pour le rouvrir.",
-  "2dbe79234d049223": "Ouvre le fil. Balayez vers la gauche pour les actions de réouverture et de report.",
-  "aad5a5d9845ece1b": ["Clore ", ["title"]],
-  "612d4933262f05d8": "Ouvre le fil. Balayez vers la gauche pour le clore.",
-  "b24786c2d168ef2b": "Ouvre le fil. Balayez vers la gauche pour les actions de clôture et de report.",
   "b457763e63509c34": ["Choisir quand reporter ", ["title"]],
   "898d04352debc06e": "Ouvre le fil",
   "e121c84cdaa59e78": "Ouvre le fil. Appuyez longuement pour plus d’options.",
@@ -12038,20 +11986,9 @@
   "df4264a13829e7f0": "Chargement des messages…",
   "99176868269d7231": "Plus",
   "d45dc451f6f567a2": "Organiser",
-  "ed12ae36a17a12b7": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Afficher ", ["count"], " autre fil clos"],
-        "other": ["Afficher ", ["count"], " autres fils clos"]
-      }
-    ]
-  ],
   "c28d4acb59f3bc45": "messages en file d’attente d’envoi",
   "c222cb94d9e147e5": "régénération du titre",
   "9d8419ae066f8832": "Réordonner",
-  "912fa18b4e5bb780": "Rouvrir",
   "1fd83569bffef27c": "Annuler le report",
   "2dc9aa6d357cd5bd": "Retirer le message de la file d’attente",
   "34a59f5a86403a52": "Impossible de transformer le fil en projet",
@@ -12784,7 +12721,6 @@
   "ebb735b9586017cf": "Obtenez une visite de la modification, avec des extraits de code et des notes sur ce qui mérite un examen attentif.",
   "c91c01fe3601b4bb": "Rédiger le guide",
   "a28a72ca7a62c2a7": "Impossible de démarrer le guide de revue.",
-  "113b1ebbf6d4e2c6": "Jours avant la clôture automatique",
   "f9808ed6776e5b04": "Préfixe fixe",
   "6744cde782dac8f4": "Ajoute votre préfixe au nom de branche généré.",
   "902116e86a4329e5": "Préfixe sémantique",
@@ -13151,5 +13087,72 @@
   "729aee320c60dae6": "Tout masquer",
   "85e05be6a9ae3c23": "Zen",
   "9ef3a733ac26bb62": "Appels d’outils dans la discussion",
-  "8d545d54c0a9e950": "Masque les commandes, modifications et recherches lancées par les agents. Masquer les réussis garde les échecs. Zen n’affiche que les réponses finales. Les approbations, questions et erreurs s’affichent toujours."
+  "8d545d54c0a9e950": "Masque les commandes, modifications et recherches lancées par les agents. Masquer les réussis garde les échecs. Zen n’affiche que les réponses finales. Les approbations, questions et erreurs s’affichent toujours.",
+  "2d2ba3792286dccd": "Conversation marquée comme terminée",
+  "43c5f3819a358e11": "Impossible de marquer la conversation comme terminée.",
+  "8f03d6f794f58131": "Impossible de rouvrir la conversation.",
+  "47c353d79ad75029": "Impossible de marquer la conversation comme terminée",
+  "4ae715378846eaef": "Impossible de rouvrir la conversation",
+  "afc2d5da1acfd024": "Le serveur de cet environnement ne permet pas encore de marquer les conversations comme terminées. Mettez le serveur à jour pour utiliser cette action.",
+  "61a3b5ca9ffe16f4": "Impossible d’annuler le marquage comme terminé",
+  "ea2474afb95f44b8": "Impossible de modifier la clôture automatique",
+  "eae7ea0ec783ec75": "Le serveur de cet environnement ne permet pas encore de désactiver la clôture automatique par conversation. Mettez le serveur à jour pour utiliser cette fonction.",
+  "e5993e6d7b2683c2": "Impossible de modifier le réglage de clôture automatique.",
+  "fe54e4284443581c": "Conversation terminée",
+  "d609a9f16488de39": "Conversations terminées",
+  "8a2f79b47d21f0eb": "Marquer automatiquement comme terminé",
+  "eeb0bb8b1ee85717": "Marquer les conversations comme terminées lorsque leur pull request est fusionnée",
+  "c82f061277ae8704": "Marquer les conversations inactives comme terminées",
+  "a03bd0161d4fd73f": "Appliquer les valeurs par défaut de clôture automatique",
+  "4992bb802d1ba302": "Les valeurs par défaut de clôture automatique diffèrent",
+  "3f28738713ed2b76": "marquer comme terminé",
+  "6e1ac63f626f9805": "clôture automatique",
+  "8c9a4e464060ef50": "Historique",
+  "59eaebf37aec1d2e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Afficher plus (", ["count"], " conversation terminée masquée)"],
+        "other": ["Afficher plus (", ["count"], " conversations terminées masquées)"]
+      }
+    ]
+  ],
+  "459009ee894ad8b1": "Faites glisser pour réorganiser, épingler ou marquer comme terminé. Les modifications sont enregistrées au relâchement.",
+  "8a94405157b4c3f6": "Rouvrir",
+  "12016d2aef1a243c": "Terminé",
+  "0757781b553d5bb3": "Réouverture...",
+  "b2c3a4d3e363f497": "Chats indépendants",
+  "2da579005b4dbde1": ["Historique, ", ["count"]],
+  "c351a9609a8031c4": "Historique",
+  "526acee479498d67": "Marquer comme terminé",
+  "6905df6ac0664289": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " conversation terminée"],
+        "other": [["count"], " conversations terminées"]
+      }
+    ]
+  ],
+  "2f858659b4d6eab5": "Réduit l’historique.",
+  "d489dad48756c9b4": "Développe l’historique.",
+  "27d2e730321e3af4": ["Rouvrir ", ["title"]],
+  "224927e146b9db56": "Ouvre la conversation. Balayez vers la gauche pour la rouvrir.",
+  "36e93516a37be68e": "Ouvre la conversation. Balayez vers la gauche pour la rouvrir ou la reporter.",
+  "5e039aff1492b557": ["Marquer ", ["title"], " comme terminé"],
+  "04ff6462e0a44ee2": "Ouvre la conversation. Balayez vers la gauche pour la marquer comme terminée.",
+  "7b2b05e6beb99e5a": "Ouvre la conversation. Balayez vers la gauche pour la marquer comme terminée ou la reporter.",
+  "8ad06f0638131f90": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Afficher ", ["count"], " conversation supplémentaire de l’historique"],
+        "other": ["Afficher ", ["count"], " conversations supplémentaires de l’historique"]
+      }
+    ]
+  ],
+  "daee3f730bb1918f": "Jours avant le marquage comme terminé"
 }

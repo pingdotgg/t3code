@@ -1,5 +1,4 @@
 import { useGT, useLocale, useMessages, plural, part } from "gt-react-native";
-import { filterVisibleThreadListThreads } from "@t3tools/client-runtime/state/thread-list";
 import { useActiveNewTask } from "../../state/active-new-task";
 import { ThreadUndoNotice } from "../home/ThreadUndoNotice";
 import { useAndroidControlSizing } from "../../components/ui/useAndroidControlSizing";
@@ -102,9 +101,8 @@ import { useThreadRowProviderInstanceResolver } from "./thread-provider-instance
 import type { ThreadPrPresentation } from "../../state/thread-pr-presentation";
 import { ThreadPrDemandProvider } from "../../state/thread-pr-demand";
 import { showMoreOlderSettled } from "../../state/olderSettledShelf";
+import { useDrawerHistory } from "./use-drawer-history";
 import {
-  buildThreadListV2Items,
-  buildThreadListV2ListItems,
   isThreadListV2ListItem,
   threadListV2ListItemsAreEqual,
   THREAD_LIST_V2_SETTLED_INITIAL_COUNT,
@@ -314,6 +312,9 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
   );
   const expandedProjects = props.expandedProjects ?? localExpandedProjects;
   const [showAllProjects, setShowAllProjects] = useState<ReadonlySet<string>>(() => new Set());
+  const [collapsedDrawerSections, setCollapsedDrawerSections] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
   const [noticeClearance, setNoticeClearance] = useState(0);
   const [settledVisibleCount, setSettledVisibleCount] = useState(
     THREAD_LIST_V2_SETTLED_INITIAL_COUNT,
@@ -355,6 +356,9 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     useThreadListV2SnoozePresets(snoozePresetsByEnvironmentId, now);
   const resolveProviderInstance = useThreadRowProviderInstanceResolver(providersByEnvironmentId);
   const pendingOrder = usePendingThreadOrder();
+  const browseDrawer = showDrawerProjectGroups(props.showProjectGroups === true, props.searchQuery);
+  const organization = props.organization ?? "project";
+  const showProjects = browseDrawer && organization === "project";
   const {
     layout: threadListV2Layout,
     items: threadListV2Items,
@@ -372,18 +376,22 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     pinReorderEnvironmentIds,
     activeReorderEnvironmentIds,
     queuedThreadKeys,
-    settledLimit: settledVisibleCount,
+    settledLimit: showProjects ? Number.POSITIVE_INFINITY : settledVisibleCount,
     now,
     pendingOrder,
     shelfPreferencesLoaded,
-    workingShelfEnabled,
+    workingShelfEnabled: !browseDrawer && workingShelfEnabled,
     workingShelfExpanded,
-    snoozedShelfExpanded,
-    settledShelfExpanded,
+    snoozedShelfExpanded: showProjects || snoozedShelfExpanded,
+    settledShelfExpanded: showProjects || (!browseDrawer && settledShelfExpanded),
+    deferOlderSettled: props.showProjectGroups === true,
     selectedThreadKey,
   });
   const baseListItems: readonly Exclude<OriginalSidebarListItem, ThreadListV2ShelfSpacerItem>[] =
-    settledShelfExpanded && threadListV2Layout.hiddenSettledCount > 0
+    !browseDrawer &&
+    !props.showProjectGroups &&
+    settledShelfExpanded &&
+    threadListV2Layout.hiddenSettledCount > 0
       ? [
           ...threadListV2Items,
           {
@@ -417,42 +425,6 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     hasShelves: listItems !== baseListItems,
   });
 
-  const selectedProjectRefs = selectedProjectScope?.projectRefs ?? null;
-  const showProjects = showDrawerProjectGroups(props.showProjectGroups === true, props.searchQuery);
-  const organization = props.organization ?? "project";
-  // Expanded projects and the chronological list need every chat, not just the open shelves.
-  const projectThreadItems = (() => {
-    if (!showProjects || (expandedProjects.size === 0 && organization !== "chronological")) {
-      return threadListV2Items;
-    }
-    const layout = buildThreadListV2Items({
-      threads: launchingThreads,
-      environmentId: options.selectedEnvironmentId,
-      projectRefs: selectedProjectRefs,
-      searchQuery: props.searchQuery,
-      matchedThreadKeys: new Set(threadSearchMatchByKey.keys()),
-      settlementEnvironmentIds,
-      snoozeEnvironmentIds,
-      queuedThreadKeys,
-      now,
-      workingShelfEnabled,
-      workingShelfExpanded: true,
-      snoozedShelfExpanded: true,
-      settledShelfExpanded: true,
-    });
-    const pendingItems = threadListV2Items.filter((item) => item.type === "v2-pending");
-    return [
-      ...pendingItems,
-      ...buildThreadListV2ListItems({
-        items: layout.items,
-        pendingTasks: [],
-        snoozeLabelNow: now,
-        snoozeEnvironmentIds,
-        queuedThreadKeys,
-      }),
-    ];
-  })();
-
   const drawerScopes = showProjects
     ? sortHomeProjectScopes({
         scopes: projectScopes.filter((scope) => !scope.archived),
@@ -462,65 +434,42 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
       })
     : [];
   const drawerScopeByKey = new Map(drawerScopes.map((scope) => [scope.key, scope]));
-  const drawerProjectCounts = (() => {
-    if (!showProjects || drawerScopes.length === 0) return undefined;
-    const scopeByProject = new Map(
-      drawerScopes.flatMap((scope) =>
-        scope.projectRefs.map(
-          (ref) => [scopedProjectKey(ref.environmentId, ref.projectId), scope.key] as const,
-        ),
-      ),
+  const drawerHistory = useDrawerHistory({
+    visible: props.visible && showProjects,
+    scopes: drawerScopes,
+    expandedProjects,
+    settlementEnvironmentIds,
+    threads: launchingThreads,
+    items: threadListV2Items,
+    catalog: olderSettledShelf.environments,
+  });
+
+  let drawerItems: readonly SidebarListItem[] = listItems;
+  if (showProjects) {
+    drawerItems = drawerProjectItems(
+      drawerScopes,
+      threadListV2Items,
+      expandedProjects,
+      showAllProjects,
+      (item) =>
+        item.type === "v2-thread" &&
+        scopedThreadKey(item.item.thread.environmentId, item.item.thread.id) === selectedThreadKey,
+      drawerHistory.history,
     );
-    const counts = new Map<string, number>();
-    for (const thread of filterVisibleThreadListThreads(launchingThreads, {
-      environmentId: options.selectedEnvironmentId,
-    })) {
-      const scope = scopeByProject.get(scopedProjectKey(thread.environmentId, thread.projectId));
-      if (scope) counts.set(scope, (counts.get(scope) ?? 0) + 1);
-    }
-    for (const task of pendingTasks) {
-      if (
-        options.selectedEnvironmentId !== null &&
-        task.environmentId !== options.selectedEnvironmentId
-      )
-        continue;
-      const scope = scopeByProject.get(scopedProjectKey(task.environmentId, task.projectId));
-      if (scope) counts.set(scope, (counts.get(scope) ?? 0) + 1);
-    }
-    return counts;
-  })();
-  const projectRows = showProjects
-    ? drawerProjectItems(
-        drawerScopes,
-        projectThreadItems,
-        expandedProjects,
-        showAllProjects,
+  } else if (browseDrawer) {
+    drawerItems = [
+      ...chronologicalDrawerItems(
+        threadListV2Items,
+        new Date(now),
+        organization === "priority",
+        collapsedDrawerSections,
+      ),
+      ...threadListV2Items.filter(
         (item) =>
-          item.type === "v2-thread" &&
-          scopedThreadKey(item.item.thread.environmentId, item.item.thread.id) ===
-            selectedThreadKey,
-        drawerProjectCounts,
-      )
-    : [];
-  const drawerItems: readonly SidebarListItem[] = !showProjects
-    ? listItems
-    : organization === "project"
-      ? projectRows
-      : organization === "chronological"
-        ? [...projectRows, ...chronologicalDrawerItems(projectThreadItems, new Date(now))]
-        : [
-            ...projectRows,
-            ...(projectRows.length > 0 && listItems.length > 0
-              ? [
-                  {
-                    type: "drawer-section-label" as const,
-                    key: "drawer-section:recent",
-                    section: "recent" as const,
-                  },
-                ]
-              : []),
-            ...listItems,
-          ];
+          item.type === "v2-snoozed-shelf" || (item.type === "v2-thread" && item.item.snoozed),
+      ),
+    ];
+  }
   const { canPin, togglePin } = useProjectPin();
   const dateBucketLabel = (bucket: DrawerDateBucket) => {
     switch (bucket.kind) {
@@ -543,6 +492,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
   };
 
   const toggleProject = (key: string) => {
+    if (expandedProjects.has(key)) drawerHistory.close(key);
     if (expandedProjects.has(key) && showAllProjects.has(key)) {
       setShowAllProjects((current) => {
         const next = new Set(current);
@@ -611,6 +561,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     activeNewTask,
     expandedProjects,
     showAllProjects,
+    collapsedDrawerSections,
     phoneDrawer,
     selectedThreadKey: selectedThreadKey ?? "",
     projectByKey,
@@ -623,7 +574,16 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     workingShelfEnabled,
     rowLayout,
   };
-  useThreadJumpShortcuts(threadListV2Items, handleSelectThread, props.onOpenPendingTask);
+  const visibleShortcutItems = browseDrawer
+    ? drawerItems.flatMap((item) =>
+        item.type === "drawer-project-thread" || item.type === "drawer-chrono-thread"
+          ? [item.item]
+          : isThreadListV2ListItem(item)
+            ? [item]
+            : [],
+      )
+    : threadListV2Items;
+  useThreadJumpShortcuts(visibleShortcutItems, handleSelectThread, props.onOpenPendingTask);
   const sidebarItemsAreEqual = (previous: SidebarListItem, item: SidebarListItem): boolean => {
     if (previous.type === "v2-shelf-spacer" && item.type === "v2-shelf-spacer") {
       return true;
@@ -659,10 +619,58 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
         previous.showingAll === item.showingAll
       );
     }
+    if (previous.type === "drawer-history" && item.type === "drawer-history") {
+      return (
+        previous.key === item.key &&
+        previous.count === item.count &&
+        previous.expanded === item.expanded
+      );
+    }
+    if (previous.type === "drawer-history-more" && item.type === "drawer-history-more") {
+      return (
+        previous.key === item.key &&
+        previous.hiddenCount === item.hiddenCount &&
+        previous.state === item.state
+      );
+    }
     if (previous.type === "v2-show-more" && item.type === "v2-show-more") {
       return previous.hiddenCount === item.hiddenCount && previous.state === item.state;
     }
     return false;
+  };
+  const sectionLabels = {
+    pinned: gt`Pinned`,
+    projects: gt`Projects`,
+    standalone: gt`Standalone chats`,
+    priority: gt`Priority`,
+  };
+  const renderCollapsibleDrawerHeading = (key: string, label: string, prominent: boolean) => {
+    const expanded = !collapsedDrawerSections.has(key);
+    return (
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={label}
+        accessibilityState={{ expanded }}
+        onPress={() =>
+          setCollapsedDrawerSections((current) => {
+            const next = new Set(current);
+            if (!next.delete(key)) next.add(key);
+            return next;
+          })
+        }
+        className={cn(
+          "min-h-11 flex-row items-center gap-2 px-3 active:opacity-60",
+          prominent && "mt-2",
+        )}
+      >
+        <Text className="font-t3-medium text-base text-drawer-foreground-muted">{label}</Text>
+        <SymbolView
+          name={expanded ? "chevron.down" : "chevron.right"}
+          size={11}
+          tintColorClassName="accent-drawer-foreground-muted"
+        />
+      </Pressable>
+    );
   };
   const renderListItem = (
     { item }: { readonly item: SidebarListItem },
@@ -670,6 +678,9 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
   ): ReactNode => {
     switch (item.type) {
       case "drawer-section-label":
+        if (item.section === "priority") {
+          return renderCollapsibleDrawerHeading(item.key, sectionLabels.priority, true);
+        }
         return (
           <Text
             className={cn(
@@ -677,24 +688,11 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
               phoneDrawer ? "pb-1.5 pt-6 text-base" : "pb-1 pt-4 text-xs",
             )}
           >
-            {item.section === "pinned"
-              ? gt`Pinned`
-              : item.section === "projects"
-                ? gt`Projects`
-                : gt`Chats`}
+            {sectionLabels[item.section]}
           </Text>
         );
       case "drawer-date-label":
-        return (
-          <Text
-            className={cn(
-              "px-3 text-drawer-foreground-muted",
-              phoneDrawer ? "pb-1.5 pt-5 text-base" : "pb-1 pt-3 text-xs",
-            )}
-          >
-            {dateBucketLabel(item.bucket)}
-          </Text>
-        );
+        return renderCollapsibleDrawerHeading(item.key, dateBucketLabel(item.bucket), false);
       case "drawer-project": {
         const scope = drawerScopeByKey.get(item.projectKey);
         const pinAllowed = scope !== undefined && canPin(scope);
@@ -831,6 +829,39 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
         );
       case "drawer-chrono-thread":
         return <View testID={item.key}>{renderListItem({ item: item.item })}</View>;
+      case "drawer-history":
+        return (
+          <Pressable
+            testID={item.key}
+            accessibilityRole="button"
+            accessibilityState={{ expanded: item.expanded }}
+            accessibilityLabel={gt`History, ${{ count: item.count }}`}
+            onPress={() => drawerHistory.toggle(item.projectKey)}
+            className="min-h-11 flex-row items-center gap-2 pl-10 pr-3 active:opacity-60"
+          >
+            <SymbolView
+              name={item.expanded ? "chevron.down" : "chevron.right"}
+              size={12}
+              tintColorClassName="accent-drawer-foreground-muted"
+            />
+            <Text className="flex-1 text-base text-drawer-foreground-muted">
+              {gt({ context: "completed chat history section" })`History`}
+            </Text>
+            <Text className="text-sm tabular-nums text-drawer-foreground-muted">{item.count}</Text>
+          </Pressable>
+        );
+      case "drawer-history-more":
+        return (
+          <View className="pl-7">
+            <ThreadListV2ShowMoreRow
+              pane="sidebar"
+              phoneDrawer={phoneDrawer}
+              hiddenCount={item.hiddenCount}
+              {...(item.state === undefined ? {} : { state: item.state })}
+              onPress={drawerHistory.showMore}
+            />
+          </View>
+        );
       case "drawer-project-more":
         return (
           <Pressable
@@ -863,6 +894,8 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
           item.pendingTask.environmentId,
           item.pendingTask.projectId,
         );
+        const project = projectByKey.get(pendingScopeKey) ?? null;
+        const showContext = browseDrawer && !showProjects;
         return (
           <ThreadListV2PendingRow
             pendingTask={item.pendingTask}
@@ -874,10 +907,15 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
                   item.pendingTask.message.threadId,
                 ) === selectedThreadKey)
             }
-            project={projectByKey.get(pendingScopeKey) ?? null}
+            project={project}
+            compactContext={
+              showContext && !project?.isScratch
+                ? (projectTitleByProjectKey.get(pendingScopeKey) ?? project?.title ?? null)
+                : null
+            }
             projectIconFallbacks={projectIconFallbacksByKey.get(pendingScopeKey)}
             environmentLabel={
-              Object.keys(savedConnectionsById).length > 1
+              showContext || Object.keys(savedConnectionsById).length > 1
                 ? (savedConnectionsById[item.pendingTask.environmentId]?.environmentLabel ?? null)
                 : null
             }
@@ -897,7 +935,8 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
       case "v2-thread": {
         const thread = item.item.thread;
         const scopeKey = scopedProjectKey(thread.environmentId, thread.projectId);
-        const compact = !showProjects ? undefined : placement === "project" ? "indented" : "flush";
+        const compact = !browseDrawer ? undefined : placement === "project" ? "indented" : "flush";
+        const project = projectByKey.get(scopeKey) ?? null;
         const rowPermissions =
           rowPermissionsByEnvironmentId.get(thread.environmentId) ?? DEFAULT_THREAD_ROW_PERMISSIONS;
         return (
@@ -905,10 +944,8 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
             compact={compact}
             phoneDrawer={phoneDrawer}
             compactContext={
-              compact === "flush"
-                ? (projectTitleByProjectKey.get(scopeKey) ??
-                  projectByKey.get(scopeKey)?.title ??
-                  null)
+              compact === "flush" && !project?.isScratch
+                ? (projectTitleByProjectKey.get(scopeKey) ?? project?.title ?? null)
                 : null
             }
             rowLayout={rowLayout}
@@ -927,12 +964,12 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
             }
             snoozeWakeLabelText={item.snoozeWakeLabelText}
             timeLabel={item.timeLabel}
-            project={projectByKey.get(scopeKey) ?? null}
+            project={project}
             projectIconFallbacks={projectIconFallbacksByKey.get(scopeKey)}
             providerInstance={resolveProviderInstance(thread)}
             providers={providersByEnvironmentId.get(thread.environmentId)}
             environmentLabel={
-              Object.keys(savedConnectionsById).length > 1
+              compact === "flush" || Object.keys(savedConnectionsById).length > 1
                 ? (savedConnectionsById[thread.environmentId]?.environmentLabel ?? null)
                 : null
             }
