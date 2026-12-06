@@ -326,7 +326,7 @@ const failureDetail = (cause: unknown) =>
       : String(cause);
 
 /** The deepest folder that holds every one of `folders`, or null when they share none. */
-export const commonAncestor = (path: Path.Path, folders: ReadonlyArray<string>) => {
+const commonAncestor = (path: Path.Path, folders: ReadonlyArray<string>) => {
   let ancestor = folders[0]!;
   for (const folder of folders.slice(1)) {
     while (!isWithinRoot(path, folder, ancestor)) {
@@ -343,7 +343,7 @@ export const commonAncestor = (path: Path.Path, folders: ReadonlyArray<string>) 
  * The folder a task folder mirrors: the deepest one holding the project and every tracked
  * repository that shares a root with it. The rest are `unreachable` and cannot be laid out.
  */
-export const layoutAnchor = (
+const layoutAnchor = (
   path: Path.Path,
   projectRoot: string,
   repositories: ReadonlyArray<string>,
@@ -654,9 +654,21 @@ const make = Effect.gen(function* () {
       tracked.map((folder) => folder.path),
     );
     const reachable = tracked.filter((folder) => !unreachable.includes(folder.path));
+    // A repository with no commit yet has nothing to branch from, so it is left out.
+    const withCommits = (folders: ReadonlyArray<ProjectTrackedFolder>) =>
+      Effect.filter(
+        folders,
+        (folder) =>
+          git
+            .hasCommit({ cwd: folder.path, refName: "HEAD" })
+            .pipe(Effect.orElseSucceed(() => true)),
+        { concurrency: REPOSITORY_CONCURRENCY },
+      );
     let repositories: ReadonlyArray<ProjectTrackedFolder>;
     if (input.repositories === undefined) {
-      repositories = reachable.length <= TASK_FOLDER_DEFAULT_REPOSITORIES_MAX ? reachable : [];
+      // Counted after the unborn ones go, as the clients' checklist counts them.
+      const eligible = yield* withCommits(reachable);
+      repositories = eligible.length <= TASK_FOLDER_DEFAULT_REPOSITORIES_MAX ? eligible : [];
     } else {
       const selected = new Map<string, ProjectTrackedFolder>();
       for (const requested of input.repositories) {
@@ -681,15 +693,8 @@ const make = Effect.gen(function* () {
         }
         selected.set(folder.path, folder);
       }
-      repositories = [...selected.values()];
+      repositories = yield* withCommits([...selected.values()]);
     }
-    // A repository with no commit yet has nothing to branch from, so it is left out.
-    repositories = yield* Effect.filter(
-      repositories,
-      (folder) =>
-        git.hasCommit({ cwd: folder.path, refName: "HEAD" }).pipe(Effect.orElseSucceed(() => true)),
-      { concurrency: REPOSITORY_CONCURRENCY },
-    );
     return {
       projectId: project.projectId,
       projectRoot,
@@ -1758,9 +1763,10 @@ const make = Effect.gen(function* () {
             : checkout.worktreePath,
         });
       }
+      // A parent it cannot make fails `recreate` too, which reports the checkout it was for.
       yield* fileSystem
         .makeDirectory(path.dirname(checkout.worktreePath), { recursive: true })
-        .pipe(Effect.mapError(restoreFailed));
+        .pipe(Effect.ignore);
       yield* recreate(checkout);
     });
     if (taskFolder.projectIsWorktree) {
