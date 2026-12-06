@@ -1717,6 +1717,182 @@ it.effect("SQL queue readiness skips held runs without bypassing active work", (
   }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect(
+  "SQL and memory shells count active subagents during a running turn without counting owed deliveries",
+  () =>
+    Effect.gen(function* () {
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const threadId = yield* addRolledBackRecoveryCandidate("running-subagent-count");
+      const initial = yield* store.getThreadProjection(threadId);
+      const at = initial.updatedAt;
+      const baseItem = initial.turnItems.find((item) => item.type === "command_execution")!;
+      const itemBase = {
+        ...baseItem,
+        providerThreadId: baseItem.providerThreadId ?? null,
+        providerTurnId: baseItem.providerTurnId ?? null,
+        nativeItemRef: null,
+        parentItemId: null,
+      };
+
+      // An earlier completed run with a finished delegated task whose delivery is claimed (owed_delivery).
+      const earlierRun = {
+        ...initial.runs[0]!,
+        status: "completed" as const,
+        completedAt: at,
+        delegatedCompletion: {
+          disposition: "open" as const,
+          nextGeneration: 2,
+          delivery: {
+            generation: 1,
+            messageId: MessageId.make("message:running-subagent-count:delivery"),
+            taskIds: [NodeId.make("node:running-subagent-count:owed")],
+          },
+        },
+      };
+      yield* store.apply({
+        id: EventId.make("event:running-subagent-count:earlier-completed"),
+        type: "run.updated",
+        threadId,
+        occurredAt: at,
+        payload: earlierRun,
+      });
+      const owedNodeId = NodeId.make("node:running-subagent-count:owed");
+      yield* store.apply({
+        id: EventId.make("event:running-subagent-count:owed-subagent"),
+        type: "subagent.updated",
+        threadId,
+        runId: earlierRun.id,
+        occurredAt: at,
+        payload: {
+          id: owedNodeId,
+          threadId,
+          runId: earlierRun.id,
+          parentNodeId: earlierRun.rootNodeId ?? NodeId.make("node:running-subagent-count:root"),
+          origin: "app_owned",
+          createdBy: "agent",
+          driver,
+          providerInstanceId,
+          providerThreadId: null,
+          childThreadId: ThreadId.make("thread:running-subagent-count:owed-child"),
+          nativeTaskRef: null,
+          prompt: "Finished task",
+          title: "Finished task",
+          model: null,
+          completionDelivery: { state: "claimed", observedByRunId: null },
+          status: "completed",
+          result: "done",
+          startedAt: at,
+          completedAt: at,
+          updatedAt: at,
+        },
+      });
+      yield* store.apply({
+        id: EventId.make("event:running-subagent-count:owed-item"),
+        type: "turn-item.updated",
+        threadId,
+        runId: earlierRun.id,
+        driver,
+        occurredAt: at,
+        payload: {
+          ...itemBase,
+          id: TurnItemId.make("item:running-subagent-count:owed"),
+          runId: earlierRun.id,
+          nodeId: owedNodeId,
+          type: "subagent",
+          subagentId: owedNodeId,
+          origin: "app_owned",
+          driver,
+          providerInstanceId,
+          childThreadId: ThreadId.make("thread:running-subagent-count:owed-child"),
+          prompt: "Finished task",
+          result: "done",
+          status: "completed",
+          completedAt: at,
+        },
+      });
+
+      // While settled and waiting only on the finished delegate's delivery, send an explicit 0
+      // so clients do not fall back to counting the pending delivery row as a running subagent.
+      const settledAwaitingDelivery = yield* store.getThreadShell(threadId);
+      assert.isTrue(
+        settledAwaitingDelivery?.pendingBackgroundTasks?.some(
+          (task) => task.kind === "subagent",
+        ) === true,
+      );
+      assert.equal(settledAwaitingDelivery?.runningSubagentCount, 0);
+
+      const activeRun = {
+        ...initial.runs[0]!,
+        id: RunId.make("run:running-subagent-count:active"),
+        ordinal: 2,
+        status: "running" as const,
+        completedAt: null,
+      };
+      yield* store.apply({
+        id: EventId.make("event:running-subagent-count:active-run"),
+        type: "run.created",
+        threadId,
+        occurredAt: at,
+        payload: activeRun,
+      });
+      let seq = 0;
+      const emitSubagentItem = (
+        id: string,
+        status: "running" | "pending" | "idle" | "completed",
+        childThreadId: ThreadId,
+      ) =>
+        store.apply({
+          id: EventId.make(`event:running-subagent-count:item:${seq++}`),
+          type: "turn-item.updated",
+          threadId,
+          runId: activeRun.id,
+          driver,
+          occurredAt: at,
+          payload: {
+            ...itemBase,
+            id: TurnItemId.make(`item:running-subagent-count:${id}`),
+            runId: activeRun.id,
+            nodeId: NodeId.make(`node:running-subagent-count:${id}`),
+            type: "subagent",
+            subagentId: NodeId.make(`node:running-subagent-count:${id}`),
+            origin: "app_owned",
+            driver,
+            providerInstanceId,
+            childThreadId,
+            prompt: id,
+            result: status === "completed" ? "done" : null,
+            status,
+            completedAt: status === "completed" ? at : null,
+          },
+        });
+
+      yield* emitSubagentItem("a", "running", ThreadId.make("thread:running-subagent-count:a"));
+      yield* emitSubagentItem("b", "pending", ThreadId.make("thread:running-subagent-count:b"));
+      yield* emitSubagentItem("idle", "idle", ThreadId.make("thread:running-subagent-count:idle"));
+
+      const assertCount = Effect.fnUntraced(function* (expected: number | undefined) {
+        const fromGet = yield* store.getThreadShell(threadId);
+        const fromSnapshot = (yield* store.getShellSnapshot()).threads.find(
+          (row) => row.id === threadId,
+        );
+        const fromMemory = ProjectionStore.threadShellFromProjection(
+          yield* store.getThreadProjection(threadId),
+        );
+        for (const shell of [fromGet, fromSnapshot, fromMemory]) {
+          assert.equal(shell?.status, "running");
+          assert.deepEqual(shell?.pendingBackgroundTasks, []);
+          assert.equal(shell?.runningSubagentCount, expected);
+        }
+      });
+
+      yield* assertCount(2);
+      yield* emitSubagentItem("a", "completed", ThreadId.make("thread:running-subagent-count:a"));
+      yield* assertCount(1);
+      yield* emitSubagentItem("b", "completed", ThreadId.make("thread:running-subagent-count:b"));
+      yield* assertCount(undefined);
+    }).pipe(Effect.provide(layerTest)),
+);
+
 const addOrphanedRecoveryCandidate = Effect.fn("addOrphanedRecoveryCandidate")(function* (
   suffix: string,
 ) {

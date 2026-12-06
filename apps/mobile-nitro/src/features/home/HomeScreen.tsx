@@ -1,17 +1,21 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+import type {
+  EnvironmentProject,
+  EnvironmentThreadShell,
+} from "@t3tools/client-runtime/state/shell";
 import {
   buildThreadListV2Items,
   buildThreadListV2ListItems,
   getThreadListV2OrderedSection,
-  THREAD_LIST_V2_SETTLED_INITIAL_COUNT,
-  THREAD_LIST_V2_SETTLED_PAGE_COUNT,
+  THREAD_LIST_SETTLED_INITIAL_COUNT,
+  THREAD_LIST_SETTLED_PAGE_COUNT,
   threadListInboxReturns,
   threadListV2LayoutTime,
   type ThreadListV2ThreadListItem,
 } from "@t3tools/client-runtime/state/thread-list";
 import { computeThreadMoveAvailability } from "@t3tools/client-runtime/state/thread-order";
 import {
+  filterSearchableThreads,
   groupProjectIdsByEnvironment,
   nextShownOrder,
   threadSearchMatchKey,
@@ -25,6 +29,7 @@ import {
 } from "@t3tools/client-runtime/state/workspace";
 import {
   buildHomeProjectScopes,
+  homeProjectIconFallbacksByKey,
   resolveHomeProjectFilterScope,
   sortHomeProjectScopes,
 } from "@t3tools/client-runtime/state/home-project-scopes";
@@ -38,6 +43,7 @@ import {
 import {
   type EnvironmentId,
   type EnvironmentMachineKind,
+  type ProjectId,
   THREAD_JUMP_KEYBINDING_COMMANDS,
 } from "@t3tools/contracts";
 import { foldSearchQuery, rankMessageMatches } from "@t3tools/shared/paletteSearch";
@@ -82,7 +88,7 @@ import {
 } from "../../state/threadOutbox.ts";
 import { pendingThreadOrderAtom } from "../../state/threadOrder.ts";
 import { environmentProjects, environmentThreadShells } from "../../state/threads.ts";
-import { MenuChips } from "../../ui/MenuChips.tsx";
+import { type ChipButton, MenuChips } from "../../ui/MenuChips.tsx";
 import {
   type FilterGroup,
   filterGroup,
@@ -102,6 +108,12 @@ import {
 import { PendingTaskRow } from "./PendingTaskRow.tsx";
 import { HomeEmptyState, ListEmptyCard, ShelfHeader, ShowMoreRow } from "./ThreadListParts.tsx";
 import {
+  rememberActiveThreadSearch,
+  rememberThreadSearch,
+  setActiveThreadSearch,
+} from "./threadSearchHistory.ts";
+import {
+  sameProjects,
   ThreadListRow,
   threadRowsEqual,
   type ThreadRowContext,
@@ -114,7 +126,7 @@ type ShelfKind = "working" | "snoozed" | "settled";
 // Card and slim rows are different view trees; separate cell types let UIKit reuse a cell that
 // already holds the right one, so React updates it instead of rebuilding it mid-scroll.
 type Rows = {
-  chips: { readonly groups: ReadonlyArray<FilterGroup> };
+  chips: { readonly groups: ReadonlyArray<FilterGroup | ChipButton> };
   thread: ThreadRowData;
   threadSlim: ThreadRowData;
   pending: {
@@ -122,14 +134,21 @@ type Rows = {
     readonly showDivider: boolean;
     readonly environmentLabel: string | null;
     readonly machine: EnvironmentMachineKind | undefined;
+    readonly projectIconFallbacks: ReadonlyArray<EnvironmentProject> | undefined;
+    readonly sidebarPane: boolean;
   };
   shelf: {
     readonly kind: ShelfKind;
     readonly count: number;
     readonly expanded: boolean;
     readonly onToggle: () => void;
+    readonly sidebarPane: boolean;
   };
-  showMore: { readonly hiddenCount: number; readonly onPress: () => void };
+  showMore: {
+    readonly hiddenCount: number;
+    readonly onPress: () => void;
+    readonly sidebarPane: boolean;
+  };
   empty: { readonly title: string; readonly detail: string };
 };
 
@@ -140,7 +159,7 @@ const SHELF_PREFERENCE = {
 } as const;
 
 const renderers: ListRenderers<Rows> = {
-  chips: ({ item }) => <MenuChips groups={item.data.groups} />,
+  chips: ({ item }) => <MenuChips groups={item.data.groups} inset={20} />,
   thread: ({ item }) => <ThreadListRow {...item.data} />,
   threadSlim: ({ item }) => <ThreadListRow {...item.data} />,
   pending: ({ item }) => (
@@ -149,6 +168,8 @@ const renderers: ListRenderers<Rows> = {
       showDivider={item.data.showDivider}
       environmentLabel={item.data.environmentLabel}
       machine={item.data.machine}
+      projectIconFallbacks={item.data.projectIconFallbacks}
+      sidebarPane={item.data.sidebarPane}
     />
   ),
   shelf: ({ item }) => (
@@ -157,10 +178,15 @@ const renderers: ListRenderers<Rows> = {
       count={item.data.count}
       expanded={item.data.expanded}
       onToggle={item.data.onToggle}
+      sidebarPane={item.data.sidebarPane}
     />
   ),
   showMore: ({ item }) => (
-    <ShowMoreRow hiddenCount={item.data.hiddenCount} onPress={item.data.onPress} />
+    <ShowMoreRow
+      hiddenCount={item.data.hiddenCount}
+      onPress={item.data.onPress}
+      sidebarPane={item.data.sidebarPane}
+    />
   ),
   empty: ({ item }) => <ListEmptyCard title={item.data.title} detail={item.data.detail} />,
 };
@@ -176,10 +202,16 @@ const rowContent: NonNullable<ListDataSourceConfig<Rows>["isContentEqualByType"]
     left.data.task === right.data.task &&
     left.data.showDivider === right.data.showDivider &&
     left.data.environmentLabel === right.data.environmentLabel &&
-    left.data.machine === right.data.machine,
+    left.data.machine === right.data.machine &&
+    left.data.sidebarPane === right.data.sidebarPane &&
+    sameProjects(left.data.projectIconFallbacks, right.data.projectIconFallbacks),
   shelf: (left, right) =>
-    left.data.count === right.data.count && left.data.expanded === right.data.expanded,
-  showMore: (left, right) => left.data.hiddenCount === right.data.hiddenCount,
+    left.data.count === right.data.count &&
+    left.data.expanded === right.data.expanded &&
+    left.data.sidebarPane === right.data.sidebarPane,
+  showMore: (left, right) =>
+    left.data.hiddenCount === right.data.hiddenCount &&
+    left.data.sidebarPane === right.data.sidebarPane,
   empty: (left, right) =>
     left.data.title === right.data.title && left.data.detail === right.data.detail,
 };
@@ -198,27 +230,46 @@ function sameListItem<Key extends keyof Rows & string>(
 }
 
 const NO_MATCHES: ReadonlyMap<string, EnvironmentThreadSearchMatch> = new Map();
+const NO_PROJECT_TITLES: ReadonlyMap<string, string> = new Map();
 const labelCollator = new Intl.Collator();
 
 /**
- * apps/mobile's useThreadListSearchMatches: message matches by thread key, ranked as the palette
- * ranks them, with rows already shown keeping their places while slower environments answer.
+ * apps/mobile's useThreadListSearchMatches: the server's message matches by thread key, ranked as
+ * the palette ranks them. Rows keep their places once the search settles, so a slow environment's
+ * answer lands below them. The map keeps its identity while nothing changes: every row reads it.
  */
-function useThreadListSearchMatches(
-  threads: ReadonlyArray<EnvironmentThreadShell>,
-  search: {
-    readonly matches: ReadonlyArray<EnvironmentThreadSearchMatch>;
-    readonly query: string;
-  },
-): ReadonlyMap<string, EnvironmentThreadSearchMatch> {
+function useThreadListSearchMatches(input: {
+  readonly threads: ReadonlyArray<EnvironmentThreadShell>;
+  readonly environmentIds: ReadonlyArray<EnvironmentId>;
+  readonly projectRefs: ReadonlyArray<{
+    readonly environmentId: EnvironmentId;
+    readonly projectId: ProjectId;
+  }> | null;
+  readonly query: string;
+  readonly projectTitleByKey: ReadonlyMap<string, string>;
+  readonly environmentLabelById: ReadonlyMap<EnvironmentId, string> | undefined;
+}) {
+  const { threads, projectRefs, projectTitleByKey, environmentLabelById } = input;
   const [now] = useState(() => Date.now());
   const [shownOrder, setShownOrder] = useState<ShownOrder | null>(null);
+  const scope = useMemo(
+    () =>
+      projectRefs === null
+        ? {}
+        : { projectIdsByEnvironment: groupProjectIdsByEnvironment(projectRefs) },
+    [projectRefs],
+  );
+  const search = useThreadSearch(input.environmentIds, input.query, scope);
   const rankedKeys = useMemo(() => {
     if (search.matches.length === 0) return [];
     const subjectByKey = new Map(
-      threads.map((thread) => [
+      filterSearchableThreads(threads).map((thread) => [
         threadSearchMatchKey({ environmentId: thread.environmentId, threadId: thread.id }),
-        threadSearchSubject(thread, null),
+        threadSearchSubject(
+          thread,
+          projectTitleByKey.get(`${thread.environmentId}:${thread.projectId}`) ?? null,
+          environmentLabelById?.get(thread.environmentId) ?? null,
+        ),
       ]),
     );
     return rankMessageMatches(
@@ -228,10 +279,12 @@ function useThreadListSearchMatches(
       now,
       { picks: false },
     ).map(threadSearchMatchKey);
-  }, [now, search.matches, search.query, threads]);
-  const order = nextShownOrder(shownOrder, search.query, rankedKeys, Number.POSITIVE_INFINITY);
+  }, [environmentLabelById, now, projectTitleByKey, search.matches, search.query, threads]);
+  const order = nextShownOrder(shownOrder, search.query, rankedKeys, Number.POSITIVE_INFINITY, {
+    locked: search.isSettled,
+  });
   if (order !== shownOrder) setShownOrder(order);
-  return useMemo(() => {
+  const searchMatches = useMemo(() => {
     if (order.keys.length === 0) return NO_MATCHES;
     const matchByKey = new Map(search.matches.map((match) => [threadSearchMatchKey(match), match]));
     return new Map(
@@ -241,6 +294,7 @@ function useThreadListSearchMatches(
       }),
     );
   }, [order, search.matches]);
+  return { search, searchMatches };
 }
 
 /** Takes the grace-expiry version so a memo keyed on it re-observes when a grace ends. */
@@ -301,6 +355,8 @@ function ChatsContent() {
   const insets = useSafeArea("left", "right", "bottom");
   const stackNavigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const splitRole = useSplitRole();
+  const splitExpanded = useIsSplitExpanded();
+  const inSidebar = splitRole === "sidebar" && splitExpanded;
   const selectedSplitDetail = useSelectedSplitDetail("Chats");
   const selectedThreadKey =
     splitRole === "sidebar" &&
@@ -309,7 +365,13 @@ function ChatsContent() {
     typeof selectedSplitDetail.params.threadId === "string"
       ? `${selectedSplitDetail.params.environmentId}:${selectedSplitDetail.params.threadId}`
       : null;
-  const shells = useAtomValue(environmentThreadShells.navigationThreadShellsAtom);
+  const [query, setQuery] = useState("");
+  const searchQuery = query.trim();
+  const shells = useAtomValue(
+    searchQuery.length > 0
+      ? environmentThreadShells.liveNavigationThreadShellsAtom
+      : environmentThreadShells.navigationThreadShellsAtom,
+  );
   const launching = useAtomValue(launchingChatsAtom);
   const threads = useMemo(() => withLaunchingThreads(shells, launching), [shells, launching]);
   const allPendingTasks = useAtomValue(pendingTasksAtom);
@@ -321,8 +383,13 @@ function ChatsContent() {
   const operateScopes = useAtomValue(environmentOperateScopesAtom);
   const preferences = useAtomValue(preferencesAtom);
   const connectionStatus = useConnectionStatus();
-  const [query, setQuery] = useState("");
-  const searchQuery = query.trim();
+  // The native field cannot be filled from here, so a recalled search shows as a chip instead.
+  const [recalledQuery, setRecalledQuery] = useState<string | null>(null);
+  const changeQuery = useCallback((text: string, recalled = false) => {
+    setActiveThreadSearch(text);
+    setQuery(text);
+    setRecalledQuery(recalled ? text : null);
+  }, []);
 
   // apps/mobile's list chips: one machine or all, one project group or all, saved across launches.
   const connectedEnvironments = environments.filter(
@@ -383,6 +450,39 @@ function ChatsContent() {
       }),
     [],
   );
+  const searchHistory = preferences.threadSearchHistory;
+  const searchHistoryGroup = useMemo((): FilterGroup | null => {
+    if (searchHistory.length === 0) return null;
+    const group = m(msg("Recent searches"));
+    return {
+      items: [
+        ...searchHistory.map((entry) => ({
+          id: `search:${entry}`,
+          title: entry,
+          group,
+          on: entry === recalledQuery,
+        })),
+        {
+          id: "clear-search-history",
+          title: m(msg("Clear search history")),
+          group,
+          on: false,
+        },
+      ],
+      select: (id) => {
+        if (id === "clear-search-history") {
+          if (recalledQuery !== null) changeQuery("");
+          void savePreferences({ threadSearchHistory: [] });
+          return true;
+        }
+        if (!id.startsWith("search:")) return false;
+        const entry = id.slice("search:".length);
+        // Choosing the running search again ends it.
+        changeQuery(entry === recalledQuery ? "" : entry, entry !== recalledQuery);
+        return true;
+      },
+    };
+  }, [changeQuery, m, recalledQuery, searchHistory]);
   const { chipGroups, chipsKey } = useMemo(() => {
     const chipGroups = [
       filterGroup(
@@ -409,6 +509,22 @@ function ChatsContent() {
     ];
     return { chipGroups, chipsKey: JSON.stringify(chipGroups.map((group) => group.items)) };
   }, [environmentFilter, filterEnvironments, m, projectFilter, projectOptions, saveFilters]);
+  const listChips = useMemo(
+    (): ReadonlyArray<FilterGroup | ChipButton> =>
+      recalledQuery === null
+        ? chipGroups
+        : [
+            {
+              id: "recalled-search",
+              label: recalledQuery,
+              active: true,
+              dismisses: true,
+              onPress: () => changeQuery(""),
+            },
+            ...chipGroups,
+          ],
+    [changeQuery, chipGroups, recalledQuery],
+  );
 
   const searchEnvironmentIds =
     environmentFilter === "all"
@@ -416,23 +532,45 @@ function ChatsContent() {
       : connectedEnvironments.some((environment) => environment.environmentId === environmentFilter)
         ? [environmentFilter]
         : [];
-  const threadSearch = useThreadSearch(
-    searchEnvironmentIds,
+  const labelByEnvironmentId = useMemo(
+    () => new Map(environments.map((entry) => [entry.environmentId, entry.environmentLabel])),
+    [environments],
+  );
+  const projectByKey = useMemo(
+    () => new Map(projects.map((project) => [`${project.environmentId}:${project.id}`, project])),
+    [projects],
+  );
+  // A search also matches project titles (scratch projects have none worth matching) and, with
+  // several environments, their names. Nothing is built until a search starts.
+  const searching = searchQuery !== "";
+  const searchProjectTitleByKey = useMemo(
+    () =>
+      searching
+        ? new Map(
+            projects
+              .filter((project) => !project.isScratch)
+              .map((project) => [`${project.environmentId}:${project.id}`, project.title] as const),
+          )
+        : NO_PROJECT_TITLES,
+    [projects, searching],
+  );
+  const environmentCount = environments.length;
+  const searchEnvironmentLabelById = environmentCount > 1 ? labelByEnvironmentId : undefined;
+  const { search: threadSearch, searchMatches } = useThreadListSearchMatches({
+    threads,
+    environmentIds: searchEnvironmentIds,
+    projectRefs,
     query,
-    projectRefs === null
-      ? {}
-      : { projectIdsByEnvironment: groupProjectIdsByEnvironment(projectRefs) },
-  );
-  const searchMatches = useThreadListSearchMatches(threads, threadSearch);
+    projectTitleByKey: searchProjectTitleByKey,
+    environmentLabelById: searchEnvironmentLabelById,
+  });
 
-  const [settledVisibleCount, setSettledVisibleCount] = useState(
-    THREAD_LIST_V2_SETTLED_INITIAL_COUNT,
-  );
+  const [settledVisibleCount, setSettledVisibleCount] = useState(THREAD_LIST_SETTLED_INITIAL_COUNT);
   const settledResetKey = `${environmentFilter}:${projectFilter}:${searchQuery}`;
   const [lastSettledResetKey, setLastSettledResetKey] = useState(settledResetKey);
   if (lastSettledResetKey !== settledResetKey) {
     setLastSettledResetKey(settledResetKey);
-    setSettledVisibleCount(THREAD_LIST_V2_SETTLED_INITIAL_COUNT);
+    setSettledVisibleCount(THREAD_LIST_SETTLED_INITIAL_COUNT);
   }
 
   const now = useThreadListNow(threads);
@@ -493,11 +631,15 @@ function ChatsContent() {
     () =>
       buildThreadListV2Items({
         pendingOrder,
-        threads: threads.filter((thread) => thread.archivedAt === null),
+        threads,
         environmentId: environmentFilter === "all" ? null : environmentFilter,
         projectRefs,
         searchQuery: query,
         matchedThreadKeys: new Set(searchMatches.keys()),
+        projectTitleByKey: searchProjectTitleByKey,
+        ...(searchEnvironmentLabelById === undefined
+          ? {}
+          : { environmentLabelById: searchEnvironmentLabelById }),
         settlementEnvironmentIds,
         snoozeEnvironmentIds,
         settledLimit: settledVisibleCount,
@@ -508,6 +650,7 @@ function ChatsContent() {
         isWorking: inbox.isWorking,
         snoozedShelfExpanded,
         settledShelfExpanded,
+        selectedThreadKey,
       }),
     [
       pendingOrder,
@@ -516,6 +659,9 @@ function ChatsContent() {
       projectRefs,
       query,
       searchMatches,
+      searchProjectTitleByKey,
+      searchEnvironmentLabelById,
+      selectedThreadKey,
       settlementEnvironmentIds,
       snoozeEnvironmentIds,
       settledVisibleCount,
@@ -574,15 +720,10 @@ function ChatsContent() {
     ],
   );
 
-  const labelByEnvironmentId = useMemo(
-    () => new Map(environments.map((entry) => [entry.environmentId, entry.environmentLabel])),
-    [environments],
+  const projectIconFallbacksByKey = useMemo(
+    () => homeProjectIconFallbacksByKey(projectScopes),
+    [projectScopes],
   );
-  const projectByKey = useMemo(
-    () => new Map(projects.map((project) => [`${project.environmentId}:${project.id}`, project])),
-    [projects],
-  );
-  const environmentCount = environments.length;
   const rowSearchQuery = threadSearch.query;
   const providersByEnvironmentId = listEnvironments.providersByEnvironmentId;
   // One resolver per provider list, so rows keep equal contexts until the providers change.
@@ -604,8 +745,10 @@ function ChatsContent() {
       const environmentId = thread.environmentId;
       const matchKey = threadSearchMatchKey({ environmentId, threadId: thread.id });
       const operate = operateScopes.get(environmentId);
+      const projectKey = `${environmentId}:${thread.projectId}`;
       return {
-        project: projectByKey.get(`${environmentId}:${thread.projectId}`) ?? null,
+        project: projectByKey.get(projectKey) ?? null,
+        projectIconFallbacks: projectIconFallbacksByKey.get(projectKey),
         canOperate: operate?.canOperate ?? false,
         operateDenied: operate?.denied ?? false,
         // Only rows from several environments name theirs.
@@ -632,10 +775,12 @@ function ChatsContent() {
         searchQuery: rowSearchQuery,
         rowLayout: threadRowLayout,
         selected: selectedThreadKey === `${environmentId}:${thread.id}`,
+        sidebarPane: inSidebar,
       };
     },
     [
       projectByKey,
+      projectIconFallbacksByKey,
       operateScopes,
       environmentCount,
       labelByEnvironmentId,
@@ -651,6 +796,7 @@ function ChatsContent() {
       rowSearchQuery,
       threadRowLayout,
       selectedThreadKey,
+      inSidebar,
     ],
   );
   const toggleShelf = useCallback((kind: ShelfKind) => {
@@ -658,7 +804,7 @@ function ChatsContent() {
     void savePreferences({ [key]: !readPreferences()[key] });
   }, []);
   const showMoreSettled = useCallback(
-    () => setSettledVisibleCount((count) => count + THREAD_LIST_V2_SETTLED_PAGE_COUNT),
+    () => setSettledVisibleCount((count) => count + THREAD_LIST_SETTLED_PAGE_COUNT),
     [],
   );
 
@@ -737,9 +883,20 @@ function ChatsContent() {
   useEffect(() => {
     if (!focused || !hasAnyThreads) return;
     // Android keeps Environment/Project filters in the header's funnel menu like apps/mobile.
+    // A recalled search has no other visible sign, so its chip shows on Android too.
+    const shownChips =
+      Platform.OS === "android"
+        ? listChips.slice(0, listChips.length - chipGroups.length)
+        : listChips;
     const chips =
-      Platform.OS !== "android" && environmentCount > 0
-        ? [{ type: "chips" as const, key: `chips:${chipsKey}`, data: { groups: chipGroups } }]
+      environmentCount > 0 && shownChips.length > 0
+        ? [
+            {
+              type: "chips" as const,
+              key: `chips:${recalledQuery ?? ""}:${chipsKey}`,
+              data: { groups: shownChips },
+            },
+          ]
         : [];
     const listRows: ListItem<Rows>[] = [];
     let includesThread = false;
@@ -762,6 +919,10 @@ function ChatsContent() {
             environmentLabel:
               environmentCount > 1 ? (labelByEnvironmentId.get(environmentId) ?? null) : null,
             machine: machineByEnvironmentId.get(environmentId),
+            sidebarPane: inSidebar,
+            projectIconFallbacks: projectIconFallbacksByKey.get(
+              `${environmentId}:${entry.pendingTask.projectId}`,
+            ),
           },
         });
       } else {
@@ -779,6 +940,7 @@ function ChatsContent() {
             count: entry.count,
             expanded: entry.expanded,
             onToggle: () => toggleShelf(kind),
+            sidebarPane: inSidebar,
           },
         });
       }
@@ -793,7 +955,7 @@ function ChatsContent() {
       listRows.push({
         type: "showMore",
         key: "show-more",
-        data: { hiddenCount: hiddenSettledCount, onPress: showMoreSettled },
+        data: { hiddenCount: hiddenSettledCount, onPress: showMoreSettled, sidebarPane: inSidebar },
       });
     }
     const next = [...chips, ...listRows];
@@ -824,10 +986,13 @@ function ChatsContent() {
     environmentCount,
     chipsKey,
     chipGroups,
+    listChips,
+    recalledQuery,
     items,
     contextFor,
     labelByEnvironmentId,
     machineByEnvironmentId,
+    projectIconFallbacksByKey,
     toggleShelf,
     emptyTitle,
     emptyDetail,
@@ -835,15 +1000,26 @@ function ChatsContent() {
     hiddenSettledCount,
     showMoreSettled,
     rows,
+    inSidebar,
   ]);
 
+  // Cancel and the clear button empty the field in one step; apps/mobile remembers the search then.
+  const handleSearchChange = (text: string) => {
+    if (text.trim() === "" && recalledQuery === null && searchQuery.length > 1) {
+      rememberThreadSearch(searchQuery);
+    }
+    changeQuery(text);
+  };
+  // Android keeps Environment and Project in this menu; iOS shows them as chips above the list.
+  const headerFilterGroups = [
+    ...(Platform.OS === "android" && environmentCount > 0 ? chipGroups : []),
+    ...(searchHistoryGroup === null ? [] : [searchHistoryGroup]),
+  ];
   const openEnvironments = () =>
     openAppLink({ kind: "settings", screen: { name: "Environments" } });
   const openAddEnvironment = () =>
     openAppLink({ kind: "settings", screen: { name: "AddEnvironment" } });
   const emptyState = deriveHomeEmptyState(workspaceState, projects.length, m);
-  const splitExpanded = useIsSplitExpanded();
-  const inSidebar = splitRole === "sidebar" && splitExpanded;
 
   useHardwareKeyboardCommand(THREAD_JUMP_KEYBINDING_COMMANDS, (command) => {
     let index = threadJumpIndex(command);
@@ -851,6 +1027,7 @@ function ChatsContent() {
     for (const entry of items) {
       if (entry.type !== "v2-thread") continue;
       if (index-- === 0) {
+        rememberActiveThreadSearch();
         openAppLink({
           kind: "thread",
           environmentId: entry.item.thread.environmentId,
@@ -890,11 +1067,9 @@ function ChatsContent() {
         }}
         search={{
           placeholder: m(msg("Search threads")),
-          onChange: setQuery,
+          onChange: handleSearchChange,
         }}
-        {...(Platform.OS === "android" && environmentCount > 0
-          ? { filters: filterMenu(chipGroups) }
-          : {})}
+        {...(headerFilterGroups.length > 0 ? { filters: filterMenu(headerFilterGroups) } : {})}
         railCompose
       />
       {hasAnyThreads ? (
@@ -904,6 +1079,7 @@ function ChatsContent() {
           title={emptyState.title}
           detail={emptyState.detail}
           loading={emptyState.loading}
+          sidebarPane={inSidebar}
           {...(emptyState.showsAddEnvironment
             ? { action: { label: m(msg("Add environment")), onPress: openAddEnvironment } }
             : {})}
