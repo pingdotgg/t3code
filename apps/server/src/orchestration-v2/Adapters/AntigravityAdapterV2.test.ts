@@ -3941,6 +3941,13 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
                         [14, Buffer.from("continue")],
                         [17, notFoundError],
                       ]);
+                      yield* send({
+                        sessionUpdate: "agent_message_chunk",
+                        content: {
+                          type: "text",
+                          text: "NOT_FOUND (code 404): Requested entity was not found.",
+                        },
+                      });
                     }
                     return { stopReason: "end_turn" as const };
                   }),
@@ -3998,6 +4005,14 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
         );
         assert.lengthOf(recovered.prompts, 2);
         assert.deepEqual(recovered.prompts[1]?.prompt, [{ type: "text", text: "continue" }]);
+        const recoveredReply = recovered.events.findLast(
+          (event) => event.type === "message.updated" && event.message.role === "assistant",
+        );
+        assert.equal(
+          recoveredReply?.type === "message.updated" ? recoveredReply.message.text : null,
+          "Recovered answer",
+          "recovered reply must start in a fresh text segment without the prior 404 error text",
+        );
         assert.isTrue(
           recovered.events.some(
             (event) =>
@@ -4008,11 +4023,20 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
         );
 
         const failed = yield* runScenario(false);
-        if (failed.terminal?.type !== "turn.terminal") {
-          return assert.fail("expected turn.terminal");
+        if (failed.terminal?.type !== "turn.terminal" || failed.terminal.status !== "failed") {
+          return assert.fail("expected failed turn.terminal");
         }
-        assert.equal(failed.terminal.status, "failed");
         assert.equal(failed.terminal.failure?.code, "NOT_FOUND");
+        assert.equal(failed.terminal.retry?.attempt, 1);
+        assert.isFalse(
+          failed.events.some(
+            (event) =>
+              event.type === "turn_item.updated" &&
+              event.turnItem.type === "error" &&
+              event.turnItem.title === "Provider recovered",
+          ),
+          "a repeated error chunk must not report Provider recovered before the retry outcome is checked",
+        );
         assert.lengthOf(failed.prompts, 2, "must not auto-resume more than once");
       }).pipe(Effect.provide(layerSession)),
   );

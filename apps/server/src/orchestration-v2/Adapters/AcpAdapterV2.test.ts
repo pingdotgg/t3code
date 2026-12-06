@@ -9246,6 +9246,8 @@ describe("AcpAdapterV2", () => {
             let outcomeChecks = 0;
             let promptCount = 0;
             let pendingReply = true;
+            const continuationOffers: Array<ProviderContinuationRequests.ProviderContinuationRequest> =
+              [];
             const instanceId = ProviderInstanceId.make("acp-test");
             const adapter = yield* makeAcpAdapterV2({
               instanceId,
@@ -9310,7 +9312,12 @@ describe("AcpAdapterV2", () => {
                 }),
               },
               selfInvocation,
-              continuationRequests: { offer: () => Effect.void },
+              continuationRequests: {
+                offer: (request) =>
+                  Effect.sync(() => {
+                    continuationOffers.push(request);
+                  }),
+              },
               testHooks: {
                 onDeferredFinalizeScheduled: () =>
                   Deferred.succeed(deferredArmed, undefined).pipe(Effect.asVoid),
@@ -9419,11 +9426,490 @@ describe("AcpAdapterV2", () => {
               seenBeforeTerminal.some((event) => event.type === "runtime_request.updated"),
               "a native permission request must not attach to a finalizing failed turn",
             );
-            yield* Fiber.interrupt(permissionFiber);
+            const permissionResponse = yield* Fiber.join(permissionFiber);
+            assert.deepEqual(permissionResponse, { outcome: { outcome: "cancelled" } });
+            assert.lengthOf(
+              continuationOffers,
+              0,
+              "a queued request must not offer an empty continuation after a restart-required failure",
+            );
           });
 
         yield* runScenario("steer");
         yield* runScenario("approval");
+      }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect.each(["immediate", "deferred"] as const)(
+    "Stop during %s outcome retry settles immediately and allows the next turn",
+    (mode) =>
+      Effect.gen(function* () {
+        const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const selfInvocation = yield* resolveSelfInvocation();
+        const mockAgentPath = yield* bundledMockAgentPath;
+        const firstPromptGate = yield* Deferred.make<EffectAcpSchema.PromptResponse>();
+        const outcomeCheckEntered = yield* Deferred.make<void>();
+        const outcomeCheckRelease = yield* Deferred.make<void>();
+        const cancelEntered = yield* Deferred.make<void>();
+        const deferredArmed = yield* Deferred.make<void>();
+        let outcomeChecks = 0;
+        let pendingReply = mode === "deferred";
+        const notFound = {
+          class: "provider_error",
+          code: "NOT_FOUND",
+          message: "Requested entity was not found.",
+          retryable: true,
+        } as const;
+        const instanceId = ProviderInstanceId.make("acp-test");
+        const adapter = yield* makeAcpAdapterV2({
+          instanceId,
+          flavor: {
+            driver: ACP_TEST_DRIVER,
+            capabilities: AcpProviderCapabilitiesV2,
+            deferFinalizeForBackgroundWork: mode === "deferred",
+            steersWithPrompt: () => true,
+            ...(mode === "deferred"
+              ? {
+                  hasPendingReply: () =>
+                    Effect.sync(() => {
+                      const current = pendingReply;
+                      pendingReply = false;
+                      return current;
+                    }),
+                }
+              : {}),
+            watchPromptOutcome: () => {
+              let calls = 0;
+              return Effect.succeed(() => {
+                calls += 1;
+                outcomeChecks += 1;
+                const shouldFailResumably =
+                  mode === "immediate" ? outcomeChecks === 1 : calls === 2;
+                if (!shouldFailResumably) return Effect.succeed("completed" as const);
+                return Deferred.succeed(outcomeCheckEntered, undefined).pipe(
+                  Effect.andThen(Deferred.await(outcomeCheckRelease)),
+                  Effect.as({
+                    failure: notFound,
+                    threadDisposition: "reusable" as const,
+                    resumeWith: "continue",
+                  }),
+                );
+              });
+            },
+            makeRuntime: makeMockRuntime({
+              childProcessSpawner,
+              mockAgentPath,
+              environment: { T3_ACP_HANG_PROMPT_FOREVER: "1" },
+              wrapRuntime: (runtime) => ({
+                ...runtime,
+                cancel: Deferred.succeed(cancelEntered, undefined).pipe(Effect.asVoid),
+                prompt: (_payload, promptOptions) =>
+                  Effect.gen(function* () {
+                    if (promptOptions?.dispatched !== undefined) {
+                      yield* Deferred.succeed(promptOptions.dispatched, undefined);
+                    }
+                    if (outcomeChecks === 0) {
+                      return yield* Deferred.await(firstPromptGate);
+                    }
+                    return { stopReason: "end_turn" as const };
+                  }),
+              }),
+            }),
+          },
+          selfInvocation,
+          testHooks: {
+            onDeferredFinalizeScheduled: () =>
+              Deferred.succeed(deferredArmed, undefined).pipe(Effect.asVoid),
+          },
+        });
+        const threadId = ThreadId.make(`thread-acp-stop-retry-${mode}`);
+        const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          cwd: process.cwd(),
+        });
+        const modelSelection = { instanceId, model: "default" } as const;
+        const runtime = yield* adapter.openSession({
+          threadId,
+          providerSessionId: ProviderSessionId.make(`provider-session-stop-retry-${mode}`),
+          modelSelection,
+          runtimePolicy,
+        });
+        const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+        yield* runtime.events.pipe(
+          Stream.runForEach((event) => Queue.offer(events, event)),
+          Effect.forkScoped,
+        );
+        const providerThread = yield* runtime.ensureThread({
+          threadId,
+          modelSelection,
+          runtimePolicy,
+        });
+        yield* runtime.startTurn(
+          makeTurnInput({
+            threadId,
+            providerThread,
+            instanceId,
+            runtimePolicy,
+            now: yield* DateTime.now,
+          }),
+        );
+        const turn1Id = idAllocator.derive.providerTurn({
+          driver: ACP_TEST_DRIVER,
+          nativeTurnId: acpScopedNativeId(instanceId, "mock-session-1:turn:1"),
+        });
+        yield* Deferred.succeed(firstPromptGate, { stopReason: "end_turn" });
+        if (mode === "deferred") {
+          yield* Deferred.await(deferredArmed);
+          yield* TestClock.adjust("2 minutes");
+        }
+        yield* Deferred.await(outcomeCheckEntered);
+
+        const stopFiber = yield* runtime
+          .interruptTurn({
+            providerThread,
+            providerTurnId: turn1Id,
+            requestRuntimeRestart: true,
+          })
+          .pipe(Effect.forkScoped);
+        if (mode === "immediate") {
+          yield* Deferred.await(cancelEntered);
+        }
+        yield* Deferred.succeed(outcomeCheckRelease, undefined);
+        yield* Fiber.join(stopFiber);
+
+        while (true) {
+          const event = yield* Queue.take(events);
+          if (event.type === "turn.terminal" && event.providerTurnId === turn1Id) {
+            assert.equal(event.status, "interrupted");
+            break;
+          }
+        }
+        // A second turn must start cleanly (no stuck previous_turn_active).
+        yield* runtime.startTurn(
+          makeTurnInput({
+            threadId,
+            providerThread,
+            instanceId,
+            runtimePolicy,
+            now: yield* DateTime.now,
+            ordinal: 2,
+          }),
+        );
+        const turn2Id = idAllocator.derive.providerTurn({
+          driver: ACP_TEST_DRIVER,
+          nativeTurnId: acpScopedNativeId(instanceId, "mock-session-1:turn:2"),
+        });
+        while (true) {
+          const event = yield* Queue.take(events);
+          if (event.type === "turn.terminal" && event.providerTurnId === turn2Id) {
+            assert.equal(event.status, "completed");
+            break;
+          }
+        }
+      }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect(
+    "preserves a wake failure arriving during prompt preparation for the queued continuation",
+    () =>
+      Effect.gen(function* () {
+        const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const selfInvocation = yield* resolveSelfInvocation();
+        const mockAgentPath = yield* bundledMockAgentPath;
+        type RuntimeService = AcpSessionRuntime.AcpSessionRuntime["Service"];
+        let sessionUpdateHandler: Parameters<RuntimeService["handleSessionUpdate"]>[0] | undefined;
+        const continuationOffers: Array<ProviderContinuationRequests.ProviderContinuationRequest> =
+          [];
+        const prepEntered = yield* Deferred.make<void>();
+        const prepRelease = yield* Deferred.make<void>();
+        let wakeFailed = false;
+        let watchCalls = 0;
+        const badGateway = {
+          class: "provider_error",
+          code: "502",
+          message: "Bad Gateway",
+          retryable: true,
+        } as const;
+        const instanceId = ProviderInstanceId.make("acp-test");
+        const adapter = yield* makeAcpAdapterV2({
+          instanceId,
+          flavor: {
+            driver: ACP_TEST_DRIVER,
+            capabilities: AcpProviderCapabilitiesV2,
+            enablePostSettleContinuation: true,
+            deferFinalizeForBackgroundWork: true,
+            rewriteUserText: (text, turnInput) =>
+              turnInput.providerTurnOrdinal === 2
+                ? Deferred.succeed(prepEntered, undefined).pipe(
+                    Effect.andThen(Deferred.await(prepRelease)),
+                    Effect.as(text),
+                  )
+                : Effect.succeed(text),
+            watchPromptOutcome: () => {
+              const id = ++watchCalls;
+              return Effect.succeed(() =>
+                Effect.succeed(
+                  id === 1 && wakeFailed
+                    ? ({ failure: badGateway, threadDisposition: "reusable" } as const)
+                    : ("completed" as const),
+                ),
+              );
+            },
+            makeRuntime: makeMockRuntime({
+              childProcessSpawner,
+              mockAgentPath,
+              environment: { T3_ACP_HANG_PROMPT_FOREVER: "1" },
+              wrapRuntime: (runtime) => ({
+                ...runtime,
+                handleSessionUpdate: (handler) =>
+                  Effect.sync(() => {
+                    sessionUpdateHandler = handler;
+                  }).pipe(Effect.andThen(runtime.handleSessionUpdate(handler))),
+                prompt: () => Effect.succeed({ stopReason: "end_turn" as const }),
+              }),
+            }),
+          },
+          selfInvocation,
+          continuationRequests: {
+            offer: (request) =>
+              Effect.sync(() => {
+                continuationOffers.push(request);
+              }),
+          },
+        });
+        const threadId = ThreadId.make("thread-acp-wake-failure-during-prep");
+        const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          cwd: process.cwd(),
+        });
+        const modelSelection = { instanceId, model: "default" } as const;
+        const runtime = yield* adapter.openSession({
+          threadId,
+          providerSessionId: ProviderSessionId.make("provider-session-wake-failure-during-prep"),
+          modelSelection,
+          runtimePolicy,
+        });
+        const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+        yield* runtime.events.pipe(
+          Stream.runForEach((event) => Queue.offer(events, event)),
+          Effect.forkScoped,
+        );
+        const providerThread = yield* runtime.ensureThread({
+          threadId,
+          modelSelection,
+          runtimePolicy,
+        });
+        const awaitTerminal = (ordinal: number) =>
+          Effect.gen(function* () {
+            const providerTurnId = idAllocator.derive.providerTurn({
+              driver: ACP_TEST_DRIVER,
+              nativeTurnId: acpScopedNativeId(instanceId, `mock-session-1:turn:${ordinal}`),
+            });
+            while (true) {
+              const event = yield* Queue.take(events);
+              if (event.type === "turn.terminal" && event.providerTurnId === providerTurnId) {
+                return event;
+              }
+            }
+          });
+        yield* runtime.startTurn(
+          makeTurnInput({
+            threadId,
+            providerThread,
+            instanceId,
+            runtimePolicy,
+            now: yield* DateTime.now,
+            ordinal: 1,
+          }),
+        );
+        assert.equal((yield* awaitTerminal(1)).status, "completed");
+
+        // User turn 2 pauses in prompt preparation while a wake records a 502 and buffers output.
+        const userTurnFiber = yield* runtime
+          .startTurn(
+            makeTurnInput({
+              threadId,
+              providerThread,
+              instanceId,
+              runtimePolicy,
+              now: yield* DateTime.now,
+              ordinal: 2,
+            }),
+          )
+          .pipe(Effect.forkScoped);
+        yield* Deferred.await(prepEntered);
+        wakeFailed = true;
+        yield* sessionUpdateHandler!({
+          sessionId: "mock-session-1",
+          update: {
+            sessionUpdate: "agent_message_chunk",
+            content: { type: "text", text: "502 Bad Gateway" },
+          },
+        });
+        assert.lengthOf(continuationOffers, 1);
+
+        yield* Deferred.succeed(prepRelease, undefined);
+        yield* Fiber.join(userTurnFiber);
+        assert.equal((yield* awaitTerminal(2)).status, "completed");
+
+        // Continuation turn 3 must fail with the wake's 502 even though turn 2 succeeded.
+        yield* runtime.startTurn(
+          makeTurnInput({
+            threadId,
+            providerThread,
+            instanceId,
+            runtimePolicy,
+            now: yield* DateTime.now,
+            ordinal: 3,
+            messageCreatedBy: "agent",
+            messageCreationSource: "provider",
+            messageText: "Background task completed.",
+          }),
+        );
+        yield* TestClock.adjust("3 seconds");
+        const continuedTerminal = yield* awaitTerminal(3);
+        assert.equal(continuedTerminal.status, "failed");
+        assert.equal(continuedTerminal.failure?.message, "Bad Gateway");
+      }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect(
+    "rearms the open-reply wait when hasPendingReply turns true during a short-debounce outcome read",
+    () =>
+      Effect.gen(function* () {
+        const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const selfInvocation = yield* resolveSelfInvocation();
+        const mockAgentPath = yield* bundledMockAgentPath;
+        type RuntimeService = AcpSessionRuntime.AcpSessionRuntime["Service"];
+        let sessionUpdateHandler: Parameters<RuntimeService["handleSessionUpdate"]>[0] | undefined;
+        const promptGate = yield* Deferred.make<EffectAcpSchema.PromptResponse>();
+        const promptSettledWithBg = yield* Deferred.make<void>();
+        const checkEntered = yield* Deferred.make<void>();
+        const checkRelease = yield* Deferred.make<void>();
+        const scheduledDebounces = yield* Queue.unbounded<Duration.Input>();
+        let pendingReply = false;
+        let outcomeChecks = 0;
+        const instanceId = ProviderInstanceId.make("acp-test");
+        const adapter = yield* makeAcpAdapterV2({
+          instanceId,
+          flavor: {
+            driver: ACP_TEST_DRIVER,
+            capabilities: AcpProviderCapabilitiesV2,
+            deferFinalizeForBackgroundWork: true,
+            toolOutlivesPrompt: (tool) => tool.toolCallId === "cmd-bg",
+            hasPendingReply: () => Effect.sync(() => pendingReply),
+            watchPromptOutcome: () =>
+              Effect.succeed(() => {
+                outcomeChecks += 1;
+                if (outcomeChecks === 2) {
+                  return Deferred.succeed(checkEntered, undefined).pipe(
+                    Effect.andThen(Deferred.await(checkRelease)),
+                    Effect.as("completed" as const),
+                  );
+                }
+                return Effect.succeed("completed" as const);
+              }),
+            makeRuntime: makeMockRuntime({
+              childProcessSpawner,
+              mockAgentPath,
+              environment: { T3_ACP_HANG_PROMPT_FOREVER: "1" },
+              wrapRuntime: (runtime) => ({
+                ...runtime,
+                handleSessionUpdate: (handler) =>
+                  Effect.sync(() => {
+                    sessionUpdateHandler = handler;
+                  }).pipe(Effect.andThen(runtime.handleSessionUpdate(handler))),
+                prompt: () => Deferred.await(promptGate),
+              }),
+            }),
+          },
+          selfInvocation,
+          testHooks: {
+            afterPromptSettledWithBackgroundWork: () =>
+              Deferred.succeed(promptSettledWithBg, undefined).pipe(Effect.asVoid),
+            onDeferredFinalizeScheduled: (debounce) => Queue.offer(scheduledDebounces, debounce),
+          },
+        });
+        const threadId = ThreadId.make("thread-acp-pending-reply-recheck");
+        const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          cwd: process.cwd(),
+        });
+        const modelSelection = { instanceId, model: "default" } as const;
+        const runtime = yield* adapter.openSession({
+          threadId,
+          providerSessionId: ProviderSessionId.make("provider-session-pending-reply-recheck"),
+          modelSelection,
+          runtimePolicy,
+        });
+        const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+        yield* runtime.events.pipe(
+          Stream.runForEach((event) => Queue.offer(events, event)),
+          Effect.forkScoped,
+        );
+        const providerThread = yield* runtime.ensureThread({
+          threadId,
+          modelSelection,
+          runtimePolicy,
+        });
+        yield* runtime.startTurn(
+          makeTurnInput({
+            threadId,
+            providerThread,
+            instanceId,
+            runtimePolicy,
+            now: yield* DateTime.now,
+          }),
+        );
+        yield* sessionUpdateHandler!({
+          sessionId: "mock-session-1",
+          update: {
+            sessionUpdate: "tool_call",
+            toolCallId: "cmd-bg",
+            title: "Background task",
+            kind: "execute",
+            status: "in_progress",
+          },
+        });
+        yield* Deferred.succeed(promptGate, { stopReason: "end_turn" });
+        yield* Deferred.await(promptSettledWithBg);
+        yield* sessionUpdateHandler!({
+          sessionId: "mock-session-1",
+          update: {
+            sessionUpdate: "tool_call_update",
+            toolCallId: "cmd-bg",
+            status: "completed",
+          },
+        });
+        assert.equal(yield* Queue.take(scheduledDebounces), "3000 millis");
+        yield* Queue.clear(scheduledDebounces);
+
+        yield* TestClock.adjust("3 seconds");
+        yield* Deferred.await(checkEntered);
+        // Provider enqueues a reply while the short-debounce outcome read is in flight.
+        pendingReply = true;
+        yield* Deferred.succeed(checkRelease, undefined);
+        assert.equal(yield* Queue.take(scheduledDebounces), "2 minutes");
+
+        // The bounded 2-minute quiet limit must still complete the turn even if pendingReply stays true.
+        yield* TestClock.adjust("2 minutes");
+        const turn1Id = idAllocator.derive.providerTurn({
+          driver: ACP_TEST_DRIVER,
+          nativeTurnId: acpScopedNativeId(instanceId, "mock-session-1:turn:1"),
+        });
+        while (true) {
+          const event = yield* Queue.take(events);
+          if (event.type === "turn.terminal" && event.providerTurnId === turn1Id) {
+            assert.equal(event.status, "completed");
+            break;
+          }
+        }
       }).pipe(Effect.provide(layerTest)),
   );
   it.live("durably poisons start and resume when required hard teardown is unavailable", () =>
