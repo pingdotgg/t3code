@@ -8,18 +8,15 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
+import type { EnvironmentId, ServerConfig } from "@t3tools/contracts";
 import type { AtomRegistry } from "effect/reactivity";
 import { msg } from "gt-react";
 import { useContext } from "react";
 
 import { stackedThreadToast, toastManager } from "~/components/ui/toast";
 import { m } from "~/i18n/messages";
-import {
-  type EnvironmentPresentation,
-  useEnvironments,
-  usePrimaryEnvironmentId,
-} from "~/state/environments";
+import { useEnvironments, usePrimaryEnvironmentId } from "~/state/environments";
 import { projectEnvironment } from "~/state/projects";
 import { type NewThreadHandler, useNewThreadHandler } from "./useHandleNewThread";
 
@@ -33,13 +30,16 @@ function reportScratchFailure(title: string, error: unknown) {
   );
 }
 
-type ScratchEnvironment = Pick<EnvironmentPresentation, "connection" | "serverConfig"> & {
+type ScratchEnvironment = {
   readonly environmentId: EnvironmentId;
+  readonly connection: { readonly phase: EnvironmentConnectionPhase };
+  readonly serverConfig: Pick<ServerConfig, "scratchWorkspaceRoot"> | null;
 };
 
 export function createScratchProjectActions(input: {
   readonly environments: () => Iterable<ScratchEnvironment>;
   readonly primaryEnvironmentId: () => EnvironmentId | null;
+  readonly catalogReady?: boolean;
   readonly registry: AtomRegistry.AtomRegistry;
   readonly handleNewThread: NewThreadHandler;
 }) {
@@ -51,16 +51,33 @@ export function createScratchProjectActions(input: {
     return availableScratchWorkspaceRoot(environment?.connection.phase, environment?.serverConfig);
   };
 
-  // The primary (local) environment wins; `fallback` only applies when it offers no scratch root.
-  const scratchEnvironmentId = (fallback: EnvironmentId | null): EnvironmentId | null => {
+  const scratchTarget = (fallback: EnvironmentId | null) => {
+    const environments = [...input.environments()];
     const primary = input.primaryEnvironmentId();
-    if (primary !== null && scratchWorkspaceRootFor(primary) !== null) return primary;
-    if (fallback !== null && scratchWorkspaceRootFor(fallback) !== null) return fallback;
-    const offering = [...input.environments()].filter(
-      (entry) => scratchWorkspaceRootFor(entry.environmentId) !== null,
+    const select = (candidates: ScratchEnvironment[]) =>
+      candidates.find((entry) => entry.environmentId === primary) ??
+      candidates.find((entry) => entry.environmentId === fallback) ??
+      (candidates.length === 1 ? candidates[0] : undefined);
+    const ready = environments.filter(
+      (entry) => availableScratchWorkspaceRoot(entry.connection.phase, entry.serverConfig) !== null,
     );
-    return offering.length === 1 ? (offering[0]?.environmentId ?? null) : null;
+    const target = select(ready);
+    if (target) return { environmentId: target.environmentId, pending: false };
+
+    const waiting = environments.filter(
+      ({ connection, serverConfig }) =>
+        connection.phase === "connecting" ||
+        connection.phase === "reconnecting" ||
+        (connection.phase === "connected" && serverConfig === null),
+    );
+    return {
+      environmentId: null,
+      pending: input.catalogReady === false || !!select([...ready, ...waiting]),
+    };
   };
+
+  const scratchEnvironmentId = (fallback: EnvironmentId | null) =>
+    scratchTarget(fallback).environmentId;
 
   const openScratchProject = async (
     environmentId: EnvironmentId,
@@ -91,16 +108,23 @@ export function createScratchProjectActions(input: {
     }
   };
 
-  return { scratchWorkspaceRootFor, scratchEnvironmentId, openScratchProject, startScratchThread };
+  return {
+    scratchWorkspaceRootFor,
+    scratchTarget,
+    scratchEnvironmentId,
+    openScratchProject,
+    startScratchThread,
+  };
 }
 
 export function useScratchProject() {
-  const { environments } = useEnvironments();
+  const { environments, isReady } = useEnvironments();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const registry = useContext(RegistryContext);
   const handleNewThread = useNewThreadHandler();
   return createScratchProjectActions({
     environments: () => environments,
+    catalogReady: isReady,
     primaryEnvironmentId: () => primaryEnvironmentId,
     registry,
     handleNewThread,
