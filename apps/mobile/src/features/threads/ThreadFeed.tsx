@@ -421,6 +421,8 @@ export interface ThreadFeedHistoryControls {
   readonly onLoadThrough: (entryId: string) => void;
   readonly gaps: ReadonlyArray<ThreadHistoryGapSeam>;
   readonly onLoadGap: (seamItemId: string) => Promise<unknown>;
+  /** A visible turn item holds a deferred turn fold, which can hide a jump target. */
+  readonly hasDeferredTurnWork: boolean;
 }
 
 export interface ThreadFeedProps {
