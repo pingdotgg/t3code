@@ -133,6 +133,38 @@ describe("citedThreadSnapshot", () => {
     messageId: "cited",
   } satisfies Parameters<typeof citedThreadSnapshot>[0];
 
+  it("finds a cited HTML render by its item id, but no other tool", () => {
+    const tool = (toolName: string) =>
+      citedThreadSnapshot({
+        ...unloaded,
+        thread: {
+          projection: {
+            visibleTurnItems: [
+              {
+                item: {
+                  type: "dynamic_tool",
+                  id: "cited",
+                  status: "completed",
+                  toolName,
+                  output: { htmlRender: { attachmentId: "page.html", title: "Page", height: 200 } },
+                },
+              },
+            ],
+          },
+        } as never,
+      });
+    expect(tool("html_render")).toEqual({
+      message: "assistant",
+      hasMoreHistory: false,
+      deferredTurnFolds: 0,
+    });
+    expect(tool("shell")).toEqual({
+      message: "other",
+      hasMoreHistory: false,
+      deferredTurnFolds: 0,
+    });
+  });
+
   it("treats loaded deferredTurn anchors as unloaded history for missing cited messages", () => {
     const threadWithAnchor = (deferredTurn: boolean) =>
       ({
@@ -218,6 +250,27 @@ describe("resolveCitationPhase", () => {
     expect(phase({ entries: [entry], rows: [row] })).toEqual({
       _tag: "ready",
       rowId: "cited-row",
+    });
+  });
+
+  it("is ready once a cited HTML render has a row", () => {
+    const htmlRender = { attachmentId: "page.html", title: "Page", height: 200 };
+    const renderEntry: TimelineEntry = {
+      kind: "html-render",
+      id: messageId,
+      createdAt: at,
+      runId,
+      htmlRender,
+    };
+    const renderRow = {
+      kind: "html-render",
+      id: messageId,
+      createdAt: at,
+      htmlRender,
+    } as MessagesTimelineRow;
+    expect(phase({ entries: [renderEntry], rows: [renderRow] })).toEqual({
+      _tag: "ready",
+      rowId: messageId,
     });
   });
 });
