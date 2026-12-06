@@ -52,7 +52,7 @@ export function AssistedLearningSection(props: {
   };
   return (
     <section
-      aria-label={gt("Automatic memory")}
+      aria-label={gt`Automatic memory`}
       className="flex flex-col gap-1 rounded-md border p-3"
     >
       <div className="flex items-center justify-between gap-3 font-medium text-sm">
@@ -60,7 +60,7 @@ export function AssistedLearningSection(props: {
           <T>Save facts from finished runs</T>
         </span>
         <Switch
-          aria-label={gt("Save facts from finished runs")}
+          aria-label={gt`Save facts from finished runs`}
           checked={enabled}
           disabled={!canWrite || busy}
           onCheckedChange={(checked) => void toggle(checked)}

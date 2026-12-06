@@ -53,17 +53,12 @@ export function useScopedModelDisabledReason(
         (entry) => entry.environmentId === candidate.environmentId,
       );
       const unavailable = environment
-        ? gt(
-            "This model is unavailable on {environment}. Select that environment to choose its model separately.",
-            { environment: environment.label },
-          )
-        : gt(
-            "This model is unavailable on a selected environment. Select that environment to choose its model separately.",
-          );
+        ? gt`This model is unavailable on ${{ environment: environment.label }}. Select that environment to choose its model separately.`
+        : gt`This model is unavailable on a selected environment. Select that environment to choose its model separately.`;
       const generator = textGeneratorForSelection(candidate.settings, instanceId);
       if (shownGenerator !== undefined || generator !== undefined) {
         if (requiredOperations.includes("generateReviewGuide"))
-          return gt("Choose a coding agent for this setting.");
+          return gt`Choose a coding agent for this setting.`;
         // Only the shown environment's model list is loaded; elsewhere it must reach the same API.
         if (
           !generator?.enabled ||
@@ -97,9 +92,9 @@ export function useScopedModelDisabledReason(
       ) {
         return targets.length > 1
           ? unavailable
-          : gt("This model is unavailable on {environment}. Choose another model.", {
+          : gt`This model is unavailable on ${{
               environment: environment.label,
-            });
+            }}. Choose another model.`;
       }
       const provider = providers.find((provider) => provider.instanceId === instanceId);
       const unsupported = requiredOperations.find((operation) =>
@@ -108,10 +103,11 @@ export function useScopedModelDisabledReason(
           : provider !== undefined && !isProviderTextGenerationCapable(provider, operation),
       );
       if (unsupported) {
-        return gt(
-          "This provider cannot generate {operation} on {environment}. Choose another provider for this setting.",
-          { operation: messages(OPERATION_LABELS[unsupported]), environment: environment.label },
-        );
+        return gt`This provider cannot generate ${{
+          operation: messages(OPERATION_LABELS[unsupported]),
+        }} on ${{
+          environment: environment.label,
+        }}. Choose another provider for this setting.`;
       }
     }
     return null;

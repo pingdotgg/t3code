@@ -67,7 +67,7 @@ export function ProjectFactEditor(props: {
     : seed.mode === "create" && seed.sources.length
       ? seed.sources
       : [{ kind: "user" }];
-  const title = base ? (superseding ? gt("Supersede fact") : gt("Edit fact")) : gt("Save a fact");
+  const title = base ? (superseding ? gt`Supersede fact` : gt`Edit fact`) : gt`Save a fact`;
   return (
     <form
       aria-label={title}
@@ -107,7 +107,7 @@ export function ProjectFactEditor(props: {
         </p>
       ) : null}
       <Textarea
-        aria-label={gt("Fact content")}
+        aria-label={gt`Fact content`}
         autoFocus
         value={content}
         maxLength={12000}
@@ -115,14 +115,14 @@ export function ProjectFactEditor(props: {
         required
       />
       <Input
-        aria-label={gt("Entities, comma separated")}
-        placeholder={gt("Entities, comma separated")}
+        aria-label={gt`Entities, comma separated`}
+        placeholder={gt`Entities, comma separated`}
         value={entities}
         onChange={(event) => setEntities(event.target.value)}
       />
       <Input
-        aria-label={gt("Tags, comma separated")}
-        placeholder={gt("Tags, comma separated")}
+        aria-label={gt`Tags, comma separated`}
+        placeholder={gt`Tags, comma separated`}
         value={tags}
         onChange={(event) => setTags(event.target.value)}
       />
@@ -150,8 +150,8 @@ export function ProjectFactEditor(props: {
       </div>
       <p className="text-muted-foreground text-sm">
         {sources.some((ref) => ref.kind === "message")
-          ? gt("Saved with the selected message citation.")
-          : gt("Saved as your assertion.")}
+          ? gt`Saved with the selected message citation.`
+          : gt`Saved as your assertion.`}
       </p>
       {!props.canMutate ? (
         <p className="text-sm">
@@ -164,11 +164,11 @@ export function ProjectFactEditor(props: {
           size="sm"
           type="submit"
         >
-          {base ? (superseding ? gt("Save replacement") : gt("Save edit")) : gt("Save fact")}
+          {base ? (superseding ? gt`Save replacement` : gt`Save edit`) : gt`Save fact`}
         </Button>
         {base && props.historyAvailable ? (
           <Button size="sm" variant="ghost" onClick={() => setSuperseding((value) => !value)}>
-            {superseding ? gt("Edit instead") : gt("Supersede instead")}
+            {superseding ? gt`Edit instead` : gt`Supersede instead`}
           </Button>
         ) : null}
         <Button size="sm" variant="ghost" onClick={props.onCancel}>

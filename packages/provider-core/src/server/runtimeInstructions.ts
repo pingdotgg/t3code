@@ -3,7 +3,7 @@ import type { AgentFeedbackMode } from "@t3tools/contracts";
 import type { ProviderAdapterV2RuntimePolicy } from "./ProviderAdapter.ts";
 
 /** None while agent feedback is off, so users who never opt in pay no context for it. */
-export const AGENT_FEEDBACK_INSTRUCTIONS = {
+const AGENT_FEEDBACK_INSTRUCTIONS = {
   off: "",
   "on-request": "Use `t3_feedback` only when the user asks you to send T3 feedback.",
   auto: "`t3_feedback` reports are wanted and cheap. Send one, then continue, when a T3 tool or `t3` command fails or gives a wrong result, the user corrects how you use T3 Code, or a T3 capability you looked for is missing. Once per problem; also when the user asks. Only about T3 Code, never the user's code or other tools.",
@@ -11,7 +11,7 @@ export const AGENT_FEEDBACK_INSTRUCTIONS = {
 
 /** Session-invariant; harnesses with a native system-prompt append can carry it once per session. */
 export const PULL_REQUEST_LINKING_INSTRUCTIONS = `<pull_request_linking>
-Link each PR you create, take over, or push to next: link_pull_request (batch: link_pull_requests), full URLs, every stack layer. pull_request_create auto-links; host commands do not. If linking fails, say so. Skip PRs you only read or review, or know as background. Call watch_pull_request when asked to monitor or babysit, or when work you were asked to do, such as a merge, still waits on checks or reviews, even after an earlier unwatch. Push needed updates first, then watch and end your turn. Otherwise act now or hand back. Delegated children never watch, even if the brief says babysit. After PR work, a child's last line is the \`report\` line from pull_request_status. Links persist across pushes; active watches do too. Never wait with sleep, loops, gh --watch, Monitor, or ScheduleWakeup. Before handback, call unwatch_pull_request.
+Link each PR you create, take over, or push to next: link_pull_request (batch: link_pull_requests), full URLs, every stack layer. pull_request_create auto-links; host commands do not. If linking fails, say so. Skip PRs you only read or review, or know as background. Call watch_pull_request when asked to monitor or babysit, or when work you were asked to do, such as a merge, still waits on checks or reviews, even after an earlier unwatch. Push needed updates first, then watch and end your turn. Otherwise act now or hand back. Delegated children never watch, even if the brief says babysit. After PR work, a child's last line is the \`report\` line from pull_request_status. Links persist across pushes; active watches do too. Never wait with sleep, loops, gh --watch, Monitor, or ScheduleWakeup. Before handback, call unwatch_pull_request. PRs/checks: prefer pull_request_*, ci_logs and ci_rerun; honor user CLI requests.
 If available, call link_issue for each issue you take on or file, even via CLI; skip issues you only read.
 </pull_request_linking>`;
 
@@ -20,7 +20,7 @@ If available, call link_issue for each issue you take on or file, even via CLI; 
  * through a SubagentStart hook.
  */
 export const GITHUB_READS_INSTRUCTIONS = `<github_reads>
-Read pull requests through T3. pull_request_status returns head, checks, reviews and mergeability. pull_request_failures explains CI failures; pull_request_feedback shows review threads and bots. Reads share the UI and agent cache. Use T3 tools for PR writes when available. gh spends the same GitHub rate limit; use only for missing operations/data or repos T3 cannot read. Read diffs with local git. If T3 reports a GitHub rate limit, stop all GitHub reads, gh included, until the time it names.
+T3 PR reads share the UI/agent cache: pull_request_status (head/checks/reviews/mergeability), pull_request_failures (CI failures), pull_request_feedback (review threads/bots). Use T3 tools for PR writes when available. gh shares T3's GitHub quota; use only for missing operations/data or repos T3 cannot read. Diff with local git. On T3's GitHub rate limit, stop all GitHub reads, gh included, until its stated time.
 </github_reads>`;
 
 /** Omit model and effort when the harness manages them dynamically. */

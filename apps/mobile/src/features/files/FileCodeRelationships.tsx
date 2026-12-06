@@ -46,16 +46,23 @@ function indexedLanguagesSuffix(coverage: ProjectCodeCoverage): string {
 function coverageLine(coverage: ProjectCodeCoverage, resolve: MessageResolver): string {
   switch (coverage.state) {
     case "complete":
-      return resolve(msg("Static candidates · {files} files indexed{languages}"), {
-        files: coverage.filesIndexed,
-        languages: indexedLanguagesSuffix(coverage),
-      });
+      return resolve(
+        msg`Static candidates · ${{
+          files: coverage.filesIndexed,
+        }} files indexed${{
+          languages: indexedLanguagesSuffix(coverage),
+        }}`,
+      );
     case "partial":
-      return resolve(msg("Static candidates · {indexed} of {listed} files indexed{languages}"), {
-        indexed: coverage.filesIndexed,
-        listed: coverage.filesListed,
-        languages: indexedLanguagesSuffix(coverage),
-      });
+      return resolve(
+        msg`Static candidates · ${{
+          indexed: coverage.filesIndexed,
+        }} of ${{
+          listed: coverage.filesListed,
+        }} files indexed${{
+          languages: indexedLanguagesSuffix(coverage),
+        }}`,
+      );
     case "stale":
       return resolve(msg("Stale · some files changed since indexing. Verify in source."));
     case "unavailable":
@@ -253,7 +260,13 @@ function Body(props: {
           <RowButton
             key={node.id}
             label={node.name}
-            detail={m(msg("{kind} · line {line}"), { kind: node.kind, line: node.startLine })}
+            detail={m(
+              msg`${{
+                kind: node.kind,
+              }} · line ${{
+                line: node.startLine,
+              }}`,
+            )}
             selected={selected?.id === node.id}
             onPress={() => setSelected(selected?.id === node.id ? null : node)}
           />

@@ -1,3 +1,4 @@
+import { part, plural } from "gt-react";
 import { useAtomValue } from "@effect/atom-react";
 import type {
   EnvironmentId,
@@ -82,21 +83,59 @@ function openLine(node: ExplorerNode): number {
 
 function nodeDetail(node: ExplorerNode, resolve: MessageResolver): string {
   if (node.via === null)
-    return resolve(msg("{count, plural, one {{count} hop} other {{count} hops}}"), {
-      count: node.hop,
-    });
+    return resolve(
+      msg`${plural(
+        {
+          count: node.hop,
+        },
+        {
+          one: part`${{
+            count: node.hop,
+          }} hop`,
+          other: part`${{
+            count: node.hop,
+          }} hops`,
+        },
+      )}`,
+    );
   const grade = resolve(GRADE_LABEL[node.via.grade]);
   return node.via.sites > 1
     ? resolve(
-        msg(
-          "{count, plural, one {{count} hop} other {{count} hops}} · {grade} · {sites} call sites",
-        ),
-        { count: node.hop, grade, sites: node.via.sites },
+        msg`${plural(
+          {
+            count: node.hop,
+          },
+          {
+            one: part`${{
+              count: node.hop,
+            }} hop`,
+            other: part`${{
+              count: node.hop,
+            }} hops`,
+          },
+        )} · ${{
+          grade,
+        }} · ${{
+          sites: node.via.sites,
+        }} call sites`,
       )
-    : resolve(msg("{count, plural, one {{count} hop} other {{count} hops}} · {grade}"), {
-        count: node.hop,
-        grade,
-      });
+    : resolve(
+        msg`${plural(
+          {
+            count: node.hop,
+          },
+          {
+            one: part`${{
+              count: node.hop,
+            }} hop`,
+            other: part`${{
+              count: node.hop,
+            }} hops`,
+          },
+        )} · ${{
+          grade,
+        }}`,
+      );
 }
 
 function worstCoverage(results: ReadonlyArray<ProjectCodeQueryResult>): ProjectCodeCoverage {
@@ -116,7 +155,11 @@ function CallGraph(props: {
     <div className="max-h-[28rem] overflow-auto rounded-md border border-border/70 bg-muted/10">
       <div
         role="group"
-        aria-label={m(msg("Call graph around {name}"), { name: props.model.focus.name })}
+        aria-label={m(
+          msg`Call graph around ${{
+            name: props.model.focus.name,
+          }}`,
+        )}
         className="relative"
         style={{ width: layout.width, height: layout.height }}
       >
@@ -163,16 +206,28 @@ function CallGraph(props: {
               type="button"
               aria-label={
                 isFocus
-                  ? m(msg("Open {name} at {location}"), { name: node.symbol.name, location })
+                  ? m(
+                      msg`Open ${{
+                        name: node.symbol.name,
+                      }} at ${{
+                        location,
+                      }}`,
+                    )
                   : node.side === "callers"
-                    ? m(msg("Re-center on {name}, caller {detail}"), {
-                        name: node.symbol.name,
-                        detail: nodeDetail(node, m),
-                      })
-                    : m(msg("Re-center on {name}, callee {detail}"), {
-                        name: node.symbol.name,
-                        detail: nodeDetail(node, m),
-                      })
+                    ? m(
+                        msg`Re-center on ${{
+                          name: node.symbol.name,
+                        }}, caller ${{
+                          detail: nodeDetail(node, m),
+                        }}`,
+                      )
+                    : m(
+                        msg`Re-center on ${{
+                          name: node.symbol.name,
+                        }}, callee ${{
+                          detail: nodeDetail(node, m),
+                        }}`,
+                      )
               }
               onClick={() =>
                 isFocus
@@ -227,10 +282,13 @@ function SymbolList(props: {
                 <Button
                   variant="ghost-muted"
                   size="icon-xs"
-                  aria-label={m(msg("Open {name} at {location}"), {
-                    name: node.symbol.name,
-                    location: `${node.symbol.path}:${line}`,
-                  })}
+                  aria-label={m(
+                    msg`Open ${{
+                      name: node.symbol.name,
+                    }} at ${{
+                      location: `${node.symbol.path}:${line}`,
+                    }}`,
+                  )}
                   onClick={() => props.onOpen(node.symbol.path, line)}
                 >
                   <ExternalLinkIcon />
@@ -302,9 +360,19 @@ function PathQuery(
           }}
         >
           <Toggle value="from-focus">
-            {m(msg("{name} reaches…"), { name: props.focus.name })}
+            {m(
+              msg`${{
+                name: props.focus.name,
+              }} reaches…`,
+            )}
           </Toggle>
-          <Toggle value="to-focus">{m(msg("…reaches {name}"), { name: props.focus.name })}</Toggle>
+          <Toggle value="to-focus">
+            {m(
+              msg`…reaches ${{
+                name: props.focus.name,
+              }}`,
+            )}
+          </Toggle>
         </ToggleGroup>
       </div>
       <form className="flex items-center gap-2 px-2" onSubmit={submit}>
@@ -374,10 +442,16 @@ function PathResult(props: {
     return (
       <EmptyNote>
         {props.result.selection.state === "ambiguous"
-          ? m(msg("Several declarations match {name}; the index cannot tell which one you mean."), {
-              name,
-            })
-          : m(msg("{name} is no longer in the index. Refresh after saving the file."), { name })}
+          ? m(
+              msg`Several declarations match ${{
+                name,
+              }}; the index cannot tell which one you mean.`,
+            )
+          : m(
+              msg`${{
+                name,
+              }} is no longer in the index. Refresh after saving the file.`,
+            )}
       </EmptyNote>
     );
   }
@@ -385,15 +459,15 @@ function PathResult(props: {
     return (
       <p role="status" className="px-2 py-1 text-xs text-muted-foreground">
         {m(
-          msg(
-            "No call path from {from} to {to} within {depth} hops ({visited} symbols walked). That does not prove there is none.",
-          ),
-          {
+          msg`No call path from ${{
             from: props.from.name,
+          }} to ${{
             to: props.to.name,
+          }} within ${{
             depth: search.maxDepth,
+          }} hops (${{
             visited: search.visitedSymbols,
-          },
+          }} symbols walked). That does not prove there is none.`,
         )}
         {search.walkTruncated ? (
           <>
@@ -407,10 +481,13 @@ function PathResult(props: {
   const nodes = new Map(props.result.nodes.map((node) => [node.id, node]));
   return (
     <ol
-      aria-label={m(msg("Call path from {from} to {to}"), {
-        from: props.from.name,
-        to: props.to.name,
-      })}
+      aria-label={m(
+        msg`Call path from ${{
+          from: props.from.name,
+        }} to ${{
+          to: props.to.name,
+        }}`,
+      )}
       className="flex flex-col"
     >
       {props.result.nodes.slice(0, 1).map((node) => (
@@ -431,11 +508,15 @@ function PathResult(props: {
             <LocationRow
               label={node.name}
               location={`${node.path}:${node.startLine}`}
-              detail={m(msg("hop {hop} · {kind} · {grade}"), {
-                hop: index + 1,
-                kind: edge.kind,
-                grade: m(GRADE_LABEL[edge.evidenceGrade]),
-              })}
+              detail={m(
+                msg`hop ${{
+                  hop: index + 1,
+                }} · ${{
+                  kind: edge.kind,
+                }} · ${{
+                  grade: m(GRADE_LABEL[edge.evidenceGrade]),
+                }}`,
+              )}
               onOpen={() => props.onRecenter(node)}
             />
           </li>
@@ -545,10 +626,9 @@ export default function CodeExplorer(
         <EmptyNote>
           {selection.state === "ambiguous"
             ? m(
-                msg(
-                  "{count} symbols match this name here; the index cannot tell which one you mean.",
-                ),
-                { count: selection.candidates.length },
+                msg`${{
+                  count: selection.candidates.length,
+                }} symbols match this name here; the index cannot tell which one you mean.`,
               )
             : m(msg("This symbol is no longer in the index. Refresh after saving the file."))}
         </EmptyNote>
@@ -603,10 +683,13 @@ export default function CodeExplorer(
       {limited ? (
         <p role="status" className="px-2 text-2xs text-muted-foreground">
           {m(
-            msg(
-              "Showing {drawn} symbols. More were found than the explorer draws ({max} at most, {perSide} per side).",
-            ),
-            { drawn, max: NODE_CAP, perSide: SIDE_LIMIT },
+            msg`Showing ${{
+              drawn,
+            }} symbols. More were found than the explorer draws (${{
+              max: NODE_CAP,
+            }} at most, ${{
+              perSide: SIDE_LIMIT,
+            }} per side).`,
           )}
         </p>
       ) : null}

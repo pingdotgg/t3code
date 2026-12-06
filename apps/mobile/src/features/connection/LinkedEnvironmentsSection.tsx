@@ -1,4 +1,4 @@
-import { useGT } from "gt-react-native";
+import { useGT, plural, part } from "gt-react-native";
 import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import {
@@ -71,32 +71,33 @@ export function LinkedEnvironmentsSection(props: {
   const now = DateTime.makeUnsafe(nowMs);
   return (
     <View className="mt-5 gap-3">
-      <SettingsSection
-        title={gt("Linked from {environment}", { environment: props.environmentLabel })}
-      >
+      <SettingsSection title={gt`Linked from ${{ environment: props.environmentLabel }}`}>
         {links.error ? (
           <View className="gap-3 p-4">
             <Text accessibilityRole="alert" className="text-sm text-danger-foreground">
               {links.error}
             </Text>
-            <Button label={gt("Retry linked environments")} tone="text" onPress={links.refresh} />
+            <Button label={gt`Retry linked environments`} tone="text" onPress={links.refresh} />
           </View>
         ) : null}
         {links.data?.links.map((link) => {
           const health = peerLinkHealth(link, now);
           const status =
             health.kind === "expired"
-              ? gt("Expired. Link it again with a new pairing code.")
+              ? gt`Expired. Link it again with a new pairing code.`
               : health.kind === "unreachable"
-                ? (health.detail ?? gt("Not answering right now."))
+                ? (health.detail ?? gt`Not answering right now.`)
                 : health.kind === "failing"
                   ? health.detail
                   : health.expiresInDays !== null
-                    ? gt(
-                        "{count, plural, one {Expires in {count} day} other {Expires in {count} days}}",
+                    ? gt`${plural(
                         { count: health.expiresInDays },
-                      )
-                    : gt("Reachable");
+                        {
+                          one: part`Expires in ${{ count: health.expiresInDays }} day`,
+                          other: part`Expires in ${{ count: health.expiresInDays }} days`,
+                        },
+                      )}`
+                    : gt`Reachable`;
           return (
             <View key={link.environmentId} className="gap-0.5 p-4">
               <Text className="text-base font-t3-bold text-foreground">{link.label}</Text>
@@ -138,25 +139,28 @@ function ForgetEnvironmentLink(props: {
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
       const error = squashAtomCommandFailure(result);
       Dialog.alert(
-        gt("Could not forget the link"),
+        gt`Could not forget the link`,
         error instanceof Error ? error.message : String(error),
       );
     }
   };
   return (
     <Button
-      label={busy ? gt("Forgetting…") : gt("Forget link")}
-      accessibilityLabel={gt("Forget link to {environment}", { environment: props.link.label })}
+      label={busy ? gt`Forgetting…` : gt`Forget link`}
+      accessibilityLabel={gt`Forget link to ${{
+        environment: props.link.label,
+      }}`}
       tone="text"
       disabled={busy}
       onPress={() =>
         Dialog.confirm({
-          title: gt("Forget {environment}?", { environment: props.link.label }),
-          message: gt(
-            'Agents here stop working there. Revoke "T3 Code · …" in {environment}’s Connections to end the session there too.',
-            { environment: props.link.label },
-          ),
-          confirmText: gt("Forget"),
+          title: gt`Forget ${{
+            environment: props.link.label,
+          }}?`,
+          message: gt`Agents here stop working there. Revoke "T3 Code · …" in ${{
+            environment: props.link.label,
+          }}’s Connections to end the session there too.`,
+          confirmText: gt`Forget`,
           destructive: true,
           onConfirm: () => void forget(),
         })

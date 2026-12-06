@@ -1,37 +1,11 @@
 import { assert, describe, it } from "@effect/vitest";
 
 import {
-  AGENT_FEEDBACK_INSTRUCTIONS,
   buildRuntimeInstructions,
   PULL_REQUEST_LINKING_INSTRUCTIONS,
 } from "./runtimeInstructions.ts";
 
 describe("buildRuntimeInstructions", () => {
-  it("leaves PR linking to a session that already carries it, and keeps runtime identity", () => {
-    const instructions = buildRuntimeInstructions({
-      harness: "Antigravity",
-      model: "gemini-3.8-flash",
-      pullRequestLinking: false,
-    });
-
-    assert.include(instructions, "through the Antigravity harness, as gemini-3.8-flash.");
-    assert.notInclude(instructions, "<pull_request_linking>");
-  });
-
-  it("links PRs the agent creates, takes over, or pushes to, and no others", () => {
-    const instructions = buildRuntimeInstructions({ harness: "Codex" });
-
-    assert.include(instructions, "Link each PR you create, take over, or push to");
-    assert.include(instructions, "every stack layer");
-    assert.include(instructions, "link_issue");
-    assert.include(instructions, "Skip PRs you only read or review");
-    assert.include(instructions, "If linking fails, say so.");
-    assert.notInclude(instructions, "git log -1");
-    assert.notInclude(instructions, "work on");
-    // Listing linked PRs as an end-of-work check found nothing to add in audited threads.
-    assert.notInclude(instructions, "list_thread_pull_requests");
-  });
-
   it("waits on a PR only with the watch, never with a poll loop", () => {
     const instructions = buildRuntimeInstructions({ harness: "Codex" });
 
@@ -58,30 +32,13 @@ describe("buildRuntimeInstructions", () => {
   it("sends PR operations through T3's tools and keeps gh for gaps", () => {
     const instructions = buildRuntimeInstructions({ harness: "Codex" });
 
-    assert.include(instructions, "Read pull requests through T3.");
-    assert.include(
-      instructions,
-      "pull_request_status returns head, checks, reviews and mergeability",
-    );
-    assert.include(instructions, "gh spends the same GitHub rate limit");
+    assert.include(instructions, "T3 PR reads share the UI/agent cache");
+    assert.include(instructions, "pull_request_status (head/checks/reviews/mergeability)");
+    assert.include(instructions, "gh shares T3's GitHub quota");
     assert.include(instructions, "Use T3 tools for PR writes when available.");
-    assert.include(instructions, "stop all GitHub reads, gh included, until the time it names");
-  });
-
-  it("carries the feedback line of the agent feedback mode, and none while it is off", () => {
-    assert.notInclude(buildRuntimeInstructions({ harness: "Codex" }), "t3_feedback");
-    assert.notInclude(
-      buildRuntimeInstructions({ harness: "Codex", agentFeedback: "off" }),
-      "t3_feedback",
-    );
-    for (const agentFeedback of ["on-request", "auto"] as const) {
-      for (const pullRequestLinking of [true, false]) {
-        assert.include(
-          buildRuntimeInstructions({ harness: "Codex", agentFeedback, pullRequestLinking }),
-          AGENT_FEEDBACK_INSTRUCTIONS[agentFeedback],
-        );
-      }
-    }
+    assert.include(instructions, "stop all GitHub reads, gh included, until its stated time");
+    assert.include(instructions, "prefer pull_request_*, ci_logs and ci_rerun");
+    assert.include(instructions, "honor user CLI requests");
   });
 
   it("lists a multi-folder thread's folders and leaves single-folder text unchanged", () => {

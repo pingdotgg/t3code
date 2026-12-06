@@ -1,3 +1,4 @@
+import { part, plural } from "gt-i18n";
 import {
   WS_METHODS,
   type EnvironmentId,
@@ -10,7 +11,7 @@ import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
 import { mFallback, msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M } from "gt-i18n";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import {
@@ -152,7 +153,7 @@ const FIRST_INDEX_BADGE: Record<"building" | "failed", ProjectCodeIndexBadge> = 
  */
 export function projectCodeIndexBadge(
   index: ProjectCodeIndexInfo | undefined,
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ): ProjectCodeIndexBadge {
   const badge = describeIndexState(index, resolve);
   if (index?.refresh === undefined) return badge;
@@ -165,7 +166,7 @@ export function projectCodeIndexBadge(
 
 function describeIndexState(
   index: ProjectCodeIndexInfo | undefined,
-  resolve: MFunctionType,
+  resolve: M,
 ): ProjectCodeIndexBadge {
   if (index === undefined) {
     return {
@@ -182,13 +183,18 @@ function describeIndexState(
         tone: "ok",
         detail:
           indexedAt === null
-            ? resolve(msg("Index generation {generation} matches the checkout."), {
-                generation: index.generation,
-              })
-            : resolve(msg("Index generation {generation} matches the checkout at {commit}."), {
-                generation: index.generation,
-                commit: indexedAt,
-              }),
+            ? resolve(
+                msg`Index generation ${{
+                  generation: index.generation,
+                }} matches the checkout.`,
+              )
+            : resolve(
+                msg`Index generation ${{
+                  generation: index.generation,
+                }} matches the checkout at ${{
+                  commit: indexedAt,
+                }}.`,
+              ),
       };
     case "partial":
       return {
@@ -203,14 +209,27 @@ function describeIndexState(
         indexedAt !== null && index.headCommit !== null && index.headCommit !== index.indexedCommit;
       return {
         label: moved
-          ? resolve(msg("Stale @{commit}"), { commit: indexedAt })
+          ? resolve(
+              msg`Stale @${{
+                commit: indexedAt,
+              }}`,
+            )
           : resolve(msg("Stale")),
         tone: "warn",
         detail: resolve(
-          msg(
-            "{count, plural, one {{count} file has changed since indexing.} other {{count} files have changed since indexing.}} Code queries refresh the index, and so do agent turns while automatic indexing is on.",
-          ),
-          { count: index.changedFiles },
+          msg`${plural(
+            {
+              count: index.changedFiles,
+            },
+            {
+              one: part`${{
+                count: index.changedFiles,
+              }} file has changed since indexing.`,
+              other: part`${{
+                count: index.changedFiles,
+              }} files have changed since indexing.`,
+            },
+          )} Code queries refresh the index, and so do agent turns while automatic indexing is on.`,
         ),
       };
     }

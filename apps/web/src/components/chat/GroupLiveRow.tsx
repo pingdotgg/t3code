@@ -59,16 +59,22 @@ function SeatLiveRow(props: { parentRef: ScopedThreadRef; seat: ThreadGroupSeat 
         <Button
           variant="ghost-muted"
           size="compact"
-          aria-label={gt("Open {label}'s work", { label: seat.label })}
+          aria-label={gt`Open ${{
+            label: seat.label,
+          }}'s work`}
           onClick={() => useRightPanelStore.getState().openThread(parentRef, seat.threadId)}
         >
-          {gt("work", { $context: "noun, opens the group member's work" })}
+          {gt({
+            context: "noun, opens the group member's work",
+          })`work`}
           <ChevronRightIcon />
         </Button>
         <Button
           variant="ghost-destructive"
           size="icon-xs"
-          aria-label={gt("Stop {label}", { label: seat.label })}
+          aria-label={gt`Stop ${{
+            label: seat.label,
+          }}`}
           disabled={!canOperate}
           onClick={() =>
             void interrupt({

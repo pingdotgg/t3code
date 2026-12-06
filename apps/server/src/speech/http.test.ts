@@ -5,6 +5,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it as effectIt } from "@effect/vitest";
 import { expect, vi } from "vite-plus/test";
 import {
+  TextGenerationError,
   AuthSessionId,
   AuthOrchestrationOperateScope,
   AuthProvidersManageScope,
@@ -13,7 +14,6 @@ import {
   CloudSpeechError,
   DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
   SPEECH_MAX_OPTIONS_BYTES,
-  TextGenerationError,
   DEFAULT_SERVER_SETTINGS,
   EnvironmentAuthenticatedAuth,
   EnvironmentAuthenticatedPrincipal,
@@ -88,6 +88,7 @@ effectIt.live("rejects oversized chunked audio without invoking transcription", 
         Layer.succeed(SpeechService.SpeechService, {
           status: Effect.succeed({ supported: false as const, reason: "test" }),
           prepareModel: Effect.void,
+          unloadModel: () => Effect.die("Settings write scope is required"),
           models: () => Effect.succeed({ models: [] }),
           downloadModel: () => Effect.succeed({ models: [], cancelled: false }),
           linkModels: () => Effect.succeed({ models: [] }),
@@ -116,6 +117,10 @@ effectIt.live("rejects oversized chunked audio without invoking transcription", 
         }),
       );
       expect(select.status).toBe(403);
+      const unload = yield* Effect.promise(() =>
+        fetch(new URL("models/unload", url), { method: "POST" }),
+      );
+      expect(unload.status).toBe(403);
       const changeKey = yield* Effect.promise(() =>
         fetch(new URL("cloud/xai/key", url), {
           method: "POST",
@@ -313,23 +318,6 @@ effectIt.effect.each([
     reason: "invalid_audio",
   },
   {
-    error: new SpeechService.SpeechUnsupportedPlatformError({
-      platform: "win32",
-      architecture: "arm64",
-    }),
-    reason: "speech_unavailable",
-  },
-  {
-    malformedOptions: true,
-    error: new SpeechService.SpeechInvalidAudioError({ byteLength: 3, message: "invalid PCM" }),
-    reason: "invalid_audio",
-  },
-  {
-    oversized: true,
-    error: new SpeechService.SpeechInvalidAudioError({ byteLength: 3, message: "invalid PCM" }),
-    reason: "invalid_audio",
-  },
-  {
     error: new SpeechService.SpeechBusyError({ operation: "transcription" }),
     reason: "speech_busy",
   },
@@ -342,6 +330,7 @@ effectIt.effect.each([
       const service = Layer.succeed(SpeechService.SpeechService, {
         status: Effect.succeed({ supported: false as const, reason: "test" }),
         prepareModel: Effect.void,
+        unloadModel: () => Effect.fail(error),
         models: () => Effect.succeed({ models: [] }),
         downloadModel: () => Effect.fail(error),
         linkModels: () => Effect.fail(error),

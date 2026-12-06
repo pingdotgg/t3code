@@ -1,3 +1,4 @@
+import { part, plural } from "gt-react-native";
 import { useState } from "react";
 import { ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -28,7 +29,7 @@ export function SelectForDraftControl(props: {
   return (
     <View className="flex-row flex-wrap items-center gap-2">
       <Button
-        label={props.state === "unselected" ? gt("Select for draft") : gt("Selected for draft")}
+        label={props.state === "unselected" ? gt`Select for draft` : gt`Selected for draft`}
         icon={props.state === "unselected" ? "plus" : "checkmark.circle.fill"}
         tone={props.state === "unselected" ? "secondary" : "primary"}
         onPress={() => props.onToggle(props.current)}
@@ -37,11 +38,11 @@ export function SelectForDraftControl(props: {
         <>
           <AppText className="text-xs text-warning-foreground">
             {props.current.kind === "fact"
-              ? gt("Fact changed since you selected it")
-              : gt("Source changed")}
+              ? gt`Fact changed since you selected it`
+              : gt`Source changed`}
           </AppText>
           <Button
-            label={gt("Use current version")}
+            label={gt`Use current version`}
             tone="text"
             onPress={() => props.onRefresh(props.current)}
           />
@@ -89,7 +90,7 @@ export function ProjectKnowledgeDraftFooter(props: {
             <T>Attached evidence belongs to another project or environment.</T>
           </AppText>
           <Button
-            label={gt("Remove mismatched reference")}
+            label={gt`Remove mismatched reference`}
             tone="secondary"
             onPress={props.onRemoveAttached}
           />
@@ -97,9 +98,11 @@ export function ProjectKnowledgeDraftFooter(props: {
       ) : props.attachedLabel ? (
         <View className="flex-row flex-wrap items-center gap-2">
           <AppText className="flex-1 text-sm">
-            {gt("{label} is attached to this draft.", { label: props.attachedLabel })}
+            {gt`${{
+              label: props.attachedLabel,
+            }} is attached to this draft.`}
           </AppText>
-          <Button label={gt("Remove from draft")} tone="text" onPress={props.onRemoveAttached} />
+          <Button label={gt`Remove from draft`} tone="text" onPress={props.onRemoveAttached} />
         </View>
       ) : props.detached ? (
         <AppText accessibilityRole="alert" className="text-sm">
@@ -111,18 +114,25 @@ export function ProjectKnowledgeDraftFooter(props: {
       ) : null}
       <View className="flex-row flex-wrap items-center gap-2">
         <AppText className="flex-1 text-xs text-foreground-muted">
-          {gt(
-            "{count} selected · up to {maximum}{changed, plural, =0 {} other { · {changed} changed since selected}}",
+          {gt`${{
+            count: props.selections.length,
+          }} selected · up to ${{
+            maximum: MAX_KNOWLEDGE_SELECTIONS,
+          }}${plural(
             {
-              count: props.selections.length,
-              maximum: MAX_KNOWLEDGE_SELECTIONS,
               changed,
             },
-          )}
+            {
+              "=0": "",
+              other: part` · ${{
+                changed,
+              }} changed since selected`,
+            },
+          )}`}
         </AppText>
         {props.selections.length > 0 ? (
           <Button
-            label={expanded ? gt("Hide selection") : gt("Review selection")}
+            label={expanded ? gt`Hide selection` : gt`Review selection`}
             tone="text"
             onPress={() => setExpanded((value) => !value)}
           />
@@ -146,13 +156,15 @@ export function ProjectKnowledgeDraftFooter(props: {
               {item.current &&
               knowledgeSelectionState([item.selection], item.current) === "changed" ? (
                 <Button
-                  label={gt("Use current version")}
+                  label={gt`Use current version`}
                   tone="text"
                   onPress={() => props.onRefresh(item.current!)}
                 />
               ) : null}
               <Button
-                label={gt("Remove", { $context: "remove a project knowledge selection" })}
+                label={gt({
+                  context: "remove a project knowledge selection",
+                })`Remove`}
                 tone="text"
                 onPress={() => props.onToggle(item.selection)}
               />
@@ -167,7 +179,7 @@ export function ProjectKnowledgeDraftFooter(props: {
         </ScrollView>
       ) : null}
       <Button
-        label={gt("Attach to draft")}
+        label={gt`Attach to draft`}
         tone="primary"
         disabled={props.disabled || props.busy || props.selections.length === 0 || props.mismatched}
         loading={props.busy}

@@ -64,12 +64,12 @@ export function ProjectMemoryFactList(props: {
   return (
     <div className="flex flex-col gap-3 px-2 pb-3" onKeyDown={moveRowFocus}>
       {props.facts.length > 0 ? (
-        <ul aria-label={gt("Project facts")} className="flex flex-col gap-0.5">
+        <ul aria-label={gt`Project facts`} className="flex flex-col gap-0.5">
           {props.facts.map((fact) => {
             const key = factRowKey(fact.id);
             const status = factStatusBadge(fact, m);
             const unavailable = props.unavailableReasons.get(fact.id);
-            const excerpt = (fact.content ?? gt("Forgotten fact")).slice(0, ROW_EXCERPT_LENGTH);
+            const excerpt = (fact.content ?? gt`Forgotten fact`).slice(0, ROW_EXCERPT_LENGTH);
             return (
               <li key={fact.id} className="relative">
                 <button
@@ -99,7 +99,9 @@ export function ProjectMemoryFactList(props: {
                     ) : null}
                     {isSupersededFact(fact) && fact.supersededBy ? (
                       <Badge size="sm" variant="secondary">
-                        {gt("Superseded by {factId}", { factId: shortFactId(fact.supersededBy) })}
+                        {gt`Superseded by ${{
+                          factId: shortFactId(fact.supersededBy),
+                        }}`}
                       </Badge>
                     ) : null}
                   </span>
@@ -108,9 +110,9 @@ export function ProjectMemoryFactList(props: {
                 {fact.status !== "forgotten" ? (
                   <Checkbox
                     className="absolute end-3 top-3"
-                    aria-label={gt("Select for draft: {excerpt}", {
+                    aria-label={gt`Select for draft: ${{
                       excerpt: excerpt.slice(0, 80),
-                    })}
+                    }}`}
                     checked={props.selectedFactIds.has(fact.id)}
                     onCheckedChange={() => props.onToggleFact(fact)}
                   />

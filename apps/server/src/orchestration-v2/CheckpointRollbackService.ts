@@ -258,7 +258,17 @@ export const layer: Layer.Layer<
         });
 
       let rollbackCommitted = false;
+      const expectedDriver = providerThread.nativeThreadRef?.driver ?? providerThread.driver;
+      // Recreating a checkout renames and removes files, so a provider that cannot open
+      // this thread (a retired adapter, or its instance id now another driver's) stops first.
+      const ensureProviderCanOpen = sessions.checkCompatible({
+        providerSessionId: providerThread.providerSessionId,
+        instanceId: context.thread.modelSelection.instanceId,
+        expectedDriver,
+      });
+
       if (taskFolder !== null && branch != null) {
+        yield* ensureProviderCanOpen;
         // Cleanup can remove any of the folder's checkouts; the linked project folder has none.
         yield* taskFolders.restore({
           taskFolder,
@@ -286,6 +296,7 @@ export const layer: Layer.Layer<
           (leftover || !(yield* fileSystem.exists(worktreePath))) &&
           (yield* isManagedWorktreePath(worktreePath))
         ) {
+          yield* ensureProviderCanOpen;
           const project = yield* projects.get(context.thread.projectId);
           if (Option.isSome(project)) {
             const recreate = gitWorkflow
@@ -437,6 +448,7 @@ export const layer: Layer.Layer<
         providerSessionId: providerThread.providerSessionId,
         modelSelection,
         runtimePolicy: resolvedRuntimePolicy,
+        expectedDriver,
         ...(existingSession === undefined ? {} : { resumeFromSession: existingSession }),
         ...(providerThread.nativeMetadata?.continuationKey === undefined
           ? {}
@@ -450,15 +462,19 @@ export const layer: Layer.Layer<
               initialProviderItemIdentityVersion: providerThread.nativeMetadata.itemIdentityVersion,
             }),
       });
-
+      // A stopped first prompt and publication runs leave no provider conversation to rewind.
+      const providerNeverStarted =
+        rollbackProviderThread.nativeThreadRef?.nativeId == null &&
+        providerThreadTurns.length === 0;
       // Publication runs never reached the provider, so they leave it nothing to undo.
-      const snapshot = runsToRollback.every(isOrchestrationV2PublicationRun)
-        ? { providerThread }
-        : yield* session.rollbackThread({
-            providerThread: rollbackProviderThread,
-            target: rollbackTarget,
-            providerThreadTurns,
-          });
+      const snapshot =
+        runsToRollback.every(isOrchestrationV2PublicationRun) || providerNeverStarted
+          ? { providerThread }
+          : yield* session.rollbackThread({
+              providerThread: rollbackProviderThread,
+              target: rollbackTarget,
+              providerThreadTurns,
+            });
       if (restoreFiles) {
         yield* checkpoints.restore({ targets: restoreTargets, scopes: [scope, ...repositories] });
       }
@@ -479,26 +495,44 @@ export const layer: Layer.Layer<
             );
           const events: Array<OrchestrationV2DomainEvent> = [];
           // First, so a client that sees the runs rolled back already knows what was left.
-          if (input.requestId !== undefined && unrestorable.length > 0) {
+          const rollbackUnrestored =
+            input.requestId !== undefined && unrestorable.length > 0
+              ? {
+                  requestId: input.requestId,
+                  repositories: unrestorable.map(
+                    (repository) => repository.label ?? path.basename(repository.cwd),
+                  ),
+                }
+              : undefined;
+          if (
+            rollbackUnrestored !== undefined ||
+            snapshot.providerThread.id !== providerThread.id
+          ) {
             const thread = yield* projections.getThread(input.threadId);
-            events.push(
-              yield* makeEvent({
-                type: "thread.metadata-updated",
-                threadId: input.threadId,
-                providerInstanceId: thread.providerInstanceId,
-                occurredAt: now,
-                payload: {
-                  ...thread,
-                  rollbackUnrestored: {
-                    requestId: input.requestId,
-                    repositories: unrestorable.map(
-                      (repository) => repository.label ?? path.basename(repository.cwd),
-                    ),
+            // A deliberate rewind can replace the active binding with one whose run ordinal is lower.
+            const activeProviderThreadId =
+              thread.activeProviderThreadId === providerThread.id
+                ? snapshot.providerThread.id
+                : thread.activeProviderThreadId;
+            if (
+              rollbackUnrestored !== undefined ||
+              activeProviderThreadId !== thread.activeProviderThreadId
+            ) {
+              events.push(
+                yield* makeEvent({
+                  type: "thread.metadata-updated",
+                  threadId: input.threadId,
+                  providerInstanceId: thread.providerInstanceId,
+                  occurredAt: now,
+                  payload: {
+                    ...thread,
+                    activeProviderThreadId,
+                    ...(rollbackUnrestored === undefined ? {} : { rollbackUnrestored }),
+                    updatedAt: now,
                   },
-                  updatedAt: now,
-                },
-              }),
-            );
+                }),
+              );
+            }
           }
           events.push(
             yield* makeEvent({
@@ -563,28 +597,28 @@ export const layer: Layer.Layer<
             ),
             Effect.uninterruptible,
           );
-          // Ready checkpoints must remain recoverable if the rollback transaction fails.
-          const staleScopeCheckpoints = staleCheckpoints.filter(
-            (stale) => stale.scopeId === scope.id,
-          );
-          if (staleScopeCheckpoints.length > 0) {
-            yield* checkpoints.deleteStaleRefs({ scope, checkpoints: staleScopeCheckpoints }).pipe(
-              Effect.catch((cause) =>
-                Effect.logWarning("Rollback left stale checkpoint refs", {
-                  threadId: input.threadId,
-                  scopeId: scope.id,
-                  cause,
-                }),
-              ),
-            );
-          }
-          yield* checkpoints.discardRepositorySnapshots({
-            rootScope: scope,
-            thread: context.thread,
-            ordinals: runsToRollback.map((run) => run.ordinal),
-          });
         }),
       );
+
+      // After the rewind commits: these wait on the folder's lock, which a turn-end capture can
+      // hold until its Git timeout. Still before this effect ends, so the next turn's baseline
+      // is taken after them.
+      const staleScopeCheckpoints = staleCheckpoints.filter((stale) => stale.scopeId === scope.id);
+      if (staleScopeCheckpoints.length > 0) {
+        yield* checkpoints.deleteStaleRefs({ scope, checkpoints: staleScopeCheckpoints }).pipe(
+          Effect.catch((cause) =>
+            Effect.logWarning("Edit from here kept stale checkpoint refs", {
+              threadId: input.threadId,
+              cause,
+            }),
+          ),
+        );
+      }
+      yield* checkpoints.discardRepositorySnapshots({
+        rootScope: scope,
+        thread: context.thread,
+        ordinals: runsToRollback.map((run) => run.ordinal),
+      });
     }, Effect.scoped);
 
     return CheckpointRollbackServiceV2.of({

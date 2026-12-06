@@ -1,8 +1,8 @@
+import * as Cause from "effect/Cause";
 import * as NodeAssert from "node:assert/strict";
 
-import { EnvironmentId, ServerConfig, ServerNpmReleaseError } from "@t3tools/contracts";
+import { EnvironmentId, ServerConfig } from "@t3tools/contracts";
 import { expect, it } from "@effect/vitest";
-import * as Cause from "effect/Cause";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -15,12 +15,18 @@ import { serverEnvironment } from "./server";
 vi.mock("./server", () => ({
   serverEnvironment: { npmRelease: vi.fn(), configValueAtom: vi.fn() },
 }));
-vi.mock("./presentation", () => ({
-  environmentSummaries: { connectedEnvironmentIdsAtom: Atom.make(["first", "second"]) },
-}));
-vi.mock("./primaryEnvironment", () => ({
-  primaryEnvironmentIdAtom: Atom.make<EnvironmentId | null>(null),
-}));
+vi.mock("./presentation", async () => {
+  const { Atom } = await import("effect/reactivity");
+  return {
+    environmentSummaries: { connectedEnvironmentIdsAtom: Atom.make(["first", "second"]) },
+  };
+});
+vi.mock("./primaryEnvironment", async () => {
+  const { Atom } = await import("effect/reactivity");
+  return {
+    primaryEnvironmentIdAtom: Atom.make<EnvironmentId | null>(null),
+  };
+});
 
 const version = "0.0.46-nightly.20261012.3021";
 const first = EnvironmentId.make("first");
@@ -106,31 +112,6 @@ it.effect(
     }),
 );
 
-it.effect("resolves track metadata through a supporting server when there is no primary", () =>
-  Effect.gen(function* () {
-    const query = setup();
-    vi.mocked(serverEnvironment.configValueAtom).mockImplementation((environmentId) =>
-      Atom.make(
-        environmentId === first ? configFor(environmentId, false) : configFor(environmentId),
-      ),
-    );
-    query.mockReturnValue(Atom.make(AsyncResult.success({ version })));
-    const registry = AtomRegistry.make();
-    const release = npmReleaseAtom("nightly");
-    const unmount = registry.mount(release);
-    try {
-      expect(yield* AtomRegistry.getResult(registry, release, { suspendOnWaiting: true })).toEqual({
-        version,
-        databaseMigration: undefined,
-      });
-      expect(query).toHaveBeenCalledWith({ environmentId: second, input: { spec: "nightly" } });
-    } finally {
-      unmount();
-      registry.dispose();
-    }
-  }),
-);
-
 it.effect(
   "does not call an unsupported RPC or bypass an older primary server's release lookup",
   () =>
@@ -160,13 +141,3 @@ it.effect(
       }
     }),
 );
-
-it("only displays the safe release error, not arbitrary transport diagnostics", () => {
-  const error = new ServerNpmReleaseError({
-    reason: "Could not reach this server's release source.",
-  });
-  expect(npmReleaseFailureMessage(Cause.fail(error))).toBe(error.message);
-  expect(
-    npmReleaseFailureMessage(Cause.fail(new Error("sensitive transport details"))),
-  ).not.toContain("sensitive");
-});

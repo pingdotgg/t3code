@@ -1,3 +1,4 @@
+import { part, plural } from "gt-react";
 import { useAtomValue } from "@effect/atom-react";
 import {
   resolveProjectProviderInstanceEnabled,
@@ -123,7 +124,7 @@ export function ModelEvaluationSettings() {
       : [target.label];
   });
   return (
-    <SettingsSection id="model-evaluations" title={gt("Model evaluations")}>
+    <SettingsSection id="model-evaluations" title={gt`Model evaluations`}>
       <SettingsRow
         serverScoped
         settingKeys={["enableModelEvaluations"]}
@@ -136,9 +137,9 @@ export function ModelEvaluationSettings() {
             </T>
             {unavailableEnvironments.length > 0 ? (
               <span className="mt-1 block text-warning">
-                {gt("Choose an available judge on {environments} first.", {
+                {gt`Choose an available judge on ${{
                   environments: unavailableEnvironments.join(", "),
-                })}
+                }} first.`}
               </span>
             ) : null}
             {!supported ? (
@@ -162,7 +163,7 @@ export function ModelEvaluationSettings() {
                 if (!checked || unavailableEnvironments.length === 0)
                   updateSettings({ enableModelEvaluations: checked });
               }}
-              aria-label={gt("Blind model evaluations")}
+              aria-label={gt`Blind model evaluations`}
             />
             {mixedEnabled && unavailableEnvironments.length > 0 && supported ? (
               <Button
@@ -183,7 +184,7 @@ export function ModelEvaluationSettings() {
         {...setting("model-evaluation-judge")}
         description={
           <>
-            {gt("Choose a judge, or use this environment's text generation model.")}
+            {gt`Choose a judge, or use this environment's text generation model.`}
             {!mixedJudge && selectionIssue ? (
               <span className="mt-1 block text-warning">{selectionIssue}</span>
             ) : null}
@@ -204,9 +205,9 @@ export function ModelEvaluationSettings() {
               }
               getModelDisabledReason={disabledReason}
               triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
-              triggerAriaLabel={gt("Judge model")}
+              triggerAriaLabel={gt`Judge model`}
               {...(mixedJudge
-                ? { triggerLabel: gt("Mixed") }
+                ? { triggerLabel: gt`Mixed` }
                 : selectionIssue
                   ? { triggerLabel: selection.model }
                   : {})}
@@ -289,7 +290,9 @@ function ProjectEvaluationBrowser(props: {
     <div className="space-y-3 px-4 py-4 sm:px-5">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 className="text-sm font-medium">
-          {gt("Learned guidance · {environment}", { environment: props.environmentLabel })}
+          {gt`Learned guidance · ${{
+            environment: props.environmentLabel,
+          }}`}
         </h3>
         <Select<ProjectId>
           value={project?.id ?? null}
@@ -299,11 +302,11 @@ function ProjectEvaluationBrowser(props: {
           <SelectTrigger
             size="sm"
             className="w-full sm:w-64"
-            aria-label={gt("Evaluation project on {environment}", {
+            aria-label={gt`Evaluation project on ${{
               environment: props.environmentLabel,
-            })}
+            }}`}
           >
-            <SelectValue>{project?.title ?? gt("Choose a project")}</SelectValue>
+            <SelectValue>{project?.title ?? gt`Choose a project`}</SelectValue>
           </SelectTrigger>
           <SelectPopup align="end" alignItemWithTrigger={false}>
             {projects.map((item) => (
@@ -347,12 +350,10 @@ function ProjectEvaluationReport(props: {
   const clear = useAtomCommand(modelEvaluations.clear, { reportFailure: false });
   const [clearing, setClearing] = useState(false);
   const clearHistory = async () => {
-    const message = m(
-      msg(
-        "Clear model evaluations for {project}?\nThis deletes this project's saved scores and learned guidance.",
-      ),
-      { project: props.projectTitle },
-    );
+    const message = m(msg`Clear model evaluations for ${{
+      project: props.projectTitle,
+    }}?
+This deletes this project's saved scores and learned guidance.`);
     const confirmed =
       (await requestConfirmDialog(message, { variant: "destructive" })) ?? window.confirm(message);
     if (!confirmed) return;
@@ -386,7 +387,7 @@ function ProjectEvaluationReport(props: {
           disabled={!canClear || clearing || query.isPending || !query.data?.records.length}
           onClick={() => void clearHistory()}
         >
-          {clearing ? gt("Clearing…") : gt("Clear project history")}
+          {clearing ? gt`Clearing…` : gt`Clear project history`}
         </Button>
       </div>
       {query.error ? (
@@ -401,10 +402,9 @@ function ProjectEvaluationReport(props: {
       ) : query.data && !query.error ? (
         <>
           <p className="text-xs text-muted-foreground">
-            {gt(
-              "Up to {limit} evaluations from the past 90 days. Scores use 0–4; unknown dimensions stay unscored. Small samples and judge opinions are advisory.",
-              { limit: query.data.windowLimit },
-            )}
+            {gt`Up to ${{
+              limit: query.data.windowLimit,
+            }} evaluations from the past 90 days. Scores use 0–4; unknown dimensions stay unscored. Small samples and judge opinions are advisory.`}
             {config?.settings.enableModelEvaluations === false ? (
               <>
                 {" "}
@@ -423,7 +423,9 @@ function ProjectEvaluationReport(props: {
           {query.data.records.length > 0 ? (
             <details className="rounded-md border p-3 text-sm">
               <summary className="cursor-pointer font-medium">
-                {gt("Recent evaluations ({count})", { count: query.data.records.length })}
+                {gt`Recent evaluations (${{
+                  count: query.data.records.length,
+                }})`}
               </summary>
               <ol className="mt-3 space-y-3">
                 {query.data.records.map((record) => (
@@ -439,10 +441,11 @@ function ProjectEvaluationReport(props: {
                       {new Date(record.at).toLocaleString()}
                     </p>
                     <p className="text-xs text-muted-foreground">
-                      {gt("Judge: {model} · {rubric}", {
+                      {gt`Judge: ${{
                         model: modelEvaluationSelectionLabel(record.evaluatorSelection),
+                      }} · ${{
                         rubric: record.rubricVersion,
-                      })}
+                      }}`}
                     </p>
                     {record.verdict ? (
                       <p className="text-xs">{record.verdict.rationale.text}</p>
@@ -468,18 +471,20 @@ function GuidanceCard({ guidance }: { guidance: ModelEvaluationGuidance }) {
         {modelEvaluationSelectionLabel(guidance.modelSelection)} · {guidance.taskCategory} ·{" "}
         {guidance.scope}
         <span className="ml-2 font-normal text-muted-foreground">
-          {gt("{count} scored · {confidence}", {
+          {gt`${{
             count: guidance.sampleCount,
+          }} scored · ${{
             confidence: guidance.confidence,
-          })}
+          }}`}
         </span>
       </summary>
       <div className="mt-3 space-y-3">
         <p className="text-xs text-muted-foreground">
-          {gt("Judge: {model} · {rubric}", {
+          {gt`Judge: ${{
             model: modelEvaluationSelectionLabel(guidance.evaluatorSelection),
+          }} · ${{
             rubric: guidance.rubricVersion,
-          })}
+          }}`}
         </p>
         <dl className="grid grid-cols-2 gap-3">
           {modelEvaluationScoreRows(guidance, messages).map((score) => (
@@ -488,35 +493,43 @@ function GuidanceCard({ guidance }: { guidance: ModelEvaluationGuidance }) {
               <dd>
                 {score.value}{" "}
                 <span className="text-xs text-muted-foreground">
-                  {gt("({count} scored)", { count: score.count })}
+                  {gt`(${{
+                    count: score.count,
+                  }} scored)`}
                 </span>
               </dd>
             </div>
           ))}
         </dl>
         <p className="text-xs text-muted-foreground">
-          {gt(
-            "{count, plural, one {{count} observation lacked sufficient evidence.} other {{count} observations lacked sufficient evidence.}}",
+          {gt`${plural(
             {
               count: guidance.insufficientEvidenceCount,
             },
-          )}
+            {
+              one: part`${{
+                count: guidance.insufficientEvidenceCount,
+              }} observation lacked sufficient evidence.`,
+              other: part`${{
+                count: guidance.insufficientEvidenceCount,
+              }} observations lacked sufficient evidence.`,
+            },
+          )}`}
         </p>
         {guidance.sampleCount > 0 ? (
           <p className="text-xs text-muted-foreground">
-            {gt(
-              "Observed prompt lengths: {min}–{max} characters (median {median}); this is not a context-window limit.",
-              {
-                min: guidance.promptChars.min.toLocaleString(),
-                max: guidance.promptChars.max.toLocaleString(),
-                median: Math.round(guidance.promptChars.median).toLocaleString(),
-              },
-            )}
+            {gt`Observed prompt lengths: ${{
+              min: guidance.promptChars.min.toLocaleString(),
+            }}–${{
+              max: guidance.promptChars.max.toLocaleString(),
+            }} characters (median ${{
+              median: Math.round(guidance.promptChars.median).toLocaleString(),
+            }}); this is not a context-window limit.`}
           </p>
         ) : null}
-        <ObservationList title={gt("Observed strengths")} items={guidance.strengths} />
-        <ObservationList title={gt("Observed limitations")} items={guidance.weaknesses} />
-        <ObservationList title={gt("Prompting guidance")} items={guidance.promptAdvice} />
+        <ObservationList title={gt`Observed strengths`} items={guidance.strengths} />
+        <ObservationList title={gt`Observed limitations`} items={guidance.weaknesses} />
+        <ObservationList title={gt`Prompting guidance`} items={guidance.promptAdvice} />
       </div>
     </details>
   );

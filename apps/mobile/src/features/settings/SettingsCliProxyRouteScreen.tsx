@@ -28,12 +28,12 @@ export function SettingsCliProxyRouteScreen() {
   const insets = useSafeAreaInsets();
   return (
     <SettingsScreen
-      title={gt("CLI proxy")}
+      title={gt`CLI proxy`}
       menus={
         availableTargets.length > 1 || (!target && availableTargets.length > 0)
           ? [
               {
-                title: gt("Environment"),
+                title: gt`Environment`,
                 icon: "server.rack",
                 items: availableTargets.map((entry) => ({
                   id: entry.environmentId,

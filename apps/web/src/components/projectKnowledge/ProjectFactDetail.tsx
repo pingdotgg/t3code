@@ -47,10 +47,11 @@ function TrustSparkline(props: { readonly points: ReadonlyArray<number> }) {
   return (
     <svg
       role="img"
-      aria-label={gt("Trust from {first} to {last}", {
+      aria-label={gt`Trust from ${{
         first: first.toFixed(2),
+      }} to ${{
         last: last.toFixed(2),
-      })}
+      }}`}
       width={SPARK_WIDTH}
       height={SPARK_HEIGHT}
       viewBox={`0 0 ${SPARK_WIDTH} ${SPARK_HEIGHT}`}
@@ -84,8 +85,10 @@ export function ConflictHintRow(props: {
         {props.currentContent !== null ? (
           <Button variant="ghost" size="sm" onClick={() => setComparing((value) => !value)}>
             {comparing
-              ? gt("Hide comparison")
-              : gt("Compare", { $context: "compare project facts" })}
+              ? gt`Hide comparison`
+              : gt({
+                  context: "compare project facts",
+                })`Compare`}
           </Button>
         ) : null}
       </div>
@@ -99,7 +102,9 @@ export function ConflictHintRow(props: {
           </figure>
           <figure className="rounded-md border p-2">
             <figcaption className="text-xs text-muted-foreground">
-              {gt("Existing fact, revision {revision}", { revision: props.hint.revision })}
+              {gt`Existing fact, revision ${{
+                revision: props.hint.revision,
+              }}`}
             </figcaption>
             <p className="whitespace-pre-wrap text-sm">{props.hint.excerpt}</p>
           </figure>
@@ -119,12 +124,15 @@ function SummaryRow(props: {
   return (
     <div className="flex flex-wrap items-center gap-2">
       <span>
-        {gt("{label}: {excerpt} (revision {revision}, {status})", {
+        {gt`${{
           label: props.label,
-          excerpt: props.summary.excerpt ?? gt("Forgotten fact"),
+        }}: ${{
+          excerpt: props.summary.excerpt ?? gt`Forgotten fact`,
+        }} (revision ${{
           revision: props.summary.revision,
+        }}, ${{
           status: m(KNOWLEDGE_FACT_STATUS_LABEL[props.summary.status]),
-        })}
+        }})`}
       </span>
       <Button variant="link" size="sm" onClick={() => props.onOpenFact(props.summary.id)}>
         <T context="open a project fact">Open</T>
@@ -153,17 +161,20 @@ function HistoryRow(props: {
       </div>
       {entry.event === "feedback" && entry.trustBefore !== null ? (
         <p className="text-xs">
-          {gt("Trust {before} → {after}", {
+          {gt`Trust ${{
             before: entry.trustBefore.toFixed(2),
+          }} → ${{
             after: entry.trustAfter.toFixed(2),
-          })}
+          }}`}
         </p>
       ) : null}
       {entry.reason ? <p className="text-xs text-muted-foreground">{entry.reason}</p> : null}
       {showsContent ? (
         <details>
           <summary className="text-xs">
-            {gt("Revision {revision} content", { revision: entry.revision })}
+            {gt`Revision ${{
+              revision: entry.revision,
+            }} content`}
           </summary>
           <p className="whitespace-pre-wrap text-sm">{entry.content}</p>
         </details>
@@ -179,7 +190,9 @@ function HistoryRow(props: {
                 size="sm"
                 onClick={() => props.onOpenSource(source)}
               >
-                {gt("Message {messageId}", { messageId: source.messageId })}
+                {gt`Message ${{
+                  messageId: source.messageId,
+                }}`}
               </Button>
             ) : null,
           )}
@@ -206,14 +219,18 @@ export function ProjectFactRelations(props: {
     <div className="flex flex-col gap-2">
       {detail.supersedes ? (
         <SummaryRow
-          label={gt("Supersedes", { $context: "project fact relation" })}
+          label={gt({
+            context: "project fact relation",
+          })`Supersedes`}
           summary={detail.supersedes}
           onOpenFact={props.onOpenFact}
         />
       ) : null}
       {detail.supersededBy ? (
         <SummaryRow
-          label={gt("Superseded by", { $context: "project fact relation" })}
+          label={gt({
+            context: "project fact relation",
+          })`Superseded by`}
           summary={detail.supersededBy}
           onOpenFact={props.onOpenFact}
         />
@@ -250,7 +267,7 @@ export function ProjectFactHistory(props: {
           <T>Earlier history not shown</T>
         </p>
       ) : null}
-      <ol aria-label={gt("Fact history")} className="flex flex-col gap-2">
+      <ol aria-label={gt`Fact history`} className="flex flex-col gap-2">
         {detail.history.map((entry) => (
           <HistoryRow key={entry.sequence} entry={entry} onOpenSource={props.onOpenSource} />
         ))}
@@ -264,16 +281,41 @@ export function KnowledgeHealthStrip(props: { readonly status: ProjectKnowledgeS
   const m = useMessages();
   const { status } = props;
   const counters = [
-    [gt("Saved", { $context: "project fact count" }), status.counts.saved],
-    [gt("Superseded", { $context: "project fact count" }), status.counts.superseded],
-    [gt("Below recall threshold"), status.belowRecallThreshold],
-    [gt("Retrievals", { $context: "project fact retrieval count" }), status.retrievals],
-    [gt("Helpful", { $context: "project fact feedback count" }), status.feedback.helpful],
-    [gt("Unhelpful", { $context: "project fact feedback count" }), status.feedback.unhelpful],
+    [
+      gt({
+        context: "project fact count",
+      })`Saved`,
+      status.counts.saved,
+    ],
+    [
+      gt({
+        context: "project fact count",
+      })`Superseded`,
+      status.counts.superseded,
+    ],
+    [gt`Below recall threshold`, status.belowRecallThreshold],
+    [
+      gt({
+        context: "project fact retrieval count",
+      })`Retrievals`,
+      status.retrievals,
+    ],
+    [
+      gt({
+        context: "project fact feedback count",
+      })`Helpful`,
+      status.feedback.helpful,
+    ],
+    [
+      gt({
+        context: "project fact feedback count",
+      })`Unhelpful`,
+      status.feedback.unhelpful,
+    ],
   ] as const;
   return (
     <div className="flex flex-col gap-1 text-xs text-muted-foreground">
-      <dl aria-label={gt("Memory health")} className="flex flex-wrap gap-x-3 gap-y-1">
+      <dl aria-label={gt`Memory health`} className="flex flex-wrap gap-x-3 gap-y-1">
         {counters.map(([label, value]) => (
           <div key={label} className="flex gap-1">
             <dt>{label}</dt>

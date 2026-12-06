@@ -1,3 +1,4 @@
+import { select, part, plural } from "gt-react-native";
 import { View } from "react-native";
 import { T, useGT, useMessages } from "gt-react-native";
 import type {
@@ -57,7 +58,7 @@ export function ConflictHintRow(props: {
       </AppText>
       {props.onOpenFact ? (
         <Button
-          label={gt("Open that fact")}
+          label={gt`Open that fact`}
           tone="text"
           onPress={() => props.onOpenFact?.(props.hint.factId)}
         />
@@ -77,12 +78,15 @@ function SummaryRow(props: {
   return (
     <View className="gap-1">
       <AppText className="text-sm">
-        {gt("{label}: {excerpt} (revision {revision}, {status})", {
+        {gt`${{
           label: props.label,
-          excerpt: props.summary.excerpt ?? gt("Forgotten fact"),
+        }}: ${{
+          excerpt: props.summary.excerpt ?? gt`Forgotten fact`,
+        }} (revision ${{
           revision: props.summary.revision,
+        }}, ${{
           status: m(KNOWLEDGE_FACT_STATUS_LABEL[props.summary.status]),
-        })}
+        }})`}
       </AppText>
       <Button
         label={props.openLabel}
@@ -109,10 +113,11 @@ function HistoryRow(props: { readonly entry: ProjectFactHistoryEntry }) {
       </AppText>
       {entry.event === "feedback" && entry.trustBefore !== null ? (
         <AppText className="text-xs">
-          {gt("Trust {before} → {after}", {
+          {gt`Trust ${{
             before: entry.trustBefore.toFixed(2),
+          }} → ${{
             after: entry.trustAfter.toFixed(2),
-          })}
+          }}`}
         </AppText>
       ) : null}
       {entry.reason ? (
@@ -174,7 +179,7 @@ export function ProjectFactInspector(props: {
               onOpenFact={props.history ? props.onOpenFact : null}
             />
           ))}
-          <Button label={gt("Dismiss")} tone="text" onPress={props.onDismissHints} />
+          <Button label={gt`Dismiss`} tone="text" onPress={props.onDismissHints} />
         </View>
       ) : null}
       <View className="gap-2">
@@ -184,7 +189,7 @@ export function ProjectFactInspector(props: {
           </AppText>
         ) : null}
         <AppText selectable className="text-base">
-          {fact.content ?? gt("Forgotten fact")}
+          {fact.content ?? gt`Forgotten fact`}
         </AppText>
         <AppText className="text-xs text-foreground-muted">
           {m(KNOWLEDGE_FACT_KIND_LABEL[fact.kind])} · {m(KNOWLEDGE_FACT_STATUS_LABEL[fact.status])}{" "}
@@ -197,10 +202,11 @@ export function ProjectFactInspector(props: {
           </AppText>
         ) : null}
         <AppText className="text-xs text-foreground-muted">
-          {gt("Trust signal {trust} · revision {revision}", {
+          {gt`Trust signal ${{
             trust: fact.trust.toFixed(2),
+          }} · revision ${{
             revision: fact.revision,
-          })}
+          }}`}
         </AppText>
       </View>
 
@@ -221,7 +227,7 @@ export function ProjectFactInspector(props: {
         {citations.map((ref) => (
           <Button
             key={`${ref.threadId}:${ref.messageId}`}
-            label={gt("Read source message")}
+            label={gt`Read source message`}
             tone="text"
             onPress={() => props.onReadSource(ref)}
           />
@@ -241,7 +247,7 @@ export function ProjectFactInspector(props: {
         <View className="flex-row flex-wrap gap-2">
           {props.curation && canRestoreFactToRecall(fact) ? (
             <Button
-              label={gt("Restore to recall")}
+              label={gt`Restore to recall`}
               tone="secondary"
               disabled={!mutable}
               onPress={props.onRestore}
@@ -249,7 +255,9 @@ export function ProjectFactInspector(props: {
           ) : null}
           {!superseded ? (
             <Button
-              label={gt("Edit", { $context: "edit a project fact" })}
+              label={gt({
+                context: "edit a project fact",
+              })`Edit`}
               tone="secondary"
               disabled={!mutable}
               onPress={() => props.onEdit("edit")}
@@ -257,26 +265,34 @@ export function ProjectFactInspector(props: {
           ) : null}
           {props.history && !superseded ? (
             <Button
-              label={gt("Supersede", { $context: "replace a project fact" })}
+              label={gt({
+                context: "replace a project fact",
+              })`Supersede`}
               tone="text"
               disabled={!mutable}
               onPress={() => props.onEdit("supersede")}
             />
           ) : null}
           <Button
-            label={gt("Helpful", { $context: "project fact feedback" })}
+            label={gt({
+              context: "project fact feedback",
+            })`Helpful`}
             tone="text"
             disabled={!mutable}
             onPress={() => props.onFeedback(true)}
           />
           <Button
-            label={gt("Unhelpful", { $context: "project fact feedback" })}
+            label={gt({
+              context: "project fact feedback",
+            })`Unhelpful`}
             tone="text"
             disabled={!mutable}
             onPress={() => props.onFeedback(false)}
           />
           <Button
-            label={gt("Forget", { $context: "permanently forget a project fact" })}
+            label={gt({
+              context: "permanently forget a project fact",
+            })`Forget`}
             tone="danger"
             disabled={!mutable}
             onPress={props.onForget}
@@ -303,18 +319,24 @@ export function ProjectFactInspector(props: {
           ) : null}
           {detail?.supersedes ? (
             <SummaryRow
-              label={gt("Supersedes", { $context: "project fact relation" })}
-              openLabel={gt("Open supersedes", { $context: "open the fact replaced by this fact" })}
+              label={gt({
+                context: "project fact relation",
+              })`Supersedes`}
+              openLabel={gt({
+                context: "open the fact replaced by this fact",
+              })`Open supersedes`}
               summary={detail.supersedes}
               onOpenFact={props.onOpenFact}
             />
           ) : null}
           {detail?.supersededBy ? (
             <SummaryRow
-              label={gt("Superseded by", { $context: "project fact relation" })}
-              openLabel={gt("Open superseded by", {
-                $context: "open the fact that replaced this fact",
-              })}
+              label={gt({
+                context: "project fact relation",
+              })`Superseded by`}
+              openLabel={gt({
+                context: "open the fact that replaced this fact",
+              })`Open superseded by`}
               summary={detail.supersededBy}
               onOpenFact={props.onOpenFact}
             />
@@ -374,9 +396,9 @@ export function ProjectKnowledgeSourceInspector(props: {
       ) : null}
       {source?.state === "unavailable" ? (
         <AppText>
-          {gt("This message is unavailable ({reason}).", {
+          {gt`This message is unavailable (${{
             reason: m(KNOWLEDGE_SOURCE_UNAVAILABLE_LABEL[source.reason]),
-          })}
+          }}).`}
         </AppText>
       ) : null}
       {source?.state === "available" ? (
@@ -384,7 +406,11 @@ export function ProjectKnowledgeSourceInspector(props: {
           <AppText className="text-xs text-foreground-muted">
             {source.title} · {messageAuthorLabel(source.role, source.speaker, source.provenance, m)}{" "}
             · {source.createdAt}
-            {source.archived ? gt(" · archived", { $context: "source thread status suffix" }) : ""}
+            {source.archived
+              ? gt({
+                  context: "source thread status suffix",
+                })` · archived`
+              : ""}
           </AppText>
           <AppText selectable>{source.text}</AppText>
           <SelectForDraftControl
@@ -394,7 +420,7 @@ export function ProjectKnowledgeSourceInspector(props: {
             onRefresh={props.onRefreshSelection}
           />
           <Button
-            label={gt("Save as fact")}
+            label={gt`Save as fact`}
             tone="text"
             disabled={!props.canMutate}
             onPress={() => props.onSaveAsFact(source.text, source.source)}
@@ -416,16 +442,17 @@ export function KnowledgeHealthRow(props: {
   return (
     <View className="gap-1">
       <AppText className="text-xs text-foreground-muted">
-        {gt(
-          "{saved} saved · {superseded} superseded · {belowRecall} below recall · {helpful} helpful · {unhelpful} unhelpful",
-          {
-            saved: status.counts.saved,
-            superseded: status.counts.superseded,
-            belowRecall: status.belowRecallThreshold,
-            helpful: status.feedback.helpful,
-            unhelpful: status.feedback.unhelpful,
-          },
-        )}
+        {gt`${{
+          saved: status.counts.saved,
+        }} saved · ${{
+          superseded: status.counts.superseded,
+        }} superseded · ${{
+          belowRecall: status.belowRecallThreshold,
+        }} below recall · ${{
+          helpful: status.feedback.helpful,
+        }} helpful · ${{
+          unhelpful: status.feedback.unhelpful,
+        }} unhelpful`}
       </AppText>
       {status.curation ? (
         <AppText className="text-xs text-foreground-muted">
@@ -437,10 +464,25 @@ export function KnowledgeHealthRow(props: {
       ) : null}
       {lost > 0 ? (
         <Button
-          label={gt(
-            "{coverage, select, partial {At least } other {}}{count, plural, one {1 fact lost its source} other {{count} facts lost their source}}",
-            { coverage: status.unavailableSourcesCoverage, count: lost },
-          )}
+          label={gt`${select(
+            {
+              coverage: status.unavailableSourcesCoverage,
+            },
+            {
+              partial: "At least ",
+              other: "",
+            },
+          )}${plural(
+            {
+              count: lost,
+            },
+            {
+              one: "1 fact lost its source",
+              other: part`${{
+                count: lost,
+              }} facts lost their source`,
+            },
+          )}`}
           tone="text"
           onPress={props.onShowUnavailable}
         />
