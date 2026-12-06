@@ -3267,7 +3267,7 @@ describe("UsageService", () => {
                       uncachedInputTokens: 80,
                       cachedInputTokens: 0,
                       cacheCreationTokens: 0,
-                      outputTokens: 15,
+                      outputTokens: 25,
                       reasoningTokens: 0,
                     },
                     importId: "aiusage:native-codex-ts2-extra",
@@ -3315,11 +3315,11 @@ describe("UsageService", () => {
 
           const service = yield* UsageService.make;
           const first = yield* service.readSummary(longWindow);
-          // 5 native Claude + 35 native Codex (20 + 15) + 15 extra imported Codex at ts2 (across part2)
+          // 5 native Claude + 35 native Codex (20 + 15) + 25 extra imported Codex at ts2 (across part2)
           // + 37 imported MSI Claude (30 + 7) + 10 imported MSI Codex
           // + 7 hostless (3 Claude + 4 Codex sharing importId "shared-req-1" across providers).
           // Overlapping native copies (including Codex with differing totals) and repeated importIds drop.
-          assert.strictEqual(totalOutputTokens(first), 109);
+          assert.strictEqual(totalOutputTokens(first), 119);
           const msiClaudeSources = first.sources.filter(
             (source) =>
               source.fingerprint.provider === "claude" &&

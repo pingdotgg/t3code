@@ -2247,6 +2247,11 @@ export const make = Effect.gen(function* () {
                 totalsKey: encodeUsageRecordKey(record.totals),
                 tieKey: encodeUsageRecordKey([
                   record.totals,
+                  record.reportedCostUsd,
+                  record.speed,
+                  record.cacheCreation1hTokens ?? 0,
+                  record.modelCalls ?? 1,
+                  record.rateModel ?? null,
                   record.dedupeKey,
                   record.timestampMs,
                   record.model,
@@ -2284,7 +2289,7 @@ export const make = Effect.gen(function* () {
           const byTieKey = (a: OverlapCandidate, b: OverlapCandidate) =>
             a.tieKey < b.tieKey ? -1 : a.tieKey > b.tieKey ? 1 : 0;
 
-          // Pass 2: unmatched explicit-key records can only mirror unkeyed native events.
+          // Pass 2a & 3a: exact native totals matches across both classes before differing-totals fallbacks.
           const pass2 = candidates
             .filter(
               (c) => c.hasExplicitDedupeKey && c.identity !== null && !suppressed.has(c.slotId),
@@ -2302,16 +2307,7 @@ export const make = Effect.gen(function* () {
               suppressed.add(candidate.slotId);
             }
           }
-          for (const candidate of pass2) {
-            if (suppressed.has(candidate.slotId)) continue;
-            const pool = getRemainingPool(candidate.identity!);
-            if (pool !== undefined && pool.unkeyed > 0) {
-              pool.unkeyed -= 1;
-              suppressed.add(candidate.slotId);
-            }
-          }
 
-          // Pass 3: importId-only/unkeyed records prefer exact native totals matches first, then deterministic tie order.
           const pass3 = candidates
             .filter(
               (c) => !c.hasExplicitDedupeKey && c.identity !== null && !suppressed.has(c.slotId),
@@ -2330,6 +2326,16 @@ export const make = Effect.gen(function* () {
               suppressed.add(candidate.slotId);
             }
           }
+
+          // Pass 2b & 3b: differing-totals fallbacks for any remaining native slots.
+          for (const candidate of pass2) {
+            if (suppressed.has(candidate.slotId)) continue;
+            const pool = getRemainingPool(candidate.identity!);
+            if (pool !== undefined && pool.unkeyed > 0) {
+              pool.unkeyed -= 1;
+              suppressed.add(candidate.slotId);
+            }
+          }
           for (const candidate of pass3) {
             if (suppressed.has(candidate.slotId)) continue;
             const pool = getRemainingPool(candidate.identity!);
@@ -2344,8 +2350,8 @@ export const make = Effect.gen(function* () {
           }
         }
 
+        const eventOccurrences = new Map<string, number>();
         for (const [fileIndex, preparedFile] of preparedFiles.entries()) {
-          const eventOccurrences = new Map<string, number>();
           for (const [recordIndex, { record }] of preparedFile.records.entries()) {
             if (suppressed.has(`${fileIndex}:${recordIndex}`)) continue;
             const isSharedSessionRecord =
