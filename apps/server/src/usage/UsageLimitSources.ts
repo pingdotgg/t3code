@@ -162,6 +162,15 @@ export const make = Effect.gen(function* () {
             endpoint: `${url.origin}${url.pathname.replace(/(\/management\.html)?\/*$/i, "")}`,
           }
         : {}),
+      // A token or query can scope the dataset, and neither may reach clients, so only an
+      // anonymous bare URL names a source that environments share. Its path is kept as is.
+      ...(config.kind === "http" &&
+      url &&
+      /^https?:$/.test(url.protocol) &&
+      !url.search &&
+      config.managementKey === ""
+        ? { endpoint: `${url.origin}${url.pathname}` }
+        : {}),
       checkedAt,
     } as const;
     const managementKey = yield* readManagementKey(config);
