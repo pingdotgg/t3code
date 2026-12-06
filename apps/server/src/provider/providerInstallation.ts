@@ -165,7 +165,7 @@ const make = Effect.fn("makeProviderInstallation")(function* () {
           ? yield* vendorInstallation.cancel("antigravity", operationId)
           : yield* antigravityInstallation.cancel(operationId);
       }),
-      // The vendor operation, once one started, is the newest news; before that, the managed runtime.
+      // The vendor operation is the newest news until a later managed operation sets it back to idle.
       changes: Stream.zipLatest(
         vendorInstallation.changes("antigravity"),
         antigravityInstallation.changes,
