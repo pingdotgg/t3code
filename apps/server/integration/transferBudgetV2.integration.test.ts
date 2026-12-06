@@ -559,7 +559,9 @@ it.live("reports V2 thread HTTP and WebSocket transfer budgets", () =>
           );
           const promptPage = yield* decodeHistoryPage(decoded(promptHistory));
           assert.deepEqual(
-            promptPage.items.map(({ item }) => (item.type === "user_message" ? item.text : item.type)),
+            promptPage.items.map(({ item }) =>
+              item.type === "user_message" ? item.text : item.type,
+            ),
             Array.from({ length: 4 }, (_, index) => `Continue the feature work, step ${index}.`),
           );
           assert.isFalse(promptPage.hasMoreHistory);

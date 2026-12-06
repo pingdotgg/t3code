@@ -549,7 +549,9 @@ describe("V2 history materialization", () => {
         projection.getThreadHistoryPage(threadId, cursor, undefined, false, "prompts").pipe(
           Effect.provideService(Statement.CurrentTransformer, (statement) => {
             const [query, params] = statement.compile();
-            if (query.includes("INDEXED BY orchestration_v2_projection_turn_items_thread_run_idx")) {
+            if (
+              query.includes("INDEXED BY orchestration_v2_projection_turn_items_thread_run_idx")
+            ) {
               runItemScans += 1;
             }
             if (query.includes("SELECT item.thread_id, item.turn_item_id, item.payload_json")) {
