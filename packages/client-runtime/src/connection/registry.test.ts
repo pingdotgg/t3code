@@ -38,7 +38,7 @@ import * as Connectivity from "./connectivity.ts";
 import * as ConnectionCredentialStore from "./credentialStore.ts";
 import * as ConnectionDriver from "./driver.ts";
 import type { RouteCheck } from "./driver.ts";
-import { connectionRouteId, connectionRouteKind } from "./routes.ts";
+import { connectionRouteId, connectionRouteKind, connectionRoutes } from "./routes.ts";
 import {
   ConnectionTransientError,
   ConnectionBlockedError,
@@ -61,7 +61,7 @@ import {
 import * as RpcSession from "../rpc/session.ts";
 import * as EnvironmentSupervisor from "./supervisor.ts";
 import * as ConnectionWakeups from "./wakeups.ts";
-import { watchDiscoveredCompatibility } from "./layer.ts";
+import { adoptDiscoveredEnvironments, watchDiscoveredCompatibility } from "./layer.ts";
 import * as RelayEnvironmentDiscovery from "../relay/discovery.ts";
 import type { RelayEnvironmentStatusResponse } from "@t3tools/contracts/relay";
 import { v2ShellSnapshot } from "../state/orchestrationV2TestFixtures.ts";
@@ -203,14 +203,21 @@ const makeHarness = Effect.fn("TestEnvironmentRegistry.makeHarness")(function* (
   const storedDisabled = yield* Ref.make<ReadonlySet<EnvironmentId>>(
     new Set(options?.initialDisabled ?? []),
   );
+  const storedRemoved = yield* Ref.make<ReadonlySet<EnvironmentId>>(new Set());
   const targetStore = Persistence.ConnectionTargetStore.of({
     list: Ref.get(storedTargets),
     listDisabled: Ref.get(storedDisabled).pipe(Effect.map((ids) => [...ids])),
+    listRemoved: Ref.get(storedRemoved).pipe(Effect.map((ids) => [...ids])),
   });
   const registrationStore = Persistence.ConnectionRegistrationStore.of({
     register: (registration, routes) =>
       Effect.gen(function* () {
         yield* options?.beforeRegistrationRegister?.(registration) ?? Effect.void;
+        yield* Ref.update(storedRemoved, (current) => {
+          const next = new Set(current);
+          next.delete(registration.target.environmentId);
+          return next;
+        });
         yield* Ref.update(storedTargets, (current) =>
           replaceRoutes(current, registration.target.environmentId, routes),
         );
@@ -241,6 +248,7 @@ const makeHarness = Effect.fn("TestEnvironmentRegistry.makeHarness")(function* (
     remove: (environmentId) =>
       Effect.gen(function* () {
         yield* options?.beforeRegistrationRemove?.(environmentId) ?? Effect.void;
+        yield* Ref.update(storedRemoved, (current) => new Set(current).add(environmentId));
         const removed = (yield* Ref.get(storedTargets)).filter(
           (target) => target.environmentId === environmentId,
         );
@@ -277,6 +285,7 @@ const makeHarness = Effect.fn("TestEnvironmentRegistry.makeHarness")(function* (
         }
         return next;
       }),
+    forgetRemoved: Ref.set(storedRemoved, new Set()),
   });
   const cacheStore = Persistence.EnvironmentCacheStore.of({
     loadShell: (environmentId) =>
@@ -747,6 +756,108 @@ describe("EnvironmentRegistry", () => {
         ).toBeUndefined();
       }).pipe(Effect.provide(harness.layer), Effect.scoped);
     }),
+  );
+
+  it.effect(
+    "saves the account's environments, and a removed one stays removed until sign-out",
+    () =>
+      Effect.gen(function* () {
+        const harness = yield* makeHarness(
+          [BEARER_TARGET],
+          [BEARER_PROFILE],
+          [[BEARER_TARGET.connectionId, BEARER_CREDENTIAL]],
+        );
+        yield* Effect.gen(function* () {
+          const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+          const first = RELAY_TARGET.environmentId;
+          const second = SECOND_RELAY_TARGET.environmentId;
+          const discovered = (
+            environmentId: EnvironmentId,
+            availability: RelayEnvironmentDiscovery.RelayEnvironmentAvailability = "online",
+          ) =>
+            [
+              environmentId,
+              {
+                environment: {
+                  environmentId,
+                  label: environmentId,
+                  endpoint: {
+                    httpBaseUrl: "https://relay.example.test",
+                    wsBaseUrl: "wss://relay.example.test",
+                    providerKind: "manual" as const,
+                  },
+                  linkedAt: "2026-09-15T00:00:00Z",
+                },
+                availability,
+                status: Option.none(),
+                error: Option.none(),
+              },
+            ] as const;
+          const state =
+            yield* SubscriptionRef.make<RelayEnvironmentDiscovery.RelayEnvironmentDiscoveryState>(
+              RelayEnvironmentDiscovery.EMPTY_RELAY_ENVIRONMENT_DISCOVERY_STATE,
+            );
+          const list = (...environments: ReadonlyArray<ReturnType<typeof discovered>>) =>
+            SubscriptionRef.set(state, {
+              ...RelayEnvironmentDiscovery.EMPTY_RELAY_ENVIRONMENT_DISCOVERY_STATE,
+              refreshing: true,
+            }).pipe(
+              Effect.andThen(
+                SubscriptionRef.set(state, {
+                  ...RelayEnvironmentDiscovery.EMPTY_RELAY_ENVIRONMENT_DISCOVERY_STATE,
+                  listed: true,
+                  environments: new Map(environments),
+                }),
+              ),
+            );
+          const saved = (environmentId: EnvironmentId) =>
+            SubscriptionRef.changes(registry.entries).pipe(
+              Stream.filter((entries) => entries.has(environmentId)),
+              Stream.runHead,
+            );
+          const entry = (environmentId: EnvironmentId) =>
+            SubscriptionRef.get(registry.entries).pipe(
+              Effect.map((entries) => entries.get(environmentId)),
+            );
+          const subscribed = yield* Deferred.make<void>();
+          yield* adoptDiscoveredEnvironments().pipe(
+            Effect.provideService(
+              RelayEnvironmentDiscovery.RelayEnvironmentDiscovery,
+              RelayEnvironmentDiscovery.RelayEnvironmentDiscovery.of({
+                state,
+                refresh: Deferred.succeed(subscribed, undefined),
+              }),
+            ),
+            Effect.forkScoped,
+          );
+          yield* Deferred.await(subscribed);
+
+          yield* list(
+            discovered(BEARER_TARGET.environmentId),
+            discovered(second, "checking"),
+            discovered(first),
+          );
+          yield* saved(first);
+          expect((yield* entry(first))?.target).toEqual(
+            new RelayConnectionTarget({ environmentId: first, label: first }),
+          );
+          // A machine saved over another route gets no T3 Connect route, and an unchecked one waits.
+          expect(connectionRoutes((yield* entry(BEARER_TARGET.environmentId))!)).toHaveLength(1);
+          expect(yield* entry(second)).toBeUndefined();
+
+          yield* registry.remove(first);
+          yield* list(discovered(first), discovered(second));
+          yield* saved(second);
+          expect(yield* entry(first)).toBeUndefined();
+
+          yield* registry.removeRelayEnvironments();
+          // The listing from before the sign-out is still in memory and must not save again.
+          yield* SubscriptionRef.update(state, (current) => ({ ...current }));
+          yield* list(discovered(first));
+          yield* saved(first);
+          expect(yield* entry(second)).toBeUndefined();
+        }).pipe(Effect.provide(harness.layer), Effect.scoped);
+      }),
   );
 
   it.effect.each([false])(
