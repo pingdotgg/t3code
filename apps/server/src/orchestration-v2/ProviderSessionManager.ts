@@ -2,6 +2,7 @@ import { AgentScope } from "@t3tools/shared/AgentScope";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import {
+  type CheckpointId,
   CommandId,
   isOrchestrationV2WorkActive,
   ModelSelection,
@@ -268,6 +269,7 @@ export interface ProviderSessionManagerV2Shape {
     readonly resumeFromSession?: OrchestrationV2ProviderSession;
     readonly initialNativeThreadId?: string;
     readonly initialProviderItemIdentityVersion?: 2;
+    readonly initialRollbackCheckpointId?: CheckpointId;
   }) => Effect.Effect<
     ProviderAdapter.ProviderAdapterV2SessionRuntime,
     ProviderSessionManagerV2Error
@@ -3734,6 +3736,9 @@ export const layerWithOptions = (
                     ...(input.initialNativeThreadId === undefined
                       ? {}
                       : { initialNativeThreadId: input.initialNativeThreadId }),
+                    ...(input.initialRollbackCheckpointId === undefined
+                      ? {}
+                      : { initialRollbackCheckpointId: input.initialRollbackCheckpointId }),
                     ...(input.initialProviderItemIdentityVersion === undefined
                       ? {}
                       : {
