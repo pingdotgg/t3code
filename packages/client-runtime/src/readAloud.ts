@@ -465,6 +465,7 @@ export function createReadAloudController(
    * Reads `markdown` aloud from the top, or from the first block that ends after markdown offset
    * `from`, such as the paragraph a user picks.
    * Speech is made only from that block on, so a jump does not wait for what comes before it.
+   * With `keepPaused`, a reading paused when the new speech is ready stays paused.
    */
   const start = async (
     id: string,
@@ -472,7 +473,7 @@ export function createReadAloudController(
     settings: ReadAloudSettings,
     from?: number,
     fromWord = false,
-    startPaused = false,
+    keepPaused = false,
   ) => {
     const request = ++requests;
     // Only replies with formulas or emoji wait for their words, so others start in the same turn.
@@ -492,6 +493,8 @@ export function createReadAloudController(
           : readAloudBlockFrom(speech, from)?.spokenStart;
     // Nothing is read after `from`, such as in a skipped closing code block: keep reading.
     if (offset === undefined) return;
+    // Read after the wait, so a pause or resume made meanwhile is kept.
+    const startPaused = keepPaused && paused;
     release();
     if (settings.provider === "off") return;
     reading = { id, markdown, settings, words };
@@ -673,10 +676,9 @@ export function createReadAloudController(
         current.words,
       );
       const from = speech.sources.slice(spokenAt).find((source) => source >= 0);
-      const wasPaused = paused;
       return from === undefined
         ? null
-        : start(current.id, current.markdown, reading.settings, from, true, wasPaused);
+        : start(current.id, current.markdown, reading.settings, from, true, true);
     },
     /** How loud the reply being read is, from 0 to 1, while it plays. */
     subscribeLevel(listener: (level: number) => void) {

@@ -244,6 +244,54 @@ it("keeps a new pause while resume activates playback", async () => {
   }
 });
 
+it("keeps a reading paused or resumed as it is when a speed change reads it again", async () => {
+  const maths: Array<ReturnType<typeof deferred<(tex: string) => string>>> = [];
+  const plays: number[] = [];
+  const controller = createReadAloudController(
+    async () => {
+      const finished = deferred<void>();
+      const playback = plays.length;
+      plays.push(0);
+      return {
+        play: async () => {
+          plays[playback] = (plays[playback] ?? 0) + 1;
+        },
+        pause: () => {},
+        stop: () => finished.resolve(),
+        finished: finished.promise,
+      };
+    },
+    undefined,
+    () => {
+      const math = deferred<(tex: string) => string>();
+      maths.push(math);
+      return math.promise;
+    },
+  );
+  const run = controller.start("1", "Formula $x$ here.", {
+    ...DEFAULT_READ_ALOUD_SETTINGS,
+    provider: "system",
+  });
+  maths[0]!.resolve((tex) => tex);
+  await vi.waitFor(() => expect(controller.getSnapshot().status).toBe("playing"));
+  controller.pause();
+
+  const paused = controller.setSpeed(1.5);
+  maths[1]!.resolve((tex) => tex);
+  await vi.waitFor(() => expect(plays).toHaveLength(2));
+  expect(controller.getSnapshot().status).toBe("paused");
+  expect(plays[1]).toBe(0);
+
+  // A resume while the new reading waits for its words wins over the pause it started from.
+  const resumed = controller.setSpeed(2);
+  await controller.resume();
+  maths[2]!.resolve((tex) => tex);
+  await vi.waitFor(() => expect(controller.getSnapshot().status).toBe("playing"));
+  expect(plays[2]).toBe(1);
+  controller.stop();
+  await Promise.all([run, paused, resumed]);
+});
+
 it("warms each local model once per interval, and again after a failed request", async () => {
   let now = 0;
   const failed = deferred<void>();
