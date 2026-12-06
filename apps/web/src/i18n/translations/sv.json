@@ -3006,6 +3006,11 @@
     ["reason"],
     ")."
   ],
+  "60b223a4ed49fb07": "Datorns nyckel har ändrats. Uppdatera och jämför koden igen.",
+  "93cd1976850fed52": ["Relay avvisade datorbegäran (", ["reason"], ")."],
+  "2bd26446508bc312": "Den här datorbegäran finns inte längre.",
+  "c68e969fff89a16e": "Den här datorbegäran har redan hanterats.",
+  "6fc38d4f0413a5d5": "För många datorer väntar på den här adressen.",
   "95690dfe04bff138": ["Reläet råkade ut för ett internt fel (", ["reason"], ")."],
   "451052f59781a678": "Reläet fick timeout innan begäran var klar (HTTP 504). Försök igen om några minuter. Om det fortsätter att misslyckas, kopiera spårnings-ID:t när du rapporterar det.",
   "cd1b7f7fe4209f60": ["Reläet returnerade en oväntad HTTP ", ["status"], "."],
@@ -3026,6 +3031,9 @@
   "aac81e62cf8cd19b": "Tidsgränsen nåddes vid uppslag av T3 Chat-länk hos reläet.",
   "fd16edb8e14be650": "Tidsgränsen nåddes för begäran om T3 Chat-länk hos reläet.",
   "3757a7e7e6614061": "Tidsgränsen nåddes vid borttagning av T3 Chat-länk hos reläet.",
+  "ee5ae0984a30bebf": "Tidsgränsen nåddes när datorbegäranden lästes in.",
+  "d9496b9763a7f3b3": "Tidsgränsen nåddes när datorn lades till.",
+  "54466884913fc9fd": "Tidsgränsen nåddes när datorn avvisades.",
   "3972e190f347696f": "Reläets URL måste vara ett säkert, absolut HTTPS-ursprung.",
   "ea5ada135b0ccf17": "Kunde inte byta ut reläets DPoP-åtkomsttoken.",
   "737d3906ffff5cc6": "Kunde inte byta ut reläets DPoP-åtkomsttoken:",
@@ -3057,6 +3065,12 @@
   "2a84feba2a5a0f50": "Kunde inte starta länkning av T3 Chat:",
   "2574c185a04794cc": "Kunde inte ta bort länken till T3 Chat-kontot.",
   "9aede2e3f482a399": "Kunde inte ta bort länken till T3 Chat-kontot:",
+  "3fee85a44fb6e14e": "Det gick inte att läsa in datorbegäranden.",
+  "56aab9a5adf8bd92": "Det gick inte att läsa in datorbegäranden:",
+  "64d07c90396d11ae": "Det gick inte att lägga till datorn.",
+  "d94081fe7365f85b": "Det gick inte att lägga till datorn:",
+  "a91876ba6f77c9da": "Det gick inte att avvisa datorn.",
+  "9d4f6d521e23b390": "Det gick inte att avvisa datorn:",
   "732a89aba392f0e2": "Reläet beviljade oväntade omfång för DPoP-åtkomsttoken.",
   "5f452876d6f22e93": "Kunde inte skapa DPoP-bevis för relätoken.",
   "5ccb5d6ac62fb4c4": "Kunde inte skapa DPoP-bevis för relä-begäran.",
@@ -3066,6 +3080,7 @@
   "5dcd1920bf4390e5": "Logga in på T3 Connect innan du avregistrerar en miljö.",
   "90eecee7de5a621f": "Logga in på T3 Connect innan du länkar T3 Chat.",
   "165d0f587b040a74": "Logga in på T3 Connect innan du tar bort länken till T3 Chat.",
+  "92ec6fee3f2afee1": "Logga in på T3 Connect innan du lägger till eller avvisar en dator.",
   "4ab74e5b04bcbbdb": "Logga in på T3 Connect innan du läser in reläets data.",
   "f50c2c167df8c59e": "Kunde inte läsa in data från T3 Connect.",
   "3d04fa76db44a4c8": ["Den här anslutningen kräver ", ["scope"], "."],
@@ -8631,10 +8646,12 @@
   ],
   "48a27989d7021873": ["Kunde inte lista mål: ", ["cause"]],
   "973e4a358c53313f": ["Kunde inte lista inaktiverade mål: ", ["cause"]],
+  "90dc1a10c5f91071": ["Kunde inte lista fästa mål: ", ["cause"]],
   "85597037a07d509b": ["Kunde inte registrera anslutningen: ", ["cause"]],
   "23deac1c3ab0c1ab": ["Kunde inte ange anslutningens rutter: ", ["cause"]],
   "a16c00b0b70123d2": ["Kunde inte ta bort anslutningen: ", ["cause"]],
   "0aec0587f838a979": ["Kunde inte aktivera eller inaktivera anslutningen: ", ["cause"]],
+  "a76c815f75905b7c": ["Kunde inte ändra fäststatus för anslutningen: ", ["cause"]],
   "a07cfe14a1b67ee4": ["Kunde inte läsa in skalet: ", ["cause"]],
   "63ad088bf0d29f54": ["Kunde inte spara skalet: ", ["cause"]],
   "dca14d90e7fef651": ["Kunde inte läsa in tråden: ", ["cause"]],
@@ -8773,6 +8790,10 @@
   "609cb65aa4b24ee9": "Kunde inte kopiera text till urklipp.",
   "a2e88c6000ce259f": "Urklipps-API:t är inte tillgängligt vid läsning av text.",
   "29e03bbf849d87e3": "Kunde inte läsa text från urklipp.",
+  "2738331b829934c0": "Kunde inte fästa miljön",
+  "97f8c83ea826b655": "Kunde inte lossa miljön",
+  "fd9d8d170c75cbb5": "Det gick inte att fästa miljön.",
+  "4836930a469c8a9c": "Det gick inte att lossa miljön.",
   "d0615e8d78797816": ["Kunde inte skapa ", ["label"], "-repot"],
   "5c159f439485e134": [["error"], " Använd Publicera repo i Git-menyn för att försöka igen."],
   "2b0b172fde910204": ["Publicerat till ", ["label"]],
@@ -11767,6 +11788,46 @@
   "caaf2ca5395728f5": "Visa inte det här igen",
   "fb4516dffeebe159": "Klar",
   "a4461ecfdea68985": "Inga andra miljöer är publicerade på ditt konto än. Publicera en från en annan enhet så visas den här.",
+  "f86e7e678621647e": "Det gick inte att lägga till datorn",
+  "8b883c038d6b98a6": "Det gick inte att avvisa datorn",
+  "d87189f4efe88d9a": "Försök igen om en stund.",
+  "cd54512f1e4f9f95": "Datorer som väntar på att ansluta",
+  "d0f0ffdbc8828415": [
+    "Rapporterat: ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    ", T3 Code ",
+    {
+      "i": 3,
+      "v": "v"
+    }
+  ],
+  "e68641b96cc3941d": [
+    "Sett från ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "b8993e80e33c44b6": [
+    "Begärd ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "b8cdfff5c128f754": "Avvisa",
+  "826346d0d6895dd7": "Lägg till dator",
+  "60886391b6fa0380": "Nyckeln i begäran matchar inte. Avvisa den.",
+  "53d86c6c1d6bd54c": "Lägg bara till den om datorn visar den här koden.",
+  "ed5a32eddd489a9d": "Väntar på att datorn ansluter",
   "1a8f76b3aee18b3c": "Kontrollerar aktuell installation",
   "eff1b91c43c2b398": "Väntar på installationsprogrammet",
   "5e9af86ca862bfd6": "Laddar ned reläklienten",
@@ -16338,6 +16399,8 @@
   "4014c9f0505a6337": "Information om nätverksexponering är inte tillgänglig.",
   "49811d498a77ce28": "Primär miljö",
   "7174ec78d27b54d4": "Fler åtgärder för den här datorn",
+  "70cf445fcddd0a13": "Lossa",
+  "a0264063c718257f": "Fäst",
   "32f50e2de26da758": "Version",
   "7bc4713b617218c1": "server",
   "a6fb12d3c1a0859c": "Försök uppdatera igen",
@@ -16399,6 +16462,8 @@
   "2a0148ea9068a814": "HTTPS-port",
   "7f4f2ba57d3d1c76": "Ange en port mellan 1 och 65535.",
   "82af9c66caf2f40c": "HTTPS-slutpunkt",
+  "3f48a92617b7e6ce": "Fästa",
+  "f505b62311ba6476": "Andra miljöer",
   "7925ae502ce5cf55": "värde",
   "ed9c8f4da4edf8e3": "Valets värde",
   "05464c1206795a4e": "Valets etikett",
@@ -18362,6 +18427,8 @@
   ],
   "356a351409aa54b5": ["Servern ", ["label"]],
   "7c16da895b8f6c2a": "Uppdatera",
+  "36fe056f9e13d36f": ["Lossa ", ["label"]],
+  "b71568956ab7ff02": ["Fäst ", ["label"]],
   "b0c86b3130480d20": ["Stäng av ", ["label"]],
   "84cc62623bcaa084": ["Slå på ", ["label"]],
   "9e36adf4dc5897ed": "Stäng av",
@@ -22023,6 +22090,7 @@
   "84c900d1ae72adc6": "Spara",
   "5912d817be03247a": "Filen ändrades på disken medan du redigerade. Om du sparar ersätts den ändringen.",
   "0b1e6f5608826387": "Läs in filen och släng mina ändringar",
+  "154d7888af5cbd4a": "Skrivskyddad",
   "f47b4c06aeb77c1c": "Läser in arbetsflödesfilerna…",
   "16f7df687349b399": "Definitioner",
   "0c165251a06f10f1": "Ny fil",
@@ -22638,72 +22706,5 @@
   "8a7fde7c3ead39fc": "Granskningsguiden är klar",
   "6d7f7e9d1c304fbf": "Granskningsguiden misslyckades",
   "3c0251c48f1b09b1": "Öppna guiden",
-  "f105ebba00bd4f07": "Kunde inte starta en granskningsguide",
-  "60b223a4ed49fb07": "Datorns nyckel har ändrats. Uppdatera och jämför koden igen.",
-  "93cd1976850fed52": ["Relay avvisade datorbegäran (", ["reason"], ")."],
-  "2bd26446508bc312": "Den här datorbegäran finns inte längre.",
-  "c68e969fff89a16e": "Den här datorbegäran har redan hanterats.",
-  "6fc38d4f0413a5d5": "För många datorer väntar på den här adressen.",
-  "ee5ae0984a30bebf": "Tidsgränsen nåddes när datorbegäranden lästes in.",
-  "d9496b9763a7f3b3": "Tidsgränsen nåddes när datorn lades till.",
-  "54466884913fc9fd": "Tidsgränsen nåddes när datorn avvisades.",
-  "3fee85a44fb6e14e": "Det gick inte att läsa in datorbegäranden.",
-  "56aab9a5adf8bd92": "Det gick inte att läsa in datorbegäranden:",
-  "64d07c90396d11ae": "Det gick inte att lägga till datorn.",
-  "d94081fe7365f85b": "Det gick inte att lägga till datorn:",
-  "a91876ba6f77c9da": "Det gick inte att avvisa datorn.",
-  "9d4f6d521e23b390": "Det gick inte att avvisa datorn:",
-  "92ec6fee3f2afee1": "Logga in på T3 Connect innan du lägger till eller avvisar en dator.",
-  "f86e7e678621647e": "Det gick inte att lägga till datorn",
-  "8b883c038d6b98a6": "Det gick inte att avvisa datorn",
-  "d87189f4efe88d9a": "Försök igen om en stund.",
-  "cd54512f1e4f9f95": "Datorer som väntar på att ansluta",
-  "d0f0ffdbc8828415": [
-    "Rapporterat: ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " ",
-    {
-      "i": 2,
-      "v": "v"
-    },
-    ", T3 Code ",
-    {
-      "i": 3,
-      "v": "v"
-    }
-  ],
-  "e68641b96cc3941d": [
-    "Sett från ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "b8993e80e33c44b6": [
-    "Begärd ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "b8cdfff5c128f754": "Avvisa",
-  "826346d0d6895dd7": "Lägg till dator",
-  "60886391b6fa0380": "Nyckeln i begäran matchar inte. Avvisa den.",
-  "53d86c6c1d6bd54c": "Lägg bara till den om datorn visar den här koden.",
-  "ed5a32eddd489a9d": "Väntar på att datorn ansluter",
-  "90dc1a10c5f91071": ["Kunde inte lista fästa mål: ", ["cause"]],
-  "a76c815f75905b7c": ["Kunde inte ändra fäststatus för anslutningen: ", ["cause"]],
-  "2738331b829934c0": "Kunde inte fästa miljön",
-  "97f8c83ea826b655": "Kunde inte lossa miljön",
-  "fd9d8d170c75cbb5": "Det gick inte att fästa miljön.",
-  "4836930a469c8a9c": "Det gick inte att lossa miljön.",
-  "70cf445fcddd0a13": "Lossa",
-  "a0264063c718257f": "Fäst",
-  "3f48a92617b7e6ce": "Fästa",
-  "f505b62311ba6476": "Andra miljöer",
-  "36fe056f9e13d36f": ["Lossa ", ["label"]],
-  "b71568956ab7ff02": ["Fäst ", ["label"]]
+  "f105ebba00bd4f07": "Kunde inte starta en granskningsguide"
 }

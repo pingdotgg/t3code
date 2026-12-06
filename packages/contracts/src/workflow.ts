@@ -160,6 +160,8 @@ export const WorkflowDefinitionFile = Schema.Struct({
   /** The workflows its last good version defines, each as `name@version`. */
   workflows: Schema.Array(Schema.String),
   problems: Schema.Array(WorkflowDefinitionProblem),
+  /** True for supporting files in subfolders (preview-only; not top-level entry files). */
+  readonly: Schema.optional(Schema.Boolean),
 });
 export type WorkflowDefinitionFile = typeof WorkflowDefinitionFile.Type;
 

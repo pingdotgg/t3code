@@ -3659,6 +3659,11 @@
   ],
   "0711643f9d3fb731": "Relay odrzuciło wygasły dowód publikacji aktywności agenta.",
   "57a2b2f0a8bbe64e": ["Relay odrzuciło dowód publikacji aktywności agenta (", ["reason"], ")."],
+  "60b223a4ed49fb07": "Klucz tego komputera się zmienił. Odśwież i ponownie porównaj kod.",
+  "93cd1976850fed52": ["Relay odrzucił żądanie komputera (", ["reason"], ")."],
+  "2bd26446508bc312": "To żądanie komputera już nie istnieje.",
+  "c68e969fff89a16e": "To żądanie komputera zostało już obsłużone.",
+  "6fc38d4f0413a5d5": "Na ten adres czeka zbyt wiele komputerów.",
   "95690dfe04bff138": ["Relay napotkało błąd wewnętrzny (", ["reason"], ")."],
   "451052f59781a678": "Relay przekroczyło limit czasu, zanim zakończyło żądanie (HTTP 504). Spróbuj ponownie za kilka minut. Jeśli nadal się nie udaje, skopiuj Trace ID podczas zgłaszania.",
   "cd1b7f7fe4209f60": ["Relay zwróciło nieoczekiwany HTTP ", ["status"], "."],
@@ -3679,6 +3684,9 @@
   "aac81e62cf8cd19b": "Wyszukiwanie powiązania T3 Chat w relay przekroczyło limit czasu.",
   "fd16edb8e14be650": "Żądanie powiązania T3 Chat w relay przekroczyło limit czasu.",
   "3757a7e7e6614061": "Usuwanie powiązania T3 Chat z relay przekroczyło limit czasu.",
+  "ee5ae0984a30bebf": "Przekroczono czas wczytywania żądań komputerów.",
+  "d9496b9763a7f3b3": "Przekroczono czas dodawania komputera.",
+  "54466884913fc9fd": "Przekroczono czas odrzucania komputera.",
   "3972e190f347696f": "Adres URL relay musi być bezwzględnym, bezpiecznym originem HTTPS.",
   "ea5ada135b0ccf17": "Nie udało się wymienić tokena dostępu DPoP relay.",
   "737d3906ffff5cc6": "Nie udało się wymienić tokena dostępu DPoP relay:",
@@ -3710,6 +3718,12 @@
   "2a84feba2a5a0f50": "Nie udało się rozpocząć powiązania T3 Chat:",
   "2574c185a04794cc": "Nie udało się usunąć powiązania konta T3 Chat.",
   "9aede2e3f482a399": "Nie udało się usunąć powiązania konta T3 Chat:",
+  "3fee85a44fb6e14e": "Nie udało się wczytać żądań komputerów.",
+  "56aab9a5adf8bd92": "Nie udało się wczytać żądań komputerów:",
+  "64d07c90396d11ae": "Nie udało się dodać komputera.",
+  "d94081fe7365f85b": "Nie udało się dodać komputera:",
+  "a91876ba6f77c9da": "Nie udało się odrzucić komputera.",
+  "9d4f6d521e23b390": "Nie udało się odrzucić komputera:",
   "732a89aba392f0e2": "Relay przyznało nieoczekiwane zakresy tokena dostępu DPoP.",
   "5f452876d6f22e93": "Nie udało się utworzyć dowodu DPoP tokena relay.",
   "5ccb5d6ac62fb4c4": "Nie udało się utworzyć dowodu DPoP żądania relay.",
@@ -3719,6 +3733,7 @@
   "5dcd1920bf4390e5": "Zaloguj się do T3 Connect przed wyrejestrowaniem środowiska.",
   "90eecee7de5a621f": "Zaloguj się do T3 Connect przed powiązaniem T3 Chat.",
   "165d0f587b040a74": "Zaloguj się do T3 Connect przed usunięciem powiązania T3 Chat.",
+  "92ec6fee3f2afee1": "Zaloguj się do T3 Connect, zanim dodasz lub odrzucisz komputer.",
   "4ab74e5b04bcbbdb": "Zaloguj się do T3 Connect przed załadowaniem danych relay.",
   "f50c2c167df8c59e": "Nie udało się załadować danych T3 Connect.",
   "3d04fa76db44a4c8": ["To połączenie wymaga ", ["scope"], "."],
@@ -9597,10 +9612,12 @@
   ],
   "48a27989d7021873": ["Nie udało się wylistować celów: ", ["cause"]],
   "973e4a358c53313f": ["Nie udało się wylistować wyłączonych celów: ", ["cause"]],
+  "90dc1a10c5f91071": ["Nie udało się wylistować przypiętych celów: ", ["cause"]],
   "85597037a07d509b": ["Nie udało się zarejestrować połączenia: ", ["cause"]],
   "23deac1c3ab0c1ab": ["Nie udało się ustawić tras połączenia: ", ["cause"]],
   "a16c00b0b70123d2": ["Nie udało się usunąć połączenia: ", ["cause"]],
   "0aec0587f838a979": ["Nie udało się zmienić stanu włączenia połączenia: ", ["cause"]],
+  "a76c815f75905b7c": ["Nie udało się zmienić stanu przypięcia połączenia: ", ["cause"]],
   "a07cfe14a1b67ee4": ["Nie udało się wczytać powłoki: ", ["cause"]],
   "63ad088bf0d29f54": ["Nie udało się zapisać powłoki: ", ["cause"]],
   "dca14d90e7fef651": ["Nie udało się wczytać wątku: ", ["cause"]],
@@ -9759,6 +9776,10 @@
   "609cb65aa4b24ee9": "Nie udało się skopiować tekstu do schowka.",
   "a2e88c6000ce259f": "Clipboard API jest niedostępne podczas odczytu tekstu.",
   "29e03bbf849d87e3": "Nie udało się odczytać tekstu ze schowka.",
+  "2738331b829934c0": "Nie udało się przypiąć środowiska",
+  "97f8c83ea826b655": "Nie udało się odpiąć środowiska",
+  "fd9d8d170c75cbb5": "Przypinanie środowiska nie powiodło się.",
+  "4836930a469c8a9c": "Odpinanie środowiska nie powiodło się.",
   "d0615e8d78797816": ["Nie udało się utworzyć repozytorium ", ["label"]],
   "5c159f439485e134": [["error"], " Użyj opcji Opublikuj repozytorium w menu Git, aby ponowić."],
   "2b0b172fde910204": ["Opublikowano na ", ["label"]],
@@ -12866,6 +12887,46 @@
   "caaf2ca5395728f5": "Nie pokazuj tego ponownie",
   "fb4516dffeebe159": "Gotowe",
   "a4461ecfdea68985": "Żadne inne środowiska nie są jeszcze publikowane na Twoje konto. Opublikuj jedno z innego urządzenia, a pojawi się tutaj.",
+  "f86e7e678621647e": "Nie udało się dodać komputera",
+  "8b883c038d6b98a6": "Nie udało się odrzucić komputera",
+  "d87189f4efe88d9a": "Spróbuj ponownie za chwilę.",
+  "cd54512f1e4f9f95": "Komputery czekające na dołączenie",
+  "d0f0ffdbc8828415": [
+    "Zgłoszone: ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    ", T3 Code ",
+    {
+      "i": 3,
+      "v": "v"
+    }
+  ],
+  "e68641b96cc3941d": [
+    "Widziane z ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "b8993e80e33c44b6": [
+    "Żądanie ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "b8cdfff5c128f754": "Odrzuć",
+  "826346d0d6895dd7": "Dodaj komputer",
+  "60886391b6fa0380": "Klucz tego żądania się nie zgadza. Odrzuć je.",
+  "53d86c6c1d6bd54c": "Dodaj go tylko wtedy, gdy komputer pokazuje ten kod.",
+  "ed5a32eddd489a9d": "Oczekiwanie na połączenie komputera",
   "1a8f76b3aee18b3c": "Sprawdzanie bieżącej instalacji",
   "eff1b91c43c2b398": "Oczekiwanie na instalator",
   "5e9af86ca862bfd6": "Pobieranie klienta relay",
@@ -17800,6 +17861,8 @@
   "4014c9f0505a6337": "Informacje o ekspozycji sieciowej są niedostępne.",
   "49811d498a77ce28": "Główne środowisko",
   "7174ec78d27b54d4": "Więcej akcji dla tego komputera",
+  "70cf445fcddd0a13": "Odepnij",
+  "a0264063c718257f": "Przypnij",
   "32f50e2de26da758": "Wersja",
   "7bc4713b617218c1": "serwer",
   "a6fb12d3c1a0859c": "Ponów aktualizację",
@@ -17861,6 +17924,8 @@
   "2a0148ea9068a814": "Port HTTPS",
   "7f4f2ba57d3d1c76": "Podaj port z zakresu od 1 do 65535.",
   "82af9c66caf2f40c": "Punkt końcowy HTTPS",
+  "3f48a92617b7e6ce": "Przypięte",
+  "f505b62311ba6476": "Pozostałe środowiska",
   "7925ae502ce5cf55": "wartość",
   "ed9c8f4da4edf8e3": "Wartość wyboru",
   "05464c1206795a4e": "Etykieta wyboru",
@@ -19896,6 +19961,8 @@
   ],
   "356a351409aa54b5": ["Serwer ", ["label"]],
   "7c16da895b8f6c2a": "Zaktualizuj",
+  "36fe056f9e13d36f": ["Odepnij ", ["label"]],
+  "b71568956ab7ff02": ["Przypnij ", ["label"]],
   "b0c86b3130480d20": ["Wyłącz ", ["label"]],
   "84cc62623bcaa084": ["Włącz ", ["label"]],
   "9e36adf4dc5897ed": "Wyłącz",
@@ -23793,6 +23860,7 @@
   "84c900d1ae72adc6": "Zapisz",
   "5912d817be03247a": "Plik zmienił się na dysku podczas edycji. Zapisanie nadpisze tę zmianę.",
   "0b1e6f5608826387": "Wczytaj plik i porzuć moje zmiany",
+  "154d7888af5cbd4a": "Tylko do odczytu",
   "f47b4c06aeb77c1c": "Wczytywanie plików workflowów…",
   "16f7df687349b399": "Definicje",
   "0c165251a06f10f1": "Nowy plik",
@@ -24422,72 +24490,5 @@
   "8a7fde7c3ead39fc": "Przewodnik przeglądu gotowy",
   "6d7f7e9d1c304fbf": "Przewodnik przeglądu nie powiódł się",
   "3c0251c48f1b09b1": "Otwórz przewodnik",
-  "f105ebba00bd4f07": "Nie udało się rozpocząć przewodnika przeglądu",
-  "60b223a4ed49fb07": "Klucz tego komputera się zmienił. Odśwież i ponownie porównaj kod.",
-  "93cd1976850fed52": ["Relay odrzucił żądanie komputera (", ["reason"], ")."],
-  "2bd26446508bc312": "To żądanie komputera już nie istnieje.",
-  "c68e969fff89a16e": "To żądanie komputera zostało już obsłużone.",
-  "6fc38d4f0413a5d5": "Na ten adres czeka zbyt wiele komputerów.",
-  "ee5ae0984a30bebf": "Przekroczono czas wczytywania żądań komputerów.",
-  "d9496b9763a7f3b3": "Przekroczono czas dodawania komputera.",
-  "54466884913fc9fd": "Przekroczono czas odrzucania komputera.",
-  "3fee85a44fb6e14e": "Nie udało się wczytać żądań komputerów.",
-  "56aab9a5adf8bd92": "Nie udało się wczytać żądań komputerów:",
-  "64d07c90396d11ae": "Nie udało się dodać komputera.",
-  "d94081fe7365f85b": "Nie udało się dodać komputera:",
-  "a91876ba6f77c9da": "Nie udało się odrzucić komputera.",
-  "9d4f6d521e23b390": "Nie udało się odrzucić komputera:",
-  "92ec6fee3f2afee1": "Zaloguj się do T3 Connect, zanim dodasz lub odrzucisz komputer.",
-  "f86e7e678621647e": "Nie udało się dodać komputera",
-  "8b883c038d6b98a6": "Nie udało się odrzucić komputera",
-  "d87189f4efe88d9a": "Spróbuj ponownie za chwilę.",
-  "cd54512f1e4f9f95": "Komputery czekające na dołączenie",
-  "d0f0ffdbc8828415": [
-    "Zgłoszone: ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " ",
-    {
-      "i": 2,
-      "v": "v"
-    },
-    ", T3 Code ",
-    {
-      "i": 3,
-      "v": "v"
-    }
-  ],
-  "e68641b96cc3941d": [
-    "Widziane z ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "b8993e80e33c44b6": [
-    "Żądanie ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "b8cdfff5c128f754": "Odrzuć",
-  "826346d0d6895dd7": "Dodaj komputer",
-  "60886391b6fa0380": "Klucz tego żądania się nie zgadza. Odrzuć je.",
-  "53d86c6c1d6bd54c": "Dodaj go tylko wtedy, gdy komputer pokazuje ten kod.",
-  "ed5a32eddd489a9d": "Oczekiwanie na połączenie komputera",
-  "90dc1a10c5f91071": ["Nie udało się wylistować przypiętych celów: ", ["cause"]],
-  "a76c815f75905b7c": ["Nie udało się zmienić stanu przypięcia połączenia: ", ["cause"]],
-  "2738331b829934c0": "Nie udało się przypiąć środowiska",
-  "97f8c83ea826b655": "Nie udało się odpiąć środowiska",
-  "fd9d8d170c75cbb5": "Przypinanie środowiska nie powiodło się.",
-  "4836930a469c8a9c": "Odpinanie środowiska nie powiodło się.",
-  "70cf445fcddd0a13": "Odepnij",
-  "a0264063c718257f": "Przypnij",
-  "3f48a92617b7e6ce": "Przypięte",
-  "f505b62311ba6476": "Pozostałe środowiska",
-  "36fe056f9e13d36f": ["Odepnij ", ["label"]],
-  "b71568956ab7ff02": ["Przypnij ", ["label"]]
+  "f105ebba00bd4f07": "Nie udało się rozpocząć przewodnika przeglądu"
 }

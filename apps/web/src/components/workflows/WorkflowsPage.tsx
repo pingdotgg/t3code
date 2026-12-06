@@ -1,7 +1,7 @@
 import { EnvironmentId } from "@t3tools/contracts";
 import { Link, useLocation, useNavigate, useSearch } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
-import { ArrowLeftIcon, CopyIcon, FileCode2Icon } from "lucide-react";
+import { ArrowLeftIcon, ChevronRightIcon, CopyIcon, FileCode2Icon, FolderIcon } from "lucide-react";
 import { lazy, Suspense, useEffect, useState, type MouseEvent } from "react";
 import { createPortal } from "react-dom";
 
@@ -35,6 +35,7 @@ import {
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
 import { useWorkflowSidebarHost } from "../sidebar/workflowSidebarSlot";
 import { WorkflowsEmpty } from "./WorkflowsEmpty";
+import { groupWorkflowDefinitionFiles } from "./WorkflowDefinitionEditor.logic";
 import { WorkflowInbox } from "./WorkflowInbox";
 import type { WorkflowPaneState } from "./workflowPane.logic";
 
@@ -112,6 +113,16 @@ export function WorkflowsPage() {
   const sidebarHost = useWorkflowSidebarHost();
   const { isMobile, setOpenMobile } = useSidebarMobile();
   const [fileActions, setFileActions] = useState<HTMLElement | null>(null);
+  const [openDefinitionFolders, setOpenDefinitionFolders] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
+  const toggleDefinitionFolder = (folder: string) =>
+    setOpenDefinitionFolders((current) => {
+      const next = new Set(current);
+      if (next.has(folder)) next.delete(folder);
+      else next.add(folder);
+      return next;
+    });
   const definitions = useEnvironmentQuery(
     fileEnvironmentId === null || !editing
       ? null
@@ -317,6 +328,12 @@ export function WorkflowsPage() {
 
   if (editing || !workflowsMode) {
     const definitionFiles = definitions.data?.files ?? [];
+    const { topLevel: topLevelDefinitions, folders: definitionFolders } =
+      groupWorkflowDefinitionFiles(definitionFiles);
+    const activeFolder =
+      search.file !== undefined && search.file.includes("/")
+        ? search.file.slice(0, search.file.lastIndexOf("/"))
+        : null;
     const definitionDir = definitions.data?.directory ?? null;
     const definitionsSidebar = (
       <div className="flex min-h-0 flex-1 flex-col">
@@ -348,7 +365,7 @@ export function WorkflowsPage() {
               aria-label={gt`Workflow files`}
               className="flex flex-col gap-0.5 px-(--sidebar-content-inset) pt-0 pb-2"
             >
-              {definitionFiles.map((candidate) => {
+              {topLevelDefinitions.map((candidate) => {
                 const active = search.file === candidate.name;
                 return (
                   <li key={candidate.name}>
@@ -377,6 +394,65 @@ export function WorkflowsPage() {
                         />
                       ) : null}
                     </button>
+                  </li>
+                );
+              })}
+              {definitionFolders.map((group) => {
+                const expanded =
+                  openDefinitionFolders.has(group.folder) || activeFolder === group.folder;
+                return (
+                  <li key={`folder:${group.folder}`}>
+                    <button
+                      type="button"
+                      aria-expanded={expanded}
+                      onClick={() => toggleDefinitionFolder(group.folder)}
+                      className="flex w-full cursor-pointer items-center gap-1.5 rounded-md px-2 py-1.5 text-left text-xs text-sidebar-muted-foreground transition-colors hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                    >
+                      <ChevronRightIcon
+                        aria-hidden
+                        className={cn(
+                          "size-3 shrink-0 opacity-70 transition-transform",
+                          expanded && "rotate-90",
+                        )}
+                      />
+                      <FolderIcon aria-hidden className="size-3.5 shrink-0 opacity-70" />
+                      <span className="min-w-0 flex-1 truncate font-mono">
+                        {group.folder === "" ? "." : group.folder}
+                      </span>
+                      <span className="shrink-0 text-2xs opacity-60 tabular-nums">
+                        {group.files.length}
+                      </span>
+                    </button>
+                    {expanded ? (
+                      <ul className="mt-0.5 flex flex-col gap-0.5 pl-4">
+                        {group.files.map(({ file: sub, basename }) => {
+                          const active = search.file === sub.name;
+                          return (
+                            <li key={sub.name}>
+                              <button
+                                type="button"
+                                aria-current={active ? "page" : undefined}
+                                onClick={() => {
+                                  if (isMobile) setOpenMobile(false);
+                                  openDefinitions(sub.name, fileEnvironmentId ?? undefined);
+                                }}
+                                className={cn(
+                                  "flex w-full cursor-pointer items-center gap-2 rounded-md px-2.5 py-1 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                                  active
+                                    ? "bg-sidebar-row-active text-sidebar-foreground"
+                                    : "text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground",
+                                )}
+                              >
+                                <FileCode2Icon aria-hidden className="size-3 shrink-0 opacity-60" />
+                                <span className="min-w-0 flex-1 truncate font-mono text-xs">
+                                  {basename}
+                                </span>
+                              </button>
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    ) : null}
                   </li>
                 );
               })}

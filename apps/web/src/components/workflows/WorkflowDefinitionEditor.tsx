@@ -8,8 +8,8 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { useBlocker } from "@tanstack/react-router";
-import { T, useGT, Var } from "gt-react";
-import { CopyIcon, PlusIcon } from "lucide-react";
+import { T, useGT, Var, part as gtPart, plural } from "gt-react";
+import { ChevronRightIcon, CopyIcon, FileCode2Icon, FolderIcon, PlusIcon } from "lucide-react";
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { createPortal } from "react-dom";
 
@@ -17,7 +17,7 @@ import { requestConfirmDialog } from "../../confirmDialog";
 import { useTheme } from "../../hooks/useTheme";
 import { useDiffThemeName } from "../../lib/diffRendering";
 import { PREFERRED_HIGHLIGHTER } from "../../lib/syntaxHighlighting";
-import { isMacPlatform } from "../../lib/utils";
+import { cn, isMacPlatform } from "../../lib/utils";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -28,6 +28,7 @@ import { Input } from "../ui/input";
 import {
   type DiskChange,
   diskChange,
+  groupWorkflowDefinitionFiles,
   isSaveChord,
   staleAfterSave,
 } from "./WorkflowDefinitionEditor.logic";
@@ -348,6 +349,50 @@ function Surface({
   );
 }
 
+function ReadonlySurface({
+  path,
+  source,
+  revision,
+  actions,
+}: {
+  readonly path: string;
+  readonly source: string;
+  readonly revision: number;
+  readonly actions: HTMLElement | null;
+}) {
+  const { resolvedTheme } = useTheme();
+  const diffThemeName = useDiffThemeName(resolvedTheme);
+  const shown = fileOf(path, source, revision);
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      {actions === null
+        ? null
+        : createPortal(
+            <span className="text-xs text-muted-foreground">
+              <T context="workflow subfolder file preview status">Read-only</T>
+            </span>,
+            actions,
+          )}
+      <Virtualizer
+        className="min-h-0 flex-1 overflow-auto"
+        config={{ overscrollSize: 600, intersectionObserverMargin: 1200 }}
+      >
+        <File
+          file={shown}
+          options={{
+            disableFileHeader: true,
+            overflow: "scroll",
+            theme: diffThemeName,
+            preferredHighlighter: PREFERRED_HIGHLIGHTER,
+            themeType: resolvedTheme,
+          }}
+          className="min-h-full"
+        />
+      </Virtualizer>
+    </div>
+  );
+}
+
 const NEW_FILE = `const { workflow, step, agent, ask, stop } = T3;
 
 workflow(
@@ -388,6 +433,14 @@ export default function WorkflowDefinitionEditor({
   });
   const gt = useGT();
   const [naming, setNaming] = useState<string | null>(null);
+  const [openFolders, setOpenFolders] = useState<ReadonlySet<string>>(() => new Set());
+  const toggleFolder = (folder: string) =>
+    setOpenFolders((current) => {
+      const next = new Set(current);
+      if (next.has(folder)) next.delete(folder);
+      else next.add(folder);
+      return next;
+    });
   // What the last delete said, on the page it belongs to: the file, or the list once it is gone.
   const [refusal, setRefusal] = useState<{
     readonly at: string | null;
@@ -486,24 +539,89 @@ export default function WorkflowDefinitionEditor({
       <div className="flex min-h-0 flex-1 flex-col">
         {between}
         <DiffWorkerPoolProvider>
-          <Surface
-            key={file}
-            environmentId={environmentId}
-            name={file}
-            path={`${directory}/${file}`}
-            source={shown?.source ?? ""}
-            revision={revision}
-            onDisk={shown?.problems ?? []}
-            {...(shown === null ? { draft: NEW_FILE } : {})}
-            offline={away !== null}
-            onDelete={single || shown === null ? undefined : () => removeFile(file)}
-            onClose={() => onOpen(null)}
-            actions={actions}
-          />
+          {shown?.readonly === true ? (
+            <ReadonlySurface
+              key={file}
+              path={`${directory}/${file}`}
+              source={shown.source}
+              revision={revision}
+              actions={actions}
+            />
+          ) : (
+            <Surface
+              key={file}
+              environmentId={environmentId}
+              name={file}
+              path={`${directory}/${file}`}
+              source={shown?.source ?? ""}
+              revision={revision}
+              onDisk={shown?.problems ?? []}
+              {...(shown === null ? { draft: NEW_FILE } : {})}
+              offline={away !== null}
+              onDelete={single || shown === null ? undefined : () => removeFile(file)}
+              onClose={() => onOpen(null)}
+              actions={actions}
+            />
+          )}
         </DiffWorkerPoolProvider>
       </div>
     );
   }
+
+  const { topLevel, folders } = groupWorkflowDefinitionFiles(files);
+  const folderRow = (group: (typeof folders)[number]) => {
+    const expanded = openFolders.has(group.folder);
+    return (
+      <li key={`folder:${group.folder}`}>
+        <button
+          type="button"
+          aria-expanded={expanded}
+          className="flex w-full cursor-pointer items-center gap-2 rounded-md px-2 py-2 text-start text-sm hover:bg-accent/50 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+          onClick={() => toggleFolder(group.folder)}
+        >
+          <ChevronRightIcon
+            aria-hidden
+            className={cn(
+              "size-3.5 shrink-0 text-muted-foreground transition-transform",
+              expanded && "rotate-90",
+            )}
+          />
+          <FolderIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+          <span className="min-w-0 flex-1 truncate font-mono text-sm">
+            {group.folder === "" ? "." : `${group.folder}/`}
+          </span>
+          <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
+            {gt`${plural(
+              { count: group.files.length },
+              {
+                one: gtPart`${{ count: group.files.length }} file`,
+                other: gtPart`${{ count: group.files.length }} files`,
+              },
+            )}`}
+          </span>
+        </button>
+        {expanded ? (
+          <ul className="mb-2 space-y-0.5 pl-6">
+            {group.files.map(({ file: sub, basename }) => (
+              <li key={sub.name}>
+                <button
+                  type="button"
+                  className="flex w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-start hover:bg-accent/50 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                  onClick={() => open(sub.name)}
+                >
+                  <FileCode2Icon
+                    aria-hidden
+                    className="size-3.5 shrink-0 text-muted-foreground/70"
+                  />
+                  <span className="min-w-0 flex-1 truncate font-mono text-xs">{basename}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        ) : null}
+      </li>
+    );
+  };
 
   const formatWorkflowList = (tags: ReadonlyArray<string>) => {
     if (tags.length === 0) return gt`Defines no workflows`;
@@ -561,7 +679,7 @@ export default function WorkflowDefinitionEditor({
             </p>
           ) : (
             <ul className="-mx-2 divide-y divide-border/60">
-              {files.map((candidate) => (
+              {topLevel.map((candidate) => (
                 <li key={candidate.name}>
                   <button
                     type="button"
@@ -582,6 +700,7 @@ export default function WorkflowDefinitionEditor({
                   </button>
                 </li>
               ))}
+              {folders.map(folderRow)}
             </ul>
           )}
           <div className="flex items-center gap-1.5 pt-2 text-xs text-muted-foreground/75">

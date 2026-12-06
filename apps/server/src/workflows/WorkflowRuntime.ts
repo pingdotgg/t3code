@@ -53,6 +53,9 @@ const LIST_RETRY = "30 seconds";
 // A leading dot is how a file is kept out: a draft being checked, an editor's swap file.
 // One name in the folder, never a path: the name is also the key a save and a removal go by.
 const DEFINITION_FILE = /^[A-Za-z0-9_][\w.-]*\.(ts|mts|js|mjs)$/;
+const SUBFOLDER_MAX_DEPTH = 4;
+const SUBFOLDER_MAX_FILES = 100;
+const SUBFOLDER_MAX_BYTES = 256 * 1024;
 const NAMING =
   "Name the file with letters, digits, dashes, underscores and dots, ending in .ts: for example release.ts.";
 
@@ -841,12 +844,68 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
     return yield* taken(name);
   });
 
+  const listSupportingFiles = (root: string): ReadonlyArray<string> => {
+    let realRoot: string;
+    try {
+      realRoot = NodeFS.realpathSync(root);
+    } catch {
+      return [];
+    }
+    const found: Array<string> = [];
+    const withinRoot = (candidate: string): boolean => {
+      const rel = path.relative(realRoot, candidate);
+      return rel !== "" && !rel.startsWith("..") && !path.isAbsolute(rel);
+    };
+    const walk = (dir: string, prefix: string, depth: number) => {
+      if (depth > SUBFOLDER_MAX_DEPTH || found.length >= SUBFOLDER_MAX_FILES) return;
+      let dirents: Array<NodeFS.Dirent>;
+      try {
+        dirents = NodeFS.readdirSync(dir, { withFileTypes: true }).toSorted((left, right) =>
+          left.name.localeCompare(right.name),
+        );
+      } catch {
+        return;
+      }
+      for (const entry of dirents) {
+        if (found.length >= SUBFOLDER_MAX_FILES) break;
+        if (entry.name.startsWith(".") || entry.name === "node_modules") continue;
+        const full = path.join(dir, entry.name);
+        let realFull: string;
+        try {
+          realFull = NodeFS.realpathSync(full);
+        } catch {
+          continue;
+        }
+        if (!withinRoot(realFull)) continue;
+        let stat: NodeFS.Stats;
+        try {
+          stat = NodeFS.statSync(realFull);
+        } catch {
+          continue;
+        }
+        const rel = prefix === "" ? entry.name : `${prefix}/${entry.name}`;
+        if (stat.isDirectory()) {
+          walk(realFull, rel, depth + 1);
+        } else if (
+          depth > 0 &&
+          stat.isFile() &&
+          stat.size <= SUBFOLDER_MAX_BYTES &&
+          DEFINITION_FILE.test(entry.name)
+        ) {
+          found.push(rel);
+        }
+      }
+    };
+    walk(realRoot, "", 0);
+    return found;
+  };
+
   return Context.make(Workflows.Workflows, service).pipe(
     Context.add(
       WorkflowDefinitions,
       WorkflowDefinitions.of({
         read: Effect.gen(function* () {
-          const files = yield* Effect.forEach(
+          const topLevel = yield* Effect.forEach(
             yield* Effect.orElseSucceed(names, () => []),
             (name) =>
               fileSystem.readFileString(path.join(directory, name)).pipe(
@@ -870,10 +929,25 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
                 }),
               ),
           );
+          const supporting = single
+            ? []
+            : yield* Effect.forEach(listSupportingFiles(directory), (relPath) =>
+                fileSystem.readFileString(path.join(directory, relPath)).pipe(
+                  Effect.orElseSucceed(() => ""),
+                  Effect.map((source) => ({
+                    name: relPath,
+                    source,
+                    workflows: [] as Array<string>,
+                    problems: [] as Array<WorkflowDefinitionProblem>,
+                    readonly: true,
+                  })),
+                ),
+              );
+          const files = [...topLevel, ...supporting];
           const at = yield* SubscriptionRef.get(state);
           // A file held back after it was deleted has no entry of its own to say so.
           const gone = [...held]
-            .filter(([name]) => !files.some((file) => file.name === name))
+            .filter(([name]) => !topLevel.some((file) => file.name === name))
             .flatMap(([, problems]) => problems);
           return { directory, single, files, problems: [...misnamed, ...between, ...gone], ...at };
         }),

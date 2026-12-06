@@ -31,3 +31,37 @@ export const isSaveChord = (
   !event.shiftKey &&
   !event.altKey &&
   event.key.toLowerCase() === "s";
+
+export interface WorkflowDefinitionFolder<T> {
+  readonly folder: string;
+  readonly files: ReadonlyArray<{ readonly file: T; readonly basename: string }>;
+}
+
+/** Splits top-level workflow entry files from read-only subfolder modules grouped by folder path. */
+export function groupWorkflowDefinitionFiles<
+  T extends { readonly name: string; readonly readonly?: boolean | undefined },
+>(
+  files: ReadonlyArray<T>,
+): {
+  readonly topLevel: ReadonlyArray<T>;
+  readonly folders: ReadonlyArray<WorkflowDefinitionFolder<T>>;
+} {
+  const topLevel: Array<T> = [];
+  const folderMap = new Map<string, Array<{ readonly file: T; readonly basename: string }>>();
+  for (const file of files) {
+    const slash = file.name.lastIndexOf("/");
+    if (slash === -1 && file.readonly !== true) {
+      topLevel.push(file);
+      continue;
+    }
+    const folder = slash === -1 ? "" : file.name.slice(0, slash);
+    const basename = slash === -1 ? file.name : file.name.slice(slash + 1);
+    const bucket = folderMap.get(folder) ?? [];
+    bucket.push({ file, basename });
+    folderMap.set(folder, bucket);
+  }
+  const folders = [...folderMap.entries()]
+    .toSorted(([left], [right]) => left.localeCompare(right))
+    .map(([folder, grouped]) => ({ folder, files: grouped }));
+  return { topLevel, folders };
+}
