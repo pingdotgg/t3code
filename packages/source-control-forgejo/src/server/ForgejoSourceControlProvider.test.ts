@@ -1,5 +1,6 @@
 import { SourceControlProviderKind } from "@t3tools/contracts";
 import { assert, it } from "@effect/vitest";
+import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
@@ -1332,6 +1333,12 @@ it.effect("prefers fj for HTTP and ported SSH aliases on root servers", () => {
     assert.strictEqual(upstreamViewer.stdout, '{"login":"maria"}');
     assert.include(upstreamViewer.stderr, "x-total-count: 12\n");
     assert.strictEqual(requests.at(-1), "http://forgejo.local:3000/api/v1/user");
+    const explicitRepository = yield* cli.resolveRepository({
+      cwd: "/upstream-only",
+      repository: "http://forgejo.local:3000/maria/project",
+    });
+    assert.strictEqual(explicitRepository.baseUrl, "http://forgejo.local:3000");
+    assert.strictEqual(explicitRepository.repository, "maria/project");
     const upstreamRepository = yield* cli.resolveRepository({
       cwd: "/upstream-only",
       host: "forgejo.local:3000",
@@ -1413,6 +1420,53 @@ it.effect("prefers fj for HTTP and ported SSH aliases on root servers", () => {
     ),
   );
 });
+
+it.effect("uses fj's configured HTTP fallback only for its server and without a web remote", () =>
+  Effect.gen(function* () {
+    const cli = yield* ForgejoCli.make;
+    const listLogins = cli.listLogins!;
+    const urls = (remoteUrl?: string) =>
+      listLogins({ cwd: "/server", command: "fj", ...(remoteUrl ? { remoteUrl } : {}) }).pipe(
+        Effect.map((logins) => logins.map((login) => login.url)),
+      );
+    assert.deepStrictEqual(yield* urls(), [
+      "http://forgejo.local:3000",
+      "https://forgejo.local:4000",
+    ]);
+    assert.deepStrictEqual(yield* urls("https://forgejo.local:3000/maria/project.git"), [
+      "https://forgejo.local:3000",
+      "https://forgejo.local:4000",
+    ]);
+  }).pipe(
+    Effect.provide(
+      Layer.mergeAll(
+        ConfigProvider.layer(
+          ConfigProvider.fromEnv({ env: { FJ_FALLBACK_HOST: "http://forgejo.local:3000" } }),
+        ),
+        Layer.succeed(
+          FileSystem.FileSystem,
+          FileSystem.makeNoop({
+            exists: () => Effect.succeed(true),
+            readFileString: () =>
+              Effect.succeed(
+                encodeJson({
+                  hosts: {
+                    "forgejo.local:3000": { type: "Application", token: "test-token" },
+                    "forgejo.local:4000": { type: "Application", token: "other-token" },
+                  },
+                }),
+              ),
+          }),
+        ),
+        Layer.succeed(
+          HttpClient.HttpClient,
+          HttpClient.make(() => Effect.die("Unexpected API call")),
+        ),
+        TestSourceControlHost.layer({ process: {} }),
+      ),
+    ),
+  ),
+);
 
 it.effect("handles fj mutation statuses without retrying failures or reading absent bodies", () =>
   Effect.gen(function* () {
