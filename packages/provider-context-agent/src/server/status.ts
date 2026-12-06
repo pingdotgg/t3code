@@ -120,7 +120,7 @@ export type ContextAgentSessionModel = {
 
 const REQUEST_TIMEOUT = "30 seconds";
 
-const normalizeAppUrl = (appUrl: string): string => appUrl.trim().replace(/\/+$/, "");
+export const normalizeAppUrl = (appUrl: string): string => appUrl.trim().replace(/\/+$/, "");
 
 const fetchText = Effect.fn("contextAgent.fetchText")(function* (
   httpClient: HttpClient.HttpClient,
@@ -516,7 +516,7 @@ const snapshot = (
     slashCommands: CONTEXT_AGENT_SLASH_COMMANDS,
     probe,
   }),
-  supportsTextGeneration: false,
+  supportsTextGeneration: true,
 });
 
 export const buildInitialContextAgentSnapshot = (
