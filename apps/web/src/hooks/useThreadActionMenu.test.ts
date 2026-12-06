@@ -51,6 +51,7 @@ vi.mock("../state/session", () => ({
 vi.mock("../state/entities", () => ({
   readEnvironmentServerConfigLoaded: () => true,
   readEnvironmentSupportsAutoSettleOptOut: () => true,
+  readEnvironmentSupportsWorkflowPromotion: () => true,
   readThreadShell: () => ({
     id: "thread",
     environmentId: "secondary",
@@ -141,6 +142,8 @@ vi.mock("./useThreadActions", () => ({
         "unsnoozeThread",
         "pinThread",
         "confirmAndUnpinThread",
+        "setThreadAutoSettle",
+        "setThreadWorkflowListed",
         "archiveThread",
         "deleteThread",
       ].map((action) => [

@@ -13688,5 +13688,10 @@
     ]
   ],
   "172bd168010e1783": "Nenhum modelo de voz corresponde.",
-  "15cf1e5f6faf65ee": "Nenhuma voz corresponde."
+  "15cf1e5f6faf65ee": "Nenhuma voz corresponde.",
+  "08ebab2999917626": "Mostrar na barra lateral",
+  "1538da092812d9e6": "Ocultar da barra lateral",
+  "8724c4ad26743551": "Não foi possível atualizar a visibilidade na barra lateral",
+  "3e8940b190ab44fb": "O servidor deste ambiente ainda não permite mostrar threads de workflow na barra lateral. Atualize o servidor para usar este recurso.",
+  "f9403840f1109f6a": "Não foi possível alterar a visibilidade na barra lateral."
 }

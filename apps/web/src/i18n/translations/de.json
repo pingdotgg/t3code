@@ -23100,5 +23100,9 @@
   "15cf1e5f6faf65ee": "Keine Stimme passt.",
   "466fedece1f482ae": "Modell",
   "b04d07a7e53f477b": "Das OpenRouter-Modell, das dein Diktat transkribiert.",
-  "e7099a2abf7a2773": "tts text to speech sprachausgabe vorlesen sprechen stimme wiedergabe Grok OpenRouter ElevenLabs"
+  "e7099a2abf7a2773": "tts text to speech sprachausgabe vorlesen sprechen stimme wiedergabe Grok OpenRouter ElevenLabs",
+  "08ebab2999917626": "In Seitenleiste anzeigen",
+  "1538da092812d9e6": "Aus Seitenleiste ausblenden",
+  "a45012d286d9f755": "Sichtbarkeit in der Seitenleiste konnte nicht aktualisiert werden",
+  "3e8940b190ab44fb": "Der Server dieser Umgebung unterstützt das Anzeigen von Workflow-Threads in der Seitenleiste noch nicht. Aktualisiere den Server, um es zu nutzen."
 }

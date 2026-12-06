@@ -113,6 +113,7 @@ export function WorkflowStepSheet({ route }: StaticScreenProps<WorkflowStepParam
             </Text>
           ) : (
             <BeatCard
+              environmentId={environmentId}
               beat={beat}
               sessionId={sessionId}
               onOpenThread={beat.thread === null ? null : threadOpener(beat.thread)}

@@ -250,6 +250,18 @@ export const isListedThreadLineage = (lineage: OrchestrationV2AppThreadLineage):
   lineage.sideChat !== true &&
   lineage.workflowStep !== true;
 
+/**
+ * Whether a thread was created by a workflow run and can switch between living only inside its run
+ * (`workflowStep: true`) and appearing in top-level sidebar thread lists.
+ */
+export const isWorkflowOriginThread = (thread: {
+  readonly workflowRun?: OrchestrationV2WorkflowOrigin | null | undefined;
+  readonly lineage: OrchestrationV2AppThreadLineage;
+}): boolean =>
+  thread.workflowRun != null &&
+  thread.lineage.relationshipToParent !== "subagent" &&
+  thread.lineage.sideChat !== true;
+
 export const OrchestrationV2ContextTransferType = Schema.Literals([
   "fork",
   "provider_handoff",
@@ -3748,6 +3760,13 @@ export const OrchestrationV2Command = Schema.Union([
     commandId: CommandId,
     threadId: ThreadId,
     enabled: Schema.Boolean,
+  }),
+  Schema.Struct({
+    /** Show a workflow-created thread in top-level sidebar lists, or hide it back inside its run. */
+    type: Schema.Literal("thread.workflow-listed.set"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    listed: Schema.Boolean,
   }),
   Schema.Struct({
     type: Schema.Literal("thread.pin"),

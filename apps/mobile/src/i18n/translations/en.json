@@ -13485,5 +13485,10 @@
     ]
   ],
   "172bd168010e1783": "No speech model matches.",
-  "15cf1e5f6faf65ee": "No voice matches."
+  "15cf1e5f6faf65ee": "No voice matches.",
+  "08ebab2999917626": "Show in sidebar",
+  "1538da092812d9e6": "Hide from sidebar",
+  "8724c4ad26743551": "Could not update sidebar visibility",
+  "3e8940b190ab44fb": "This environment's server does not support showing workflow threads in the sidebar yet. Update the server to use it.",
+  "f9403840f1109f6a": "The sidebar visibility could not be changed."
 }

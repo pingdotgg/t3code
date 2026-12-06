@@ -7,6 +7,7 @@ import type {
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Option from "effect/Option";
 import { Atom } from "effect/reactivity";
 
 import type { AtomCommand } from "./runtime.ts";
@@ -16,9 +17,23 @@ import {
   shellCommandHistoryInvalidated,
 } from "./shell.ts";
 
+export type OptimisticThreadShellUpdate = (
+  thread: OrchestrationV2ThreadShell,
+) => OrchestrationV2ThreadShell;
+
+const NO_PENDING_UPDATES: ReadonlyArray<OptimisticThreadShellUpdate> = Object.freeze([]);
+
+export function applyOptimisticThreadUpdates(
+  thread: OrchestrationV2ThreadShell | null,
+  updates: ReadonlyArray<OptimisticThreadShellUpdate>,
+): OrchestrationV2ThreadShell | null {
+  if (thread === null || updates.length === 0) return thread;
+  return updates.reduce((current, apply) => apply(current), thread);
+}
+
 interface PendingThreadUpdate {
   readonly threadId: ThreadId;
-  readonly apply: (thread: OrchestrationV2ThreadShell) => OrchestrationV2ThreadShell;
+  apply: OptimisticThreadShellUpdate;
   sequence?: number;
 }
 
@@ -65,6 +80,33 @@ export function createOptimisticThreadLifecycle(
         new Set(get(pendingAtom(environmentId)).map((update) => update.threadId)),
     ),
   );
+  const pendingThreadUpdatesAtom = Atom.family((key: string) => {
+    const [environmentId, threadId] = JSON.parse(key) as [EnvironmentId, ThreadId];
+    return Atom.make((get): ReadonlyArray<OptimisticThreadShellUpdate> => {
+      const pending = get(pendingAtom(environmentId));
+      if (pending.length === 0) return NO_PENDING_UPDATES;
+      const snapshotSequence =
+        get(sourceSnapshotAtom(environmentId))?.snapshotSequence ?? -Infinity;
+      const next = pending.flatMap((update) =>
+        update.threadId === threadId &&
+        (update.sequence === undefined || update.sequence > snapshotSequence)
+          ? [update.apply]
+          : [],
+      );
+      if (next.length === 0) return NO_PENDING_UPDATES;
+      const previous = Option.getOrUndefined(
+        get.self<ReadonlyArray<OptimisticThreadShellUpdate>>(),
+      );
+      if (
+        previous !== undefined &&
+        next.length === previous.length &&
+        next.every((apply, index) => apply === previous[index])
+      ) {
+        return previous;
+      }
+      return next;
+    });
+  });
 
   function wrap<Input extends { readonly threadId: ThreadId }, E>(
     command: AtomCommand<
@@ -92,9 +134,13 @@ export function createOptimisticThreadLifecycle(
           const source = sourceSnapshotAtom(target.environmentId);
           const history = commandHistoryAtom(target.environmentId);
           let latestSequence = registry.get(source)?.snapshotSequence ?? -Infinity;
+          const makeApply =
+            (accepted: boolean): OptimisticThreadShellUpdate =>
+            (thread) =>
+              apply(thread, target.input, now, accepted);
           const update: PendingThreadUpdate = {
             threadId: target.input.threadId,
-            apply: (thread) => apply(thread, target.input, now, update.sequence !== undefined),
+            apply: makeApply(false),
           };
           const remove = () =>
             registry.update(pending, (current) => current.filter((item) => item !== update));
@@ -102,6 +148,7 @@ export function createOptimisticThreadLifecycle(
           // or the shell rewinds (a restored backup) past the event log the reply refers to.
           const confirm = ({ value: { sequence }, dispatched }: ShellCommandReceipt) => {
             update.sequence = sequence;
+            update.apply = makeApply(true);
             registry.update(pending, (current) => [...current]);
             const reconcile = () => {
               const snapshot = registry.get(source);
@@ -134,5 +181,11 @@ export function createOptimisticThreadLifecycle(
     };
   }
 
-  return { snapshotAtom, pendingThreadIdsAtom, wrap };
+  return {
+    snapshotAtom,
+    pendingThreadIdsAtom,
+    pendingThreadUpdatesAtom: (environmentId: EnvironmentId, threadId: ThreadId) =>
+      pendingThreadUpdatesAtom(JSON.stringify([environmentId, threadId])),
+    wrap,
+  };
 }

@@ -38,6 +38,7 @@ import {
   type WorkRowCopyCoordinator,
   threadFeedRunIsUnsettled,
 } from "@t3tools/client-runtime/work-log/thread-feed";
+import { canToggleWorkflowThreadSidebar } from "@t3tools/client-runtime/workflows";
 import {
   AuthOrchestrationOperateScope,
   isProviderNativeSubagentThread,
@@ -122,6 +123,7 @@ import { ChildThreadApprovals } from "./ChildThreadApprovals.tsx";
 import { Composer, insertComposerCitation } from "./Composer.tsx";
 import { useThreadContentInsets, useTimelineEmbedWidth } from "./embedWidth.ts";
 import { GitOverviewScreen } from "./git/GitOverviewScreen.tsx";
+import { setThreadWorkflowListed } from "../home/threadListActions.ts";
 import { useThreadGitMenu } from "./git/useThreadGitMenu.ts";
 import { LinkedThreadScreen } from "./LinkedThreadScreen.tsx";
 import { ProviderSubagentBar } from "./ProviderSubagentBar.tsx";
@@ -333,6 +335,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   const items = useAtomValue(environmentThreadDetails.timelineVisibleTurnItemsAtom(threadRef));
   const thread = useAtomValue(environmentThreadDetails.quietThreadAtom(threadRef));
   const shell = useAtomValue(environmentThreadShells.threadShellAtom(threadRef));
+  const serverConfig = useAtomValue(serverEnvironment.configValueAtom(environmentId));
   const providers = useAtomValue(serverEnvironment.providersValueAtom(environmentId)) ?? [];
   const {
     hasMoreHistory,
@@ -612,6 +615,8 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     shell.handoff?.state !== "departed" &&
     shell.handoff?.state !== "departing";
 
+  const workflowSidebarThread = shell ?? projection?.thread ?? null;
+
   // apps/mobile reaches these from its command palette and the thread row; Nitro has no palette.
   const threadMenuItems = [
     ...(hasDevin && editorCwd !== null
@@ -636,6 +641,24 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
               msg`${plural({ count: linkedPullRequests }, { other: part`${{ count: linkedPullRequests }} linked` })}`,
             ),
             onPress: () => navigation.push("ThreadPullRequests", threadRef),
+          },
+        ]
+      : []),
+    ...(canOperate &&
+    canToggleWorkflowThreadSidebar(workflowSidebarThread, serverConfig?.environment.capabilities)
+      ? [
+          {
+            id: "thread-workflow-sidebar",
+            title:
+              workflowSidebarThread.lineage.workflowStep === true
+                ? m(msg("Show in sidebar"))
+                : m(msg("Hide from sidebar")),
+            icon: "sidebar.left",
+            onPress: () =>
+              void setThreadWorkflowListed(
+                { environmentId, id: workflowSidebarThread.id },
+                workflowSidebarThread.lineage.workflowStep === true,
+              ),
           },
         ]
       : []),

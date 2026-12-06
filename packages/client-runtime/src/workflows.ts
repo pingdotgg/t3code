@@ -1,7 +1,10 @@
 import { mFallback, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 import {
+  isWorkflowOriginThread,
   type IssueRef,
+  type OrchestrationV2AppThreadLineage,
+  type OrchestrationV2WorkflowOrigin,
   type PullRequestRef,
   WorkflowIssueAddress,
   WorkflowPullRequestAddress,
@@ -1109,4 +1112,29 @@ export function workflowOneLine(text: string): string {
     .replace(/\0(\d+)\0/g, (match, index: string) => code[Number(index)] ?? match);
   const end = plain.search(/[.!?](\s|$)/);
   return end === -1 ? plain : plain.slice(0, end + 1);
+}
+
+type WorkflowSidebarToggleThread = {
+  readonly archivedAt: unknown;
+  readonly workflowRun?: OrchestrationV2WorkflowOrigin | null | undefined;
+  readonly lineage: OrchestrationV2AppThreadLineage;
+};
+
+/** Whether an unarchived workflow-created thread can be promoted to or hidden from the sidebar. */
+export function canToggleWorkflowThreadSidebar<T extends WorkflowSidebarToggleThread>(
+  thread: T | null | undefined,
+  supported:
+    | boolean
+    | { readonly threadWorkflowPromotion?: boolean | undefined }
+    | null
+    | undefined,
+): thread is T {
+  const promotionSupported =
+    typeof supported === "boolean" ? supported : supported?.threadWorkflowPromotion === true;
+  return (
+    promotionSupported &&
+    thread != null &&
+    thread.archivedAt === null &&
+    isWorkflowOriginThread(thread)
+  );
 }

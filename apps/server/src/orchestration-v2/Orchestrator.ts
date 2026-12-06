@@ -32,6 +32,7 @@ import {
   isDeliveredProviderTurn,
   isOrchestrationV2WorkActive,
   isProviderNativeSubagentThread,
+  isWorkflowOriginThread,
   MessageId,
   type NodeId,
   type ModelSelection,
@@ -713,6 +714,7 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
     case "thread.snooze":
     case "thread.unsnooze":
     case "thread.auto-settle.set":
+    case "thread.workflow-listed.set":
     case "thread.pin":
     case "thread.unpin":
     case "thread.pin.reorder":
@@ -4714,6 +4716,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           | "thread.snooze"
           | "thread.unsnooze"
           | "thread.auto-settle.set"
+          | "thread.workflow-listed.set"
           | "thread.pin"
           | "thread.unpin"
           | "thread.pin.reorder"
@@ -4879,6 +4882,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         command.type === "thread.snooze" ||
         command.type === "thread.unsnooze" ||
         command.type === "thread.auto-settle.set" ||
+        command.type === "thread.workflow-listed.set" ||
         command.type === "thread.pin" ||
         command.type === "thread.unpin" ||
         command.type === "thread.pin.reorder" ||
@@ -4909,6 +4913,21 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         commandType: command.type,
         cause: `Thread ${command.threadId} is not active and cannot be reordered.`,
       });
+    }
+    if (command.type === "thread.workflow-listed.set") {
+      if (!isWorkflowOriginThread(thread)) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: `Thread ${command.threadId} was not created by a workflow run.`,
+        });
+      }
+      const alreadyListed = thread.lineage.workflowStep !== true;
+      const wakesOrUnsettles =
+        command.listed && (thread.settledOverride === "settled" || thread.snoozedUntil != null);
+      if (alreadyListed === command.listed && !wakesOrUnsettles) {
+        return;
+      }
     }
     if (command.type === "thread.pull-request.sync") {
       const project = yield* projects.get(command.projectId).pipe(mapDispatchError(command));
@@ -5470,6 +5489,37 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             ...thread,
             autoSettleDisabledAt: command.enabled ? null : (thread.autoSettleDisabledAt ?? now),
             updatedAt: unchanged ? thread.updatedAt : now,
+          };
+        }
+        case "thread.workflow-listed.set": {
+          if (command.listed) {
+            const { workflowStep: _workflowStep, ...lineage } = thread.lineage;
+            // Advance `unsettledAt` on every promotion so hide/show round trips move a triage
+            // timestamp that outbox `seenState` already tracks across old and new clients.
+            const promotedAt =
+              thread.unsettledAt != null &&
+              DateTime.toEpochMillis(now) <= DateTime.toEpochMillis(thread.unsettledAt)
+                ? DateTime.add(thread.unsettledAt, { milliseconds: 1 })
+                : now;
+            return {
+              ...thread,
+              lineage,
+              settledOverride:
+                thread.settledOverride === "settled" ? "active" : thread.settledOverride,
+              settledAt: thread.settledOverride === "settled" ? null : thread.settledAt,
+              unsettledAt: promotedAt,
+              snoozedUntil: null,
+              snoozedAt: null,
+              lastSnoozeWakeAt: thread.snoozedUntil == null ? thread.lastSnoozeWakeAt : now,
+              updatedAt: now,
+            };
+          }
+          return {
+            ...thread,
+            lineage: { ...thread.lineage, workflowStep: true },
+            pinnedAt: null,
+            pinOrderKey: null,
+            updatedAt: now,
           };
         }
         case "thread.pin": {
@@ -6061,6 +6111,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           return "thread.marked-unread" as const;
         case "thread.workspace.move":
         case "thread.metadata.update":
+        case "thread.workflow-listed.set":
         case "thread.title.regeneration.complete":
           return "thread.metadata-updated" as const;
         case "thread.pull-request.link":
@@ -17317,6 +17368,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       case "thread.snooze":
       case "thread.unsnooze":
       case "thread.auto-settle.set":
+      case "thread.workflow-listed.set":
       case "thread.pin":
       case "thread.unpin":
       case "thread.pin.reorder":
@@ -17799,6 +17851,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           command.type === "subagent.stop" ||
           // Closing a share again, or after it ended, is not an error.
           command.type === "thread.guest-share.close" ||
+          // Toggling sidebar visibility to the state a workflow thread already has is a no-op.
+          command.type === "thread.workflow-listed.set" ||
           (command.type === "thread.delete" && command.onlyIfUnused === true),
         (_planned) =>
           new OrchestratorDispatchError({

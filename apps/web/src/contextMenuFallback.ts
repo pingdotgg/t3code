@@ -87,6 +87,15 @@ const ICON_PATHS: Record<string, ReadonlyArray<{ tag: string; attrs: Record<stri
     { tag: "path", attrs: { d: "M12 8v6" } },
     { tag: "path", attrs: { d: "M9 11h6" } },
   ],
+  "panel-left": [
+    { tag: "rect", attrs: { width: "18", height: "18", x: "3", y: "3", rx: "2" } },
+    { tag: "path", attrs: { d: "M9 3v18" } },
+  ],
+  "panel-left-close": [
+    { tag: "rect", attrs: { width: "18", height: "18", x: "3", y: "3", rx: "2" } },
+    { tag: "path", attrs: { d: "M9 3v18" } },
+    { tag: "path", attrs: { d: "m16 15-3-3 3-3" } },
+  ],
   pin: [
     { tag: "path", attrs: { d: "M12 17v5" } },
     {

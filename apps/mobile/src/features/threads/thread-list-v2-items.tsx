@@ -28,7 +28,8 @@ import {
   resolveThreadWorkingStartedAt,
   workingDurationShownMs,
 } from "@t3tools/client-runtime/state/models";
-import { type EnvironmentId, type EnvironmentMachineKind } from "@t3tools/contracts";
+import type { EnvironmentId, EnvironmentMachineKind } from "@t3tools/contracts";
+import { canToggleWorkflowThreadSidebar } from "@t3tools/client-runtime/workflows";
 import { toServerClock } from "@t3tools/client-runtime/clock";
 import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
 import { canSnooze, type SnoozePreset } from "@t3tools/client-runtime/state/thread-settled";
@@ -1106,11 +1107,13 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   readonly onPinThread: (thread: EnvironmentThreadShell) => void;
   readonly onUnpinThread: (thread: EnvironmentThreadShell) => void;
   readonly onSetThreadAutoSettle: (thread: EnvironmentThreadShell, enabled: boolean) => void;
+  readonly onSetThreadWorkflowListed?: (thread: EnvironmentThreadShell, listed: boolean) => void;
   readonly settlementSupported: boolean;
   readonly snoozeSupported: boolean;
   readonly snoozePresets: ReadonlyArray<SnoozePresetSetting> | undefined;
   readonly pinningSupported: boolean;
   readonly autoSettleOptOutSupported: boolean;
+  readonly workflowPromotionSupported?: boolean;
   readonly titleRegenerationSupported: boolean;
   readonly canOperateThread: boolean;
   readonly triageOnly: boolean;
@@ -1154,6 +1157,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     onPinThread,
     onUnpinThread,
     onSetThreadAutoSettle,
+    onSetThreadWorkflowListed,
     onMoveThread,
   } = props;
   const snoozedRow = props.snoozed === true;
@@ -1443,6 +1447,9 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     [gt, props.autoSettleOptOutSupported, thread.autoSettleDisabledAt],
   );
   const canTurnIntoProject = canTurnThreadIntoProject(thread);
+  const canToggleWorkflowSidebar =
+    onSetThreadWorkflowListed !== undefined &&
+    canToggleWorkflowThreadSidebar(thread, props.workflowPromotionSupported);
   const titleMenuItems = useMemo<MenuAction[]>(
     () => [
       {
@@ -1460,6 +1467,19 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
       ...(thread.latestRun?.completedAt != null && threadCanArchive(thread.runtime)
         ? [{ id: "mark-unread", title: gt`Mark unread`, image: "envelope.badge" }]
         : []),
+      ...(canToggleWorkflowSidebar
+        ? [
+            {
+              id:
+                thread.lineage.workflowStep === true
+                  ? "promote-workflow-thread"
+                  : "hide-workflow-thread",
+              title:
+                thread.lineage.workflowStep === true ? gt`Show in sidebar` : gt`Hide from sidebar`,
+              image: "sidebar.left",
+            } satisfies MenuAction,
+          ]
+        : []),
       ...(canTurnIntoProject
         ? [
             {
@@ -1472,11 +1492,13 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
         : []),
     ],
     [
+      canToggleWorkflowSidebar,
       canTurnIntoProject,
       gt,
       m,
       props.titleRegenerationSupported,
       thread.latestRun,
+      thread.lineage.workflowStep,
       thread.runtime,
       isRegeneratingTitle,
     ],
@@ -1628,6 +1650,9 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
       if (nativeEvent.event === "unpin") handleUnpin();
       if (nativeEvent.event === "auto-settle:enabled") handleSetAutoSettle(true);
       if (nativeEvent.event === "auto-settle:disabled") handleSetAutoSettle(false);
+      if (nativeEvent.event === "promote-workflow-thread")
+        onSetThreadWorkflowListed?.(thread, true);
+      if (nativeEvent.event === "hide-workflow-thread") onSetThreadWorkflowListed?.(thread, false);
       if (nativeEvent.event === "arrange") appAtomRegistry.set(threadArrangementOpenAtom, true);
       if (nativeEvent.event === "move-up") handleMoveUp();
       if (nativeEvent.event === "move-down") handleMoveDown();
@@ -1710,6 +1735,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
       handleSettle,
       handleSnooze,
       handleSetAutoSettle,
+      onSetThreadWorkflowListed,
       handleUnpin,
       handleUnsettle,
       handleUnsnooze,

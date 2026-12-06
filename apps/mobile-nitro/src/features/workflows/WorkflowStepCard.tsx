@@ -7,10 +7,15 @@ import {
   squashAtomCommandFailure,
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
+import {
+  applyOptimisticThreadUpdates,
+  type OptimisticThreadShellUpdate,
+} from "@t3tools/client-runtime/state/threads";
 import { relativeTime } from "@t3tools/client-runtime/state/thread-list";
 import {
   buildWorkflowFeed,
   buildWorkflowTimeline,
+  canToggleWorkflowThreadSidebar,
   workflowRunChildren,
   isOwnWorkflowAnswer,
   workflowAgentSummary,
@@ -22,8 +27,10 @@ import {
   type WorkflowRunTone,
 } from "@t3tools/client-runtime/workflows";
 import {
+  AuthOrchestrationOperateScope,
   EnvironmentId,
   ThreadId,
+  type OrchestrationV2ThreadShell,
   type ScopedThreadRef,
   type WorkflowRunDetail,
 } from "@t3tools/contracts";
@@ -31,13 +38,16 @@ import { themeColorWithAlpha } from "@t3tools/shared/mobileTheme";
 import * as Cause from "effect/Cause";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { Text, View } from "nitro-ui-renderer";
 
 import { type MessageResolver, useMessages } from "../../i18n/messages.ts";
+import { appAtomRegistry } from "../../state/registry.ts";
 import { environmentPresentations } from "../../state/environments.ts";
 import { peerLinkEnvironment } from "../../state/peerLinks.ts";
-import { environmentSession } from "../../state/server.ts";
+import { environmentSession, serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
+import { environmentThreadShells, threadEnvironment, threadFamilies } from "../../state/threads.ts";
+import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { Button } from "../../ui/Button.tsx";
 import { type Theme, useTheme } from "../../ui/theme.ts";
 import { showAlert } from "../../ui/uikit.ts";
@@ -217,8 +227,80 @@ export function useWorkflowThreadTarget(environmentId: EnvironmentId) {
   };
 }
 
+const NO_SHELL = Atom.make(null);
+const NO_FAMILY_THREAD = Atom.make<OrchestrationV2ThreadShell | null>(null);
+const NO_PENDING_THREAD_UPDATES = Atom.make<ReadonlyArray<OptimisticThreadShellUpdate>>([]);
+
+function WorkflowStepSidebarButton(props: {
+  readonly environmentId: EnvironmentId;
+  readonly thread: NonNullable<WorkflowBeat["thread"]>;
+}) {
+  const m = useMessages();
+  const [pending, setPending] = useState(false);
+  const presentations = useAtomValue(environmentPresentations.presentationsAtom);
+  const ref = scopeThreadRef(
+    props.thread.environmentId === null
+      ? props.environmentId
+      : EnvironmentId.make(props.thread.environmentId),
+    ThreadId.make(props.thread.threadId),
+  );
+  const connected = presentations.get(ref.environmentId)?.connection.phase === "connected";
+  const serverConfig = useAtomValue(serverEnvironment.configValueAtom(ref.environmentId));
+  const supportsPromotion = serverConfig?.environment.capabilities.threadWorkflowPromotion === true;
+  const shell = useAtomValue(connected ? environmentThreadShells.threadShellAtom(ref) : NO_SHELL);
+  // The shell can omit older settled threads; their family read still carries the row.
+  const rawFamilyThread = useAtomValue(
+    connected && supportsPromotion && shell === null
+      ? threadFamilies.familyThreadAtom(ref.environmentId, ref.threadId)
+      : NO_FAMILY_THREAD,
+  );
+  const pendingUpdates = useAtomValue(
+    rawFamilyThread !== null
+      ? threadEnvironment.pendingThreadUpdatesAtom(ref.environmentId, ref.threadId)
+      : NO_PENDING_THREAD_UPDATES,
+  );
+  const thread = shell ?? applyOptimisticThreadUpdates(rawFamilyThread, pendingUpdates);
+  const canOperate = useEnvironmentScope(ref.environmentId, AuthOrchestrationOperateScope);
+
+  if (
+    !connected ||
+    !canToggleWorkflowThreadSidebar(thread, serverConfig?.environment.capabilities)
+  ) {
+    return null;
+  }
+
+  const listed = thread.lineage.workflowStep !== true;
+  const toggle = async () => {
+    if (pending || !canOperate) return;
+    const fromFamily = shell === null;
+    setPending(true);
+    const result = await runAtomCommand(
+      appAtomRegistry,
+      threadEnvironment.setWorkflowListed,
+      { environmentId: ref.environmentId, input: { threadId: ref.threadId, listed: !listed } },
+      { reportFailure: false },
+    );
+    if (result._tag === "Success" && fromFamily) {
+      threadFamilies.refresh(appAtomRegistry, ref.environmentId, ref.threadId);
+    }
+    setPending(false);
+    reportFailure(m(msg("Could not update sidebar visibility")), result);
+  };
+
+  return (
+    <Button
+      compact
+      tone="secondary"
+      disabled={!canOperate || pending}
+      label={listed ? m(msg("Hide from sidebar")) : m(msg("Show in sidebar"))}
+      onPress={() => void toggle()}
+    />
+  );
+}
+
 /** apps/mobile's BeatCard: all of one step, as its sheet shows it. */
 export function BeatCard(props: {
+  readonly environmentId: EnvironmentId;
   readonly beat: WorkflowBeat;
   readonly sessionId: string | null;
   /** Null where this device cannot open the step's thread. */
@@ -288,7 +370,7 @@ export function BeatCard(props: {
       ) : null}
       {answer === null ? <Facts facts={summary.facts} /> : null}
       {opener === null && child === null ? null : (
-        <View layout={{ flexDirection: "row", gap: 8, paddingTop: 4 }}>
+        <View layout={{ flexDirection: "row", flexWrap: "wrap", gap: 8, paddingTop: 4 }}>
           {opener === null ? null : (
             <Button
               compact
@@ -298,6 +380,13 @@ export function BeatCard(props: {
                   : m(msg({ context: "button, opens the agent's conversation" })`Transcript`)
               }
               onPress={opener}
+            />
+          )}
+          {opener === null || beat.thread === null ? null : (
+            <WorkflowStepSidebarButton
+              key={`${beat.thread.environmentId ?? props.environmentId}:${beat.thread.threadId}`}
+              environmentId={props.environmentId}
+              thread={beat.thread}
             />
           )}
           {child === null ? null : (

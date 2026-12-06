@@ -11,7 +11,14 @@ import {
   type OrchestrationV2ThreadShell,
 } from "@t3tools/contracts";
 
-import { createOptimisticThreadLifecycle } from "./threadLifecycle.ts";
+import {
+  applyOptimisticThreadUpdates,
+  createOptimisticThreadLifecycle,
+  type OptimisticThreadShellUpdate,
+} from "./threadLifecycle.ts";
+export { applyOptimisticThreadUpdates, type OptimisticThreadShellUpdate };
+import { scopedThreadKey } from "../environment/scoped.ts";
+import * as ThreadUndo from "./threadUndo.ts";
 import {
   type EnvironmentShellState,
   type EnvironmentShellStatus,
@@ -59,6 +66,7 @@ import {
   reorderPinnedThread,
   reorderActiveThread,
   setThreadAutoSettle,
+  setThreadWorkflowListed,
   settleThread,
   snoozeThread,
   startThreadTurn,
@@ -353,6 +361,19 @@ export function createThreadEnvironmentAtoms<R, E>(
       scheduler,
       concurrency,
     }),
+    setWorkflowListed: createEnvironmentCommand(runtime, {
+      label: "environment-data:commands:thread:set-workflow-listed",
+      execute: (input: Parameters<typeof setThreadWorkflowListed>[0], registry, environmentId) => {
+        const key = scopedThreadKey({ environmentId, threadId: input.threadId });
+        ThreadUndo.cancelRunning(key, input.listed ? ["snooze"] : undefined);
+        for (const kind of input.listed ? ["settle", "snooze"] : ["pin", "settle", "snooze"]) {
+          ThreadUndo.invalidate(kind, key);
+        }
+        return withShellReceipt(setThreadWorkflowListed)(input, registry, environmentId);
+      },
+      scheduler,
+      concurrency,
+    }),
     reorderActive: createEnvironmentCommand(runtime, {
       label: "environment-data:commands:thread:reorder-active",
       execute: withShellReceipt(reorderActiveThread),
@@ -583,6 +604,7 @@ export function createThreadEnvironmentAtoms<R, E>(
     unsnooze: rowAction(sent.unsnooze),
     pin: rowAction(sent.pin),
     unpin: rowAction(sent.unpin),
+    setWorkflowListed: rowAction(sent.setWorkflowListed),
   };
   const triage = createThreadTriageOutbox({
     runtime,
@@ -652,6 +674,7 @@ export function createThreadEnvironmentAtoms<R, E>(
     mcpSignedInAtom,
     snapshotAtom: optimistic.snapshotAtom,
     pendingThreadIdsAtom: optimistic.pendingThreadIdsAtom,
+    pendingThreadUpdatesAtom: optimistic.pendingThreadUpdatesAtom,
     pendingSyncAtom: triage.pendingSyncAtom,
     // Queued inside the optimistic update, so it stays shown until the queued entry replaces it.
     settle: optimistic.wrap(
@@ -693,6 +716,46 @@ export function createThreadEnvironmentAtoms<R, E>(
       ...thread,
       autoSettleDisabledAt: input.enabled ? null : (thread.autoSettleDisabledAt ?? now),
     })),
+    setWorkflowListed: triage.cancelQueued(
+      optimistic.wrap(commands.setWorkflowListed, (thread, input, now) => {
+        if (input.listed) {
+          const alreadyListed = thread.lineage.workflowStep !== true;
+          const wakesOrUnsettles =
+            thread.settledOverride === "settled" || thread.snoozedUntil != null;
+          if (alreadyListed && !wakesOrUnsettles) return thread;
+          const { workflowStep: _workflowStep, ...lineage } = thread.lineage;
+          const promotedAt =
+            thread.unsettledAt != null &&
+            DateTime.toEpochMillis(now) <= DateTime.toEpochMillis(thread.unsettledAt)
+              ? DateTime.add(thread.unsettledAt, { milliseconds: 1 })
+              : now;
+          return {
+            ...thread,
+            lineage,
+            ...(thread.settledOverride === "settled"
+              ? {
+                  settledOverride: "active" as const,
+                  settledAt: null,
+                }
+              : {}),
+            unsettledAt: promotedAt,
+            snoozedUntil: null,
+            snoozedAt: null,
+            updatedAt: now,
+          };
+        }
+        if (thread.lineage.workflowStep === true) return thread;
+        return {
+          ...thread,
+          lineage: { ...thread.lineage, workflowStep: true },
+          pinnedAt: null,
+          pinOrderKey: null,
+          updatedAt: now,
+        };
+      }),
+      ["settle", "snooze"],
+      { when: (input) => input.listed, alwaysSend: true },
+    ),
     pin: optimistic.wrap(commands.pin, (thread, input, now) => ({
       ...thread,
       pinnedAt: thread.pinnedAt ?? now,

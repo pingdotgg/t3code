@@ -12,6 +12,7 @@ import { useAtomCommand } from "../../state/use-atom-command";
 
 import { AppBar } from "../../components/ui/AppBar";
 import type { AppBarAction, AppBarMenu } from "../../components/ui/AppBar.types";
+import { useControlTheme } from "../../components/ui/useControlTheme";
 import {
   useAdaptiveWorkspaceLayout,
   useWorkspacePaneState,
@@ -34,12 +35,17 @@ export function ThreadHeader(props: {
   readonly cwd: string | null;
   readonly inspectorMode: ThreadInspectorMode | null;
   readonly onOpenFilesInspector: () => void;
+  readonly workflowSidebarAction?: {
+    readonly listed: boolean;
+    readonly onToggle: () => void;
+  } | null;
 }) {
   const gt = useGT();
   const m = useMessages();
   const goBack = useWorkspaceBackNavigation();
   const { toggleAuxiliaryPane, startNewTask } = useAdaptiveWorkspaceLayout();
   const { panes } = useWorkspacePaneState();
+  const { colors } = useControlTheme();
   const gitMenu = useThreadGitMenuDefinition(props.gitControls);
   const terminalMenu = threadTerminalMenu(props.gitControls, m);
   const environmentId = EnvironmentId.make(String(props.gitControls.environmentId));
@@ -77,6 +83,18 @@ export function ThreadHeader(props: {
           Dialog.alert(gt`Open in ${{ editor: "Devin" }}`, String(Cause.squash(result.cause)));
         }
       },
+    });
+  }
+  if (props.workflowSidebarAction) {
+    const action = props.workflowSidebarAction;
+    actions.push({
+      accessibilityLabel: action.listed ? gt`Hide from sidebar` : gt`Show in sidebar`,
+      icon: action.listed ? "eye.slash" : "eye",
+      tintColor: action.listed ? colors["--color-primary"] : undefined,
+      separateBackground: false,
+      overflowOnly: true,
+      disabled: !canOperate,
+      onPress: action.onToggle,
     });
   }
   const menus = [gitMenu, terminalMenu].filter((menu): menu is AppBarMenu => menu !== null);

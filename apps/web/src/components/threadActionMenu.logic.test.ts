@@ -36,9 +36,11 @@ describe("buildThreadActionMenuItems", () => {
         isPinned: reversed,
         isSettled: reversed,
         isSnoozed: reversed,
+        workflowSidebarAction: reversed ? "hide" : "promote",
       });
       const expected = reversed
         ? [
+            "hide-workflow-thread",
             "unpin",
             "unsettle",
             "unsnooze",
@@ -49,6 +51,7 @@ describe("buildThreadActionMenuItems", () => {
             "delete",
           ]
         : [
+            "promote-workflow-thread",
             "pin",
             "settle",
             "snooze",
@@ -72,9 +75,11 @@ describe("buildThreadActionMenuItems", () => {
       isRunning: true,
       canTurnIntoProject: true,
       canContinueElsewhere: true,
+      workflowSidebarAction: "promote",
     });
     expect(items.find((item) => item.id === "archive")?.disabled).toBe(true);
     expect(items.find((item) => item.id === "turn-into-project")?.disabled).toBe(true);
     expect(items.find((item) => item.id === "continue-elsewhere")?.disabled).toBe(true);
+    expect(items.find((item) => item.id === "promote-workflow-thread")?.disabled).toBeFalsy();
   });
 });

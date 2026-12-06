@@ -24,6 +24,7 @@ import {
   ContextTransferId,
   EnvironmentId,
   EventId,
+  isListedThreadLineage,
   IssueTrackerKind,
   MessageId,
   NodeId,
@@ -3902,6 +3903,203 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       assert.equal(projection.thread.modelSelection.model, "gpt-5.5");
       assert.isNotNull(projection.thread.archivedAt);
       assert.isNotNull(projection.thread.deletedAt);
+    }),
+  );
+
+  it.effect("promotes a workflow-created thread to the sidebar and hides it again", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const projectId = ProjectId.make("workflow-promote-project");
+      yield* seedProject({
+        projectId,
+        title: "Workflow Promote Project",
+        workspaceRoot: "/workspace/workflow-promote",
+        defaultModelSelection: null,
+        createdAt: "2026-09-17T00:00:00.000Z",
+      });
+      const regularId = ThreadId.make("regular-non-workflow-thread");
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("workflow-promote-create-regular"),
+        threadId: regularId,
+        projectId,
+        title: "Regular thread",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const rejectedRegular = yield* orchestrator
+        .dispatch({
+          type: "thread.workflow-listed.set",
+          commandId: CommandId.make("workflow-promote-reject-regular"),
+          threadId: regularId,
+          listed: true,
+        })
+        .pipe(Effect.flip);
+      assert.instanceOf(rejectedRegular, Orchestrator.OrchestratorDispatchError);
+
+      const workflowThreadId = ThreadId.make("workflow-step-thread");
+      const workflowRun = {
+        environmentId: EnvironmentId.make("box"),
+        runId: "run-promote-1",
+        workflow: "triage",
+        step: "fix",
+      };
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("workflow-promote-create-wf"),
+        threadId: workflowThreadId,
+        projectId,
+        title: "triage: fix",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        createdBy: "system",
+        creationSource: "server",
+        workflowRun,
+      });
+
+      const created = (yield* orchestrator.getThreadProjection(workflowThreadId)).thread;
+      assert.equal(created.lineage.workflowStep, true);
+      assert.equal(isListedThreadLineage(created.lineage), false);
+      assert.deepEqual(created.workflowRun, workflowRun);
+
+      // Settle it first to confirm promotion wakes/unsettles into Active.
+      yield* orchestrator.dispatch({
+        type: "thread.settle",
+        commandId: CommandId.make("workflow-promote-settle-wf"),
+        threadId: workflowThreadId,
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.workflow-listed.set",
+        commandId: CommandId.make("workflow-promote-show"),
+        threadId: workflowThreadId,
+        listed: true,
+      });
+      const promoted = (yield* orchestrator.getThreadProjection(workflowThreadId)).thread;
+      assert.isUndefined(promoted.lineage.workflowStep);
+      assert.equal(isListedThreadLineage(promoted.lineage), true);
+      assert.deepEqual(promoted.workflowRun, workflowRun);
+      assert.equal(promoted.settledOverride, "active");
+      assert.isNull(promoted.settledAt);
+      const promotedShell = (yield* orchestrator.getShellSnapshot()).threads.find(
+        (candidate) => candidate.id === workflowThreadId,
+      );
+      assert.isDefined(promotedShell);
+      assert.equal(isListedThreadLineage(promotedShell!.lineage), true);
+
+      // Re-promoting an already active listed workflow thread is a no-op.
+      const noop = yield* orchestrator.dispatch({
+        type: "thread.workflow-listed.set",
+        commandId: CommandId.make("workflow-promote-show-noop"),
+        threadId: workflowThreadId,
+        listed: true,
+      });
+      assert.lengthOf(noop.storedEvents, 0);
+
+      // Pinning then hiding back clears pin state and restores workflowStep: true.
+      yield* orchestrator.dispatch({
+        type: "thread.pin",
+        commandId: CommandId.make("workflow-promote-pin"),
+        threadId: workflowThreadId,
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.workflow-listed.set",
+        commandId: CommandId.make("workflow-promote-hide"),
+        threadId: workflowThreadId,
+        listed: false,
+      });
+      const hidden = (yield* orchestrator.getThreadProjection(workflowThreadId)).thread;
+      assert.equal(hidden.lineage.workflowStep, true);
+      assert.equal(isListedThreadLineage(hidden.lineage), false);
+      assert.deepEqual(hidden.workflowRun, workflowRun);
+      assert.isNull(hidden.pinnedAt);
+      assert.isNull(hidden.pinOrderKey);
+      assert.deepEqual(hidden.unsettledAt, promoted.unsettledAt);
+
+      // Re-promoting an unsettled hidden workflow thread strictly advances unsettledAt.
+      yield* orchestrator.dispatch({
+        type: "thread.workflow-listed.set",
+        commandId: CommandId.make("workflow-promote-show-again"),
+        threadId: workflowThreadId,
+        listed: true,
+      });
+      const repromoted = (yield* orchestrator.getThreadProjection(workflowThreadId)).thread;
+      assert.isUndefined(repromoted.lineage.workflowStep);
+      assert.isNotNull(repromoted.unsettledAt);
+      assert.isAbove(
+        DateTime.toEpochMillis(repromoted.unsettledAt!),
+        DateTime.toEpochMillis(hidden.unsettledAt!),
+      );
+
+      // Settling a promoted workflow thread and hiding it preserves settlement while excluding it
+      // from older-settled paging and keeping workflowStep: true in the active shell index.
+      yield* orchestrator.dispatch({
+        type: "thread.settle",
+        commandId: CommandId.make("workflow-promote-settle-listed"),
+        threadId: workflowThreadId,
+      });
+      const futureCursor = { settledAt: "2099-01-01T00:00:00.000Z" };
+      assert.deepEqual(
+        (yield* orchestrator.listOlderSettledThreads({
+          before: futureCursor,
+          projectIds: [projectId],
+          limit: 10,
+        })).threadIds,
+        [workflowThreadId],
+      );
+      yield* orchestrator.dispatch({
+        type: "thread.workflow-listed.set",
+        commandId: CommandId.make("workflow-promote-hide-settled"),
+        threadId: workflowThreadId,
+        listed: false,
+      });
+      const hiddenSettled = (yield* orchestrator.getThreadProjection(workflowThreadId)).thread;
+      assert.equal(hiddenSettled.lineage.workflowStep, true);
+      assert.equal(hiddenSettled.settledOverride, "settled");
+      assert.isNotNull(hiddenSettled.settledAt);
+      const hiddenIndexEntry = (yield* orchestrator.listActiveShellIndex()).find(
+        (entry) => entry.id === workflowThreadId,
+      );
+      assert.equal(hiddenIndexEntry?.lineage.workflowStep, true);
+      assert.deepEqual(
+        yield* orchestrator.listOlderSettledThreads({
+          before: futureCursor,
+          projectIds: [projectId],
+          limit: 10,
+        }),
+        { threadIds: [], counts: [] },
+      );
+      assert.deepEqual(
+        yield* orchestrator.listOlderSettledThreads({
+          before: futureCursor,
+          projectIds: [projectId],
+          limit: 0,
+        }),
+        { threadIds: [], counts: [] },
+      );
+
+      // Archived workflow threads reject visibility changes.
+      yield* orchestrator.dispatch({
+        type: "thread.archive",
+        commandId: CommandId.make("workflow-promote-archive"),
+        threadId: workflowThreadId,
+      });
+      const rejectedArchived = yield* orchestrator
+        .dispatch({
+          type: "thread.workflow-listed.set",
+          commandId: CommandId.make("workflow-promote-reject-archived"),
+          threadId: workflowThreadId,
+          listed: true,
+        })
+        .pipe(Effect.flip);
+      assert.instanceOf(rejectedArchived, Orchestrator.OrchestratorDispatchError);
     }),
   );
 

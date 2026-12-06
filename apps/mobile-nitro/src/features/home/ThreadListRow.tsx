@@ -43,7 +43,8 @@ import {
   MOBILE_DEFAULT_STORED_LAYOUT,
   type SidebarRowLayout,
 } from "@t3tools/client-runtime/thread-row-layout";
-import { type EnvironmentId, type EnvironmentMachineKind } from "@t3tools/contracts";
+import { canToggleWorkflowThreadSidebar } from "@t3tools/client-runtime/workflows";
+import type { EnvironmentId, EnvironmentMachineKind } from "@t3tools/contracts";
 import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
 import { findSearchTokenRanges, splitSearchText } from "@t3tools/shared/paletteSearch";
 import { msg, type Msg } from "gt-i18n";
@@ -279,6 +280,7 @@ export interface ThreadRowContext {
   readonly snoozePresets: ReadonlyArray<SnoozePresetSetting> | undefined;
   readonly pinningSupported: boolean;
   readonly autoSettleOptOutSupported: boolean;
+  readonly workflowPromotionSupported: boolean;
   readonly titleRegenerationSupported: boolean;
   readonly reorderSupported: boolean;
   readonly searchMatch: EnvironmentThreadSearchMatch | undefined;
@@ -1169,6 +1171,12 @@ function ThreadListRowView(props: ThreadRowData) {
       case "turn-into-project":
         void Actions.turnThreadIntoProject(thread);
         return;
+      case "promote-workflow-thread":
+        void Actions.setThreadWorkflowListed(thread, true);
+        return;
+      case "hide-workflow-thread":
+        void Actions.setThreadWorkflowListed(thread, false);
+        return;
       case "snooze:custom":
         return Actions.chooseCustomSnooze().then((snoozedUntil) =>
           snoozedUntil === undefined ? false : Actions.snoozeThread(thread, snoozedUntil),
@@ -1658,6 +1666,21 @@ function threadRowMenu(input: {
       : []),
     ...(thread.latestRun?.completedAt != null && threadRuntimeCanArchive(thread.runtime)
       ? [{ id: "mark-unread", title: m(msg("Mark unread")), image: "envelope.badge" }]
+      : []),
+    ...(canToggleWorkflowThreadSidebar(thread, context.workflowPromotionSupported)
+      ? [
+          {
+            id:
+              thread.lineage.workflowStep === true
+                ? "promote-workflow-thread"
+                : "hide-workflow-thread",
+            title:
+              thread.lineage.workflowStep === true
+                ? m(msg("Show in sidebar"))
+                : m(msg("Hide from sidebar")),
+            image: "sidebar.left",
+          },
+        ]
       : []),
     ...(input.canTurnIntoProject
       ? [

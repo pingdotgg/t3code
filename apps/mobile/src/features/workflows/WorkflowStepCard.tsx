@@ -1,6 +1,8 @@
+import { useAtomValue } from "@effect/atom-react";
 import {
   buildWorkflowFeed,
   buildWorkflowTimeline,
+  canToggleWorkflowThreadSidebar,
   workflowRunChildren,
   workflowAgentSummary,
   isOwnWorkflowAnswer,
@@ -12,8 +14,10 @@ import {
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { resolveLinkedThreadOpen } from "@t3tools/client-runtime/linked-thread";
 import {
+  AuthOrchestrationOperateScope,
   EnvironmentId,
   ThreadId,
+  type OrchestrationV2ThreadShell,
   type ScopedThreadRef,
   type WorkflowRunDetail,
 } from "@t3tools/contracts";
@@ -22,8 +26,13 @@ import {
   squashAtomCommandFailure,
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
+import {
+  applyOptimisticThreadUpdates,
+  type OptimisticThreadShellUpdate,
+} from "@t3tools/client-runtime/state/threads";
+import { Atom } from "effect/reactivity";
 import { T, Var, useGT } from "gt-react-native";
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { View } from "react-native";
 
 import { RelativeTime } from "../../components/RelativeTime";
@@ -31,8 +40,14 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
 import { cn } from "../../lib/cn";
+import { appAtomRegistry } from "../../state/atom-registry";
+import { useThreadShell } from "../../state/entities";
 import { useEnvironments } from "../../state/environments";
 import { useLinkedEnvironments } from "../../state/peerLinks";
+import { serverEnvironment } from "../../state/server";
+import { useEnvironmentScope } from "../../state/session";
+import { threadEnvironment, threadFamilies } from "../../state/threads";
+import { useAtomCommand } from "../../state/use-atom-command";
 import { useOpenLinkedThreadRead } from "../threads/useOpenLinkedThread";
 
 export function reportFailure(title: string, result: AtomCommandResult<unknown, unknown>) {
@@ -109,8 +124,80 @@ export function useWorkflowThreadOpener(
   };
 }
 
+const NO_FAMILY_THREAD = Atom.make<OrchestrationV2ThreadShell | null>(null);
+const NO_PENDING_THREAD_UPDATES = Atom.make<ReadonlyArray<OptimisticThreadShellUpdate>>([]);
+
+function WorkflowStepSidebarButton(props: {
+  readonly environmentId: EnvironmentId;
+  readonly thread: NonNullable<WorkflowBeat["thread"]>;
+}) {
+  const gt = useGT();
+  const [pending, setPending] = useState(false);
+  const { presentationById } = useEnvironments();
+  const ref = scopeThreadRef(
+    props.thread.environmentId === null
+      ? props.environmentId
+      : EnvironmentId.make(props.thread.environmentId),
+    ThreadId.make(props.thread.threadId),
+  );
+  const connected = presentationById.get(ref.environmentId)?.connection.phase === "connected";
+  const serverConfig = useAtomValue(serverEnvironment.configValueAtom(ref.environmentId));
+  const supportsPromotion = serverConfig?.environment.capabilities.threadWorkflowPromotion === true;
+  const shell = useThreadShell(connected ? ref : null);
+  // The shell can omit older settled threads; their family read still carries the row.
+  const rawFamilyThread = useAtomValue(
+    connected && supportsPromotion && shell === null
+      ? threadFamilies.familyThreadAtom(ref.environmentId, ref.threadId)
+      : NO_FAMILY_THREAD,
+  );
+  const pendingUpdates = useAtomValue(
+    rawFamilyThread !== null
+      ? threadEnvironment.pendingThreadUpdatesAtom(ref.environmentId, ref.threadId)
+      : NO_PENDING_THREAD_UPDATES,
+  );
+  const thread = shell ?? applyOptimisticThreadUpdates(rawFamilyThread, pendingUpdates);
+  const canOperate = useEnvironmentScope(ref.environmentId, AuthOrchestrationOperateScope);
+  const setWorkflowListed = useAtomCommand(threadEnvironment.setWorkflowListed, {
+    reportFailure: false,
+  });
+
+  if (
+    !connected ||
+    !canToggleWorkflowThreadSidebar(thread, serverConfig?.environment.capabilities)
+  ) {
+    return null;
+  }
+
+  const listed = thread.lineage.workflowStep !== true;
+  const toggle = async () => {
+    if (pending || !canOperate) return;
+    const fromFamily = shell === null;
+    setPending(true);
+    const result = await setWorkflowListed({
+      environmentId: ref.environmentId,
+      input: { threadId: ref.threadId, listed: !listed },
+    });
+    if (result._tag === "Success" && fromFamily) {
+      threadFamilies.refresh(appAtomRegistry, ref.environmentId, ref.threadId);
+    }
+    setPending(false);
+    reportFailure(gt`Could not update sidebar visibility`, result);
+  };
+
+  return (
+    <Button
+      size="compact"
+      tone="secondary"
+      disabled={!canOperate || pending}
+      label={listed ? gt`Hide from sidebar` : gt`Show in sidebar`}
+      onPress={() => void toggle()}
+    />
+  );
+}
+
 /** All of one step, as its sheet shows it: what it said, its facts, and where to read more. */
 export function BeatCard(props: {
+  readonly environmentId: EnvironmentId;
   readonly beat: WorkflowBeat;
   /** This device's session on the run's environment: an answer it gave reads as yours. */
   readonly sessionId: string | null;
@@ -198,17 +285,24 @@ export function BeatCard(props: {
       ) : null}
       {answer === null ? <Facts facts={summary.facts} /> : null}
       {thread === null && child === null ? null : (
-        <View className="flex-row gap-2 pt-1">
+        <View className="flex-row flex-wrap gap-2 pt-1">
           {thread === null ? null : (
-            <Button
-              size="compact"
-              label={
-                running
-                  ? gt`Watch live`
-                  : gt({ context: "button, opens the agent's conversation" })`Transcript`
-              }
-              onPress={() => opener?.(thread)}
-            />
+            <>
+              <Button
+                size="compact"
+                label={
+                  running
+                    ? gt`Watch live`
+                    : gt({ context: "button, opens the agent's conversation" })`Transcript`
+                }
+                onPress={() => opener?.(thread)}
+              />
+              <WorkflowStepSidebarButton
+                key={`${thread.environmentId ?? props.environmentId}:${thread.threadId}`}
+                environmentId={props.environmentId}
+                thread={thread}
+              />
+            </>
           )}
           {child === null ? null : (
             <Button

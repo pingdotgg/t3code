@@ -68,7 +68,7 @@ function configLoaded(thread: Thread) {
 }
 
 /** The host answered and does not grant the scope. */
-function scopeDenied(thread: Thread) {
+function scopeDenied(thread: Pick<Thread, "environmentId">) {
   const session = appAtomRegistry.get(environmentSession.sessionStateAtom(thread.environmentId));
   return (
     AsyncResult.isSuccess(session) &&
@@ -77,7 +77,11 @@ function scopeDenied(thread: Thread) {
 }
 
 /** Settle, snooze and their undo queue offline, so `triage` allows them until the host refuses. */
-function checkPermission(thread: Thread, title: string, triage = false): boolean {
+function checkPermission(
+  thread: Pick<Thread, "environmentId">,
+  title: string,
+  triage = false,
+): boolean {
   if (
     triage
       ? !scopeDenied(thread)
@@ -245,6 +249,7 @@ function offerUndo(
             }
           },
           (result) => result,
+          threadKey(thread),
         );
       } catch (error) {
         alert(
@@ -545,6 +550,39 @@ export async function setThreadAutoSettle(input: Thread, enabled: boolean) {
       title,
       failureText(result.cause, m(msg("The auto-settle setting could not be changed."))),
     );
+    return false;
+  }
+  return true;
+}
+
+export async function setThreadWorkflowListed(
+  input: Pick<Thread, "environmentId" | "id">,
+  listed: boolean,
+) {
+  const title = m(msg("Could not update sidebar visibility"));
+  if (!checkPermission(input, title)) return false;
+  const capabilities = appAtomRegistry.get(environmentServerConfigsAtom).get(input.environmentId)
+    ?.environment.capabilities;
+  if (capabilities?.threadWorkflowPromotion !== true) {
+    alert(
+      title,
+      m(
+        msg(
+          "This environment's server does not support showing workflow threads in the sidebar yet. Update the server to use it.",
+        ),
+      ),
+    );
+    return false;
+  }
+  impactHaptic();
+  const result = await runAtomCommand(
+    appAtomRegistry,
+    threadEnvironment.setWorkflowListed,
+    { environmentId: input.environmentId, input: { threadId: input.id, listed } },
+    { reportFailure: false },
+  );
+  if (result._tag === "Failure") {
+    alert(title, failureText(result.cause, m(msg("The sidebar visibility could not be changed."))));
     return false;
   }
   return true;

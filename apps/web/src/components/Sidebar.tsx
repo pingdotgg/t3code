@@ -3,7 +3,8 @@ import { msg, T, useGT, useMessages, plural, part } from "gt-react";
 import { m } from "../i18n/messages";
 import { useSearchQueryHistoryStore } from "../searchQueryHistoryStore";
 import { attachSidebarTree } from "../lib/sidebarTree";
-import { type EnvironmentId, type ScopedProjectRef } from "@t3tools/contracts";
+import { canToggleWorkflowThreadSidebar } from "@t3tools/client-runtime/workflows";
+import type { EnvironmentId, ScopedProjectRef } from "@t3tools/contracts";
 import type { EnvironmentServerConfig } from "@t3tools/client-runtime/connection";
 import {
   dropThreadContext,
@@ -978,6 +979,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     unpinThread,
     confirmAndUnpinThread,
     setThreadAutoSettle,
+    setThreadWorkflowListed,
     turnThreadIntoProject,
     reorderPinnedThread,
     reorderActiveThread,
@@ -2904,6 +2906,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 threadCanStartHandoff(thread.handoff) &&
                 readCanMoveThreads(threadRef.environmentId),
               canTurnIntoProject: canTurnThreadIntoProject(threadRef),
+              workflowSidebarAction: canToggleWorkflowThreadSidebar(
+                thread,
+                serverConfigs.get(thread.environmentId)?.environment.capabilities,
+              )
+                ? thread.lineage.workflowStep === true
+                  ? "promote"
+                  : "hide"
+                : null,
               canRename: !fromSearch,
               supports: {
                 settlement: configLoaded,
@@ -3023,6 +3033,24 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 stackedThreadToast({
                   type: "error",
                   title: gt`Failed to update auto-settle`,
+                  description: thrownErrorMessage(error, m) ?? gt`An error occurred.`,
+                }),
+              );
+            }
+            return;
+          }
+          case "promote-workflow-thread":
+          case "hide-workflow-thread": {
+            const result = await setThreadWorkflowListed(
+              threadRef,
+              clicked.value === "promote-workflow-thread",
+            );
+            if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+              const error = squashAtomCommandFailure(result);
+              toastManager.add(
+                stackedThreadToast({
+                  type: "error",
+                  title: gt`Failed to update sidebar visibility`,
                   description: thrownErrorMessage(error, m) ?? gt`An error occurred.`,
                 }),
               );
