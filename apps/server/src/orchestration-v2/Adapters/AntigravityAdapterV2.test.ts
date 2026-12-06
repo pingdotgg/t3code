@@ -3091,6 +3091,352 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
           assert.deepEqual(steerEvents(run), [[steerId, "pending", false]]);
         }).pipe(Effect.provide(layerSession)),
     );
+
+    it.effect(
+      "isolates root-multiplexed swarm worker tool calls so idle steers stay ordered before their replies and streaming replies stay intact",
+      () =>
+        Effect.gen(function* () {
+          const workerSessionId = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+          const opened = yield* openSessionWithRunningCommand(
+            {},
+            undefined,
+            { agentVersion: "1.5.25", holdsFirstPrompt: true },
+            { initialToolCalls: [], skipInitialReply: true, skipInitialUsage: true },
+          );
+          const { session, providerThread, send, startTurn, until, usage } = opened;
+          const threadId = ThreadId.make("thread-antigravity-wake");
+          const runId = RunId.make("run-antigravity-wake-1");
+          const steerId = MessageId.make("message-antigravity-swarm-steer");
+          const firstAnswer = "First coordinator answer.";
+          const secondAnswerPart1 = "Steer handled. ";
+          const secondAnswerPart2 = "Background worker stays isolated.";
+          const secondAnswer = `${secondAnswerPart1}${secondAnswerPart2}`;
+
+          yield* startTurn(1, false);
+          // Coordinator launches a native swarm worker and finishes its first reply.
+          yield* send({
+            sessionUpdate: "tool_call",
+            toolCallId: "call_swarm_add",
+            kind: "other",
+            title: "Run swarm",
+            status: "completed",
+            rawInput: { action: "add", name: "worker-1", brief: "Run background checks" },
+            rawOutput: {
+              status: "added",
+              name: "worker-1",
+              conversation_id: workerSessionId,
+            },
+          });
+          yield* send({
+            sessionUpdate: "agent_message_chunk",
+            content: { type: "text", text: firstAnswer },
+          });
+          yield* send(usage);
+          const launched = yield* until(
+            (event) =>
+              event.type === "turn_item.updated" &&
+              event.turnItem.type === "assistant_message" &&
+              event.turnItem.text === firstAnswer,
+          );
+          const providerTurnId = launched.flatMap((event) =>
+            event.type === "provider_turn.updated" ? [event.providerTurn.id] : [],
+          )[0]!;
+          const childThreadId = launched.flatMap((event) =>
+            event.type === "subagent.updated" ? [event.subagent.childThreadId] : [],
+          )[0]!;
+
+          // While coordinator is idle after usage_update, agy acp multiplexes a swarm worker tool call onto the root session.
+          yield* send({
+            sessionUpdate: "tool_call",
+            toolCallId: `${workerSessionId}:call_1`,
+            kind: "execute",
+            title: "Run command",
+            status: "in_progress",
+            rawInput: { CommandLine: "echo worker step 1" },
+          });
+          yield* send({
+            sessionUpdate: "tool_call_update",
+            toolCallId: `${workerSessionId}:call_1`,
+            status: "completed",
+            rawOutput: { output: "ok", exit_code: 0 },
+          });
+          const workerIdleEvents = yield* until(
+            (event) =>
+              event.type === "turn_item.updated" &&
+              event.turnItem.status === "completed" &&
+              (event.turnItem.nativeItemRef?.nativeId?.includes(`${workerSessionId}:call_1`) ??
+                false),
+          );
+          const beforeSteer = [...launched, ...workerIdleEvents];
+
+          // User sends a follow-up steer while coordinator is parked idle and swarm worker runs in background.
+          yield* session.steerTurn({
+            threadId,
+            runId,
+            providerThread,
+            providerTurnId,
+            message: makeSteerMessage(steerId, "Follow-up while worker runs?"),
+          });
+
+          // Coordinator replies while swarm worker emits another multiplexed tool call mid-stream and one right after.
+          yield* send({
+            sessionUpdate: "agent_message_chunk",
+            content: { type: "text", text: secondAnswerPart1 },
+          });
+          yield* send({
+            sessionUpdate: "tool_call",
+            toolCallId: `${workerSessionId}:call_2`,
+            kind: "execute",
+            title: "Run command",
+            status: "in_progress",
+            rawInput: { CommandLine: "echo worker step 2" },
+          });
+          yield* send({
+            sessionUpdate: "agent_message_chunk",
+            content: { type: "text", text: secondAnswerPart2 },
+          });
+          yield* send({
+            sessionUpdate: "tool_call_update",
+            toolCallId: `${workerSessionId}:call_2`,
+            status: "completed",
+            rawOutput: { output: "ok", exit_code: 0 },
+          });
+          yield* send(usage);
+          yield* send({
+            sessionUpdate: "tool_call",
+            toolCallId: `${workerSessionId}:call_3`,
+            kind: "execute",
+            title: "Run command",
+            status: "completed",
+            rawInput: { CommandLine: "echo worker step 3" },
+            rawOutput: { output: "done", exit_code: 0 },
+          });
+          yield* opened.releaseSteer;
+          yield* TestClock.adjust("5 seconds");
+          const afterSteer = yield* until((event) => event.type === "turn.terminal");
+
+          // The steer must NOT be deferred and moved to end after the answer that responded to it.
+          assert.deepEqual(steerEvents(afterSteer), []);
+
+          // Swarm worker multiplexed tool calls must project onto childThreadId (not root threadId).
+          const allEvents = [...beforeSteer, ...afterSteer];
+          const rootLeakedWorkerTools = allEvents.filter(
+            (event) =>
+              event.type === "turn_item.updated" &&
+              event.turnItem.threadId === threadId &&
+              (event.turnItem.nativeItemRef?.nativeId?.includes(`${workerSessionId}:call_`) ??
+                false),
+          );
+          assert.deepEqual(rootLeakedWorkerTools, []);
+          const childRoutedWorkerTools = allEvents.filter(
+            (event) =>
+              event.type === "turn_item.updated" &&
+              event.turnItem.threadId === childThreadId &&
+              (event.turnItem.nativeItemRef?.nativeId?.includes(`${workerSessionId}:call_`) ??
+                false),
+          );
+          assert.isAtLeast(childRoutedWorkerTools.length, 3);
+
+          // Replay through ProviderEventIngestor + ProjectionStore to verify persisted ordinals and unbroken reply.
+          const now = yield* DateTime.now;
+          const eventSink = yield* EventSink.EventSinkV2;
+          const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+          const ingestor = yield* ProviderEventIngestor.ProviderEventIngestorV2;
+          const idAllocator = yield* IdAllocator.IdAllocatorV2;
+          const providerSessionId = ProviderSessionId.make("provider-session-antigravity-wake");
+          const instanceId = ProviderInstanceId.make("antigravity-wake-test");
+          yield* eventSink.write({
+            events: [
+              {
+                id: yield* idAllocator.allocate.event({ threadId }),
+                type: "thread.created",
+                threadId,
+                occurredAt: now,
+                payload: {
+                  createdBy: "user",
+                  creationSource: "web",
+                  id: threadId,
+                  projectId: ProjectId.make("project-antigravity-wake"),
+                  title: "Antigravity wake",
+                  providerInstanceId: instanceId,
+                  modelSelection: { instanceId, model: "gemini-test-low" },
+                  runtimeMode: "full-access",
+                  interactionMode: "default",
+                  branch: null,
+                  worktreePath: null,
+                  branchPullRequest: null,
+                  activeOrderKey: null,
+                  activeProviderThreadId: providerThread.id,
+                  lineage: {
+                    parentThreadId: null,
+                    relationshipToParent: null,
+                    rootThreadId: threadId,
+                  },
+                  forkedFrom: null,
+                  createdAt: now,
+                  updatedAt: now,
+                  archivedAt: null,
+                  settledOverride: null,
+                  settledAt: null,
+                  lastVisitedAt: null,
+                  deletedAt: null,
+                },
+              },
+            ],
+          });
+          const ingest = (event: ProviderAdapter.ProviderAdapterV2Event) =>
+            ingestor.ingestNormalized({
+              providerSessionId,
+              providerInstanceId: instanceId,
+              threadId,
+              event,
+            });
+          for (const event of beforeSteer) yield* ingest(event);
+          const steerItem: OrchestrationV2TurnItem = {
+            id: idAllocator.derive.userTurnItem({ messageId: steerId }),
+            threadId,
+            runId,
+            nodeId: null,
+            providerThreadId: providerThread.id,
+            providerTurnId,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: 0,
+            status: "completed",
+            title: null,
+            startedAt: now,
+            completedAt: now,
+            updatedAt: now,
+            type: "user_message",
+            createdBy: "user",
+            creationSource: "web",
+            messageId: steerId,
+            inputIntent: "steer",
+            text: "Follow-up while worker runs?",
+            attachments: [],
+          };
+          yield* ingest({
+            type: "turn_item.updated",
+            driver: ProviderDriverKind.make("antigravity"),
+            turnItem: steerItem,
+          });
+          for (const event of afterSteer) yield* ingest(event);
+
+          const snapshot = yield* projectionStore.getThreadSnapshot(threadId);
+          const items = [...snapshot.projection.turnItems].sort(
+            (left, right) => left.ordinal - right.ordinal,
+          );
+          const firstReplyItem = items.find(
+            (item) => item.type === "assistant_message" && item.text === firstAnswer,
+          );
+          const persistedSteer = items.find(
+            (item) => item.type === "user_message" && item.messageId === steerId,
+          );
+          const secondReplyItem = items.find(
+            (item) => item.type === "assistant_message" && item.text === secondAnswer,
+          );
+          assert.isDefined(firstReplyItem);
+          assert.isDefined(persistedSteer);
+          assert.isDefined(
+            secondReplyItem,
+            "streaming reply must not be split by swarm worker tool",
+          );
+          assert.isBelow(firstReplyItem!.ordinal, persistedSteer!.ordinal);
+          assert.isBelow(persistedSteer!.ordinal, secondReplyItem!.ordinal);
+        }).pipe(Effect.provide(layerIngest)),
+    );
+
+    it.effect(
+      "drops root-multiplexed swarm worker tool calls when a subagent transcript reader owns the child thread",
+      () =>
+        Effect.gen(function* () {
+          const fileSystem = yield* FileSystem.FileSystem;
+          const profile = yield* fileSystem.makeTempDirectoryScoped({
+            prefix: "t3-antigravity-swarm-mux-",
+          });
+          const workerSessionId = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+          const opened = yield* openSessionWithRunningCommand(
+            {},
+            undefined,
+            { agentVersion: "1.5.25", holdsFirstPrompt: true },
+            {
+              profileDirectory: profile,
+              initialToolCalls: [],
+              skipInitialReply: true,
+              skipInitialUsage: true,
+            },
+          );
+          const { session, providerThread, send, startTurn, until, usage } = opened;
+          const threadId = ThreadId.make("thread-antigravity-wake");
+          const runId = RunId.make("run-antigravity-wake-1");
+          const steerId = MessageId.make("message-antigravity-swarm-steer-profile");
+
+          yield* startTurn(1, false);
+          yield* send({
+            sessionUpdate: "tool_call",
+            toolCallId: "call_swarm_add",
+            kind: "other",
+            title: "Run swarm",
+            status: "completed",
+            rawInput: { action: "add", name: "worker-1", brief: "Run background checks" },
+            rawOutput: {
+              status: "added",
+              name: "worker-1",
+              conversation_id: workerSessionId,
+            },
+          });
+          yield* send({
+            sessionUpdate: "agent_message_chunk",
+            content: { type: "text", text: "First coordinator answer." },
+          });
+          yield* send(usage);
+          const launched = yield* until(
+            (event) =>
+              event.type === "turn_item.updated" &&
+              event.turnItem.type === "assistant_message" &&
+              event.turnItem.text === "First coordinator answer.",
+          );
+          const providerTurnId = launched.flatMap((event) =>
+            event.type === "provider_turn.updated" ? [event.providerTurn.id] : [],
+          )[0]!;
+
+          // Multiplexed worker tool call arrives while idle, then user steers, then coordinator replies.
+          yield* send({
+            sessionUpdate: "tool_call",
+            toolCallId: `${workerSessionId}:call_1`,
+            kind: "execute",
+            title: "Run command",
+            status: "completed",
+            rawInput: { CommandLine: "echo worker step 1" },
+            rawOutput: { output: "ok", exit_code: 0 },
+          });
+          yield* session.steerTurn({
+            threadId,
+            runId,
+            providerThread,
+            providerTurnId,
+            message: makeSteerMessage(steerId, "Follow-up while worker runs?"),
+          });
+          yield* send({
+            sessionUpdate: "agent_message_chunk",
+            content: { type: "text", text: "Second coordinator answer." },
+          });
+          yield* send(usage);
+          yield* opened.releaseSteer;
+          yield* TestClock.adjust("5 seconds");
+          const afterSteer = yield* until((event) => event.type === "turn.terminal");
+
+          assert.deepEqual(steerEvents(afterSteer), []);
+          const allEvents = [...launched, ...afterSteer];
+          const multiplexedTools = allEvents.filter(
+            (event) =>
+              event.type === "turn_item.updated" &&
+              (event.turnItem.nativeItemRef?.nativeId?.includes(`${workerSessionId}:call_`) ??
+                false),
+          );
+          assert.deepEqual(multiplexedTools, []);
+        }).pipe(Effect.provide(layerSession)),
+    );
   });
 
   // Files as agy 1.5.12 wrote them: the launch sits in the child's inbox, and the child's report

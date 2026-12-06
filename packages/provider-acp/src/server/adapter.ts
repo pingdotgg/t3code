@@ -665,6 +665,11 @@ export interface AcpAdapterV2Flavor {
     readonly entries: ReadonlyArray<AcpSubagentTranscriptEntry>;
     readonly model?: string | undefined;
   }>;
+  /** Identifies a child subagent session when a provider multiplexes child tool updates onto the root session. */
+  readonly extractRootToolSubagentSessionId?: (
+    toolCallId: string,
+    rootSessionId: string,
+  ) => string | undefined;
   readonly supportsCompaction?: boolean;
   /** Sends `/compact` as a prompt, only to sessions whose advertised commands include `compact`. */
   readonly compactViaAdvertisedCommand?: boolean;
@@ -4395,6 +4400,14 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           const boundary = context.steerBoundary;
           if (boundary?.onPermissionRequest === undefined) return;
           if (context.finalized || request.sessionId !== context.nativeThreadId) return;
+          if (
+            flavor.extractRootToolSubagentSessionId?.(
+              request.toolCall.toolCallId,
+              context.nativeThreadId,
+            ) !== undefined
+          ) {
+            return;
+          }
           const action = boundary.onPermissionRequest({
             request,
             hasPendingSteers: context.pendingPromptSteers.length > 0,
@@ -7596,6 +7609,28 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           }
         });
 
+        const extractMultiplexedSubagentToolSessionId = (
+          notification: EffectAcpSchema.SessionNotification,
+          rootSessionId: string | null,
+        ): string | undefined => {
+          if (
+            rootSessionId === null ||
+            notification.sessionId !== rootSessionId ||
+            flavor.extractRootToolSubagentSessionId === undefined
+          ) {
+            return undefined;
+          }
+          const update = notification.update;
+          if (
+            update.sessionUpdate !== "tool_call" &&
+            update.sessionUpdate !== "tool_call_update" &&
+            update.sessionUpdate !== "tool_call_content_chunk"
+          ) {
+            return undefined;
+          }
+          return flavor.extractRootToolSubagentSessionId(update.toolCallId, rootSessionId);
+        };
+
         const handleSessionUpdate = Effect.fnUntraced(function* (
           notification: EffectAcpSchema.SessionNotification,
         ) {
@@ -7621,6 +7656,37 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               acpPostSettleContinuationOfferEvidence(notification, flavor)
             ) {
               yield* offerContinuationRun(notification.sessionId);
+            }
+            return;
+          }
+          const rootSessionIdForMultiplexed = yield* Ref.get(activeSessionId);
+          const multiplexedChildSessionId = extractMultiplexedSubagentToolSessionId(
+            notification,
+            rootSessionIdForMultiplexed,
+          );
+          if (multiplexedChildSessionId !== undefined) {
+            if (
+              flavor.readSubagentTranscript === undefined &&
+              !(yield* Ref.get(stoppedRunQuarantine))
+            ) {
+              const activeOwner = context !== null && !context.finalized ? context : undefined;
+              const carryover = yield* Ref.get(carryoverSubagents);
+              const subagent =
+                activeOwner?.subagentsBySessionId.get(multiplexedChildSessionId) ??
+                (carryover !== null &&
+                carryover.sessionId === rootSessionIdForMultiplexed &&
+                carryover.projectsLateUpdates
+                  ? carryover.subagents.find(
+                      (candidate) => candidate.childSessionId === multiplexedChildSessionId,
+                    )
+                  : undefined);
+              if (subagent !== undefined) {
+                yield* projectSubagentSessionUpdate(
+                  subagent,
+                  { ...notification, sessionId: multiplexedChildSessionId },
+                  activeOwner,
+                );
+              }
             }
             return;
           }
