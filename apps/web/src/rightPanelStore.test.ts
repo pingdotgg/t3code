@@ -1,6 +1,6 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { EnvironmentId, RunId, ThreadId } from "@t3tools/contracts";
-import { beforeEach, describe, expect, it } from "vite-plus/test";
+import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { useClosedViewStore } from "./closedViewStore";
 import {
@@ -603,6 +603,65 @@ describe("rightPanelStore", () => {
     expect(
       selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA),
     ).toMatchObject({ isOpen: true, activeSurfaceId: "diff" });
+  });
+
+  it("skips store and persistence writes when browser reconciliation is a no-op", () => {
+    const store = useRightPanelStore.getState();
+    store.openBrowser(refA, "tab-a");
+
+    const beforeByThreadKey = useRightPanelStore.getState().byThreadKey;
+    let notifications = 0;
+    const unsubscribe = useRightPanelStore.subscribe(() => {
+      notifications += 1;
+    });
+    using persistSetItem = vi.spyOn(useRightPanelStore.persist.getOptions().storage!, "setItem");
+
+    try {
+      store.reconcileBrowserSurfaces(refA, ["tab-a"]);
+      store.reconcileBrowserSurfaces(refA, ["tab-a", "tab-hidden"], new Set(["tab-hidden"]));
+      store.reconcileBrowserSurfaces(refB, []);
+
+      expect({
+        notifications,
+        persistWrites: persistSetItem.mock.calls.length,
+        sameByThreadKey: useRightPanelStore.getState().byThreadKey === beforeByThreadKey,
+      }).toEqual({
+        notifications: 0,
+        persistWrites: 0,
+        sameByThreadKey: true,
+      });
+
+      store.reconcileBrowserSurfaces(refA, ["tab-a", "tab-b"]);
+      expect(
+        selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA).surfaces.map(
+          (surface) => surface.id,
+        ),
+      ).toEqual(["browser:tab-a", "browser:tab-b"]);
+
+      store.reconcileBrowserSurfaces(refA, ["tab-a"]);
+      expect(
+        selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA).surfaces.map(
+          (surface) => surface.id,
+        ),
+      ).toEqual(["browser:tab-a"]);
+
+      store.reconcileBrowserSurfaces(refA, []);
+      expect(selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA)).toEqual({
+        isOpen: false,
+        activeSurfaceId: null,
+        surfaces: [],
+      });
+
+      store.openBrowser(refA, null);
+      store.reconcileBrowserSurfaces(refA, []);
+      expect(selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA)).toEqual({
+        isOpen: true,
+        activeSurfaceId: null,
+        surfaces: [],
+      });
+    } finally {
+      unsubscribe();
+    }
   });
 
   it("drops panel terminals the server stopped listing, even behind another tab", () => {
