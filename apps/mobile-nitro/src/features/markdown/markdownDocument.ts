@@ -1,4 +1,7 @@
-import { markdownWithTableBreaks } from "@t3tools/shared/markdownNativeDocument";
+import {
+  markdownTableLineRanges,
+  markdownWithTableBreaks,
+} from "@t3tools/shared/markdownNativeDocument";
 import { fileLinkLabel } from "@t3tools/shared/fileLinks";
 import { resolveMarkdownFileIcon } from "@t3tools/shared/markdownFileIcon";
 import {
@@ -591,6 +594,8 @@ export const markdownParts = cached((markdown: string): ReadonlyArray<MarkdownPa
   const definitions = markdown.includes("]:")
     ? collectReferenceDefinitions(rawLines)
     : new Map<string, string>();
+  const tableLines = markdownTableLineRanges(markdown);
+  let tableIndex = 0;
   const parts: MarkdownPart[] = [];
   let lines: string[] = [];
   let start = 0;
@@ -610,6 +615,11 @@ export const markdownParts = cached((markdown: string): ReadonlyArray<MarkdownPa
     } else if (marker !== undefined) {
       fence = marker;
     } else {
+      while (tableIndex < tableLines.length && tableLines[tableIndex]![1] < index) tableIndex += 1;
+      if (tableLines[tableIndex] && tableLines[tableIndex]![0] <= index) {
+        lines.push(line);
+        continue;
+      }
       const split = splitParagraphLineImages(line, definitions);
       if (split !== null) {
         if (split.prefix.length > 0) {

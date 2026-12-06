@@ -466,13 +466,16 @@ function transformNativeMarkdown(
             edits.push({
               start: lineStart,
               end: lineStart + prefix.length,
-              content: `${markers.trimEnd()}${ending}${markers}${/^\d{1,9}[.)][ \t]/.test(header) ? "| " : ""}`,
+              content: `${markers.trimEnd()}${ending}${markers}${/^\d{1,9}[.)](?:[ \t]|$)/.test(header) ? "| " : ""}`,
             });
           }
           const next = node.children[index + 1];
           if (
-            next?.type !== "html" &&
             next?.position?.start.offset !== undefined &&
+            // Keep an unfinished terminal HTML tag on the existing streaming HTML path.
+            (next.type !== "html" ||
+              next.position.end.offset !== source.length ||
+              next.value.includes(">")) &&
             child.position?.end.line === next.position.start.line - 1
           ) {
             let boundaryStart = next.position.start.offset;
@@ -530,6 +533,21 @@ function mayNeedTableNormalization(markdown: string): boolean {
       return true;
   }
   return false;
+}
+
+/** Source line ranges keep image splitting from breaking a table into separate documents. */
+export function markdownTableLineRanges(
+  markdown: string,
+): ReadonlyArray<readonly [number, number]> {
+  if (!markdown.includes("-")) return [];
+  const ranges: Array<readonly [number, number]> = [];
+  const visit = (node: MarkdownNode) => {
+    if (node.type === "table" && node.position) {
+      ranges.push([node.position.start.line - 1, node.position.end.line - 1]);
+    } else if ("children" in node) node.children.forEach(visit);
+  };
+  visit(parse(markdown));
+  return ranges;
 }
 
 /** md4c needs explicit table boundaries and a pipe in aligned one-column delimiters. */

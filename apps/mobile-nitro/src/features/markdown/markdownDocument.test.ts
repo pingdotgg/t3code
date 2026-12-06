@@ -30,6 +30,29 @@ describe("markdownParts", () => {
     ]);
   });
 
+  it("keeps image rows inside confirmed tables while extracting standalone images", () => {
+    for (const ending of ["\n", "\r\n"]) {
+      for (const delimiter of ["| --- |", ":---:"]) {
+        const table = [
+          "- Results",
+          "  Plot",
+          `  ${delimiter}`,
+          "  ![Plot](https://example.com/plot.png)",
+          "  Following row",
+        ].join(ending);
+        const markdown = `${table}${ending}${ending}![Outside](./outside.png)`;
+        expect(markdownParts(markdown)).toEqual([
+          { kind: "markdown", line: 0, text: table.replaceAll(ending, "\n") + "\n" },
+          { kind: "image", line: 6, image: { alt: "Outside", url: "./outside.png" } },
+        ]);
+      }
+    }
+    expect(markdownParts("Not a table\n  ![Shot](./shot.png)")).toEqual([
+      { kind: "markdown", line: 0, text: "Not a table" },
+      { kind: "image", line: 1, image: { alt: "Shot", url: "./shot.png" } },
+    ]);
+  });
+
   it("splits consecutive absolute-path images directly under a heading/caption line", () => {
     const markdown = [
       "**Duo Landscape Timeline — Before vs After**",

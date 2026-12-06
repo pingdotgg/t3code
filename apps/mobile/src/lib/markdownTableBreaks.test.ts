@@ -57,6 +57,36 @@ describe("tables right under a line of text", () => {
     expect(markdownWithTableBreaks(piped)).toBe(expected);
   });
 
+  it("protects bare ordered markers in aligned one-column table headers", () => {
+    for (const marker of ["2.", "2)"]) {
+      const source = `- Intro\n  ${marker}\n  :---:\n  Alice`;
+      const expected = `- Intro\n\n  | ${marker}\n  | :---: |\n  Alice`;
+      expect(markdownWithTableBreaks(source)).toBe(expected);
+      expect(markdownWithTableBreaks(expected)).toBe(expected);
+    }
+  });
+
+  it("ends a table before HTML siblings without moving actual cell content", () => {
+    for (const prefix of ["", "  ", "> ", ">   "]) {
+      const intro =
+        prefix === ""
+          ? "Intro"
+          : prefix === "> "
+            ? "> Intro"
+            : prefix.includes(">")
+              ? "> - Intro"
+              : "- Intro";
+      for (const html of ["<!-- note -->", "<div>note</div>"]) {
+        const source = `${intro}\n${prefix}| Name |\n${prefix}| --- |\n${prefix}| Alice |\n${prefix}${html}\n${prefix}## Next`;
+        const expected = `${intro}\n${prefix.trimEnd()}\n${prefix}| Name |\n${prefix}| --- |\n${prefix}| Alice |\n${prefix.trimEnd()}\n${prefix}${html}\n${prefix}## Next`;
+        expect(markdownWithTableBreaks(source)).toBe(expected);
+        expect(markdownWithTableBreaks(expected)).toBe(expected);
+      }
+    }
+    const cell = "- Intro\n  | Name |\n  | --- |\n  | <!-- note --> ## cell |";
+    expect(markdownWithTableBreaks(cell)).toBe(cell.replace("- Intro\n", "- Intro\n\n"));
+  });
+
   it("keeps adjacent fenced code and other block siblings outside a normalized table", () => {
     for (const following of [
       "~~~sh\n  echo hi\n  ~~~",
