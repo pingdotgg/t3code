@@ -363,7 +363,10 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       onStateChange: setFoldExpansionState,
     }),
   );
-  useEffect(() => () => foldExpansion.dispose(), [foldExpansion]);
+  useEffect(() => {
+    foldExpansion.activate();
+    return () => foldExpansion.dispose();
+  }, [foldExpansion]);
   const { expandedRuns, failedAnchorsByRun } = foldExpansionState;
   const [expandedGroups, setExpandedGroups] = useState<ReadonlySet<string>>(new Set());
   const [expandedRows, setExpandedRows] = useState<ReadonlySet<string>>(new Set());
