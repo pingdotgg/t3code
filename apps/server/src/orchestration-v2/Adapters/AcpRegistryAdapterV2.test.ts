@@ -463,6 +463,7 @@ const claudeUnrelatedChildren = [
 
 describe("AcpRegistryAdapterV2", () => {
   it.live.each([
+    { method: "load", access: "read-only" },
     { method: "load", access: "revoked" },
     { method: "resume", access: "read-only" },
     { method: "resume", access: "revoked" },
