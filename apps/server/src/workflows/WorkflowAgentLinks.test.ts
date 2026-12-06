@@ -5,7 +5,6 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
-import { expect } from "vite-plus/test";
 
 import * as PeerLinks from "../peer/PeerLinks.ts";
 import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
@@ -247,8 +246,8 @@ it.effect("a restarted turn there gives the result of the turn that continued it
           links.result({ threadId: "thread-1", turnId: "turn-1" }, "env-b"),
         ),
         there.layer,
-      ).pipe(Effect.catch((error) => Effect.succeed({ error: error.reason })));
-      expect(result).toEqual({
+      );
+      assert.deepStrictEqual(result, {
         ending: "completed",
         detail: "",
         reply: "Done, pushed.",
