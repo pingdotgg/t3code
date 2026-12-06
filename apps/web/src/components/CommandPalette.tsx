@@ -151,9 +151,9 @@ import {
 import {
   useAnyEnvironmentHiding,
   useHiddenThreadKeys,
-  useEnvironmentThreadRefs,
   useProjects,
   useServerConfigs,
+  useThreadRefs,
   useVisibleThreadShells,
   waitForProject,
 } from "../state/entities";
@@ -482,9 +482,8 @@ function OpenCommandPaletteDialog(props: {
   const linkedThreadSearch = initialSearch.linkedThreadSearch;
   // Rows were captured when the palette opened; drop any hidden since then.
   const hiddenKeys = useHiddenThreadKeys();
-  const linkedEnvironmentId = linkedThreadSearch?.linkedThreads?.environmentId ?? null;
   const hidingAnywhere = useAnyEnvironmentHiding();
-  const linkedThreadRefs = useEnvironmentThreadRefs(linkedEnvironmentId);
+  const linkedThreadRefs = useThreadRefs(linkedThreadSearch?.linkedThreads !== undefined);
   const [searchState, dispatchSearch] = useReducer(reduceCommandPaletteSearchState, null, () => {
     const view = props.initialContext ? null : openIntentView(props.openIntent, messages);
     return view
@@ -2075,13 +2074,17 @@ function OpenCommandPaletteDialog(props: {
         isLinkedThreadSearch && linkedThreadSearch?.linkedThreads
           ? buildLinkedThreadActionItems(
               {
-                ...linkedThreadSearch.linkedThreads,
-                threads: visibleLinkedThreads(
-                  linkedThreadSearch.linkedThreads.threads,
-                  linkedThreadSearch.linkedThreads.environmentId,
-                  linkedThreadRefs,
-                  hiddenKeys,
-                  hidingAnywhere,
+                linkedThreads: linkedThreadSearch.linkedThreads.map(
+                  ({ environmentId, threads }) => ({
+                    environmentId,
+                    threads: visibleLinkedThreads(
+                      threads,
+                      environmentId,
+                      linkedThreadRefs.filter((ref) => ref.environmentId === environmentId),
+                      hiddenKeys,
+                      hidingAnywhere,
+                    ),
+                  }),
                 ),
                 query: linkedThreadSearch.query,
                 icon: <MessageSquareIcon className={ITEM_ICON_CLASS} />,

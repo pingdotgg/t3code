@@ -143,7 +143,7 @@ export function IssueThreadLinks({
                 openCommandPalette({
                   query: issue.url,
                   ...(relationsKnown
-                    ? { linkedThreads: { environmentId, threads: linkedThreads } }
+                    ? { linkedThreads: [{ environmentId, threads: linkedThreads }] }
                     : {}),
                 })
               }

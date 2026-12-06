@@ -959,6 +959,11 @@ const usePullRequestStatsQuery = createMergedEnvironmentQuery(
   pullRequestEnvironment.listStats,
 );
 
+export const useLinkedThreadsAcrossEnvironments = createMergedEnvironmentQuery(
+  "web-pull-requests:linked-threads",
+  pullRequestEnvironment.linkedThreads,
+);
+
 const usePullRequestFilterOptionsQuery = createMergedEnvironmentQuery(
   "web-pull-requests:filter-options",
   pullRequestEnvironment.filterOptions,
