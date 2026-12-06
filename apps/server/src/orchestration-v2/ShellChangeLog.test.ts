@@ -119,12 +119,12 @@ describe("planShellResume", () => {
 
   it.effect("replays changed rows across a long gap with few keys", () =>
     Effect.gen(function* () {
-      // The size of one host's reconstructed 89-minute gap: mostly subagent transcript.
+      // A reconstructed 89-minute gap: mostly subagent transcript, over few chats.
       const log = makeShellChangeLog();
-      const threadIds = Array.from({ length: 117 }, (_, index) =>
-        index < 99 ? `child:${index}` : `thread:${index}`,
+      const threadIds = Array.from({ length: 45 }, (_, index) =>
+        index < 38 ? `child:${index}` : `thread:${index}`,
       );
-      log.record(threadIds.map((threadId, index) => created(index + 1, threadId, index < 99)));
+      log.record(threadIds.map((threadId, index) => created(index + 1, threadId, index < 38)));
       const cursor = threadIds.length;
       const next = random(11);
       const events: Array<ApplicationStoredEvent> = [];
@@ -139,7 +139,7 @@ describe("planShellResume", () => {
       expect(resume.kind).toBe("changes");
       if (resume.kind !== "changes") return;
       expect(resume.throughSequence).toBe(head);
-      expect(resume.changes).toHaveLength(117);
+      expect(resume.changes).toHaveLength(45);
 
       // Small gaps keep replaying their events.
       expect((yield* plan(log, head - 1_000, head)).kind).toBe("events");

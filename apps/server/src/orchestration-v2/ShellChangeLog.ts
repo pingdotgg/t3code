@@ -6,8 +6,10 @@ import {
   type ShellApplicationEvent,
 } from "./ShellStream.ts";
 
-// Matches the event replay's gap cap, so a resume never reads more rows than a replay could.
-const MAX_CHANGED_AGGREGATES = 1_000;
+// A changed row costs what a snapshot row does, about 1.6 KB decoded. A busy host's trimmed
+// snapshot (the 25 newest settled threads plus every open one) is about 50 rows, so a cursor with
+// more changes after it takes the snapshot. One replay batch reads all of them.
+const MAX_CHANGED_AGGREGATES = 50;
 
 type ProjectChange = Extract<ShellApplicationEvent, { readonly aggregateKind: "project" }>;
 
