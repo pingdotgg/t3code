@@ -351,6 +351,38 @@ describe("rightPanelStore", () => {
     expect(panel()).toMatchObject({ activeSurfaceId: id, surfaces: [{ id: "diff" }, { id }] });
   });
 
+  it("opens a thread's context-agent board once beside its agents, and reopens it after a close", async () => {
+    const store = useRightPanelStore.getState();
+    const id = "context-agent:board";
+    const panel = () =>
+      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA);
+    store.openContextAgentBoard(refA);
+    store.openContextAgent(refA, { subagentId: "card-s1", title: "Write the parser" });
+    store.openContextAgentBoard(refA);
+    expect(panel()).toMatchObject({
+      activeSurfaceId: id,
+      surfaces: [{ id, kind: "context-agent" }, { id: "context-agent:agent:card-s1" }],
+    });
+    store.closeSurface(refA, id);
+    await reopenClosedView(useClosedViewStore.getState().entries[0]!, {
+      workspaceAvailable: true,
+      openPreview: () => {
+        throw new Error("A board's tab must not create a browser session");
+      },
+    });
+    expect(panel()).toMatchObject({
+      activeSurfaceId: id,
+      surfaces: [{ id: "context-agent:agent:card-s1" }, { id, kind: "context-agent" }],
+    });
+    expect(
+      migratePersistedRightPanelState({
+        byThreadKey: {
+          "env-1:thread-A": { isOpen: true, activeSurfaceId: id, surfaces: panel().surfaces },
+        },
+      }).byThreadKey["env-1:thread-A"]?.surfaces,
+    ).toEqual(panel().surfaces);
+  });
+
   it("keeps saved context-agent agents it can show and drops ones without an agent or title", () => {
     const saved = {
       id: "context-agent:agent:stale-id",

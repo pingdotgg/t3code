@@ -2,6 +2,7 @@ import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
 
 import type { OpenPreviewMutation } from "./browser/openFileInPreview";
 import type { ClosedView, ClosedViewEntry } from "./closedViewStore";
+import { isContextAgentBoardSurface } from "./components/contextAgent/contextAgentSurface";
 import { openPreviewSession } from "./components/preview/openPreviewSession";
 import {
   rightPanelHostRef,
@@ -164,7 +165,8 @@ export async function reopenClosedView(
       panels.openLinkedThread(ref, surface);
       break;
     case "context-agent":
-      panels.openContextAgent(ref, surface);
+      if (isContextAgentBoardSurface(surface)) panels.openContextAgentBoard(ref);
+      else panels.openContextAgent(ref, surface);
       break;
     case "workflow-run":
       return false;

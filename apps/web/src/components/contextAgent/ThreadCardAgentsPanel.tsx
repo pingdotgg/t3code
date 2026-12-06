@@ -7,10 +7,10 @@ import type {
 } from "@t3tools/contracts";
 import { groupBy } from "effect/Array";
 import { useGT, useMessages } from "gt-react";
+import { SquareKanbanIcon } from "lucide-react";
 
 import { useRightPanelStore } from "../../rightPanelStore";
 import { useQuietThreadShell } from "../../state/entities";
-import { useEnvironmentProviders } from "../../state/environments";
 import { contextAgentBoardEnvironment } from "../../state/contextAgentBoard";
 import { useEnvironmentQuery } from "../../state/query";
 import { AgentElapsed } from "../chat/AgentElapsed";
@@ -22,6 +22,7 @@ import {
 } from "../chat/ThreadRelationshipIcon";
 import { ThreadLineageGroup } from "../chat/ThreadRelationshipsControl";
 import { CARD_AGENT_ROLE_ICONS, cardAgentTitle } from "./cardAgentPresentation";
+import { useIsContextAgentThread } from "./contextAgentThread";
 
 // The order rows take within a group: the agents doing a card's work first.
 const ROLE_ORDER = {
@@ -82,18 +83,16 @@ function CardAgentRow({
 /**
  * The agents a context-agent thread's Goal runs on its board, running ones first. They are the
  * engine's, not T3 subagents, so they get their own block instead of joining the lineage. A row
- * opens the agent's conversation as a tab of the thread's panel.
+ * opens the agent's conversation as a tab of the thread's panel, and the heading opens the board.
  */
 export function ThreadCardAgentsPanel(props: {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
 }) {
   const gt = useGT();
-  const shell = useQuietThreadShell(scopeThreadRef(props.environmentId, props.threadId));
-  const providers = useEnvironmentProviders().get(props.environmentId);
-  const isContextAgent =
-    providers?.find((provider) => provider.instanceId === shell?.providerInstanceId)?.driver ===
-    "contextAgent";
+  const threadRef = scopeThreadRef(props.environmentId, props.threadId);
+  const shell = useQuietThreadShell(threadRef);
+  const isContextAgent = useIsContextAgentThread(props.environmentId, shell?.providerInstanceId);
   const { data } = useEnvironmentQuery(
     isContextAgent
       ? contextAgentBoardEnvironment.board({
@@ -103,7 +102,9 @@ export function ThreadCardAgentsPanel(props: {
       : null,
   );
   const agents = isContextAgent ? (data?.agents ?? []) : [];
-  if (agents.length === 0) return null;
+  // A Goal shows its board before its first card agent starts.
+  const hasBoard = isContextAgent && data?.board != null;
+  if (agents.length === 0 && !hasBoard) return null;
   const { running = [], finished = [] } = groupBy(agents.toSorted(byRoleThenNewest), (agent) =>
     agent.status === "running" ? "running" : "finished",
   );
@@ -113,12 +114,10 @@ export function ThreadCardAgentsPanel(props: {
         key={agent.id}
         agent={agent}
         onOpen={(title) =>
-          useRightPanelStore
-            .getState()
-            .openContextAgent(scopeThreadRef(props.environmentId, props.threadId), {
-              subagentId: agent.id,
-              title,
-            })
+          useRightPanelStore.getState().openContextAgent(threadRef, {
+            subagentId: agent.id,
+            title,
+          })
         }
       />
     ));
@@ -133,7 +132,23 @@ export function ThreadCardAgentsPanel(props: {
             })
       }
       data-thread-card-agents-panel
+      actions={
+        hasBoard ? (
+          <ThreadDetailsControl
+            size="sm"
+            variant="ghost"
+            part="meta"
+            onClick={() => useRightPanelStore.getState().openContextAgentBoard(threadRef)}
+          >
+            <SquareKanbanIcon aria-hidden className="size-3.5" />
+            {gt("Board", { $context: "opens a context-agent Goal's board" })}
+          </ThreadDetailsControl>
+        ) : null
+      }
     >
+      {agents.length === 0 ? (
+        <p className="px-2.5 text-xs text-muted-foreground">{gt("No card agents yet.")}</p>
+      ) : null}
       <ThreadLineageGroup label={null} rows={running} expanded statusOf={agentStatus}>
         {renderRows}
       </ThreadLineageGroup>
