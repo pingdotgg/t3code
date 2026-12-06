@@ -211,7 +211,6 @@ import * as ServerLifecycleEvents from "./serverLifecycleEvents.ts";
 import * as ServerRuntimeStartup from "./serverRuntimeStartup.ts";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as ManagedProviders from "./policy/managedProviders.ts";
-import { ExplicitProviderRefresh } from "@t3tools/provider-core/server/managedProvider";
 import * as ServerSettings from "./serverSettings.ts";
 import { invalidateSettingsSecrets } from "./sourceControl/sourceControlHostSecrets.ts";
 import * as DatabaseStorage from "./persistence/DatabaseStorage.ts";
@@ -2673,124 +2672,111 @@ export const layerWsRpc = (
           ),
         [WS_METHODS.serverRefreshProviders]:
           /* Request instrumentation already owns the span; keep this helper in that context. */
-          Effect.fnUntraced(
-            function* (input) {
-              if (input.modelCatalogOnly === true) {
-                yield* providerRegistry.refreshModelCatalog;
-                return { providers: [] };
-              }
-              if (input.limitsOnly === true) {
-                yield* Effect.all(
-                  [
-                    input.instanceId === undefined ? usageLimitSources.refresh : Effect.void,
-                    providerRegistry.refreshUsageLimits(input.instanceId),
-                  ],
-                  { concurrency: "unbounded", discard: true },
-                );
-                return { providers: [] };
-              }
-              if (input.refreshModels) {
-                yield* providerRegistry.invalidateModelCaches({
+          Effect.fnUntraced(function* (input) {
+            if (input.modelCatalogOnly === true) {
+              yield* providerRegistry.refreshModelCatalog;
+              return { providers: [] };
+            }
+            if (input.limitsOnly === true) {
+              yield* Effect.all(
+                [
+                  input.instanceId === undefined ? usageLimitSources.refresh : Effect.void,
+                  providerRegistry.refreshUsageLimits(input.instanceId),
+                ],
+                { concurrency: "unbounded", discard: true },
+              );
+              return { providers: [] };
+            }
+            if (input.refreshModels) {
+              yield* providerRegistry.invalidateModelCaches({
+                instanceId: input.instanceId,
+                cwd: input.cwd,
+                fresh: input.fresh,
+              });
+            }
+            if (input.reloadSecrets === true && input.instanceId === undefined) {
+              yield* invalidateSettingsSecrets(secretResolver, serverSettings.getSettings);
+            }
+            // Await refresh; RPC scope closure would interrupt a fork before the hub answered.
+            if (input.instanceId === undefined) {
+              yield* usageLimitSources.refresh;
+            }
+            let providers = yield* input.cwd !== undefined && input.instanceId !== undefined
+              ? providerRegistry.refreshWorkspaceSnapshot({
                   instanceId: input.instanceId,
                   cwd: input.cwd,
-                  fresh: input.fresh,
-                });
-              }
-              if (input.reloadSecrets === true && input.instanceId === undefined) {
-                yield* invalidateSettingsSecrets(secretResolver, serverSettings.getSettings);
-              }
-              // Await refresh; RPC scope closure would interrupt a fork before the hub answered.
-              if (input.instanceId === undefined) {
-                yield* usageLimitSources.refresh;
-              }
-              let providers = yield* input.cwd !== undefined && input.instanceId !== undefined
-                ? providerRegistry.refreshWorkspaceSnapshot({
-                    instanceId: input.instanceId,
-                    cwd: input.cwd,
-                    scanCwd: yield* projectService.workspaceScanDirectory(input.cwd),
-                    fresh: input.fresh === true,
-                  })
-                : input.reloadSecrets === true
-                  ? providerRegistry.reloadSecretsAndRefresh(input.instanceId)
-                  : input.instanceId !== undefined
-                    ? providerRegistry.refreshInstance(input.instanceId)
-                    : providerRegistry.refresh();
-              if (input.refreshModels) {
-                const instances = yield* providerInstances.listInstances;
-                for (const instance of instances) {
-                  if (
-                    !instance.refreshModels ||
-                    (input.instanceId !== undefined && input.instanceId !== instance.instanceId) ||
-                    !providers.some(
-                      (provider) =>
-                        provider.instanceId === instance.instanceId &&
-                        provider.enabled &&
-                        provider.installed,
-                    )
+                  scanCwd: yield* projectService.workspaceScanDirectory(input.cwd),
+                  fresh: input.fresh === true,
+                })
+              : input.reloadSecrets === true
+                ? providerRegistry.reloadSecretsAndRefresh(input.instanceId)
+                : input.instanceId !== undefined
+                  ? providerRegistry.refreshInstance(input.instanceId, input.refreshModels)
+                  : providerRegistry.refresh(undefined, input.refreshModels);
+            if (input.refreshModels) {
+              const instances = yield* providerInstances.listInstances;
+              for (const instance of instances) {
+                if (
+                  !instance.refreshModels ||
+                  (input.instanceId !== undefined && input.instanceId !== instance.instanceId) ||
+                  !providers.some(
+                    (provider) =>
+                      provider.instanceId === instance.instanceId &&
+                      provider.enabled &&
+                      provider.installed,
                   )
-                    continue;
-                  yield* instance.refreshModels().pipe(
-                    Effect.mapError(
-                      (error) =>
-                        new ProviderSetupError({
-                          instanceId: instance.instanceId,
-                          operation: "refresh-models",
-                          detail: error.detail,
-                        }),
-                    ),
-                  );
-                  providers = yield* providerRegistry.refreshInstance(instance.instanceId);
-                }
+                )
+                  continue;
+                yield* instance.refreshModels().pipe(
+                  Effect.mapError(
+                    (error) =>
+                      new ProviderSetupError({
+                        instanceId: instance.instanceId,
+                        operation: "refresh-models",
+                        detail: error.detail,
+                      }),
+                  ),
+                );
+                providers = yield* providerRegistry.refreshInstance(instance.instanceId, true);
               }
-              const { instanceId, cwd } = input;
-              if (input.omitProviders === true && (instanceId === undefined || cwd === undefined)) {
-                return { providers: [] };
-              }
-              if (input.workspaceSnapshotsOnDemand !== true) return { providers };
-              const commandProviders =
-                input.usageLimitsCommand === true
-                  ? withUsageLimitsCommands(providers, yield* usageLimitSources.current)
-                  : providers;
-              if (instanceId === undefined || cwd === undefined) {
-                return { providers: withoutWorkspaceSnapshots(commandProviders) };
-              }
-              const catalogOnDemand =
-                input.providerCatalogsOnDemand === true &&
-                (yield* providerInstances.getInstance(instanceId))?.snapshotForCwd !== undefined;
-              return {
-                providers: commandProviders
-                  .filter((provider) => provider.instanceId === instanceId)
-                  .map((provider) => {
-                    const catalog =
-                      catalogOnDemand && input.machineCatalog === true
-                        ? machineCatalogNames(provider)
-                        : undefined;
-                    return {
-                      ...provider,
-                      // Callers read only the cwd snapshot; the config stream carries the rest.
-                      models: [],
-                      slashCommands: catalog?.slashCommands ?? [],
-                      skills: catalog?.skills ?? [],
-                      ...(catalog === undefined
-                        ? {}
-                        : { catalogDigest: machineCatalogDigest(provider) }),
-                      workspaceSnapshots: workspaceSnapshotOrCatalog(
-                        provider,
-                        cwd,
-                        catalogOnDemand,
-                      ),
-                    };
-                  }),
-              };
-            },
-            (effect, input) =>
-              effect.pipe(
-                Effect.provideService(
-                  ExplicitProviderRefresh,
-                  input.refreshModels === true || input.reloadSecrets === true,
-                ),
-              ),
-          ),
+            }
+            const { instanceId, cwd } = input;
+            if (input.omitProviders === true && (instanceId === undefined || cwd === undefined)) {
+              return { providers: [] };
+            }
+            if (input.workspaceSnapshotsOnDemand !== true) return { providers };
+            const commandProviders =
+              input.usageLimitsCommand === true
+                ? withUsageLimitsCommands(providers, yield* usageLimitSources.current)
+                : providers;
+            if (instanceId === undefined || cwd === undefined) {
+              return { providers: withoutWorkspaceSnapshots(commandProviders) };
+            }
+            const catalogOnDemand =
+              input.providerCatalogsOnDemand === true &&
+              (yield* providerInstances.getInstance(instanceId))?.snapshotForCwd !== undefined;
+            return {
+              providers: commandProviders
+                .filter((provider) => provider.instanceId === instanceId)
+                .map((provider) => {
+                  const catalog =
+                    catalogOnDemand && input.machineCatalog === true
+                      ? machineCatalogNames(provider)
+                      : undefined;
+                  return {
+                    ...provider,
+                    // Callers read only the cwd snapshot; the config stream carries the rest.
+                    models: [],
+                    slashCommands: catalog?.slashCommands ?? [],
+                    skills: catalog?.skills ?? [],
+                    ...(catalog === undefined
+                      ? {}
+                      : { catalogDigest: machineCatalogDigest(provider) }),
+                    workspaceSnapshots: workspaceSnapshotOrCatalog(provider, cwd, catalogOnDemand),
+                  };
+                }),
+            };
+          }),
         [WS_METHODS.serverGetProviderRuntimeModeLimits]: Effect.fnUntraced(function* (input) {
           return {
             limits: yield* providerRegistry.runtimeModeLimits({

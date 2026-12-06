@@ -67,11 +67,13 @@ export class ProviderRegistry extends Context.Service<
 
     readonly refresh: (
       provider?: ProviderDriverKind,
+      refreshModels?: boolean,
     ) => Effect.Effect<ReadonlyArray<ServerProvider>>;
 
     /** Unknown instance ids return the cached list without error. */
     readonly refreshInstance: (
       instanceId: ProviderInstanceId,
+      refreshModels?: boolean,
     ) => Effect.Effect<ReadonlyArray<ServerProvider>>;
 
     /** Re-reads secret-backed environments first, so a fixed secret applies without a restart. */
@@ -1573,12 +1575,21 @@ export const layer = Layer.effect(
 
     return {
       getProviders: Ref.get(providersRef),
-      refresh: (provider?: ProviderDriverKind) =>
-        refresh(provider).pipe(Effect.catchCause(recoverRefreshFailure)),
-      refreshInstance: (instanceId: ProviderInstanceId) =>
-        refreshInstance(instanceId).pipe(Effect.catchCause(recoverRefreshFailure)),
+      refresh: (provider, refreshModels = false) =>
+        refresh(provider).pipe(
+          Effect.provideService(ExplicitProviderRefresh, refreshModels),
+          Effect.catchCause(recoverRefreshFailure),
+        ),
+      refreshInstance: (instanceId, refreshModels = false) =>
+        refreshInstance(instanceId).pipe(
+          Effect.provideService(ExplicitProviderRefresh, refreshModels),
+          Effect.catchCause(recoverRefreshFailure),
+        ),
       reloadSecretsAndRefresh: (instanceId?: ProviderInstanceId) =>
-        reloadSecretsAndRefresh(instanceId).pipe(Effect.catchCause(recoverRefreshFailure)),
+        reloadSecretsAndRefresh(instanceId).pipe(
+          Effect.provideService(ExplicitProviderRefresh, true),
+          Effect.catchCause(recoverRefreshFailure),
+        ),
       rebuildMissingAndRefresh: rebuildMissingAndRefresh().pipe(
         Effect.catchCause(recoverRefreshFailure),
       ),

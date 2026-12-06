@@ -48,31 +48,32 @@ export function guardSessionAccess(
     track?: boolean,
   ) => Effect.Effect<(readable: boolean) => Effect.Effect<unknown>, never, Scope.Scope>,
 ) {
-  return <A, R>(
-    id: string | undefined,
-    operation: Effect.Effect<A, AcpError, R>,
-    cwd?: string,
-    track?: boolean,
-  ) =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        if (id === undefined) return yield* operation;
-        if (denied.has(id))
-          return yield* new AcpRequestError({
-            method: "session/load",
-            code: -32000,
-            errorMessage: "Session access denied.",
-          });
-        const record = startCheck ? yield* startCheck(id, cwd, track) : undefined;
-        return yield* operation.pipe(
-          Effect.tap(() => record?.(true) ?? Effect.void),
-          Effect.tapError((cause) =>
-            !isAcpSessionAccessDenied(cause)
-              ? Effect.void
-              : (record?.(false) ?? Effect.sync(() => denied.add(id))),
-          ),
-        );
-      }).pipe(
+  return Effect.fn("AcpRegistryAuthenticationState.guardSessionAccess")(
+    function* <A, R>(
+      id: string | undefined,
+      operation: Effect.Effect<A, AcpError, R>,
+      cwd?: string,
+      track?: boolean,
+    ) {
+      if (id === undefined) return yield* operation;
+      if (denied.has(id))
+        return yield* new AcpRequestError({
+          method: "session/load",
+          code: -32000,
+          errorMessage: "Session access denied.",
+        });
+      const record = startCheck ? yield* startCheck(id, cwd, track) : undefined;
+      return yield* operation.pipe(
+        Effect.tap(() => record?.(true) ?? Effect.void),
+        Effect.tapError((cause) =>
+          !isAcpSessionAccessDenied(cause)
+            ? Effect.void
+            : (record?.(false) ?? Effect.sync(() => denied.add(id))),
+        ),
+      );
+    },
+    (effect) =>
+      effect.pipe(
         Effect.mapError((error) =>
           error._tag === "AcpRequestError" && isAcpSessionAccessDenied(error)
             ? Object.assign(new AcpRequestError(error), {
@@ -80,8 +81,9 @@ export function guardSessionAccess(
               })
             : error,
         ),
+        Effect.scoped,
       ),
-    );
+  );
 }
 
 export const makeAcpRegistryAuthenticationState = Effect.fn("makeAcpRegistryAuthenticationState")(
