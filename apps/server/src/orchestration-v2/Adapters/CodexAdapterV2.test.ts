@@ -3712,21 +3712,22 @@ describe("CodexAdapterV2 post-settle continuation", () => {
               },
             },
           },
-          {
-            type: "emit_inbound",
-            label: "mcp-header-refused",
-            frame: {
-              method: "mcpServer/startupStatus/updated",
-              params: {
-                threadId: nativeThreadId,
-                name: "header_mcp",
-                status: "failed",
-                error:
-                  "The header_mcp MCP server is not logged in. Run `codex mcp login header_mcp`.",
-                failureReason: null,
+          ...["header_mcp", "header_oauth_mcp"].map(
+            (name): CodexReplay.CodexAppServerReplayEntry => ({
+              type: "emit_inbound",
+              label: `mcp-header-refused-${name}`,
+              frame: {
+                method: "mcpServer/startupStatus/updated",
+                params: {
+                  threadId: nativeThreadId,
+                  name,
+                  status: "failed",
+                  error: `The ${name} MCP server is not logged in. Run \`codex mcp login ${name}\`.`,
+                  failureReason: null,
+                },
               },
-            },
-          },
+            }),
+          ),
         ];
         // The thread's MCP session gives it T3's tools, so its turn starts with them.
         const turnStartParams = yield* CodexAdapterV2.buildCodexTurnStartParams({
@@ -3777,19 +3778,19 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           authorizationHeader: "Bearer secret-codex-token",
           browserToolsAvailable: true,
           tools: {
-            servers: [
-              {
-                name: "header_mcp",
-                transport: {
-                  type: "http",
-                  url: "https://header.example/mcp",
-                  headers: [{ name: "authorization", value: "Bearer bad", sensitive: true }],
-                },
+            servers: ["header_mcp", "header_oauth_mcp"].map((name) => ({
+              name,
+              transport: {
+                type: "http" as const,
+                url: `https://${name}.example/mcp`,
+                headers: [{ name: "authorization", value: "Bearer bad", sensitive: true }],
               },
-            ],
+            })),
             disabledSkills: [],
             fingerprint: "header_mcp",
           },
+          // header_oauth_mcp also signs in with OAuth, which can stand in for its header.
+          signInUnavailable: (server) => Effect.succeed(server.name === "header_mcp"),
         });
         yield* harness.runtime.startTurn(
           makeCodexTestTurnInput({
@@ -3809,8 +3810,9 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         assert.deepEqual(notices, [
           ["MCP server example_mcp failed to start", null],
           ["MCP server login_mcp failed to start", "login_mcp"],
-          // A sign-in wouldn't replace the header Codex sent; the notice says it was refused.
+          // No sign-in could replace the header Codex sent; the notice says it was refused.
           ["MCP server header_mcp failed to start", null],
+          ["MCP server header_oauth_mcp failed to start", "header_oauth_mcp"],
         ]);
         const headerMessages = harness.events.flatMap((event) =>
           event.type === "turn_item.updated" &&

@@ -72,6 +72,8 @@ export interface McpProviderSessionConfig {
    * Its failed startup then gets a Sign in card, which a plain gateway refusal never shows.
    */
   readonly gatewaySignInRequired?: (server: string) => Effect.Effect<boolean>;
+  /** Whether no sign-in could serve this server, such as one with no client T3 can get. */
+  readonly signInUnavailable?: (server: ResolvedMcpServer) => Effect.Effect<boolean>;
 }
 
 export function withAgentDeviceEnvironment(

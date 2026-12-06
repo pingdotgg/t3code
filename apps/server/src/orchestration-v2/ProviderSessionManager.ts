@@ -22,6 +22,7 @@ import {
   type OrchestrationV2TurnItem,
   type ProviderThreadId,
   type ProviderTurnId,
+  type ResolvedMcpServer,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
@@ -63,6 +64,7 @@ import {
   type McpProviderSessionTools,
 } from "@t3tools/provider-core/server/mcpSession";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as McpClientOAuth from "../mcp/McpClientOAuth.ts";
 import * as McpGateway from "../mcp/McpGateway.ts";
 import { agentTools, resolveAgentTools } from "../mcp/resolveAgentTools.ts";
 import {
@@ -739,13 +741,25 @@ export const layerWithOptions = (
           });
         },
       );
-      const gatewaySignInRequiredFor = (threadId: ThreadId) =>
-        Option.isNone(mcpGateway)
+      const mcpClientOAuth = yield* Effect.serviceOption(McpClientOAuth.McpClientOAuth);
+      const mcpSignInChecksFor = (threadId: ThreadId) => ({
+        ...(Option.isNone(mcpGateway)
           ? {}
           : {
               gatewaySignInRequired: (server: string) =>
                 mcpGateway.value.signInRequired(threadId, server),
-            };
+            }),
+        ...(Option.isNone(mcpClientOAuth)
+          ? {}
+          : {
+              // As Settings → Tools reads it; too slow to tell keeps the sign-in offered.
+              signInUnavailable: (server: ResolvedMcpServer) =>
+                mcpClientOAuth.value.status(server).pipe(
+                  Effect.timeoutOption("10 seconds"),
+                  Effect.map((status) => Option.getOrUndefined(status) === "noSignIn"),
+                ),
+            }),
+      });
       const mcpPrepareLock = yield* KeyedLock.make<ThreadId>();
       /** Serialize prepares per thread so concurrent rotations cannot revoke each other's credentials. */
       const prepareMcpSession = (
@@ -816,7 +830,7 @@ export const layerWithOptions = (
                     yield* Effect.gen(function* () {
                       yield* mcpSessions.set({
                         ...existing,
-                        ...gatewaySignInRequiredFor(threadId),
+                        ...mcpSignInChecksFor(threadId),
                         tools: yield* routeThroughGateway(
                           threadId,
                           providerInstanceId,
@@ -856,7 +870,7 @@ export const layerWithOptions = (
                 });
                 yield* mcpSessions.set({
                   ...credential.config,
-                  ...gatewaySignInRequiredFor(threadId),
+                  ...mcpSignInChecksFor(threadId),
                   tools: yield* routeThroughGateway(
                     threadId,
                     providerInstanceId,

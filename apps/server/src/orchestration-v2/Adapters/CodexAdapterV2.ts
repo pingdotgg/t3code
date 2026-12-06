@@ -2280,19 +2280,25 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
       );
   const readMcpSession = (threadId: ThreadId | null) =>
     threadId === null ? Effect.undefined : mcpSessions.read(threadId);
-  /** Whether the server was given an Authorization header, which Codex sends instead of a login. */
-  const sendsAuthorizationHeader = (threadId: ThreadId, server: string) =>
-    readMcpSession(threadId).pipe(
-      Effect.map((session) => {
-        const transport = session?.tools?.servers.find(
-          (candidate) => candidate.name === server,
-        )?.transport;
-        return (
-          transport?.type === "http" &&
-          transport.headers.some((header) => header.name.toLowerCase() === "authorization")
-        );
-      }),
-    );
+  /**
+   * Whether the server was given an Authorization header, which Codex sends instead of a login,
+   * and no sign-in could serve it in the header's place.
+   */
+  const headerOnlyCredential = Effect.fn("CodexAdapterV2.headerOnlyCredential")(function* (
+    threadId: ThreadId,
+    name: string,
+  ) {
+    const session = yield* readMcpSession(threadId);
+    const server = session?.tools?.servers.find((candidate) => candidate.name === name);
+    if (
+      server?.transport.type !== "http" ||
+      !server.transport.headers.some((header) => header.name.toLowerCase() === "authorization") ||
+      session?.signInUnavailable === undefined
+    ) {
+      return false;
+    }
+    return yield* session.signInUnavailable(server);
+  });
   const { clientFactory, digest, fileSystem, idAllocator, serverConfig } = adapterOptions;
   const continuationRequests = adapterOptions.continuationRequests;
   // Codex restarts a thread's MCP servers on each resume, and an idle thread or app-server
@@ -2949,7 +2955,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               const headerRefused =
                 failure.signIn &&
                 !gatewaySignIn &&
-                (yield* sendsAuthorizationHeader(context.projectionThreadId, name));
+                (yield* headerOnlyCredential(context.projectionThreadId, name));
               const signIn = gatewaySignIn || (failure.signIn && !headerRefused);
               const nativeItemId = `mcp-startup-failed:${context.providerTurnId}:${name}`;
               const { ordinal, startedAt } = yield* resolveItemPosition(context, nativeItemId);
