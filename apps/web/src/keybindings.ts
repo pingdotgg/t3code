@@ -215,99 +215,64 @@ export function resolveShortcutCommand(
   return match(false) ?? (event.key.toLowerCase() === "i\u0307" ? match(true) : null);
 }
 
-interface ShortcutIndex {
-  readonly buckets: Array<Map<string, number[]> | undefined>;
-}
+// Per modifier mask, binding indexes by shortcut key, highest (winning) index first.
+type ShortcutIndex = Array<Map<string, number[]> | undefined>;
 
 const shortcutIndexCache = new WeakMap<
   ResolvedKeybindingsConfig,
   { mac?: ShortcutIndex; nonMac?: ShortcutIndex }
 >();
 
-function eventModifierMask(event: ShortcutModifierStateLike): number {
+function modifierMask(modifiers: ShortcutModifierStateLike): number {
   return (
-    (event.metaKey ? 1 : 0) |
-    (event.ctrlKey ? 2 : 0) |
-    (event.shiftKey ? 4 : 0) |
-    (event.altKey ? 8 : 0)
+    (modifiers.metaKey ? 1 : 0) |
+    (modifiers.ctrlKey ? 2 : 0) |
+    (modifiers.shiftKey ? 4 : 0) |
+    (modifiers.altKey ? 8 : 0)
   );
 }
 
 function shortcutModifierMask(shortcut: KeybindingShortcut, isMac: boolean): number {
-  const metaKey = shortcut.metaKey || (shortcut.modKey && isMac);
-  const ctrlKey = shortcut.ctrlKey || (shortcut.modKey && !isMac);
-  return (
-    (metaKey ? 1 : 0) |
-    (ctrlKey ? 2 : 0) |
-    (shortcut.shiftKey ? 4 : 0) |
-    (shortcut.altKey ? 8 : 0)
-  );
+  return modifierMask({
+    metaKey: shortcut.metaKey || (shortcut.modKey && isMac),
+    ctrlKey: shortcut.ctrlKey || (shortcut.modKey && !isMac),
+    shiftKey: shortcut.shiftKey,
+    altKey: shortcut.altKey,
+  });
 }
 
-function isComposerModifierRewritable(binding: ResolvedKeybindingRule): boolean {
-  const { shortcut } = binding;
-  return (
-    (binding.command === "composer.sendAlternate" ||
-      binding.command === "composer.sendBackground" ||
-      binding.command === "composer.sendAndNextThread") &&
-    shortcut.key === "enter" &&
-    shortcut.modKey &&
-    !shortcut.metaKey &&
-    !shortcut.ctrlKey &&
-    !shortcut.altKey &&
-    !shortcut.shiftKey
-  );
-}
-
-function pushBucketIndex(
-  buckets: Array<Map<string, number[]> | undefined>,
-  mask: number,
-  key: string,
-  index: number,
-): void {
-  let byKey = buckets[mask];
-  if (!byKey) {
-    byKey = new Map();
-    buckets[mask] = byKey;
-  }
-  const list = byKey.get(key);
-  if (list) {
-    list.push(index);
-  } else {
-    byKey.set(key, [index]);
-  }
-}
-
-function buildShortcutIndex(
-  keybindings: ResolvedKeybindingsConfig,
-  isMac: boolean,
-): ShortcutIndex {
-  const buckets: Array<Map<string, number[]> | undefined> = new Array(16);
-  for (let index = keybindings.length - 1; index >= 0; index -= 1) {
-    const binding = keybindings[index];
+function buildShortcutIndex(keybindings: ResolvedKeybindingsConfig, isMac: boolean): ShortcutIndex {
+  const index: ShortcutIndex = [];
+  const add = (mask: number, key: string, bindingIndex: number) => {
+    const byKey = (index[mask] ??= new Map());
+    const list = byKey.get(key);
+    if (list) list.push(bindingIndex);
+    else byKey.set(key, [bindingIndex]);
+  };
+  for (let bindingIndex = keybindings.length - 1; bindingIndex >= 0; bindingIndex -= 1) {
+    const binding = keybindings[bindingIndex];
     if (!binding) continue;
-    const baseMask = shortcutModifierMask(binding.shortcut, isMac);
-    pushBucketIndex(buckets, baseMask, binding.shortcut.key, index);
-    if (isComposerModifierRewritable(binding)) {
-      pushBucketIndex(buckets, baseMask | 4, binding.shortcut.key, index);
-    }
+    const mask = shortcutModifierMask(binding.shortcut, isMac);
+    add(mask, binding.shortcut.key, bindingIndex);
+    // The composer send preference can rewrite a shortcut's modifiers at match time.
+    const rewrittenMask = shortcutModifierMask(
+      resolveShortcutForComposerModifier(binding, true),
+      isMac,
+    );
+    if (rewrittenMask !== mask) add(rewrittenMask, binding.shortcut.key, bindingIndex);
   }
-  return { buckets };
+  return index;
 }
 
-function getShortcutIndex(
-  keybindings: ResolvedKeybindingsConfig,
-  isMac: boolean,
-): ShortcutIndex {
+function getShortcutIndex(keybindings: ResolvedKeybindingsConfig, isMac: boolean): ShortcutIndex {
   let entry = shortcutIndexCache.get(keybindings);
   if (!entry) {
     entry = {};
     shortcutIndexCache.set(keybindings, entry);
   }
-  if (isMac) {
-    return (entry.mac ??= buildShortcutIndex(keybindings, true));
-  }
-  return (entry.nonMac ??= buildShortcutIndex(keybindings, false));
+  return isMac
+    ? (entry.mac ??= buildShortcutIndex(keybindings, true))
+    : (entry.nonMac ??= buildShortcutIndex(keybindings, false));
 }
 
 function matchShortcutCommand(
@@ -318,84 +283,41 @@ function matchShortcutCommand(
 ): KeybindingCommand | null {
   const platform = resolvePlatform(options);
   const isMac = isMacPlatform(platform);
-  if (
-    !isMac &&
-    event.getModifierState?.("AltGraph") &&
-    !/^[a-z0-9]$/i.test(event.key)
-  ) {
+  if (!isMac && event.getModifierState?.("AltGraph") && !/^[a-z0-9]$/i.test(event.key)) {
     return null;
   }
-  const mask = eventModifierMask(event);
-  const byKey = getShortcutIndex(keybindings, isMac).buckets[mask];
+  const byKey = getShortcutIndex(keybindings, isMac)[modifierMask(event)];
   if (!byKey) return null;
 
   const layoutMap = options?.keyboardLayoutMap ?? getKeyboardLayoutMap();
   const letterKey = duplicateSymbolLetterKey(event, layoutMap);
-
-  let singleList: number[] | undefined;
-  let extraLists: number[][] | undefined;
-  if (letterKey) {
-    singleList = byKey.get(letterKey);
-  } else {
-    const eventKeys = resolveEventKeys(
-      event,
-      isMac && event.altKey ? layoutMap : undefined,
-      allowDottedIFallback,
-    );
-    for (const key of eventKeys) {
-      const list = byKey.get(key);
-      if (!list) continue;
-      if (singleList === undefined) {
-        singleList = list;
-      } else {
-        extraLists ??= [singleList];
-        extraLists.push(list);
-      }
-    }
+  const eventKeys = letterKey
+    ? [letterKey]
+    : resolveEventKeys(event, isMac && event.altKey ? layoutMap : undefined, allowDottedIFallback);
+  const candidates: number[][] = [];
+  for (const key of eventKeys) {
+    const list = byKey.get(key);
+    if (list) candidates.push(list);
   }
-  if (singleList === undefined) return null;
+  if (candidates.length === 0) return null;
 
+  // Context reads touch the DOM, so they wait until some binding could match this key.
   const providedContext = options?.getContext ? options.getContext() : options?.context;
   const context = resolveContext(options, providedContext);
   if (providedContext?.editableFocus === undefined && typeof document !== "undefined") {
     context.editableFocus = isEditableFocused(event.target ?? document.activeElement);
   }
 
-  if (extraLists === undefined) {
-    for (let i = 0; i < singleList.length; i += 1) {
-      const binding = keybindings[singleList[i]!];
-      if (!binding) continue;
-      if (!matchesWhenClause(binding.whenAst, context)) continue;
-      if (
-        !matchesKeybindingShortcutModifiers(
-          event,
-          shortcutForContext(binding, context),
-          platform,
-        )
-      ) {
-        continue;
-      }
-      return binding.command;
-    }
-    return null;
-  }
-
   let bestIndex = -1;
   let bestCommand: KeybindingCommand | null = null;
-  for (let listIdx = 0; listIdx < extraLists.length; listIdx += 1) {
-    const list = extraLists[listIdx]!;
-    for (let i = 0; i < list.length; i += 1) {
-      const bindingIndex = list[i]!;
+  for (const list of candidates) {
+    for (const bindingIndex of list) {
       if (bindingIndex <= bestIndex) break;
       const binding = keybindings[bindingIndex];
       if (!binding) continue;
       if (!matchesWhenClause(binding.whenAst, context)) continue;
       if (
-        !matchesKeybindingShortcutModifiers(
-          event,
-          shortcutForContext(binding, context),
-          platform,
-        )
+        !matchesKeybindingShortcutModifiers(event, shortcutForContext(binding, context), platform)
       ) {
         continue;
       }

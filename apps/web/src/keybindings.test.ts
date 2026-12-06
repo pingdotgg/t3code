@@ -669,11 +669,9 @@ describe("composer and pull request shortcuts", () => {
       { key: "mod+в", command: "commandPalette.toggle" },
     ]);
     assert.strictEqual(
-      resolveShortcutCommand(
-        event({ key: "в", code: "KeyD", metaKey: true }),
-        shadowed,
-        { platform: "MacIntel" },
-      ),
+      resolveShortcutCommand(event({ key: "в", code: "KeyD", metaKey: true }), shadowed, {
+        platform: "MacIntel",
+      }),
       "commandPalette.toggle",
     );
   });

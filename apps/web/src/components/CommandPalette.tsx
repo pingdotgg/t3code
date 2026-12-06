@@ -385,7 +385,7 @@ export function CommandPalette({ children }: { children: ReactNode }) {
 }
 
 function CommandPalettePopupMount() {
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tracks mounted palette popup for O(1) isCommandPaletteOpen() without querying the DOM on every keystroke
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- counts the mounted popup so isCommandPaletteOpen() skips a DOM query per keystroke
   useLayoutEffect(registerCommandPalettePopup, []);
   return null;
 }
