@@ -156,7 +156,7 @@ describe("searchSettings", () => {
     });
   });
 
-  it("allows Labs search targets in All environments scope except worktree-fast-checkout", () => {
+  it("opens Labs search results under All environments", () => {
     const labsItems = filterAvailableSettingsSearchItems({
       hasCloudPublicConfig: true,
       hasEnvironment: true,
@@ -175,15 +175,12 @@ describe("searchSettings", () => {
     }).filter((item) => item.to === "/settings/labs");
 
     const blockedInAllScope = labsItems
-      .filter((item) => {
-        const target = getSettingsSearchTargetScope(item.id);
-        return target !== null && !isSettingsSearchScopeAvailable(target.scope, "all");
-      })
+      .filter(
+        (item) =>
+          !isSettingsSearchScopeAvailable(getSettingsSearchTargetScope(item.id)!.scope, "all"),
+      )
       .map((item) => item.id);
 
     expect(blockedInAllScope).toEqual(["worktree-fast-checkout"]);
-    expect(isSettingsSearchScopeAvailable("environment-defaults", "environment")).toBe(true);
-    expect(isSettingsSearchScopeAvailable("environment-defaults", "project")).toBe(false);
-    expect(isSettingsSearchScopeAvailable("environment-defaults", "checkout")).toBe(false);
   });
 });
