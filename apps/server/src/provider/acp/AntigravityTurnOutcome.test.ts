@@ -563,6 +563,21 @@ describe("watchAntigravityPromptOutcome", () => {
         lockConnection.exec("ROLLBACK");
         lockConnection.close();
       }
+      // A non-ENOENT lstat error (e.g. EACCES on the conversations directory) must not be treated
+      // as an absent database starting at index -1.
+      if (typeof process.getuid === "function" && process.getuid() !== 0) {
+        yield* fs.chmod(conversations, 0o000);
+        try {
+          const unreadableDirCheck = yield* watchAntigravityPromptOutcome(
+            profileDirectory,
+            sessionId,
+          );
+          assert.isTrue(unreadableDirCheck.baselineUnavailable);
+          assert.equal(yield* unreadableDirCheck({ stopReason: "end_turn" }), "inconclusive");
+        } finally {
+          yield* fs.chmod(conversations, 0o700);
+        }
+      }
       const unlockedCheck = yield* watchAntigravityPromptOutcome(profileDirectory, sessionId);
       assert.isUndefined(unlockedCheck.baselineUnavailable);
       // Historical wake planner responses excluded via ignoreTurnEvidenceAtOrBefore / minTurnStartIndex

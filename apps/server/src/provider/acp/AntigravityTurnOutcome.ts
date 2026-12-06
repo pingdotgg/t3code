@@ -349,6 +349,13 @@ function turnFailure(
     : reusable(failure);
 }
 
+const isMissingPath = (filePath: string) =>
+  NodeFSP.lstat(filePath).then(
+    () => false,
+    (error: unknown) =>
+      typeof error === "object" && error !== null && "code" in error && error.code === "ENOENT",
+  );
+
 const conversationSegments = ["antigravity-acp", "conversations"];
 
 type PromptOutcomeCheck = ((
@@ -408,13 +415,10 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
         return undefined;
       }
       const database = await antigravityManagedPath(root, segments, "file");
-      // A path that exists but fails the proof is a link or other foreign entry.
+      // A path that exists but fails the proof is a link or other foreign entry; only ENOENT is absent.
       if (database === undefined) {
-        const present = await NodeFSP.lstat(NodePath.join(root, ...segments)).then(
-          () => true,
-          () => false,
-        );
-        return present ? undefined : { root, identity: undefined, startIndex: -1 };
+        const missing = await isMissingPath(NodePath.join(root, ...segments));
+        return missing ? { root, identity: undefined, startIndex: -1 } : undefined;
       }
       return { root, identity: database.info, startIndex: undefined };
     },
@@ -473,14 +477,7 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
         const managed = await antigravityManagedPath(before.root, segments, "file");
         if (managed !== undefined) return { _tag: "managed" as const, file: managed };
         if (before.identity !== undefined) return { _tag: "unreadable" as const };
-        const missing = await NodeFSP.lstat(afterPath).then(
-          () => false,
-          (error: unknown) =>
-            typeof error === "object" &&
-            error !== null &&
-            "code" in error &&
-            error.code === "ENOENT",
-        );
+        const missing = await isMissingPath(afterPath);
         return missing ? { _tag: "absent" as const } : { _tag: "unreadable" as const };
       },
       catch: sessionLogError,
