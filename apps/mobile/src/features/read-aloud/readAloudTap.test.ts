@@ -70,3 +70,48 @@ it("finds the markdown a selection reads from, in the block it was made in", () 
   );
   expect(readAloudSelectionSource(markdown, shown, { text: "", start: 0 })).toBeNull();
 });
+
+it("maps icon-bearing text within the exact repeated block", () => {
+  for (const prefix of ["", "Intro "]) {
+    const line = `${prefix}[GitHub](https://github.com) hello`;
+    const markdown = `- ${line}\n- ${line}`;
+    const block = `${prefix}\uFFFC\u2060GitHub hello`;
+    const text = `${block}\n${block}`;
+    const start = block.length + 1;
+    const shown = {
+      text,
+      blocks: [
+        { start: 0, end: block.length, kind: "text" as const },
+        { start, end: text.length, kind: "text" as const },
+      ],
+    };
+    const tapText = `${prefix}GitHub hello`;
+    expect(
+      readAloudTapSource(markdown, shown, {
+        text: tapText,
+        index: tapText.indexOf("hello"),
+        blockStart: start,
+      }),
+    ).toEqual({ from: markdown.lastIndexOf("hello"), word: true });
+  }
+  const snapshot = "\uFFFC\u2060GitHub hello";
+  const shown = {
+    text: snapshot,
+    blocks: [{ start: 0, end: snapshot.length, kind: "text" as const }],
+  };
+  expect(
+    readAloudTapSource("[GitHub](https://github.com) hello", shown, {
+      text: "GitHub stale",
+      index: 0,
+      blockStart: 0,
+    }),
+  ).toBeNull();
+  const image = "\uFFFC\u2060 hello";
+  expect(
+    readAloudTapSource(
+      image,
+      { text: image, blocks: [{ start: 0, end: image.length, kind: "text" as const }] },
+      { text: image, index: 3, blockStart: 0 },
+    ),
+  ).toEqual({ from: 3, word: true });
+});

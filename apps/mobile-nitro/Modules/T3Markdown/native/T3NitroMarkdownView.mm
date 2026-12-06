@@ -316,6 +316,11 @@ static const NSUInteger kT3BlockViewPoolLimit = 3;
       _blockquotePool.count < needQuote || _listPool.count < needList) {
     return NO;
   }
+  for (NSUInteger index = 0; index < needQuote; index++) {
+    if (_blockquotePool[_blockquotePool.count - index - 1].config != config) {
+      return NO;
+    }
+  }
   for (NSUInteger index = 0; index < needList; index++) {
     if (_listPool[_listPool.count - index - 1].config != config) {
       return NO;
@@ -526,6 +531,26 @@ static ENRMListContainerView *T3ListViewForSegment(ENRMRenderedSegment *segment,
   view.lineBreakStrategy = NSLineBreakStrategyNone;
   view.preparedOuterWidth = width;
   [view applyListSegment:segment.listSegment];
+  return view;
+}
+
+static ENRMBlockquoteContainerView *T3BlockquoteViewForSegment(ENRMRenderedSegment *segment, T3MarkdownStyle *style,
+                                                              StyleConfig *config, CGFloat width,
+                                                              NSWritingDirection layoutDirection)
+{
+  ENRMBlockquoteContainerView *view = style.blockquotePool.lastObject;
+  if (view != nil) {
+    [style.blockquotePool removeLastObject];
+  }
+  if (view == nil || view.config != config) {
+    view = [[ENRMBlockquoteContainerView alloc] initWithConfig:config];
+  }
+  ENRMSetWritingDirection(view, ENRMWritingDirectionModeFirstStrong, layoutDirection);
+  view.allowFontScaling = YES;
+  view.lineBreakStrategy = NSLineBreakStrategyNone;
+  view.preparedOuterWidth = width;
+  [view applyBlockquoteNode:segment.blockquoteSegment.blockquoteNode
+            taskIndexOffset:segment.blockquoteSegment.taskIndexOffset];
   return view;
 }
 
@@ -851,6 +876,7 @@ static void T3UpdateNestedViewports(UIView *view, ENRMVisibleArea *area, BOOL fo
     if ([view conformsToProtocol:@protocol(ENRMNestedSegmentHost)]) {
       id<ENRMNestedSegmentHost> host = (id<ENRMNestedSegmentHost>)view;
       host.dynamicProps = _dynamicBlockProps;
+      host.selectionMenuDelegate = self;
       host.onLinkPress = ^(NSString *url) { [weakSelf emitLinkPress:url]; };
       host.onImagePress = ^(NSString *url, NSString *altText) { [weakSelf emitImagePress:url]; };
       host.onCopyPress = ^(NSString *code, NSString *language) { UIPasteboard.generalPasteboard.string = code; };
@@ -944,6 +970,7 @@ static void T3UpdateNestedViewports(UIView *view, ENRMVisibleArea *area, BOOL fo
     for (UIView *child in ENRMDescendantSegmentViews(@[ view ])) {
       if ([child conformsToProtocol:@protocol(ENRMNestedSegmentHost)]) {
         id<ENRMNestedSegmentHost> host = (id<ENRMNestedSegmentHost>)child;
+        host.selectionMenuDelegate = nil;
         host.onLinkPress = nil;
         host.onImagePress = nil;
         host.onCopyPress = nil;
@@ -1156,40 +1183,25 @@ static void T3UpdateNestedViewports(UIView *view, ENRMVisibleArea *area, BOOL fo
 
   [handlers addObject:[ENRMSegmentViewHandler handlerWithKind:ENRMSegmentKindBlockquote
                           matchesView:^BOOL(UIView *view, ENRMRenderedSegment *segment) {
-                            return [view isKindOfClass:[ENRMBlockquoteContainerView class]];
+                            T3NitroMarkdownView *host = weakSelf;
+                            return [view isKindOfClass:[ENRMBlockquoteContainerView class]] &&
+                                   ((ENRMBlockquoteContainerView *)view).config == host->_config;
                           }
                           createView:^UIView *(ENRMRenderedSegment *segment) {
-                            T3NitroMarkdownView *strongSelf = weakSelf;
-                            ENRMBlockquoteContainerView *view = nil;
-                            if (strongSelf->_style.blockquotePool.count > 0) {
-                              view = strongSelf->_style.blockquotePool.lastObject;
-                              [strongSelf->_style.blockquotePool removeLastObject];
-                            } else {
-                              view = [[ENRMBlockquoteContainerView alloc] initWithConfig:strongSelf->_config];
-                              ENRMSetWritingDirection(view, ENRMWritingDirectionModeFirstStrong,
-                                                      strongSelf->_layoutDirection);
-                              view.allowFontScaling = YES;
-                              view.lineBreakStrategy = NSLineBreakStrategyNone;
-                            }
-                            [strongSelf attachSegmentView:view];
-                            CGFloat preparedWidth =
-                                strongSelf.bounds.size.width > 0 ? strongSelf.bounds.size.width : sLastMeasuredWidth;
-                            if (preparedWidth > 0) {
-                              view.preparedOuterWidth = preparedWidth;
-                            }
-                            [view applyBlockquoteNode:segment.blockquoteSegment.blockquoteNode
-                                      taskIndexOffset:segment.blockquoteSegment.taskIndexOffset];
-                            [strongSelf animateBlockViewIfNeeded:view];
+                            T3NitroMarkdownView *host = weakSelf;
+                            CGFloat width = host.bounds.size.width > 0 ? host.bounds.size.width : sLastMeasuredWidth;
+                            ENRMBlockquoteContainerView *view = T3BlockquoteViewForSegment(
+                                segment, host->_style, host->_config, width, host->_layoutDirection);
+                            [host attachSegmentView:view];
+                            [host animateBlockViewIfNeeded:view];
                             return view;
                           }
                           updateView:^(UIView *view, ENRMRenderedSegment *segment) {
-                            T3NitroMarkdownView *strongSelf = weakSelf;
+                            T3NitroMarkdownView *host = weakSelf;
                             ENRMBlockquoteContainerView *quote = (ENRMBlockquoteContainerView *)view;
-                            if (strongSelf != nil) {
-                              quote.config = strongSelf->_config;
-                            }
                             [quote applyBlockquoteNode:segment.blockquoteSegment.blockquoteNode
                                        taskIndexOffset:segment.blockquoteSegment.taskIndexOffset];
+                            [host configureNestedContainer:quote];
                           }]];
 
   [handlers addObject:[ENRMSegmentViewHandler handlerWithKind:ENRMSegmentKindBlockSlot
@@ -2430,21 +2442,7 @@ static void T3RunIdleWarmStep(void)
     } else if (segment.kind == ENRMSegmentKindList && segment.listSegment != nil) {
       view = T3ListViewForSegment(segment, style, config, width, layoutDirection);
     } else if (segment.kind == ENRMSegmentKindBlockquote && segment.blockquoteSegment != nil) {
-      ENRMBlockquoteContainerView *quoteView = nil;
-      if (style.blockquotePool.count > 0) {
-        quoteView = style.blockquotePool.lastObject;
-        [style.blockquotePool removeLastObject];
-        quoteView.config = config;
-      } else {
-        quoteView = [[ENRMBlockquoteContainerView alloc] initWithConfig:config];
-        ENRMSetWritingDirection(quoteView, ENRMWritingDirectionModeFirstStrong, layoutDirection);
-        quoteView.allowFontScaling = YES;
-        quoteView.lineBreakStrategy = NSLineBreakStrategyNone;
-      }
-      quoteView.preparedOuterWidth = width;
-      [quoteView applyBlockquoteNode:segment.blockquoteSegment.blockquoteNode
-                     taskIndexOffset:segment.blockquoteSegment.taskIndexOffset];
-      view = quoteView;
+      view = T3BlockquoteViewForSegment(segment, style, config, width, layoutDirection);
     }
 #if ENRICHED_MARKDOWN_MATH
     else if (segment.kind == ENRMSegmentKindMath && segment.mathSegment != nil) {

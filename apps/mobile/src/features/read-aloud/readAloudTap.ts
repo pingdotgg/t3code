@@ -17,12 +17,24 @@ function shownOffset(
 ) {
   if (blockStart !== undefined && blockStart >= 0) {
     const block = shown.blocks.find((entry) => entry.start === blockStart);
-    return block &&
-      shown.text.slice(block.start, block.end) === text &&
-      index >= 0 &&
-      index < text.length
-      ? block.start + index
-      : null;
+    if (!block || index < 0 || index >= text.length) return null;
+    const snapshot = shown.text.slice(block.start, block.end);
+    let tapIndex = 0;
+    let at: number | null = null;
+    for (let shownIndex = 0; shownIndex < snapshot.length; shownIndex++) {
+      // Native tap text omits inline link icons and their word joiners.
+      if (
+        snapshot.startsWith("\uFFFC\u2060", shownIndex) &&
+        !text.startsWith("\uFFFC\u2060", tapIndex)
+      ) {
+        shownIndex++;
+        continue;
+      }
+      if (snapshot[shownIndex] !== text[tapIndex]) return null;
+      if (tapIndex === index) at = block.start + shownIndex;
+      tapIndex++;
+    }
+    return tapIndex === text.length ? at : null;
   }
   const block = shown.blocks.find((entry) => shown.text.slice(entry.start, entry.end) === text);
   const start = block ? block.start : shown.text.indexOf(text);
