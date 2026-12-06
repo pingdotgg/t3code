@@ -340,7 +340,10 @@ export function SettingsRow({
   /** Saved on this device, so a project cannot override it and the row is read-only there. */
   devicePreference?: boolean;
   settingKeys?: readonly (keyof ServerSettings)[];
-  /** Dot paths inside a setting, such as `storageCleanup.logsAfterDays`, an administrator can lock. */
+  /**
+   * Dot paths inside a setting, such as `storageCleanup.logsAfterDays`, an administrator can lock.
+   * They replace `settingKeys` for lock matching, so a lock on a sibling path leaves the row editable.
+   */
   managedPaths?: readonly string[];
   mixed?: boolean;
   /** Why an administrator's policy turns this row's control off, from the contract's denial helpers. */
@@ -364,7 +367,6 @@ export function SettingsRow({
     : primaryCanWrite;
   const serverConfigs = useServerConfigs();
   // An administrator's lock on any target wins over every other reason a control is inert.
-  // Rows that edit only part of a setting name those parts, so a lock on a sibling part passes.
   const lockablePaths = managedPaths.length > 0 ? managedPaths : settingKeys;
   const managedBy =
     lockablePaths.length === 0
