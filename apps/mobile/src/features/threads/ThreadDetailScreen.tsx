@@ -192,7 +192,10 @@ import type {
   ThreadFeedEntry,
   ThreadFeedLatestRun,
 } from "@t3tools/client-runtime/work-log/thread-feed";
-import { threadFeedEntryMatchesSource } from "@t3tools/client-runtime/work-log/thread-feed";
+import {
+  latestResponseStartMessageId,
+  threadFeedEntryMatchesSource,
+} from "@t3tools/client-runtime/work-log/thread-feed";
 import { PendingApprovalCard } from "./PendingApprovalCard";
 import { ComposerErrorNotice } from "./ComposerErrorNotice";
 import { ManagedRuntimeModeNotice } from "./ManagedRuntimeModeNotice";
@@ -958,12 +961,9 @@ function ThreadDetailBody(
     return null;
   })();
   const showWorkingControl = floatingStatus !== null;
-  const latestResponse = props.selectedThreadFeed.findLast(
-    (entry) => entry.type === "message" && entry.message.role === "assistant",
-  );
   const responseStartMessageId =
-    !props.draftMode && contentPresentationKind === "ready" && latestResponse?.type === "message"
-      ? latestResponse.message.id
+    !props.draftMode && contentPresentationKind === "ready"
+      ? latestResponseStartMessageId(props.selectedThreadFeed)
       : null;
   const showFloatingStatus =
     showWorkingControl ||

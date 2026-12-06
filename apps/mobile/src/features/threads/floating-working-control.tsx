@@ -322,28 +322,13 @@ export function FloatingWorkingControl(props: {
     >
       {props.onResponseStart !== null ? (
         <Animated.View style={hasCapsule ? capsuleStyle : undefined}>
-          {NATIVE_LIQUID_GLASS_SUPPORTED ? (
-            <UniwindGlassView
-              colorScheme={props.colorScheme}
-              glassEffectStyle="regular"
-              isInteractive
-              className="h-11 w-11 items-center justify-center overflow-hidden rounded-full"
-            >
-              <ControlPill
-                accessibilityLabel={gt`Jump to response start`}
-                className="h-11 w-11 bg-transparent"
-                icon={{ ios: "chevron.up", android: "keyboard_arrow_up" }}
-                onPress={props.onResponseStart}
-              />
-            </UniwindGlassView>
-          ) : (
-            <ControlPill
-              accessibilityLabel={gt`Jump to response start`}
-              className="h-11 w-11 border border-border bg-glass-fallback shadow-md shadow-black/10"
-              icon={{ ios: "chevron.up", android: "keyboard_arrow_up" }}
-              onPress={props.onResponseStart}
-            />
-          )}
+          <ControlPill
+            accessibilityLabel={gt`Jump to response start`}
+            colorScheme={props.colorScheme}
+            glass
+            icon={{ ios: "chevron.up", android: "keyboard_arrow_up" }}
+            onPress={props.onResponseStart}
+          />
         </Animated.View>
       ) : null}
       {hasCapsule && useGlass ? (
@@ -403,19 +388,11 @@ export function FloatingWorkingControl(props: {
             />
           </Animated.View>
         </View>
-      ) : props.showScrollToEnd && NATIVE_LIQUID_GLASS_SUPPORTED ? (
-        <UniwindGlassView
-          colorScheme={props.colorScheme}
-          glassEffectStyle="regular"
-          isInteractive
-          className="h-11 w-11 items-center justify-center overflow-hidden rounded-full"
-        >
-          <ScrollToEndButton onPress={props.onScrollToEnd} />
-        </UniwindGlassView>
       ) : props.showScrollToEnd ? (
         <ControlPill
           accessibilityLabel={gt`Scroll to end`}
-          className="h-11 w-11 border border-border bg-glass-fallback shadow-md shadow-black/10"
+          colorScheme={props.colorScheme}
+          glass
           icon={{ ios: "chevron.down", android: "keyboard_arrow_down" }}
           onPress={props.onScrollToEnd}
         />

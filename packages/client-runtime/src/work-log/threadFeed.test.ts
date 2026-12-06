@@ -24,6 +24,7 @@ import {
   threadFeedCompactionLabels,
   createThreadFeedCache,
   deriveThreadFeedPresentation,
+  latestResponseStartMessageId,
   messageFoldRunId,
   threadFeedEntryMatchesSource,
   type ThreadFeedCache,
@@ -2466,4 +2467,69 @@ it("caps live thought previews while preserving reasoning detail", () => {
   expect(activity.detail).toBe(text);
   expect(JSON.parse(activity.getFullDetail()!).item).toMatchObject({ text });
   expect(activity.getCopyText()).toContain(text);
+});
+
+describe("latestResponseStartMessageId", () => {
+  const makeMessage = (
+    id: string,
+    role: "user" | "assistant",
+    ordinal: number,
+    inputIntent?: "turn_start" | "steer",
+  ): OrchestrationV2TurnItem =>
+    role === "user"
+      ? {
+          ...userMessage(`2026-06-20T00:00:0${ordinal + 1}.000Z`),
+          id: TurnItemId.make(`item-${id}`),
+          messageId: MessageId.make(id),
+          ordinal,
+          ...(inputIntent ? { inputIntent } : {}),
+        }
+      : {
+          ...assistantMessage(`2026-06-20T00:00:0${ordinal + 1}.000Z`),
+          id: TurnItemId.make(`item-${id}`),
+          messageId: MessageId.make(id),
+          ordinal,
+        };
+
+  it("returns null when no assistant response exists", () => {
+    expect(latestResponseStartMessageId([])).toBeNull();
+    expect(latestResponseStartMessageId(buildThreadFeed([projected(userMessage(), 0)]))).toBeNull();
+    expect(
+      latestResponseStartMessageId(
+        buildThreadFeed([projected(userMessage(), 0), projected(command(), 1)]),
+      ),
+    ).toBeNull();
+  });
+
+  it("selects the first assistant message of a multi-message response across tool calls and steers", () => {
+    const feed = buildThreadFeed([
+      projected(makeMessage("user-1", "user", 0), 0),
+      projected(makeMessage("assistant-1", "assistant", 1), 1),
+      projected(makeMessage("user-2", "user", 2), 2),
+      projected(makeMessage("assistant-2a", "assistant", 3), 3),
+      projected({ ...command("2026-06-20T00:00:05.000Z"), ordinal: 4 }, 4),
+      projected(makeMessage("steer-2", "user", 5, "steer"), 5),
+      projected(makeMessage("assistant-2b", "assistant", 6), 6),
+    ]);
+    expect(latestResponseStartMessageId(feed)).toBe(MessageId.make("assistant-2a"));
+  });
+
+  it("stops at notification boundaries that start a new response", () => {
+    const notification: OrchestrationV2TurnItem = {
+      ...base("notify", "2026-06-20T00:00:04.000Z", 3),
+      type: "notification",
+      source: { kind: "background_task" },
+      outcome: "completed",
+      summary: "Task finished",
+    };
+    const feed = buildThreadFeed([
+      projected(makeMessage("user-1", "user", 0), 0),
+      projected(makeMessage("assistant-1", "assistant", 1), 1),
+      projected(notification, 2),
+      projected(makeMessage("assistant-2a", "assistant", 4), 3),
+      projected({ ...command("2026-06-20T00:00:06.000Z"), ordinal: 5 }, 4),
+      projected(makeMessage("assistant-2b", "assistant", 6), 5),
+    ]);
+    expect(latestResponseStartMessageId(feed)).toBe(MessageId.make("assistant-2a"));
+  });
 });
