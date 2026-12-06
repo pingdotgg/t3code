@@ -54,7 +54,7 @@ import {
   useThreadListV2,
   useThreadListV2SnoozePresets,
 } from "./useThreadListV2";
-import { useSidebarRowThreadKey } from "./useSidebarRowThreadKey";
+import { useSidebarRowThreadKey, useThreadProjectRef } from "./useSidebarRowThreadKey";
 import { useThreadJumpShortcuts } from "../keyboard/threadKeyboardShortcuts";
 import { requestThreadMessageJump } from "./threadMessageJump";
 import { useThreadListSearchMatches } from "./useThreadListSearchMatches";
@@ -196,6 +196,8 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
   const pendingTasks = usePendingNewTasks();
   const launchingThreads = useLaunchingThreads(threads);
   const activeNewTask = useActiveNewTask();
+  const openThreadKey = activeNewTask ? null : props.selectedThreadKey;
+  const openThreadProjectRef = useThreadProjectRef(openThreadKey);
   const queuedThreadKeys = useQueuedThreadKeys();
   const selectDetail = useSelectWorkspaceDetail();
   const { confirmDeletePendingTask } = usePendingTaskListActions((params) =>
@@ -323,7 +325,8 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     threads: launchingThreads,
     filterScope: selectedProjectScope,
     collapsedKeys: collapsedProjectFolderKeys,
-    selectedThreadKey,
+    selectedThreadKey: openThreadKey,
+    preferredProjectRef: openThreadProjectRef,
   });
   const now = useThreadListNow(threads);
   const {

@@ -12,7 +12,7 @@ import {
   resolveOlderSettledScopes,
   type ThreadListV2ProjectFolders,
 } from "@t3tools/client-runtime/state/thread-list";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId, ScopedProjectRef } from "@t3tools/contracts";
 import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
 import { useLocale, useMessages } from "gt-react-native";
 import { useMemo, useState, useSyncExternalStore } from "react";
@@ -448,6 +448,7 @@ export function useThreadListProjectFolders(input: {
   readonly filterScope: HomeProjectScope | null;
   readonly collapsedKeys: ReadonlySet<string>;
   readonly selectedThreadKey: string | null;
+  readonly preferredProjectRef?: ScopedProjectRef | null | undefined;
 }) {
   const { enabled, projectScopes, threads, filterScope, collapsedKeys, selectedThreadKey } = input;
   const [showAllKeys, setShowAllKeys] = useState<ReadonlySet<string>>(() => new Set());
@@ -466,12 +467,14 @@ export function useThreadListProjectFolders(input: {
     };
   }, [enabled, projectScopes, threads, filterScope, collapsedKeys, showAllKeys]);
   const selectedThread =
-    selectedThreadKey === null
+    input.preferredProjectRef != null || selectedThreadKey === null
       ? undefined
       : threads.find((t) => scopedThreadKey(t.environmentId, t.id) === selectedThreadKey);
-  const preferredProjectRef = selectedThread
-    ? { environmentId: selectedThread.environmentId, projectId: selectedThread.projectId }
-    : null;
+  const preferredProjectRef =
+    input.preferredProjectRef ??
+    (selectedThread
+      ? { environmentId: selectedThread.environmentId, projectId: selectedThread.projectId }
+      : null);
   const toggleShowAll = (folderKey: string) =>
     setShowAllKeys((current) => {
       const next = new Set(current);

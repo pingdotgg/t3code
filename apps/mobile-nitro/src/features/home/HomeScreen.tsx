@@ -1,5 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
-import { parseScopedThreadKey, scopedThreadKey } from "@t3tools/client-runtime/environment";
+import {
+  parseScopedProjectKey,
+  parseScopedThreadKey,
+  scopedProjectKey,
+  scopedThreadKey,
+} from "@t3tools/client-runtime/environment";
 import type {
   EnvironmentProject,
   EnvironmentThreadShell,
@@ -406,7 +411,7 @@ function ChatsStartupTrace() {
   return null;
 }
 
-const NULL_LISTED_THREAD_KEY_ATOM = Atom.make<string | null>(null).pipe(Atom.keepAlive);
+const NULL_KEY_ATOM = Atom.make<string | null>(null).pipe(Atom.keepAlive);
 
 const listedRowThreadKeyAtom = Atom.family((threadKey: string) =>
   Atom.make((get): string | null => {
@@ -421,9 +426,22 @@ const listedRowThreadKeyAtom = Atom.family((threadKey: string) =>
 );
 
 function useListedRowThreadKey(threadKey: string | null): string | null {
-  return useAtomValue(
-    threadKey === null ? NULL_LISTED_THREAD_KEY_ATOM : listedRowThreadKeyAtom(threadKey),
-  );
+  return useAtomValue(threadKey === null ? NULL_KEY_ATOM : listedRowThreadKeyAtom(threadKey));
+}
+
+const threadProjectKeyAtom = Atom.family((threadKey: string) =>
+  Atom.make((get): string | null => {
+    const ref = parseScopedThreadKey(threadKey);
+    if (ref === null) return null;
+    const shell = get(environmentThreadShells.quietThreadShellAtom(ref));
+    return shell
+      ? scopedProjectKey({ environmentId: shell.environmentId, projectId: shell.projectId })
+      : null;
+  }),
+);
+
+function useThreadProjectKey(threadKey: string | null): string | null {
+  return useAtomValue(threadKey === null ? NULL_KEY_ATOM : threadProjectKeyAtom(threadKey));
 }
 
 function ChatsContent() {
@@ -444,6 +462,7 @@ function ChatsContent() {
       ? `${selectedSplitDetail.params.environmentId}:${selectedSplitDetail.params.threadId}`
       : null;
   const lastOpenedThreadKey = useLastOpenedThreadKey();
+  const openThreadProjectKey = useThreadProjectKey(openThreadKey);
   const shelfSelectedThreadKey = useListedRowThreadKey(openThreadKey);
   const selectedThreadKey = useListedRowThreadKey(inSidebar ? openThreadKey : lastOpenedThreadKey);
   const [query, setQuery] = useState("");
@@ -1010,12 +1029,13 @@ function ChatsContent() {
         projectScope !== null ||
         (layout.projectFolders?.length ?? 0) > 0));
   const preferredFolderProjectRef = useMemo(() => {
-    if (shelfSelectedThreadKey === null) return null;
-    const thread = threads.find(
-      (entry) => `${entry.environmentId}:${entry.id}` === shelfSelectedThreadKey,
-    );
+    if (openThreadProjectKey !== null) {
+      return parseScopedProjectKey(openThreadProjectKey);
+    }
+    if (openThreadKey === null) return null;
+    const thread = threads.find((entry) => `${entry.environmentId}:${entry.id}` === openThreadKey);
     return thread ? { environmentId: thread.environmentId, projectId: thread.projectId } : null;
-  }, [shelfSelectedThreadKey, threads]);
+  }, [openThreadKey, openThreadProjectKey, threads]);
 
   const { title: emptyTitle, detail: emptyDetail } = listEmpty;
   const hiddenSettledCount = layout.hiddenSettledCount;

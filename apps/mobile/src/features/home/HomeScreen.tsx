@@ -67,7 +67,7 @@ import {
   useThreadListV2,
   useThreadListV2SnoozePresets,
 } from "../threads/useThreadListV2";
-import { useSidebarRowThreadKey } from "../threads/useSidebarRowThreadKey";
+import { useSidebarRowThreadKey, useThreadProjectRef } from "../threads/useSidebarRowThreadKey";
 import { useThreadListNow } from "../threads/use-thread-list-now";
 import { useSearchScrollRestoration } from "../layout/workspace/useSearchScrollRestoration";
 import { useThreadJumpShortcuts } from "../keyboard/threadKeyboardShortcuts";
@@ -236,6 +236,8 @@ export function HomeScreen(props: HomeScreenProps) {
   const columnMetrics = useNativeColumnLayoutMetrics();
   const activeNewTask = useActiveNewTask();
   const openThreadKey = primaryColumn?.selectedThreadKey ?? null;
+  const folderOpenThreadKey = activeNewTask ? null : openThreadKey;
+  const openThreadProjectRef = useThreadProjectRef(folderOpenThreadKey);
   const lastOpenedThreadKey = useAtomValue(lastOpenedThreadKeyAtom);
   const openRowThreadKey = useSidebarRowThreadKey(openThreadKey);
   const shelfSelectedThreadKey = activeNewTask ? null : openRowThreadKey;
@@ -463,7 +465,8 @@ export function HomeScreen(props: HomeScreenProps) {
     threads: props.threads,
     filterScope: v2ScopedProjectGroup,
     collapsedKeys: collapsedProjectFolderKeys,
-    selectedThreadKey: shelfSelectedThreadKey,
+    selectedThreadKey: folderOpenThreadKey,
+    preferredProjectRef: openThreadProjectRef,
   });
   const now = useThreadListNow(props.threads);
   const {
