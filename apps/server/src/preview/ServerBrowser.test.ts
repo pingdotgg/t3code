@@ -853,6 +853,36 @@ it.effect("a tab the desktop does not draw is marked headless, so the desktop st
   ).pipe(Effect.provide(layer)),
 );
 
+it.effect(
+  "open tells the agent when a connected desktop left the tab without the user's profile",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { broker } = yield* ready;
+        const open = () =>
+          broker.invoke<PreviewAutomationStatus>({
+            scope,
+            operation: "open",
+            input: { reuseExistingTab: false, show: false },
+          });
+        // Leaves out the profile catalog and tab list, which every result carries.
+        const agentFacingText = ({
+          profiles: _profiles,
+          defaultProfileId: _defaultProfileId,
+          tabs: _tabs,
+          ...status
+        }: PreviewAutomationStatus) => JSON.stringify(status);
+
+        const fallback = yield* open();
+        desktopRendersNext = true;
+        const desktop = yield* open();
+
+        expect(agentFacingText(desktop)).not.toMatch(/profile|sign-?in|headless/i);
+        expect(agentFacingText(fallback)).toMatch(/profile|sign-?in|headless/i);
+      }),
+    ).pipe(Effect.provide(layer)),
+);
+
 it.effect("a server started without the desktop browser channel marks its tabs headless", () =>
   Effect.scoped(
     Effect.gen(function* () {
