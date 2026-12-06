@@ -8172,60 +8172,75 @@ describe("EnvironmentThreads", () => {
           },
         });
 
-        for (const target of ["rollback", "deleted"] as const) {
-          const resumeCache: NonNullable<Parameters<typeof makeEnvironmentThreadState>[1]> = {
-            owner: undefined,
-            snapshot: undefined,
-          };
-          let disk: OrchestrationV2ThreadDetailSnapshot | undefined = makeSnap(7);
-          const sent = yield* Deferred.make<void>();
-          const release = yield* Deferred.make<void>();
-          const scope = yield* Scope.make();
-          const harness = yield* makeHarness({
-            resumeCache,
-            loadCached: Effect.sync(() => Option.fromNullishOr(disk)),
-            completionMarker: true,
-            getTurnItem: () => Effect.succeed({ item: cmdCompleted }),
-            streamFor: () =>
-              Stream.concat(
-                Stream.fromIterable<OrchestrationV2ThreadStreamItem>([
-                  {
-                    kind: "snapshot",
+        for (const createdAtVariant of ["same", "earlier"] as const) {
+          for (const target of ["rollback", "deleted"] as const) {
+            const resumeCache: NonNullable<Parameters<typeof makeEnvironmentThreadState>[1]> = {
+              owner: undefined,
+              snapshot: undefined,
+            };
+            let disk: OrchestrationV2ThreadDetailSnapshot | undefined = makeSnap(7);
+            const sent = yield* Deferred.make<void>();
+            const release = yield* Deferred.make<void>();
+            const bufferedSnap =
+              createdAtVariant === "earlier"
+                ? {
                     ...makeSnap(8),
-                  },
-                ]),
+                    projection: {
+                      ...makeSnap(8).projection,
+                      thread: {
+                        ...makeSnap(8).projection.thread,
+                        createdAt: DateTime.makeUnsafe("2026-06-19T00:00:00.000Z"),
+                      },
+                    },
+                  }
+                : makeSnap(8);
+            const scope = yield* Scope.make();
+            const harness = yield* makeHarness({
+              resumeCache,
+              loadCached: Effect.sync(() => Option.fromNullishOr(disk)),
+              completionMarker: true,
+              getTurnItem: () => Effect.succeed({ item: cmdCompleted }),
+              streamFor: () =>
                 Stream.concat(
-                  Stream.fromEffect(
-                    Deferred.succeed(sent, undefined).pipe(
-                      Effect.andThen(Deferred.await(release)),
-                      Effect.as(synchronized()),
+                  Stream.fromIterable<OrchestrationV2ThreadStreamItem>([
+                    {
+                      kind: "snapshot",
+                      ...bufferedSnap,
+                    },
+                  ]),
+                  Stream.concat(
+                    Stream.fromEffect(
+                      Deferred.succeed(sent, undefined).pipe(
+                        Effect.andThen(Deferred.await(release)),
+                        Effect.as(synchronized()),
+                      ),
                     ),
+                    Stream.never,
                   ),
-                  Stream.never,
                 ),
-              ),
-            updateThread: (_env, _threadId, update) =>
-              Effect.sync(() => {
-                const next = update(Option.fromNullishOr(disk));
-                if (Option.isSome(next)) disk = next.value;
-                return next;
-              }),
-          }).pipe(Effect.provideService(Scope.Scope, scope));
+              updateThread: (_env, _threadId, update) =>
+                Effect.sync(() => {
+                  const next = update(Option.fromNullishOr(disk));
+                  if (Option.isSome(next)) disk = next.value;
+                  return next;
+                }),
+            }).pipe(Effect.provideService(Scope.Scope, scope));
 
-          yield* Deferred.await(sent);
-          disk = makeSnap(10);
-          yield* harness.reconcilePendingWork;
-          expect(resumeCache.snapshot?.foreignRepairFloor?.snapshotSequence).toBe(10);
+            yield* Deferred.await(sent);
+            disk = makeSnap(10);
+            yield* harness.reconcilePendingWork;
+            expect(resumeCache.snapshot?.foreignRepairFloor?.snapshotSequence).toBe(10);
 
-          const prior = (disk = target === "rollback" ? makeSnap(6) : undefined);
-          yield* Deferred.succeed(release, undefined);
-          yield* awaitThreadState(
-            harness.observed,
-            (value) => value.status === "live" && value.sequence === 8,
-          );
-          yield* Scope.close(scope, Exit.void);
+            const prior = (disk = target === "rollback" ? makeSnap(6) : undefined);
+            yield* Deferred.succeed(release, undefined);
+            yield* awaitThreadState(
+              harness.observed,
+              (value) => value.status === "live" && value.sequence === 8,
+            );
+            yield* Scope.close(scope, Exit.void);
 
-          expect(disk?.snapshotSequence).toBe(prior?.snapshotSequence);
+            expect(disk?.snapshotSequence).toBe(prior?.snapshotSequence);
+          }
         }
       }),
   );
@@ -8546,6 +8561,219 @@ describe("EnvironmentThreads", () => {
           expect(disk.projection.subagents[0]?.status).toBe("running");
           expect(disk.projection.turnItems[0]?.status).toBe("running");
           expect(disk.projection.visibleTurnItems[0]?.item.status).toBe("running");
+        }
+
+        // 4. Closing and remounting before synchronization retains ahead Stop settlements across replay and replacement snapshots.
+        for (const kind of ["replay", "snapshot"] as const) {
+          const resumeCache: NonNullable<Parameters<typeof makeEnvironmentThreadState>[1]> = {
+            owner: undefined,
+            snapshot: undefined,
+          };
+          let disk = makeSnap(7, "running", oldStartedAt);
+          const initScope = yield* Scope.make();
+          const initHarness = yield* makeHarness({
+            resumeCache,
+            loadCached: Effect.sync(() => Option.some(disk)),
+            completionMarker: true,
+            updateThread: (_env, _threadId, update) =>
+              Effect.sync(() => {
+                const next = update(Option.some(disk));
+                if (Option.isSome(next)) disk = next.value;
+                return next;
+              }),
+          }).pipe(Effect.provideService(Scope.Scope, initScope));
+          yield* Queue.offerAll(initHarness.inputs, [
+            { kind: "snapshot", ...disk },
+            synchronized(),
+          ]);
+          yield* awaitThreadState(initHarness.observed, (value) => value.status === "live");
+          yield* Scope.close(initScope, Exit.void);
+
+          const bufferedItems: Array<OrchestrationV2ThreadStreamItem> =
+            kind === "snapshot"
+              ? [{ kind: "snapshot", ...makeSnap(9, "running", newStartedAt) }]
+              : [
+                  {
+                    kind: "event",
+                    sequence: 8,
+                    event: {
+                      id: EventId.make(`round23-remount-sub-${kind}`),
+                      type: "subagent.updated",
+                      threadId: THREAD_ID,
+                      occurredAt: newStartedAt,
+                      payload: makeSub("running", newStartedAt),
+                    },
+                  },
+                  {
+                    kind: "event",
+                    sequence: 9,
+                    event: {
+                      id: EventId.make(`round23-remount-item-${kind}`),
+                      type: "turn-item.updated",
+                      threadId: THREAD_ID,
+                      occurredAt: newStartedAt,
+                      payload: makeItem("running", newStartedAt),
+                    },
+                  },
+                ];
+          const sent = yield* Deferred.make<void>();
+          const scope1 = yield* Scope.make();
+          const h1 = yield* makeHarness({
+            resumeCache,
+            loadCached: Effect.sync(() => Option.some(disk)),
+            completionMarker: true,
+            getTurnItem: () => Effect.succeed({ item: makeItem("completed", newStartedAt) }),
+            streamFor: () =>
+              Stream.concat(
+                Stream.fromIterable(bufferedItems),
+                Stream.fromEffect(
+                  Deferred.succeed(sent, undefined).pipe(Effect.andThen(Effect.never)),
+                ),
+              ),
+            updateThread: (_env, _threadId, update) =>
+              Effect.sync(() => {
+                const next = update(Option.some(disk));
+                if (Option.isSome(next)) disk = next.value;
+                return next;
+              }),
+          }).pipe(Effect.provideService(Scope.Scope, scope1));
+          yield* Deferred.await(sent);
+          yield* h1.reconcilePendingWork;
+          yield* Scope.close(scope1, Exit.void);
+
+          const scope2 = yield* Scope.make();
+          const h2 = yield* makeHarness({
+            resumeCache,
+            loadCached: Effect.sync(() => Option.some(disk)),
+            completionMarker: true,
+            updateThread: (_env, _threadId, update) =>
+              Effect.sync(() => {
+                const next = update(Option.some(disk));
+                if (Option.isSome(next)) disk = next.value;
+                return next;
+              }),
+          }).pipe(Effect.provideService(Scope.Scope, scope2));
+          yield* awaitSubscriptionCount(h2, 1);
+          yield* Queue.offerAll(h2.inputs, [...bufferedItems, synchronized()]);
+          const synced = yield* awaitThreadState(
+            h2.observed,
+            (value) => value.status === "live" && value.sequence === 9,
+          );
+          yield* Scope.close(scope2, Exit.void);
+
+          const live = Option.getOrThrow(synced.data);
+          expect(live.turnItems[0]?.status).toBe("completed");
+          expect(live.visibleTurnItems[0]?.item.status).toBe("completed");
+          expect(disk.projection.turnItems[0]?.status).toBe("completed");
+          expect(disk.projection.visibleTurnItems[0]?.item.status).toBe("completed");
+        }
+
+        // 5. An obsolete Stop settlement for execution A does not mask execution B's replay completion across a later replacement snapshot.
+        for (const variant of ["queued", "saved"] as const) {
+          let disk = makeSnap(7, "running", oldStartedAt);
+          const sent = yield* Deferred.make<void>();
+          const release = yield* Deferred.make<void>();
+          const scope = yield* Scope.make();
+          const harness = yield* makeHarness({
+            loadCached: Effect.sync(() => Option.some(disk)),
+            completionMarker: true,
+            getTurnItem: () => Effect.succeed({ item: makeItem("completed", oldStartedAt) }),
+            streamFor: (sub) =>
+              sub === 1
+                ? Stream.concat(
+                    Stream.fromIterable<OrchestrationV2ThreadStreamItem>([
+                      {
+                        kind: "event",
+                        sequence: 8,
+                        event: {
+                          id: EventId.make(`round23-b-run-sub-${variant}`),
+                          type: "subagent.updated",
+                          threadId: THREAD_ID,
+                          occurredAt: newStartedAt,
+                          payload: makeSub("running", newStartedAt),
+                        },
+                      },
+                      {
+                        kind: "event",
+                        sequence: 9,
+                        event: {
+                          id: EventId.make(`round23-b-run-item-${variant}`),
+                          type: "turn-item.updated",
+                          threadId: THREAD_ID,
+                          occurredAt: newStartedAt,
+                          payload: makeItem("running", newStartedAt),
+                        },
+                      },
+                      {
+                        kind: "event",
+                        sequence: 10,
+                        event: {
+                          id: EventId.make(`round23-b-done-sub-${variant}`),
+                          type: "subagent.updated",
+                          threadId: THREAD_ID,
+                          occurredAt: newStartedAt,
+                          payload: makeSub("completed", newStartedAt),
+                        },
+                      },
+                      {
+                        kind: "event",
+                        sequence: 11,
+                        event: {
+                          id: EventId.make(`round23-b-done-item-${variant}`),
+                          type: "turn-item.updated",
+                          threadId: THREAD_ID,
+                          occurredAt: newStartedAt,
+                          payload: makeItem("completed", newStartedAt),
+                        },
+                      },
+                    ]),
+                    Stream.concat(
+                      Stream.fromEffect(
+                        Deferred.succeed(sent, undefined).pipe(
+                          Effect.andThen(Deferred.await(release)),
+                          Effect.as(synchronized()),
+                        ),
+                      ),
+                      Stream.never,
+                    ),
+                  )
+                : undefined,
+            updateThread: (_env, _threadId, update) =>
+              Effect.sync(() => {
+                const next = update(Option.some(disk));
+                if (Option.isSome(next)) disk = next.value;
+                return next;
+              }),
+          }).pipe(Effect.provideService(Scope.Scope, scope));
+
+          yield* Deferred.await(sent);
+          yield* harness.reconcilePendingWork;
+          if (variant === "saved") {
+            yield* TestClock.adjust("1 second");
+            expect(disk.projection.turnItems[0]?.status).toBe("completed");
+          }
+          yield* Deferred.succeed(release, undefined);
+          yield* awaitThreadState(
+            harness.observed,
+            (value) => value.status === "live" && value.sequence === 11,
+          );
+          yield* harness.replaceSession;
+          yield* awaitSubscriptionCount(harness, 2);
+          yield* Queue.offerAll(harness.inputs, [
+            { kind: "snapshot", ...makeSnap(12, "running", newStartedAt) },
+            synchronized(),
+          ]);
+          const replaced = yield* awaitThreadState(
+            harness.observed,
+            (value) => value.status === "live" && value.sequence === 12,
+          );
+          yield* Scope.close(scope, Exit.void);
+
+          const live = Option.getOrThrow(replaced.data);
+          expect(live.turnItems[0]?.status).toBe("completed");
+          expect(live.visibleTurnItems[0]?.item.status).toBe("completed");
+          expect(disk.projection.turnItems[0]?.status).toBe("completed");
+          expect(disk.projection.visibleTurnItems[0]?.item.status).toBe("completed");
         }
       }),
   );

@@ -943,6 +943,17 @@ interface ForeignRepairFloor {
   readonly snapshotSequence: number;
 }
 
+function isAtOrBelowForeignFloor(
+  floor: ForeignRepairFloor | undefined,
+  createdAt: DateTime.Utc,
+  snapshotSequence: number,
+): boolean {
+  if (floor === undefined) return false;
+  if (DateTime.isLessThan(createdAt, floor.createdAt)) return true;
+  if (DateTime.isGreaterThan(createdAt, floor.createdAt)) return false;
+  return snapshotSequence <= floor.snapshotSequence;
+}
+
 interface ThreadResumeSnapshot {
   readonly state: EnvironmentThreadState;
   readonly sequence: number;
@@ -957,6 +968,7 @@ interface ThreadResumeSnapshot {
   readonly invalidatedWrites?: ReadonlyArray<InFlightCacheWrite>;
   readonly authoritativeReplacement?: boolean;
   readonly unpersistedSettledItems?: ReadonlyMap<string, OrchestrationV2TurnItem>;
+  readonly supersededByStopExecution?: ReadonlyMap<string, OrchestrationV2TurnItem>;
 }
 
 interface ThreadResumeCache {
@@ -1159,6 +1171,9 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         ? inheritedFinalizerSave.snapshot
         : retained?.repairBaseline;
   const initialUnpersistedSettledItems = new Map<string, OrchestrationV2TurnItem>();
+  const initialSupersededByStopExecution = new Map<string, OrchestrationV2TurnItem>(
+    retained?.supersededByStopExecution ?? [],
+  );
   if (retained?.unpersistedSettledItems !== undefined) {
     for (const [id, item] of retained.unpersistedSettledItems) {
       initialUnpersistedSettledItems.set(id, item);
@@ -1174,19 +1189,56 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       initialUnpersistedSettledItems.set(id, item);
     }
   }
-  if (retained?.pendingRepair?.saved === true) {
-    for (const [id, item] of retained.pendingRepair.settledItems) {
-      if (initialUnpersistedSettledItems.get(id) === item) {
-        initialUnpersistedSettledItems.delete(id);
+  const hasPresentUnsettledItem = (
+    persistedSnapshot: OrchestrationV2ThreadDetailSnapshot | undefined,
+    id: string,
+    item: OrchestrationV2TurnItem,
+  ): boolean => {
+    if (persistedSnapshot === undefined) return false;
+    const found =
+      persistedSnapshot.projection.turnItems.find((candidate) => candidate.id === id) ??
+      persistedSnapshot.projection.visibleTurnItems.find(
+        (row) => row.sourceThreadId === threadId && row.sourceItemId === id,
+      )?.item;
+    if (found === undefined) return false;
+    return !isTerminalWorkStatus(found.status) || !isSameTurnItemExecution(found, item);
+  };
+  const pruneSavedInitialSettlements = (
+    settled: ReadonlyMap<string, OrchestrationV2TurnItem>,
+    persistedSnapshot: OrchestrationV2ThreadDetailSnapshot | undefined,
+    ownedByClient: boolean | undefined,
+  ) => {
+    const persistedTerminal =
+      persistedSnapshot === undefined
+        ? undefined
+        : collectTerminalItems(threadId, persistedSnapshot.projection);
+    for (const [id, item] of settled) {
+      if (initialUnpersistedSettledItems.get(id) !== item) continue;
+      const persistedItem = persistedTerminal?.get(id);
+      const actuallyPersisted =
+        persistedItem !== undefined && isSameTurnItemExecution(persistedItem, item);
+      if (
+        (initialSupersededByStopExecution.has(id) && !actuallyPersisted) ||
+        (ownedByClient !== false && hasPresentUnsettledItem(persistedSnapshot, id, item))
+      ) {
+        continue;
       }
+      initialUnpersistedSettledItems.delete(id);
     }
+  };
+  if (retained?.pendingRepair?.saved === true) {
+    pruneSavedInitialSettlements(
+      retained.pendingRepair.settledItems,
+      retained.pendingRepair.persistedSnapshot,
+      retained.pendingRepair.ownedByClient,
+    );
   }
   if (retained?.pendingFinalizerSave?.saved === true) {
-    for (const [id, item] of retained.pendingFinalizerSave.settledItems) {
-      if (initialUnpersistedSettledItems.get(id) === item) {
-        initialUnpersistedSettledItems.delete(id);
-      }
-    }
+    pruneSavedInitialSettlements(
+      retained.pendingFinalizerSave.settledItems,
+      retained.pendingFinalizerSave.persistedSnapshot,
+      retained.pendingFinalizerSave.ownedByClient,
+    );
   }
   let committed: ThreadResumeSnapshot = {
     state: initialState,
@@ -1214,6 +1266,9 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     ...(initialUnpersistedSettledItems.size === 0
       ? {}
       : { unpersistedSettledItems: new Map(initialUnpersistedSettledItems) }),
+    ...(initialSupersededByStopExecution.size === 0
+      ? {}
+      : { supersededByStopExecution: new Map(initialSupersededByStopExecution) }),
   };
   if (resumeCache?.owner === owner) resumeCache.snapshot = committed;
   const awaitingCompletion = yield* Ref.make(false);
@@ -1223,10 +1278,26 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
   const announceRequests = makeThreadRequestsResolvedAnnouncer(environmentId, threadId);
   const removePersistedSettlements = (
     persisted: ReadonlyMap<string, OrchestrationV2TurnItem> | undefined,
+    persistedSnapshot: OrchestrationV2ThreadDetailSnapshot | undefined,
+    ownedByClient: boolean | undefined,
   ) => {
     if (persisted === undefined || persisted.size === 0) return;
+    const persistedTerminal =
+      persistedSnapshot === undefined
+        ? undefined
+        : collectTerminalItems(threadId, persistedSnapshot.projection);
     for (const [id, item] of persisted) {
-      if (unpersistedSettledItems.get(id) === item) unpersistedSettledItems.delete(id);
+      if (unpersistedSettledItems.get(id) !== item) continue;
+      const persistedItem = persistedTerminal?.get(id);
+      const actuallyPersisted =
+        persistedItem !== undefined && isSameTurnItemExecution(persistedItem, item);
+      if (
+        (supersededByStopExecution.has(id) && !actuallyPersisted) ||
+        (ownedByClient !== false && hasPresentUnsettledItem(persistedSnapshot, id, item))
+      ) {
+        continue;
+      }
+      unpersistedSettledItems.delete(id);
     }
   };
   let syncedInheritedFinalizerSave = false;
@@ -1243,7 +1314,11 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
           lastKnownDisk = inheritedRepair.committedSnapshot;
         }
       }
-      removePersistedSettlements(inheritedRepair.settledItems);
+      removePersistedSettlements(
+        inheritedRepair.settledItems,
+        inheritedRepair.persistedSnapshot,
+        inheritedRepair.ownedByClient,
+      );
     }
     const completedFinalizerSave =
       pendingFinalizerSave?.saved === true
@@ -1263,7 +1338,11 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
           lastKnownDisk = completedFinalizerSave.committedSnapshot;
         }
       }
-      removePersistedSettlements(completedFinalizerSave.settledItems);
+      removePersistedSettlements(
+        completedFinalizerSave.settledItems,
+        completedFinalizerSave.persistedSnapshot,
+        completedFinalizerSave.ownedByClient,
+      );
       if (pendingFinalizerSave === completedFinalizerSave) {
         pendingFinalizerSave = undefined;
       }
@@ -1337,6 +1416,9 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       ...(unpersistedSettledItems.size === 0
         ? {}
         : { unpersistedSettledItems: new Map(unpersistedSettledItems) }),
+      ...(supersededByStopExecution.size === 0
+        ? {}
+        : { supersededByStopExecution: new Map(supersededByStopExecution) }),
     };
   };
   const syncRetainedPersistence = () => {
@@ -1399,7 +1481,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
   const reconciledSettledItems = new Map<string, OrchestrationV2TurnItem>(
     initialUnpersistedSettledItems,
   );
-  const supersededByStopExecution = new Map<string, OrchestrationV2TurnItem>();
+  const supersededByStopExecution = initialSupersededByStopExecution;
   const persistence = yield* Queue.sliding<PendingPersist>(1);
   let queuedPersist: PendingPersist | undefined =
     inheritedRepair !== undefined
@@ -1433,11 +1515,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     );
   const noteForeignRepairFloor = (foreign: OrchestrationV2ThreadDetailSnapshot): boolean => {
     const floorCreatedAt = foreign.projection.thread.createdAt;
-    if (
-      foreignRepairFloor === undefined ||
-      !DateTime.Equivalence(foreignRepairFloor.createdAt, floorCreatedAt) ||
-      foreign.snapshotSequence > foreignRepairFloor.snapshotSequence
-    ) {
+    if (!isAtOrBelowForeignFloor(foreignRepairFloor, floorCreatedAt, foreign.snapshotSequence)) {
       foreignRepairFloor = {
         createdAt: floorCreatedAt,
         snapshotSequence: foreign.snapshotSequence,
@@ -1552,6 +1630,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         rollbackGeneration += 1;
       }
       reconciledSettledItems.clear();
+      supersededByStopExecution.clear();
       return {
         projection: incomingProjection,
         preserveSettlements: new Map<string, OrchestrationV2TurnItem>(),
@@ -1560,46 +1639,61 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     const preserveSettlements = new Map<string, OrchestrationV2TurnItem>();
     for (const [id, item] of unpersistedSettledItems) preserveSettlements.set(id, item);
     if (queuedPersist?.generation === persistGeneration) {
-      for (const [id, item] of queuedPersist.settledItems ?? []) preserveSettlements.set(id, item);
-      if (queuedPersist.repair !== undefined && !queuedPersist.repair.saved) {
+      if (queuedPersist.repair === undefined) {
+        for (const [id, item] of queuedPersist.settledItems ?? []) {
+          if (!preserveSettlements.has(id)) preserveSettlements.set(id, item);
+        }
+      } else if (!queuedPersist.repair.saved) {
         for (const [id, item] of queuedPersist.repair.settledItems) {
-          preserveSettlements.set(id, item);
+          if (!preserveSettlements.has(id)) preserveSettlements.set(id, item);
         }
       }
     }
     if (pendingFinalizerSave !== undefined && !pendingFinalizerSave.saved) {
       for (const [id, item] of pendingFinalizerSave.settledItems) {
-        preserveSettlements.set(id, item);
+        if (!preserveSettlements.has(id)) preserveSettlements.set(id, item);
       }
     }
     const priorTerminal = collectTerminalItems(threadId, previous.data.value);
-    const allCandidates = new Map(priorTerminal);
-    for (const [id, item] of reconciledSettledItems) allCandidates.set(id, item);
-    for (const [id, item] of preserveSettlements) allCandidates.set(id, item);
+    const candidateSources: ReadonlyArray<ReadonlyMap<string, OrchestrationV2TurnItem>> = [
+      priorTerminal,
+      preserveSettlements,
+      reconciledSettledItems,
+    ];
+    const matchedCandidates = new Map<string, OrchestrationV2TurnItem>();
+    const findMatchingCandidate = (item: OrchestrationV2TurnItem, id: string) => {
+      for (const source of candidateSources) {
+        const candidate = source.get(id);
+        if (candidate !== undefined && canSettleTurnItem(item, candidate)) {
+          return candidate;
+        }
+      }
+      return undefined;
+    };
     const checkIncoming = (id: string, item: OrchestrationV2TurnItem) => {
-      const settled = allCandidates.get(id);
-      if (settled === undefined) return;
       const superseded = supersededByStopExecution.get(id);
       if (superseded !== undefined && isSameTurnItemExecution(item, superseded)) {
         return;
       }
       if (!isOrchestrationV2WorkActive(item.status)) {
-        if (!isSameTurnItemExecution(item, settled)) {
+        const existingSettled = preserveSettlements.get(id) ?? reconciledSettledItems.get(id);
+        if (existingSettled !== undefined && !isSameTurnItemExecution(item, existingSettled)) {
           preserveSettlements.delete(id);
           reconciledSettledItems.delete(id);
           supersededByStopExecution.delete(id);
-          allCandidates.delete(id);
         }
         return;
       }
-      if (!canSettleTurnItem(item, settled)) {
+      const matched = findMatchingCandidate(item, id);
+      if (matched === undefined) {
         preserveSettlements.delete(id);
         reconciledSettledItems.delete(id);
         supersededByStopExecution.delete(id);
-        allCandidates.delete(id);
       } else {
         supersededByStopExecution.delete(id);
-        preserveSettlements.set(id, settled);
+        matchedCandidates.set(id, matched);
+        preserveSettlements.set(id, matched);
+        reconciledSettledItems.set(id, matched);
       }
     };
     for (const item of incomingProjection.turnItems) checkIncoming(item.id, item);
@@ -1607,9 +1701,9 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       if (row.sourceThreadId === threadId) checkIncoming(row.sourceItemId, row.item);
     }
     const projection =
-      allCandidates.size === 0
+      matchedCandidates.size === 0
         ? incomingProjection
-        : settleTurnItems(threadId, incomingProjection, allCandidates);
+        : settleTurnItems(threadId, incomingProjection, matchedCandidates);
     return { projection, preserveSettlements };
   });
   const invalidatePendingPersistence = (options?: {
@@ -1659,19 +1753,13 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         }
       }
       authoritativeReplacement = options?.authoritativeReplacement === true;
-      if (options?.replacementSnapshot === undefined) {
-        foreignRepairFloor = undefined;
-      } else if (
-        foreignRepairFloor !== undefined &&
-        (DateTime.isGreaterThan(
+      if (
+        options?.replacementSnapshot === undefined ||
+        !isAtOrBelowForeignFloor(
+          foreignRepairFloor,
           options.replacementSnapshot.createdAt,
-          foreignRepairFloor.createdAt,
-        ) ||
-          (DateTime.Equivalence(
-            options.replacementSnapshot.createdAt,
-            foreignRepairFloor.createdAt,
-          ) &&
-            options.replacementSnapshot.snapshotSequence > foreignRepairFloor.snapshotSequence))
+          options.replacementSnapshot.snapshotSequence,
+        )
       ) {
         foreignRepairFloor = undefined;
       }
@@ -1797,17 +1885,19 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         return;
       }
       const resolveCandidateOwnership = () => {
-        const belowForeignFloor =
+        const belowForeignFloor = isAtOrBelowForeignFloor(
+          foreignRepairFloor,
+          snapshot.projection.thread.createdAt,
+          snapshot.snapshotSequence,
+        );
+        const candidateOwned = repair?.ownedByClient !== false && !belowForeignFloor;
+        const effectiveCandidate =
+          belowForeignFloor &&
           foreignRepairFloor !== undefined &&
           DateTime.Equivalence(
             foreignRepairFloor.createdAt,
             snapshot.projection.thread.createdAt,
           ) &&
-          snapshot.snapshotSequence <= foreignRepairFloor.snapshotSequence;
-        const candidateOwned = repair?.ownedByClient !== false && !belowForeignFloor;
-        const effectiveCandidate =
-          belowForeignFloor &&
-          foreignRepairFloor !== undefined &&
           snapshot.snapshotSequence < foreignRepairFloor.snapshotSequence
             ? { ...snapshot, snapshotSequence: foreignRepairFloor.snapshotSequence }
             : snapshot;
@@ -1846,11 +1936,15 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
             observedDisk = Option.getOrUndefined(disk);
             if (
               observedDisk !== undefined &&
-              DateTime.Equivalence(
+              (DateTime.isGreaterThan(
                 observedDisk.projection.thread.createdAt,
                 snapshot.projection.thread.createdAt,
-              ) &&
-              observedDisk.snapshotSequence > snapshot.snapshotSequence &&
+              ) ||
+                (DateTime.Equivalence(
+                  observedDisk.projection.thread.createdAt,
+                  snapshot.projection.thread.createdAt,
+                ) &&
+                  observedDisk.snapshotSequence > snapshot.snapshotSequence)) &&
               !(
                 authoritativeReplacement &&
                 matchesAnyInvalidatedDisk(observedDisk, snapshot, invalidatedDisks)
@@ -1899,11 +1993,15 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
             observedDisk = Option.getOrUndefined(disk);
             if (
               observedDisk !== undefined &&
-              DateTime.Equivalence(
+              (DateTime.isGreaterThan(
                 observedDisk.projection.thread.createdAt,
                 snapshot.projection.thread.createdAt,
-              ) &&
-              observedDisk.snapshotSequence > snapshot.snapshotSequence &&
+              ) ||
+                (DateTime.Equivalence(
+                  observedDisk.projection.thread.createdAt,
+                  snapshot.projection.thread.createdAt,
+                ) &&
+                  observedDisk.snapshotSequence > snapshot.snapshotSequence)) &&
               !(
                 authoritativeReplacement &&
                 matchesAnyInvalidatedDisk(observedDisk, snapshot, invalidatedDisks)
@@ -2023,7 +2121,11 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
               ) {
                 lastKnownDisk = observedDisk;
               }
-              removePersistedSettlements(includedSettlements);
+              removePersistedSettlements(
+                includedSettlements,
+                persistedSnapshot,
+                lastCandidateOwned || ownsWrittenCursor,
+              );
               const effectiveSnapshot = persistedSnapshot ?? snapshot;
               const matchesCommitted =
                 unpersistedSettledItems.size === 0 &&
@@ -2733,6 +2835,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
           Option.isSome(current.data)
         ) {
           const relevantSettlements = new Map<string, OrchestrationV2TurnItem>();
+          let preBatchItems: Map<string, OrchestrationV2TurnItem> | undefined;
           let preBatchTerminal: Map<string, OrchestrationV2TurnItem> | undefined;
           for (const id of touchedTurnItemIds) {
             let settled = unpersistedSettledItems.get(id) ?? reconciledSettledItems.get(id);
@@ -2743,6 +2846,15 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
             if (settled !== undefined) relevantSettlements.set(id, settled);
           }
           if (relevantSettlements.size > 0) {
+            if (Option.isSome(initialData)) {
+              preBatchItems = new Map();
+              for (const item of initialData.value.turnItems) preBatchItems.set(item.id, item);
+              for (const row of initialData.value.visibleTurnItems) {
+                if (row.sourceThreadId === threadId && !preBatchItems.has(row.sourceItemId)) {
+                  preBatchItems.set(row.sourceItemId, row.item);
+                }
+              }
+            }
             const projection = current.data.value;
             let changed = false;
             const reconcileItem = (
@@ -2766,8 +2878,17 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
               const sameExecution = isSameTurnItemExecution(item, settled);
               if (sameExecution) {
                 if (superseded !== undefined) settledAheadIds.push(id);
-              } else if (live || isStrictlyNewerTurnItemExecution(item, settled)) {
-                reopenedIds.push(id);
+              } else {
+                const preBatchItem = preBatchItems?.get(id);
+                const leftSettledExecution =
+                  preBatchItem !== undefined && isSameTurnItemExecution(preBatchItem, settled);
+                if (
+                  live ||
+                  leftSettledExecution ||
+                  isStrictlyNewerTurnItemExecution(item, settled)
+                ) {
+                  reopenedIds.push(id);
+                }
               }
               return item;
             };
