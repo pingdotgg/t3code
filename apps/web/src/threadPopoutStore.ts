@@ -177,6 +177,11 @@ export async function openThreadPopout(threadRef: ScopedThreadRef): Promise<void
   }
 }
 
+/** Closes every pop-out. Nothing draws into them once the part of the app that does is gone. */
+export function closeAllThreadPopouts(): void {
+  for (const popout of useThreadPopoutStore.getState().popouts) closeThreadPopout(popout.threadRef);
+}
+
 /** Closes the thread's window, which returns the thread to the main window. */
 export function closeThreadPopout(threadRef: ScopedThreadRef): void {
   const popout = findThreadPopout(threadRef);

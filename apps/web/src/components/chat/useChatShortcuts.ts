@@ -62,6 +62,11 @@ function trackPopupOwner(target: EventTarget | null) {
 
 const onPopupOwnerEvent = (event: Event) => trackPopupOwner(event.target);
 
+/** A thread pop-out's pane is alone in its window, so a key on the bare page is its key too. */
+function isOwnBarePage(pane: HTMLElement | null, target: EventTarget | null): boolean {
+  return pane !== null && pane.ownerDocument !== document && target === pane.ownerDocument.body;
+}
+
 /** Whether a key event belongs to a side chat: pressed in its pane or in a popup it opened. */
 export function isSideChatShortcutTarget(target: EventTarget | null): boolean {
   return sideChatOwnerFor(target) !== null;
@@ -187,7 +192,7 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
     event.preventDefault();
     event.stopPropagation();
   });
-  const dismissFind = useEffectEvent((event: KeyboardEvent) => {
+  const dismissFind = useEffectEvent((event: KeyboardEvent, pane: HTMLElement | null) => {
     if (
       event.key !== "Escape" ||
       !input.threadFindActive ||
@@ -195,7 +200,7 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
       event.isComposing ||
       event.keyCode === 229 ||
       isCommandPaletteOpen() ||
-      (sideChatOwnerFor(event.target) !== null) !== embedded
+      (sideChatOwnerFor(event.target) !== null || isOwnBarePage(pane, event.target)) !== embedded
     )
       return;
     const context = input.getShortcutContext(event.target);
@@ -207,11 +212,8 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
   });
   const handleSideChatShortcut = useEffectEvent((event: KeyboardEvent, pane: HTMLElement) => {
     if (event.defaultPrevented || isCommandPaletteOpen()) return;
-    // A thread pop-out's pane is alone in its window, so a key on the bare page is its key too.
-    const paneDocument = pane.ownerDocument;
-    const onOwnBarePage = paneDocument !== document && event.target === paneDocument.body;
     if (
-      !onOwnBarePage &&
+      !isOwnBarePage(pane, event.target) &&
       (sideChatOwnerFor(event.target) !== pane || !isSideChatCommandTarget(event.target))
     )
       return;
@@ -254,12 +256,14 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
     }
     const onKeyDownCapture = (event: KeyboardEvent) =>
       pane ? handleSideChatShortcut(event, pane) : handleShortcut(event);
-    const onKeyDown = (event: KeyboardEvent) => dismissFind(event);
+    const onKeyDown = (event: KeyboardEvent) => dismissFind(event, pane);
+    // A pop-out's bare page is outside its pane, so its window hears find's Escape.
+    const dismissTarget = pane && paneWindow !== window ? paneWindow : target;
     paneWindow.addEventListener("keydown", onKeyDownCapture, true);
-    target.addEventListener("keydown", onKeyDown);
+    dismissTarget.addEventListener("keydown", onKeyDown);
     return () => {
       paneWindow.removeEventListener("keydown", onKeyDownCapture, true);
-      target.removeEventListener("keydown", onKeyDown);
+      dismissTarget.removeEventListener("keydown", onKeyDown);
       if (pane) {
         embeddedPanes.delete(pane);
         if (popupOwner === pane) popupOwner = null;

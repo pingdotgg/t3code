@@ -2877,6 +2877,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 projectRef.projectId === thread.projectId,
             ),
           ) ?? null;
+        // The menu item the user reads decides the action, also when the pop-out closes meanwhile.
+        const wasPoppedOut = isThreadPoppedOut(threadRef);
         const clicked = await settlePromise(() =>
           api.contextMenu.show(
             buildThreadActionMenuItems({
@@ -2915,7 +2917,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               canTurnIntoProject: canTurnThreadIntoProject(threadRef),
               canRename: !fromSearch,
               canPopout: threadPopoutWindowsEnabled && threadPopoutsSupported,
-              isPoppedOut: isThreadPoppedOut(threadRef),
+              isPoppedOut: wasPoppedOut,
               supports: {
                 settlement: configLoaded,
                 autoSettleOptOut: supportsAutoSettleOptOut,
@@ -2988,7 +2990,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             return;
           }
           case "popout":
-            if (isThreadPoppedOut(threadRef)) closeThreadPopout(threadRef);
+            if (wasPoppedOut) closeThreadPopout(threadRef);
             else void openThreadPopout(threadRef);
             return;
           case "settle":
