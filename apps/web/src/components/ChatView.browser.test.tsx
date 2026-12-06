@@ -754,3 +754,61 @@ it("pastes oversized local files as path chips in full access and keeps the limi
     .element(page.getByRole("button", { name: "Preview /tmp/Fight Night Round 3 (USA).7z" }))
     .not.toBeInTheDocument();
 });
+
+it("leaves a deleted thread's link when the environment has no other threads", async () => {
+  const deleted = { ...threadWithHistory("thread-deleted", 1), deleted: true as const };
+  using _environment = installFakeEnvironment([deleted]);
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  await page.viewport(1400, 900);
+  const deletedPath = `/${ENVIRONMENT_ID}/${deleted.id}`;
+  const router = getRouter(createMemoryHistory({ initialEntries: [deletedPath] }));
+  await router.load();
+  const leftDeletedThread = new Promise<string>((resolve) => {
+    const unsubscribe = router.history.subscribe(() => {
+      if (router.history.location.pathname === deletedPath) return;
+      unsubscribe();
+      resolve(router.history.location.pathname);
+    });
+  });
+  await using _app = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+
+  expect(await leftDeletedThread).toBe("/");
+});
+
+it("a delegated thread names its source by the environment's current name in both places", async () => {
+  // The source was renamed after it delegated, and this client is connected to it.
+  const delegated = {
+    ...threadWithHistory("thread-delegated", 1),
+    linkOrigin: { sessionId: "session-source", label: "T3 Code · old-name", access: "full-access" },
+    delegatedFrom: {
+      environmentId: ENVIRONMENT_ID,
+      threadId: ThreadId.make("parent"),
+      title: "Parent",
+    },
+  } as const;
+  using _environment = installFakeEnvironment([delegated]);
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  await page.viewport(1400, 900);
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${delegated.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+
+  await expect.element(page.getByText("Subagent of")).toBeVisible();
+  await expect
+    .element(page.getByText(/^From /), { timeout: 5_000 })
+    .toHaveTextContent("From Render scenarios");
+});

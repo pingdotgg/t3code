@@ -278,11 +278,13 @@ function threadLinkHref({ environmentId, threadId }: ThreadLink): string {
     : `${V2_PREFIX}${environmentId}/${threadId}`;
 }
 
+// Escapes brackets and stray backslashes so the label shows as written; a written label's escapes stay.
+const LABEL_ESCAPE = new RegExp(String.raw`(${ESCAPED_CHARACTER})|[[\]\\]`, "g");
 const linkLabel = (label: string | undefined) =>
   label
-    ?.replace(/[[\]\\\r\n]/g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
+    ?.replace(/\s+/g, " ")
+    .trim()
+    .replace(LABEL_ESCAPE, (character, escaped?: string) => escaped ?? `\\${character}`);
 
 /** Without a label, an autolink: clients show the thread's current title. */
 export function formatThreadLink(ref: ThreadLink, label?: string): string {
