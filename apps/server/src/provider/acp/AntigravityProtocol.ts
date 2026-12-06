@@ -3,7 +3,6 @@ import type {
   ProviderUserInputAnswers,
   UserInputQuestion,
 } from "@t3tools/contracts";
-import { formatReadToolLabel } from "@t3tools/shared/toolActivity";
 import { isWorkspaceImagePreviewPath } from "@t3tools/shared/filePreview";
 import { resolveT3McpToolId } from "@t3tools/shared/t3McpToolPresentation";
 import {
@@ -584,6 +583,30 @@ function withSentRawInputPaths(sent: unknown, bounded: unknown): unknown {
   return { ...bounded, ...paths };
 }
 
+/** Keeps an in-flight command untruncated until `normalizeAntigravityToolCall` saves it for approval cards. */
+function withSentPendingCommand(
+  sent: unknown,
+  bounded: unknown,
+  status: EffectAcpSchema.ToolCallStatus | null | undefined,
+): unknown {
+  if (
+    status === "completed" ||
+    status === "failed" ||
+    !Predicate.isObject(sent) ||
+    !Predicate.isObject(bounded)
+  ) {
+    return bounded;
+  }
+  const command = firstNonBlankString(sent, ANTIGRAVITY_COMMAND_INPUT_KEYS);
+  if (command === undefined) return bounded;
+  for (const key of ANTIGRAVITY_COMMAND_INPUT_KEYS) {
+    if (sent[key] === command) {
+      return bounded[key] === command ? bounded : { ...bounded, [key]: command };
+    }
+  }
+  return bounded;
+}
+
 export function normalizeAntigravitySessionUpdate(
   notification: EffectAcpSchema.SessionNotification,
 ): EffectAcpSchema.SessionNotification {
@@ -611,9 +634,13 @@ export function normalizeAntigravitySessionUpdate(
       ...(typeof update.title === "string" ? { title: boundText(update.title) } : {}),
       ...(update.rawInput !== undefined
         ? {
-            rawInput: withSentRawInputPaths(
+            rawInput: withSentPendingCommand(
               update.rawInput,
-              sanitizeAntigravityToolPayload(withoutT3McpToolSummary(update)),
+              withSentRawInputPaths(
+                update.rawInput,
+                sanitizeAntigravityToolPayload(withoutT3McpToolSummary(update)),
+              ),
+              update.status,
             ),
           }
         : {}),
@@ -795,14 +822,27 @@ export function extractAntigravityCommand(
   );
 }
 
+function isTruncatedPrefixOf(candidate: string, full: string): boolean {
+  if (!candidate.endsWith(COMMAND_LINE_TRUNCATED)) return false;
+  const head = candidate.slice(0, -COMMAND_LINE_TRUNCATED.length);
+  return head.length > 0 && full.startsWith(head);
+}
+
 /** Surfaces Antigravity's native command and file-path fields in approval cards without truncation. */
 export function antigravityApprovalPresentation(
   request: EffectAcpSchema.RequestPermissionRequest,
   parsed: AcpPermissionRequest,
+  tracked?: AcpToolCallState,
 ): AcpApprovalPresentation | undefined {
-  const command = extractAntigravityCommand({
+  const requestCommand = extractAntigravityCommand({
     data: { rawInput: request.toolCall.rawInput, rawOutput: request.toolCall.rawOutput },
   });
+  const command =
+    tracked?.approvalCommand !== undefined &&
+    request.toolCall.rawInput !== null &&
+    (requestCommand === undefined || isTruncatedPrefixOf(requestCommand, tracked.approvalCommand))
+      ? tracked.approvalCommand
+      : requestCommand;
   if (command !== undefined) {
     return { prompt: command };
   }
@@ -818,7 +858,7 @@ export function antigravityApprovalPresentation(
   if (parsed.kind === "read" && extractPermissionFilePaths(request.toolCall).length === 0) {
     const path = firstNonBlankString(request.toolCall.rawInput, ANTIGRAVITY_READ_PATH_KEYS);
     if (path !== undefined) {
-      return { prompt: formatReadToolLabel(path) };
+      return { prompt: `Read ${path}` };
     }
   }
   return undefined;
@@ -828,9 +868,17 @@ export function normalizeAntigravityToolCall(
   toolCall: AcpToolCallState,
   readPreEditFile = readAntigravityPreEditFile,
 ): AcpToolCallState {
+  const { approvalCommand: previousApprovalCommand, ...baseToolCall } = toolCall;
   const input = Option.getOrUndefined(decodeNativeToolFields(toolCall.data.rawInput));
   const output = Option.getOrUndefined(decodeNativeToolFields(toolCall.data.rawOutput));
-  const nativeCommand = extractAntigravityCommand(toolCall);
+  const rawCommand =
+    firstNonBlankString(toolCall.data.rawInput, ANTIGRAVITY_COMMAND_INPUT_KEYS) ??
+    firstNonBlankString(toolCall.data.rawOutput, ANTIGRAVITY_COMMAND_OUTPUT_KEYS);
+  const nativeCommand =
+    rawCommand ??
+    (typeof toolCall.command === "string" && toolCall.command.trim().length > 0
+      ? toolCall.command
+      : undefined);
   const command = nativeCommand ? boundCommandLine(nativeCommand.trim()) : undefined;
   const nativeCwd =
     input?.Cwd ??
@@ -893,11 +941,20 @@ export function normalizeAntigravityToolCall(
     exitCode !== 0
       ? "failed"
       : toolCall.status;
+  const approvalCommand =
+    status === "completed" || status === "failed"
+      ? undefined
+      : rawCommand !== undefined &&
+          (previousApprovalCommand === undefined ||
+            !isTruncatedPrefixOf(rawCommand, previousApprovalCommand))
+        ? rawCommand
+        : (previousApprovalCommand ?? nativeCommand);
   const normalized: AcpToolCallState = {
-    ...toolCall,
+    ...baseToolCall,
     ...(status !== undefined ? { status } : {}),
     ...(kind !== undefined ? { kind } : {}),
     ...(command !== undefined ? { command } : {}),
+    ...(approvalCommand !== undefined ? { approvalCommand } : {}),
     ...(toolCall.title !== undefined ? { title: boundText(toolCall.title) } : {}),
     ...(command !== undefined
       ? { detail: command }

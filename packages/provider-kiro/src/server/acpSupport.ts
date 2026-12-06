@@ -181,7 +181,8 @@ export function kiroApprovalPresentation(
           : undefined;
   const hasStructuredDetail =
     parsed.toolCall?.command !== undefined ||
-    extractPermissionFilePaths(request.toolCall).length > 0;
+    ((parsed.kind === "edit" || parsed.kind === "delete" || parsed.kind === "move") &&
+      extractPermissionFilePaths(request.toolCall).length > 0);
   const prompt = hasStructuredDetail
     ? undefined
     : requestKind === "file-read" || parsed.kind === "read"

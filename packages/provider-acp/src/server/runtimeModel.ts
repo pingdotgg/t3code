@@ -53,6 +53,8 @@ export interface AcpToolCallState {
    * It only grows: `data.locations` is what the tool card shows and a later update replaces it.
    */
   readonly changedPaths?: AcpChangedPaths;
+  /** Full verbatim command kept in memory for ID-only approval cards while `data.rawInput` stays bounded. */
+  readonly approvalCommand?: string;
 }
 
 export interface AcpAgentTerminalState {
@@ -982,6 +984,10 @@ export function mergeToolCallState(
   const status = next.data.status === null ? next.status : (next.status ?? previous?.status);
   const command = next.command ?? previous?.command;
   const detail = next.detail ?? previous?.detail;
+  const approvalCommand =
+    next.data.rawInput === null
+      ? next.approvalCommand
+      : (next.approvalCommand ?? previous?.approvalCommand);
   const data = mergeToolActivityData(previous?.data, next.data) ?? next.data;
   return {
     toolCallId: next.toolCallId,
@@ -990,6 +996,7 @@ export function mergeToolCallState(
     ...(status ? { status } : {}),
     ...(command ? { command } : {}),
     ...(detail ? { detail } : {}),
+    ...(approvalCommand ? { approvalCommand } : {}),
     data,
     ...changedPathsField(mergeAcpChangedPaths(previous?.changedPaths, next.changedPaths)),
   };
@@ -1354,6 +1361,15 @@ export function withTrackedPermissionToolCall(
   const { title, kind, rawInput, locations, content } = params.toolCall;
   const missingRawInput =
     rawInput === undefined || (isEmptyRecord(rawInput) && !isEmptyRecord(tracked.data.rawInput));
+  // Omit synthetic path-less diffs added by normalizers unless the tracked call itself was unknown.
+  const inheritedContent =
+    content === undefined && Array.isArray(tracked.data.content)
+      ? tracked.data.content.filter(
+          (entry) =>
+            tracked.changedPaths === "unknown" ||
+            acpChangedPathsOfToolCall({ content: [entry] }) !== "unknown",
+        )
+      : [];
   return {
     ...params,
     toolCall: {
@@ -1370,10 +1386,8 @@ export function withTrackedPermissionToolCall(
       tracked.data.locations.length > 0
         ? { locations: tracked.data.locations as ReadonlyArray<EffectAcpSchema.ToolCallLocation> }
         : {}),
-      ...(content === undefined &&
-      Array.isArray(tracked.data.content) &&
-      tracked.data.content.length > 0
-        ? { content: tracked.data.content as ReadonlyArray<EffectAcpSchema.ToolCallContent> }
+      ...(inheritedContent.length > 0
+        ? { content: inheritedContent as ReadonlyArray<EffectAcpSchema.ToolCallContent> }
         : {}),
     },
   };

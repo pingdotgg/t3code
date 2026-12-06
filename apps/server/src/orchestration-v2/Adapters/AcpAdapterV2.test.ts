@@ -1,4 +1,7 @@
-import { antigravityApprovalPresentation } from "../../provider/acp/AntigravityProtocol.ts";
+import {
+  antigravityApprovalPresentation,
+  normalizeAntigravityToolCall,
+} from "../../provider/acp/AntigravityProtocol.ts";
 import {
   extractCopilotSubagentUpdate,
   makeCopilotSubagentRouting,
@@ -5997,6 +6000,14 @@ describe("AcpAdapterV2", () => {
       longCommand: true,
     },
     {
+      label: "preserves long Antigravity CommandLine in ID-only approval",
+      kind: "execute",
+      granted: true,
+      commandField: "CommandLine",
+      fullRequest: false,
+      longCommand: true,
+    },
+    {
       label: "grants an ID-only execute approval its tracked command",
       kind: "execute",
       granted: true,
@@ -6062,7 +6073,10 @@ describe("AcpAdapterV2", () => {
           capabilities: AcpProviderCapabilitiesV2,
           interruptPromptOnCancel: true,
           ...("commandField" in testCase
-            ? { approvalPresentation: antigravityApprovalPresentation }
+            ? {
+                approvalPresentation: antigravityApprovalPresentation,
+                normalizeToolCall: normalizeAntigravityToolCall,
+              }
             : {}),
           makeRuntime: (input) =>
             Effect.sync(() => {

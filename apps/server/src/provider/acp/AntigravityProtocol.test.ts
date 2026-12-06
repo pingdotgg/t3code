@@ -23,6 +23,7 @@ import {
   mergeToolCallState,
   parsePermissionRequest,
   parseSessionUpdateEvent,
+  withTrackedPermissionToolCall,
 } from "@t3tools/provider-acp/server/runtimeModel";
 import { acpToolCallDiffPatch } from "@t3tools/provider-acp/server/adapter";
 import { acpChangedPathsOfToolCall } from "@t3tools/provider-acp/server/clientPolicy";
@@ -234,6 +235,48 @@ describe("Antigravity permissions and questions", () => {
         rawInput: { AbsolutePath: "/repo/README.md" },
       }),
     ).toEqual({ prompt: "Read /repo/README.md" });
+
+    expect(
+      present({
+        toolCallId: "read-native-edges",
+        kind: "read",
+        title: "Run view_file?",
+        rawInput: { AbsolutePath: "/repo/README.md \r" },
+      }),
+    ).toEqual({ prompt: "Read /repo/README.md \r" });
+
+    const trackedLong = normalizeAntigravityToolCall(
+      parseToolUpdate(
+        normalizeAntigravitySessionUpdate({
+          sessionId: "session-1",
+          update: {
+            sessionUpdate: "tool_call",
+            toolCallId: "cmd-long-id-only",
+            kind: "execute",
+            status: "pending",
+            title: "Run command",
+            rawInput: { CommandLine: longCommand },
+          },
+        }),
+      ).toolCall,
+    );
+    expect((trackedLong.data.rawInput as { CommandLine: string }).CommandLine).toContain(
+      "[Command truncated]",
+    );
+    const idOnlyLongRequest = withTrackedPermissionToolCall(
+      {
+        ...permissionRequest,
+        toolCall: { toolCallId: "cmd-long-id-only" },
+      },
+      trackedLong,
+    );
+    expect(
+      antigravityApprovalPresentation(
+        idOnlyLongRequest,
+        parsePermissionRequest(idOnlyLongRequest),
+        trackedLong,
+      ),
+    ).toEqual({ prompt: longCommand });
 
     expect(
       extractAntigravityCommand({

@@ -19,7 +19,7 @@ import {
   withUnknownChangedPaths,
   type AcpToolCallState,
 } from "./runtimeModel.ts";
-import { acpChangedPathsOfToolCall } from "./clientPolicy.ts";
+import { acpChangedPathsOfToolCall, acpPermissionDisposition } from "./clientPolicy.ts";
 
 describe("AcpRuntimeModel", () => {
   it("parses session mode state from typed ACP session setup responses", () => {
@@ -487,6 +487,67 @@ describe("AcpRuntimeModel", () => {
       kind: "unknown",
       detail: "Approve plan changes",
     });
+
+    const autoEditPolicy = { runtimeMode: "auto-accept-edits" as const, cwd: "/repo" };
+    const workspaceWritePolicy = {
+      runtimeMode: "full-access" as const,
+      cwd: "/repo",
+      sandboxPolicy: { type: "workspaceWrite" as const },
+    };
+    const pathOnlyEdit = (path: string): AcpToolCallState => ({
+      toolCallId: "edit-1",
+      kind: "edit",
+      changedPaths: [path],
+      data: {
+        toolCallId: "edit-1",
+        title: "Edit file",
+        locations: [{ path }],
+        content: [{ type: "diff", patch: { format: "omitted" } }],
+      },
+    });
+    const inWorkspaceMerged = withTrackedPermissionToolCall(
+      {
+        sessionId: "session-1",
+        options: [{ optionId: "allow-once", name: "Allow once", kind: "allow_once" }],
+        toolCall: { toolCallId: "edit-1", kind: "edit" },
+      },
+      pathOnlyEdit("/repo/probe.txt"),
+    );
+    expect(acpChangedPathsOfToolCall(inWorkspaceMerged.toolCall)).toEqual(["/repo/probe.txt"]);
+    expect(acpPermissionDisposition(autoEditPolicy, inWorkspaceMerged)).toBe("allow");
+    expect(acpPermissionDisposition(workspaceWritePolicy, inWorkspaceMerged)).toBe("allow");
+
+    const outOfWorkspaceMerged = withTrackedPermissionToolCall(
+      {
+        sessionId: "session-1",
+        options: [{ optionId: "allow-once", name: "Allow once", kind: "allow_once" }],
+        toolCall: { toolCallId: "edit-1", kind: "edit" },
+      },
+      pathOnlyEdit("/outside/secret.txt"),
+    );
+    expect(acpPermissionDisposition(autoEditPolicy, outOfWorkspaceMerged)).toBe("ask");
+    expect(acpPermissionDisposition(workspaceWritePolicy, outOfWorkspaceMerged)).toBe("deny");
+
+    const directOmittedDiff = withTrackedPermissionToolCall(
+      {
+        sessionId: "session-1",
+        options: [{ optionId: "allow-once", name: "Allow once", kind: "allow_once" }],
+        toolCall: {
+          toolCallId: "edit-1",
+          kind: "edit",
+          content: [
+            {
+              type: "diff",
+              patch: { format: "omitted" },
+            } as unknown as EffectAcpSchema.ToolCallContent,
+          ],
+        },
+      },
+      pathOnlyEdit("/repo/probe.txt"),
+    );
+    expect(acpChangedPathsOfToolCall(directOmittedDiff.toolCall)).toBe("unknown");
+    expect(acpPermissionDisposition(autoEditPolicy, directOmittedDiff)).toBe("ask");
+    expect(acpPermissionDisposition(workspaceWritePolicy, directOmittedDiff)).toBe("deny");
   });
 
   const trackedToolCall = (

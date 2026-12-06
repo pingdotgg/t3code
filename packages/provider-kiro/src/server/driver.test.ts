@@ -66,5 +66,32 @@ describe("KiroDriver", () => {
       requestKind: "file-change",
       prompt: "probe.txt",
     });
+
+    const kindlessWriteWithPath = {
+      sessionId: "sess-1",
+      toolCall: {
+        toolCallId: "tool-2",
+        status: "pending" as const,
+        title: "Write File",
+        rawInput: { path: "probe.txt" },
+      },
+      options: [{ optionId: "accept", name: "Allow", kind: "allow_once" as const }],
+      _meta: {
+        kiro: {
+          toolId: "fs_write",
+          consent: { capability: "fs_write", resource: "probe.txt" },
+        },
+      },
+    };
+    const parsedKindlessWrite = parsePermissionRequest(kindlessWriteWithPath);
+    const kindlessPresentation = kiroApprovalPresentation(
+      kindlessWriteWithPath,
+      parsedKindlessWrite,
+    );
+    assert.deepEqual(kindlessPresentation, {
+      requestKind: "file-change",
+      prompt: "probe.txt",
+    });
+    assert.equal(kindlessPresentation?.prompt ?? parsedKindlessWrite.detail, "probe.txt");
   });
 });
