@@ -1198,6 +1198,34 @@ it.effect("drops duplicate screencast frames while still acking Chromium", () =>
   ).pipe(Effect.provide(layer)),
 );
 
+it.effect("sends a settle still when a duplicate frame overlaps an in-flight frame", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { browser, tabId } = yield* ready;
+      const viewer = yield* browser.attachViewer(viewerInput(tabId, false));
+      const session = contexts[0]!.sessions.at(-1)!;
+      yield* Stream.fromQueue(viewer.output).pipe(
+        Stream.filter((item) => item._tag === "frame"),
+        Stream.runHead,
+      );
+      yield* Queue.clear(viewer.output);
+      session.send.mockClear();
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+      yield* Effect.addFinalizer(() => Effect.sync(() => vi.useRealTimers()));
+
+      // Frame 1 stays unacked, so Chromium may drop the changed frame after the duplicate.
+      const green = Buffer.from("green").toString("base64");
+      session.emit("Page.screencastFrame", { data: green, sessionId: 1, metadata: {} });
+      session.emit("Page.screencastFrame", { data: green, sessionId: 2, metadata: {} });
+      yield* Effect.promise(() => vi.advanceTimersByTimeAsync(205));
+
+      expect(session.send.mock.calls.some(([method]) => method === "Page.captureScreenshot")).toBe(
+        true,
+      );
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
 it.effect("caps oversized viewer stills to the viewer's negotiated bounds without clip scale", () =>
   Effect.scoped(
     Effect.gen(function* () {

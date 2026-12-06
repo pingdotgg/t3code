@@ -3914,12 +3914,13 @@ const make = Effect.gen(function* () {
         }),
       );
       liveFrameGeneration += 1;
+      // Set before the duplicate return: Chromium may drop the changed frame behind a duplicate.
+      if (hadInFlight) mayHaveDropped = true;
       if (isDuplicateFrame(data)) {
         runFork(ack);
         if (!motion || settleTimer === null) scheduleSettle();
         return;
       }
-      if (hadInFlight) mayHaveDropped = true;
       const arrivedAt = Date.now();
       recentFrames.push(arrivedAt);
       while (recentFrames[0]! < arrivedAt - SCREENCAST_MOTION_WINDOW_MS) recentFrames.shift();
