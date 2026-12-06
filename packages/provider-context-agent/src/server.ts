@@ -13,3 +13,4 @@ export {
   readCardDetails,
   sendAgentMessage,
 } from "./server/board/engineBoard.ts";
+export { postContextAgentSessionClosed } from "./server/status.ts";

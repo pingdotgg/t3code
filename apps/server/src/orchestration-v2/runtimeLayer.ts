@@ -72,6 +72,7 @@ import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
 import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
 import * as ContextAgentBoard from "../contextAgent/ContextAgentBoard.ts";
 import * as ContextAgentGoalWatch from "../contextAgent/ContextAgentGoalWatch.ts";
+import * as ThreadClosedReactor from "../contextAgent/ThreadClosedReactor.ts";
 
 export const layerEventInfrastructure = Layer.mergeAll(
   OrchestrationEventStore.layer,
@@ -471,6 +472,11 @@ export const layerProduction = Layer.mergeAll(
   ContextAgentGoalWatch.layer.pipe(
     Layer.provideMerge(ContextAgentBoard.layer),
     Layer.provide(layerOrchestratorProvided),
+  ),
+  ThreadClosedReactor.layer.pipe(
+    Layer.provide(
+      Layer.mergeAll(layerOrchestratorProvided, layerEventSink, layerCommandReceiptStoreProvided),
+    ),
   ),
   UsageLimitRecoveryWorker.layer.pipe(
     Layer.provide(
