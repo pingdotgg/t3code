@@ -52,7 +52,7 @@ jobs:
           git fetch --no-tags --filter=blob:none origin refs/heads/columbus/main:refs/remotes/origin/columbus/main
           git fetch --no-tags --filter=blob:none upstream refs/heads/main:refs/remotes/upstream/main
           # Read only trusted default-branch scripts. Upstream is handled as Git objects.
-          for script in halo-upstream-sync.sh halo-upstream-recovery.sh; do
+          for script in halo-upstream-sync.sh halo-upstream-recovery.sh halo-upstream-merge-catalog.mjs; do
             git show "$GITHUB_SHA:scripts/$script" > "$RUNNER_TEMP/$script"
           done
           bash "$RUNNER_TEMP/halo-upstream-recovery.sh"
@@ -99,6 +99,6 @@ jobs:
             exit 0
           fi
           body="$RUNNER_TEMP/halo-upstream-pr.md"
-          printf 'Merge T3 Code upstream %s into Halo at %s.\n' "$UPSTREAM" "$BASE" > "$body"
+          [[ -s "$body" ]] || printf 'Merge T3 Code upstream %s into Halo at %s.\n' "$UPSTREAM" "$BASE" > "$body"
           gh pr create --base columbus/main --head "$BRANCH" \
             --title "chore(sync): merge T3 Code ${UPSTREAM:0:12}" --body-file "$body" >> "$GITHUB_STEP_SUMMARY"

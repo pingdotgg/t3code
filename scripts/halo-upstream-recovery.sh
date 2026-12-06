@@ -9,9 +9,9 @@ run_url="$GITHUB_SERVER_URL/$GH_REPO/actions/runs/$GITHUB_RUN_ID"
 
 record() {
   local outcome="$1" description state prior since
-  printf 'Halo upstream %s: %s (%s)\n' "$upstream" "$outcome" "$base" >> "$GITHUB_STEP_SUMMARY"
+  description="$outcome $upstream${2:+ at ${2:0:12}}"
+  printf 'Halo upstream %s (%s)\n' "$description" "$base" >> "$GITHUB_STEP_SUMMARY"
   [[ "$DRY_RUN" != true ]] || return 0
-  description="$outcome $upstream"
   prior="$(gh api "$api/commits/$base/status" --jq '.statuses[] | select(.context == "Halo upstream sync state")')"
   state=pending
   case "$outcome" in
@@ -88,6 +88,6 @@ outcome="$(sed -n 's/^outcome=//p' "$output")"
 if [[ "$outcome" == current-pr ]]; then
   retry_runner_failure "$expected"
 fi
-record "$outcome"
+record "$outcome" "$(sed -n 's/^blocking=//p' "$output")"
 cat "$output" >> "$GITHUB_OUTPUT"
 printf 'expected=%s\n' "$expected" >> "$GITHUB_OUTPUT"
