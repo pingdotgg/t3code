@@ -151,6 +151,16 @@ export const ContextAgentWork = Schema.Struct({
   state: Schema.Literals(["running", "idle"]),
 });
 
+/**
+ * What T3 tells the bridge at initialize, under `clientCapabilities._meta`: it answers
+ * `session/request_permission` while no prompt is open, in the continuation turn that shows a run
+ * the bridge relays. The bridge then asks about the approvals such a run stops for; a client that
+ * does not say so (Zed) is never asked outside a prompt.
+ */
+export const CONTEXT_AGENT_CLIENT_CAPABILITIES_META = {
+  "context-agent": { answersPermissionOutsidePrompt: true },
+} as const;
+
 /** context-agent answers a cancelled prompt only when the next prompt arrives. */
 export const CONTEXT_AGENT_ACP_CANCEL_BEHAVIOR = "wait-for-prompt" as const;
 

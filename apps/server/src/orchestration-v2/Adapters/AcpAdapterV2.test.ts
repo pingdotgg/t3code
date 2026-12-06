@@ -90,6 +90,13 @@ import {
 } from "@t3tools/provider-acp/server/adapter";
 
 import { appendUserInputAttachmentPaths } from "../../provider/userInputAttachments.ts";
+import { ContextAgentSettings } from "@t3tools/provider-context-agent/settings";
+import {
+  CONTEXT_AGENT_WORK_NOTIFICATION,
+  makeContextAgentAcpAdapterFlavor,
+} from "@t3tools/provider-context-agent/testing";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
 import {
   acpRegistryPromptFailure,
@@ -98,6 +105,7 @@ import {
 
 const DROID_SETTINGS = Schema.decodeSync(AcpRegistrySettings)({ agentId: "factory-droid" });
 const DEVIN_SETTINGS = Schema.decodeSync(AcpRegistrySettings)({ agentId: "devin" });
+const CONTEXT_AGENT_SETTINGS = Schema.decodeSync(ContextAgentSettings)({});
 const OMP_SETTINGS = Schema.decodeSync(AcpRegistrySettings)({
   source: "local",
   commandPath: "/usr/local/bin/omp",
@@ -8866,6 +8874,197 @@ describe("AcpAdapterV2", () => {
       assert.equal(continuationTerminalStatus, "completed");
       assert.isTrue(bufferedTextSeen, "continuation must drain the wake buffer after the user run");
       assert.isFalse(yield* hasPendingBackgroundWork);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("context-agent asks a relayed run's approval in the turn its idle ends", () =>
+    Effect.gen(function* () {
+      const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+      const selfInvocation = yield* resolveSelfInvocation();
+      const mockAgentPath = yield* bundledMockAgentPath;
+      type RuntimeService = AcpSessionRuntime.AcpSessionRuntime["Service"];
+      type WorkReport = { readonly sessionId: string; readonly state: "running" | "idle" };
+      let sessionUpdate: Parameters<RuntimeService["handleSessionUpdate"]>[0] | undefined;
+      let requestPermission: Parameters<RuntimeService["handleRequestPermission"]>[0] | undefined;
+      let reportWork: ((notice: WorkReport) => Effect.Effect<void>) | undefined;
+      let runtimeInput: AcpAdapterV2RuntimeInput | undefined;
+      const continuationRequests: Array<ProviderContinuationRequests.ProviderContinuationRequest> =
+        [];
+      const instanceId = ProviderInstanceId.make("context-agent-test");
+      const flavor = makeContextAgentAcpAdapterFlavor({
+        instanceId,
+        settings: CONTEXT_AGENT_SETTINGS,
+        environment: {},
+        selfInvocation,
+        engineCatalog: () => Effect.succeed(new Map()),
+        httpClient: HttpClient.make((request) =>
+          Effect.succeed(HttpClientResponse.fromWeb(request, Response.json({}))),
+        ),
+      });
+      const makeRuntime = makeMockRuntime({
+        childProcessSpawner,
+        mockAgentPath,
+        wrapRuntime: (runtime) => ({
+          ...runtime,
+          // The captured handlers deliver the bridge's frames between turns.
+          handleSessionUpdate: (next) =>
+            Effect.sync(() => {
+              sessionUpdate = next;
+            }).pipe(Effect.andThen(runtime.handleSessionUpdate(next))),
+          handleRequestPermission: (next) =>
+            Effect.sync(() => {
+              requestPermission = next;
+            }).pipe(Effect.andThen(runtime.handleRequestPermission(next))),
+          handleExtNotification: (method, payload, next) =>
+            Effect.sync(() => {
+              if (method === CONTEXT_AGENT_WORK_NOTIFICATION) {
+                reportWork = next as typeof reportWork;
+              }
+            }).pipe(Effect.andThen(runtime.handleExtNotification(method, payload, next))),
+        }),
+      });
+      const adapter = yield* makeAcpAdapterV2({
+        instanceId,
+        flavor: {
+          ...flavor,
+          makeRuntime: (input) =>
+            Effect.sync(() => {
+              runtimeInput = input;
+            }).pipe(Effect.andThen(makeRuntime(input))),
+        },
+        selfInvocation,
+        continuationRequests: {
+          offer: (request) =>
+            Effect.sync(() => {
+              continuationRequests.push(request);
+            }),
+        },
+      });
+      const threadId = ThreadId.make("thread-context-agent-relayed-approval");
+      // The engine's `ask` mode, which is one of the modes the mock agent offers.
+      const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+        runtimeMode: "auto-accept-edits",
+        interactionMode: "default",
+        cwd: process.cwd(),
+      });
+      const modelSelection = { instanceId, model: "default" } as const;
+      const runtime = yield* adapter.openSession({
+        threadId,
+        providerSessionId: ProviderSessionId.make("provider-session-context-agent-approval"),
+        modelSelection,
+        runtimePolicy,
+      });
+      const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+      yield* runtime.events.pipe(
+        Stream.runForEach((event) => Queue.offer(events, event)),
+        Effect.forkScoped,
+      );
+      const providerThread = yield* runtime.ensureThread({
+        threadId,
+        modelSelection,
+        runtimePolicy,
+      });
+      /** The events up to the first that `found` picks out, which comes last. */
+      const takeUntil = Effect.fn(function* (
+        found: (event: ProviderAdapter.ProviderAdapterV2Event) => boolean,
+      ) {
+        const taken: Array<ProviderAdapter.ProviderAdapterV2Event> = [];
+        while (taken.length === 0 || !found(taken.at(-1)!)) taken.push(yield* Queue.take(events));
+        return taken;
+      });
+      const isTerminal = (event: ProviderAdapter.ProviderAdapterV2Event) =>
+        event.type === "turn.terminal";
+      const turnInput = (ordinal: number, continuation = false) =>
+        Effect.map(DateTime.now, (now) =>
+          makeTurnInput({
+            threadId,
+            providerThread,
+            instanceId,
+            runtimePolicy,
+            now,
+            ordinal,
+            ...(continuation
+              ? { messageCreatedBy: "agent", messageCreationSource: "provider" }
+              : {}),
+          }),
+        );
+
+      yield* runtime.startTurn(yield* turnInput(1));
+      const first = (yield* takeUntil(isTerminal)).at(-1)!;
+      assert.equal(first.type === "turn.terminal" ? first.status : null, "completed");
+      assert.deepEqual(runtimeInput?.clientCapabilities?._meta, {
+        "context-agent": { answersPermissionOutsidePrompt: true },
+      });
+      if (sessionUpdate === undefined || requestPermission === undefined || !reportWork) {
+        return yield* Effect.die("context-agent runtime must register its handlers");
+      }
+
+      // The bridge relays a run the engine started by itself, which stops for an approval
+      // before T3 has started the turn that shows the run.
+      yield* reportWork({ sessionId: "mock-session-1", state: "running" });
+      yield* sessionUpdate({
+        sessionId: "mock-session-1",
+        update: {
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: "Planning the cards." },
+        },
+      });
+      assert.lengthOf(continuationRequests, 1);
+      const answer = yield* requestPermission(
+        {
+          sessionId: "mock-session-1",
+          toolCall: { toolCallId: "write-plan", title: "Write plan.md", kind: "edit" },
+          options: [
+            { optionId: "allow", name: "Allow once", kind: "allow_once" },
+            { optionId: "reject", name: "Reject", kind: "reject_once" },
+          ],
+        },
+        { requestId: "write-plan-request", method: "session/request_permission" },
+      ).pipe(Effect.forkScoped({ startImmediately: true }));
+      yield* runtime.startTurn(yield* turnInput(2, true));
+      const asked = yield* takeUntil(
+        (event) =>
+          event.type === "runtime_request.updated" && event.runtimeRequest.status === "pending",
+      );
+      assert.isFalse(asked.some(isTerminal), "the turn waits for the approval");
+      const pending = asked.at(-1)!;
+      if (pending.type !== "runtime_request.updated") {
+        return yield* Effect.die("Expected the relayed run's approval");
+      }
+      assert.isNotNull(pending.runtimeRequest.providerTurnId);
+      const acknowledge = runtimeInput?.onOutgoingResponse;
+      if (acknowledge === undefined) return yield* Effect.die("ACP runtime must report responses");
+      // The answer counts once its response has gone out to the bridge.
+      const responding = yield* runtime
+        .respondToRuntimeRequest({ requestId: pending.runtimeRequest.id, decision: "accept" })
+        .pipe(Effect.forkScoped);
+      assert.deepEqual((yield* Fiber.join(answer)).outcome, {
+        outcome: "selected",
+        optionId: "allow",
+      });
+      yield* acknowledge("write-plan-request");
+      yield* Fiber.join(responding);
+
+      // The resumed run goes on in the same turn, and the bridge's idle ends it.
+      yield* sessionUpdate({
+        sessionId: "mock-session-1",
+        update: {
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: "Plan written." },
+        },
+      });
+      yield* reportWork({ sessionId: "mock-session-1", state: "idle" });
+      const resumed = yield* takeUntil(isTerminal);
+      const terminal = resumed.at(-1)!;
+      assert.equal(terminal.type === "turn.terminal" ? terminal.status : null, "completed");
+      assert.isTrue(
+        resumed.some(
+          (event) =>
+            event.type === "message.updated" &&
+            event.message.role === "assistant" &&
+            event.message.text.includes("Plan written."),
+        ),
+      );
     }).pipe(Effect.provide(layerTest)),
   );
 
