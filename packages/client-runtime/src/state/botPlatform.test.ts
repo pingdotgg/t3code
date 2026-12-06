@@ -378,6 +378,7 @@ describe("createBotPlatformEnvironmentAtoms", () => {
       [atoms.triggersUpdate, BOT_PLATFORM_WS_METHODS.triggersUpdate],
       [atoms.triggersDelete, BOT_PLATFORM_WS_METHODS.triggersDelete],
       [atoms.triggersRunNow, BOT_PLATFORM_WS_METHODS.triggersRunNow],
+      [atoms.usageRecord, BOT_PLATFORM_WS_METHODS.usageRecord],
     ] as const;
     const settingsCommands = [
       [atoms.autonomySetPolicy, BOT_PLATFORM_WS_METHODS.autonomySetPolicy],

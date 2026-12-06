@@ -2824,6 +2824,24 @@ const WsBotPlatformLoopRunsListRpc = Rpc.make(BOT_PLATFORM_WS_METHODS.loopRunsLi
   error: Schema.Union([BotPlatformError, EnvironmentAuthorizationError]),
 });
 
+const WsBotPlatformUsageRecordRpc = Rpc.make(BOT_PLATFORM_WS_METHODS.usageRecord, {
+  payload: BotPlatformRpcSchemas.usageRecord.input,
+  success: BotPlatformRpcSchemas.usageRecord.output,
+  error: Schema.Union([BotPlatformError, EnvironmentAuthorizationError]),
+});
+
+const WsBotPlatformUsageListRpc = Rpc.make(BOT_PLATFORM_WS_METHODS.usageList, {
+  payload: BotPlatformRpcSchemas.usageList.input,
+  success: BotPlatformRpcSchemas.usageList.output,
+  error: Schema.Union([BotPlatformError, EnvironmentAuthorizationError]),
+});
+
+const WsBotPlatformUsageSummaryRpc = Rpc.make(BOT_PLATFORM_WS_METHODS.usageSummary, {
+  payload: BotPlatformRpcSchemas.usageSummary.input,
+  success: BotPlatformRpcSchemas.usageSummary.output,
+  error: Schema.Union([BotPlatformError, EnvironmentAuthorizationError]),
+});
+
 const WsBotPlatformSubscribeRpc = Rpc.make(BOT_PLATFORM_WS_METHODS.subscribe, {
   payload: BotPlatformRpcSchemas.subscribe.input,
   success: BotPlatformRpcSchemas.subscribe.output,
@@ -3150,5 +3168,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsBotPlatformTriggersRunNowRpc,
   WsBotPlatformWorkersListRpc,
   WsBotPlatformLoopRunsListRpc,
+  WsBotPlatformUsageRecordRpc,
+  WsBotPlatformUsageListRpc,
+  WsBotPlatformUsageSummaryRpc,
   WsBotPlatformSubscribeRpc,
 ).middleware(RpcScopeAuthorization);

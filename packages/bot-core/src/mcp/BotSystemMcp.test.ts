@@ -11,6 +11,8 @@ import {
   mintBotMcpToken,
   verifyBotMcpToken,
   type BotSystemMcpRuntime,
+  type BotSystemMcpToolCallReporter,
+  type BotSystemMcpToolCallTelemetry,
 } from "./BotSystemMcp.ts";
 
 const botId = "bot-1" as BotId;
@@ -390,6 +392,50 @@ describe("BotSystemMcp", () => {
         params: { name: "bot_decision", arguments: { action: "resolve" } },
       });
       assert.strictEqual((invalidAction.body as { error: { code: number } }).error.code, -32602);
+    }),
+  );
+
+  it.effect("reports metadata-only tool call telemetry through onToolCall", () =>
+    Effect.gen(function* () {
+      const telemetry: Array<BotSystemMcpToolCallTelemetry> = [];
+      const onToolCall: BotSystemMcpToolCallReporter = (entry) =>
+        Effect.sync(() => telemetry.push(entry));
+      const telemetryRuntime: BotSystemMcpRuntime = {
+        ...runtime([]),
+        authorizeServiceCall: () => Effect.succeed({ allowed: false, reason: "needs approval" }),
+      };
+      const call = (id: number, name: string, args: Record<string, unknown>) =>
+        handleBotMcpRequest({
+          masterSecret,
+          authorization: `Bearer ${mintBotMcpToken(masterSecret, botId)}`,
+          knownBotIds: [botId],
+          body: { jsonrpc: "2.0", id, method: "tools/call", params: { name, arguments: args } },
+          runtime: telemetryRuntime,
+          connections,
+          onToolCall,
+        });
+
+      yield* call(1, "bot_memory_recall", { query: "secret-query-text" });
+      yield* call(2, "bot_memory_save", {});
+      yield* call(3, "bot_service_call", {
+        serviceKey: "notion",
+        toolName: "refund_payment",
+        arguments: { amount: 50 },
+      });
+
+      assert.strictEqual(telemetry.length, 3);
+      const [recall, save, gated] = telemetry;
+      assert.strictEqual(recall?.outcome, "ok");
+      assert.strictEqual(recall?.toolName, "bot_memory_recall");
+      assert.strictEqual(recall?.botId, botId);
+      assert.strictEqual(typeof recall?.durationMs, "number");
+      assert.strictEqual(save?.outcome, "error");
+      assert.strictEqual(gated?.outcome, "approval_required");
+      assert.strictEqual(gated?.serviceKey, "notion");
+      assert.strictEqual(gated?.targetToolName, "refund_payment");
+      // Raw tool arguments never leak into telemetry.
+      assert.strictEqual(JSON.stringify(telemetry).includes("secret-query-text"), false);
+      assert.strictEqual(JSON.stringify(telemetry).includes("amount"), false);
     }),
   );
 });

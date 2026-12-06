@@ -5,6 +5,7 @@ import {
   type BotProfile,
   type BotSession,
   type BotTrackedWorkerState,
+  type BotUsageRecordItem,
   type ThreadId,
   type TurnId,
 } from "@t3tools/contracts";
@@ -37,6 +38,7 @@ import * as BotMemoryReviewerModule from "../memory/BotMemoryReviewer.ts";
 import * as BotRegistryServiceModule from "../registry/BotRegistryService.ts";
 import * as BotSessionServiceModule from "../sessions/BotSessionService.ts";
 import * as BotMcpConnectionsServiceModule from "../mcp/BotMcpConnectionsService.ts";
+import * as BotUsageLogServiceModule from "../telemetry/BotUsageLogService.ts";
 
 export { mintBotMcpToken, verifyBotMcpToken };
 
@@ -274,6 +276,9 @@ export const layerHooks = Layer.effect(
     const loops = yield* BotLoopServiceModule.BotLoopService;
     const eventsOption = yield* Effect.serviceOption(BotPlatformEventBus);
     const workspaceContextOption = yield* Effect.serviceOption(BotWorkspaceContextRegistry);
+    const usageLogOption = yield* Effect.serviceOption(BotUsageLogServiceModule.BotUsageLogService);
+    const trackUsage = (event: BotUsageRecordItem) =>
+      usageLogOption._tag === "Some" ? usageLogOption.value.recordBestEffort(event) : Effect.void;
     const config = yield* BotPlatformConfig;
     const masterSecret = yield* loadBotMcpMasterSecret(config.stateDir);
     const lastWorkspaceSnapshotByThread = new Map<ThreadId, string>();
@@ -393,6 +398,20 @@ export const layerHooks = Layer.effect(
         assistantText: input.assistantText,
         occurredAt,
       });
+      // Character counts only; message bodies never enter usage telemetry.
+      yield* trackUsage({
+        surface: "server",
+        category: "turn",
+        eventType: "turn.completed",
+        botId: session.value.botId,
+        sessionId: session.value.id,
+        threadId: input.threadId,
+        occurredAt,
+        payload: {
+          userChars: input.userText.length,
+          assistantChars: input.assistantText.length,
+        },
+      });
     });
 
     return BotPlatformHooks.of({
@@ -428,6 +447,17 @@ export const layerHooks = Layer.effect(
             nowIso: input.occurredAt ?? DateTime.formatIso(yield* DateTime.now),
           });
           if (delivered.length === 0) return;
+          for (const worker of delivered) {
+            yield* trackUsage({
+              surface: "server",
+              category: "worker",
+              eventType: "worker.milestone",
+              botId: worker.botId,
+              threadId: input.threadId,
+              occurredAt: input.occurredAt,
+              payload: { state: input.state },
+            });
+          }
           if (input.state === "waiting_approval" || input.state === "failed") {
             for (const worker of delivered) {
               yield* registry.setUnread({ botId: worker.botId, unread: true });
@@ -514,6 +544,7 @@ export const makeBotSystemMcpRuntime = (input: {
   readonly loops?: BotLoopServiceModule.BotLoopService["Service"];
   readonly events?: BotPlatformEventBus["Service"];
   readonly workContext?: BotSystemMcpRuntime["workContext"];
+  readonly usageLog?: BotUsageLogServiceModule.BotUsageLogService["Service"];
 }): BotSystemMcpRuntime => ({
   memoryRecall: ({ botId, query, limit }) =>
     input.memory.recallFacts({
@@ -627,6 +658,20 @@ export const makeBotSystemMcpRuntime = (input: {
             yield* input.registry.setUnread({ botId, unread: true });
             yield* input.events?.publish({ type: "botsChanged" }) ?? Effect.void;
           }
+          yield* (
+            input.usageLog?.recordBestEffort({
+              surface: "mcp",
+              category: "decision",
+              eventType: "decision.proposed",
+              botId,
+              payload: {
+                actionClass,
+                actionKind: actionKind ?? "custom",
+                risk: risk ?? "medium",
+                state: decision.state,
+              },
+            }) ?? Effect.void
+          );
           return decision;
         }),
         decisionList: ({ botId, state, limit }) =>

@@ -87,6 +87,14 @@
       "types": "./src/sessions/BotSessionService.ts",
       "import": "./src/sessions/BotSessionService.ts"
     },
+    "./telemetry/schema": {
+      "types": "./src/telemetry/schema.ts",
+      "import": "./src/telemetry/schema.ts"
+    },
+    "./telemetry/BotUsageLogService": {
+      "types": "./src/telemetry/BotUsageLogService.ts",
+      "import": "./src/telemetry/BotUsageLogService.ts"
+    },
     "./server/BotPlatformShared": {
       "types": "./src/server/BotPlatformShared.ts",
       "import": "./src/server/BotPlatformShared.ts"

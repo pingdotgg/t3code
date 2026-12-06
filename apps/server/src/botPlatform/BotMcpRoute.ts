@@ -1,12 +1,16 @@
 // @effect-diagnostics anyUnknownInErrorContext:off anyUnknownInRequirementsContext:off -- the JSON-RPC boundary normalizes runtime failures into protocol responses.
 import { BOT_MCP_ENDPOINT_PATH, BOT_MCP_OAUTH_CALLBACK_PATH } from "@t3tools/bot-core/constants";
-import { handleBotMcpRequest } from "@t3tools/bot-core/mcp/system";
+import {
+  handleBotMcpRequest,
+  type BotSystemMcpToolCallTelemetry,
+} from "@t3tools/bot-core/mcp/system";
 import {
   BotPlatformEventBus,
   loadBotMcpMasterSecret,
 } from "@t3tools/bot-core/server/BotPlatformShared";
 import * as BotRegistryService from "@t3tools/bot-core/registry/BotRegistryService";
 import * as BotMcpConnectionsService from "@t3tools/bot-core/mcp/connections";
+import * as BotUsageLogService from "@t3tools/bot-core/telemetry/BotUsageLogService";
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -135,6 +139,7 @@ const handler = Effect.gen(function* () {
   const botPlatform = botPlatformOption.value;
   const masterSecret = yield* loadBotMcpMasterSecret(config.stateDir);
   const bots = yield* registry.listBots().pipe(Effect.orElseSucceed(() => ({ bots: [] })));
+  const usageLogOption = yield* Effect.serviceOption(BotUsageLogService.BotUsageLogService);
   const reply = yield* handleBotMcpRequest({
     masterSecret,
     authorization: request.headers.authorization,
@@ -143,6 +148,28 @@ const handler = Effect.gen(function* () {
     runtime: botPlatform.botMcpRuntime,
     connections,
     t3AppBridge: botPlatform.t3AppBridge,
+    ...(usageLogOption._tag === "Some"
+      ? {
+          onToolCall: (telemetry: BotSystemMcpToolCallTelemetry) =>
+            // Tool names and outcomes only; raw tool arguments never enter usage telemetry.
+            usageLogOption.value.recordBestEffort({
+              surface: "mcp",
+              category: "mcp",
+              eventType: "mcp.tool_called",
+              botId: telemetry.botId,
+              durationMs: telemetry.durationMs,
+              outcome: telemetry.outcome,
+              payload: {
+                toolName: telemetry.toolName,
+                ...(telemetry.action === undefined ? {} : { action: telemetry.action }),
+                ...(telemetry.serviceKey === undefined ? {} : { serviceKey: telemetry.serviceKey }),
+                ...(telemetry.targetToolName === undefined
+                  ? {}
+                  : { targetToolName: telemetry.targetToolName }),
+              },
+            }),
+        }
+      : {}),
   }).pipe(
     Effect.catchCause(() =>
       Effect.succeed({

@@ -8,6 +8,7 @@ import {
   type BotPlatformPushEvent,
   type BotPlatformRpcSchemas,
   type BotTrigger,
+  type BotUsageRecordItem,
   type ModelSelection,
   type ServerProvider,
 } from "@t3tools/contracts";
@@ -24,6 +25,7 @@ import * as BotSessionServiceModule from "@t3tools/bot-core/sessions/BotSessionS
 import * as BotMemoryServiceModule from "@t3tools/bot-core/memory/BotMemoryService";
 import * as BotMemoryReviewerModule from "@t3tools/bot-core/memory/BotMemoryReviewer";
 import * as BotMcpConnectionsServiceModule from "@t3tools/bot-core/mcp/connections";
+import * as BotUsageLogServiceModule from "@t3tools/bot-core/telemetry/BotUsageLogService";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -348,6 +350,15 @@ export class BotPlatformServer extends Context.Service<
     readonly loopRunsList: (
       input: typeof BotPlatformRpcSchemas.loopRunsList.input.Type,
     ) => Effect.Effect<typeof BotPlatformRpcSchemas.loopRunsList.output.Type, BotPlatformError>;
+    readonly usageRecord: (
+      input: typeof BotPlatformRpcSchemas.usageRecord.input.Type,
+    ) => Effect.Effect<typeof BotPlatformRpcSchemas.usageRecord.output.Type, BotPlatformError>;
+    readonly usageList: (
+      input: typeof BotPlatformRpcSchemas.usageList.input.Type,
+    ) => Effect.Effect<typeof BotPlatformRpcSchemas.usageList.output.Type, BotPlatformError>;
+    readonly usageSummary: (
+      input: typeof BotPlatformRpcSchemas.usageSummary.input.Type,
+    ) => Effect.Effect<typeof BotPlatformRpcSchemas.usageSummary.output.Type, BotPlatformError>;
     readonly subscribe: Stream.Stream<BotPlatformPushEvent>;
     readonly botMcpRuntime: BotSystemMcpRuntime;
     readonly t3AppBridge: BotT3AppBridge;
@@ -374,6 +385,10 @@ export const layer = Layer.effect(
     const threadProjectionsOption = yield* Effect.serviceOption(ProjectionStore.ProjectionStoreV2);
     const mcpSessionsOption = yield* Effect.serviceOption(McpSessionRegistry.McpSessionRegistry);
     const workspaceContextRegistryOption = yield* Effect.serviceOption(BotWorkspaceContextRegistry);
+    const usageLogOption = yield* Effect.serviceOption(BotUsageLogServiceModule.BotUsageLogService);
+    // Telemetry is strictly observational: best-effort writes that never block or fail an RPC.
+    const trackUsage = (event: BotUsageRecordItem) =>
+      usageLogOption._tag === "Some" ? usageLogOption.value.recordBestEffort(event) : Effect.void;
     const config = yield* ServerConfig.ServerConfig;
     const random = yield* SecureRandom.SecureRandom;
     const serverScope = yield* Effect.scope;
@@ -404,7 +419,15 @@ export const layer = Layer.effect(
         maxRunsPerDayByBot: (botId) =>
           maxRunsPerDayByBot.get(botId) ?? BotDecisionServiceModule.DEFAULT_MAX_RUNS_PER_DAY,
       });
-      if (claimed.length > 0) yield* publish(events, "loopsChanged");
+      if (claimed.length > 0) {
+        yield* publish(events, "loopsChanged");
+        yield* trackUsage({
+          surface: "server",
+          category: "loop",
+          eventType: "loop.due_claimed",
+          payload: { count: claimed.length },
+        });
+      }
       yield* reviewer.evaluateDueBots(at);
     }).pipe(Effect.catchCause(() => Effect.void));
     yield* Effect.repeat(tick, Schedule.spaced("30 seconds")).pipe(Effect.forkScoped);
@@ -455,11 +478,47 @@ export const layer = Layer.effect(
     const service = BotPlatformServer.of({
       botsList: () => mapRpcError(registry.listBots()),
       botsCreate: (input) =>
-        mapRpcError(registry.createBot(input).pipe(Effect.tap(() => botsChanged))),
+        mapRpcError(
+          registry.createBot(input).pipe(
+            Effect.tap(() => botsChanged),
+            Effect.tap((result) =>
+              trackUsage({
+                surface: "server",
+                category: "bot",
+                eventType: "bot.created",
+                botId: result.bot.id,
+              }),
+            ),
+          ),
+        ),
       botsUpdate: (input) =>
-        mapRpcError(registry.updateBot(input).pipe(Effect.tap(() => botsChanged))),
+        mapRpcError(
+          registry.updateBot(input).pipe(
+            Effect.tap(() => botsChanged),
+            Effect.tap(() =>
+              trackUsage({
+                surface: "server",
+                category: "bot",
+                eventType: "bot.updated",
+                botId: input.botId,
+              }),
+            ),
+          ),
+        ),
       botsDelete: (input) =>
-        mapRpcError(registry.deleteBot(input).pipe(Effect.tap(() => botsChanged))),
+        mapRpcError(
+          registry.deleteBot(input).pipe(
+            Effect.tap(() => botsChanged),
+            Effect.tap(() =>
+              trackUsage({
+                surface: "server",
+                category: "bot",
+                eventType: "bot.deleted",
+                botId: input.botId,
+              }),
+            ),
+          ),
+        ),
       botsSetRosterPrefs: (input) =>
         mapRpcError(registry.setRosterPrefs(input).pipe(Effect.tap(() => botsChanged))),
       botsSetPrimary: (input) =>
@@ -517,6 +576,22 @@ export const layer = Layer.effect(
                   })
                   .pipe(Effect.ignoreCause({ log: true }), Effect.forkIn(serverScope));
               }
+              yield* trackUsage({
+                surface: "server",
+                category: "bot",
+                eventType: "bot.session_started",
+                botId: input.botId,
+                sessionId: result.session.id,
+                threadId: result.session.threadId,
+                // Engine metadata only; prompts never enter usage telemetry.
+                payload:
+                  bot.modelSelection === null
+                    ? {}
+                    : {
+                        instanceId: bot.modelSelection.instanceId,
+                        model: bot.modelSelection.model,
+                      },
+              });
               yield* botsChanged;
               return result;
             }
@@ -607,6 +682,19 @@ export const layer = Layer.effect(
                 })
                 .pipe(Effect.ignoreCause({ log: true }), Effect.forkIn(serverScope));
             }
+            yield* trackUsage({
+              surface: "server",
+              category: "bot",
+              eventType: "bot.session_started",
+              botId: input.botId,
+              sessionId: result.session.id,
+              threadId: result.session.threadId,
+              // Engine metadata only; prompts never enter usage telemetry.
+              payload: {
+                instanceId: resolvedModel.modelSelection.instanceId,
+                model: resolvedModel.modelSelection.model,
+              },
+            });
             yield* botsChanged;
             return result;
           }),
@@ -724,18 +812,34 @@ export const layer = Layer.effect(
         ),
       botsMarkRead: (input) =>
         mapRpcError(
-          registry
-            .setUnread({ botId: input.botId, unread: false })
-            .pipe(Effect.tap(() => botsChanged)),
+          registry.setUnread({ botId: input.botId, unread: false }).pipe(
+            Effect.tap(() => botsChanged),
+            Effect.tap(() =>
+              trackUsage({
+                surface: "server",
+                category: "bot",
+                eventType: "bot.marked_read",
+                botId: input.botId,
+              }),
+            ),
+          ),
         ),
       cockpitRead: (input) =>
         mapRpcError(
           Effect.gen(function* () {
             const bot = yield* registry.getBot(input.botId);
-            return yield* cockpit.readAppSnapshot({
+            const snapshot = yield* cockpit.readAppSnapshot({
               botId: input.botId,
               workspacePath: bot.workspacePath,
             });
+            yield* trackUsage({
+              surface: "server",
+              category: "cockpit",
+              eventType: "cockpit.read",
+              botId: input.botId,
+              payload: { hasApp: snapshot.hasApp, stateCount: snapshot.state.length },
+            });
+            return snapshot;
           }),
         ),
       stateList: (input) => mapRpcError(cockpit.listState(input)),
@@ -744,6 +848,15 @@ export const layer = Layer.effect(
           cockpit.setState({ ...input, updatedBy: "user" }).pipe(
             Effect.map((entry) => ({ entry })),
             Effect.tap(() => cockpitChanged),
+            Effect.tap(() =>
+              trackUsage({
+                surface: "server",
+                category: "cockpit",
+                eventType: "cockpit.state_set",
+                botId: input.botId,
+                payload: { key: input.key, updatedBy: "user" },
+              }),
+            ),
           ),
         ),
       stateDelete: (input) =>
@@ -751,6 +864,15 @@ export const layer = Layer.effect(
           cockpit.deleteState(input).pipe(
             Effect.map((deleted) => ({ botId: input.botId, key: input.key, deleted })),
             Effect.tap(() => cockpitChanged),
+            Effect.tap(() =>
+              trackUsage({
+                surface: "server",
+                category: "cockpit",
+                eventType: "cockpit.state_deleted",
+                botId: input.botId,
+                payload: { key: input.key },
+              }),
+            ),
           ),
         ),
       decisionsList: (input) =>
@@ -769,6 +891,24 @@ export const layer = Layer.effect(
           decisions.resolveDecision(input).pipe(
             Effect.tap(() => decisionsChanged),
             Effect.tap(() => botsChanged),
+            Effect.tap((result) =>
+              trackUsage({
+                surface: "server",
+                category: "decision",
+                eventType: "decision.resolved",
+                botId: result.decision.botId,
+                ...(result.decision.threadId === null
+                  ? {}
+                  : { threadId: result.decision.threadId }),
+                payload: {
+                  resolution: input.resolution,
+                  state: result.decision.state,
+                  promotedActionClass: result.promotedActionClass,
+                  risk: result.decision.risk,
+                  actionKind: result.decision.actionKind,
+                },
+              }),
+            ),
           ),
         ),
       autonomyGetPolicy: (input) =>
@@ -778,6 +918,18 @@ export const layer = Layer.effect(
           decisions.setAutonomyPolicy(input).pipe(
             Effect.map((policy) => ({ policy })),
             Effect.tap(() => decisionsChanged),
+            Effect.tap((result) =>
+              trackUsage({
+                surface: "server",
+                category: "autonomy",
+                eventType: "autonomy.policy_updated",
+                botId: input.botId,
+                payload: {
+                  level: result.policy.level,
+                  maxRunsPerDay: result.policy.maxRunsPerDay,
+                },
+              }),
+            ),
           ),
         ),
       triggersList: (input) =>
@@ -799,6 +951,13 @@ export const layer = Layer.effect(
               null) as BotTrigger["webhookKey"];
             const trigger = yield* loops.createTrigger({ ...input, webhookKey });
             yield* loopsChanged;
+            yield* trackUsage({
+              surface: "server",
+              category: "loop",
+              eventType: "loop.trigger_created",
+              botId: input.botId,
+              payload: { kind: trigger.kind },
+            });
             return { trigger: redactTriggerKey(trigger) };
           }),
         ),
@@ -807,6 +966,14 @@ export const layer = Layer.effect(
           loops.updateTrigger(input).pipe(
             Effect.map((trigger) => ({ trigger: redactTriggerKey(trigger) })),
             Effect.tap(() => loopsChanged),
+            Effect.tap(({ trigger }) =>
+              trackUsage({
+                surface: "server",
+                category: "loop",
+                eventType: "loop.trigger_updated",
+                botId: trigger.botId,
+              }),
+            ),
           ),
         ),
       triggersDelete: (input) =>
@@ -814,6 +981,14 @@ export const layer = Layer.effect(
           loops.deleteTrigger(input).pipe(
             Effect.as({ triggerId: input.triggerId }),
             Effect.tap(() => loopsChanged),
+            Effect.tap(() =>
+              trackUsage({
+                surface: "server",
+                category: "loop",
+                eventType: "loop.trigger_deleted",
+                payload: { triggerId: input.triggerId },
+              }),
+            ),
           ),
         ),
       triggersRunNow: (input) =>
@@ -827,12 +1002,31 @@ export const layer = Layer.effect(
               maxRunsPerDay: policy.maxRunsPerDay,
             });
             yield* loopsChanged;
+            yield* trackUsage({
+              surface: "server",
+              category: "loop",
+              eventType: "loop.trigger_run_now",
+              botId: input.botId,
+              payload: { status: result.run.status },
+            });
             return { run: result.run };
           }),
         ),
       workersList: (input) =>
         mapRpcError(loops.listTrackedWorkers(input).pipe(Effect.map((workers) => ({ workers })))),
       loopRunsList: (input) => mapRpcError(loops.listLoopRuns(input)),
+      usageRecord: (input) =>
+        usageLogOption._tag === "Some"
+          ? mapRpcError(usageLogOption.value.recordBatch(input))
+          : Effect.fail(new BotPlatformError({ detail: "Usage logging is unavailable." })),
+      usageList: (input) =>
+        usageLogOption._tag === "Some"
+          ? mapRpcError(usageLogOption.value.listEvents(input))
+          : Effect.fail(new BotPlatformError({ detail: "Usage logging is unavailable." })),
+      usageSummary: (input) =>
+        usageLogOption._tag === "Some"
+          ? mapRpcError(usageLogOption.value.summarize(input))
+          : Effect.fail(new BotPlatformError({ detail: "Usage logging is unavailable." })),
       subscribe: events.subscribe,
       botMcpRuntime: makeBotSystemMcpRuntime({
         memory,
@@ -844,6 +1038,7 @@ export const layer = Layer.effect(
         loops,
         events,
         workContext: t3AppBridge.workContext,
+        ...(usageLogOption._tag === "Some" ? { usageLog: usageLogOption.value } : {}),
       }),
       t3AppBridge,
     });

@@ -23,6 +23,10 @@ import {
   BotStateKey,
   BotTrackedWorker,
   BotTrigger,
+  BotUsageEvent,
+  BotUsageOutcome,
+  BotUsageRecordInput,
+  BotUsageSummary,
 } from "./botPlatform.ts";
 
 const decodeBotId = Schema.decodeUnknownExit(BotId);
@@ -36,6 +40,10 @@ const decodeDecision = Schema.decodeExit(BotDecision);
 const decodeTrigger = Schema.decodeExit(BotTrigger);
 const decodeTrackedWorker = Schema.decodeExit(BotTrackedWorker);
 const decodeLoopRun = Schema.decodeExit(BotLoopRun);
+const decodeUsageEvent = Schema.decodeExit(BotUsageEvent);
+const decodeUsageRecordInput = Schema.decodeUnknownExit(BotUsageRecordInput);
+const decodeUsageSummary = Schema.decodeExit(BotUsageSummary);
+const isBotUsageOutcome = Schema.is(BotUsageOutcome);
 const isBotMemoryKind = Schema.is(BotMemoryKind);
 const isBotMemoryScope = Schema.is(BotMemoryScope);
 const isBotMemoryTier = Schema.is(BotMemoryTier);
@@ -270,6 +278,69 @@ describe("bot platform contracts", () => {
           notifiedUser: false,
           startedAt: now,
           finishedAt: now,
+        }),
+      ),
+    ).toBe(true);
+  });
+
+  it("decodes usage telemetry contracts and bounds record batches", () => {
+    expect(
+      Exit.isSuccess(
+        decodeUsageEvent({
+          id: "evt-1",
+          occurredAt: now,
+          surface: "web",
+          category: "cockpit",
+          eventType: "cockpit.opened",
+          botId: "bot-1",
+          sessionId: null,
+          threadId: null,
+          durationMs: 12,
+          outcome: "ok",
+          payloadJson: '{"hasApp":true}',
+        }),
+      ),
+    ).toBe(true);
+
+    expect(isBotUsageOutcome("approval_required")).toBe(true);
+    expect(isBotUsageOutcome("partial")).toBe(false);
+
+    const recordItem = {
+      surface: "server",
+      category: "bot",
+      eventType: "bot.created",
+      botId: "bot-1",
+      payload: { model: "claude-haiku-5-5" },
+    };
+    expect(Exit.isSuccess(decodeUsageRecordInput({ events: [recordItem] }))).toBe(true);
+    expect(Exit.isFailure(decodeUsageRecordInput({ events: [] }))).toBe(true);
+    expect(
+      Exit.isFailure(
+        decodeUsageRecordInput({ events: Array.from({ length: 51 }, () => ({ ...recordItem })) }),
+      ),
+    ).toBe(true);
+    expect(
+      Exit.isFailure(decodeUsageRecordInput({ events: [{ ...recordItem, surface: "cli" }] })),
+    ).toBe(true);
+    expect(
+      Exit.isFailure(decodeUsageRecordInput({ events: [{ ...recordItem, eventType: " " }] })),
+    ).toBe(true);
+    expect(
+      Exit.isFailure(decodeUsageRecordInput({ events: [{ ...recordItem, durationMs: -1 }] })),
+    ).toBe(true);
+
+    expect(
+      Exit.isSuccess(
+        decodeUsageSummary({
+          sinceIso: null,
+          totalEvents: 3,
+          bySurface: [{ key: "web", count: 2 }],
+          byCategory: [{ key: "cockpit", count: 2 }],
+          byEventType: [{ key: "cockpit.opened", count: 2 }],
+          byBot: [{ key: "bot-1", count: 3 }],
+          byOutcome: [{ key: "ok", count: 3 }],
+          avgDurationMs: 42,
+          jsonlPath: "/state/bot-usage-events.jsonl",
         }),
       ),
     ).toBe(true);

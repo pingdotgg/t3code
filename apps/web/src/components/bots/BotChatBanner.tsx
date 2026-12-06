@@ -17,6 +17,7 @@ import {
   useBotSessionForThread,
   useMarkBotReadWhenUnread,
   useOpenBotConversation,
+  useTrackBotUsage,
 } from "./useBotPlatform";
 
 /**
@@ -42,6 +43,7 @@ export function BotChatBanner({
     botPlatformEnvironment.sessionsStartNewSession.permissionAtom(environmentId),
   );
   const { openConversation, startSession } = useOpenBotConversation();
+  const trackUsage = useTrackBotUsage();
   useMarkBotReadWhenUnread(environmentId, match?.bot ?? null);
   if (match === null) return null;
   const { bot, session } = match;
@@ -84,7 +86,16 @@ export function BotChatBanner({
         size="xs"
         variant={cockpitOpen ? "secondary" : "ghost"}
         aria-pressed={cockpitOpen}
-        onClick={() => useRightPanelStore.getState().toggle(threadRef, "bot-cockpit")}
+        onClick={() => {
+          useRightPanelStore.getState().toggle(threadRef, "bot-cockpit");
+          trackUsage(environmentId, {
+            category: "ui",
+            eventType: "ui.cockpit_toggled",
+            botId: bot.id,
+            threadId,
+            payload: { open: !cockpitOpen },
+          });
+        }}
       >
         <LayoutDashboardIcon />
         <T>Cockpit</T>

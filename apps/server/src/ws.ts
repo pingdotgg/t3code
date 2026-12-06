@@ -3869,6 +3869,9 @@ export const layerWsRpc = (
         [BOT_PLATFORM_WS_METHODS.triggersRunNow]: (input) => botPlatform.triggersRunNow(input),
         [BOT_PLATFORM_WS_METHODS.workersList]: (input) => botPlatform.workersList(input),
         [BOT_PLATFORM_WS_METHODS.loopRunsList]: (input) => botPlatform.loopRunsList(input),
+        [BOT_PLATFORM_WS_METHODS.usageRecord]: (input) => botPlatform.usageRecord(input),
+        [BOT_PLATFORM_WS_METHODS.usageList]: (input) => botPlatform.usageList(input),
+        [BOT_PLATFORM_WS_METHODS.usageSummary]: (input) => botPlatform.usageSummary(input),
         [BOT_PLATFORM_WS_METHODS.subscribe]: () => botPlatform.subscribe,
         // END LILBOT-HOOK
         [WS_METHODS.subscribeResourceTelemetry]: (_input) =>

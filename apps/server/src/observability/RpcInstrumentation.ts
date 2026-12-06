@@ -330,6 +330,9 @@ const RPC_AGGREGATES = {
   [BOT_PLATFORM_WS_METHODS.triggersRunNow]: "botPlatform",
   [BOT_PLATFORM_WS_METHODS.workersList]: "botPlatform",
   [BOT_PLATFORM_WS_METHODS.loopRunsList]: "botPlatform",
+  [BOT_PLATFORM_WS_METHODS.usageRecord]: "botPlatform",
+  [BOT_PLATFORM_WS_METHODS.usageList]: "botPlatform",
+  [BOT_PLATFORM_WS_METHODS.usageSummary]: "botPlatform",
   [BOT_PLATFORM_WS_METHODS.subscribe]: "botPlatform",
 } as const satisfies Readonly<Record<WsRpcMethod, string>>;
 

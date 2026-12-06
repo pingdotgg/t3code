@@ -15,7 +15,7 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import { T, useGT, useMessages } from "gt-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import { newMessageId } from "~/lib/utils";
 import { botPlatformEnvironment } from "~/state/botPlatform";
@@ -27,7 +27,11 @@ import { useOrchestrationCommand } from "~/state/use-orchestration-command";
 import { DEFAULT_INTERACTION_MODE, DEFAULT_RUNTIME_MODE } from "~/types";
 import { toastManager } from "../ui/toast";
 import { BotCockpitPanel } from "./BotCockpitPanel";
-import { useBotSessionForThread, useMarkBotReadWhenUnread } from "./useBotPlatform";
+import {
+  useBotSessionForThread,
+  useMarkBotReadWhenUnread,
+  useTrackBotUsage,
+} from "./useBotPlatform";
 
 const COCKPIT_DECISIONS_LIMIT = 100;
 
@@ -72,11 +76,28 @@ function ConnectedBotCockpit({
   const startThreadTurn = useOrchestrationCommand(threadEnvironment.startTurn, {
     reportFailure: false,
   });
+  const trackUsage = useTrackBotUsage();
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cockpit.opened telemetry when the surface mounts
+  useEffect(() => {
+    trackUsage(environmentId, {
+      category: "cockpit",
+      eventType: "cockpit.opened",
+      botId: bot.id,
+      threadId: targetThreadId,
+    });
+  }, [environmentId, targetThreadId, bot.id, trackUsage]);
 
   const handleRefresh = () => {
     cockpitQuery.refresh();
     decisionsQuery.refresh();
     policyQuery.refresh();
+    trackUsage(environmentId, {
+      category: "cockpit",
+      eventType: "cockpit.refreshed",
+      botId: bot.id,
+      threadId: targetThreadId,
+    });
   };
 
   const handleSendPrompt = async (prompt: string) => {
@@ -91,6 +112,14 @@ function ConnectedBotCockpit({
         interactionMode: threadShell?.interactionMode ?? DEFAULT_INTERACTION_MODE,
         dispatchMode: "queue",
       },
+    });
+    trackUsage(environmentId, {
+      category: "cockpit",
+      eventType: "cockpit.prompt_sent",
+      botId: bot.id,
+      threadId: targetThreadId,
+      outcome: result._tag === "Success" ? "ok" : "error",
+      payload: { chars: text.length },
     });
     if (result._tag !== "Success" && !isAtomCommandInterrupted(result)) {
       const detail = errorDisplayMessage(squashAtomCommandFailure(result), m);
@@ -118,6 +147,14 @@ function ConnectedBotCockpit({
         trimmedTriggerId.length > 0
           ? { botId: bot.id, triggerId: BotTriggerId.make(trimmedTriggerId) }
           : { botId: bot.id },
+    });
+    trackUsage(environmentId, {
+      category: "cockpit",
+      eventType: "cockpit.run_triggered",
+      botId: bot.id,
+      threadId: targetThreadId,
+      outcome: result._tag === "Success" ? "ok" : "error",
+      ...(result._tag === "Success" ? { payload: { status: result.value.run.status } } : {}),
     });
     if (result._tag !== "Success") return;
     if (result.value.run.status === "skipped_cooldown") {

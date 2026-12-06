@@ -28,6 +28,8 @@ export const BotTriggerId = TrimmedNonEmptyString.pipe(Schema.brand("BotTriggerI
 export type BotTriggerId = typeof BotTriggerId.Type;
 export const BotLoopRunId = TrimmedNonEmptyString.pipe(Schema.brand("BotLoopRunId"));
 export type BotLoopRunId = typeof BotLoopRunId.Type;
+export const BotUsageEventId = TrimmedNonEmptyString.pipe(Schema.brand("BotUsageEventId"));
+export type BotUsageEventId = typeof BotUsageEventId.Type;
 
 export const BotAvatarShape = Schema.Literals([
   "circle",
@@ -988,6 +990,113 @@ export const BotTriggerRunNowResult = Schema.Struct({
 });
 export type BotTriggerRunNowResult = typeof BotTriggerRunNowResult.Type;
 
+export const BotUsageSurface = Schema.Literals(["web", "desktop", "mobile", "server", "mcp"]);
+export type BotUsageSurface = typeof BotUsageSurface.Type;
+
+export const BotUsageCategory = Schema.Literals([
+  "bot",
+  "turn",
+  "memory",
+  "mcp",
+  "decision",
+  "autonomy",
+  "cockpit",
+  "loop",
+  "worker",
+  "ui",
+]);
+export type BotUsageCategory = typeof BotUsageCategory.Type;
+
+export const BotUsageOutcome = Schema.Literals([
+  "ok",
+  "error",
+  "approval_required",
+  "skipped",
+  "cancelled",
+]);
+export type BotUsageOutcome = typeof BotUsageOutcome.Type;
+
+// Usage telemetry is product metadata only: payloads are scrubbed server-side and never carry
+// prompts, message bodies, file contents, credentials, or raw tool arguments.
+export const BotUsageEvent = Schema.Struct({
+  id: BotUsageEventId,
+  occurredAt: IsoDateTime,
+  surface: BotUsageSurface,
+  category: BotUsageCategory,
+  eventType: TrimmedNonEmptyString,
+  botId: Schema.NullOr(BotId),
+  sessionId: Schema.NullOr(BotSessionId),
+  threadId: Schema.NullOr(ThreadId),
+  durationMs: Schema.NullOr(NonNegativeInt),
+  outcome: Schema.NullOr(BotUsageOutcome),
+  payloadJson: Schema.String,
+});
+export type BotUsageEvent = typeof BotUsageEvent.Type;
+
+export const BotUsageRecordItem = Schema.Struct({
+  occurredAt: Schema.optional(IsoDateTime),
+  surface: BotUsageSurface,
+  category: BotUsageCategory,
+  eventType: TrimmedNonEmptyString,
+  botId: Schema.optional(Schema.NullOr(BotId)),
+  sessionId: Schema.optional(Schema.NullOr(BotSessionId)),
+  threadId: Schema.optional(Schema.NullOr(ThreadId)),
+  durationMs: Schema.optional(Schema.NullOr(NonNegativeInt)),
+  outcome: Schema.optional(Schema.NullOr(BotUsageOutcome)),
+  payload: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)),
+});
+export type BotUsageRecordItem = typeof BotUsageRecordItem.Type;
+
+export const BotUsageRecordInput = Schema.Struct({
+  events: Schema.Array(BotUsageRecordItem).check(Schema.isMinLength(1), Schema.isMaxLength(50)),
+});
+export type BotUsageRecordInput = typeof BotUsageRecordInput.Type;
+
+export const BotUsageRecordResult = Schema.Struct({
+  recorded: NonNegativeInt,
+});
+export type BotUsageRecordResult = typeof BotUsageRecordResult.Type;
+
+export const BotUsageListInput = Schema.Struct({
+  botId: Schema.optional(BotId),
+  category: Schema.optional(BotUsageCategory),
+  eventType: Schema.optional(TrimmedNonEmptyString),
+  surface: Schema.optional(BotUsageSurface),
+  sinceIso: Schema.optional(IsoDateTime),
+  limit: Schema.optional(BotMemoryListLimit),
+});
+export type BotUsageListInput = typeof BotUsageListInput.Type;
+
+export const BotUsageListResult = Schema.Struct({
+  events: Schema.Array(BotUsageEvent),
+});
+export type BotUsageListResult = typeof BotUsageListResult.Type;
+
+export const BotUsageSummaryInput = Schema.Struct({
+  botId: Schema.optional(BotId),
+  sinceIso: Schema.optional(IsoDateTime),
+});
+export type BotUsageSummaryInput = typeof BotUsageSummaryInput.Type;
+
+export const BotUsageCountEntry = Schema.Struct({
+  key: Schema.String,
+  count: NonNegativeInt,
+});
+export type BotUsageCountEntry = typeof BotUsageCountEntry.Type;
+
+export const BotUsageSummary = Schema.Struct({
+  sinceIso: Schema.NullOr(IsoDateTime),
+  totalEvents: NonNegativeInt,
+  bySurface: Schema.Array(BotUsageCountEntry),
+  byCategory: Schema.Array(BotUsageCountEntry),
+  byEventType: Schema.Array(BotUsageCountEntry),
+  byBot: Schema.Array(BotUsageCountEntry),
+  byOutcome: Schema.Array(BotUsageCountEntry),
+  avgDurationMs: Schema.NullOr(NonNegativeInt),
+  jsonlPath: Schema.NullOr(Schema.String),
+});
+export type BotUsageSummary = typeof BotUsageSummary.Type;
+
 export class BotPlatformError extends Schema.TaggedError<BotPlatformError>()("BotPlatformError", {
   detail: Schema.String,
 }) {
@@ -1049,6 +1158,9 @@ export const BOT_PLATFORM_WS_METHODS = {
   triggersRunNow: "botPlatform.triggers.runNow",
   workersList: "botPlatform.workers.list",
   loopRunsList: "botPlatform.loopRuns.list",
+  usageRecord: "botPlatform.usage.record",
+  usageList: "botPlatform.usage.list",
+  usageSummary: "botPlatform.usage.summary",
   subscribe: "botPlatform.subscribe",
 } as const;
 export type BotPlatformWsMethod =
@@ -1142,5 +1254,8 @@ export const BotPlatformRpcSchemas = {
   triggersRunNow: { input: BotTriggerRunNowInput, output: BotTriggerRunNowResult },
   workersList: { input: BotTrackedWorkerListInput, output: BotTrackedWorkerListResult },
   loopRunsList: { input: BotLoopRunListInput, output: BotLoopRunListResult },
+  usageRecord: { input: BotUsageRecordInput, output: BotUsageRecordResult },
+  usageList: { input: BotUsageListInput, output: BotUsageListResult },
+  usageSummary: { input: BotUsageSummaryInput, output: BotUsageSummary },
   subscribe: { input: Schema.Struct({}), output: BotPlatformPushEvent },
 } as const;

@@ -2,6 +2,7 @@
 import * as NodeCrypto from "node:crypto";
 
 import type { BotId } from "@t3tools/contracts";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
@@ -495,6 +496,37 @@ export interface BotT3AppMcpBridge {
   }) => Effect.Effect<BotMcpToolCallResult, unknown>;
 }
 
+/** Metadata-only telemetry for one `tools/call` — never carries raw tool arguments. */
+export interface BotSystemMcpToolCallTelemetry {
+  readonly botId: BotId;
+  readonly toolName: string;
+  readonly action?: string | undefined;
+  readonly serviceKey?: string | undefined;
+  readonly targetToolName?: string | undefined;
+  readonly durationMs: number;
+  readonly outcome: "ok" | "approval_required" | "error";
+}
+
+export type BotSystemMcpToolCallReporter = (
+  input: BotSystemMcpToolCallTelemetry,
+) => Effect.Effect<void, unknown>;
+
+const outcomeOfReply = (reply: BotSystemMcpHttpReply): "ok" | "approval_required" | "error" => {
+  const body = reply.body;
+  if (typeof body !== "object" || body === null) return "ok";
+  if ("error" in body) return "error";
+  const result = (body as { readonly result?: unknown }).result;
+  const structured =
+    typeof result === "object" && result !== null
+      ? (result as { readonly structuredContent?: unknown }).structuredContent
+      : undefined;
+  return typeof structured === "object" &&
+    structured !== null &&
+    (structured as { readonly status?: unknown }).status === "approval_required"
+    ? "approval_required"
+    : "ok";
+};
+
 export const handleBotMcpRequest = Effect.fn("BotSystemMcp.handleRequest")(function* (input: {
   readonly masterSecret: string;
   readonly authorization: string | undefined;
@@ -507,6 +539,7 @@ export const handleBotMcpRequest = Effect.fn("BotSystemMcp.handleRequest")(funct
     "searchToolsForBot" | "callToolForBot"
   >;
   readonly t3AppBridge?: BotT3AppMcpBridge | undefined;
+  readonly onToolCall?: BotSystemMcpToolCallReporter | undefined;
 }) {
   const bearer = /^Bearer\s+(.+)$/i.exec(input.authorization ?? "")?.[1];
   const botId =
@@ -549,6 +582,51 @@ export const handleBotMcpRequest = Effect.fn("BotSystemMcp.handleRequest")(funct
   const allowed = grant === "review" ? memoryToolNames.has(toolName) : fullToolNames.has(toolName);
   if (!allowed) return rpcError(id, -32601, "Tool not found.");
   const args = asRecord(decoded.success.arguments);
+
+  const startedMillis = yield* Clock.currentTimeMillis;
+  const reply = yield* dispatchBotMcpToolCall({
+    id,
+    bot,
+    toolName,
+    args,
+    runtime: input.runtime,
+    connections: input.connections,
+    ...(input.t3AppBridge === undefined ? {} : { t3AppBridge: input.t3AppBridge }),
+  });
+  if (input.onToolCall !== undefined) {
+    const action = optionalString(args.action);
+    const serviceKey = optionalString(args.serviceKey);
+    const targetToolName =
+      toolName === "bot_service_call" ? optionalString(args.toolName) : undefined;
+    const durationMs = Math.max(0, (yield* Clock.currentTimeMillis) - startedMillis);
+    yield* input
+      .onToolCall({
+        botId: bot,
+        toolName,
+        ...(action === undefined ? {} : { action }),
+        ...(serviceKey === undefined ? {} : { serviceKey }),
+        ...(targetToolName === undefined ? {} : { targetToolName }),
+        durationMs,
+        outcome: outcomeOfReply(reply),
+      })
+      .pipe(Effect.ignoreCause({ log: true }));
+  }
+  return reply;
+});
+
+const dispatchBotMcpToolCall = Effect.fn("BotSystemMcp.dispatchToolCall")(function* (input: {
+  readonly id: unknown;
+  readonly bot: BotId;
+  readonly toolName: string;
+  readonly args: Record<string, unknown>;
+  readonly runtime: BotSystemMcpRuntime;
+  readonly connections: Pick<
+    BotMcpConnectionsService["Service"],
+    "searchToolsForBot" | "callToolForBot"
+  >;
+  readonly t3AppBridge?: BotT3AppMcpBridge | undefined;
+}) {
+  const { id, bot, toolName, args } = input;
 
   const run = Effect.fn("BotSystemMcp.runTool")(function* (effect: RuntimeEffect) {
     const result = yield* Effect.result(effect);

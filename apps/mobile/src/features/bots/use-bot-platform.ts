@@ -267,11 +267,44 @@ export function useBotCockpitSnapshot(
       ? null
       : botPlatformEnvironment.cockpitRead({ environmentId, input: { botId } }),
   );
+  const recordUsage = useAtomCommand(botPlatformEnvironment.usageRecord, {
+    label: "record bot usage",
+    reportFailure: false,
+    reportDefect: false,
+  });
+  const recordCockpitOpened = useEffectEvent(() => {
+    if (botId === null) return;
+    void recordUsage({
+      environmentId,
+      input: {
+        events: [{ surface: "mobile", category: "cockpit", eventType: "cockpit.opened", botId }],
+      },
+    });
+  });
+  const openedKey = enabled && botId !== null ? `${environmentId}:${botId}` : null;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- logs one mobile cockpit open event per bot view activation
+  useEffect(() => {
+    if (openedKey !== null) recordCockpitOpened();
+  }, [openedKey]);
+
+  const refresh = () => {
+    if (botId !== null) {
+      void recordUsage({
+        environmentId,
+        input: {
+          events: [
+            { surface: "mobile", category: "cockpit", eventType: "cockpit.refreshed", botId },
+          ],
+        },
+      });
+    }
+    query.refresh();
+  };
   return {
     snapshot: query.data,
     loading: query.isPending,
     error: query.error,
-    refresh: query.refresh,
+    refresh,
   };
 }
 
@@ -325,6 +358,11 @@ export function useOpenBotConversation() {
     label: "start bot session",
     reportFailure: false,
   });
+  const recordUsage = useAtomCommand(botPlatformEnvironment.usageRecord, {
+    label: "record bot usage",
+    reportFailure: false,
+    reportDefect: false,
+  });
   const openThread = (environmentId: EnvironmentId, session: BotSession, replace: boolean) => {
     const params = { environmentId, threadId: session.threadId };
     navigation.dispatch(
@@ -344,6 +382,12 @@ export function useOpenBotConversation() {
     return null;
   };
   const open = async (environmentId: EnvironmentId, bot: BotProfile): Promise<string | null> => {
+    void recordUsage({
+      environmentId,
+      input: {
+        events: [{ surface: "mobile", category: "bot", eventType: "bot.opened", botId: bot.id }],
+      },
+    });
     const main = await executeAtomQuery(
       registry,
       botPlatformEnvironment.sessionsGetMainConversation({

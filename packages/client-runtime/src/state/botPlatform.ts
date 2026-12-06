@@ -452,6 +452,16 @@ export function createBotPlatformEnvironmentAtoms<R, E>(
       BOT_PLATFORM_WS_METHODS.loopRunsList,
       refreshTriggers.loopsChanged,
     ),
+    usageList: query(
+      "environment-data:bot-platform:usage:list",
+      BOT_PLATFORM_WS_METHODS.usageList,
+      topicRefreshTrigger([]),
+    ),
+    usageSummary: query(
+      "environment-data:bot-platform:usage:summary",
+      BOT_PLATFORM_WS_METHODS.usageSummary,
+      topicRefreshTrigger([]),
+    ),
 
     botsCreate: command(
       "environment-command:bot-platform:bots:create",
@@ -622,6 +632,11 @@ export function createBotPlatformEnvironmentAtoms<R, E>(
       "environment-command:bot-platform:triggers:run-now",
       BOT_PLATFORM_WS_METHODS.triggersRunNow,
       ["loopsChanged"],
+    ),
+    usageRecord: command(
+      "environment-command:bot-platform:usage:record",
+      BOT_PLATFORM_WS_METHODS.usageRecord,
+      [],
     ),
   };
 }

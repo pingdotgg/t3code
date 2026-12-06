@@ -32,6 +32,7 @@ import * as BotMemoryReviewer from "@t3tools/bot-core/memory/BotMemoryReviewer";
 import * as BotMemoryService from "@t3tools/bot-core/memory/BotMemoryService";
 import * as BotRegistryService from "@t3tools/bot-core/registry/BotRegistryService";
 import * as BotSessionService from "@t3tools/bot-core/sessions/BotSessionService";
+import * as BotUsageLogService from "@t3tools/bot-core/telemetry/BotUsageLogService";
 import {
   BotPlatformHooks,
   buildBotSessionIsolationConfig,
@@ -77,6 +78,7 @@ const servicesLayer = (rootDir: string) => {
     BotLoopService.layer,
     BotMemoryService.layer,
     BotMcpConnectionsService.layer({ redirectUri: "http://127.0.0.1:13773/bot/oauth/callback" }),
+    BotUsageLogService.layer,
   ).pipe(Layer.provideMerge(base));
 };
 
@@ -88,6 +90,7 @@ type TestServices =
   | BotLoopService.BotLoopService
   | BotMemoryService.BotMemoryService
   | BotMcpConnectionsService.BotMcpConnectionsService
+  | BotUsageLogService.BotUsageLogService
   | FileSystem.FileSystem;
 
 const withServices = <A, E>(effect: Effect.Effect<A, E, TestServices | Scope.Scope>) =>
@@ -144,6 +147,11 @@ const serverServicesLayer = (rootDir: string) => {
     BotMemoryService.layer,
     reviewer,
     BotMcpConnectionsService.layer({ redirectUri: "http://127.0.0.1:13773/bot/oauth/callback" }),
+    BotUsageLogService.layer.pipe(
+      Layer.provide(
+        BotUsageLogService.layerConfig({ jsonlPath: `${rootDir}/bot-usage-events.jsonl` }),
+      ),
+    ),
   ).pipe(Layer.provideMerge(base));
   const platformConfig = layerConfig({ stateDir: rootDir, loopbackPort: 13773 });
   const hooks = layerHooks.pipe(
@@ -499,7 +507,85 @@ describe("BotPlatform server integration", () => {
       requiredScopeForRpcMethod(BOT_PLATFORM_WS_METHODS.loopRunsList),
       AuthOrchestrationReadScope,
     );
+    assert.strictEqual(
+      CLIENT_GUARDED_RPC_SCOPES[BOT_PLATFORM_WS_METHODS.usageRecord],
+      AuthOrchestrationOperateScope,
+    );
+    assert.strictEqual(
+      CLIENT_GUARDED_RPC_SCOPES[BOT_PLATFORM_WS_METHODS.usageList],
+      AuthOrchestrationReadScope,
+    );
+    assert.strictEqual(
+      CLIENT_GUARDED_RPC_SCOPES[BOT_PLATFORM_WS_METHODS.usageSummary],
+      AuthOrchestrationReadScope,
+    );
+    assert.strictEqual(
+      requiredScopeForRpcMethod(BOT_PLATFORM_WS_METHODS.usageRecord),
+      AuthOrchestrationOperateScope,
+    );
+    assert.strictEqual(
+      requiredScopeForRpcMethod(BOT_PLATFORM_WS_METHODS.usageList),
+      AuthOrchestrationReadScope,
+    );
+    assert.strictEqual(
+      requiredScopeForRpcMethod(BOT_PLATFORM_WS_METHODS.usageSummary),
+      AuthOrchestrationReadScope,
+    );
   });
+
+  it.effect("records usage events end-to-end with scrubbed payloads and a NDJSON mirror", () =>
+    withServerServices(
+      Effect.gen(function* () {
+        const botPlatform = yield* BotPlatformServer;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const created = yield* botPlatform.botsCreate({ name: "Telemetry" });
+        // Server-side lifecycle instrumentation lands automatically.
+        const auto = yield* botPlatform.usageList({ botId: created.bot.id });
+        assert.strictEqual(auto.events.length, 1);
+        assert.strictEqual(auto.events[0]?.eventType, "bot.created");
+        assert.strictEqual(auto.events[0]?.surface, "server");
+
+        const recorded = yield* botPlatform.usageRecord({
+          events: [
+            {
+              surface: "web",
+              category: "ui",
+              eventType: "ui.cockpit_toggled",
+              botId: created.bot.id,
+              outcome: "ok",
+              durationMs: 5,
+            },
+            {
+              surface: "desktop",
+              category: "cockpit",
+              eventType: "cockpit.opened",
+              payload: { token: "never-stored", note: "hello" },
+            },
+          ],
+        });
+        assert.strictEqual(recorded.recorded, 2);
+
+        const uiEvents = yield* botPlatform.usageList({ category: "ui" });
+        assert.strictEqual(uiEvents.events.length, 1);
+        const cockpitEvents = yield* botPlatform.usageList({ surface: "desktop" });
+        assert.strictEqual(cockpitEvents.events[0]?.payloadJson.includes("never-stored"), false);
+        assert.strictEqual(cockpitEvents.events[0]?.payloadJson.includes("[redacted]"), true);
+
+        const summary = yield* botPlatform.usageSummary({});
+        assert.strictEqual(summary.totalEvents, 3);
+        assert.strictEqual(summary.avgDurationMs, 5);
+        assert.strictEqual(
+          summary.byEventType.some((entry) => entry.key === "bot.created" && entry.count === 1),
+          true,
+        );
+        assert.strictEqual(summary.jsonlPath !== null, true);
+
+        const raw = yield* fileSystem.readFileString(summary.jsonlPath ?? "");
+        assert.strictEqual(raw.trim().split("\n").length, 3);
+        assert.strictEqual(raw.includes("never-stored"), false);
+      }),
+    ),
+  );
 
   it("carries over active thread model, falls back when saved engine is disabled, and excludes Codex", () => {
     const provider = (

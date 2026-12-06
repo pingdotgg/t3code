@@ -50,6 +50,12 @@ The platform already establishes the core invariants that later superapp layers 
   `<t3_workspace>` delta snapshots and call scoped T3 Code tools via
   [BotT3AppBridge.ts](../../apps/server/src/botPlatform/BotT3AppBridge.ts) (`off` | `read` |
   `work`, plus opt-in browser and device toggles).
+- **Self-analytics usage log.** Bot lifecycle, cockpit, decision, loop, and MCP tool events land in
+  the `bot_usage_events` SQLite table plus a `<stateDir>/bot-usage-events.jsonl` NDJSON mirror
+  (`0600`, scrubbed metadata only — no prompts, secrets, or raw tool arguments) via
+  [BotUsageLogService.ts](../../packages/bot-core/src/telemetry/BotUsageLogService.ts). Query with
+  `botPlatform.usage.list` / `botPlatform.usage.summary`, or analyze the JSONL directly with
+  Python/DuckDB.
 
 ## Next architecture: Living Cockpit + Closed-Loop Conductor
 

@@ -13,6 +13,7 @@ import * as BotLoopService from "@t3tools/bot-core/loops/BotLoopService";
 import * as BotMemoryService from "@t3tools/bot-core/memory/BotMemoryService";
 import * as BotMemoryReviewer from "@t3tools/bot-core/memory/BotMemoryReviewer";
 import * as BotMcpConnectionsService from "@t3tools/bot-core/mcp/connections";
+import * as BotUsageLogService from "@t3tools/bot-core/telemetry/BotUsageLogService";
 import * as BotMcpCredentialStore from "@t3tools/bot-core/mcp/credential-store";
 import * as BotMcpHttp from "@t3tools/bot-core/mcp/http";
 import { BOT_MCP_OAUTH_CALLBACK_PATH } from "@t3tools/bot-core/constants";
@@ -57,6 +58,12 @@ export const layerBotPlatformCore = Layer.unwrap(
       Layer.provide(BotMcpHttp.layerFetch),
       Layer.provide(BotMcpHttp.layerNodeDns),
     );
+    const layerUsageLog = BotUsageLogService.layer.pipe(
+      Layer.provide(
+        BotUsageLogService.layerConfig({ jsonlPath: `${stateDir}/bot-usage-events.jsonl` }),
+      ),
+      Layer.provide(SecureRandom.layerWebCrypto),
+    );
     const layerDomain = Layer.mergeAll(
       layerRegistry,
       BotSessionService.layer,
@@ -66,6 +73,7 @@ export const layerBotPlatformCore = Layer.unwrap(
       BotMemoryService.layer,
       layerReviewer,
       layerConnections,
+      layerUsageLog,
     );
     const layerPlatformHooks = layerHooks.pipe(
       Layer.provide(layerDomain),

@@ -270,6 +270,8 @@ export const RPC_REQUIRED_SCOPES = {
   [BOT_PLATFORM_WS_METHODS.triggersList]: AuthOrchestrationReadScope,
   [BOT_PLATFORM_WS_METHODS.workersList]: AuthOrchestrationReadScope,
   [BOT_PLATFORM_WS_METHODS.loopRunsList]: AuthOrchestrationReadScope,
+  [BOT_PLATFORM_WS_METHODS.usageList]: AuthOrchestrationReadScope,
+  [BOT_PLATFORM_WS_METHODS.usageSummary]: AuthOrchestrationReadScope,
   [BOT_PLATFORM_WS_METHODS.subscribe]: AuthOrchestrationReadScope,
   [BOT_PLATFORM_WS_METHODS.botsCreate]: AuthOrchestrationOperateScope,
   [BOT_PLATFORM_WS_METHODS.botsUpdate]: AuthOrchestrationOperateScope,
@@ -306,6 +308,7 @@ export const RPC_REQUIRED_SCOPES = {
   [BOT_PLATFORM_WS_METHODS.triggersUpdate]: AuthOrchestrationOperateScope,
   [BOT_PLATFORM_WS_METHODS.triggersDelete]: AuthOrchestrationOperateScope,
   [BOT_PLATFORM_WS_METHODS.triggersRunNow]: AuthOrchestrationOperateScope,
+  [BOT_PLATFORM_WS_METHODS.usageRecord]: AuthOrchestrationOperateScope,
 } as const satisfies Readonly<Record<WsRpcMethod, AuthEnvironmentScope>>;
 
 export function requiredScopeForRpcMethod(method: string): AuthEnvironmentScope {

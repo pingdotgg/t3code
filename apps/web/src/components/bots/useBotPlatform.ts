@@ -6,7 +6,13 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import type { BotId, BotProfile, EnvironmentId, ThreadId } from "@t3tools/contracts";
+import type {
+  BotId,
+  BotProfile,
+  BotUsageRecordItem as UsageRecordItem,
+  EnvironmentId,
+  ThreadId,
+} from "@t3tools/contracts";
 import { useRouter } from "@tanstack/react-router";
 import { AsyncResult } from "effect/reactivity";
 import { useGT, useMessages } from "gt-react";
@@ -25,6 +31,25 @@ import { toastManager } from "../ui/toast";
 const BOT_SESSION_LOOKUP_LIMIT = 200;
 
 const inFlightMarkReadKeys = new Set<string>();
+
+type ClientUsageEvent = Omit<UsageRecordItem, "surface" | "occurredAt">;
+
+const detectBotUsageSurface = (): "web" | "desktop" =>
+  typeof window !== "undefined" && window.desktopBridge !== undefined ? "desktop" : "web";
+
+/** Fire-and-forget usage telemetry: server stamps occurredAt and failures are swallowed. */
+export function useTrackBotUsage() {
+  const recordUsage = useAtomCommand(botPlatformEnvironment.usageRecord, {
+    reportFailure: false,
+    reportDefect: false,
+  });
+  return useStableCallback((environmentId: EnvironmentId, event: ClientUsageEvent) => {
+    void recordUsage({
+      environmentId,
+      input: { events: [{ surface: detectBotUsageSurface(), ...event }] },
+    }).catch(() => {});
+  });
+}
 
 async function markBotReadOnce(
   environmentId: EnvironmentId,
@@ -137,6 +162,7 @@ export function useOpenBotConversation() {
   const markRead = useAtomCommand(botPlatformEnvironment.botsMarkRead, {
     reportFailure: false,
   });
+  const trackUsage = useTrackBotUsage();
 
   const clearUnreadIfNeeded = (environmentId: EnvironmentId, botId: BotId) => {
     if (!registry.get(botPlatformEnvironment.botsMarkRead.permissionAtom(environmentId))) return;
@@ -203,6 +229,12 @@ export function useOpenBotConversation() {
     );
     if (active === undefined) return startSession(environmentId, botId, { silent: true });
     clearUnreadIfNeeded(environmentId, botId);
+    trackUsage(environmentId, {
+      category: "bot",
+      eventType: "bot.opened",
+      botId,
+      threadId: active.threadId,
+    });
     await openThread(environmentId, active.threadId);
     return true;
   };

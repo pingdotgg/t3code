@@ -124,6 +124,8 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [BOT_PLATFORM_WS_METHODS.triggersList]: AuthOrchestrationReadScope,
   [BOT_PLATFORM_WS_METHODS.workersList]: AuthOrchestrationReadScope,
   [BOT_PLATFORM_WS_METHODS.loopRunsList]: AuthOrchestrationReadScope,
+  [BOT_PLATFORM_WS_METHODS.usageList]: AuthOrchestrationReadScope,
+  [BOT_PLATFORM_WS_METHODS.usageSummary]: AuthOrchestrationReadScope,
   [BOT_PLATFORM_WS_METHODS.subscribe]: AuthOrchestrationReadScope,
   [BOT_PLATFORM_WS_METHODS.botsCreate]: AuthOrchestrationOperateScope,
   [BOT_PLATFORM_WS_METHODS.botsUpdate]: AuthOrchestrationOperateScope,
@@ -149,6 +151,7 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [BOT_PLATFORM_WS_METHODS.triggersUpdate]: AuthOrchestrationOperateScope,
   [BOT_PLATFORM_WS_METHODS.triggersDelete]: AuthOrchestrationOperateScope,
   [BOT_PLATFORM_WS_METHODS.triggersRunNow]: AuthOrchestrationOperateScope,
+  [BOT_PLATFORM_WS_METHODS.usageRecord]: AuthOrchestrationOperateScope,
   // The autonomy ladder governs what a bot may do unsupervised: a settings-level grant.
   [BOT_PLATFORM_WS_METHODS.autonomySetPolicy]: AuthSettingsWriteScope,
   [BOT_PLATFORM_WS_METHODS.connectionsAdd]: AuthProvidersManageScope,
