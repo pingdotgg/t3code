@@ -208,9 +208,7 @@ internal class MlKitSpeechClient(context: Context, locale: Locale, mode: Int) : 
     val request = speechRecognizerRequest { audioSource = pipe.source }
     try {
       collectGoogleVoiceTranscript(
-        livePcmResponses(capture, pipe, cancelCaptureOnExit = false) {
-          recognizer.startRecognition(request)
-        }
+        livePcmResponses(capture, pipe) { recognizer.startRecognition(request) }
       )
     } finally {
       withContext(NonCancellable) { runCatching { recognizer.stopRecognition() } }

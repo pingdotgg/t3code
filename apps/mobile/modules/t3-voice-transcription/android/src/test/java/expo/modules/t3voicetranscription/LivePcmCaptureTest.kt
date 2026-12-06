@@ -133,7 +133,7 @@ class LivePcmCaptureTest {
           "incomplete-audio",
           (result.exceptionOrNull() as VoiceTranscriptionException).code
         )
-        assertTrue(source.released)
+        if (!early) assertTrue(source.released)
       } finally {
         capture.cancel()
         file.delete()
@@ -285,7 +285,7 @@ class LivePcmCaptureTest {
               attemptedModes.add(activeMode)
               val output = requireNotNull(outputs[activeMode])
               collectGoogleVoiceTranscript(
-                livePcmResponses(capture, output, testScheduler.timeSource, cancelCaptureOnExit = false) {
+                livePcmResponses(capture, output, testScheduler.timeSource) {
                   flow {
                     if (activeMode == SpeechRecognizerOptions.Mode.MODE_ADVANCED) {
                       output.first.await()

@@ -140,14 +140,9 @@ internal fun livePcmResponses(
   capture: LivePcmCapture,
   output: PcmOutput,
   clock: TimeSource = TimeSource.Monotonic,
-  cancelCaptureOnExit: Boolean = true,
   responses: () -> Flow<SpeechRecognizerResponse>
 ): Flow<SpeechRecognizerResponse> = flow {
-  try {
-    emitLivePcmResponses(capture, output, clock, responses)
-  } finally {
-    if (cancelCaptureOnExit) capture.cancel()
-  }
+  emitLivePcmResponses(capture, output, clock, responses)
 }
 
 private suspend fun FlowCollector<SpeechRecognizerResponse>.emitLivePcmResponses(
