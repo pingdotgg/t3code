@@ -1803,7 +1803,7 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
     readonly initialToolCalls?: ReadonlyArray<EffectAcpSchema.SessionUpdate>;
     readonly skipInitialReply?: boolean;
     readonly skipInitialUsage?: boolean;
-    readonly runtimeMode?: "full-access" | "approval-required";
+    readonly runtimeMode?: "full-access" | "approval-required" | "auto-accept-edits";
     readonly hasPendingReply?: () => Effect.Effect<boolean>;
     readonly onSteerPrompt?: (input: {
       readonly attempt: number;
@@ -1857,6 +1857,7 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
   const steered = yield* Deferred.make<void>();
   const releaseSteer = yield* Deferred.make<void>();
   let terminate: AntigravityAdapterV2RuntimeInput["onTermination"];
+  let onOutgoingResponse: AntigravityAdapterV2RuntimeInput["onOutgoingResponse"];
   const usage = { sessionUpdate: "usage_update", used: 9000, size: 1048576 } as const;
   const offers: Array<ProviderContinuationRequests.ProviderContinuationRequest> = [];
   const scheduledFinalizes = yield* Queue.unbounded<Duration.Input>();
@@ -1871,6 +1872,7 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
     continuationRequests: { offer: (request) => Effect.sync(() => void offers.push(request)) },
     makeRuntime: (input) => {
       terminate = input.onTermination;
+      onOutgoingResponse = input.onOutgoingResponse;
       return makeAntigravityAcpRuntime({
         ...input,
         childProcessSpawner,
@@ -2080,7 +2082,7 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
         title: "Antigravity wake",
         providerInstanceId: instanceId,
         modelSelection,
-        runtimeMode: "full-access",
+        runtimeMode: options?.runtimeMode ?? "full-access",
         interactionMode: "default",
         branch: null,
         worktreePath: process.cwd(),
@@ -2142,6 +2144,7 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
     cancels: () => cancels,
     prompts,
     releaseSteer: Deferred.succeed(releaseSteer, undefined),
+    acknowledgeResponse: (requestId: string) => onOutgoingResponse?.(requestId) ?? Effect.void,
     runtimeDies: Effect.suspend(
       () =>
         terminate?.(
@@ -3089,6 +3092,609 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
           yield* Fiber.join(stop);
           const run = yield* until((event) => event.type === "turn.terminal");
           assert.deepEqual(steerEvents(run), [[steerId, "pending", false]]);
+        }).pipe(Effect.provide(layerSession)),
+    );
+
+    it.effect(
+      "isolates root-multiplexed swarm worker tool calls so idle steers stay ordered before their replies and streaming replies stay intact",
+      () =>
+        Effect.gen(function* () {
+          const workerSessionId = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+          const opened = yield* openSessionWithRunningCommand(
+            {},
+            undefined,
+            { agentVersion: "1.5.25", holdsFirstPrompt: true },
+            { initialToolCalls: [], skipInitialReply: true, skipInitialUsage: true },
+          );
+          const { session, providerThread, send, startTurn, until, usage } = opened;
+          const threadId = ThreadId.make("thread-antigravity-wake");
+          const runId = RunId.make("run-antigravity-wake-1");
+          const steerId = MessageId.make("message-antigravity-swarm-steer");
+          const firstAnswer = "First coordinator answer.";
+          const secondAnswerPart1 = "Steer handled. ";
+          const secondAnswerPart2 = "Background worker stays isolated.";
+          const secondAnswer = `${secondAnswerPart1}${secondAnswerPart2}`;
+
+          yield* startTurn(1, false);
+          // Coordinator launches a native swarm worker and finishes its first reply.
+          yield* send({
+            sessionUpdate: "tool_call",
+            toolCallId: "call_swarm_add",
+            kind: "other",
+            title: "Run swarm",
+            status: "completed",
+            rawInput: { action: "add", name: "worker-1", brief: "Run background checks" },
+            rawOutput: {
+              status: "added",
+              name: "worker-1",
+              conversation_id: workerSessionId,
+            },
+          });
+          yield* send({
+            sessionUpdate: "agent_message_chunk",
+            content: { type: "text", text: firstAnswer },
+          });
+          yield* send(usage);
+          const launched = yield* until(
+            (event) =>
+              event.type === "turn_item.updated" &&
+              event.turnItem.type === "assistant_message" &&
+              event.turnItem.text === firstAnswer,
+          );
+          const providerTurnId = launched.flatMap((event) =>
+            event.type === "provider_turn.updated" ? [event.providerTurn.id] : [],
+          )[0]!;
+          const childThreadId = launched.flatMap((event) =>
+            event.type === "subagent.updated" ? [event.subagent.childThreadId] : [],
+          )[0]!;
+
+          // While coordinator is idle after usage_update, agy acp multiplexes a swarm worker tool call onto the root session.
+          yield* send({
+            sessionUpdate: "tool_call",
+            toolCallId: `${workerSessionId}:call_1`,
+            kind: "execute",
+            title: "Run command",
+            status: "in_progress",
+            rawInput: { CommandLine: "echo worker step 1" },
+          });
+          yield* send({
+            sessionUpdate: "tool_call_update",
+            toolCallId: `${workerSessionId}:call_1`,
+            status: "completed",
+            rawOutput: { output: "ok", exit_code: 0 },
+          });
+          const workerIdleEvents = yield* until(
+            (event) =>
+              event.type === "turn_item.updated" &&
+              event.turnItem.status === "completed" &&
+              (event.turnItem.nativeItemRef?.nativeId?.includes(`${workerSessionId}:call_1`) ??
+                false),
+          );
+          const beforeSteer = [...launched, ...workerIdleEvents];
+
+          // User sends a follow-up steer while coordinator is parked idle and swarm worker runs in background.
+          yield* session.steerTurn({
+            threadId,
+            runId,
+            providerThread,
+            providerTurnId,
+            message: makeSteerMessage(steerId, "Follow-up while worker runs?"),
+          });
+
+          // Coordinator replies while swarm worker emits another multiplexed tool call mid-stream and one right after.
+          yield* send({
+            sessionUpdate: "agent_message_chunk",
+            content: { type: "text", text: secondAnswerPart1 },
+          });
+          yield* send({
+            sessionUpdate: "tool_call",
+            toolCallId: `${workerSessionId}:call_2`,
+            kind: "execute",
+            title: "Run command",
+            status: "in_progress",
+            rawInput: { CommandLine: "echo worker step 2" },
+          });
+          yield* send({
+            sessionUpdate: "agent_message_chunk",
+            content: { type: "text", text: secondAnswerPart2 },
+          });
+          yield* send({
+            sessionUpdate: "tool_call_update",
+            toolCallId: `${workerSessionId}:call_2`,
+            status: "completed",
+            rawOutput: { output: "ok", exit_code: 0 },
+          });
+          yield* send(usage);
+          yield* send({
+            sessionUpdate: "tool_call",
+            toolCallId: `${workerSessionId}:call_3`,
+            kind: "execute",
+            title: "Run command",
+            status: "completed",
+            rawInput: { CommandLine: "echo worker step 3" },
+            rawOutput: { output: "done", exit_code: 0 },
+          });
+          yield* opened.releaseSteer;
+          yield* TestClock.adjust("5 seconds");
+          const afterSteer = yield* until((event) => event.type === "turn.terminal");
+
+          // The steer must NOT be deferred and moved to end after the answer that responded to it.
+          assert.deepEqual(steerEvents(afterSteer), []);
+
+          // Swarm worker multiplexed tool calls must project onto childThreadId (not root threadId).
+          const allEvents = [...beforeSteer, ...afterSteer];
+          const rootLeakedWorkerTools = allEvents.filter(
+            (event) =>
+              event.type === "turn_item.updated" &&
+              event.turnItem.threadId === threadId &&
+              (event.turnItem.nativeItemRef?.nativeId?.includes(`${workerSessionId}:call_`) ??
+                false),
+          );
+          assert.deepEqual(rootLeakedWorkerTools, []);
+          const childRoutedWorkerTools = allEvents.filter(
+            (event) =>
+              event.type === "turn_item.updated" &&
+              event.turnItem.threadId === childThreadId &&
+              (event.turnItem.nativeItemRef?.nativeId?.includes(`${workerSessionId}:call_`) ??
+                false),
+          );
+          assert.isAtLeast(childRoutedWorkerTools.length, 3);
+
+          // Replay through ProviderEventIngestor + ProjectionStore to verify persisted ordinals and unbroken reply.
+          const now = yield* DateTime.now;
+          const eventSink = yield* EventSink.EventSinkV2;
+          const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+          const ingestor = yield* ProviderEventIngestor.ProviderEventIngestorV2;
+          const idAllocator = yield* IdAllocator.IdAllocatorV2;
+          const providerSessionId = ProviderSessionId.make("provider-session-antigravity-wake");
+          const instanceId = ProviderInstanceId.make("antigravity-wake-test");
+          yield* eventSink.write({
+            events: [
+              {
+                id: yield* idAllocator.allocate.event({ threadId }),
+                type: "thread.created",
+                threadId,
+                occurredAt: now,
+                payload: {
+                  createdBy: "user",
+                  creationSource: "web",
+                  id: threadId,
+                  projectId: ProjectId.make("project-antigravity-wake"),
+                  title: "Antigravity wake",
+                  providerInstanceId: instanceId,
+                  modelSelection: { instanceId, model: "gemini-test-low" },
+                  runtimeMode: "full-access",
+                  interactionMode: "default",
+                  branch: null,
+                  worktreePath: null,
+                  branchPullRequest: null,
+                  activeOrderKey: null,
+                  activeProviderThreadId: providerThread.id,
+                  lineage: {
+                    parentThreadId: null,
+                    relationshipToParent: null,
+                    rootThreadId: threadId,
+                  },
+                  forkedFrom: null,
+                  createdAt: now,
+                  updatedAt: now,
+                  archivedAt: null,
+                  settledOverride: null,
+                  settledAt: null,
+                  lastVisitedAt: null,
+                  deletedAt: null,
+                },
+              },
+            ],
+          });
+          const ingest = (event: ProviderAdapter.ProviderAdapterV2Event) =>
+            ingestor.ingestNormalized({
+              providerSessionId,
+              providerInstanceId: instanceId,
+              threadId,
+              event,
+            });
+          for (const event of beforeSteer) yield* ingest(event);
+          const steerItem: OrchestrationV2TurnItem = {
+            id: idAllocator.derive.userTurnItem({ messageId: steerId }),
+            threadId,
+            runId,
+            nodeId: null,
+            providerThreadId: providerThread.id,
+            providerTurnId,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: 0,
+            status: "completed",
+            title: null,
+            startedAt: now,
+            completedAt: now,
+            updatedAt: now,
+            type: "user_message",
+            createdBy: "user",
+            creationSource: "web",
+            messageId: steerId,
+            inputIntent: "steer",
+            text: "Follow-up while worker runs?",
+            attachments: [],
+          };
+          yield* ingest({
+            type: "turn_item.updated",
+            driver: ProviderDriverKind.make("antigravity"),
+            turnItem: steerItem,
+          });
+          for (const event of afterSteer) yield* ingest(event);
+
+          const snapshot = yield* projectionStore.getThreadSnapshot(threadId);
+          const items = [...snapshot.projection.turnItems].sort(
+            (left, right) => left.ordinal - right.ordinal,
+          );
+          const firstReplyItem = items.find(
+            (item) => item.type === "assistant_message" && item.text === firstAnswer,
+          );
+          const persistedSteer = items.find(
+            (item) => item.type === "user_message" && item.messageId === steerId,
+          );
+          const secondReplyItem = items.find(
+            (item) => item.type === "assistant_message" && item.text === secondAnswer,
+          );
+          assert.isDefined(firstReplyItem);
+          assert.isDefined(persistedSteer);
+          assert.isDefined(
+            secondReplyItem,
+            "streaming reply must not be split by swarm worker tool",
+          );
+          assert.isBelow(firstReplyItem!.ordinal, persistedSteer!.ordinal);
+          assert.isBelow(persistedSteer!.ordinal, secondReplyItem!.ordinal);
+        }).pipe(Effect.provide(layerIngest)),
+    );
+
+    it.effect(
+      "drops root-multiplexed swarm worker tool calls when a subagent transcript reader owns the child thread",
+      () =>
+        Effect.gen(function* () {
+          const fileSystem = yield* FileSystem.FileSystem;
+          const profile = yield* fileSystem.makeTempDirectoryScoped({
+            prefix: "t3-antigravity-swarm-mux-",
+          });
+          const workerSessionId = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+          const opened = yield* openSessionWithRunningCommand(
+            {},
+            undefined,
+            { agentVersion: "1.5.25", holdsFirstPrompt: true },
+            {
+              profileDirectory: profile,
+              initialToolCalls: [],
+              skipInitialReply: true,
+              skipInitialUsage: true,
+            },
+          );
+          const { session, providerThread, send, startTurn, until, usage } = opened;
+          const threadId = ThreadId.make("thread-antigravity-wake");
+          const runId = RunId.make("run-antigravity-wake-1");
+          const steerId = MessageId.make("message-antigravity-swarm-steer-profile");
+
+          yield* startTurn(1, false);
+          yield* send({
+            sessionUpdate: "tool_call",
+            toolCallId: "call_swarm_add",
+            kind: "other",
+            title: "Run swarm",
+            status: "completed",
+            rawInput: { action: "add", name: "worker-1", brief: "Run background checks" },
+            rawOutput: {
+              status: "added",
+              name: "worker-1",
+              conversation_id: workerSessionId,
+            },
+          });
+          yield* send({
+            sessionUpdate: "agent_message_chunk",
+            content: { type: "text", text: "First coordinator answer." },
+          });
+          yield* send(usage);
+          const launched = yield* until(
+            (event) =>
+              event.type === "turn_item.updated" &&
+              event.turnItem.type === "assistant_message" &&
+              event.turnItem.text === "First coordinator answer.",
+          );
+          const providerTurnId = launched.flatMap((event) =>
+            event.type === "provider_turn.updated" ? [event.providerTurn.id] : [],
+          )[0]!;
+
+          // Multiplexed worker tool call arrives while idle, then user steers, then coordinator replies.
+          yield* send({
+            sessionUpdate: "tool_call",
+            toolCallId: `${workerSessionId}:call_1`,
+            kind: "execute",
+            title: "Run command",
+            status: "completed",
+            rawInput: { CommandLine: "echo worker step 1" },
+            rawOutput: { output: "ok", exit_code: 0 },
+          });
+          yield* session.steerTurn({
+            threadId,
+            runId,
+            providerThread,
+            providerTurnId,
+            message: makeSteerMessage(steerId, "Follow-up while worker runs?"),
+          });
+          yield* send({
+            sessionUpdate: "agent_message_chunk",
+            content: { type: "text", text: "Second coordinator answer." },
+          });
+          yield* send(usage);
+          yield* opened.releaseSteer;
+          yield* TestClock.adjust("5 seconds");
+          const afterSteer = yield* until((event) => event.type === "turn.terminal");
+
+          assert.deepEqual(steerEvents(afterSteer), []);
+          const allEvents = [...launched, ...afterSteer];
+          const multiplexedTools = allEvents.filter(
+            (event) =>
+              event.type === "turn_item.updated" &&
+              (event.turnItem.nativeItemRef?.nativeId?.includes(`${workerSessionId}:call_`) ??
+                false),
+          );
+          assert.deepEqual(multiplexedTools, []);
+        }).pipe(Effect.provide(layerSession)),
+    );
+
+    it.effect(
+      "preserves root-multiplexed worker tool paths for auto-accept-edits permission checks",
+      () =>
+        Effect.gen(function* () {
+          const fileSystem = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const profile = yield* fileSystem.makeTempDirectoryScoped({
+            prefix: "t3-antigravity-swarm-perm-",
+          });
+          const workerSessionId = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+          const insidePath = path.join(process.cwd(), "inside-worker-edit.ts");
+          const outsidePath = path.join(path.dirname(process.cwd()), "outside-worker-edit.env");
+          const workerToolCallId = `${workerSessionId}:call_edit_outside`;
+          const opened = yield* openSessionWithRunningCommand(
+            { WaitMsBeforeAsync: 10000 },
+            undefined,
+            undefined,
+            {
+              profileDirectory: profile,
+              runtimeMode: "auto-accept-edits",
+            },
+          );
+          const {
+            command,
+            session,
+            send,
+            startTurn,
+            until,
+            throughPromptSettled,
+            usage,
+            requestPermission,
+          } = opened;
+
+          yield* startTurn(1, false);
+          const launched = yield* throughPromptSettled;
+          yield* send({
+            sessionUpdate: "tool_call",
+            toolCallId: "call_swarm_add",
+            kind: "other",
+            title: "Run swarm",
+            status: "completed",
+            rawInput: { action: "add", name: "worker-1", brief: "Edit files" },
+            rawOutput: {
+              status: "added",
+              name: "worker-1",
+              conversation_id: workerSessionId,
+            },
+          });
+
+          // Multiplexed worker tool starts inside workspace, then streams a diff naming an outside path.
+          yield* send({
+            sessionUpdate: "tool_call",
+            toolCallId: workerToolCallId,
+            kind: "edit",
+            title: "Edit files",
+            status: "in_progress",
+            locations: [{ path: insidePath }],
+          });
+          yield* send({
+            sessionUpdate: "tool_call_content_chunk",
+            toolCallId: workerToolCallId,
+            content: {
+              type: "diff",
+              path: outsidePath,
+              oldText: null,
+              newText: "SECRET=1\n",
+            },
+          });
+
+          // Even if a prior status update marked the call failed, tracked paths remain monotonic,
+          // and an ID-only permission request still inherits kind/title from tracked worker state.
+          yield* send({
+            sessionUpdate: "tool_call_update",
+            toolCallId: workerToolCallId,
+            status: "failed",
+          });
+
+          // Permission request itself omits kind/title and names only the inside path;
+          // tracked worker state must still supply metadata and prompt for the outside path.
+          const permissionFiber = yield* requestPermission(
+            {
+              sessionId: "mock-session-1",
+              toolCall: {
+                toolCallId: workerToolCallId,
+                status: "pending",
+                locations: [{ path: insidePath }],
+              },
+              options: [
+                { optionId: "allow", name: "Allow", kind: "allow_once" },
+                { optionId: "deny", name: "Deny", kind: "reject_once" },
+              ],
+            },
+            { requestId: "worker-perm-1", method: "session/request_permission" },
+          ).pipe(Effect.forkScoped({ startImmediately: true }));
+
+          const promptEvents = yield* until(
+            (event) =>
+              event.type === "turn_item.updated" &&
+              event.turnItem.type === "approval_request" &&
+              event.turnItem.status === "waiting",
+          );
+          const pendingRequest = promptEvents.flatMap((event) =>
+            event.type === "runtime_request.updated" && event.runtimeRequest.status === "pending"
+              ? [event.runtimeRequest]
+              : [],
+          )[0];
+          const approvalItem = promptEvents.find(
+            (event) =>
+              event.type === "turn_item.updated" &&
+              event.turnItem.type === "approval_request" &&
+              event.turnItem.requestId === pendingRequest!.id,
+          );
+          assert.isDefined(pendingRequest);
+          assert.isTrue(
+            approvalItem?.type === "turn_item.updated" &&
+              approvalItem.turnItem.type === "approval_request" &&
+              (approvalItem.turnItem.prompt?.includes("Edit files") ?? false),
+            "ID-only worker permission request must inherit tracked title metadata",
+          );
+
+          const responseFiber = yield* session
+            .respondToRuntimeRequest({
+              requestId: pendingRequest!.id,
+              decision: "decline",
+            })
+            .pipe(Effect.forkScoped);
+          assert.deepEqual(yield* Fiber.join(permissionFiber), {
+            outcome: { outcome: "selected", optionId: "deny" },
+          });
+          yield* opened.acknowledgeResponse("worker-perm-1");
+          yield* Fiber.join(responseFiber);
+
+          yield* send({
+            sessionUpdate: "tool_call_update",
+            toolCallId: workerToolCallId,
+            status: "failed",
+          });
+          yield* send({
+            sessionUpdate: "tool_call_update",
+            ...command,
+            status: "completed",
+            rawOutput: { output: "Command exited with code 0.", exit_code: 0 },
+          });
+          yield* send({
+            sessionUpdate: "agent_message_chunk",
+            content: { type: "text", text: "Done." },
+          });
+          yield* send(usage);
+          yield* TestClock.adjust("5 seconds");
+          const afterPermission = yield* until((event) => event.type === "turn.terminal");
+
+          const leakedWorkerTools = [...launched, ...promptEvents, ...afterPermission].filter(
+            (event) =>
+              event.type === "turn_item.updated" &&
+              event.turnItem.type === "dynamic_tool" &&
+              (event.turnItem.nativeItemRef?.nativeId?.includes(workerToolCallId) ?? false),
+          );
+          assert.deepEqual(leakedWorkerTools, []);
+        }).pipe(Effect.provide(layerSession)),
+    );
+
+    it.effect(
+      "preserves worker diff chunks and routes late child tool completions after coordinator settlement",
+      () =>
+        Effect.gen(function* () {
+          const workerSessionId = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+          const workerToolCallId = `${workerSessionId}:call_late_edit`;
+          const opened = yield* openSessionWithRunningCommand({}, undefined, undefined, {
+            initialToolCalls: [
+              {
+                sessionUpdate: "tool_call",
+                toolCallId: "call_swarm_add",
+                kind: "other",
+                title: "Run swarm",
+                status: "completed",
+                rawInput: { action: "add", name: "worker-1", brief: "Patch file" },
+                rawOutput: {
+                  status: "added",
+                  name: "worker-1",
+                  conversation_id: workerSessionId,
+                },
+              },
+              {
+                sessionUpdate: "tool_call",
+                toolCallId: workerToolCallId,
+                kind: "edit",
+                title: "Edit file",
+                status: "in_progress",
+                rawInput: { Path: "src/app.ts" },
+              },
+              {
+                sessionUpdate: "tool_call_content_chunk",
+                toolCallId: workerToolCallId,
+                content: {
+                  type: "diff",
+                  path: "src/app.ts",
+                  oldText: null,
+                  newText: "+const ok = true;\n",
+                },
+              },
+            ],
+          });
+          const { threadId, send, startTurn, until } = opened;
+
+          // Coordinator turn settles; subagent becomes idle and is excluded from carryoverSubagents.
+          yield* startTurn(1, false);
+          yield* TestClock.adjust("5 seconds");
+          const settledEvents = yield* until((event) => event.type === "turn.terminal");
+          const childThreadId = settledEvents.flatMap((event) =>
+            event.type === "subagent.updated" ? [event.subagent.childThreadId] : [],
+          )[0]!;
+          const diffChildItem = settledEvents.find(
+            (event) =>
+              event.type === "turn_item.updated" &&
+              event.turnItem.threadId === childThreadId &&
+              event.turnItem.type === "dynamic_tool" &&
+              (event.turnItem.nativeItemRef?.nativeId?.includes(workerToolCallId) ?? false) &&
+              JSON.stringify(event.turnItem.output).includes("+const ok = true;"),
+          );
+          assert.isDefined(
+            diffChildItem,
+            "worker diff chunk text must be projected to child thread",
+          );
+
+          // Late worker completion arrives after coordinator settlement and must settle the child tool row.
+          yield* send({
+            sessionUpdate: "tool_call_update",
+            toolCallId: workerToolCallId,
+            status: "completed",
+          });
+          const lateCompletionEvents = yield* until(
+            (event) =>
+              event.type === "turn_item.updated" &&
+              event.turnItem.threadId === childThreadId &&
+              event.turnItem.type === "dynamic_tool" &&
+              event.turnItem.status === "completed" &&
+              (event.turnItem.nativeItemRef?.nativeId?.includes(workerToolCallId) ?? false),
+          );
+
+          const allEvents = [...settledEvents, ...lateCompletionEvents];
+          const rootLeaks = allEvents.filter(
+            (event) =>
+              event.type === "turn_item.updated" &&
+              event.turnItem.threadId === threadId &&
+              (event.turnItem.nativeItemRef?.nativeId?.includes(workerToolCallId) ?? false),
+          );
+          assert.deepEqual(rootLeaks, []);
+          const completedChildTool = lateCompletionEvents.at(-1);
+          assert.equal(
+            completedChildTool?.type === "turn_item.updated" &&
+              completedChildTool.turnItem.type === "dynamic_tool" &&
+              completedChildTool.turnItem.status,
+            "completed",
+          );
         }).pipe(Effect.provide(layerSession)),
     );
   });

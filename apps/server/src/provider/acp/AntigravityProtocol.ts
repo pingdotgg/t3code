@@ -1142,6 +1142,27 @@ export function antigravitySubagentOutput(toolCall: AcpToolCallState): string | 
   return typeof output === "string" && output.trim() ? boundText(output.trim()) : undefined;
 }
 
+const ANTIGRAVITY_CHILD_TOOL_CALL_ID_RE =
+  /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}):.+$/i;
+
+/**
+ * `agy acp` multiplexes native swarm worker tool updates onto the root session with
+ * `<childConversationId>:<toolCallId>`.
+ */
+export function antigravityRootToolSubagentSessionId(
+  toolCallId: string,
+  rootSessionId: string,
+): string | undefined {
+  const childSessionId = ANTIGRAVITY_CHILD_TOOL_CALL_ID_RE.exec(toolCallId)?.[1];
+  if (
+    childSessionId === undefined ||
+    childSessionId.toLowerCase() === rootSessionId.toLowerCase()
+  ) {
+    return undefined;
+  }
+  return childSessionId;
+}
+
 /**
  * Antigravity ends each model reply with `usage_update`. When a prompt-steer arrives while a
  * reply is in flight, `agy acp` can finish that reply first and then handle the steer in a
