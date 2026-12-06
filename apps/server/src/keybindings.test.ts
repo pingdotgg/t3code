@@ -111,6 +111,34 @@ it.layer(NodeServices.layer)("keybindings", (it) => {
     }),
   );
 
+  it.effect("normalizes when alias whitespace without joining invalid tokens", () =>
+    Effect.sync(() => {
+      for (const [alias, expression] of SharedKeybindings.KEYBINDING_WHEN_ALIASES) {
+        const rule = { key: "mod+1", command: "thread.jump.1" } as const;
+        const expected = SharedKeybindings.compileResolvedKeybindingRule({
+          ...rule,
+          when: expression,
+        });
+        for (const when of [
+          expression.replace(/\s+/g, ""),
+          `\t${expression.replace(/\s+/g, "\t\n")}\n`,
+        ]) {
+          assert.deepEqual(
+            SharedKeybindings.compileResolvedKeybindingRule({ ...rule, when }),
+            expected,
+          );
+        }
+        assert.deepEqual(expected?.whenAst, { type: "identifier", name: alias });
+        for (const when of [
+          expression.replace("modelPickerOpen", "model PickerOpen"),
+          expression.replace("&&", "& &"),
+        ]) {
+          assert.isNull(SharedKeybindings.compileResolvedKeybindingRule({ ...rule, when }));
+        }
+      }
+    }),
+  );
+
   it.effect("bootstraps default keybindings when config file is missing", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;

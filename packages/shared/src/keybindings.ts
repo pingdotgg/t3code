@@ -429,13 +429,16 @@ export function compileResolvedKeybindingRule(rule: KeybindingRule): ResolvedKey
   if (!shortcut) return null;
 
   if (rule.when !== undefined) {
-    const alias = [...KEYBINDING_WHEN_ALIASES].find(([, expression]) => expression === rule.when);
-    const whenAst = parseKeybindingWhenExpression(alias?.[0] ?? rule.when);
+    const whenAst = parseKeybindingWhenExpression(rule.when);
     if (!whenAst) return null;
+    const compactWhen = rule.when.replace(/\s+/g, "");
+    const alias = [...KEYBINDING_WHEN_ALIASES].find(
+      ([, expression]) => expression.replace(/\s+/g, "") === compactWhen,
+    );
     return {
       command: rule.command,
       shortcut,
-      whenAst,
+      whenAst: alias ? { type: "identifier", name: alias[0] } : whenAst,
     };
   }
 
