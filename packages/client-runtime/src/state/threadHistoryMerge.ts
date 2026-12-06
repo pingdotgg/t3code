@@ -8,6 +8,8 @@ import type {
 } from "@t3tools/contracts";
 import { isOrchestrationV2TurnItemVisible } from "@t3tools/shared/orchestrationV2Timeline";
 import * as DateTime from "effect/DateTime";
+import * as Base64Url from "effect/encoding/Base64Url";
+import * as Result from "effect/Result";
 
 export type ThreadHistoryGapSeam = {
   readonly seamItemId: string;
@@ -126,10 +128,34 @@ function interleavePage(
   return merged;
 }
 
+export function deferredWorkRequiresDeferredTurnPage(
+  deferred: NonNullable<OrchestrationV2TurnItem["deferredWork"]>,
+): boolean {
+  if (deferred.deferredTurn === true) return true;
+  // Checkpoint-only folds set `dt: true` on the cursor without setting `deferredTurn: true`.
+  const decoded = Base64Url.decodeString(deferred.cursor);
+  if (Result.isFailure(decoded)) return false;
+  try {
+    const parsed: unknown = JSON.parse(decoded.success);
+    return (
+      typeof parsed === "object" &&
+      parsed !== null &&
+      "dt" in parsed &&
+      (parsed as { readonly dt?: unknown }).dt === true
+    );
+  } catch {
+    return false;
+  }
+}
+
 export function mergeOlderHistoryIntoProjection(
   projection: OrchestrationV2ThreadProjection,
   olderItems: ReadonlyArray<OrchestrationV2ProjectedTurnItem>,
-  work?: { readonly anchorId: string; readonly nextCursor: string | null },
+  work?: {
+    readonly anchorId: string;
+    readonly nextCursor: string | null;
+    readonly deferredTurn?: boolean | undefined;
+  },
   /** The page may sit between rows already held, as one beside a gap does. */
   detached = false,
 ): OrchestrationV2ThreadProjection {
@@ -144,6 +170,14 @@ export function mergeOlderHistoryIntoProjection(
   const anchor = projection.visibleTurnItems[start];
   const deferred = anchor?.item.deferredWork;
   if (work !== undefined && deferred === undefined) return projection;
+  if (
+    work !== undefined &&
+    deferred !== undefined &&
+    deferredWorkRequiresDeferredTurnPage(deferred) &&
+    work.deferredTurn !== true
+  ) {
+    return projection;
+  }
   const currentByKey = new Map(
     projection.visibleTurnItems.map((row) => [projectedItemKey(row), row]),
   );
@@ -425,6 +459,129 @@ export function mergeRestoredHistoryMessagesIntoProjection(
   }
   while (next < restored.length) {
     merged.push(restored[next++]!.message);
+  }
+  return { ...projection, messages: merged };
+}
+
+/** Adds deferred/older messages in turn-item ordinal order; a record already held stays. */
+export function mergeOlderMessagesIntoProjection(
+  projection: OrchestrationV2ThreadProjection,
+  olderMessages: ReadonlyArray<OrchestrationV2ConversationMessage> | undefined,
+): OrchestrationV2ThreadProjection {
+  if (olderMessages === undefined || olderMessages.length === 0) return projection;
+  const rolledBackRuns = new Set(
+    projection.runs.filter((run) => run.status === "rolled_back").map((run) => run.id),
+  );
+  const held = new Set(projection.messages.map((message) => message.id));
+  const added: OrchestrationV2ConversationMessage[] = [];
+  for (const message of olderMessages) {
+    if (held.has(message.id)) continue;
+    if (message.runId !== null && rolledBackRuns.has(message.runId)) continue;
+    held.add(message.id);
+    added.push(message);
+  }
+  if (added.length === 0) return projection;
+  const ordinalByMessageId = new Map<string, number>();
+  for (const row of projection.visibleTurnItems) {
+    if (row.item.type === "user_message" || row.item.type === "assistant_message") {
+      const existing = ordinalByMessageId.get(row.item.messageId);
+      if (existing === undefined || row.item.ordinal < existing) {
+        ordinalByMessageId.set(row.item.messageId, row.item.ordinal);
+      }
+    }
+  }
+  for (const item of projection.turnItems) {
+    if (
+      (item.type === "user_message" || item.type === "assistant_message") &&
+      (item.runId === null || !rolledBackRuns.has(item.runId))
+    ) {
+      const existing = ordinalByMessageId.get(item.messageId);
+      if (existing === undefined || item.ordinal < existing) {
+        ordinalByMessageId.set(item.messageId, item.ordinal);
+      }
+    }
+  }
+  const runOrdinalById = new Map<string, number>();
+  const unstartedRunIds = new Set<string>();
+  const unstartedUserMessageIds = new Set<string>();
+  for (const run of projection.runs) {
+    runOrdinalById.set(run.id, run.ordinal);
+    if (run.status === "queued" || (run.startedAt === null && run.status !== "rolled_back")) {
+      unstartedRunIds.add(run.id);
+      unstartedUserMessageIds.add(run.userMessageId);
+    }
+  }
+  const isUnstartedMessage = (message: OrchestrationV2ConversationMessage): boolean =>
+    unstartedUserMessageIds.has(message.id) ||
+    (message.runId !== null && unstartedRunIds.has(message.runId));
+  const withoutOrdinal: OrchestrationV2ConversationMessage[] = [];
+  const withOrdinal: Array<{
+    readonly message: OrchestrationV2ConversationMessage;
+    readonly ordinal: number;
+  }> = [];
+  for (const message of added) {
+    const ordinal = ordinalByMessageId.get(message.id);
+    if (ordinal === undefined) withoutOrdinal.push(message);
+    else withOrdinal.push({ message, ordinal });
+  }
+  withOrdinal.sort((left, right) => {
+    if (left.ordinal !== right.ordinal) return left.ordinal - right.ordinal;
+    const createdDelta =
+      DateTime.toEpochMillis(left.message.createdAt) -
+      DateTime.toEpochMillis(right.message.createdAt);
+    if (createdDelta !== 0) return createdDelta;
+    return left.message.id < right.message.id ? -1 : left.message.id > right.message.id ? 1 : 0;
+  });
+  const shouldFlushBefore = (
+    candidate: { readonly message: OrchestrationV2ConversationMessage; readonly ordinal: number },
+    existing: OrchestrationV2ConversationMessage,
+    existingOrdinal: number | undefined,
+  ): boolean => {
+    if (existingOrdinal !== undefined) {
+      if (candidate.ordinal !== existingOrdinal) return candidate.ordinal < existingOrdinal;
+      const createdDelta =
+        DateTime.toEpochMillis(candidate.message.createdAt) -
+        DateTime.toEpochMillis(existing.createdAt);
+      if (createdDelta !== 0) return createdDelta < 0;
+      return candidate.message.id < existing.id;
+    }
+    if (existing.workflowScript === true && candidate.message.workflowScript !== true) {
+      return false;
+    }
+    if (candidate.message.workflowScript === true && existing.workflowScript !== true) {
+      return true;
+    }
+    if (isUnstartedMessage(existing)) return true;
+    const existingRunOrdinal =
+      existing.runId === null ? undefined : runOrdinalById.get(existing.runId);
+    const candidateRunOrdinal =
+      candidate.message.runId === null ? undefined : runOrdinalById.get(candidate.message.runId);
+    if (
+      existingRunOrdinal !== undefined &&
+      candidateRunOrdinal !== undefined &&
+      candidateRunOrdinal !== existingRunOrdinal
+    ) {
+      return candidateRunOrdinal < existingRunOrdinal;
+    }
+    return (
+      DateTime.toEpochMillis(candidate.message.createdAt) <=
+      DateTime.toEpochMillis(existing.createdAt)
+    );
+  };
+  const merged: OrchestrationV2ConversationMessage[] = [...withoutOrdinal];
+  let next = 0;
+  for (const existing of projection.messages) {
+    const existingOrdinal = ordinalByMessageId.get(existing.id);
+    while (
+      next < withOrdinal.length &&
+      shouldFlushBefore(withOrdinal[next]!, existing, existingOrdinal)
+    ) {
+      merged.push(withOrdinal[next++]!.message);
+    }
+    merged.push(existing);
+  }
+  while (next < withOrdinal.length) {
+    merged.push(withOrdinal[next++]!.message);
   }
   return { ...projection, messages: merged };
 }
