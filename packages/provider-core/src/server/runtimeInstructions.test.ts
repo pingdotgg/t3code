@@ -32,14 +32,13 @@ describe("buildRuntimeInstructions", () => {
   it("sends PR operations through T3's tools and keeps gh for gaps", () => {
     const instructions = buildRuntimeInstructions({ harness: "Codex" });
 
-    assert.include(instructions, "Read pull requests through T3.");
-    assert.include(
-      instructions,
-      "pull_request_status returns head, checks, reviews and mergeability",
-    );
-    assert.include(instructions, "gh spends the same GitHub rate limit");
+    assert.include(instructions, "T3 PR reads share the UI/agent cache");
+    assert.include(instructions, "pull_request_status (head/checks/reviews/mergeability)");
+    assert.include(instructions, "gh shares T3's GitHub quota");
     assert.include(instructions, "Use T3 tools for PR writes when available.");
-    assert.include(instructions, "stop all GitHub reads, gh included, until the time it names");
+    assert.include(instructions, "stop all GitHub reads, gh included, until its stated time");
+    assert.include(instructions, "prefer pull_request_*, ci_logs and ci_rerun");
+    assert.include(instructions, "honor user CLI requests");
   });
 
   it("lists a multi-folder thread's folders and leaves single-folder text unchanged", () => {

@@ -30,12 +30,6 @@ describe("buildCodexAdditionalContext", () => {
   });
 });
 
-describe("Codex runtime context", () => {});
-
-describe("Codex orchestration context", () => {});
-
-describe("Codex device context", () => {});
-
 it("keeps available and withdrawn native locators within the byte cap", () => {
   for (const availability of [
     { status: "available", skillPath: "/" + '界"'.repeat(350) + "/SKILL.md" },

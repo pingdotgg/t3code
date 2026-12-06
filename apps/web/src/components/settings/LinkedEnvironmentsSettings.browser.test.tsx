@@ -1,29 +1,14 @@
-import { RegistryContext, useAtomValue } from "@effect/atom-react";
+import { RegistryContext } from "@effect/atom-react";
 import { EnvironmentId, PeerLinkError, type PeerLinkSummary } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
-import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import { AsyncResult, AtomRegistry } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
-import { peerLinkEnvironment } from "~/state/peerLinks";
 import { render } from "../../../test/render";
 import { LinkedEnvironmentsSettings } from "./LinkedEnvironmentsSettings";
-
-const hostId = EnvironmentId.make("mac");
-const vmLink: PeerLinkSummary = {
-  environmentId: EnvironmentId.make("vm"),
-  label: "boat-task",
-  urls: ["http://boat-task.example.ts.net:3773"],
-  access: "full-access",
-  linkedAt: DateTime.makeUnsafe("2026-11-01T00:00:00.000Z"),
-  expiresAt: DateTime.makeUnsafe("2099-01-01T00:00:00.000Z"),
-  lastReachedAt: null,
-  lastError: null,
-  status: "reachable",
-};
 
 // What the host's `peerLinks.list` answers. The CLI and agents link machines without this client.
 const server = vi.hoisted(() => ({
@@ -90,12 +75,6 @@ vi.mock(import("../ui/toast"), async (original) => {
   const actual = await original();
   return { ...actual, toastManager: { ...actual.toastManager, add: server.toast } };
 });
-
-/** Stands in for the chat composer, which reads the same list while a thread is open. */
-function ComposerReader() {
-  const result = useAtomValue(peerLinkEnvironment.list({ environmentId: hostId, input: {} }));
-  return AsyncResult.isSuccess(result) ? <p>Composer loaded</p> : null;
-}
 
 describe("LinkedEnvironmentsSettings", () => {
   it.each(["failure", "defect"] as const)(

@@ -9,7 +9,7 @@ import {
 import { DEFAULT_UNIFIED_SETTINGS } from "@t3tools/contracts/settings";
 import { applyServerSettingsPatch, resolveModelPreferences } from "@t3tools/shared/serverSettings";
 import { StrictMode, type ReactNode } from "react";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import "../../index.css";
@@ -110,9 +110,6 @@ vi.mock(import("./settingsLayout"), async (original) => ({
 
 import { SourceControlWritingSettingsSection } from "./SourceControlWritingSettings";
 
-const resetButton = (label: string) =>
-  page.getByRole("button", { name: `Reset ${label} to default` });
-
 const content = () => (
   <StrictMode>
     <SourceControlWritingSettingsSection />
@@ -165,8 +162,6 @@ async function setup(options?: {
   });
   return screen;
 }
-
-describe("mixed source control instructions", () => {});
 
 it.each([false, true])(
   "uses a capable provider when enabling a separate review guide model, multiple environments=%s",

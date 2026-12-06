@@ -495,26 +495,44 @@ export const layer: Layer.Layer<
             );
           const events: Array<OrchestrationV2DomainEvent> = [];
           // First, so a client that sees the runs rolled back already knows what was left.
-          if (input.requestId !== undefined && unrestorable.length > 0) {
+          const rollbackUnrestored =
+            input.requestId !== undefined && unrestorable.length > 0
+              ? {
+                  requestId: input.requestId,
+                  repositories: unrestorable.map(
+                    (repository) => repository.label ?? path.basename(repository.cwd),
+                  ),
+                }
+              : undefined;
+          if (
+            rollbackUnrestored !== undefined ||
+            snapshot.providerThread.id !== providerThread.id
+          ) {
             const thread = yield* projections.getThread(input.threadId);
-            events.push(
-              yield* makeEvent({
-                type: "thread.metadata-updated",
-                threadId: input.threadId,
-                providerInstanceId: thread.providerInstanceId,
-                occurredAt: now,
-                payload: {
-                  ...thread,
-                  rollbackUnrestored: {
-                    requestId: input.requestId,
-                    repositories: unrestorable.map(
-                      (repository) => repository.label ?? path.basename(repository.cwd),
-                    ),
+            // A deliberate rewind can replace the active binding with one whose run ordinal is lower.
+            const activeProviderThreadId =
+              thread.activeProviderThreadId === providerThread.id
+                ? snapshot.providerThread.id
+                : thread.activeProviderThreadId;
+            if (
+              rollbackUnrestored !== undefined ||
+              activeProviderThreadId !== thread.activeProviderThreadId
+            ) {
+              events.push(
+                yield* makeEvent({
+                  type: "thread.metadata-updated",
+                  threadId: input.threadId,
+                  providerInstanceId: thread.providerInstanceId,
+                  occurredAt: now,
+                  payload: {
+                    ...thread,
+                    activeProviderThreadId,
+                    ...(rollbackUnrestored === undefined ? {} : { rollbackUnrestored }),
+                    updatedAt: now,
                   },
-                  updatedAt: now,
-                },
-              }),
-            );
+                }),
+              );
+            }
           }
           events.push(
             yield* makeEvent({

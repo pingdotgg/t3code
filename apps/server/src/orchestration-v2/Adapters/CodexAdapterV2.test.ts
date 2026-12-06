@@ -3055,6 +3055,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           {
             cwd: "/workspace",
             model: "gpt-5.4",
+            threadSource: "user",
             config: {
               ...expectedConfig,
               "shell_environment_policy.set.T3CODE_THREAD_ID": harness.threadId,

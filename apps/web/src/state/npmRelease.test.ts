@@ -1,4 +1,3 @@
-import { npmReleaseFailureMessage } from "./npmRelease";
 import * as Cause from "effect/Cause";
 import * as NodeAssert from "node:assert/strict";
 
@@ -9,19 +8,25 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { vi } from "vite-plus/test";
 
-import { npmReleaseAtom } from "./npmRelease";
+import { npmReleaseAtom, npmReleaseFailureMessage } from "./npmRelease";
 import { primaryEnvironmentIdAtom } from "./primaryEnvironment";
 import { serverEnvironment } from "./server";
 
 vi.mock("./server", () => ({
   serverEnvironment: { npmRelease: vi.fn(), configValueAtom: vi.fn() },
 }));
-vi.mock("./presentation", () => ({
-  environmentSummaries: { connectedEnvironmentIdsAtom: Atom.make(["first", "second"]) },
-}));
-vi.mock("./primaryEnvironment", () => ({
-  primaryEnvironmentIdAtom: Atom.make<EnvironmentId | null>(null),
-}));
+vi.mock("./presentation", async () => {
+  const { Atom } = await import("effect/reactivity");
+  return {
+    environmentSummaries: { connectedEnvironmentIdsAtom: Atom.make(["first", "second"]) },
+  };
+});
+vi.mock("./primaryEnvironment", async () => {
+  const { Atom } = await import("effect/reactivity");
+  return {
+    primaryEnvironmentIdAtom: Atom.make<EnvironmentId | null>(null),
+  };
+});
 
 const version = "0.0.46-nightly.20261012.3021";
 const first = EnvironmentId.make("first");

@@ -3183,10 +3183,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         followsCurrent &&
         activeProviderThread !== undefined &&
         activeProviderThread.providerInstanceId !== queuedRun.providerInstanceId;
-      // Another provider is handed what ran since it last saw the thread, so a provider switch
-      // reads the whole history before planning the handoff.
+      // Another provider or provider home needs history beyond the recent command runs.
       if (
         switchFromActiveProvider ||
+        continuationChanged ||
         (selectionChanged &&
           projection.thread.modelSelection.instanceId !== queuedRun.providerInstanceId)
       ) {
@@ -8747,15 +8747,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
       return;
     }
-    const activeProviderInstanceId = projection.providerThreads.find(
+    const activeProviderBinding = projection.providerThreads.find(
       (candidate) => candidate.id === projection.thread.activeProviderThreadId,
-    )?.providerInstanceId;
-    // Another provider is handed what ran since it last saw the thread, which can be older than
-    // the recent runs, so a provider switch reads the whole history.
+    );
+    const targetProviderInstanceId = (command.modelSelection ?? projection.thread.modelSelection)
+      .instanceId;
+    // A changed provider home is a new conversation even when its instance ID stays the same.
     if (
-      activeProviderInstanceId !== undefined &&
-      activeProviderInstanceId !==
-        (command.modelSelection ?? projection.thread.modelSelection).instanceId
+      activeProviderBinding !== undefined &&
+      (activeProviderBinding.providerInstanceId !== targetProviderInstanceId ||
+        (yield* providerContinuationChanged(activeProviderBinding, targetProviderInstanceId).pipe(
+          mapDispatchError(command),
+        )))
     ) {
       projection = yield* getProjectionWithPendingEvents(command.threadId, events);
     }

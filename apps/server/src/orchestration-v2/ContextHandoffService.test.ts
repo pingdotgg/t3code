@@ -202,7 +202,7 @@ it.layer(layerTest)("ContextHandoffService provider handoff", (it) => {
           text: "Check the failing tests and preserve the exact diagnostics.",
           ordinal: 1,
         });
-        const commandOutput = `COMMAND_EVIDENCE_SENTINEL\n${"Assertion failed: expected 日本語 🧪\n".repeat(60)}`;
+        const commandOutput = `COMMAND_EVIDENCE_SENTINEL\n${"Assertion failed: expected 日本語 🧪\n".repeat(30)}`;
         const toolOutput = `TOOL_EVIDENCE_SENTINEL\n${"  preserve this diagnostic indentation\n".repeat(60)}`;
         const command: OrchestrationV2TurnItem = {
           ...user,
@@ -224,10 +224,10 @@ it.layer(layerTest)("ContextHandoffService provider handoff", (it) => {
           output: { result: toolOutput },
         };
         const oversized: OrchestrationV2TurnItem = {
-          ...command,
+          ...tool,
           id: TurnItemId.make("item:handoff-oversized"),
           ordinal: 4,
-          output: `OMITTED_EVIDENCE_SENTINEL${"x".repeat(80_000)}`,
+          output: { result: `OMITTED_EVIDENCE_SENTINEL${"x".repeat(80_000)}` },
         };
         const target: OrchestrationV2ProviderThread = {
           id: ProviderThreadId.make("provider-thread:compact-receipt"),
@@ -269,7 +269,7 @@ it.layer(layerTest)("ContextHandoffService provider handoff", (it) => {
         assert.notInclude(encoded, "OMITTED_EVIDENCE_SENTINEL");
         assert.include(handoff.summaryText, "t3_thread_read");
         assert.include(handoff.summaryText, user.threadId);
-        assert.include(handoff.summaryText, "Selected 3 intact items; omitted 1 items.");
+        assert.include(handoff.summaryText, "Selected 3 intact items; omitted 1 item.");
         assert.isBelow(Buffer.byteLength(handoff.summaryText), 2_000);
         assert.deepEqual(handoff.history?.omittedItemIds, [oversized.id]);
         const selected = handoff.history!.messages;

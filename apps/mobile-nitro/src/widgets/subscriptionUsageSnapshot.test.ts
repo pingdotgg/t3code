@@ -43,7 +43,11 @@ function presentation(overrides: {
 }
 
 describe("subscriptionUsageSnapshot", () => {
-  it("redacts account email addresses into initials", () => {
+  it.each([
+    ["the default instance label", undefined, "Claude Agent 1"],
+    ["a custom instance label", "Work", "Work"],
+    ["email initials", "alice@example.com", "AE"],
+  ] as const)("uses %s without exposing account emails", (_, displayName, expectedName) => {
     const checkedAt = "2026-12-01T10:00:00.000Z";
     const resetsAt = "2026-12-01T15:00:00.000Z";
     const snapshot = buildSubscriptionUsageSnapshot(
@@ -56,6 +60,7 @@ describe("subscriptionUsageSnapshot", () => {
             remainingUsedPercent: 30,
             resetsAt,
             email: "alice@example.com",
+            ...(displayName === undefined ? {} : { displayName }),
           }),
         ],
       ]) as never,
@@ -66,7 +71,7 @@ describe("subscriptionUsageSnapshot", () => {
     const claude = snapshot.providers[0]!;
     expect(claude.name).toBe("Claude");
     expect(claude.windows[0]?.remaining).toBe(70);
-    expect(claude.windows[0]?.accounts?.[0]?.name).toBe("AE");
+    expect(claude.windows[0]?.accounts?.[0]?.name).toBe(expectedName);
     expect(JSON.stringify(snapshot)).not.toContain("alice@example.com");
   });
 
