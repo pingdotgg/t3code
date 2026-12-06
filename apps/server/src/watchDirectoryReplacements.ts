@@ -35,7 +35,8 @@ export const watchDirectoryReplacements = <R>(
     }),
   );
 
-const watchDirectoryEntry = (path: string, ready: Deferred.Deferred<void>) => {
+/** Watch the parent for changes to the entry at `path`, which a watch on `path` itself misses. */
+export const watchDirectoryEntry = (path: string, ready: Deferred.Deferred<void>) => {
   const directory = NodePath.dirname(path);
   const name = NodePath.basename(path);
   const watchError = (cause: unknown) =>
@@ -46,14 +47,30 @@ const watchDirectoryEntry = (path: string, ready: Deferred.Deferred<void>) => {
       pathOrDescriptor: directory,
       cause,
     });
+  const identity = () => {
+    try {
+      const info = NodeFS.statSync(path, { bigint: true });
+      return `${info.dev}:${info.ino}:${info.birthtimeNs}`;
+    } catch {
+      return null;
+    }
+  };
   // Filter in the native callback to avoid queueing and statting unrelated entries.
   return Stream.callback<void, PlatformError.PlatformError>(
     (events) =>
       Effect.acquireRelease(
         Effect.try({
           try: () => {
-            const watcher = NodeFS.watch(directory, (_, filename) => {
-              if (filename === name || filename === null) Queue.offerUnsafe(events, undefined);
+            let watched = identity();
+            const watcher = NodeFS.watch(directory, (event, filename) => {
+              if (filename !== name && filename !== null) return;
+              // Windows reports "change" for a folder whenever something inside it is written.
+              const current = identity();
+              const replaced = current !== watched;
+              watched = current;
+              if (replaced || event === "rename" || filename === null) {
+                Queue.offerUnsafe(events, undefined);
+              }
             });
             watcher.on("error", (error) =>
               Queue.failCauseUnsafe(events, Cause.fail(watchError(error))),
