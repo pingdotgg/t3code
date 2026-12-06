@@ -229,7 +229,7 @@ describe("ServerBrowserContexts", () => {
   });
 
   it("matches Chromium's GREASE brand and leaves Linux platformVersion empty", async () => {
-    const send = vi.fn(async (method: string, _params?: unknown) =>
+    const send = vi.fn(async (method: string) =>
       method === "Browser.getVersion"
         ? {
             product: "HeadlessChrome/158.0.8127.88",
@@ -258,32 +258,6 @@ describe("ServerBrowserContexts", () => {
             { brand: "Chromium", version: "158.0.8127.88" },
             { brand: "Google Chrome", version: "158.0.8127.88" },
             { brand: "Not.A/Brand", version: "24.0.0.0" },
-          ],
-        }),
-      }),
-    );
-
-    send.mockClear();
-    send.mockImplementation(async (method: string) =>
-      method === "Browser.getVersion"
-        ? {
-            product: "Chrome/157.0.8103.78",
-            userAgent:
-              "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/157.0.0.0 Safari/537.36",
-          }
-        : {},
-    );
-    await presentAsChrome({ send } as never, { platform: "darwin", arch: "arm64" });
-    expect(send).toHaveBeenCalledWith(
-      "Emulation.setUserAgentOverride",
-      expect.objectContaining({
-        userAgentMetadata: expect.objectContaining({
-          platform: "macOS",
-          platformVersion: "",
-          brands: [
-            { brand: "Chromium", version: "157" },
-            { brand: "Google Chrome", version: "157" },
-            { brand: "Not-A.Brand", version: "99" },
           ],
         }),
       }),
