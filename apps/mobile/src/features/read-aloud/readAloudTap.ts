@@ -60,10 +60,24 @@ export function readAloudTapSource(
 export function readAloudSelectionSource(
   markdown: string,
   shown: RenderedTextChangeEvent,
-  selection: { readonly text: string; readonly start: number },
+  selection: {
+    readonly text: string;
+    readonly start: number;
+    readonly blockStart?: number | undefined;
+  },
   options: ReadAloudShownOptions = {},
 ) {
   if (!selection.text) return null;
+  if (selection.blockStart !== undefined && selection.blockStart >= 0) {
+    const block = shown.blocks.find((entry) => entry.start === selection.blockStart);
+    const at = block ? block.start + selection.start : -1;
+    return block &&
+      selection.start >= 0 &&
+      at + selection.text.length <= block.end &&
+      shown.text.slice(at, at + selection.text.length) === selection.text
+      ? readAloudSourceAtShown(markdown, shown.text, at, options)
+      : null;
+  }
   // The selection is reported within its block, so the block it is in is the one holding it there.
   const block = shown.blocks.find(
     (entry) =>

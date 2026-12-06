@@ -115,3 +115,24 @@ it("maps icon-bearing text within the exact repeated block", () => {
     ),
   ).toEqual({ from: 3, word: true });
 });
+
+it("keeps a repeated selection in its identified block", () => {
+  const markdown = "- Repeat\n- Repeat\n\n  | Key |\n  | --- |\n  | Value |";
+  const shown = {
+    text: "Repeat\nRepeat\nKey\nValue",
+    blocks: [
+      { start: 0, end: 6, kind: "text" as const },
+      { start: 7, end: 13, kind: "text" as const },
+      { start: 14, end: 23, kind: "table" as const },
+    ],
+  };
+  expect(
+    readAloudSelectionSource(markdown, shown, { text: "Repeat", start: 0, blockStart: 7 }),
+  ).toBe(11);
+  expect(
+    readAloudSelectionSource(markdown, shown, { text: "Repeat", start: 0, blockStart: 14 }),
+  ).toBeNull();
+  expect(
+    readAloudSelectionSource(markdown, shown, { text: "Repeat", start: 0, blockStart: -1 }),
+  ).toBe(2);
+});

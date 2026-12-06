@@ -407,7 +407,7 @@ function transformNativeMarkdown(
   const [, source] = splitLeadingBom(markdown);
   const edits: MarkdownEdit[] = [];
   const fileEdits: MarkdownEdit[] = [];
-  const delimiterEdits: MarkdownEdit[] = [];
+  const tableEdits: MarkdownEdit[] = [];
   let rewritesPipe = false;
   const visit = (node: MarkdownNode) => {
     if (linkFiles && node.type === "inlineCode") {
@@ -466,13 +466,28 @@ function transformNativeMarkdown(
             edits.push({
               start: lineStart,
               end: lineStart + prefix.length,
-              content: `${markers.trimEnd()}${ending}${markers}`,
+              content: `${markers.trimEnd()}${ending}${markers}${/^\d{1,9}[.)][ \t]/.test(header) ? "| " : ""}`,
+            });
+          }
+          const next = node.children[index + 1];
+          if (
+            next?.type === "heading" &&
+            next.position?.start.offset !== undefined &&
+            child.position?.end.line === next.position.start.line - 1
+          ) {
+            let headingStart = next.position.start.offset;
+            while (headingStart > 0 && !/[\r\n]/.test(source[headingStart - 1]!)) headingStart -= 1;
+            const headingPrefix = /^[ \t>]*/.exec(source.slice(headingStart))?.[0] ?? "";
+            tableEdits.push({
+              start: headingStart,
+              end: headingStart + headingPrefix.length,
+              content: `${headingPrefix.trimEnd()}${ending}${headingPrefix}`,
             });
           }
           if (PIPELESS_ALIGNED_DELIMITER.test(delimiter)) {
             const delimiterStart =
               lineStart + prefix.length + header.length + ending.length + markers.length;
-            delimiterEdits.push({
+            tableEdits.push({
               start: delimiterStart,
               end: delimiterStart + delimiter.length,
               content: `| ${delimiter.trim()} |`,
@@ -486,8 +501,8 @@ function transformNativeMarkdown(
   // Rewritten pipes can change table structure, so preserve the original pass ordering.
   if (breakTables && rewritesPipe)
     return markdownWithTableBreaks(applyMarkdownEdits(markdown, fileEdits));
-  if (delimiterEdits.length > 0) {
-    edits.push(...delimiterEdits);
+  if (tableEdits.length > 0) {
+    edits.push(...tableEdits);
     edits.sort((a, b) => a.start - b.start);
   }
   return applyMarkdownEdits(markdown, edits);

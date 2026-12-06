@@ -29,6 +29,34 @@ describe("tables right under a line of text", () => {
     expect(markdownWithTableBreaks(setext)).toBe(setext);
   });
 
+  it("keeps an adjacent heading outside the table in its own container", () => {
+    for (const prefix of ["", "  ", "> ", ">   "]) {
+      const intro =
+        prefix === ""
+          ? "Intro"
+          : prefix === "> "
+            ? "> Intro"
+            : prefix.includes(">")
+              ? "> - Intro"
+              : "- Intro";
+      const source = `${intro}\n${prefix}| Name |\n${prefix}| --- |\n${prefix}| Alice |\n${prefix}## Next`;
+      const expected = `${intro}\n${prefix.trimEnd()}\n${prefix}| Name |\n${prefix}| --- |\n${prefix}| Alice |\n${prefix.trimEnd()}\n${prefix}## Next`;
+      expect(markdownWithTableBreaks(source)).toBe(expected);
+      expect(markdownWithTableBreaks(expected)).toBe(expected);
+    }
+    const cell = "- Intro\n  | Name |\n  | --- |\n  | ## actual cell |";
+    expect(markdownWithTableBreaks(cell)).toBe(cell.replace("- Intro\n", "- Intro\n\n"));
+  });
+
+  it("keeps an ordered marker in an AST-confirmed table header", () => {
+    const source = "- Intro\n  2. Name | Value\n  --- | ---\n  a | 1";
+    const expected = "- Intro\n\n  | 2. Name | Value\n  --- | ---\n  a | 1";
+    expect(markdownWithTableBreaks(source)).toBe(expected);
+    expect(markdownWithTableBreaks(expected)).toBe(expected);
+    const piped = source.replace("2. Name", "| 2. Name");
+    expect(markdownWithTableBreaks(piped)).toBe(expected);
+  });
+
   it("leaves Markdown that already renders alone", () => {
     for (const markdown of [
       `Companies on file\n\n${table}`,
