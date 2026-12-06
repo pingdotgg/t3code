@@ -1,10 +1,8 @@
-import { T3CHAT_PLAN_TUNNEL_LIMITS } from "@t3tools/contracts/relay";
 import { TriangleAlertIcon } from "lucide-react";
-import { msg, T, useGT } from "gt-react";
+import { T, useGT } from "gt-react";
 import type { ReactNode } from "react";
 
 import type { ManagedTunnelUpgrade } from "../../cloud/managedRelayState";
-import { m, type MessageResolver } from "../../i18n/messages";
 import { cn } from "../../lib/utils";
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "../ui/alert";
 import { Button } from "../ui/button";
@@ -14,26 +12,6 @@ import { Skeleton } from "../ui/skeleton";
 const MAX_SEGMENTS = 10;
 
 export const T3CHAT_SUBSCRIPTION_URL = "https://t3.chat/settings/subscription";
-
-/** Components pass `useMessages()` so the copy follows a language switch. */
-export function tunnelUpgradeCopy(
-  upgrade: Exclude<ManagedTunnelUpgrade, null>,
-  resolve: MessageResolver = m,
-): string {
-  const { pro, premier } = T3CHAT_PLAN_TUNNEL_LIMITS;
-  switch (upgrade) {
-    case "link":
-      return resolve(
-        msg`Link T3 Chat Pro for up to ${{ pro }} tunnels, or Premier for up to ${{ premier }}.`,
-      );
-    case "pro":
-      return resolve(
-        msg`Upgrade to T3 Chat Pro for up to ${{ pro }} tunnels, or Premier for up to ${{ premier }}.`,
-      );
-    case "premier":
-      return resolve(msg`Upgrade to T3 Chat Premier for up to ${{ premier }} tunnels.`);
-  }
-}
 
 /** Holds the meter's height while usage loads, so the rows below it stay put. */
 export function TunnelUsageMeterSkeleton() {

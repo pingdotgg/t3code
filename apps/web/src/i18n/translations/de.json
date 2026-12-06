@@ -11756,13 +11756,9 @@
   "78ebe2cc42dcb3fa": "Push-Benachrichtigungen sind aktiviert, aber keine Hinweistypen ausgewählt.",
   "3577f8e035557271": "Aktualisierungszeit nicht verfügbar",
   "330a7924408d8b10": ["Aktualisiert ", ["date"]],
-  "ee856ecaee625d1e": [["label"], ": An"],
-  "beda20172c27fcda": [["label"], ": Aus"],
-  "d00ce5f6ca7e5cb0": "Push-Benachrichtigungen",
   "6c0a71b163b635a6": "Live-Aktivitäten",
   "acde508d4b005bc8": "Mobile Clients werden geladen",
   "5f22769ea6e0ca23": "Mobile Clients",
-  "e3fdf96d0915cc82": "Mobilgeräte, die Benachrichtigungen von deinen Umgebungen erhalten.",
   "fe4e834cd36123fe": "Keine mobilen Clients",
   "3260726e13a6882b": "Installiere T3 Code auf deinem Smartphone und melde dich bei T3 Connect an, um Push-Benachrichtigungen und Live-Aktivitäten zu erhalten.",
   "de111af2fe5653a6": "Mobile Clients konnten nicht geladen werden",
@@ -11796,15 +11792,7 @@
     "."
   ],
   "3bd17825c03a079e": "Von diesem Gerät entfernen",
-  "16a86ee8ddca9ea4": [
-    "Verknüpfe ein kostenpflichtiges T3-Chat-Konto für mehr T3-Connect-Tunnel: bis zu ",
-    ["pro"],
-    " mit Pro, ",
-    ["premier"],
-    " mit Premier."
-  ],
   "b585750ca136f35d": "Nicht verknüpft",
-  "9a17753b519411c1": "Du bestätigst die Verknüpfung auf t3.chat.",
   "1cfb37b6d2f91c9e": "Verknüpfung wird gelöst…",
   "924e0352121dc0b3": "Verknüpfung lösen",
   "e544353b2d8a5979": "Wird geöffnet…",
@@ -11872,7 +11860,6 @@
   "e9942aa9c39c7e16": "Der T3-Connect-Zugriff wurde widerrufen, und ein Host-Platz ist jetzt frei.",
   "899d14ca4313cbfc": "Der Server konnte nicht abgemeldet werden.",
   "c99e8d1021a90ea8": "Server konnte nicht abgemeldet werden",
-  "e8205a3b0f0edb04": "Umgebungen, die in deinem Konto registriert sind. Verbindungen auf diesem Gerät werden in den Einstellungen verwaltet.",
   "1ff145de35f3d3d2": "Abmelden",
   "f46ef5a6005bb954": "Server abmelden",
   "1e7a0f55656d5f9e": [
@@ -11962,21 +11949,6 @@
     " herunter und installiert sie lokal."
   ],
   "f042fc0f38af7e57": "Herunterladen und installieren",
-  "07aba5247a9f1d38": [
-    "Verknüpfe T3 Chat Pro für bis zu ",
-    ["pro"],
-    " Tunnel oder Premier für bis zu ",
-    ["premier"],
-    "."
-  ],
-  "7904c3b668421c07": [
-    "Upgrade auf T3 Chat Pro für bis zu ",
-    ["pro"],
-    " Tunnel oder Premier für bis zu ",
-    ["premier"],
-    "."
-  ],
-  "7fec460e56c58317": ["Upgrade auf T3 Chat Premier für bis zu ", ["premier"], " Tunnel."],
   "72ed38b42795f9db": [["used"], " von ", ["limit"], " Tunneln in Gebrauch"],
   "40dbbd6107c419b3": "T3-Connect-Tunnel in Gebrauch",
   "be7772d0ebb06b2d": "Wechsle zu Tailscale oder hol dir mehr Tunnel, indem du dein T3-Chat-Abo verknüpfst (sorry!)",
@@ -22895,5 +22867,21 @@
       }
     ],
     " konnte nicht geladen werden"
-  ]
+  ],
+  "eb4b4bdfec9dbb03": "Push",
+  "4ec9f78607d73a2a": "Push aus",
+  "160047fa58da3492": "Live-Aktivitäten aus",
+  "1938bd55c89b26c4": "Abmelden fehlgeschlagen",
+  "eedc9988149d6aef": "T3 Connect konnte nicht geladen werden",
+  "1448d675fa4ff050": "Neu laden, um es erneut zu versuchen.",
+  "7ae909d7655eedd2": "Konto wird geladen",
+  "23fe83037738dfd0": "Melde dich an, um Umgebungen, Tunnel und mobile Benachrichtigungen zu synchronisieren.",
+  "b315574d8c238b51": "Profil verwalten",
+  "a885d7a6496134b9": "T3 Chat-Verknüpfung wird geladen",
+  "3cda739aa992e44e": ["Bis zu ", ["pro"], " Tunnel mit Pro, ", ["premier"], " mit Premier."],
+  "a4a1e81e2dd9d211": "t3 konto profil sicherheit anmelden abmelden login passwort passkey e-mail clerk",
+  "5d5f830fa162c4af": "t3 connect registrierte server umgebungen host-plätze abmelden deregistrieren tunnel nutzung limit",
+  "c3bd49592d9caaee": "T3 Chat",
+  "785f947a5b51ffff": "verknüpfen trennen abo abonnement pro premier mehr tunnel upgrade",
+  "e67dd4fa77faccc0": "telefon handy ios android push-benachrichtigungen live-aktivitäten geräte"
 }

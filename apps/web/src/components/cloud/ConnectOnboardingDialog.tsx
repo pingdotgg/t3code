@@ -37,9 +37,9 @@ import {
   useEnvironmentScope,
 } from "~/state/session";
 import {
-  type T3ConnectAccountPageUrl,
-  useT3ConnectAccountPage,
-} from "../clerk/T3ConnectAccountPages";
+  type AccountSettingsSection,
+  useOpenAccountSettings,
+} from "../settings/useOpenAccountSettings";
 import { CloudEnvironmentConnectRows } from "./CloudEnvironmentConnectList";
 import { TunnelLimitAlert } from "./TunnelUsage";
 import { Button } from "../ui/button";
@@ -104,7 +104,7 @@ function ConfiguredConnectOnboardingDialog() {
     primaryEnvironmentId === null ? environmentsReady : primarySessionState._tag !== "Initial";
 
   const controller = useCloudLinkController(primaryEnvironmentId);
-  const accountPage = useT3ConnectAccountPage();
+  const openAccountSettings = useOpenAccountSettings();
   const showPublishStep = canManageRelay && controller.linkState.target !== null;
   const steps: ReadonlyArray<OnboardingStep> = showPublishStep
     ? ["publish", "devices"]
@@ -233,12 +233,10 @@ function ConfiguredConnectOnboardingDialog() {
     setStep("devices");
   };
 
-  const openAccountPage = accountPage.open;
-  // The account page is a Clerk modal, so close this dialog before it opens.
-  const leaveForAccountPage = openAccountPage
-    ? (page: T3ConnectAccountPageUrl) => {
+  const leaveForAccountPage = openAccountSettings
+    ? (section: AccountSettingsSection) => {
         complete();
-        openAccountPage(page);
+        openAccountSettings(section);
       }
     : null;
 
@@ -327,8 +325,6 @@ function ConfiguredConnectOnboardingDialog() {
           )}
         </WizardFooter>
       </WizardPopup>
-      {/* Base UI renders Root children while closed, so this keeps the account page mounted. */}
-      {accountPage.portals}
     </Dialog>
   );
 }
@@ -360,7 +356,7 @@ function PublishStep({
   readonly disabled: boolean;
   readonly operationError: string | null;
   readonly tunnelLimit: number | null;
-  readonly onOpenAccountPage: ((page: T3ConnectAccountPageUrl) => void) | null;
+  readonly onOpenAccountPage: ((section: AccountSettingsSection) => void) | null;
   readonly onExposeEnvironmentChange: (enabled: boolean) => void;
   readonly onPublishAgentActivityChange: (enabled: boolean) => void;
 }) {
@@ -403,14 +399,14 @@ function PublishStep({
 function OnboardingTunnelLimitAlert({
   onOpenAccountPage,
 }: {
-  readonly onOpenAccountPage: ((page: T3ConnectAccountPageUrl) => void) | null;
+  readonly onOpenAccountPage: ((section: AccountSettingsSection) => void) | null;
 }) {
   const { upgrade } = useManagedTunnelUsage();
   return (
     <TunnelLimitAlert
       upgrade={upgrade}
-      onLinkT3Chat={onOpenAccountPage ? () => onOpenAccountPage("t3-chat") : null}
-      onManageTunnels={onOpenAccountPage ? () => onOpenAccountPage("t3-connect") : null}
+      onLinkT3Chat={onOpenAccountPage ? () => onOpenAccountPage("account-t3-chat") : null}
+      onManageTunnels={onOpenAccountPage ? () => onOpenAccountPage("account-t3-connect") : null}
     />
   );
 }

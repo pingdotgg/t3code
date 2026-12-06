@@ -12678,13 +12678,9 @@
   "78ebe2cc42dcb3fa": "Powiadomienia push są włączone, ale nie wybrano żadnych typów alertów.",
   "3577f8e035557271": "Czas aktualizacji niedostępny",
   "330a7924408d8b10": ["Zaktualizowano ", ["date"]],
-  "ee856ecaee625d1e": [["label"], ": Wł."],
-  "beda20172c27fcda": [["label"], ": Wył."],
-  "d00ce5f6ca7e5cb0": "Powiadomienia push",
   "6c0a71b163b635a6": "Live Activities",
   "acde508d4b005bc8": "Wczytywanie klientów mobilnych",
   "5f22769ea6e0ca23": "Klienci mobilni",
-  "e3fdf96d0915cc82": "Urządzenia mobilne, które otrzymują powiadomienia z Twoich środowisk.",
   "fe4e834cd36123fe": "Brak klientów mobilnych",
   "3260726e13a6882b": "Zainstaluj T3 Code na telefonie i zaloguj się do T3 Connect, aby otrzymywać powiadomienia push i Live Activities.",
   "de111af2fe5653a6": "Nie udało się wczytać klientów mobilnych",
@@ -12719,15 +12715,7 @@
     "."
   ],
   "3bd17825c03a079e": "Usuń z tego urządzenia",
-  "16a86ee8ddca9ea4": [
-    "Powiąż płatne konto T3 Chat, aby mieć więcej tuneli T3 Connect: do ",
-    ["pro"],
-    " z Pro, ",
-    ["premier"],
-    " z Premier."
-  ],
   "b585750ca136f35d": "Niepowiązane",
-  "9a17753b519411c1": "Powiązanie potwierdzisz na t3.chat.",
   "1cfb37b6d2f91c9e": "Odwiązywanie…",
   "924e0352121dc0b3": "Odwiąż",
   "e544353b2d8a5979": "Otwieranie…",
@@ -12795,7 +12783,6 @@
   "e9942aa9c39c7e16": "Dostęp T3 Connect został cofnięty, a miejsce hosta jest teraz dostępne.",
   "899d14ca4313cbfc": "Nie udało się wyrejestrować serwera.",
   "c99e8d1021a90ea8": "Nie udało się wyrejestrować serwera",
-  "e8205a3b0f0edb04": "Środowiska zarejestrowane na Twoim koncie. Połączenia na tym urządzeniu zarządzane są w Ustawieniach.",
   "1ff145de35f3d3d2": "Wyrejestruj",
   "f46ef5a6005bb954": "Wyrejestruj serwer",
   "1e7a0f55656d5f9e": [
@@ -12885,21 +12872,6 @@
     " lokalnie."
   ],
   "f042fc0f38af7e57": "Pobierz i zainstaluj",
-  "07aba5247a9f1d38": [
-    "Powiąż T3 Chat Pro, aby mieć do ",
-    ["pro"],
-    " tuneli, albo Premier, aby mieć do ",
-    ["premier"],
-    "."
-  ],
-  "7904c3b668421c07": [
-    "Ulepsz do T3 Chat Pro, aby mieć do ",
-    ["pro"],
-    " tuneli, albo do Premier, aby mieć do ",
-    ["premier"],
-    "."
-  ],
-  "7fec460e56c58317": ["Ulepsz do T3 Chat Premier, aby mieć do ", ["premier"], " tuneli."],
   "72ed38b42795f9db": [["used"], " z ", ["limit"], " tuneli w użyciu"],
   "40dbbd6107c419b3": "Tunele T3 Connect w użyciu",
   "be7772d0ebb06b2d": "Przejdź na Tailscale albo zdobądź więcej tuneli, powiązując swoją subskrypcję T3 Chat (przepraszamy!)",
@@ -24463,5 +24435,21 @@
         "other": "pull requesta"
       }
     ]
-  ]
+  ],
+  "eb4b4bdfec9dbb03": "Push",
+  "4ec9f78607d73a2a": "Push wył.",
+  "160047fa58da3492": "Aktywności na żywo wył.",
+  "1938bd55c89b26c4": "Nie udało się wylogować",
+  "eedc9988149d6aef": "Nie udało się wczytać T3 Connect",
+  "1448d675fa4ff050": "Odśwież, aby spróbować ponownie.",
+  "7ae909d7655eedd2": "Wczytywanie konta",
+  "23fe83037738dfd0": "Zaloguj się, aby synchronizować środowiska, tunele i powiadomienia mobilne.",
+  "b315574d8c238b51": "Zarządzaj profilem",
+  "a885d7a6496134b9": "Wczytywanie powiązania z T3 Chat",
+  "3cda739aa992e44e": ["Do ", ["pro"], " tuneli w Pro i ", ["premier"], " w Premier."],
+  "a4a1e81e2dd9d211": "konto t3 profil bezpieczeństwo zaloguj wyloguj hasło klucz dostępu e-mail clerk",
+  "5d5f830fa162c4af": "t3 connect zarejestrowane serwery środowiska miejsca host wyrejestruj tunele użycie limit",
+  "c3bd49592d9caaee": "T3 Chat",
+  "785f947a5b51ffff": "powiąż odłącz subskrypcja pro premier dodatkowe tunele ulepsz",
+  "e67dd4fa77faccc0": "telefon ios android powiadomienia push aktywności na żywo urządzenia"
 }

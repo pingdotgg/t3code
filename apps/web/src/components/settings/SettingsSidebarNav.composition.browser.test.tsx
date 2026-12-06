@@ -6,12 +6,16 @@ import { SettingsSidebarNav } from "./SettingsSidebarNav";
 import { type SettingsSearchItem } from "./settingsSearch";
 
 const THEME_ITEM: SettingsSearchItem = { id: "theme", title: "Theme", to: "/settings/appearance" };
-const settingsSearch = vi.hoisted((): { items: ReadonlyArray<SettingsSearchItem> } => ({
-  items: [],
-}));
+const settingsSearch = vi.hoisted(
+  (): { items: ReadonlyArray<SettingsSearchItem>; cloudEnabled: boolean } => ({
+    items: [],
+    cloudEnabled: false,
+  }),
+);
 
-function setup(items: ReadonlyArray<SettingsSearchItem> = [THEME_ITEM]) {
+function setup(items: ReadonlyArray<SettingsSearchItem> = [THEME_ITEM], cloudEnabled = false) {
   settingsSearch.items = items;
+  settingsSearch.cloudEnabled = cloudEnabled;
 }
 
 vi.mock("./useAvailableSettingsSearchItems", () => ({
@@ -19,16 +23,24 @@ vi.mock("./useAvailableSettingsSearchItems", () => ({
   useHasSecretProvidersEnvironment: () => false,
   useHasMcpGatewayEnvironment: () => false,
 }));
+vi.mock(import("../../cloud/publicConfig"), async (original) => ({
+  ...(await original()),
+  hasCloudPublicConfig: () => settingsSearch.cloudEnabled,
+}));
 vi.mock("../chat/GlobalVoiceInputIndicator", () => ({ GlobalVoiceInputIndicator: () => null }));
 
-it("ignores composing keys in the search", async () => {
-  setup();
-  await using screen = await render(
+function renderNav() {
+  return render(
     <SidebarProvider defaultOpen>
       <SettingsSidebarNav pathname="/settings/general" />
     </SidebarProvider>,
     { router: "/settings/general" },
   );
+}
+
+it("ignores composing keys in the search", async () => {
+  setup();
+  await using screen = await renderNav();
   const search = page.getByRole("combobox", { name: "Search settings" });
   await search.fill("theme");
   await expect.element(page.getByRole("option", { name: /Theme/ })).toBeVisible();
@@ -51,5 +63,26 @@ it("ignores composing keys in the search", async () => {
   await userEvent.keyboard("{Enter}");
   await vi.waitFor(() =>
     expect(screen.router?.state.location.pathname).toBe("/settings/appearance"),
+  );
+});
+
+it("shows Account in Connections only when cloud config is enabled", async () => {
+  await page.viewport(1280, 800);
+  setup([THEME_ITEM], false);
+  await using withoutCloud = await renderNav();
+  expect(
+    withoutCloud.container.querySelector('[data-settings-section="/settings/account"]'),
+  ).toBeNull();
+
+  setup([THEME_ITEM], true);
+  await using withCloud = await renderNav();
+  const accountLink = withCloud.container.querySelector(
+    '[data-settings-section="/settings/account"]',
+  );
+  expect(accountLink).not.toBeNull();
+  expect(accountLink?.textContent).toBe("Account");
+  await userEvent.click(accountLink!);
+  await vi.waitFor(() =>
+    expect(withCloud.router?.state.location.pathname).toBe("/settings/account"),
   );
 });
