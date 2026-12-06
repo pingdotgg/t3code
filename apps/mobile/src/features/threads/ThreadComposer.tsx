@@ -5,6 +5,9 @@ import { useAppearancePreferences } from "../settings/appearance/AppearancePrefe
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { AsyncResult } from "effect/reactivity";
+import { isSkillReloadCommand } from "@t3tools/client-runtime/providerSkills";
+import { serverEnvironment } from "../../state/server";
+import { useAtomCommand } from "../../state/use-atom-command";
 import { useAtomValue } from "@effect/atom-react";
 import { clampFileAttachmentUploadBytes } from "@t3tools/client-runtime/state/attachments";
 import { pastedTextDisposition, replaceTextSelection } from "@t3tools/client-runtime/text-paste";
@@ -12,7 +15,6 @@ import {
   AuthOrchestrationOperateScope,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
-  type ChatAttachment,
   type EnvironmentId,
   type MessageId,
   type ModelSelection,
@@ -50,8 +52,9 @@ import {
   useComposerDraft,
   useComposerDraftResetGeneration,
 } from "../../state/use-composer-drafts";
+import { keptQueuedEditAttachments, type QueuedRunEdit } from "../../state/queued-run-edit";
 import type { ComposerDocumentAttachment } from "../../lib/composerContext";
-import { useProject, useVisibleThreadShells } from "../../state/entities";
+import { useProject, useProjects, useVisibleThreadShells } from "../../state/entities";
 import { useMentionableEnvironments } from "../../state/environments";
 import { useLinkedEnvironments } from "../../state/peerLinks";
 import { useEnvironmentScopeDenied } from "../../state/session";
@@ -121,6 +124,7 @@ import {
   ComposerDictationToolbar,
   ComposerVoiceLiveText,
   ComposerVoiceOutbox,
+  useDictationAccessibilityFocus,
 } from "../voice-input/ComposerDictationControl";
 import { useVoiceInputController } from "../voice-input/useVoiceInputController";
 import { resolveVoiceComposerPresentation } from "../voice-input/voiceInputPresentation";
@@ -176,7 +180,7 @@ export interface ThreadComposerProps {
   readonly interactionLocked?: boolean;
   readonly draftKey?: string;
   readonly queuedEdit?: {
-    readonly existingAttachments: ReadonlyArray<ChatAttachment>;
+    readonly edit: QueuedRunEdit;
     readonly saving: boolean;
     readonly onRemoveExistingAttachment: (attachmentId: string) => void;
   } | null;
@@ -206,7 +210,7 @@ const COMPOSER_ATTACHMENT_ENTERING =
     : FadeIn.delay(COMPOSER_TRANSITION_DURATION_MS).duration(160).reduceMotion(ReduceMotion.System);
 
 const FOLLOW_UP_ACTION_LABEL = {
-  queue: msg("Queue", { $context: "verb, send after the current turn" }),
+  queue: msg({ context: "verb, send after the current turn" })`Queue`,
   steer: msg("Steer now"),
   restart: msg("Restart turn"),
 } as const;
@@ -245,7 +249,7 @@ function SendActionButton(props: {
   );
   return (
     <Menu
-      accessibilityLabel={gt("Choose how to send this message")}
+      accessibilityLabel={gt`Choose how to send this message`}
       shouldOpenOnLongPress
       actions={actions.map((action) => ({
         id: action,
@@ -266,6 +270,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   const gt = useGT();
   const messages = useMessages();
   const project = useProject(scopeProjectRef(props.environmentId, props.selectedThread.projectId));
+  const projects = useProjects();
   const { themeVariables: materialTheme } = useAppearancePreferences();
   const composerPanel = materialTheme["--color-composer-panel"];
   const navigation = useNavigation();
@@ -313,10 +318,12 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   const queuedEdit = props.queuedEdit ?? null;
   // A dictation still on its way counts: sending then waits for its words.
   const hasPendingVoice = usePendingVoice(composerDraftKey);
+  const queuedEditAttachments =
+    queuedEdit === null ? [] : keptQueuedEditAttachments(queuedEdit.edit, draftContext);
   const hasContent =
     draftMessage.trim().length > 0 ||
     draftAttachments.length > 0 ||
-    (queuedEdit?.existingAttachments.length ?? 0) > 0 ||
+    queuedEditAttachments.length > 0 ||
     (hasPendingVoice && queuedEdit === null);
   const showStopAction = !hasContent && props.canStopThread && queuedEdit === null;
   const onResumeQueue = props.onResumeQueue;
@@ -376,7 +383,12 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     });
   };
   const { onSendMessage, onChangeDraftMessage, onShowUsageLimits } = props;
+  const refreshProviders = useAtomCommand(serverEnvironment.refreshProviders, {
+    reportFailure: false,
+  });
+  // Updating a queued message saves `/usage-limits` as its text.
   const usageLimitsOffered =
+    queuedEdit === null &&
     selectedProviderStatus !== null &&
     hasProviderUsageLimits(
       selectedProviderStatus.driver,
@@ -416,8 +428,8 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     onShowUsageLimits(report);
     if (!report) {
       Dialog.alert(
-        gt("Usage limits unavailable"),
-        gt("This provider does not currently report limits."),
+        gt`Usage limits unavailable`,
+        gt`This provider does not currently report limits.`,
       );
     }
     return report !== null;
@@ -432,6 +444,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     props.selectedThread.projectId,
   );
   const composerMenu = useComposerCommandMenu({
+    projects,
     draftMessage: draftMessage,
     ownerKey: composerDraftKey,
     environmentId: props.environmentId,
@@ -460,7 +473,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   });
   const voiceInput = useVoiceInputController({
     ownerKey: composerDraftKey,
-    label: props.selectedThread.title || gt("Untitled thread"),
+    label: props.selectedThread.title || gt`Untitled thread`,
     ...(props.isDraft
       ? {}
       : {
@@ -504,10 +517,14 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     showsCompactDictation,
   );
   const isToolbarVisible = isVoiceInputPresented;
+  const {
+    startRef: dictationStartRef,
+    finishRef: dictationFinishRef,
+    focusStart,
+    focusFinish,
+  } = useDictationAccessibilityFocus();
   const hasEditingAttachments =
-    (queuedEdit !== null && queuedEdit.existingAttachments.length > 0) ||
-    stripAttachments.length > 0 ||
-    pendingNativeImageCount > 0;
+    queuedEditAttachments.length > 0 || stripAttachments.length > 0 || pendingNativeImageCount > 0;
   const attachmentBlockReason = composerAttachmentUploadBlockReason(
     {
       environmentId: props.environmentId,
@@ -520,9 +537,9 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   );
   const contextImports = useAtomValue(composerContextImportsAtom);
   const sendBlockedReason =
-    (queuedEdit?.saving === true ? gt("Saving…") : null) ??
+    (queuedEdit?.saving === true ? gt`Saving…` : null) ??
     props.sendBlockedReason ??
-    (pendingPastedTextAttachmentCount > 0 ? gt("Attaching pasted text") : null) ??
+    (pendingPastedTextAttachmentCount > 0 ? gt`Attaching pasted text` : null) ??
     attachmentBlockReason;
   const canSend =
     (props.canOperateThread || props.connectionState !== "connected") &&
@@ -589,6 +606,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     if (inFlightThreadIdsRef.current.has(threadKey)) return;
     inFlightThreadIdsRef.current.add(threadKey);
     await inputRef.current?.flushPendingInput();
+    const draftAtSend = getComposerDraftSnapshot(composerDraftKey);
     const sent = await settlePromise(() => onSendMessage(followUp));
     inFlightThreadIdsRef.current.delete(threadKey);
     if (AsyncResult.isFailure(sent)) {
@@ -596,6 +614,16 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
       return;
     }
     if (sent.value === null) return;
+    if (isSkillReloadCommand(draftAtSend.text) && props.projectCwd) {
+      void refreshProviders({
+        environmentId: props.environmentId,
+        input: {
+          instanceId: currentModelSelection.instanceId,
+          cwd: props.projectCwd,
+          fresh: true,
+        },
+      });
+    }
     // Arm after send so preference reads and native Activity startup do not delay tap-frame feedback.
     armAgentAwarenessLiveActivityForLocalWork({
       environmentId: props.environmentId,
@@ -665,7 +693,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   // Removable attachments: inside the card, or above the focused one-row composer.
   const editingAttachments = hasEditingAttachments ? (
     <>
-      {queuedEdit !== null && queuedEdit.existingAttachments.length > 0 ? (
+      {queuedEdit !== null && queuedEditAttachments.length > 0 ? (
         <Animated.View
           className="px-[14px] pb-2.5 pt-2"
           entering={COMPOSER_ATTACHMENT_ENTERING}
@@ -673,7 +701,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
         >
           <ComposerQueuedEditAttachments
             environmentId={props.environmentId}
-            attachments={queuedEdit.existingAttachments}
+            attachments={queuedEditAttachments}
             disabled={isSubmissionLocked}
             onRemove={queuedEdit.onRemoveExistingAttachment}
           />
@@ -742,11 +770,11 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
         disabled={!props.canOperateThread}
         accessibilityLabel={
           compactBeforeSend.keepFullHistory
-            ? gt("Next send keeps all {tokens} tokens of history", { tokens: compactTokens })
-            : gt("Next send compacts {tokens} tokens of history first", { tokens: compactTokens })
+            ? gt`Next send keeps all ${{ tokens: compactTokens }} tokens of history`
+            : gt`Next send compacts ${{ tokens: compactTokens }} tokens of history first`
         }
         accessibilityHint={
-          compactBeforeSend.keepFullHistory ? gt("Compacts first") : gt("Keeps the full history")
+          compactBeforeSend.keepFullHistory ? gt`Compacts first` : gt`Keeps the full history`
         }
         onPress={compactBeforeSend.toggleKeepFullHistory}
       />
@@ -814,7 +842,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
         ) : null}
         {modelUnavailable ? (
           <Button
-            label={gt("Model unavailable. Open model settings.")}
+            label={gt`Model unavailable. Open model settings.`}
             tone="text"
             onPress={openSettings}
           />
@@ -1001,8 +1029,8 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                         insertPaste();
                       } else {
                         Dialog.alert(
-                          gt("Pasted text is too large for this message"),
-                          gt("Remove some text or an attachment, then paste again."),
+                          gt`Pasted text is too large for this message`,
+                          gt`Remove some text or an attachment, then paste again.`,
                         );
                       }
                       return;
@@ -1023,7 +1051,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                   alternateSubmitTitle={
                     sendPresentation.alternate === null
                       ? sendPresentation.label
-                      : FOLLOW_UP_ACTION_LABEL[sendPresentation.alternate]
+                      : messages(FOLLOW_UP_ACTION_LABEL[sendPresentation.alternate])
                   }
                   {...compactEditor.editorProps}
                   textStyle={{
@@ -1070,6 +1098,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                   {modelControl}
                 </Animated.View>
                 <ComposerDictationStartAction
+                  ref={dictationStartRef}
                   size={usesLargeControls ? "large" : "regular"}
                   state={voiceInput.state}
                   isAvailable={voiceInput.isAvailable}
@@ -1080,7 +1109,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                 {showStopAction ? (
                   <ComposerActionButton
                     size={usesLargeControls ? "large" : "regular"}
-                    accessibilityLabel={gt("Stop agent")}
+                    accessibilityLabel={gt`Stop agent`}
                     icon="stop.fill"
                     variant="danger"
                     disabled={!props.canOperateThread}
@@ -1089,7 +1118,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                 ) : showResumeAction ? (
                   <ComposerActionButton
                     size={usesLargeControls ? "large" : "regular"}
-                    accessibilityLabel={gt("Resume thread")}
+                    accessibilityLabel={gt`Resume thread`}
                     icon="play"
                     disabled={!props.canOperateThread || resumingQueue}
                     onPress={() => void handleResumeQueue()}
@@ -1115,6 +1144,8 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
           >
             <ComposerDictationToolbar
               showsDictation={isVoiceInputPresented}
+              onShown={focusFinish}
+              onHidden={focusStart}
               visible={isToolbarVisible}
             >
               <ComposerToolbarRow
@@ -1136,6 +1167,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                 />
                 <View className="shrink-0 flex-row items-center">
                   <ComposerDictationPrimaryAction
+                    ref={dictationFinishRef}
                     size={usesLargeControls ? "large" : "regular"}
                     state={voiceInput.state}
                     presentation={voicePresentation}
@@ -1149,7 +1181,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                   {showStopAction && (voicePresentation.showsSend || !voiceInput.canSend) ? (
                     <ComposerActionButton
                       size={usesLargeControls ? "large" : "regular"}
-                      accessibilityLabel={gt("Stop agent")}
+                      accessibilityLabel={gt`Stop agent`}
                       icon="stop.fill"
                       variant="danger"
                       disabled={!props.canOperateThread}
@@ -1158,7 +1190,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                   ) : showResumeAction && voicePresentation.showsSend ? (
                     <ComposerActionButton
                       size={usesLargeControls ? "large" : "regular"}
-                      accessibilityLabel={gt("Resume thread")}
+                      accessibilityLabel={gt`Resume thread`}
                       icon="play"
                       disabled={!props.canOperateThread || resumingQueue}
                       onPress={() => void handleResumeQueue()}

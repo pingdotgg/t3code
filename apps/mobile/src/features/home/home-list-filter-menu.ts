@@ -53,10 +53,10 @@ export function buildHomeListFilterMenuItems(
   const items: AppBarMenuItem[] = [
     {
       id: "environment",
-      title: resolve(msg("Environment", { $context: "filter menu heading" })),
+      title: resolve(msg({ context: "filter menu heading" })`Environment`),
       items: [
         {
-          id: "environment:all",
+          id: "all-environments",
           title: resolve(msg("All environments")),
           subtitle: resolve(msg("Show threads from every environment")),
           selected: props.selectedEnvironmentId === null,
@@ -75,7 +75,7 @@ export function buildHomeListFilterMenuItems(
   if (props.projects.length > 0) {
     items.push({
       id: "project",
-      title: resolve(msg("Project", { $context: "filter menu heading" })),
+      title: resolve(msg({ context: "filter menu heading" })`Project`),
       items: [
         {
           id: "project:all",
@@ -98,12 +98,12 @@ export function buildHomeListFilterMenuItems(
   if (tagFilter) {
     items.push({
       id: "tags",
-      title: resolve(msg("Tags", { $context: "filter menu heading" })),
+      title: resolve(msg({ context: "filter menu heading" })`Tags`),
       items: [
         {
           id: "tags:show-hidden",
           title: resolve(msg("Show tagged threads")),
-          subtitle: resolve(msg("Hidden tags: {tags}", { tags: tagFilter.tags.join(", ") })),
+          subtitle: resolve(msg`Hidden tags: ${{ tags: tagFilter.tags.join(", ") }}`),
           selected: !tagFilter.hiding,
           onPress: tagFilter.onToggle,
         },

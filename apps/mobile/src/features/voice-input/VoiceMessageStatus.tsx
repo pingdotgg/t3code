@@ -74,10 +74,10 @@ export function VoiceItemStatus(props: {
     const confirmed = () => void voiceOutbox.dismiss(item.id);
     if (item.phase === "uploading") {
       Dialog.confirm({
-        title: gt("Discard this recording?"),
-        message: gt("It has not reached the voice service yet. The audio is deleted."),
-        cancelText: gt("Keep"),
-        confirmText: gt("Discard"),
+        title: gt`Discard this recording?`,
+        message: gt`It has not reached the voice service yet. The audio is deleted.`,
+        cancelText: gt`Keep`,
+        confirmText: gt`Discard`,
         destructive: true,
         onConfirm: confirmed,
       });
@@ -86,12 +86,12 @@ export function VoiceItemStatus(props: {
     // Still on its way: stopping it costs the full transcript, so it is asked once.
     if (item.phase === "processing" && rawProgress?.stage !== "unreachable") {
       Dialog.confirm({
-        title: gt("Stop waiting for the transcript?"),
+        title: gt`Stop waiting for the transcript?`,
         message: words
-          ? gt("The words heard so far go into the message field. The recording is deleted.")
-          : gt("The recording is deleted."),
-        cancelText: gt("Keep waiting"),
-        confirmText: words ? gt("To draft") : gt("Discard"),
+          ? gt`The words heard so far go into the message field. The recording is deleted.`
+          : gt`The recording is deleted.`,
+        cancelText: gt`Keep waiting`,
+        confirmText: words ? gt`To draft` : gt`Discard`,
         destructive: !words,
         onConfirm: confirmed,
       });
@@ -105,18 +105,18 @@ export function VoiceItemStatus(props: {
     const detail = voiceFailureDetail(item, label);
     const audio = hasVoiceAudio(item);
     Dialog.alert(
-      gt("Voice message"),
+      gt`Voice message`,
       [
         progress.notice ? `${label} · ${progress.notice}` : label,
-        detail ? gt("Details: {detail}", { detail }) : null,
-        words ? null : audio ? gt("No words yet. You can share the recording itself.") : null,
+        detail ? gt`Details: ${{ detail }}` : null,
+        words ? null : audio ? gt`No words yet. You can share the recording itself.` : null,
       ]
         .filter(Boolean)
         .join("\n\n"),
       [
-        ...(words ? [{ text: gt("Copy words"), onPress: () => copyVoiceWords(item) }] : []),
-        ...(audio ? [{ text: gt("Share recording"), onPress: () => shareVoiceAudio(item) }] : []),
-        { text: gt("Close"), style: "cancel" as const },
+        ...(words ? [{ text: gt`Copy words`, onPress: () => copyVoiceWords(item) }] : []),
+        ...(audio ? [{ text: gt`Share recording`, onPress: () => shareVoiceAudio(item) }] : []),
+        { text: gt`Close`, style: "cancel" as const },
       ],
     );
   };
@@ -143,7 +143,7 @@ export function VoiceItemStatus(props: {
         </>
       )}
       <Pressable
-        accessibilityHint={gt("Shows what happened, with the words to copy")}
+        accessibilityHint={gt`Shows what happened, with the words to copy`}
         accessibilityLabel={spoken}
         accessibilityLiveRegion="polite"
         accessibilityRole="button"
@@ -177,7 +177,7 @@ export function VoiceItemStatus(props: {
       )}
       {item.phase === "failed" ? (
         <Pressable
-          accessibilityLabel={words ? gt("Copy words") : gt("Share recording")}
+          accessibilityLabel={words ? gt`Copy words` : gt`Share recording`}
           accessibilityRole="button"
           className="size-7 items-center justify-center active:opacity-70"
           hitSlop={8}
@@ -214,7 +214,7 @@ export function VoiceItemStatus(props: {
       ) : null}
       {keepsWords ? (
         <Pressable
-          accessibilityHint={gt("Moves the words into the message field")}
+          accessibilityHint={gt`Moves the words into the message field`}
           accessibilityRole="button"
           className="min-h-7 justify-center px-1 active:opacity-70"
           hitSlop={8}
@@ -226,7 +226,7 @@ export function VoiceItemStatus(props: {
         </Pressable>
       ) : dismissable ? (
         <Pressable
-          accessibilityLabel={gt("Dismiss recording")}
+          accessibilityLabel={gt`Dismiss recording`}
           accessibilityRole="button"
           className="size-7 items-center justify-center active:opacity-70"
           hitSlop={8}
@@ -263,14 +263,14 @@ export function VoiceMessageStatus(props: {
     <View className="min-w-0 shrink gap-1">
       <VoiceItemStatus compact item={item} />
       <Pressable
-        accessibilityHint={gt("Undo, keep this voice message in the queue")}
+        accessibilityHint={gt`Undo, keep this voice message in the queue`}
         accessibilityRole="button"
         className="min-h-7 flex-row items-center gap-1 self-end px-1 active:opacity-70"
         hitSlop={8}
         onPress={() => {
           setVoiceSteering(item, false).catch((error: unknown) =>
             Dialog.alert(
-              gt("Could not change this message"),
+              gt`Could not change this message`,
               error instanceof Error ? error.message : String(error),
             ),
           );

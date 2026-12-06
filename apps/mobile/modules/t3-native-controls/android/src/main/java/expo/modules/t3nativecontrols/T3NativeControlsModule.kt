@@ -12,11 +12,14 @@ import androidx.annotation.RequiresApi
 import androidx.core.content.FileProvider
 import androidx.core.view.WindowCompat
 import expo.modules.kotlin.Promise
+import expo.modules.kotlin.functions.Coroutine
 import expo.modules.kotlin.functions.Queues
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 import java.io.File
 import java.net.URI
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 class T3NativeControlsModule : Module() {
   private var filePreviewPromise: Promise? = null
@@ -70,12 +73,13 @@ class T3NativeControlsModule : Module() {
       }
     }
 
-    AsyncFunction("saveMediaToLibrary") { uri: String, mimeType: String, name: String ->
+    // Off the shared module queue: copying a long video must not hold up other native calls.
+    AsyncFunction("saveToMediaLibrary").Coroutine { uri: String, mimeType: String, name: String ->
       val context = appContext.reactContext ?: error("The app is not active.")
       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-        saveMediaToCollection(context, Uri.parse(uri), mimeType, name)
+        withContext(Dispatchers.IO) { saveToMediaLibrary(context, Uri.parse(uri), mimeType, name) }
       } else {
-        error("Saving media needs Android 10 or later.")
+        error("Saving to the gallery needs Android 10 or later.")
       }
     }
 
@@ -122,8 +126,9 @@ class T3NativeControlsModule : Module() {
 
 // Android 10+ lets apps add their own media without a storage permission.
 @RequiresApi(Build.VERSION_CODES.Q)
-private fun saveMediaToCollection(context: Context, source: Uri, mimeType: String, name: String) {
+private fun saveToMediaLibrary(context: Context, source: Uri, mimeType: String, name: String) {
   val video = mimeType.startsWith("video/")
+  val kind = if (video) "video" else "image"
   val resolver = context.contentResolver
   val values = ContentValues().apply {
     put(MediaStore.MediaColumns.DISPLAY_NAME, name)
@@ -139,12 +144,13 @@ private fun saveMediaToCollection(context: Context, source: Uri, mimeType: Strin
   } else {
     MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
   }
-  val target = resolver.insert(collection, values)
-    ?: error(if (video) "Could not create the video in Movies." else "Could not create the image in Pictures.")
+  val target =
+    resolver.insert(collection, values)
+      ?: error("Could not create the $kind in the gallery.")
   runCatching {
-    val input = resolver.openInputStream(source) ?: error("The file is no longer available.")
+    val input = resolver.openInputStream(source) ?: error("The $kind is no longer available.")
     input.use { from ->
-      val output = resolver.openOutputStream(target) ?: error("Could not write the file.")
+      val output = resolver.openOutputStream(target) ?: error("Could not write the $kind.")
       output.use { from.copyTo(it) }
     }
     resolver.update(

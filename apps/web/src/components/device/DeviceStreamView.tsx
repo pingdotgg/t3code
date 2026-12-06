@@ -100,7 +100,8 @@ export function DeviceStreamView(props: {
   const model = deviceModel(props.platform, props.deviceName ?? "");
   const isDuo = model?.id === "iphone-duo";
   const gt = useGT();
-  const [presentation, setPresentation] = useState<"phone" | "flat">("phone");
+  // The Duo's fold and stand controls exist only in 3D view, so it still opens there.
+  const [presentation, setPresentation] = useState<"phone" | "flat">(isDuo ? "phone" : "flat");
   const [keyboardAttached, setKeyboardAttached] = useState(false);
   const cancelPhoneInputRef = useRef<(() => void) | null>(null);
   const cancelPhoneInput = () => cancelPhoneInputRef.current?.();
@@ -151,6 +152,8 @@ export function DeviceStreamView(props: {
 
   const retainingFrame =
     status === "connecting" && hasFrame && inputState.connected && screen !== null;
+  // MJPEG draws into an <img> that goes blank while it reconnects, so only a canvas is kept.
+  const retainingCanvasFrame = retainingFrame && !mjpegUrl;
   const showPhone =
     props.allowPhoneView &&
     (status === "streaming" || retainingFrame) &&
@@ -228,13 +231,13 @@ export function DeviceStreamView(props: {
 
   const phoneUnavailableReason =
     isDuo && !screen?.supportsHingeAngle
-      ? gt("iPhone Duo 3D requires Device Hub {version} or newer", { version: "0.11.0" })
+      ? gt`iPhone Duo 3D requires Device Hub ${{ version: "0.11.0" }} or newer`
       : phoneUnavailable
-        ? gt("3D is unavailable on this browser")
+        ? gt`3D is unavailable on this browser`
         : mjpegUrl
-          ? gt("3D requires the H.264 stream")
+          ? gt`3D requires the H.264 stream`
           : props.axOverlay
-            ? gt("Turn off accessibility frames to use 3D")
+            ? gt`Turn off accessibility frames to use 3D`
             : null;
 
   const keyboardSource = deviceKeyboard(props.platform, props.deviceName ?? "");
@@ -325,7 +328,7 @@ export function DeviceStreamView(props: {
         tabIndex={0}
         role="application"
         aria-label={
-          props.platform === "ios" ? gt("iOS Simulator screen") : gt("Android Emulator screen")
+          props.platform === "ios" ? gt`iOS Simulator screen` : gt`Android Emulator screen`
         }
         onKeyDown={(event) => {
           if (event.target !== event.currentTarget) return;
@@ -447,7 +450,7 @@ export function DeviceStreamView(props: {
               size="xs"
               aria-pressed={!!showPhone}
               disabled={!!phoneUnavailableReason}
-              title={phoneUnavailableReason ?? gt("Show 3D phone")}
+              title={phoneUnavailableReason ?? gt`Show 3D phone`}
               onClick={() => setPresentation("phone")}
             >
               3D
@@ -466,12 +469,12 @@ export function DeviceStreamView(props: {
           <div className="pointer-events-none absolute inset-x-0 bottom-0 flex justify-center p-2">
             <span className="rounded-md bg-background/85 px-2 py-1 text-xs text-muted-foreground">
               {inputState.detail
-                ? gt("Input disconnected ({detail}), reconnecting…", { detail: inputState.detail })
-                : gt("Input disconnected, reconnecting…")}
+                ? gt`Input disconnected (${{ detail: inputState.detail }}), reconnecting…`
+                : gt`Input disconnected, reconnecting…`}
             </span>
           </div>
         ) : null}
-        {retainingFrame && showPhone ? (
+        {retainingCanvasFrame ? (
           // Shown only once the device has been silent for two seconds.
           <div className="pointer-events-none absolute inset-x-0 bottom-0 flex justify-center p-2 transition-opacity delay-2000 duration-0 starting:opacity-0">
             <span className="rounded-md bg-background/85 px-2 py-1 text-xs text-muted-foreground">
@@ -479,15 +482,13 @@ export function DeviceStreamView(props: {
             </span>
           </div>
         ) : null}
-        {status !== "streaming" && !(retainingFrame && showPhone) ? (
+        {status !== "streaming" && !retainingCanvasFrame ? (
           <div className="absolute inset-0">
             <DeviceLoadingView
-              name={props.deviceName ?? gt("Device")}
+              name={props.deviceName ?? gt`Device`}
               description={props.deviceDescription ?? ""}
               stage="stream"
-              message={
-                status === "error" ? (detail ?? gt("Stream failed.")) : gt("Connecting video…")
-              }
+              message={status === "error" ? (detail ?? gt`Stream failed.`) : gt`Connecting video…`}
               error={status === "error"}
             >
               {status === "error" ? (

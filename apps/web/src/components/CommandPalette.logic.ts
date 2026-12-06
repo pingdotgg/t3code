@@ -3,6 +3,7 @@ import {
   foldSearchQuery,
   PALETTE_SECONDARY_LIMIT,
   PALETTE_THREAD_LIMIT,
+  projectSearchPathTerm,
   rankSearchGroups,
   scoreSearchTerms,
   scoreThreadSearch,
@@ -10,7 +11,10 @@ import {
   type SearchRange,
   type ThreadSearchSubject,
 } from "@t3tools/shared/paletteSearch";
-import { threadSearchSubject } from "@t3tools/client-runtime/state/thread-search";
+import {
+  filterSearchableThreads,
+  threadSearchSubject,
+} from "@t3tools/client-runtime/state/thread-search";
 import type { CommandPaletteLinkedThreads } from "../commandPaletteBus";
 import type { DraftId } from "../composerDraftStore";
 import {
@@ -32,7 +36,6 @@ import {
   THREAD_JUMP_KEYBINDING_COMMANDS,
 } from "@t3tools/contracts";
 import { filterFilesystemBrowseEntries } from "@t3tools/client-runtime/state/filesystem";
-import { isShownUnderParent } from "@t3tools/client-runtime/state/threads";
 import { type ReactNode } from "react";
 import { msg } from "gt-react";
 import { m, type MessageResolver } from "../i18n/messages";
@@ -40,7 +43,6 @@ import { formatRelativeTimeLabel } from "../timestampFormat";
 import { type Project, type SidebarThreadSummary, type Thread } from "../types";
 
 export const RECENT_THREAD_LIMIT = 12;
-const NO_THREAD_KEYS: ReadonlySet<string> = new Set();
 export const ITEM_ICON_CLASS = "size-4 text-icon-muted";
 export const ADDON_ICON_CLASS = "size-4";
 
@@ -80,8 +82,14 @@ export function browseInputEndPaddingClass(input: {
 
 export type SearchOverlayMode = "command" | "files" | "content";
 
+export interface WorkspaceFolderPickerTarget {
+  readonly thread: ScopedThreadRef;
+  readonly mode: "directory" | "project-directory";
+}
+
 export type CommandPaletteOpenIntent =
   | { readonly kind: "new-thread-in" | "change-theme" }
+  | { readonly kind: "change-workspace-folder"; readonly target: WorkspaceFolderPickerTarget }
   | {
       readonly kind: "add-project";
       /** The draft a project is being picked for; one with user content moves to it. */
@@ -98,7 +106,7 @@ export interface CommandPaletteUiState {
   readonly mode: SearchOverlayMode;
   /** What the current palette session opened to; read once when the palette view mounts. */
   readonly openIntent: CommandPaletteOpenIntent | null;
-  /** Bumped by every intent so an open palette starts over from the new one. */
+  /** Advances when the palette opens or a new intent replaces the current session. */
   readonly session: number;
   readonly parentSearch?: CommandPaletteReturnContext;
   readonly restoredSearch?: CommandPaletteReturnContext;
@@ -114,6 +122,7 @@ export type CommandPaletteUiAction =
     }
   | { readonly _tag: "OpenAddProject"; readonly draftId?: DraftId }
   | { readonly _tag: "OpenNewThreadIn" }
+  | { readonly _tag: "OpenWorkspaceFolder"; readonly target: WorkspaceFolderPickerTarget }
   | { readonly _tag: "OpenChangeTheme" }
   | {
       readonly _tag: "OpenChildSearch";
@@ -136,18 +145,23 @@ export function reduceCommandPaletteUiState(
   switch (action._tag) {
     case "SetOpen":
       return action.open
-        ? { open: true, mode: "command", openIntent: state.openIntent, session }
+        ? {
+            open: true,
+            mode: "command",
+            openIntent: state.openIntent,
+            session: state.open && state.mode === "command" ? session : session + 1,
+          }
         : { open: false, mode: state.mode, openIntent: null, session };
     case "ToggleMode":
       return state.open && state.mode === action.mode
         ? { open: false, mode: state.mode, openIntent: null, session }
-        : { open: true, mode: action.mode, openIntent: null, session };
+        : { open: true, mode: action.mode, openIntent: null, session: session + 1 };
     case "OpenChildSearch":
       return {
         open: true,
         mode: action.mode,
         openIntent: null,
-        session,
+        session: state.open ? session : session + 1,
         parentSearch: action.context,
       };
     case "BackToCommand":
@@ -171,6 +185,8 @@ export function reduceCommandPaletteUiState(
         kind: "add-project",
         ...(action.draftId ? { draftId: action.draftId } : {}),
       });
+    case "OpenWorkspaceFolder":
+      return openWithIntent({ kind: "change-workspace-folder", target: action.target });
     case "OpenNewThreadIn":
       return openWithIntent({ kind: "new-thread-in" });
     case "OpenChangeTheme":
@@ -381,8 +397,9 @@ export function buildCommandPaletteProjectMetadata(
   for (const project of input.projects) {
     const label =
       input.locationByEnvironmentId.get(project.environmentId)?.label ??
-      resolve(msg("Remote", { $context: "machine location" }));
-    searchTerms.push(project.title, project.workspaceRoot, label);
+      resolve(msg({ context: "machine location" })`Remote`);
+    const pathTerm = projectSearchPathTerm(project.workspaceRoot);
+    searchTerms.push(project.title, ...(pathTerm ? [pathTerm] : []), label);
     environmentLabels.add(label);
   }
 
@@ -401,13 +418,14 @@ export function buildProjectActionItems(input: {
 }): CommandPaletteActionItem[] {
   return input.projects.map((project) => {
     const pin = input.pin?.(project) ?? null;
+    const pathTerm = projectSearchPathTerm(project.workspaceRoot);
     return {
       kind: "action",
       value: `${input.valuePrefix}:${project.environmentId}:${project.id}`,
       searchTerms: [
         project.displayName,
         project.title,
-        project.workspaceRoot,
+        ...(pathTerm ? [pathTerm] : []),
         ...(input.searchTerms?.(project) ?? []),
       ],
       title: project.displayName,
@@ -439,7 +457,16 @@ export type BuildThreadActionItemsThread = Pick<
   Partial<
     Pick<
       SidebarThreadSummary,
-      "pullRequests" | "linkedPullRequest" | "branchPullRequest" | "opens" | "latestUserMessageAt"
+      | "pullRequests"
+      | "linkedPullRequest"
+      | "branchPullRequest"
+      | "opens"
+      | "latestUserMessageAt"
+      | "latestUserAuthoredMessageAt"
+      | "delegatedFrom"
+      | "handoff"
+      | "settledOverride"
+      | "pinnedAt"
     >
   > & {
     updatedAt: string;
@@ -449,7 +476,7 @@ export function buildThreadActionItems<TThread extends BuildThreadActionItemsThr
   input: {
     threads: ReadonlyArray<TThread>;
     activeThread?: Pick<Thread, "environmentId" | "id">;
-    projectByKey: ReadonlyMap<string, Pick<Project, "title">>;
+    projectByKey: ReadonlyMap<string, Pick<Project, "title"> & { readonly isScratch?: boolean }>;
     icon: ReactNode;
     renderLeadingContent?: (thread: TThread) => ReactNode;
     renderTrailingContent?: (thread: TThread) => ReactNode;
@@ -457,27 +484,16 @@ export function buildThreadActionItems<TThread extends BuildThreadActionItemsThr
     runThread: (thread: TThread) => Promise<void>;
     /** Makes the environment searchable; pass it only with two or more environments. */
     environmentLabelOf?: (thread: TThread) => string | null;
-    /** Tasks linked environments run for a listed thread; they open from under that thread. */
-    delegatedUnderParent?: ReadonlySet<string>;
   },
   resolve: MessageResolver = m,
 ): CommandPaletteActionItem[] {
-  const delegatedUnderParent = input.delegatedUnderParent ?? NO_THREAD_KEYS;
   // Callers order these: recents by last use, search results by rank.
-  const visibleThreads = input.threads.filter(
-    (thread) =>
-      thread.archivedAt === null &&
-      !isShownUnderParent(
-        { environmentId: thread.environmentId, threadId: thread.id },
-        thread.lineage,
-        delegatedUnderParent,
-      ),
-  );
+  const visibleThreads = filterSearchableThreads(input.threads);
 
   return visibleThreads.map((thread) => {
-    const projectTitle = input.projectByKey.get(
-      `${thread.environmentId}:${thread.projectId}`,
-    )?.title;
+    const project = input.projectByKey.get(`${thread.environmentId}:${thread.projectId}`);
+    const projectTitle = project?.title;
+    const searchableProjectTitle = project?.isScratch ? null : projectTitle;
     const descriptionParts: string[] = [];
 
     if (projectTitle) {
@@ -511,7 +527,7 @@ export function buildThreadActionItems<TThread extends BuildThreadActionItemsThr
             latestUserMessageAt: thread.latestUserMessageAt ?? null,
             opens: thread.opens ?? null,
           },
-          projectTitle,
+          searchableProjectTitle,
           input.environmentLabelOf?.(thread),
         ),
         title: thread.title,
@@ -901,10 +917,7 @@ export function remoteProjectInputPlaceholder(
     return resolve(msg("Enter Git clone URL"));
   }
   return resolve(
-    msg("Enter {source} repository ({hint})", {
-      source: addProjectRemoteSourceLabel(flow.source, resolve),
-      hint: addProjectRemoteSourcePathHint(flow.source, resolve),
-    }),
+    msg`Enter ${{ source: addProjectRemoteSourceLabel(flow.source, resolve) }} repository (${{ hint: addProjectRemoteSourcePathHint(flow.source, resolve) }})`,
   );
 }
 

@@ -29,9 +29,8 @@ export function useFinishEstimateLabel(
   );
   if (display === null) return null;
   return display.overdue
-    ? gt("running late", { $context: "a working agent passed its own expected finish time" })
-    : gt("done ~{time}", {
-        time: formatTime(display.expectedAt, nowMs),
-        $context: "a working agent's expected finish time, e.g. done ~14:40",
-      });
+    ? gt({ context: "a working agent passed its own expected finish time" })`running late`
+    : gt({
+        context: "a working agent's expected finish time, e.g. done ~14:40",
+      })`done ~${{ time: formatTime(display.expectedAt, nowMs) }}`;
 }

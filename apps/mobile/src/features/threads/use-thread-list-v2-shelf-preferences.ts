@@ -29,9 +29,9 @@ export function useThreadListV2ShelfPreferences() {
         ? [
             {
               key: TOGETHER_AUTHOR_SHELF,
-              label: gt("Together", {
-                $context: "thread list section of threads several people wrote in",
-              }),
+              label: gt({
+                context: "thread list section of threads several people wrote in",
+              })`Together`,
             },
           ]
         : []),

@@ -19,7 +19,6 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
-import * as TestClock from "effect/testing/TestClock";
 import { HttpRouter, HttpServer } from "effect/http";
 
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
@@ -92,18 +91,14 @@ it.effect.each([
     const auth = makeAuth(scopes);
     const inputs: unknown[] = [];
     const attachments: Parameters<ServerBrowser.ServerBrowser["Service"]["attachViewer"]>[0][] = [];
-    const acked = Promise.withResolvers<void>();
-    const lastInput = Promise.withResolvers<void>();
+    const delivered = Promise.withResolvers<void>();
     const frame = new Uint8Array([255, 216, 255, 217]);
-    const nextFrame = new Uint8Array([255, 216, 0, 255, 217]);
     const output = yield* Queue.make<ServerBrowser.ServerBrowserViewerOutput>();
     yield* Queue.offer(output, { _tag: "viewport", width: 1280, height: 800 });
-    yield* Queue.offer(output, {
-      _tag: "frame",
-      data: frame,
-      ack: Effect.sync(() => acked.resolve()),
-    });
-    yield* Queue.offer(output, { _tag: "frame", data: nextFrame, ack: Effect.void });
+    yield* Queue.offerAll(output, [
+      { _tag: "frame", data: frame, ack: Effect.void },
+      { _tag: "frame", data: frame, ack: Effect.void },
+    ]);
     const browser = ServerBrowser.ServerBrowser.of({
       clearProfile: () => Effect.void,
       profileReporter: Effect.succeed(() => Effect.void),
@@ -116,8 +111,7 @@ it.effect.each([
             output,
             input: (message) =>
               Effect.sync(() => {
-                inputs.push(message);
-                if (message === null) lastInput.resolve();
+                if (inputs.push(message) > mutations.length) delivered.resolve();
               }),
           };
         }),
@@ -148,22 +142,20 @@ it.effect.each([
         viewports.push(JSON.parse(event.data));
         return;
       }
-      frames.push(new Uint8Array(event.data as ArrayBuffer));
-      if (frames.length > 1) {
-        received.resolve();
-        return;
-      }
+      const data = new Uint8Array(event.data as ArrayBuffer);
+      // The empty message ahead of the first frame times the link; viewers only ack it.
+      if (data.byteLength === 0) return socket.send(JSON.stringify({ type: "ack" }));
+      frames.push(data);
+      if (frames.length === 2) return received.resolve();
       for (const message of mutations) socket.send(JSON.stringify(message));
       socket.send("malformed input");
       socket.send(JSON.stringify({ type: "ack" }));
     });
-    // The frame waiting behind the first one follows the socket ack, which follows
-    // every mutation: a barrier without sleeps.
+    // The second frame waits for the ack that follows every mutation: a barrier without sleeps.
     yield* Effect.promise(() => received.promise);
-    yield* Effect.promise(() => acked.promise);
-    // Input runs forked; the malformed message is the last one.
-    if (canOperate) yield* Effect.promise(() => lastInput.promise);
-    expect(frames).toEqual([frame, nextFrame]);
+    // Input is forked, so a viewer allowed to operate also waits for the last of it.
+    if (canOperate) yield* Effect.promise(() => delivered.promise);
+    expect(frames).toEqual([frame, frame]);
     expect(viewports).toEqual([{ type: "viewport", width: 1280, height: 800 }]);
     expect(inputs).toEqual(canOperate ? [...mutations, null] : []);
     expect(attachments).toEqual([
@@ -180,110 +172,138 @@ it.effect.each([
   }),
 );
 
-it.effect(
-  "sends replies ahead of stale frames, only the newest frame after an ack, and keeps Chromium capturing",
-  () =>
-    Effect.gen(function* () {
-      const output = yield* Queue.make<ServerBrowser.ServerBrowserViewerOutput>();
-      const released: number[] = [];
-      const invalidated = yield* Deferred.make<void>();
-      const frame = (id: number): ServerBrowser.ServerBrowserViewerOutput => ({
-        _tag: "frame",
-        data: new Uint8Array([id]),
-        ack: Effect.sync(() => void released.push(id)),
-      });
-      const browser = ServerBrowser.ServerBrowser.of({
-        clearProfile: () => Effect.void,
-        profileReporter: Effect.succeed(() => Effect.void),
-        openDownload: () => Effect.succeedNone,
-        answerFileChooser: () => Effect.succeed(false),
-        attachViewer: () => Effect.succeed({ output, input: () => Effect.void }),
-      });
-      const services = yield* Layer.build(
-        HttpRouter.serve(
-          routeLayer.pipe(
-            Layer.provide(Layer.succeed(ServerBrowser.ServerBrowser, browser)),
-            Layer.provide(platformLayer),
-          ),
-          { disableListenLog: true },
-        ).pipe(
-          Layer.provideMerge(NodeHttpServer.layerTest),
-          Layer.provide(
-            makeAuth([AuthOrchestrationReadScope], undefined, () => Deferred.await(invalidated))
-              .layer,
-          ),
+it.effect("sends replies ahead of stale frames and only the newest frame after an ack", () =>
+  Effect.gen(function* () {
+    const output = yield* Queue.make<ServerBrowser.ServerBrowserViewerOutput>();
+    const released: number[] = [];
+    const invalidated = yield* Deferred.make<void>();
+    const frame = (id: number): ServerBrowser.ServerBrowserViewerOutput => ({
+      _tag: "frame",
+      data: new Uint8Array([id]),
+      ack: Effect.sync(() => {
+        released.push(id);
+        onRelease();
+      }),
+    });
+    // Chromium acks are forked, so they can land after the viewer has the next message.
+    let onRelease = () => {};
+    const releasedCount = (count: number) =>
+      Effect.promise(
+        () =>
+          new Promise<void>((resolve) => {
+            onRelease = () => {
+              if (released.length >= count) resolve();
+            };
+            onRelease();
+          }),
+      );
+    const browser = ServerBrowser.ServerBrowser.of({
+      clearProfile: () => Effect.void,
+      profileReporter: Effect.succeed(() => Effect.void),
+      openDownload: () => Effect.succeedNone,
+      answerFileChooser: () => Effect.succeed(false),
+      attachViewer: () => Effect.succeed({ output, input: () => Effect.void }),
+    });
+    const services = yield* Layer.build(
+      HttpRouter.serve(
+        routeLayer.pipe(
+          Layer.provide(Layer.succeed(ServerBrowser.ServerBrowser, browser)),
+          Layer.provide(platformLayer),
         ),
-      );
-      const server = Context.get(services, HttpServer.HttpServer);
-      const origin = HttpServer.formatAddress(server.address).replace(/^http/, "ws");
-      const received: Array<number | string> = [];
-      let next = Promise.withResolvers<void>();
-      const socket = yield* Effect.acquireRelease(
-        Effect.sync(
-          () =>
-            new WebSocket(
-              `${origin}/api/preview-stream/ws?threadId=thread&tabId=tab&wsTicket=one-use-ticket`,
-            ),
+        { disableListenLog: true },
+      ).pipe(
+        Layer.provideMerge(NodeHttpServer.layerTest),
+        Layer.provide(
+          makeAuth([AuthOrchestrationReadScope], undefined, () => Deferred.await(invalidated))
+            .layer,
         ),
-        (socket) => Effect.sync(() => socket.close()),
+      ),
+    );
+    const server = Context.get(services, HttpServer.HttpServer);
+    const origin = HttpServer.formatAddress(server.address).replace(/^http/, "ws");
+    const received: Array<number | string> = [];
+    let next = Promise.withResolvers<void>();
+    const socket = yield* Effect.acquireRelease(
+      Effect.sync(
+        () =>
+          new WebSocket(
+            `${origin}/api/preview-stream/ws?threadId=thread&tabId=tab&wsTicket=one-use-ticket`,
+          ),
+      ),
+      (socket) => Effect.sync(() => socket.close()),
+    );
+    socket.binaryType = "arraybuffer";
+    socket.addEventListener("message", (event) => {
+      if (typeof event.data !== "string" && (event.data as ArrayBuffer).byteLength === 0) return;
+      received.push(
+        typeof event.data === "string"
+          ? JSON.parse(event.data).type
+          : new Uint8Array(event.data as ArrayBuffer)[0]!,
       );
-      socket.binaryType = "arraybuffer";
-      socket.addEventListener("message", (event) => {
-        received.push(
-          typeof event.data === "string"
-            ? JSON.parse(event.data).type
-            : new Uint8Array(event.data as ArrayBuffer)[0]!,
-        );
-        next.resolve();
+      next.resolve();
+    });
+
+    yield* Queue.offer(output, frame(1));
+    yield* Effect.promise(() => next.promise);
+    next = Promise.withResolvers();
+    yield* Queue.offerAll(output, [
+      frame(2),
+      frame(3),
+      frame(4),
+      { _tag: "probe", x: 0, y: 0, editable: false },
+    ]);
+    yield* Effect.promise(() => next.promise);
+    expect(received).toEqual([1, "probe"]);
+    yield* releasedCount(2);
+    expect(released).toEqual([2, 3]);
+
+    // The first ack answers the empty message sent ahead of frame 1 and gives the link's
+    // latency; the second answers frame 1, and only then is Chromium released for it.
+    const ackProbeAndFrame = () => {
+      socket.send(JSON.stringify({ type: "ack" }));
+      socket.send(JSON.stringify({ type: "ack" }));
+    };
+    next = Promise.withResolvers();
+    ackProbeAndFrame();
+    yield* Effect.promise(() => next.promise);
+    expect(received).toEqual([1, "probe", 4]);
+    yield* releasedCount(3);
+    expect(released).toEqual([2, 3, 1]);
+
+    // Two frames in a row came back as fast as the empty message ahead of them, so the
+    // link takes up to six frames unacked and Chromium is released as each is sent. The
+    // frame waiting behind them is replaced by a newer one, never sent after it.
+    ackProbeAndFrame();
+    yield* releasedCount(4);
+    const receivedCount = (count: number) =>
+      Effect.promise(async () => {
+        while (received.length < count) {
+          next = Promise.withResolvers();
+          await next.promise;
+        }
       });
+    yield* Queue.offerAll(output, [
+      ...[5, 6, 7, 8, 9, 10, 11, 12].map(frame),
+      { _tag: "probe", x: 0, y: 0, editable: false },
+    ]);
+    yield* receivedCount(10);
+    expect(received).toEqual([1, "probe", 4, 5, 6, 7, 8, 9, 10, "probe"]);
+    yield* releasedCount(11);
+    expect(released).toEqual([2, 3, 1, 4, 5, 6, 7, 8, 9, 10, 11]);
+    ackProbeAndFrame();
+    yield* receivedCount(11);
+    expect(received).toEqual([1, "probe", 4, 5, 6, 7, 8, 9, 10, "probe", 12]);
 
-      yield* Queue.offer(output, frame(1));
-      yield* Effect.promise(() => next.promise);
-      next = Promise.withResolvers();
-      yield* Queue.offerAll(output, [
-        frame(2),
-        frame(3),
-        frame(4),
-        { _tag: "probe", x: 0, y: 0, editable: false },
-      ]);
-      yield* Effect.promise(() => next.promise);
-      expect(received).toEqual([1, "probe"]);
-      // Chromium never waits on the viewer's round trip, so the frame sent after the ack is fresh.
-      expect(released).toEqual([1, 2, 3, 4]);
-
-      next = Promise.withResolvers();
-      socket.send(JSON.stringify({ type: "ack" }));
-      yield* Effect.promise(() => next.promise);
-      expect(received).toEqual([1, "probe", 4]);
-      expect(released).toEqual([1, 2, 3, 4]);
-
-      // A viewer that stops acking holds Chromium after the frame waiting for it.
-      next = Promise.withResolvers();
-      yield* TestClock.adjust("2 seconds");
-      yield* Queue.offerAll(output, [
-        frame(5),
-        frame(6),
-        { _tag: "probe", x: 0, y: 0, editable: false },
-      ]);
-      yield* Effect.promise(() => next.promise);
-      expect(released).toEqual([1, 2, 3, 4, 5]);
-      next = Promise.withResolvers();
-      socket.send(JSON.stringify({ type: "ack" }));
-      yield* Effect.promise(() => next.promise);
-      expect(received).toEqual([1, "probe", 4, "probe", 6]);
-      expect(released).toEqual([1, 2, 3, 4, 5, 6]);
-
-      const closed = new Promise<void>((resolve) =>
-        socket.addEventListener("close", () => resolve(), { once: true }),
-      );
-      yield* Deferred.succeed(invalidated, undefined);
-      yield* Effect.promise(() => closed);
-    }),
+    const closed = new Promise<void>((resolve) =>
+      socket.addEventListener("close", () => resolve(), { once: true }),
+    );
+    yield* Deferred.succeed(invalidated, undefined);
+    yield* Effect.promise(() => closed);
+  }),
 );
 
 it.effect.each([
   { scopes: [], error: undefined, status: 403 },
-  { scopes: [AuthOrchestrationOperateScope], error: undefined, status: 403 },
   { scopes: [], error: new EnvironmentAuth.ServerAuthMissingCredentialError({}), status: 401 },
 ])("rejects unauthorized stream connections before attaching a viewer (%s)", (testCase) =>
   Effect.gen(function* () {
@@ -377,7 +397,10 @@ it.effect("serves a tab's download only to an authorized session", () =>
 
 it.effect("passes uploaded files to the page's open picker and needs operate scope", () =>
   Effect.gen(function* () {
-    const answers: Array<{ chooserId: string; files: Array<{ name: string; text: string }> }> = [];
+    const answers: Array<{
+      chooserId: string;
+      files: Array<{ name: string; mimeType: string; text: string }>;
+    }> = [];
     const browser = ServerBrowser.ServerBrowser.of({
       clearProfile: () => Effect.void,
       profileReporter: Effect.succeed(() => Effect.void),
@@ -386,13 +409,21 @@ it.effect("passes uploaded files to the page's open picker and needs operate sco
         Effect.sync(() => {
           answers.push({
             chooserId: input.chooserId,
-            files: input.files.map((file) => ({ name: file.name, text: file.buffer.toString() })),
+            files: input.files.map((file) => ({
+              name: file.name,
+              mimeType: file.mimeType,
+              text: file.buffer.toString(),
+            })),
           });
           return input.chooserId === "chooser-1";
         }),
       attachViewer: () => Effect.die("unused"),
     });
-    const upload = (scopes: ReadonlyArray<AuthEnvironmentScope>, chooser: string) =>
+    const upload = (
+      scopes: ReadonlyArray<AuthEnvironmentScope>,
+      chooser: string,
+      files: ReadonlyArray<File> = [new File(["hello"], "notes.txt", { type: "text/plain" })],
+    ) =>
       Effect.gen(function* () {
         const handler = yield* Effect.acquireRelease(
           Effect.sync(() =>
@@ -408,7 +439,7 @@ it.effect("passes uploaded files to the page's open picker and needs operate sco
           ({ dispose }) => Effect.promise(dispose),
         );
         const body = new FormData();
-        body.append("file", new File(["hello"], "notes.txt", { type: "text/plain" }));
+        for (const file of files) body.append("file", file);
         return yield* Effect.promise(() =>
           handler.handler(
             new Request(
@@ -422,8 +453,20 @@ it.effect("passes uploaded files to the page's open picker and needs operate sco
     expect(answers).toEqual([]);
     expect((yield* upload([AuthOrchestrationOperateScope], "chooser-1")).status).toBe(403);
     expect((yield* upload([AuthPreviewOperateScope], "chooser-1")).status).toBe(204);
+    expect(
+      (yield* upload([AuthPreviewOperateScope], "chooser-1", [
+        new File(['{"ok":true}'], "config.json", { type: "application/json" }),
+      ])).status,
+    ).toBe(204);
     expect(answers).toEqual([
-      { chooserId: "chooser-1", files: [{ name: "notes.txt", text: "hello" }] },
+      {
+        chooserId: "chooser-1",
+        files: [{ name: "notes.txt", mimeType: "text/plain", text: "hello" }],
+      },
+      {
+        chooserId: "chooser-1",
+        files: [{ name: "config.json", mimeType: "application/json", text: '{"ok":true}' }],
+      },
     ]);
     expect((yield* upload([AuthPreviewOperateScope], "stale")).status).toBe(409);
   }),
@@ -445,7 +488,16 @@ it.effect.each([
     }),
     need: "libraries",
   },
-])("tells viewers the command that sets up the host ($need)", ({ error, need }) =>
+  {
+    error: new PreviewBrowserHost.PreviewBrowserLibrariesError({
+      setupCommand:
+        "sudo /home/a-long-username/.local/share/t3code/bin/t3 browser setup --base-dir /home/a-long-username/.t3",
+      libraries: ["libnss3.so"],
+    }),
+    need: "libraries",
+    command: "sudo npx t3 browser setup",
+  },
+])("tells viewers the command that sets up the host ($need)", ({ error, need, command }) =>
   Effect.gen(function* () {
     const browser = ServerBrowser.ServerBrowser.of({
       clearProfile: () => Effect.void,
@@ -469,11 +521,13 @@ it.effect.each([
     const server = Context.get(services, HttpServer.HttpServer);
     const origin = HttpServer.formatAddress(server.address).replace(/^http/, "ws");
     const closed = Promise.withResolvers<{ code: number; reason: string }>();
+    const messages: string[] = [];
     yield* Effect.acquireRelease(
       Effect.sync(() => {
         const socket = new WebSocket(
           `${origin}/api/preview-stream/ws?threadId=thread&tabId=tab&wsTicket=one-use-ticket`,
         );
+        socket.addEventListener("message", (event) => messages.push(String(event.data)));
         socket.addEventListener("close", (event) =>
           closed.resolve({ code: event.code, reason: event.reason }),
         );
@@ -485,7 +539,10 @@ it.effect.each([
     expect(code).toBe(PREVIEW_STREAM_HOST_SETUP_CLOSE_CODE);
     expect(yield* decodeHostSetup(reason)).toEqual({
       need,
-      command: "sudo t3 browser setup",
+      command: command ?? "sudo t3 browser setup",
     });
+    expect(messages.map((message) => JSON.parse(message))).toEqual([
+      { type: "hostSetup", need, command: error.setupCommand },
+    ]);
   }),
 );

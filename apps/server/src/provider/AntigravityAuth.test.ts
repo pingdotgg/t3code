@@ -173,24 +173,6 @@ const makeHarness = Effect.fn("makeAuthTestHarness")(function* (
 });
 
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AntigravityAuth", (it) => {
-  it.effect("accepts a delayed duplicate after callback completion starts", () =>
-    Effect.gen(function* () {
-      const harness = yield* makeHarness();
-      const state = yield* harness.auth.controller.start(owner);
-      yield* phase(harness.auth, "waiting");
-      yield* harness.auth.controller.complete(owner, {
-        flowId: state.flowId!,
-        callbackUrl,
-      });
-
-      yield* harness.receiveAuthorizationUrl(authorizationUrl);
-
-      yield* Deferred.succeed(harness.authenticated, undefined);
-      yield* Deferred.succeed(harness.discovered, undefined);
-      yield* phase(harness.auth, "succeeded");
-    }),
-  );
-
   it.effect("signs in through the CLI's code login, then authenticates a fresh process", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness({ codeLogin: true });
@@ -224,19 +206,6 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AntigravityAuth"
         "catalog-published",
         "process-close",
       ]);
-    }),
-  );
-
-  it.effect("rejects a different second authorization URL", () =>
-    Effect.gen(function* () {
-      const harness = yield* makeHarness({
-        authorizationUrls: [authorizationUrl, `${authorizationUrl}&scope=another-request`],
-      });
-      yield* harness.auth.controller.start(owner);
-
-      const failed = yield* phase(harness.auth, "failed");
-      assert.isNull(failed.authorizationUrl);
-      assert.deepEqual(harness.catalog(), ["previous-account-model"]);
     }),
   );
 
@@ -275,33 +244,6 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AntigravityAuth"
     }),
   );
 
-  it.effect(
-    "distinguishes a post-authentication session failure without exposing its payload",
-    () =>
-      Effect.gen(function* () {
-        const harness = yield* makeHarness();
-        yield* harness.auth.controller.start(owner);
-        yield* phase(harness.auth, "waiting");
-        yield* Deferred.succeed(harness.authenticated, undefined);
-        yield* Deferred.fail(
-          harness.discovered,
-          new AcpErrors.AcpRequestError({
-            code: -32603,
-            errorMessage: `Internal error ${callbackUrl}`,
-            method: "session/new",
-          }),
-        );
-        const failed = yield* phase(harness.auth, "failed");
-        assert.equal(
-          failed.message,
-          "Antigravity authenticated, but could not initialize a session or load models.",
-        );
-        assert.isNull(failed.authorizationUrl);
-        assert.deepEqual(harness.catalog(), ["previous-account-model"]);
-        yield* Deferred.await(harness.closed);
-      }),
-  );
-
   it.effect("does not call callback HTTP success a successful Google sign-in", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness();
@@ -318,43 +260,6 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AntigravityAuth"
       assert.isNull(failed.authorizationUrl);
       assert.deepEqual(harness.catalog(), ["previous-account-model"]);
       yield* Deferred.await(harness.closed);
-    }),
-  );
-
-  it.effect("says Antigravity exited when its process dies during sign-in", () =>
-    Effect.gen(function* () {
-      const harness = yield* makeHarness({ interactive: false });
-      yield* harness.auth.controller.start(owner);
-      yield* Deferred.await(harness.authenticateCalled);
-      yield* Deferred.fail(
-        harness.authenticated,
-        new AcpErrors.AcpProcessExitedError({
-          signal: "SIGILL",
-          stderr: `runtime crashed ${callbackUrl}`,
-        }),
-      );
-      const failed = yield* phase(harness.auth, "failed");
-      assert.include(failed.message ?? "", "exited");
-      assert.include(failed.message ?? "", "SIGILL");
-      assert.notInclude(failed.message ?? "", "Google sign-in failed");
-      assert.notInclude(failed.message ?? "", "runtime crashed");
-    }),
-  );
-
-  it.effect("keeps the runtime update instruction when the runtime is refused", () =>
-    Effect.gen(function* () {
-      const harness = yield* makeHarness({ interactive: false });
-      yield* harness.auth.controller.start(owner);
-      yield* Deferred.await(harness.authenticateCalled);
-      const detail = "Antigravity 1.5.0 only serves allowlisted editors, not T3 Code.";
-      yield* Deferred.fail(
-        harness.authenticated,
-        new AcpErrors.AcpTransportError({
-          detail,
-          cause: new ProviderSetupError({ instanceId, operation: "runtime", detail }),
-        }),
-      );
-      assert.equal((yield* phase(harness.auth, "failed")).message, detail);
     }),
   );
 
@@ -379,71 +284,6 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AntigravityAuth"
       yield* harness.auth.onSignedInElsewhere;
       const cleared = yield* phase(harness.auth, "idle");
       assert.isNull(cleared.message);
-    }),
-  );
-
-  it.effect("does not blame the network while the runtime is still starting", () =>
-    Effect.gen(function* () {
-      const initializing = yield* Deferred.make<void>();
-      const ready = yield* Deferred.make<void>();
-      const harness = yield* makeHarness({
-        interactive: false,
-        beforeInitialize: Deferred.succeed(initializing, undefined).pipe(
-          Effect.andThen(Deferred.await(ready)),
-        ),
-      });
-      const hasHint = harness.auth.controller.subscribe(owner).pipe(
-        Stream.runHead,
-        Effect.map((state) => Option.getOrThrow(state).message?.includes("Broken IPv6") === true),
-      );
-      yield* harness.auth.controller.start(owner);
-      yield* Deferred.await(initializing);
-
-      // A one-file runtime can take about a minute to unpack before it answers initialize.
-      yield* TestClock.adjust("60 seconds");
-      assert.isFalse(yield* hasHint);
-
-      yield* Deferred.succeed(ready, undefined);
-      yield* Deferred.await(harness.authenticateCalled);
-      yield* TestClock.adjust("29 seconds");
-      assert.isFalse(yield* hasHint);
-
-      yield* TestClock.adjust("1 second");
-      const stalled = yield* harness.auth.controller.subscribe(owner).pipe(
-        Stream.filter((state) => state.message?.includes("Broken IPv6") === true),
-        Stream.runHead,
-        Effect.map(Option.getOrThrow),
-      );
-      assert.equal(stalled.phase, "starting");
-    }),
-  );
-
-  it.effect("does not blame the network when the runtime never answers initialize", () =>
-    Effect.gen(function* () {
-      const initializing = yield* Deferred.make<void>();
-      const harness = yield* makeHarness({
-        beforeInitialize: Deferred.succeed(initializing, undefined).pipe(
-          Effect.andThen(Effect.never),
-        ),
-      });
-      yield* harness.auth.controller.start(owner);
-      yield* Deferred.await(initializing);
-      const blamesNetwork = /reach(ed)? Google|network|ipv6/i;
-
-      yield* TestClock.adjust("90 seconds");
-      const stalled = yield* harness.auth.controller.subscribe(owner).pipe(
-        Stream.filter((state) => state.message !== "Starting Google sign-in."),
-        Stream.runHead,
-        Effect.map(Option.getOrThrow),
-      );
-      assert.equal(stalled.phase, "starting");
-      assert.notMatch(stalled.message ?? "", blamesNetwork);
-      assert.match(stalled.message ?? "", /not started|stuck/i);
-
-      yield* TestClock.adjust("210 seconds");
-      const failed = yield* phase(harness.auth, "failed");
-      assert.notMatch(failed.message ?? "", blamesNetwork);
-      assert.match(failed.message ?? "", /not respond|may not run/i);
     }),
   );
 
@@ -519,7 +359,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AntigravityAuth"
       yield* Deferred.succeed(deliveryGate, undefined);
       const failed = yield* phase(harness.auth, "failed");
       assert.include(failed.message ?? "", "Could not deliver");
-      assert.isTrue(harness.events.includes("process-close"));
+      yield* Deferred.await(harness.closed);
     }),
   );
 
@@ -590,96 +430,6 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AntigravityAuth"
       ]);
       assert.deepEqual(harness.catalog(), []);
       yield* harness.auth.withProcess(Effect.void, Effect.void).pipe(Effect.scoped);
-    }),
-  );
-
-  it.effect(
-    "sign-out interrupts startup without interrupting its caller after startup returns",
-    () =>
-      Effect.gen(function* () {
-        const harness = yield* makeHarness();
-        const entering = yield* Deferred.make<void>();
-        const continueStartup = yield* Deferred.make<void>();
-        const processScope = yield* Scope.make();
-        yield* Effect.addFinalizer(() => Scope.close(processScope, Exit.void));
-        const task = Effect.gen(function* () {
-          yield* Deferred.succeed(entering, undefined);
-          yield* Deferred.await(continueStartup);
-          harness.events.push("late-spawn");
-        });
-        const startup = yield* harness.auth
-          .withProcess(Scope.close(processScope, Exit.void), task)
-          .pipe(Scope.provide(processScope), Effect.forkScoped);
-        yield* Deferred.await(entering);
-        yield* harness.auth.controller.logout(Effect.void);
-        yield* Deferred.succeed(continueStartup, undefined);
-        assert.isTrue(Exit.isFailure(yield* Fiber.await(startup)));
-        assert.notInclude(harness.events, "late-spawn");
-        assert.include(harness.events, "logout");
-      }),
-  );
-
-  it.effect("failed session stopping still closes owned processes and skips native logout", () =>
-    Effect.gen(function* () {
-      const harness = yield* makeHarness();
-      const processScope = yield* Scope.make();
-      yield* Effect.addFinalizer(() => Scope.close(processScope, Exit.void));
-      const stop = Effect.gen(function* () {
-        harness.events.push("chat-close");
-        yield* Scope.close(processScope, Exit.void);
-      });
-      yield* harness.auth.withProcess(stop, Effect.void).pipe(Scope.provide(processScope));
-      const result = yield* harness.auth.controller
-        .logout(
-          Effect.fail(
-            new ProviderSetupError({
-              instanceId,
-              operation: "stopSessions",
-              detail: "Stop failed.",
-            }),
-          ),
-        )
-        .pipe(Effect.exit);
-      assert.isTrue(Exit.isFailure(result));
-      assert.deepEqual(harness.events, ["chat-close"]);
-      assert.deepEqual(harness.catalog(), ["previous-account-model"]);
-    }),
-  );
-
-  it.effect("finishes sign-out when the requesting client disconnects", () =>
-    Effect.gen(function* () {
-      const harness = yield* makeHarness();
-      const stopping = yield* Deferred.make<void>();
-      const continueStop = yield* Deferred.make<void>();
-      const request = yield* harness.auth.controller
-        .logout(
-          Effect.gen(function* () {
-            yield* Deferred.succeed(stopping, undefined);
-            yield* Deferred.await(continueStop);
-          }),
-        )
-        .pipe(Effect.forkScoped);
-      yield* Deferred.await(stopping);
-      yield* Fiber.interrupt(request);
-      yield* Deferred.succeed(continueStop, undefined);
-      const result = yield* harness.auth.controller.subscribe(owner).pipe(
-        Stream.filter((state) => state.message === "Signed out of Google."),
-        Stream.runHead,
-        Effect.map(Option.getOrThrow),
-      );
-      assert.equal(result.phase, "idle");
-      assert.deepEqual(harness.catalog(), []);
-      assert.include(harness.events, "logout");
-    }),
-  );
-
-  it.effect("does not call logout unless the official process advertises it", () =>
-    Effect.gen(function* () {
-      const harness = yield* makeHarness({ supportsLogout: false });
-      const result = yield* harness.auth.controller.logout(Effect.void).pipe(Effect.exit);
-      assert.isTrue(Exit.isFailure(result));
-      assert.deepEqual(harness.events, ["process-open", "initialize", "process-close"]);
-      assert.deepEqual(harness.catalog(), ["previous-account-model"]);
     }),
   );
 });

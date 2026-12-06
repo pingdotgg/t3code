@@ -13,21 +13,33 @@ async function loadCliMain(): Promise<typeof import("./binMain.ts")> {
   const require = NodeModule.createRequire(import.meta.url);
   // require() resolves links in the executable path, such as a Windows junction.
   const cliUrl = NodeURL.pathToFileURL(require.resolve(process.execPath)).href;
-  const hook = NodeModule.registerHooks({
+  // The CLI's chunks are assets that appear to sit beside the executable. The hooks stay
+  // registered because the CLI imports most of its chunks lazily.
+  const assets = new Map([[cliUrl, "binMain.mjs"]]);
+  for (const key of NodeSea.getAssetKeys()) {
+    if (key !== "binMain.mjs") assets.set(new URL(key, cliUrl).href, key);
+  }
+  NodeModule.registerHooks({
+    resolve(specifier, context, next) {
+      const { parentURL } = context;
+      const url =
+        parentURL !== undefined && assets.has(parentURL) && specifier.startsWith("./")
+          ? new URL(specifier, parentURL).href
+          : undefined;
+      if (url === undefined || !assets.has(url)) return next(specifier, context);
+      return { url, format: "module", shortCircuit: true };
+    },
     load(url, context, next) {
-      if (url !== cliUrl) return next(url, context);
+      const asset = assets.get(url);
+      if (asset === undefined) return next(url, context);
       return {
         format: "module",
-        source: new Uint8Array(NodeSea.getRawAsset("binMain.mjs")),
+        source: new Uint8Array(NodeSea.getRawAsset(asset)),
         shortCircuit: true,
       };
     },
   });
-  try {
-    return require(process.execPath) as typeof import("./binMain.ts");
-  } finally {
-    hook.deregister();
-  }
+  return require(process.execPath) as typeof import("./binMain.ts");
 }
 
 function ignoreOutputError(): void {}
@@ -54,9 +66,9 @@ if (
   if (launcher !== undefined && launcherOptions !== undefined) {
     await launcher.runServiceLauncherCli(launcherOptions);
   } else if (process.argv[2] === "__process-launcher") {
-    // Single executables host the launcher here; other builds start process-launcher.mjs directly.
-    const { runProcessLauncher } = await import("./process/processLauncherWorker.ts");
-    runProcessLauncher();
+    // Single executables host the launcher here; other builds run it with `node -e`.
+    const { run } = await import("@effect/platform-node-shared/NodeChildProcessProxy");
+    run();
   } else {
     const { runCliCommand } = await loadCliMain();
     await runCliCommand();

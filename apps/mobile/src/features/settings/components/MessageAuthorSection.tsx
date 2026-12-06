@@ -44,14 +44,14 @@ function MessageAuthorFields(props: { readonly name: string; readonly others: st
 
   return (
     <>
-      <SettingsSection title={gt("Messages")}>
+      <SettingsSection title={gt`Messages`}>
         <View className="gap-3 p-4">
           <View className="gap-1.5">
             <Text className="text-sm font-medium text-foreground">
               <T>Your name</T>
             </Text>
             <AppTextInput
-              accessibilityLabel={gt("Your name")}
+              accessibilityLabel={gt`Your name`}
               autoCorrect={false}
               className={INPUT_CLASS_NAME}
               onBlur={saveName}
@@ -68,7 +68,7 @@ function MessageAuthorFields(props: { readonly name: string; readonly others: st
               <T>Others on the team</T>
             </Text>
             <AppTextInput
-              accessibilityLabel={gt("Others on the team")}
+              accessibilityLabel={gt`Others on the team`}
               autoCorrect={false}
               className={INPUT_CLASS_NAME}
               onBlur={saveOthers}

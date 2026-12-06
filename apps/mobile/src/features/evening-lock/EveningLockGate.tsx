@@ -30,11 +30,8 @@ export function EveningLockGate(props: { readonly children: ReactNode }) {
     <View className="flex-1 items-center justify-center bg-screen">
       <EmptyState
         variant="plain"
-        title={gt("Off for the evening")}
-        detail={gt("{product} is locked on weekday evenings. It opens again at {time}.", {
-          product: "T3 Code",
-          time: EVENING_LOCK_UNTIL_LABEL,
-        })}
+        title={gt`Off for the evening`}
+        detail={gt`${{ product: "T3 Code" }} is locked on weekday evenings. It opens again at ${{ time: EVENING_LOCK_UNTIL_LABEL }}.`}
       />
     </View>
   );

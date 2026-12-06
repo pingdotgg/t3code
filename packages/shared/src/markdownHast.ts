@@ -41,13 +41,62 @@ function soleImageDescendant(node: MarkdownImageHastNode): MarkdownImageHastNode
   const only = children[0];
   if (only?.type !== "element") return undefined;
   if (only.tagName === "img") return only;
-  return only.tagName === "a" || only.tagName === "strong" || only.tagName === "em"
+  return only.tagName === "a" ||
+    only.tagName === "strong" ||
+    only.tagName === "em" ||
+    only.tagName === "picture"
     ? soleImageDescendant(only)
     : undefined;
 }
 
+const BLOCK_ELEMENTS = new Set([
+  ...STANDALONE_IMAGE_BLOCKS,
+  "address",
+  "article",
+  "aside",
+  "dd",
+  "details",
+  "dl",
+  "dt",
+  "figcaption",
+  "footer",
+  "h1",
+  "h2",
+  "h3",
+  "h4",
+  "h5",
+  "h6",
+  "header",
+  "hr",
+  "main",
+  "nav",
+  "ol",
+  "pre",
+  "section",
+  "summary",
+  "table",
+  "ul",
+]);
+
+const isBlockOrEdge = (node: MarkdownImageHastNode | undefined) =>
+  !node || (node.type === "element" && BLOCK_ELEMENTS.has(node.tagName ?? ""));
+
+// A raw-HTML image block between other blocks sits directly under the root, with no paragraph of
+// its own; it is standalone when nothing inline shares its line.
+function markRootImageBlocks(root: MarkdownImageHastNode) {
+  const children = meaningfulHastChildren(root).filter((child) => child.type !== "comment");
+  children.forEach((child, index) => {
+    if (isBlockOrEdge(child)) return;
+    const image = soleImageDescendant({ children: [child] });
+    if (image && isBlockOrEdge(children[index - 1]) && isBlockOrEdge(children[index + 1])) {
+      image.properties = { ...image.properties, dataStandalone: true };
+    }
+  });
+}
+
 function markStandaloneImages(node: MarkdownImageHastNode) {
-  if (node.type === "root" || (node.tagName && STANDALONE_IMAGE_BLOCKS.has(node.tagName))) {
+  if (node.type === "root") markRootImageBlocks(node);
+  else if (node.tagName && STANDALONE_IMAGE_BLOCKS.has(node.tagName)) {
     const image = soleImageDescendant(node);
     if (image) image.properties = { ...image.properties, dataStandalone: true };
   }
@@ -56,10 +105,12 @@ function markStandaloneImages(node: MarkdownImageHastNode) {
   });
 }
 
-const COLOR_SCHEME_MEDIA = /^\(\s*prefers-color-scheme\s*:\s*(dark|light)\s*\)$/i;
+const COLOR_SCHEME_MEDIA =
+  /^[\t\n\f\r ]*\(\s*prefers-color-scheme\s*:\s*(dark|light)\s*\)[\t\n\f\r ]*$/i;
+const FIRST_SRCSET_URL = /^[\t\n\f\r ]*([^\t\n\f\r ]+)/;
 
-function normalizeHttpScheme(url: string): string {
-  return url.replace(/^https?:/i, (scheme) => scheme.toLowerCase());
+function normalizeUrlScheme(url: string): string {
+  return url.replace(/^(?:https?|file):/i, (scheme) => scheme.toLowerCase());
 }
 
 /**
@@ -76,9 +127,11 @@ function moveColorSchemeSourcesToImage(picture: MarkdownImageHastNode) {
     const scheme = typeof media === "string" ? COLOR_SCHEME_MEDIA.exec(media)?.[1] : undefined;
     const srcSet = source.properties?.srcSet;
     const candidate = Array.isArray(srcSet) ? srcSet[0] : srcSet;
-    // A candidate's URL runs to the first space (a descriptor such as `2x` may follow).
+    // HTML srcset splits URLs on ASCII whitespace only, so U+00A0 in filenames stays intact.
     const url =
-      typeof candidate === "string" ? candidate.trim().split(/\s/, 1)[0]?.replace(/,+$/, "") : "";
+      typeof candidate === "string"
+        ? (FIRST_SRCSET_URL.exec(candidate)?.[1]?.replace(/,+$/, "") ?? "")
+        : "";
     const key = scheme?.toLowerCase() === "dark" ? "dataDarkSrc" : "dataLightSrc";
     // As in a browser, the first source that matches a scheme is the one shown.
     if (scheme && url && image.properties?.[key] === undefined) {
@@ -106,7 +159,7 @@ export function rehypePreserveImageSourceMeta() {
         };
         for (const key of ["src", "dataDarkSrc", "dataLightSrc"]) {
           const value = node.properties[key];
-          if (typeof value === "string") node.properties[key] = normalizeHttpScheme(value);
+          if (typeof value === "string") node.properties[key] = normalizeUrlScheme(value);
         }
       }
       node.children?.forEach(visit);
@@ -118,8 +171,16 @@ export function rehypePreserveImageSourceMeta() {
 }
 
 const IMAGE_SRC_PROTOCOLS = [...(defaultSchema.protocols?.src ?? []), "file", "t3-context"];
+const NORMALIZED_HREF_SCHEMES = new Set([...(defaultSchema.protocols?.href ?? []), "file"]);
 
-// The sanitizer compares schemes case-sensitively, so lowercase accepted file link schemes first.
+// The sanitizer compares schemes case-sensitively, so lowercase accepted link schemes first.
+function normalizeHrefScheme(href: string): string {
+  return href.replace(/^([a-z][a-z0-9+.-]*):/i, (match, scheme: string) => {
+    const lower = scheme.toLowerCase();
+    return NORMALIZED_HREF_SCHEMES.has(lower) ? `${lower}:` : match;
+  });
+}
+
 function normalizeLocalFileHref(href: string): string {
   if (/^sandbox:/i.test(href)) {
     return parseMarkdownSandboxFileLink(href) ? href.replace(/^sandbox:/i, "sandbox:") : "";
@@ -138,7 +199,7 @@ export function rehypeNormalizeLocalFileLinks() {
     const visit = (node: MarkdownImageHastNode) => {
       const href = node.properties?.href;
       if (node.type === "element" && node.tagName === "a" && typeof href === "string") {
-        const normalized = normalizeLocalFileHref(normalizeHttpScheme(href));
+        const normalized = normalizeLocalFileHref(normalizeHrefScheme(href));
         if (normalized !== href) node.properties = { ...node.properties, href: normalized };
       }
       node.children?.forEach(visit);

@@ -52,10 +52,10 @@ export function HiddenThreadTagsSection(props: {
       case "empty":
         return;
       case "invalid":
-        setProblem(gt("A tag is one line of up to 64 characters."));
+        setProblem(gt`A tag is one line of up to 64 characters.`);
         return;
       case "duplicate":
-        setProblem(gt("{tag} is already in the list.", { tag: checked.tag }));
+        setProblem(gt`${{ tag: checked.tag }} is already in the list.`);
         return;
       case "valid":
         setProblem(null);
@@ -70,14 +70,12 @@ export function HiddenThreadTagsSection(props: {
 
   return (
     <SettingsSection
-      title={gt("Tag filter")}
-      footer={gt(
-        "Threads with these tags do not appear in thread lists. Agents add tags when they start background threads.",
-      )}
+      title={gt`Tag filter`}
+      footer={gt`Threads with these tags do not appear in thread lists. Agents add tags when they start background threads.`}
     >
       <SettingsSwitchRow
         icon="eye.slash"
-        label={gt("Hide tagged threads")}
+        label={gt`Hide tagged threads`}
         value={uniformMobileSetting(props.targets, "hideTaggedThreads")}
         disabled={props.disabled}
         onValueChange={(hide) => change({ type: "hide", hide })}
@@ -91,15 +89,13 @@ export function HiddenThreadTagsSection(props: {
               label={tag}
               {...(owners.length < tagTargets.length
                 ? {
-                    description: gt("Only on {environments}", {
-                      environments: owners.map((owner) => owner.label).join(", "),
-                    }),
+                    description: gt`Only on ${{ environments: owners.map((owner) => owner.label).join(", ") }}`,
                   }
                 : {})}
               accessory={
                 <IconButton
                   icon="xmark.circle.fill"
-                  accessibilityLabel={gt("Remove tag {tag}", { tag })}
+                  accessibilityLabel={gt`Remove tag ${{ tag }}`}
                   disabled={props.disabled}
                   onPress={() => change({ type: "remove", tag })}
                 />
@@ -111,13 +107,13 @@ export function HiddenThreadTagsSection(props: {
       <View className="gap-2 border-t border-border-subtle px-4 py-3">
         <View className="flex-row items-center gap-2">
           <AppTextInput
-            accessibilityLabel={gt("Tag to hide")}
+            accessibilityLabel={gt`Tag to hide`}
             value={draft}
             onChangeText={(text) => {
               setDraft(text);
               setProblem(null);
             }}
-            placeholder={gt("Add a tag, such as {example}", { example: "studio" })}
+            placeholder={gt`Add a tag, such as ${{ example: "studio" }}`}
             editable={!props.disabled}
             autoCapitalize="none"
             autoCorrect={false}
@@ -127,8 +123,8 @@ export function HiddenThreadTagsSection(props: {
             className="min-h-10 flex-1 rounded-xl px-3 py-2 text-base text-foreground"
           />
           <Button
-            label={gt("Add", { $context: "add a tag" })}
-            accessibilityLabel={gt("Add tag")}
+            label={gt({ context: "add a tag" })`Add`}
+            accessibilityLabel={gt`Add tag`}
             icon="plus"
             size="compact"
             disabled={props.disabled || draft.trim() === ""}
