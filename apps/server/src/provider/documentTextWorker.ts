@@ -2012,6 +2012,9 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
             yield* table(part);
             continue;
           }
+          // Impress saves a slide number field in a slide shape as the placeholder "<number>".
+          for (const field of all(part, "page-number"))
+            if (field.children.join("") === "<number>") field.children = [String(index)];
           const notes = children(part).find((child) => child.name === "notes");
           yield* paragraphs({
             ...part,
@@ -2165,6 +2168,12 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
         }
         const name = NodePath.posix.resolve(`/${presentationDir}`, target).slice(1);
         const slidePart = readText(name);
+        // LibreOffice saves a slide number field with the same placeholder as in ODP.
+        for (const field of all(slidePart, "fld"))
+          if (field.attrs.type === "slidenum")
+            for (const run of children(field))
+              if (run.name === "t" && run.children.join("") === "<number>")
+                run.children = [String(index)];
         yield* paragraphs(slidePart);
         endIfCut(slidePart);
         const slideRels = partRels(name);
