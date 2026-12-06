@@ -44,8 +44,6 @@ export function AndroidHomeFabLayout(props: ComponentProps<typeof SharedAndroidH
     ? floatingTabsMetrics(enabledTabs.length + 1, scale, fabSize, barWidth).height
     : fabSize;
   const workspace = useWorkspaceTabControls();
-  const bottomClearance = insets.bottom + FLOATING_TABS.bottom + FLOATING_TABS.edge + size;
-  const context = floatingTabsEnabled && workspace ? { ...workspace, bottomClearance } : workspace;
   const scrollState = useRef({ anchor: 0, expanded: true });
   const onScroll = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
     const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent;
@@ -64,6 +62,11 @@ export function AndroidHomeFabLayout(props: ComponentProps<typeof SharedAndroidH
     state.hasConnections &&
     layoutWidth !== null;
   const fabPosition = androidHomeFabPosition(insets.bottom, props.sidebar);
+  const bottomClearance = floatingTabsEnabled
+    ? insets.bottom + FLOATING_TABS.bottom + FLOATING_TABS.edge + size
+    : Math.max(workspace?.bottomClearance ?? 0, fabPosition.bottom + size + 16);
+  const context =
+    (floatingTabsEnabled || showFab) && workspace ? { ...workspace, bottomClearance } : workspace;
   // Floating navigation already reports its row, FAB included, through bottomClearance.
   const fabTop = showFab && !floatingTabsEnabled ? fabPosition.bottom + size : undefined;
 

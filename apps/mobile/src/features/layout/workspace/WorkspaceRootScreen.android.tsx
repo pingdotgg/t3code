@@ -1,4 +1,5 @@
 import { useGT } from "gt-react-native";
+import { AndroidHomeFabLayout } from "../../home/AndroidHomeFab";
 import { useAndroidFloatingTabs } from "../../settings/appearance/AppearancePreferencesProvider";
 import { WorkspaceNoTabs } from "./WorkspaceNoTabs";
 import { useEnabledNavigationTabs } from "./navigation-tabs";
@@ -59,9 +60,7 @@ function WorkspaceRoot() {
         ? controls.bottomClearance
         : floatingTabsEnabled
           ? insets.bottom + FLOATING_TABS.bottom + FLOATING_TABS.edge + fabSize
-          : paneTab === "threads"
-            ? fabClearance + 16
-            : 16;
+          : fabClearance + 16;
       return {
         context: { ...controls, bottomClearance },
         insets: layout.usesSplitView
@@ -147,7 +146,12 @@ function WorkspaceRoot() {
               renderTab={(tab) => (
                 <WorkspaceTabsContext value={panes[tab].context}>
                   <SafeAreaInsetsContext value={panes[tab].insets}>
-                    {renderPane(tab)}
+                    <AndroidHomeFabLayout
+                      disabled={layout.usesSplitView}
+                      onStartNewTask={startNewTask}
+                    >
+                      {renderPane(tab)}
+                    </AndroidHomeFabLayout>
                   </SafeAreaInsetsContext>
                 </WorkspaceTabsContext>
               )}
