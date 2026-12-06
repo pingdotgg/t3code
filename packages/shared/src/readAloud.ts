@@ -456,14 +456,10 @@ export function readAloudPosition(
   );
   if (!block) return null;
   // A rendered formula or a named symbol is no text a renderer can search, so cues leave it out.
+  const hidden = [...speech.formulas, ...speech.named];
   const shownAt = (index: number) => {
     const source = speech.sources[index] ?? ADDED;
-    return (
-      source !== ADDED &&
-      ![...speech.formulas, ...speech.named].some(
-        (range) => source >= range.start && source < range.end,
-      )
-    );
+    return source !== ADDED && !hidden.some((range) => source >= range.start && source < range.end);
   };
   const shown = (start: number, end: number) => {
     let result = "";
