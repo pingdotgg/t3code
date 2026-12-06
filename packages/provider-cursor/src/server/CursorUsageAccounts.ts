@@ -1,6 +1,6 @@
 import type { ProviderInstanceId } from "@t3tools/contracts";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
-import type { ProviderUsageScan, UsageRecord } from "@t3tools/provider-core/server/usage";
+import type { ProviderUsageScan } from "@t3tools/provider-core/server/usage";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Clock from "effect/Clock";
@@ -31,6 +31,7 @@ import {
 import * as CursorAccountReader from "./CursorAccountReader.ts";
 import { readStoredCursorApiKey } from "./credentialStore.ts";
 import {
+  type CursorRemoteCoverage,
   makeCursorLocalSdkUsageReader,
   resolveCursorLocalSdkProjectsDir,
 } from "./localSdkUsage.ts";
@@ -317,8 +318,8 @@ const make = Effect.gen(function* () {
         credentialKeys.set(apiKey, yield* credentialKeyFor(apiKey));
       }
       let remoteSources: ReadonlyArray<ProviderUsageScan> = [];
-      // Watermarks come from the remote records actually returned, so a dropped source never hides local runs.
-      const remoteRecordsByCredential = new Map<string, ReadonlyArray<UsageRecord>>();
+      // Coverage comes from the remote records actually returned, so a dropped source never hides local runs.
+      const remoteByCredential = new Map<string, CursorRemoteCoverage>();
       if (uniqueApiKeys.length > 0) {
         const sources: ReadonlyArray<ProviderUsageScan | null> = yield* Effect.forEach(
           uniqueApiKeys,
@@ -337,28 +338,37 @@ const make = Effect.gen(function* () {
         // must follow up on.
         const rank = (source: ProviderUsageScan) =>
           source.status === "ok" ? 2 : source.refreshing ? 1 : 0;
-        const byAccount = new Map<string, ProviderUsageScan>();
-        for (const source of sources) {
-          if (source === null) continue;
+        const byAccount = new Map<
+          string,
+          { readonly source: ProviderUsageScan; readonly credentialKey: string }
+        >();
+        sources.forEach((source, index) => {
+          if (source === null) return;
           const kept = byAccount.get(source.dir);
-          if (kept === undefined || rank(source) > rank(kept)) {
-            byAccount.set(source.dir, source);
+          if (kept === undefined || rank(source) > rank(kept.source)) {
+            byAccount.set(source.dir, {
+              source,
+              credentialKey: credentialKeys.get(uniqueApiKeys[index]!)!,
+            });
           }
-        }
-        remoteSources = [...byAccount.values()];
+        });
+        remoteSources = [...byAccount.values()].map(({ source }) => source);
         uniqueApiKeys.forEach((apiKey, index) => {
           const source = sources[index];
           if (source === null || source === undefined) return;
           const kept = byAccount.get(source.dir);
-          if (kept?.files == null) return;
-          remoteRecordsByCredential.set(
-            credentialKeys.get(apiKey)!,
-            kept.files.flatMap((file) => file.records),
-          );
+          const cache = kept === undefined ? undefined : caches.get(kept.credentialKey);
+          if (kept?.source.files == null || cache === undefined) return;
+          // A refresh that failed partway leaves older history unfetched; only its range is covered.
+          remoteByCredential.set(credentialKeys.get(apiKey)!, {
+            account: source.dir,
+            coveredSinceMs: cache.sinceMs,
+            records: kept.source.files.flatMap((file) => file.records),
+          });
         });
       }
 
-      // Scope remote records to the instances sharing each projects dir.
+      // Scope remote coverage to the instances sharing each projects dir.
       const keysByProjectsDir = new Map<string, Set<string>>();
       for (const { projectsDir, apiKey } of resolvedInstances) {
         let keys = keysByProjectsDir.get(projectsDir);
@@ -373,9 +383,10 @@ const make = Effect.gen(function* () {
       }
       const targets = [...keysByProjectsDir].map(([projectsDir, keys]) => ({
         projectsDir,
-        remoteRecords: [...keys].flatMap(
-          (credentialKey) => remoteRecordsByCredential.get(credentialKey) ?? [],
-        ),
+        remote: [...keys].flatMap((credentialKey) => {
+          const coverage = remoteByCredential.get(credentialKey);
+          return coverage === undefined ? [] : [coverage];
+        }),
       }));
       const localSources = yield* localSdkUsage.scan({
         targets,
