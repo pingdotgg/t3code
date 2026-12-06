@@ -67,7 +67,12 @@ function createShortcutModifierStore(ignoreEditable: boolean) {
     window.addEventListener("keyup", onKeyboardEvent, true);
     window.addEventListener("paste", onResetEvent, true);
     window.addEventListener("blur", onResetEvent);
+    // Electron drops the modifier keyup after the main process swallows the quit shortcut.
+    const stopQuitShortcut = window.desktopBridge?.onQuitShortcut((hint) => {
+      if (hint.state === "up") onResetEvent();
+    });
     return () => {
+      stopQuitShortcut?.();
       window.removeEventListener("focusin", onFocus);
       window.removeEventListener("keydown", onKeyboardEvent, true);
       window.removeEventListener("keyup", onKeyboardEvent, true);
