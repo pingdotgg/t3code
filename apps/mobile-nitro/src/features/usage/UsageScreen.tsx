@@ -650,7 +650,12 @@ function TotalsSection(props: { readonly merged: MergedUsage; readonly isPast24H
       detail:
         merged.costUsd > 0
           ? m(
-              msg`${{ ratio: (merged.costQuality.cacheSavingsUsd / merged.costUsd).toFixed(1) }}x the raw cost`,
+              msg`${{
+                ratio: new Intl.NumberFormat(locale, {
+                  minimumFractionDigits: 1,
+                  maximumFractionDigits: 1,
+                }).format(merged.costQuality.cacheSavingsUsd / merged.costUsd),
+              }}x the raw cost`,
             )
           : m(
               msg({

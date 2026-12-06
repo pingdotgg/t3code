@@ -22818,5 +22818,17 @@
   "8c117b4e86e97e74": "Panel derecho: pestaña anterior",
   "f18fde431c3ec93c": "Panel derecho: pestaña siguiente",
   "e58f8a1923ae96e3": "Panel derecho: ir a la última pestaña",
-  "be5d33cb5c9b7c49": ["Panel derecho: ir a la pestaña ", ["n"]]
+  "be5d33cb5c9b7c49": ["Panel derecho: ir a la pestaña ", ["n"]],
+  "34bb5bc6948a02bf": [
+    "No se pudo cargar la actividad de la ",
+    [
+      "term",
+      "select",
+      {
+        "cr": "solicitud de cambios",
+        "mr": "merge request",
+        "other": "pull request"
+      }
+    ]
+  ]
 }

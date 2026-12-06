@@ -22671,5 +22671,17 @@
   "8c117b4e86e97e74": "Högerpanel: föregående flik",
   "f18fde431c3ec93c": "Högerpanel: nästa flik",
   "e58f8a1923ae96e3": "Högerpanel: hoppa till sista fliken",
-  "be5d33cb5c9b7c49": ["Högerpanel: hoppa till flik ", ["n"]]
+  "be5d33cb5c9b7c49": ["Högerpanel: hoppa till flik ", ["n"]],
+  "34bb5bc6948a02bf": [
+    "Kunde inte läsa in aktivitet för ",
+    [
+      "term",
+      "select",
+      {
+        "cr": "ändringsbegäran",
+        "mr": "merge requesten",
+        "other": "pull requesten"
+      }
+    ]
+  ]
 }

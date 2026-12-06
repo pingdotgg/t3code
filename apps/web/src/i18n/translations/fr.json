@@ -22929,5 +22929,17 @@
   "8c117b4e86e97e74": "Panneau de droite : onglet précédent",
   "f18fde431c3ec93c": "Panneau de droite : onglet suivant",
   "e58f8a1923ae96e3": "Panneau de droite : aller au dernier onglet",
-  "be5d33cb5c9b7c49": ["Panneau de droite : aller à l’onglet ", ["n"]]
+  "be5d33cb5c9b7c49": ["Panneau de droite : aller à l’onglet ", ["n"]],
+  "34bb5bc6948a02bf": [
+    "Impossible de charger l’activité de la ",
+    [
+      "term",
+      "select",
+      {
+        "cr": "demande de modification",
+        "mr": "merge request",
+        "other": "pull request"
+      }
+    ]
+  ]
 }
