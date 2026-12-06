@@ -13583,5 +13583,12 @@
         "other": ["Tentative de vérification des serveurs MCP ", ["count"], " fois"]
       }
     ]
-  ]
+  ],
+  "5963543c7c6a2c47": "Retour haptique",
+  "b5db608b982cf547": "Haptique pendant la diffusion",
+  "83b0225b2d79b155": "Vibrer pendant la réception des réponses.",
+  "d10ff70f121a7296": "haptique",
+  "b81bb062c27f461b": "haptique pendant la diffusion",
+  "a1c25237e923958d": "vibration",
+  "0a118e17be80ac33": "vibrer"
 }

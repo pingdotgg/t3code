@@ -14589,5 +14589,12 @@
         "other": ["Próbowano sprawdzić serwery MCP ", ["count"], " razy"]
       }
     ]
-  ]
+  ],
+  "5963543c7c6a2c47": "Haptyka",
+  "b5db608b982cf547": "Haptyka podczas strumieniowania",
+  "83b0225b2d79b155": "Wibruj podczas strumieniowania odpowiedzi.",
+  "d10ff70f121a7296": "haptyka",
+  "b81bb062c27f461b": "haptyka podczas strumieniowania",
+  "a1c25237e923958d": "wibracje",
+  "0a118e17be80ac33": "wibrować"
 }

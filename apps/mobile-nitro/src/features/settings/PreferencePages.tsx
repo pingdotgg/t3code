@@ -217,6 +217,14 @@ export function ChatScreen() {
       <Note>
         {m(msg("Long-press on send, which uses the other option once, is not available yet."))}
       </Note>
+      <GroupedSection title={m(msg({ context: "settings section for haptic feedback" })`Feedback`)}>
+        <ToggleRow
+          title={m(msg("Streaming haptics"))}
+          description={m(msg("Vibrate while replies stream in."))}
+          value={preferences.streamingHapticsEnabled}
+          onChange={(streamingHapticsEnabled) => void savePreferences({ streamingHapticsEnabled })}
+        />
+      </GroupedSection>
     </SettingsPage>
   );
 }
