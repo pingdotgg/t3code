@@ -464,6 +464,7 @@ it.effect.each([
   { canList: true, failure: "transient" },
   { canList: true, failure: "timeout" },
   { canList: true, failure: "first read times out" },
+  { canList: false, failure: "first read times out" },
   { canList: "denied", failure: "transient" },
   { canList: "closed", failure: false },
 ] as const)(
@@ -489,7 +490,7 @@ it.effect.each([
       h.exit(0);
       yield* h.phase("verifying");
       yield* Deferred.succeed(h.verify, undefined);
-      if (canList === true || canList === "closed") {
+      if (canList === true || canList === "closed" || failure === "first read times out") {
         yield* h.phase("succeeded");
         assert.deepEqual(h.changed, [true]);
       } else {
