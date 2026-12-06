@@ -133,3 +133,61 @@ describe("composer menu arrows", () => {
     },
   );
 });
+
+it("one ArrowUp recalls the typed prompt behind earlier pages of agent-started turns", async () => {
+  class FakeElement {
+    readonly ownerDocument = { activeElement: this as unknown };
+  }
+  vi.stubGlobal("HTMLElement", FakeElement);
+  try {
+    const { input } = setup("", true);
+    // The two newest earlier pages hold only agent-started turns; the typed prompt is behind them.
+    const pages = ["agent-page-1", "agent-page-2", "typed-page"];
+    let loaded = 0;
+    const load = vi.fn(async () => {
+      loaded += 1;
+    });
+    let markSettled!: () => void;
+    const settled = new Promise<void>((resolve) => {
+      markSettled = resolve;
+    });
+    let pending: (typeof input.pendingPromptHistoryRef)["current"] = null;
+    const onKey = composerCommandKeyHandler({
+      ...input,
+      canRecallPromptHistory: () => true,
+      pendingPromptHistoryRef: {
+        get current() {
+          return pending;
+        },
+        set current(value) {
+          pending = value;
+          if (value === null) markSettled();
+        },
+      },
+      readPromptHistory: () => ({
+        entries:
+          loaded >= pages.length
+            ? [
+                {
+                  id: "typed",
+                  prompt: "Typed prompt to recall",
+                  mentions: { threadContexts: [], environmentContexts: [] },
+                },
+              ]
+            : [],
+        earlier: loaded < pages.length ? { cursor: pages[loaded]!, load } : null,
+      }),
+    });
+
+    const handled = onKey("ArrowUp", {
+      ...keyEvent("ArrowUp", false),
+      target: new FakeElement(),
+    } as unknown as KeyboardEvent);
+    await settled;
+
+    expect(handled).toBe(true);
+    expect(input.setComposerDraftPrompt).toHaveBeenCalledWith("draft", "Typed prompt to recall");
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
