@@ -219,6 +219,8 @@ function layerPool(
           ensureMain: Effect.die("unexpected window ensure"),
           revealOrCreateMain: Effect.die("unexpected window reveal"),
           activate: Effect.die("unexpected window activate"),
+          hostAgentTabs: Effect.die("unexpected agent tab window"),
+          agentTabsIdle: Effect.void,
           createMainIfBackendReady: Effect.die("unexpected window create"),
           showConnectingSplash: Effect.void,
           handleBackendReady: () => options.onReady ?? Effect.void,

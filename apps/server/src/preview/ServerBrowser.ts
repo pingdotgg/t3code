@@ -1317,6 +1317,7 @@ const make = Effect.gen(function* () {
             // A reloaded desktop mounts a thread's tabs again only once an event for it arrives,
             // and a renderer still reloading misses events, so repeat it until the wait ends.
             if (!(yield* desktopChannel.isAttached(key))) {
+              yield* desktopChannel.want(key);
               yield* manager
                 .announce({ threadId: ThreadId.make(key.threadId), tabId: key.tabId })
                 .pipe(Effect.ignore, Effect.repeat(Schedule.spaced("1 second")), Effect.forkScoped);

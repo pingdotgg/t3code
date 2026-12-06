@@ -77,6 +77,7 @@ import * as ElectronTheme from "../electron/ElectronTheme.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import * as MacPermissions from "../permissions/MacPermissions.ts";
 import * as LoopbackTunnel from "../preview/LoopbackTunnel.ts";
+import * as DesktopBrowserHost from "../preview/DesktopBrowserHost.ts";
 import * as PreviewManager from "../preview/Manager.ts";
 import * as AppleSpeech from "../speech/AppleSpeech.ts";
 
@@ -204,6 +205,10 @@ const runStubbedDesktop = (stub: StubbedDesktop) =>
         Effect.provideService(DesktopRendererHistory.DesktopRendererHistory, {
           shutdown: stub.flushRendererHistory ?? Effect.void,
         } as DesktopRendererHistory.DesktopRendererHistory["Service"]),
+        Effect.provideService(DesktopBrowserHost.DesktopBrowserHost, {
+          wanted: Stream.never,
+          hostedTabs: Stream.never,
+        } as unknown as DesktopBrowserHost.DesktopBrowserHost["Service"]),
       );
     return yield* runApp.pipe(
       Effect.provide(

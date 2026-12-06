@@ -60,6 +60,8 @@ export class DesktopBrowserChannel extends Context.Service<
       key: DesktopTabKey,
       size: { readonly width: number; readonly height: number } | null,
     ) => Effect.Effect<void>;
+    /** Asks the desktop to draw a tab it has not attached; a desktop with no window opens one. */
+    readonly want: (key: DesktopTabKey) => Effect.Effect<void>;
     /** Never fails. A failed write means a broken channel; the next backend starts with no turns. */
     readonly turn: (threadId: string, active: boolean) => Effect.Effect<void>;
   }
@@ -93,6 +95,9 @@ const make = Effect.gen(function* () {
         return Effect.die("No desktop app is attached to this server.");
       }),
       turn: Effect.fn("DesktopBrowserChannel.turn")(function () {
+        return Effect.void;
+      }),
+      want: Effect.fn("DesktopBrowserChannel.want")(function () {
         return Effect.void;
       }),
       pointer: Effect.fn("DesktopBrowserChannel.pointer")(function () {
@@ -287,6 +292,9 @@ const make = Effect.gen(function* () {
     endpoint,
     turn: Effect.fn("DesktopBrowserChannel.turn")(function (threadId, active) {
       return command({ type: "turn", threadId, active });
+    }),
+    want: Effect.fn("DesktopBrowserChannel.want")(function (key) {
+      return command({ type: "wanted", threadId: key.threadId, tabId: key.tabId });
     }),
     pointer: Effect.fn("DesktopBrowserChannel.pointer")(function (key, pointer) {
       return command({ type: "pointer", ...key, ...pointer });

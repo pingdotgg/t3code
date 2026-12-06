@@ -138,6 +138,10 @@ export class DesktopWindow extends Context.Service<
     readonly ensureMain: Effect.Effect<Electron.BrowserWindow, DesktopWindowError>;
     readonly revealOrCreateMain: Effect.Effect<Electron.BrowserWindow, DesktopWindowError>;
     readonly activate: Effect.Effect<void, DesktopWindowError>;
+    /** Opens the main window without showing it when none is open, so agent tabs keep the user's profile. */
+    readonly hostAgentTabs: Effect.Effect<void, DesktopWindowError>;
+    /** Closes the main window if it was opened for agent tabs and never shown. */
+    readonly agentTabsIdle: Effect.Effect<void>;
     readonly createMainIfBackendReady: Effect.Effect<void, DesktopWindowError>;
     readonly showConnectingSplash: Effect.Effect<void>;
     readonly handleBackendReady: (httpBaseUrl: URL) => Effect.Effect<void, DesktopWindowError>;
@@ -426,6 +430,8 @@ export const make = Effect.gen(function* () {
   const revealMain = Effect.fn("desktop.window.revealMain")((window: Electron.BrowserWindow) =>
     Effect.suspend(() => pendingMainReveals.get(window) ?? electronWindow.reveal(window)),
   );
+  /** The main window opened only to host agent tabs; cleared once the user brings it up. */
+  let agentTabsWindow: Electron.BrowserWindow | null = null;
   let flushMainWindowBounds: Effect.Effect<void> = Effect.void;
   let remoteRequestHeaderOwner: Electron.BrowserWindow | null = null;
   // A thread pop-out is an empty window the main renderer draws into, so it shares that page's
@@ -468,10 +474,9 @@ export const make = Effect.gen(function* () {
     yield* previewManager.reapplyZoom();
   });
 
-  const createWindow = Effect.fn("desktop.window.createWindow")(function* (): Effect.fn.Return<
-    Option.Option<Electron.BrowserWindow>,
-    DesktopWindowError
-  > {
+  const createWindow = Effect.fn("desktop.window.createWindow")(function* (
+    options: { readonly background?: boolean } = {},
+  ): Effect.fn.Return<Option.Option<Electron.BrowserWindow>, DesktopWindowError> {
     if (yield* Ref.get(desktopState.quitting)) return Option.none();
     yield* previewManager.getBrowserSession();
     const applicationUrl = getDesktopUrl(environment.isDevelopment);
@@ -1142,8 +1147,10 @@ export const make = Effect.gen(function* () {
     }
     let rendererReady = false;
     let firstRevealComplete = false;
+    let revealWanted = !options.background;
     const revealWhenReady = Effect.gen(function* () {
       if (
+        !revealWanted ||
         !rendererReady ||
         firstRevealComplete ||
         window.isDestroyed() ||
@@ -1157,7 +1164,14 @@ export const make = Effect.gen(function* () {
       yield* electronWindow.reveal(window);
       yield* dismissConnectingSplash;
     });
-    pendingMainReveals.set(window, revealWhenReady);
+    pendingMainReveals.set(
+      window,
+      Effect.suspend(() => {
+        revealWanted = true;
+        if (agentTabsWindow === window) agentTabsWindow = null;
+        return revealWhenReady;
+      }),
+    );
     bindFirstRevealTrigger(revealSubscribers, () => {
       rendererReady = true;
       void runPromise(revealWhenReady);
@@ -1185,6 +1199,7 @@ export const make = Effect.gen(function* () {
 
     window.on("closed", () => {
       closeThreadPopouts();
+      if (agentTabsWindow === window) agentTabsWindow = null;
       if (!backendHasStarted) mainClosedDuringStartup = true;
       clearDevelopmentLoadRetry();
       clearBoundsPersist();
@@ -1215,6 +1230,22 @@ export const make = Effect.gen(function* () {
     }
     return yield* createMain;
   }).pipe(mainWindowMutex.withPermits(1), Effect.withSpan("desktop.window.ensureMain"));
+
+  const hostAgentTabs = Effect.gen(function* () {
+    if (yield* Ref.get(desktopState.quitting)) return;
+    if (!(yield* Ref.get(backendReadyRef))) return;
+    if (Option.isSome(yield* electronWindow.main)) return;
+    const window = yield* createWindow({ background: true });
+    if (Option.isNone(window)) return;
+    agentTabsWindow = window.value;
+    yield* logWindowInfo("main window opened hidden for agent browser tabs");
+  }).pipe(mainWindowMutex.withPermits(1), Effect.withSpan("desktop.window.hostAgentTabs"));
+
+  const agentTabsIdle = Effect.sync(() => {
+    const window = agentTabsWindow;
+    agentTabsWindow = null;
+    if (window !== null && !window.isDestroyed()) window.close();
+  }).pipe(Effect.withSpan("desktop.window.agentTabsIdle"));
 
   const requireWindow = (window: Option.Option<Electron.BrowserWindow>) =>
     Option.match(window, {
@@ -1366,6 +1397,8 @@ export const make = Effect.gen(function* () {
       }
       yield* createMainIfBackendReady;
     }).pipe(Effect.withSpan("desktop.window.activate")),
+    hostAgentTabs,
+    agentTabsIdle,
     createMainIfBackendReady,
     showConnectingSplash,
     handleBackendReady: Effect.fn("desktop.window.handleBackendReady")(function* (httpBaseUrl) {

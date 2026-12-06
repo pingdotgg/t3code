@@ -44,6 +44,7 @@ import * as DesktopUpdates from "../updates/DesktopUpdates.ts";
 import * as DesktopSnapShot from "../snapShot/DesktopSnapShot.ts";
 import * as DesktopWslBackend from "../wsl/DesktopWslBackend.ts";
 import * as DesktopRendererHistory from "../telemetry/DesktopRendererHistory.ts";
+import * as DesktopBrowserHost from "../preview/DesktopBrowserHost.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { msg } from "gt-i18n";
 import { m } from "../i18n/messages.ts";
@@ -51,6 +52,7 @@ import { m } from "../i18n/messages.ts";
 const DEFAULT_DESKTOP_BACKEND_PORT = 3773;
 const MAX_TCP_PORT = 65_535;
 const DESKTOP_BACKEND_PORT_PROBE_HOSTS = ["127.0.0.1", "0.0.0.0", "::"] as const;
+const AGENT_TABS_IDLE_GRACE = "30 seconds";
 
 const LinuxDesktopSessionConfig = Config.all({
   current: Config.String("XDG_CURRENT_DESKTOP").pipe(Config.option),
@@ -309,6 +311,29 @@ const startLocalBackend = Effect.gen(function* () {
   return true;
 }).pipe(Effect.withSpan("desktop.startLocalBackend"));
 
+/** Agent tabs need a window's renderer to draw them with the user's browser profile. */
+const hostAgentBrowserTabs = Effect.gen(function* () {
+  const browserHost = yield* DesktopBrowserHost.DesktopBrowserHost;
+  const desktopWindow = yield* DesktopWindow.DesktopWindow;
+  yield* browserHost.wanted.pipe(
+    Stream.runForEach(() =>
+      desktopWindow.hostAgentTabs.pipe(
+        Effect.catch((error) =>
+          logStartupError("could not open a window for agent tabs", { error }),
+        ),
+      ),
+    ),
+    Effect.forkScoped,
+  );
+  // A webview swapped or reloaded detaches for a moment; only a lasting zero ends the window.
+  yield* browserHost.hostedTabs.pipe(
+    Stream.debounce(AGENT_TABS_IDLE_GRACE),
+    Stream.filter((count) => count === 0),
+    Stream.runForEach(() => desktopWindow.agentTabsIdle),
+    Effect.forkScoped,
+  );
+});
+
 const bootstrap = Effect.fn("desktop.bootstrap")(function* (backendStarted: boolean) {
   const state = yield* DesktopState.DesktopState;
   const environment = yield* DesktopEnvironment.DesktopEnvironment;
@@ -354,6 +379,7 @@ const bootstrap = Effect.fn("desktop.bootstrap")(function* (backendStarted: bool
     return;
   }
 
+  yield* hostAgentBrowserTabs;
   const primaryBackend = yield* (yield* DesktopBackendPool.DesktopBackendPool).primary;
   const config = yield* primaryBackend.currentConfig;
   if (

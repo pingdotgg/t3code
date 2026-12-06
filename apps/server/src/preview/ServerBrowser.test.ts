@@ -447,6 +447,7 @@ const shownDesktopTabs = new (class extends Set<string> {
   }
 })();
 const releasedDesktopTabs: Array<string> = [];
+const wantedDesktopTabs: Array<string> = [];
 const desktopViewerSizes: Array<string | null> = [];
 const desktopViewerSizeOffers = new NodeEvents.EventEmitter();
 const desktopLoadFailures = new Map<string, PreviewAutomationLoadError>();
@@ -555,6 +556,7 @@ const dependencies = Layer.mergeAll(
         }),
       ),
     pointer: () => Effect.void,
+    want: (key) => Effect.sync(() => wantedDesktopTabs.push(key.tabId)),
     viewerSize: (_key, size) =>
       Effect.sync(() => {
         desktopViewerSizes.push(size && `${size.width}x${size.height}`);
@@ -645,6 +647,7 @@ beforeEach(() => {
   desktopDetachReady = Promise.withResolvers<void>();
   desktopReleased = Promise.withResolvers<void>();
   releasedDesktopTabs.length = 0;
+  wantedDesktopTabs.length = 0;
   desktopViewerSizes.length = 0;
   desktopConnections.length = 0;
 });
@@ -849,6 +852,8 @@ it.effect("a tab the desktop does not draw is marked headless, so the desktop st
 
       expect(headlessOf(tabId)).toBe(true);
       expect(headlessOf(desktopTab.tabId)).toBeUndefined();
+      // Only the tab the desktop had not drawn asks it for a window.
+      expect(wantedDesktopTabs).toEqual([tabId]);
     }),
   ).pipe(Effect.provide(layer)),
 );

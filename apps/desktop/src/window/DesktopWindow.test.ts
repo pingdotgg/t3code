@@ -144,6 +144,7 @@ function makeFakeBrowserWindow() {
 
   return {
     window: window as unknown as Electron.BrowserWindow,
+    close: window.close,
     getBounds: window.getBounds,
     getNormalBounds: window.getNormalBounds,
     isDestroyed: window.isDestroyed,
@@ -672,6 +673,66 @@ describe("DesktopWindow", () => {
         assert.equal(yield* Ref.get(createCount), 0);
         assert.isTrue(Option.isNone(yield* Ref.get(mainWindow)));
         assert.equal(fake.send.mock.calls.length, 0);
+      }).pipe(Effect.provide(layerTest({ window: fake.window, createCount, mainWindow })));
+    }),
+  );
+
+  it.effect("a window opened for agent tabs stays hidden until the app is activated", () =>
+    Effect.gen(function* () {
+      const fake = makeFakeBrowserWindow();
+      const revealed: Electron.BrowserWindow[] = [];
+      const createCount = yield* Ref.make(0);
+      const mainWindow = yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none());
+      yield* Effect.gen(function* () {
+        const windows = yield* DesktopWindow.DesktopWindow;
+        yield* windows.handleBackendReady(new URL("http://127.0.0.1:3773"));
+        fake.windowListeners.get("ready-to-show")?.();
+        fake.windowListeners.get("closed")?.();
+        yield* Effect.yieldNow;
+        revealed.length = 0;
+
+        yield* windows.hostAgentTabs;
+        yield* windows.hostAgentTabs;
+        fake.windowListeners.get("ready-to-show")?.();
+        yield* Effect.yieldNow;
+        assert.equal(yield* Ref.get(createCount), 2);
+        assert.deepEqual(revealed, []);
+
+        yield* windows.activate;
+        assert.deepEqual(revealed, [fake.window]);
+        yield* windows.agentTabsIdle;
+        assert.equal(fake.close.mock.calls.length, 0);
+      }).pipe(
+        Effect.provide(
+          layerTest({
+            window: fake.window,
+            createCount,
+            mainWindow,
+            onReveal: (window) => revealed.push(window),
+          }),
+        ),
+      );
+    }),
+  );
+
+  it.effect("a hidden window opened for agent tabs closes once they are done", () =>
+    Effect.gen(function* () {
+      const fake = makeFakeBrowserWindow();
+      const createCount = yield* Ref.make(0);
+      const mainWindow = yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none());
+      yield* Effect.gen(function* () {
+        const windows = yield* DesktopWindow.DesktopWindow;
+        yield* windows.handleBackendReady(new URL("http://127.0.0.1:3773"));
+        fake.windowListeners.get("ready-to-show")?.();
+        yield* windows.agentTabsIdle;
+        assert.equal(fake.close.mock.calls.length, 0);
+        fake.windowListeners.get("closed")?.();
+        yield* Effect.yieldNow;
+
+        yield* windows.hostAgentTabs;
+        fake.windowListeners.get("ready-to-show")?.();
+        yield* windows.agentTabsIdle;
+        assert.equal(fake.close.mock.calls.length, 1);
       }).pipe(Effect.provide(layerTest({ window: fake.window, createCount, mainWindow })));
     }),
   );
