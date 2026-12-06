@@ -265,7 +265,9 @@ export function monitorUpdateRunIds(
 
 /**
  * The same task's completed runs before `run`, latest first: where its report is when `run`
- * completed without saying anything. Ends at another task's run or at any other outcome.
+ * completed without saying anything. Ends at another task's run or at any other outcome. A
+ * Monitor update that woke a follow-up for its task is that task's own turn, so it can hold the
+ * report; other completed updates only acknowledged theirs.
  */
 export function delegatedTaskReportRuns(
   projection: {
@@ -282,7 +284,9 @@ export function delegatedTaskReportRuns(
         candidate.id !== run.id &&
         candidate.startedAt !== null &&
         candidate.status !== "rolled_back" &&
-        !monitorRuns.has(candidate.id) &&
+        (!monitorRuns.has(candidate.id) ||
+          (candidate.delegatedTaskId !== undefined &&
+            candidate.delegatedTaskId === run.delegatedTaskId)) &&
         runRanAfter(run, candidate),
     )
     .toSorted((a, b) => (runRanAfter(a, b) ? -1 : 1));

@@ -11,7 +11,10 @@ import {
   type OrchestrationV2Subagent,
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts";
-import { subagentHoldsCompletion } from "@t3tools/provider-core/server/subagentProjection";
+import {
+  monitorUpdateRunIds,
+  subagentHoldsCompletion,
+} from "@t3tools/provider-core/server/subagentProjection";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as DateTime from "effect/DateTime";
 import { latestRootProviderFailure, runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
@@ -368,13 +371,24 @@ export function delegatedTaskAwaitsWork(
   );
 }
 
-/** A follow-up task's latest run, passing over queued work it no longer waits on, as the original task does. */
+/**
+ * A follow-up task's latest run, passing over queued work it no longer waits on, as the original
+ * task does: held runs, and queued Monitor updates, which can wait on a usage limit without a hold.
+ */
 export function delegatedTaskResultRun(
   runs: ReadonlyArray<OrchestrationV2Run>,
+  messages: ReadonlyArray<Pick<OrchestrationV2ConversationMessage, "runId" | "notification">>,
 ): OrchestrationV2Run | undefined {
   const taskRuns = runs.toSorted((a, b) => b.ordinal - a.ordinal);
+  const queuedUpdates = monitorUpdateRunIds(
+    messages,
+    taskRuns.filter((run) => run.status === "queued"),
+  );
   const awaited = taskRuns.filter(
-    (run) => !cancelledBeforeStart(run) && !(run.status === "queued" && run.queueHeld === true),
+    (run) =>
+      !cancelledBeforeStart(run) &&
+      !(run.status === "queued" && run.queueHeld === true) &&
+      !queuedUpdates.has(run.id),
   );
   // Executing work reports the task's state; a reordered queue can finish a newer run before an older one.
   const executing = awaited.find((run) =>

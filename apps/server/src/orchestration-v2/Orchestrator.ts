@@ -951,23 +951,26 @@ function threadCreateInitialMessage(
   };
 }
 
-// Provider wakes can start follow-up work; monitor updates only report progress.
-// Dispatch takes the parent's lock for follow-ups because intake writes the parent.
-function mayStartSubagentFollowup(
+// Provider wakes can start follow-up work. A monitor update only reports progress: it never starts
+// a follow-up, but its turn belongs to the open one whose monitor it reports, so that follow-up
+// waits for it and carries its report. Dispatch takes the parent's lock for either, because intake
+// reads and writes the parent's tasks.
+function subagentFollowupIntake(
   command: Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>,
-): boolean {
+): "starts" | "continues" | "none" {
   if (command.scheduledTaskId !== undefined || command.restartContinuationOfRunId !== undefined)
-    return false;
-  if (isCompactionCommandMessage({ role: "user", ...command })) return false;
+    return "none";
+  if (isCompactionCommandMessage({ role: "user", ...command })) return "none";
   if (command.notification !== undefined)
-    return (
-      command.notification.source.kind !== "monitor" || command.notification.outcome !== "updated"
-    );
-  return (
-    command.createdBy === "user" ||
+    return command.notification.source.kind !== "monitor" ||
+      command.notification.outcome !== "updated"
+      ? "starts"
+      : "continues";
+  return command.createdBy === "user" ||
     command.creationSource === "mcp" ||
     command.usageLimitContinuationOfRunId !== undefined
-  );
+    ? "starts"
+    : "none";
 }
 
 /** Waiting runs only drain post-terminal output; their agent turn is over and still needs a wake. */
@@ -10973,7 +10976,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     command: Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
   ) {
-    if (!mayStartSubagentFollowup(command)) return;
+    const intake = subagentFollowupIntake(command);
+    if (intake === "none") return;
     const pending = yield* Ref.get(events);
     const message = pending
       .flatMap((event) =>
@@ -11065,7 +11069,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
     }
     // A wake continues the follow-up whose run started the held work, else the latest, while it
-    // is open, as it continues the original task.
+    // is open, as it continues the original task. A Monitor update continues only the follow-up
+    // awaiting a Monitor, never one that awaits other work or none.
+    const monitorUpdate = intake === "continues";
     const latestFollowupId =
       command.notification === undefined
         ? undefined
@@ -11076,7 +11082,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             const workRunIds = new Set(
               records.providerThreads.flatMap((thread) =>
                 (thread.pendingBackgroundTasks ?? []).flatMap((task) =>
-                  task.runId !== undefined && backgroundWorkHoldsCompletion([task])
+                  task.runId !== undefined &&
+                  (!monitorUpdate || task.kind === "monitor") &&
+                  backgroundWorkHoldsCompletion([task])
                     ? [task.runId]
                     : [],
                 ),
@@ -11085,8 +11093,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             const followups = records.runs
               .filter((row) => row.id !== run.id && row.delegatedTaskId !== undefined)
               .toSorted((a, b) => b.ordinal - a.ordinal);
-            return (followups.find((row) => workRunIds.has(row.id)) ?? followups[0])
-              ?.delegatedTaskId;
+            return (
+              followups.find((row) => workRunIds.has(row.id)) ??
+              (monitorUpdate ? undefined : followups[0])
+            )?.delegatedTaskId;
           });
     const parent = yield* projectionStore
       .getThreadRecords(parentThreadId, ["runs", "subagents"], {
@@ -11127,6 +11137,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
       return;
     }
+    if (monitorUpdate) return;
     const owner = followUpOwnerRun(parent.runs);
     if (owner === null || owner.rootNodeId === null) return;
     const ownerRecords = yield* projectionStore
@@ -16692,7 +16703,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ? options.task.id === forkedFrom.nodeId
             ? options.resultRun
             : undefined
-          : delegatedTaskResultRun(taskRuns);
+          : delegatedTaskResultRun(taskRuns, childControls.messages);
       if (childRun === undefined) return;
       let outcome = runOutcome(childRun);
       let terminalStatus = delegatedTaskTerminalStatus(outcome);
@@ -18499,7 +18510,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     if (message?.type === "message.dispatch")
       return yield* messageIntake.withLock(
         message.threadId,
-        mayStartSubagentFollowup(message)
+        subagentFollowupIntake(message) !== "none"
           ? withSubagentParentLock(message.threadId, dispatch)
           : dispatch,
       );
@@ -18990,7 +19001,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       );
       if (taskId !== undefined) {
         const runs = delegatedTaskRuns(child, taskId);
-        const run = delegatedTaskResultRun(runs);
+        const run = delegatedTaskResultRun(runs, child.messages);
         if (
           run === undefined ||
           delegatedTaskTerminalStatus(run.status) === null ||

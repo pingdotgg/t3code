@@ -13,6 +13,7 @@ import {
   MessageId,
   type ModelSelection,
   NodeId,
+  type OrchestrationV2PendingBackgroundTask,
   type OrchestrationV2Run,
   ProjectId,
   ProviderDriverKind,
@@ -4056,6 +4057,292 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
           assert.equal(followup?.status, "completed");
           assert.equal(followup?.result, "FINAL CHECK-OK");
         }),
+    );
+
+    // A delegated child waits on a Monitor, and each Monitor update wakes it for a turn.
+    const startMonitorFollowup = (name: string) =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const eventSink = yield* EventSink.EventSinkV2;
+        const now = yield* DateTime.now;
+        const parentThreadId = ThreadId.make(`thread:${name}-parent`);
+        const projectId = ProjectId.make(`project:${name}`);
+        const parentRunId = RunId.make(`run:${name}-parent`);
+        const rootNodeId = NodeId.make(`node:${name}-parent`);
+        yield* seedParentWithTerminalTask({
+          threadId: parentThreadId,
+          projectId,
+          runId: parentRunId,
+          rootNodeId,
+          taskId: NodeId.make(`node:${name}-seed`),
+          deliveryState: "acknowledged",
+          now,
+        });
+        const child = yield* seedRestartCancelledChild({
+          parentThreadId,
+          projectId,
+          parentRunId,
+          rootNodeId,
+          name: `${name}-child`,
+          completionWake: "always",
+          continuationPending: false,
+          runStatus: "completed",
+          now,
+        });
+        yield* orchestrator.recoverDelegatedTasks;
+        const childProviderThread = {
+          ...(yield* orchestrator.getThreadProjection(parentThreadId)).providerThreads[0]!,
+          id: ProviderThreadId.make(`provider-thread:${name}-child`),
+          appThreadId: child.childThreadId,
+        };
+        const dispatchBase = (label: string) => ({
+          type: "message.dispatch" as const,
+          createdBy: "agent" as const,
+          commandId: CommandId.make(`command:${name}-${label}`),
+          threadId: child.childThreadId,
+          messageId: MessageId.make(`message:${name}-${label}`),
+          attachments: [],
+          dispatchMode: { type: "queue_after_active" as const },
+        });
+        const runOf = (label: string) =>
+          Effect.map(orchestrator.getThreadProjection(child.childThreadId), (projection) =>
+            projection.runs.find(
+              (run) => run.userMessageId === MessageId.make(`message:${name}-${label}`),
+            )!,
+          );
+        return {
+          parentThreadId,
+          /** The parent's follow-up message, which starts a task. */
+          send: (label: string) =>
+            Effect.andThen(
+              orchestrator.dispatch({
+                ...dispatchBase(label),
+                creationSource: "mcp",
+                senderThreadId: parentThreadId,
+                text: "Wait on the rolls, then apply.",
+              }),
+              runOf(label),
+            ),
+          /** The Monitor's wake, which only reports progress. */
+          update: (label: string) =>
+            Effect.andThen(
+              orchestrator.dispatch({
+                ...dispatchBase(label),
+                creationSource: "server",
+                text: "Monitor updated",
+                notification: {
+                  source: { kind: "monitor" as const },
+                  outcome: "updated" as const,
+                  summary: "Monitor reported new output",
+                },
+              }),
+              runOf(label),
+            ),
+          task: (taskId: NodeId) =>
+            Effect.map(orchestrator.getThreadProjection(parentThreadId), (projection) =>
+              projection.subagents.find((task) => task.id === taskId),
+            ),
+          write: (label: string, events: Parameters<typeof eventSink.write>[0]["events"]) =>
+            Effect.andThen(
+              eventSink.write({ commandId: reconcileCommandId(`${name}-${label}`), events }),
+              orchestrator.recoverDelegatedTasks,
+            ),
+          assistant: (label: string, run: OrchestrationV2Run, text: string) => ({
+            id: EventId.make(`event:${name}-${label}`),
+            type: "message.updated" as const,
+            threadId: child.childThreadId,
+            runId: run.id,
+            occurredAt: now,
+            payload: {
+              id: MessageId.make(`message:${name}-${label}-text`),
+              threadId: child.childThreadId,
+              runId: run.id,
+              nodeId: null,
+              role: "assistant" as const,
+              text,
+              attachments: [],
+              streaming: false,
+              createdBy: "agent" as const,
+              creationSource: "server" as const,
+              createdAt: now,
+              updatedAt: now,
+            },
+          }),
+          running: (label: string, run: OrchestrationV2Run) => ({
+            id: EventId.make(`event:${name}-${label}`),
+            type: "run.updated" as const,
+            threadId: child.childThreadId,
+            runId: run.id,
+            occurredAt: now,
+            payload: { ...run, status: "running" as const, startedAt: now },
+          }),
+          completed: (label: string, run: OrchestrationV2Run) => ({
+            id: EventId.make(`event:${name}-${label}`),
+            type: "run.updated" as const,
+            threadId: child.childThreadId,
+            runId: run.id,
+            occurredAt: now,
+            payload: { ...run, status: "completed" as const, startedAt: now, completedAt: now },
+          }),
+          /** The child's whole background work; a task keeps the run it first appeared under. */
+          roster: (
+            label: string,
+            runId: OrchestrationV2Run["id"] | undefined,
+            tasks: ReadonlyArray<OrchestrationV2PendingBackgroundTask>,
+          ) => ({
+            id: EventId.make(`event:${name}-${label}`),
+            type: "provider-thread.updated" as const,
+            threadId: child.childThreadId,
+            ...(runId === undefined ? {} : { runId }),
+            driver,
+            providerInstanceId: modelSelection.instanceId,
+            occurredAt: now,
+            payload: { ...childProviderThread, pendingBackgroundTasks: [...tasks] },
+          }),
+        };
+      });
+    const awaitedMonitor = {
+      taskId: "rolls",
+      kind: "monitor" as const,
+      awaited: true as const,
+    };
+
+    // The child waits on a Monitor and a Monitor update starts a turn that outlives the Monitor.
+    // That turn is the wait's last word, so the parent is owed its report, once.
+    it.effect("reports the turn a monitor update was still running when the monitor ended", () =>
+      Effect.gen(function* () {
+        const f = yield* startMonitorFollowup("followup-monitor");
+        // The follow-up awaits a Monitor, replies with an interim note and ends its turn.
+        const followupRun = yield* f.send("send");
+        const followupTaskId = followupRun.delegatedTaskId!;
+        yield* f.write("interim", [
+          f.roster("monitor-open", followupRun.id, [awaitedMonitor]),
+          f.assistant("interim", followupRun, "INTERIM"),
+          f.completed("interim-ended", followupRun),
+        ]);
+
+        // A Monitor update starts a turn, which keeps running after the child stops the Monitor.
+        const updateRun = yield* f.update("update");
+        yield* f.write("update-running", [
+          f.running("update-running", updateRun),
+          f.roster("monitor-closed", undefined, []),
+        ]);
+        assert.isNull(
+          (yield* f.task(followupTaskId))?.result ?? null,
+          "the follow-up closed with its interim reply while the child's turn still ran",
+        );
+
+        // The turn ends with the child's real report.
+        yield* f.write("update-ended", [
+          f.assistant("final", updateRun, "NEEDS A NEW GO"),
+          f.completed("update-ended", updateRun),
+        ]);
+        const settled = yield* f.task(followupTaskId);
+        assert.equal(settled?.status, "completed");
+        assert.equal(settled?.result, "NEEDS A NEW GO");
+        assert.equal(settled?.completionDelivery?.state, "claimed");
+      }),
+    );
+
+    // A second update queues behind the first. Its start can wait on a usage limit or a
+    // runtime-mode ceiling without a hold, and the follow-up awaits no work for it.
+    it.effect("settles a follow-up on its report while a monitor update waits in the queue", () =>
+      Effect.gen(function* () {
+        const f = yield* startMonitorFollowup("followup-monitor-queued");
+        const followupRun = yield* f.send("send");
+        yield* f.write("interim", [
+          f.roster("monitor-open", followupRun.id, [awaitedMonitor]),
+          f.assistant("interim", followupRun, "INTERIM"),
+          f.completed("interim-ended", followupRun),
+        ]);
+        const firstRun = yield* f.update("update-1");
+        yield* f.write("update-1-running", [f.running("update-1-running", firstRun)]);
+        const queuedRun = yield* f.update("update-2");
+        assert.equal(queuedRun.status, "queued");
+        assert.notEqual(queuedRun.queueHeld, true);
+        assert.equal(queuedRun.delegatedTaskId, followupRun.delegatedTaskId);
+
+        // The first turn reports and stops the Monitor; the queued update cannot start.
+        yield* f.write("update-1-ended", [
+          f.assistant("final", firstRun, "NEEDS A NEW GO"),
+          f.roster("monitor-closed", undefined, []),
+          f.completed("update-1-ended", firstRun),
+        ]);
+        const settled = yield* f.task(followupRun.delegatedTaskId!);
+        assert.equal(settled?.status, "completed");
+        assert.equal(settled?.result, "NEEDS A NEW GO");
+      }),
+    );
+
+    it.effect("keeps a monitor update off a follow-up that awaits no monitor", () =>
+      Effect.gen(function* () {
+        const f = yield* startMonitorFollowup("followup-monitor-unawaited");
+        // The follow-up is mid-turn while a log watcher it never awaits reports.
+        const followupRun = yield* f.send("send");
+        yield* f.write("watcher", [
+          f.running("followup-running", followupRun),
+          f.roster("watcher", followupRun.id, [{ taskId: "log-watcher", kind: "monitor" }]),
+        ]);
+        const updateRun = yield* f.update("update");
+        assert.isUndefined(updateRun.delegatedTaskId);
+      }),
+    );
+
+    it.effect("gives a monitor update to the follow-up awaiting a monitor, not a newer one", () =>
+      Effect.gen(function* () {
+        const f = yield* startMonitorFollowup("followup-monitor-two");
+        const runA = yield* f.send("a");
+        yield* f.write("a-ended", [
+          f.roster("a-monitor", runA.id, [awaitedMonitor]),
+          f.assistant("a", runA, "A-WAITING"),
+          f.completed("a-ended", runA),
+        ]);
+        // The newer follow-up awaits a native background subagent, not the Monitor.
+        const runB = yield* f.send("b");
+        yield* f.write("b-ended", [
+          f.roster("b-subagent", runB.id, [awaitedMonitor, { taskId: "helper", kind: "subagent" }]),
+          f.assistant("b", runB, "B-WAITING"),
+          f.completed("b-ended", runB),
+        ]);
+        assert.isNull((yield* f.task(runA.delegatedTaskId!))?.result ?? null);
+        assert.isNull((yield* f.task(runB.delegatedTaskId!))?.result ?? null);
+
+        const updateRun = yield* f.update("update");
+        assert.equal(updateRun.delegatedTaskId, runA.delegatedTaskId);
+      }),
+    );
+
+    // The last turn the Monitor woke ends with no text, so the report is the one before it.
+    it.effect("reports a monitor update's turn when a trailing wake ends silently", () =>
+      Effect.gen(function* () {
+        const f = yield* startMonitorFollowup("followup-monitor-trailing");
+        const followupRun = yield* f.send("send");
+        const followupTaskId = followupRun.delegatedTaskId!;
+        yield* f.write("interim", [
+          f.roster("monitor-open", followupRun.id, [awaitedMonitor]),
+          f.assistant("interim", followupRun, "INTERIM"),
+          f.completed("interim-ended", followupRun),
+        ]);
+        const firstRun = yield* f.update("update-1");
+        yield* f.write("update-1-running", [f.running("update-1-running", firstRun)]);
+        const trailingRun = yield* f.update("update-2");
+        assert.equal(trailingRun.delegatedTaskId, followupTaskId);
+
+        // The first turn reports and stops the Monitor as the queue starts the trailing one.
+        yield* f.write("update-1-ended", [
+          f.assistant("final", firstRun, "NEEDS A NEW GO"),
+          f.roster("monitor-closed", undefined, []),
+          f.completed("update-1-ended", firstRun),
+          f.running("update-2-running", trailingRun),
+        ]);
+        assert.isNull((yield* f.task(followupTaskId))?.result ?? null);
+
+        yield* f.write("update-2-ended", [f.completed("update-2-ended", trailingRun)]);
+        const settled = yield* f.task(followupTaskId);
+        assert.equal(settled?.status, "completed");
+        assert.equal(settled?.result, "NEEDS A NEW GO");
+        assert.equal(settled?.completionDelivery?.state, "claimed");
+      }),
     );
 
     it.effect("settles a follow-up whose own run started no background work", () =>
