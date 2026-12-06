@@ -46,6 +46,14 @@ const rows = (snapshotSequence: number, threads: ReadonlyArray<Thread>) => ({
   ...snapshot(snapshotSequence),
   threads,
 });
+const asking = (row: Thread): Thread => ({
+  ...row,
+  pendingRuntimeRequest: {
+    id: RuntimeRequestId.make(`request-${row.id}`),
+    kind: "permission",
+    createdAt: v2ThreadShell.updatedAt,
+  },
+});
 type Phase = "connecting" | "synchronizing" | "disconnected" | "offline" | "live";
 /**
  * `connecting`: the socket is opening, so the shell shows its cache. `synchronizing`: the
@@ -149,16 +157,9 @@ describe("stepSteadyShells", () => {
     const [renamed, added] = [thread("changed", "Renamed"), thread("added")];
     // Opens rank search only; a list row does not show them.
     const opened: Thread = { ...seen, opens: { openedAt: 1, score: 1, picks: [] } };
-    const asking: Thread = {
-      ...thread("asking"),
-      pendingRuntimeRequest: {
-        id: RuntimeRequestId.make("request"),
-        kind: "permission",
-        createdAt: v2ThreadShell.updatedAt,
-      },
-    };
+    const asks = asking(thread("asking"));
     const cachedB = rows(2, [kept, seen, changed, removed]);
-    const liveB = rows(4, [kept, opened, renamed, added, asking]);
+    const liveB = rows(4, [kept, opened, renamed, added, asks]);
     const [cachedC, liveC] = [snapshot(6), snapshot(7)];
     // C still connects after the update, so B's rows wait for the trailing one.
     const c = shell(C, cachedC, "connecting");
@@ -180,7 +181,7 @@ describe("stepSteadyShells", () => {
     // row keeps its place and a new one stays out, so the list does not move again yet.
     const a = shell(A, liveA, "live");
     state = stepSteadyShells(state, [a, shell(B, liveB, "live"), c], 5_000);
-    expect(shown(state, B)?.threads).toEqual([kept, opened, changed, asking]);
+    expect(shown(state, B)?.threads).toEqual([kept, opened, changed, asks]);
     expect(state.releaseAt).toBeNull();
 
     // A full snapshot from a reloaded socket brings new objects with the same data.
@@ -198,9 +199,9 @@ describe("stepSteadyShells", () => {
 
     // A later change to a held row shows at once, like any live change.
     const renamedAgain = thread("changed", "Renamed again");
-    const laterB = rows(5, [kept, opened, renamedAgain, added, asking]);
+    const laterB = rows(5, [kept, opened, renamedAgain, added, asks]);
     state = stepSteadyShells(state, [a, shell(B, laterB, "live", 1), c], 5_500);
-    expect(shown(state, B)?.threads).toEqual([kept, opened, renamedAgain, asking]);
+    expect(shown(state, B)?.threads).toEqual([kept, opened, renamedAgain, asks]);
 
     // The trailing update shows the rest though C still connects. C then shows on its own.
     const trailing = [a, shell(B, laterB, "live", 1), c];
@@ -214,6 +215,35 @@ describe("stepSteadyShells", () => {
       10_000,
     );
     expect(shown(state, C)).toBe(liveC);
+  });
+
+  it("shows requests and removals while the rest waits, once a host's rows are complete", () => {
+    const [x, y, z] = [thread("x"), thread("y"), thread("z")];
+    const [cachedB, cachedC] = [rows(2, [thread("b")]), rows(3, [thread("c")])];
+    let state = stepSteadyShells(
+      EMPTY_STEADY_SHELLS_STATE,
+      [shell(A, rows(1, [x, y]), "live"), shell(B, cachedB, "live"), shell(C, cachedC, "live")],
+      0,
+    );
+    // The app returns. A answers with a request on x, y removed and a new chat, while B's
+    // socket reads live and has not answered. C replays a request that later events can answer.
+    const liveA = rows(4, [asking(x), z]);
+    const a = shell(A, liveA, "live", 0, 0, 1);
+    const c = shell(C, rows(5, [asking(thread("c"))]), "synchronizing");
+    state = stepSteadyShells(state, [a, shell(B, cachedB, "live"), c], 1_000, signals(1));
+    expect(shown(state, A)?.threads).toEqual([asking(x)]);
+    expect(shown(state, C)).toBe(cachedC);
+    state = stepSteadyShells(state, [a, shell(B, cachedB, "live"), c], 1_000 + WINDOW, signals(1));
+    expect(shown(state, A)).toBe(liveA);
+
+    // B brings a request and a new chat after the update, still without an answer.
+    const liveB = rows(6, [asking(thread("b")), thread("new")]);
+    const b = shell(B, liveB, "live");
+    state = stepSteadyShells(state, [a, b, c], 5_000, signals(1));
+    expect(shown(state, B)?.threads).toEqual([asking(thread("b"))]);
+    state = stepSteadyShells(state, [a, b, c], 1_000 + WINDOW + TRAILING, signals(1));
+    expect(shown(state, B)).toBe(liveB);
+    expect(shown(state, C)).toBe(cachedC);
   });
 
   it("follows a synchronized environment, and holds its rows again while it reconnects", () => {

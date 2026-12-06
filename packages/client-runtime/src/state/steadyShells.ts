@@ -150,9 +150,18 @@ interface ShellView {
   readonly held: HeldRows | null;
 }
 
+/** The row asks the user for something, or its shown version did. Such a row never waits. */
+function asksUser(shown: ThreadShell | undefined, live: ThreadShell): boolean {
+  return (
+    live.pendingRuntimeRequest !== null ||
+    (shown !== undefined && shown.pendingRuntimeRequest !== null)
+  );
+}
+
 /**
  * Holds the rows that `live` changed or added since `shown`. Rows that ask the user for
- * something, or did, show at once, and so do changes a list row does not show.
+ * something, or did, show at once, and so do removals (an archive removes a row) and changes a
+ * list row does not show.
  */
 function holdChangedRows(
   shown: OrchestrationV2ShellSnapshot | null,
@@ -164,17 +173,52 @@ function holdChangedRows(
   for (const thread of live.threads) {
     const previous = before.get(thread.id);
     if (
-      thread.pendingRuntimeRequest !== null ||
+      previous === thread ||
+      asksUser(previous, thread) ||
+      // A full snapshot replaces every object, changed or not.
       (previous !== undefined &&
-        // A full snapshot replaces every object, changed or not.
-        (previous.pendingRuntimeRequest !== null ||
-          sameQuietThread(previous, thread, threadRuntimeIsActive(shellRuntime(thread)))))
+        sameQuietThread(previous, thread, threadRuntimeIsActive(shellRuntime(thread))))
     ) {
       continue;
     }
     threads.set(thread.id, { shown: previous ?? null, live: thread });
   }
   return showHeldRows(threads, live);
+}
+
+/**
+ * The result of `showUrgentRows` for each live snapshot. That result is its own fixed point, so
+ * each step that another environment causes skips the scan.
+ */
+const urgentRowsShown = new WeakMap<
+  OrchestrationV2ShellSnapshot,
+  OrchestrationV2ShellSnapshot | null
+>();
+
+/**
+ * For an environment whose server changes all wait: `shown` with the rows of `live` that must
+ * not wait (see `holdChangedRows`), or `shown` itself while there are none. `live` must be
+ * complete, since a replay can pass through a request that later events answer.
+ */
+function showUrgentRows(
+  shown: OrchestrationV2ShellSnapshot | null,
+  live: OrchestrationV2ShellSnapshot | null,
+): OrchestrationV2ShellSnapshot | null {
+  if (shown === null || live === null || urgentRowsShown.get(live) === shown) return shown;
+  const before = new Map(shown.threads.map((thread) => [thread.id, thread]));
+  let kept = 0;
+  let urgent = false;
+  for (const thread of live.threads) {
+    const previous = before.get(thread.id);
+    if (previous !== undefined) kept += 1;
+    urgent ||=
+      previous !== thread &&
+      asksUser(previous, thread) &&
+      (previous === undefined || !sameData(previous, thread));
+  }
+  const next = urgent || kept < shown.threads.length ? holdChangedRows(shown, live).shown : shown;
+  urgentRowsShown.set(live, next);
+  return next;
 }
 
 /** `live` with the held rows in place of their server versions. */
@@ -202,9 +246,9 @@ function showHeldRows(
 
 /**
  * Decides which snapshot of each environment a list shows. After a resume or reconnect, rows
- * show in one update once no catching-up environment owes rows or the window ends, and what
- * missed it in one trailing update. A socket read live at a resume owes rows until it answers
- * the supervisor's probe or its replacement synchronizes. Returns `previous` when unchanged.
+ * show in one update once no catching-up environment owes rows or the window ends, the rest in
+ * a trailing update, and complete requests and removals at once. A socket read live at a resume
+ * owes rows until it answers its probe or its replacement synchronizes. Returns `previous` if same.
  */
 export function stepSteadyShells(
   previous: SteadyShellsState,
@@ -263,8 +307,8 @@ export function stepSteadyShells(
     const live = input.status === "live" && !unconfirmed;
     const caughtUp = input.status === "synchronizing" && (current.caughtUp || newSnapshot);
     const isReady = live || caughtUp;
-    // Replayed events are complete only when the environment is live.
-    const partial = input.status === "synchronizing" && !caughtUp;
+    // Replayed events are complete only when the environment is live or a server snapshot came.
+    const complete = input.status !== "synchronizing" || caughtUp;
     // Without new server data the change is local (cached links, rows loaded on demand), and
     // an environment that shows nothing (its cache is not read yet) has nothing to hold back.
     const local =
@@ -299,15 +343,22 @@ export function stepSteadyShells(
       next = show(input, { mode, caughtUp, unconfirmed, rowActions }, view);
       // Held rows show with the next update, such as the one after a resume.
       waitingRows ||= mode === "waiting" && next.held !== null;
-    } else if (!signals.onScreen && !partial) {
+    } else if (!signals.onScreen && complete) {
       mode = isReady ? "following" : "waiting";
       next = show(input, { mode, caughtUp, unconfirmed, rowActions });
     } else {
       // This includes a following environment finishing a sync it already showed: it holds the
       // replayed events until it is live, like any other replay.
       held.add(input.environmentId);
-      waitingRows ||= mode === "waiting" && !partial;
-      next = { ...current, mode, caughtUp, unconfirmed, confirmedResumes: input.confirmedResumes };
+      waitingRows ||= mode === "waiting" && complete;
+      next = {
+        ...current,
+        shown: complete ? showUrgentRows(current.shown, input.snapshot) : current.shown,
+        mode,
+        caughtUp,
+        unconfirmed,
+        confirmedResumes: input.confirmedResumes,
+      };
     }
     if (isReady) ready.add(input.environmentId);
     owed ||= mode === "waiting" && !isReady && catchingUp(input, releaseBy);
