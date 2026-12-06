@@ -75,6 +75,7 @@ final class ChatController: UIViewController {
     private var controlsWidth: NSLayoutConstraint!
     private var preferredWidth: NSLayoutConstraint!
     var sideClose: UIBarButtonItem? { didSet { viewIfLoaded?.setNeedsLayout() } }
+    var visitReturnButton: UIBarButtonItem? { didSet { viewIfLoaded?.setNeedsLayout() } }
     private lazy var actionButton = UIBarButtonItem(image: UIImage(systemName: "ellipsis"), menu: UIMenu(children: [
         UIDeferredMenuElement.uncached { [weak self] done in
             guard let self else { done([]); return }
@@ -92,6 +93,7 @@ final class ChatController: UIViewController {
 
     init(workspace: WorkspaceController, project: Project, thread: ThreadSummary?) {
         self.workspace = workspace
+        visitReturnButton = workspace.visitCloseButton()
         self.project = project
         self.thread = thread
         environment = workspace.environment
@@ -254,7 +256,7 @@ final class ChatController: UIViewController {
         let compact = destination != nil && switchInBar
         let swap = compact ? nil : destination?.button
         let leading: UIBarButtonItem?
-        let closeVisit = workspace?.isMainRoot(self) == true ? workspace?.detailReturnButton : nil
+        let closeVisit = workspace?.isMainRoot(self) == true ? visitReturnButton : nil
         if swap !== switchControl || (swap != nil && swap?.superview !== view) || timelineTop == nil {
             timelineTop?.isActive = false
             if switchControl?.superview === view { switchControl?.removeFromSuperview() }

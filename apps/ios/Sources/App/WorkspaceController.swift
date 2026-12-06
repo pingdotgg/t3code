@@ -19,13 +19,11 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
     var onReconnect: (() -> Void)?
     var onSwitch: ((SavedEnvironment, WorkspaceRoute?) -> Void)?
     weak var sessions: WorkspaceSessions?
-    private(set) var detailReturnButton: UIBarButtonItem?
     weak var parentMachine: WorkspaceController? {
         didSet {
             sidebar.returnButton = visitCloseButton()
-            detailReturnButton = visitCloseButton()
-            if chat == nil { detailNavigation.topViewController?.navigationItem.leftBarButtonItem = detailReturnButton }
-            for page in openChats { page.viewIfLoaded?.setNeedsLayout() }
+            if chat == nil { detailNavigation.topViewController?.navigationItem.leftBarButtonItem = visitCloseButton() }
+            for page in openChats { page.visitReturnButton = visitCloseButton() }
         }
     }
     private let primaryNavigation = WorkspaceColumn()
@@ -509,7 +507,7 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
         selectedChat = nil
         sidebar.select(threadID: nil)
         let empty = UIViewController()
-        empty.navigationItem.leftBarButtonItem = detailReturnButton
+        empty.navigationItem.leftBarButtonItem = visitCloseButton()
         empty.view.backgroundColor = .black
         var config = UIContentUnavailableConfiguration.empty()
         config.image = UIImage(systemName: "bubble.left.and.text.bubble.right")
