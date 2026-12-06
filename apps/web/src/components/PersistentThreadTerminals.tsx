@@ -12,6 +12,7 @@ import { useMessages } from "gt-react";
 import { lazy, memo, Suspense, useEffect } from "react";
 import { useComposerDraftStore } from "../composerDraftStore";
 import { useStableCallback } from "../hooks/useStableCallback";
+import { preloadChunk, trackRequiredChunkLoad } from "../lib/chunkReloadGuard";
 import type { TerminalContextSelection } from "../lib/terminalContext";
 import { focusActiveDrawerTerminal, focusTerminal } from "../lib/terminalFocus";
 import { cn } from "~/lib/utils";
@@ -29,10 +30,10 @@ import { resolveTerminalWorktreePath } from "./ChatView.logic";
 
 const loadThreadTerminalDrawer = () => import("./ThreadTerminalDrawer");
 
-const ThreadTerminalDrawer = lazy(loadThreadTerminalDrawer);
+const ThreadTerminalDrawer = lazy(() => trackRequiredChunkLoad(loadThreadTerminalDrawer));
 
 export function preloadThreadTerminalDrawer(): void {
-  void loadThreadTerminalDrawer().catch(() => {});
+  preloadChunk(loadThreadTerminalDrawer);
 }
 
 /** Where a drawer or panel opens new terminals when a script run overrides the thread's own. */

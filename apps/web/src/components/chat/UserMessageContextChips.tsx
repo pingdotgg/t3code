@@ -49,16 +49,19 @@ import {
   skillInstructionsOpener,
   skillPopoverDescription,
 } from "./SkillInlineText";
+import { preloadChunk, trackRequiredChunkLoad } from "../../lib/chunkReloadGuard";
 import { TimelineRowCtx } from "./timelineRowContext";
 import { userMessageFileLabel } from "./TimelineUserMessageRow.logic";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 const loadUserMessageReviewCommentCard = () => import("./UserMessageReviewCommentCard");
 
-const LazyUserMessageReviewCommentCard = lazy(loadUserMessageReviewCommentCard);
+const LazyUserMessageReviewCommentCard = lazy(() =>
+  trackRequiredChunkLoad(loadUserMessageReviewCommentCard),
+);
 
 function preloadUserMessageReviewCommentCard(): void {
-  void loadUserMessageReviewCommentCard().catch(() => {});
+  preloadChunk(loadUserMessageReviewCommentCard);
 }
 
 function UserMessageMentionChip(props: {

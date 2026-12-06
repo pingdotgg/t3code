@@ -37,9 +37,51 @@ export function isChunkLoadError(error: unknown): boolean {
 
 export const chunkLoadState = { reloadScheduled: false };
 
+let pendingSpeculativePreloads = 0;
+let pendingRequiredChunkLoads = 0;
+
+/**
+ * Warms a lazy chunk on hover/focus without triggering a full-page reload if
+ * the speculative fetch fails (for example offline or across a deploy).
+ */
+export function preloadChunk(load: () => Promise<unknown>): void {
+  pendingSpeculativePreloads += 1;
+  let promise: Promise<unknown>;
+  try {
+    promise = load();
+  } catch {
+    pendingSpeculativePreloads -= 1;
+    return;
+  }
+  void promise
+    .catch(() => {})
+    .finally(() => {
+      pendingSpeculativePreloads -= 1;
+    });
+}
+
+/**
+ * Tracks a user-initiated lazy chunk load so `vite:preloadError` still triggers
+ * the one-shot reload even if an unrelated speculative preload is in flight.
+ */
+export function trackRequiredChunkLoad<T>(load: () => Promise<T>): Promise<T> {
+  pendingRequiredChunkLoads += 1;
+  let promise: Promise<T>;
+  try {
+    promise = load();
+  } catch (error) {
+    pendingRequiredChunkLoads -= 1;
+    throw error;
+  }
+  return promise.finally(() => {
+    pendingRequiredChunkLoads -= 1;
+  });
+}
+
 // Registered from the entry before main loads, so main-chunk and route-chunk failures share one decision.
 export function handleChunkLoadErrors() {
   window.addEventListener("vite:preloadError", (event) => {
+    if (pendingSpeculativePreloads > 0 && pendingRequiredChunkLoads === 0) return;
     if (reloadOnceForChunkLoadError()) {
       chunkLoadState.reloadScheduled = true;
       event.preventDefault();
