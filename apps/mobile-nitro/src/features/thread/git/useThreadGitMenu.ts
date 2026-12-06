@@ -6,11 +6,14 @@ import { resolveMergeBackTargetThreadId } from "@t3tools/client-runtime/state/th
 import { resolveLatestMergeBackRun } from "@t3tools/client-runtime/state/thread-workflows";
 import { resolveQuickAction } from "@t3tools/client-runtime/state/vcs";
 import {
-  pullRequestListLines,
-  resolveThreadPullRequestChains,
+  linkedPullRequestMenuIcon,
+  linkedPullRequestMenuTitle,
+  MAX_LINKED_PR_SUBTITLE_LENGTH,
+  selectInlineLinkedPullRequests,
   threadPullRequestKeyOf,
+  truncateEnd,
 } from "@t3tools/client-runtime/thread-pull-requests";
-import type { ScopedThreadRef, ThreadPullRequestLink, VcsStatusResult } from "@t3tools/contracts";
+import type { ScopedThreadRef, VcsStatusResult } from "@t3tools/contracts";
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 import { msg, plural, part, select } from "gt-i18n";
 import { useRef } from "react";
@@ -40,20 +43,6 @@ import {
   useThreadGit,
 } from "./threadGit.ts";
 
-const MAX_INLINE_LINKED_PULL_REQUESTS = 3;
-const MAX_LINKED_PR_SUBTITLE_LENGTH = 44;
-
-const isOpenLink = (link: ThreadPullRequestLink) =>
-  link.snapshot === null || link.snapshot.state === "open";
-
-function linkedPullRequestMenuIcon(link: ThreadPullRequestLink) {
-  const snapshot = link.snapshot;
-  if (snapshot === null) return "arrow.triangle.pull";
-  if (snapshot.state === "merged") return "arrow.triangle.merge";
-  if (snapshot.state === "closed") return "xmark.circle";
-  return snapshot.isDraft ? "pencil.circle" : "arrow.triangle.pull";
-}
-
 const REGIONAL_INDICATOR = /^\p{RI}$/u;
 const EMOJI_SEQUENCE =
   /\p{Extended_Pictographic}[\p{Grapheme_Extend}\p{Emoji_Modifier}]*(?:\u200d\p{Extended_Pictographic}[\p{Grapheme_Extend}\p{Emoji_Modifier}]*)*/gu;
@@ -66,25 +55,6 @@ function splitsFlag(value: string, offset: number): boolean {
     before += 1;
   }
   return before % 2 === 1 && REGIONAL_INDICATOR.test(value.slice(offset, offset + 2));
-}
-
-function truncateEnd(value: string, maxLength: number): string {
-  if (value.length <= maxLength) return value;
-  const limit = maxLength - 1;
-  let end = splitsSurrogatePair(value, limit) ? limit - 1 : limit;
-  for (const match of value.matchAll(EMOJI_SEQUENCE)) {
-    const start = match.index;
-    if (start >= limit) break;
-    if (start < limit && limit < start + match[0].length) {
-      end = start;
-      break;
-    }
-  }
-  if (/^\p{M}/u.test(value.slice(end))) {
-    end = value.slice(0, end).search(/\P{M}?\p{M}*$/u);
-  }
-  if (splitsFlag(value, end)) end -= 2;
-  return `${value.slice(0, Math.max(0, end)).trimEnd()}…`;
 }
 
 /** apps/mobile's compactMenuBranchLabel: long branch names keep their start and end. */
@@ -203,6 +173,10 @@ export function useThreadGitMenu(input: {
   readonly title: string;
   readonly items: ReadonlyArray<MenuItem>;
   readonly busy: string | null;
+  readonly linkedPullRequests: {
+    readonly totalCount: number;
+    readonly hasOverflow: boolean;
+  };
 } {
   const { threadRef, projection, navigation } = input;
   const m = useMessages();
@@ -218,17 +192,6 @@ export function useThreadGitMenu(input: {
   const tracksRepositories = (project?.trackedFolders?.length ?? 0) > 0;
   // A plain folder that tracks repositories has no branch of its own; its turns still have diffs.
   const repositoriesOnly = !isRepo && tracksRepositories;
-
-  const linkedPrChains = resolveThreadPullRequestChains(
-    supportsPullRequestLinks ? (shell?.pullRequests ?? []) : [],
-  );
-  const linkedPrLines = pullRequestListLines(linkedPrChains);
-  const openLinkedPrLines = linkedPrLines.filter((line) => isOpenLink(line.link));
-  const inlineLinkedPrs = [
-    ...openLinkedPrLines,
-    ...linkedPrLines.filter((line) => !isOpenLink(line.link)),
-  ].slice(0, MAX_INLINE_LINKED_PULL_REQUESTS);
-  const openLinkedPrCount = openLinkedPrLines.length;
 
   const quickAction = (() => {
     if (!isRepo) {
@@ -305,28 +268,24 @@ export function useThreadGitMenu(input: {
 
   const branchLabel = status?.refName ?? shell?.branch ?? m(msg("Detached HEAD"));
   const statusPrUrl = status?.pr?.state === "open" ? status.pr.url : null;
-  const quickActionDuplicatesLinkedPr =
-    quickAction.kind === "open_pr" &&
-    statusPrUrl !== null &&
-    inlineLinkedPrs.some((line) =>
-      sourceControlClients.isSameChangeRequest(line.link.url, statusPrUrl),
-    );
+  const linkedPrPlan = selectInlineLinkedPullRequests(
+    supportsPullRequestLinks ? (shell?.pullRequests ?? []) : [],
+    statusPrUrl,
+    quickAction.kind,
+  );
   const linkedPrTerm = changeRequestTermKind(
-    (inlineLinkedPrs[0]
-      ? (sourceControlClients.findByChangeRequestUrl(inlineLinkedPrs[0].link.url) ??
+    (linkedPrPlan.inline[0]
+      ? (sourceControlClients.findByChangeRequestUrl(linkedPrPlan.inline[0].link.url) ??
         sourceControlClients.get(undefined))
       : sourceControlClients.get(status?.sourceControlProvider?.kind)
     ).changeRequest.singular,
   );
   const linkedPrMenuItems: MenuItem[] = [
-    ...inlineLinkedPrs.map((line) => {
+    ...linkedPrPlan.inline.map((line) => {
       const { link } = line;
-      const { shortLabel } = (
-        sourceControlClients.findByChangeRequestUrl(link.url) ?? sourceControlClients.get(undefined)
-      ).changeRequest;
       return {
         id: `git-linked-pr-${threadPullRequestKeyOf(link)}`,
-        title: `${shortLabel} #${link.number}`,
+        title: linkedPullRequestMenuTitle(link),
         icon: linkedPullRequestMenuIcon(link),
         subtitle:
           link.snapshot === null
@@ -348,7 +307,7 @@ export function useThreadGitMenu(input: {
         },
       };
     }),
-    ...(linkedPrLines.length > inlineLinkedPrs.length
+    ...(linkedPrPlan.hasOverflow
       ? [
           {
             id: "git-linked-prs-all",
@@ -364,7 +323,7 @@ export function useThreadGitMenu(input: {
             ),
             icon: "square.3.layers.3d",
             subtitle: m(
-              msg`${{ open: openLinkedPrCount }} open · ${{ linked: linkedPrLines.length }} linked`,
+              msg`${{ open: linkedPrPlan.openCount }} open · ${{ linked: linkedPrPlan.totalCount }} linked`,
             ),
             onPress: () => navigation.push("ThreadPullRequests", threadRef),
           },
@@ -397,7 +356,7 @@ export function useThreadGitMenu(input: {
           },
         ]),
     ...linkedPrMenuItems,
-    ...(!repositoriesOnly && !quickActionDuplicatesLinkedPr
+    ...(!repositoriesOnly && !linkedPrPlan.quickActionDuplicatesLinkedPr
       ? [
           {
             id: "git-quick-action",
@@ -446,5 +405,13 @@ export function useThreadGitMenu(input: {
           : navigation.push("GitOverview", threadRef),
     },
   ];
-  return { title: m(msg("Git controls")), items, busy: git.operationLabel };
+  return {
+    title: m(msg("Git controls")),
+    items,
+    busy: git.operationLabel,
+    linkedPullRequests: {
+      totalCount: linkedPrPlan.totalCount,
+      hasOverflow: linkedPrPlan.hasOverflow,
+    },
+  };
 }

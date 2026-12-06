@@ -16,9 +16,8 @@ import {
   planThreadPullRequestMutation,
 } from "@t3tools/client-runtime/thread-pull-request-compatibility";
 import {
+  openFirstPullRequestListLines,
   type PullRequestListLine,
-  pullRequestListLines,
-  resolveThreadPullRequestChains,
   threadPullRequestKeyOf,
 } from "@t3tools/client-runtime/thread-pull-requests";
 import {
@@ -152,13 +151,9 @@ export function ThreadPullRequestsScreen() {
   const terminology = sourceControlClients.get(project?.repositoryIdentity?.provider).changeRequest;
   const term = changeRequestTermKind(terminology.singular);
 
-  const chains = resolveThreadPullRequestChains(
+  const lines = openFirstPullRequestListLines(
     capabilities === undefined ? [] : (thread?.pullRequests ?? []),
   );
-  const lines = [
-    ...pullRequestListLines(chains.filter((chain) => chain.layers.some(isOpenLink))),
-    ...pullRequestListLines(chains.filter((chain) => !chain.layers.some(isOpenLink))),
-  ];
   const openCount = lines.filter((line) => isOpenLink(line.link)).length;
 
   const setLinked = (

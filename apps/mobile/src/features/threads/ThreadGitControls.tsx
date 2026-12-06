@@ -17,13 +17,18 @@ import {
   requiresDefaultBranchConfirmation,
   resolveQuickAction,
 } from "@t3tools/client-runtime/state/vcs";
-import { threadPullRequestKeyOf } from "@t3tools/client-runtime/thread-pull-requests";
+import {
+  linkedPullRequestMenuTitle,
+  selectInlineLinkedPullRequests,
+  threadPullRequestKeyOf,
+} from "@t3tools/client-runtime/thread-pull-requests";
 import { useNavigation } from "@react-navigation/native";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { changeRequestTermKind } from "../../lib/changeRequestTerm";
 
 import { m, type MessageResolver } from "../../i18n/messages";
 import { useThreadShell } from "../../state/entities";
+import { useReconciledThreadPullRequests } from "../../state/pull-request-observations";
 import { useEnvironmentScope } from "../../state/session";
 import { useRemoteEnvironmentRuntime } from "../../state/use-remote-environment-registry";
 import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
@@ -34,14 +39,13 @@ import {
   type TerminalMenuSession,
 } from "../terminal/terminalMenu";
 import { projectScriptMenuLabel } from "@t3tools/shared/projectScriptsCopy";
-import { useLinkedPullRequestLines } from "./LinkedPullRequestList";
 import {
   compactMenuBranchLabel,
   linkedPullRequestMenuIcon,
   linkedPullRequestMenuSubtitle,
-  linkedPullRequestMenuTitle,
-  selectInlineLinkedPullRequests,
 } from "./ThreadGitControls.logic";
+
+const NO_LINKED_PULL_REQUESTS: ReadonlyArray<ThreadPullRequestLink> = [];
 
 function compactMenuStatus(gitStatus: VcsStatusResult | null, resolve: MessageResolver): string {
   if (!gitStatus) {
@@ -153,7 +157,14 @@ function useThreadGitControlModel(props: ThreadGitMenuProps) {
       : null;
   const thread = useThreadShell(threadRef);
   const runtime = useRemoteEnvironmentRuntime(resolvedEnvironmentId);
-  const linkedPrLines = useLinkedPullRequestLines(thread, runtime);
+  const supportsPullRequestLinks = (runtime?.serverConfig ?? null) !== null;
+  const reconciledPullRequests = useReconciledThreadPullRequests(
+    thread?.environmentId ?? null,
+    thread?.pullRequests ?? NO_LINKED_PULL_REQUESTS,
+  );
+  const linkedPullRequests = supportsPullRequestLinks
+    ? reconciledPullRequests
+    : NO_LINKED_PULL_REQUESTS;
   const openPullRequest = useOpenPullRequest({ context: thread ?? undefined });
   const { gitStatus, gitOperationLabel, onPull, onRunAction } = props;
 
@@ -337,7 +348,7 @@ function useThreadGitControlModel(props: ThreadGitMenuProps) {
   return {
     currentBranchLabel,
     isRepo,
-    linkedPrLines,
+    linkedPullRequests,
     openAllLinkedPullRequests,
     openGitInspector,
     openLinkedPullRequest,
@@ -416,7 +427,7 @@ export function useThreadGitMenuDefinition(props: ThreadGitMenuProps): AppBarMen
   // A plain folder that tracks repositories has no branch of its own; its turns still have diffs.
   const repositoriesOnly = !model.isRepo && props.tracksRepositories === true;
   const linkedPrPlan = selectInlineLinkedPullRequests(
-    model.linkedPrLines,
+    model.linkedPullRequests,
     props.gitStatus?.pr?.state === "open" ? props.gitStatus.pr.url : null,
     model.quickAction.kind,
   );

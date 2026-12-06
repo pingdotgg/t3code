@@ -1,7 +1,8 @@
 import { ProjectId, type ThreadPullRequestLink } from "@t3tools/contracts";
 import {
-  pullRequestListLines,
-  resolveThreadPullRequestChains,
+  linkedPullRequestMenuTitle,
+  openFirstPullRequestListLines,
+  selectInlineLinkedPullRequests,
 } from "@t3tools/client-runtime/thread-pull-requests";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -9,8 +10,6 @@ import { PullRequestGlyph } from "../features/pull-requests/pullRequestGlyphs";
 import {
   linkedPullRequestMenuIcon,
   linkedPullRequestMenuSubtitle,
-  linkedPullRequestMenuTitle,
-  selectInlineLinkedPullRequests,
 } from "../features/threads/ThreadGitControls.logic";
 import { resolveThreadPrSource } from "./thread-pr-presentation";
 
@@ -69,47 +68,45 @@ describe("resolveThreadPrSource compatibility", () => {
 
 describe("git menu linked pull requests", () => {
   it("caps inline items at three, counts open PRs, and suppresses a duplicate open_pr quick action", () => {
-    const lines = pullRequestListLines(
-      resolveThreadPullRequestChains([
-        linkedPr(10),
-        linkedPr(11, {
-          snapshot: {
-            state: "open",
-            title: "Draft work",
-            headBranch: "change-11",
-            baseBranch: "main",
-            isDraft: true,
-            updatedAt: null,
-            syncedAt: "2026-09-08T00:00:00.000Z",
-          },
-        }),
-        linkedPr(12, {
-          snapshot: {
-            state: "merged",
-            title: "Merged change",
-            headBranch: "change-12",
-            baseBranch: "main",
-            isDraft: false,
-            updatedAt: null,
-            syncedAt: "2026-09-08T00:00:00.000Z",
-          },
-        }),
-        linkedPr(13, {
-          snapshot: {
-            state: "closed",
-            title: "Closed change",
-            headBranch: "change-13",
-            baseBranch: "main",
-            isDraft: false,
-            updatedAt: null,
-            syncedAt: "2026-09-08T00:00:00.000Z",
-          },
-        }),
-      ]),
-    );
+    const links = [
+      linkedPr(10),
+      linkedPr(11, {
+        snapshot: {
+          state: "open",
+          title: "Draft work",
+          headBranch: "change-11",
+          baseBranch: "main",
+          isDraft: true,
+          updatedAt: null,
+          syncedAt: "2026-09-08T00:00:00.000Z",
+        },
+      }),
+      linkedPr(12, {
+        snapshot: {
+          state: "merged",
+          title: "Merged change",
+          headBranch: "change-12",
+          baseBranch: "main",
+          isDraft: false,
+          updatedAt: null,
+          syncedAt: "2026-09-08T00:00:00.000Z",
+        },
+      }),
+      linkedPr(13, {
+        snapshot: {
+          state: "closed",
+          title: "Closed change",
+          headBranch: "change-13",
+          baseBranch: "main",
+          isDraft: false,
+          updatedAt: null,
+          syncedAt: "2026-09-08T00:00:00.000Z",
+        },
+      }),
+    ];
 
     const plan = selectInlineLinkedPullRequests(
-      lines,
+      links,
       "https://github.com/t3tools/t3code/pull/10/",
       "open_pr",
     );
@@ -120,7 +117,7 @@ describe("git menu linked pull requests", () => {
     expect(plan.quickActionDuplicatesLinkedPr).toBe(true);
 
     const dirtyPlan = selectInlineLinkedPullRequests(
-      lines,
+      links,
       "https://github.com/t3tools/t3code/pull/10",
       "run_action",
     );
@@ -138,9 +135,9 @@ describe("git menu linked pull requests", () => {
         },
       });
     });
-    const lines = pullRequestListLines(resolveThreadPullRequestChains(links));
+    const lines = openFirstPullRequestListLines(links);
     expect(lines.map((line) => line.link.number)).toEqual([20, 21, 22, 23]);
-    const plan = selectInlineLinkedPullRequests(lines, links[3]!.url, "open_pr");
+    const plan = selectInlineLinkedPullRequests(links, links[3]!.url, "open_pr");
     expect(plan.inline.map((line) => line.link.number)).toEqual([23, 20, 21]);
     expect(plan.openCount).toBe(1);
     expect(plan.hasOverflow).toBe(true);
@@ -150,11 +147,9 @@ describe("git menu linked pull requests", () => {
 
   it.each(["#discussion_r123", "/files"])("deduplicates a linked PR ending in %s", (suffix) => {
     const link = linkedPr(10);
-    const lines = pullRequestListLines(
-      resolveThreadPullRequestChains([{ ...link, url: `${link.url}${suffix}` }]),
-    );
+    const links = [{ ...link, url: `${link.url}${suffix}` }];
     expect(
-      selectInlineLinkedPullRequests(lines, link.url, "open_pr").quickActionDuplicatesLinkedPr,
+      selectInlineLinkedPullRequests(links, link.url, "open_pr").quickActionDuplicatesLinkedPr,
     ).toBe(true);
     for (const url of [
       "https://github.example.com/t3tools/t3code/pull/10",
@@ -162,7 +157,7 @@ describe("git menu linked pull requests", () => {
       "https://github.com/t3tools/t3code/pull/11",
     ]) {
       expect(
-        selectInlineLinkedPullRequests(lines, url, "open_pr").quickActionDuplicatesLinkedPr,
+        selectInlineLinkedPullRequests(links, url, "open_pr").quickActionDuplicatesLinkedPr,
       ).toBe(false);
     }
   });
@@ -191,12 +186,12 @@ describe("git menu linked pull requests", () => {
 
     expect(
       linkedPullRequestMenuIcon(linkedPr(46, { snapshot: { ...open.snapshot!, isDraft: true } })),
-    ).toBe(PullRequestGlyph.draft);
+    ).toBe("pencil.circle");
     expect(
       linkedPullRequestMenuIcon(
         linkedPr(47, { snapshot: { ...merged.snapshot!, state: "closed", isDraft: true } }),
       ),
-    ).toBe(PullRequestGlyph.closed);
+    ).toBe("xmark.circle");
 
     expect(linkedPullRequestMenuIcon(pending)).toBe(PullRequestGlyph.pullRequest);
     expect(linkedPullRequestMenuSubtitle(pending)).toBe("Waiting for host state");

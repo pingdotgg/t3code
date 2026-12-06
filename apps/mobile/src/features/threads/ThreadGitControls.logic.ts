@@ -1,15 +1,15 @@
-import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
-import type { PullRequestListLine } from "@t3tools/client-runtime/thread-pull-requests";
+import {
+  linkedPullRequestMenuIcon as resolveLinkedPullRequestMenuIcon,
+  MAX_LINKED_PR_SUBTITLE_LENGTH,
+  truncateEnd,
+} from "@t3tools/client-runtime/thread-pull-requests";
 import type { ThreadPullRequestLink } from "@t3tools/contracts";
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 import { msg } from "gt-react-native";
 
+import type { AppSymbolName, SFSymbol } from "../../components/ui/AppSymbol";
 import { m, type MessageResolver } from "../../i18n/messages";
-import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
 import { pullRequestStatus } from "../pull-requests/pullRequestStatus";
-
-export const MAX_INLINE_LINKED_PULL_REQUESTS = 3;
-const MAX_LINKED_PR_SUBTITLE_LENGTH = 44;
 
 const REGIONAL_INDICATOR = /^\p{RI}$/u;
 const EMOJI_SEQUENCE =
@@ -58,63 +58,10 @@ export function compactMenuBranchLabel(branch: string): string {
   return truncateMiddle(branch, 24);
 }
 
-export function selectInlineLinkedPullRequests(
-  lines: ReadonlyArray<PullRequestListLine>,
-  gitStatusPrUrl: string | null,
-  quickActionKind: string,
-  maxInline = MAX_INLINE_LINKED_PULL_REQUESTS,
-) {
-  const isOpen = (line: PullRequestListLine) =>
-    line.link.snapshot === null || line.link.snapshot.state === "open";
-  const open = lines.filter(isOpen);
-  const inline = [...open, ...lines.filter((line) => !isOpen(line))].slice(0, maxInline);
-  const quickActionDuplicatesLinkedPr =
-    quickActionKind === "open_pr" &&
-    gitStatusPrUrl !== null &&
-    inline.some((line) => sourceControlClients.isSameChangeRequest(line.link.url, gitStatusPrUrl));
-  return {
-    inline,
-    openCount: open.length,
-    totalCount: lines.length,
-    hasOverflow: lines.length > inline.length,
-    quickActionDuplicatesLinkedPr,
-  };
-}
-
-export function linkedPullRequestMenuIcon(link: ThreadPullRequestLink) {
-  const snapshot = link.snapshot;
-  if (snapshot === null) return PullRequestGlyph.pullRequest;
-  if (snapshot.state === "merged") return PullRequestGlyph.merged;
-  if (snapshot.state === "closed") return PullRequestGlyph.closed;
-  return snapshot.isDraft ? PullRequestGlyph.draft : PullRequestGlyph.pullRequest;
-}
-
-export function linkedPullRequestMenuTitle(link: ThreadPullRequestLink): string {
-  const { shortLabel } = (
-    sourceControlClients.findByChangeRequestUrl(link.url) ?? sourceControlClients.get(undefined)
-  ).changeRequest;
-  return `${shortLabel} #${link.number}`;
-}
-
-function truncateEnd(value: string, maxLength: number): string {
-  if (value.length <= maxLength) {
-    return value;
-  }
-  const limit = maxLength - 1;
-  let end = splitsSurrogatePair(value, limit) ? limit - 1 : limit;
-  for (const match of value.matchAll(EMOJI_SEQUENCE)) {
-    const start = match.index;
-    if (start >= limit) break;
-    if (start < limit && limit < start + match[0].length) {
-      end = start;
-      break;
-    }
-  }
-  if (/^\p{M}/u.test(value.slice(end))) {
-    end = value.slice(0, end).search(/\P{M}?\p{M}*$/u);
-  }
-  if (splitsFlag(value, end)) end -= 2;
-  return `${value.slice(0, Math.max(0, end)).trimEnd()}…`;
+export function linkedPullRequestMenuIcon(
+  link: ThreadPullRequestLink,
+): Extract<AppSymbolName, SFSymbol> {
+  return resolveLinkedPullRequestMenuIcon(link);
 }
 
 export function linkedPullRequestMenuSubtitle(

@@ -481,7 +481,8 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       : {}),
   });
   const canShareWithGuest = useCanShareWithGuest(environmentId);
-  const linkedPullRequests = shell?.pullRequests?.length ?? 0;
+  const { totalCount: linkedPullRequests, hasOverflow: hasLinkedPullRequestOverflow } =
+    gitMenu.linkedPullRequests;
   const m = useMessages();
   const locale = useLocale();
   const embedWidth = useTimelineEmbedWidth();
@@ -495,7 +496,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
 
   // apps/mobile reaches these from its command palette and the thread row; Nitro has no palette.
   const threadMenuItems = [
-    ...(linkedPullRequests > 0
+    ...(linkedPullRequests > 0 && !hasLinkedPullRequestOverflow
       ? [
           {
             id: "thread-pull-requests",
