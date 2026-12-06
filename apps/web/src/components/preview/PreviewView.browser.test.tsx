@@ -44,6 +44,9 @@ const mocks = vi.hoisted(() => ({
   captureScreenshot: vi.fn(),
   stopBrowserRecording: vi.fn(),
   readArtifact: vi.fn(async (_path: string) => new Uint8Array([1, 2, 3])),
+  annotateRequestListeners: new Set<
+    (event: { readonly tabId: string; readonly selectContextTarget: boolean }) => void
+  >(),
 }));
 
 const STUB_BROWSER_DEFAULTS = {
@@ -85,6 +88,19 @@ vi.mock(import("./previewBridge"), async (original) => ({
     findInPage: vi.fn(async () => undefined),
     stopFindInPage: vi.fn(async () => undefined),
     onFindResult: vi.fn(() => () => undefined),
+    onAnnotateRequest: vi.fn(
+      (
+        listener: (event: {
+          readonly tabId: string;
+          readonly selectContextTarget: boolean;
+        }) => void,
+      ) => {
+        mocks.annotateRequestListeners.add(listener);
+        return () => {
+          mocks.annotateRequestListeners.delete(listener);
+        };
+      },
+    ),
   } as never,
 }));
 vi.mock(import("~/browserHistoryStore"), async (original) => ({
@@ -242,6 +258,7 @@ function setup() {
   mocks.servers = [];
   mocks.recordingTabIds = new Set();
   mocks.recordingRuntimeTabId = null;
+  mocks.annotateRequestListeners.clear();
   useComposerDraftStore.setState({
     addPreviewAnnotation: mocks.addPreviewAnnotation,
     addImage: mocks.addImage,
@@ -302,5 +319,35 @@ describe("PreviewView", () => {
       .element(page.getByText("Open the chat this capture came from and try again."))
       .toBeVisible();
     expect(mocks.readArtifact).toHaveBeenCalledOnce();
+  });
+
+  it("starts element annotation when requested from the preview context menu", async () => {
+    setup();
+    let resolvePick: (value: null) => void = () => {};
+    mocks.pickElement.mockImplementation(
+      () =>
+        new Promise<null>((resolve) => {
+          resolvePick = resolve;
+        }),
+    );
+    await using _screen = await render(view());
+
+    for (const listener of mocks.annotateRequestListeners) {
+      listener({ tabId: "other-tab", selectContextTarget: true });
+    }
+    expect(mocks.pickElement).not.toHaveBeenCalled();
+
+    for (const listener of mocks.annotateRequestListeners) {
+      listener({ tabId: TEST_RUNTIME_TAB_ID, selectContextTarget: true });
+    }
+    await vi.waitFor(() =>
+      expect(mocks.pickElement).toHaveBeenCalledWith(TEST_RUNTIME_TAB_ID, expect.any(Object), {
+        selectContextTarget: true,
+      }),
+    );
+    await expect.element(page.getByRole("button", { name: "Cancel annotation" })).toBeVisible();
+
+    resolvePick(null);
+    await expect.element(page.getByRole("button", { name: "Annotate preview" })).toBeVisible();
   });
 });

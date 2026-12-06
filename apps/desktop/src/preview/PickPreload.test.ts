@@ -7,6 +7,19 @@ import "./PickPreload.ts";
 const ipcListeners = vi.hoisted(() => new Map<string, Array<(...args: unknown[]) => void>>());
 const ipcSend = vi.hoisted(() => ({ calls: [] as unknown[][] }));
 const pageElementContext = vi.hoisted(() => vi.fn(async (): Promise<unknown> => null));
+const windowListeners = vi.hoisted(() => {
+  const map = new Map<string, Array<EventListenerOrEventListenerObject>>();
+  const original = window.addEventListener.bind(window);
+  window.addEventListener = ((
+    type: string,
+    listener: EventListenerOrEventListenerObject,
+    options?: boolean | AddEventListenerOptions,
+  ) => {
+    map.set(type, [...(map.get(type) ?? []), listener]);
+    return original(type, listener, options);
+  }) as typeof window.addEventListener;
+  return map;
+});
 
 vi.mock("electron", () => ({
   ipcRenderer: {
@@ -23,7 +36,7 @@ vi.mock("electron", () => ({
 
 vi.mock("./PageWorldBridge.ts", () => ({ pageWorld: { elementContext: pageElementContext } }));
 
-const startAnnotation = (): ShadowRoot => {
+const startAnnotation = (selectContextTarget = false): ShadowRoot => {
   vi.stubGlobal(
     "ResizeObserver",
     class {
@@ -41,7 +54,8 @@ const startAnnotation = (): ShadowRoot => {
     }
   }
   using attachShadow = vi.spyOn(Element.prototype, "attachShadow");
-  for (const listener of ipcListeners.get(START_PICK_CHANNEL) ?? []) listener({}, undefined, false);
+  for (const listener of ipcListeners.get(START_PICK_CHANNEL) ?? [])
+    listener({}, undefined, false, undefined, selectContextTarget);
   const shadowRoot = attachShadow.mock.results[0]?.value;
   if (!(shadowRoot instanceof ShadowRoot)) throw new Error("annotation overlay did not start");
   return shadowRoot;
@@ -178,4 +192,55 @@ it("records a picked selector without the asset token CSS.escape wrote into it",
   expect((await pickAndAttach(card))?.selector).toBe(
     `#${CSS.escape(id("logo.png"))} > [alt="${CSS.escape("/api/assets/a")}"]`,
   );
+});
+
+it("pre-selects the right-clicked element when started from the context menu", () => {
+  using _clientWidth = vi
+    .spyOn(document.documentElement, "clientWidth", "get")
+    .mockReturnValue(800);
+  using _clientHeight = vi
+    .spyOn(document.documentElement, "clientHeight", "get")
+    .mockReturnValue(600);
+  const button = document.body.appendChild(document.createElement("button"));
+  button.id = "checkout";
+  button.getBoundingClientRect = () =>
+    ({
+      left: 40,
+      top: 60,
+      right: 160,
+      bottom: 96,
+      width: 120,
+      height: 36,
+      x: 40,
+      y: 60,
+      toJSON: () => ({}),
+    }) as DOMRect;
+  const hitTest = vi.fn(() => [button]);
+  document.elementsFromPoint = hitTest;
+  const invokeWindowListeners = (type: string, event: unknown) => {
+    for (const listener of windowListeners.get(type) ?? []) {
+      if (typeof listener === "function") listener(event as Event);
+      else listener.handleEvent(event as Event);
+    }
+  };
+
+  invokeWindowListeners("contextmenu", { isTrusted: true, clientX: 64, clientY: 96 });
+  const shadowRoot = startAnnotation(true);
+  expect(hitTest).toHaveBeenCalledWith(64, 96);
+  const attach = Array.from(shadowRoot.querySelectorAll("button")).find(
+    (candidate) => candidate.textContent === "Attach",
+  );
+  expect(attach?.disabled).toBe(false);
+  expect(shadowRoot.textContent).toContain("button#checkout");
+
+  // A subsequent toolbar start or a right-click cleared by scrolling does not pre-select.
+  hitTest.mockClear();
+  invokeWindowListeners("contextmenu", { isTrusted: true, clientX: 10, clientY: 20 });
+  invokeWindowListeners("scroll", { isTrusted: true });
+  const clearedRoot = startAnnotation(true);
+  expect(hitTest).not.toHaveBeenCalled();
+  const clearedAttach = Array.from(clearedRoot.querySelectorAll("button")).find(
+    (candidate) => candidate.textContent === "Attach",
+  );
+  expect(clearedAttach?.disabled).toBe(true);
 });

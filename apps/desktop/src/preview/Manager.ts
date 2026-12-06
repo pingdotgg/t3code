@@ -8,6 +8,7 @@ import {
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
 } from "@t3tools/contracts";
 import type {
+  DesktopPreviewAnnotateRequestEvent,
   DesktopPreviewAnnotationTheme,
   DesktopPreviewAnnotationVoiceConfig,
   DesktopPreviewAnnotationVoiceState,
@@ -464,6 +465,8 @@ type OpenLinkListener = (event: DesktopPreviewOpenLinkEvent) => Effect.Effect<vo
 
 type FindResultListener = (event: DesktopPreviewFindResultEvent) => Effect.Effect<void>;
 
+type AnnotateRequestListener = (event: DesktopPreviewAnnotateRequestEvent) => Effect.Effect<void>;
+
 const PAGE_FIRST_FORWARDED_COMMANDS: ReadonlySet<PreviewForwardedShortcut["command"]> = new Set([
   "preview.find",
   "preview.zoomIn",
@@ -638,6 +641,9 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
   const pointerEventListenersRef = yield* Ref.make<ReadonlySet<PointerEventListener>>(new Set());
   const openLinkListenersRef = yield* Ref.make<ReadonlySet<OpenLinkListener>>(new Set());
   const findResultListenersRef = yield* Ref.make<ReadonlySet<FindResultListener>>(new Set());
+  const annotateRequestListenersRef = yield* Ref.make<ReadonlySet<AnnotateRequestListener>>(
+    new Set(),
+  );
   const recordingInputListenersRef = yield* Ref.make<ReadonlySet<RecordingInputListener>>(
     new Set(),
   );
@@ -905,7 +911,13 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
   });
 
   const deliverEvent = (
-    eventKind: "state-change" | "recording-input" | "pointer-event" | "open-link" | "find-result",
+    eventKind:
+      | "state-change"
+      | "recording-input"
+      | "pointer-event"
+      | "open-link"
+      | "find-result"
+      | "annotate-request",
     tabId: string,
     delivery: () => Effect.Effect<void>,
   ) =>
@@ -2400,9 +2412,20 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     );
   });
 
+  const getAnnotationContextForWebContents = Effect.fnUntraced(function* (webContentsId: number) {
+    const tabs = yield* SynchronizedRef.get(tabsRef);
+    const entry = Array.from(tabs.entries()).find(([, tab]) => tab.webContentsId === webContentsId);
+    if (!entry) return null;
+    const [tabId, tab] = entry;
+    if (tab.navStatus.kind === "Idle" || tab.navStatus.kind === "LoadFailed") return null;
+    const active = (yield* Ref.get(pickSessionsRef)).has(tabId);
+    return { tabId, active } as const;
+  });
+
   const pickElement = Effect.fn("PreviewManager.pickElement")(function* (
     tabId: string,
     voice?: DesktopPreviewAnnotationVoiceConfig,
+    options?: { readonly selectContextTarget?: boolean },
   ) {
     const wc = yield* requireWebContents(tabId);
     yield* cancelPickElement(tabId);
@@ -2576,6 +2599,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
               annotationTheme,
               annotationSendEnabled.get(tabId) === true,
               voice,
+              options?.selectContextTarget === true,
             );
           });
         });
@@ -3846,6 +3870,25 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
       { discard: true },
     );
   });
+  const emitAnnotateRequest = Effect.fn("PreviewManager.emitAnnotateRequest")(function* (
+    event: DesktopPreviewAnnotateRequestEvent,
+  ) {
+    const listeners = yield* Ref.get(annotateRequestListenersRef);
+    yield* Effect.forEach(
+      listeners,
+      (listener) => deliverEvent("annotate-request", event.tabId, () => listener(event)),
+      { discard: true },
+    );
+  });
+  const requestAnnotate = Effect.fn("PreviewManager.requestAnnotate")(function* (
+    tabId: string,
+    options?: { readonly selectContextTarget?: boolean },
+  ) {
+    yield* emitAnnotateRequest({
+      tabId,
+      selectContextTarget: options?.selectContextTarget === true,
+    });
+  });
   const subscribe = <A>(
     ref: Ref.Ref<ReadonlySet<A>>,
     listener: A,
@@ -3869,6 +3912,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
         Ref.set(pointerEventListenersRef, new Set()),
         Ref.set(openLinkListenersRef, new Set()),
         Ref.set(findResultListenersRef, new Set()),
+        Ref.set(annotateRequestListenersRef, new Set()),
         Ref.set(recordingInputListenersRef, new Set()),
       ],
       { discard: true },
@@ -3884,6 +3928,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     copyArtifactToClipboard,
     createTab,
     findInPage,
+    getAnnotationContextForWebContents,
     goBack,
     goForward,
     hardReload,
@@ -3898,6 +3943,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     refresh,
     stopLoading,
     registerWebview,
+    requestAnnotate,
     resetZoom: (tabId: string) => applyZoom(tabId, () => DEFAULT_ZOOM_FACTOR),
     setZoomFactor: (tabId: string, zoomFactor: number) =>
       applyZoom(tabId, () => normalizeZoomFactor(zoomFactor)),
@@ -3923,6 +3969,8 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     subscribeOpenLinks: (listener: OpenLinkListener) => subscribe(openLinkListenersRef, listener),
     subscribeFindResults: (listener: FindResultListener) =>
       subscribe(findResultListenersRef, listener),
+    subscribeAnnotateRequests: (listener: AnnotateRequestListener) =>
+      subscribe(annotateRequestListenersRef, listener),
     subscribeRecordingInputs: (listener: RecordingInputListener) =>
       subscribe(recordingInputListenersRef, listener),
     subscribeStateChanges: (listener: Listener) => subscribe(listenersRef, listener),
@@ -4167,7 +4215,15 @@ export class PreviewManager extends Context.Service<
     readonly pickElement: (
       tabId: string,
       voice?: DesktopPreviewAnnotationVoiceConfig,
+      options?: { readonly selectContextTarget?: boolean },
     ) => Effect.Effect<PreviewAnnotationSubmissionResult | null, PreviewManagerError>;
+    readonly getAnnotationContextForWebContents: (
+      webContentsId: number,
+    ) => Effect.Effect<{ readonly tabId: string; readonly active: boolean } | null>;
+    readonly requestAnnotate: (
+      tabId: string,
+      options?: { readonly selectContextTarget?: boolean },
+    ) => Effect.Effect<void>;
     readonly updateAnnotationVoice: (
       state: DesktopPreviewAnnotationVoiceState,
     ) => Effect.Effect<void, PreviewManagerError>;
@@ -4202,6 +4258,9 @@ export class PreviewManager extends Context.Service<
     ) => Effect.Effect<void, never, Scope.Scope>;
     readonly subscribeFindResults: (
       listener: FindResultListener,
+    ) => Effect.Effect<void, never, Scope.Scope>;
+    readonly subscribeAnnotateRequests: (
+      listener: AnnotateRequestListener,
     ) => Effect.Effect<void, never, Scope.Scope>;
     readonly subscribeRecordingInputs: (
       listener: RecordingInputListener,
@@ -4341,6 +4400,8 @@ export const make = Effect.gen(function* PreviewManagerMake() {
     setAnnotationTheme: operations.setAnnotationTheme,
     setAnnotationSendEnabled: operations.setAnnotationSendEnabled,
     pickElement: operations.pickElement,
+    getAnnotationContextForWebContents: operations.getAnnotationContextForWebContents,
+    requestAnnotate: operations.requestAnnotate,
     updateAnnotationVoice: operations.updateAnnotationVoice,
     cancelPickElement: operations.cancelPickElement,
     captureScreenshot: operations.captureScreenshot,
@@ -4356,6 +4417,7 @@ export const make = Effect.gen(function* PreviewManagerMake() {
     subscribePointerEvents: operations.subscribePointerEvents,
     subscribeOpenLinks: operations.subscribeOpenLinks,
     subscribeFindResults: operations.subscribeFindResults,
+    subscribeAnnotateRequests: operations.subscribeAnnotateRequests,
     subscribeRecordingInputs: operations.subscribeRecordingInputs,
   });
 }).pipe(Effect.withSpan("PreviewManager.make"));

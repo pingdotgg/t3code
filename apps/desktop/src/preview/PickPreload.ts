@@ -197,8 +197,18 @@ const applyAnnotationTheme = (
   }
 };
 
+let lastContextMenuPoint: PreviewAnnotationPoint | null = null;
+const clearContextMenuPoint = (): void => {
+  if (lastContextMenuPoint !== null) lastContextMenuPoint = null;
+};
+const recordContextMenuPoint = (event: MouseEvent): void => {
+  if (!event.isTrusted) return;
+  lastContextMenuPoint = { x: event.clientX, y: event.clientY };
+};
+
 const reportHumanPointerInput = (event: PointerEvent): void => {
   if (!event.isTrusted) return;
+  clearContextMenuPoint();
   // The guest does not always take focus on a click, so the host's webview
   // `focus` event can't be relied on to dismiss open menus and popovers.
   ipcRenderer.sendToHost(POINTER_DOWN_HOST_CHANNEL);
@@ -220,6 +230,8 @@ const reportHumanKeyInput = (event: KeyboardEvent): void => {
 };
 
 window.addEventListener("pointerdown", reportHumanPointerInput, true);
+window.addEventListener("contextmenu", recordContextMenuPoint, true);
+window.addEventListener("scroll", clearContextMenuPoint, { capture: true, passive: true });
 window.addEventListener("keydown", reportHumanKeyInput, true);
 
 // Capture runs before a page can stop the event; the task delay lets every page
@@ -578,8 +590,14 @@ function createUnitInput(unit: string, placeholder = "0"): HTMLInputElement {
 function startAnnotation(
   sendEnabled: boolean,
   voice: DesktopPreviewAnnotationVoiceConfig | undefined,
+  selectContextTarget = false,
 ): void {
+  const initialPoint = selectContextTarget ? lastContextMenuPoint : null;
+  lastContextMenuPoint = null;
   activeSession?.teardown(false);
+  const isPdf = document.contentType === "application/pdf";
+  const initialTarget =
+    !isPdf && initialPoint ? pickFromPoint(initialPoint.x, initialPoint.y) : null;
   let finished = false;
   const host = document.createElement("div");
   host.setAttribute(OVERLAY_ATTRIBUTE, "");
@@ -981,7 +999,6 @@ function startAnnotation(
   // never reaches this document. A transparent layer above the viewer catches the
   // pointer and takes focus for Escape and the tool keys. A PDF has no elements to
   // select, so it starts on Region.
-  const isPdf = document.contentType === "application/pdf";
   const inputLayer = isPdf ? document.createElement("div") : null;
   if (inputLayer) {
     inputLayer.setAttribute(INPUT_LAYER_ATTRIBUTE, "");
@@ -1975,6 +1992,7 @@ function startAnnotation(
   detachObserver.observe(document.documentElement, { childList: true, subtree: true });
   rootResizeObserver.observe(document.documentElement);
   refreshToolButtons();
+  if (initialTarget?.isConnected) addSelected(initialTarget);
   updateStatus();
   sendVoice(document.hasFocus() ? "focus" : "sync");
   activeSession = {
@@ -1995,9 +2013,10 @@ ipcRenderer.on(
     theme: DesktopPreviewAnnotationTheme | undefined,
     sendEnabled?: boolean,
     voice?: DesktopPreviewAnnotationVoiceConfig,
+    selectContextTarget?: boolean,
   ) => {
     if (theme) annotationTheme = theme;
-    startAnnotation(sendEnabled === true, voice);
+    startAnnotation(sendEnabled === true, voice, selectContextTarget === true);
   },
 );
 ipcRenderer.on(ANNOTATION_SEND_ENABLED_CHANNEL, (_event, enabled: boolean) => {

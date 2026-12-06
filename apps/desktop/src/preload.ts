@@ -1,5 +1,6 @@
 import type {
   DesktopBridge,
+  DesktopPreviewAnnotateRequestEvent,
   DesktopPreviewAnnotationVoiceEvent,
   DesktopPreviewFindResultEvent,
   DesktopPreviewOpenLinkEvent,
@@ -499,8 +500,14 @@ contextBridge.exposeInMainWorld("desktopBridge", {
       update: (state) =>
         ipcRenderer.invoke(IpcChannels.PREVIEW_ANNOTATION_VOICE_STATE_CHANNEL, state),
     },
-    pickElement: (tabId, voice) =>
-      ipcRenderer.invoke(IpcChannels.PREVIEW_PICK_ELEMENT_CHANNEL, { tabId, voice }),
+    pickElement: (tabId, voice, options) =>
+      ipcRenderer.invoke(IpcChannels.PREVIEW_PICK_ELEMENT_CHANNEL, {
+        tabId,
+        voice,
+        ...(options?.selectContextTarget !== undefined
+          ? { selectContextTarget: options.selectContextTarget }
+          : {}),
+      }),
     cancelPickElement: (tabId) =>
       ipcRenderer.invoke(IpcChannels.PREVIEW_CANCEL_PICK_ELEMENT_CHANNEL, { tabId }),
     captureScreenshot: (tabId) =>
@@ -577,6 +584,15 @@ contextBridge.exposeInMainWorld("desktopBridge", {
       ipcRenderer.on(IpcChannels.PREVIEW_FIND_RESULT_CHANNEL, wrappedListener);
       return () =>
         ipcRenderer.removeListener(IpcChannels.PREVIEW_FIND_RESULT_CHANNEL, wrappedListener);
+    },
+    onAnnotateRequest: (listener) => {
+      const wrappedListener = (_event: Electron.IpcRendererEvent, annotateEvent: unknown) => {
+        if (typeof annotateEvent !== "object" || annotateEvent === null) return;
+        listener(annotateEvent as DesktopPreviewAnnotateRequestEvent);
+      };
+      ipcRenderer.on(IpcChannels.PREVIEW_ANNOTATE_REQUEST_CHANNEL, wrappedListener);
+      return () =>
+        ipcRenderer.removeListener(IpcChannels.PREVIEW_ANNOTATE_REQUEST_CHANNEL, wrappedListener);
     },
   },
 } satisfies DesktopBridge);

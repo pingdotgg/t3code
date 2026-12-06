@@ -5,6 +5,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
@@ -245,6 +246,14 @@ function layerTest(input: {
   readonly onCopyText?: (text: string) => Effect.Effect<void>;
   readonly onPopupTemplate?: (input: ElectronMenu.ElectronMenuTemplateInput) => Effect.Effect<void>;
   readonly previewZoomReapplies?: number[];
+  readonly previewAnnotationContext?: (
+    webContentsId: number,
+  ) => Effect.Effect<{ readonly tabId: string; readonly active: boolean } | null>;
+  readonly onRequestAnnotate?: (
+    tabId: string,
+    options?: { readonly selectContextTarget?: boolean },
+  ) => Effect.Effect<void>;
+  readonly onCancelPickElement?: (tabId: string) => Effect.Effect<void>;
   readonly onReveal?: (window: Electron.BrowserWindow) => void;
   readonly focusedWindow?: Electron.BrowserWindow;
   readonly fallbackWindow?: Electron.BrowserWindow;
@@ -370,6 +379,10 @@ function layerTest(input: {
           getBrowserSession: () => Effect.succeed({} as Electron.Session),
           setMainWindow: input.setPreviewMainWindow ?? (() => Effect.void),
           prepareWebview: () => Effect.void,
+          getAnnotationContextForWebContents:
+            input.previewAnnotationContext ?? (() => Effect.succeed(null)),
+          requestAnnotate: input.onRequestAnnotate ?? (() => Effect.void),
+          cancelPickElement: input.onCancelPickElement ?? (() => Effect.void),
           isBrowserPartition: (partition) => partition.startsWith("persist:t3code-preview-"),
           getBrowserPartition: () => Effect.succeed("persist:t3code-preview-test"),
           reapplyZoom: () =>
@@ -991,5 +1004,126 @@ describe("DesktopWindow", () => {
         ]);
       }).pipe(Effect.provide(layer));
     }),
+  );
+
+  it.effect(
+    "adds Annotate or Cancel Annotation to annotatable preview webview context menus only",
+    () =>
+      Effect.gen(function* () {
+        const mainFrame = { routingId: 1 };
+        const subframe = { routingId: 2 };
+        const main = makeFakeBrowserWindow();
+        const guest = makeFakeBrowserWindow();
+        const popup = makeFakeBrowserWindow();
+        Object.assign(guest.window.webContents, { id: 42, mainFrame });
+        Object.assign(popup.window.webContents, { id: 99, mainFrame });
+        const createCount = yield* Ref.make(0);
+        const mainWindow = yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none());
+        const menus = yield* Queue.unbounded<ElectronMenu.ElectronMenuTemplateInput>();
+        const annotateRequests = yield* Queue.unbounded<{
+          readonly tabId: string;
+          readonly selectContextTarget?: boolean;
+        }>();
+        const cancelRequests = yield* Queue.unbounded<string>();
+        let pickActive = false;
+
+        yield* Effect.gen(function* () {
+          const desktopWindow = yield* DesktopWindow.DesktopWindow;
+          yield* desktopWindow.handleBackendReady(new URL("http://127.0.0.1:3773"));
+
+          const attach = main.webContentsListeners.get("did-attach-webview");
+          if (!attach) return yield* Effect.die("did-attach-webview listener was not registered");
+          attach({}, guest.window.webContents);
+          const openPopup = guest.webContentsListeners.get("did-create-window");
+          if (!openPopup) return yield* Effect.die("did-create-window listener was not registered");
+          openPopup(popup.window);
+
+          const openMenu = (
+            target: ReturnType<typeof makeFakeBrowserWindow>,
+            overrides: Record<string, unknown> = {},
+          ) => {
+            const contextMenu = target.webContentsListeners.get("context-menu");
+            if (!contextMenu) throw new Error("context-menu listener was not registered");
+            contextMenu(
+              { preventDefault: vi.fn() },
+              {
+                misspelledWord: "",
+                linkURL: "",
+                mediaType: "none",
+                menuSourceType: "mouse",
+                frame: mainFrame,
+                editFlags: { canCut: false, canCopy: true, canPaste: false, canSelectAll: true },
+                ...overrides,
+              },
+            );
+          };
+
+          // Main window and OAuth popups do not get an Annotate item.
+          openMenu(main);
+          assert.isUndefined(
+            (yield* Queue.take(menus)).template.find(
+              (item) => item.label === "Annotate" || item.label === "Cancel Annotation",
+            ),
+          );
+          openMenu(popup);
+          assert.isUndefined(
+            (yield* Queue.take(menus)).template.find(
+              (item) => item.label === "Annotate" || item.label === "Cancel Annotation",
+            ),
+          );
+
+          // Preview guest main-frame right-click selects the right-clicked target.
+          openMenu(guest);
+          const guestMenu = yield* Queue.take(menus);
+          const annotate = guestMenu.template.find((item) => item.label === "Annotate");
+          if (!annotate?.click) return yield* Effect.die("preview context menu has no Annotate");
+          annotate.click({} as Electron.MenuItem, main.window, {} as KeyboardEvent);
+          assert.deepEqual(yield* Queue.take(annotateRequests), {
+            tabId: "tab_1",
+            selectContextTarget: true,
+          });
+
+          // Subframe and keyboard invocations open annotation mode without selecting a point.
+          for (const overrides of [{ frame: subframe }, { menuSourceType: "keyboard" }]) {
+            openMenu(guest, overrides);
+            const item = (yield* Queue.take(menus)).template.find(
+              (entry) => entry.label === "Annotate",
+            );
+            if (!item?.click) return yield* Effect.die("preview context menu has no Annotate");
+            item.click({} as Electron.MenuItem, main.window, {} as KeyboardEvent);
+            assert.deepEqual(yield* Queue.take(annotateRequests), {
+              tabId: "tab_1",
+              selectContextTarget: false,
+            });
+          }
+
+          // Active annotation session swaps to Cancel Annotation.
+          pickActive = true;
+          openMenu(guest);
+          const activeMenu = yield* Queue.take(menus);
+          assert.isUndefined(activeMenu.template.find((item) => item.label === "Annotate"));
+          const cancel = activeMenu.template.find((item) => item.label === "Cancel Annotation");
+          if (!cancel?.click) {
+            return yield* Effect.die("active preview context menu has no Cancel Annotation");
+          }
+          cancel.click({} as Electron.MenuItem, main.window, {} as KeyboardEvent);
+          assert.equal(yield* Queue.take(cancelRequests), "tab_1");
+        }).pipe(
+          Effect.provide(
+            layerTest({
+              window: main.window,
+              createCount,
+              mainWindow,
+              onPopupTemplate: (menu) => Queue.offer(menus, menu).pipe(Effect.asVoid),
+              previewAnnotationContext: (id) =>
+                Effect.succeed(id === 42 ? { tabId: "tab_1", active: pickActive } : null),
+              onRequestAnnotate: (tabId, options) =>
+                Queue.offer(annotateRequests, { tabId, ...options }).pipe(Effect.asVoid),
+              onCancelPickElement: (tabId) =>
+                Queue.offer(cancelRequests, tabId).pipe(Effect.asVoid),
+            }),
+          ),
+        );
+      }),
   );
 });
