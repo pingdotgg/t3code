@@ -124,6 +124,7 @@ export const makeAcpRegistryAuthenticationState = Effect.fn("makeAcpRegistryAuth
     return {
       get: Ref.get(confirmed),
       isRecovering: Effect.sync(() => recovering.size > 0),
+      isSessionAccessDenied: (nativeThreadId: string) => denied.has(nativeThreadId),
       guardSessionAccess: <A, R>(
         id: string | undefined,
         operation: Effect.Effect<A, AcpError, R>,

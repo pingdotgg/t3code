@@ -614,26 +614,30 @@ describe("orchestration v2 provider switching", () => {
     Effect.gen(function* () {
       const driver = ProviderDriverKind.make("acpRegistry");
       const modelSelection = { instanceId: ProviderInstanceId.make("workbench"), model: "default" };
+      let accessDenied = false;
       const capturedTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
       const injectedHistory = yield* Ref.make<ReadonlyArray<unknown>>([]);
       const layerRegistry = ProviderAdapterRegistry.layerFromAdapters([
-        makeTestAdapter({
-          instanceId: modelSelection.instanceId,
-          driver,
-          modelSelection,
-          capturedTurns,
-          injectedHistory,
-          capabilities: {
-            ...AcpProviderCapabilitiesV2,
-            threads: { ...AcpProviderCapabilitiesV2.threads, preservesImportedSession: true },
-          },
-          responseByRunOrdinal: {},
-          loseNativeSessionOnce: yield* Ref.make(true),
-          lostNativeSessionCause: EffectAcpErrors.AcpRequestError.fromProtocolError(
-            { code: -32000, message: "Authorization required" },
-            { method: "session/load" },
-          ),
-        }),
+        {
+          ...makeTestAdapter({
+            instanceId: modelSelection.instanceId,
+            driver,
+            modelSelection,
+            capturedTurns,
+            injectedHistory,
+            capabilities: {
+              ...AcpProviderCapabilitiesV2,
+              threads: { ...AcpProviderCapabilitiesV2.threads, preservesImportedSession: true },
+            },
+            responseByRunOrdinal: {},
+            loseNativeSessionOnce: yield* Ref.make(true),
+            lostNativeSessionCause: EffectAcpErrors.AcpRequestError.fromProtocolError(
+              { code: -32000, message: "Authorization required" },
+              { method: "session/load" },
+            ),
+          }),
+          isSessionAccessDenied: (nativeId: string) => nativeId === "existing" && accessDenied,
+        },
       ]);
       yield* Effect.gen(function* () {
         const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -676,6 +680,12 @@ describe("orchestration v2 provider switching", () => {
         ]);
         const denied = yield* waitForIdle(threadId);
         assert.equal(denied.runs.at(-1)?.status, "failed");
+        accessDenied = true;
+        assert.isFalse(yield* Effect.isSuccess(send("Still disconnected", [])));
+        const blocked = yield* waitForIdle(threadId);
+        assert.equal(blocked.runs.length, denied.runs.length);
+        assert.equal(blocked.messages.length, denied.messages.length);
+        accessDenied = false;
         yield* send("Continue", []);
         const restored = yield* waitForIdle(threadId);
         assert.equal(restored.runs.at(-1)?.status, "completed");

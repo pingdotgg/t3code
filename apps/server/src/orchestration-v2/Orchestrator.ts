@@ -212,7 +212,10 @@ import {
 } from "./ProjectionStore.ts";
 import { ProviderAdapterRegistryV2 } from "./ProviderAdapterRegistry.ts";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
-import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
+import {
+  disconnectedSessionMessage,
+  makeProviderFailure,
+} from "@t3tools/provider-core/server/failure";
 import * as RunExecutionService from "./RunExecutionService.ts";
 import { makeInterruptResultTurnItem } from "./runInterruptResult.ts";
 import { ProviderSessionManagerV2 } from "./ProviderSessionManager.ts";
@@ -7779,9 +7782,30 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
       return;
     }
-    const activeProviderInstanceId = projection.providerThreads.find(
+    const activeBinding = projection.providerThreads.find(
       (candidate) => candidate.id === projection.thread.activeProviderThreadId,
-    )?.providerInstanceId;
+    );
+    const activeProviderInstanceId = activeBinding?.providerInstanceId;
+    if (
+      command.freshContext !== true &&
+      activeBinding?.nativeThreadRef?.nativeId &&
+      latestExecutedRun(projection.runs)?.status === "failed" &&
+      activeProviderInstanceId ===
+        (command.modelSelection ?? projection.thread.modelSelection).instanceId
+    ) {
+      const adapter = yield* providerAdapters
+        .get(activeBinding.providerInstanceId)
+        .pipe(Effect.option);
+      if (
+        Option.isSome(adapter) &&
+        adapter.value.isSessionAccessDenied?.(activeBinding.nativeThreadRef.nativeId)
+      )
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: disconnectedSessionMessage,
+        });
+    }
     // Another provider is handed what ran since it last saw the thread, which can be older than
     // the recent runs, so a provider switch reads the whole history.
     if (

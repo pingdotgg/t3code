@@ -22,6 +22,9 @@ import * as IdAllocator from "./IdAllocator.ts";
 import type { ProviderAdapterFailureReason } from "./ProviderAdapter.ts";
 import * as Schema from "effect/Schema";
 
+export const disconnectedSessionMessage =
+  "Disconnected. You can still read local history. Reconnect the provider in Settings to continue this conversation.";
+
 export class ContextHandoffBudgetError extends Schema.TaggedError<ContextHandoffBudgetError>()(
   "ContextHandoffBudgetError",
   {},
@@ -216,8 +219,7 @@ function curatedCauseMessages(cause: unknown): {
           if (isAcpSessionAccessDenied(cause)) {
             return {
               code: PROVIDER_SESSION_ACCESS_DENIED_CODE,
-              known:
-                "Disconnected. You can still read local history. Reconnect the provider in Settings to continue this conversation.",
+              known: disconnectedSessionMessage,
               category: categoryMessage(),
             };
           }

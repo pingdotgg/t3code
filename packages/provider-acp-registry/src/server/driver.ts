@@ -690,6 +690,10 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
       config,
       guardSessionAccess: confirmedAuthentication.guardSessionAccess,
     }).pipe(
+      Effect.map((adapter) => ({
+        ...adapter,
+        isSessionAccessDenied: confirmedAuthentication.isSessionAccessDenied,
+      })),
       Effect.mapError(
         (cause) =>
           new ProviderDriverError({
