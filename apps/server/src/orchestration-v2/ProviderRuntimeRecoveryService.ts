@@ -326,7 +326,8 @@ export const make = Effect.gen(function* () {
           item.type === "subagent" && isAppOwnedDelegation(item) ? [item.subagentId] : [],
         ),
       ]);
-      const detail = `Cancelled because the server ${trigger === "startup" ? "restarted" : "shut down"} before the provider work completed.`;
+      const interruption = trigger === "startup" ? "restarted" : "shut down";
+      const detail = `Cancelled because the server ${interruption} before the provider work completed.`;
       const commandId = CommandId.make(
         `command:runtime-reconcile:${trigger}:${projection.thread.id}:${DateTime.formatIso(now)}`,
       );
@@ -829,12 +830,12 @@ export const make = Effect.gen(function* () {
             // EventSink allocates the real position, after the run's existing items.
             ordinal: 0,
             status: "completed",
-            title: trigger === "startup" ? "Server restarted" : "Server shut down",
+            title: `Server ${interruption}`,
             startedAt: now,
             completedAt: now,
             updatedAt: now,
             type: "system_notice",
-            message: detail,
+            message: `The server ${interruption} before this run finished.`,
           },
         });
       }
