@@ -596,7 +596,11 @@ const make = Effect.gen(function* () {
                     other.scope.toLowerCase() === project.scope.toLowerCase() &&
                     matchesSubScope(other, subScopeKey),
                 )
-                .toSorted((a, b) => a.project.id.localeCompare(b.project.id))[0] ?? project;
+                .toSorted(
+                  (a, b) =>
+                    (a.subScopes?.length ?? 0) - (b.subScopes?.length ?? 0) ||
+                    a.project.id.localeCompare(b.project.id),
+                )[0] ?? project;
             const specific = (owner.subScopes?.length ?? 0) > 0;
             const entry: IssueListEntry = {
               ...summary,
@@ -1080,7 +1084,11 @@ const make = Effect.gen(function* () {
                 project.project.id === preferredProjectId &&
                 (matchesSubScope(project, subScope) || isTeamWide(project)),
             ) ??
-            preferFirst(onScope.filter((project) => matchesSubScope(project, subScope))) ??
+            preferFirst(
+              onScope
+                .filter((project) => matchesSubScope(project, subScope))
+                .toSorted((a, b) => (a.subScopes?.length ?? 0) - (b.subScopes?.length ?? 0)),
+            ) ??
             preferFirst(onScope.filter(isTeamWide));
           if (matched !== undefined) {
             return {

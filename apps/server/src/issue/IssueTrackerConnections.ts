@@ -364,7 +364,7 @@ const make = Effect.gen(function* () {
               tracker: binding.tracker,
               reason: "failed",
               detail:
-                "This project has Linear project filters that this client cannot update while removing teams. Update the client or unbind the project first.",
+                "This project has sub-scope filters that this client cannot update while removing scopes. Update the client or unbind the project first.",
             });
           }
         }

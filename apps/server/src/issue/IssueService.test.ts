@@ -873,9 +873,14 @@ describe("IssueService with a standalone tracker", () => {
                             { ...issue("ENG-1"), subScope: "proj_web" },
                             { ...issue("ENG-2"), subScope: "proj_api" },
                           ]
-                      : input.subScopes.includes("proj_web")
-                        ? [{ ...issue("ENG-1"), subScope: "proj_web" }]
-                        : [{ ...issue("ENG-2"), subScope: "proj_api" }],
+                      : [
+                          ...(input.subScopes.includes("proj_web")
+                            ? [{ ...issue("ENG-1"), subScope: "proj_web" }]
+                            : []),
+                          ...(input.subScopes.includes("proj_api")
+                            ? [{ ...issue("ENG-2"), subScope: "proj_api" }]
+                            : []),
+                        ],
                   nextCursor: input.subScopes === undefined && !input.cursor ? "cur_all_2" : null,
                 }),
               getIssue: (input) =>
@@ -903,7 +908,11 @@ describe("IssueService with a standalone tracker", () => {
           bindings: {
             ["web" as ProjectId]: { tracker: LINEAR, scope: "ENG", subScopes: ["proj_web"] },
             ["all-eng" as ProjectId]: { tracker: LINEAR, scope: "ENG" },
-            ["api" as ProjectId]: { tracker: LINEAR, scope: "ENG", subScopes: ["proj_api"] },
+            ["api" as ProjectId]: {
+              tracker: LINEAR,
+              scope: "ENG",
+              subScopes: ["proj_web", "proj_api"],
+            },
           },
         });
         const deduped = yield* overlapping.list({ state: "open" });
