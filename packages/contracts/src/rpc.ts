@@ -525,6 +525,8 @@ import {
   ContextAgentCommandResult,
   ContextAgentReadCardInput,
   ContextAgentReadError,
+  ContextAgentAttention,
+  ContextAgentSubscribeAttentionInput,
   ContextAgentSubscribeBoardInput,
   ContextAgentSubscribeCardAgentInput,
 } from "./contextAgentBoard.ts";
@@ -2516,6 +2518,13 @@ const WsContextAgentReadCardRpc = Rpc.make(CONTEXT_AGENT_WS_METHODS.readCard, {
   error: Schema.Union([ContextAgentReadError, EnvironmentAuthorizationError]),
 });
 
+const WsContextAgentSubscribeAttentionRpc = Rpc.make(CONTEXT_AGENT_WS_METHODS.subscribeAttention, {
+  payload: ContextAgentSubscribeAttentionInput,
+  success: ContextAgentAttention,
+  error: EnvironmentAuthorizationError,
+  stream: true,
+});
+
 const WsSubscribeTerminalMetadataRpc = Rpc.make(WS_METHODS.subscribeTerminalMetadata, {
   payload: Schema.Struct({}),
   success: TerminalMetadataStreamEvent,
@@ -3005,4 +3014,5 @@ export const WsRpcGroup = RpcGroup.make(
   WsContextAgentSubscribeCardAgentRpc,
   WsContextAgentCommandRpc,
   WsContextAgentReadCardRpc,
+  WsContextAgentSubscribeAttentionRpc,
 ).middleware(RpcScopeAuthorization);
