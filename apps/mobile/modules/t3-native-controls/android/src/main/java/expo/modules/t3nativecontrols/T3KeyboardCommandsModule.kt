@@ -38,9 +38,9 @@ class T3KeyboardCommandsView(
     if (event.action != KeyEvent.ACTION_DOWN || event.repeatCount != 0) {
       return null
     }
-    if (event.keyCode == KeyEvent.KEYCODE_ESCAPE && event.hasNoModifiers()) return "clearSearch"
-    if (!event.isCtrlPressed) return null
     return when {
+      event.keyCode == KeyEvent.KEYCODE_ESCAPE && event.hasNoModifiers() -> "clearSearch"
+      !event.isCtrlPressed -> null
       event.keyCode == KeyEvent.KEYCODE_C && event.isShiftPressed && !event.isAltPressed ->
         "copyThreadReference"
       event.keyCode == KeyEvent.KEYCODE_H && event.isShiftPressed && !event.isAltPressed ->
