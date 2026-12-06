@@ -118,7 +118,7 @@ export type ContextAgentSessionModel = {
   };
 };
 
-const REQUEST_TIMEOUT = "30 seconds";
+export const REQUEST_TIMEOUT = "30 seconds";
 
 export const normalizeAppUrl = (appUrl: string): string => appUrl.trim().replace(/\/+$/, "");
 
