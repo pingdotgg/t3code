@@ -23136,5 +23136,8 @@
   "15cf1e5f6faf65ee": "Aucune voix ne correspond.",
   "466fedece1f482ae": "Modèle",
   "b04d07a7e53f477b": "Le modèle OpenRouter qui transcrit votre dictée.",
-  "e7099a2abf7a2773": "tts synthèse vocale parler lecture à voix haute voix lecture Grok OpenRouter ElevenLabs"
+  "e7099a2abf7a2773": "tts synthèse vocale parler lecture à voix haute voix lecture Grok OpenRouter ElevenLabs",
+  "8ebbb82b7ac702e5": "Choisissez une ou plusieurs équipes Linear pour chaque projet, et affinez éventuellement par projets. Leurs tickets s'affichent à côté de ceux du dépôt, et les agents créent les nouveaux tickets dans le premier, sauf si vous leur indiquez une autre destination.",
+  "94d5d871c2a5247f": [["project"], " · Projets Linear"],
+  "a050ac81f107807d": ["Projet Linear pour ", ["project"]]
 }

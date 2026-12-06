@@ -3,6 +3,7 @@ import type { StaticScreenProps } from "@react-navigation/native";
 import {
   hasIssueTrackerTeams,
   issueTrackerBindings,
+  issueTrackerProjectsDescription,
   issueTrackerSummary,
 } from "@t3tools/client-runtime/state/issue-trackers";
 import {
@@ -210,7 +211,7 @@ export function SettingsIssueTrackerRouteScreen({
           {usable && hasIssueTrackerTeams(tracker, issueTrackerBindings(query.data)) ? (
             <SettingsSection
               title={gt`Projects`}
-              footer={gt`Pick one or more ${{ tracker: tracker.displayName }} ${{ scope: tracker.scopeNoun }}s for each project. Their issues list beside the repository's own, and agents file new issues in the first one unless asked for another.`}
+              footer={issueTrackerProjectsDescription(tracker, messages)}
             >
               <IssueTrackerProjectRows
                 environmentId={environmentId}

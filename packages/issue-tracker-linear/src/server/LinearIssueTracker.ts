@@ -34,6 +34,7 @@ const DESCRIPTOR: StandaloneIssueTrackerDescriptor = {
   displayName: "Linear",
   host: LINEAR_HOST,
   scopeNoun: "team",
+  subScopeNoun: "project",
   credential: {
     label: "Personal API key",
     helpUrl: "https://linear.app/settings/account/security",
@@ -420,11 +421,40 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, LinearApi.Lin
 
       probeCredential: ({ token }) =>
         linear.viewer(token).pipe(
-          Effect.map((data) => ({
-            account: userName(data.viewer),
-            workspace: data.workspace,
-            scopes: data.teams.map((team) => ({ key: team.key, name: team.name })),
-          })),
+          Effect.flatMap((data) =>
+            // Project discovery is best-effort so a transient/complexity failure never rejects a valid API key.
+            linear.listProjects(token).pipe(
+              Effect.orElseSucceed(() => []),
+              Effect.map((projects) => {
+                const projectsByTeam = new Map<
+                  string,
+                  Array<{ readonly key: string; readonly name: string }>
+                >();
+                for (const project of projects) {
+                  const name = project.name.trim() || project.id;
+                  for (const teamKey of project.teamKeys) {
+                    const list = projectsByTeam.get(teamKey) ?? [];
+                    list.push({ key: project.id, name });
+                    projectsByTeam.set(teamKey, list);
+                  }
+                }
+                return {
+                  account: userName(data.viewer),
+                  workspace: data.workspace,
+                  scopes: data.teams.map((team) => {
+                    const subScopes = projectsByTeam
+                      .get(team.key)
+                      ?.toSorted((a, b) => a.name.localeCompare(b.name));
+                    return {
+                      key: team.key,
+                      name: team.name,
+                      ...(subScopes === undefined || subScopes.length === 0 ? {} : { subScopes }),
+                    };
+                  }),
+                };
+              }),
+            ),
+          ),
         ),
 
       // The id, not the display name: it is what the involvement filters compare against.
@@ -448,8 +478,18 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, LinearApi.Lin
             : [{ assignee: { displayName: { eq: input.assignee } } }]),
           ...(input.labels ?? []).map((name) => ({ labels: { some: { name: { eq: name } } } })),
         ];
+        const projectIds = [
+          ...new Set((input.subScopes ?? []).map((id) => id.trim()).filter(Boolean)),
+        ];
         const filter: LinearApi.IssueFilter = {
           team: { key: { eq: team } },
+          ...(projectIds.length === 0
+            ? {}
+            : {
+                project: {
+                  id: projectIds.length === 1 ? { eq: projectIds[0]! } : { in: projectIds },
+                },
+              }),
           ...involvementFilter(input),
           ...(input.state === "all"
             ? {}
@@ -509,6 +549,7 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, LinearApi.Lin
         const viewer = me?.id ?? null;
         return {
           ...toSummary(issue, issue.comments.nodes.length),
+          ...(issue.project === null ? {} : { subScope: issue.project.id }),
           body: issue.description ?? "",
           viewer: me === null ? null : toActor(me).login,
           viewerPermissions: VIEWER_PERMISSIONS,
@@ -540,15 +581,40 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, LinearApi.Lin
       }),
 
       create: Effect.fn("LinearIssueTracker.create")(function* (input) {
-        const scope = yield* requireTeam("create", input.scope);
+        const projectIds = [
+          ...new Set((input.subScopes ?? []).map((id) => id.trim()).filter(Boolean)),
+        ];
+        const teamKey = input.scope.trim().toUpperCase();
+        const [scope, matchingProjectIds] =
+          projectIds.length === 0
+            ? [yield* requireTeam("create", input.scope), null]
+            : yield* Effect.all(
+                [
+                  requireTeam("create", input.scope),
+                  linear.listTeamProjectIds(teamKey, projectIds),
+                ],
+                { concurrency: 2 },
+              );
         const labels = yield* labelIds("create", scope, input.labels);
         const assignee = yield* assigneeId("create", scope, input.assignees);
+        let projectId: string | undefined;
+        if (matchingProjectIds !== null) {
+          const valid = new Set(matchingProjectIds);
+          projectId = projectIds.find((id) => valid.has(id));
+          if (projectId === undefined) {
+            return yield* failed(
+              "create",
+              `None of the bound Linear projects belong to team ${scope.team.key}. Update the project binding in Settings or choose a matching team.`,
+            );
+          }
+        }
         const created = yield* linear.createIssue({
           teamId: scope.team.id,
           title: input.title,
           description: input.body,
           labelIds: labels,
           ...(assignee === null ? {} : { assigneeId: assignee }),
+          ...(projectId === undefined ? {} : { projectId }),
         });
         return { key: created.identifier, displayKey: created.identifier, url: created.url };
       }),

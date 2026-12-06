@@ -83,6 +83,8 @@ export interface TrackerIssuePage {
 }
 
 export interface TrackerIssueDetail extends TrackerIssueSummary {
+  /** Optional sub-container id this issue belongs to (e.g. Linear project id). */
+  readonly subScope?: string | undefined;
   readonly body: string;
   readonly viewer: string | null;
   readonly viewerPermissions: IssueViewerPermissions;
@@ -120,6 +122,8 @@ export interface IssueTrackerApi {
   readonly listIssues: (
     input: IssueScopeTarget &
       IssueInvolvementFilter & {
+        /** Optional sub-containers (e.g. Linear project ids) narrowing this scope's listing. */
+        readonly subScopes?: ReadonlyArray<string> | undefined;
         readonly state: IssueListState;
         readonly limit: number;
         /** Free text as the tracker understands it; ignored by a tracker without `search`. */
@@ -156,6 +160,8 @@ export interface IssueTrackerApi {
       readonly body: string;
       readonly labels: ReadonlyArray<string>;
       readonly assignees: ReadonlyArray<string>;
+      /** Optional sub-containers (e.g. Linear project ids) bound to the project. */
+      readonly subScopes?: ReadonlyArray<string> | undefined;
     },
   ) => Effect.Effect<IssueCreateResult, IssueTrackerError>;
 

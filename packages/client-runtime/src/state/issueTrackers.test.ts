@@ -1,7 +1,16 @@
-import { IssueTrackerAccountId, IssueTrackerKind } from "@t3tools/contracts";
+import {
+  IssueTrackerAccountId,
+  IssueTrackerKind,
+  type IssueTrackerConnection,
+} from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { boundIssueTrackerScopes, issueTrackerBindingFor } from "./issueTrackers.ts";
+import {
+  boundIssueTrackerScopes,
+  boundIssueTrackerSubScopes,
+  issueTrackerBindingFor,
+  issueTrackerSubScopeOptions,
+} from "./issueTrackers.ts";
 
 describe("boundIssueTrackerScopes", () => {
   it("keeps each account's teams apart, and binds new picks with that account", () => {
@@ -11,5 +20,83 @@ describe("boundIssueTrackerScopes", () => {
     expect(binding).toEqual({ ...second, scope: "ENG", additionalScopes: ["OPS"] });
     expect(boundIssueTrackerScopes(second, binding)).toEqual(["ENG", "OPS"]);
     expect(boundIssueTrackerScopes({ tracker }, binding)).toEqual([]);
+  });
+
+  it("preserves, deduplicates, and prunes Linear project sub-scopes across team changes", () => {
+    const trackerKind = IssueTrackerKind.make("linear");
+    const connection: IssueTrackerConnection = {
+      tracker: trackerKind,
+      displayName: "Linear",
+      host: "linear.app",
+      scopeNoun: "team",
+      subScopeNoun: "project",
+      credential: { label: "Personal API key", helpUrl: null },
+      connected: true,
+      account: "user",
+      detail: null,
+      scopes: [
+        {
+          key: "ENG",
+          name: "Engineering",
+          subScopes: [
+            { key: "p_web", name: "Web" },
+            { key: "p_shared", name: "Shared" },
+          ],
+        },
+        {
+          key: "OPS",
+          name: "Operations",
+          subScopes: [
+            { key: "p_infra", name: "Infra" },
+            { key: "p_shared", name: "Shared" },
+          ],
+        },
+      ],
+    };
+
+    const withProjects = issueTrackerBindingFor(
+      connection,
+      ["ENG"],
+      ["ENG"],
+      [],
+      ["p_web", "p_shared"],
+    );
+    expect(withProjects).toEqual({
+      tracker: trackerKind,
+      scope: "ENG",
+      subScopes: ["p_web", "p_shared"],
+    });
+    expect(boundIssueTrackerSubScopes(connection, withProjects ?? undefined)).toEqual([
+      "p_web",
+      "p_shared",
+    ]);
+
+    // Switching from ENG to OPS prunes ENG-only p_web while keeping shared p_shared.
+    const switched = issueTrackerBindingFor(connection, ["ENG"], ["OPS"], ["p_web", "p_shared"]);
+    expect(switched).toEqual({
+      tracker: trackerKind,
+      scope: "OPS",
+      subScopes: ["p_shared"],
+    });
+
+    // Clearing sub-scopes sends an explicit empty array so the server clears instead of preserving.
+    expect(issueTrackerBindingFor(connection, ["ENG"], ["ENG"], ["p_web"], [])).toEqual({
+      tracker: trackerKind,
+      scope: "ENG",
+      subScopes: [],
+    });
+
+    // Multi-team options deduplicate shared projects and retain archived/unlisted bound ids.
+    expect(
+      issueTrackerSubScopeOptions(connection, ["ENG", "OPS"], ["p_archived"]).map((opt) => [
+        opt.key,
+        opt.name,
+      ]),
+    ).toEqual([
+      ["p_infra", "Infra"],
+      ["p_shared", "Shared"],
+      ["p_web", "Web"],
+      ["p_archived", "p_archived"],
+    ]);
   });
 });

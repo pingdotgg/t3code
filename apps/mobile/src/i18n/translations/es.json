@@ -13700,5 +13700,8 @@
     ]
   ],
   "172bd168010e1783": "Ningún modelo de voz coincide.",
-  "15cf1e5f6faf65ee": "Ninguna voz coincide."
+  "15cf1e5f6faf65ee": "Ninguna voz coincide.",
+  "8ebbb82b7ac702e5": "Elige uno o más equipos de Linear para cada proyecto y, opcionalmente, filtra por proyectos concretos. Sus issues aparecen junto a las del repositorio, y los agentes crean issues nuevas en el primero, salvo que se les pida otro.",
+  "94d5d871c2a5247f": [["project"], " · Proyectos de Linear"],
+  "a050ac81f107807d": ["Proyecto de Linear para ", ["project"]]
 }
