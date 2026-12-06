@@ -172,6 +172,17 @@ describe("runMigrations", () => {
           '2026-12-01T00:00:00.000Z', ${JSON.stringify(payload)}
         )
       `;
+      yield* sql`
+        INSERT INTO orchestration_events (
+          event_id, aggregate_kind, stream_id, stream_version, event_type, occurred_at,
+          command_id, causation_event_id, correlation_id, actor_kind, payload_json, metadata_json,
+          application_event_version
+        )
+        VALUES (
+          'event-read', 'thread', 'thread-1', 0, 'turn-item.updated', '2026-12-01T00:00:00.000Z',
+          NULL, NULL, NULL, 'provider', ${JSON.stringify(payload)}, '{}', 2
+        )
+      `;
 
       yield* runMigrations();
 
@@ -182,6 +193,10 @@ describe("runMigrations", () => {
       const source = JSON.parse(row!.payload_json).output.content[0].source;
       assert.isUndefined(source.data);
       assert.strictEqual(source.sizeBytes, 3072);
+      const [event] = yield* sql<{ readonly payload_json: string }>`
+        SELECT payload_json FROM orchestration_events WHERE event_id = 'event-read'
+      `;
+      assert.deepStrictEqual(JSON.parse(event!.payload_json), JSON.parse(row!.payload_json));
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
 });
