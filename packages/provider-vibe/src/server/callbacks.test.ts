@@ -105,8 +105,7 @@ describe("native Vibe callbacks", () => {
         callback: { callbackId: "approval-2", detail: { kind: "approval", choices } },
       })?.options?.map((option) => option.decision);
     expect(offering(["approve", "deny"])).toEqual(["accept", "decline"]);
-    expect(offering(["approve", "unknown"])).toEqual(["accept", "cancel"]);
-    expect(offering([])).toEqual(["cancel"]);
+    expect(offering(["approve", "unknown", "cancel_turn"])).toEqual(["accept", "cancel"]);
     expect(
       vibeCallback({ callback: { callbackId: "unknown", detail: { kind: "connector_auth" } } }),
     ).toBeUndefined();

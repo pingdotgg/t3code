@@ -125,7 +125,7 @@ export function vibeModelsFromConfig(
   const models: ServerProviderModel[] = [];
   for (const entry of entries) {
     const slug = entry.alias?.trim() || entry.name.trim();
-    if (!slug || seen.has(slug)) continue;
+    if (!slug || seen.has(slug) || entry.requires != null) continue;
     seen.add(slug);
     models.push({
       slug,

@@ -43,6 +43,19 @@ describe("vibeHistoryTurnItem", () => {
       },
     ],
     [
+      "silent failing shell",
+      effect(
+        { kind: "shell", toolName: "bash", input: { command: "false" } },
+        {
+          status: "completed",
+          outputText: "",
+          output: { stdout: "", stderr: "", output: "", truncated: false },
+          display: { success: false },
+        },
+      ),
+      { type: "command_execution", status: "completed", outputIndicatesFailure: true },
+    ],
+    [
       "streaming shell",
       effect(
         { kind: "shell", toolName: "bash", input: { command: "make" } },
@@ -170,6 +183,18 @@ describe("vibeHistoryTurnItem", () => {
     ],
   ])("projects %s entries", (_name, entry, expected) => {
     expect(vibeHistoryTurnItem(base, entry)).toMatchObject(expected);
+  });
+
+  it("shows no output for a command that printed nothing", () => {
+    const silent = effect(
+      { kind: "shell", input: { command: "mkdir out" } },
+      {
+        status: "completed",
+        outputText: "",
+        output: { stdout: "", stderr: "", output: "", truncated: false },
+      },
+    );
+    expect(vibeHistoryTurnItem(base, silent)).not.toHaveProperty("output");
   });
 
   it("skips entries the timeline does not show", () => {

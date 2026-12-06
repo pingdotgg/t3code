@@ -18,6 +18,7 @@ describe("vibeModelsFromConfig", () => {
           thinking: "high",
         },
         { name: "test-secondary", alias: "test-secondary-latest", displayName: "Secondary Model" },
+        { name: "test-upsell", requires: { kind: "higher_plan" } },
       ],
     } satisfies ConfigView;
     const models = vibeModelsFromConfig(config);

@@ -79,7 +79,8 @@ function effectOutput(state: Record<string, unknown> | undefined): string | unde
     text(record?.["output"]) ||
     [text(record?.["stdout"]), text(record?.["stderr"])].filter(Boolean).join("\n");
   if (shellOutput) return shellOutput;
-  if (output === null || output === undefined) {
+  // A command that printed nothing still reports an output record with empty fields.
+  if (output === null || output === undefined || (record !== undefined && "stdout" in record)) {
     return nonBlank(asRecord(state?.["error"])?.["message"]) ?? nonBlank(state?.["reason"]);
   }
   return typeof output === "string" ? output : JSON.stringify(output, null, 2);
@@ -130,7 +131,9 @@ export function vibeHistoryTurnItem(
         input: nonBlank(input?.["command"]) ?? title ?? toolName ?? "shell",
         ...(output === undefined ? {} : { output }),
         ...(typeof exitCode === "number" && Number.isInteger(exitCode) ? { exitCode } : {}),
-        ...(status === "failed" ? { outputIndicatesFailure: true } : {}),
+        ...(status === "failed" || asRecord(state?.["display"])?.["success"] === false
+          ? { outputIndicatesFailure: true }
+          : {}),
       };
     }
     case "file_edit":

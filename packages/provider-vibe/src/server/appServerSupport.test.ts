@@ -60,11 +60,6 @@ describe("vibeAgentForRuntimeMode", () => {
       agent: "accept-edits",
       autoApprove: true,
     });
-    expect(vibeAgentForRuntimeMode("approval-required", "plan")).toEqual({
-      agent: "ask",
-      autoApprove: false,
-      enabledTools: ["grep", "read_file"],
-    });
   });
 });
 
@@ -161,7 +156,7 @@ describe("serveVibeFileTool", () => {
       const fs = yield* FileSystem.FileSystem;
       const root = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
       const write = (path: string) =>
-        serveVibeFileTool("clientTool/writeTextFile", { path, content: "new" }, root, false);
+        serveVibeFileTool("clientTool/writeTextFile", { path, content: "new" }, root);
       yield* fs.writeFileString(`${root}/note.txt`, "old");
       yield* write("note.txt");
       yield* write("created.txt");

@@ -119,7 +119,7 @@ describe("VibeAppServerClient over in-memory stdio", () => {
         });
         for (const [method, result] of [
           ["zero", 0],
-          ["void", null],
+          ["void", {}],
         ] as const) {
           yield* serverLine(input, { jsonrpc: "2.0", id: 5, method });
           expect(VibeProtocol.parseJsonRpcLine(yield* Queue.take(output))).toEqual({

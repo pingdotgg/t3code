@@ -201,7 +201,7 @@ export const makeVibeAppServerProtocol = Effect.fn("@t3tools/vibe-app-server/pro
       }
       if (isJsonRpcRequest(message)) {
         return options.onRequest(message).pipe(
-          Effect.map((result): Record<string, unknown> => ({ result: result ?? null })),
+          Effect.map((result): Record<string, unknown> => ({ result: result ?? {} })),
           Effect.catchCause((cause) => {
             const squashed: unknown = Cause.squash(cause);
             const error = isRequestError(squashed) ? squashed : undefined;

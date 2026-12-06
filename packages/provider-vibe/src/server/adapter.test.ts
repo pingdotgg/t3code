@@ -1174,6 +1174,9 @@ describeVibe("Vibe adapter against an in-memory app-server", (it) => {
         expect(params).toEqual({ sessionId: "native-session", expectedTurnId: "orphan" });
         if (mode === "late terminal") return { noReply: true };
         if (mode === "malformed reply") return { malformedReply: true };
+        // What Vibe answers for a turn that already ended.
+        if (mode === "state read")
+          return { error: { code: "conflict", message: "No active turn" } };
         return {
           result: { accepted: true },
           notifications:
@@ -1212,7 +1215,7 @@ describeVibe("Vibe adapter against an in-memory app-server", (it) => {
       let interruptCalls = 0;
       const vibe = yield* openFakeVibe((method) => {
         if (method === "turn/interrupt" && interruptCalls++ === 0) {
-          return { error: { code: "conflict", message: "Cannot interrupt this turn" } };
+          return { error: { code: "internal_error", message: "Cannot interrupt this turn" } };
         }
         if (method === "session/resume") {
           return sessionReply({ turns: [nativeTurn("question-turn", "completed")] }, [
@@ -1464,15 +1467,6 @@ describeVibe("Vibe adapter against an in-memory app-server", (it) => {
       expect(runtimeRequest.providerTurnId).toBeNull();
       yield* vibe.notify("turn/completed", { turn: { id: "parent-turn" } });
       yield* vibe.takeEvent("turn.terminal");
-      const switchError = yield* Effect.flip(
-        vibe.runtime.resumeThread({
-          providerThread: vibe.providerThread,
-          runtimePolicy: { ...vibe.runtimePolicy, interactionMode: "plan" },
-        }),
-      );
-      expect(switchError).toMatchObject({
-        detail: "Let active Vibe work finish before switching interaction mode.",
-      });
       yield* vibe.runtime.respondToRuntimeRequest({
         requestId: runtimeRequest.id,
         decision: "accept",
@@ -1488,10 +1482,6 @@ describeVibe("Vibe adapter against an in-memory app-server", (it) => {
       expect(vibe.runtime.backgroundTasksEndWithProcess).toBe(true);
       yield* vibe.runtime.resumeThread({ providerThread: vibe.providerThread });
       expect(yield* vibe.runtime.hasPendingBackgroundWork!).toBe(false);
-      yield* vibe.runtime.resumeThread({
-        providerThread: vibe.providerThread,
-        runtimePolicy: { ...vibe.runtimePolicy, interactionMode: "plan" },
-      });
     }),
   );
 
@@ -2051,32 +2041,20 @@ describeVibe("Vibe adapter against an in-memory app-server", (it) => {
       yield* Fiber.join(steering);
       expect(yield* takeSteerNotice).toMatchObject(unconfirmedSteer("unconfirmed-steer"));
       yield* takeEvent("turn.terminal");
-      for (const interactionMode of ["plan", "default"] as const) {
-        yield* runtime.resumeThread({
-          providerThread,
-          runtimePolicy: { ...runtimePolicy, interactionMode },
-        });
-        expect(yield* takeRequest("initialize")).toMatchObject({ clientInfo: { name: "t3-code" } });
-        expect(yield* takeRequest("session/stop")).toEqual({ sessionId: "native-session" });
-        expect(yield* takeRequest("session/resume")).toMatchObject({
-          sessionId: "native-session",
-          agentConfig:
-            interactionMode === "plan"
-              ? { agent: "ask", autoApprove: false, enabledTools: ["grep", "read_file"] }
-              : { agent: "accept-edits", autoApprove: true },
-        });
-      }
       failNextResume = true;
       expect(
-        (yield* Effect.flip(
-          runtime.resumeThread({
-            providerThread,
+        (yield* Effect.flip(runtime.resumeThread({ providerThread, runtimePolicy })))._tag,
+      ).toBe("ProviderAdapterProtocolError");
+      expect(
+        yield* Effect.flip(
+          runtime.startTurn({
+            ...input(4),
             runtimePolicy: { ...runtimePolicy, interactionMode: "plan" },
           }),
-        ))._tag,
-      ).toBe("ProviderAdapterProtocolError");
+        ),
+      ).toMatchObject({ detail: "Mistral Vibe does not support dedicated Plan mode" });
       yield* runtime.startTurn(input(4));
-      expect(resumedAgents).toHaveLength(7);
+      expect(resumedAgents).toHaveLength(4);
       expect(resumedAgents.at(-1)).toMatchObject({
         agent: "accept-edits",
         trustWorkspace: false,

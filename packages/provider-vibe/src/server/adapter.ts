@@ -281,6 +281,8 @@ const adapterError = (
 const protocolError = (cause: unknown) =>
   adapterError("Vibe app-server request failed.", { cause });
 
+const planModeUnsupported = () => adapterError("Mistral Vibe does not support dedicated Plan mode");
+
 /** The request may have reached Vibe, so it must not be sent again. */
 const unconfirmed = (detail: string, cause?: unknown) =>
   adapterError(detail, { outcomeUnknown: true, ...(cause === undefined ? {} : { cause }) });
@@ -327,7 +329,6 @@ interface AdapterState {
   >;
   startingRun: RunIdentity | undefined;
   adoptingThread: AdoptionEvent[] | undefined;
-  planMode: boolean;
   /** History entries by native id, so `history/entryUpdated` patches can be applied. */
   entries: Map<string, Record<string, unknown>>;
   historyEventIds: Map<string, number>;
@@ -368,6 +369,7 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
   const openSession = Effect.fn("VibeAdapterV2.openSession")(function* (
     input: ProviderAdapter.ProviderAdapterV2OpenSessionInput,
   ) {
+    if (input.runtimePolicy.interactionMode === "plan") return yield* planModeUnsupported();
     const cwd = input.runtimePolicy.cwd ?? host.paths.cwd;
     const environment = withAgentDeviceEnvironment(
       // Lets tools run from the agent's shell find their T3 thread, as Claude and Codex do.
@@ -604,7 +606,6 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
       observedTurns: new Map(),
       startingRun: undefined,
       adoptingThread: undefined,
-      planMode: input.runtimePolicy.interactionMode === "plan",
       entries: new Map(),
       historyEventIds: new Map(),
       settledEntries: new Set(),
@@ -998,7 +999,7 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
       fileToolCwd: string | undefined,
     ) {
       if (isVibeFileTool(method)) {
-        return yield* serveVibeFileTool(method, params, fileToolCwd, state.planMode).pipe(
+        return yield* serveVibeFileTool(method, params, fileToolCwd).pipe(
           Effect.provideService(FileSystem.FileSystem, fileSystem),
           Effect.provideService(Path.Path, path),
         );
@@ -1070,7 +1071,6 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
         attachedSessionId: undefined as string | undefined,
         unreconciledSessionId: undefined as string | undefined,
         fileToolCwd: undefined as string | undefined,
-        planMode: undefined as boolean | undefined,
       };
       const acceptsEvents = () =>
         !connection.closing &&
@@ -1368,22 +1368,8 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
       ensureInput: ProviderAdapter.ProviderAdapterV2EnsureThreadInput,
       adoption: ThreadAdoption,
     ) {
-      const planMode = ensureInput.runtimePolicy.interactionMode === "plan";
-      if (
-        connection.closing ||
-        (connection.planMode !== undefined && planMode !== connection.planMode)
-      ) {
-        if (!connection.closing && (state.activeTurn || state.startingRun || hasLiveChild())) {
-          return yield* adapterError(
-            "Let active Vibe work finish before switching interaction mode.",
-          );
-        }
-        yield* replaceConnection();
-      }
-      const agent = vibeAgentForRuntimeMode(
-        ensureInput.runtimePolicy.runtimeMode,
-        ensureInput.runtimePolicy.interactionMode,
-      );
+      if (connection.closing) yield* replaceConnection();
+      const agent = vibeAgentForRuntimeMode(ensureInput.runtimePolicy.runtimeMode);
       const threadCwd = ensureInput.runtimePolicy.cwd ?? cwd;
       const checkout = yield* Effect.option(fileSystem.realPath(threadCwd));
       const nativeId = ensureInput.forceNewNativeThread
@@ -1393,14 +1379,13 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
       // No `worktree`: T3 already owns the checkout, so Vibe runs in place at `cwd`. Vibe
       // rejects `worktree` on resume, and `existing` fails outside linked worktrees.
       const agentConfig = {
-        mcpServers: planMode ? [] : vibeMcpServers(mcpSession),
+        mcpServers: vibeMcpServers(mcpSession),
         cwd: threadCwd,
         headless: true,
         trustWorkspace: false,
         ...agent,
       };
       const attached = connection;
-      attached.planMode = planMode;
       const previousAttachment = attached.attachedSessionId;
       const previousUnreconciled = attached.unreconciledSessionId;
       const previousSessionId = previousAttachment ?? previousUnreconciled;
@@ -1413,11 +1398,9 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
             agentConfig,
             ...(ensureInput.title ? { title: ensureInput.title } : {}),
             ...(ensureInput.modelSelection.model
-              ? {
-                  model: resolveVibeModelId(ensureInput.modelSelection.model),
-                  sessionOnly: true,
-                }
+              ? { model: resolveVibeModelId(ensureInput.modelSelection.model) }
               : {}),
+            sessionOnly: true,
             reasoningEffort: getModelSelectionStringOptionValue(
               ensureInput.modelSelection,
               "thinking",
@@ -1539,6 +1522,7 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
         state.childSessions.clear();
         historyReloads.clear();
         state.deferredTerminal = undefined;
+        state.instructionsDelivered = { orchestration: false, device: false };
       }
       for (const turn of ensureInput.providerThreadTurns ?? []) {
         const id = turn.nativeTurnRef?.nativeId;
@@ -1607,7 +1591,6 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
         rememberHistoryEntry(entryId, entry, watermark);
       }
       state.thread = thread;
-      state.planMode = planMode;
       yield* emit({
         type: "provider_thread.updated",
         driver: VIBE_PROVIDER,
@@ -1748,10 +1731,8 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
     const startTurn: ProviderAdapter.ProviderAdapterV2SessionRuntime["startTurn"] = Effect.fn(
       "VibeAdapterV2.startTurn",
     )(function* (turnInput) {
-      if (
-        connection.attachedSessionId === undefined ||
-        (turnInput.runtimePolicy.interactionMode === "plan") !== state.planMode
-      ) {
+      if (turnInput.runtimePolicy.interactionMode === "plan") return yield* planModeUnsupported();
+      if (connection.attachedSessionId === undefined) {
         yield* adoptThread({
           threadId: turnInput.threadId,
           existingProviderThread: turnInput.providerThread,
@@ -1793,10 +1774,10 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
         return yield* modelWriteRejected(modelWrite);
       }
       const mcpSession = yield* mcpSessions.read(turnInput.threadId);
-      const hasDeviceTools = !state.planMode && mcpSession?.capabilities?.has("device") === true;
+      const hasDeviceTools = mcpSession?.capabilities?.has("device") === true;
       const promptText = t3OrchestrationPrompt({
         prompt: message.text,
-        hasT3Mcp: !state.planMode && mcpSession !== undefined,
+        hasT3Mcp: mcpSession !== undefined,
         hasDeviceTools,
         orchestrationDelivered: state.instructionsDelivered.orchestration,
         deviceInstructionsDelivered: state.instructionsDelivered.device,
@@ -1858,7 +1839,7 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
       if (turn !== undefined) {
         yield* onNotification("turn/started", { sessionId: nativeSessionId, turn });
       }
-      if (!state.planMode && mcpSession !== undefined) {
+      if (mcpSession !== undefined) {
         state.instructionsDelivered = {
           orchestration: true,
           device: state.instructionsDelivered.device || hasDeviceTools,
@@ -1992,6 +1973,13 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
             expectedTurnId: target.nativeTurnId,
           })
           .pipe(
+            // Vibe answers `conflict` or `stale_turn` when the turn has already ended.
+            Effect.catchIf(
+              (cause) =>
+                cause._tag === "VibeAppServerRequestError" &&
+                (cause.code === "conflict" || cause.code === "stale_turn"),
+              () => Effect.void,
+            ),
             Effect.tapError((cause) =>
               Effect.sync(() => {
                 if (!unconfirmedRequest(cause) && recovered && state.recoveredStop === recovered) {
@@ -2091,6 +2079,7 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
           yield* emit({
             type: "runtime_request.updated",
             driver: VIBE_PROVIDER,
+            threadId: input.threadId,
             runtimeRequest: {
               ...runtimeRequest,
               status: "resolved",
@@ -2224,7 +2213,9 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
         if (
           target.type === "thread_start" &&
           nextInput < 0 &&
-          historyEntries.some((entry) => nonEmpty(entry["role"]) !== "system")
+          historyEntries.some(
+            (entry) => entry["type"] !== "checkpoint" && nonEmpty(entry["role"]) !== "system",
+          )
         ) {
           return yield* rollbackError();
         }
@@ -2260,7 +2251,11 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
                 )
               : readAllHistoryEntries(nativeSessionId)
           ).pipe(Effect.result);
-          const actual = recovery._tag === "Success" ? recovery.success : undefined;
+          // Vibe 3.2 leaves a `checkpoint` entry where it cut the history.
+          const actual =
+            recovery._tag === "Success"
+              ? recovery.success.filter((entry) => entry["type"] !== "checkpoint")
+              : undefined;
           const matches =
             actual?.length === retainedHistory.length &&
             actual.every((entry, index) => {

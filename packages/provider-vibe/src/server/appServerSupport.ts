@@ -3,7 +3,6 @@ import { isProviderNativeImageAttachment } from "@t3tools/provider-core/server/a
 import { ProviderAdapterProtocolError } from "@t3tools/provider-core/server/ProviderAdapter";
 import {
   type ChatAttachment,
-  type ProviderInteractionMode,
   type ProviderInstanceEnvironment,
   ProviderDriverKind,
   type RuntimeMode,
@@ -124,16 +123,12 @@ export const serveVibeFileTool = Effect.fn("VibeAppServer.serveFileTool")(functi
   method: VibeFileTool,
   params: unknown,
   root: string | undefined,
-  planMode: boolean,
 ) {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const refuse = (code: string, detail: string) =>
     new VibeError.VibeAppServerRequestError({ method, code, detail });
   if (root === undefined) return yield* refuse("conflict", "No attached Vibe checkout.");
-  if (planMode && method === "clientTool/writeTextFile") {
-    return yield* refuse("permission_denied", "Vibe Plan mode cannot write files.");
-  }
   const record = asRecord(params) ?? {};
   const filePath = nonEmpty(record["path"]);
   if (!filePath) return yield* refuse("invalid_params", "path is required");
@@ -425,17 +420,10 @@ export const readVibeImageAttachments = Effect.fn("VibeAppServer.readImageAttach
  * Maps T3's runtime policy to Vibe's agent (permission mode). `full-access`
  * requests `autoApprove`. Vibe's managed configuration can keep approvals enabled.
  */
-export function vibeAgentForRuntimeMode(
-  runtimeMode: RuntimeMode,
-  interactionMode: ProviderInteractionMode = "default",
-): {
+export function vibeAgentForRuntimeMode(runtimeMode: RuntimeMode): {
   readonly agent: string;
   readonly autoApprove: boolean;
-  readonly enabledTools?: ReadonlyArray<string>;
 } {
-  if (interactionMode === "plan") {
-    return { agent: "ask", autoApprove: false, enabledTools: ["grep", "read_file"] };
-  }
   switch (runtimeMode) {
     case "approval-required":
     case "auto":

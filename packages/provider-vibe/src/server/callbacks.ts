@@ -8,15 +8,13 @@ import type {
 
 import { asRecord, nonBlank } from "./record.ts";
 
-const cancelTurn: ProviderApprovalOption = { decision: "cancel", label: "Cancel turn" };
 const approvalChoices = new Map<string, ProviderApprovalOption>([
   ["approve", { decision: "accept", label: "Allow once" }],
   ["approve_for_session", { decision: "acceptForSession", label: "Allow for this session" }],
   ["approve_permanently", { decision: "acceptAlways", label: "Always allow" }],
   ["deny", { decision: "decline", label: "Deny" }],
-  ["cancel_turn", cancelTurn],
+  ["cancel_turn", { decision: "cancel", label: "Cancel turn" }],
 ]);
-const REFUSALS: ReadonlySet<ProviderApprovalDecision> = new Set(["decline", "cancel"]);
 
 /** Vibe's approval result for a T3 decision. A decision Vibe does not know cancels the turn. */
 export function vibeApprovalResult(
@@ -85,17 +83,12 @@ export function vibeCallback(params: unknown) {
     command ?? filePath ?? nonBlank(display?.["message"]) ?? nonBlank(effect?.["toolName"]);
   const reason = nonBlank(detail?.["reason"]);
   const choices = detail?.["choices"];
-  const offered = Array.isArray(choices)
+  const options = Array.isArray(choices)
     ? choices.flatMap((choice: unknown) => {
         const option = typeof choice === "string" ? approvalChoices.get(choice) : undefined;
         return option ? [option] : [];
       })
     : undefined;
-  // Vibe accepts `cancel_turn` for any approval, so one it lists no refusal for stays declinable.
-  const options =
-    offered === undefined || offered.some(({ decision }) => REFUSALS.has(decision))
-      ? offered
-      : [...offered, cancelTurn];
   return {
     callbackId,
     ...(sessionId === undefined ? {} : { sessionId }),
