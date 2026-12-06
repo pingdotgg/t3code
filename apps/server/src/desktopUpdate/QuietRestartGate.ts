@@ -46,6 +46,20 @@ const encodeBackendIdleMarker = Schema.encodeEffect(
 
 const ROLLOVER_REQUEST_ID = "backend-rollover";
 
+/**
+ * True while a provider thread still reports native background tasks. A root run can complete
+ * with such a task live, and a restart would interrupt it, so the idle quorum counts it as a run.
+ */
+export const queryHasLiveBackgroundTask = (sql: SqlClient.SqlClient) =>
+  sql<{ readonly active: number }>`
+    SELECT EXISTS (
+      SELECT 1 FROM orchestration_v2_projection_provider_threads
+      WHERE CASE WHEN json_valid(payload_json)
+        THEN json_array_length(payload_json, '$.pendingBackgroundTasks') > 0
+        ELSE 0 END
+    ) AS active
+  `.pipe(Effect.map((rows) => rows[0]?.active === 1));
+
 export type QuietRestartProbeDecision = Omit<
   DesktopTelemetryQuietRestartProbeResult,
   "version" | "type"
@@ -499,7 +513,10 @@ export const layer = Layer.effect(
 
     const gate = yield* makeWithDeps(
       {
-        hasActiveRun: queryHasActiveRun(sql).pipe(Effect.orElseSucceed(() => true)),
+        hasActiveRun: Effect.all([queryHasActiveRun(sql), queryHasLiveBackgroundTask(sql)]).pipe(
+          Effect.map(([activeRun, liveBackgroundTask]) => activeRun || liveBackgroundTask),
+          Effect.orElseSucceed(() => true),
+        ),
         remoteClientCount: sessionStore.listActive().pipe(
           Effect.map((sessions) => sessions.filter(isRemoteConnectedClientSession).length),
           Effect.orElseSucceed(() => 1),
@@ -566,7 +583,7 @@ export const layer = Layer.effect(
         Effect.forkScoped,
       );
 
-      // Push idle transitions whenever runs, connected sessions or terminal subprocesses change so desktop avoids polling.
+      // Push idle transitions whenever runs, background task rosters, connected sessions or terminal subprocesses change so desktop avoids polling.
       const runChanges = Stream.unwrap(
         events.latestApplicationSequence.pipe(
           Effect.map((afterSequence) =>
@@ -574,7 +591,9 @@ export const layer = Layer.effect(
               Stream.filter(
                 (stored) =>
                   "event" in stored &&
-                  (stored.event.type === "run.created" || stored.event.type === "run.updated"),
+                  (stored.event.type === "run.created" ||
+                    stored.event.type === "run.updated" ||
+                    stored.event.type === "provider-thread.updated"),
               ),
               Stream.as(undefined),
             ),

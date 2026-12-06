@@ -14,13 +14,17 @@ import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
+import * as SqlClient from "effect/sql/SqlClient";
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 
+import { runMigrations } from "../persistence/Migrations.ts";
 import * as Admission from "./QuietRestartAdmission.ts";
 import {
   evaluateQuietRestartQuorum,
   isRemoteConnectedClientSession,
   makeIdleMarkerSync,
   makeWithDeps,
+  queryHasLiveBackgroundTask,
   runIdleStateSync,
 } from "./QuietRestartGate.ts";
 
@@ -1007,5 +1011,27 @@ describe("QuietRestartGate", () => {
         assert.equal(yield* Queue.take(markerEvents), "remove");
         assert.deepEqual(yield* Ref.get(idleTransitions), [true, false, true]);
       }),
+  );
+});
+
+describe("queryHasLiveBackgroundTask", () => {
+  it.effect("reports a background task roster that outlives its completed root run", () =>
+    Effect.gen(function* () {
+      yield* runMigrations();
+      const sql = yield* SqlClient.SqlClient;
+      const insertProviderThread = (id: string, payload: unknown) => sql`
+        INSERT INTO orchestration_v2_projection_provider_threads
+          (provider_thread_id, thread_id, provider, status, updated_at, payload_json)
+        VALUES (${id}, 'thread-1', 'claudeAgent', 'idle', '2026-01-01', ${JSON.stringify(payload)})
+      `;
+
+      assert.isFalse(yield* queryHasLiveBackgroundTask(sql));
+      yield* insertProviderThread("provider-thread-empty", { pendingBackgroundTasks: [] });
+      assert.isFalse(yield* queryHasLiveBackgroundTask(sql));
+      yield* insertProviderThread("provider-thread-live", {
+        pendingBackgroundTasks: [{ taskId: "task-1", runId: "run-1" }],
+      });
+      assert.isTrue(yield* queryHasLiveBackgroundTask(sql));
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
 });
