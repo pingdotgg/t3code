@@ -245,9 +245,7 @@ const runServiceCommand = Effect.fn("cli.service.run")(function* <A, E, R>(
 ) {
   const logLevel = yield* GlobalFlag.LogLevel;
   const config = yield* resolveCliAuthConfig(flags, logLevel);
-  return yield* run.pipe(
-    Effect.provide(Layer.mergeAll(layer(config), ServerConfig.layer(config), ManagedPolicy.layer)),
-  );
+  return yield* run.pipe(Effect.provide(Layer.merge(layer(config), ServerConfig.layer(config))));
 });
 
 const serviceReconcileFlags = {
@@ -266,7 +264,11 @@ const serviceInstallCommand = Command.make("install", serviceReconcileFlags).pip
     runServiceCommand(
       flags,
       Effect.gen(function* () {
-        const result = yield* reconcileService({ allowDowngrade: flags.allowDowngrade });
+        // Only commands that may download the runtime read the policy, so a broken policy
+        // still leaves status, restart and uninstall working.
+        const result = yield* reconcileService({ allowDowngrade: flags.allowDowngrade }).pipe(
+          Effect.provide(ManagedPolicy.layer),
+        );
         if (!result.changed) {
           yield* Console.log(
             `T3 Code service is already installed with t3@${packageJson.version} (${yield* resolveEntryPath}).`,
@@ -293,7 +295,9 @@ const serviceUpdateCommand = Command.make("update", serviceReconcileFlags).pipe(
         yield* Console.log(
           "`t3 service update` is deprecated: run `t3 update` to move to a newer release, or `t3 service install` to repair the service. Repairing now.",
         );
-        const result = yield* reconcileService({ allowDowngrade: flags.allowDowngrade });
+        const result = yield* reconcileService({ allowDowngrade: flags.allowDowngrade }).pipe(
+          Effect.provide(ManagedPolicy.layer),
+        );
         if (!result.changed) {
           yield* Console.log(
             `T3 Code service is already using t3@${packageJson.version} (${yield* resolveEntryPath}).`,

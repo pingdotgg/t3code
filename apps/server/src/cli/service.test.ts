@@ -262,4 +262,35 @@ it.layer(Layer.mergeAll(NodeServices.layer, NetService.layer))("service commands
       expect(installOptions[0]?.updates).toMatchObject(expected);
     }),
   );
+
+  it.effect("uninstall works while the managed policy cannot be read", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-service-cli-test-" });
+      const policyPath = `${baseDir}/policy.json`;
+      yield* fs.writeFileString(policyPath, "{ not json");
+      const { service, uninstalls } = makeTestService({ ...status, installedBaseDir: baseDir });
+      vi.spyOn(BootService, "layer").mockReturnValue(
+        Layer.succeed(BootService.BootService, service),
+      );
+
+      yield* Command.runWith(serviceCommand, { version: packageJson.version })([
+        "uninstall",
+        "--base-dir",
+        baseDir,
+      ]).pipe(
+        Effect.provideService(HostProcess.Environment, {}),
+        Effect.provide(
+          Layer.mergeAll(
+            ConfigProvider.layer(
+              ConfigProvider.fromEnv({ env: { T3CODE_DEV_MANAGED_POLICY_PATH: policyPath } }),
+            ),
+            Layer.fresh(TestConsole.layer),
+          ),
+        ),
+      );
+
+      expect(uninstalls).toEqual([true]);
+    }),
+  );
 });
