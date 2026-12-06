@@ -54,6 +54,7 @@ import {
   revertThreadCheckpoint,
   setThreadInteractionMode,
   setThreadRuntimeMode,
+  setThreadGroup,
   setThreadToolOverrides,
   pinThread,
   reorderPinnedThread,
@@ -428,6 +429,12 @@ export function createThreadEnvironmentAtoms<R, E>(
       scheduler,
       concurrency,
     }),
+    setGroup: createEnvironmentCommand(runtime, {
+      label: "environment-data:commands:thread:set-group",
+      execute: setThreadGroup,
+      scheduler,
+      concurrency,
+    }),
     setToolOverrides: createEnvironmentCommand(runtime, {
       label: "environment-data:commands:thread:set-tool-overrides",
       execute: setThreadToolOverrides,
@@ -543,6 +550,10 @@ export function createThreadEnvironmentAtoms<R, E>(
         key: ({ environmentId, input }) =>
           `history:${JSON.stringify([environmentId, input.threadId])}`,
       },
+    }),
+    suggestGroups: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:commands:thread:suggest-groups",
+      tag: WS_METHODS.threadsSuggestGroups,
     }),
     uploadFeedback: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:commands:thread:upload-feedback",

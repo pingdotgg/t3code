@@ -1067,6 +1067,37 @@ describe("Working section beta", () => {
   const ids = (layout: ReturnType<typeof buildThreadListV2Items>) =>
     layout.items.map((item) => item.thread.id);
 
+  it("keeps a cross-machine group in Working until a member needs input", () => {
+    const group = { id: "remote", name: "Remote work" };
+    const id = ThreadId.make("same-id");
+    const modelSelection = makeRawThreadShell({}).modelSelection;
+    const local = makeThread({ id, group, modelSelection, title: "Handoff", runtime: running });
+    const remote = makeThread({
+      id,
+      group,
+      modelSelection,
+      title: "Pairing",
+      environmentId: EnvironmentId.make("remote"),
+    });
+    const other = makeThread({ id: ThreadId.make("other"), title: "Unrelated", runtime: running });
+    const hidden = build({ threads: [local, other, remote] });
+    expect(hidden.workingCount).toBe(3);
+    expect(hidden.items).toHaveLength(0);
+    // A pin keeps the whole group in view while a member works.
+    const pinned = build({ threads: [{ ...local, pinnedAt: NOW }, remote] });
+    expect(pinned.workingCount).toBe(0);
+    expect(pinned.items.map((item) => item.pinned)).toEqual([true, false]);
+    const visible = build({ threads: [local, other, { ...remote, hasPendingApprovals: true }] });
+    expect(visible.workingCount).toBe(1);
+    expect(visible.items[0]?.outline?.differences).toMatchObject({
+      environment: true,
+      model: false,
+      pullRequest: false,
+      multiline: false,
+    });
+    expect(visible.items.map((item) => item.thread.title).sort()).toEqual(["Handoff", "Pairing"]);
+  });
+
   it("folds unpinned working threads into a collapsed shelf", () => {
     const layout = build();
     expect(ids(layout)).toEqual([

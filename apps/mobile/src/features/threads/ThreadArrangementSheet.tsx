@@ -249,7 +249,7 @@ function ThreadArrangementSheet(props: { onClose: () => void }) {
     boringSidebarEnabled,
   ]);
   const listedSettled = sections.settled.filter(olderSettledShelf.isListed);
-  useOlderSettledShelfGrowth(olderSettledShelf, listedSettled);
+  useOlderSettledShelfGrowth(olderSettledShelf, listedSettled.length);
   const visibleSettled = listedSettled.slice(0, settledVisibleCount);
   const settledCount = sections.settled.length + olderSettledShelf.unloadedCount(threads);
   const activeAutoSorted = workingShelfEnabled || boringSidebarEnabled;

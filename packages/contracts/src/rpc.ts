@@ -5,6 +5,7 @@ import {
   OrchestrationV2SearchThreadsInput,
   OrchestrationV2SearchThreadsResult,
 } from "./orchestrationV2.ts";
+import { ThreadGroupCandidates, ThreadGroupSuggestions } from "./threadGroups.ts";
 import { OrchestrationDispatchCommandError } from "./orchestrationDispatch.ts";
 import {
   AgentMcpServers,
@@ -175,6 +176,7 @@ import {
   VcsInitInput,
   VcsListRefsInput,
   VcsListRefsResult,
+  TextGenerationError,
   GitManagerServiceError,
   GitPreparePullRequestThreadInput,
   GitPreparePullRequestThreadResult,
@@ -528,6 +530,7 @@ export const WS_METHODS = {
   projectsCreateNew: "projects.createNew",
   projectsCreateFromThread: "projects.createFromThread",
   threadsMoveWorkspace: "threads.moveWorkspace",
+  threadsSuggestGroups: "threads.suggestGroups",
 
   shellOpenInEditor: "shell.openInEditor",
 
@@ -1422,6 +1425,12 @@ const WsPullRequestsReviewGuideRpc = Rpc.make(WS_METHODS.pullRequestsReviewGuide
   payload: PullRequestRef,
   success: PullRequestReviewGuideResult,
   error: PullRequestRpcError,
+});
+
+const WsThreadsSuggestGroupsRpc = Rpc.make(WS_METHODS.threadsSuggestGroups, {
+  payload: ThreadGroupCandidates,
+  success: ThreadGroupSuggestions,
+  error: TextGenerationError,
 });
 
 const WsPullRequestsGenerateReviewGuideRpc = Rpc.make(WS_METHODS.pullRequestsGenerateReviewGuide, {
@@ -2812,6 +2821,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsPullRequestsChecksRpc,
   WsPullRequestsActivityRpc,
   WsPullRequestsReviewGuideRpc,
+  WsThreadsSuggestGroupsRpc,
   WsPullRequestsGenerateReviewGuideRpc,
   WsPullRequestsThreadCommentsRpc,
   WsPullRequestsDiffFileContentsRpc,

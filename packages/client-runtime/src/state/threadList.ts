@@ -15,6 +15,7 @@ import {
   threadSearchSubject,
   type ThreadSearchShell,
 } from "./threadSearch.ts";
+import { adjacentGroupMembers, placeInboxGroups, threadGroups } from "./threadGroups.ts";
 import { effectiveSnoozed } from "./threadSettled.ts";
 import { isShownUnderParent, movedThreadCopyKeys } from "./threadShell.ts";
 import {
@@ -148,6 +149,7 @@ export type PartitionableThread = Pick<
   | "createdAt"
   | "environmentId"
   | "handoff"
+  | "group"
   | "hasActionableProposedPlan"
   | "hasPendingApprovals"
   | "hasPendingUserInput"
@@ -260,15 +262,18 @@ export function partitionThreadList<T extends PartitionableThread>(
     pushToSection(section, thread, pinned, active, working, snoozed, settled);
   }
 
-  const pinnedThreads = sortPinnedThreadsByOrderKey(pinned);
-  const activeThreads = input.sortActiveBySend
-    ? sortWorkingThreadsBySend(active)
-    : workingShelfEnabled
-      ? sortInboxThreadsByReturn(active, input.inboxReturnAt)
-      : sortActiveThreadsByOrderKey(active);
-  const workingThreads = sortWorkingThreadsBySend(working);
-  const snoozedThreads = sortSnoozedThreads(snoozed);
-  const settledThreads = (input.sortSettled ?? sortSettledThreads)(settled);
+  placeInboxGroups(pinned, active, working);
+  const pinnedThreads = adjacentGroupMembers(sortPinnedThreadsByOrderKey(pinned));
+  const activeThreads = adjacentGroupMembers(
+    input.sortActiveBySend
+      ? sortWorkingThreadsBySend(active)
+      : workingShelfEnabled
+        ? sortInboxThreadsByReturn(active, input.inboxReturnAt)
+        : sortActiveThreadsByOrderKey(active),
+  );
+  const workingThreads = adjacentGroupMembers(sortWorkingThreadsBySend(working));
+  const snoozedThreads = adjacentGroupMembers(sortSnoozedThreads(snoozed));
+  const settledThreads = adjacentGroupMembers((input.sortSettled ?? sortSettledThreads)(settled));
   const nextSnoozeWakeAt =
     snoozedThreads.find((thread) => thread.snoozedUntil != null)?.snoozedUntil ?? null;
 
@@ -357,18 +362,45 @@ export interface DerivedThreadListShelves<T> {
   readonly hiddenSettledCount: number;
 }
 
+/** What the settled page limit counts: a group counts once. Older pages load in the same units. */
+export function settledPageUnits(
+  threads: ReadonlyArray<Pick<EnvironmentThreadShell, "group">>,
+): number {
+  const groups = new Set<string>();
+  for (const thread of threads) if (thread.group) groups.add(thread.group.id);
+  return groups.size + threads.filter((thread) => !thread.group).length;
+}
+
+// A group counts once toward the limit and shows whole, so a large group cannot stall "Show more".
+function settledPage<T extends Pick<EnvironmentThreadShell, "group">>(
+  threads: readonly T[],
+  limit: number,
+): readonly T[] {
+  if (threads.length <= limit) return threads;
+  const groups = new Set<string>();
+  const page: T[] = [];
+  let taken = 0;
+  for (const thread of threads) {
+    const id = thread.group?.id;
+    if (id !== undefined && groups.has(id)) page.push(thread);
+    else if (taken < limit) {
+      taken++;
+      if (id !== undefined) groups.add(id);
+      page.push(thread);
+    }
+  }
+  return page;
+}
+
 export function deriveThreadListShelves<
-  T extends Pick<EnvironmentThreadShell, "environmentId" | "id">,
+  T extends Pick<EnvironmentThreadShell, "environmentId" | "id" | "group">,
 >(input: DeriveThreadListShelvesInput<T>): DerivedThreadListShelves<T> {
   const listedSettledThreads =
     input.isListedSettled === undefined
       ? input.settledThreads
       : input.settledThreads.filter(input.isListedSettled);
   const settledCount = input.settledThreads.length + (input.unloadedSettledCount ?? 0);
-  const limited =
-    listedSettledThreads.length > input.settledLimit
-      ? listedSettledThreads.slice(0, input.settledLimit)
-      : listedSettledThreads;
+  const limited = settledPage(listedSettledThreads, input.settledLimit);
   const routeSettled =
     input.parkedRouteThreadKey === null ||
     limited.some(
@@ -383,8 +415,16 @@ export function deriveThreadListShelves<
             input.parkedRouteThreadKey,
         );
   const pagedSettled = routeSettled === undefined ? limited : [...limited, routeSettled];
+  const pagedGroups = threadGroups(pagedSettled);
+  const pagedThreads = pagedGroups.size ? new Set(pagedSettled) : null;
   const visibleSettledThreads =
-    pagedSettled.length === input.settledThreads.length ? input.settledThreads : pagedSettled;
+    pagedSettled.length === input.settledThreads.length
+      ? input.settledThreads
+      : pagedThreads === null
+        ? pagedSettled
+        : input.settledThreads.filter((thread) =>
+            thread.group ? pagedGroups.has(thread.group.id) : pagedThreads.has(thread),
+          );
   const renderedSettledThreads = input.settledShelfExpanded
     ? visibleSettledThreads
     : routeThreadOnly(visibleSettledThreads, input.parkedRouteThreadKey);

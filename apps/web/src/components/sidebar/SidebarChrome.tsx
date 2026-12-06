@@ -1,4 +1,10 @@
-import { ArrowLeftIcon, ArrowRightIcon, ChartNoAxesColumnIcon, SettingsIcon } from "lucide-react";
+import {
+  BotIcon,
+  ArrowLeftIcon,
+  ArrowRightIcon,
+  ChartNoAxesColumnIcon,
+  SettingsIcon,
+} from "lucide-react";
 import type { ReactNode } from "react";
 import { T, useGT } from "gt-react";
 import { memo } from "react";
@@ -47,8 +53,10 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 export const SidebarChromeHeader = memo(function SidebarChromeHeader({
   isElectron,
+  onOrganize,
 }: {
   isElectron: boolean;
+  onOrganize?: (() => void) | undefined;
 }) {
   const stageLabel = useEnvironmentStageLabel();
   const environmentIdentificationMode = useEnvironmentIdentificationMode();
@@ -95,6 +103,16 @@ export const SidebarChromeHeader = memo(function SidebarChromeHeader({
           </div>
         ) : null}
       </div>
+      {onOrganize ? (
+        <button
+          type="button"
+          onClick={onOrganize}
+          className="[-webkit-app-region:no-drag] relative z-10 flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-md px-1.5 text-xs font-medium text-thread-group hover:bg-sidebar-row-hover"
+        >
+          <BotIcon className="size-3.5" />
+          <T>Organize</T>
+        </button>
+      ) : null}
     </div>
   );
 });
