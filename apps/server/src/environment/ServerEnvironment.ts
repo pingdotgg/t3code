@@ -18,6 +18,7 @@ import * as Schema from "effect/Schema";
 import packageJson from "../../package.json" with { type: "json" };
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import { resolveServerInstallation } from "../cli/invocation.ts";
+import { readAlwaysOn } from "../cloud/alwaysOn.ts";
 import { readAgentActivityPublishingActive } from "../cloud/config.ts";
 import { resolveServerSelfUpdateCapability } from "../cloud/selfUpdate.ts";
 import { resolveServiceLauncherMode } from "../cloud/serviceLauncherClient.ts";
@@ -316,20 +317,25 @@ export const make = Effect.gen(function* () {
     },
   };
 
-  // Publishing opt-in and relay links change at runtime (also from the `t3 connect` CLI), so the
-  // capability is read per request. The descriptor is the clients' liveness probe: when file I/O
-  // stalls, answer with the last value read and keep one shared read in flight instead of hanging.
+  // Publishing opt-in, relay links and uptime change at runtime (also from the `t3 connect` CLI),
+  // so they are read per request. The descriptor is the clients' liveness probe: when file I/O
+  // stalls, answer with the last values read and keep one shared read in flight instead of hanging.
   const scope = yield* Effect.scope;
-  let lastAgentActivityPublishing = false;
-  let pendingRead: Deferred.Deferred<boolean> | undefined;
+  const readRuntimeFields = Effect.all({
+    agentActivityPublishing: readAgentActivityPublishingActive(secrets),
+    alwaysOn: readAlwaysOn(secrets),
+  });
+  type RuntimeFields = Effect.Success<typeof readRuntimeFields>;
+  let lastRuntimeFields: RuntimeFields = { agentActivityPublishing: false, alwaysOn: undefined };
+  let pendingRead: Deferred.Deferred<RuntimeFields> | undefined;
   const startRead = Effect.suspend(() => {
     if (pendingRead !== undefined) return Effect.succeed(pendingRead);
-    const read = Deferred.makeUnsafe<boolean>();
+    const read = Deferred.makeUnsafe<RuntimeFields>();
     pendingRead = read;
-    return readAgentActivityPublishingActive(secrets).pipe(
-      Effect.tap((active) =>
+    return readRuntimeFields.pipe(
+      Effect.tap((fields) =>
         Effect.sync(() => {
-          lastAgentActivityPublishing = active;
+          lastRuntimeFields = fields;
         }),
       ),
       Effect.ensuring(
@@ -342,16 +348,17 @@ export const make = Effect.gen(function* () {
       Effect.as(read),
     );
   }).pipe(Effect.uninterruptible);
-  const agentActivityPublishing = startRead.pipe(
+  const runtimeFields = startRead.pipe(
     Effect.flatMap((read) => Deferred.await(read).pipe(Effect.timeoutOption("1 second"))),
-    Effect.map(Option.getOrElse(() => lastAgentActivityPublishing)),
+    Effect.map(Option.getOrElse(() => lastRuntimeFields)),
   );
 
   return ServerEnvironment.of({
     getEnvironmentId: Effect.succeed(environmentId),
-    getDescriptor: agentActivityPublishing.pipe(
-      Effect.map((agentActivityPublishing) => ({
+    getDescriptor: runtimeFields.pipe(
+      Effect.map(({ agentActivityPublishing, alwaysOn }) => ({
         ...descriptor,
+        ...(alwaysOn === undefined ? {} : { alwaysOn }),
         capabilities: { ...descriptor.capabilities, agentActivityPublishing },
       })),
     ),
