@@ -121,7 +121,7 @@ export const VibeDriver: ProviderDriver<VibeSettings, VibeDriverEnv, VibeUsageEn
 
     const account = yield* Ref.make<VibeAccountStatus | undefined>(undefined);
     const providerScope = yield* Effect.scope;
-    const attachedSessions = new Map<VibeAppServerClient["Service"], () => string | undefined>();
+    const attachedSessions = new Map<VibeAppServerClient, () => string | undefined>();
     const accountReadLock = yield* Semaphore.make(1);
     const readLiveAccount = Effect.fn("VibeDriver.readLiveAccount")(function* () {
       for (const [client, getSessionId] of Array.from(attachedSessions).reverse()) {

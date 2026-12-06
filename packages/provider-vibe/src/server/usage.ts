@@ -18,7 +18,7 @@ import { resolveVibeInstanceEnvironment, withVibeAppServerClient } from "./appSe
 const SCAN_DEADLINE_MS = 19_000;
 
 export const readVibeUsage = Effect.fn("VibeUsage.read")(function* (
-  client: VibeAppServerClient["Service"],
+  client: VibeAppServerClient,
   sinceMs: number,
   deadlineMs?: number,
 ) {

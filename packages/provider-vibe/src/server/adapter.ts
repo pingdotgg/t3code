@@ -187,7 +187,7 @@ export interface VibeAdapterV2Options {
 const decodeNativeSessionState = Schema.decodeUnknownOption(VibeAppServer.PublicSessionState);
 const MAX_SETTLED_HISTORY_ENTRIES = 512;
 
-type VibeClient = VibeAppServer.VibeAppServerClient["Service"];
+type VibeClient = VibeAppServer.VibeAppServerClient;
 
 const nativeRef = (nativeId: string) => ({
   driver: VIBE_PROVIDER,

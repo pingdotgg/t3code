@@ -22,7 +22,7 @@ const VIBE_TEXT_GEN_TIMEOUT_MS = 180_000;
 const isTextGenerationError = Schema.is(TextGenerationError);
 
 const waitForTurnTerminal = Effect.fn("VibeTextGeneration.waitForTurnTerminal")(function* (
-  client: VibeAppServerClient["Service"],
+  client: VibeAppServerClient,
   sessionId: string,
   turnId: string,
 ) {

@@ -1,7 +1,5 @@
-import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import * as Scope from "effect/Scope";
 import * as Sink from "effect/Sink";
 import * as Stdio from "effect/Stdio";
 import * as Stream from "effect/Stream";
@@ -14,11 +12,8 @@ const ServerInfo = Schema.Struct({
   name: Schema.String,
   version: Schema.String,
 });
-export const InitializeResult = Schema.Struct({
-  serverInfo: ServerInfo,
-  processId: Schema.optional(Schema.NullOr(Schema.Number)),
-});
-export type InitializeResult = typeof InitializeResult.Type;
+export type ServerInfo = typeof ServerInfo.Type;
+const InitializeResult = Schema.Struct({ serverInfo: ServerInfo });
 
 const TokenUsage = Schema.Struct({
   inputTokens: Schema.optional(Schema.Number),
@@ -27,73 +22,48 @@ const TokenUsage = Schema.Struct({
   cachedInputTokens: Schema.optional(Schema.Number),
 });
 
-const PublicSessionWorktree = Schema.Struct({
-  name: Schema.String,
-  branch: Schema.String,
-  path: Schema.String,
-});
-
 const PublicSession = Schema.Struct({
   id: Schema.String,
   rootSessionId: Schema.optional(Schema.NullOr(Schema.String)),
   parentSessionId: Schema.optional(Schema.NullOr(Schema.String)),
   title: Schema.optional(Schema.NullOr(Schema.String)),
-  preview: Schema.optional(Schema.String),
   status: Schema.optional(Schema.Unknown),
   createdAt: Schema.optional(Schema.Number),
   updatedAt: Schema.optional(Schema.Number),
   cwd: Schema.optional(Schema.NullOr(Schema.String)),
-  workspaceRoots: Schema.optional(Schema.Array(Schema.String)),
-  worktree: Schema.optional(Schema.NullOr(PublicSessionWorktree)),
   model: Schema.optional(Schema.NullOr(Schema.String)),
-  reasoningEffort: Schema.optional(Schema.NullOr(Schema.String)),
   tokenUsage: Schema.optional(Schema.NullOr(TokenUsage)),
-  contextUsage: Schema.optional(Schema.NullOr(TokenUsage)),
 });
 
 export const PublicTurn = Schema.Struct({
   id: Schema.String,
   sessionId: Schema.String,
   status: Schema.String,
-  inputEntryId: Schema.optional(Schema.NullOr(Schema.String)),
   startedAt: Schema.optional(Schema.Number),
   completedAt: Schema.optional(Schema.NullOr(Schema.Number)),
   error: Schema.optional(Schema.NullOr(Schema.Unknown)),
-  stopReason: Schema.optional(Schema.NullOr(Schema.String)),
-  queueItemId: Schema.optional(Schema.NullOr(Schema.String)),
 });
 export type PublicTurn = typeof PublicTurn.Type;
 
 export const TERMINAL_TURN_STATUSES = ["completed", "failed", "interrupted", "cancelled"] as const;
 
 export const PublicSessionState = Schema.Struct({
-  format: Schema.optional(Schema.String),
   eventId: Schema.optional(Schema.Number),
   session: PublicSession,
-  isQuiescent: Schema.optional(Schema.NullOr(Schema.Boolean)),
   history: Schema.optional(Schema.NullOr(Schema.Array(Schema.Unknown))),
   turns: Schema.optional(Schema.NullOr(Schema.Array(PublicTurn))),
-  activeCallbacks: Schema.optional(Schema.Array(Schema.Unknown)),
   childSessions: Schema.optional(Schema.Array(Schema.Unknown)),
-  backgroundProcesses: Schema.optional(Schema.Array(Schema.Unknown)),
-  retrying: Schema.optional(Schema.NullOr(Schema.Unknown)),
 });
 export type PublicSessionState = typeof PublicSessionState.Type;
 
-const EventWatermark = Schema.Struct({
-  lastEventId: Schema.optional(Schema.Number),
-});
-
 const SessionStateResult = Schema.Struct({
-  ...EventWatermark.fields,
+  lastEventId: Schema.optional(Schema.Number),
   state: PublicSessionState,
 });
-type SessionStateResult = typeof SessionStateResult.Type;
 
 const PageResult = Schema.Struct({
   items: Schema.Array(Schema.Unknown),
   nextCursor: Schema.optional(Schema.NullOr(Schema.String)),
-  previousCursor: Schema.optional(Schema.NullOr(Schema.String)),
 });
 
 const SessionListResult = PageResult.mapFields((fields) => ({
@@ -115,10 +85,6 @@ export const AccountView = Schema.Struct({
   status: Schema.String,
   plan: Schema.optional(Schema.NullOr(AccountPlanView)),
   budget: Schema.optional(Schema.NullOr(AccountBudgetView)),
-  apiKey: Schema.optional(
-    Schema.NullOr(Schema.Struct({ preview: Schema.String, scope: Schema.String })),
-  ),
-  rateLimitAction: Schema.optional(Schema.NullOr(Schema.Unknown)),
 });
 export type AccountView = typeof AccountView.Type;
 const AccountReadResult = Schema.Struct({ account: AccountView });
@@ -129,7 +95,6 @@ const IdentityView = Schema.Struct({
   workspace: Schema.optional(IdentityScope),
   organization: Schema.optional(IdentityScope),
 });
-type IdentityView = typeof IdentityView.Type;
 const IdentityReadResult = Schema.Struct({
   identity: Schema.optional(Schema.NullOr(IdentityView)),
 });
@@ -140,15 +105,10 @@ const ConfigModelEntry = Schema.Struct({
   displayName: Schema.optional(Schema.String),
   thinking: Schema.optional(Schema.String),
   thinkingLevels: Schema.optional(Schema.Array(Schema.String)),
-  supportsImages: Schema.optional(Schema.Boolean),
-  maxContextLength: Schema.optional(Schema.NullOr(Schema.Number)),
 });
 export const ConfigView = Schema.Struct({
-  activeModel: Schema.optional(Schema.Unknown),
   defaultModelAlias: Schema.optional(Schema.String),
-  defaultAgent: Schema.optional(Schema.String),
   models: Schema.optional(Schema.Array(ConfigModelEntry)),
-  worktreeLimit: Schema.optional(Schema.Number),
 });
 const ConfigReadResult = Schema.Struct({ config: ConfigView });
 export type ConfigView = typeof ConfigView.Type;
@@ -168,93 +128,6 @@ type ServerNotificationHandler = (
   params: unknown,
 ) => Effect.Effect<void, VibeError.VibeAppServerError>;
 
-export class VibeAppServerClient extends Context.Service<
-  VibeAppServerClient,
-  {
-    readonly awaitTermination: Effect.Effect<never, VibeError.VibeAppServerError>;
-    readonly request: (
-      method: string,
-      params?: unknown,
-    ) => Effect.Effect<unknown, VibeError.VibeAppServerError>;
-    readonly handleUnknownServerRequest: (handler: ServerRequestHandler) => Effect.Effect<void>;
-    readonly handleUnknownServerNotification: (
-      handler: ServerNotificationHandler,
-    ) => Effect.Effect<void>;
-
-    readonly initialize: (input: {
-      clientName: string;
-      clientVersion: string;
-      capabilities?: unknown;
-    }) => Effect.Effect<InitializeResult, VibeError.VibeAppServerError>;
-    readonly initialized: () => Effect.Effect<void, VibeError.VibeAppServerError>;
-    readonly accountRead: (
-      sessionId: string,
-    ) => Effect.Effect<AccountView, VibeError.VibeAppServerError>;
-    readonly identityRead: (
-      sessionId: string,
-    ) => Effect.Effect<IdentityView | null, VibeError.VibeAppServerError>;
-    readonly configRead: () => Effect.Effect<ConfigView, VibeError.VibeAppServerError>;
-    readonly configModelWrite: (input: {
-      sessionId: string;
-      modelAlias?: string | undefined;
-      reasoningEffort?: string | undefined;
-      sessionOnly?: boolean;
-    }) => Effect.Effect<typeof ModelWriteResult.Type, VibeError.VibeAppServerError>;
-    readonly sessionStart: (
-      params: unknown,
-    ) => Effect.Effect<SessionStateResult, VibeError.VibeAppServerError>;
-    readonly sessionResume: (input: {
-      sessionId: string;
-      agentConfig?: unknown;
-      historyLimit?: number;
-    }) => Effect.Effect<SessionStateResult, VibeError.VibeAppServerError>;
-    readonly sessionRead: (input: {
-      sessionId: string;
-      history?: unknown;
-      turns?: unknown;
-    }) => Effect.Effect<SessionStateResult, VibeError.VibeAppServerError>;
-    readonly sessionList: (
-      params?: unknown,
-    ) => Effect.Effect<typeof SessionListResult.Type, VibeError.VibeAppServerError>;
-    readonly sessionDelete: (
-      sessionId: string,
-    ) => Effect.Effect<unknown, VibeError.VibeAppServerError>;
-    readonly sessionStop: (input: {
-      sessionId: string;
-    }) => Effect.Effect<unknown, VibeError.VibeAppServerError>;
-    readonly turnStart: (input: {
-      sessionId: string;
-      message: ReadonlyArray<unknown>;
-      userDisplayContent?: {
-        readonly version: string;
-        readonly host: string;
-        readonly content: ReadonlyArray<Record<string, unknown>>;
-      };
-      clientUserMessageId?: string | undefined;
-    }) => Effect.Effect<{ readonly turn: PublicTurn }, VibeError.VibeAppServerError>;
-    readonly turnSteer: (input: {
-      sessionId: string;
-      expectedTurnId: string;
-      message: ReadonlyArray<unknown>;
-      clientUserMessageId?: string | undefined;
-    }) => Effect.Effect<{ readonly accepted: true }, VibeError.VibeAppServerError>;
-    readonly turnInterrupt: (input: {
-      sessionId: string;
-      expectedTurnId: string;
-    }) => Effect.Effect<unknown, VibeError.VibeAppServerError>;
-    readonly sessionHistoryList: (input: {
-      sessionId: string;
-      cursor?: string | null | undefined;
-      limit: number;
-    }) => Effect.Effect<typeof PageResult.Type, VibeError.VibeAppServerError>;
-    readonly callbackResult: (input: {
-      sessionId: string;
-      callbackId: string;
-      result: unknown;
-    }) => Effect.Effect<unknown, VibeError.VibeAppServerError>;
-  }
->()("@t3tools/vibe-app-server/client/VibeAppServerClient") {}
-
 const decode =
   <A>(schema: Schema.Schema<A>) =>
   (raw: unknown): Effect.Effect<A, VibeError.VibeAppServerError> =>
@@ -271,7 +144,7 @@ const decode =
 export const make = Effect.fn("@t3tools/vibe-app-server/VibeAppServerClient.make")(function* (
   stdio: Stdio.Stdio,
   processExit?: Effect.Effect<VibeError.VibeAppServerError>,
-): Effect.fn.Return<VibeAppServerClient["Service"], never, Scope.Scope> {
+) {
   let unknownRequestHandler: ServerRequestHandler | undefined;
   let unknownNotificationHandler: ServerNotificationHandler | undefined;
 
@@ -280,114 +153,96 @@ export const make = Effect.fn("@t3tools/vibe-app-server/VibeAppServerClient.make
     ...(processExit === undefined ? {} : { processExit }),
     onNotification: (notification) =>
       unknownNotificationHandler?.(notification.method, notification.params ?? {}) ?? Effect.void,
-    onRequest: (request) => {
-      return unknownRequestHandler !== undefined
-        ? unknownRequestHandler(request.method, request.params ?? {})
-        : Effect.fail(
-            new VibeError.VibeAppServerRequestError({
-              method: request.method,
-              code: "method_not_found",
-              detail: `Method not found: ${request.method}`,
-            }),
-          );
-    },
+    onRequest: (request) =>
+      unknownRequestHandler?.(request.method, request.params ?? {}) ??
+      Effect.fail(
+        new VibeError.VibeAppServerRequestError({
+          method: request.method,
+          code: "method_not_found",
+          detail: `Method not found: ${request.method}`,
+        }),
+      ),
   });
+  const { request } = protocol;
+  const typed = <A>(method: string, schema: Schema.Schema<A>, params?: unknown) =>
+    Effect.flatMap(request(method, params), decode(schema));
 
-  const requestRaw = protocol.request;
-
-  const typed = <A>(
-    method: string,
-    schema: Schema.Schema<A>,
-    params?: unknown,
-  ): Effect.Effect<A, VibeError.VibeAppServerError> =>
-    Effect.flatMap(requestRaw(method, params), decode(schema));
-
-  return VibeAppServerClient.of({
+  return {
     awaitTermination: protocol.awaitTermination,
-    request: requestRaw,
-    handleUnknownServerRequest: Effect.fn("VibeAppServerClient.handleUnknownServerRequest")(
-      function (handler) {
-        return Effect.sync(() => {
-          unknownRequestHandler = handler;
-        });
-      },
-    ),
-    handleUnknownServerNotification: Effect.fn(
-      "VibeAppServerClient.handleUnknownServerNotification",
-    )(function (handler) {
-      return Effect.sync(() => {
+    request,
+    handleUnknownServerRequest: (handler: ServerRequestHandler) =>
+      Effect.sync(() => {
+        unknownRequestHandler = handler;
+      }),
+    handleUnknownServerNotification: (handler: ServerNotificationHandler) =>
+      Effect.sync(() => {
         unknownNotificationHandler = handler;
-      });
-    }),
+      }),
 
-    initialize: Effect.fn("VibeAppServerClient.initialize")(function* (input) {
-      return yield* typed("initialize", InitializeResult, {
+    initialize: (input: { clientName: string; clientVersion: string; capabilities?: unknown }) =>
+      typed("initialize", InitializeResult, {
         clientInfo: { name: input.clientName, version: input.clientVersion },
         capabilities: input.capabilities,
-      });
-    }),
-    initialized: Effect.fn("VibeAppServerClient.initialized")(function* () {
-      return yield* protocol.notify("initialized", {});
-    }),
-    accountRead: Effect.fn("VibeAppServerClient.accountRead")(function* (sessionId) {
-      const result = yield* typed("account/read", AccountReadResult, { sessionId });
-      return result.account;
-    }),
-    identityRead: Effect.fn("VibeAppServerClient.identityRead")(function* (sessionId) {
-      const result = yield* typed("identity/read", IdentityReadResult, { sessionId });
-      return result.identity ?? null;
-    }),
-    configRead: Effect.fn("VibeAppServerClient.configRead")(function* () {
-      const result = yield* typed("config/read", ConfigReadResult, {});
-      return result.config;
-    }),
-    configModelWrite: Effect.fn("VibeAppServerClient.configModelWrite")(function* (input) {
-      return yield* typed("config/model/write", ModelWriteResult, input);
-    }),
-    sessionStart: Effect.fn("VibeAppServerClient.sessionStart")(function* (params) {
-      return yield* typed("session/start", SessionStateResult, params);
-    }),
-    sessionResume: Effect.fn("VibeAppServerClient.sessionResume")(function* (input) {
-      return yield* typed("session/resume", SessionStateResult, input);
-    }),
-    sessionRead: Effect.fn("VibeAppServerClient.sessionRead")(function* (input) {
-      return yield* typed("session/read", SessionStateResult, input);
-    }),
-    sessionList: Effect.fn("VibeAppServerClient.sessionList")(function* (params) {
-      return yield* typed("session/list", SessionListResult, params ?? {});
-    }),
-    sessionDelete: Effect.fn("VibeAppServerClient.sessionDelete")(function* (sessionId) {
-      return yield* requestRaw("session/delete", { sessionId });
-    }),
-    sessionStop: Effect.fn("VibeAppServerClient.sessionStop")(function* (input) {
-      return yield* requestRaw("session/stop", input);
-    }),
-    turnStart: Effect.fn("VibeAppServerClient.turnStart")(function* (input) {
-      return yield* typed("turn/start", Schema.Struct({ turn: PublicTurn }), input);
-    }),
-    turnSteer: Effect.fn("VibeAppServerClient.turnSteer")(function* (input) {
-      return yield* typed("turn/steer", Schema.Struct({ accepted: Schema.Literal(true) }), input);
-    }),
-    turnInterrupt: Effect.fn("VibeAppServerClient.turnInterrupt")(function* (input) {
-      return yield* requestRaw("turn/interrupt", input);
-    }),
-    sessionHistoryList: Effect.fn("VibeAppServerClient.sessionHistoryList")(function* (input) {
-      return yield* typed("session/history/list", PageResult, {
+      }),
+    initialized: () => protocol.notify("initialized", {}),
+    accountRead: (sessionId: string) =>
+      Effect.map(typed("account/read", AccountReadResult, { sessionId }), ({ account }) => account),
+    identityRead: (sessionId: string) =>
+      Effect.map(
+        typed("identity/read", IdentityReadResult, { sessionId }),
+        ({ identity }) => identity ?? null,
+      ),
+    configRead: () =>
+      Effect.map(typed("config/read", ConfigReadResult, {}), ({ config }) => config),
+    configModelWrite: (input: {
+      sessionId: string;
+      modelAlias?: string | undefined;
+      reasoningEffort?: string | undefined;
+      sessionOnly?: boolean;
+    }) => typed("config/model/write", ModelWriteResult, input),
+    sessionStart: (params: unknown) => typed("session/start", SessionStateResult, params),
+    sessionResume: (input: { sessionId: string; agentConfig?: unknown; historyLimit?: number }) =>
+      typed("session/resume", SessionStateResult, input),
+    sessionRead: (input: { sessionId: string; history?: unknown; turns?: unknown }) =>
+      typed("session/read", SessionStateResult, input),
+    sessionList: (params?: unknown) => typed("session/list", SessionListResult, params ?? {}),
+    sessionDelete: (sessionId: string) => request("session/delete", { sessionId }),
+    sessionStop: (input: { sessionId: string }) => request("session/stop", input),
+    turnStart: (input: {
+      sessionId: string;
+      message: ReadonlyArray<unknown>;
+      userDisplayContent?: {
+        readonly version: string;
+        readonly host: string;
+        readonly content: ReadonlyArray<Record<string, unknown>>;
+      };
+      clientUserMessageId?: string | undefined;
+    }) => typed("turn/start", Schema.Struct({ turn: PublicTurn }), input),
+    turnSteer: (input: {
+      sessionId: string;
+      expectedTurnId: string;
+      message: ReadonlyArray<unknown>;
+      clientUserMessageId?: string | undefined;
+    }) => typed("turn/steer", Schema.Struct({ accepted: Schema.Literal(true) }), input),
+    turnInterrupt: (input: { sessionId: string; expectedTurnId: string }) =>
+      request("turn/interrupt", input),
+    sessionHistoryList: (input: {
+      sessionId: string;
+      cursor?: string | null | undefined;
+      limit: number;
+    }) =>
+      typed("session/history/list", PageResult, {
         sessionId: input.sessionId,
         page: { limit: input.limit, cursor: input.cursor ?? undefined },
-      });
-    }),
-    callbackResult: Effect.fn("VibeAppServerClient.callbackResult")(function* (input) {
-      return yield* requestRaw("callback/result", {
+      }),
+    callbackResult: (input: { sessionId: string; callbackId: string; result: unknown }) =>
+      request("callback/result", {
         sessionId: input.sessionId,
-        result: {
-          callbackId: input.callbackId,
-          output: input.result,
-        },
-      });
-    }),
-  });
+        result: { callbackId: input.callbackId, output: input.result },
+      }),
+  };
 });
+export type VibeAppServerClient = Effect.Success<ReturnType<typeof make>>;
 
 export const makeChildProcessClient = Effect.fn(
   "@t3tools/vibe-app-server/VibeAppServerClient.makeChildProcessClient",

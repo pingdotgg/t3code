@@ -14,7 +14,7 @@ import {
   type VibeSettings,
 } from "../settings.ts";
 import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
-import { vibeApprovalResult, vibeQuestionResult } from "./callbacks.ts";
+import { vibeApprovalResult, vibeCallback, vibeQuestionResult } from "./callbacks.ts";
 import { asRecord, nonEmpty } from "./record.ts";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -497,8 +497,8 @@ export const withVibeAppServerClient = Effect.fn("VibeAppServerSupport.withVibeA
     input: Pick<VibeAppServerSpawnInput, "cwd"> &
       Partial<Pick<VibeAppServerSpawnInput, "settings" | "environment" | "clientName">>,
     use: (
-      client: VibeAppServer.VibeAppServerClient["Service"],
-      serverInfo: VibeAppServer.InitializeResult["serverInfo"],
+      client: VibeAppServer.VibeAppServerClient,
+      serverInfo: VibeAppServer.ServerInfo,
     ) => Effect.Effect<A, E, R>,
   ): Effect.fn.Return<
     A,
@@ -526,20 +526,16 @@ export const withVibeAppServerClient = Effect.fn("VibeAppServerSupport.withVibeA
           }),
         );
       }
-      const request = asRecord(params);
-      const callback = asRecord(request?.["callback"]);
-      const callbackId = nonEmpty(callback?.["callbackId"]) ?? nonEmpty(callback?.["callback_id"]);
-      const sessionId = nonEmpty(callback?.["sessionId"]) ?? nonEmpty(request?.["sessionId"]);
-      const kind = asRecord(callback?.["detail"])?.["kind"];
-      if (!callbackId || !sessionId || (kind !== "approval" && kind !== "user_input")) {
-        return Effect.succeed({ accepted: false });
-      }
+      const { callbackId, sessionId, kind } = vibeCallback(params) ?? {};
+      if (!callbackId || !sessionId) return Effect.succeed({ accepted: false });
       return client
         .callbackResult({
           sessionId,
           callbackId,
           result:
-            kind === "approval" ? vibeApprovalResult("decline") : vibeQuestionResult([], {}, true),
+            kind === "user_input"
+              ? vibeQuestionResult([], {}, true)
+              : vibeApprovalResult("decline"),
         })
         .pipe(
           Effect.timeout("5 seconds"),

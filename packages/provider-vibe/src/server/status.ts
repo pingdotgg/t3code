@@ -168,7 +168,7 @@ export const buildInitialVibeProviderSnapshot = Effect.fn(
 });
 
 const readVibeAllowanceFingerprint = Effect.fn("VibeStatus.readAllowanceFingerprint")(function* (
-  client: VibeAppServerClient["Service"],
+  client: VibeAppServerClient,
   sessionId: string,
 ) {
   const result = yield* client.identityRead(sessionId).pipe(
@@ -201,7 +201,7 @@ export interface VibeProbeResult {
 export type VibeAccountStatus = Pick<VibeProbeResult, "auth" | "usageLimits">;
 
 export const readVibeAccountStatus = Effect.fn("VibeStatus.readAccountStatus")(function* (
-  client: VibeAppServerClient["Service"],
+  client: VibeAppServerClient,
   sessionId: string,
 ) {
   const checkedAt = DateTime.formatIso(yield* DateTime.now);
