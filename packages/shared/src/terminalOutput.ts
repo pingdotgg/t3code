@@ -51,6 +51,8 @@ const LIVE_LINES = 64;
 
 const MAX_PENDING_ESCAPE = 64;
 
+const TAB_WIDTH = 8;
+
 const ESC = "\u001b";
 
 function sgr(pen: string): string {
@@ -694,6 +696,8 @@ class Terminal {
     if (code === 0x0a) this.newline();
     else if (code === 0x0d) this.col = 0;
     else if (code === 0x08) this.col = Math.max(0, this.col - 1);
+    // Like xterm, a tab moves to the next stop; later writes pad the skipped cells.
+    else if (code === 0x09) this.moveTo(this.row, this.col + TAB_WIDTH - (this.col % TAB_WIDTH));
     else return code === 0x07 || code === 0x00; // BEL and NUL padding have no screen effect.
     return true;
   }
@@ -706,7 +710,7 @@ class Terminal {
     };
     for (let index = 0; index < input.length; index += 1) {
       const code = input.charCodeAt(index);
-      if (code === 0x09 || (code >= 0x20 && code !== 0x7f && (code < 0x80 || code > 0x9f))) {
+      if (code >= 0x20 && code !== 0x7f && (code < 0x80 || code > 0x9f)) {
         continue;
       }
       flush(index);
