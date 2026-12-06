@@ -301,6 +301,8 @@ export interface ProviderSessionManagerV2Shape {
     readonly providerSessionId: ProviderSessionId;
     readonly threadId: ThreadId;
     readonly detail?: string;
+    /** The thread was archived or deleted; the provider hears it before its session goes. */
+    readonly threadClosed?: "archived" | "deleted";
     readonly revokeMcpCredential?: boolean;
     readonly handoffProviderThread?: OrchestrationV2ProviderThread;
   }) => Effect.Effect<void, ProviderSessionManagerV2Error>;
@@ -4157,6 +4159,10 @@ export const layerWithOptions = (
               detached.attachedThreadIds.size === 0 &&
               !detached.supportsMultipleProviderThreads
             ) {
+              const onThreadClosed = detached.exposedRuntime.onThreadClosed;
+              // A provider that cannot be told still lets go of its session.
+              if (input.threadClosed !== undefined && onThreadClosed !== undefined)
+                yield* onThreadClosed({ reason: input.threadClosed }).pipe(Effect.ignore);
               yield* releaseEntry({
                 providerSessionId: input.providerSessionId,
                 reason: "manual_shutdown",

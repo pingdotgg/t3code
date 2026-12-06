@@ -510,6 +510,14 @@ export interface AcpAdapterV2Flavor {
     readonly sessionId: string;
     readonly title: string;
   }) => Effect.Effect<void, EffectAcpErrors.AcpError>;
+  /**
+   * The thread of this session was archived or deleted. ACP only has `session/close`, which says
+   * nothing of why; a flavor whose agent keeps work going by itself settles it here.
+   */
+  readonly onThreadClosed?: (input: {
+    readonly sessionId: string;
+    readonly reason: "archived" | "deleted";
+  }) => Effect.Effect<void, EffectAcpErrors.AcpError>;
   readonly readGoal?: (
     notification: EffectAcpSchema.SessionNotification,
   ) => OrchestrationV2ProviderGoal | null | undefined;
@@ -12839,6 +12847,19 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   }
                   yield* rearmDeferredFinalize(context);
                   return { matched: [...new Set(taskIds)] };
+                }),
+              }),
+          ...(flavor.onThreadClosed === undefined
+            ? {}
+            : {
+                onThreadClosed: Effect.fn("AcpAdapterV2.onThreadClosed")(function* ({
+                  reason,
+                }: {
+                  readonly reason: "archived" | "deleted";
+                }) {
+                  const sessionId = (yield* Ref.get(activeSessionSetup))?.sessionId;
+                  if (sessionId == null || flavor.onThreadClosed === undefined) return;
+                  yield* flavor.onThreadClosed({ sessionId, reason }).pipe(Effect.ignore);
                 }),
               }),
           ...(flavor.applyThreadTitle === undefined

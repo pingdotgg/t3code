@@ -887,6 +887,13 @@ export interface ProviderAdapterV2SessionRuntime {
     /** A delayed Stop must not interrupt a task resumed after this request. */
     readonly requestedAt?: NonNullable<OrchestrationV2Subagent["startedAt"]>;
   }) => Effect.Effect<void | ProviderAdapterV2SubagentOutcome, ProviderAdapterV2Error>;
+  /**
+   * The session's thread was archived or deleted. A provider that keeps work going on its own
+   * side (a background goal, a stored conversation) settles it here, before the session closes.
+   */
+  readonly onThreadClosed?: (input: {
+    readonly reason: "archived" | "deleted";
+  }) => Effect.Effect<void, ProviderAdapterV2Error>;
   readonly unloadThread?: (input: {
     readonly providerThread: OrchestrationV2ProviderThread;
     /** Wait for native unload before another runtime takes over this thread. */
