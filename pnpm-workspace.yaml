@@ -1,5 +1,6 @@
 packages:
   - apps/*
+  - apps/mobile-nitro/Modules/*
   - evals
   - infra/*
   - oxlint-plugin-t3code
@@ -23,7 +24,7 @@ allowBuilds:
   node-pty: true
   # Ships N-API prebuilds; its install script only rebuilds from source.
   objc-js: false
-  "react-native-enriched-markdown@file:apps/mobile/deps/react-native-enriched-markdown-1.2.0-t3.19-9a8bc858.tgz": true
+  "react-native-enriched-markdown@file:apps/mobile/deps/react-native-enriched-markdown-1.2.0-t3.20-f770272a.tgz": true
   sharp: true
   utf-8-validate: false
   workerd: false
@@ -34,26 +35,30 @@ catalog:
   "@alchemy.run/drizzle": 2.0.0-beta.85
   "@alchemy.run/planetscale": 2.0.0-beta.85
   "@alchemy.run/test": 2.0.0-beta.85
-  "@clerk/backend": 3.33.0
-  "@clerk/clerk-js": 6.47.0
-  "@clerk/electron": 0.1.20
+  "@clerk/backend": 3.36.0
+  "@clerk/clerk-js": 6.50.1
+  "@clerk/electron": 0.1.25
   "@clerk/electron-passkeys": 0.0.3
-  "@clerk/expo": 4.17.6
-  "@clerk/react": 6.19.6
-  "@clerk/shared": 4.49.0
+  "@clerk/expo": 4.18.1
+  "@clerk/react": 6.20.1
+  "@clerk/shared": 4.53.0
   # Must match the version alchemy depends on: the relay overrides its
   # Cloudflare retry policy through this package's Retry service.
   "@distilled.cloud/cloudflare": 1.0.0-rc.18
-  "@effect/atom-react": 4.1.6
-  "@effect/graphql-generator": 4.1.6
-  "@effect/openapi-generator": 4.1.6
-  "@effect/platform-bun": 4.1.6
-  "@effect/platform-node": 4.1.6
-  "@effect/platform-node-shared": 4.1.6
-  "@effect/sql-pg": 4.1.6
-  "@effect/sql-sqlite-do": 4.1.6
-  "@effect/vitest": 4.1.6
+  "@effect/atom-react": 4.2.0
+  "@effect/graphql-generator": 4.2.0
+  "@effect/openapi-generator": 4.2.0
+  "@effect/platform-bun": 4.2.0
+  "@effect/platform-node": 4.2.0
+  "@effect/platform-node-shared": 4.2.0
+  "@effect/sql-pg": 4.2.0
+  "@effect/sql-sqlite-do": 4.2.0
+  "@effect/vitest": 4.2.0
   "@electron-webauthn/macos": 1.3.1
+  "@formatjs/intl-displaynames": 6.8.13
+  "@formatjs/intl-getcanonicallocales": 2.5.6
+  "@formatjs/intl-locale": 4.2.13
+  "@formatjs/intl-pluralrules": 5.4.6
   "@legendapp/list": 3.9.0
   "@noble/curves": 1.9.1
   "@noble/hashes": 1.8.0
@@ -69,9 +74,10 @@ catalog:
   "@types/react-dom": ~19.3.0
   "@types/ws": 8.18.2
   alchemy: 2.0.0-beta.85
-  effect: 4.1.6
+  effect: 4.2.0
   electron-webauthn: 1.3.1
   jose: 6.2.2
+  jsonc-parser: 3.3.1
   lightningcss: 1.33.0
   objc-js: 1.5.0
   pele: ^1.8.0
@@ -115,8 +121,8 @@ overrides:
   alchemy: "catalog:"
   expo-audio: 58.0.12
   expo-network: 58.0.5
-  "@clerk/expo-native-components": 0.4.8
-  "@cursor/sdk": 1.5.2
+  "@clerk/expo-native-components": 1.0.0
+  "@cursor/sdk": 1.5.5
   expo-sharing: 58.0.23
   expo-widgets: 58.0.29
   "@ff-labs/fff-node": 0.11.0
@@ -135,9 +141,9 @@ overrides:
   react-native-pdf-jsi: 6.1.0
   react-native-webview: 14.0.1
   react-native-svg: 15.16.1
-  gt-react-native: 11.4.18
   app-builder-lib: 26.16.1
   electron-updater: 6.8.9
+  "@opencode-ai/sdk": 1.15.13
   expo-modules-core: 58.1.0
   # Keep jsdom's optional peer consistent so Vite+ has one test-runner instance.
   "@exodus/bytes>@noble/hashes": "1.8.0"
@@ -222,17 +228,15 @@ overrides:
   "@vercel/config>zod": 4.6.7
 
 packageExtensions:
-  "@clerk/expo@*":
-    dependencies:
-      "@expo/config-plugins": 58.0.13
-  "@clerk/expo-native-components@*":
-    dependencies:
-      "@expo/config-plugins": 58.0.13
   # Our patch makes @effect/vitest import vite-plus/test. A catalog: spec here
   # resolves through the vite-plus override above.
   "@effect/vitest@*":
     dependencies:
       vite-plus: "catalog:"
+  # Our patch makes react-native-image-viewing's Android item import expo-image.
+  "react-native-image-viewing@*":
+    peerDependencies:
+      expo-image: "*"
 
 patchedDependencies:
   # Mobile's GB18030 TextDecoder polyfill imports these typings; their unused Node reference would
@@ -248,9 +252,9 @@ patchedDependencies:
   expo-audio@58.0.12: patches/expo-audio@58.0.12.patch
   expo-video@58.0.14: patches/expo-video@58.0.14.patch
   expo-network@58.0.5: patches/expo-network@58.0.5.patch
-  "@clerk/expo-native-components@0.4.8": patches/@clerk__expo-native-components@0.4.8.patch
+  "@clerk/expo-native-components@1.0.0": patches/@clerk__expo-native-components@1.0.0.patch
   "@alchemy.run/test@2.0.0-beta.85": patches/@alchemy.run__test@2.0.0-beta.85.patch
-  "@effect/vitest@4.1.6": patches/@effect__vitest@4.1.6.patch
+  "@effect/vitest@4.2.0": patches/@effect__vitest@4.2.0.patch
   expo-sharing@58.0.23: patches/expo-sharing@58.0.23.patch
   expo-widgets@58.0.29: patches/expo-widgets@58.0.29.patch
   # Android: an RNHostView without a scrolling descendant (an app bar's buttons) is no longer the
@@ -283,38 +287,44 @@ patchedDependencies:
   app-builder-lib@26.16.1: patches/app-builder-lib@26.16.1.patch
   # The spawner takes an injected spawn function (and uses it for taskkill) so Windows launches
   # can run on worker threads: apps/server/src/process/SpawnWorker.ts.
-  "@effect/platform-node-shared@4.1.6": patches/@effect__platform-node-shared@4.1.6.patch
+  "@effect/platform-node-shared@4.2.0": patches/@effect__platform-node-shared@4.2.0.patch
   # Electron net requests never emit "socket", so upstream's idle timeout never fires and a
   # stalled update download hangs forever.
   electron-updater@6.8.9: patches/electron-updater@6.8.9.patch
-  # Local agents expose agent.resume() (the protocol's ResumeAction), report startup progress,
-  # offer background shells to the host, and refresh a cached model list on a miss.
-  "@cursor/sdk@1.5.2": patches/@cursor__sdk@1.5.2.patch
+  # Preserve resume for runs saved before 1.5.4. Report startup phases and keep background
+  # shells alive for the host. Refresh model lists on a miss and clone marketplace caches sparsely.
+  "@cursor/sdk@1.5.5": patches/@cursor__sdk@1.5.5.patch
   # A failed Artifacts.cached effect hangs every later caller: https://github.com/alchemy-run/alchemy/issues/2981
   alchemy@2.0.0-beta.85: patches/alchemy@2.0.0-beta.85.patch
   # Android: a marker orient other than "auto" or a number (auto-start-reverse) no longer throws.
   react-native-svg@15.16.1: patches/react-native-svg@15.16.1.patch
   # Android: double-tap zoom no longer cancels itself, and taps near a link open it.
   react-native-pdf-jsi@6.1.0: patches/react-native-pdf-jsi@6.1.0.patch
-  # Android: a language change applies at once instead of reading back the old locale
-  # before the async native write lands.
-  gt-react-native@11.4.18: patches/gt-react-native@11.4.18.patch
   # The MCP Events extension (SEP-3415) on effect/ai, until Effect ships it.
-  effect@4.1.6: patches/effect@4.1.6.patch
-  "@generaltranslation/format@0.1.9": patches/@generaltranslation__format@0.1.9.patch
-  gt-i18n@1.0.40: patches/gt-i18n@1.0.40.patch
+  effect@4.2.0: patches/effect@4.2.0.patch
   # A browser test's first tester socket can close before opening on a busy runner; the
   # reconnect then opens but the tester keeps waiting on the dead attempt and fails after 60s.
   # https://github.com/vitest-dev/vitest/issues/10166
   "@vitest/browser@5.1.1": patches/@vitest__browser@5.1.1.patch
   # Hermes cannot parse the computed import for optional external codecs. Built-in ZIP codecs still work.
   "@zip.js/zip.js@2.25.0": patches/@zip.js__zip.js@2.25.0.patch
-  # Every translated string reparsed its message and re-resolved its locale on each render, which
-  # crosses JNI on Android and stalled taps for seconds; cache both per locale.
-  "@generaltranslation/icu@0.1.2": patches/@generaltranslation__icu@0.1.2.patch
   # Android: a color cache hit no longer deletes and re-adds its entry, which stalled renders of
   # SVG icons on Hermes.
   "@react-native/normalize-colors@0.88.1": patches/@react-native__normalize-colors@0.88.1.patch
+  # knip --cache: plugins reading one config file overwrote each other's cached result, so warm
+  # runs reported setup files and their packages unused, and a cached config ignored edits to
+  # the files it imports. Config files are now loaded on every run. The cache also re-added each
+  # package import on every warm run and grew without bound.
+  knip@6.34.0: patches/knip@6.34.0.patch
+  # The v2 SSE reader rescanned its whole buffer on every chunk, so one large OpenCode event
+  # (tens of MB) blocked the server's event loop for seconds; it now scans only new text.
+  "@opencode-ai/sdk@1.15.13": patches/@opencode-ai__sdk@1.15.13.patch
+  # Dev mode outputs ESM for HMR, which leaves `import.meta.env` unstripped and crashes Hermes.
+  nitro-ui-bundler@0.3.0: patches/nitro-ui-bundler@0.3.0.patch
+  # clerk-ios needs iOS 17, and the generated app package must not declare a lower floor than its modules.
+  nitro-ui-cli@0.3.0: patches/nitro-ui-cli@0.3.0.patch
+  nitro-ui-renderer@0.3.0: patches/nitro-ui-renderer@0.3.0.patch
+  nitro-ui-navigation@0.3.0: patches/nitro-ui-navigation@0.3.0.patch
 
 # Unmet peers fail resolution, so a pin outside a dependency's peer range is
 # caught when the lockfile changes instead of scrolling past as a warning.
@@ -330,6 +340,8 @@ peerDependencyRules:
     "@react-navigation/native-stack>react-native-screens": "*"
     # ws 7 (React Native dev tooling) only calls isValidUTF8, unchanged in v6.
     "ws@7>utf-8-validate": "6"
+    # blume 2.2.7 pins oxc-transform-react 0.145 beside a plugin-react that asks for 0.152+.
+    "@vitejs/plugin-react>oxc-transform-react": "0.145"
 
 # pnpm 12 links agent skills that dependencies ship into .claude/skills once
 # approved. We curate our own skills, so deny these to keep installs quiet.
@@ -339,6 +351,8 @@ permissions:
   drizzle-kit:
     skills: false
   expo-sqlite:
+    skills: false
+  nitro-ui-cli:
     skills: false
 
 # @cursor/sdk finds its platform package (sandbox helper, rg, tree-sitter) by
@@ -360,22 +374,22 @@ minimumReleaseAgeExclude:
   - "@anthropic-ai/claude-agent-sdk@0.3.321"
   - "@pierre/diffs@1.7.0-beta.4"
   - "@pierre/highlights@0.5.0"
-  - "@cursor/sdk-darwin-arm64@1.5.2"
-  - "@cursor/sdk-darwin-x64@1.5.2"
-  - "@cursor/sdk-linux-arm64@1.5.2"
-  - "@cursor/sdk-linux-x64@1.5.2"
-  - "@cursor/sdk-win32-x64@1.5.2"
-  - "@cursor/sdk@1.5.2"
-  - "@effect/atom-react@4.1.6"
-  - "@effect/graphql-generator@4.1.6"
-  - "@effect/openapi-generator@4.1.6"
-  - "@effect/platform-bun@4.1.6"
-  - "@effect/platform-node-shared@4.1.6"
-  - "@effect/platform-node@4.1.6"
-  - "@effect/sql-pg@4.1.6"
-  - "@effect/sql-sqlite-do@4.1.6"
-  - "@effect/vitest@4.1.6"
-  - effect@4.1.6
+  - "@cursor/sdk-darwin-arm64@1.5.5"
+  - "@cursor/sdk-darwin-x64@1.5.5"
+  - "@cursor/sdk-linux-arm64@1.5.5"
+  - "@cursor/sdk-linux-x64@1.5.5"
+  - "@cursor/sdk-win32-x64@1.5.5"
+  - "@cursor/sdk@1.5.5"
+  - "@effect/atom-react@4.2.0"
+  - "@effect/graphql-generator@4.2.0"
+  - "@effect/openapi-generator@4.2.0"
+  - "@effect/platform-bun@4.2.0"
+  - "@effect/platform-node-shared@4.2.0"
+  - "@effect/platform-node@4.2.0"
+  - "@effect/sql-pg@4.2.0"
+  - "@effect/sql-sqlite-do@4.2.0"
+  - "@effect/vitest@4.2.0"
+  - effect@4.2.0
   - "@voidzero-dev/vite-plus-core@8.3.8001"
   - "@voidzero-dev/vite-plus-darwin-arm64@1.8.0"
   - "@voidzero-dev/vite-plus-darwin-x64@1.8.0"
@@ -386,10 +400,42 @@ minimumReleaseAgeExclude:
   - "@voidzero-dev/vite-plus-win32-arm64-msvc@1.8.0"
   - "@voidzero-dev/vite-plus-win32-x64-msvc@1.8.0"
   - vite-plus@1.8.0
-  - "@clerk/backend@3.33.0"
-  - "@clerk/clerk-js@6.47.0"
-  - "@clerk/electron@0.1.20"
-  - "@clerk/expo-native-components@0.4.8"
-  - "@clerk/expo@4.17.6"
-  - "@clerk/react@6.19.6"
-  - "@clerk/shared@4.49.0"
+  - "@clerk/backend@3.36.0"
+  - "@clerk/clerk-js@6.50.1"
+  - "@clerk/electron@0.1.25"
+  - "@clerk/expo-native-components@1.0.0"
+  - "@clerk/expo@4.18.1"
+  - "@clerk/react@6.20.1"
+  - "@clerk/shared@4.53.0"
+  - "@generaltranslation/api@0.7.0-samsara.4"
+  - "@generaltranslation/auth@0.1.0-samsara.3"
+  - "@generaltranslation/compiler@2.0.0-samsara.14"
+  - "@generaltranslation/format@1.0.0-samsara.13"
+  - "@generaltranslation/icu@1.0.0-samsara.11"
+  - "@generaltranslation/python-extractor@1.0.0-samsara.8"
+  - "@generaltranslation/react-core@12.0.0-samsara.15"
+  - "@generaltranslation/supported-locales@2.1.49-samsara.6"
+  - "@generaltranslation/svelte-extractor@1.0.0-samsara.15"
+  - "@generaltranslation/vue-extractor@1.0.0-samsara.7"
+  - generaltranslation@10.0.0-samsara.14
+  - gt-i18n@2.0.0-samsara.15
+  - gt-react-native@12.0.0-samsara.15
+  - gt-react@12.0.0-samsara.15
+  - gt@3.0.0-samsara.16
+  - nitro-hermes@0.3.0
+  - nitro-hermes-darwin-arm64@0.0.0-g26fbb82fad39d9d06901adb1d6d630dacc84c877.b3bb940fc2ef06cd7
+  - nitro-hermes-linux-x64@0.0.0-g26fbb82fad39d9d06901adb1d6d630dacc84c877.b3bb940fc2ef06cd7
+  - nitro-hermes-windows64@0.0.0-g26fbb82fad39d9d06901adb1d6d630dacc84c877.b3bb940fc2ef06cd7
+  - nitro-mmkv@0.3.0
+  - nitro-networking@0.3.0
+  - nitro-ui-bundler@0.3.0
+  - nitro-ui-cli@0.3.0
+  - nitro-ui-core@0.3.0
+  - nitro-ui-dev@0.3.0
+  - nitro-ui-glass@0.3.0
+  - nitro-ui-harness@0.3.0
+  - nitro-ui-layout@0.3.0
+  - nitro-ui-layout-starlight@0.3.0
+  - nitro-ui-navigation@0.3.0
+  - nitro-ui-renderer@0.3.0
+  - nitro-ui-runtime@0.3.0

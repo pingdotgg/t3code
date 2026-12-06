@@ -26,7 +26,7 @@ import type {
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { isExplicitRelativePath, isNetworkPath, isWindowsAbsolutePath } from "@t3tools/shared/path";
-import { normalizeSearchQuery } from "@t3tools/shared/searchRanking";
+import { normalizeSearchQuery, PATH_QUERY_PREFIX_PATTERN } from "@t3tools/shared/searchRanking";
 
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
@@ -276,9 +276,11 @@ export const make = Effect.gen(function* () {
       const entries: Array<{ readonly name: string; readonly fullPath: string }> = [];
       const symlinkCandidates: Array<{ readonly name: string; readonly fullPath: string }> = [];
       for (const dirent of dirents) {
+        // Project workspace roots are trimmed on decode, so a trailing-space folder would add a different path.
         if (
           !dirent.name.toLowerCase().startsWith(lowerPrefix) ||
-          (!showHidden && dirent.name.startsWith("."))
+          (!showHidden && dirent.name.startsWith(".")) ||
+          dirent.name.trimEnd() !== dirent.name
         ) {
           continue;
         }
@@ -317,7 +319,7 @@ export const make = Effect.gen(function* () {
     function* (input) {
       const normalizedCwd = yield* normalizeWorkspaceRoot(input.cwd);
       const normalizedQuery = normalizeSearchQuery(input.query, {
-        trimLeadingPattern: /^[@./]+/,
+        trimLeadingPattern: PATH_QUERY_PREFIX_PATTERN,
       });
       const indexKey = WorkspaceSearchIndex.workspaceSearchIndexKey(normalizedCwd, "paths");
       markSearched(indexKey, yield* Clock.currentTimeMillis);
@@ -577,14 +579,96 @@ export const make = Effect.gen(function* () {
             truncated: false,
           };
         }
+        // check-ignore reads each path as a glob pathspec when it looks for tracked files, so
+        // `[id]/page.tsx` counts as tracked when `i/page.tsx` is. status takes literal pathspecs.
+        const isGlobPath = (entryPath: string) => /[*?[\\]/.test(entryPath);
         const ignored = new Set<string>();
-        for (let offset = 0; offset < entries.length; offset += IGNORE_CHECK_CHUNK_SIZE) {
+        const plainPaths = entries.map((entry) => entry.path).filter((p) => !isGlobPath(p));
+        for (let offset = 0; offset < plainPaths.length; offset += IGNORE_CHECK_CHUNK_SIZE) {
           const result = yield* checkIgnore(
-            entries.slice(offset, offset + IGNORE_CHECK_CHUNK_SIZE).map((entry) => entry.path),
+            plainPaths.slice(offset, offset + IGNORE_CHECK_CHUNK_SIZE),
           );
           if (!result || (result.exitCode !== 0 && result.exitCode !== 1)) break;
           for (const ignoredPath of result.stdout.split("\0")) {
             ignored.add(gitPrefix + ignoredPath.replace(/^\.\//, ""));
+          }
+        }
+        // Pathspecs go in arguments, so batches stay well under Windows' command-line limit.
+        const globBatches: Array<Array<string>> = [];
+        let batchLength = Infinity;
+        for (const entry of entries) {
+          if (!isGlobPath(entry.path)) continue;
+          const gitPath = entry.path.slice(gitPrefix.length);
+          if (batchLength + gitPath.length > 16_000) {
+            globBatches.push([]);
+            batchLength = 0;
+          }
+          globBatches.at(-1)?.push(gitPath);
+          batchLength += gitPath.length + 1;
+        }
+        // status prints paths from the repository root, while pathspecs are read from cwd.
+        const statusPrefix =
+          globBatches.length === 0
+            ? undefined
+            : yield* vcsProcess
+                .run({
+                  operation: "WorkspaceEntries.list",
+                  command: "git",
+                  args: ["rev-parse", "--show-prefix"],
+                  cwd: path.join(normalizedCwd, gitRoot),
+                  allowNonZeroExit: true,
+                  timeoutMs: 10_000,
+                })
+                .pipe(
+                  Effect.map((result) =>
+                    result.exitCode === 0 ? result.stdout.replace(/\n$/, "") : undefined,
+                  ),
+                  Effect.orElseSucceed(() => undefined),
+                );
+        for (const batch of globBatches) {
+          if (statusPrefix === undefined) break;
+          // `matching` reports a folder as `name/` only when a rule matches the folder itself.
+          const result = yield* vcsProcess
+            .run({
+              operation: "WorkspaceEntries.list",
+              command: "git",
+              args: [
+                "--no-optional-locks",
+                "--literal-pathspecs",
+                "-c",
+                "core.fsmonitor=false",
+                "status",
+                "--porcelain=v1",
+                "-z",
+                "--no-renames",
+                "--ignored=matching",
+                // status.showUntrackedFiles=no would otherwise reject --ignored.
+                "--untracked-files=normal",
+                "--",
+                ...batch,
+              ],
+              cwd: path.join(normalizedCwd, gitRoot),
+              allowNonZeroExit: true,
+              timeoutMs: 10_000,
+              maxOutputBytes: 16 * 1024 * 1024,
+            })
+            .pipe(Effect.orElseSucceed(() => undefined));
+          // A cut-off answer cannot say which paths are missing from it, so leave them unlabelled.
+          if (!result || result.exitCode !== 0 || result.stdoutTruncated) continue;
+          const ignoredPaths = new Set(
+            result.stdout
+              .split("\0")
+              .filter((record) => record.startsWith(`!! ${statusPrefix}`))
+              .map((record) => record.slice(3 + statusPrefix.length)),
+          );
+          const ignoredFolders = [...ignoredPaths].filter((p) => p.endsWith("/"));
+          for (const gitPath of batch) {
+            if (
+              ignoredPaths.has(gitPath) ||
+              ignoredFolders.some((folder) => `${gitPath}/`.startsWith(folder))
+            ) {
+              ignored.add(gitPrefix + gitPath);
+            }
           }
         }
         return {
@@ -607,6 +691,32 @@ export const make = Effect.gen(function* () {
     "WorkspaceEntries.listIgnoredFiles",
   )(function* (input) {
     const normalizedCwd = yield* normalizeWorkspaceRoot(input.cwd);
+    // Filter while streaming so files past any output size stay reachable by search,
+    // and keep only the first paths in sort order to bound memory.
+    const query = input.query?.toLowerCase() ?? "";
+    let paths: Array<string> = [];
+    let truncated = false;
+    let pending = Buffer.alloc(0);
+    const keepSmallest = () => {
+      paths = paths.toSorted();
+      if (paths.length > IGNORED_FILES_LIMIT) {
+        truncated = true;
+        paths = paths.slice(0, IGNORED_FILES_LIMIT);
+      }
+    };
+    const onStdoutChunk = (chunk: Uint8Array) => {
+      const buffer = pending.length === 0 ? Buffer.from(chunk) : Buffer.concat([pending, chunk]);
+      let start = 0;
+      for (let end = buffer.indexOf(0); end !== -1; end = buffer.indexOf(0, start)) {
+        const entry = buffer.toString("utf8", start, end);
+        start = end + 1;
+        if (entry.length > 0 && !entry.endsWith("/") && entry.toLowerCase().includes(query)) {
+          paths.push(entry);
+          if (paths.length > IGNORED_FILES_LIMIT * 4) keepSmallest();
+        }
+      }
+      pending = buffer.subarray(start);
+    };
     // `--directory` reports a folder holding nothing but ignored files as one
     // `name/` entry, which is how `node_modules` and build output drop out.
     const result = yield* vcsProcess
@@ -627,21 +737,16 @@ export const make = Effect.gen(function* () {
         cwd: normalizedCwd,
         allowNonZeroExit: true,
         timeoutMs: 10_000,
-        maxOutputBytes: 4 * 1024 * 1024,
+        maxOutputBytes: 1,
+        outputMode: "truncate",
+        onStdoutChunk,
       })
       .pipe(Effect.orElseSucceed(() => undefined));
     if (!result || result.exitCode !== 0) return { files: [], truncated: false };
-    // Filter before the cap so files sorting past it stay reachable by search.
-    const query = input.query?.toLowerCase() ?? "";
-    const paths = result.stdout
-      .split("\0")
-      .filter(
-        (entry) => entry.length > 0 && !entry.endsWith("/") && entry.toLowerCase().includes(query),
-      )
-      .toSorted();
+    keepSmallest();
     const files = yield* Effect.promise(() =>
       Promise.all(
-        paths.slice(0, IGNORED_FILES_LIMIT).map(async (relativePath) => {
+        paths.map(async (relativePath) => {
           // lstat: following a link could stall on a slow or remote target.
           const stat = await NodeFSP.lstat(path.join(normalizedCwd, relativePath)).catch(
             () => null,
@@ -652,7 +757,7 @@ export const make = Effect.gen(function* () {
     );
     return {
       files: files.filter((file) => file !== null),
-      truncated: paths.length > IGNORED_FILES_LIMIT,
+      truncated,
     };
   });
 

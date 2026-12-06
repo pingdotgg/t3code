@@ -234,6 +234,8 @@ const makeHarness = Effect.fn("TestThreadAtoms.makeHarness")(function* (options?
     ref,
     subscriptions,
     olderLoads,
+    replaceSession: SubscriptionRef.set(supervisor.session, Option.some({ ...session })),
+    entries: environmentRegistry.entries,
     loadEarlier: () => historyController.loadEarlier(TARGET.environmentId, THREAD_ID),
     counts: () => ({ httpLoads, diskLoads, opened, active }),
   };

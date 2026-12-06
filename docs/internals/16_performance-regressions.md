@@ -33,6 +33,13 @@ Core wire invariants:
 - **Bounded windows.** Cold opens, history pages, and resume catch-ups enforce byte and row bounds
   before decoding full payloads, and exclude finished runs and duplicate message tables outside the
   active window.
+- **A jump far back leaves a gap.** Reaching an old entry by loading every row after it costs
+  seconds on a long thread, so a client that sends `detach` gets the page around the entry and
+  records the rows it skipped as a gap
+  ([`threadHistoryMerge.ts`](../../packages/client-runtime/src/state/threadHistoryMerge.ts)). Only a
+  timeline that draws gaps may ask: the web chat view and the mobile thread feed do. Pages beside a
+  gap are placed by turn-item ordinal, so the server never detaches a thread that shows a fork's
+  ancestry. Rows below a gap can start mid-run, with their prompt unloaded.
 - **No raw tool bodies on thread snapshots.** Raw command output, dynamic-tool result bodies, and
   inline file-change bodies are omitted at the wire boundary (diffs and explicit transcript exports
   fetch full data on demand).
@@ -90,10 +97,14 @@ install --only-shell chromium`.
 
 `--renders` counts React commits and component renders per step, the subtrees React bailed out
 of not counted, with the top components and a cause per render (`mount`, `state#<hook slot>`,
-`props:<changed keys>`, `parent-same-props<-Parent`, `context`). Counts barely move between runs,
-so `compare` gates on them and they catch what timing noise hides. The probe slows commits, so
-compare renders runs with renders runs. Names need `--unminified`; `--slot-diff A,B` diffs those
-components' changed hook slots into `renders.ndjson`.
+`props:<changed keys>`, `parent-same-props<-Parent`, `context`). It also counts them in the two
+streaming windows, where nothing is clicked or typed; their CPU then includes the probe, so
+`compare` leaves it out. Step and switch counts barely move between runs, so `compare` gates on
+them and they catch what timing noise hides. A window's count follows how many of the replay's
+bursts it catches, which varies run to run; `compare` gates on it all the same, so trust it only
+across repeated runs or with `noise` floors.
+The probe slows commits, so compare renders runs with renders runs. Names need `--unminified`;
+`--slot-diff A,B` diffs those components' changed hook slots into `renders.ndjson`.
 
 `--trace` traces one extra round with a CPU profile and maps it through the build's sourcemaps.
 Per step, the task that ran its input splits into forced style and layout (top call sites at the

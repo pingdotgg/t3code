@@ -212,9 +212,12 @@ function ProjectFaviconImage({
         />
       ) : null}
       {isLoading ? (
+        // The attribute, not just the class: preflight hides [hidden] with !important, which
+        // unlayered rules such as `.chat-markdown img` cannot override.
         <img
           src={src}
           alt=""
+          hidden
           className="hidden"
           onLoad={() => {
             setDisplayedSrc(src);

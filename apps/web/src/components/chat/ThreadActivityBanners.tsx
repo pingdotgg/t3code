@@ -3,12 +3,14 @@ import type {
   OrchestrationV2PendingBackgroundTask,
   OrchestrationV2ProviderGoal,
   OrchestrationV2ProviderSession,
+  ProviderDriverKind,
   ThreadId,
 } from "@t3tools/contracts";
 import type { EnvironmentThreadShell, ThreadStructure } from "@t3tools/client-runtime/state/shell";
 import {
   presentPendingBackgroundWork,
   presentProviderGoal,
+  providerGoalControls,
   type RunStopPresentation,
 } from "@t3tools/client-runtime/state/thread-execution";
 import { childThreadInputsTitle } from "@t3tools/client-runtime/state/threads";
@@ -97,6 +99,8 @@ export function goalNowItem(
   input: {
     readonly threadId: ThreadId;
     readonly goal: OrchestrationV2ProviderGoal;
+    /** The driver of the thread's provider; it decides which controls the server accepts. */
+    readonly driver: ProviderDriverKind | null;
     readonly isWorking: boolean;
     readonly onSendCommand: (text: string, failureMessage: string) => Promise<void>;
   },
@@ -104,6 +108,11 @@ export function goalNowItem(
 ): ThreadNowItem {
   const { isWorking, onSendCommand } = input;
   const presentation = presentProviderGoal(input.goal, isWorking, resolve);
+  const controls = providerGoalControls({
+    goal: input.goal,
+    driver: input.driver,
+    busy: isWorking,
+  });
   return {
     id: `goal:${input.threadId}`,
     icon: <TargetIcon />,
@@ -124,10 +133,9 @@ export function goalNowItem(
       </Popover>
     ),
     description: presentation.objective,
-    // Clear stops goal work; Resume would stop unrelated work, so it waits.
-    actions: (
+    actions: controls.canClear ? (
       <>
-        {presentation.canResume && !isWorking ? (
+        {controls.canResume ? (
           <>
             <InlineButton
               onClick={() =>
@@ -146,7 +154,7 @@ export function goalNowItem(
           <T context="verb, clears the goal">Clear</T>
         </InlineButton>
       </>
-    ),
+    ) : undefined,
   };
 }
 
@@ -292,6 +300,7 @@ export function backgroundWorkNowItem(
           tasks={input.tasks}
           turnItems={input.turnItems}
           onOpenThread={onOpenThread}
+          lineLabel={only?.task.label}
         />
         <InlineButton disabled={input.stopDisabled} onClick={() => void input.onStop()}>
           {input.stopping ? <T>Stopping...</T> : <T context="verb, stops background work">Stop</T>}
