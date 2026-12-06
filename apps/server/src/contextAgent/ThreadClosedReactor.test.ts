@@ -15,6 +15,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Predicate from "effect/Predicate";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as HttpClient from "effect/http/HttpClient";
@@ -58,14 +59,22 @@ interface EngineGoal {
   readonly status: "active" | "completed";
 }
 
+/** How the app answers a request: its status and JSON body. */
+interface Answer {
+  readonly status: number;
+  readonly body: object;
+}
+
 /**
  * The context-agent app. While `up` it answers every request and `sent` receives each one; a read
- * of a conversation answers with its Goal from `goals`. While down, nothing answers.
+ * of a conversation answers with its Goal from `goals`, and a Goal stop with `stopAnswer`. While
+ * down, nothing answers.
  */
 const engine = Effect.gen(function* () {
   const sent = yield* Queue.unbounded<Sent>();
   const up = yield* Ref.make(true);
   const goals = yield* Ref.make<Readonly<Record<string, EngineGoal>>>({});
+  const stopAnswer = yield* Ref.make<Answer>({ status: 200, body: {} });
   const client = HttpClient.make((request) =>
     Effect.gen(function* () {
       if (!(yield* Ref.get(up))) {
@@ -77,22 +86,26 @@ const engine = Effect.gen(function* () {
         });
       }
       const read = request.method === "GET";
-      yield* Queue.offer(sent, {
-        url: request.url,
-        body:
-          read || request.body._tag !== "Uint8Array"
-            ? null
-            : JSON.parse(new TextDecoder().decode(request.body.body)),
-      });
+      const body: unknown =
+        read || request.body._tag !== "Uint8Array"
+          ? null
+          : JSON.parse(new TextDecoder().decode(request.body.body));
       const sessionId = decodeURIComponent(request.url.split("/").at(-1) ?? "");
       const goal = (yield* Ref.get(goals))[sessionId] ?? null;
+      // Chosen before the request is seen: a test that changes it on seeing one changes the next.
+      const answer: Answer = read
+        ? { status: 200, body: { workflow: { phase: "goal", goal } } }
+        : Predicate.hasProperty(body, "_tag") && body._tag === "Control"
+          ? yield* Ref.get(stopAnswer)
+          : { status: 200, body: {} };
+      yield* Queue.offer(sent, { url: request.url, body });
       return HttpClientResponse.fromWeb(
         request,
-        Response.json(read ? { workflow: { phase: "goal", goal } } : {}),
+        Response.json(answer.body, { status: answer.status }),
       );
     }),
   );
-  return { sent, up, goals, layer: Layer.succeed(HttpClient.HttpClient, client) };
+  return { sent, up, goals, stopAnswer, layer: Layer.succeed(HttpClient.HttpClient, client) };
 });
 
 const layerDatabase = SqlitePersistence.layerMemory;
@@ -296,6 +309,31 @@ describe("ThreadClosedReactor", () => {
         assert.deepEqual(to("engine-kept"), stopped("engine-kept"));
         assert.deepEqual(to("engine-twice"), stopped("engine-twice"));
         assert.strictEqual(requests.length, 4);
+      }).pipe(Effect.provide(layer));
+    }),
+  );
+
+  it.effect("tries a stop the app did not take again, and archives once no Goal runs", () =>
+    Effect.gen(function* () {
+      const { sent, stopAnswer, layer } = yield* layerTest;
+      yield* Effect.gen(function* () {
+        const reactor = yield* ThreadClosedReactor.ThreadClosedReactor;
+        const [stop, archive] = stopped("engine-refused");
+        const threadId = yield* makeThread("refused", "engine-refused");
+        yield* Ref.set(stopAnswer, { status: 500, body: {} });
+        const { storedEvents } = yield* close(threadId, "archive");
+        yield* Effect.forEach(storedEvents, reactor.handle, { discard: true });
+        // The Goal may run on, so its conversation is not archived yet.
+        assert.deepEqual(yield* Queue.clear(sent), [stop]);
+        yield* TestClock.adjust("1 second");
+        assert.deepEqual(yield* Queue.take(sent), stop);
+
+        // The open session's own close stopped the Goal meanwhile: the stop is done.
+        yield* Ref.set(stopAnswer, { status: 409, body: { error: "goal_terminal" } });
+        const drained = yield* Effect.forkChild(reactor.drain);
+        yield* TestClock.adjust("2 seconds");
+        yield* Fiber.join(drained);
+        assert.deepEqual(yield* Queue.clear(sent), [stop, archive]);
       }).pipe(Effect.provide(layer));
     }),
   );
