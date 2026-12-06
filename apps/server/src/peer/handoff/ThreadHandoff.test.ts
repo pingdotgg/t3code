@@ -98,20 +98,24 @@ const git = (cwd: string, args: ReadonlyArray<string>) =>
     Effect.orDie,
   );
 
-/** Fails while `remaining` lasts, as a link that drops a call before it is sent. */
-const dropOne = (remaining: Ref.Ref<number>) =>
-  Ref.getAndUpdate(remaining, (count) => Math.max(0, count - 1)).pipe(
-    Effect.flatMap((count) =>
-      count > 0
-        ? Effect.fail(
-            new OrchestratorMcpFailure({
-              code: "orchestration_error",
-              message: "The linked environment stopped answering.",
-            }),
-          )
-        : Effect.void,
-    ),
-  );
+/** Fails with `failure` while `remaining` lasts. */
+const failWhile = (remaining: Ref.Ref<number> | undefined, failure: OrchestratorMcpFailure) =>
+  remaining === undefined
+    ? Effect.void
+    : Ref.getAndUpdate(remaining, (count) => Math.max(0, count - 1)).pipe(
+        Effect.flatMap((count) => (count > 0 ? Effect.fail(failure) : Effect.void)),
+      );
+
+const stoppedAnswering = new OrchestratorMcpFailure({
+  code: "orchestration_error",
+  message: "The linked environment stopped answering.",
+});
+
+/** What a receiver without the landed check answers a retry over a new link session. */
+const alreadyImported = new OrchestratorMcpFailure({
+  code: "invalid_request",
+  message: "This handoff was already imported over another link.",
+});
 
 /** An origin and the laptop's and the box's clones of it. */
 const makeRepos = Effect.gen(function* () {
@@ -311,6 +315,8 @@ const makeLaptop = (
   pauseFirstPack?: Effect.Effect<void>,
   /** Imports that never reach the box: the link drops them before they are sent. */
   unsentImports?: Ref.Ref<number>,
+  /** Imports the box takes, answered with an "already imported" refusal once replies stop being lost. */
+  refusedImports?: Ref.Ref<number>,
 ) =>
   Effect.gen(function* () {
     const linking = yield* layerLinkingEnvironment(laptop).pipe(Layer.build);
@@ -326,7 +332,7 @@ const makeLaptop = (
       Layer.build,
     );
     const forwarding =
-      lostImportReplies === undefined && unsentImports === undefined
+      lostImportReplies === undefined && unsentImports === undefined && refusedImports === undefined
         ? PeerForwarding.layer
         : Layer.effect(
             PeerForwarding.PeerForwarding,
@@ -335,30 +341,16 @@ const makeLaptop = (
               return PeerForwarding.PeerForwarding.of({
                 ...peer,
                 call: (scope, tool, environmentId, input) =>
-                  (tool.name === "t3_thread_import" && unsentImports !== undefined
-                    ? dropOne(unsentImports)
-                    : Effect.void
-                  ).pipe(
-                    Effect.andThen(peer.call(scope, tool, environmentId, input)),
-                    Effect.tap(() =>
-                      tool.name === "t3_thread_import" && lostImportReplies !== undefined
-                        ? Ref.getAndUpdate(lostImportReplies, (count) =>
-                            Math.max(0, count - 1),
-                          ).pipe(
-                            Effect.flatMap((count) =>
-                              count > 0
-                                ? Effect.fail(
-                                    new OrchestratorMcpFailure({
-                                      code: "orchestration_error",
-                                      message: "The linked environment stopped answering.",
-                                    }),
-                                  )
-                                : Effect.void,
-                            ),
-                          )
-                        : Effect.void,
-                    ),
-                  ),
+                  tool.name !== "t3_thread_import"
+                    ? peer.call(scope, tool, environmentId, input)
+                    : failWhile(unsentImports, stoppedAnswering).pipe(
+                        Effect.andThen(peer.call(scope, tool, environmentId, input)),
+                        Effect.tap(() =>
+                          failWhile(lostImportReplies, stoppedAnswering).pipe(
+                            Effect.andThen(failWhile(refusedImports, alreadyImported)),
+                          ),
+                        ),
+                      ),
               });
             }),
           ).pipe(Layer.provide(PeerForwarding.layer));
@@ -665,6 +657,39 @@ it.live("a move the box refuses after an unanswered try ends instead of retrying
       const ended = (yield* a.orchestrator.getThreadProjection(threadId)).thread.handoff;
       expect(ended?.state).toBe("failed");
       expect(ended?.state === "failed" ? ended.lastError : "").toContain("fix/login");
+    }),
+  ).pipe(Effect.provide(layerTestHost)),
+);
+
+it.live("a move whose landed import is refused on a retry departs to that import", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const { root, laptopRepo, boxRepo } = yield* makeRepos;
+      const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const b = yield* serveBox(boxRepo, path.join(root, "box-state"), turns);
+      // The first try lands but its reply is lost; the box refuses the retry as already imported.
+      const lost = yield* Ref.make(1);
+      const refused = yield* Ref.make(1);
+      const a = yield* makeLaptop(
+        laptopRepo,
+        turns,
+        undefined,
+        lost,
+        undefined,
+        undefined,
+        refused,
+      );
+      yield* linkTo(a.links, b, "full-access");
+      yield* seedThread(a, laptopRepo);
+
+      yield* a.handoff.start({ threadId, environmentId: box.environmentId });
+      const moved = (yield* a.orchestrator.getThreadProjection(threadId)).thread.handoff;
+      expect(moved?.state).toBe("departed");
+      if (moved?.state !== "departed") return;
+      expect((yield* b.orchestrator.getThreadProjection(moved.threadId)).thread.id).toBe(
+        moved.threadId,
+      );
     }),
   ).pipe(Effect.provide(layerTestHost)),
 );

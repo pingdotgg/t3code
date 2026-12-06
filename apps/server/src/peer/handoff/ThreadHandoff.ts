@@ -16,6 +16,7 @@ import {
   TurnItemId,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
+import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -32,8 +33,10 @@ import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import { runtimeModeRank } from "../../mcp/delegatedTaskModes.ts";
 import type * as McpInvocationContext from "../../mcp/McpInvocationContext.ts";
 import { AttachmentToolkit } from "../../mcp/toolkits/attachment/tools.ts";
+import { OrchestratorToolkit } from "../../mcp/toolkits/orchestrator/tools.ts";
 import { ProjectToolkit } from "../../mcp/toolkits/project/tools.ts";
 import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
+import { importedThreadId } from "../../orchestration-v2/ThreadImportService.ts";
 import * as ThreadManagement from "../../orchestration-v2/ThreadManagementService.ts";
 import * as ServerEnvironment from "../../environment/ServerEnvironment.ts";
 import * as ProjectService from "../../project/ProjectService.ts";
@@ -113,12 +116,6 @@ const STILL_FENCED =
 const SUBAGENTS_STILL_WORK =
   "Background subagents are still working in this thread. Move it once they finish, or stop them.";
 
-const ACCESS_REFUSALS: ReadonlySet<OrchestratorMcpFailure["code"]> = new Set([
-  "capability_denied",
-  "runtime_mode_escalation_denied",
-  "interaction_mode_escalation_denied",
-]);
-
 const fromRemote = (cause: OrchestratorMcpFailure) =>
   new ThreadHandoffError({ reason: "failed", message: cause.message, cause });
 
@@ -134,6 +131,7 @@ const make = Effect.gen(function* () {
   const httpClient = yield* HttpClient.HttpClient;
   const fileSystem = yield* FileSystem.FileSystem;
   const random = yield* SecureRandom.SecureRandom;
+  const digest = yield* Digest.Digest;
   const hereId = yield* ServerEnvironment.ServerEnvironment.pipe(
     Effect.flatMap((environment) => environment.getEnvironmentId),
   );
@@ -455,13 +453,27 @@ const make = Effect.gen(function* () {
           Effect.uninterruptible,
         );
       }
-      // A retry of an import that landed answers with that thread, so any other answer means
-      // nothing landed there. Access is checked before that lookup, so an access refusal after
-      // an unanswered try still leaves the move uncertain.
-      const refused = (failure: OrchestratorMcpFailure) => {
-        if (!ACCESS_REFUSALS.has(failure.code)) uncertain = false;
-        return fromRemote(failure);
-      };
+      // After an unanswered try, a refusal may come from checks that run before the other side
+      // looks for that try, so ask whether its thread is there: only its absence ends the move.
+      const refused = Effect.fn("ThreadHandoff.refused")(function* (
+        failure: OrchestratorMcpFailure,
+      ) {
+        if (!uncertain) return yield* fromRemote(failure);
+        const importedId = yield* importedThreadId({
+          environmentId: hereId,
+          threadId,
+          handoffId: handoff.handoffId,
+        }).pipe(Effect.provideService(Digest.Digest, digest));
+        const there = yield* Effect.result(
+          forwarding.call(scope, OrchestratorToolkit.tools.t3_thread_read, handoff.environmentId, {
+            threadId: importedId,
+            limit: 1,
+          }),
+        );
+        if (there._tag === "Success") return { threadId: importedId };
+        if (there.failure.code === "thread_not_found") uncertain = false;
+        return yield* fromRemote(failure);
+      });
       const reply = yield* Effect.result(importThere);
       if (reply._tag === "Success") return reply.success;
       if (reply.failure.code !== "orchestration_error") return yield* refused(reply.failure);

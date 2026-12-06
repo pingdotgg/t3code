@@ -567,23 +567,6 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
             code: "capability_denied",
             message: "Only a linked environment moving a thread here can import one.",
           });
-        const imports = yield* ThreadImportService.ThreadImportService;
-        const toFailure = (error: ThreadImportService.ThreadImportError) =>
-          new OrchestratorMcpFailure({
-            // The import landed, but not for this caller: the sender keeps its fence.
-            code:
-              error._tag === "ThreadImportProjectMismatchError" ||
-              error._tag === "ThreadImportOtherLinkError"
-                ? "capability_denied"
-                : "orchestration_error",
-            message: error.message,
-          });
-        // A retry of an import that landed answers with that thread before anything below can
-        // refuse it: the sender ends a move on a refusal, which must mean nothing landed here.
-        if (yield* imports.landed(input.source).pipe(Effect.mapError(unavailable)))
-          return yield* imports
-            .importThread({ ...input, runtimeMode, interactionMode, linkOrigin })
-            .pipe(Effect.mapError(toFailure));
         if (input.messages.some((message) => Option.isNone(DateTime.make(message.createdAt))))
           return yield* new OrchestratorMcpFailure({
             code: "invalid_request",
@@ -632,6 +615,7 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
           modelSelection: input.modelSelection,
           supportedRuntimeModes: provider?.supportedRuntimeModes,
         });
+        const imports = yield* ThreadImportService.ThreadImportService;
         const handoffs = yield* HandoffImport.HandoffImport;
         const bundle = input.bundle;
         const workspace =
@@ -656,7 +640,16 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
           })
           .pipe(
             Effect.mapError((error) =>
-              error._tag === "OrchestratorMcpFailure" ? error : toFailure(error),
+              error._tag === "OrchestratorMcpFailure"
+                ? error
+                : new OrchestratorMcpFailure({
+                    code:
+                      error._tag === "ThreadImportProjectMismatchError" ||
+                      error._tag === "ThreadImportOtherLinkError"
+                        ? "invalid_request"
+                        : "orchestration_error",
+                    message: error.message,
+                  }),
             ),
           );
       }),
