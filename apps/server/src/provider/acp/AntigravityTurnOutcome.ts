@@ -166,6 +166,8 @@ const inspectStepsAfter =
     stopBeforeUserInputAfterIndex?: number,
     requireUserInputUpperBound?: boolean,
     requireUserInputBeforeComplete?: boolean,
+    boundErrorToOwnUserInput?: boolean,
+    ownUserInputOffset = 0,
   ) =>
   (database: NodeSqlite.DatabaseSync): StepInspection | undefined => {
     const hasStatus =
@@ -197,10 +199,30 @@ const inspectStepsAfter =
             maxExclusiveIndex,
           );
     if (typeof newestRow?.idx !== "number" || typeof newestRow?.type !== "number") return undefined;
-    const errorLowerBound =
+    const ownUserInputRow =
+      requireUserInputBeforeComplete === true || boundErrorToOwnUserInput === true
+        ? maxExclusiveIndex === undefined
+          ? database
+              .prepare(
+                "SELECT idx FROM steps WHERE idx > ? AND step_type = ? ORDER BY idx ASC LIMIT 1 OFFSET ?",
+              )
+              .get(startIndex, USER_INPUT_STEP_TYPE, ownUserInputOffset)
+          : database
+              .prepare(
+                "SELECT idx FROM steps WHERE idx > ? AND idx < ? AND step_type = ? ORDER BY idx ASC LIMIT 1 OFFSET ?",
+              )
+              .get(startIndex, maxExclusiveIndex, USER_INPUT_STEP_TYPE, ownUserInputOffset)
+        : undefined;
+    const ownUserInputIndex =
+      typeof ownUserInputRow?.idx === "number" ? ownUserInputRow.idx : undefined;
+    const baseErrorLowerBound =
       ignoreErrorAtOrBefore === undefined
         ? startIndex
         : Math.max(startIndex, ignoreErrorAtOrBefore);
+    const errorLowerBound =
+      boundErrorToOwnUserInput === true && ownUserInputIndex !== undefined
+        ? Math.max(baseErrorLowerBound, ownUserInputIndex)
+        : baseErrorLowerBound;
     const effectiveTurnStartIndex =
       ignoreTurnEvidenceAtOrBefore === undefined
         ? turnStartIndex
@@ -245,20 +267,6 @@ const inspectStepsAfter =
       ignoreTurnEvidenceAtOrBefore === undefined
         ? errorLowerBound
         : Math.max(errorLowerBound, ignoreTurnEvidenceAtOrBefore);
-    const ownUserInputRow =
-      requireUserInputBeforeComplete === true
-        ? maxExclusiveIndex === undefined
-          ? database
-              .prepare("SELECT min(idx) AS idx FROM steps WHERE idx > ? AND step_type = ?")
-              .get(startIndex, USER_INPUT_STEP_TYPE)
-          : database
-              .prepare(
-                "SELECT min(idx) AS idx FROM steps WHERE idx > ? AND idx < ? AND step_type = ?",
-              )
-              .get(startIndex, maxExclusiveIndex, USER_INPUT_STEP_TYPE)
-        : undefined;
-    const ownUserInputIndex =
-      typeof ownUserInputRow?.idx === "number" ? ownUserInputRow.idx : undefined;
     const completionLowerBound =
       requireUserInputBeforeComplete !== true
         ? progressLowerBound
@@ -449,6 +457,7 @@ type PromptOutcomeCheck = ((
     readonly stopBeforeUserInputAfter?: () => unknown;
     readonly requireUserInputUpperBound?: boolean;
     readonly requireUserInputBeforeComplete?: boolean;
+    readonly boundErrorToOwnUserInput?: boolean;
     readonly onStepBound?: (stepIndex: number) => void;
   },
 ) => Effect.Effect<ReturnType<typeof turnFailure> | "completed" | "inconclusive">) & {
@@ -480,7 +489,11 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
     | {
         readonly baseCheck?: unknown;
         readonly minTurnStartIndex?: number;
+        readonly priorPromptCount?: number;
       },
+  watchOptions?: {
+    readonly priorPromptCount?: number;
+  },
 ) {
   const typedOnly: PromptOutcomeCheck = Object.assign(
     (result: EffectAcpSchema.PromptResponse) =>
@@ -514,22 +527,55 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
     yield* Effect.logWarning("The Antigravity session log is not this session's own file.");
     return typedOnly;
   }
-  const startIndex =
-    before.startIndex ??
-    (yield* readSteps(NodePath.join(before.root, ...segments), lastStepIndex).pipe(
-      Effect.map((index) => index ?? -1),
-      Effect.orElseSucceed(() => undefined),
-    ));
-  if (startIndex === undefined) {
-    yield* Effect.logWarning("Could not read the Antigravity session log before the prompt.");
-    return typedOnly;
-  }
   // A turn baseline from an earlier copy of this session's log has no bearing on this one.
   const rawTurnStart =
     turnStart !== undefined && "baseCheck" in turnStart && typeof turnStart.baseCheck === "function"
       ? turnStart.baseCheck
       : turnStart;
   const turnBaseline = rawTurnStart === undefined ? undefined : promptBaselines.get(rawTurnStart);
+  const rawPriorPromptCount =
+    watchOptions?.priorPromptCount ??
+    (turnStart !== undefined &&
+    "priorPromptCount" in turnStart &&
+    typeof turnStart.priorPromptCount === "number"
+      ? turnStart.priorPromptCount
+      : undefined);
+  const priorPromptCount =
+    typeof rawPriorPromptCount === "number" &&
+    Number.isInteger(rawPriorPromptCount) &&
+    rawPriorPromptCount > 0
+      ? rawPriorPromptCount
+      : 0;
+  const baselineRead =
+    before.startIndex !== undefined
+      ? { startIndex: before.startIndex, committedPriorUserInputs: 0 }
+      : yield* readSteps(NodePath.join(before.root, ...segments), (database) => {
+          const currentStartIndex = lastStepIndex(database) ?? -1;
+          const baselineMatches =
+            turnBaseline !== undefined &&
+            turnBaseline.root === before.root &&
+            turnBaseline.sessionId === sessionId &&
+            turnBaseline.startIndex <= currentStartIndex &&
+            (turnBaseline.identity === undefined ||
+              (before.identity !== undefined &&
+                turnBaseline.identity.dev === before.identity.dev &&
+                turnBaseline.identity.ino === before.identity.ino));
+          if (!baselineMatches || priorPromptCount === 0) {
+            return { startIndex: currentStartIndex, committedPriorUserInputs: 0 };
+          }
+          const row = database
+            .prepare(
+              "SELECT count(*) AS count FROM steps WHERE idx > ? AND idx <= ? AND step_type = ?",
+            )
+            .get(turnBaseline.startIndex, currentStartIndex, USER_INPUT_STEP_TYPE);
+          const committedPriorUserInputs = typeof row?.count === "number" ? row.count : 0;
+          return { startIndex: currentStartIndex, committedPriorUserInputs };
+        }).pipe(Effect.orElseSucceed(() => undefined));
+  if (baselineRead === undefined) {
+    yield* Effect.logWarning("Could not read the Antigravity session log before the prompt.");
+    return typedOnly;
+  }
+  const { startIndex, committedPriorUserInputs } = baselineRead;
   const matchedTurnBaseline =
     turnBaseline !== undefined &&
     turnBaseline.root === before.root &&
@@ -539,6 +585,7 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
       (before.identity !== undefined &&
         turnBaseline.identity.dev === before.identity.dev &&
         turnBaseline.identity.ino === before.identity.ino));
+  const ownUserInputOffset = Math.max(0, priorPromptCount - committedPriorUserInputs);
   const baseTurnStartIndex = matchedTurnBaseline ? turnBaseline.startIndex : startIndex;
   const turnStartIndex =
     matchedTurnBaseline &&
@@ -575,8 +622,10 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
         afterLookup.file.path,
         (database) =>
           database
-            .prepare("SELECT 1 FROM steps WHERE idx > ? AND step_type = ? LIMIT 1")
-            .get(startIndex, USER_INPUT_STEP_TYPE) !== undefined,
+            .prepare(
+              "SELECT 1 FROM steps WHERE idx > ? AND step_type = ? ORDER BY idx ASC LIMIT 1 OFFSET ?",
+            )
+            .get(startIndex, USER_INPUT_STEP_TYPE, ownUserInputOffset) !== undefined,
       ).pipe(
         Effect.map((found) => found === true),
         Effect.orElseSucceed(() => false),
@@ -594,6 +643,7 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
         readonly stopBeforeUserInputAfter?: () => unknown;
         readonly requireUserInputUpperBound?: boolean;
         readonly requireUserInputBeforeComplete?: boolean;
+        readonly boundErrorToOwnUserInput?: boolean;
         readonly onStepBound?: (stepIndex: number) => void;
       },
     ) {
@@ -640,6 +690,8 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
                 stopBeforeUserInputAfterIndex,
                 options?.requireUserInputUpperBound,
                 options?.requireUserInputBeforeComplete,
+                options?.boundErrorToOwnUserInput,
+                ownUserInputOffset,
               ),
             ).pipe(
               Effect.map((inspection) => ({ _tag: "ok" as const, inspection })),

@@ -16449,7 +16449,9 @@ describe("AcpAdapterV2", () => {
               enablePostSettleContinuation: true,
               deferFinalizeForBackgroundWork: true,
               replyEndsWithUsageUpdate: true,
-              toolOutlivesPrompt: (tool) => tool.toolCallId === "bg-config-tail",
+              toolOutlivesPrompt: (tool) =>
+                tool.toolCallId === "bg-config-tail" ||
+                tool.toolCallId === "cmd-released-continuation",
               extractSubagentUpdate: (toolCall) =>
                 toolCall.toolCallId !== "bg-config-tail"
                   ? undefined
@@ -17044,6 +17046,10 @@ describe("AcpAdapterV2", () => {
               "detached compaction_update must publish contextUsage: null instead of restoring cached usage",
             );
           }
+          assert.isFalse(
+            yield* runtime.hasPendingBackgroundWork!,
+            "standalone detached completed compaction must leave hasPendingBackgroundWork false",
+          );
           yield* runtime.startTurn(
             makeTurnInput({
               threadId,
@@ -17072,6 +17078,307 @@ describe("AcpAdapterV2", () => {
               "next turn attachment must keep contextUsage null after detached compaction even with a stale providerThread snapshot",
             );
           }
+
+          // Completed compaction left in an interrupted replay tail must be consumed cleanly
+          // so hasPendingBackgroundWork returns false while preserving contextUsage: null.
+          yield* sessionUpdateHandler!({
+            sessionId: "mock-session-1",
+            update: {
+              sessionUpdate: "agent_message_chunk",
+              content: { type: "text", text: "Wake before compaction tail" },
+            },
+          });
+          yield* sessionUpdateHandler!({
+            sessionId: "mock-session-1",
+            update: { sessionUpdate: "usage_update", size: 100, used: 55 },
+          });
+          yield* sessionUpdateHandler!({
+            sessionId: "mock-session-1",
+            update: {
+              sessionUpdate: "compaction_update",
+              compactionId: "cmp-interrupted-tail",
+              status: "completed",
+            },
+          });
+          assert.lengthOf(continuationOffers, 7);
+          assert.isTrue(
+            Option.isSome(yield* continuationOffers[6]!.dispatchIfCurrent!(Effect.void)),
+          );
+          const compactionTailGate = {
+            entered: yield* Deferred.make<void>(),
+            release: yield* Deferred.make<void>(),
+          };
+          nextAtWorkGate = compactionTailGate;
+          const turn12Fiber = yield* runtime
+            .startTurn(
+              makeTurnInput({
+                threadId,
+                providerThread,
+                instanceId,
+                runtimePolicy,
+                now: yield* DateTime.now,
+                ordinal: 12,
+                messageCreatedBy: "agent",
+                messageCreationSource: "provider",
+                messageText: "Background task completed.",
+              }),
+            )
+            .pipe(Effect.forkScoped);
+          yield* Deferred.await(compactionTailGate.entered);
+          yield* Fiber.interrupt(turn12Fiber);
+          assert.equal((yield* awaitTurn(12)).terminal.status, "interrupted");
+          assert.lengthOf(
+            continuationOffers,
+            7,
+            "completed compaction left in an interrupted replay tail must not offer a replacement continuation",
+          );
+          assert.isFalse(
+            yield* runtime.hasPendingBackgroundWork!,
+            "completed compaction left in an interrupted replay tail must not strand hasPendingBackgroundWork true",
+          );
+          yield* sessionUpdateHandler!({
+            sessionId: "mock-session-1",
+            update: {
+              sessionUpdate: "session_info_update",
+              title: "after-compaction-tail-cleanup",
+            },
+          });
+          let postCompactionTailUsage: typeof providerThread.contextUsage = {
+            usedTokens: 55,
+            maxTokens: 100,
+          };
+          while (true) {
+            const event = yield* Queue.take(events);
+            if (
+              event.type === "provider_thread.updated" &&
+              event.providerThread.nativeMetadata?.title === "after-compaction-tail-cleanup"
+            ) {
+              postCompactionTailUsage = event.providerThread.contextUsage;
+              break;
+            }
+          }
+          assert.isNull(
+            postCompactionTailUsage,
+            "consuming a completed compaction tail must preserve contextUsage: null",
+          );
+
+          // Interrupting replay of an in-progress edit while chunk A is buffered must keep one
+          // authoritative seed so chunk B arriving before replacement attachment is preserved in order.
+          yield* sessionUpdateHandler!({
+            sessionId: "mock-session-1",
+            update: {
+              sessionUpdate: "agent_message_chunk",
+              content: { type: "text", text: "In-progress edit wake" },
+            },
+          });
+          yield* sessionUpdateHandler!({
+            sessionId: "mock-session-1",
+            update: {
+              sessionUpdate: "tool_call",
+              toolCallId: "edit-in-progress-replay",
+              title: "Edit in progress",
+              kind: "edit",
+              status: "in_progress",
+            },
+          });
+          yield* sessionUpdateHandler!({
+            sessionId: "mock-session-1",
+            update: { sessionUpdate: "usage_update", size: 100, used: 60 },
+          });
+          yield* sessionUpdateHandler!({
+            sessionId: "mock-session-1",
+            update: {
+              sessionUpdate: "tool_call_content_chunk",
+              toolCallId: "edit-in-progress-replay",
+              content: {
+                type: "diff",
+                changes: [{ operation: "modify", path: `${process.cwd()}/in-progress.ts` }],
+                patch: { format: "unified", text: "+chunk-A" },
+              },
+            },
+          });
+          assert.lengthOf(continuationOffers, 8);
+          assert.isTrue(
+            Option.isSome(yield* continuationOffers[7]!.dispatchIfCurrent!(Effect.void)),
+          );
+          const inProgressEditGate = {
+            entered: yield* Deferred.make<void>(),
+            release: yield* Deferred.make<void>(),
+          };
+          nextAtWorkGate = inProgressEditGate;
+          const turn13Fiber = yield* runtime
+            .startTurn(
+              makeTurnInput({
+                threadId,
+                providerThread,
+                instanceId,
+                runtimePolicy,
+                now: yield* DateTime.now,
+                ordinal: 13,
+                messageCreatedBy: "agent",
+                messageCreationSource: "provider",
+                messageText: "Background task completed.",
+              }),
+            )
+            .pipe(Effect.forkScoped);
+          yield* Deferred.await(inProgressEditGate.entered);
+          yield* Fiber.interrupt(turn13Fiber);
+          assert.equal((yield* awaitTurn(13)).terminal.status, "interrupted");
+          assert.lengthOf(continuationOffers, 9);
+          // Chunk B and completion arrive while detached, before the replacement continuation attaches.
+          yield* sessionUpdateHandler!({
+            sessionId: "mock-session-1",
+            update: {
+              sessionUpdate: "tool_call_content_chunk",
+              toolCallId: "edit-in-progress-replay",
+              content: {
+                type: "diff",
+                changes: [{ operation: "modify", path: `${process.cwd()}/in-progress.ts` }],
+                patch: { format: "unified", text: "+chunk-B" },
+              },
+            },
+          });
+          yield* sessionUpdateHandler!({
+            sessionId: "mock-session-1",
+            update: {
+              sessionUpdate: "tool_call_update",
+              toolCallId: "edit-in-progress-replay",
+              status: "completed",
+            },
+          });
+          assert.isTrue(
+            Option.isSome(yield* continuationOffers[8]!.dispatchIfCurrent!(Effect.void)),
+          );
+          yield* runtime.startTurn(
+            makeTurnInput({
+              threadId,
+              providerThread,
+              instanceId,
+              runtimePolicy,
+              now: yield* DateTime.now,
+              ordinal: 14,
+              messageCreatedBy: "agent",
+              messageCreationSource: "provider",
+              messageText: "Background task completed.",
+            }),
+          );
+          yield* TestClock.adjust("2 minutes");
+          const turn14 = yield* awaitTurn(14);
+          assert.equal(turn14.terminal.status, "completed");
+          const inProgressReplayItem = turn14.events.findLast(
+            (event): event is Extract<typeof event, { type: "turn_item.updated" }> =>
+              event.type === "turn_item.updated" &&
+              event.turnItem.type === "file_change" &&
+              (event.turnItem.nativeItemRef?.nativeId?.endsWith("edit-in-progress-replay") ??
+                false),
+          );
+          if (
+            inProgressReplayItem === undefined ||
+            inProgressReplayItem.turnItem.type !== "file_change"
+          ) {
+            return assert.fail(
+              "replacement continuation must project the in-progress edit with both diff chunks",
+            );
+          }
+          assert.equal(inProgressReplayItem.turnItem.status, "completed");
+          const mergedDiff = inProgressReplayItem.turnItem.diffStr ?? "";
+          assert.include(mergedDiff, "+chunk-A");
+          assert.include(mergedDiff, "+chunk-B");
+          assert.isBelow(
+            mergedDiff.indexOf("+chunk-A"),
+            mergedDiff.indexOf("+chunk-B"),
+            "chunk A must precede chunk B in arrival order",
+          );
+          assert.isFalse(yield* runtime.hasPendingBackgroundWork!);
+
+          // Releasing a continuation command via awaitBackgroundTasks({ awaited: false }) must not
+          // leave a stale pendingWakeTools copy behind after the detached command finishes.
+          yield* sessionUpdateHandler!({
+            sessionId: "mock-session-1",
+            update: {
+              sessionUpdate: "agent_message_chunk",
+              content: { type: "text", text: "Start released continuation command" },
+            },
+          });
+          yield* sessionUpdateHandler!({
+            sessionId: "mock-session-1",
+            update: {
+              sessionUpdate: "tool_call",
+              toolCallId: "cmd-released-continuation",
+              title: "Long server task",
+              kind: "execute",
+              status: "in_progress",
+            },
+          });
+          yield* sessionUpdateHandler!({
+            sessionId: "mock-session-1",
+            update: { sessionUpdate: "usage_update", size: 100, used: 62 },
+          });
+          assert.lengthOf(continuationOffers, 10);
+          assert.isTrue(
+            Option.isSome(yield* continuationOffers[9]!.dispatchIfCurrent!(Effect.void)),
+          );
+          yield* runtime.startTurn(
+            makeTurnInput({
+              threadId,
+              providerThread,
+              instanceId,
+              runtimePolicy,
+              now: yield* DateTime.now,
+              ordinal: 15,
+              messageCreatedBy: "agent",
+              messageCreationSource: "provider",
+              messageText: "Background task completed.",
+            }),
+          );
+          const releasedCmd = yield* runtime.awaitBackgroundTasks!({
+            providerThread,
+            taskIds: ["cmd-released-continuation"],
+            awaited: false,
+          });
+          assert.deepEqual(releasedCmd.matched, ["cmd-released-continuation"]);
+          yield* TestClock.adjust("3 seconds");
+          assert.equal((yield* awaitTurn(15)).terminal.status, "completed");
+          // Real completion updates the detached owner without leaving a stale pending tool entry.
+          yield* sessionUpdateHandler!({
+            sessionId: "mock-session-1",
+            update: {
+              sessionUpdate: "tool_call_update",
+              toolCallId: "cmd-released-continuation",
+              status: "completed",
+              rawOutput: { output: "released command finished" },
+            },
+          });
+          yield* runtime.startTurn(
+            makeTurnInput({
+              threadId,
+              providerThread,
+              instanceId,
+              runtimePolicy,
+              now: yield* DateTime.now,
+              ordinal: 16,
+            }),
+          );
+          assert.equal((yield* awaitTurn(16)).terminal.status, "completed");
+          assert.isFalse(yield* runtime.hasPendingBackgroundWork!);
+          const offersBeforeLateChunk = continuationOffers.length;
+          yield* sessionUpdateHandler!({
+            sessionId: "mock-session-1",
+            update: {
+              sessionUpdate: "tool_call_content_chunk",
+              toolCallId: "cmd-released-continuation",
+              content: { type: "content", content: { type: "text", text: "late stale chunk" } },
+            },
+          });
+          assert.equal(
+            continuationOffers.length,
+            offersBeforeLateChunk,
+            "a late chunk for a completed released continuation command must not resurrect it",
+          );
+          assert.isFalse(
+            yield* runtime.hasPendingBackgroundWork!,
+            "a late chunk for a completed released continuation command must not leave pending work",
+          );
         }
       }).pipe(Effect.provide(layerTest)),
   );

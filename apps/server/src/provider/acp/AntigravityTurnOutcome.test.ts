@@ -937,6 +937,82 @@ describe("watchAntigravityPromptOutcome", () => {
         ),
         "completed",
       );
+      // Bounding replacement-prompt errors to the replacement's own USER_INPUT ignores a late
+      // predecessor error while preserving the wider turn history for transient 404 detection.
+      const replacementTurnStart = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        progressBoundSessionId,
+      );
+      writeStatusSteps([
+        [USER_INPUT, 3, input],
+        [PLANNER_RESPONSE, 3, reply],
+      ]);
+      const replacementPromptCheck = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        progressBoundSessionId,
+        { baseCheck: replacementTurnStart, priorPromptCount: 1 },
+      );
+      writeStatusSteps([
+        [ERROR_MESSAGE, 3, BAD_GATEWAY_ERROR],
+        [USER_INPUT, 3, input],
+        [PLANNER_RESPONSE, 3, reply],
+      ]);
+      assert.isUndefined(
+        yield* replacementPromptCheck(
+          { stopReason: "end_turn" },
+          { boundErrorToOwnUserInput: true },
+        ),
+      );
+      assert.equal(
+        yield* replacementPromptCheck(
+          { stopReason: "end_turn" },
+          { retired: true, requireUserInputBeforeComplete: true, boundErrorToOwnUserInput: true },
+        ),
+        "completed",
+      );
+      writeStatusSteps([[ERROR_MESSAGE, 3, NOT_FOUND_ERROR]]);
+      const replacementAfterOwnInput404 = yield* replacementPromptCheck(
+        { stopReason: "end_turn" },
+        { boundErrorToOwnUserInput: true },
+      );
+      assert.equal(failureOf(replacementAfterOwnInput404)?.failure.code, "NOT_FOUND");
+      assert.equal(failureOf(replacementAfterOwnInput404)?.resumeWith, "continue");
+      // When a predecessor prompt's USER_INPUT has not been committed to SQLite before the
+      // replacement baseline, the first USER_INPUT + PLANNER_RESPONSE(DONE) belongs to the
+      // predecessor and must not complete the unanswered replacement prompt.
+      const uncommittedTurnStart = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        progressBoundSessionId,
+      );
+      const steerBeforePredecessorCommit = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        progressBoundSessionId,
+        { baseCheck: uncommittedTurnStart, priorPromptCount: 1 },
+      );
+      writeStatusSteps([
+        [USER_INPUT, 3, input],
+        [PLANNER_RESPONSE, 3, reply],
+      ]);
+      assert.isFalse(yield* steerBeforePredecessorCommit.hasUserInputSinceBaseline!());
+      assert.isUndefined(
+        yield* steerBeforePredecessorCommit(
+          { stopReason: "end_turn" },
+          { retired: true, requireUserInputBeforeComplete: true, boundErrorToOwnUserInput: true },
+        ),
+      );
+      writeStatusSteps([
+        [ERROR_MESSAGE, 3, BAD_GATEWAY_ERROR],
+        [USER_INPUT, 3, input],
+        [PLANNER_RESPONSE, 3, reply],
+      ]);
+      assert.isTrue(yield* steerBeforePredecessorCommit.hasUserInputSinceBaseline!());
+      assert.equal(
+        yield* steerBeforePredecessorCommit(
+          { stopReason: "end_turn" },
+          { retired: true, requireUserInputBeforeComplete: true, boundErrorToOwnUserInput: true },
+        ),
+        "completed",
+      );
       // Even when the session DB is absent, an unresolved stopBeforeUserInputAfter upper bound
       // must return inconclusive while a valid absent-DB same-session upper bound returns undefined.
       const absentSessionId = "b84c5910-6320-41ef-a822-2b34f5c79e10";

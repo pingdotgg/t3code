@@ -483,6 +483,7 @@ type AcpPromptOutcomeCheck = ((
     readonly stopBeforeUserInputAfter?: () => unknown;
     readonly requireUserInputUpperBound?: boolean;
     readonly requireUserInputBeforeComplete?: boolean;
+    readonly boundErrorToOwnUserInput?: boolean;
     readonly onStepBound?: (stepIndex: number) => void;
   },
 ) => Effect.Effect<AcpPromptOutcomeFailure | "completed" | "inconclusive" | undefined>) & {
@@ -705,6 +706,7 @@ export interface AcpAdapterV2Flavor {
   readonly watchPromptOutcome?: (
     sessionId: string,
     turnStart?: AcpPromptOutcomeCheck,
+    watchOptions?: { readonly priorPromptCount?: number },
   ) => Effect.Effect<AcpPromptOutcomeCheck>;
   readonly requiresSignIn?: (cause: unknown) => boolean;
   /**
@@ -2472,6 +2474,10 @@ interface ActiveAcpTurn {
   >;
   /** True once a user prompt steer has been committed on this turn (including a continuation). */
   hasSteeredPrompt: boolean;
+  /** True once any replacement prompt (user steer or automatic retry) has been committed on this turn. */
+  hasReplacementPrompt: boolean;
+  /** Number of prompts dispatched on this turn so replacement watchers account for uncommitted inputs. */
+  sentPromptCount: number;
   /** Pending wake tools adopted onto this continuation that remain owned until genuine terminal evidence. */
   readonly adoptedPendingWakeToolIds: Set<string>;
 }
@@ -7171,6 +7177,10 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             (toolCall.status === "completed" || toolCall.status === "failed")
           ) {
             context.adoptedPendingWakeToolIds.delete(toolCall.toolCallId);
+            const sessionPending = pendingWakeTools.get(context.nativeThreadId);
+            if (sessionPending?.delete(toolCall.toolCallId) === true && sessionPending.size === 0) {
+              pendingWakeTools.delete(context.nativeThreadId);
+            }
           }
           // A failure racing Stop needs the provider's cancellation signal before relabeling it.
           const previousStatus = previous === undefined ? undefined : toolStatus(previous.status);
@@ -7330,6 +7340,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             context.isContinuationTurn &&
             !context.hasSteeredPrompt &&
             backgroundCommandTaskId === undefined &&
+            context.tools.get(toolCall.toolCallId)?.backgroundCommandTaskId === undefined &&
             !context.unawaitedToolCallIds.has(toolCall.toolCallId) &&
             !toolCall.toolCallId.startsWith("acp-compaction:") &&
             toolCall.status !== "completed" &&
@@ -8375,12 +8386,18 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             (yield* Ref.get(midTurnUnreportedCompletedTaskIds)).size === 0 &&
             (update.sessionUpdate === "agent_message_chunk" ||
               update.sessionUpdate === "agent_thought_chunk");
+          const isStandaloneCompletedCompaction =
+            update.sessionUpdate === "compaction_update" &&
+            update.status === "completed" &&
+            (yield* bufferedWakeCount) === 0 &&
+            !(yield* Ref.get(continuationRequested));
           // Grok re-prompts for each post-settle monitor event; retaining them would replay the whole burst.
           let buffered = false;
           if (
             !alreadyHandledToolUpdate &&
             !projectedDetachedUnawaitedTool &&
             !isInTurnHandledAgentChatter &&
+            !isStandaloneCompletedCompaction &&
             acpPostSettleWakeShouldBuffer(notification, backgroundWorkRunning)
           ) {
             yield* appendWakeNotification(notification);
@@ -13036,14 +13053,16 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 : Math.max(lateWakeBoundary, checkOptions.ignoreErrorAtOrBefore);
           const requireUserInputBeforeComplete =
             ((!context.isContinuationTurn && context.hadPreAttachWake) ||
-              context.hasSteeredPrompt) &&
+              context.hasReplacementPrompt) &&
             (checkOptions?.retired === true || checkOptions?.reportProgress === true);
+          const boundErrorToOwnUserInput = context.hasReplacementPrompt;
           const outcomeOptions =
             checkOptions?.retired !== undefined ||
             checkOptions?.reportProgress !== undefined ||
             mergedIgnoreErrorAtOrBefore !== undefined ||
             lateWakeTurnEvidenceBoundary !== undefined ||
             requireUserInputBeforeComplete ||
+            boundErrorToOwnUserInput ||
             checkOptions?.onStepBound !== undefined
               ? {
                   ...(checkOptions?.retired === undefined ? {} : { retired: checkOptions.retired }),
@@ -13059,6 +13078,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   ...(requireUserInputBeforeComplete
                     ? { requireUserInputBeforeComplete: true }
                     : {}),
+                  ...(boundErrorToOwnUserInput ? { boundErrorToOwnUserInput: true } : {}),
                   ...(checkOptions?.onStepBound === undefined
                     ? {}
                     : { onStepBound: checkOptions.onStepBound }),
@@ -13121,9 +13141,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             > {
               const needsUserPromptOwnership =
                 (!context.isContinuationTurn && context.hadPreAttachWake) ||
-                context.hasSteeredPrompt;
+                context.hasReplacementPrompt;
               if (!needsUserPromptOwnership) return "completed";
-              const userInputCheck = context.hasSteeredPrompt
+              const userInputCheck = context.hasReplacementPrompt
                 ? checkOutcome.hasUserInputSinceBaseline
                 : (checkOutcome.hasUserInputSinceBaseline ??
                   context.turnOutcomeCheck?.hasUserInputSinceBaseline);
@@ -13136,7 +13156,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               if (context.finalized || !hasUserInput) return undefined;
               if (checkOptions.reportProgress !== true) return "completed";
               if (
-                !context.hasSteeredPrompt &&
+                !context.hasReplacementPrompt &&
                 context.preAttachWakeOutcomeCheck !== undefined &&
                 context.turnOutcomeCheck?.hasUserInputSinceBaseline !== undefined &&
                 (yield* Ref.get(activeTurn)) === context
@@ -13452,13 +13472,18 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           sessionId: string,
           turnStart?: AcpPromptOutcomeCheck,
           timeout: Duration.Input = PROMPT_OUTCOME_CHECK_TIMEOUT,
+          priorPromptCount?: number,
         ): Effect.fn.Return<AcpPromptOutcomeCheck | undefined> {
           const watch = flavor.watchPromptOutcome;
           if (watch === undefined) return undefined;
           return yield* Effect.interruptible(
-            watch(sessionId, turnStartOutcomeCheck(undefined, turnStart)).pipe(
-              Effect.timeout(timeout),
-            ),
+            watch(
+              sessionId,
+              turnStartOutcomeCheck(undefined, turnStart),
+              priorPromptCount !== undefined && priorPromptCount > 0
+                ? { priorPromptCount }
+                : undefined,
+            ).pipe(Effect.timeout(timeout)),
           ).pipe(
             Effect.catchCause((cause) =>
               Cause.hasInterruptsOnly(cause)
@@ -13790,12 +13815,26 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 const sessionPending =
                   pendingWakeTools.get(context.nativeThreadId) ??
                   new Map<string, AcpToolCallState>();
+                const sessionSeeds = pendingContinuationToolSeeds.get(context.nativeThreadId);
+                const detachedUnawaited = yield* Ref.get(detachedUnawaitedTools);
+                const detachedCommands = yield* Ref.get(detachedBackgroundCommands);
                 for (const toolCallId of context.adoptedPendingWakeToolIds) {
+                  if (
+                    sessionSeeds?.has(toolCallId) === true ||
+                    context.unawaitedToolCallIds.has(toolCallId) ||
+                    detachedUnawaited.has(toolCallId)
+                  ) {
+                    continue;
+                  }
                   const adopted = context.tools.get(toolCallId);
                   if (
                     adopted !== undefined &&
                     adopted.status !== "completed" &&
-                    adopted.status !== "failed"
+                    adopted.status !== "failed" &&
+                    adopted.backgroundCommandTaskId === undefined &&
+                    ![...detachedCommands.values()].some(
+                      (turn) => turn.tools.get(toolCallId)?.backgroundCommandTaskId !== undefined,
+                    )
                   ) {
                     sessionPending.set(toolCallId, { ...adopted });
                   }
@@ -16112,6 +16151,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 wakeReplayCompleted,
                 queuedContinuationEvents: [],
                 hasSteeredPrompt: false,
+                hasReplacementPrompt: false,
+                sentPromptCount: isContinuationTurn ? 0 : 1,
                 adoptedPendingWakeToolIds: new Set(),
               };
               turnContext = context;
@@ -17387,11 +17428,16 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                               if (remainingToolIds.size > 0) {
                                 const seeds =
                                   pendingContinuationToolSeeds.get(requestedSessionId) ?? new Map();
+                                const sessionPending = pendingWakeTools.get(requestedSessionId);
                                 for (const toolCallId of remainingToolIds) {
                                   const existingTool = turnContext.tools.get(toolCallId);
                                   if (existingTool !== undefined) {
                                     seeds.set(toolCallId, { ...existingTool });
+                                    sessionPending?.delete(toolCallId);
                                   }
+                                }
+                                if (sessionPending !== undefined && sessionPending.size === 0) {
+                                  pendingWakeTools.delete(requestedSessionId);
                                 }
                                 if (seeds.size > 0) {
                                   pendingContinuationToolSeeds.set(requestedSessionId, seeds);
@@ -17495,7 +17541,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                                 followsAgentWorkState
                                   ? !notificationOffersContinuation(notification) &&
                                     notification.update.sessionUpdate !== "tool_call_content_chunk"
-                                  : !acpPostSettleWakeEvidence(notification, flavor) &&
+                                  : (!acpPostSettleWakeEvidence(notification, flavor) ||
+                                      (notification.update.sessionUpdate === "compaction_update" &&
+                                        notification.update.status === "completed")) &&
                                     notification.update.sessionUpdate !== "tool_call_content_chunk";
                               const sessionWake = currentWake.filter(
                                 (notification) => notification.sessionId === requestedSessionId,
@@ -17700,6 +17748,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   return {
                     _tag: "ready" as const,
                     promptSequence: context.promptSequence,
+                    sentPromptCount: context.sentPromptCount,
                     usageUpdateCount: context.usageUpdateCount,
                     priorCheck,
                     turnOutcomeCheck: context.turnOutcomeCheck,
@@ -17792,6 +17841,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     context.nativeThreadId,
                     context.turnOutcomeCheck ?? prepSnapshot.turnOutcomeCheck,
                     watchBudget,
+                    prepSnapshot.sentPromptCount,
                   );
                   checkPromptOutcome = preferUsableOutcomeCheck(checkPromptOutcome, candidate);
                 }
@@ -17842,6 +17892,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                         context.nativeThreadId,
                         context.turnOutcomeCheck ?? prepSnapshot.turnOutcomeCheck,
                         refreshBudget,
+                        prepSnapshot.sentPromptCount,
                       );
                       checkPromptOutcome = preferUsableOutcomeCheck(checkPromptOutcome, refreshed);
                     }
@@ -18124,6 +18175,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                       effectiveOutcomeCheck,
                     );
                     context.latestOutcomeCheck = effectiveOutcomeCheck;
+                    context.hasReplacementPrompt = true;
+                    context.sentPromptCount += 1;
                     if (isUserSteer) {
                       context.hasSteeredPrompt = true;
                     }
@@ -18891,6 +18944,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   if (held.length === 0) return { matched: [] };
                   for (const tool of held) {
                     context.unawaitedToolCallIds.add(tool.toolCallId);
+                    context.adoptedPendingWakeToolIds.delete(tool.toolCallId);
                   }
                   yield* rearmDeferredFinalize(context);
                   return { matched: [...new Set(taskIds)] };

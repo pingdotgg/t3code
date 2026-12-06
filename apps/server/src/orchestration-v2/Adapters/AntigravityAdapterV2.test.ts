@@ -1993,8 +1993,8 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
             options?.onUserInputProbe === undefined
               ? {}
               : {
-                  watchPromptOutcome: (sessionId, turnStart) =>
-                    baseFlavor.watchPromptOutcome!(sessionId, turnStart).pipe(
+                  watchPromptOutcome: (sessionId, turnStart, watchOptions) =>
+                    baseFlavor.watchPromptOutcome!(sessionId, turnStart, watchOptions).pipe(
                       Effect.map((check) => {
                         const originalHasUserInput = check.hasUserInputSinceBaseline;
                         return originalHasUserInput === undefined
@@ -2788,6 +2788,226 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
         "an unanswered steer must not be marked completed from a late wake planner response",
       );
       assert.equal(steerStatuses.at(-1), "pending");
+    }).pipe(Effect.provide(layerSession)),
+  );
+
+  const makeStatusStepAppender = Effect.fn("makeStatusStepAppender")(function* (prefix: string) {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const profileDirectory = yield* fileSystem.makeTempDirectoryScoped({ prefix });
+    const conversations = path.join(profileDirectory, "antigravity-acp", "conversations");
+    yield* fileSystem.makeDirectory(conversations, { recursive: true });
+    let nextIdx = 0;
+    const appendStatusSteps = (steps: ReadonlyArray<readonly [number, number, Uint8Array]>) => {
+      const database = new NodeSqlite.DatabaseSync(path.join(conversations, "mock-session-1.db"));
+      try {
+        database.exec(
+          "CREATE TABLE IF NOT EXISTS steps (idx INTEGER PRIMARY KEY, step_type INTEGER, status INTEGER, step_payload BLOB)",
+        );
+        const insert = database.prepare("INSERT INTO steps VALUES (?, ?, ?, ?)");
+        for (const [type, status, payload] of steps) {
+          insert.run(nextIdx++, type, status, payload);
+        }
+      } finally {
+        database.close();
+      }
+    };
+    return { profileDirectory, appendStatusSteps };
+  });
+
+  it.effect("ignores a late prior-wake 502 written before a continuation steer's USER_INPUT", () =>
+    Effect.gen(function* () {
+      const { profileDirectory, appendStatusSteps } =
+        yield* makeStatusStepAppender("t3-agy-steer-late-502-");
+      const badGateway = Buffer.from(
+        "Agent execution terminated due to error.\u0012agent executor error: HTTP 502 Bad Gateway",
+      );
+      const opened = yield* openSessionWithRunningCommand(
+        { IsDaemon: true, WaitMsBeforeAsync: 500 },
+        undefined,
+        { agentVersion: "1.5.11", holdsFirstPrompt: false },
+        { profileDirectory },
+      );
+      yield* opened.startTurn(1, false);
+      appendStatusSteps([
+        [14, 3, Buffer.from("start daemon")],
+        [15, 3, Buffer.from("I'll render once the fetch finishes.")],
+      ]);
+      yield* opened.throughTerminal;
+      yield* opened.send({
+        sessionUpdate: "tool_call_update",
+        ...opened.command,
+        status: "completed",
+        rawOutput: { output: "Command exited with code 0.", exit_code: 0 },
+      });
+      assert.lengthOf(opened.offers, 1);
+      yield* opened.offers[0]!.dispatchIfCurrent!(Effect.void);
+      yield* opened.startTurn(2, true);
+      const followUp = { toolCallId: "call_build_502", kind: "execute", title: "vp run build" };
+      yield* opened.send({ sessionUpdate: "tool_call", ...followUp, status: "in_progress" });
+      const continued = yield* opened.until(
+        (event) =>
+          event.type === "turn_item.updated" &&
+          event.turnItem.nativeItemRef?.nativeId === followUp.toolCallId,
+      );
+      const providerTurnId = continued.flatMap((event) =>
+        event.type === "provider_turn.updated" ? [event.providerTurn.id] : [],
+      )[0]!;
+      yield* opened.session.steerTurn({
+        threadId: ThreadId.make("thread-antigravity-wake"),
+        runId: RunId.make("run-antigravity-wake-2"),
+        providerThread: opened.providerThread,
+        providerTurnId,
+        message: {
+          messageId: MessageId.make("message-antigravity-steer-late-502"),
+          text: "Skip the build",
+          attachments: [],
+          createdBy: "user",
+          creationSource: "web",
+        },
+      });
+      yield* opened.send({ sessionUpdate: "tool_call_update", ...followUp, status: "completed" });
+      appendStatusSteps([
+        [17, 3, badGateway],
+        [14, 3, Buffer.from("Skip the build")],
+        [15, 3, Buffer.from("Skipped the build.")],
+      ]);
+      yield* opened.send({
+        sessionUpdate: "agent_message_chunk",
+        content: { type: "text", text: "Skipped the build." },
+      });
+      yield* opened.send(opened.usage);
+      yield* opened.releaseSteer;
+      const finished = yield* opened.until((event) => event.type === "turn.terminal");
+      const terminal = finished.at(-1);
+      assert.equal(
+        terminal?.type === "turn.terminal" && terminal.status,
+        "completed",
+        "a late prior-wake 502 before the steer USER_INPUT must not fail a successful steer",
+      );
+    }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect(
+    "does not complete an unanswered steer from a predecessor prompt's delayed USER_INPUT",
+    () =>
+      Effect.gen(function* () {
+        const { profileDirectory, appendStatusSteps } = yield* makeStatusStepAppender(
+          "t3-agy-steer-uncommitted-pred-",
+        );
+        const opened = yield* openSessionWithRunningCommand(
+          {},
+          undefined,
+          { agentVersion: "1.5.11", holdsFirstPrompt: true },
+          {
+            profileDirectory,
+            initialToolCalls: [],
+            skipInitialReply: true,
+            skipInitialUsage: true,
+          },
+        );
+        yield* opened.startTurn(1, false);
+        yield* opened.send({
+          sessionUpdate: "agent_thought_chunk",
+          content: { type: "text", text: "Thinking about prompt A." },
+        });
+        const beforeSteer = yield* opened.until(
+          (event) => event.type === "turn_item.updated" && event.turnItem.type === "reasoning",
+        );
+        const providerTurnId = beforeSteer.flatMap((event) =>
+          event.type === "provider_turn.updated" ? [event.providerTurn.id] : [],
+        )[0]!;
+        const steerId = MessageId.make("message-antigravity-steer-uncommitted-pred");
+        yield* opened.session.steerTurn({
+          threadId: ThreadId.make("thread-antigravity-wake"),
+          runId: RunId.make("run-antigravity-wake-1"),
+          providerThread: opened.providerThread,
+          providerTurnId,
+          message: {
+            messageId: steerId,
+            text: "Unanswered steer B",
+            attachments: [],
+            createdBy: "user",
+            creationSource: "web",
+          },
+        });
+        appendStatusSteps([
+          [14, 3, Buffer.from("Prompt A")],
+          [15, 3, Buffer.from("Prompt A finished while steer B was never processed.")],
+        ]);
+        yield* TestClock.adjust("16 minutes");
+        const silent = yield* opened.until((event) => event.type === "turn.terminal");
+        const terminal = silent.at(-1);
+        assert.equal(
+          terminal?.type === "turn.terminal" && terminal.status,
+          "failed",
+          "Prompt A's delayed USER_INPUT and PLANNER_RESPONSE(DONE) must not complete an unanswered steer",
+        );
+        const steerStatuses = silent.flatMap((event) =>
+          event.type === "steer.updated" && event.messageId === steerId ? [event.status] : [],
+        );
+        assert.notInclude(steerStatuses, "completed");
+        assert.equal(steerStatuses.at(-1), "pending");
+      }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect("does not complete a silent automatic retry from a pre-retry planner response", () =>
+    Effect.gen(function* () {
+      const { profileDirectory, appendStatusSteps } = yield* makeStatusStepAppender(
+        "t3-agy-retry-unanswered-",
+      );
+      const notFoundError = Buffer.from(
+        'NOT_FOUND (code 404): Requested entity was not found.\u001aHTTP 404 Not Found\n\n{"error":{"code":404,"message":"Requested entity was not found.","status":"NOT_FOUND"}}',
+      );
+      const retryEntered = yield* Deferred.make<void>();
+      const opened = yield* openSessionWithRunningCommand(
+        { WaitMsBeforeAsync: 10000 },
+        undefined,
+        { agentVersion: "1.5.11", holdsFirstPrompt: false },
+        {
+          profileDirectory,
+          onSteerPrompt: () =>
+            Deferred.succeed(retryEntered, undefined).pipe(Effect.andThen(Effect.never)),
+        },
+      );
+      yield* opened.startTurn(1, false);
+      yield* opened.throughPromptSettled;
+      appendStatusSteps([
+        [14, 3, Buffer.from("initial prompt")],
+        [15, 3, Buffer.from("I'll render once the fetch finishes.")],
+      ]);
+      yield* opened.send({
+        sessionUpdate: "tool_call_update",
+        ...opened.command,
+        status: "completed",
+        rawOutput: { output: "Command exited with code 0.", exit_code: 0 },
+      });
+      appendStatusSteps([[17, 3, notFoundError]]);
+      yield* opened.send({
+        sessionUpdate: "agent_message_chunk",
+        content: { type: "text", text: "NOT_FOUND (code 404): Requested entity was not found." },
+      });
+      yield* opened.send(opened.usage);
+      yield* TestClock.adjust("3 seconds");
+      yield* Deferred.await(retryEntered);
+      yield* opened.until(
+        (event) => event.type === "turn_item.updated" && event.turnItem.type === "error",
+      );
+      // Let the forked retry fiber complete promptDispatched and arm the watchdog before advancing.
+      yield* TestClock.adjust("1 second");
+      assert.lengthOf(opened.prompts, 2);
+      assert.deepEqual(opened.prompts[1]!.prompt, [{ type: "text", text: "continue" }]);
+      appendStatusSteps([
+        [15, 3, Buffer.from("Late pre-retry planner reply without retry USER_INPUT.")],
+      ]);
+      yield* TestClock.adjust("16 minutes");
+      const silent = yield* opened.until((event) => event.type === "turn.terminal");
+      const terminal = silent.at(-1);
+      assert.equal(
+        terminal?.type === "turn.terminal" && terminal.status,
+        "failed",
+        "an unanswered automatic retry must not complete from a late planner response without retry USER_INPUT",
+      );
     }).pipe(Effect.provide(layerSession)),
   );
 
