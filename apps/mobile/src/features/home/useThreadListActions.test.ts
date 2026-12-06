@@ -32,7 +32,13 @@ const state = vi.hoisted(() => ({
     environmentId: string;
     input: { threadId: string; orderKey?: string; snoozedUntil?: string; reason?: string };
   }[],
-  dialogs: [] as { onConfirm: () => void; onCancel?: () => void }[],
+  dialogs: [] as {
+    title?: string;
+    message?: string;
+    onConfirm: () => void;
+    onCancel?: () => void;
+  }[],
+  providers: new Map<string, { instanceId: string; driver: string }[]>(),
   alerts: [] as {
     title: string;
     buttons?: { text: string; onPress?: () => void }[];
@@ -78,6 +84,7 @@ vi.mock("../../state/session", () => ({
 }));
 vi.mock("../../state/presentation", () => ({
   connectedEnvironmentIdsAtom: "connected-environments",
+  environmentPresentations: { providersByEnvironmentAtom: "providers" },
 }));
 vi.mock("../../state/server", () => ({
   environmentServerConfigsAtom: "server-configs",
@@ -89,32 +96,34 @@ vi.mock("../../state/atom-registry", async () => {
       state.dropBusy = value;
     },
     get: (atom: string) =>
-      atom === "connected-environments"
-        ? state.connectedEnvironmentIds
-        : atom === "thread-drop-busy"
-          ? state.dropBusy
-          : atom === "steady-shells-holding"
-            ? state.holdingRows
-            : atom === "thread-shells"
-              ? state.shells
-              : atom === "queued-thread-keys" || atom === "pending-sync"
-                ? new Set<string>()
-                : new Map(
-                    [...state.scopes.keys()].map((environmentId) => [
-                      environmentId,
-                      {
-                        environment: {
-                          capabilities: {
-                            threadSettlement: true,
-                            threadSnooze: true,
-                            threadPinning: true,
-                            threadPinReorder: true,
-                            threadTitleRegeneration: true,
+      atom === "providers"
+        ? state.providers
+        : atom === "connected-environments"
+          ? state.connectedEnvironmentIds
+          : atom === "thread-drop-busy"
+            ? state.dropBusy
+            : atom === "steady-shells-holding"
+              ? state.holdingRows
+              : atom === "thread-shells"
+                ? state.shells
+                : atom === "queued-thread-keys" || atom === "pending-sync"
+                  ? new Set<string>()
+                  : new Map(
+                      [...state.scopes.keys()].map((environmentId) => [
+                        environmentId,
+                        {
+                          environment: {
+                            capabilities: {
+                              threadSettlement: true,
+                              threadSnooze: true,
+                              threadPinning: true,
+                              threadPinReorder: true,
+                              threadTitleRegeneration: true,
+                            },
                           },
                         },
-                      },
-                    ]),
-                  ),
+                      ]),
+                    ),
   };
   // Real atoms such as composerDraftsAtom go to a real registry; strings are stubbed state.
   return {
@@ -251,6 +260,7 @@ beforeEach(() => {
   state.requests = [];
   state.shells = [];
   state.dialogs = [];
+  state.providers = new Map();
   state.alerts = [];
   state.afterRequest = undefined;
   state.unsettleValue = undefined;
@@ -851,5 +861,60 @@ describe("bulk thread actions", () => {
 
     actions.confirmDeleteThreads([first]);
     expect(state.dialogs).toHaveLength(2);
+  });
+});
+
+describe("the Goal stop notice", () => {
+  const goalThread = (providerInstanceId: string, status: "active" | "paused" | "complete") => {
+    state.providers.set(primaryEnvironmentId, [
+      { instanceId: "contextAgent", driver: "contextAgent" },
+      { instanceId: "codex", driver: "codex" },
+    ]);
+    return makeThread({
+      providerInstanceId: ProviderInstanceId.make(providerInstanceId),
+      goal: { objective: "Ship the parser", status },
+    });
+  };
+
+  it.each(["archiveThread", "settleThread"] as const)(
+    "%s asks before it stops a context-agent Goal, and Cancel keeps the thread",
+    async (handler) => {
+      const thread = goalThread("contextAgent", "paused");
+      const kept = useThreadListActions()[handler](thread);
+      expect(state.dialogs).toHaveLength(1);
+      expect(state.dialogs[0]?.message).toMatch(/^This also stops its Goal\./);
+      expect(state.requests).toEqual([]);
+      state.dialogs[0]?.onCancel?.();
+      expect(await kept).toBe(false);
+      expect(state.requests).toEqual([]);
+
+      const done = useThreadListActions()[handler](thread);
+      expect(state.dialogs).toHaveLength(2);
+      state.dialogs[1]?.onConfirm();
+      expect(await done).toBe(true);
+      expect(state.requests).toEqual([
+        expect.objectContaining({ action: handler === "archiveThread" ? "archive" : "settle" }),
+      ]);
+    },
+  );
+
+  it.each([
+    ["codex", "active"],
+    ["contextAgent", "complete"],
+  ] as const)("does not ask for a %s thread whose Goal is %s", async (instance, status) => {
+    const thread = goalThread(instance, status);
+    const actions = useThreadListActions();
+    expect(await actions.archiveThread(thread)).toBe(true);
+    expect(await actions.settleThread(thread)).toBe(true);
+    expect(state.dialogs).toEqual([]);
+    expect(state.requests.map((request) => request.action)).toEqual(["archive", "settle"]);
+  });
+
+  it("names the Goal in the delete confirmation", () => {
+    useThreadListActions().confirmDeleteThread(goalThread("contextAgent", "active"));
+    expect(state.dialogs[0]?.message).toMatch(/terminal history\. This also stops its Goal\.$/);
+
+    useThreadListActions().confirmDeleteThread(goalThread("codex", "active"));
+    expect(state.dialogs[1]?.message).not.toContain("Goal");
   });
 });
