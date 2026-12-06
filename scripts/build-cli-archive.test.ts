@@ -9,7 +9,11 @@ import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
-import { awaitCliNotarization, signMacArchiveContents } from "./build-cli-archive.ts";
+import {
+  awaitCliNotarization,
+  signMacArchiveContents,
+  signWindowsExecutable,
+} from "./build-cli-archive.ts";
 
 const signedEnv = {
   T3CODE_CLI_MAC_SIGN_IDENTITY: "Developer ID Application: Test (TEAM)",
@@ -215,6 +219,61 @@ it.layer(NodeServices.layer)("build-cli-archive notarization", (it) => {
       ).pipe(Effect.flip);
       assert.equal(error._tag, "CliArchiveNotarizationRejectedError");
       assert.isTrue(notarySubcommands(stub.calls)[0]?.includes("--wait"));
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("fails closed when requireSigning is enabled and signing credentials are missing", () =>
+    Effect.gen(function* () {
+      const content = yield* makeContent();
+      const stub = stubSpawner(() => ({ exitCode: 0 }));
+
+      const macAdHoc = yield* withStubs(
+        signMacArchiveContents({
+          repoRoot: content.root,
+          contentDir: content.contentDir,
+          executablePath: content.executablePath,
+          notarySubmissionFile: Option.none(),
+          requireSigning: true,
+        }),
+        stub,
+        {},
+      ).pipe(Effect.flip);
+      assert.equal(macAdHoc._tag, "CliArchiveSigningRequiredError");
+
+      const macMissingNotary = yield* withStubs(
+        signMacArchiveContents({
+          repoRoot: content.root,
+          contentDir: content.contentDir,
+          executablePath: content.executablePath,
+          notarySubmissionFile: Option.none(),
+          requireSigning: true,
+        }),
+        stub,
+        { T3CODE_CLI_MAC_SIGN_IDENTITY: signedEnv.T3CODE_CLI_MAC_SIGN_IDENTITY },
+      ).pipe(Effect.flip);
+      assert.equal(macMissingNotary._tag, "CliArchiveSigningRequiredError");
+
+      const awaitMissing = yield* withStubs(
+        awaitCliNotarization(content.submissionFile, { requireSigning: true }),
+        stub,
+        {},
+      ).pipe(Effect.flip);
+      assert.equal(awaitMissing._tag, "CliArchiveSigningRequiredError");
+
+      const winMissing = yield* withStubs(
+        signWindowsExecutable(content.executablePath, { requireSigning: true }),
+        stub,
+        {
+          AZURE_TRUSTED_SIGNING_ENDPOINT: "https://eus.codesigning.azure.net/",
+          AZURE_TRUSTED_SIGNING_ACCOUNT_NAME: "t3tools",
+          AZURE_TRUSTED_SIGNING_CERTIFICATE_PROFILE_NAME: "public-trust",
+        },
+      ).pipe(Effect.flip);
+      assert.equal(winMissing._tag, "CliArchiveSigningRequiredError");
+
+      // Without requireSigning, Windows signing still skips cleanly when unconfigured.
+      yield* withStubs(signWindowsExecutable(content.executablePath), stub, {});
+      assert.isEmpty(stub.calls);
     }).pipe(Effect.scoped),
   );
 });

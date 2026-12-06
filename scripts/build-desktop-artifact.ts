@@ -42,6 +42,7 @@ import {
 } from "./lib/cli-external-packages.ts";
 import { loadRepoEnv } from "./lib/public-config.ts";
 import { selectDesktopRuntimeExternalDependencies } from "./lib/desktop-external-packages.ts";
+import { verifyPeAuthenticodeSignature } from "./verify-release-signatures.ts";
 import { resolveCatalogDependencies } from "./lib/resolve-catalog.ts";
 import { resolveTaggedSourceVersion } from "./lib/tagged-source-version.ts";
 
@@ -752,6 +753,8 @@ const WindowsPackagedPayloadValidationReason = Schema.Literals([
   "resource-monitor-missing",
   "wsl-runtime-missing",
   "wsl-runtime-invalid",
+  "update-publisher-missing",
+  "app-executable-unsigned",
   "file-limit-exceeded",
 ]);
 
@@ -781,6 +784,12 @@ export class WindowsPackagedPayloadValidationError extends Schema.TaggedError<Wi
     }
     if (this.reason === "wsl-runtime-invalid") {
       return "Windows packaged payload contains an invalid WSL runtime archive.";
+    }
+    if (this.reason === "update-publisher-missing") {
+      return "Windows packaged payload app-update.yml is missing the expected signing publisherName.";
+    }
+    if (this.reason === "app-executable-unsigned") {
+      return "Windows packaged application executable is missing a valid Authenticode signature.";
     }
     if (this.reason === "sidecar-invalid") {
       return "Windows packaged payload contains an invalid server.asar sidecar.";
@@ -2829,6 +2838,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
     appId: DESKTOP_APP_ID,
     productName: resolveDesktopProductName(version),
     artifactName: "T3-Code-${version}-${arch}.${ext}",
+    ...(signed && (platform === "mac" || platform === "win") ? { forceCodeSigning: true } : {}),
     electronLanguages: [...DESKTOP_ELECTRON_LANGUAGES],
     // runAsNode stays on: the app starts its server, helpers and the `t3` shim by running this
     // binary as Node, and that mode still accepts inspector flags.
@@ -3388,6 +3398,13 @@ export const verifyWindowsPackagedRuntime = Effect.fn(
   yield* verifyPackagedBundleIsSelfContained({ asarPath, verbose: input.verbose });
 });
 
+const WindowsAppUpdateConfig = Schema.Struct({
+  publisherName: Schema.optional(
+    Schema.Union([Schema.NonEmptyString, Schema.Array(Schema.NonEmptyString)]),
+  ),
+});
+const decodeWindowsAppUpdateConfig = Schema.decodeEffect(fromYaml(WindowsAppUpdateConfig));
+
 export const validateWindowsPackagedPayload = Effect.fn(
   "desktopArtifact.validateWindowsPackagedPayload",
 )(function* (input: {
@@ -3396,6 +3413,8 @@ export const validateWindowsPackagedPayload = Effect.fn(
   readonly targetArch: typeof BuildArch.Type;
   readonly appVersion: string;
   readonly expectWslRuntime?: boolean;
+  readonly expectSigned?: boolean;
+  readonly expectedPublisherName?: string;
   readonly fileLimit?: number;
   readonly verbose?: boolean;
 }) {
@@ -3586,6 +3605,56 @@ export const validateWindowsPackagedPayload = Effect.fn(
         new Error(`WSL runtime archive contains a server bundle entry ${bundleEntry}`),
       );
     }
+  }
+
+  if (input.expectedPublisherName !== undefined) {
+    const appUpdatePath = path.join(resourcesDir, "app-update.yml");
+    const invalidUpdatePublisher = (cause: unknown) =>
+      new WindowsPackagedPayloadValidationError({
+        reason: "update-publisher-missing",
+        packagedAppDir,
+        cause,
+      });
+    if (!(yield* isFile(appUpdatePath))) {
+      return yield* new WindowsPackagedPayloadValidationError({
+        reason: "update-publisher-missing",
+        packagedAppDir,
+        missingFiles: ["resources/app-update.yml"],
+      });
+    }
+    const appUpdateYaml = yield* fs
+      .readFileString(appUpdatePath)
+      .pipe(Effect.mapError(invalidUpdatePublisher));
+    const appUpdate = yield* decodeWindowsAppUpdateConfig(appUpdateYaml).pipe(
+      Effect.mapError(invalidUpdatePublisher),
+    );
+    const publishers =
+      appUpdate.publisherName === undefined
+        ? []
+        : Array.isArray(appUpdate.publisherName)
+          ? appUpdate.publisherName
+          : [appUpdate.publisherName];
+    if (!publishers.includes(input.expectedPublisherName)) {
+      return yield* invalidUpdatePublisher(
+        new Error(
+          `app-update.yml publisherName ([${publishers.join(", ")}]) does not include "${input.expectedPublisherName}"`,
+        ),
+      );
+    }
+  }
+
+  if (input.expectSigned === true) {
+    const appExecutablePath = path.join(packagedAppDir, input.appExecutableName);
+    const invalidSignature = (cause: unknown) =>
+      new WindowsPackagedPayloadValidationError({
+        reason: "app-executable-unsigned",
+        packagedAppDir,
+        cause,
+      });
+    const exeBytes = yield* fs.readFile(appExecutablePath).pipe(Effect.mapError(invalidSignature));
+    yield* verifyPeAuthenticodeSignature(exeBytes, input.appExecutableName).pipe(
+      Effect.mapError(invalidSignature),
+    );
   }
 
   const fileCount = yield* countPayloadFiles(packagedAppDir);
@@ -4276,6 +4345,10 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
   }
 
   if (options.platform === "win") {
+    const expectedPublisherName =
+      options.signed && options.target !== "dir" && stagePackageJson.build.publish !== null
+        ? (yield* AzureTrustedSigningOptionsConfig).publisherName
+        : undefined;
     yield* validateWindowsPackagedPayload({
       stageDistDir,
       appExecutableName: `${resolveDesktopProductName(appVersion)}.exe`,
@@ -4285,6 +4358,8 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
         platform: options.platform,
         runtimeArchivePath: options.wslRuntime,
       }),
+      expectSigned: options.signed,
+      ...(expectedPublisherName !== undefined ? { expectedPublisherName } : {}),
       verbose: options.verbose,
     });
   }
