@@ -22827,5 +22827,17 @@
   "8f6c7fddd94ee719": "Las líneas ajustadas en una respuesta de hilo usan tu interlineado para que sea más fácil pasar del final de una línea al inicio de la siguiente.",
   "61b6fffa1980ac56": "Los párrafos y las listas usan tu espaciado entre párrafos para dejar pausas más claras entre ideas.",
   "f38bed462fa8bcd1": "tipografía lectura respuestas mensajes asistente dislexia accesibilidad interlineado altura línea",
-  "f052a30440a56895": "tipografía lectura respuestas mensajes asistente dislexia accesibilidad espaciado párrafos bloques"
+  "f052a30440a56895": "tipografía lectura respuestas mensajes asistente dislexia accesibilidad espaciado párrafos bloques",
+  "34bb5bc6948a02bf": [
+    "No se pudo cargar la actividad de la ",
+    [
+      "term",
+      "select",
+      {
+        "cr": "solicitud de cambios",
+        "mr": "merge request",
+        "other": "pull request"
+      }
+    ]
+  ]
 }

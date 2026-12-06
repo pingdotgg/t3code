@@ -22680,5 +22680,17 @@
   "8f6c7fddd94ee719": "Radbrutna rader i ett trådsvarsmeddelande använder ditt radavstånd så att det blir lättare att följa blicken från slutet av en rad till början av nästa.",
   "61b6fffa1980ac56": "Separata stycken och listor använder ditt styckeavstånd för att ge tydligare pauser mellan tankar.",
   "f38bed462fa8bcd1": "typografi läsning svar meddelanden assistent dyslexi tillgänglighet radavstånd radhöjd",
-  "f052a30440a56895": "typografi läsning svar meddelanden assistent dyslexi tillgänglighet styckeavstånd block"
+  "f052a30440a56895": "typografi läsning svar meddelanden assistent dyslexi tillgänglighet styckeavstånd block",
+  "34bb5bc6948a02bf": [
+    "Kunde inte läsa in aktivitet för ",
+    [
+      "term",
+      "select",
+      {
+        "cr": "ändringsbegäran",
+        "mr": "merge requesten",
+        "other": "pull requesten"
+      }
+    ]
+  ]
 }

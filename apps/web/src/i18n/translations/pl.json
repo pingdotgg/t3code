@@ -24464,5 +24464,17 @@
   "8f6c7fddd94ee719": "Zawijane wiersze w odpowiedzi wątku korzystają z ustawienia interlinii, dzięki czemu łatwiej przejść z końca jednego wiersza na początek kolejnego.",
   "61b6fffa1980ac56": "Oddzielne akapity i listy korzystają z ustawienia odstępów między akapitami, aby wyraźniej rozdzielać myśli.",
   "f38bed462fa8bcd1": "typografia czytanie odpowiedzi wiadomości asystent dysleksja dostępność interlinia wysokość wiersza",
-  "f052a30440a56895": "typografia czytanie odpowiedzi wiadomości asystent dysleksja dostępność odstępy akapity bloki"
+  "f052a30440a56895": "typografia czytanie odpowiedzi wiadomości asystent dysleksja dostępność odstępy akapity bloki",
+  "34bb5bc6948a02bf": [
+    "Nie udało się wczytać aktywności ",
+    [
+      "term",
+      "select",
+      {
+        "cr": "zgłoszenia zmian",
+        "mr": "merge requesta",
+        "other": "pull requesta"
+      }
+    ]
+  ]
 }

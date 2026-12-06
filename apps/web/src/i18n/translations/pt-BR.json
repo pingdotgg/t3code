@@ -22843,5 +22843,17 @@
   "8f6c7fddd94ee719": "Linhas quebradas em uma resposta de tópico usam seu espaçamento entre linhas para facilitar acompanhar o fim de uma linha até o início da próxima.",
   "61b6fffa1980ac56": "Parágrafos e listas usam seu espaçamento entre parágrafos para deixar pausas mais claras entre as ideias.",
   "f38bed462fa8bcd1": "tipografia leitura respostas mensagens assistente dislexia acessibilidade espaçamento linhas altura",
-  "f052a30440a56895": "tipografia leitura respostas mensagens assistente dislexia acessibilidade espaçamento parágrafos blocos"
+  "f052a30440a56895": "tipografia leitura respostas mensagens assistente dislexia acessibilidade espaçamento parágrafos blocos",
+  "34bb5bc6948a02bf": [
+    "Não foi possível carregar a atividade ",
+    [
+      "term",
+      "select",
+      {
+        "cr": "da solicitação de alteração",
+        "mr": "do merge request",
+        "other": "do pull request"
+      }
+    ]
+  ]
 }

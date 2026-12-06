@@ -22938,5 +22938,17 @@
   "8f6c7fddd94ee719": "Les lignes renvoyées à la ligne dans une réponse de fil utilisent votre réglage d’interligne pour suivre plus facilement la fin d’une ligne jusqu’au début de la suivante.",
   "61b6fffa1980ac56": "Les paragraphes et les listes utilisent votre réglage d’espacement des paragraphes pour séparer plus nettement les idées.",
   "f38bed462fa8bcd1": "typographie lecture réponses messages assistant dyslexie accessibilité interligne hauteur ligne",
-  "f052a30440a56895": "typographie lecture réponses messages assistant dyslexie accessibilité espacement paragraphes blocs"
+  "f052a30440a56895": "typographie lecture réponses messages assistant dyslexie accessibilité espacement paragraphes blocs",
+  "34bb5bc6948a02bf": [
+    "Impossible de charger l’activité de la ",
+    [
+      "term",
+      "select",
+      {
+        "cr": "demande de modification",
+        "mr": "merge request",
+        "other": "pull request"
+      }
+    ]
+  ]
 }

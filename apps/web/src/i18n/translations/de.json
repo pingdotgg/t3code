@@ -22895,5 +22895,18 @@
   "8f6c7fddd94ee719": "Umgebrochene Zeilen in einer Thread-Antwort nutzen deinen Zeilenabstand, damit du leichter vom Ende einer Zeile zum Anfang der nächsten findest.",
   "61b6fffa1980ac56": "Getrennte Absätze und Listen nutzen deinen Absatzabstand für klarere Abstände zwischen Gedanken.",
   "f38bed462fa8bcd1": "typografie lesen antworten nachrichten assistent legasthenie barrierefreiheit zeilenhöhe zeilenabstand",
-  "f052a30440a56895": "typografie lesen antworten nachrichten assistent legasthenie barrierefreiheit absatzabstand blöcke"
+  "f052a30440a56895": "typografie lesen antworten nachrichten assistent legasthenie barrierefreiheit absatzabstand blöcke",
+  "34bb5bc6948a02bf": [
+    "Aktivität für ",
+    [
+      "term",
+      "select",
+      {
+        "cr": "Änderungsanfrage",
+        "mr": "Merge Request",
+        "other": "Pull Request"
+      }
+    ],
+    " konnte nicht geladen werden"
+  ]
 }
