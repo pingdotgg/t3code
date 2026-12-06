@@ -361,15 +361,16 @@ export const makeAcpRegistryAuth = Effect.fn("makeAcpRegistryAuth")(function* (o
           return yield* failure("start", "The agent no longer advertises this sign-in method.");
         const verify = Effect.fn("AcpRegistryAuth.verify")(function* (
           session: Runtime,
+          capabilities: typeof initialized.agentCapabilities,
           message: string,
         ) {
           const ids = yield* options.recoverySessionIds ?? Effect.succeed([]);
-          const canList = initialized.agentCapabilities?.sessionCapabilities?.list != null;
+          const canList = capabilities?.sessionCapabilities?.list != null;
           if (
             ids.length > 0 &&
             (!canList ||
-              initialized.agentCapabilities?.loadSession ||
-              initialized.agentCapabilities?.sessionCapabilities?.resume != null)
+              capabilities?.loadSession ||
+              capabilities?.sessionCapabilities?.resume != null)
           ) {
             let lastFailure: EffectAcpErrors.AcpError | undefined;
             let verified = false;
@@ -426,8 +427,19 @@ export const makeAcpRegistryAuth = Effect.fn("makeAcpRegistryAuth")(function* (o
           // the ACP process reads the credentials its login command persisted.
           const verifiedRuntime = yield* makeRuntime(resolved.spawn);
           yield* context.verifying;
+          const afterLogin = yield* verifiedRuntime
+            .initialize()
+            .pipe(
+              Effect.mapError((cause) =>
+                sessionVerificationFailure(
+                  "The ACP agent could not initialize after terminal sign-in.",
+                  cause,
+                ),
+              ),
+            );
           yield* verify(
             verifiedRuntime,
+            afterLogin.agentCapabilities,
             "The provider could not create a session after terminal sign-in.",
           );
         } else {
@@ -445,7 +457,11 @@ export const makeAcpRegistryAuth = Effect.fn("makeAcpRegistryAuth")(function* (o
           // Legacy env_var methods use the secret-backed environment fields in
           // provider settings. Never send their ID to authenticate.
           yield* context.verifying;
-          yield* verify(runtime, "The provider could not create a session after sign-in.");
+          yield* verify(
+            runtime,
+            initialized.agentCapabilities,
+            "The provider could not create a session after sign-in.",
+          );
         }
       }),
     );

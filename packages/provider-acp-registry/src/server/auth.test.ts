@@ -105,7 +105,10 @@ const makeHarness = (
           const initialized: AcpSchema.InitializeResponse = {
             protocolVersion: 2,
             agentCapabilities: recoverySessionId
-              ? { loadSession: true }
+              ? {
+                  loadSession: method !== terminalMethod || terminalSpawn !== undefined,
+                  sessionCapabilities: { list: {} },
+                }
               : method === browserMethod && !failVerification
                 ? { sessionCapabilities: { list: {} } }
                 : {},
