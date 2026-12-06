@@ -173,8 +173,20 @@ export const layerSessionAccessChanges = Layer.effectDiscard(
     const registry = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
     const record = yield* makeRecordSessionRead;
     yield* (yield* coordinator.sessionAccessChanges).pipe(
-      Stream.runForEach(({ instanceId, nativeId }) =>
-        record(instanceId, nativeId, currentDenial(registry, instanceId, nativeId)).pipe(
+      Stream.runForEach(({ instanceId, nativeId, isSessionAccessDenied }) =>
+        record(
+          instanceId,
+          nativeId,
+          registry
+            .getInstance(instanceId)
+            .pipe(
+              Effect.map((instance) =>
+                instance?.orchestrationAdapter.isSessionAccessDenied === isSessionAccessDenied
+                  ? isSessionAccessDenied(nativeId)
+                  : undefined,
+              ),
+            ),
+        ).pipe(
           Effect.catch((cause) =>
             Effect.logError("Could not update disconnected conversation", cause),
           ),

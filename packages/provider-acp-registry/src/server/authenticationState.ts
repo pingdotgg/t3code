@@ -238,7 +238,6 @@ export const makeAcpRegistryAuthenticationState = Effect.fn("makeAcpRegistryAuth
     const needsSessionVerification = (id: string) => recovering.has(id) || missing.has(id);
     return {
       get: Ref.get(confirmed),
-      needsSessionVerification,
       recoverySessionIds: Effect.sync(() => [...recovering]),
       sessionDirectory: (id: string, current?: string) => current ?? directories.get(id),
       recoveredSession: Effect.sync(() => recoveredSessionId),

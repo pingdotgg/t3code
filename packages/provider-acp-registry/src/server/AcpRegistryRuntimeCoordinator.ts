@@ -63,11 +63,13 @@ export class AcpRegistryRuntimeCoordinator extends Context.Service<
     readonly publishSessionAccessChange: (
       instanceId: ProviderInstanceId,
       nativeId: string,
+      isSessionAccessDenied: (nativeId: string) => boolean,
     ) => Effect.Effect<void>;
     readonly sessionAccessChanges: Effect.Effect<
       Stream.Stream<{
         readonly instanceId: ProviderInstanceId;
         readonly nativeId: string;
+        readonly isSessionAccessDenied: (nativeId: string) => boolean;
       }>,
       never,
       Scope.Scope
@@ -140,6 +142,7 @@ const make = Effect.gen(function* () {
   const sessionAccessChanges = yield* PubSub.unbounded<{
     readonly instanceId: ProviderInstanceId;
     readonly nativeId: string;
+    readonly isSessionAccessDenied: (nativeId: string) => boolean;
   }>();
   const activeForegroundCounts = yield* Ref.make(new Map<string, number>());
   const availableCommandsUpdates = yield* PubSub.unbounded<AvailableCommandsUpdate>();
@@ -419,8 +422,10 @@ const make = Effect.gen(function* () {
   return AcpRegistryRuntimeCoordinator.of({
     publishSessionAccessChange: Effect.fn(
       "AcpRegistryRuntimeCoordinator.publishSessionAccessChange",
-    )((instanceId, nativeId) =>
-      PubSub.publish(sessionAccessChanges, { instanceId, nativeId }).pipe(Effect.asVoid),
+    )((instanceId, nativeId, isSessionAccessDenied) =>
+      PubSub.publish(sessionAccessChanges, { instanceId, nativeId, isSessionAccessDenied }).pipe(
+        Effect.asVoid,
+      ),
     ),
     sessionAccessChanges: PubSub.subscribe(sessionAccessChanges).pipe(
       Effect.map((subscription) => Stream.fromSubscription(subscription)),

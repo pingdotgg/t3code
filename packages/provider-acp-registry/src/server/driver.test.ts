@@ -1,4 +1,5 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import { ExplicitProviderRefresh } from "@t3tools/provider-core/server/managedProvider";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   AcpRegistryOperationError,
@@ -12,6 +13,7 @@ import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
+import { ProviderHost } from "@t3tools/provider-core/server/ProviderHost";
 import * as PtyAdapter from "@t3tools/shared/PtyAdapter";
 import { AcpRegistrySettings } from "../settings.ts";
 import { describe, expect, it } from "@effect/vitest";
@@ -712,7 +714,7 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
       const probed = yield* waitForModels(["old-model", "other-model"]).pipe(
         Effect.forkScoped({ startImmediately: true }),
       );
-      yield* instance.snapshot.refresh;
+      yield* instance.snapshot.refresh.pipe(Effect.provideService(ExplicitProviderRefresh, true));
       yield* Fiber.join(probed);
       yield* coordinator.publishLiveConfiguration(
         identity.instanceId,
@@ -730,7 +732,7 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
         Effect.forkScoped({ startImmediately: true }),
       );
       yield* instance.invalidateCaches ?? Effect.void;
-      yield* instance.snapshot.refresh;
+      yield* instance.snapshot.refresh.pipe(Effect.provideService(ExplicitProviderRefresh, true));
       expect(Option.isSome(yield* Fiber.join(refreshed))).toBe(true);
     }),
   );
@@ -807,7 +809,7 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
       const probed = yield* waitFor("model-a:,model-b:").pipe(
         Effect.forkScoped({ startImmediately: true }),
       );
-      yield* instance.snapshot.refresh;
+      yield* instance.snapshot.refresh.pipe(Effect.provideService(ExplicitProviderRefresh, true));
       yield* Fiber.join(probed);
       const learned = yield* waitFor("model-a:effort,model-b:effort").pipe(
         Effect.forkScoped({ startImmediately: true }),
@@ -816,7 +818,7 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
       yield* coordinator.publishLiveConfiguration(identity.instanceId, session("model-a"));
       yield* Fiber.join(learned);
 
-      yield* instance.snapshot.refresh;
+      yield* instance.snapshot.refresh.pipe(Effect.provideService(ExplicitProviderRefresh, true));
       expect(effortBySlug(yield* instance.snapshot.getSnapshot)).toBe(
         "model-a:effort,model-b:effort",
       );
@@ -878,6 +880,38 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
         return `${model.slug}:${levels.join("+")}`;
       })
       .join();
+  it.effect("reports verified reads for viewed imports even with no cached denial", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const cwd = yield* fs.makeTempDirectoryScoped();
+      const agent = path.join(cwd, "agent.mjs");
+      const credential = path.join(cwd, "credential");
+      yield* fs.writeFileString(agent, fakeAgentSource);
+      yield* fs.writeFileString(credential, "valid");
+      const host = yield* ProviderHost;
+      const coordinator = yield* AcpRegistryRuntimeCoordinator.AcpRegistryRuntimeCoordinator;
+      const changes = yield* coordinator.sessionAccessChanges;
+      const instance = yield* createRegistryInstance(
+        identity.instanceId,
+        { command: process.execPath, args: [agent, path.join(cwd, "models"), credential] },
+        "1.0.0",
+      ).pipe(
+        Effect.provideService(ProviderHost, {
+          ...host,
+          viewedNativeSessions: () =>
+            Effect.succeed([
+              { nativeId: "primary", cwd },
+              { nativeId: "secondary", cwd },
+            ]),
+        }),
+      );
+      yield* instance.snapshot.refresh.pipe(Effect.provideService(ExplicitProviderRefresh, true));
+      const reads = yield* changes.pipe(Stream.take(2), Stream.runCollect);
+      expect(reads.map((read) => read.nativeId).sort()).toEqual(["primary", "secondary"]);
+      expect(yield* fs.exists(credential + ".created")).toBe(false);
+    }),
+  );
   it.effect(
     "keeps denied imports blocked across model refresh until credentials are replaced",
     () =>
@@ -945,7 +979,7 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
         Stream.runHead,
         Effect.forkScoped({ startImmediately: true }),
       );
-      yield* instance.snapshot.refresh;
+      yield* instance.snapshot.refresh.pipe(Effect.provideService(ExplicitProviderRefresh, true));
       yield* Fiber.join(reached);
     });
 
@@ -1105,7 +1139,7 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
           );
 
         const recovered = yield* waitForVersion("1.0.0");
-        yield* instance.snapshot.refresh;
+        yield* instance.snapshot.refresh.pipe(Effect.provideService(ExplicitProviderRefresh, true));
         expect(Option.isSome(yield* Fiber.join(recovered))).toBe(true);
         expect(refreshes).toBeGreaterThanOrEqual(1);
 
@@ -1113,7 +1147,7 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
         const upgraded = yield* waitForVersion("2.0.0");
         yield* instance.invalidateCaches ?? Effect.void;
         expect(invalidations).toBe(1);
-        yield* instance.snapshot.refresh;
+        yield* instance.snapshot.refresh.pipe(Effect.provideService(ExplicitProviderRefresh, true));
         expect(Option.isSome(yield* Fiber.join(upgraded))).toBe(true);
       }),
   );

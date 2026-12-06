@@ -747,9 +747,10 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
     Effect.andThen(
       // Read under the lock, so a settings check in flight cannot be overwritten with older settings.
       refreshSemaphore.withPermits(1)(
-        Ref.get(settingsRef).pipe(
-          Effect.flatMap((settings) => applySnapshotBase(settings, { forceRefresh: true })),
-        ),
+        Effect.gen(function* () {
+          if ((yield* Ref.get(snapshotStateRef)).checked) return;
+          yield* applySnapshotBase(yield* Ref.get(settingsRef), { forceRefresh: true });
+        }),
       ),
     ),
     Effect.ignoreCause({ log: true }),

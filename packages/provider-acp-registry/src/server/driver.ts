@@ -868,27 +868,28 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
         modelsFromModelSelect: boolean,
       ) => Effect.Effect<void>,
     ) {
-      const viewed = (yield* host.viewedNativeSessions?.(instanceId) ?? Effect.succeed([])).filter(
-        (session) => !confirmedAuthentication.isSessionAccessDenied(session.nativeId),
-      );
-      for (const session of explicitRefresh ? viewed.slice(1) : []) {
-        const needsVerification = confirmedAuthentication.needsSessionVerification(
-          session.nativeId,
-        );
+      const viewed = (
+        explicitRefresh && host.viewedNativeSessions
+          ? yield* host.viewedNativeSessions(instanceId)
+          : []
+      ).filter((session) => !confirmedAuthentication.isSessionAccessDenied(session.nativeId));
+      for (const session of viewed.slice(1)) {
         const readable = yield* verifySessionRead(session.nativeId, session.cwd, false).pipe(
           Effect.orElseSucceed(() => false),
         );
         if (
-          (confirmedAuthentication.isSessionAccessDenied(session.nativeId) ||
-            (readable && needsVerification)) &&
+          (confirmedAuthentication.isSessionAccessDenied(session.nativeId) || readable) &&
           Option.isSome(runtimeCoordinator)
         ) {
-          yield* runtimeCoordinator.value.publishSessionAccessChange(instanceId, session.nativeId);
+          yield* runtimeCoordinator.value.publishSessionAccessChange(
+            instanceId,
+            session.nativeId,
+            confirmedAuthentication.isSessionAccessDenied,
+          );
         }
       }
-      const recoveredSession = yield* confirmedAuthentication.recoveredSession;
       if (
-        (!explicitRefresh && (viewed.length > 0 || recoveredSession)) ||
+        !explicitRefresh ||
         (!viewed.length && (yield* confirmedAuthentication.usePassiveStatusCheck))
       ) {
         const initialized = yield* makeAcpRegistryManagementRuntime({
@@ -928,7 +929,8 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
         };
       }
       const modelsFromSelectRef = yield* Ref.make(false);
-      const existingSessionId = viewed[0]?.nativeId ?? recoveredSession;
+      const existingSessionId =
+        viewed[0]?.nativeId ?? (yield* confirmedAuthentication.recoveredSession);
       const cwd =
         viewed[0]?.cwd ??
         (existingSessionId && confirmedAuthentication.sessionDirectory(existingSessionId)) ??
@@ -968,20 +970,16 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
                   existingSessionId,
                   onSessionRead: Effect.fnUntraced(function* (error) {
                     if (error === undefined || isAcpSessionAccessDenied(error)) {
-                      const deniedBefore =
-                        confirmedAuthentication.isSessionAccessDenied(existingSessionId);
-                      const needsVerification =
-                        confirmedAuthentication.needsSessionVerification(existingSessionId);
                       const readable = yield* recordProbeRead(error === undefined);
                       if (
-                        (deniedBefore !==
-                          confirmedAuthentication.isSessionAccessDenied(existingSessionId) ||
-                          (readable && needsVerification)) &&
+                        (readable ||
+                          confirmedAuthentication.isSessionAccessDenied(existingSessionId)) &&
                         Option.isSome(runtimeCoordinator)
                       )
                         yield* runtimeCoordinator.value.publishSessionAccessChange(
                           instanceId,
                           existingSessionId,
+                          confirmedAuthentication.isSessionAccessDenied,
                         );
                     } else if (
                       error._tag === "AcpRequestError" &&
