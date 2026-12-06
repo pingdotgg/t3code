@@ -279,6 +279,15 @@ describe("resolveAutoSettlementAt", () => {
       autoSettleOnMerge: true,
     };
     expect(ThreadSettlementService.resolveAutoSettlementAt(input)).toEqual(at(-3 * DAY_MS));
+    // Reopening counts as activity, also against a pull request that merged before it.
+    const reopened = { ...input, thread: shell({ ...idle, unsettledAt: at(-1_000) }) };
+    expect(ThreadSettlementService.resolveAutoSettlementAt(reopened)).toBeNull();
+    expect(
+      ThreadSettlementService.resolveAutoSettlementAt({
+        ...reopened,
+        pullRequest: { state: "merged", mergedAt: DateTime.formatIso(at(-DAY_MS)) },
+      }),
+    ).toBeNull();
     expect(
       ThreadSettlementService.resolveAutoSettlementAt({ ...input, autoSettleAfterDays: 5 }),
     ).toBeNull();

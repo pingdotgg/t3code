@@ -106,6 +106,6 @@ Ask a quick side question about a thread without polluting its history. A side c
 
 - **Start** (web/desktop): Send `/side <question>` or `/btw <question>`, or choose **Side chat** from the right panel's **+** menu.
 - **Find later**: Listed under **Side chats** in thread details (web/desktop) or above the composer (mobile); hidden from the main sidebar.
-- **Status**: While a side chat works, its parent thread shows as Working, and a message you send there reopens a settled parent. On web and desktop you're notified when it answers or fails, unless it's open in front of you; its questions and approvals show on the parent.
+- **Status**: While a side chat works, a parent with nothing of its own going on shows as Working; the parent's own status, such as Waiting, and any pending question or approval come first. A message you send in a side chat reopens a settled parent. On web and desktop you're notified when a side chat answers or fails (no pop-up if it's open in front of you, though your notification sound still plays); its questions and approvals show on the parent.
 - **Bring results back**: Click **Add to chat** in the side chat, or `@`-mention its title in the parent composer (not readable by external OpenCode servers).
 - **Lifecycle**: Closing an unused side chat deletes it. Deleting or archiving the parent thread deletes or archives its side chats.

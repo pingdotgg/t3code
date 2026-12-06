@@ -18052,7 +18052,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   // runs after the side chat's lock is released, since a parent's lock comes before its side chats'.
   const unsettleSideChatParent = Effect.fnUntraced(
     function* (command: Extract<DispatchCommand, { type: "message.dispatch" }>) {
+      // Usage-limit recovery and other automatic sends come from agents, not the user.
       if (
+        command.createdBy !== "user" ||
         command.notification !== undefined ||
         command.delegatedCompletion !== undefined ||
         command.scheduledTaskId !== undefined
