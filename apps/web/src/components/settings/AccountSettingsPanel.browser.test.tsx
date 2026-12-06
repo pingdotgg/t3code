@@ -132,6 +132,14 @@ vi.mock(import("../../cloud/managedRelayState"), async (original) => ({
     isPending: false,
     refresh: vi.fn(),
   }),
+  useManagedRelayHostRequests: () => ({
+    accountId: "user-1",
+    data: [],
+    error: null,
+    errorTraceId: null,
+    isPending: false,
+    refresh: vi.fn(),
+  }),
   useManagedRelayT3ChatLink: () => ({
     accountId: "user-1",
     data: mockState.t3ChatLink,

@@ -12,6 +12,7 @@ import { useRef, useState } from "react";
 import {
   deregisterManagedRelayEnvironmentCommand,
   useManagedRelayEnvironments,
+  useManagedRelayHostRequests,
   useManagedTunnelUsage,
 } from "../../cloud/managedRelayState";
 import { relayFailureReason } from "../../cloud/relayFailureReason";
@@ -20,6 +21,7 @@ import { m, type MessageResolver } from "../../i18n/messages";
 import { relayEnvironmentDiscovery } from "../../state/relay";
 import { useAtomCommand } from "../../state/use-atom-command";
 import type { useT3ChatLink } from "../clerk/useT3ChatLink";
+import { T3ConnectHostRequests } from "../cloud/HostRequests";
 import { T3CHAT_SUBSCRIPTION_URL, TunnelUsageMeter } from "../cloud/TunnelUsage";
 import { Button, InlineButton } from "../ui/button";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
@@ -269,6 +271,11 @@ export function AccountT3ConnectSection({ t3Chat }: { readonly t3Chat: T3ChatLin
       removedEnvironmentLinkedAt.get(environment.environmentId) !== environment.linkedAt,
   );
   const usage = useManagedTunnelUsage();
+  const hostRequests = useManagedRelayHostRequests();
+  const refreshAll = () => {
+    usage.refresh();
+    hostRequests.refresh();
+  };
   const isInitialLoad =
     !environmentsState.accountId || (environmentsState.data === null && !environmentsState.error);
 
@@ -278,11 +285,12 @@ export function AccountT3ConnectSection({ t3Chat }: { readonly t3Chat: T3ChatLin
       headerAction={
         <AccountSectionRefreshButton
           disabled={deregisteringEnvironmentId !== null}
-          isPending={environmentsState.isPending}
-          onClick={usage.refresh}
+          isPending={environmentsState.isPending || hostRequests.isPending}
+          onClick={refreshAll}
         />
       }
     >
+      <T3ConnectHostRequests />
       <T3ConnectTunnelUsageRow t3Chat={t3Chat} />
 
       {environmentsState.error ? (
