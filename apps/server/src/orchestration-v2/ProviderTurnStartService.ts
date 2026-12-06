@@ -293,10 +293,15 @@ const isAcpRequestError = Schema.is(EffectAcpErrors.AcpRequestError);
 const sessionAccessDenied = (error: unknown): boolean =>
   makeProviderFailure({ cause: error }).code === PROVIDER_SESSION_ACCESS_DENIED_CODE;
 
-function withoutDeniedRuns(history: ReadonlyArray<OrchestrationV2TurnItem>) {
+function withoutDeniedRuns(
+  history: ReadonlyArray<OrchestrationV2TurnItem>,
+  importedSession: boolean,
+) {
   const denied = new Set(
     history.flatMap((item) =>
-      item.type === "error" && item.failure.code === PROVIDER_SESSION_ACCESS_DENIED_CODE
+      item.type === "error" &&
+      (item.failure.code === PROVIDER_SESSION_ACCESS_DENIED_CODE ||
+        (importedSession && item.failure.code === "-32000"))
         ? [item.runId]
         : [],
     ),
@@ -1665,7 +1670,6 @@ export const layer: Layer.Layer<
       };
       const prepareRetryHandoff = Effect.fn("ProviderTurnStartService.prepareRetryHandoff")(
         function* (context: ReturnType<typeof handoffContextForThread>) {
-          if (keepImportedSession) return { handoffs: [], attachments: [] };
           const { missedRunIds, coveredItemIds, missedRuns, acceptedAttempts } = context;
           const history =
             missedRunIds.size === 0
@@ -1673,7 +1677,7 @@ export const layer: Layer.Layer<
               : (yield* projectionStore.getTurnStartHistory(input.threadId, [
                   ...missedRunIds,
                 ])).filter((item) => item.runId !== null && missedRunIds.has(item.runId));
-          const missedHistory = withoutDeniedRuns(history);
+          const missedHistory = withoutDeniedRuns(history, keepImportedSession);
           const missedItems = missedHistory.filter(
             (item) => !coveredItemIds.has(item.id) && historicalMessage(item) !== null,
           );
@@ -1735,6 +1739,7 @@ export const layer: Layer.Layer<
           const createdAt = yield* DateTime.now;
           const history = withoutDeniedRuns(
             yield* projectionStore.getTurnStartHistory(input.threadId),
+            keepImportedSession,
           );
           const boundary = contextBoundaryOrdinal({ runs: projection.runs, turnItems: history });
           const from = Math.max(1, boundary);
