@@ -4453,18 +4453,20 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       const delegatedId = NodeId.make("node:bounded-sql-history:delegated");
       const delegatedItemId = TurnItemId.make("turn-item:bounded-sql-history:delegated");
       const delegatedChildId = ThreadId.make("thread:bounded-sql-history:delegated-child");
+      // An old completed run, so retention still has to pass the parent-run checks.
+      const delegatedRunId = RunId.make("run:bounded-sql-history:579");
       const delegatedAt = DateTime.formatIso(now);
       yield* sql`
         INSERT INTO orchestration_v2_projection_turn_items (
           turn_item_id, thread_id, run_id, node_id, provider_thread_id, provider_turn_id,
           parent_item_id, ordinal, type, status, updated_at, payload_json
         ) VALUES (
-          ${delegatedItemId}, ${threadId}, NULL, ${delegatedId}, NULL, NULL, NULL, 579,
+          ${delegatedItemId}, ${threadId}, ${delegatedRunId}, ${delegatedId}, NULL, NULL, NULL, 579,
           'subagent', 'running', ${delegatedAt},
           ${encodeUnknownJsonString({
             id: delegatedItemId,
             threadId,
-            runId: null,
+            runId: delegatedRunId,
             nodeId: delegatedId,
             providerThreadId: null,
             providerTurnId: null,
@@ -4490,7 +4492,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       const delegatedPayload = {
         id: delegatedId,
         threadId,
-        runId: null,
+        runId: delegatedRunId,
         parentNodeId: NodeId.make("node:bounded-sql-history:delegated-parent"),
         origin: "app_owned" as const,
         createdBy: "agent" as const,
