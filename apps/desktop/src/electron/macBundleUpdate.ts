@@ -62,10 +62,14 @@ export async function verifyUpdateArchive(input: {
   }
 }
 
-const LIPO_ARCH: Record<string, string> = { arm64: "arm64", x64: "x86_64" };
+const MACH_O_ARCH: Record<string, string> = { arm64: "arm64", x64: "x86_64" };
 
 export function checkStagedBundle(
-  staged: { readonly bundleId: string; readonly version: string; readonly archs: string },
+  staged: {
+    readonly bundleId: string;
+    readonly version: string;
+    readonly executableDescription: string;
+  },
   expected: { readonly version: string; readonly arch: string },
 ): void {
   if (staged.bundleId !== DESKTOP_APP_ID) {
@@ -74,9 +78,14 @@ export function checkStagedBundle(
   if (staged.version !== expected.version) {
     throw new Error(`The update is version ${staged.version}, not ${expected.version}.`);
   }
-  const lipoArch = LIPO_ARCH[expected.arch];
-  if (lipoArch === undefined || !staged.archs.split(/\s+/).includes(lipoArch)) {
-    throw new Error(`The update does not run on ${expected.arch} (${staged.archs.trim()}).`);
+  const cpu = MACH_O_ARCH[expected.arch];
+  const executableArchs = staged.executableDescription.matchAll(
+    /Mach-O 64-bit executable (arm64|x86_64)\b/g,
+  );
+  if (cpu === undefined || !Array.from(executableArchs).some((match) => match[1] === cpu)) {
+    throw new Error(
+      `The update does not run on ${expected.arch} (${staged.executableDescription.trim()}).`,
+    );
   }
 }
 
@@ -127,9 +136,10 @@ export async function stageBundleSwap(input: {
       {
         bundleId: await plistValue(plist, "CFBundleIdentifier"),
         version: await plistValue(plist, "CFBundleShortVersionString"),
-        archs: (
-          await execFile("/usr/bin/lipo", [
-            "-archs",
+        // lipo requires Xcode or the Command Line Tools.
+        executableDescription: (
+          await execFile("/usr/bin/file", [
+            "-b",
             NodePath.join(staged, "Contents", "MacOS", executable),
           ])
         ).stdout,

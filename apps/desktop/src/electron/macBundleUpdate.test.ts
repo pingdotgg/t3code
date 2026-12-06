@@ -111,17 +111,30 @@ describe("verifyUpdateArchive", () => {
 
 describe("checkStagedBundle", () => {
   const expected = { version: "1.2.0", arch: "arm64" };
+  const armExecutable = "Mach-O 64-bit executable arm64";
+  const intelExecutable = "Mach-O 64-bit executable x86_64";
 
-  it("accepts this app at the expected version and CPU", () => {
+  it.each([
+    armExecutable,
+    `Mach-O universal binary with 2 architectures: [x86_64: ${intelExecutable}] [arm64: ${armExecutable}]`,
+  ])("accepts this app at the expected version and CPU (%s)", (executableDescription) => {
     expect(() =>
-      checkStagedBundle({ bundleId: DESKTOP_APP_ID, version: "1.2.0", archs: "arm64\n" }, expected),
+      checkStagedBundle(
+        { bundleId: DESKTOP_APP_ID, version: "1.2.0", executableDescription },
+        expected,
+      ),
     ).not.toThrow();
   });
 
   it.each([
-    { bundleId: "com.example.other", version: "1.2.0", archs: "arm64" },
-    { bundleId: DESKTOP_APP_ID, version: "1.1.0", archs: "arm64" },
-    { bundleId: DESKTOP_APP_ID, version: "1.2.0", archs: "x86_64" },
+    { bundleId: "com.example.other", version: "1.2.0", executableDescription: armExecutable },
+    { bundleId: DESKTOP_APP_ID, version: "1.1.0", executableDescription: armExecutable },
+    { bundleId: DESKTOP_APP_ID, version: "1.2.0", executableDescription: intelExecutable },
+    {
+      bundleId: DESKTOP_APP_ID,
+      version: "1.2.0",
+      executableDescription: "Mach-O 64-bit object arm64",
+    },
   ])("rejects %o", (staged) => {
     expect(() => checkStagedBundle(staged, expected)).toThrow();
   });

@@ -7,6 +7,7 @@ import * as NodePath from "node:path";
 import * as NodeStreamPromises from "node:stream/promises";
 
 import { macUpdateSignedMessage } from "@t3tools/shared/macUpdateSignature";
+import { Console, Effect } from "effect";
 
 import { parseUpdateManifest, serializeUpdateManifest } from "./lib/update-manifest.ts";
 
@@ -59,5 +60,7 @@ if (import.meta.main) {
     throw new Error("T3CODEJP_MAC_UPDATE_SIGNING_KEY is required to publish macOS updates.");
   }
   const signed = hasManifests ? await signMacUpdateManifests(directory, privateKeyPem) : [];
-  console.log(signed.length > 0 ? `Signed ${signed.join(", ")}.` : "No macOS update manifests.");
+  Effect.runSync(
+    Console.log(signed.length > 0 ? `Signed ${signed.join(", ")}.` : "No macOS update manifests."),
+  );
 }
