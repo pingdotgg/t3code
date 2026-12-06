@@ -70,6 +70,15 @@ function upsertEntity<T extends { readonly id: unknown }>(
   return next;
 }
 
+// The server's reasoning preview is the settled text with whitespace collapsed, cut with `…`.
+// A mismatch means the provider corrected the text, so prior streamed text is stale.
+function reasoningPreviewMatches(preview: string, text: string): boolean {
+  const collapse = (value: string) => value.replace(/\s+/gu, " ").trim();
+  return collapse(text).startsWith(
+    collapse(preview.endsWith("…") ? preview.slice(0, -1) : preview),
+  );
+}
+
 // A deduped item repeats a record the stream just sent, so search newest first.
 function latestBodies(projection: OrchestrationV2ThreadProjection): DedupedBodySource {
   return {
@@ -470,7 +479,8 @@ export function applyOrchestrationV2ProjectionEvent(
         payload.textOmitted === true &&
         previous?.type === "reasoning" &&
         previous.textOmitted !== true &&
-        previous.text.length > payload.text.length
+        previous.text.length > payload.text.length &&
+        reasoningPreviewMatches(payload.text, previous.text)
       ) {
         // Keep already-streamed text on screen while `textOmitted` triggers the final detail fetch.
         payload = { ...payload, text: previous.text };

@@ -1090,8 +1090,21 @@ describe("applyOrchestrationV2ThreadTextDelta", () => {
 });
 
 describe("compacted reasoning live settle", () => {
-  it("retains already-streamed reasoning text while preserving textOmitted on live completion", () => {
-    const streamedText = "Full live reasoning trace streamed to an open row. ".repeat(10);
+  const streamedText = `**Old heading**\n\n${"Full live reasoning trace streamed to an open row. ".repeat(10)}`;
+
+  // Previews mirror the server compactor: heading line, then collapsed body cut with `…`.
+  it.each([
+    [
+      "keeps streamed text when the preview agrees",
+      "**Old heading**\nFull live reasoning trace…",
+      streamedText,
+    ],
+    [
+      "shows the preview when settled text was corrected",
+      "**Correct heading**\nFull live reasoning trace…",
+      "**Correct heading**\nFull live reasoning trace…",
+    ],
+  ])("%s", (_name, preview, expectedText) => {
     const reasoningId = TurnItemId.make("reasoning-live-settle");
     const streamingReasoning: OrchestrationV2TurnItem = {
       id: reasoningId,
@@ -1116,7 +1129,7 @@ describe("compacted reasoning live settle", () => {
       ...streamingReasoning,
       status: "completed",
       completedAt: now,
-      text: "Full live reasoning trace…",
+      text: preview,
       textOmitted: true,
       streaming: false,
     };
@@ -1140,7 +1153,7 @@ describe("compacted reasoning live settle", () => {
     expect(settledItem).toMatchObject({
       type: "reasoning",
       status: "completed",
-      text: streamedText,
+      text: expectedText,
       textOmitted: true,
       streaming: false,
     });
