@@ -383,6 +383,12 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
 
     private var fileIdentity: String { "\(machine) · \(checkoutName)/\(displayPath)" }
 
+    private var findAction: UIAction {
+        UIAction(title: String(localized: "Find"), image: UIImage(systemName: "magnifyingglass")) {
+            [weak self] _ in self?.search.open()
+        }
+    }
+
     private func fileMenu(_ actions: [UIMenuElement]) -> UIMenu {
         let copy = UIAction(title: String(localized: "Copy Path"), subtitle: path,
                             image: UIImage(systemName: "doc.on.doc")) { [path] _ in
@@ -395,6 +401,14 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         if let close = navigationItem.leftBarButtonItem, close.isHidden, let action = close.primaryAction {
             items.insert(action, at: 0)
         }
+        if edit != nil, text.isEditable {
+            let replace = UIAction(title: String(localized: "Replace"), image: UIImage(systemName: "arrow.left.arrow.right")) {
+                [weak self] _ in self?.search.open(replacing: true)
+            }
+            let search = UIMenu(options: .displayInline, children: [findAction, replace])
+            search.preferredElementSize = .medium
+            items.insert(search, at: 0)
+        }
         if edit != nil, text.isEditable, let undo = text.undoManager {
             let back = UIAction(title: undo.undoMenuItemTitle, image: UIImage(systemName: "arrow.uturn.backward"),
                                 attributes: undo.canUndo ? [] : .disabled) { [weak self] _ in self?.undoEdit() }
@@ -402,7 +416,8 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
                                    attributes: undo.canRedo ? [] : .disabled) { [weak self] _ in self?.redoEdit() }
             let history = UIMenu(options: .displayInline, children: [back, forward])
             history.preferredElementSize = .medium
-            items.insert(history, at: 0)
+            // On the cover the arrows are already visible. Keep Replace above the keyboard.
+            items.insert(history, at: navigationItem.trailingItemGroups.isEmpty ? 0 : 1)
         }
         return UIMenu(title: "\(machine) · \(checkoutName)", children: items)
     }
@@ -427,15 +442,11 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         ) { [weak self] _ in
             self?.preview()
         }
-        let find = UIAction(title: String(localized: "Find"), image: UIImage(systemName: "magnifyingglass")) {
-            [weak self] _ in
-            self?.search.open()
-        }
         let refresh = UIAction(title: String(localized: "Reload"), image: UIImage(systemName: "arrow.clockwise")) {
             [weak self] _ in
             self?.read()
         }
-        var actions = [find, open, refresh]
+        var actions = [findAction, open, refresh]
         if !document.truncated { actions.insert(copyAll, at: 1) }
         if isMarkdown, document.canFormat {
             let toggle = UIAction(
@@ -678,14 +689,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         if text.isEditable, !text.isFirstResponder {
             actions.append(text.showKeyboard)
         }
-        actions.append(UIAction(title: String(localized: "Find"), image: UIImage(systemName: "magnifyingglass")) {
-            [weak self] _ in self?.search.open()
-        })
-        if canEditDraft {
-            actions.append(UIAction(title: String(localized: "Replace"), image: UIImage(systemName: "arrow.left.arrow.right")) {
-                [weak self] _ in self?.search.open(replacing: true)
-            })
-        }
+        if !text.isEditable { actions.append(findAction) }
         if canEditDraft || hasSavedCopies { actions.append(copyAll) }
         if edit.backup != nil {
             actions.append(UIAction(title: String(localized: "Save all copies to Files"),
