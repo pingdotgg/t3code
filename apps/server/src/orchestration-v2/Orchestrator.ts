@@ -1825,8 +1825,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const nativeId = binding.nativeThreadRef.nativeId;
     if (adapter.value.canSendToSession) {
       if (!adapter.value.canSendToSession(nativeId)) return disconnectedSessionMessage;
-      if (binding.appThreadId) {
-        const shell = yield* projectionStore.getThreadShell(binding.appThreadId).pipe(Effect.orDie);
+      const threadId = binding.appThreadId;
+      if (threadId) {
+        const shell = yield* projectionStore
+          .getThreadShell(threadId)
+          .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
         if (
           shell?.activeProviderThreadId === binding.id &&
           shell.lastErrorCode === PROVIDER_SESSION_ACCESS_DENIED_CODE

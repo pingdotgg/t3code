@@ -41,7 +41,7 @@ import * as SqlitePersistence from "../../persistence/Sqlite.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProjectionStore from "../ProjectionStore.ts";
-import { makeRecordSessionRead } from "../../provider/ProviderAuthService.ts";
+import * as ProviderAuthService from "../../provider/ProviderAuthService.ts";
 import {
   ClaudeAgentSdkQueryRunnerError,
   ClaudeAppendSystemPromptFileError,
@@ -704,7 +704,7 @@ describe("orchestration v2 provider switching", () => {
         assert.equal(blocked.runs.length, denied.runs.length);
         assert.equal(blocked.messages.length, denied.messages.length);
         accessDenied = false;
-        const recordRead = yield* makeRecordSessionRead;
+        const recordRead = yield* ProviderAuthService.makeRecordSessionRead;
         assert.isFalse(yield* Effect.isSuccess(send("Unverified replacement", [], true)));
         const syncAccess = recordRead(
           modelSelection.instanceId,
@@ -810,7 +810,7 @@ describe("orchestration v2 provider switching", () => {
         yield* send("Queued", true);
         const queuedId = (yield* orchestrator.getThreadProjection(threadId)).runs[1]!.id;
         denied = true;
-        const record = yield* makeRecordSessionRead;
+        const record = yield* ProviderAuthService.makeRecordSessionRead;
         yield* record(CLAUDE_MODEL_SELECTION.instanceId, "original", Effect.succeed(true));
         yield* Deferred.succeed(release, undefined);
         yield* orchestrator.streamStoredEvents.pipe(
