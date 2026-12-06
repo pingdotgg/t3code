@@ -74,7 +74,7 @@ export class ThreadStateNotWritableError extends Schema.TaggedError<ThreadStateN
 ) {
   override readonly [Runtime.errorReported] = false;
   override get message(): string {
-    return `This command needs write access to ${this.stateDir}, where it signs in to the running T3 Code server. Run it where that directory is writable, for example outside a sandbox with a read-only home.`;
+    return `This command needs write access to ${this.stateDir}, where it signs in to the running T3 Code server. In a sandbox with a read-only home, ask for approval to run it outside the sandbox.`;
   }
 }
 
