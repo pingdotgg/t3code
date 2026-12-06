@@ -791,7 +791,6 @@
   "0494da6b334ce1dc": [["count"], " d"],
   "740d0e527a516259": [["count"], " sem."],
   "b4ccae094c938f64": "Hilo resuelto",
-  "a8fc51f0b2663813": "Hilo pospuesto",
   "01d4c303ea0528cd": "Hilo desfijado",
   "c9d86f68f5e2e61f": "Deshacer",
   "dd633616606eb095": "Buscar etiquetas",
@@ -13539,5 +13538,9 @@
   "83eb023509d8d7e6": "Los videos de más de 50 MB no se pueden compartir directamente. Guárdalo en Fotos o comparte un enlace temporal (los destinatarios deben poder acceder a este servidor).",
   "9c628cb3fde9da73": "Los videos de más de 50 MB no se pueden compartir directamente. Guárdalo en tu dispositivo o comparte un enlace temporal (los destinatarios deben poder acceder a este servidor).",
   "c8e72948aaef7156": "Guardado",
-  "d7607321ec3bd1a8": "Guardar"
+  "d7607321ec3bd1a8": "Guardar",
+  "fe50b273069d5d9e": ["Pospuesto hasta ", ["time"]],
+  "29f20243c84c27e3": ["Pospuesto hasta mañana, ", ["time"]],
+  "e8ae623b4634dd56": ["Pospuesto hasta el ", ["day"], ", ", ["time"]],
+  "2d1ccdbc03164d39": "Pospuesto indefinidamente"
 }

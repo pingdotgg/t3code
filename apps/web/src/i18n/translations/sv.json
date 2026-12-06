@@ -22583,5 +22583,9 @@
       }
     ]
   ],
-  "4ffc7bec32e0b867": ["Navigeringsposter: ", ["enabled"], " av ", ["total"], " på"]
+  "4ffc7bec32e0b867": ["Navigeringsposter: ", ["enabled"], " av ", ["total"], " på"],
+  "fe50b273069d5d9e": ["Snoozad till ", ["time"]],
+  "29f20243c84c27e3": ["Snoozad till i morgon, ", ["time"]],
+  "e8ae623b4634dd56": ["Snoozad till ", ["day"], ", ", ["time"]],
+  "2d1ccdbc03164d39": "Snoozad tills vidare"
 }

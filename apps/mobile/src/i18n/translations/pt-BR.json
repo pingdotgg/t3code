@@ -791,7 +791,6 @@
   "0494da6b334ce1dc": [["count"], "d"],
   "740d0e527a516259": [["count"], "sem"],
   "b4ccae094c938f64": "Thread concluída",
-  "a8fc51f0b2663813": "Thread adiada",
   "01d4c303ea0528cd": "Thread desafixada",
   "c9d86f68f5e2e61f": "Desfazer",
   "dd633616606eb095": "Pesquisar rótulos",
@@ -13527,5 +13526,9 @@
   "83eb023509d8d7e6": "Vídeos com mais de 50 MB não podem ser compartilhados diretamente. Salve em Fotos ou compartilhe um link temporário (os destinatários precisam conseguir acessar este servidor).",
   "9c628cb3fde9da73": "Vídeos com mais de 50 MB não podem ser compartilhados diretamente. Salve no dispositivo ou compartilhe um link temporário (os destinatários precisam conseguir acessar este servidor).",
   "c8e72948aaef7156": "Salvo",
-  "d7607321ec3bd1a8": "Salvar"
+  "d7607321ec3bd1a8": "Salvar",
+  "fe50b273069d5d9e": ["Adiada até ", ["time"]],
+  "29f20243c84c27e3": ["Adiada até amanhã, ", ["time"]],
+  "e8ae623b4634dd56": ["Adiada até ", ["day"], ", ", ["time"]],
+  "2d1ccdbc03164d39": "Adiada indefinidamente"
 }

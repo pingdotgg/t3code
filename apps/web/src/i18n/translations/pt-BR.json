@@ -22746,5 +22746,9 @@
       }
     ]
   ],
-  "4ffc7bec32e0b867": ["Itens de navegação: ", ["enabled"], " de ", ["total"], " ativados"]
+  "4ffc7bec32e0b867": ["Itens de navegação: ", ["enabled"], " de ", ["total"], " ativados"],
+  "fe50b273069d5d9e": ["Adiada até ", ["time"]],
+  "29f20243c84c27e3": ["Adiada até amanhã, ", ["time"]],
+  "e8ae623b4634dd56": ["Adiada até ", ["day"], ", ", ["time"]],
+  "2d1ccdbc03164d39": "Adiada indefinidamente"
 }

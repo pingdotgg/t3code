@@ -798,7 +798,6 @@
   "0494da6b334ce1dc": [["count"], " j"],
   "740d0e527a516259": [["count"], " sem."],
   "b4ccae094c938f64": "Fil clos",
-  "a8fc51f0b2663813": "Fil reporté",
   "01d4c303ea0528cd": "Fil désépinglé",
   "c9d86f68f5e2e61f": "Annuler",
   "dd633616606eb095": "Rechercher des labels",
@@ -13584,5 +13583,9 @@
   "83eb023509d8d7e6": "Les vidéos de plus de 50 Mo ne peuvent pas être partagées directement. Enregistrez-la dans Photos ou partagez un lien temporaire (les destinataires doivent pouvoir accéder à ce serveur).",
   "9c628cb3fde9da73": "Les vidéos de plus de 50 Mo ne peuvent pas être partagées directement. Enregistrez-la sur votre appareil ou partagez un lien temporaire (les destinataires doivent pouvoir accéder à ce serveur).",
   "c8e72948aaef7156": "Enregistré",
-  "d7607321ec3bd1a8": "Enregistrer"
+  "d7607321ec3bd1a8": "Enregistrer",
+  "fe50b273069d5d9e": ["Reporté jusqu’à ", ["time"]],
+  "29f20243c84c27e3": ["Reporté jusqu’à demain, ", ["time"]],
+  "e8ae623b4634dd56": ["Reporté jusqu’à ", ["day"], ", ", ["time"]],
+  "2d1ccdbc03164d39": "Reporté indéfiniment"
 }

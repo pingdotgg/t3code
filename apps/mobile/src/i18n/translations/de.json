@@ -806,7 +806,6 @@
   "0494da6b334ce1dc": [["count"], " T."],
   "740d0e527a516259": [["count"], " Wo."],
   "b4ccae094c938f64": "Erledigter Thread",
-  "a8fc51f0b2663813": "Zurückgestellter Thread",
   "01d4c303ea0528cd": "Losgelöster Thread",
   "c9d86f68f5e2e61f": "Rückgängig",
   "dd633616606eb095": "Labels durchsuchen",
@@ -13577,5 +13576,9 @@
   "83eb023509d8d7e6": "Videos über 50 MB können nicht direkt geteilt werden. Sichere es stattdessen in Fotos oder teile einen temporären Link (Empfänger müssen diesen Server erreichen können).",
   "9c628cb3fde9da73": "Videos über 50 MB können nicht direkt geteilt werden. Speichere es stattdessen auf deinem Gerät oder teile einen temporären Link (Empfänger müssen diesen Server erreichen können).",
   "c8e72948aaef7156": "Gesichert",
-  "d7607321ec3bd1a8": "Sichern"
+  "d7607321ec3bd1a8": "Sichern",
+  "fe50b273069d5d9e": ["Zurückgestellt bis ", ["time"]],
+  "29f20243c84c27e3": ["Zurückgestellt bis morgen, ", ["time"]],
+  "e8ae623b4634dd56": ["Zurückgestellt bis ", ["day"], ", ", ["time"]],
+  "2d1ccdbc03164d39": "Unbegrenzt zurückgestellt"
 }

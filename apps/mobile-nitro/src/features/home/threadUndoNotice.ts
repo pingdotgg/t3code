@@ -5,15 +5,9 @@ import { m } from "../../i18n/messages.ts";
 import { hideToast, showToast } from "../../ui/uikit.ts";
 
 type UndoNotice = {
-  readonly action: "Settled" | "Snoozed" | "Unpinned";
+  readonly message: string;
   readonly claim: ReturnType<typeof ThreadUndo.begin>;
   readonly undo: () => Promise<void>;
-};
-
-const MESSAGES: Record<UndoNotice["action"], string> = {
-  Settled: msg("Settled thread"),
-  Snoozed: msg("Snoozed thread"),
-  Unpinned: msg("Unpinned thread"),
 };
 
 let notice: UndoNotice | null = null;
@@ -39,7 +33,7 @@ export function showThreadUndoNotice(options: UndoNotice) {
   dismiss();
   notice = options;
   showToast({
-    message: m(MESSAGES[options.action]),
+    message: options.message,
     actionTitle: m(msg("Undo")),
     onAction: () => {
       if (notice !== options || !options.claim.isCurrent()) return;

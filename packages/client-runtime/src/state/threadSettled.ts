@@ -443,6 +443,33 @@ export function snoozeWakeLabel(
   return resolve(msg`${{ days: String(Math.ceil(minutes / (24 * 60))) }}d`);
 }
 
+export function snoozedUntilNotice(
+  snoozedUntil: string,
+  now: Date,
+  options: Pick<SnoozePresetOptions, "formatTime" | "locale"> = {},
+  resolve: M = mFallback,
+): string {
+  if (isIndefiniteSnooze(snoozedUntil)) return resolve(msg("Snoozed indefinitely"));
+  const wake = new Date(snoozedUntil);
+  const time = (options.formatTime ?? snoozeTimeOfDayLabel)(wake);
+  const daysAhead = localDayNumber(wake) - localDayNumber(now);
+  if (daysAhead <= 0) return resolve(msg`Snoozed until ${{ time }}`);
+  if (daysAhead === 1) return resolve(msg`Snoozed until tomorrow, ${{ time }}`);
+  const day =
+    daysAhead < 7
+      ? wake.toLocaleDateString(options.locale, { weekday: "long" })
+      : wake.toLocaleDateString(options.locale, {
+          month: "short",
+          day: "numeric",
+          year: wake.getFullYear() === now.getFullYear() ? undefined : "numeric",
+        });
+  return resolve(msg`Snoozed until ${{ day }}, ${{ time }}`);
+}
+
+function localDayNumber(date: Date): number {
+  return Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) / (24 * HOUR_MS);
+}
+
 export type CustomSnoozeInput =
   | { readonly mode: "date"; readonly date: string; readonly time: string }
   | {
