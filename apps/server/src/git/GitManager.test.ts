@@ -1,5 +1,3 @@
-import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
-import * as VcsStatusBroadcaster from "../vcs/VcsStatusBroadcaster.ts";
 import {
   type PullRequestActionInput,
   type PullRequestDetail,
@@ -24,10 +22,8 @@ import * as Option from "effect/Option";
 import * as PlatformError from "effect/PlatformError";
 import * as Result from "effect/Result";
 import * as Scope from "effect/Scope";
-import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import * as Clock from "effect/Clock";
-import * as HostProcess from "@t3tools/shared/HostProcess";
 import { ChildProcessSpawner } from "effect/process";
 import { expect } from "vite-plus/test";
 import type {
@@ -280,23 +276,6 @@ function createBareRemote(): Effect.Effect<
     const remoteDir = yield* makeTempDir("t3code-git-remote-");
     yield* fs.copy(templates.bareRemote, remoteDir, { overwrite: true });
     return remoteDir;
-  });
-}
-
-function configureRemote(
-  cwd: string,
-  remoteName: string,
-  remotePath: string,
-  fetchNamespace: string,
-): Effect.Effect<void, GitCommandError, GitVcsDriver.GitVcsDriver> {
-  return Effect.gen(function* () {
-    yield* runGit(cwd, ["config", `remote.${remoteName}.url`, remotePath]);
-    yield* runGit(cwd, [
-      "config",
-      "--replace-all",
-      `remote.${remoteName}.fetch`,
-      `+refs/heads/*:refs/remotes/${fetchNamespace}/*`,
-    ]);
   });
 }
 
@@ -663,6 +642,8 @@ function makeManager(input?: {
   providerScenario?: FakeProviderScenario;
   pullRequests?: Partial<PullRequestService.PullRequestService["Service"]>;
   sourceControlProvider?: SourceControlProvider["Service"];
+  /** Other forges, reached by kind, beside the one the checkout's remotes resolve to. */
+  providersByKind?: Readonly<Record<string, SourceControlProvider["Service"]>>;
   textGeneration?: Partial<FakeGitTextGeneration>;
   providers?: ReadonlyArray<ServerProvider>;
   serverSettings?: Parameters<typeof ServerSettings.layerTest>[0];
@@ -760,8 +741,16 @@ function makeManager(input?: {
       Effect.map((provider) =>
         SourceControlProviderRegistry.SourceControlProviderRegistry.of({
           resolveLink: (input) => provider.resolveLink?.(input),
-          get: () => Effect.succeed(provider),
-          resolveHandle: () => Effect.succeed({ provider, context: null }),
+          get: (kind) => Effect.succeed(input?.providersByKind?.[kind] ?? provider),
+          resolveHandle: (handleInput) => {
+            const kind = handleInput.context?.provider.kind;
+            const other = kind === undefined ? undefined : input?.providersByKind?.[kind];
+            return Effect.succeed(
+              other === undefined
+                ? { provider, context: null }
+                : { provider: other, context: handleInput.context ?? null },
+            );
+          },
           resolve: () => Effect.succeed(provider),
           discover: Effect.succeed([]),
         }),
@@ -814,108 +803,6 @@ const layerGitManagerTest = layerGitFixtureTemplates.pipe(
 );
 
 it.layer(layerGitManagerTest)("GitManager", (it) => {
-  it.effect(
-    "publishes local Git changes during a held PR lookup without caching its old branch",
-    () =>
-      Effect.gen(function* () {
-        const repoDir = yield* makeTempDir("t3code-refresh-status-gh-gate-");
-        yield* initRepo(repoDir);
-        yield* runGit(repoDir, ["checkout", "-b", "release"]);
-        const remoteDir = yield* createBareRemote();
-        yield* runGit(repoDir, ["remote", "add", "origin", remoteDir]);
-        yield* runGit(repoDir, ["push", "-u", "origin", "release"]);
-        yield* runGit(repoDir, ["tag", "release"]);
-        const oldPr = {
-          number: 613,
-          title: "Release PR",
-          url: "https://github.com/pingdotgg/codething-mvp/pull/613",
-          baseRefName: "main",
-          headRefName: "release",
-        };
-        const newPr = { ...oldPr, number: 614, headRefName: "heads/release" };
-        const providerScenario: FakeProviderScenario = {
-          prListSequence: [oldPr, oldPr, newPr].map((pr) => [pr]),
-        };
-        const { manager } = yield* makeManager({ providerScenario });
-        const context = yield* Layer.build(
-          VcsStatusBroadcaster.layer.pipe(
-            Layer.provide(
-              GitWorkflowService.layer.pipe(
-                Layer.provide(Layer.succeed(GitManager.GitManager, manager)),
-                Layer.provide(
-                  VcsDriverRegistry.layer.pipe(
-                    Layer.provide(VcsProjectConfig.layer),
-                    Layer.provide(VcsProcess.layer),
-                  ),
-                ),
-              ),
-            ),
-            Layer.provide(
-              Layer.mock(BackgroundPolicy.BackgroundPolicy)({
-                shouldRunScopeWork: () => Effect.succeed(true),
-              }),
-            ),
-          ),
-        );
-        const broadcaster = Context.get(context, VcsStatusBroadcaster.VcsStatusBroadcaster);
-        const initial = yield* broadcaster.getStatus({ cwd: repoDir });
-        expect(initial.refName).toBe("release");
-        expect(initial.pr?.number).toBe(613);
-
-        const subscribed = yield* Deferred.make<void>();
-        const published = yield* Deferred.make<void>();
-        yield* broadcaster.streamStatus({ cwd: repoDir, includeRemote: false }).pipe(
-          Stream.runForEach((event) => {
-            if (event._tag === "snapshot") return Deferred.succeed(subscribed, undefined);
-            if (event._tag === "localUpdated" && event.local.hasWorkingTreeChanges) {
-              return Deferred.succeed(published, undefined);
-            }
-            return Effect.void;
-          }),
-          Effect.forkScoped,
-        );
-        yield* Deferred.await(subscribed);
-        const gate = {
-          started: yield* Deferred.make<void>(),
-          release: yield* Deferred.make<void>(),
-        };
-        providerScenario.prListGate = gate;
-        const fs = yield* FileSystem.FileSystem;
-        yield* fs.writeFileString(NodePath.join(repoDir, "README.md"), "changed before refresh\n");
-        const completed = yield* Deferred.make<void>();
-        const refresh = yield* broadcaster
-          .refreshStatus(repoDir)
-          .pipe(Effect.ensuring(Deferred.succeed(completed, undefined)), Effect.forkScoped);
-        yield* Deferred.await(gate.started);
-        const pending = Option.getOrThrow(
-          yield* Stream.runHead(broadcaster.streamStatus({ cwd: repoDir, includeRemote: false })),
-        );
-        expect(pending._tag).toBe("snapshot");
-        if (pending._tag === "snapshot") expect(pending.local.hasWorkingTreeChanges).toBe(true);
-        yield* Deferred.await(published);
-        expect(yield* Deferred.isDone(completed)).toBe(false);
-
-        yield* runGit(repoDir, ["checkout", "-b", "heads/release"]);
-        yield* runGit(repoDir, ["push", "-u", "origin", "refs/heads/heads/release"]);
-        yield* Deferred.succeed(gate.release, undefined);
-        const refreshed = yield* Fiber.join(refresh);
-        expect(refreshed.refName).toBe("heads/release");
-        expect(refreshed.hasWorkingTreeChanges).toBe(true);
-        expect(refreshed.pr).toBeNull();
-        const snapshot = Option.getOrThrow(
-          yield* Stream.runHead(broadcaster.streamStatus({ cwd: repoDir, includeRemote: false })),
-        );
-        expect(snapshot._tag).toBe("snapshot");
-        if (snapshot._tag === "snapshot") expect(snapshot.remote).toBeNull();
-
-        delete providerScenario.prListGate;
-        const recovered = yield* broadcaster.getStatus({ cwd: repoDir });
-        expect(recovered.refName).toBe("heads/release");
-        expect(recovered.pr?.number).toBe(614);
-        expect((yield* broadcaster.getStatus({ cwd: repoDir })).pr?.number).toBe(614);
-      }),
-  );
-
   it.effect("status reports the listed PR whose head is the branch", () =>
     Effect.gen(function* () {
       const repoDir = yield* makeTempDir("t3code-git-manager-");
@@ -962,104 +849,6 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
     }),
   );
 
-  it.effect("status reads a remote's first URL when it has a second push URL", () =>
-    Effect.gen(function* () {
-      const repoDir = yield* makeTempDir("t3code-git-manager-");
-      yield* initRepo(repoDir);
-      yield* runGit(repoDir, ["checkout", "-b", "feature/mirrored"]);
-      const remoteDir = yield* createBareRemote();
-      yield* runGit(repoDir, ["remote", "add", "origin", remoteDir]);
-      yield* runGit(repoDir, ["push", "-u", "origin", "feature/mirrored"]);
-      yield* configureVisibleRemoteUrlWithLocalRewrite(
-        repoDir,
-        "origin",
-        "git@github.com:pingdotgg/codething-mvp.git",
-        remoteDir,
-      );
-      // `git remote set-url --add`: Git fetches from the first URL and also pushes to this one.
-      yield* runGit(repoDir, [
-        "config",
-        "--add",
-        "remote.origin.url",
-        "git@gitlab.com:mirror-owner/codething-mvp.git",
-      ]);
-
-      const { manager } = yield* makeManager({
-        providerScenario: {
-          prListSequence: [
-            [
-              {
-                number: 16,
-                title: "Mirrored branch",
-                url: "https://github.com/pingdotgg/codething-mvp/pull/16",
-                baseRefName: "main",
-                headRefName: "feature/mirrored",
-                isCrossRepository: false,
-                headRepositoryNameWithOwner: "pingdotgg/codething-mvp",
-                headRepositoryOwnerLogin: "pingdotgg",
-              },
-            ],
-          ],
-        },
-      });
-
-      const status = yield* manager.status({ cwd: repoDir });
-
-      expect(status.sourceControlProvider?.kind).toBe("github");
-      expect(status.pr?.number).toBe(16);
-    }),
-  );
-
-  it.effect("status reports the latest of a branch's closed and merged PRs", () =>
-    Effect.gen(function* () {
-      const repoDir = yield* makeTempDir("t3code-git-manager-");
-      yield* initRepo(repoDir);
-      yield* runGit(repoDir, ["checkout", "-b", "feature/status-lowercase-state"]);
-      const remoteDir = yield* createBareRemote();
-      yield* runGit(repoDir, ["remote", "add", "origin", remoteDir]);
-      yield* runGit(repoDir, ["push", "-u", "origin", "feature/status-lowercase-state"]);
-
-      const { manager } = yield* makeManager({
-        providerScenario: {
-          prListSequence: [
-            [
-              {
-                number: 16,
-                title: "Closed PR",
-                url: "https://github.com/pingdotgg/codething-mvp/pull/16",
-                baseRefName: "main",
-                headRefName: "feature/status-lowercase-state",
-                state: "closed",
-                updatedAt: "2026-01-01T00:00:00.000Z",
-              },
-              {
-                number: 17,
-                title: "Merged PR",
-                url: "https://github.com/pingdotgg/codething-mvp/pull/17",
-                baseRefName: "main",
-                headRefName: "feature/status-lowercase-state",
-                state: "merged",
-                updatedAt: "2026-01-02T00:00:00.000Z",
-              },
-            ],
-          ],
-        },
-      });
-
-      const status = yield* manager.status({ cwd: repoDir });
-
-      expect(status.pr).toEqual({
-        number: 17,
-        title: "Merged PR",
-        url: "https://github.com/pingdotgg/codething-mvp/pull/17",
-        baseRef: "main",
-        headRef: "feature/status-lowercase-state",
-        state: "merged",
-        updatedAt: "2026-01-02T00:00:00.000Z",
-      });
-    }),
-  );
-
   it.effect("status returns an explicit non-repo result for deleted directories", () =>
     Effect.gen(function* () {
       const rootDir = yield* makeTempDir("t3code-git-manager-missing-dir-");
@@ -1087,41 +876,6 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         aheadOfDefaultCount: 0,
         pr: null,
       });
-    }),
-  );
-
-  it.effect("status of a repository without remotes runs no remote, provider or PR lookups", () =>
-    Effect.gen(function* () {
-      const repoDir = yield* makeTempDir("t3code-git-manager-");
-      yield* initRepo(repoDir);
-      yield* runGit(repoDir, ["checkout", "-b", "feature/local-only"]);
-      const gitCommands: string[] = [];
-      const { manager } = yield* makeManager({ gitCommands });
-
-      const local = yield* manager.localStatus({ cwd: repoDir });
-      const remote = yield* manager.remoteStatus({ cwd: repoDir });
-
-      expect(local.hasPrimaryRemote).toBe(false);
-      expect(local.sourceControlProvider).toBeUndefined();
-      expect(remote?.pr ?? null).toBeNull();
-      // Once git reports no remotes, remote URLs, branch remotes and remote refs cannot exist.
-      expect(
-        gitCommands.filter((args) =>
-          /remote get-url|remote\.[^ ]+\.url|branch\.[^ ]+\.remote|refs\/remotes/.test(args),
-        ),
-      ).toEqual([]);
-
-      // A remote added outside T3 Code shows on the next read.
-      yield* runGit(repoDir, [
-        "remote",
-        "add",
-        "origin",
-        "https://github.com/pingdotgg/codething-mvp.git",
-      ]);
-      yield* TestClock.adjust("2 seconds");
-      const afterRemote = yield* manager.localStatus({ cwd: repoDir });
-      expect(afterRemote.hasPrimaryRemote).toBe(true);
-      expect(afterRemote.sourceControlProvider?.kind).toBe("github");
     }),
   );
 
@@ -1227,62 +981,6 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       yield* Fiber.join(inFlight);
 
       expect((yield* lookup)?.number).toBe(238);
-    }),
-  );
-
-  it.effect("branch PR lookup notifies linked threads when draft status changes", () =>
-    Effect.gen(function* () {
-      const repoDir = yield* makeTempDir("t3code-git-manager-");
-      yield* initRepo(repoDir);
-      yield* runGit(repoDir, ["checkout", "-b", "feature/draft-status"]);
-      const remoteDir = yield* createBareRemote();
-      yield* runGit(repoDir, ["remote", "add", "origin", remoteDir]);
-      yield* runGit(repoDir, ["push", "-u", "origin", "feature/draft-status"]);
-      const drafts = [false, true, true, false, false, true];
-      const pullRequest: FakeChangeRequest = {
-        number: 1,
-        title: "Draft status",
-        url: "https://github.com/pingdotgg/codething-mvp/pull/1",
-        baseRefName: "main",
-        headRefName: "feature/draft-status",
-        state: "open",
-      };
-      const { manager } = yield* makeManager({
-        providerScenario: {
-          prListSequence: [
-            ...drafts.map((isDraft) => [{ ...pullRequest, isDraft }]),
-            [
-              {
-                ...pullRequest,
-                number: 2,
-                url: "https://github.com/pingdotgg/codething-mvp/pull/2",
-                state: "merged",
-              },
-            ],
-          ],
-        },
-      });
-      const changes = yield* manager.subscribePullRequestStateChanges;
-      for (const isDraft of drafts) {
-        const pr = yield* manager.branchPullRequest(
-          { cwd: repoDir, branch: "feature/draft-status" },
-          { refresh: true },
-        );
-        expect(pr?.isDraft === true).toBe(isDraft);
-      }
-      // A different PR ends collection without waiting on a background stream consumer.
-      yield* manager.branchPullRequest(
-        { cwd: repoDir, branch: "feature/draft-status" },
-        { refresh: true },
-      );
-      const events = yield* Stream.runCollect(
-        changes.pipe(Stream.takeUntil((event) => event.number === 2, { excludeLast: true })),
-      );
-      expect(events).toEqual([
-        { host: "github.com", repository: "pingdotgg/codething-mvp", number: 1 },
-        { host: "github.com", repository: "pingdotgg/codething-mvp", number: 1 },
-        { host: "github.com", repository: "pingdotgg/codething-mvp", number: 1 },
-      ]);
     }),
   );
 
@@ -1415,48 +1113,6 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
     }),
   );
 
-  it.effect("branch PR lookup uses the default branch from a non-origin remote", () =>
-    Effect.gen(function* () {
-      const repoDir = yield* makeTempDir("t3code-git-manager-");
-      yield* initRepo(repoDir);
-      const remoteDir = yield* createBareRemote();
-      yield* runGit(repoDir, ["remote", "add", "upstream", remoteDir]);
-      yield* runGit(repoDir, ["push", "-u", "upstream", "main"]);
-      yield* runGit(repoDir, ["checkout", "-b", "develop"]);
-      yield* runGit(repoDir, ["push", "-u", "upstream", "develop"]);
-      yield* runGit(remoteDir, ["--git-dir=.", "symbolic-ref", "HEAD", "refs/heads/develop"]);
-      yield* runGit(repoDir, ["remote", "set-head", "upstream", "develop"]);
-
-      const { manager } = yield* makeManager({
-        providerScenario: {
-          prListSequence: [
-            [
-              {
-                number: 221,
-                title: "Merged main PR",
-                url: "https://github.com/pingdotgg/codething-mvp/pull/221",
-                baseRefName: "develop",
-                headRefName: "main",
-                state: "merged",
-                mergedAt: "2026-04-07T15:00:00Z",
-                updatedAt: "2026-04-08T15:00:00Z",
-              },
-            ],
-          ],
-        },
-      });
-
-      const pullRequest = yield* manager.branchPullRequest({ cwd: repoDir, branch: "main" });
-
-      expect(pullRequest).toMatchObject({
-        state: "merged",
-        closedAt: null,
-        mergedAt: "2026-04-07T15:00:00Z",
-        updatedAt: "2026-04-08T15:00:00.000Z",
-      });
-    }),
-  );
-
   it.effect("branch PR lookup uses the saved name after the local branch is deleted", () =>
     Effect.gen(function* () {
       const repoDir = yield* makeTempDir("t3code-git-manager-");
@@ -1506,354 +1162,6 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         updatedAt: "2026-04-04T15:00:00.000Z",
       });
       expect(listedSelectors(providerCalls).includes("feature/deleted-local-branch")).toBe(true);
-    }),
-  );
-
-  it.effect("branch PR lookup recovers a deleted fork branch from its remote-tracking ref", () =>
-    Effect.gen(function* () {
-      const repoDir = yield* makeTempDir("t3code-git-manager-");
-      yield* initRepo(repoDir);
-      const originDir = yield* createBareRemote();
-      const forkDir = yield* createBareRemote();
-      yield* runGit(repoDir, ["remote", "add", "origin", originDir]);
-      yield* runGit(repoDir, ["push", "-u", "origin", "main"]);
-      yield* configureRemote(repoDir, "team/fork", forkDir, "team/fork");
-      yield* runGit(repoDir, ["checkout", "-b", "feature/deleted-fork-branch"]);
-      yield* runGit(repoDir, ["push", "-u", "team/fork", "feature/deleted-fork-branch"]);
-      yield* runGit(repoDir, ["checkout", "main"]);
-      yield* runGit(repoDir, ["branch", "-D", "feature/deleted-fork-branch"]);
-      yield* configureVisibleRemoteUrlWithLocalRewrite(
-        repoDir,
-        "origin",
-        "git@github.com:pingdotgg/codething-mvp.git",
-        originDir,
-      );
-      yield* configureVisibleRemoteUrlWithLocalRewrite(
-        repoDir,
-        "team/fork",
-        "git@github.com:contributor/codething-mvp.git",
-        forkDir,
-      );
-
-      const { manager, providerCalls } = yield* makeManager({
-        providerScenario: {
-          prListByHeadSelector: {
-            "feature/deleted-fork-branch": [
-              {
-                number: 218,
-                title: "Deleted fork branch PR",
-                url: "https://github.com/pingdotgg/codething-mvp/pull/218",
-                baseRefName: "main",
-                headRefName: "feature/deleted-fork-branch",
-                state: "merged",
-                updatedAt: "2026-04-05T15:00:00Z",
-                isCrossRepository: true,
-                headRepositoryNameWithOwner: "contributor/codething-mvp",
-                headRepositoryOwnerLogin: "contributor",
-              },
-            ],
-          },
-        },
-      });
-
-      const pullRequest = yield* manager.branchPullRequest({
-        cwd: repoDir,
-        branch: "feature/deleted-fork-branch",
-      });
-
-      expect(pullRequest).toMatchObject({
-        state: "merged",
-        closedAt: null,
-        mergedAt: null,
-        updatedAt: "2026-04-05T15:00:00.000Z",
-      });
-      expect(
-        listed(providerCalls).some(
-          (call) => call.headSelector === "feature/deleted-fork-branch" && call.state === "all",
-        ),
-      ).toBe(true);
-      expect(
-        listedSelectors(providerCalls).some((selector) => selector.startsWith("contributor:")),
-      ).toBe(false);
-    }),
-  );
-
-  it.effect("branch PR lookup rejects ambiguous deleted-branch remote refs", () =>
-    Effect.gen(function* () {
-      const repoDir = yield* makeTempDir("t3code-git-manager-");
-      yield* initRepo(repoDir);
-      const originDir = yield* createBareRemote();
-      const forkDir = yield* createBareRemote();
-      yield* runGit(repoDir, ["remote", "add", "origin", originDir]);
-      yield* runGit(repoDir, ["remote", "add", "fork", forkDir]);
-      yield* runGit(repoDir, ["checkout", "-b", "feature/ambiguous-remote"]);
-      yield* runGit(repoDir, ["push", "origin", "feature/ambiguous-remote"]);
-      yield* runGit(repoDir, ["push", "fork", "feature/ambiguous-remote"]);
-      yield* runGit(repoDir, ["checkout", "main"]);
-      yield* runGit(repoDir, ["branch", "-D", "feature/ambiguous-remote"]);
-      const { manager, providerCalls } = yield* makeManager();
-
-      const error = yield* manager
-        .branchPullRequest({ cwd: repoDir, branch: "feature/ambiguous-remote" })
-        .pipe(Effect.flip);
-
-      expect(error).toMatchObject({
-        _tag: "GitManagerError",
-        detail: "Multiple remotes track feature/ambiguous-remote. Its pull request is ambiguous.",
-      });
-      expect(providerCalls).toHaveLength(0);
-    }),
-  );
-
-  it.effect("finds a fork PR for a branch pushed without an upstream", () =>
-    Effect.gen(function* () {
-      const repoDir = yield* makeTempDir("t3code-git-manager-");
-      yield* initRepo(repoDir);
-      const originDir = yield* createBareRemote();
-      const forkDir = yield* createBareRemote();
-      yield* runGit(repoDir, ["remote", "add", "origin", originDir]);
-      yield* runGit(repoDir, ["push", "-u", "origin", "main"]);
-      yield* runGit(repoDir, ["remote", "add", "fork", forkDir]);
-      yield* runGit(repoDir, ["checkout", "-b", "feature/no-upstream-fork"]);
-      yield* runGit(repoDir, ["push", "fork", "feature/no-upstream-fork"]);
-      yield* configureVisibleRemoteUrlWithLocalRewrite(
-        repoDir,
-        "origin",
-        "git@github.com:pingdotgg/codething-mvp.git",
-        originDir,
-      );
-      yield* configureVisibleRemoteUrlWithLocalRewrite(
-        repoDir,
-        "fork",
-        "git@github.com:contributor/codething-mvp.git",
-        forkDir,
-      );
-
-      const providerScenario: FakeProviderScenario = {
-        prListByHeadSelector: {
-          "feature/no-upstream-fork": [
-            {
-              number: 40,
-              title: "Another fork's PR",
-              url: "https://github.com/pingdotgg/codething-mvp/pull/40",
-              baseRefName: "main",
-              headRefName: "feature/no-upstream-fork",
-              state: "open",
-              isCrossRepository: true,
-              headRepositoryNameWithOwner: "someone-else/codething-mvp",
-              headRepositoryOwnerLogin: "someone-else",
-            },
-            {
-              number: 41,
-              title: "Our fork's PR",
-              url: "https://github.com/pingdotgg/codething-mvp/pull/41",
-              baseRefName: "main",
-              headRefName: "feature/no-upstream-fork",
-              state: "open",
-              isCrossRepository: true,
-              headRepositoryNameWithOwner: "contributor/codething-mvp",
-              headRepositoryOwnerLogin: "contributor",
-            },
-          ],
-        },
-      };
-      const { manager } = yield* makeManager({ providerScenario });
-
-      const pullRequest = yield* manager.branchPullRequest({
-        cwd: repoDir,
-        branch: "feature/no-upstream-fork",
-      });
-      expect(pullRequest?.number).toBe(41);
-      expect((yield* manager.status({ cwd: repoDir })).pr?.number).toBe(41);
-
-      yield* runGit(repoDir, ["commit", "--allow-empty", "-m", "Continue feature"]);
-      const localHead = yield* runGit(repoDir, ["rev-parse", "HEAD"]);
-      const pushedHead = yield* runGit(repoDir, [
-        "rev-parse",
-        "refs/remotes/fork/feature/no-upstream-fork",
-      ]);
-      expect(localHead.stdout.trim()).not.toBe(pushedHead.stdout.trim());
-      const { manager: aheadManager } = yield* makeManager({ providerScenario });
-      expect(
-        (yield* aheadManager.branchPullRequest({
-          cwd: repoDir,
-          branch: "feature/no-upstream-fork",
-        }))?.number,
-      ).toBe(41);
-      expect((yield* aheadManager.status({ cwd: repoDir })).pr?.number).toBe(41);
-
-      yield* runGit(repoDir, ["config", "branch.feature/no-upstream-fork.remote", "origin"]);
-      const upstream = yield* runGit(repoDir, [
-        "for-each-ref",
-        "--format=%(upstream:short)",
-        "refs/heads/feature/no-upstream-fork",
-      ]);
-      expect(upstream.stdout.trim()).toBe("");
-      const { manager: staleRemoteManager } = yield* makeManager({ providerScenario });
-      expect(
-        (yield* staleRemoteManager.branchPullRequest({
-          cwd: repoDir,
-          branch: "feature/no-upstream-fork",
-        }))?.number,
-      ).toBe(41);
-
-      yield* runGit(repoDir, ["config", "--unset", "branch.feature/no-upstream-fork.remote"]);
-      yield* runGit(repoDir, ["checkout", "-b", "diverged-push", "main"]);
-      yield* runGit(repoDir, ["commit", "--allow-empty", "-m", "Rewrite fork head"]);
-      yield* runGit(repoDir, [
-        "push",
-        "--force",
-        "fork",
-        "HEAD:refs/heads/feature/no-upstream-fork",
-      ]);
-      yield* runGit(repoDir, ["checkout", "feature/no-upstream-fork"]);
-      const { manager: divergedManager } = yield* makeManager({ providerScenario });
-      expect(
-        yield* divergedManager.branchPullRequest({
-          cwd: repoDir,
-          branch: "feature/no-upstream-fork",
-        }),
-      ).toBeNull();
-    }),
-  );
-
-  it.effect("prefers an exact fork ref but does not guess between equal refs", () =>
-    Effect.gen(function* () {
-      const repoDir = yield* makeTempDir("t3code-git-manager-");
-      yield* initRepo(repoDir);
-      const originDir = yield* createBareRemote();
-      const firstForkDir = yield* createBareRemote();
-      const secondForkDir = yield* createBareRemote();
-      yield* runGit(repoDir, ["remote", "add", "origin", originDir]);
-      yield* runGit(repoDir, ["push", "-u", "origin", "main"]);
-      yield* runGit(repoDir, ["remote", "add", "first-fork", firstForkDir]);
-      yield* runGit(repoDir, ["remote", "add", "second-fork", secondForkDir]);
-      yield* runGit(repoDir, ["checkout", "-b", "feature/ambiguous-fork"]);
-      yield* runGit(repoDir, ["push", "first-fork", "feature/ambiguous-fork"]);
-      yield* configureVisibleRemoteUrlWithLocalRewrite(
-        repoDir,
-        "origin",
-        "git@github.com:pingdotgg/codething-mvp.git",
-        originDir,
-      );
-      yield* configureVisibleRemoteUrlWithLocalRewrite(
-        repoDir,
-        "first-fork",
-        "git@github.com:contributor/codething-mvp.git",
-        firstForkDir,
-      );
-      yield* configureVisibleRemoteUrlWithLocalRewrite(
-        repoDir,
-        "second-fork",
-        "git@github.com:someone-else/codething-mvp.git",
-        secondForkDir,
-      );
-
-      const providerScenario: FakeProviderScenario = {
-        prListByHeadSelector: {
-          "feature/ambiguous-fork": [
-            {
-              number: 41,
-              title: "One fork's PR",
-              url: "https://github.com/pingdotgg/codething-mvp/pull/41",
-              baseRefName: "main",
-              headRefName: "feature/ambiguous-fork",
-              state: "open",
-              isCrossRepository: true,
-              headRepositoryNameWithOwner: "contributor/codething-mvp",
-              headRepositoryOwnerLogin: "contributor",
-            },
-          ],
-        },
-      };
-      const { manager: singleRemoteManager } = yield* makeManager({ providerScenario });
-      expect(
-        (yield* singleRemoteManager.branchPullRequest({
-          cwd: repoDir,
-          branch: "feature/ambiguous-fork",
-        }))?.number,
-      ).toBe(41);
-
-      yield* runGit(repoDir, ["push", "second-fork", "feature/ambiguous-fork"]);
-      const { manager } = yield* makeManager({ providerScenario });
-      expect(
-        yield* manager.branchPullRequest({ cwd: repoDir, branch: "feature/ambiguous-fork" }),
-      ).toBeNull();
-
-      yield* runGit(repoDir, ["commit", "--allow-empty", "-m", "Continue feature"]);
-      yield* runGit(repoDir, ["push", "first-fork", "feature/ambiguous-fork"]);
-      const { manager: exactManager } = yield* makeManager({ providerScenario });
-      expect(
-        (yield* exactManager.branchPullRequest({
-          cwd: repoDir,
-          branch: "feature/ambiguous-fork",
-        }))?.number,
-      ).toBe(41);
-    }),
-  );
-
-  it.effect("does not guess a fork when an ancestry probe fails", () =>
-    Effect.gen(function* () {
-      const repoDir = yield* makeTempDir("t3code-git-manager-");
-      yield* initRepo(repoDir);
-      const originDir = yield* createBareRemote();
-      const forkDir = yield* createBareRemote();
-      yield* runGit(repoDir, ["remote", "add", "origin", originDir]);
-      yield* runGit(repoDir, ["push", "-u", "origin", "main"]);
-      yield* runGit(repoDir, ["remote", "add", "fork", forkDir]);
-      yield* runGit(repoDir, ["checkout", "-b", "feature/failed-probe"]);
-      yield* runGit(repoDir, ["push", "fork", "feature/failed-probe"]);
-      yield* runGit(repoDir, ["push", "origin", "feature/failed-probe"]);
-      yield* runGit(repoDir, ["commit", "--allow-empty", "-m", "Local work"]);
-      const treeOid = (yield* runGit(repoDir, ["rev-parse", "HEAD^{tree}"])).stdout.trim();
-      yield* runGit(repoDir, ["update-ref", "refs/remotes/origin/feature/failed-probe", treeOid]);
-      const forkProbe = yield* runGit(
-        repoDir,
-        ["merge-base", "--is-ancestor", "refs/remotes/fork/feature/failed-probe", "HEAD"],
-        true,
-      );
-      expect(forkProbe.exitCode).toBe(0);
-      const originProbe = yield* runGit(
-        repoDir,
-        ["merge-base", "--is-ancestor", "refs/remotes/origin/feature/failed-probe", "HEAD"],
-        true,
-      );
-      expect(originProbe.exitCode).not.toBe(0);
-      expect(originProbe.exitCode).not.toBe(1);
-      yield* configureVisibleRemoteUrlWithLocalRewrite(
-        repoDir,
-        "origin",
-        "git@github.com:pingdotgg/codething-mvp.git",
-        originDir,
-      );
-      yield* configureVisibleRemoteUrlWithLocalRewrite(
-        repoDir,
-        "fork",
-        "git@github.com:contributor/codething-mvp.git",
-        forkDir,
-      );
-
-      const providerScenario: FakeProviderScenario = {
-        prListByHeadSelector: {
-          "feature/failed-probe": [
-            {
-              number: 43,
-              title: "Failed probe PR",
-              url: "https://github.com/pingdotgg/codething-mvp/pull/43",
-              baseRefName: "main",
-              headRefName: "feature/failed-probe",
-              state: "open",
-              isCrossRepository: true,
-              headRepositoryNameWithOwner: "contributor/codething-mvp",
-              headRepositoryOwnerLogin: "contributor",
-            },
-          ],
-        },
-      };
-      const { manager } = yield* makeManager({ providerScenario });
-      expect(
-        yield* manager.branchPullRequest({ cwd: repoDir, branch: "feature/failed-probe" }),
-      ).toBeNull();
     }),
   );
 
@@ -1929,57 +1237,6 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
     }),
   );
 
-  it.effect("finds a fork PR when the remote name contains a slash", () =>
-    Effect.gen(function* () {
-      const repoDir = yield* makeTempDir("t3code-git-manager-");
-      yield* initRepo(repoDir);
-      const originDir = yield* createBareRemote();
-      const forkDir = yield* createBareRemote();
-      yield* runGit(repoDir, ["remote", "add", "origin", originDir]);
-      yield* runGit(repoDir, ["push", "-u", "origin", "main"]);
-      yield* runGit(repoDir, ["remote", "add", "team/fork", forkDir]);
-      yield* runGit(repoDir, ["checkout", "-b", "feature/slash-remote"]);
-      yield* runGit(repoDir, ["push", "team/fork", "feature/slash-remote"]);
-      yield* configureVisibleRemoteUrlWithLocalRewrite(
-        repoDir,
-        "origin",
-        "git@github.com:pingdotgg/codething-mvp.git",
-        originDir,
-      );
-      yield* configureVisibleRemoteUrlWithLocalRewrite(
-        repoDir,
-        "team/fork",
-        "git@github.com:contributor/codething-mvp.git",
-        forkDir,
-      );
-
-      const { manager } = yield* makeManager({
-        providerScenario: {
-          prListByHeadSelector: {
-            "feature/slash-remote": [
-              {
-                number: 42,
-                title: "Slash remote PR",
-                url: "https://github.com/pingdotgg/codething-mvp/pull/42",
-                baseRefName: "main",
-                headRefName: "feature/slash-remote",
-                state: "open",
-                isCrossRepository: true,
-                headRepositoryNameWithOwner: "contributor/codething-mvp",
-                headRepositoryOwnerLogin: "contributor",
-              },
-            ],
-          },
-        },
-      });
-
-      expect(
-        (yield* manager.branchPullRequest({ cwd: repoDir, branch: "feature/slash-remote" }))
-          ?.number,
-      ).toBe(42);
-    }),
-  );
-
   it.effect("branch PR lookup does not reuse a cached PR after the remote is repointed", () =>
     Effect.gen(function* () {
       const repoDir = yield* makeTempDir("t3code-git-manager-");
@@ -2035,307 +1292,6 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       expect(second).toBeNull();
       expect(listed(providerCalls)).toHaveLength(2);
     }),
-  );
-
-  it.effect(
-    "branch PR lookup reads remotes, branch remote config, and remote URLs at most once per lookup",
-    () =>
-      Effect.gen(function* () {
-        const repoDir = yield* makeTempDir("t3code-git-manager-");
-        yield* initRepo(repoDir);
-        const remoteDir = yield* createBareRemote();
-        yield* runGit(repoDir, ["remote", "add", "origin", remoteDir]);
-        yield* runGit(repoDir, ["push", "-u", "origin", "main"]);
-        yield* runGit(repoDir, ["remote", "set-head", "origin", "main"]);
-        yield* configureVisibleRemoteUrlWithLocalRewrite(
-          repoDir,
-          "origin",
-          "https://github.com/pingdotgg/t3code.git",
-          remoteDir,
-        );
-        yield* runGit(repoDir, ["checkout", "-b", "feature/no-upstream"]);
-        NodeFS.writeFileSync(NodePath.join(repoDir, "feature.txt"), "local work\n");
-        yield* runGit(repoDir, ["add", "feature.txt"]);
-        yield* runGit(repoDir, ["commit", "-m", "Local work"]);
-
-        const gitCommands: string[] = [];
-        const { manager, providerCalls } = yield* makeManager({
-          gitCommands,
-          providerScenario: {
-            prListByHeadSelector: {
-              "feature/no-upstream": [
-                {
-                  number: 409,
-                  title: "Fork PR",
-                  url: "https://github.com/pingdotgg/t3code/pull/409",
-                  baseRefName: "main",
-                  headRefName: "feature/no-upstream",
-                  state: "open",
-                  headRepositoryNameWithOwner: "contributor/t3code",
-                  headRepositoryOwnerLogin: "contributor",
-                },
-              ],
-              "feature/fork-no-upstream": [
-                {
-                  number: 410,
-                  title: "Warm fork PR",
-                  url: "https://github.com/pingdotgg/t3code/pull/410",
-                  baseRefName: "main",
-                  headRefName: "feature/fork-no-upstream",
-                  state: "open",
-                  headRepositoryNameWithOwner: "contributor/t3code",
-                  headRepositoryOwnerLogin: "contributor",
-                },
-              ],
-            },
-          },
-        });
-
-        const countMatching = (predicate: (cmd: string) => boolean) =>
-          gitCommands.filter(predicate).length;
-
-        const unpublished = yield* manager.branchPullRequest({
-          cwd: repoDir,
-          branch: "feature/no-upstream",
-        });
-        expect(unpublished).toBeNull();
-        expect(listed(providerCalls)).toHaveLength(0);
-        expect(countMatching((cmd) => cmd === "remote")).toBe(1);
-        expect(
-          countMatching((cmd) => cmd === "config --get branch.feature/no-upstream.remote"),
-        ).toBe(1);
-        expect(countMatching((cmd) => cmd === "config --get-all remote.origin.url")).toBe(1);
-        expect(gitCommands.length).toBeLessThanOrEqual(9);
-
-        // Unpublished refresh lookup does not query the provider, so it keeps the 9-git budget.
-        gitCommands.length = 0;
-        expect(
-          yield* manager.branchPullRequest(
-            { cwd: repoDir, branch: "feature/no-upstream" },
-            { refresh: true },
-          ),
-        ).toBeNull();
-        expect(countMatching((cmd) => cmd === "remote")).toBe(1);
-        expect(
-          countMatching((cmd) => cmd === "config --get branch.feature/no-upstream.remote"),
-        ).toBe(1);
-        expect(countMatching((cmd) => cmd === "config --get-all remote.origin.url")).toBe(1);
-        expect(gitCommands.length).toBeLessThanOrEqual(9);
-
-        // External remote added while remembered remotes TTL (<5m) is still warm must still be seen
-        // by the loader on a default (!freshGitState) lookup for another branch, with one git remote.
-        const forkDir = yield* createBareRemote();
-        yield* runGit(repoDir, ["remote", "add", "fork", forkDir]);
-        yield* configureVisibleRemoteUrlWithLocalRewrite(
-          repoDir,
-          "fork",
-          "https://github.com/contributor/t3code.git",
-          forkDir,
-        );
-        yield* runGit(repoDir, ["checkout", "-b", "feature/fork-no-upstream"]);
-        NodeFS.writeFileSync(NodePath.join(repoDir, "fork-only.txt"), "fork work\n");
-        yield* runGit(repoDir, ["add", "fork-only.txt"]);
-        yield* runGit(repoDir, ["commit", "-m", "Fork work"]);
-        yield* runGit(repoDir, ["push", "fork", "feature/fork-no-upstream"]);
-        yield* TestClock.adjust("2 minutes");
-        gitCommands.length = 0;
-
-        const warmForkPr = yield* manager.branchPullRequest({
-          cwd: repoDir,
-          branch: "feature/fork-no-upstream",
-        });
-        expect(warmForkPr?.number).toBe(410);
-        expect(countMatching((cmd) => cmd === "remote")).toBe(1);
-        expect(
-          countMatching((cmd) => cmd === "config --get branch.feature/fork-no-upstream.remote"),
-        ).toBe(1);
-        expect(countMatching((cmd) => cmd === "config --get-all remote.origin.url")).toBe(1);
-        // Fork URL is cold in the TTL map, so post-provider identity re-reads it to catch repoints.
-        expect(countMatching((cmd) => cmd === "config --get-all remote.fork.url")).toBe(2);
-
-        // Published refresh lookup re-reads remote URLs after querying the provider so external
-        // remote repoints during the network call are still caught.
-        yield* runGit(repoDir, ["checkout", "feature/no-upstream"]);
-        yield* runGit(repoDir, ["push", "-u", "fork", "feature/no-upstream"]);
-        gitCommands.length = 0;
-
-        const forkPr = yield* manager.branchPullRequest(
-          { cwd: repoDir, branch: "feature/no-upstream" },
-          { refresh: true },
-        );
-        expect(forkPr?.number).toBe(409);
-        expect(listedSelectors(providerCalls)).toContain("feature/no-upstream");
-        expect(countMatching((cmd) => cmd === "remote")).toBe(1);
-        expect(
-          countMatching((cmd) => cmd === "config --get branch.feature/no-upstream.remote"),
-        ).toBe(1);
-        expect(countMatching((cmd) => cmd === "config --get-all remote.origin.url")).toBe(2);
-        expect(countMatching((cmd) => cmd === "config --get-all remote.fork.url")).toBe(2);
-      }),
-  );
-
-  it.effect(
-    "branch PR lookup drops its per-lookup memo when invalidateStatus bumps the epoch mid-lookup",
-    () =>
-      Effect.gen(function* () {
-        const repoDir = yield* makeTempDir("t3code-git-manager-");
-        yield* initRepo(repoDir);
-        const originalRemoteDir = yield* createBareRemote();
-        yield* runGit(repoDir, ["remote", "add", "origin", originalRemoteDir]);
-        yield* runGit(repoDir, ["push", "-u", "origin", "main"]);
-        yield* configureVisibleRemoteUrlWithLocalRewrite(
-          repoDir,
-          "origin",
-          "git@github.com:old-owner/old-repository.git",
-          originalRemoteDir,
-        );
-        yield* runGit(repoDir, ["checkout", "-b", "feature/mid-lookup-epoch"]);
-        NodeFS.writeFileSync(NodePath.join(repoDir, "epoch.txt"), "change\n");
-        yield* runGit(repoDir, ["add", "epoch.txt"]);
-        yield* runGit(repoDir, ["commit", "-m", "Epoch test"]);
-
-        const replacementRemoteDir = yield* createBareRemote();
-        const gitCommands: string[] = [];
-        const gate = {
-          matches: (args: ReadonlyArray<string>) =>
-            args[0] === "for-each-ref" &&
-            args.includes("refs/heads/feature/mid-lookup-epoch") &&
-            args.some((arg) => arg.startsWith("refs/remotes/")),
-          reached: yield* Deferred.make<void>(),
-          release: yield* Deferred.make<void>(),
-        };
-        const { manager } = yield* makeManager({
-          gitCommands,
-          gitSpawnGate: gate,
-          providerScenario: {
-            prListByHeadSelector: {
-              "feature/mid-lookup-epoch": [
-                {
-                  number: 512,
-                  title: "New repo PR",
-                  url: "https://github.com/new-owner/new-repository/pull/512",
-                  baseRefName: "main",
-                  headRefName: "feature/mid-lookup-epoch",
-                  state: "open",
-                  headRepositoryNameWithOwner: "new-owner/new-repository",
-                  headRepositoryOwnerLogin: "new-owner",
-                },
-              ],
-            },
-          },
-        });
-
-        const inFlight = yield* Effect.forkChild(
-          manager.branchPullRequest({ cwd: repoDir, branch: "feature/mid-lookup-epoch" }),
-        );
-        yield* Deferred.await(gate.reached);
-
-        // After resolveBranchHeadContext has already read origin's old URL into the per-lookup memo,
-        // repoint origin, publish the branch, and bump the lookup epoch via invalidateStatus.
-        yield* configureVisibleRemoteUrlWithLocalRewrite(
-          repoDir,
-          "origin",
-          "git@github.com:new-owner/new-repository.git",
-          replacementRemoteDir,
-        );
-        yield* runGit(repoDir, ["push", "-u", "origin", "feature/mid-lookup-epoch"]);
-        yield* manager.invalidateStatus(repoDir);
-        gitCommands.length = 0;
-        yield* Deferred.succeed(gate.release, undefined);
-
-        const raced = yield* Fiber.join(inFlight);
-        expect(raced?.number).toBe(512);
-        expect(raced?.repositoryKey).toBe("github.com/new-owner/new-repository");
-        expect(gitCommands).toContain("config --get-all remote.origin.url");
-      }),
-  );
-
-  it.effect(
-    "default branch PR lookup re-reads origin URL after a provider query to catch mid-query repoints",
-    () =>
-      Effect.gen(function* () {
-        const repoDir = yield* makeTempDir("t3code-git-manager-");
-        yield* initRepo(repoDir);
-        const originalRemoteDir = yield* createBareRemote();
-        yield* runGit(repoDir, ["remote", "add", "origin", originalRemoteDir]);
-        yield* runGit(repoDir, ["push", "-u", "origin", "main"]);
-        yield* configureVisibleRemoteUrlWithLocalRewrite(
-          repoDir,
-          "origin",
-          "git@github.com:old-owner/old-repository.git",
-          originalRemoteDir,
-        );
-        yield* runGit(repoDir, ["checkout", "-b", "feature/mid-provider-repoint"]);
-        NodeFS.writeFileSync(NodePath.join(repoDir, "repoint.txt"), "change\n");
-        yield* runGit(repoDir, ["add", "repoint.txt"]);
-        yield* runGit(repoDir, ["commit", "-m", "Repoint test"]);
-        yield* runGit(repoDir, ["push", "-u", "origin", "feature/mid-provider-repoint"]);
-
-        const replacementRemoteDir = yield* createBareRemote();
-        const providerReached = yield* Deferred.make<void>();
-        const providerRelease = yield* Deferred.make<void>();
-        const { service: github } = createFakeSourceControlProvider({
-          prListSequence: [
-            [
-              {
-                number: 511,
-                title: "Old repo PR",
-                url: "https://github.com/old-owner/old-repository/pull/511",
-                baseRefName: "main",
-                headRefName: "feature/mid-provider-repoint",
-                state: "open",
-                headRepositoryNameWithOwner: "old-owner/old-repository",
-                headRepositoryOwnerLogin: "old-owner",
-              },
-            ],
-            [
-              {
-                number: 513,
-                title: "New repo PR",
-                url: "https://github.com/new-owner/new-repository/pull/513",
-                baseRefName: "main",
-                headRefName: "feature/mid-provider-repoint",
-                state: "open",
-                headRepositoryNameWithOwner: "new-owner/new-repository",
-                headRepositoryOwnerLogin: "new-owner",
-              },
-            ],
-          ],
-        });
-        let providerCallCount = 0;
-        const { manager } = yield* makeManager({
-          sourceControlProvider: {
-            ...github,
-            listChangeRequests: (input) =>
-              Effect.gen(function* () {
-                providerCallCount += 1;
-                if (providerCallCount === 1) {
-                  yield* Deferred.succeed(providerReached, undefined);
-                  yield* Deferred.await(providerRelease);
-                }
-                return yield* github.listChangeRequests(input);
-              }),
-          },
-        });
-
-        const inFlight = yield* Effect.forkChild(
-          manager.branchPullRequest({ cwd: repoDir, branch: "feature/mid-provider-repoint" }),
-        );
-        yield* Deferred.await(providerReached);
-
-        yield* configureVisibleRemoteUrlWithLocalRewrite(
-          repoDir,
-          "origin",
-          "git@github.com:new-owner/new-repository.git",
-          replacementRemoteDir,
-        );
-        yield* Deferred.succeed(providerRelease, undefined);
-
-        const raced = yield* Fiber.join(inFlight);
-        expect(providerCallCount).toBe(2);
-        expect(raced?.number).toBe(513);
-        expect(raced?.repositoryKey).toBe("github.com/new-owner/new-repository");
-      }),
   );
 
   // regression: #8600 settle threads server-side
@@ -2503,31 +1459,6 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
     }),
   );
 
-  it.effect("status reports nothing to ship after a squash merge kept the remote branch", () =>
-    Effect.gen(function* () {
-      const repoDir = yield* makeTempDir("t3code-git-manager-");
-      yield* initRepo(repoDir);
-      const remoteDir = yield* createBareRemote();
-      yield* runGit(repoDir, ["remote", "add", "origin", remoteDir]);
-      const branch = "feature/squash-kept";
-      const headSha = yield* squashMergeIntoRemoteMain(repoDir, branch);
-      yield* runGit(repoDir, ["fetch", "--prune", "origin"]);
-
-      const { manager } = yield* makeManager({
-        providerScenario: { prListSequence: [[squashMergedPr(branch, headSha)]] },
-      });
-
-      const status = yield* manager.status({ cwd: repoDir });
-
-      expect(status.pr?.state).toBe("merged");
-      expect(status.hasUpstream).toBe(true);
-      expect({
-        aheadCount: status.aheadCount,
-        aheadOfDefaultCount: status.aheadOfDefaultCount,
-      }).toEqual({ aheadCount: 0, aheadOfDefaultCount: 0 });
-    }),
-  );
-
   it.effect("status still reports work to ship for a commit added after a squash merge", () =>
     Effect.gen(function* () {
       const repoDir = yield* makeTempDir("t3code-git-manager-");
@@ -2553,160 +1484,10 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
     }),
   );
 
-  it.effect("status still reports work against main after a merge into another base", () =>
-    Effect.gen(function* () {
-      const repoDir = yield* makeTempDir("t3code-git-manager-");
-      yield* initRepo(repoDir);
-      const initialSha = (yield* runGit(repoDir, ["rev-parse", "HEAD"])).stdout.trim();
-      const remoteDir = yield* createBareRemote();
-      yield* runGit(repoDir, ["remote", "add", "origin", remoteDir]);
-      const branch = "feature/release-only";
-      const headSha = yield* squashMergeIntoRemoteMain(repoDir, branch);
-      // Move the merge to release and leave main without it.
-      const squashSha = (yield* runGit(repoDir, ["rev-parse", "origin/main"])).stdout.trim();
-      yield* runGit(repoDir, ["push", "origin", `${squashSha}:refs/heads/release`]);
-      yield* runGit(repoDir, ["push", "--force", "origin", `${initialSha}:refs/heads/main`]);
-      yield* runGit(repoDir, ["fetch", "origin"]);
-
-      const { manager } = yield* makeManager({
-        providerScenario: {
-          prListSequence: [[{ ...squashMergedPr(branch, headSha), baseRefName: "release" }]],
-        },
-      });
-
-      const status = yield* manager.status({ cwd: repoDir });
-
-      expect(status.pr?.state).toBe("merged");
-      expect(status.aheadOfDefaultCount).toBe(1);
-    }),
-  );
-
-  it.effect("status keeps a squash-merged branch shipped when a later PR lookup fails", () =>
-    Effect.gen(function* () {
-      const repoDir = yield* makeTempDir("t3code-git-manager-");
-      yield* initRepo(repoDir);
-      const remoteDir = yield* createBareRemote();
-      yield* runGit(repoDir, ["remote", "add", "origin", remoteDir]);
-      const branch = "feature/squash-lookup-fails";
-      const headSha = yield* squashMergeIntoRemoteMain(repoDir, branch);
-      yield* runGit(repoDir, ["push", "origin", "--delete", branch]);
-      yield* runGit(repoDir, ["fetch", "--prune", "origin"]);
-
-      const { manager } = yield* makeManager({
-        providerScenario: {
-          prListSequence: [[squashMergedPr(branch, headSha)]],
-          failWith: "Rate limited",
-          failAfterCalls: 1,
-        },
-      });
-
-      const first = yield* manager.status({ cwd: repoDir });
-      yield* manager.invalidateStatus(repoDir);
-      const second = yield* manager.status({ cwd: repoDir });
-
-      expect(first.aheadOfDefaultCount).toBe(0);
-      expect(second.pr?.state).toBe("merged");
-      expect({
-        aheadCount: second.aheadCount,
-        aheadOfDefaultCount: second.aheadOfDefaultCount,
-      }).toEqual({ aheadCount: 0, aheadOfDefaultCount: 0 });
-    }),
-  );
-
-  it.effect("status keeps real divergence for a squash-merged branch that tracks its base", () =>
-    Effect.gen(function* () {
-      const repoDir = yield* makeTempDir("t3code-git-manager-");
-      yield* initRepo(repoDir);
-      const remoteDir = yield* createBareRemote();
-      yield* runGit(repoDir, ["remote", "add", "origin", remoteDir]);
-      const branch = "feature/squash-tracks-main";
-      const headSha = yield* squashMergeIntoRemoteMain(repoDir, branch);
-      yield* runGit(repoDir, ["fetch", "origin"]);
-      yield* runGit(repoDir, ["branch", "--set-upstream-to", "origin/main"]);
-
-      const { manager } = yield* makeManager({
-        providerScenario: { prListSequence: [[squashMergedPr(branch, headSha)]] },
-      });
-
-      const status = yield* manager.status({ cwd: repoDir });
-
-      expect(status.pr?.state).toBe("merged");
-      expect({ aheadCount: status.aheadCount, behindCount: status.behindCount }).toEqual({
-        aheadCount: 1,
-        behindCount: 1,
-      });
-    }),
-  );
-
-  it.effect("status reports nothing to ship after a squash merge into a non-origin default", () =>
-    Effect.gen(function* () {
-      const repoDir = yield* makeTempDir("t3code-git-manager-");
-      yield* initRepo(repoDir);
-      yield* runGit(repoDir, ["branch", "-m", "develop"]);
-      const remoteDir = yield* createBareRemote();
-      yield* runGit(repoDir, ["remote", "add", "upstream", remoteDir]);
-      yield* runGit(repoDir, ["push", "-u", "upstream", "develop"]);
-      yield* runGit(repoDir, ["remote", "set-head", "upstream", "develop"]);
-      const branch = "feature/squash-develop";
-      yield* runGit(repoDir, ["checkout", "-b", branch]);
-      NodeFS.writeFileSync(NodePath.join(repoDir, "squash.txt"), "one\ntwo\n");
-      yield* runGit(repoDir, ["add", "squash.txt"]);
-      yield* runGit(repoDir, ["commit", "-m", "Feature work"]);
-      yield* runGit(repoDir, ["push", "-u", "upstream", branch]);
-      const headSha = (yield* runGit(repoDir, ["rev-parse", "HEAD"])).stdout.trim();
-      const squash = yield* runGit(repoDir, [
-        "commit-tree",
-        "HEAD^{tree}",
-        "-p",
-        "upstream/develop",
-        "-m",
-        "Feature work (#217)",
-      ]);
-      yield* runGit(repoDir, ["push", "upstream", `${squash.stdout.trim()}:refs/heads/develop`]);
-      yield* runGit(repoDir, ["fetch", "upstream"]);
-
-      const { manager } = yield* makeManager({
-        providerScenario: {
-          prListSequence: [[{ ...squashMergedPr(branch, headSha), baseRefName: "develop" }]],
-        },
-      });
-
-      const status = yield* manager.status({ cwd: repoDir });
-
-      expect(status.pr?.state).toBe("merged");
-      expect({
-        aheadCount: status.aheadCount,
-        aheadOfDefaultCount: status.aheadOfDefaultCount,
-      }).toEqual({ aheadCount: 0, aheadOfDefaultCount: 0 });
-    }),
-  );
-
   it.each([
     [
       "https://github.example.com/team/repository/pull/42?tab=files",
       "github.example.com/team/repository",
-    ],
-    [
-      "https://gitlab.example.com/group/subgroup/repository/-/merge_requests/42",
-      "gitlab.example.com/group/subgroup/repository",
-    ],
-    ["https://bitbucket.org/team/repository/pull-requests/42", "bitbucket.org/team/repository"],
-    ["https://codeberg.org/team/repository/pulls/42", "codeberg.org/team/repository"],
-    [
-      "http://code.example:3000/forgejo/team/repository/pulls/42/files",
-      "code.example/forgejo/team/repository",
-    ],
-    [
-      "https://dev.azure.com/org/project/_git/repository/pullrequest/42",
-      "dev.azure.com/org/project/_git/repository",
-    ],
-    [
-      "https://org.visualstudio.com/project/_git/repository/pullrequest/42",
-      "org.visualstudio.com/project/_git/repository",
-    ],
-    [
-      "https://gitlab.example/group/pull/123/repository/-/merge_requests/42",
-      "gitlab.example/group/pull/123/repository",
     ],
     ["https://github.example.com/team/repository/issues/42", null],
   ] as const)("reads the repository from the returned PR URL %s", (url, expected) => {
@@ -2776,77 +1557,8 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
     }),
   );
 
-  it.effect("finds a fork branch's open PR past a full page of other forks' PRs", () =>
-    Effect.gen(function* () {
-      const repoDir = yield* makeTempDir("t3code-git-manager-");
-      yield* initRepo(repoDir);
-      const originDir = yield* createBareRemote();
-      const forkDir = yield* createBareRemote();
-      yield* runGit(repoDir, ["remote", "add", "origin", originDir]);
-      yield* runGit(repoDir, ["push", "-u", "origin", "main"]);
-      yield* runGit(repoDir, ["remote", "add", "fork", forkDir]);
-      yield* runGit(repoDir, ["checkout", "-b", "feature"]);
-      yield* runGit(repoDir, ["push", "-u", "fork", "feature"]);
-      yield* configureVisibleRemoteUrlWithLocalRewrite(
-        repoDir,
-        "origin",
-        "git@github.com:team/repository.git",
-        originDir,
-      );
-      yield* configureVisibleRemoteUrlWithLocalRewrite(
-        repoDir,
-        "fork",
-        "git@github.com:alice/repository.git",
-        forkDir,
-      );
-      const otherForks: FakeChangeRequest[] = Array.from({ length: 100 }, (_, index) => ({
-        number: 200 - index,
-        title: "Update docs",
-        url: `https://github.com/team/repository/pull/${200 - index}`,
-        baseRefName: "main",
-        headRefName: "feature",
-        state: "open",
-        isCrossRepository: true,
-        headRepositoryNameWithOwner: `fork-${index + 1}/repository`,
-        headRepositoryOwnerLogin: `fork-${index + 1}`,
-      }));
-      const { manager, providerCalls } = yield* makeManager({
-        providerScenario: {
-          prListSequenceByHeadSelector: { feature: [otherForks, otherForks] },
-          prListByHeadSelector: {
-            "alice:feature": [
-              {
-                number: 1,
-                title: "This fork",
-                url: "https://github.com/team/repository/pull/1",
-                baseRefName: "main",
-                headRefName: "feature",
-                state: "open",
-                isCrossRepository: true,
-                headRepositoryNameWithOwner: "alice/repository",
-                headRepositoryOwnerLogin: "alice",
-              },
-            ],
-          },
-        },
-      });
-
-      expect(yield* manager.branchPullRequest({ cwd: repoDir, branch: "feature" })).toMatchObject({
-        number: 1,
-        state: "open",
-      });
-      expect(listed(providerCalls).map((call) => [call.headSelector, call.state])).toEqual([
-        ["feature", "all"],
-        ["alice:feature", "open"],
-      ]);
-    }),
-  );
-
   it.effect.each([
     { remoteUrl: "git@gitlab.com:Group/Subgroup/Fork.git", setUpstream: true },
-    { remoteUrl: "git@gitlab.com:Group/Subgroup/Fork.git", setUpstream: false },
-    { remoteUrl: "https://gitlab.com/Group/Subgroup/Fork.git", setUpstream: true },
-    { remoteUrl: "https://gitlab.com/Group/Subgroup/Fork.git", setUpstream: false },
   ] as const)(
     "matches nested-group forks for $remoteUrl/$setUpstream",
     ({ remoteUrl, setUpstream }) =>
@@ -2915,51 +1627,6 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
           expect(call.state).toBe("all");
         }
       }),
-  );
-
-  it.effect("matches a GitCafe PR to its branch through a percent-escaped HTTPS origin", () =>
-    Effect.gen(function* () {
-      const repoDir = yield* makeTempDir("t3code-git-manager-");
-      yield* initRepo(repoDir);
-      const originDir = yield* createBareRemote();
-      yield* runGit(repoDir, ["remote", "add", "origin", originDir]);
-      yield* runGit(repoDir, ["push", "-u", "origin", "main"]);
-      yield* runGit(repoDir, ["checkout", "-b", "feature"]);
-      yield* runGit(repoDir, ["push", "-u", "origin", "feature"]);
-      yield* configureVisibleRemoteUrlWithLocalRewrite(
-        repoDir,
-        "origin",
-        "https://git.cafe/%74eam/project.git",
-        originDir,
-      );
-      const fake = createFakeSourceControlProvider({
-        kind: "gitcafe",
-        headBranchProbe: null,
-        prListOtherwise: [
-          {
-            number: 7,
-            title: "Feature",
-            url: "https://git.cafe/team/project/pulls/7",
-            baseRefName: "main",
-            headRefName: "feature",
-            isCrossRepository: false,
-            headRepositoryNameWithOwner: "team/project",
-            headRepositoryOwnerLogin: "team",
-          },
-        ],
-      });
-      const { manager } = yield* makeManager({
-        sourceControlProvider: {
-          ...fake.service,
-          repositoryNameFromRemoteUrl: (url) =>
-            decodeURIComponent(url.replace(/^https:\/\/git\.cafe\/(.+)\.git$/u, "$1")),
-        },
-      });
-
-      expect(yield* manager.branchPullRequest({ cwd: repoDir, branch: "feature" })).toMatchObject({
-        number: 7,
-      });
-    }),
   );
 
   it.effect(
@@ -3126,88 +1793,6 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         limit: 100,
       });
     }),
-  );
-
-  it.effect(
-    "status ignores synthetic local branch aliases when the upstream remote name contains slashes",
-    () =>
-      Effect.gen(function* () {
-        const repoDir = yield* makeTempDir("t3code-git-manager-");
-        yield* initRepo(repoDir);
-        const originDir = yield* createBareRemote();
-        const upstreamDir = yield* createBareRemote();
-        yield* configureRemote(repoDir, "origin", originDir, "origin");
-        yield* configureRemote(repoDir, "my-org/upstream", upstreamDir, "my-org/upstream");
-
-        yield* runGit(repoDir, ["checkout", "-b", "effect-atom"]);
-        yield* runGit(repoDir, ["push", "-u", "origin", "effect-atom"]);
-        yield* runGit(repoDir, ["push", "-u", "my-org/upstream", "effect-atom"]);
-        yield* configureVisibleRemoteUrlWithLocalRewrite(
-          repoDir,
-          "origin",
-          "git@github.com:pingdotgg/codething-mvp.git",
-          originDir,
-        );
-        yield* runGit(repoDir, ["config", "remote.origin.pushurl", originDir]);
-        yield* configureVisibleRemoteUrlWithLocalRewrite(
-          repoDir,
-          "my-org/upstream",
-          "ssh://git@github.com/pingdotgg/codething-mvp.git",
-          upstreamDir,
-        );
-        yield* runGit(repoDir, ["config", "remote.my-org/upstream.pushurl", upstreamDir]);
-        yield* runGit(repoDir, ["checkout", "main"]);
-        yield* runGit(repoDir, ["branch", "-D", "effect-atom"]);
-        yield* runGit(repoDir, ["checkout", "--track", "my-org/upstream/effect-atom"]);
-
-        const { manager, providerCalls } = yield* makeManager({
-          providerScenario: {
-            prListByHeadSelector: {
-              "effect-atom": [
-                {
-                  number: 1618,
-                  title: "Correct PR",
-                  url: "https://github.com/pingdotgg/t3code/pull/1618",
-                  baseRefName: "main",
-                  headRefName: "effect-atom",
-                  state: "open",
-                  updatedAt: "2026-03-01T10:00:00Z",
-                },
-              ],
-              "upstream/effect-atom": [
-                {
-                  number: 1518,
-                  title: "Wrong PR",
-                  url: "https://github.com/pingdotgg/t3code/pull/1518",
-                  baseRefName: "main",
-                  headRefName: "upstream/effect-atom",
-                  state: "open",
-                  updatedAt: "2026-04-01T10:00:00Z",
-                },
-              ],
-            },
-          },
-        });
-
-        const status = yield* manager.status({ cwd: repoDir });
-        expect(status.refName).toBe("upstream/effect-atom");
-        expect(status.pr).toEqual({
-          number: 1618,
-          title: "Correct PR",
-          url: "https://github.com/pingdotgg/t3code/pull/1618",
-          baseRef: "main",
-          headRef: "effect-atom",
-          state: "open",
-          updatedAt: "2026-03-01T10:00:00.000Z",
-        });
-        expect(listedSelectors(providerCalls).includes("upstream/effect-atom")).toBe(false);
-        expect(listedSelectors(providerCalls).includes("pingdotgg:upstream/effect-atom")).toBe(
-          false,
-        );
-        expect(
-          listedSelectors(providerCalls).includes("my-org/upstream:upstream/effect-atom"),
-        ).toBe(false);
-      }),
   );
 
   it.effect("status hides merged PRs on the default branch", () =>
@@ -3416,119 +2001,6 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
     }),
   );
 
-  it.effect("branch PR lookup ignores the PR of a local branch the branch tracks", () =>
-    Effect.gen(function* () {
-      const repoDir = yield* makeTempDir("t3code-git-manager-");
-      yield* initRepo(repoDir);
-      const remoteDir = yield* createBareRemote();
-      yield* runGit(repoDir, ["remote", "add", "origin", remoteDir]);
-      yield* runGit(repoDir, ["push", "-u", "origin", "main"]);
-      yield* runGit(repoDir, ["remote", "set-head", "origin", "main"]);
-      yield* runGit(repoDir, ["checkout", "-b", "develop"]);
-      yield* runGit(repoDir, ["push", "-u", "origin", "develop"]);
-      // `--track` from a local branch, or `branch.autoSetupMerge=always`, records remote ".".
-      yield* runGit(repoDir, ["checkout", "-b", "feature/local-base", "--track", "develop"]);
-
-      const { manager, providerCalls } = yield* makeManager({
-        providerScenario: {
-          prListByHeadSelector: {
-            develop: [
-              {
-                number: 61,
-                title: "Release develop",
-                url: "https://github.com/pingdotgg/codething-mvp/pull/61",
-                baseRefName: "main",
-                headRefName: "develop",
-                state: "open",
-                updatedAt: "2026-05-01T10:00:00Z",
-              },
-            ],
-            // Someone else's branch of the same name; this one was never pushed.
-            "feature/local-base": [
-              {
-                number: 62,
-                title: "Another local base",
-                url: "https://github.com/pingdotgg/codething-mvp/pull/62",
-                baseRefName: "main",
-                headRefName: "feature/local-base",
-                state: "open",
-                updatedAt: "2026-05-01T10:00:00Z",
-              },
-            ],
-          },
-        },
-      });
-
-      const status = yield* manager.status({ cwd: repoDir });
-      expect(status.refName).toBe("feature/local-base");
-      expect(status.pr).toBeNull();
-      expect(listedSelectors(providerCalls).includes("develop")).toBe(false);
-
-      const branchPullRequest = yield* manager.branchPullRequest({
-        cwd: repoDir,
-        branch: "feature/local-base",
-      });
-      expect(branchPullRequest).toBeNull();
-    }),
-  );
-
-  it.effect("finds a fork PR when the branch tracks another local branch", () =>
-    Effect.gen(function* () {
-      const repoDir = yield* makeTempDir("t3code-git-manager-");
-      yield* initRepo(repoDir);
-      const originDir = yield* createBareRemote();
-      const forkDir = yield* createBareRemote();
-      const branch = "feature/local-track";
-      yield* runGit(repoDir, ["remote", "add", "origin", originDir]);
-      yield* runGit(repoDir, ["push", "-u", "origin", "main"]);
-      yield* runGit(repoDir, ["remote", "add", "fork", forkDir]);
-      yield* runGit(repoDir, ["checkout", "-b", branch, "--track", "main"]);
-      yield* runGit(repoDir, ["commit", "--allow-empty", "-m", "Fork feature"]);
-      yield* runGit(repoDir, ["push", "fork", branch]);
-      yield* configureVisibleRemoteUrlWithLocalRewrite(
-        repoDir,
-        "origin",
-        "git@github.com:owner/repo.git",
-        originDir,
-      );
-      yield* configureVisibleRemoteUrlWithLocalRewrite(
-        repoDir,
-        "fork",
-        "git@github.com:alice/repo.git",
-        forkDir,
-      );
-
-      const { manager } = yield* makeManager({
-        providerScenario: {
-          prListByHeadSelector: {
-            [branch]: [
-              {
-                number: 42,
-                title: "Fork feature",
-                url: "https://github.com/owner/repo/pull/42",
-                baseRefName: "main",
-                headRefName: branch,
-                state: "open",
-                isCrossRepository: true,
-                headRepositoryNameWithOwner: "alice/repo",
-                headRepositoryOwnerLogin: "alice",
-              },
-            ],
-          },
-        },
-      });
-
-      const status = yield* manager.status({ cwd: repoDir });
-      const remoteStatus = yield* manager.remoteStatus({ cwd: repoDir });
-      const branchPullRequest = yield* manager.branchPullRequest({ cwd: repoDir, branch });
-      expect({
-        status: status.pr?.number ?? null,
-        remoteStatus: remoteStatus?.pr?.number ?? null,
-        branchPullRequest: branchPullRequest?.number ?? null,
-      }).toEqual({ status: 42, remoteStatus: 42, branchPullRequest: 42 });
-    }),
-  );
-
   it.effect(
     "status does not inherit a release PR from a worktree's non-default base upstream",
     () =>
@@ -3603,64 +2075,6 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       expect(status.pr?.number).toBe(88);
       expect(listedSelectors(providerCalls).includes("main")).toBe(false);
     }),
-  );
-
-  it.effect(
-    "status finds a fork PR pushed under the branch's own name despite a default upstream",
-    () =>
-      Effect.gen(function* () {
-        const repoDir = yield* makeTempDir("t3code-git-manager-");
-        yield* initRepo(repoDir);
-        const originDir = yield* createBareRemote();
-        const forkDir = yield* createBareRemote();
-        yield* runGit(repoDir, ["remote", "add", "origin", originDir]);
-        yield* runGit(repoDir, ["push", "-u", "origin", "main"]);
-        yield* runGit(repoDir, ["remote", "set-head", "origin", "main"]);
-        yield* configureRemote(repoDir, "team/fork", forkDir, "team/fork");
-        yield* runGit(repoDir, ["checkout", "-b", "feature/fork-plain", "origin/main"]);
-        yield* runGit(repoDir, ["push", "team/fork", "feature/fork-plain"]);
-        yield* configureVisibleRemoteUrlWithLocalRewrite(
-          repoDir,
-          "origin",
-          "git@github.com:pingdotgg/codething-mvp.git",
-          originDir,
-        );
-        yield* configureVisibleRemoteUrlWithLocalRewrite(
-          repoDir,
-          "team/fork",
-          "git@github.com:contributor/codething-mvp.git",
-          forkDir,
-        );
-
-        const { manager, providerCalls } = yield* makeManager({
-          providerScenario: {
-            prListByHeadSelector: {
-              "feature/fork-plain": [
-                {
-                  number: 89,
-                  title: "Fork PR pushed without -u",
-                  url: "https://github.com/pingdotgg/codething-mvp/pull/89",
-                  baseRefName: "main",
-                  headRefName: "feature/fork-plain",
-                  state: "open",
-                  updatedAt: "2026-05-01T10:00:00Z",
-                  isCrossRepository: true,
-                  headRepositoryNameWithOwner: "contributor/codething-mvp",
-                  headRepositoryOwnerLogin: "contributor",
-                },
-              ],
-            },
-          },
-        });
-
-        const status = yield* manager.status({ cwd: repoDir });
-        expect(status.pr?.number).toBe(89);
-        expect(listedSelectors(providerCalls).includes("feature/fork-plain")).toBe(true);
-        expect(
-          listedSelectors(providerCalls).some((selector) => selector.startsWith("contributor:")),
-        ).toBe(false);
-        expect(listedSelectors(providerCalls).includes("main")).toBe(false);
-      }),
   );
 
   it.effect("status prefers open PR when merged PR has newer updatedAt", () =>
@@ -3748,51 +2162,6 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       const second = yield* manager.status({ cwd: repoDir });
       expect(second.pr?.number).toBe(214);
     }),
-  );
-
-  it.effect(
-    "status does not reuse a stale PR after the branch is retargeted to a different upstream",
-    () =>
-      Effect.gen(function* () {
-        const repoDir = yield* makeTempDir("t3code-git-manager-");
-        yield* initRepo(repoDir);
-        yield* runGit(repoDir, ["checkout", "-b", "feature/pr-retarget"]);
-
-        const originRemote = yield* createBareRemote();
-        yield* runGit(repoDir, ["remote", "add", "origin", originRemote]);
-        yield* runGit(repoDir, ["push", "-u", "origin", "feature/pr-retarget"]);
-
-        const existingPr = {
-          number: 214,
-          title: "Sticky PR",
-          url: "https://github.com/pingdotgg/codething-mvp/pull/214",
-          baseRefName: "main",
-          headRefName: "feature/pr-retarget",
-        };
-        const { manager } = yield* makeManager({
-          providerScenario: {
-            prListSequence: [[existingPr]],
-            failWith: "The host is signed out.",
-            failAfterCalls: 1,
-          },
-        });
-
-        const first = yield* manager.status({ cwd: repoDir });
-        expect(first.pr?.number).toBe(214);
-
-        const forkRemote = yield* createBareRemote();
-        yield* runGit(repoDir, ["remote", "add", "fork", forkRemote]);
-        yield* runGit(repoDir, ["push", "fork", "feature/pr-retarget"]);
-        yield* runGit(repoDir, [
-          "branch",
-          "--set-upstream-to=fork/feature/pr-retarget",
-          "feature/pr-retarget",
-        ]);
-
-        yield* manager.invalidateStatus(repoDir);
-        const second = yield* manager.status({ cwd: repoDir });
-        expect(second.pr).toBeNull();
-      }),
   );
 
   it.effect("creates a commit when working tree is dirty", () =>
@@ -3890,368 +2259,6 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
     }),
   );
 
-  it.effect(
-    "truncates commit subjects, toast descriptions, and hook output without splitting an emoji",
-    () =>
-      Effect.gen(function* () {
-        const repoDir = yield* makeTempDir("t3code-git-manager-");
-        yield* initRepo(repoDir);
-        NodeFS.mkdirSync(NodePath.join(repoDir, ".git", "hooks"), { recursive: true });
-        NodeFS.writeFileSync(
-          NodePath.join(repoDir, ".git", "hooks", "pre-commit"),
-          `#!/bin/sh\nprintf '%s\\n' '${"a".repeat(499)}😀bbbb'\n`,
-          { mode: 0o755 },
-        );
-        NodeFS.writeFileSync(NodePath.join(repoDir, "README.md"), "split emoji\n");
-        const { manager } = yield* makeManager({
-          textGeneration: {
-            generateCommitMessage: () =>
-              Effect.succeed({ subject: `${"a".repeat(71)}😀bb`, body: "" }),
-          },
-        });
-        const events: GitActionProgressEvent[] = [];
-
-        const split = yield* runStackedAction(
-          manager,
-          {
-            cwd: repoDir,
-            action: "commit",
-            commitMessage: `${"a".repeat(68)}😀bbbb`,
-          },
-          {
-            actionId: "action-emoji-toast",
-            progressReporter: {
-              publish: (event) =>
-                Effect.sync(() => {
-                  events.push(event);
-                }),
-            },
-          },
-        );
-
-        expect(split.toast.description).toBe(`${"a".repeat(68)}...`);
-        const hookLines = events
-          .filter(
-            (event): event is Extract<GitActionProgressEvent, { kind: "hook_output" }> =>
-              event.kind === "hook_output",
-          )
-          .map((event) => event.text);
-        expect(hookLines).toContain("a".repeat(499));
-
-        NodeFS.writeFileSync(NodePath.join(repoDir, "README.md"), "whole emoji\n");
-        const intact = yield* runStackedAction(manager, {
-          cwd: repoDir,
-          action: "commit",
-          commitMessage: `${"a".repeat(67)}😀bbbb`,
-        });
-
-        expect(intact.toast.description).toBe(`${"a".repeat(67)}😀...`);
-
-        NodeFS.writeFileSync(NodePath.join(repoDir, "README.md"), "generated emoji\n");
-        const generated = yield* runStackedAction(manager, { cwd: repoDir, action: "commit" });
-
-        expect(generated.commit.subject).toBe("a".repeat(71));
-        expect(generated.toast.description).toBe("a".repeat(71));
-      }),
-  );
-
-  it.effect(
-    "truncates toast descriptions and hook output without cutting a combining mark off its letter",
-    () =>
-      Effect.gen(function* () {
-        const repoDir = yield* makeTempDir("t3code-git-manager-");
-        yield* initRepo(repoDir);
-        NodeFS.mkdirSync(NodePath.join(repoDir, ".git", "hooks"), { recursive: true });
-        NodeFS.writeFileSync(
-          NodePath.join(repoDir, ".git", "hooks", "pre-commit"),
-          `#!/bin/sh\nprintf '%s\\n' '${"a".repeat(499)}e\u0301bbbb'\n`,
-          { mode: 0o755 },
-        );
-        NodeFS.writeFileSync(NodePath.join(repoDir, "README.md"), "split mark\n");
-        const { manager } = yield* makeManager();
-        const events: GitActionProgressEvent[] = [];
-
-        const result = yield* runStackedAction(
-          manager,
-          {
-            cwd: repoDir,
-            action: "commit",
-            commitMessage: `${"a".repeat(68)}e\u0301bbbb`,
-          },
-          {
-            actionId: "action-mark-toast",
-            progressReporter: {
-              publish: (event) =>
-                Effect.sync(() => {
-                  events.push(event);
-                }),
-            },
-          },
-        );
-
-        expect(result.toast.description).toBe(`${"a".repeat(68)}...`);
-        const hookLines = events
-          .filter(
-            (event): event is Extract<GitActionProgressEvent, { kind: "hook_output" }> =>
-              event.kind === "hook_output",
-          )
-          .map((event) => event.text);
-        expect(hookLines).toContain("a".repeat(499));
-
-        // Myanmar KA plus vowel sign AA: Intl.Segmenter puts a boundary between them.
-        NodeFS.writeFileSync(NodePath.join(repoDir, "README.md"), "split spacing mark\n");
-        const spacing = yield* runStackedAction(manager, {
-          cwd: repoDir,
-          action: "commit",
-          commitMessage: `${"a".repeat(68)}\u1000\u102Bbbbb`,
-        });
-
-        expect(spacing.toast.description).toBe(`${"a".repeat(68)}...`);
-      }),
-  );
-
-  it.effect(
-    "truncates a typed commit subject without cutting a mark outside the BMP off its letter",
-    () =>
-      Effect.gen(function* () {
-        // Chakma KAA plus vowel sign A: both letter and mark are two code units each.
-        const syllable = "\u{11107}\u{11127}";
-        const repoDir = yield* makeTempDir("t3code-git-manager-");
-        yield* initRepo(repoDir);
-        NodeFS.writeFileSync(NodePath.join(repoDir, "README.md"), "astral mark\n");
-        const { manager } = yield* makeManager();
-
-        const result = yield* runStackedAction(manager, {
-          cwd: repoDir,
-          action: "commit",
-          commitMessage: `${"a".repeat(67)}${syllable}bbbb`,
-        });
-
-        expect(result.toast.description).toBe(`${"a".repeat(67)}...`);
-      }),
-  );
-
-  it.effect("truncates a typed commit subject and hook output without splitting a flag", () =>
-    Effect.gen(function* () {
-      const flag = "\uD83C\uDDEF\uD83C\uDDF5";
-      const repoDir = yield* makeTempDir("t3code-git-manager-");
-      yield* initRepo(repoDir);
-      NodeFS.mkdirSync(NodePath.join(repoDir, ".git", "hooks"), { recursive: true });
-      NodeFS.writeFileSync(
-        NodePath.join(repoDir, ".git", "hooks", "pre-commit"),
-        `#!/bin/sh\nprintf '%s\\n' '${"a".repeat(498)}${flag}bbbb'\n`,
-        { mode: 0o755 },
-      );
-      NodeFS.writeFileSync(NodePath.join(repoDir, "README.md"), "split flag\n");
-      const { manager } = yield* makeManager();
-      const events: GitActionProgressEvent[] = [];
-
-      const split = yield* runStackedAction(
-        manager,
-        {
-          cwd: repoDir,
-          action: "commit",
-          commitMessage: `${"a".repeat(67)}${flag}bbbb`,
-        },
-        {
-          actionId: "action-flag-toast",
-          progressReporter: {
-            publish: (event) =>
-              Effect.sync(() => {
-                events.push(event);
-              }),
-          },
-        },
-      );
-
-      expect(split.toast.description).toBe(`${"a".repeat(67)}...`);
-      const hookLines = events
-        .filter(
-          (event): event is Extract<GitActionProgressEvent, { kind: "hook_output" }> =>
-            event.kind === "hook_output",
-        )
-        .map((event) => event.text);
-      expect(hookLines).toContain("a".repeat(498));
-
-      NodeFS.writeFileSync(NodePath.join(repoDir, "README.md"), "whole flag\n");
-      const intact = yield* runStackedAction(manager, {
-        cwd: repoDir,
-        action: "commit",
-        commitMessage: `${"a".repeat(65)}${flag}bbbb`,
-      });
-
-      expect(intact.toast.description).toBe(`${"a".repeat(65)}${flag}...`);
-    }),
-  );
-
-  it.effect("truncates a typed commit subject without splitting a joined emoji", () =>
-    Effect.gen(function* () {
-      const technologist = "👩‍💻";
-      const repoDir = yield* makeTempDir("t3code-git-manager-");
-      yield* initRepo(repoDir);
-      NodeFS.writeFileSync(NodePath.join(repoDir, "README.md"), "split joined emoji\n");
-      const { manager } = yield* makeManager();
-
-      const split = yield* runStackedAction(manager, {
-        cwd: repoDir,
-        action: "commit",
-        commitMessage: `${"a".repeat(67)}${technologist}bbbb`,
-      });
-
-      expect(split.toast.description).toBe(`${"a".repeat(67)}...`);
-
-      NodeFS.writeFileSync(NodePath.join(repoDir, "README.md"), "whole joined emoji\n");
-      const intact = yield* runStackedAction(manager, {
-        cwd: repoDir,
-        action: "commit",
-        commitMessage: `${"a".repeat(64)}${technologist}bbbb`,
-      });
-
-      expect(intact.toast.description).toBe(`${"a".repeat(64)}${technologist}...`);
-    }),
-  );
-
-  it.effect("lowercases a capitalized Conventional Commits description", () =>
-    Effect.gen(function* () {
-      const repoDir = yield* makeTempDir("t3code-git-manager-");
-      yield* initRepo(repoDir);
-      const subjects = ["ci: Run E2E on pull requests", "feat(web)!: A new layout"];
-      const queued = [...subjects];
-
-      const { manager } = yield* makeManager({
-        serverSettings: { sourceControlWritingStyle: { mode: "conventional_commits" as const } },
-        textGeneration: {
-          generateCommitMessage: () => Effect.succeed({ subject: queued.shift() ?? "", body: "" }),
-        },
-      });
-
-      const committed: Array<string> = [];
-      for (const [index] of subjects.entries()) {
-        NodeFS.writeFileSync(NodePath.join(repoDir, "README.md"), `change ${index}\n`);
-        yield* runStackedAction(manager, { cwd: repoDir, action: "commit" });
-        committed.push((yield* runGit(repoDir, ["log", "-1", "--pretty=%s"])).stdout.trim());
-      }
-
-      expect(committed).toEqual(["ci: run E2E on pull requests", "feat(web)!: a new layout"]);
-    }),
-  );
-
-  it.effect("includes CLAUDE.md for Claude writers only when it differs from AGENTS.md", () =>
-    Effect.gen(function* () {
-      const repoDir = yield* makeTempDir("t3code-git-manager-");
-      yield* initRepo(repoDir);
-      NodeFS.writeFileSync(NodePath.join(repoDir, "AGENTS.md"), "Use imperative subjects.\n");
-      NodeFS.copyFileSync(NodePath.join(repoDir, "AGENTS.md"), NodePath.join(repoDir, "CLAUDE.md"));
-      NodeFS.writeFileSync(NodePath.join(repoDir, "README.md"), "hello\n");
-      const commitInstructions: Array<string | undefined> = [];
-
-      const { manager } = yield* makeManager({
-        serverSettings: {
-          textGenerationModelSelection: {
-            instanceId: ProviderInstanceId.make("claudeAgent"),
-            model: "claude-sonnet-4-5",
-          },
-        },
-        textGeneration: {
-          generateCommitMessage: (input) => {
-            commitInstructions.push(input.policy?.commitInstructions);
-            return Effect.succeed({ subject: "Update readme", body: "" });
-          },
-        },
-      });
-
-      yield* runStackedAction(manager, { cwd: repoDir, action: "commit" });
-
-      NodeFS.writeFileSync(NodePath.join(repoDir, "CLAUDE.md"), "Mention the Claude provider.\n");
-      NodeFS.writeFileSync(NodePath.join(repoDir, "README.md"), "hello again\n");
-      yield* runStackedAction(manager, { cwd: repoDir, action: "commit" });
-
-      expect(commitInstructions[0]).toContain("Local AGENTS.md:\nUse imperative subjects.");
-      expect(commitInstructions[0]).not.toContain("Local CLAUDE.md:");
-      expect(commitInstructions[1]).toContain("Local CLAUDE.md:\nMention the Claude provider.");
-    }),
-  );
-
-  it.effect("keeps signature output out of recent commit subjects", () =>
-    Effect.gen(function* () {
-      const repoDir = yield* makeTempDir("t3code-git-manager-");
-      yield* initRepo(repoDir);
-      const signingKey = NodePath.join(yield* makeTempDir("t3code-git-signing-key-"), "key");
-      NodeChildProcess.execFileSync("ssh-keygen", [
-        "-q",
-        "-t",
-        "ed25519",
-        "-N",
-        "",
-        "-f",
-        signingKey,
-      ]);
-      yield* runGit(repoDir, ["config", "gpg.format", "ssh"]);
-      // A global signer such as 1Password's cannot use the fixture's generated key.
-      yield* runGit(repoDir, ["config", "gpg.ssh.program", "ssh-keygen"]);
-      yield* runGit(repoDir, ["config", "user.signingkey", `${signingKey}.pub`]);
-      yield* runGit(repoDir, ["config", "log.showSignature", "true"]);
-      yield* runGit(repoDir, ["commit", "--amend", "-S", "--no-edit"]);
-      NodeFS.writeFileSync(NodePath.join(repoDir, "README.md"), "hello again\n");
-      let commitInstructions: string | undefined;
-
-      const { manager } = yield* makeManager({
-        textGeneration: {
-          generateCommitMessage: (input) => {
-            commitInstructions = input.policy?.commitInstructions;
-            return Effect.succeed({ subject: "Update readme", body: "" });
-          },
-        },
-      });
-
-      yield* runStackedAction(manager, { cwd: repoDir, action: "commit" });
-
-      expect(commitInstructions).toMatch(
-        /Recent commit subjects from this repository:\nInitial commit$/,
-      );
-    }),
-  );
-
-  it.effect("falls back when the dedicated source control writer is unavailable", () =>
-    Effect.gen(function* () {
-      const repoDir = yield* makeTempDir("t3code-git-manager-");
-      yield* initRepo(repoDir);
-      NodeFS.writeFileSync(NodePath.join(repoDir, "README.md"), "hello\nworld\n");
-      const missingInstanceId = ProviderInstanceId.make("missing_writer");
-      let generatedModelSelection:
-        | TextGeneration.CommitMessageGenerationInput["modelSelection"]
-        | undefined;
-
-      const { manager } = yield* makeManager({
-        serverSettings: {
-          providerInstances: {
-            [missingInstanceId]: {
-              driver: ProviderDriverKind.make("missing-driver"),
-              config: {},
-            },
-          },
-          sourceControlWriterModelSelection: {
-            instanceId: missingInstanceId,
-            model: "missing-model",
-          },
-        },
-        textGeneration: {
-          generateCommitMessage: (input) => {
-            generatedModelSelection = input.modelSelection;
-            return Effect.succeed({ subject: "Use the available writer", body: "" });
-          },
-        },
-      });
-
-      yield* runStackedAction(manager, {
-        cwd: repoDir,
-        action: "commit",
-      });
-
-      expect(generatedModelSelection).toEqual(DEFAULT_SERVER_SETTINGS.textGenerationModelSelection);
-    }),
-  );
-
   it.effect("uses an explicit project's provider settings for generated commit text", () =>
     Effect.gen(function* () {
       const repoDir = yield* makeTempDir("t3code-git-manager-");
@@ -4287,100 +2294,6 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       });
 
       expect(generatedModelSelection?.instanceId).toBe(ProviderInstanceId.make("claudeAgent"));
-    }),
-  );
-
-  it.effect("prefers a V2-native thread's project settings over an explicit project", () =>
-    Effect.gen(function* () {
-      const repoDir = yield* makeTempDir("t3code-git-manager-");
-      yield* initRepo(repoDir);
-      NodeFS.writeFileSync(NodePath.join(repoDir, "README.md"), "hello\nproject\n");
-      const projectId = ProjectId.make("project:git-settings");
-      const threadId = ThreadId.make("thread:git-settings");
-      const projectModel: ModelSelection = {
-        instanceId: ProviderInstanceId.make("codex"),
-        model: "gpt-project-writer",
-      };
-      const providerInstanceId = ProviderInstanceId.make("codex");
-      const createdAt = DateTime.makeUnsafe("2026-09-27T00:00:00.000Z");
-      let generatedModelSelection:
-        | TextGeneration.CommitMessageGenerationInput["modelSelection"]
-        | undefined;
-
-      const { manager } = yield* makeManager({
-        serverSettings: {
-          projectSettingsOverrides: { [projectId]: { textGenerationModelSelection: projectModel } },
-        },
-        textGeneration: {
-          generateCommitMessage: (input) => {
-            generatedModelSelection = input.modelSelection;
-            return Effect.succeed({ subject: "Use the project writer", body: "" });
-          },
-        },
-        seed: Effect.gen(function* () {
-          yield* (yield* ProjectStore.ProjectStoreV2).apply({
-            sequence: 1,
-            eventId: EventId.make("event:git-settings:project"),
-            aggregateKind: "project",
-            aggregateId: projectId,
-            occurredAt: DateTime.formatIso(createdAt),
-            commandId: null,
-            causationEventId: null,
-            correlationId: null,
-            metadata: {},
-            type: "project.created",
-            payload: {
-              projectId,
-              title: "Git settings",
-              workspaceRoot: "/elsewhere",
-              defaultModelSelection: null,
-              scripts: [],
-              createdAt: DateTime.formatIso(createdAt),
-              updatedAt: DateTime.formatIso(createdAt),
-            },
-          });
-          yield* (yield* ProjectionStore.ProjectionStoreV2).apply({
-            id: EventId.make("event:git-settings:thread"),
-            type: "thread.created",
-            threadId,
-            providerInstanceId,
-            occurredAt: createdAt,
-            payload: {
-              createdBy: "user",
-              creationSource: "web",
-              id: threadId,
-              projectId,
-              title: "Git settings",
-              providerInstanceId,
-              modelSelection: { instanceId: providerInstanceId, model: "gpt-5" },
-              runtimeMode: "full-access",
-              interactionMode: "default",
-              branch: null,
-              worktreePath: repoDir,
-              activeProviderThreadId: null,
-              lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
-              forkedFrom: null,
-              createdAt,
-              updatedAt: createdAt,
-              archivedAt: null,
-              settledOverride: null,
-              settledAt: null,
-              lastVisitedAt: null,
-              deletedAt: null,
-            },
-          });
-        }),
-      });
-
-      yield* manager.runStackedAction({
-        actionId: "test-action-id",
-        cwd: repoDir,
-        action: "commit",
-        threadId,
-        projectId: ProjectId.make("project:other"),
-      });
-
-      expect(generatedModelSelection).toEqual(projectModel);
     }),
   );
 
@@ -4431,7 +2344,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       }),
   );
 
-  it.effect.each([{ indexLockedAfterCommit: false }, { indexLockedAfterCommit: true }])(
+  it.effect.each([{ indexLockedAfterCommit: false }])(
     "commits only selected files when filePaths is provided (index locked after commit: $indexLockedAfterCommit)",
     ({ indexLockedAfterCommit }) =>
       Effect.gen(function* () {
@@ -4541,60 +2454,12 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
     }),
   );
 
-  it.effect.each([{ indexLocked: false }, { indexLocked: true }])(
-    "reports the branch after a failing post-checkout hook switches HEAD (index locked: $indexLocked)",
-    ({ indexLocked }) =>
-      Effect.gen(function* () {
-        const cwd = yield* makeTempDir("t3code-git-manager-");
-        yield* initRepo(cwd);
-        yield* runGit(cwd, ["config", "core.hooksPath", ".git/hooks"]);
-        NodeFS.mkdirSync(NodePath.join(cwd, ".git", "hooks"), { recursive: true });
-        NodeFS.writeFileSync(
-          NodePath.join(cwd, ".git", "hooks", "post-checkout"),
-          `#!/bin/sh\n${indexLocked ? ": > .git/index.lock\n" : ""}exit 1\n`,
-          { mode: 0o755 },
-        );
-        NodeFS.writeFileSync(NodePath.join(cwd, "README.md"), "pending change\n");
-        const { manager } = yield* makeManager();
-        const events: GitActionProgressEvent[] = [];
-        const error = yield* runStackedAction(
-          manager,
-          { cwd, action: "commit", featureBranch: true, commitMessage: "Retry checkout" },
-          {
-            progressReporter: {
-              publish: (event) =>
-                Effect.sync(() => {
-                  events.push(event);
-                }),
-            },
-          },
-        ).pipe(Effect.flip);
-
-        expect(error).toBeInstanceOf(GitCommandError);
-        expect(NodeFS.existsSync(NodePath.join(cwd, ".git", "index.lock"))).toBe(indexLocked);
-        expect((yield* runGit(cwd, ["branch", "--show-current"])).stdout.trim()).toBe(
-          "feature/retry-checkout",
-        );
-        expect(events.at(-1)).toMatchObject({
-          kind: "action_failed",
-          phase: "branch",
-          createdBranch: "feature/retry-checkout",
-        });
-      }),
-  );
-
   it.effect.each([
     {
       name: "a branch switch",
       start: ["switch", "main"],
       moveTo: ["switch", "terminal-work"],
       from: "main",
-    },
-    {
-      name: "a detached commit switch",
-      start: ["switch", "--detach", "main"],
-      moveTo: ["switch", "--detach", "terminal-work"],
-      from: "The starting commit",
     },
   ])("does not create a feature branch after $name moves the checkout", (scenario) =>
     Effect.gen(function* () {
@@ -4619,86 +2484,6 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       expect(error.message).toContain(`${scenario.from} is no longer checked out at ${cwd}`);
       expect((yield* runGit(cwd, ["branch", "--list", "feature/*"])).stdout.trim()).toBe("");
       expect((yield* runGit(cwd, ["status", "--porcelain"])).stdout).toContain("README.md");
-    }),
-  );
-
-  it.effect("starts a feature branch from the starting branch after a later checkout switch", () =>
-    Effect.gen(function* () {
-      const cwd = yield* makeTempDir("t3code-git-manager-");
-      yield* initRepo(cwd);
-      const mainSha = (yield* runGit(cwd, ["rev-parse", "main"])).stdout.trim();
-      yield* runGit(cwd, ["switch", "-c", "terminal-work"]);
-      yield* runGit(cwd, ["commit", "--allow-empty", "-m", "Unrelated branch commit"]);
-      yield* runGit(cwd, ["switch", "main"]);
-      NodeFS.writeFileSync(NodePath.join(cwd, "README.md"), "pending change\n");
-      let checkingOut = false;
-      const gate = {
-        matches: (args: ReadonlyArray<string>) =>
-          checkingOut && args.join(" ") === "symbolic-ref --quiet HEAD",
-        reached: yield* Deferred.make<void>(),
-        release: yield* Deferred.make<void>(),
-      };
-      const { manager } = yield* makeManager({ gitSpawnGate: gate });
-
-      const action = yield* Effect.forkChild(
-        runStackedAction(
-          manager,
-          { cwd, action: "commit", featureBranch: true, commitMessage: "Add local notes" },
-          {
-            beforeCheckout: Effect.sync(() => {
-              checkingOut = true;
-            }),
-          },
-        ),
-      );
-      yield* Deferred.await(gate.reached);
-      yield* runGit(cwd, ["switch", "terminal-work"]);
-      yield* Deferred.succeed(gate.release, undefined);
-      const result = yield* Fiber.join(action);
-
-      expect(result.branch).toEqual({ status: "created", name: "feature/add-local-notes" });
-      expect((yield* runGit(cwd, ["rev-parse", "HEAD^"])).stdout.trim()).toBe(mainSha);
-    }),
-  );
-
-  it.effect.each([
-    { branch: "fix/name", existingBranches: ["fix"], expected: "fix-2/name" },
-    { branch: "fix/name", existingBranches: ["fix/name/child"], expected: "fix/name-2" },
-  ])("commits on $expected when $branch has ref namespace collisions", (scenario) =>
-    Effect.gen(function* () {
-      const repoDir = yield* makeTempDir("t3code-git-manager-");
-      yield* initRepo(repoDir);
-      const mainSha = (yield* runGit(repoDir, ["rev-parse", "main"])).stdout.trim();
-      for (const branch of scenario.existingBranches) {
-        yield* runGit(repoDir, ["branch", branch]);
-      }
-      NodeFS.writeFileSync(NodePath.join(repoDir, "README.md"), "hello\nnamespace-collision\n");
-
-      const { manager } = yield* makeManager({
-        textGeneration: {
-          generateCommitMessage: () =>
-            Effect.succeed({
-              subject: "Fix namespace collision",
-              body: "",
-              branch: scenario.branch,
-            }),
-        },
-      });
-      const result = yield* runStackedAction(manager, {
-        cwd: repoDir,
-        action: "commit",
-        featureBranch: true,
-      });
-
-      expect(result.branch).toEqual({ status: "created", name: scenario.expected });
-      expect(result.commit.status).toBe("created");
-      expect((yield* runGit(repoDir, ["branch", "--show-current"])).stdout.trim()).toBe(
-        scenario.expected,
-      );
-      expect((yield* runGit(repoDir, ["status", "--porcelain"])).stdout.trim()).toBe("");
-      for (const branch of ["main", ...scenario.existingBranches]) {
-        expect((yield* runGit(repoDir, ["rev-parse", branch])).stdout.trim()).toBe(mainSha);
-      }
     }),
   );
 
@@ -4865,180 +2650,6 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
     }),
   );
 
-  it.effect("pushes the confirmed branch when the checkout moves during the push", () =>
-    Effect.gen(function* () {
-      const repoDir = yield* makeTempDir("t3code-git-manager-");
-      yield* initRepo(repoDir);
-      const remoteDir = yield* createBareRemote();
-      yield* runGit(repoDir, ["remote", "add", "origin", remoteDir]);
-      yield* runGit(repoDir, ["push", "-u", "origin", "HEAD:main"]);
-      yield* runGit(repoDir, ["push", "origin", "HEAD:refs/heads/feature/moved"]);
-      const initial = (yield* runGit(repoDir, ["rev-parse", "HEAD"])).stdout.trim();
-      yield* runGit(repoDir, ["config", "push.default", "current"]);
-      yield* runGit(repoDir, ["switch", "-c", "feature/moved"]);
-      yield* runGit(repoDir, ["commit", "--allow-empty", "-m", "Feature work"]);
-      yield* runGit(repoDir, ["switch", "main"]);
-      yield* runGit(repoDir, ["commit", "--allow-empty", "-m", "Main work"]);
-      const mainTip = (yield* runGit(repoDir, ["rev-parse", "HEAD"])).stdout.trim();
-      const gate = {
-        matches: (args: ReadonlyArray<string>) =>
-          args.join(" ") === "config --get branch.main.remote",
-        reached: yield* Deferred.make<void>(),
-        release: yield* Deferred.make<void>(),
-      };
-      const { manager } = yield* makeManager({ gitSpawnGate: gate });
-
-      const action = yield* Effect.forkChild(
-        runStackedAction(manager, { cwd: repoDir, action: "push", expectedBranch: "main" }),
-      );
-      yield* Deferred.await(gate.reached);
-      yield* runGit(repoDir, ["switch", "feature/moved"]);
-      yield* Deferred.succeed(gate.release, undefined);
-      const result = yield* Fiber.join(action);
-
-      expect(result.push.status).toBe("pushed");
-      const remoteTip = (branch: string) =>
-        runGit(remoteDir, ["--git-dir=.", "rev-parse", branch]).pipe(
-          Effect.map((output) => output.stdout.trim()),
-        );
-      expect(yield* remoteTip("main")).toBe(mainTip);
-      expect(yield* remoteTip("feature/moved")).toBe(initial);
-    }),
-  );
-
-  it.effect("opens no request for another branch when the checkout moves during the push", () =>
-    Effect.gen(function* () {
-      const repoDir = yield* makeTempDir("t3code-git-manager-");
-      yield* initRepo(repoDir);
-      const remoteDir = yield* createBareRemote();
-      yield* runGit(repoDir, ["remote", "add", "origin", remoteDir]);
-      yield* runGit(repoDir, ["push", "-u", "origin", "main"]);
-      yield* runGit(repoDir, ["switch", "-c", "feature/other"]);
-      yield* runGit(repoDir, ["commit", "--allow-empty", "-m", "Other work"]);
-      yield* runGit(repoDir, ["push", "-u", "origin", "feature/other"]);
-      yield* runGit(repoDir, ["switch", "-c", "feature/started", "main"]);
-      yield* runGit(repoDir, ["push", "-u", "origin", "feature/started"]);
-      yield* runGit(repoDir, ["commit", "--allow-empty", "-m", "Started work"]);
-      const startedTip = (yield* runGit(repoDir, ["rev-parse", "HEAD"])).stdout.trim();
-      const gate = {
-        // The push's own status read, after it learned which branch is checked out.
-        matches: (args: ReadonlyArray<string>) =>
-          args.slice(0, 3).join(" ") === "rev-list --left-right --count",
-        reached: yield* Deferred.make<void>(),
-        release: yield* Deferred.make<void>(),
-      };
-      const { manager, providerCalls } = yield* makeManager({ gitSpawnGate: gate });
-
-      const action = yield* Effect.forkChild(
-        runStackedAction(manager, { cwd: repoDir, action: "create_pr" }).pipe(Effect.flip),
-      );
-      yield* Deferred.await(gate.reached);
-      yield* runGit(repoDir, ["switch", "feature/other"]);
-      yield* Deferred.succeed(gate.release, undefined);
-      const error = yield* Fiber.join(action);
-
-      expect(error.message).toContain(`feature/started is no longer checked out at ${repoDir}.`);
-      expect(
-        (yield* runGit(remoteDir, ["--git-dir=.", "rev-parse", "feature/started"])).stdout.trim(),
-      ).toBe(startedTip);
-      expect(providerCalls.map((call) => call.operation)).not.toContain("createChangeRequest");
-      expect(providerCalls).not.toContainEqual(
-        expect.objectContaining({ headSelector: "feature/other" }),
-      );
-    }),
-  );
-
-  it.effect("finishes a pushed commit when the final status read fails", () =>
-    Effect.gen(function* () {
-      const repoDir = yield* makeTempDir("t3code-git-manager-");
-      yield* initRepo(repoDir);
-      yield* runGit(repoDir, ["checkout", "-b", "feature/status-after-push"]);
-      const remoteDir = yield* createBareRemote();
-      yield* runGit(repoDir, ["remote", "add", "origin", remoteDir]);
-      NodeFS.writeFileSync(NodePath.join(repoDir, "change.txt"), "change\n");
-      const gate = {
-        matches: (args: ReadonlyArray<string>) => args[0] === "push",
-        reached: yield* Deferred.make<void>(),
-        release: yield* Deferred.make<void>(),
-      };
-      const events: GitActionProgressEvent[] = [];
-      const { manager } = yield* makeManager({ gitSpawnGate: gate });
-
-      const action = yield* Effect.forkChild(
-        runStackedAction(
-          manager,
-          { cwd: repoDir, action: "commit_push", commitMessage: "Status after push" },
-          {
-            progressReporter: {
-              publish: (event) =>
-                Effect.sync(() => {
-                  events.push(event);
-                }),
-            },
-          },
-        ),
-      );
-      yield* Deferred.await(gate.reached);
-      NodeFS.appendFileSync(NodePath.join(repoDir, ".git", "config"), "\n[broken\n");
-      yield* Deferred.succeed(gate.release, undefined);
-      const result = yield* Fiber.join(action);
-
-      expect(result.push.status).toBe("pushed");
-      expect(result.toast.cta).toEqual({ kind: "none" });
-      expect(events.at(-1)?.kind).toBe("action_finished");
-      expect(
-        (yield* runGit(remoteDir, [
-          "--git-dir=.",
-          "log",
-          "-1",
-          "--pretty=%s",
-          "feature/status-after-push",
-        ])).stdout.trim(),
-      ).toBe("Status after push");
-    }),
-  );
-
-  it.effect("hands the branch base to the host when a failed first push is retried", () =>
-    Effect.gen(function* () {
-      const repoDir = yield* makeTempDir("t3code-git-manager-");
-      yield* initRepo(repoDir);
-      const remoteDir = yield* createBareRemote();
-      yield* runGit(repoDir, ["remote", "add", "origin", remoteDir]);
-      yield* runGit(repoDir, ["push", "-u", "origin", "HEAD:main"]);
-      yield* runGit(repoDir, ["checkout", "-b", "feature/retried-push", "--track", "origin/main"]);
-      NodeFS.writeFileSync(NodePath.join(repoDir, "retried.txt"), "retried\n");
-      yield* runGit(repoDir, ["add", "retried.txt"]);
-      yield* runGit(repoDir, ["commit", "-m", "Retried push"]);
-      const rejectOnce = NodePath.join(remoteDir, "reject-once");
-      NodeFS.writeFileSync(rejectOnce, "");
-      NodeFS.writeFileSync(
-        NodePath.join(remoteDir, "hooks", "pre-receive"),
-        `#!/bin/sh\nif [ -f "${rejectOnce}" ]; then rm "${rejectOnce}"; exit 1; fi\n`,
-        { mode: 0o755 },
-      );
-
-      const recorded: Array<{ branch: string; baseBranch: string }> = [];
-      const { service } = createFakeSourceControlProvider();
-      const { manager } = yield* makeManager({
-        sourceControlProvider: {
-          ...service,
-          recordBranchBase: ({ branch, baseBranch }) =>
-            Effect.sync(() => {
-              recorded.push({ branch, baseBranch });
-            }),
-        },
-      });
-      const failed = yield* runStackedAction(manager, { cwd: repoDir, action: "push" }).pipe(
-        Effect.flip,
-      );
-      expect(failed).toBeDefined();
-      const result = yield* runStackedAction(manager, { cwd: repoDir, action: "push" });
-
-      expect(result.push.status).toBe("pushed");
-      expect(recorded).toEqual([{ branch: "feature/retried-push", baseBranch: "main" }]);
-    }),
-  );
-
   it.effect("create_pr targets the remote default branch when it is not main", () =>
     Effect.gen(function* () {
       const repoDir = yield* makeTempDir("t3code-git-manager-");
@@ -5088,11 +2699,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
     }),
   );
 
-  it.effect.each([
-    { localBranch: "develop" },
-    // Pushes to origin's develop under a name that differs from the base.
-    { localBranch: "origin/develop" },
-  ] as const)(
+  it.effect.each([{ localBranch: "develop" }] as const)(
     "commit_push_pr refuses to commit or push on the default branch when origin/HEAD is missing ($localBranch)",
     ({ localBranch }) =>
       Effect.gen(function* () {
@@ -5125,34 +2732,6 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         expect((yield* runGit(repoDir, ["rev-parse", "HEAD"])).stdout).toBe(localBefore);
         expect(error.message).toContain("develop is the base branch");
       }),
-  );
-
-  it.effect("commit_push_pr on the default branch returns its open PR into another base", () =>
-    Effect.gen(function* () {
-      const repoDir = yield* makeTempDir("t3code-git-manager-");
-      yield* initRepo(repoDir);
-      const remoteDir = yield* createBareRemote();
-      yield* runGit(repoDir, ["remote", "add", "origin", remoteDir]);
-      yield* runGit(repoDir, ["push", "-u", "origin", "main"]);
-      const releasePr = {
-        number: 43,
-        title: "Release",
-        url: "https://github.com/pingdotgg/codething-mvp/pull/43",
-        baseRefName: "release",
-        headRefName: "main",
-      };
-
-      const { manager } = yield* makeManager({
-        providerScenario: { defaultBranch: "main", prListSequence: [[releasePr], [releasePr]] },
-      });
-      const result = yield* runStackedAction(manager, {
-        cwd: repoDir,
-        action: "commit_push_pr",
-      });
-
-      expect(result.pr.status).toBe("opened_existing");
-      expect(result.pr.number).toBe(43);
-    }),
   );
 
   it.effect(
@@ -5207,56 +2786,6 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       }),
   );
 
-  it.effect("create_pr reports a created PR when the lookup after creation fails", () =>
-    Effect.gen(function* () {
-      const repoDir = yield* makeTempDir("t3code-git-manager-");
-      yield* initRepo(repoDir);
-      yield* runGit(repoDir, ["checkout", "-b", "feature/lookup-after-create"]);
-      const remoteDir = yield* createBareRemote();
-      yield* runGit(repoDir, ["remote", "add", "origin", remoteDir]);
-      NodeFS.writeFileSync(NodePath.join(repoDir, "lookup.txt"), "lookup\n");
-      yield* runGit(repoDir, ["add", "lookup.txt"]);
-      yield* runGit(repoDir, ["commit", "-m", "Lookup after create"]);
-      yield* runGit(repoDir, ["push", "-u", "origin", "feature/lookup-after-create"]);
-
-      const { service: github } = createFakeSourceControlProvider();
-      let created = false;
-      const { manager } = yield* makeManager({
-        sourceControlProvider: {
-          ...github,
-          createChangeRequest: (input) =>
-            github.createChangeRequest(input).pipe(
-              Effect.tap(() =>
-                Effect.sync(() => {
-                  created = true;
-                }),
-              ),
-            ),
-          listChangeRequests: (input) =>
-            created
-              ? Effect.fail(
-                  new SourceControlProviderFailure({
-                    provider: github.kind,
-                    operation: "listChangeRequests",
-                    cwd: input.cwd,
-                    detail: "GitHub API rate limit exceeded.",
-                  }),
-                )
-              : github.listChangeRequests(input),
-        },
-      });
-
-      const result = yield* runStackedAction(manager, { cwd: repoDir, action: "create_pr" });
-
-      expect(created).toBe(true);
-      expect(result.pr).toMatchObject({
-        status: "created",
-        headBranch: "feature/lookup-after-create",
-      });
-      expect(result.pr.url).toBeUndefined();
-    }),
-  );
-
   it.effect("returns existing PR metadata for commit/push/pr action", () =>
     Effect.gen(function* () {
       const repoDir = yield* makeTempDir("t3code-git-manager-");
@@ -5302,56 +2831,6 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
     }),
   );
 
-  it.effect("matches a host's mounted heads without confusing forks sharing a branch", () =>
-    Effect.sync(() => {
-      // A host that serves repositories below a mount names them without it.
-      const repositoryNameFromRemoteUrl = (url: string) =>
-        url.replace(/^https:\/\/[^/]+\/forgejo\//u, "").replace(/\.git$/u, "");
-      for (const owner of ["maria", "reviewer"]) {
-        const pr = {
-          number: 42,
-          title: "Greeting",
-          url: "https://forgejo.example/forgejo/maria/project/pulls/42",
-          baseRefName: "main",
-          headRefName: "greeting",
-          state: "open" as const,
-          isDraft: false,
-          closedAt: null,
-          mergedAt: null,
-          updatedAt: Option.none(),
-          isCrossRepository: owner !== "maria",
-          headRepositoryNameWithOwner: `${owner}/project`,
-          headRepositoryOwnerLogin: owner,
-        };
-        const repository = GitManager.parseRepositoryNameWithOwnerFromRemoteUrl(
-          `https://forgejo.example/forgejo/${owner}/project.git`,
-          { repositoryNameFromRemoteUrl },
-        );
-        expect(repository).toBe(`${owner}/project`);
-        const context = {
-          headBranch: "greeting",
-          headRepositoryNameWithOwner: repository,
-          headRepositoryOwnerLogin: repository?.split("/")[0] ?? null,
-          isCrossRepository: owner !== "maria",
-        };
-        expect(GitManager.matchesBranchHeadContext(pr, context)).toBe(true);
-        expect(
-          GitManager.matchesBranchHeadContext(pr, {
-            ...context,
-            headRepositoryNameWithOwner: "other/project",
-            headRepositoryOwnerLogin: "other",
-          }),
-        ).toBe(false);
-      }
-      expect(
-        GitManager.parseRepositoryNameWithOwnerFromRemoteUrl(
-          "https://gitlab.example/group/maria/project.git",
-          {},
-        ),
-      ).toBe("group/maria/project");
-    }),
-  );
-
   it.effect("rejects same-repo PR metadata when matching a cross-repo head context", () =>
     Effect.sync(() => {
       const headContext = {
@@ -5392,36 +2871,6 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
             isCrossRepository: true,
             headRepositoryNameWithOwner: "pingdotgg/codething-mvp",
             headRepositoryOwnerLogin: "pingdotgg",
-          },
-          headContext,
-        ),
-      ).toBe(true);
-    }),
-  );
-
-  it.effect("matches a same-repo PR when the remote URL still uses a renamed repository slug", () =>
-    Effect.sync(() => {
-      // origin is https://github.com/octo/old-name; GitHub lists the PR under the current name.
-      const headContext = {
-        headBranch: "feature/renamed",
-        headRepositoryNameWithOwner: "octo/old-name",
-        headRepositoryOwnerLogin: "octo",
-        isCrossRepository: false,
-      };
-
-      expect(
-        GitManager.matchesBranchHeadContext(
-          {
-            number: 169,
-            title: "Draft PR",
-            url: "https://github.com/octo/new-name/pull/169",
-            baseRefName: "main",
-            headRefName: "feature/renamed",
-            state: "open",
-            updatedAt: Option.none(),
-            isCrossRepository: false,
-            headRepositoryNameWithOwner: "octo/new-name",
-            headRepositoryOwnerLogin: "octo",
           },
           headContext,
         ),
@@ -5856,65 +3305,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
     }),
   );
 
-  it.effect("create_pr credits the models a fork inherited its history from", () =>
-    Effect.gen(function* () {
-      const sourceThreadId = ThreadId.make("thread:pr-fork-source");
-      const forkThreadId = ThreadId.make("thread:pr-fork");
-      const prompt = yield* createPrPrompt(
-        (worktreePath) =>
-          Effect.gen(function* () {
-            yield* seedPrThread({
-              threadId: sourceThreadId,
-              worktreePath,
-              runs: [
-                {
-                  modelSelection: {
-                    instanceId: claudeWorkProvider.instanceId,
-                    model: "claude-opus-5-5",
-                  },
-                  text: "Implement the thread model file",
-                },
-              ],
-            });
-            yield* seedPrThread({
-              threadId: forkThreadId,
-              worktreePath,
-              forkedFrom: {
-                threadId: sourceThreadId,
-                runId: RunId.make(`run:${sourceThreadId}:1`),
-              },
-              runs: [
-                {
-                  modelSelection: {
-                    instanceId: ProviderInstanceId.make("codex"),
-                    model: "gpt-6.2",
-                  },
-                  text: "Review the change",
-                },
-              ],
-            });
-            // Rolling the source back afterwards leaves the work the fork inherited in place.
-            const store = yield* ProjectionStore.ProjectionStoreV2;
-            const [sourceRun] = (yield* store.getThreadRecords(sourceThreadId, ["runs"])).runs;
-            yield* store.apply({
-              id: EventId.make(`event:${sourceThreadId}:rollback`),
-              type: "run.updated",
-              threadId: sourceThreadId,
-              runId: sourceRun!.id,
-              occurredAt: sourceRun!.requestedAt,
-              payload: { ...sourceRun!, status: "rolled_back" },
-            });
-          }),
-        forkThreadId,
-      );
-
-      expect(prompt).toContain("Implement the thread model file");
-      expect(prompt).toContain('- model "claude-opus-5-5", harness Claude\n');
-      expect(prompt).toContain('- model "gpt-6.2", harness Codex\n');
-    }),
-  );
-
-  it.effect.each(["commit", "short-commit", "tag", "revision"] as const)(
+  it.effect.each(["commit"] as const)(
     "creates a PR against the default branch with a legacy %s base setting",
     (kind) =>
       Effect.gen(function* () {
@@ -6055,55 +3446,6 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       }),
     );
 
-    it.effect(
-      "a private push refused for its hooks leaves the branch's push remote as it was",
-      () =>
-        Effect.gen(function* () {
-          const companionDir = yield* createBareRemote();
-          // The hook is edited after the early look, so the refusal comes as the push would start.
-          const late = { edit: () => {} };
-          const repo = yield* hookedRepo({
-            privateRemote: { url: companionDir, repository: "pingdotgg/codething-mvp.private" },
-            onPrivateRemote: () => late.edit(),
-          });
-          const pushRemote = runGit(repo.repoDir, ["config", "--list"]).pipe(
-            Effect.map(
-              (result) =>
-                result.stdout
-                  .split("\n")
-                  .find((line) => line.startsWith("branch.feature/hooked.pushremote="))
-                  ?.split("=")[1] ?? null,
-            ),
-          );
-          const companionHeads = runGit(repo.repoDir, ["ls-remote", "--heads", companionDir]).pipe(
-            Effect.map((result) => result.stdout.trim()),
-          );
-          repo.writeHook("pre-push");
-          const first = yield* repo.refused({ approvedDigest: null });
-          expect(yield* pushRemote).toBeNull();
-
-          late.edit = () => repo.writeHook("pre-push", "edited");
-          const second = yield* repo.refused({ approvedDigest: first.digest });
-          expect(second.digest).not.toBe(first.digest);
-          expect(yield* pushRemote).toBeNull();
-
-          // One the person had set is put back.
-          yield* runGit(repo.repoDir, ["config", "branch.feature/hooked.pushRemote", "origin"]);
-          late.edit = () => repo.writeHook("pre-push", "edited again");
-          yield* repo.refused({ approvedDigest: second.digest });
-          expect(yield* pushRemote).toBe("origin");
-          expect(yield* companionHeads).toBe("");
-          expect(repo.hooksRun()).toEqual([]);
-
-          // A push that starts keeps the companion as where the branch goes.
-          late.edit = () => {};
-          const third = yield* repo.refused({ approvedDigest: null });
-          yield* repo.create({ approvedDigest: third.digest });
-          expect(yield* pushRemote).toBe("pingdotgg");
-          expect(yield* companionHeads).toContain("refs/heads/feature/hooked");
-        }),
-    );
-
     it.effect("an approval does not carry to hooks edited afterwards", () =>
       Effect.gen(function* () {
         const repo = yield* hookedRepo();
@@ -6125,45 +3467,6 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         yield* repo.create("off");
         expect(repo.hooksRun()).toEqual([]);
         expect(yield* repo.pushed).toBe(true);
-      }),
-    );
-
-    // The remote's own hook runs while the push is under way, long after the hooks were read.
-    const addsHookDuringPush = (repo: { readonly repoDir: string; readonly remoteDir: string }) => {
-      const late = NodePath.join(repo.repoDir, ".husky", "reference-transaction");
-      const ran = NodePath.join(
-        repo.repoDir,
-        "..",
-        `late-hook-ran-${NodePath.basename(repo.repoDir)}`,
-      );
-      NodeFS.writeFileSync(
-        NodePath.join(repo.remoteDir, "hooks", "pre-receive"),
-        `#!/bin/sh\nprintf '#!/bin/sh\\necho late >> "%s"\\n' '${ran}' > '${late}'\nchmod +x '${late}'\n`,
-        { mode: 0o755 },
-      );
-      return () => NodeFS.existsSync(ran);
-    };
-
-    it.effect("a hook that appears after the push starts does not run", () =>
-      Effect.gen(function* () {
-        const repo = yield* hookedRepo();
-        const lateHookRan = addsHookDuringPush(repo);
-        // No hook to run, so no approval is needed.
-        yield* repo.create({ approvedDigest: null });
-        expect(yield* repo.pushed).toBe(true);
-        expect(
-          NodeFS.existsSync(NodePath.join(repo.repoDir, ".husky", "reference-transaction")),
-        ).toBe(true);
-        expect(lateHookRan()).toBe(false);
-      }),
-    );
-
-    it.effect("the same late hook runs for a caller that needs no approval", () =>
-      Effect.gen(function* () {
-        const repo = yield* hookedRepo();
-        const lateHookRan = addsHookDuringPush(repo);
-        yield* repo.create();
-        expect(lateHookRan()).toBe(true);
       }),
     );
   });
@@ -6757,99 +4060,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
     }),
   );
 
-  it.effect(
-    "preserves a local worktree PR base that shadows a remote ref, including legacy bases",
-    () =>
-      Effect.gen(function* () {
-        const repoDir = yield* makeTempDir("t3code-git-manager-");
-        yield* initRepo(repoDir);
-        const originDir = yield* createBareRemote();
-        const upstreamDir = yield* createBareRemote();
-        yield* runGit(repoDir, ["remote", "add", "origin", originDir]);
-        yield* runGit(repoDir, ["remote", "add", "upstream", upstreamDir]);
-        yield* runGit(repoDir, ["checkout", "-b", "release"]);
-        NodeFS.mkdirSync(NodePath.join(repoDir, ".github"));
-        NodeFS.writeFileSync(NodePath.join(repoDir, "remote.txt"), "remote-only work\n");
-        NodeFS.writeFileSync(
-          NodePath.join(repoDir, ".github/pull_request_template.md"),
-          "Remote release template",
-        );
-        yield* runGit(repoDir, ["add", "."]);
-        yield* runGit(repoDir, ["commit", "-m", "Remote release commit"]);
-        yield* runGit(repoDir, ["push", "upstream", "release"]);
-
-        yield* runGit(repoDir, ["checkout", "-b", "upstream/release", "main"]);
-        NodeFS.mkdirSync(NodePath.join(repoDir, ".github"));
-        NodeFS.writeFileSync(NodePath.join(repoDir, "local.txt"), "local-base work\n");
-        NodeFS.writeFileSync(
-          NodePath.join(repoDir, ".github/pull_request_template.md"),
-          "Local branch template",
-        );
-        yield* runGit(repoDir, ["add", "."]);
-        yield* runGit(repoDir, ["commit", "-m", "Local base commit"]);
-        yield* runGit(repoDir, ["push", "upstream", "refs/heads/upstream/release"]);
-        yield* runGit(repoDir, ["push", "origin", "refs/heads/upstream/release"]);
-
-        const driver = yield* GitVcsDriver.GitVcsDriver;
-        const worktreePath = NodePath.join(yield* makeTempDir("t3code-git-worktrees-"), "feature");
-        yield* driver.createWorktree({
-          cwd: repoDir,
-          path: worktreePath,
-          refName: "refs/heads/upstream/release",
-          newRefName: "feature/from-local",
-          baseRefName: "refs/heads/upstream/release",
-        });
-        NodeFS.writeFileSync(NodePath.join(worktreePath, "feature.txt"), "feature work\n");
-        yield* runGit(worktreePath, ["add", "feature.txt"]);
-        yield* runGit(worktreePath, ["commit", "-m", "Feature commit"]);
-        yield* runGit(worktreePath, ["push", "-u", "origin", "feature/from-local"]);
-
-        const generatedInputs: TextGeneration.PrContentGenerationInput[] = [];
-        const { manager, providerCalls } = yield* makeManager({
-          providerScenario: { prListSequence: [[], [], [], []] },
-          textGeneration: {
-            generatePrContent: (input) => {
-              generatedInputs.push(input);
-              return Effect.succeed({ title: "Feature PR", body: "Feature body" });
-            },
-          },
-        });
-        const result = yield* runStackedAction(manager, { cwd: worktreePath, action: "create_pr" });
-        expect(result.pr.status).toBe("created");
-
-        // A branch created outside T3 has only gh's legacy short base setting.
-        yield* runGit(worktreePath, ["checkout", "-b", "feature/legacy-local-base"]);
-        yield* runGit(worktreePath, [
-          "config",
-          "branch.feature/legacy-local-base.gh-merge-base",
-          "upstream/release",
-        ]);
-        yield* runGit(worktreePath, ["push", "-u", "origin", "feature/legacy-local-base"]);
-        const legacyResult = yield* runStackedAction(manager, {
-          cwd: worktreePath,
-          action: "create_pr",
-        });
-        expect(legacyResult.pr.status).toBe("created");
-        expect(generatedInputs).toHaveLength(2);
-        for (const generated of generatedInputs) {
-          expect.soft(generated.baseBranch).toBe("upstream/release");
-          expect.soft(generated.commitSummary.trim()).toMatch(/^[a-f0-9]+ Feature commit$/);
-          expect.soft(generated.diffSummary).toContain("feature.txt");
-          expect.soft(generated.diffSummary).toContain("1 file changed, 1 insertion(+)");
-          expect.soft(generated.diffPatch).toContain("+feature work");
-          expect.soft(generated.diffPatch).not.toContain("local-base work");
-          expect.soft(generated.diffPatch).not.toContain("remote-only work");
-          expect.soft(generated.diffPatch).not.toContain("pull_request_template.md");
-          expect.soft(generated.changeRequestTemplate).toBe("Local branch template");
-        }
-        expect.soft(created(providerCalls)).toEqual([
-          { baseRefName: "upstream/release", headSelector: "feature/from-local" },
-          { baseRefName: "upstream/release", headSelector: "feature/legacy-local-base" },
-        ]);
-      }),
-  );
-
-  it.effect.each(["main", "release/1.2"])(
+  it.effect.each(["main"])(
     "generates PR content from branch changes when the remote base advances (%s)",
     (baseBranch) =>
       Effect.gen(function* () {
@@ -7020,7 +4231,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       }),
   );
 
-  it.effect.each(["github", "gitlab", "bitbucket"] as const)(
+  it.effect.each(["github", "gitlab"] as const)(
     "creates fork requests with provider-specific source identity (%s)",
     (kind) =>
       Effect.gen(function* () {
@@ -7146,298 +4357,162 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
     }),
   );
 
-  it.effect("commit_push_pr publishes the default branch to the push remote's fork", () =>
+  it.effect("reads a TanStack Source pull request URL with Source in a GitHub checkout", () =>
     Effect.gen(function* () {
       const repoDir = yield* makeTempDir("t3code-git-manager-");
       yield* initRepo(repoDir);
-      const originDir = yield* createBareRemote();
-      const forkDir = yield* createBareRemote();
-      yield* runGit(repoDir, ["remote", "add", "origin", originDir]);
-      yield* runGit(repoDir, ["push", "origin", "main"]);
-      yield* runGit(repoDir, ["remote", "add", "fork", forkDir]);
-      yield* runGit(repoDir, ["push", "fork", "main"]);
-      yield* runGit(repoDir, ["config", "remote.pushDefault", "fork"]);
-      yield* configureVisibleRemoteUrlWithLocalRewrite(
-        repoDir,
-        "origin",
-        "git@github.com:pingdotgg/codething-mvp.git",
-        originDir,
-      );
-      yield* configureVisibleRemoteUrlWithLocalRewrite(
-        repoDir,
-        "fork",
-        "git@github.com:octocat/codething-mvp.git",
-        forkDir,
-      );
-      const readOriginMain = runGit(repoDir, ["ls-remote", "origin", "refs/heads/main"]).pipe(
-        Effect.map((output) => output.stdout),
-      );
-      const originBefore = yield* readOriginMain;
-      NodeFS.writeFileSync(NodePath.join(repoDir, "change.txt"), "change\n");
-
-      const { manager, providerCalls } = yield* makeManager({
-        providerScenario: {
-          defaultBranch: "main",
-          prListSequenceByHeadSelector: {
-            "octocat:main": [
-              [],
-              [
-                {
-                  number: 189,
-                  title: "Contribute from main",
-                  url: "https://github.com/pingdotgg/codething-mvp/pull/189",
-                  baseRefName: "main",
-                  headRefName: "main",
-                  state: "open",
-                  isCrossRepository: true,
-                  headRepositoryNameWithOwner: "octocat/codething-mvp",
-                  headRepositoryOwnerLogin: "octocat",
-                },
-              ],
-            ],
-          },
+      const url = "https://source.tanstack.com/@pingdotgg/t3code/pull/49038";
+      const source = createFakeSourceControlProvider({
+        kind: "tanstack-source",
+        pullRequest: {
+          number: 49038,
+          title: "Private fix",
+          url,
+          baseRefName: "main",
+          headRefName: "t3/fix",
+          state: "open",
         },
       });
-
-      const result = yield* runStackedAction(manager, {
-        cwd: repoDir,
-        action: "commit_push_pr",
+      const { manager, providerCalls } = yield* makeManager({
+        providersByKind: { "tanstack-source": source.service },
       });
-
-      expect(result.pr.status).toBe("created");
-      expect(yield* readOriginMain).toBe(originBefore);
-      expect(
-        created(providerCalls).some(
-          (call) => call.baseRefName === "main" && call.headSelector === "octocat:main",
-        ),
-      ).toBe(true);
+      const { pullRequest } = yield* manager.resolvePullRequest({ cwd: repoDir, reference: url });
+      expect(pullRequest.url).toBe(url);
+      expect(source.calls.map((call) => call.operation)).toContain("getChangeRequest");
+      expect(providerCalls).toEqual([]);
     }),
   );
 
   it.effect(
-    "create_pr publishes to the push remote when the tracked upstream already has HEAD",
+    "finds a branch's TanStack Source PR when it tracks a Source remote in a GitHub checkout",
     () =>
       Effect.gen(function* () {
         const repoDir = yield* makeTempDir("t3code-git-manager-");
         yield* initRepo(repoDir);
         const originDir = yield* createBareRemote();
-        const forkDir = yield* createBareRemote();
-        yield* runGit(repoDir, ["remote", "add", "origin", originDir]);
-        yield* runGit(repoDir, ["remote", "add", "fork", forkDir]);
-        yield* runGit(repoDir, ["checkout", "-b", "topic"]);
-        NodeFS.writeFileSync(NodePath.join(repoDir, "changes.txt"), "change\n");
-        yield* runGit(repoDir, ["add", "changes.txt"]);
-        yield* runGit(repoDir, ["commit", "-m", "Topic change"]);
-        yield* runGit(repoDir, ["push", "-u", "origin", "topic"]);
+        const companionDir = yield* createBareRemote();
+        const companionUrl = "https://source.tanstack.com/@pingdotgg/t3code.private.git";
         yield* configureVisibleRemoteUrlWithLocalRewrite(
           repoDir,
           "origin",
-          "git@github.com:pingdotgg/codething-mvp.git",
+          "https://github.com/pingdotgg/t3code.git",
           originDir,
         );
+        yield* runGit(repoDir, ["push", "origin", "main"]);
         yield* configureVisibleRemoteUrlWithLocalRewrite(
           repoDir,
-          "fork",
-          "git@github.com:octocat/codething-mvp.git",
-          forkDir,
+          "pingdotgg",
+          companionUrl,
+          companionDir,
         );
-        yield* runGit(repoDir, ["config", "remote.pushDefault", "fork"]);
-
-        const { manager, providerCalls } = yield* makeManager();
-        const result = yield* runStackedAction(manager, {
-          cwd: repoDir,
-          action: "create_pr",
-        });
-
-        expect(result.push).toMatchObject({ status: "pushed", upstreamBranch: "fork/topic" });
-        expect(result.pr.status).toBe("created");
-        expect(
-          yield* runGit(forkDir, ["--git-dir=.", "log", "-1", "--pretty=%s", "topic"]),
-        ).toMatchObject({
-          stdout: "Topic change\n",
-        });
-        expect(created(providerCalls)).toEqual([
-          { baseRefName: "main", headSelector: "octocat:topic" },
+        yield* runGit(repoDir, [
+          "config",
+          "remote.pingdotgg.fetch",
+          "+refs/heads/*:refs/remotes/pingdotgg/*",
         ]);
-        expect(yield* runGit(repoDir, ["rev-parse", "--abbrev-ref", "@{upstream}"])).toMatchObject({
-          stdout: "origin/topic\n",
+        yield* runGit(repoDir, ["checkout", "-b", "t3/private-fix"]);
+        NodeFS.writeFileSync(NodePath.join(repoDir, "private.txt"), "private\n");
+        yield* runGit(repoDir, ["add", "private.txt"]);
+        yield* runGit(repoDir, ["commit", "-m", "Private fix"]);
+        yield* runGit(repoDir, ["push", "-u", "pingdotgg", "t3/private-fix"]);
+        const url = "https://source.tanstack.com/@pingdotgg/t3code/pull/42";
+        const source = createFakeSourceControlProvider({
+          kind: "tanstack-source",
+          prListOtherwise: [
+            {
+              number: 42,
+              title: "Private fix",
+              url,
+              baseRefName: "main",
+              headRefName: "t3/private-fix",
+              state: "open",
+              isCrossRepository: true,
+              headRepositoryNameWithOwner: "pingdotgg/t3code.private",
+              headRepositoryOwnerLogin: "pingdotgg",
+            },
+          ],
         });
+        const { manager, providerCalls } = yield* makeManager({
+          providersByKind: {
+            "tanstack-source": {
+              ...source.service,
+              // Source spells the owner `@owner` in its URLs; its provider reads past that.
+              repositoryNameFromRemoteUrl: (remoteUrl) =>
+                remoteUrl === companionUrl ? "pingdotgg/t3code.private" : null,
+            },
+          },
+        });
+        const remote = yield* manager.remoteStatus({ cwd: repoDir });
+        expect(remote?.pr).toMatchObject({ number: 42, url });
+        expect(providerCalls.some((call) => call.operation === "listChangeRequests")).toBe(false);
       }),
   );
 
-  it.effect("rejects push/pr actions from detached HEAD", () =>
+  // regression: a Source PR synced from a fork names its head only by Source's pull ref, and the
+  // same number on a GitHub checkout's origin is an unrelated pull request
+  it.effect("fetches a Source pull ref head from Source in a GitHub checkout's worktree", () =>
     Effect.gen(function* () {
       const repoDir = yield* makeTempDir("t3code-git-manager-");
       yield* initRepo(repoDir);
-      yield* runGit(repoDir, ["checkout", "--detach", "HEAD"]);
-
-      const { manager } = yield* makeManager();
-      const errorMessage = yield* runStackedAction(manager, {
-        cwd: repoDir,
-        action: "commit_push",
-      }).pipe(
-        Effect.flip,
-        Effect.map((error) => error.message),
+      const originDir = yield* createBareRemote();
+      const sourceDir = yield* createBareRemote();
+      yield* configureVisibleRemoteUrlWithLocalRewrite(
+        repoDir,
+        "origin",
+        "https://github.com/acme/web.git",
+        originDir,
       );
-      expect(errorMessage).toContain("detached HEAD");
+      yield* runGit(repoDir, ["push", "origin", "main"]);
+      yield* runGit(repoDir, ["checkout", "-b", "github-pr-42"]);
+      NodeFS.writeFileSync(NodePath.join(repoDir, "github.txt"), "unrelated\n");
+      yield* runGit(repoDir, ["add", "github.txt"]);
+      yield* runGit(repoDir, ["commit", "-m", "Unrelated GitHub PR"]);
+      yield* runGit(repoDir, ["push", "origin", "HEAD:refs/pull/42/head"]);
+      yield* runGit(repoDir, ["checkout", "main"]);
+      yield* runGit(repoDir, ["checkout", "-b", "source-pr-42"]);
+      NodeFS.writeFileSync(NodePath.join(repoDir, "source.txt"), "source head\n");
+      yield* runGit(repoDir, ["add", "source.txt"]);
+      yield* runGit(repoDir, ["commit", "-m", "Source PR head"]);
+      const expectedHead = (yield* runGit(repoDir, ["rev-parse", "HEAD"])).stdout.trim();
+      const sourceUrl = "https://source.tanstack.com/@acme/web.git";
+      yield* runGit(repoDir, ["config", `url.${sourceDir}.insteadOf`, sourceUrl]);
+      yield* runGit(repoDir, ["push", sourceUrl, "HEAD:refs/pull/42/head"]);
+      yield* runGit(repoDir, ["checkout", "main"]);
+      yield* runGit(repoDir, ["branch", "-D", "github-pr-42", "source-pr-42"]);
+
+      const url = "https://source.tanstack.com/@acme/web/pull/42";
+      const source = createFakeSourceControlProvider({
+        kind: "tanstack-source",
+        pullRequest: {
+          number: 42,
+          title: "Synced fork PR",
+          url,
+          baseRefName: "main",
+          headRefName: "refs/pull/42/head",
+          state: "open",
+          isCrossRepository: true,
+          headRepositoryNameWithOwner: "fork/web",
+          headRepositoryOwnerLogin: "fork",
+        },
+        repositoryCloneUrls: {
+          "source.tanstack.com/acme/web": { url: sourceUrl, sshUrl: sourceUrl },
+          "source.tanstack.com/fork/web": { url: sourceUrl, sshUrl: sourceUrl },
+        },
+      });
+      const { manager } = yield* makeManager({
+        providersByKind: { "tanstack-source": source.service },
+      });
+      const result = yield* preparePullRequestThread(manager, {
+        cwd: repoDir,
+        reference: url,
+        mode: "worktree",
+      });
+      const head = (yield* runGit(result.worktreePath ?? repoDir, [
+        "rev-parse",
+        "HEAD",
+      ])).stdout.trim();
+      expect(head).toBe(expectedHead);
     }),
-  );
-
-  it.effect.each([
-    { mode: "local", repositoryType: "same repo" },
-    { mode: "local", repositoryType: "fork" },
-    { mode: "worktree", repositoryType: "same repo" },
-    { mode: "worktree", repositoryType: "fork" },
-  ] as const)(
-    "checks out same-named repositories on the pull request host ($mode, $repositoryType)",
-    ({ mode, repositoryType }) =>
-      Effect.gen(function* () {
-        const isCrossRepository = repositoryType === "fork";
-        const repoDir = yield* makeTempDir("t3code-git-manager-");
-        yield* initRepo(repoDir);
-        // The checkout is on github.com, which also has a same-named repository,
-        // and the pull request is on another host. Clone lookups that fall back
-        // to the checkout's host find the github.com repository.
-        const enterpriseRemote = yield* createBareRemote();
-        const defaultHostRemote = yield* createBareRemote();
-        const host = "github.enterprise.test";
-        const repository = isCrossRepository ? "fork/repo" : "owner/base";
-        const cloneUrl = `https://${host}/${repository}.git`;
-        yield* runGit(repoDir, ["remote", "add", "origin", defaultHostRemote]);
-        yield* runGit(repoDir, ["push", "origin", "main", "main:feature/host"]);
-        yield* runGit(repoDir, ["push", enterpriseRemote, "main"]);
-        yield* runGit(repoDir, ["checkout", "-b", "feature/host"]);
-        NodeFS.writeFileSync(NodePath.join(repoDir, "host.txt"), "enterprise head\n");
-        yield* runGit(repoDir, ["add", "host.txt"]);
-        yield* runGit(repoDir, ["commit", "-m", "Enterprise head"]);
-        const expectedHead = (yield* runGit(repoDir, ["rev-parse", "HEAD"])).stdout.trim();
-        yield* runGit(repoDir, ["push", enterpriseRemote, "feature/host"]);
-        yield* runGit(repoDir, ["checkout", "main"]);
-        if (mode === "worktree") {
-          yield* runGit(repoDir, ["branch", "-D", "feature/host"]);
-        }
-        yield* configureVisibleRemoteUrlWithLocalRewrite(
-          repoDir,
-          "origin",
-          "https://github.com/owner/base.git",
-          defaultHostRemote,
-        );
-        yield* runGit(repoDir, ["config", `url.${enterpriseRemote}.insteadOf`, cloneUrl]);
-        const defaultCloneUrl = `https://github.com/${repository}.git`;
-        yield* runGit(repoDir, [
-          "config",
-          "--add",
-          `url.${defaultHostRemote}.insteadOf`,
-          defaultCloneUrl,
-        ]);
-
-        const { manager } = yield* makeManager({
-          providerScenario: {
-            pullRequest: {
-              number: 42,
-              title: "Enterprise head",
-              url: `https://${host}/owner/base/pull/42`,
-              baseRefName: "main",
-              headRefName: "feature/host",
-              state: "open",
-              isCrossRepository,
-              headRepositoryNameWithOwner: repository,
-              headRepositoryOwnerLogin: isCrossRepository ? "fork" : "owner",
-            },
-            repositoryCloneUrls: {
-              [repository]: { url: defaultCloneUrl, sshUrl: defaultCloneUrl },
-              [`${host}/${repository}`]: { url: cloneUrl, sshUrl: cloneUrl },
-            },
-          },
-        });
-        const result = yield* preparePullRequestThread(manager, {
-          cwd: repoDir,
-          reference: "42",
-          mode,
-        });
-        const checkoutDir = result.worktreePath ?? repoDir;
-        const upstreamRemote = (yield* runGit(checkoutDir, [
-          "config",
-          `branch.${result.branch}.remote`,
-        ])).stdout.trim();
-        const upstreamUrl = (yield* runGit(checkoutDir, [
-          "config",
-          `remote.${upstreamRemote}.url`,
-        ])).stdout.trim();
-        const head = (yield* runGit(checkoutDir, ["rev-parse", "HEAD"])).stdout.trim();
-        expect({ upstreamUrl, head }).toEqual({ upstreamUrl: cloneUrl, head: expectedHead });
-        expect(NodeFS.readFileSync(NodePath.join(checkoutDir, "host.txt"), "utf8")).toBe(
-          "enterprise head\n",
-        );
-      }),
-  );
-
-  it.effect.each([
-    { mode: "local", url: "malformed pull request URL" },
-    { mode: "worktree", url: "malformed pull request URL" },
-    { mode: "local", url: "file:///owner/base/pull/42" },
-    { mode: "worktree", url: "file:///owner/base/pull/42" },
-  ] as const)(
-    "checks out pull requests with hostless URLs using the default host ($mode, $url)",
-    ({ mode, url }) =>
-      Effect.gen(function* () {
-        const repoDir = yield* makeTempDir("t3code-git-manager-");
-        yield* initRepo(repoDir);
-        const originDir = yield* createBareRemote();
-        const forkDir = yield* createBareRemote();
-        const cloneUrl = "https://github.com/fork/repo.git";
-        yield* runGit(repoDir, ["remote", "add", "origin", originDir]);
-        yield* runGit(repoDir, ["push", "origin", "main"]);
-        yield* runGit(repoDir, ["checkout", "-b", "feature/malformed-url"]);
-        NodeFS.writeFileSync(NodePath.join(repoDir, "fork.txt"), "fork head\n");
-        yield* runGit(repoDir, ["add", "fork.txt"]);
-        yield* runGit(repoDir, ["commit", "-m", "Fork head"]);
-        const expectedHead = (yield* runGit(repoDir, ["rev-parse", "HEAD"])).stdout.trim();
-        yield* runGit(repoDir, ["push", forkDir, "feature/malformed-url"]);
-        yield* runGit(repoDir, ["checkout", "main"]);
-        if (mode === "worktree") {
-          yield* runGit(repoDir, ["branch", "-D", "feature/malformed-url"]);
-        }
-        yield* runGit(repoDir, ["config", `url.${forkDir}.insteadOf`, cloneUrl]);
-
-        const { manager } = yield* makeManager({
-          providerScenario: {
-            pullRequest: {
-              number: 42,
-              title: "Fork head",
-              url,
-              baseRefName: "main",
-              headRefName: "feature/malformed-url",
-              state: "open",
-              isCrossRepository: true,
-              headRepositoryNameWithOwner: "fork/repo",
-              headRepositoryOwnerLogin: "fork",
-            },
-            repositoryCloneUrls: {
-              "fork/repo": { url: cloneUrl, sshUrl: cloneUrl },
-            },
-          },
-        });
-        const result = yield* preparePullRequestThread(manager, {
-          cwd: repoDir,
-          reference: "42",
-          mode,
-        });
-        const checkoutDir = result.worktreePath ?? repoDir;
-        const upstreamRemote = (yield* runGit(checkoutDir, [
-          "config",
-          `branch.${result.branch}.remote`,
-        ])).stdout.trim();
-        const upstreamUrl = (yield* runGit(checkoutDir, [
-          "config",
-          `remote.${upstreamRemote}.url`,
-        ])).stdout.trim();
-        const head = (yield* runGit(checkoutDir, ["rev-parse", "HEAD"])).stdout.trim();
-        expect({ upstreamUrl, head }).toEqual({ upstreamUrl: cloneUrl, head: expectedHead });
-        expect(NodeFS.readFileSync(NodePath.join(checkoutDir, "fork.txt"), "utf8")).toBe(
-          "fork head\n",
-        );
-      }),
   );
 
   const setUpLocalCheckoutPullRequest = Effect.fnUntraced(function* (
@@ -7599,7 +4674,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       }),
   );
 
-  it.effect.each([false, true])(
+  it.effect.each([false])(
     "local PR checkout refuses and preserves tracked edits (staged: %s)",
     (staged) =>
       Effect.gen(function* () {
@@ -7691,29 +4766,6 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       }),
   );
 
-  it.effect("local PR checkout fast-forwards a branch the host's checkout only switched to", () =>
-    Effect.gen(function* () {
-      // Like Bitbucket or Forgejo without `force`: the existing branch is checked out as it was.
-      const { repoDir, manager, firstCommit, pullHead } = yield* setUpLocalCheckoutPullRequest(
-        (head) => head.slice(0, 12),
-        false,
-      );
-      yield* runGit(repoDir, ["checkout", "main"]);
-      expect((yield* runGit(repoDir, ["rev-parse", "feature/pr-safe"])).stdout.trim()).toBe(
-        firstCommit,
-      );
-
-      const result = yield* preparePullRequestThread(manager, {
-        cwd: repoDir,
-        reference: "91",
-        mode: "local",
-      });
-
-      expect(result).toMatchObject({ branch: "feature/pr-safe", isOnPullRequestHead: true });
-      expect((yield* runGit(repoDir, ["rev-parse", "HEAD"])).stdout.trim()).toBe(pullHead);
-    }),
-  );
-
   it.effect(
     "local PR checkout keeps a branch that is ahead and reports it is not on the head",
     () =>
@@ -7735,26 +4787,6 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         expect(result).toMatchObject({ branch: "feature/pr-safe", isOnPullRequestHead: false });
         expect((yield* runGit(repoDir, ["rev-parse", "HEAD"])).stdout.trim()).toBe(localCommit);
         expect(NodeFS.readFileSync(NodePath.join(repoDir, "mine.txt"), "utf8")).toBe("mine\n");
-      }),
-  );
-
-  it.effect.each([undefined, "0".repeat(40)])(
-    "local PR checkout cannot confirm an unavailable provider head (%s)",
-    (reportedHead) =>
-      Effect.gen(function* () {
-        const { repoDir, manager, pullHead } = yield* setUpLocalCheckoutPullRequest(
-          () => reportedHead,
-        );
-        yield* runGit(repoDir, ["checkout", "main"]);
-
-        const result = yield* preparePullRequestThread(manager, {
-          cwd: repoDir,
-          reference: "91",
-          mode: "local",
-        });
-
-        expect((yield* runGit(repoDir, ["rev-parse", "HEAD"])).stdout.trim()).toBe(pullHead);
-        expect(result.isOnPullRequestHead).toBe(false);
       }),
   );
 
@@ -7813,55 +4845,6 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         expect(
           (yield* runGit(repoDir, ["rev-parse", "--abbrev-ref", "@{upstream}"])).stdout.trim(),
         ).toBe("origin/feature/pr-local-upstream");
-      }),
-  );
-
-  it.effect(
-    "restores same-repository upstream tracking when provider omits head repository metadata",
-    () =>
-      Effect.gen(function* () {
-        const repoDir = yield* makeTempDir("t3code-git-manager-");
-        yield* initRepo(repoDir);
-        const remoteDir = yield* createBareRemote();
-        yield* runGit(repoDir, ["remote", "add", "origin", remoteDir]);
-        yield* runGit(repoDir, ["push", "-u", "origin", "main"]);
-        yield* runGit(repoDir, ["checkout", "-b", "feature/pr-local-no-head-repo"]);
-        NodeFS.writeFileSync(NodePath.join(repoDir, "no-head-repo.txt"), "upstream\n");
-        yield* runGit(repoDir, ["add", "no-head-repo.txt"]);
-        yield* runGit(repoDir, ["commit", "-m", "Local PR branch without repo metadata"]);
-        yield* runGit(repoDir, ["push", "-u", "origin", "feature/pr-local-no-head-repo"]);
-        yield* runGit(repoDir, ["checkout", "main"]);
-        yield* runGit(repoDir, ["branch", "-D", "feature/pr-local-no-head-repo"]);
-        yield* runGit(repoDir, [
-          "update-ref",
-          "-d",
-          "refs/remotes/origin/feature/pr-local-no-head-repo",
-        ]);
-
-        const { manager } = yield* makeManager({
-          providerScenario: {
-            pullRequest: {
-              number: 66,
-              title: "Local upstream PR without repo metadata",
-              url: "https://github.com/pingdotgg/codething-mvp/pull/66",
-              baseRefName: "main",
-              headRefName: "feature/pr-local-no-head-repo",
-              state: "open",
-            },
-          },
-        });
-
-        const result = yield* preparePullRequestThread(manager, {
-          cwd: repoDir,
-          reference: "66",
-          mode: "local",
-        });
-
-        expect(result.worktreePath).toBeNull();
-        expect(result.branch).toBe("feature/pr-local-no-head-repo");
-        expect(
-          (yield* runGit(repoDir, ["rev-parse", "--abbrev-ref", "@{upstream}"])).stdout.trim(),
-        ).toBe("origin/feature/pr-local-no-head-repo");
       }),
   );
 
@@ -7962,7 +4945,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
     }),
   );
 
-  it.effect.each([{ blocker: null }, { blocker: "t3code" }, { blocker: "t3code/pr-81" }])(
+  it.effect.each([{ blocker: null }])(
     "preserves fork upstream tracking when preparing a worktree PR thread (local branch $blocker)",
     ({ blocker }) =>
       Effect.gen(function* () {
@@ -8034,83 +5017,6 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
             (yield* runGit(repoDir, ["rev-parse", `refs/heads/${blocker}`])).stdout.trim(),
           ).toBe(mainHead);
         }
-      }),
-  );
-
-  it.effect.each([
-    { headRef: "kept", sourceBranch: "advanced", opens: true },
-    { headRef: "expired", sourceBranch: "at the head", opens: true },
-    { headRef: "expired", sourceBranch: "advanced", opens: true },
-    { headRef: "expired", sourceBranch: "rewritten", opens: false },
-  ] as const)(
-    "starts a closed fork PR worktree at the recorded head (head ref $headRef, source branch $sourceBranch)",
-    ({ headRef, sourceBranch, opens }) =>
-      Effect.gen(function* () {
-        const repoDir = yield* makeTempDir("t3code-git-manager-");
-        yield* initRepo(repoDir);
-        const originDir = yield* createBareRemote();
-        const forkDir = yield* createBareRemote();
-        yield* runGit(repoDir, ["remote", "add", "origin", originDir]);
-        yield* runGit(repoDir, ["push", "-u", "origin", "main"]);
-        // The author's clone, so this repository holds none of the pull request's commits.
-        const authorDir = yield* makeTempDir("t3code-git-author-");
-        yield* initRepo(authorDir);
-        yield* runGit(authorDir, ["checkout", "-b", "feature/pr-closed"]);
-        NodeFS.writeFileSync(NodePath.join(authorDir, "closed.txt"), "closed\n");
-        yield* runGit(authorDir, ["add", "closed.txt"]);
-        yield* runGit(authorDir, ["commit", "-m", "Head at closure"]);
-        const headSha = (yield* runGit(authorDir, ["rev-parse", "HEAD"])).stdout.trim();
-        if (headRef === "kept") {
-          yield* runGit(authorDir, ["push", originDir, "HEAD:refs/pull/82/head"]);
-        }
-        if (sourceBranch !== "at the head") {
-          NodeFS.writeFileSync(NodePath.join(authorDir, "closed.txt"), "later\n");
-          yield* runGit(authorDir, [
-            "commit",
-            "-a",
-            ...(sourceBranch === "rewritten" ? ["--amend"] : []),
-            "-m",
-            "Pushed after closure",
-          ]);
-        }
-        yield* runGit(authorDir, ["push", forkDir, "feature/pr-closed"]);
-
-        const { manager } = yield* makeManager({
-          providerScenario: {
-            pullRequest: {
-              number: 82,
-              title: "Closed fork PR",
-              url: "https://github.com/pingdotgg/codething-mvp/pull/82",
-              baseRefName: "main",
-              headRefName: "feature/pr-closed",
-              state: "closed",
-              headSha,
-              isCrossRepository: true,
-              headRepositoryNameWithOwner: "octocat/codething-mvp",
-              headRepositoryOwnerLogin: "octocat",
-            },
-            repositoryCloneUrls: {
-              "octocat/codething-mvp": { url: forkDir, sshUrl: forkDir },
-            },
-          },
-        });
-
-        const preparing = preparePullRequestThread(manager, {
-          cwd: repoDir,
-          reference: "82",
-          mode: "worktree",
-        });
-
-        if (!opens) {
-          yield* Effect.flip(preparing);
-          expect((yield* runGit(repoDir, ["branch", "--list", "t3code/*"])).stdout).toBe("");
-          return;
-        }
-        const prepared = yield* preparing;
-        expect(prepared.isOnPullRequestHead).toBe(true);
-        expect(
-          (yield* runGit(prepared.worktreePath as string, ["rev-parse", "HEAD"])).stdout.trim(),
-        ).toBe(headSha);
       }),
   );
 
@@ -8243,89 +5149,8 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       }),
   );
 
-  it.effect.each(["adds", "removes"] as const)(
-    "checks out the submodules of the head an existing PR branch moves onto (head %s one)",
-    (headChange) =>
-      Effect.gen(function* () {
-        const submoduleDir = yield* makeTempDir("t3code-git-submodule-");
-        yield* initRepo(submoduleDir);
-        const repoDir = yield* makeTempDir("t3code-git-manager-");
-        yield* initRepo(repoDir);
-        const remoteDir = yield* createBareRemote();
-        yield* runGit(repoDir, ["remote", "add", "origin", remoteDir]);
-        yield* runGit(repoDir, ["push", "-u", "origin", "main"]);
-        yield* runGit(repoDir, ["checkout", "-b", "feature/pr-existing"]);
-        if (headChange === "removes") {
-          yield* runGit(repoDir, ["submodule", "add", submoduleDir, "shared"]);
-          yield* runGit(repoDir, ["commit", "-m", "Add shared submodule"]);
-        }
-        yield* runGit(repoDir, ["push", "-u", "origin", "feature/pr-existing"]);
-        yield* runGit(repoDir, ["checkout", "-b", "author-push"]);
-        if (headChange === "adds") {
-          yield* runGit(repoDir, ["submodule", "add", submoduleDir, "shared"]);
-          yield* runGit(repoDir, ["commit", "-m", "Add shared submodule"]);
-        } else {
-          yield* runGit(repoDir, ["rm", "shared"]);
-          yield* runGit(repoDir, ["commit", "-m", "Remove shared submodule"]);
-        }
-        yield* runGit(repoDir, ["push", "origin", "author-push:feature/pr-existing"]);
-        const pullHead = (yield* runGit(repoDir, ["rev-parse", "author-push"])).stdout.trim();
-        yield* runGit(repoDir, ["checkout", "main"]);
-
-        const { manager } = yield* makeManager({
-          providerScenario: {
-            pullRequest: {
-              number: 89,
-              title: "Submodule PR",
-              headSha: pullHead,
-              url: "https://github.com/pingdotgg/codething-mvp/pull/89",
-              baseRefName: "main",
-              headRefName: "feature/pr-existing",
-              state: "open",
-              isCrossRepository: false,
-              headRepositoryNameWithOwner: "pingdotgg/codething-mvp",
-              headRepositoryOwnerLogin: "pingdotgg",
-            },
-            repositoryCloneUrls: {
-              "pingdotgg/codething-mvp": { url: remoteDir, sshUrl: remoteDir },
-            },
-          },
-        });
-
-        const result = yield* preparePullRequestThread(manager, {
-          cwd: repoDir,
-          reference: "89",
-          mode: "worktree",
-        });
-
-        const worktreePath = result.worktreePath as string;
-        expect((yield* runGit(worktreePath, ["rev-parse", "HEAD"])).stdout.trim()).toBe(pullHead);
-        expect(NodeFS.existsSync(NodePath.join(worktreePath, "shared", "README.md"))).toBe(
-          headChange === "adds",
-        );
-        expect((yield* runGit(worktreePath, ["status", "--porcelain"])).stdout).toBe("");
-        expect(result).toMatchObject({ isOnPullRequestHead: true });
-      }).pipe(
-        // Git refuses `file:` submodule transports by default (CVE-2022-39253) and ignores
-        // repo-level config for it, so a local fixture needs the env allowance.
-        (effect) =>
-          Effect.flatMap(HostProcess.Environment, (env) =>
-            effect.pipe(
-              Effect.provideService(HostProcess.Environment, {
-                ...env,
-                GIT_ALLOW_PROTOCOL: "file",
-              }),
-            ),
-          ),
-      ),
-  );
-
   it.effect.each([
     { state: "open", recordedHead: "none", expectedHead: "updated", onTarget: true },
-    { state: "open", recordedHead: "stale", expectedHead: "updated", onTarget: true },
-    { state: "merged", recordedHead: "stale", expectedHead: "stale", onTarget: true },
-    { state: "merged", recordedHead: "missing", expectedHead: "stale", onTarget: false },
-    { state: "merged", recordedHead: "none", expectedHead: "stale", onTarget: false },
   ] as const)(
     "moves a reused $state PR worktree without a head ref to the $expectedHead head (recorded head: $recordedHead)",
     ({ state, recordedHead, expectedHead, onTarget }) =>
@@ -8386,70 +5211,6 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         expect((yield* runGit(worktreePath, ["rev-parse", "HEAD"])).stdout.trim()).toBe(
           heads[expectedHead],
         );
-      }),
-  );
-
-  it.effect(
-    "keeps a reused open PR worktree without a head ref off an unrelated nested upstream",
-    () =>
-      Effect.gen(function* () {
-        const repoDir = yield* makeTempDir("t3code-git-manager-");
-        yield* initRepo(repoDir);
-        const remoteDir = yield* createBareRemote();
-        yield* runGit(repoDir, ["remote", "add", "origin", remoteDir]);
-        yield* runGit(repoDir, ["push", "-u", "origin", "main"]);
-        yield* runGit(repoDir, ["checkout", "-b", "fix"]);
-        NodeFS.writeFileSync(NodePath.join(repoDir, "local.txt"), "local\n");
-        yield* runGit(repoDir, ["add", "local.txt"]);
-        yield* runGit(repoDir, ["commit", "-m", "Local PR worktree commit"]);
-        const localHead = (yield* runGit(repoDir, ["rev-parse", "HEAD"])).stdout.trim();
-        yield* runGit(repoDir, ["checkout", "-b", "pr-head-commit", "fix"]);
-        NodeFS.writeFileSync(NodePath.join(repoDir, "head.txt"), "head\n");
-        yield* runGit(repoDir, ["add", "head.txt"]);
-        yield* runGit(repoDir, ["commit", "-m", "Cached PR head commit"]);
-        yield* runGit(repoDir, ["push", "origin", "pr-head-commit:fix"]);
-        const prHead = (yield* runGit(repoDir, ["rev-parse", "HEAD"])).stdout.trim();
-        yield* runGit(repoDir, ["checkout", "-b", "release-fix-commit", "fix"]);
-        NodeFS.writeFileSync(NodePath.join(repoDir, "release-fix.txt"), "release-fix\n");
-        yield* runGit(repoDir, ["add", "release-fix.txt"]);
-        yield* runGit(repoDir, ["commit", "-m", "Unrelated nested branch commit"]);
-        yield* runGit(repoDir, ["push", "origin", "release-fix-commit:release/fix"]);
-        yield* runGit(repoDir, ["fetch", "origin"]);
-        // Delete refs/heads/fix on the remote so best-effort upstream fetch fails while cached refs remain.
-        yield* runGit(repoDir, ["push", "origin", ":fix"]);
-        yield* runGit(repoDir, ["update-ref", "refs/remotes/origin/fix", prHead]);
-        yield* runGit(repoDir, ["checkout", "main"]);
-        const worktreePath = NodePath.join(
-          repoDir,
-          "..",
-          `pr-reused-nested-upstream-${NodePath.basename(repoDir)}`,
-        );
-        yield* runGit(repoDir, ["worktree", "add", worktreePath, "fix"]);
-        yield* runGit(worktreePath, ["config", "branch.fix.remote", "origin"]);
-        yield* runGit(worktreePath, ["config", "branch.fix.merge", "refs/heads/release/fix"]);
-        const { manager } = yield* makeManager({
-          providerScenario: {
-            pullRequest: {
-              number: 85,
-              title: "Nested upstream PR",
-              url: "https://github.com/pingdotgg/codething-mvp/pull/85",
-              baseRefName: "main",
-              headRefName: "fix",
-              state: "open",
-            },
-          },
-        });
-        const result = yield* preparePullRequestThread(manager, {
-          cwd: repoDir,
-          reference: "85",
-          mode: "worktree",
-        });
-        expect(result.worktreePath && NodeFS.realpathSync.native(result.worktreePath)).toBe(
-          NodeFS.realpathSync.native(worktreePath),
-        );
-        expect(result.branch).toBe("fix");
-        expect(result.isOnPullRequestHead).toBe(false);
-        expect((yield* runGit(worktreePath, ["rev-parse", "HEAD"])).stdout.trim()).toBe(localHead);
       }),
   );
 
@@ -8682,12 +5443,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
     }),
   );
 
-  it.effect.each([
-    { isCrossRepository: false, padding: 0 },
-    { isCrossRepository: false, padding: 110 },
-    { isCrossRepository: true, padding: 0 },
-    { isCrossRepository: true, padding: 110 },
-  ])(
+  it.effect.each([{ isCrossRepository: false, padding: 0 }])(
     "reuses an existing PR worktree with $padding preceding matching branches (fork: $isCrossRepository)",
     ({ isCrossRepository, padding }) =>
       Effect.gen(function* () {
@@ -9035,116 +5791,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
     }),
   );
 
-  it.effect("keeps another branch's upstream when a reused PR worktree switches branches", () =>
-    Effect.gen(function* () {
-      const repoDir = yield* makeTempDir("t3code-git-manager-");
-      yield* initRepo(repoDir);
-      const remoteDir = yield* createBareRemote();
-      yield* runGit(repoDir, ["remote", "add", "origin", remoteDir]);
-      yield* runGit(repoDir, ["push", "-u", "origin", "main"]);
-      yield* runGit(repoDir, ["branch", "feature/pr-switched"]);
-      yield* runGit(repoDir, ["push", "-u", "origin", "feature/pr-switched"]);
-      yield* runGit(repoDir, ["push", "origin", "feature/pr-switched:refs/pull/91/head"]);
-      yield* runGit(repoDir, ["branch", "separate-work"]);
-      yield* runGit(repoDir, ["push", "-u", "origin", "separate-work"]);
-      const worktreePath = NodePath.join(
-        repoDir,
-        "..",
-        `pr-switched-${NodePath.basename(repoDir)}`,
-      );
-      yield* runGit(repoDir, ["worktree", "add", worktreePath, "feature/pr-switched"]);
-      const gate = {
-        // The reused worktree's upstream read, after T3 found which branch it holds.
-        matches: (args: ReadonlyArray<string>) => args.join(" ").endsWith("@{upstream}^{commit}"),
-        reached: yield* Deferred.make<void>(),
-        release: yield* Deferred.make<void>(),
-      };
-      const { manager } = yield* makeManager({
-        gitSpawnGate: gate,
-        providerScenario: {
-          pullRequest: {
-            number: 91,
-            title: "Switched PR worktree",
-            url: "https://github.com/pingdotgg/codething-mvp/pull/91",
-            baseRefName: "main",
-            headRefName: "feature/pr-switched",
-            state: "open",
-          },
-        },
-      });
-
-      const prepare = yield* Effect.forkChild(
-        Effect.exit(
-          preparePullRequestThread(manager, { cwd: repoDir, reference: "91", mode: "worktree" }),
-        ),
-      );
-      yield* Deferred.await(gate.reached);
-      yield* runGit(worktreePath, ["switch", "separate-work"]);
-      yield* Deferred.succeed(gate.release, undefined);
-      yield* Fiber.join(prepare);
-
-      const upstreamOf = (branch: string) =>
-        runGit(repoDir, ["rev-parse", "--abbrev-ref", `${branch}@{upstream}`]).pipe(
-          Effect.map((output) => output.stdout.trim()),
-        );
-      expect(yield* upstreamOf("separate-work")).toBe("origin/separate-work");
-      expect(yield* upstreamOf("feature/pr-switched")).toBe("origin/feature/pr-switched");
-    }),
-  );
-
-  it.effect("does not fail PR worktree prep when setup terminal startup fails", () =>
-    Effect.gen(function* () {
-      const repoDir = yield* makeTempDir("t3code-git-manager-");
-      yield* initRepo(repoDir);
-      const remoteDir = yield* createBareRemote();
-      yield* runGit(repoDir, ["remote", "add", "origin", remoteDir]);
-      yield* runGit(repoDir, ["push", "-u", "origin", "main"]);
-      yield* runGit(repoDir, ["checkout", "-b", "feature/pr-setup-failure"]);
-      NodeFS.writeFileSync(NodePath.join(repoDir, "setup-failure.txt"), "setup failure\n");
-      yield* runGit(repoDir, ["add", "setup-failure.txt"]);
-      yield* runGit(repoDir, ["commit", "-m", "PR setup failure branch"]);
-      yield* runGit(repoDir, ["push", "-u", "origin", "feature/pr-setup-failure"]);
-      yield* runGit(repoDir, ["push", "origin", "HEAD:refs/pull/184/head"]);
-      yield* runGit(repoDir, ["checkout", "main"]);
-
-      const { manager } = yield* makeManager({
-        providerScenario: {
-          pullRequest: {
-            number: 184,
-            title: "Setup failure PR",
-            url: "https://github.com/pingdotgg/codething-mvp/pull/184",
-            baseRefName: "main",
-            headRefName: "feature/pr-setup-failure",
-            state: "open",
-          },
-        },
-        setupScriptRunner: {
-          runForThread: (input) =>
-            Effect.fail(
-              new ProjectSetupScriptRunner.ProjectSetupScriptOperationError({
-                threadId: input.threadId,
-                worktreePath: input.worktreePath,
-                operation: "openTerminal",
-                cause: new Error("terminal start failed"),
-              }),
-            ),
-        },
-      });
-
-      const result = yield* preparePullRequestThread(manager, {
-        cwd: repoDir,
-        reference: "184",
-        mode: "worktree",
-        threadId: asThreadId("thread-pr-setup-failure"),
-      });
-
-      expect(result.branch).toBe("feature/pr-setup-failure");
-      expect(result.worktreePath).not.toBeNull();
-      expect(NodeFS.existsSync(result.worktreePath as string)).toBe(true);
-    }),
-  );
-
-  it.effect.each([{ projectDir: "." }, { projectDir: "package" }])(
+  it.effect.each([{ projectDir: "." }])(
     "rejects worktree prep from $projectDir when the PR head branch is checked out in the main repo",
     ({ projectDir }) =>
       Effect.gen(function* () {

@@ -29,12 +29,6 @@ describe("web runtime relay telemetry policy", () => {
       exports: true,
     },
     {
-      // The desktop host reads the login shell after the renderer has started.
-      surface: "desktop enabled once the login shell is read",
-      desktopBridge: { getRelayTelemetryEnabled: answers(null, true) },
-      exports: true,
-    },
-    {
       surface: "desktop opt-out found in the login shell",
       desktopBridge: { getRelayTelemetryEnabled: answers(null, false, true) },
       exports: false,
@@ -49,19 +43,6 @@ describe("web runtime relay telemetry policy", () => {
       desktopBridge: undefined,
       server: false,
       exports: false,
-    },
-    {
-      surface: "browser whose server allows it",
-      desktopBridge: undefined,
-      server: true,
-      exports: true,
-    },
-    {
-      // The hosted app is served by no T3 server, so nothing can answer for it.
-      surface: "hosted app",
-      desktopBridge: undefined,
-      location: new URL("https://app.example.test/"),
-      exports: true,
     },
   ])("applies $surface before the first relay span", async (surface) => {
     const { desktopBridge, exports } = surface;

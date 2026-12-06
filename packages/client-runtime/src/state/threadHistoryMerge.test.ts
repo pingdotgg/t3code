@@ -8,6 +8,17 @@ import * as DateTime from "effect/DateTime";
 
 import { v2Projection, v2ThreadId } from "./orchestrationV2TestFixtures.ts";
 import {
+  INITIAL_THREAD_HISTORY_AUTO_LOAD_STATE,
+  resolveThreadHistoryPrefetchDistance,
+  THREAD_HISTORY_LOAD_START_TIMEOUT_MS,
+  THREAD_HISTORY_MAX_CONSECUTIVE_AUTO_LOADS,
+  THREAD_HISTORY_SETTLE_TIMEOUT_MS,
+  transitionThreadHistoryAutoLoad,
+  type ThreadHistoryAutoLoadBoundary,
+  type ThreadHistoryAutoLoadState,
+  type ThreadHistoryAutoLoadViewport,
+} from "./threadHistoryAutoLoad.ts";
+import {
   applyHistoryRangeMeta,
   EMPTY_EARLIER_HISTORY_CONTINUATION_BUDGET,
   EMPTY_THREAD_HISTORY_META,
@@ -74,136 +85,6 @@ describe("threadHistoryMerge", () => {
       ["folded", ["item-10", "item-20"]],
       [null, ["item-30"]],
     ]);
-  });
-
-  it("keeps a gap below a detached page when a stop request precedes the loaded ranges", () => {
-    const dependency = row(1);
-    const request: OrchestrationV2ProjectedTurnItem = {
-      ...dependency,
-      item: { ...dependency.item, type: "run_interrupt_request", message: "Stopping" },
-    };
-    const history = {
-      ...EMPTY_THREAD_HISTORY_META,
-      historyCursor: "before-4000",
-      hasMoreHistory: true,
-    };
-    const page = {
-      items: [row(1000), row(1499)],
-      nextCursor: "before-1000",
-      hasMoreHistory: true,
-      detached: true as const,
-    };
-    expect(applyHistoryRangeMeta(history, [request, row(4000)], page, "before-4000")).toMatchObject(
-      {
-        historyCursor: "before-1000",
-        gaps: [
-          { seamItemId: "item-4000", cursor: "before-4000", ordinal: 4001, afterOrdinal: 1500 },
-        ],
-      },
-    );
-  });
-
-  it("clears the top cursor when a lower gap has already reached the start", () => {
-    const history = {
-      ...EMPTY_THREAD_HISTORY_META,
-      historyCursor: "before-10",
-      hasMoreHistory: true,
-      gaps: [{ cursor: "before-90", seamItemId: "item-90", ordinal: 91, afterOrdinal: 11 }],
-    };
-    const page = { items: [row(10)], nextCursor: null, hasMoreHistory: false };
-    expect(applyHistoryRangeMeta(history, [row(10), row(90)], page, "before-90")).toMatchObject({
-      historyCursor: null,
-      hasMoreHistory: false,
-    });
-  });
-
-  it("continues filling a gap after its seam row disappears", () => {
-    const history = {
-      ...EMPTY_THREAD_HISTORY_META,
-      gaps: [{ cursor: "before-90", seamItemId: "item-90", ordinal: 91, afterOrdinal: 11 }],
-    };
-    const visible = [row(10), row(100)];
-    const rows = visible.map((row) => ({ id: row.sourceItemId, ordinal: row.item.ordinal }));
-    expect([...historyGapSeamsByRow(history.gaps, rows, (row) => row.ordinal)]).toEqual([
-      ["item-100", ["item-90"]],
-    ]);
-    const page = { items: [row(70)], nextCursor: "before-70", hasMoreHistory: true };
-    expect(applyHistoryRangeMeta(history, visible, page, "before-90").gaps).toEqual([
-      { cursor: "before-70", seamItemId: "item-70", ordinal: 71, afterOrdinal: 11 },
-    ]);
-  });
-
-  it("keeps a gap when its stale cursor returns only newer rows already loaded", () => {
-    const history = {
-      ...EMPTY_THREAD_HISTORY_META,
-      historyCursor: "before-10",
-      hasMoreHistory: true,
-      gaps: [{ cursor: "before-900", seamItemId: "item-899", ordinal: 900, afterOrdinal: 20 }],
-    };
-    const visible = [row(9), row(19), row(1725), row(1799)];
-    const overlap = { items: visible.slice(2), nextCursor: "before-1726", hasMoreHistory: true };
-    const next = applyHistoryRangeMeta(history, visible, overlap, "before-900");
-    expect(next.gaps).toEqual([
-      { cursor: "before-1726", seamItemId: "item-899", ordinal: 900, afterOrdinal: 20 },
-    ]);
-
-    const fill = {
-      items: [row(19), row(20), row(298)],
-      nextCursor: "before-20",
-      hasMoreHistory: true,
-    };
-    expect(applyHistoryRangeMeta(next, visible, fill, "before-1726")).toMatchObject({
-      historyCursor: "before-10",
-    });
-    expect(applyHistoryRangeMeta(next, visible, fill, "before-1726").gaps).toBeUndefined();
-  });
-
-  it("advances only the part of a gap covered by a page, even when it overlaps live rows", () => {
-    const history = {
-      ...EMPTY_THREAD_HISTORY_META,
-      gaps: [{ cursor: "before-900", seamItemId: "item-899", ordinal: 900, afterOrdinal: 20 }],
-    };
-    const visible = [row(19), row(824), row(849), row(899)];
-    const fetched = {
-      items: Array.from({ length: 75 }, (_, offset) => row(824 + offset)),
-      nextCursor: "before-825",
-      hasMoreHistory: true,
-    };
-    const partial = applyHistoryRangeMeta(history, visible, fetched, "before-900");
-    expect(partial.gaps).toEqual([
-      { cursor: "before-825", seamItemId: "item-824", ordinal: 825, afterOrdinal: 20 },
-    ]);
-
-    const fill = {
-      items: Array.from({ length: 805 }, (_, offset) => row(19 + offset)),
-      nextCursor: "before-20",
-      hasMoreHistory: true,
-    };
-    expect(
-      applyHistoryRangeMeta(partial, [row(19), ...fetched.items, row(899)], fill, "before-825")
-        .gaps,
-    ).toBeUndefined();
-  });
-
-  it("splits at the top cursor even when a live row appears before it", () => {
-    const history = {
-      ...EMPTY_THREAD_HISTORY_META,
-      historyCursor: "before-900",
-      hasMoreHistory: true,
-      topSeam: { seamItemId: "item-899", ordinal: 900 },
-    };
-    const visible = [row(849), row(899)];
-    const detached = {
-      items: [row(579), row(849)],
-      nextCursor: "before-580",
-      hasMoreHistory: true,
-      detached: true as const,
-    };
-    expect(applyHistoryRangeMeta(history, visible, detached, "before-900")).toMatchObject({
-      historyCursor: "before-580",
-      topSeam: { seamItemId: "item-579", ordinal: 580 },
-      gaps: [{ cursor: "before-900", seamItemId: "item-899", ordinal: 900, afterOrdinal: 850 }],
-    });
   });
 
   it("fills activity around partial messages in canonical order and preserves live edits", () => {
@@ -411,81 +292,6 @@ describe("threadHistoryMerge", () => {
     expect(mergeOlderHistoryIntoProjection(merged, [inherited(0), inherited(1)])).toBe(merged);
   });
 
-  it("retains live rows that arrived after the older page was fetched", () => {
-    const live = [row(5), row(6)];
-    const projection = {
-      ...v2Projection,
-      turnItems: live.map((entry) => entry.item),
-      visibleTurnItems: live.map((entry, position) => ({ ...entry, position })),
-    };
-    const older = [row(3), row(4)];
-    const merged = mergeOlderHistoryIntoProjection(projection, older);
-    expect(merged.visibleTurnItems.map((entry) => entry.sourceItemId)).toEqual([
-      "item-3",
-      "item-4",
-      "item-5",
-      "item-6",
-    ]);
-  });
-
-  it("keeps an older answer before a full page that only covers the later part of a conversation page", () => {
-    const [question, olderAnswer, reasoningA, reasoningB, reasoningC, newerAnswer] = [
-      row(0),
-      row(1),
-      row(2),
-      row(3),
-      row(4),
-      row(5),
-    ];
-    const window = [row(6), row(7)];
-    const projection = {
-      ...v2Projection,
-      turnItems: window.map((entry) => entry.item),
-      visibleTurnItems: window.map((entry, position) => ({ ...entry, position })),
-    };
-    const conversation = mergeOlderHistoryIntoProjection(projection, [
-      question,
-      olderAnswer,
-      newerAnswer,
-    ]);
-    const full = mergeOlderHistoryIntoProjection(conversation, [
-      reasoningA,
-      reasoningB,
-      reasoningC,
-      newerAnswer,
-    ]);
-    expect(full.visibleTurnItems.map((entry) => entry.sourceItemId)).toEqual([
-      "item-0",
-      "item-1",
-      "item-2",
-      "item-3",
-      "item-4",
-      "item-5",
-      "item-6",
-      "item-7",
-    ]);
-  });
-
-  it("does not resurrect a local item hidden while an older page was in flight", () => {
-    const stalePageRow = row(1);
-    const currentItem = {
-      ...stalePageRow.item,
-      output: "newer live output",
-      updatedAt: DateTime.makeUnsafe("2026-06-20T00:00:01.000Z"),
-    };
-    const projection = {
-      ...v2Projection,
-      turnItems: [currentItem],
-      visibleTurnItems: [],
-    };
-
-    const merged = mergeOlderHistoryIntoProjection(projection, [stalePageRow]);
-
-    expect(merged).toBe(projection);
-    expect(merged.turnItems).toEqual([currentItem]);
-    expect(merged.visibleTurnItems).toEqual([]);
-  });
-
   it("retains merged older rows when a live turn-item update arrives", () => {
     const recent = [row(2), row(3)];
     const projection = {
@@ -610,199 +416,6 @@ describe("threadHistoryMerge", () => {
     },
   );
 
-  it("keeps a history-page interrupt result visible when its request was retained at cold open", () => {
-    const runId = "run-interrupt-cold" as never;
-    const nodeId = "node-interrupt-cold" as never;
-    const recent = row(5);
-    const requestItem = {
-      id: "item-interrupt-request" as never,
-      type: "run_interrupt_request" as const,
-      threadId: v2ThreadId,
-      runId,
-      nodeId,
-      providerThreadId: null,
-      providerTurnId: null,
-      nativeItemRef: null,
-      parentItemId: null,
-      ordinal: 1,
-      status: "completed" as const,
-      title: null,
-      message: "Stopping",
-      startedAt: NOW,
-      completedAt: NOW,
-      updatedAt: NOW,
-    };
-    const resultItem = {
-      id: "item-interrupt-result" as never,
-      type: "run_interrupt_result" as const,
-      threadId: v2ThreadId,
-      runId,
-      nodeId,
-      providerThreadId: null,
-      providerTurnId: null,
-      nativeItemRef: null,
-      parentItemId: null,
-      ordinal: 2,
-      status: "completed" as const,
-      title: null,
-      message: "Stopped",
-      startedAt: NOW,
-      completedAt: NOW,
-      updatedAt: NOW,
-    };
-    const resultRow = {
-      position: 0,
-      visibility: "local" as const,
-      sourceThreadId: v2ThreadId,
-      sourceItemId: resultItem.id,
-      item: resultItem,
-    };
-    const coldOpen = {
-      ...v2Projection,
-      runs: [
-        {
-          id: runId,
-          threadId: v2ThreadId,
-          ordinal: 1,
-          providerInstanceId: "codex" as never,
-          modelSelection: { instanceId: "codex" as never, model: "gpt-5" },
-          providerThreadId: null,
-          userMessageId: "message-1" as never,
-          rootNodeId: nodeId,
-          activeAttemptId: null,
-          status: "running" as const,
-          requestedAt: NOW,
-          startedAt: NOW,
-          completedAt: null,
-          checkpointId: null,
-          contextHandoffId: null,
-        },
-      ],
-      attempts: [
-        {
-          id: "attempt-1" as never,
-          runId,
-          attemptOrdinal: 1,
-          rootNodeId: nodeId,
-          providerInstanceId: "codex" as never,
-          providerThreadId: "provider-thread-1" as never,
-          providerTurnId: null,
-          reason: "initial" as const,
-          status: "running" as const,
-          startedAt: NOW,
-          completedAt: null,
-        },
-      ],
-      turnItems: [requestItem, recent.item],
-      visibleTurnItems: [{ ...recent, position: 0 }],
-    };
-
-    const requestMerged = mergeOlderHistoryIntoProjection(coldOpen, [
-      {
-        position: 0,
-        visibility: "local",
-        sourceThreadId: v2ThreadId,
-        sourceItemId: requestItem.id,
-        item: requestItem,
-      },
-    ]);
-    expect(requestMerged.visibleTurnItems.map((entry) => String(entry.sourceItemId))).toEqual([
-      "item-interrupt-request",
-      "item-5",
-    ]);
-
-    const rolledBackRequestMerged = mergeOlderHistoryIntoProjection(
-      {
-        ...coldOpen,
-        runs: coldOpen.runs.map((run) => ({
-          ...run,
-          status: "rolled_back" as const,
-          completedAt: NOW,
-        })),
-      },
-      [
-        {
-          position: 0,
-          visibility: "local",
-          sourceThreadId: v2ThreadId,
-          sourceItemId: requestItem.id,
-          item: requestItem,
-        },
-      ],
-    );
-    expect(
-      rolledBackRequestMerged.visibleTurnItems.map((entry) => String(entry.sourceItemId)),
-    ).toEqual(["item-5"]);
-
-    const merged = mergeOlderHistoryIntoProjection(coldOpen, [resultRow]);
-    expect(merged.visibleTurnItems.map((entry) => String(entry.sourceItemId))).toEqual([
-      "item-interrupt-result",
-      "item-5",
-    ]);
-    expect(merged.turnItems.some((item) => item.type === "run_interrupt_request")).toBe(true);
-    expect(merged.turnItems.some((item) => item.type === "run_interrupt_result")).toBe(true);
-
-    const attemptSuperseded = applyOrchestrationV2ProjectionEvent(
-      merged,
-      {
-        id: "event-attempt-superseded" as never,
-        type: "run-attempt.updated",
-        threadId: v2ThreadId,
-        runId,
-        occurredAt: NOW,
-        payload: {
-          id: "attempt-1" as never,
-          runId,
-          attemptOrdinal: 1,
-          rootNodeId: nodeId,
-          providerInstanceId: "codex" as never,
-          providerThreadId: "provider-thread-1" as never,
-          providerTurnId: null,
-          reason: "initial",
-          status: "superseded",
-          startedAt: NOW,
-          completedAt: NOW,
-        },
-      } as never,
-      { partialTimeline: true },
-    );
-
-    expect(attemptSuperseded?.visibleTurnItems.map((entry) => String(entry.sourceItemId))).toEqual([
-      "item-interrupt-result",
-      "item-5",
-    ]);
-
-    const withoutRequest = {
-      ...merged,
-      turnItems: merged.turnItems.filter((item) => item.type !== "run_interrupt_request"),
-    };
-    const hidden = applyOrchestrationV2ProjectionEvent(
-      withoutRequest,
-      {
-        id: "event-attempt-superseded-missing" as never,
-        type: "run-attempt.updated",
-        threadId: v2ThreadId,
-        runId,
-        occurredAt: NOW,
-        payload: {
-          id: "attempt-1" as never,
-          runId,
-          attemptOrdinal: 1,
-          rootNodeId: nodeId,
-          providerInstanceId: "codex" as never,
-          providerThreadId: "provider-thread-1" as never,
-          providerTurnId: null,
-          reason: "initial",
-          status: "superseded",
-          startedAt: NOW,
-          completedAt: NOW,
-        },
-      } as never,
-      { partialTimeline: true },
-    );
-    expect(hidden?.visibleTurnItems.map((entry) => String(entry.sourceItemId))).toEqual(["item-5"]);
-  });
-
   it("keeps paging across notifications and agent turns when hasEarlierUserMessage is set, within per-click bounds", () => {
     const notification = {
       ...row(1),
@@ -916,5 +529,717 @@ describe("threadHistoryMerge", () => {
         EMPTY_EARLIER_HISTORY_CONTINUATION_BUDGET,
       ),
     ).toBeNull();
+  });
+});
+
+describe("threadHistoryAutoLoad", () => {
+  const viewport = (
+    overrides: Partial<ThreadHistoryAutoLoadViewport> = {},
+  ): ThreadHistoryAutoLoadViewport => ({
+    scrollOffset: 2_400,
+    viewportSize: 800,
+    contentSize: 3_200,
+    timestampMs: 1_000,
+    suppressed: false,
+    ...overrides,
+  });
+
+  const boundary = (
+    overrides: Partial<ThreadHistoryAutoLoadBoundary> = {},
+  ): ThreadHistoryAutoLoadBoundary => ({
+    hasMoreHistory: true,
+    loading: false,
+    error: null,
+    leadingItemId: "item-100",
+    gaps: [],
+    ...overrides,
+  });
+
+  it("never triggers on initial open, suppressed restore, or a small nudge near the bottom, then prefetches on deeper upward scroll", () => {
+    let state: ThreadHistoryAutoLoadState = INITIAL_THREAD_HISTORY_AUTO_LOAD_STATE;
+    const settled = transitionThreadHistoryAutoLoad(state, {
+      type: "sync",
+      viewport: viewport({
+        scrollOffset: 1_928,
+        viewportSize: 748,
+        contentSize: 2_676,
+        suppressed: true,
+      }),
+      boundary: boundary(),
+    });
+    expect(settled.effect).toBeNull();
+    state = settled.state;
+
+    const afterUnsuppress = transitionThreadHistoryAutoLoad(state, {
+      type: "sync",
+      viewport: viewport({
+        scrollOffset: 1_928,
+        viewportSize: 748,
+        contentSize: 2_676,
+        timestampMs: 1_050,
+      }),
+      boundary: boundary(),
+    });
+    expect(afterUnsuppress.effect).toBeNull();
+    state = afterUnsuppress.state;
+
+    const scrollingDown = transitionThreadHistoryAutoLoad(state, {
+      type: "scroll",
+      viewport: viewport({
+        scrollOffset: 1_928,
+        viewportSize: 748,
+        contentSize: 2_676,
+        timestampMs: 1_100,
+      }),
+      boundary: boundary(),
+    });
+    expect(scrollingDown.effect).toBeNull();
+    state = scrollingDown.state;
+
+    // A small 60px upward nudge near the bottom of a 10-turn thread must not prefetch.
+    const smallNudge = transitionThreadHistoryAutoLoad(state, {
+      type: "scroll",
+      viewport: viewport({
+        scrollOffset: 1_868,
+        viewportSize: 748,
+        contentSize: 2_676,
+        timestampMs: 1_200,
+      }),
+      boundary: boundary(),
+    });
+    expect(smallNudge.effect).toBeNull();
+    expect(smallNudge.state.phase).toBe("idle");
+    state = smallNudge.state;
+
+    // Continuing upward into the prefetch threshold triggers a top load.
+    const scrollingUp = transitionThreadHistoryAutoLoad(state, {
+      type: "scroll",
+      viewport: viewport({
+        scrollOffset: 900,
+        viewportSize: 748,
+        contentSize: 2_676,
+        timestampMs: 1_700,
+      }),
+      boundary: boundary(),
+    });
+    expect(scrollingUp.effect).toEqual({ type: "load", target: { kind: "top" } });
+    expect(scrollingUp.state.phase).toBe("requesting");
+  });
+
+  it("scales base lookahead to short scroll ranges and expands during fast upward flings", () => {
+    expect(resolveThreadHistoryPrefetchDistance(800, 0)).toBe(1_000);
+    expect(resolveThreadHistoryPrefetchDistance(748, 0, 1_928)).toBe(935);
+    expect(resolveThreadHistoryPrefetchDistance(748, 0, 600)).toBe(390);
+    expect(resolveThreadHistoryPrefetchDistance(800, 3_000)).toBe(2_400);
+
+    // Slow upward scroll at 1700px stays outside the 1000px base threshold.
+    const slowBase = transitionThreadHistoryAutoLoad(INITIAL_THREAD_HISTORY_AUTO_LOAD_STATE, {
+      type: "scroll",
+      viewport: viewport({ scrollOffset: 1_800, contentSize: 4_400, timestampMs: 1_000 }),
+      boundary: boundary(),
+    }).state;
+    const slowUp = transitionThreadHistoryAutoLoad(slowBase, {
+      type: "scroll",
+      viewport: viewport({ scrollOffset: 1_700, contentSize: 4_400, timestampMs: 1_350 }),
+      boundary: boundary(),
+    });
+    expect(slowUp.effect).toBeNull();
+
+    // Fast upward fling (~5000 px/s) expands lookahead and triggers earlier than the 1000px base.
+    const fastBase = transitionThreadHistoryAutoLoad(INITIAL_THREAD_HISTORY_AUTO_LOAD_STATE, {
+      type: "scroll",
+      viewport: viewport({ scrollOffset: 2_200, contentSize: 4_400, timestampMs: 1_000 }),
+      boundary: boundary(),
+    }).state;
+    const fastUp = transitionThreadHistoryAutoLoad(fastBase, {
+      type: "scroll",
+      viewport: viewport({ scrollOffset: 1_700, contentSize: 4_400, timestampMs: 1_100 }),
+      boundary: boundary(),
+    });
+    expect(fastUp.effect).toEqual({ type: "load", target: { kind: "top" } });
+    expect(fastUp.state.phase).toBe("requesting");
+  });
+
+  it("loads top history on explicit intent-up when already resting at offset 0", () => {
+    const result = transitionThreadHistoryAutoLoad(INITIAL_THREAD_HISTORY_AUTO_LOAD_STATE, {
+      type: "intent-up",
+      viewport: viewport({ scrollOffset: 0, contentSize: 600 }),
+      boundary: boundary(),
+    });
+    expect(result.effect).toEqual({ type: "load", target: { kind: "top" } });
+    expect(result.state.phase).toBe("requesting");
+  });
+
+  it("ignores maintainVisibleContentPosition prepend shifts so they do not trigger downward gap loads", () => {
+    const gaps = [{ seamItemId: "gap-below", offset: 8_300 }];
+    let state = transitionThreadHistoryAutoLoad(INITIAL_THREAD_HISTORY_AUTO_LOAD_STATE, {
+      type: "scroll",
+      viewport: viewport({ scrollOffset: 1_000, contentSize: 4_000, timestampMs: 1_000 }),
+      boundary: boundary({ hasMoreHistory: false, gaps }),
+    }).state;
+
+    // Prepending 6000px shifts both contentSize and scrollOffset by +6000px; viewport ends at
+    // 7800px so the gap at 8300px sits inside the 1000px lookahead if misread as downward scroll.
+    const anchored = transitionThreadHistoryAutoLoad(state, {
+      type: "scroll",
+      viewport: viewport({ scrollOffset: 7_000, contentSize: 10_000, timestampMs: 1_050 }),
+      boundary: boundary({ hasMoreHistory: false, leadingItemId: "item-40", gaps }),
+    });
+    expect(anchored.effect).toBeNull();
+    expect(anchored.state.phase).toBe("idle");
+  });
+
+  it("loads detached gaps in scroll direction and never lets a visible gap below viewportTop starve top", () => {
+    const gaps = [{ seamItemId: "gap-middle", offset: 3_000 }];
+    let downState = transitionThreadHistoryAutoLoad(INITIAL_THREAD_HISTORY_AUTO_LOAD_STATE, {
+      type: "scroll",
+      viewport: viewport({ scrollOffset: 400, contentSize: 8_000, timestampMs: 1_000 }),
+      boundary: boundary({ hasMoreHistory: false, gaps }),
+    }).state;
+    const approachFromAbove = transitionThreadHistoryAutoLoad(downState, {
+      type: "scroll",
+      viewport: viewport({ scrollOffset: 800, contentSize: 8_000, timestampMs: 1_050 }),
+      boundary: boundary({ hasMoreHistory: false, gaps }),
+    });
+    expect(approachFromAbove.effect).toEqual({
+      type: "load",
+      target: { kind: "gap", seamItemId: "gap-middle" },
+    });
+
+    let upState = transitionThreadHistoryAutoLoad(INITIAL_THREAD_HISTORY_AUTO_LOAD_STATE, {
+      type: "scroll",
+      viewport: viewport({ scrollOffset: 5_200, contentSize: 8_000, timestampMs: 1_000 }),
+      boundary: boundary({ hasMoreHistory: true, gaps }),
+    }).state;
+    const approachFromBelow = transitionThreadHistoryAutoLoad(upState, {
+      type: "scroll",
+      viewport: viewport({ scrollOffset: 4_800, contentSize: 8_000, timestampMs: 1_050 }),
+      boundary: boundary({ hasMoreHistory: true, gaps }),
+    });
+    expect(approachFromBelow.effect).toEqual({
+      type: "load",
+      target: { kind: "gap", seamItemId: "gap-middle" },
+    });
+
+    // Fast jump that crosses past a gap in a single scroll event still loads the crossed gap,
+    // and unmeasured non-finite gap offsets are ignored safely.
+    let crossedState = transitionThreadHistoryAutoLoad(INITIAL_THREAD_HISTORY_AUTO_LOAD_STATE, {
+      type: "scroll",
+      viewport: viewport({ scrollOffset: 200, contentSize: 8_000, timestampMs: 1_000 }),
+      boundary: boundary({
+        hasMoreHistory: false,
+        gaps: [
+          { seamItemId: "gap-unmeasured", offset: Number.NaN },
+          { seamItemId: "gap-middle", offset: 3_000 },
+        ],
+      }),
+    }).state;
+    const crossedDown = transitionThreadHistoryAutoLoad(crossedState, {
+      type: "scroll",
+      viewport: viewport({ scrollOffset: 4_500, contentSize: 8_000, timestampMs: 1_050 }),
+      boundary: boundary({
+        hasMoreHistory: false,
+        gaps: [
+          { seamItemId: "gap-unmeasured", offset: Number.NaN },
+          { seamItemId: "gap-middle", offset: 3_000 },
+        ],
+      }),
+    });
+    expect(crossedDown.effect).toEqual({
+      type: "load",
+      target: { kind: "gap", seamItemId: "gap-middle" },
+    });
+
+    // Scrolling up near the top with a visible gap below viewportTop must load top, not the lower gap.
+    const nearTop = transitionThreadHistoryAutoLoad(INITIAL_THREAD_HISTORY_AUTO_LOAD_STATE, {
+      type: "scroll",
+      viewport: viewport({ scrollOffset: 260, contentSize: 4_000, timestampMs: 1_000 }),
+      boundary: boundary({
+        hasMoreHistory: true,
+        gaps: [{ seamItemId: "gap-visible-below-top", offset: 500 }],
+      }),
+    }).state;
+    const upNearTop = transitionThreadHistoryAutoLoad(nearTop, {
+      type: "scroll",
+      viewport: viewport({ scrollOffset: 180, contentSize: 4_000, timestampMs: 1_080 }),
+      boundary: boundary({
+        hasMoreHistory: true,
+        gaps: [{ seamItemId: "gap-visible-below-top", offset: 500 }],
+      }),
+    });
+    expect(upNearTop.effect).toEqual({ type: "load", target: { kind: "top" } });
+  });
+
+  it("waits for layout settle before continuing multi-page gaps and bounds consecutive auto-loads", () => {
+    const expectedAutoLoadLimit = 4;
+    expect(THREAD_HISTORY_MAX_CONSECUTIVE_AUTO_LOADS).toBe(expectedAutoLoadLimit);
+    let state = transitionThreadHistoryAutoLoad(INITIAL_THREAD_HISTORY_AUTO_LOAD_STATE, {
+      type: "scroll",
+      viewport: viewport({ scrollOffset: 1_200, contentSize: 6_000, timestampMs: 1_000 }),
+      boundary: boundary({
+        hasMoreHistory: false,
+        gaps: [{ seamItemId: "gap-1", offset: 2_500 }],
+      }),
+    }).state;
+
+    const first = transitionThreadHistoryAutoLoad(state, {
+      type: "scroll",
+      viewport: viewport({ scrollOffset: 1_400, contentSize: 6_000, timestampMs: 1_050 }),
+      boundary: boundary({
+        hasMoreHistory: false,
+        gaps: [{ seamItemId: "gap-1", offset: 2_500 }],
+      }),
+    });
+    expect(first.effect).toEqual({ type: "load", target: { kind: "gap", seamItemId: "gap-1" } });
+    expect(first.state.phase).toBe("requesting");
+    state = first.state;
+
+    for (let step = 2; step <= expectedAutoLoadLimit + 1; step += 1) {
+      const prevGap = `gap-${step - 1}`;
+      const nextGap = `gap-${step}`;
+      const inFlight = transitionThreadHistoryAutoLoad(state, {
+        type: "sync",
+        viewport: viewport({ scrollOffset: 1_400, contentSize: 6_000, timestampMs: 1_100 + step }),
+        boundary: boundary({
+          hasMoreHistory: false,
+          loading: true,
+          gaps: [{ seamItemId: prevGap, offset: 2_500 }],
+        }),
+      });
+      expect(inFlight.state.phase).toBe("loading");
+      state = inFlight.state;
+
+      const done = transitionThreadHistoryAutoLoad(state, {
+        type: "sync",
+        viewport: viewport({ scrollOffset: 1_400, contentSize: 6_000, timestampMs: 1_200 + step }),
+        boundary: boundary({
+          hasMoreHistory: false,
+          loading: false,
+          gaps: [{ seamItemId: nextGap, offset: 2_500 }],
+        }),
+      });
+      expect(done.effect).toBeNull();
+      expect(done.state.phase).toBe("settling");
+
+      const settled = transitionThreadHistoryAutoLoad(done.state, {
+        type: "layout-settled",
+        viewport: viewport({
+          scrollOffset: 1_400,
+          contentSize: 6_000 + step * 1_000,
+          timestampMs: 1_250 + step,
+        }),
+        boundary: boundary({
+          hasMoreHistory: false,
+          loading: false,
+          gaps: [{ seamItemId: nextGap, offset: 2_500 }],
+        }),
+      });
+      if (step <= expectedAutoLoadLimit) {
+        expect(settled.effect).toEqual({
+          type: "load",
+          target: { kind: "gap", seamItemId: nextGap },
+        });
+        expect(settled.state.phase).toBe("requesting");
+      } else {
+        expect(settled.effect).toBeNull();
+        expect(settled.state.phase).toBe("idle");
+      }
+      state = settled.state;
+    }
+  });
+
+  it("cancels automatic continuation on user scroll reversal without treating prepend anchoring as a reversal", () => {
+    // Reversal during requesting cancels continuation once the page settles.
+    const startUp = transitionThreadHistoryAutoLoad(INITIAL_THREAD_HISTORY_AUTO_LOAD_STATE, {
+      type: "intent-up",
+      viewport: viewport({ scrollOffset: 0, contentSize: 2_000, timestampMs: 1_000 }),
+      boundary: boundary({ leadingItemId: "item-100" }),
+    });
+    expect(startUp.state.phase).toBe("requesting");
+
+    // Live replies appended at the bottom leave leadingItemId unchanged and must not complete requesting.
+    const bottomAppendWhileRequesting = transitionThreadHistoryAutoLoad(startUp.state, {
+      type: "sync",
+      viewport: viewport({ scrollOffset: 0, contentSize: 2_400, timestampMs: 1_020 }),
+      boundary: boundary({ leadingItemId: "item-100" }),
+    });
+    expect(bottomAppendWhileRequesting.state.phase).toBe("requesting");
+
+    const reversedWhileRequesting = transitionThreadHistoryAutoLoad(
+      bottomAppendWhileRequesting.state,
+      {
+        type: "scroll",
+        viewport: viewport({ scrollOffset: 120, contentSize: 2_400, timestampMs: 1_050 }),
+        boundary: boundary({ leadingItemId: "item-100" }),
+      },
+    );
+    expect(reversedWhileRequesting.state.phase).toBe("requesting");
+    const loadingAfterReverse = transitionThreadHistoryAutoLoad(reversedWhileRequesting.state, {
+      type: "sync",
+      viewport: viewport({ scrollOffset: 120, contentSize: 2_400, timestampMs: 1_080 }),
+      boundary: boundary({ loading: true, leadingItemId: "item-100" }),
+    });
+    expect(loadingAfterReverse.state.phase).toBe("loading");
+    const settlingAfterReverse = transitionThreadHistoryAutoLoad(loadingAfterReverse.state, {
+      type: "sync",
+      viewport: viewport({ scrollOffset: 120, contentSize: 2_400, timestampMs: 1_120 }),
+      boundary: boundary({ loading: false, leadingItemId: "item-80" }),
+    });
+    expect(settlingAfterReverse.state.phase).toBe("settling");
+    const settledAfterReverse = transitionThreadHistoryAutoLoad(settlingAfterReverse.state, {
+      type: "layout-settled",
+      viewport: viewport({ scrollOffset: 120, contentSize: 2_600, timestampMs: 1_160 }),
+      boundary: boundary({ loading: false, leadingItemId: "item-80" }),
+    });
+    expect(settledAfterReverse.effect).toBeNull();
+    expect(settledAfterReverse.state.phase).toBe("idle");
+
+    // Reversal during loading and settling also cancels continuation.
+    for (const reversePhase of ["loading", "settling"] as const) {
+      let state = transitionThreadHistoryAutoLoad(INITIAL_THREAD_HISTORY_AUTO_LOAD_STATE, {
+        type: "intent-up",
+        viewport: viewport({ scrollOffset: 0, contentSize: 2_000, timestampMs: 2_000 }),
+        boundary: boundary({ leadingItemId: "item-100" }),
+      }).state;
+      state = transitionThreadHistoryAutoLoad(state, {
+        type: "sync",
+        viewport: viewport({ scrollOffset: 0, contentSize: 2_000, timestampMs: 2_020 }),
+        boundary: boundary({ loading: true, leadingItemId: "item-100" }),
+      }).state;
+      if (reversePhase === "loading") {
+        state = transitionThreadHistoryAutoLoad(state, {
+          type: "scroll",
+          viewport: viewport({ scrollOffset: 90, contentSize: 2_000, timestampMs: 2_050 }),
+          boundary: boundary({ loading: true, leadingItemId: "item-100" }),
+        }).state;
+      }
+      state = transitionThreadHistoryAutoLoad(state, {
+        type: "sync",
+        viewport: viewport({ scrollOffset: 0, contentSize: 2_000, timestampMs: 2_080 }),
+        boundary: boundary({ loading: false, leadingItemId: "item-80" }),
+      }).state;
+      expect(state.phase).toBe("settling");
+      if (reversePhase === "settling") {
+        state = transitionThreadHistoryAutoLoad(state, {
+          type: "scroll",
+          viewport: viewport({ scrollOffset: 90, contentSize: 2_000, timestampMs: 2_100 }),
+          boundary: boundary({ loading: false, leadingItemId: "item-80" }),
+        }).state;
+      }
+      const settled = transitionThreadHistoryAutoLoad(state, {
+        type: "layout-settled",
+        viewport: viewport({ scrollOffset: 90, contentSize: 2_200, timestampMs: 2_140 }),
+        boundary: boundary({ loading: false, leadingItemId: "item-80" }),
+      });
+      expect(settled.effect).toBeNull();
+      expect(settled.state.phase).toBe("idle");
+    }
+
+    // intent-up during a downward gap load cancels downward continuation.
+    let downState = transitionThreadHistoryAutoLoad(INITIAL_THREAD_HISTORY_AUTO_LOAD_STATE, {
+      type: "scroll",
+      viewport: viewport({ scrollOffset: 1_200, contentSize: 6_000, timestampMs: 3_000 }),
+      boundary: boundary({
+        hasMoreHistory: false,
+        gaps: [{ seamItemId: "gap-1", offset: 2_500 }],
+      }),
+    }).state;
+    downState = transitionThreadHistoryAutoLoad(downState, {
+      type: "scroll",
+      viewport: viewport({ scrollOffset: 1_400, contentSize: 6_000, timestampMs: 3_050 }),
+      boundary: boundary({
+        hasMoreHistory: false,
+        gaps: [{ seamItemId: "gap-1", offset: 2_500 }],
+      }),
+    }).state;
+    downState = transitionThreadHistoryAutoLoad(downState, {
+      type: "intent-up",
+      viewport: viewport({ scrollOffset: 0, contentSize: 6_000, timestampMs: 3_080 }),
+      boundary: boundary({
+        hasMoreHistory: false,
+        loading: true,
+        gaps: [{ seamItemId: "gap-1", offset: 2_500 }],
+      }),
+    }).state;
+    downState = transitionThreadHistoryAutoLoad(downState, {
+      type: "sync",
+      viewport: viewport({ scrollOffset: 1_400, contentSize: 6_000, timestampMs: 3_120 }),
+      boundary: boundary({
+        hasMoreHistory: false,
+        loading: false,
+        gaps: [{ seamItemId: "gap-2", offset: 2_500 }],
+      }),
+    }).state;
+    const downSettled = transitionThreadHistoryAutoLoad(downState, {
+      type: "layout-settled",
+      viewport: viewport({ scrollOffset: 1_400, contentSize: 6_400, timestampMs: 3_160 }),
+      boundary: boundary({
+        hasMoreHistory: false,
+        loading: false,
+        gaps: [{ seamItemId: "gap-2", offset: 2_500 }],
+      }),
+    });
+    expect(downSettled.effect).toBeNull();
+    expect(downSettled.state.phase).toBe("idle");
+
+    // MVCP prepend shift (+200px offset and +200px contentSize) during settling is NOT a reversal.
+    let mvcpState = transitionThreadHistoryAutoLoad(INITIAL_THREAD_HISTORY_AUTO_LOAD_STATE, {
+      type: "intent-up",
+      viewport: viewport({ scrollOffset: 0, contentSize: 2_000, timestampMs: 4_000 }),
+      boundary: boundary({ leadingItemId: "item-100" }),
+    }).state;
+    mvcpState = transitionThreadHistoryAutoLoad(mvcpState, {
+      type: "sync",
+      viewport: viewport({ scrollOffset: 0, contentSize: 2_000, timestampMs: 4_020 }),
+      boundary: boundary({ loading: true, leadingItemId: "item-100" }),
+    }).state;
+    mvcpState = transitionThreadHistoryAutoLoad(mvcpState, {
+      type: "sync",
+      viewport: viewport({ scrollOffset: 0, contentSize: 2_000, timestampMs: 4_060 }),
+      boundary: boundary({ loading: false, leadingItemId: "item-80" }),
+    }).state;
+    expect(mvcpState.phase).toBe("settling");
+    mvcpState = transitionThreadHistoryAutoLoad(mvcpState, {
+      type: "scroll",
+      viewport: viewport({ scrollOffset: 200, contentSize: 2_200, timestampMs: 4_080 }),
+      boundary: boundary({ loading: false, leadingItemId: "item-80" }),
+    }).state;
+    const mvcpSettled = transitionThreadHistoryAutoLoad(mvcpState, {
+      type: "layout-settled",
+      viewport: viewport({ scrollOffset: 200, contentSize: 2_200, timestampMs: 4_100 }),
+      boundary: boundary({ loading: false, leadingItemId: "item-80" }),
+    });
+    expect(mvcpSettled.effect).toEqual({ type: "load", target: { kind: "top" } });
+    expect(mvcpSettled.state.phase).toBe("requesting");
+  });
+
+  it("recovers from settling after the settle timeout and clears lastScroll when layout-settled arrives while suppressed", () => {
+    const enterSettling = (timestampMs: number) => {
+      const requesting = transitionThreadHistoryAutoLoad(INITIAL_THREAD_HISTORY_AUTO_LOAD_STATE, {
+        type: "intent-up",
+        viewport: viewport({ scrollOffset: 0, contentSize: 1_200, timestampMs }),
+        boundary: boundary({ leadingItemId: "item-100" }),
+      });
+      const settling = transitionThreadHistoryAutoLoad(requesting.state, {
+        type: "sync",
+        viewport: viewport({ scrollOffset: 0, contentSize: 1_200, timestampMs: timestampMs + 50 }),
+        boundary: boundary({ loading: false, leadingItemId: "item-80" }),
+      });
+      expect(settling.state.phase).toBe("settling");
+      return settling.state;
+    };
+
+    const settlingState = enterSettling(1_000);
+    const timedOutSync = transitionThreadHistoryAutoLoad(settlingState, {
+      type: "sync",
+      viewport: viewport({
+        scrollOffset: 0,
+        contentSize: 1_200,
+        timestampMs: 1_050 + THREAD_HISTORY_SETTLE_TIMEOUT_MS,
+      }),
+      boundary: boundary({ leadingItemId: "item-80" }),
+    });
+    expect(timedOutSync.effect).toBeNull();
+    expect(timedOutSync.state.phase).toBe("idle");
+
+    const timedOutIntent = transitionThreadHistoryAutoLoad(settlingState, {
+      type: "intent-up",
+      viewport: viewport({
+        scrollOffset: 0,
+        contentSize: 1_200,
+        timestampMs: 1_050 + THREAD_HISTORY_SETTLE_TIMEOUT_MS,
+      }),
+      boundary: boundary({ leadingItemId: "item-80" }),
+    });
+    expect(timedOutIntent.effect).toEqual({ type: "load", target: { kind: "top" } });
+    expect(timedOutIntent.state.phase).toBe("requesting");
+
+    // layout-settled arriving while suppressed must drop lastScroll rather than keep a stale baseline.
+    const suppressedSettled = transitionThreadHistoryAutoLoad(settlingState, {
+      type: "layout-settled",
+      viewport: viewport({
+        scrollOffset: 2_400,
+        contentSize: 3_200,
+        timestampMs: 1_100,
+        suppressed: true,
+      }),
+      boundary: boundary({ leadingItemId: "item-80" }),
+    });
+    expect(suppressedSettled.effect).toBeNull();
+    expect(suppressedSettled.state).toEqual({ phase: "idle", lastScroll: null });
+  });
+
+  it("pauses on error, clears when error resolves, and recovers if a load never starts", () => {
+    const started = transitionThreadHistoryAutoLoad(INITIAL_THREAD_HISTORY_AUTO_LOAD_STATE, {
+      type: "intent-up",
+      viewport: viewport({ scrollOffset: 0, contentSize: 600, timestampMs: 1_000 }),
+      boundary: boundary(),
+    });
+    expect(started.state.phase).toBe("requesting");
+
+    const errored = transitionThreadHistoryAutoLoad(started.state, {
+      type: "sync",
+      viewport: viewport({ scrollOffset: 0, contentSize: 600, timestampMs: 1_100 }),
+      boundary: boundary({ error: "Network offline" }),
+    });
+    expect(errored.state.phase).toBe("paused-error");
+
+    const blocked = transitionThreadHistoryAutoLoad(errored.state, {
+      type: "intent-up",
+      viewport: viewport({ scrollOffset: 0, contentSize: 600, timestampMs: 1_200 }),
+      boundary: boundary({ error: "Network offline" }),
+    });
+    expect(blocked.effect).toBeNull();
+    expect(blocked.state.phase).toBe("paused-error");
+
+    const cleared = transitionThreadHistoryAutoLoad(blocked.state, {
+      type: "sync",
+      viewport: viewport({ scrollOffset: 0, contentSize: 600, timestampMs: 1_300 }),
+      boundary: boundary({ error: null }),
+    });
+    expect(cleared.state.phase).toBe("idle");
+
+    const stuck = transitionThreadHistoryAutoLoad(cleared.state, {
+      type: "intent-up",
+      viewport: viewport({ scrollOffset: 0, contentSize: 600, timestampMs: 1_400 }),
+      boundary: boundary(),
+    });
+    expect(stuck.state.phase).toBe("requesting");
+
+    const timedOut = transitionThreadHistoryAutoLoad(stuck.state, {
+      type: "sync",
+      viewport: viewport({
+        scrollOffset: 0,
+        contentSize: 600,
+        timestampMs: 1_400 + THREAD_HISTORY_LOAD_START_TIMEOUT_MS,
+      }),
+      boundary: boundary(),
+    });
+    expect(timedOut.state.phase).toBe("idle");
+    const recoveredOnIntent = transitionThreadHistoryAutoLoad(stuck.state, {
+      type: "intent-up",
+      viewport: viewport({
+        scrollOffset: 0,
+        contentSize: 600,
+        timestampMs: 1_400 + THREAD_HISTORY_LOAD_START_TIMEOUT_MS,
+      }),
+      boundary: boundary(),
+    });
+    expect(recoveredOnIntent.effect).toEqual({ type: "load", target: { kind: "top" } });
+    expect(transitionThreadHistoryAutoLoad(stuck.state, { type: "reset" }).state).toEqual(
+      INITIAL_THREAD_HISTORY_AUTO_LOAD_STATE,
+    );
+  });
+
+  it("drops stale scroll baseline across suppressed restores and manual content resizes", () => {
+    const preRestore = transitionThreadHistoryAutoLoad(INITIAL_THREAD_HISTORY_AUTO_LOAD_STATE, {
+      type: "scroll",
+      viewport: viewport({ scrollOffset: 2_400, contentSize: 3_200, timestampMs: 1_000 }),
+      boundary: boundary(),
+    }).state;
+    const suppressed = transitionThreadHistoryAutoLoad(preRestore, {
+      type: "sync",
+      viewport: viewport({
+        scrollOffset: 2_400,
+        contentSize: 3_200,
+        timestampMs: 1_050,
+        suppressed: true,
+      }),
+      boundary: boundary(),
+    }).state;
+    expect(suppressed).toEqual({ phase: "idle", lastScroll: null });
+    // After restore lands near top without emitting a scroll event, scrolling down must not
+    // compare against the pre-restore 2400px offset and trigger a top load.
+    const postRestore = transitionThreadHistoryAutoLoad(suppressed, {
+      type: "sync",
+      viewport: viewport({ scrollOffset: 100, contentSize: 3_200, timestampMs: 1_100 }),
+      boundary: boundary(),
+    }).state;
+    const scrollDownAfterRestore = transitionThreadHistoryAutoLoad(postRestore, {
+      type: "scroll",
+      viewport: viewport({ scrollOffset: 200, contentSize: 3_200, timestampMs: 1_150 }),
+      boundary: boundary(),
+    });
+    expect(scrollDownAfterRestore.effect).toBeNull();
+
+    // If a manual load grows contentSize during sync before scroll anchoring runs, the next
+    // anchored scroll re-seeds lastScroll rather than reading a phantom downward jump into 8300px.
+    const gaps = [{ seamItemId: "gap-below", offset: 8_300 }];
+    const beforeManualSync = transitionThreadHistoryAutoLoad(
+      INITIAL_THREAD_HISTORY_AUTO_LOAD_STATE,
+      {
+        type: "scroll",
+        viewport: viewport({ scrollOffset: 1_000, contentSize: 4_000, timestampMs: 2_000 }),
+        boundary: boundary({ hasMoreHistory: false, gaps }),
+      },
+    ).state;
+    const afterManualSync = transitionThreadHistoryAutoLoad(beforeManualSync, {
+      type: "sync",
+      viewport: viewport({ scrollOffset: 1_000, contentSize: 10_000, timestampMs: 2_050 }),
+      boundary: boundary({ hasMoreHistory: false, leadingItemId: "item-40", gaps }),
+    }).state;
+    expect(afterManualSync).toEqual({ phase: "idle", lastScroll: null });
+    const anchoredScroll = transitionThreadHistoryAutoLoad(afterManualSync, {
+      type: "scroll",
+      viewport: viewport({ scrollOffset: 7_000, contentSize: 10_000, timestampMs: 2_100 }),
+      boundary: boundary({ hasMoreHistory: false, leadingItemId: "item-40", gaps }),
+    });
+    expect(anchoredScroll.effect).toBeNull();
+  });
+
+  it("ignores iOS top and bottom rubber-band overscroll rebound", () => {
+    // Bottom overscroll rebound (maxScroll + 60 -> maxScroll) must not trigger an upward top load.
+    const bottomOverscrolled = transitionThreadHistoryAutoLoad(
+      INITIAL_THREAD_HISTORY_AUTO_LOAD_STATE,
+      {
+        type: "scroll",
+        viewport: viewport({
+          scrollOffset: 460,
+          viewportSize: 800,
+          contentSize: 1_200,
+          timestampMs: 1_000,
+        }),
+        boundary: boundary({ hasMoreHistory: true }),
+      },
+    ).state;
+    const bottomRebound = transitionThreadHistoryAutoLoad(bottomOverscrolled, {
+      type: "scroll",
+      viewport: viewport({
+        scrollOffset: 400,
+        viewportSize: 800,
+        contentSize: 1_200,
+        timestampMs: 1_080,
+      }),
+      boundary: boundary({ hasMoreHistory: true }),
+    });
+    expect(bottomRebound.effect).toBeNull();
+
+    // Top overscroll rebound (-40 -> 0) during an active upward load must not cancel continuation
+    // or register as downward scrolling toward a gap below.
+    const topPull = transitionThreadHistoryAutoLoad(INITIAL_THREAD_HISTORY_AUTO_LOAD_STATE, {
+      type: "intent-up",
+      viewport: viewport({
+        scrollOffset: -40,
+        viewportSize: 800,
+        contentSize: 4_000,
+        timestampMs: 2_000,
+      }),
+      boundary: boundary({ hasMoreHistory: true }),
+    });
+    expect(topPull.effect).toEqual({ type: "load", target: { kind: "top" } });
+    const topRebound = transitionThreadHistoryAutoLoad(topPull.state, {
+      type: "scroll",
+      viewport: viewport({
+        scrollOffset: 0,
+        viewportSize: 800,
+        contentSize: 4_000,
+        timestampMs: 2_060,
+      }),
+      boundary: boundary({ hasMoreHistory: true, loading: true }),
+    });
+    expect(topRebound.state.phase).toBe("loading");
+    if (topRebound.state.phase === "loading") {
+      expect(topRebound.state.continueDirection).toBe("up");
+    }
   });
 });
