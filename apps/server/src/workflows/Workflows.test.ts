@@ -2453,6 +2453,66 @@ it.effect("an issue opened after the workflow loaded starts one run, which can c
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
+it.effect("an issue trigger recovers a start cut off before execution after a restart", () =>
+  Effect.gen(function* () {
+    let cutOff = true;
+    const store = Layer.effect(
+      WorkflowStore.WorkflowStore,
+      Effect.map(WorkflowStore.make, (real) => ({
+        ...real,
+        runStarted: (run: Parameters<typeof real.runStarted>[0]) =>
+          Effect.tap(real.runStarted(run), () => {
+            if (run.workflow !== "triage" || !cutOff) return Effect.void;
+            cutOff = false;
+            return Effect.die("the server stopped before dispatch");
+          }),
+      })),
+    );
+    const { boot, forge, clock } = yield* harness(store);
+    const trigger = triage.triggers.find((trigger) => trigger.kind === "issues");
+    if (trigger?.kind !== "issues") throw new Error("triage watches issues");
+    yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        yield* clock.close;
+        yield* workflows.sweep;
+        const issue = issueAt("1", DateTime.formatIso(yield* DateTime.now));
+        forge.open.push(issue);
+        yield* Effect.exit(
+          workflows.start("triage", issue, {
+            idempotencyKey: `trigger:triage/${trigger.id}:${issue.url}`,
+          }),
+        );
+        const [run] = yield* workflows.list();
+        expect(run?.status).toBe("running");
+        expect((yield* workflows.get(run!.runId)).steps).toEqual([]);
+        yield* clock.open;
+      }),
+      [triage],
+    );
+    yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        forge.open.push(issueAt("2", DateTime.formatIso(yield* DateTime.now)));
+        yield* TestClock.adjust("2 minutes");
+        yield* workflows.sweep;
+        const runs = yield* workflows.list();
+        const later = runs.find((run) => run.title.includes("2"));
+        expect(later).toBeDefined();
+        const original = runs.find((run) => run.runId !== later!.runId);
+        yield* workflows.waitFor(later!.runId, status("completed"));
+        // Bounded on the real clock, so a run nothing executes fails on its status, not a hang.
+        yield* workflows
+          .waitFor(original!.runId, status("completed"))
+          .pipe(Effect.timeoutOption("5 seconds"), TestClock.withLive);
+        const settled = (yield* workflows.list()).find((run) => run.runId === original!.runId);
+        expect(settled?.status).toBe("completed");
+      }),
+      [triage],
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
 it.effect("a pull request opened behind hundreds of recently updated ones still starts a run", () =>
   Effect.gen(function* () {
     const { boot, forge } = yield* harness();
