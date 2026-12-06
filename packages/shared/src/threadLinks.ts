@@ -278,11 +278,16 @@ function threadLinkHref({ environmentId, threadId }: ThreadLink): string {
     : `${V2_PREFIX}${environmentId}/${threadId}`;
 }
 
+// Escaped, a title's brackets and backslashes show as written: CommonMark renders `\[` as `[`.
 const linkLabel = (label: string | undefined) =>
   label
-    ?.replace(/[[\]\\\r\n]/g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
+    ?.replace(/\s+/g, " ")
+    .trim()
+    .replace(/[[\]\\]/g, "\\$&");
+
+/** A written label as the text a Markdown renderer shows: its backslash escapes resolved. */
+export const threadLinkLabelText = (label: string) =>
+  label.replace(new RegExp(ESCAPED_CHARACTER, "g"), (escaped) => escaped.slice(1));
 
 /** Without a label, an autolink: clients show the thread's current title. */
 export function formatThreadLink(ref: ThreadLink, label?: string): string {
