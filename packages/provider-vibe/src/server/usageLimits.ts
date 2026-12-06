@@ -10,12 +10,6 @@ import {
 
 export const MISTRAL_USAGE_URL = "https://console.mistral.ai/usage";
 
-/**
- * Maps the app server's `account/read` billing view to the native usage-limits
- * contract: the monthly Vibe Code allowance becomes a "monthly" window with a
- * reset timestamp. Accounts without a budget (API keys, self-hosted) report
- * unsupported plus a console link, like Codex's managed account.
- */
 /** The allowance renews monthly, so the window spans the calendar month before its reset. */
 function monthlyWindowDuration(resetAt: string | null | undefined) {
   const end = resetAt ? DateTime.make(resetAt) : Option.none();
@@ -28,6 +22,12 @@ function monthlyWindowDuration(resetAt: string | null | undefined) {
   };
 }
 
+/**
+ * Maps the app server's `account/read` billing view to the native usage-limits
+ * contract: the monthly Vibe Code allowance becomes a "monthly" window with a
+ * reset timestamp. Accounts without a budget (API keys, self-hosted) report
+ * unsupported plus a console link, like Codex's managed account.
+ */
 export function accountViewToUsageLimits(
   account: AccountView,
   checkedAt: string,

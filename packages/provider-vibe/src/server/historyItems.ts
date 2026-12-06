@@ -4,18 +4,12 @@ import type {
   OrchestrationV2WebSearchResult,
 } from "@t3tools/contracts";
 
+import { asRecord, nonBlank } from "./record.ts";
+
 type HistoryItemBase = Omit<
   Extract<OrchestrationV2TurnItem, { type: "dynamic_tool" }>,
   "type" | "toolName" | "input" | "output" | "status" | "title"
 >;
-
-const asRecord = (value: unknown): Record<string, unknown> | undefined =>
-  typeof value === "object" && value !== null && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : undefined;
-
-const str = (value: unknown): string | undefined =>
-  typeof value === "string" && value.trim().length > 0 ? value : undefined;
 
 const text = (value: unknown): string | undefined =>
   typeof value === "string" ? value : undefined;
@@ -70,7 +64,7 @@ const EFFECT_STATUS: Record<string, OrchestrationV2TurnItemStatus> = {
 
 /** Whether a Vibe effect state is terminal, so the item gets a `completedAt`. */
 export function vibeEffectSettled(entry: Record<string, unknown>): boolean {
-  const status = str(asRecord(entry["state"])?.["status"]);
+  const status = nonBlank(asRecord(entry["state"])?.["status"]);
   return (
     status !== undefined && status !== "pending" && status !== "running" && status !== "blocked"
   );
@@ -86,7 +80,7 @@ function effectOutput(state: Record<string, unknown> | undefined): string | unde
     [text(record?.["stdout"]), text(record?.["stderr"])].filter(Boolean).join("\n");
   if (shellOutput) return shellOutput;
   if (output === null || output === undefined) {
-    return str(asRecord(state?.["error"])?.["message"]) ?? str(state?.["reason"]);
+    return nonBlank(asRecord(state?.["error"])?.["message"]) ?? nonBlank(state?.["reason"]);
   }
   return typeof output === "string" ? output : JSON.stringify(output, null, 2);
 }
@@ -118,20 +112,22 @@ export function vibeHistoryTurnItem(
   const state = asRecord(entry["state"]);
   const input = asRecord(detail?.["input"]);
   // Vibe names MCP tools `mcp_<server>.<tool>`; T3's tool labels expect `mcp__<server>__<tool>`.
-  const toolName = str(detail?.["toolName"])?.replace(/^mcp_([^.]+)\.(.+)$/, "mcp__$1__$2") ?? null;
-  const status = EFFECT_STATUS[str(state?.["status"]) ?? ""] ?? "running";
-  const title = str(asRecord(detail?.["display"])?.["summary"]) ?? str(entry["title"]) ?? null;
+  const toolName =
+    nonBlank(detail?.["toolName"])?.replace(/^mcp_([^.]+)\.(.+)$/, "mcp__$1__$2") ?? null;
+  const status = EFFECT_STATUS[nonBlank(state?.["status"]) ?? ""] ?? "running";
+  const title =
+    nonBlank(asRecord(detail?.["display"])?.["summary"]) ?? nonBlank(entry["title"]) ?? null;
   const outputRecord = asRecord(state?.["output"]);
   const common = { ...base, status, title };
 
-  switch (str(detail?.["kind"])) {
+  switch (nonBlank(detail?.["kind"])) {
     case "shell": {
       const output = effectOutput(state);
       const exitCode = outputRecord?.["exitCode"];
       return {
         ...common,
         type: "command_execution",
-        input: str(input?.["command"]) ?? title ?? toolName ?? "shell",
+        input: nonBlank(input?.["command"]) ?? title ?? toolName ?? "shell",
         ...(output === undefined ? {} : { output }),
         ...(typeof exitCode === "number" && Number.isInteger(exitCode) ? { exitCode } : {}),
         ...(status === "failed" ? { outputIndicatesFailure: true } : {}),
@@ -139,7 +135,7 @@ export function vibeHistoryTurnItem(
     }
     case "file_edit":
     case "file_write": {
-      const fileName = str(input?.["filePath"]);
+      const fileName = nonBlank(input?.["filePath"]);
       if (fileName === undefined) break;
       const occurrences = outputRecord?.["occurrences"];
       const diffStr = recordedEditPatch(occurrences);
@@ -174,12 +170,12 @@ export function vibeHistoryTurnItem(
       };
     }
     case "file_search": {
-      const pattern = str(input?.["pattern"]);
+      const pattern = nonBlank(input?.["pattern"]);
       const matches = outputRecord?.["parsedMatches"];
       const results = Array.isArray(matches)
         ? matches.flatMap((match: unknown) => {
             const record = asRecord(match);
-            const fileName = str(record?.["path"]);
+            const fileName = nonBlank(record?.["path"]);
             if (fileName === undefined) return [];
             const line = record?.["line"];
             return [
@@ -198,7 +194,7 @@ export function vibeHistoryTurnItem(
       };
     }
     case "web_search": {
-      const answer = str(outputRecord?.["answer"]);
+      const answer = nonBlank(outputRecord?.["answer"]);
       const sources = outputRecord?.["sources"];
       const results: OrchestrationV2WebSearchResult[] = [];
       if (answer !== undefined)
@@ -206,17 +202,17 @@ export function vibeHistoryTurnItem(
       if (Array.isArray(sources)) {
         for (const source of sources as unknown[]) {
           const record = asRecord(source);
-          const url = str(record?.["url"]);
-          const title = str(record?.["title"]);
+          const url = nonBlank(record?.["url"]);
+          const title = nonBlank(record?.["title"]);
           if (url !== undefined) results.push({ url, ...(title === undefined ? {} : { title }) });
         }
       }
       if (status === "failed" && results.length === 0) {
-        const diagnostic = str(asRecord(state?.["error"])?.["message"]) ?? effectOutput(state);
+        const diagnostic = nonBlank(asRecord(state?.["error"])?.["message"]) ?? effectOutput(state);
         if (diagnostic?.trim())
           results.push({ snippet: diagnostic.slice(0, SEARCH_PREVIEW_MAX_CHARS) });
       }
-      const query = str(input?.["query"]);
+      const query = nonBlank(input?.["query"]);
       return {
         ...common,
         type: "web_search",

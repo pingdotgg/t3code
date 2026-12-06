@@ -18,36 +18,47 @@ const MAX_RPC_FRAME_CHARS = 192 * 1024 * 1024;
  * line (newline-delimited), with camelCase fields (pydantic `to_camel` aliases).
  */
 
-export interface JsonRpcRequest {
-  readonly jsonrpc: "2.0";
-  readonly id: number | string;
-  readonly method: string;
-  readonly params?: unknown;
-}
+const rpcVersion = Schema.Literal("2.0");
+const rpcId = Schema.Union([Schema.Number, Schema.String]);
+const isRpcId = Schema.is(rpcId);
 
-export interface JsonRpcNotification {
-  readonly jsonrpc: "2.0";
-  readonly method: string;
-  readonly params?: unknown;
-}
+const RpcRequest = Schema.Struct({
+  jsonrpc: rpcVersion,
+  method: Schema.String,
+  id: rpcId,
+  params: Schema.optionalKey(Schema.Unknown),
+});
+const RpcNotification = Schema.Struct({
+  jsonrpc: rpcVersion,
+  method: Schema.String,
+  id: Schema.optionalKey(Schema.Never),
+  params: Schema.optionalKey(Schema.Unknown),
+});
+const RpcSuccess = Schema.Struct({
+  jsonrpc: rpcVersion,
+  id: rpcId,
+  result: Schema.Unknown,
+  error: Schema.optionalKey(Schema.Never),
+});
+const RpcFailure = Schema.Struct({
+  jsonrpc: rpcVersion,
+  id: rpcId,
+  result: Schema.optionalKey(Schema.Never),
+  error: Schema.Struct({
+    code: Schema.Union([Schema.Number, Schema.String]),
+    message: Schema.String,
+    data: Schema.optionalKey(Schema.Unknown),
+  }),
+});
+const decodeRpcMessageSchema = Schema.decodeUnknownOption(
+  Schema.Union([RpcRequest, RpcNotification, RpcSuccess, RpcFailure]),
+);
 
-export interface JsonRpcSuccess {
-  readonly jsonrpc: "2.0";
-  readonly id: number | string;
-  readonly result: unknown;
-}
-
-export interface JsonRpcFailure {
-  readonly jsonrpc: "2.0";
-  readonly id: number | string;
-  readonly error: {
-    readonly code: string | number;
-    readonly message: string;
-    readonly data?: unknown;
-  };
-}
-
-export type JsonRpcMessage = JsonRpcRequest | JsonRpcNotification | JsonRpcSuccess | JsonRpcFailure;
+export type JsonRpcRequest = typeof RpcRequest.Type;
+type JsonRpcNotification = typeof RpcNotification.Type;
+type JsonRpcSuccess = typeof RpcSuccess.Type;
+type JsonRpcFailure = typeof RpcFailure.Type;
+type JsonRpcMessage = JsonRpcRequest | JsonRpcNotification | JsonRpcSuccess | JsonRpcFailure;
 
 export const isJsonRpcRequest = (message: JsonRpcMessage): message is JsonRpcRequest =>
   "method" in message && "id" in message;
@@ -63,10 +74,10 @@ const isJsonRpcFailure = (message: JsonRpcMessage): message is JsonRpcFailure =>
 export interface VibeAppServerProtocolOptions {
   readonly stdio: Stdio.Stdio;
   readonly maxFrameChars?: number;
-  readonly onRequest?: (
+  readonly onRequest: (
     request: JsonRpcRequest,
   ) => Effect.Effect<unknown, VibeError.VibeAppServerError>;
-  readonly onNotification?: (
+  readonly onNotification: (
     notification: JsonRpcNotification,
   ) => Effect.Effect<void, VibeError.VibeAppServerError>;
   readonly processExit?: Effect.Effect<VibeError.VibeAppServerError>;
@@ -86,42 +97,6 @@ export interface VibeAppServerProtocol {
 
 const encodeJson = Schema.encodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
 const isRequestError = Schema.is(VibeError.VibeAppServerRequestError);
-
-const rpcVersion = Schema.Literal("2.0");
-const rpcId = Schema.Union([Schema.Number, Schema.String]);
-const isRpcId = Schema.is(rpcId);
-const decodeRpcMessageSchema = Schema.decodeUnknownOption(
-  Schema.Union([
-    Schema.Struct({
-      jsonrpc: rpcVersion,
-      method: Schema.String,
-      id: rpcId,
-      params: Schema.optionalKey(Schema.Unknown),
-    }),
-    Schema.Struct({
-      jsonrpc: rpcVersion,
-      method: Schema.String,
-      id: Schema.optionalKey(Schema.Never),
-      params: Schema.optionalKey(Schema.Unknown),
-    }),
-    Schema.Struct({
-      jsonrpc: rpcVersion,
-      id: rpcId,
-      result: Schema.Unknown,
-      error: Schema.optionalKey(Schema.Never),
-    }),
-    Schema.Struct({
-      jsonrpc: rpcVersion,
-      id: rpcId,
-      result: Schema.optionalKey(Schema.Never),
-      error: Schema.Struct({
-        code: Schema.Union([Schema.Number, Schema.String]),
-        message: Schema.String,
-        data: Schema.optionalKey(Schema.Unknown),
-      }),
-    }),
-  ]),
-);
 
 const decodeRpcMessage = (raw: Record<string, unknown> | undefined) =>
   raw &&
@@ -225,30 +200,25 @@ export const makeVibeAppServerProtocol = Effect.fn("@t3tools/vibe-app-server/pro
             );
       }
       if (isJsonRpcRequest(message)) {
-        const answer: Effect.Effect<Record<string, unknown>> =
-          options.onRequest === undefined
-            ? Effect.succeed({
-                error: { code: "method_not_found", message: `Method not found: ${message.method}` },
-              })
-            : options.onRequest(message).pipe(
-                Effect.map((result) => ({ result: result ?? null })),
-                Effect.catchCause((cause) => {
-                  const squashed: unknown = Cause.squash(cause);
-                  const error = isRequestError(squashed) ? squashed : undefined;
-                  return Effect.succeed({
-                    error: {
-                      code: error !== undefined ? String(error.code) : "internal_error",
-                      message: error?.detail ?? "Could not handle the Vibe app-server request.",
-                    },
-                  });
-                }),
-              );
-        return Effect.flatMap(answer, (response) =>
-          enqueueOutgoing({ jsonrpc: "2.0", id: message.id, ...response }),
+        return options.onRequest(message).pipe(
+          Effect.map((result): Record<string, unknown> => ({ result: result ?? null })),
+          Effect.catchCause((cause) => {
+            const squashed: unknown = Cause.squash(cause);
+            const error = isRequestError(squashed) ? squashed : undefined;
+            return Effect.succeed({
+              error: {
+                code: error !== undefined ? String(error.code) : "internal_error",
+                message: error?.detail ?? "Could not handle the Vibe app-server request.",
+              },
+            });
+          }),
+          Effect.flatMap((response) =>
+            enqueueOutgoing({ jsonrpc: "2.0", id: message.id, ...response }),
+          ),
         );
       }
       if (isJsonRpcNotification(message)) {
-        return options.onNotification?.(message).pipe(Effect.ignore) ?? Effect.void;
+        return Effect.ignore(options.onNotification(message));
       }
       return Effect.void;
     };
@@ -274,11 +244,9 @@ export const makeVibeAppServerProtocol = Effect.fn("@t3tools/vibe-app-server/pro
             }
             remainder += chunk.slice(start, end);
             if (newline === -1) break;
-            const line = remainder.replace(/\r$/, "");
+            const raw = parseLine(remainder);
             remainder = "";
             start = newline + 1;
-            if (line.trim().length === 0) continue;
-            const raw = parseLine(line);
             if (!raw) continue;
             const message = decodeRpcMessage(raw);
             if (Option.isSome(message)) {

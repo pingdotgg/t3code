@@ -23,8 +23,12 @@ import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 
 import { VIBE_PROVIDER } from "./appServerSupport.ts";
-import { fetchLatestVibeVersionFromPypi, makeVibeMaintenanceResolver } from "./maintenance.ts";
-import { isUnconstrainedVibeUvReceipt, VIBE_PYPI_PACKAGE_NAME } from "./maintenanceParsing.ts";
+import {
+  fetchLatestVibeVersionFromPypi,
+  isUnconstrainedVibeUvReceipt,
+  makeVibeMaintenanceResolver,
+  VIBE_PYPI_PACKAGE_NAME,
+} from "./maintenance.ts";
 
 const makeTempDir = (name: string) =>
   NodePath.join(NodeFS.realpathSync(NodeOS.tmpdir()), `${name}-${NodeCrypto.randomUUID()}`);

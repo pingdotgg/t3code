@@ -14,12 +14,13 @@ import {
   type VibeSettings,
 } from "../settings.ts";
 import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
-import { vibeQuestionResult } from "./callbacks.ts";
-import * as Context from "effect/Context";
+import { vibeApprovalResult, vibeQuestionResult } from "./callbacks.ts";
+import { asRecord, nonEmpty } from "./record.ts";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
-import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
@@ -34,7 +35,7 @@ const VIBE_DEFAULT_BINARY = "vibe-app-server";
 const MAX_FILE_READ_BYTES = 32 * 1024 * 1024;
 const MAX_FILE_RESPONSE_BYTES = 1024 * 1024;
 
-export const readVibeTextFile = Effect.fn("VibeAppServer.readTextFile")(
+const readVibeTextFile = Effect.fn("VibeAppServer.readTextFile")(
   function* (file: string, line: number, limit: number | undefined) {
     const fileSystem = yield* FileSystem.FileSystem;
     const method = "clientTool/readTextFile";
@@ -113,13 +114,77 @@ export const readVibeTextFile = Effect.fn("VibeAppServer.readTextFile")(
   }),
 );
 
-const asRecord = (value: unknown): Record<string, unknown> | undefined =>
-  typeof value === "object" && value !== null && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : undefined;
+type VibeFileTool = "clientTool/readTextFile" | "clientTool/writeTextFile";
 
-const str = (value: unknown): string | undefined =>
-  typeof value === "string" && value.length > 0 ? value : undefined;
+export const isVibeFileTool = (method: string): method is VibeFileTool =>
+  method === "clientTool/readTextFile" || method === "clientTool/writeTextFile";
+
+/** Serves Vibe's client file tools from the session checkout, rejecting paths outside it. */
+export const serveVibeFileTool = Effect.fn("VibeAppServer.serveFileTool")(function* (
+  method: VibeFileTool,
+  params: unknown,
+  root: string | undefined,
+  planMode: boolean,
+) {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const refuse = (code: string, detail: string) =>
+    new VibeError.VibeAppServerRequestError({ method, code, detail });
+  if (root === undefined) return yield* refuse("conflict", "No attached Vibe checkout.");
+  if (planMode && method === "clientTool/writeTextFile") {
+    return yield* refuse("permission_denied", "Vibe Plan mode cannot write files.");
+  }
+  const record = asRecord(params) ?? {};
+  const filePath = nonEmpty(record["path"]);
+  if (!filePath) return yield* refuse("invalid_params", "path is required");
+  const absolute = path.resolve(root, filePath);
+  // Canonicalize the parent directory so a symlinked ancestor cannot redirect the I/O
+  // outside the checkout, then contain-check the canonical target. The canonical path is
+  // what gets read/written, so the check and the I/O cannot diverge.
+  const parent = yield* fileSystem
+    .realPath(path.dirname(absolute))
+    .pipe(Effect.orElseSucceed(() => path.dirname(absolute)));
+  const candidate = path.join(parent, path.basename(absolute));
+  const resolvedOption = yield* Effect.option(fileSystem.realPath(candidate));
+  const resolved = Option.getOrElse(resolvedOption, () => candidate);
+  // A dangling symlink at the final component resolves nowhere: reject it explicitly.
+  const linkOption = yield* Effect.option(fileSystem.readLink(candidate));
+  if (Option.isSome(linkOption) && Option.isNone(resolvedOption)) {
+    return yield* refuse("invalid_params", "path is a dangling symlink");
+  }
+  const relative = path.relative(root, resolved);
+  if (relative === ".." || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) {
+    return yield* refuse("invalid_params", "path is outside the workspace");
+  }
+  if (method === "clientTool/readTextFile") {
+    const line = record["line"] ?? 1;
+    const limit = record["limit"];
+    if (
+      typeof line !== "number" ||
+      !Number.isSafeInteger(line) ||
+      line < 1 ||
+      (limit != null && (typeof limit !== "number" || !Number.isSafeInteger(limit) || limit < 1))
+    ) {
+      return yield* refuse("invalid_params", "line and limit must be positive integers.");
+    }
+    return { content: yield* readVibeTextFile(resolved, line, limit ?? undefined) };
+  }
+  const content = record["content"];
+  if (typeof content !== "string") return yield* refuse("invalid_params", "content is required");
+  yield* fileSystem.writeFileString(resolved, content).pipe(
+    Effect.mapError(
+      (cause) =>
+        new VibeError.VibeAppServerRequestError({
+          method,
+          code: "internal_error",
+          detail: "write failed",
+          cause,
+        }),
+    ),
+  );
+  return {};
+});
+
 /**
  * Applies a `history/entryUpdated` patch: RFC 6902 add/replace/remove plus Vibe's non-standard
  * `append`, which streams assistant text by concatenating onto an existing string.
@@ -128,20 +193,33 @@ export function applyVibeHistoryPatch(
   target: Record<string, unknown>,
   patch: ReadonlyArray<unknown>,
 ): Record<string, unknown> {
-  const result = structuredClone(target);
+  // Copies only the containers a patch touches: cloning the entry would recopy all streamed text
+  // on every delta.
+  const copies = new Set<object>();
+  const copyOnce = <T extends object>(value: T): T => {
+    if (copies.has(value)) return value;
+    const copy = (Array.isArray(value) ? [...value] : { ...value }) as T;
+    copies.add(copy);
+    return copy;
+  };
+  const result = copyOnce(target);
   for (const operation of patch) {
     const op = asRecord(operation);
-    const segments = (str(op?.["path"]) ?? "")
+    const segments = (nonEmpty(op?.["path"]) ?? "")
       .split("/")
       .slice(1)
       .map((segment) => segment.replaceAll("~1", "/").replaceAll("~0", "~"));
     if (!op || segments.length === 0) continue;
     let cursor: unknown = result;
     for (const segment of segments.slice(0, -1)) {
-      cursor =
-        typeof cursor === "object" && cursor !== null && Object.hasOwn(cursor, segment)
-          ? (cursor as Record<string, unknown>)[segment]
-          : undefined;
+      if (typeof cursor !== "object" || cursor === null || !Object.hasOwn(cursor, segment)) {
+        cursor = undefined;
+        break;
+      }
+      const parent = cursor as Record<string, unknown>;
+      const child = parent[segment];
+      cursor = typeof child === "object" && child !== null ? copyOnce(child) : child;
+      parent[segment] = cursor;
     }
     if (typeof cursor !== "object" || cursor === null) continue;
     const key = segments[segments.length - 1]!;
@@ -237,7 +315,7 @@ const isVibeRequestError = Schema.is(VibeError.VibeAppServerRequestError);
 export const vibeModelWriteError = (model: string, cause: unknown): unknown =>
   isVibeRequestError(cause) &&
   cause.code === "invalid_params" &&
-  str(asRecord(cause.cause)?.["message"])?.startsWith("Unknown model:")
+  nonEmpty(asRecord(cause.cause)?.["message"])?.startsWith("Unknown model:")
     ? new VibeModelUnavailableError({ model, cause })
     : cause;
 
@@ -245,13 +323,6 @@ type VibeAppServerSettings = Pick<
   VibeSettings,
   "binaryPath" | "localModelEnabled" | "localModelBaseUrl" | "localModelId"
 >;
-
-export interface VibeSpawnInput {
-  readonly command: string;
-  readonly args: ReadonlyArray<string>;
-  readonly cwd?: string | undefined;
-  readonly env?: NodeJS.ProcessEnv | undefined;
-}
 
 export const resolveVibeInstanceEnvironment: typeof mergeProviderInstanceEnvironment = (
   environment: ProviderInstanceEnvironment | undefined,
@@ -296,21 +367,6 @@ export function buildVibeEnvironment(
         output_price: 0,
       },
     ]),
-  };
-}
-
-/** The app server runs in the session's cwd — the thread's checkout when it owns a worktree. */
-export function buildVibeSpawnInput(
-  settings: VibeAppServerSettings | null | undefined,
-  cwd: string,
-  environment?: NodeJS.ProcessEnv,
-): VibeSpawnInput {
-  const env = buildVibeEnvironment(settings, environment);
-  return {
-    command: settings?.binaryPath || VIBE_DEFAULT_BINARY,
-    args: [],
-    cwd,
-    ...(env ? { env } : {}),
   };
 }
 
@@ -382,23 +438,59 @@ export function vibeAgentForRuntimeMode(
   }
 }
 
-export interface VibeAppServerHandle {
-  readonly client: VibeAppServer.VibeAppServerClient["Service"];
-  readonly child: ChildProcessSpawner.ChildProcessHandle;
+interface VibeAppServerSpawnInput {
+  readonly settings: VibeAppServerSettings | null | undefined;
+  /** The session's cwd: the thread's checkout when it owns a worktree. */
+  readonly cwd: string;
+  readonly environment: NodeJS.ProcessEnv | undefined;
+  readonly clientName: string;
+  readonly capabilities: unknown;
 }
 
 /**
- * Spawns `vibe-app-server` in `cwd` and returns a connected client.
+ * Spawns `vibe-app-server` in `cwd` and completes the initialize handshake.
  * Scoped: closing the scope kills the process.
  */
+export const spawnVibeAppServer = Effect.fn("VibeAppServerSupport.spawnVibeAppServer")(function* (
+  input: VibeAppServerSpawnInput,
+) {
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  const command = input.settings?.binaryPath || VIBE_DEFAULT_BINARY;
+  const env = buildVibeEnvironment(input.settings, input.environment);
+  const child = yield* spawner
+    .spawn(
+      ChildProcess.make(command, [], {
+        // A server that ignores SIGTERM must not block scope close (and the request timeout).
+        forceKillAfter: "1 second",
+        cwd: input.cwd,
+        ...(env !== undefined ? { env, extendEnv: false } : {}),
+      }),
+    )
+    .pipe(
+      Effect.mapError(
+        (cause): VibeError.VibeAppServerError =>
+          new VibeError.VibeAppServerProtocolError({
+            detail: `Failed to spawn ${command}.`,
+            cause,
+          }),
+      ),
+    );
+  const client = yield* VibeAppServer.makeChildProcessClient(child);
+  yield* Effect.addFinalizer(() => child.kill({ forceKillAfter: "1 second" }).pipe(Effect.ignore));
+  const { serverInfo } = yield* client.initialize({
+    clientName: input.clientName,
+    clientVersion: "0.0.0",
+    capabilities: input.capabilities,
+  });
+  yield* client.initialized();
+  return { client, serverInfo };
+});
+
+/** Runs `use` against a non-interactive `vibe-app-server` client. */
 export const withVibeAppServerClient = Effect.fn("VibeAppServerSupport.withVibeAppServerClient")(
   function* <A, E, R>(
-    input: {
-      readonly settings?: VibeAppServerSettings | null | undefined;
-      readonly cwd: string;
-      readonly environment?: NodeJS.ProcessEnv | undefined;
-      readonly clientInfo?: { readonly name: string; readonly version: string };
-    },
+    input: Pick<VibeAppServerSpawnInput, "cwd"> &
+      Partial<Pick<VibeAppServerSpawnInput, "settings" | "environment" | "clientName">>,
     use: (
       client: VibeAppServer.VibeAppServerClient["Service"],
       serverInfo: VibeAppServer.InitializeResult["serverInfo"],
@@ -409,40 +501,15 @@ export const withVibeAppServerClient = Effect.fn("VibeAppServerSupport.withVibeA
     R | ChildProcessSpawner.ChildProcessSpawner | Scope.Scope
   > {
     const scope = yield* Scope.Scope;
-    const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-    const spawn = buildVibeSpawnInput(input.settings, input.cwd, input.environment);
-    const child = yield* spawner
-      .spawn(
-        ChildProcess.make(spawn.command, [...spawn.args], {
-          // A server that ignores SIGTERM must not block scope close (and the request timeout).
-          forceKillAfter: "1 second",
-          ...(spawn.cwd !== undefined ? { cwd: spawn.cwd } : {}),
-          ...(spawn.env !== undefined ? { env: spawn.env, extendEnv: false } : {}),
-        }),
-      )
-      .pipe(
-        Effect.mapError(
-          (cause): VibeError.VibeAppServerError =>
-            new VibeError.VibeAppServerProtocolError({
-              detail: `Failed to spawn ${spawn.command}.`,
-              cause,
-            }),
-        ),
-      );
-    const client = Context.get(
-      yield* Layer.build(VibeAppServer.layerChildProcess(child)),
-      VibeAppServer.VibeAppServerClient,
-    );
-    const init = yield* client.initialize({
-      clientName: input.clientInfo?.name ?? "t3-code",
-      clientVersion: input.clientInfo?.version ?? "0.0.0",
+    const { client, serverInfo } = yield* spawnVibeAppServer({
+      settings: input.settings,
+      cwd: input.cwd,
+      environment: input.environment,
+      clientName: input.clientName ?? "t3-code",
       // Non-interactive contexts (probe, text generation) cannot answer prompts: advertise
       // callbacks so delivery is accepted, then resolve them immediately as declined.
-      capabilities: {
-        callbackKinds: ["approval", "user_input"],
-      },
+      capabilities: { callbackKinds: ["approval", "user_input"] },
     });
-    yield* client.initialized();
     const settlementFailed = yield* Deferred.make<never, VibeError.VibeAppServerProtocolError>();
     yield* client.handleUnknownServerRequest((method, params) => {
       if (method !== "callback/call") {
@@ -456,21 +523,18 @@ export const withVibeAppServerClient = Effect.fn("VibeAppServerSupport.withVibeA
       }
       const request = asRecord(params);
       const callback = asRecord(request?.["callback"]);
-      const callbackId = str(callback?.["callbackId"]) ?? str(callback?.["callback_id"]);
-      const sessionId = str(callback?.["sessionId"]) ?? str(request?.["sessionId"]);
+      const callbackId = nonEmpty(callback?.["callbackId"]) ?? nonEmpty(callback?.["callback_id"]);
+      const sessionId = nonEmpty(callback?.["sessionId"]) ?? nonEmpty(request?.["sessionId"]);
       const kind = asRecord(callback?.["detail"])?.["kind"];
       if (!callbackId || !sessionId || (kind !== "approval" && kind !== "user_input")) {
         return Effect.succeed({ accepted: false });
       }
-      const result =
-        kind === "approval"
-          ? { type: "approval", decision: { type: "deny" } }
-          : vibeQuestionResult([], {}, true);
       return client
         .callbackResult({
           sessionId,
           callbackId,
-          result,
+          result:
+            kind === "approval" ? vibeApprovalResult("decline") : vibeQuestionResult([], {}, true),
         })
         .pipe(
           Effect.timeout("5 seconds"),
@@ -487,9 +551,6 @@ export const withVibeAppServerClient = Effect.fn("VibeAppServerSupport.withVibeA
           Effect.as({ callbackId, accepted: true }),
         );
     });
-    return yield* Effect.raceFirst(
-      use(client, init.serverInfo),
-      Deferred.await(settlementFailed),
-    ).pipe(Effect.ensuring(child.kill({ forceKillAfter: "1 second" }).pipe(Effect.ignore)));
+    return yield* Effect.raceFirst(use(client, serverInfo), Deferred.await(settlementFailed));
   },
 );

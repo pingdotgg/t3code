@@ -1,8 +1,5 @@
 import * as Context from "effect/Context";
-import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
-import * as Layer from "effect/Layer";
-import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Sink from "effect/Sink";
@@ -36,7 +33,7 @@ const PublicSessionWorktree = Schema.Struct({
   path: Schema.String,
 });
 
-export const PublicSession = Schema.Struct({
+const PublicSession = Schema.Struct({
   id: Schema.String,
   rootSessionId: Schema.optional(Schema.NullOr(Schema.String)),
   parentSessionId: Schema.optional(Schema.NullOr(Schema.String)),
@@ -53,7 +50,6 @@ export const PublicSession = Schema.Struct({
   tokenUsage: Schema.optional(Schema.NullOr(TokenUsage)),
   contextUsage: Schema.optional(Schema.NullOr(TokenUsage)),
 });
-export type PublicSession = typeof PublicSession.Type;
 
 export const PublicTurn = Schema.Struct({
   id: Schema.String,
@@ -67,6 +63,8 @@ export const PublicTurn = Schema.Struct({
   queueItemId: Schema.optional(Schema.NullOr(Schema.String)),
 });
 export type PublicTurn = typeof PublicTurn.Type;
+
+export const TERMINAL_TURN_STATUSES = ["completed", "failed", "interrupted", "cancelled"] as const;
 
 export const PublicSessionState = Schema.Struct({
   format: Schema.optional(Schema.String),
@@ -86,19 +84,13 @@ const EventWatermark = Schema.Struct({
   lastEventId: Schema.optional(Schema.Number),
 });
 
-export const SessionStartResult = Schema.Struct({
+const SessionStateResult = Schema.Struct({
   ...EventWatermark.fields,
   state: PublicSessionState,
 });
-export type SessionStartResult = typeof SessionStartResult.Type;
+type SessionStateResult = typeof SessionStateResult.Type;
 
-export const SessionResumeResult = Schema.Struct({
-  ...EventWatermark.fields,
-  state: PublicSessionState,
-});
-export type SessionResumeResult = typeof SessionResumeResult.Type;
-
-export const PageResult = Schema.Struct({
+const PageResult = Schema.Struct({
   items: Schema.Array(Schema.Unknown),
   nextCursor: Schema.optional(Schema.NullOr(Schema.String)),
   previousCursor: Schema.optional(Schema.NullOr(Schema.String)),
@@ -109,12 +101,12 @@ const SessionListResult = PageResult.mapFields((fields) => ({
   items: Schema.Array(PublicSession),
 }));
 
-export const AccountBudgetView = Schema.Struct({
+const AccountBudgetView = Schema.Struct({
   usagePercentage: Schema.Number,
   resetAt: Schema.optional(Schema.NullOr(Schema.String)),
   paygEnabled: Schema.optional(Schema.Boolean),
 });
-export const AccountPlanView = Schema.Struct({
+const AccountPlanView = Schema.Struct({
   kind: Schema.String,
   name: Schema.String,
   title: Schema.optional(Schema.NullOr(Schema.String)),
@@ -129,7 +121,7 @@ export const AccountView = Schema.Struct({
   rateLimitAction: Schema.optional(Schema.NullOr(Schema.Unknown)),
 });
 export type AccountView = typeof AccountView.Type;
-export const AccountReadResult = Schema.Struct({ account: AccountView });
+const AccountReadResult = Schema.Struct({ account: AccountView });
 
 const IdentityScope = Schema.NullOr(Schema.Struct({ id: Schema.String }));
 const IdentityView = Schema.Struct({
@@ -142,7 +134,7 @@ const IdentityReadResult = Schema.Struct({
   identity: Schema.optional(Schema.NullOr(IdentityView)),
 });
 
-export const ConfigModelEntry = Schema.Struct({
+const ConfigModelEntry = Schema.Struct({
   name: Schema.String,
   alias: Schema.optional(Schema.String),
   displayName: Schema.optional(Schema.String),
@@ -158,10 +150,10 @@ export const ConfigView = Schema.Struct({
   models: Schema.optional(Schema.Array(ConfigModelEntry)),
   worktreeLimit: Schema.optional(Schema.Number),
 });
-export const ConfigReadResult = Schema.Struct({ config: ConfigView });
+const ConfigReadResult = Schema.Struct({ config: ConfigView });
 export type ConfigView = typeof ConfigView.Type;
 
-export const ModelWriteResult = Schema.Struct({
+const ModelWriteResult = Schema.Struct({
   rejected: Schema.optional(Schema.Boolean),
   reason: Schema.optional(Schema.NullOr(Schema.String)),
   failures: Schema.optional(Schema.Array(Schema.String)),
@@ -189,7 +181,6 @@ export class VibeAppServerClient extends Context.Service<
       handler: ServerNotificationHandler,
     ) => Effect.Effect<void>;
 
-    // Typed methods (camelCase wire).
     readonly initialize: (input: {
       clientName: string;
       clientVersion: string;
@@ -202,9 +193,7 @@ export class VibeAppServerClient extends Context.Service<
     readonly identityRead: (
       sessionId: string,
     ) => Effect.Effect<IdentityView | null, VibeError.VibeAppServerError>;
-    readonly configRead: (
-      sessionId?: string,
-    ) => Effect.Effect<ConfigView, VibeError.VibeAppServerError>;
+    readonly configRead: () => Effect.Effect<ConfigView, VibeError.VibeAppServerError>;
     readonly configModelWrite: (input: {
       sessionId: string;
       modelAlias?: string | undefined;
@@ -213,17 +202,17 @@ export class VibeAppServerClient extends Context.Service<
     }) => Effect.Effect<typeof ModelWriteResult.Type, VibeError.VibeAppServerError>;
     readonly sessionStart: (
       params: unknown,
-    ) => Effect.Effect<SessionStartResult, VibeError.VibeAppServerError>;
+    ) => Effect.Effect<SessionStateResult, VibeError.VibeAppServerError>;
     readonly sessionResume: (input: {
       sessionId: string;
       agentConfig?: unknown;
       historyLimit?: number;
-    }) => Effect.Effect<SessionResumeResult, VibeError.VibeAppServerError>;
+    }) => Effect.Effect<SessionStateResult, VibeError.VibeAppServerError>;
     readonly sessionRead: (input: {
       sessionId: string;
       history?: unknown;
       turns?: unknown;
-    }) => Effect.Effect<SessionStartResult, VibeError.VibeAppServerError>;
+    }) => Effect.Effect<SessionStateResult, VibeError.VibeAppServerError>;
     readonly sessionList: (
       params?: unknown,
     ) => Effect.Effect<typeof SessionListResult.Type, VibeError.VibeAppServerError>;
@@ -232,7 +221,6 @@ export class VibeAppServerClient extends Context.Service<
     ) => Effect.Effect<unknown, VibeError.VibeAppServerError>;
     readonly sessionStop: (input: {
       sessionId: string;
-      reason?: string | undefined;
     }) => Effect.Effect<unknown, VibeError.VibeAppServerError>;
     readonly turnStart: (input: {
       sessionId: string;
@@ -257,7 +245,7 @@ export class VibeAppServerClient extends Context.Service<
     readonly sessionHistoryList: (input: {
       sessionId: string;
       cursor?: string | null | undefined;
-      limit?: number;
+      limit: number;
     }) => Effect.Effect<typeof PageResult.Type, VibeError.VibeAppServerError>;
     readonly callbackResult: (input: {
       sessionId: string;
@@ -335,7 +323,7 @@ export const make = Effect.fn("@t3tools/vibe-app-server/VibeAppServerClient.make
     initialize: Effect.fn("VibeAppServerClient.initialize")(function* (input) {
       return yield* typed("initialize", InitializeResult, {
         clientInfo: { name: input.clientName, version: input.clientVersion },
-        ...(input.capabilities !== undefined ? { capabilities: input.capabilities } : {}),
+        capabilities: input.capabilities,
       });
     }),
     initialized: Effect.fn("VibeAppServerClient.initialized")(function* () {
@@ -349,38 +337,21 @@ export const make = Effect.fn("@t3tools/vibe-app-server/VibeAppServerClient.make
       const result = yield* typed("identity/read", IdentityReadResult, { sessionId });
       return result.identity ?? null;
     }),
-    configRead: Effect.fn("VibeAppServerClient.configRead")(function* (sessionId) {
-      const result = yield* typed(
-        "config/read",
-        ConfigReadResult,
-        sessionId === undefined ? {} : { sessionId },
-      );
+    configRead: Effect.fn("VibeAppServerClient.configRead")(function* () {
+      const result = yield* typed("config/read", ConfigReadResult, {});
       return result.config;
     }),
     configModelWrite: Effect.fn("VibeAppServerClient.configModelWrite")(function* (input) {
-      return yield* typed("config/model/write", ModelWriteResult, {
-        sessionId: input.sessionId,
-        ...(input.modelAlias !== undefined ? { modelAlias: input.modelAlias } : {}),
-        ...(input.reasoningEffort !== undefined ? { reasoningEffort: input.reasoningEffort } : {}),
-        ...(input.sessionOnly !== undefined ? { sessionOnly: input.sessionOnly } : {}),
-      });
+      return yield* typed("config/model/write", ModelWriteResult, input);
     }),
     sessionStart: Effect.fn("VibeAppServerClient.sessionStart")(function* (params) {
-      return yield* typed("session/start", SessionStartResult, params);
+      return yield* typed("session/start", SessionStateResult, params);
     }),
     sessionResume: Effect.fn("VibeAppServerClient.sessionResume")(function* (input) {
-      return yield* typed("session/resume", SessionResumeResult, {
-        sessionId: input.sessionId,
-        ...(input.agentConfig !== undefined ? { agentConfig: input.agentConfig } : {}),
-        ...(input.historyLimit !== undefined ? { historyLimit: input.historyLimit } : {}),
-      });
+      return yield* typed("session/resume", SessionStateResult, input);
     }),
     sessionRead: Effect.fn("VibeAppServerClient.sessionRead")(function* (input) {
-      return yield* typed("session/read", SessionStartResult, {
-        sessionId: input.sessionId,
-        ...(input.history !== undefined ? { history: input.history } : {}),
-        ...(input.turns !== undefined ? { turns: input.turns } : {}),
-      });
+      return yield* typed("session/read", SessionStateResult, input);
     }),
     sessionList: Effect.fn("VibeAppServerClient.sessionList")(function* (params) {
       return yield* typed("session/list", SessionListResult, params ?? {});
@@ -389,36 +360,21 @@ export const make = Effect.fn("@t3tools/vibe-app-server/VibeAppServerClient.make
       return yield* requestRaw("session/delete", { sessionId });
     }),
     sessionStop: Effect.fn("VibeAppServerClient.sessionStop")(function* (input) {
-      return yield* requestRaw("session/stop", {
-        sessionId: input.sessionId,
-        ...(input.reason !== undefined ? { reason: input.reason } : {}),
-      });
+      return yield* requestRaw("session/stop", input);
     }),
     turnStart: Effect.fn("VibeAppServerClient.turnStart")(function* (input) {
       return yield* typed("turn/start", Schema.Struct({ turn: PublicTurn }), input);
     }),
     turnSteer: Effect.fn("VibeAppServerClient.turnSteer")(function* (input) {
-      return yield* typed("turn/steer", Schema.Struct({ accepted: Schema.Literal(true) }), {
-        sessionId: input.sessionId,
-        expectedTurnId: input.expectedTurnId,
-        message: input.message,
-        ...(input.clientUserMessageId !== undefined
-          ? { clientUserMessageId: input.clientUserMessageId }
-          : {}),
-      });
+      return yield* typed("turn/steer", Schema.Struct({ accepted: Schema.Literal(true) }), input);
     }),
     turnInterrupt: Effect.fn("VibeAppServerClient.turnInterrupt")(function* (input) {
-      return yield* requestRaw("turn/interrupt", {
-        sessionId: input.sessionId,
-        expectedTurnId: input.expectedTurnId,
-      });
+      return yield* requestRaw("turn/interrupt", input);
     }),
     sessionHistoryList: Effect.fn("VibeAppServerClient.sessionHistoryList")(function* (input) {
-      const page: Record<string, unknown> = { limit: input.limit ?? 200 };
-      if (input.cursor !== undefined && input.cursor !== null) page["cursor"] = input.cursor;
       return yield* typed("session/history/list", PageResult, {
         sessionId: input.sessionId,
-        page,
+        page: { limit: input.limit, cursor: input.cursor ?? undefined },
       });
     }),
     callbackResult: Effect.fn("VibeAppServerClient.callbackResult")(function* (input) {
@@ -433,12 +389,7 @@ export const make = Effect.fn("@t3tools/vibe-app-server/VibeAppServerClient.make
   });
 });
 
-export const layerChildProcess = (
-  handle: ChildProcessSpawner.ChildProcessHandle,
-): Layer.Layer<VibeAppServerClient> =>
-  Layer.effect(VibeAppServerClient, makeChildProcessClient(handle));
-
-const makeChildProcessClient = Effect.fn(
+export const makeChildProcessClient = Effect.fn(
   "@t3tools/vibe-app-server/VibeAppServerClient.makeChildProcessClient",
 )(function* (handle: ChildProcessSpawner.ChildProcessHandle) {
   const encoder = new TextEncoder();
@@ -464,25 +415,3 @@ const makeChildProcessClient = Effect.fn(
   );
   return yield* make(stdio, processExit);
 });
-
-/** In-memory stdio pair for tests: feed server output via `input`, read client writes via `output`. */
-export const makeInMemoryStdio = Effect.fn("@t3tools/vibe-app-server/makeInMemoryStdio")(
-  function* () {
-    const input = yield* Queue.unbounded<Uint8Array, Cause.Done>();
-    const output = yield* Queue.unbounded<string>();
-    const decoder = new TextDecoder();
-    const stdio = Stdio.make({
-      args: Effect.succeed([]),
-      stdin: Stream.fromQueue(input),
-      stdout: () =>
-        Sink.forEach((chunk: string | Uint8Array) =>
-          Queue.offer(
-            output,
-            typeof chunk === "string" ? chunk : decoder.decode(chunk, { stream: true }),
-          ),
-        ),
-      stderr: () => Sink.drain,
-    });
-    return { stdio, input, output };
-  },
-);

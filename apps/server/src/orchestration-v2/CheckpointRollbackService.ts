@@ -578,7 +578,9 @@ export const layer: Layer.Layer<
             yield* eventSink.write({ events });
           }),
         );
-        // The discarded run ordinals disappear from the next rollback read once it commits.
+        // After the rewind commits: these wait on the folder's lock, which a turn-end capture can
+        // hold until its Git timeout. Still before this effect ends, so the next turn's baseline
+        // is taken after them.
         const staleScopeCheckpoints = discardedCheckpoints.filter(
           (stale) => stale.scopeId === scope.id,
         );
@@ -615,7 +617,7 @@ export const layer: Layer.Layer<
           });
         }
       });
-      // Vibe rewinds in place. Once it receives the request, keep it and the local commit together.
+      // An in-place rewind cannot be undone: once the provider has it, the local commit must follow.
       yield* rewindsInPlace ? Effect.uninterruptible(commitRollback) : commitRollback;
     }, Effect.scoped);
 

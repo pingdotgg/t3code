@@ -24,33 +24,60 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
 import { VIBE_PROVIDER } from "./appServerSupport.ts";
-import {
-  isUnconstrainedVibeUvReceipt,
-  pipxOwnsCommandPath,
-  VIBE_PYPI_PACKAGE_NAME,
-} from "./maintenanceParsing.ts";
+
+export const VIBE_PYPI_PACKAGE_NAME = "mistral-vibe";
+
+// Only uv's plain registry install is compared against the public PyPI release.
+// A different requirement or persisted resolver options leave the install manual.
+export function isUnconstrainedVibeUvReceipt(receipt: string): boolean {
+  const sections = receipt.split(/\r?\n(?=\s*\[)/);
+  const tool = sections.find((section) => /^\s*\[tool\][ \t]*\r?\n/.test(section));
+  if (!tool || sections.some((section) => /^\s*\[tool\.options\]/.test(section))) {
+    return false;
+  }
+  return (
+    /^requirements[ \t]*=[ \t]*\[[ \t]*\{[ \t]*name[ \t]*=[ \t]*"mistral-vibe"[ \t]*\}[ \t]*\][ \t]*\r?$/m.test(
+      tool,
+    ) && !/^(?:constraints|overrides)[ \t]*=/m.test(tool)
+  );
+}
+
+function pipxOwnsCommandPath(commandPath: string, env: NodeJS.ProcessEnv): boolean {
+  const normalizeDirectory = (directory: string) =>
+    normalizeCommandPath(directory).replace(/\/+$/, "");
+  const home = env.HOME ? normalizeDirectory(env.HOME) : undefined;
+  const dataHome = env.XDG_DATA_HOME
+    ? normalizeDirectory(env.XDG_DATA_HOME)
+    : home === undefined
+      ? undefined
+      : `${home}/.local/share`;
+  const venvRoots = [
+    env.PIPX_HOME ? `${normalizeDirectory(env.PIPX_HOME)}/venvs/${VIBE_PYPI_PACKAGE_NAME}` : null,
+    dataHome === undefined ? null : `${dataHome}/pipx/venvs/${VIBE_PYPI_PACKAGE_NAME}`,
+    home === undefined ? null : `${home}/.local/pipx/venvs/${VIBE_PYPI_PACKAGE_NAME}`,
+  ].filter((root): root is string => root !== null);
+  const binary = normalizeCommandPath(commandPath);
+  return venvRoots.some((root) => binary.startsWith(`${root}/`));
+}
 
 const PYPI_URL = `https://pypi.org/pypi/${VIBE_PYPI_PACKAGE_NAME}/json`;
 const UV_UPGRADE_COMMAND = `uv tool upgrade ${VIBE_PYPI_PACKAGE_NAME}`;
-const decodePypiProject = Schema.decodeUnknownOption(
-  Schema.Struct({
-    info: Schema.Struct({ version: Schema.String }),
-    urls: Schema.Array(Schema.Struct({ yanked: Schema.Boolean })),
-  }),
-);
+const PypiProject = Schema.Struct({
+  info: Schema.Struct({ version: Schema.String }),
+  urls: Schema.Array(Schema.Struct({ yanked: Schema.Boolean })),
+});
 
 export const fetchLatestVibeVersionFromPypi = Effect.fn(
   "VibeMaintenance.fetchLatestVibeVersionFromPypi",
 )(function* (): Effect.fn.Return<string | null, never, HttpClient.HttpClient> {
   const client = yield* HttpClient.HttpClient;
-  const payload = yield* client.execute(HttpClientRequest.get(PYPI_URL)).pipe(
+  const project = yield* client.execute(HttpClientRequest.get(PYPI_URL)).pipe(
     Effect.flatMap(HttpClientResponse.filterStatusOk),
-    Effect.flatMap((response) => response.json),
+    Effect.flatMap(HttpClientResponse.schemaBodyJson(PypiProject)),
     Effect.timeoutOption(Duration.seconds(4)),
-    Effect.orElseSucceed(() => Option.none<unknown>()),
+    Effect.map(Option.getOrNull),
+    Effect.orElseSucceed(() => null),
   );
-  if (Option.isNone(payload)) return null;
-  const project = Option.getOrNull(decodePypiProject(payload.value));
   const version = project?.info.version;
   return version && /^\d+\.\d+\.\d+$/.test(version) && project.urls.some((file) => !file.yanked)
     ? version

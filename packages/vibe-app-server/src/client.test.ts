@@ -1,5 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
 
+import type * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Deferred from "effect/Deferred";
 import * as Fiber from "effect/Fiber";
@@ -7,12 +8,34 @@ import * as Queue from "effect/Queue";
 
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
+import * as Sink from "effect/Sink";
+import * as Stdio from "effect/Stdio";
+import * as Stream from "effect/Stream";
 
 import * as VibeClient from "./client.ts";
 import * as VibeError from "./errors.ts";
 import * as VibeProtocol from "./protocol.ts";
 
 const isRequestError = Schema.is(VibeError.VibeAppServerRequestError);
+
+const makeInMemoryStdio = Effect.fn("makeInMemoryStdio")(function* () {
+  const input = yield* Queue.unbounded<Uint8Array, Cause.Done>();
+  const output = yield* Queue.unbounded<string>();
+  const decoder = new TextDecoder();
+  const stdio = Stdio.make({
+    args: Effect.succeed([]),
+    stdin: Stream.fromQueue(input),
+    stdout: () =>
+      Sink.forEach((chunk: string | Uint8Array) =>
+        Queue.offer(
+          output,
+          typeof chunk === "string" ? chunk : decoder.decode(chunk, { stream: true }),
+        ),
+      ),
+    stderr: () => Sink.drain,
+  });
+  return { stdio, input, output };
+});
 
 const encoder = new TextEncoder();
 const serverLine = (input: Queue.Enqueue<Uint8Array>, payload: unknown) =>
@@ -87,11 +110,12 @@ describe("VibeAppServerClient over in-memory stdio", () => {
   it.effect("accepts split replies and releases requests when a frame exceeds the limit", () =>
     Effect.scoped(
       Effect.gen(function* () {
-        const { stdio, input, output } = yield* VibeClient.makeInMemoryStdio();
+        const { stdio, input, output } = yield* makeInMemoryStdio();
         const protocol = yield* VibeProtocol.makeVibeAppServerProtocol({
           stdio,
           maxFrameChars: 80,
           onRequest: ({ method }) => Effect.succeed(method === "zero" ? 0 : undefined),
+          onNotification: () => Effect.void,
         });
         for (const [method, result] of [
           ["zero", 0],
@@ -129,7 +153,7 @@ describe("VibeAppServerClient over in-memory stdio", () => {
     (mode) =>
       Effect.scoped(
         Effect.gen(function* () {
-          const { stdio, input, output } = yield* VibeClient.makeInMemoryStdio();
+          const { stdio, input, output } = yield* makeInMemoryStdio();
           const exit = yield* Deferred.make<VibeError.VibeAppServerError>();
           const client = yield* VibeClient.make(stdio, Deferred.await(exit));
           const malformed = yield* Effect.forkScoped(Effect.result(client.request("malformed")));
@@ -173,7 +197,7 @@ describe("VibeAppServerClient over in-memory stdio", () => {
   it.effect("round-trips typed requests, dispatches notifications, maps errors", () =>
     Effect.scoped(
       Effect.gen(function* () {
-        const { stdio, input, output } = yield* VibeClient.makeInMemoryStdio();
+        const { stdio, input, output } = yield* makeInMemoryStdio();
         const seenRequests: Array<{ method: string; params: unknown }> = [];
         yield* Effect.forkScoped(fakeServer(output, input, seenRequests));
         const client = yield* VibeClient.make(stdio);

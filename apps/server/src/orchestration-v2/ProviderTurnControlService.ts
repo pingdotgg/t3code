@@ -511,7 +511,7 @@ export const layer: Layer.Layer<
               Effect.catch((cause) =>
                 Effect.gen(function* () {
                   if (isProviderTurnControlError(cause)) return yield* cause;
-                  if (cause._tag === "ProviderAdapterProtocolError" && cause.outcomeUnknown) {
+                  if (ProviderAdapter.isProviderRequestOutcomeUnknown(cause)) {
                     return yield* new ProviderTurnControlError({
                       threadId: input.threadId,
                       operation: "steer",

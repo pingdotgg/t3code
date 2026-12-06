@@ -9,36 +9,17 @@ import type { VibeSettings } from "../settings.ts";
 
 import * as TextGenerationOperations from "@t3tools/provider-core/server/textGenerationOperations";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
-import type { VibeAppServerClient } from "@t3tools/vibe-app-server/client";
+import { TERMINAL_TURN_STATUSES, type VibeAppServerClient } from "@t3tools/vibe-app-server/client";
 import {
   readVibeImageAttachments,
   resolveVibeModelId,
   withVibeAppServerClient,
 } from "./appServerSupport.ts";
+import { asRecord, entryText } from "./record.ts";
 
 const VIBE_TEXT_GEN_TIMEOUT_MS = 180_000;
-const TERMINAL_TURN_STATUSES = new Set(["completed", "failed", "interrupted", "cancelled"]);
 
 const isTextGenerationError = Schema.is(TextGenerationError);
-
-interface HistoryEntryLike {
-  readonly turnId?: unknown;
-  readonly role?: unknown;
-  readonly type?: unknown;
-  readonly content?: unknown;
-}
-
-function entryText(entry: HistoryEntryLike): string {
-  if (entry.type !== "message" || !Array.isArray(entry.content)) return "";
-  return entry.content
-    .map((block) =>
-      typeof block === "object" && block !== null && (block as { type?: unknown }).type === "text"
-        ? String((block as { text?: unknown }).text ?? "")
-        : "",
-    )
-    .join("")
-    .trim();
-}
 
 const waitForTurnTerminal = Effect.fn("VibeTextGeneration.waitForTurnTerminal")(function* (
   client: VibeAppServerClient["Service"],
@@ -48,14 +29,15 @@ const waitForTurnTerminal = Effect.fn("VibeTextGeneration.waitForTurnTerminal")(
   while (true) {
     const { state } = yield* client.sessionRead({ sessionId, history: null, turns: { limit: 1 } });
     const turn = state.turns?.at(-1);
-    if (turn?.id === turnId && TERMINAL_TURN_STATUSES.has(turn.status)) return turn;
+    if (turn?.id === turnId && TERMINAL_TURN_STATUSES.some((status) => status === turn.status))
+      return turn;
     yield* Effect.sleep("500 millis");
   }
 });
 
 export const makeVibeTextGeneration = Effect.fn("makeVibeTextGeneration")(function* (
   settings: VibeSettings,
-  environment: NodeJS.ProcessEnv = process.env,
+  environment: NodeJS.ProcessEnv,
 ) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const fileSystem = yield* FileSystem.FileSystem;
@@ -69,7 +51,7 @@ export const makeVibeTextGeneration = Effect.fn("makeVibeTextGeneration")(functi
         host.resolveAttachmentPath,
       ).pipe(Effect.provideService(FileSystem.FileSystem, fileSystem));
       const output = yield* withVibeAppServerClient(
-        { settings, cwd, environment, clientInfo: { name: "t3-code-vibe-text", version: "0.0.0" } },
+        { settings, cwd, environment, clientName: "t3-code-vibe-text" },
         (client) =>
           Effect.gen(function* () {
             const reasoningEffort = getModelSelectionStringOptionValue(modelSelection, "thinking");
@@ -107,26 +89,27 @@ export const makeVibeTextGeneration = Effect.fn("makeVibeTextGeneration")(functi
             }
             const history = yield* client.sessionHistoryList({ sessionId, limit: 100 });
             // Only assistant messages are replies; the user's prompt must never be parsed as output.
-            const reply = [...history.items]
-              .reverse()
-              .filter((item) => {
-                const entry = item as HistoryEntryLike;
-                return entry.role === "assistant" && entry.turnId === turn.id;
-              })
-              .map((item) => entryText(item as HistoryEntryLike))
-              .find((text) => text.length > 0);
+            const reply = history.items
+              .map(asRecord)
+              .filter(
+                (entry) =>
+                  entry?.["type"] === "message" &&
+                  entry["role"] === "assistant" &&
+                  entry["turnId"] === turn.id,
+              )
+              .map((entry) => entryText(entry).trim())
+              .findLast((text) => text.length > 0);
             return reply ?? "";
           }).pipe(Effect.scoped),
       ).pipe(
         // Scope the client so the app-server process is killed when the request ends.
         Effect.scoped,
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-        Effect.timeoutOption(VIBE_TEXT_GEN_TIMEOUT_MS),
-        Effect.flatMap((option) =>
-          option._tag === "None"
-            ? Effect.fail(new TextGenerationError({ operation, detail: "Vibe request timed out." }))
-            : Effect.succeed(option.value),
-        ),
+        Effect.timeoutOrElse({
+          duration: VIBE_TEXT_GEN_TIMEOUT_MS,
+          orElse: () =>
+            Effect.fail(new TextGenerationError({ operation, detail: "Vibe request timed out." })),
+        }),
         Effect.mapError((cause) =>
           isTextGenerationError(cause)
             ? cause

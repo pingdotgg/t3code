@@ -141,7 +141,7 @@ export const buildInitialVibeProviderSnapshot = Effect.fn(
   const checkedAt = yield* Effect.map(DateTime.now, DateTime.formatIso);
   const models = providerModelsFromSettings(
     fallbackModelsFor(settings),
-    settings.customModels ?? [],
+    settings.customModels,
     EMPTY_CAPABILITIES,
   );
   return buildServerProvider({
@@ -248,7 +248,7 @@ const probeVibeAppServer = Effect.fn("VibeStatus.probeVibeAppServer")(function* 
         settings,
         cwd: probeCwd,
         environment,
-        clientInfo: { name: "t3-code-provider-probe", version: "0.0.0" },
+        clientName: "t3-code-provider-probe",
       },
       (client, serverInfo) =>
         Effect.gen(function* () {
@@ -281,8 +281,8 @@ const probeVibeAppServer = Effect.fn("VibeStatus.probeVibeAppServer")(function* 
 
 export const checkVibeProviderStatus = Effect.fn("VibeStatus.checkVibeProviderStatus")(function* (
   settings: VibeSettings,
-  environment: NodeJS.ProcessEnv = process.env,
-  probeCwd: string = process.cwd(),
+  environment: NodeJS.ProcessEnv,
+  probeCwd: string,
   cachedAccount?: VibeAccountStatus,
 ): Effect.fn.Return<ServerProviderDraft, never, ChildProcessSpawner.ChildProcessSpawner> {
   const checkedAt = DateTime.formatIso(yield* DateTime.now);
@@ -292,7 +292,7 @@ export const checkVibeProviderStatus = Effect.fn("VibeStatus.checkVibeProviderSt
   const probe = yield* probeVibeAppServer(settings, environment, probeCwd, cachedAccount);
   const models = providerModelsFromSettings(
     probe.models,
-    settings.customModels ?? [],
+    settings.customModels,
     EMPTY_CAPABILITIES,
   );
   return buildServerProvider({

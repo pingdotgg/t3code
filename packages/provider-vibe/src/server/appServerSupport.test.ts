@@ -110,6 +110,28 @@ describe("applyVibeHistoryPatch", () => {
     expect(entry["__proto__"]).toBe("metadata");
   });
 
+  it("leaves the stored entry untouched while sharing what the patch did not reach", () => {
+    const untouched = { type: "text", text: "kept" };
+    const stored = {
+      content: [untouched, { type: "text", text: "a" }],
+      state: { outputText: "x" },
+    };
+    const entry = applyVibeHistoryPatch(stored, [
+      { op: "append", path: "/content/1/text", value: "b" },
+      { op: "append", path: "/state/outputText", value: "y" },
+      { op: "append", path: "/state/outputText", value: "z" },
+    ]);
+    expect(stored).toEqual({
+      content: [untouched, { type: "text", text: "a" }],
+      state: { outputText: "x" },
+    });
+    expect(entry).toEqual({
+      content: [untouched, { type: "text", text: "ab" }],
+      state: { outputText: "xyz" },
+    });
+    expect((entry["content"] as unknown[])[0]).toBe(untouched);
+  });
+
   it("inserts into arrays for `add`, including the `-` end marker", () => {
     const entry = applyVibeHistoryPatch({ content: [{ type: "text", text: "a" }] }, [
       { op: "add", path: "/content/-", value: { type: "text", text: "c" } },

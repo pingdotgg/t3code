@@ -1,17 +1,12 @@
 import type {
   OrchestrationV2UserInputQuestion,
+  ProviderApprovalDecision,
   ProviderApprovalOption,
   ProviderRequestKind,
   ProviderUserInputAnswers,
 } from "@t3tools/contracts";
 
-const record = (value: unknown): Record<string, unknown> | undefined =>
-  typeof value === "object" && value !== null && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : undefined;
-
-const text = (value: unknown): string | undefined =>
-  typeof value === "string" && value.trim() ? value : undefined;
+import { asRecord, nonBlank } from "./record.ts";
 
 const approvalChoices = new Map<string, ProviderApprovalOption>([
   ["approve", { decision: "accept", label: "Allow once" }],
@@ -21,36 +16,46 @@ const approvalChoices = new Map<string, ProviderApprovalOption>([
   ["cancel_turn", { decision: "cancel", label: "Cancel turn" }],
 ]);
 
+/** Vibe's approval result for a T3 decision. A decision Vibe does not know cancels the turn. */
+export function vibeApprovalResult(
+  decision: ProviderApprovalDecision | undefined,
+  feedback?: string,
+) {
+  const type =
+    [...approvalChoices].find(([, option]) => option.decision === decision)?.[0] ?? "cancel_turn";
+  return { type: "approval" as const, decision: { type }, ...(feedback ? { feedback } : {}) };
+}
+
 export function refuseVibeCallback(params: unknown) {
-  const callbackId = text(record(record(params)?.["callback"])?.["callbackId"]);
+  const callbackId = nonBlank(asRecord(asRecord(params)?.["callback"])?.["callbackId"]);
   return callbackId === undefined ? { accepted: false } : { callbackId, accepted: false };
 }
 
 export function vibeCallback(params: unknown) {
-  const request = record(params);
-  const callback = record(request?.["callback"]);
-  const callbackId = text(callback?.["callbackId"]);
-  const detail = record(callback?.["detail"]);
+  const request = asRecord(params);
+  const callback = asRecord(request?.["callback"]);
+  const callbackId = nonBlank(callback?.["callbackId"]);
+  const detail = asRecord(callback?.["detail"]);
   const kind = detail?.["kind"];
   if (!callbackId || (kind !== "approval" && kind !== "user_input")) return undefined;
   const questions: OrchestrationV2UserInputQuestion[] = [];
   if (kind === "user_input") {
-    const request = record(detail?.["request"]);
+    const request = asRecord(detail?.["request"]);
     if (!Array.isArray(request?.["questions"])) return undefined;
     for (const [index, value] of request["questions"].entries()) {
-      const question = record(value);
-      const prompt = text(question?.["question"]);
+      const question = asRecord(value);
+      const prompt = nonBlank(question?.["question"]);
       if (!prompt || !Array.isArray(question?.["options"])) return undefined;
       const options: OrchestrationV2UserInputQuestion["options"][number][] = [];
       for (const value of question["options"]) {
-        const option = record(value);
-        const label = text(option?.["label"]);
+        const option = asRecord(value);
+        const label = nonBlank(option?.["label"]);
         if (!label) return undefined;
-        options.push({ label, description: text(option?.["description"]) ?? label });
+        options.push({ label, description: nonBlank(option?.["description"]) ?? label });
       }
       questions.push({
         id: `question-${index}`,
-        header: text(question?.["header"]) ?? `Question ${index + 1}`,
+        header: nonBlank(question?.["header"]) ?? `Question ${index + 1}`,
         question: prompt,
         options,
         multiSelect: question["multiSelect"] === true,
@@ -59,12 +64,12 @@ export function vibeCallback(params: unknown) {
     }
     if (questions.length === 0) return undefined;
   }
-  const sessionId = text(callback?.["sessionId"]) ?? text(request?.["sessionId"]);
-  const turnId = text(callback?.["turnId"]);
-  const effect = record(detail?.["effect"]);
-  const input = record(effect?.["input"]);
-  const command = text(input?.["command"]);
-  const filePath = text(input?.["filePath"]);
+  const sessionId = nonBlank(callback?.["sessionId"]) ?? nonBlank(request?.["sessionId"]);
+  const turnId = nonBlank(callback?.["turnId"]);
+  const effect = asRecord(detail?.["effect"]);
+  const input = asRecord(effect?.["input"]);
+  const command = nonBlank(input?.["command"]);
+  const filePath = nonBlank(input?.["filePath"]);
   const approvalKind: ProviderRequestKind =
     effect?.["kind"] === "shell"
       ? "command"
@@ -73,9 +78,10 @@ export function vibeCallback(params: unknown) {
         : effect?.["kind"] === "file_edit" || effect?.["kind"] === "file_write"
           ? "file-change"
           : "permission";
-  const display = record(effect?.["display"]);
-  const prompt = command ?? filePath ?? text(display?.["message"]) ?? text(effect?.["toolName"]);
-  const reason = text(detail?.["reason"]);
+  const display = asRecord(effect?.["display"]);
+  const prompt =
+    command ?? filePath ?? nonBlank(display?.["message"]) ?? nonBlank(effect?.["toolName"]);
+  const reason = nonBlank(detail?.["reason"]);
   const choices = detail?.["choices"];
   const options = Array.isArray(choices)
     ? choices.flatMap((choice: unknown) => {
