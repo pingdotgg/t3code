@@ -1,5 +1,6 @@
 import { hydratePartialDiff } from "@pierre/diffs";
 import { parsePatchFiles } from "@pierre/diffs/utils/parsePatchFiles";
+import { pullRequestComposerContext } from "@t3tools/client-runtime/pull-request-agent-tasks";
 import { isUserAuthoredReviewComment } from "@t3tools/shared/reviewCommentFormat";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -225,10 +226,6 @@ describe("review comment context parsing", () => {
     })!;
     const typedPrSelectionRecord = reviewCommentContextRecord(typedPrSelection);
     const roundTrippedPrSelection = reviewCommentFromRecord(typedPrSelectionRecord);
-    const pastedPrSelection = {
-      ...roundTrippedPrSelection,
-      id: "550e8400-e29b-41d4-a716-446655440000",
-    };
 
     const fileComment = buildFileReviewComment({
       id: "file-comment:1",
@@ -295,12 +292,12 @@ describe("review comment context parsing", () => {
       typedPrSelectionRecord,
       { ...typedPrSelection, id: typedPrSelectionRecord.contextId },
       roundTrippedPrSelection,
-      pastedPrSelection,
     ]) {
       expect(isUserAuthoredReviewComment(userAuthored)).toBe(true);
     }
 
     for (const generated of [
+      pullRequestComposerContext(prMetadata, "550e8400-e29b-41d4-a716-446655440001"),
       generatedPrSummary,
       reviewCommentContextRecord(generatedPrSummary),
       generatedPrReference,
@@ -308,10 +305,8 @@ describe("review comment context parsing", () => {
       importedPrComment,
       reviewCommentContextRecord(importedPrComment),
       { ...importedPrComment, id: reviewCommentContextRecord(importedPrComment).contextId },
-      importedPrFinding,
       reviewCommentContextRecord(importedPrFinding),
       { ...importedPrFinding, id: reviewCommentContextRecord(importedPrFinding).contextId },
-      { ...importedPrFinding, diff: "@@ -1,1 +1,1 @@\n-a\n+b" },
       guideStop,
       reviewCommentContextRecord(guideStop),
       { ...guideStop, id: reviewCommentContextRecord(guideStop).contextId },

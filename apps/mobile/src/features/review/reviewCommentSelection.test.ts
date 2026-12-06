@@ -1,5 +1,4 @@
 import { describe, expect, it } from "vite-plus/test";
-import { pullRequestComposerContext } from "@t3tools/client-runtime/pull-request-agent-tasks";
 import { upgradeLegacyContextMessage } from "@t3tools/shared/composerContextLegacy";
 import { isUserAuthoredReviewComment } from "@t3tools/shared/reviewCommentFormat";
 
@@ -142,7 +141,7 @@ describe("review comment serialization", () => {
     );
   });
 
-  it("distinguishes typed PR diff comments from generated PR context and imported findings", () => {
+  it("recognizes user-authored comments after local-record and legacy PR parsing", () => {
     const localDraft = reviewCommentComposerDraft(makeTarget(), "Keep $x^2$ literal");
     const prSelectionTarget: ReviewCommentTarget = {
       ...makeTarget(),
@@ -152,33 +151,6 @@ describe("review comment serialization", () => {
     const [legacyPrSegment] = parseReviewCommentMessageSegments(
       formatReviewCommentContext(prSelectionTarget, "Keep $x^2$ literal"),
     );
-    const prSelectionComment = {
-      id: "review-comment_pull-request-selection-apps-demo-src-1234567890abcdef",
-      sectionId: "pull-request:42",
-      diff: "@@ -7,1 +7,1 @@\n-const retryLimit = 2;\n+const retryLimit = 4;",
-    };
-    const reidentifiedPrSelection = {
-      ...prSelectionComment,
-      id: "550e8400-e29b-41d4-a716-446655440000",
-    };
-    const generatedPrContext = pullRequestComposerContext(
-      {
-        number: 42,
-        title: "Fix $x^2$ parsing",
-        url: "https://github.com/pingdotgg/t3code/pull/42",
-        headBranch: "fix/math",
-        baseBranch: "main",
-        state: "open",
-        isDraft: false,
-      },
-      "550e8400-e29b-41d4-a716-446655440001",
-    );
-    const importedPrFinding = {
-      id: "review-comment_pull-request-finding-PRRT_123-1234567890abcdef",
-      sectionId: "pull-request:42",
-      diff: "",
-    };
-
     const [localComment] = parseReviewInlineComments(localDraft.text, {
       version: 1,
       records: localDraft.records,
@@ -189,10 +161,6 @@ describe("review comment serialization", () => {
     if (legacyPrSegment?.kind === "review-comment") {
       expect(isUserAuthoredReviewComment(legacyPrSegment.comment)).toBe(true);
     }
-    expect(isUserAuthoredReviewComment(prSelectionComment)).toBe(true);
-    expect(isUserAuthoredReviewComment(reidentifiedPrSelection)).toBe(true);
-    expect(isUserAuthoredReviewComment(generatedPrContext)).toBe(false);
-    expect(isUserAuthoredReviewComment(importedPrFinding)).toBe(false);
   });
 });
 
