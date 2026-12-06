@@ -923,10 +923,10 @@ jobs:
         if: needs.preflight.outputs.release_channel != 'preview'
         run: node scripts/merge-release-update-manifests.ts release-assets
 
-      # Last-line signature gate before publishing: verify that every Windows
-      # installer, Windows CLI, macOS desktop zip, and macOS CLI archive carries
-      # a real code signature (not unsigned or ad-hoc).
-      - name: Verify release asset signatures
+      # Windows packages on Linux, which cannot run an Authenticode verifier, so
+      # this only proves its installers and CLI carry a signature. The macOS jobs
+      # check theirs with codesign before uploading.
+      - name: Check Windows release signatures
         if: needs.preflight.outputs.release_channel != 'preview'
         shell: bash
         run: |
@@ -934,7 +934,7 @@ jobs:
           # Older promoted nightly refs may predate this verifier; load it from
           # the workflow ref so the gate stays fail-closed across transitions.
           if [[ ! -f scripts/verify-release-signatures.ts ]]; then
-            git fetch --no-tags --depth=1 origin "${{ github.sha }}"
+            git fetch --no-tags origin "${{ github.sha }}"
             git show "${{ github.sha }}:scripts/verify-release-signatures.ts" > scripts/verify-release-signatures.ts
             trap 'rm -f scripts/verify-release-signatures.ts' EXIT
           fi

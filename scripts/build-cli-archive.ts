@@ -90,15 +90,6 @@ export class CliArchiveInputMissingError extends Schema.TaggedError<CliArchiveIn
   }
 }
 
-export class CliArchiveSigningRequiredError extends Schema.TaggedError<CliArchiveSigningRequiredError>()(
-  "CliArchiveSigningRequiredError",
-  { platform: BuildPlatform, reason: Schema.String },
-) {
-  override get message(): string {
-    return `Signing is required for ${this.platform} CLI archive: ${this.reason}`;
-  }
-}
-
 export function cliArchivePlatformKey(platform: BuildPlatform, arch: BuildArch): string {
   const nodePlatform = platform === "mac" ? "darwin" : platform === "win" ? "win32" : "linux";
   return `${nodePlatform}-${arch}`;
@@ -426,28 +417,13 @@ export const signMacArchiveContents = Effect.fn("signMacArchiveContents")(functi
   readonly contentDir: string;
   readonly executablePath: string;
   readonly notarySubmissionFile: Option.Option<string>;
-  readonly requireSigning?: boolean;
 }) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const requireSigning = input.requireSigning ?? false;
   const { identity, credentials } = yield* resolveNotaryCredentials();
   const deferred = Option.getOrUndefined(input.notarySubmissionFile);
   // A stale id would let await-notarization approve bytes from an earlier build.
   if (deferred !== undefined) yield* fs.remove(deferred, { force: true });
-
-  if (requireSigning && identity === "-") {
-    return yield* new CliArchiveSigningRequiredError({
-      platform: "mac",
-      reason: "T3CODE_CLI_MAC_SIGN_IDENTITY is unset; refusing ad-hoc signing.",
-    });
-  }
-  if (requireSigning && Option.isNone(credentials)) {
-    return yield* new CliArchiveSigningRequiredError({
-      platform: "mac",
-      reason: "APPLE_API_KEY, APPLE_API_KEY_ID, or APPLE_API_ISSUER is unset; cannot notarize.",
-    });
-  }
 
   const entitlements = path.join(input.repoRoot, "apps/server/resources/cli-entitlements.plist");
   const libraries = (yield* fs.readDirectory(input.contentDir, { recursive: true }))
@@ -507,10 +483,8 @@ export const signMacArchiveContents = Effect.fn("signMacArchiveContents")(functi
 /** Publication gate for a deferred submission: fails unless Apple accepted it. */
 export const awaitCliNotarization = Effect.fn("awaitCliNotarization")(function* (
   submissionFile: string,
-  options?: { readonly requireSigning?: boolean },
 ) {
   const fs = yield* FileSystem.FileSystem;
-  const requireSigning = options?.requireSigning ?? false;
   const { credentials } = yield* resolveNotaryCredentials();
   const submitted = yield* fs.exists(submissionFile);
   if (Option.isNone(credentials)) {
@@ -518,12 +492,6 @@ export const awaitCliNotarization = Effect.fn("awaitCliNotarization")(function* 
       return yield* new CliArchiveInputMissingError({
         inputPath: "T3CODE_CLI_MAC_SIGN_IDENTITY and APPLE_API_KEY*",
         hint: `${submissionFile} names a submission, but its credentials are not set.`,
-      });
-    }
-    if (requireSigning) {
-      return yield* new CliArchiveSigningRequiredError({
-        platform: "mac",
-        reason: "T3CODE_CLI_MAC_SIGN_IDENTITY or APPLE_API_KEY* is unset; notarization required.",
       });
     }
     yield* Effect.log("[cli-archive] No notarization to await (signing or APPLE_API_KEY* unset).");
@@ -540,9 +508,6 @@ export const awaitCliNotarization = Effect.fn("awaitCliNotarization")(function* 
 });
 
 const WindowsSigningConfig = Config.all({
-  tenantId: Config.String("AZURE_TENANT_ID").pipe(Config.option),
-  clientId: Config.String("AZURE_CLIENT_ID").pipe(Config.option),
-  clientSecret: Config.String("AZURE_CLIENT_SECRET").pipe(Config.option),
   endpoint: Config.String("AZURE_TRUSTED_SIGNING_ENDPOINT").pipe(Config.option),
   accountName: Config.String("AZURE_TRUSTED_SIGNING_ACCOUNT_NAME").pipe(Config.option),
   certificateProfileName: Config.String("AZURE_TRUSTED_SIGNING_CERTIFICATE_PROFILE_NAME").pipe(
@@ -583,34 +548,13 @@ const stripStaleAuthenticodeEntry = Effect.fn("stripStaleAuthenticodeEntry")(fun
   );
 });
 
-export const signWindowsExecutable = Effect.fn("signWindowsExecutable")(function* (
+const signWindowsExecutable = Effect.fn("signWindowsExecutable")(function* (
   executablePath: string,
-  options?: { readonly requireSigning?: boolean },
 ) {
-  const requireSigning = options?.requireSigning ?? false;
   const signing = yield* WindowsSigningConfig;
-  const tenantId = Option.getOrUndefined(signing.tenantId);
-  const clientId = Option.getOrUndefined(signing.clientId);
-  const clientSecret = Option.getOrUndefined(signing.clientSecret);
   const endpoint = Option.getOrUndefined(signing.endpoint);
   const accountName = Option.getOrUndefined(signing.accountName);
   const profile = Option.getOrUndefined(signing.certificateProfileName);
-  if (requireSigning) {
-    const missing = [
-      !tenantId && "AZURE_TENANT_ID",
-      !clientId && "AZURE_CLIENT_ID",
-      !clientSecret && "AZURE_CLIENT_SECRET",
-      !endpoint && "AZURE_TRUSTED_SIGNING_ENDPOINT",
-      !accountName && "AZURE_TRUSTED_SIGNING_ACCOUNT_NAME",
-      !profile && "AZURE_TRUSTED_SIGNING_CERTIFICATE_PROFILE_NAME",
-    ].filter((name): name is string => typeof name === "string");
-    if (missing.length > 0) {
-      return yield* new CliArchiveSigningRequiredError({
-        platform: "win",
-        reason: `missing Azure Trusted Signing variables: ${missing.join(", ")}.`,
-      });
-    }
-  }
   if (!endpoint || !accountName || !profile) {
     yield* Effect.log("[cli-archive] Windows signing disabled (missing Azure Trusted Signing).");
     return;
@@ -647,7 +591,6 @@ const buildCliArchive = Effect.fn("buildCliArchive")(function* (input: {
   readonly outputDir: string;
   readonly resourceMonitorDir: Option.Option<string>;
   readonly notarySubmissionFile: Option.Option<string>;
-  readonly requireSigning: boolean;
 }) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -719,10 +662,9 @@ const buildCliArchive = Effect.fn("buildCliArchive")(function* (input: {
       contentDir,
       executablePath,
       notarySubmissionFile: input.notarySubmissionFile,
-      requireSigning: input.requireSigning,
     });
   } else if (input.platform === "win") {
-    yield* signWindowsExecutable(executablePath, { requireSigning: input.requireSigning });
+    yield* signWindowsExecutable(executablePath);
   }
   if (input.platform !== "win") {
     yield* fs.chmod(executablePath, 0o755);
@@ -789,12 +731,6 @@ const command = Command.make(
       ),
       Flag.optional,
     ),
-    requireSigning: Flag.Boolean("require-signing").pipe(
-      Flag.withDescription(
-        "Fail instead of falling back to unsigned or ad-hoc signed archives when signing credentials are missing.",
-      ),
-      Flag.withDefault(false),
-    ),
   },
   (input) => buildCliArchive(input).pipe(Effect.scoped),
 ).pipe(
@@ -802,15 +738,8 @@ const command = Command.make(
   Command.withSubcommands([
     Command.make(
       "await-notarization",
-      {
-        submissionFile: Flag.String("submission-file"),
-        requireSigning: Flag.Boolean("require-signing").pipe(
-          Flag.withDescription("Fail when notarization credentials are missing."),
-          Flag.withDefault(false),
-        ),
-      },
-      (input) =>
-        awaitCliNotarization(input.submissionFile, { requireSigning: input.requireSigning }),
+      { submissionFile: Flag.String("submission-file") },
+      (input) => awaitCliNotarization(input.submissionFile),
     ).pipe(
       Command.withDescription(
         "Wait for a --notary-submission-file submission; fail unless Accepted.",

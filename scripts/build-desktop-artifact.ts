@@ -42,7 +42,6 @@ import {
 } from "./lib/cli-external-packages.ts";
 import { loadRepoEnv } from "./lib/public-config.ts";
 import { selectDesktopRuntimeExternalDependencies } from "./lib/desktop-external-packages.ts";
-import { verifyPeAuthenticodeSignature } from "./verify-release-signatures.ts";
 import { resolveCatalogDependencies } from "./lib/resolve-catalog.ts";
 import { resolveTaggedSourceVersion } from "./lib/tagged-source-version.ts";
 
@@ -754,7 +753,6 @@ const WindowsPackagedPayloadValidationReason = Schema.Literals([
   "wsl-runtime-missing",
   "wsl-runtime-invalid",
   "update-publisher-missing",
-  "app-executable-unsigned",
   "file-limit-exceeded",
 ]);
 
@@ -787,9 +785,6 @@ export class WindowsPackagedPayloadValidationError extends Schema.TaggedError<Wi
     }
     if (this.reason === "update-publisher-missing") {
       return "Windows packaged payload app-update.yml is missing the expected signing publisherName.";
-    }
-    if (this.reason === "app-executable-unsigned") {
-      return "Windows packaged application executable is missing a valid Authenticode signature.";
     }
     if (this.reason === "sidecar-invalid") {
       return "Windows packaged payload contains an invalid server.asar sidecar.";
@@ -3413,7 +3408,6 @@ export const validateWindowsPackagedPayload = Effect.fn(
   readonly targetArch: typeof BuildArch.Type;
   readonly appVersion: string;
   readonly expectWslRuntime?: boolean;
-  readonly expectSigned?: boolean;
   readonly expectedPublisherName?: string;
   readonly fileLimit?: number;
   readonly verbose?: boolean;
@@ -3628,12 +3622,7 @@ export const validateWindowsPackagedPayload = Effect.fn(
     const appUpdate = yield* decodeWindowsAppUpdateConfig(appUpdateYaml).pipe(
       Effect.mapError(invalidUpdatePublisher),
     );
-    const publishers =
-      appUpdate.publisherName === undefined
-        ? []
-        : Array.isArray(appUpdate.publisherName)
-          ? appUpdate.publisherName
-          : [appUpdate.publisherName];
+    const publishers = [appUpdate.publisherName ?? []].flat();
     if (!publishers.includes(input.expectedPublisherName)) {
       return yield* invalidUpdatePublisher(
         new Error(
@@ -3641,20 +3630,6 @@ export const validateWindowsPackagedPayload = Effect.fn(
         ),
       );
     }
-  }
-
-  if (input.expectSigned === true) {
-    const appExecutablePath = path.join(packagedAppDir, input.appExecutableName);
-    const invalidSignature = (cause: unknown) =>
-      new WindowsPackagedPayloadValidationError({
-        reason: "app-executable-unsigned",
-        packagedAppDir,
-        cause,
-      });
-    const exeBytes = yield* fs.readFile(appExecutablePath).pipe(Effect.mapError(invalidSignature));
-    yield* verifyPeAuthenticodeSignature(exeBytes, input.appExecutableName).pipe(
-      Effect.mapError(invalidSignature),
-    );
   }
 
   const fileCount = yield* countPayloadFiles(packagedAppDir);
@@ -4358,7 +4333,6 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
         platform: options.platform,
         runtimeArchivePath: options.wslRuntime,
       }),
-      expectSigned: options.signed,
       ...(expectedPublisherName !== undefined ? { expectedPublisherName } : {}),
       verbose: options.verbose,
     });

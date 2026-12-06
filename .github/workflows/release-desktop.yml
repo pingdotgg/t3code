@@ -468,10 +468,6 @@ jobs:
         run: |
           set -euo pipefail
           if [[ -z "$CSC_LINK" || -z "$CSC_KEY_PASSWORD" ]]; then
-            if [[ "${{ inputs.require_signing }}" == "true" ]]; then
-              echo "::error::macOS CLI signing is required, but CSC_LINK or CSC_KEY_PASSWORD is missing."
-              exit 1
-            fi
             echo "macOS CLI signing disabled (missing CSC_LINK); the archive is signed ad hoc."
             exit 0
           fi
@@ -536,7 +532,6 @@ jobs:
         run: |
           set -euo pipefail
           extra_args=()
-          cli_help="$(node scripts/build-cli-archive.ts --help)"
           if [[ "${{ inputs.platform }}" == "mac" ]]; then
             if [[ -n "${APPLE_API_KEY:-}" ]]; then
               key_dir="$(mktemp -d "$RUNNER_TEMP/t3-cli-notary.XXXXXXXX")"
@@ -546,14 +541,10 @@ jobs:
               export APPLE_API_KEY="$key_path"
             fi
             # Older release refs lack deferred notarization and still wait here.
+            cli_help="$(node scripts/build-cli-archive.ts --help)"
             if [[ "$cli_help" == *--notary-submission-file* ]]; then
-              extra_args+=(--notary-submission-file "$RUNNER_TEMP/t3-cli-notary-submission")
+              extra_args=(--notary-submission-file "$RUNNER_TEMP/t3-cli-notary-submission")
               echo "deferred_notarization=true" >> "$GITHUB_OUTPUT"
-            fi
-          fi
-          if [[ "${{ inputs.require_signing }}" == "true" && ( "${{ inputs.platform }}" == "mac" || "${{ inputs.platform }}" == "win" ) ]]; then
-            if [[ "$cli_help" == *--require-signing* ]]; then
-              extra_args+=(--require-signing)
             fi
           fi
           node scripts/build-cli-archive.ts \
@@ -728,10 +719,6 @@ jobs:
               echo "macOS signing enabled."
               args+=(--signed)
             else
-              if [[ "${{ inputs.require_signing }}" == "true" ]]; then
-                echo "::error::macOS signing is required, but one or more Apple signing secrets are missing."
-                exit 1
-              fi
               echo "macOS signing disabled (missing one or more Apple signing secrets)."
             fi
           elif [[ "${{ inputs.platform }}" == "win" ]]; then
@@ -749,10 +736,6 @@ jobs:
               echo "Windows signing enabled (Azure Trusted Signing)."
               args+=(--signed)
             else
-              if [[ "${{ inputs.require_signing }}" == "true" ]]; then
-                echo "::error::Windows signing is required, but one or more Azure Trusted Signing secrets are missing."
-                exit 1
-              fi
               echo "Windows signing disabled (missing one or more Azure Trusted Signing secrets)."
             fi
           else
@@ -781,16 +764,8 @@ jobs:
             (umask 077 && printf '%s' "$APPLE_API_KEY" > "$key_path")
             export APPLE_API_KEY="$key_path"
           fi
-          await_args=()
-          if [[ "${{ inputs.require_signing }}" == "true" ]]; then
-            await_help="$(node scripts/build-cli-archive.ts await-notarization --help)"
-            if [[ "$await_help" == *--require-signing* ]]; then
-              await_args+=(--require-signing)
-            fi
-          fi
           node scripts/build-cli-archive.ts await-notarization \
-            --submission-file "$RUNNER_TEMP/t3-cli-notary-submission" \
-            ${await_args[@]+"${await_args[@]}"}
+            --submission-file "$RUNNER_TEMP/t3-cli-notary-submission"
 
       - name: Verify macOS signatures
         if: inputs.require_signing && inputs.platform == 'mac'

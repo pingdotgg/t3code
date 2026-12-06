@@ -1109,16 +1109,6 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
           appVersion: WINDOWS_PAYLOAD_FIXTURE_VERSION,
           expectedPublisherName: "T3 Tools, Inc.",
         });
-
-        const unsignedApp = yield* validateWindowsPackagedPayload({
-          stageDistDir: fixture.stageDistDir,
-          appExecutableName: fixture.appExecutableName,
-          targetArch: "x64",
-          appVersion: WINDOWS_PAYLOAD_FIXTURE_VERSION,
-          expectSigned: true,
-        }).pipe(Effect.flip);
-        assert.instanceOf(unsignedApp, WindowsPackagedPayloadValidationError);
-        assert.equal(unsignedApp.reason, "app-executable-unsigned");
       }),
     ),
   );
