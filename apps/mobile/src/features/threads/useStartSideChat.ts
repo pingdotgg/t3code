@@ -47,8 +47,9 @@ export type SideChatMessage = Pick<
 
 /**
  * Forks `source` at its latest stable point into a side chat, sends `message` there, and opens
- * it like any linked thread. Resolves false when the side chat did not start. `settings` are
- * what the parent's composer would send, which its thread gets only on its next send.
+ * it like any linked thread unless the user has left the source page meanwhile. Resolves false
+ * when the side chat did not start. `settings` are what the parent's composer would send, which
+ * its thread gets only on its next send.
  */
 export function useStartSideChat() {
   const gt = useGT();
@@ -71,6 +72,7 @@ export function useStartSideChat() {
     source: ScopedThreadRef,
     message: SideChatMessage,
     settings: { readonly runtimeMode: RuntimeMode; readonly modelSelection: ModelSelection },
+    stillOnSourcePage: () => boolean,
     reuseUnconfirmed = true,
   ): Promise<boolean> => {
     const readShell = (threadId: ThreadId) =>
@@ -112,7 +114,7 @@ export function useStartSideChat() {
     if (!(await waitForThreadShell(targetRef))) {
       discard();
       // The resent fork's side chat was deleted since; start a new one instead.
-      if (reused !== null) return start(source, message, settings, false);
+      if (reused !== null) return start(source, message, settings, stillOnSourcePage, false);
       Dialog.alert(
         gt`Side chat not started`,
         gt`The side chat was created, but it did not reach this device.`,
@@ -127,7 +129,7 @@ export function useStartSideChat() {
     }
     // A reused side chat not yet loaded at the retry may turn out to have its own run.
     if (reused !== null && sideChatHasStarted(sideChat)) {
-      return start(source, message, settings, false);
+      return start(source, message, settings, stillOnSourcePage, false);
     }
     if (settings.runtimeMode !== sideChat.runtimeMode) {
       const mode = await setRuntimeMode({
@@ -165,12 +167,16 @@ export function useStartSideChat() {
       discard();
       return false;
     }
-    openLinkedThread({ environmentId: source.environmentId, threadId: targetThreadId });
+    if (stillOnSourcePage()) {
+      openLinkedThread({ environmentId: source.environmentId, threadId: targetThreadId });
+    }
     return true;
   };
   return (
     source: ScopedThreadRef,
     message: SideChatMessage,
     settings: { readonly runtimeMode: RuntimeMode; readonly modelSelection: ModelSelection },
-  ) => start(source, message, settings);
+    // Taken when the user asked, before any attachment uploads.
+    stillOnSourcePage: () => boolean,
+  ) => start(source, message, settings, stillOnSourcePage);
 }

@@ -130,6 +130,7 @@ vi.mock("../lib/attachmentUpload", async () => {
   };
 });
 vi.mock("../lib/uuid", () => ({ uuidv4: () => "uuid" }));
+vi.mock("../features/threads/threadForkNavigation", () => ({ watchShownPage: () => () => true }));
 vi.mock("../lib/composerAttachmentPreviewRetention", () => ({
   retainComposerAttachmentFileForPreview: (attachment: { readonly fileUri: string }) => {
     state.fileHolds.push(attachment.fileUri);
@@ -437,6 +438,7 @@ describe("mobile task permissions", () => {
       { environmentId: "secondary", threadId: "thread" },
       { text: "why does this fail?", attachments: [], titleSeed: "why does this fail?" },
       { runtimeMode: "approval-required", modelSelection: selection },
+      expect.any(Function),
     );
     expect(state.enqueue).not.toHaveBeenCalled();
     expect(state.clearDraft).toHaveBeenCalled();
@@ -470,6 +472,7 @@ describe("mobile task permissions", () => {
         context: { version: 1, records: [{ ...imageRecord, attachmentId: "uploaded-shot" }] },
       }),
       expect.anything(),
+      expect.any(Function),
     );
     expect(state.clearDraft).toHaveBeenCalled();
     state.draft = { ...state.draft, context: undefined };

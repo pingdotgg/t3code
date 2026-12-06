@@ -25,6 +25,14 @@ it.each([
   ["stays on the source chat", thread("detail", "source"), true],
   ["opens another chat in a new card", thread("pushed", "other"), false],
   ["picks another chat in the split-view sidebar", thread("detail", "next"), false],
+  [
+    "opens the inspector beside the chat",
+    {
+      ...thread("detail", "source"),
+      params: { environmentId: "env", threadId: "source", inspector: "files" },
+    },
+    false,
+  ],
 ])("a response fork opens only while the user %s", (_, after, stillShown) => {
   navigation.route = thread("detail", "source");
   const stillOnSourcePage = watchShownPage();
