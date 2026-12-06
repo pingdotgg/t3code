@@ -24838,5 +24838,8 @@
   "ca834f7ebabb9f37": [["label"], ": wykorzystano ", ["used"], "% na ", ["accounts"], " kontach"],
   "39b83a62239554fc": "Zresetuj kierunek pasków limitów użycia do domyślnego",
   "1d28859f957f9a4b": "Wykorzystano",
-  "4817dcff4ca87b3a": ["Do tej pory wykorzystano ", ["elapsed"], "%"]
+  "4817dcff4ca87b3a": ["Do tej pory wykorzystano ", ["elapsed"], "%"],
+  "5bd739684bfa3d07": "Nie udało się przenieść polecenia w tło",
+  "f5ca1692903d6a7f": "Przenoszenie w tło...",
+  "43ba6bdc5e055139": "Uruchom w tle"
 }

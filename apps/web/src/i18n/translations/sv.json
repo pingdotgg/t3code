@@ -23046,5 +23046,8 @@
   "ca834f7ebabb9f37": [["label"], ": ", ["used"], " % använt över ", ["accounts"], " konton"],
   "39b83a62239554fc": "Återställ riktning för användningsgränsstaplar till standard",
   "1d28859f957f9a4b": "Använt",
-  "4817dcff4ca87b3a": [["elapsed"], " % använt vid det här laget"]
+  "4817dcff4ca87b3a": [["elapsed"], " % använt vid det här laget"],
+  "5bd739684bfa3d07": "Kunde inte flytta kommandot till bakgrunden",
+  "f5ca1692903d6a7f": "Flyttar till bakgrunden...",
+  "43ba6bdc5e055139": "Kör i bakgrunden"
 }

@@ -2685,6 +2685,21 @@ code {
   }
 }
 
+/* Most commands finish within a second; holding the action back keeps it from
+   flashing beside every quick one. Hidden also blocks clicks and focus. */
+.background-command-reveal {
+  animation: background-command-reveal 2s step-end;
+}
+
+@keyframes background-command-reveal {
+  from {
+    visibility: hidden;
+  }
+  to {
+    visibility: visible;
+  }
+}
+
 /* Rich text composer (Tiptap). The stored prompt stays markdown; only the
    surface renders styled text. Markers (** * ` ~~) appear as non-editable
    widgets while the caret is on styled text. */

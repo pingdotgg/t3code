@@ -18,6 +18,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { v2Projection } from "./orchestrationV2TestFixtures.ts";
 import {
+  canBackgroundCommandItem,
   canResumeThread,
   deriveLatestThreadRun,
   deriveResumableRunId,
@@ -438,6 +439,90 @@ describe("isBackgroundWorkStopPending", () => {
   it("ends once the stopped tasks leave, even if new work starts", () => {
     expect(isBackgroundWorkStopPending(accepted, "env:thread", [], false)).toBe(false);
     expect(isBackgroundWorkStopPending(accepted, "env:thread", [{ taskId: "next" }], false)).toBe(
+      false,
+    );
+  });
+});
+
+describe("canBackgroundCommandItem", () => {
+  const runningRun = run("run-bg-cmd", 1, "running");
+  const providerThreadId = runningRun.providerThreadId!;
+  const sessionId = ProviderSessionId.make("session-claude");
+  const itemId = TurnItemId.make("item-bg-cmd");
+  const baseCommand = {
+    id: itemId,
+    threadId: v2Projection.thread.id,
+    runId: runningRun.id,
+    nodeId: NodeId.make("node-root"),
+    providerThreadId,
+    providerTurnId: ProviderTurnId.make("turn-1"),
+    nativeItemRef: { driver: ProviderDriverKind.make("claudeAgent"), nativeId: "toolu-bash-1" },
+    parentItemId: null,
+    ordinal: 1,
+    status: "running" as const,
+    title: "Bash",
+    startedAt: now,
+    completedAt: null,
+    updatedAt: now,
+    type: "command_execution" as const,
+    input: "sleep 30",
+  };
+  const makeProjection = (options?: {
+    status?: "running" | "completed";
+    monitor?: boolean;
+    supportsBackgroundCommand?: boolean;
+    alreadyBackgrounded?: boolean;
+  }) =>
+    ({
+      thread: v2Projection.thread,
+      runs: [runningRun],
+      turnItems: [
+        {
+          ...baseCommand,
+          status: options?.status ?? "running",
+          ...(options?.monitor ? { monitor: true } : {}),
+        },
+      ],
+      providerThreads: [
+        {
+          id: providerThreadId,
+          appThreadId: v2Projection.thread.id,
+          providerSessionId: sessionId,
+          ...(options?.alreadyBackgrounded
+            ? {
+                pendingBackgroundTasks: [
+                  {
+                    kind: "command" as const,
+                    taskId: "bg-1",
+                    label: "sleep 30",
+                    nativeItemId: "toolu-bash-1",
+                    itemId,
+                  },
+                ],
+              }
+            : {}),
+        },
+      ],
+      providerSessions: [
+        {
+          id: sessionId,
+          capabilities: {
+            tools: {
+              supportsBackgroundCommand: options?.supportsBackgroundCommand ?? true,
+            },
+          },
+        },
+      ],
+    }) as unknown as typeof v2Projection;
+
+  it("allows only running foreground commands on a capable session", () => {
+    expect(canBackgroundCommandItem(makeProjection(), itemId)).toBe(true);
+    expect(canBackgroundCommandItem(makeProjection({ status: "completed" }), itemId)).toBe(false);
+    expect(canBackgroundCommandItem(makeProjection({ monitor: true }), itemId)).toBe(false);
+    expect(
+      canBackgroundCommandItem(makeProjection({ supportsBackgroundCommand: false }), itemId),
+    ).toBe(false);
+    expect(canBackgroundCommandItem(makeProjection({ alreadyBackgrounded: true }), itemId)).toBe(
       false,
     );
   });

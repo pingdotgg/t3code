@@ -48,18 +48,27 @@ import {
 import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
 import {
   ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE,
+  OrchestrationV2BackgroundCommandError,
   type EnvironmentId,
   type RunId,
   type ScopedThreadRef,
   type ThreadId,
+  type TurnItemId,
   MessageId,
   type ToolActivityIcon,
 } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { Atom } from "effect/reactivity";
 import * as DateTime from "effect/DateTime";
+import * as Schema from "effect/Schema";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import {
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
+import { canBackgroundCommandItem } from "@t3tools/client-runtime/state/thread-execution";
 import { workspacePreparationRetryRunIds } from "@t3tools/client-runtime/state/turn-item-presentation";
+import * as Dialog from "../../components/ui/Dialog";
 import { environmentThreadDetails, threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useAtomQueryRunner } from "../../state/use-atom-query-runner";
@@ -121,7 +130,7 @@ import Animated, {
 import { useAssetUrl } from "../../state/assets";
 import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
 import { useOpenLinkedThread, useOpenLinkedThreadRead } from "./useOpenLinkedThread";
-import { useThreadShell } from "../../state/entities";
+import { useServerConfigs, useThreadShell } from "../../state/entities";
 import { environmentPresentations } from "../../state/presentation";
 import { orchestrationEnvironment } from "../../state/orchestration";
 import { useEnvironmentQuery } from "../../state/query";
@@ -850,6 +859,62 @@ function workLogRowKey(row: ThreadFeedActivity): string {
   return row.id;
 }
 
+const isBackgroundCommandError = Schema.is(OrchestrationV2BackgroundCommandError);
+
+function BackgroundCommandButton(props: {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+  readonly itemId: TurnItemId;
+}) {
+  const supported =
+    useServerConfigs().get(props.environmentId)?.environment.capabilities.commandBackgrounding ===
+    true;
+  const permitted = useAtomValue(
+    orchestrationEnvironment.backgroundCommand.permissionAtom(props.environmentId),
+  );
+  const eligible = useAtomValue(
+    environmentThreadDetails.threadAtom(scopeThreadRef(props.environmentId, props.threadId)),
+    (thread) => canBackgroundCommandItem(thread?.projection, props.itemId),
+  );
+  const gt = useGT();
+  const backgroundCommand = useAtomCommand(
+    orchestrationEnvironment.backgroundCommand,
+    "background command",
+  );
+  const [busy, setBusy] = useState(false);
+
+  if (!supported || !permitted || !eligible) return null;
+
+  const handlePress = async () => {
+    if (busy) return;
+    setBusy(true);
+    void Haptics.selectionAsync();
+    const result = await backgroundCommand({
+      environmentId: props.environmentId,
+      input: { threadId: props.threadId, itemId: props.itemId },
+    });
+    setBusy(false);
+    if (result._tag === "Failure") {
+      if (isAtomCommandInterrupted(result)) return;
+      const error = squashAtomCommandFailure(result);
+      if (isBackgroundCommandError(error) && error.reason === "not-running") return;
+      Dialog.alert(gt`Could not move command to background`);
+    }
+  };
+
+  return (
+    <View className="shrink-0">
+      <Button
+        label={busy ? gt`Backgrounding...` : gt`Run in background`}
+        size="compact"
+        tone="secondary"
+        disabled={busy}
+        onPress={() => void handlePress()}
+      />
+    </View>
+  );
+}
+
 function WorkspacePreparationRetryButton(props: {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
@@ -1299,6 +1364,16 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
               environmentId={props.environmentId}
               threadId={notice.threadId}
               runId={notice.runId}
+            />
+          ) : row.projectedItem.visibility === "local" &&
+            notice.type === "command_execution" &&
+            notice.status === "running" &&
+            notice.monitor !== true &&
+            notice.runId !== null ? (
+            <BackgroundCommandButton
+              environmentId={props.environmentId}
+              threadId={notice.threadId}
+              itemId={notice.id}
             />
           ) : null
         }

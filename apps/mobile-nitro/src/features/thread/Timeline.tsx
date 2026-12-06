@@ -11,7 +11,10 @@ import {
   summarizeSubagentStatuses,
 } from "@t3tools/client-runtime/state/subagent-display";
 import { isActiveSubagentStatus } from "@t3tools/client-runtime/state/subagentRuntime";
-import { notificationChildThreadId } from "@t3tools/client-runtime/state/thread-execution";
+import {
+  canBackgroundCommandItem,
+  notificationChildThreadId,
+} from "@t3tools/client-runtime/state/thread-execution";
 import {
   type SubagentThreadTarget,
   subagentThreadTarget,
@@ -47,11 +50,14 @@ import {
   isThreadMoveMessage,
   MessageId,
   type OrchestrationMessageContext,
+  OrchestrationV2BackgroundCommandError,
   type OrchestrationV2ProjectedTurnItem,
   type RunId,
   type ScopedThreadRef,
   type ThreadGuestMessage,
+  type TurnItemId,
 } from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
 import {
   assistantCitationLabel,
   assistantCitationsToPlainText,
@@ -76,6 +82,7 @@ import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { copyText, openUrl } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { orchestrationEnvironment } from "../../state/orchestration.ts";
+import { environmentPresentations } from "../../state/environments.ts";
 import { projectEnvironment } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { environmentThreadDetails, environmentThreadShells } from "../../state/threads.ts";
@@ -1028,6 +1035,64 @@ function useOpenAgentThread() {
   };
 }
 
+const isBackgroundCommandError = Schema.is(OrchestrationV2BackgroundCommandError);
+
+function BackgroundCommandAction(props: {
+  readonly threadRef: ScopedThreadRef;
+  readonly itemId: TurnItemId;
+}) {
+  const theme = useTheme();
+  const m = useMessages();
+  const supported = useAtomValue(
+    environmentPresentations.serverConfigsAtom,
+    (configs) =>
+      configs.get(props.threadRef.environmentId)?.environment.capabilities.commandBackgrounding ===
+      true,
+  );
+  const permitted = useAtomValue(
+    orchestrationEnvironment.backgroundCommand.permissionAtom(props.threadRef.environmentId),
+  );
+  const eligible = useAtomValue(environmentThreadDetails.threadAtom(props.threadRef), (thread) =>
+    canBackgroundCommandItem(thread?.projection, props.itemId),
+  );
+  const [busy, setBusy] = useState(false);
+
+  if (!supported || !permitted || !eligible) return null;
+
+  const trigger = async () => {
+    if (busy) return;
+    setBusy(true);
+    const result = await runAtomCommand(
+      appAtomRegistry,
+      orchestrationEnvironment.backgroundCommand,
+      {
+        environmentId: props.threadRef.environmentId,
+        input: { threadId: props.threadRef.threadId, itemId: props.itemId },
+      },
+    );
+    setBusy(false);
+    if (result._tag === "Failure") {
+      if (isAtomCommandInterrupted(result)) return;
+      const error = squashAtomCommandFailure(result);
+      if (isBackgroundCommandError(error) && error.reason === "not-running") return;
+      alert(mNow(msg("Could not move command to background")), errorDisplayMessage(error) ?? "");
+    }
+  };
+
+  return (
+    <Pressable
+      onPress={() => {
+        if (!busy) void trigger();
+      }}
+      layout={{ paddingLeft: 8, paddingRight: 4, paddingTop: 4, paddingBottom: 4 }}
+    >
+      <Text fontSize={12} fontWeight="medium" color={busy ? theme.muted : theme.primary}>
+        {busy ? m(msg("Backgrounding...")) : m(msg("Run in background"))}
+      </Text>
+    </Pressable>
+  );
+}
+
 /** apps/mobile's ThreadReadWorkLogLink: the arrow on a thread-read row that opens the thread read. */
 function ThreadReadLink(props: { readonly target: ScopedThreadRef }) {
   const theme = useTheme();
@@ -1096,6 +1161,12 @@ const WorkRow = memo(function WorkRow(props: {
   // A sign-in notice opens its sheet instead; signed in, it is an ordinary row again.
   const opensMcpSignIn = mcpSignIn !== null && !mcpSignIn.signedIn;
   const canExpand = row.canExpand && notifiedThreadId === undefined && !opensMcpSignIn;
+  const hasBackgroundCommand =
+    row.projectedItem.visibility === "local" &&
+    item.type === "command_execution" &&
+    item.status === "running" &&
+    item.monitor !== true &&
+    item.runId !== null;
   const header = (
     <Pressable
       onPress={() => {
@@ -1138,7 +1209,9 @@ const WorkRow = memo(function WorkRow(props: {
           },
         );
       }}
-      layout={readTarget !== null && readTitle ? WORK_READ_ROW : WORK_TOGGLE_ROW}
+      layout={
+        (readTarget !== null && readTitle) || hasBackgroundCommand ? WORK_READ_ROW : WORK_TOGGLE_ROW
+      }
     >
       <View layout={ICON_SLOT}>
         <Icon
@@ -1181,6 +1254,11 @@ const WorkRow = memo(function WorkRow(props: {
         <View layout={WORK_READ_OUTER}>
           {header}
           <ThreadReadLink target={readTarget.ref} />
+        </View>
+      ) : hasBackgroundCommand ? (
+        <View layout={WORK_READ_OUTER}>
+          {header}
+          <BackgroundCommandAction threadRef={threadRef} itemId={item.id} />
         </View>
       ) : (
         header
