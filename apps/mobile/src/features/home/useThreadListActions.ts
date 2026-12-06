@@ -260,6 +260,7 @@ export function useThreadListActions(): {
   readonly moveThread: (
     thread: EnvironmentThreadShell,
     direction: ThreadMoveDestination,
+    options?: { readonly skipActiveReorder?: boolean },
   ) => Promise<boolean>;
   readonly renameThread: (thread: EnvironmentThreadShell) => void;
   readonly regenerateThreadTitle: (thread: EnvironmentThreadShell) => Promise<boolean>;
@@ -702,7 +703,11 @@ export function useThreadListActions(): {
   const reorderActiveMutation = useAtomCommand(threadEnvironment.reorderActive, {
     reportFailure: false,
   });
-  const moveThread = async (thread: EnvironmentThreadShell, direction: ThreadMoveDestination) => {
+  const moveThread = async (
+    thread: EnvironmentThreadShell,
+    direction: ThreadMoveDestination,
+    options?: { readonly skipActiveReorder?: boolean },
+  ) => {
     if (!checkThreadOperationPermission(thread, m(msg("Could not move thread")))) return false;
     if (getPendingThreadOrder() !== null || appAtomRegistry.get(threadDropBusyAtom)) return false;
     // Held rows could carry a pin or an order key that the server has replaced, so a move
@@ -727,6 +732,18 @@ export function useThreadListActions(): {
       const settled = await settleThread(thread);
       appAtomRegistry.set(threadDropBusyAtom, false);
       return settled;
+    }
+    if (section === "active" && options?.skipActiveReorder === true) {
+      if (!environmentConfigLoaded(thread.environmentId)) return false;
+      const lifecycle = threadDropLifecycle(thread, "active", new Date().toISOString());
+      if (!lifecycle.unpin && !lifecycle.unsettle && !lifecycle.unsnooze) return false;
+      appAtomRegistry.set(threadDropBusyAtom, true);
+      const moved =
+        (!lifecycle.unpin || (await unpinThread(thread))) &&
+        (!lifecycle.unsettle || (await unsettleThread(thread))) &&
+        (!lifecycle.unsnooze || (await unsnoozeThread(thread)));
+      appAtomRegistry.set(threadDropBusyAtom, false);
+      return moved;
     }
     const configs = appAtomRegistry.get(environmentServerConfigsAtom);
     const connectedEnvironmentIds = new Set(appAtomRegistry.get(connectedEnvironmentIdsAtom));

@@ -19,7 +19,7 @@ import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
 import { Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
 
-import { buildModelOptions } from "../features/modelPicker/modelOptions.ts";
+import { buildModelOptions, findModelOption } from "../features/modelPicker/modelOptions.ts";
 import { armLiveActivityForLocalWork } from "../features/notifications/pushRegistration.ts";
 import { m as mNow } from "../i18n/messages.ts";
 import { randomUUID } from "../platform/native.ts";
@@ -151,12 +151,7 @@ export function defaultNewThreadModel(
   const options = buildModelOptions(config, null, project?.id ?? null);
   const projectDefault = settings.defaultModelSelection ?? null;
   const usableDefault =
-    projectDefault !== null &&
-    options.some(
-      (option) =>
-        option.selection.instanceId === projectDefault.instanceId &&
-        option.selection.model === projectDefault.model,
-    )
+    projectDefault !== null && findModelOption(config, options, projectDefault) !== null
       ? projectDefault
       : null;
   const defaultSelection =
