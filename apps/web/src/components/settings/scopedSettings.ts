@@ -627,7 +627,7 @@ export function createScopedSettingsWriter(
           // A copy equal to one of our earlier responses is a delayed echo, older than the latest.
           // Echoes arrive in order, so a seen echo and the responses before it cannot arrive again.
           const sinceEcho = (saved: readonly ServerSettings[], settings: ServerSettings) => {
-            const index = saved.findLastIndex((entry) => Equal.equals(entry, settings));
+            const index = saved.findIndex((entry) => Equal.equals(entry, settings));
             return index === -1 ? null : saved.slice(index + 1);
           };
           const echoed = copy === null || !response ? null : sinceEcho(response.saved, copy);
@@ -643,8 +643,8 @@ export function createScopedSettingsWriter(
           if (result._tag === "Success" && result.value !== undefined && savedCopy !== null) {
             // A changed copy may be a newer remote push or the delayed echo of our previous save.
             const history = [...(continues ? (echoed ?? response.saved) : []), result.value];
-            const savedEcho = sinceEcho(history, savedCopy);
-            if (savedCopy === copy || Equal.equals(savedCopy, settings) || savedEcho !== null) {
+            const savedEcho = savedCopy === copy ? history : sinceEcho(history, savedCopy);
+            if (savedEcho !== null || Equal.equals(savedCopy, settings)) {
               responses.set(environmentId, {
                 settings: result.value,
                 copy: savedCopy,
