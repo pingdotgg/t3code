@@ -70,13 +70,25 @@ export function readAloudSelectionSource(
   if (!selection.text) return null;
   if (selection.blockStart !== undefined && selection.blockStart >= 0) {
     const block = shown.blocks.find((entry) => entry.start === selection.blockStart);
-    const at = block ? block.start + selection.start : -1;
-    return block &&
-      selection.start >= 0 &&
-      at + selection.text.length <= block.end &&
-      shown.text.slice(at, at + selection.text.length) === selection.text
-      ? readAloudSourceAtShown(markdown, shown.text, at, options)
-      : null;
+    if (!block || selection.start < 0) return null;
+    const snapshot = shown.text.slice(block.start, block.end);
+    let offset = selection.start;
+    // A selection can start between a link icon and its omitted word joiner.
+    if (
+      snapshot[offset] === "\u2060" &&
+      snapshot[offset - 1] === "\uFFFC" &&
+      selection.text[0] !== "\u2060"
+    )
+      offset++;
+    for (let index = 0; index < selection.text.length; index++, offset++) {
+      while (
+        snapshot.startsWith("\uFFFC\u2060", offset) &&
+        !selection.text.startsWith("\uFFFC\u2060", index)
+      )
+        offset += 2;
+      if (snapshot[offset] !== selection.text[index]) return null;
+    }
+    return readAloudSourceAtShown(markdown, shown.text, block.start + selection.start, options);
   }
   // The selection is reported within its block, so the block it is in is the one holding it there.
   const block = shown.blocks.find(

@@ -136,3 +136,81 @@ it("keeps a repeated selection in its identified block", () => {
     readAloudSelectionSource(markdown, shown, { text: "Repeat", start: 0, blockStart: -1 }),
   ).toBe(2);
 });
+
+it("matches icon-stripped selections using their raw native start", () => {
+  const markdown =
+    "Intro.\n\n[GitHub](https://github.com) hello and [docs](https://example.com) finish";
+  const prefix = "Intro.\n";
+  const snapshot = `${prefix}\uFFFC\u2060GitHub hello and \uFFFC\u2060docs finish`;
+  const shown = {
+    text: snapshot,
+    blocks: [{ start: 0, end: snapshot.length, kind: "text" as const }],
+  };
+  expect(
+    readAloudSelectionSource(markdown, shown, {
+      text: "GitHub hello and docs finish",
+      start: prefix.length,
+      blockStart: 0,
+    }),
+  ).toBe(markdown.indexOf("GitHub"));
+  for (const start of [prefix.length + 1, prefix.length + 2]) {
+    expect(
+      readAloudSelectionSource(markdown, shown, {
+        text: "GitHub hello and docs finish",
+        start,
+        blockStart: 0,
+      }),
+    ).toBe(markdown.indexOf("GitHub"));
+  }
+  expect(
+    readAloudSelectionSource(markdown, shown, {
+      text: "hello",
+      start: snapshot.indexOf("hello"),
+      blockStart: 0,
+    }),
+  ).toBe(markdown.indexOf("hello"));
+  expect(
+    readAloudSelectionSource(markdown, shown, {
+      text: "GitHub stale",
+      start: prefix.length,
+      blockStart: 0,
+    }),
+  ).toBeNull();
+  expect(
+    readAloudSelectionSource(markdown, shown, {
+      text: "GitHub hello and docs finish extra",
+      start: prefix.length,
+      blockStart: 0,
+    }),
+  ).toBeNull();
+});
+
+it("keeps repeated icon-bearing selections in their exact block", () => {
+  const line = "[GitHub](https://github.com) hello";
+  const markdown = `- ${line}\n- ${line}`;
+  const block = "\uFFFC\u2060GitHub hello";
+  const text = `${block}\n${block}`;
+  const start = block.length + 1;
+  const shown = {
+    text,
+    blocks: [
+      { start: 0, end: block.length, kind: "text" as const },
+      { start, end: text.length, kind: "text" as const },
+    ],
+  };
+  expect(
+    readAloudSelectionSource(markdown, shown, {
+      text: "GitHub hello",
+      start: 0,
+      blockStart: start,
+    }),
+  ).toBe(markdown.lastIndexOf("GitHub"));
+  const image = "\uFFFC\u2060 hello";
+  expect(
+    readAloudSelectionSource(
+      image,
+      { text: image, blocks: [{ start: 0, end: image.length, kind: "text" as const }] },
+      { text: image, start: 0, blockStart: 0 },
+    ),
+  ).toBe(3);
+});
