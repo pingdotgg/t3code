@@ -1,5 +1,9 @@
 import { useComposerHandleContext } from "../../composerHandleContext";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
+import {
+  eventPathContainsSelector,
+  TYPE_TO_FOCUS_EDITABLE_SELECTOR,
+} from "./composerFocusRedirect";
 
 const COMPOSER_FLOATING_LAYER_SELECTOR = [
   '[data-composer-drawer-layer="true"]',
@@ -10,7 +14,7 @@ export const composerFloatingLayerProps = {
   "data-chat-composer-floating-layer": "true",
 } as const;
 
-export function useComposerMenuProps() {
+export function useComposerMenuProps(close?: () => void) {
   const composerRef = useComposerHandleContext();
   const isCoarsePointer = useMediaQuery({ pointer: "coarse" });
 
@@ -28,6 +32,22 @@ export function useComposerMenuProps() {
             return false;
           }
         : undefined,
+    onPasteCapture: close
+      ? (event: React.ClipboardEvent<HTMLElement>) => {
+          if (
+            event.defaultPrevented ||
+            event.clipboardData.files.length > 0 ||
+            event.clipboardData.getData("text/plain").length === 0 ||
+            eventPathContainsSelector(event.nativeEvent, TYPE_TO_FOCUS_EDITABLE_SELECTOR)
+          ) {
+            return;
+          }
+          if (!composerRef?.current?.pasteClipboardEvent(event.nativeEvent)) return;
+          event.preventDefault();
+          event.stopPropagation();
+          close();
+        }
+      : undefined,
   };
 }
 
