@@ -8,9 +8,13 @@ import type { ExecutionEnvironmentDescriptor } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NetService from "@t3tools/shared/Net";
 import { expect, it } from "@effect/vitest";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Ref from "effect/Ref";
+import * as HttpRouter from "effect/http/HttpRouter";
+import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as TestConsole from "effect/testing/TestConsole";
 import { Command } from "effect/cli";
 
@@ -30,10 +34,13 @@ const reports = TestConsole.logLines.pipe(
 );
 
 /** A machine of the fleet, on a socket of its own. */
-const serveMachine = (descriptor: ExecutionEnvironmentDescriptor) =>
+const serveMachine = <E = never, R = never>(
+  descriptor: ExecutionEnvironmentDescriptor,
+  routes: Layer.Layer<never, E, R> = Layer.empty,
+) =>
   Layer.build(Layer.fresh(NodeHttpServer.layerTest)).pipe(
     Effect.flatMap((server) =>
-      servePeer(descriptor, Layer.empty).pipe(Effect.provideContext(server)),
+      servePeer(descriptor, Layer.empty, routes).pipe(Effect.provideContext(server)),
     ),
   );
 
@@ -138,6 +145,72 @@ it.effect("links a file of environments, reports each line, and fails when one d
       expect(redacted).toContain("http://192.168.1.20:3773: unreachable: ");
       expect(redacted).toContain("line 3: unreachable: ");
       expect(redacted).not.toMatch(/alice|hunter2|s3cret/);
+    }),
+  ).pipe(Effect.provide(Layer.mergeAll(layerCliRuntime, TestConsole.layer))),
+);
+
+it.effect("serializes duplicate entries for the same environment in a batch", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-environment-cli-dup-" });
+      const { settingsPath } = yield* ServerConfig.deriveServerPaths(baseDir, undefined);
+      yield* fs.makeDirectory(NodePath.dirname(settingsPath), { recursive: true });
+      yield* fs.writeFileString(settingsPath, JSON.stringify({ linkedEnvironmentsEnabled: true }));
+
+      const allProbed = yield* Deferred.make<void>();
+      const probeCount = yield* Ref.make(0);
+      yield* Effect.addFinalizer(() => Deferred.succeed(allProbed, undefined));
+      const syncProbes = HttpRouter.middleware(
+        (httpEffect) =>
+          Effect.gen(function* () {
+            const request = yield* HttpServerRequest.HttpServerRequest;
+            if (request.url.startsWith("/.well-known/t3/environment")) {
+              if ((yield* Ref.updateAndGet(probeCount, (count) => count + 1)) >= 4) {
+                yield* Deferred.succeed(allProbed, undefined);
+              }
+              yield* Deferred.await(allProbed);
+            }
+            return yield* httpEffect;
+          }),
+        { global: true },
+      );
+
+      const one = yield* serveMachine(descriptorOf("environment-vm-1", "VM 1"), syncProbes);
+      const code = yield* one.auth
+        .issuePairingCredential({ access: "auto", purpose: "peer-link" })
+        .pipe(Effect.map((pairing) => pairing.credential));
+
+      const file = NodePath.join(baseDir, "fleet.txt");
+      yield* fs.writeFileString(
+        file,
+        Array.from({ length: 4 }, () => `${one.url} ${code}`).join("\n") + "\n",
+      );
+
+      yield* runCli([
+        "environment",
+        "link",
+        "--from",
+        file,
+        "--access",
+        "auto",
+        "--base-dir",
+        baseDir,
+      ]);
+
+      const report = (yield* reports).at(-1) ?? "";
+      const linkedLines = report
+        .split("\n")
+        .filter((line) => line === `${one.url}: linked VM 1 (environment-vm-1) with auto access`);
+      const alreadyLinkedLines = report
+        .split("\n")
+        .filter(
+          (line) => line === `${one.url}: already linked as VM 1 (environment-vm-1), left as it is`,
+        );
+      expect(linkedLines).toHaveLength(1);
+      expect(alreadyLinkedLines).toHaveLength(3);
+      expect(report).toContain("4 of 4 linked.");
+      expect((yield* one.linkedSessions).length).toBe(1);
     }),
   ).pipe(Effect.provide(Layer.mergeAll(layerCliRuntime, TestConsole.layer))),
 );
