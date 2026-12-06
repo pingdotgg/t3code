@@ -16,7 +16,7 @@ import { primaryServerKeybindingsAtom } from "../state/server";
 import * as ThreadUndo from "@t3tools/client-runtime/state/thread-undo";
 
 type UndoOptions = {
-  action: "Settled" | "Snoozed" | "Unpinned" | "Archived" | "Discarded";
+  action: "Settled" | "Snoozed" | "Rescheduled" | "Unpinned" | "Archived" | "Discarded";
   undo: () => Promise<AtomCommandResult<unknown, unknown>>;
   failureTitle: string;
   claim: ReturnType<typeof ThreadUndo.begin>;
@@ -42,6 +42,14 @@ const SUMMARY = {
     )}`,
   Snoozed: ({ count }: { count: number }) =>
     msg`Snoozed ${plural(
+      { count },
+      {
+        one: part`${{ count }} thread`,
+        other: part`${{ count }} threads`,
+      },
+    )}`,
+  Rescheduled: ({ count }: { count: number }) =>
+    msg`Rescheduled ${plural(
       { count },
       {
         one: part`${{ count }} thread`,
@@ -85,6 +93,14 @@ const UNDONE = {
     )}`,
   Snoozed: ({ count }: { count: number }) =>
     msg`Undid snooze of ${plural(
+      { count },
+      {
+        one: part`${{ count }} thread`,
+        other: part`${{ count }} threads`,
+      },
+    )}`,
+  Rescheduled: ({ count }: { count: number }) =>
+    msg`Undid reschedule of ${plural(
       { count },
       {
         one: part`${{ count }} thread`,
