@@ -665,4 +665,73 @@ describe("mobile SQLite environment cache store", () => {
       expect(final.snapshotSequence).toBe(6);
     }),
   );
+
+  it.effect("holds the thread lock until an interrupted corrupt-record discard settles", () =>
+    Effect.gen(function* () {
+      const memory = makeDatabase();
+      const id = cacheId(ENVIRONMENT_ID, "thread", THREAD_ID);
+      memory.values.set(id, "{corrupt json");
+
+      let removeStartedResolve!: () => void;
+      const removeStarted = new Promise<void>((res) => {
+        removeStartedResolve = res;
+      });
+      let releaseRemove!: () => void;
+      const removeGate = new Promise<void>((res) => {
+        releaseRemove = res;
+      });
+      let saveStarted = false;
+      const originalRemoveCache = memory.database.removeCache;
+      const originalSaveCache = memory.database.saveCache;
+      const delayedDatabase = {
+        ...memory.database,
+        removeCache: (
+          environmentId: EnvironmentId,
+          kind: MobileDatabase.ClientCacheKind,
+          cacheKey: string,
+        ) =>
+          Effect.promise(async () => {
+            removeStartedResolve();
+            await removeGate;
+          }).pipe(Effect.andThen(originalRemoveCache(environmentId, kind, cacheKey))),
+        saveCache: (
+          environmentId: EnvironmentId,
+          kind: MobileDatabase.ClientCacheKind,
+          cacheKey: string,
+          schemaVersion: number,
+          payload: string,
+        ) => {
+          saveStarted = true;
+          return originalSaveCache(environmentId, kind, cacheKey, schemaVersion, payload);
+        },
+      };
+      const store = yield* make().pipe(
+        Effect.provideService(MobileDatabase.MobileDatabase, delayedDatabase),
+      );
+
+      const loadFiber = yield* store.loadThread(ENVIRONMENT_ID, THREAD_ID).pipe(Effect.forkChild);
+      yield* Effect.promise(() => removeStarted);
+
+      const interrupting = yield* Fiber.interrupt(loadFiber).pipe(
+        Effect.forkChild({ startImmediately: true }),
+      );
+      const saveFiber = yield* store
+        .saveThread(ENVIRONMENT_ID, { ...THREAD_SNAPSHOT, snapshotSequence: 6 })
+        .pipe(Effect.forkChild({ startImmediately: true }));
+
+      for (let i = 0; i < 4; i += 1) {
+        yield* Effect.promise(() => new Promise<void>((resolve) => queueMicrotask(resolve)));
+        yield* Effect.yieldNow;
+      }
+      expect(saveStarted).toBe(false);
+
+      releaseRemove();
+      yield* Fiber.join(interrupting);
+      yield* Fiber.join(saveFiber);
+
+      expect(saveStarted).toBe(true);
+      const final = Option.getOrThrow(yield* store.loadThread(ENVIRONMENT_ID, THREAD_ID));
+      expect(final.snapshotSequence).toBe(6);
+    }),
+  );
 });

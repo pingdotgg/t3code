@@ -124,9 +124,11 @@ function loadDecodedCache<A, B, E>(input: {
                 cause: String(cause),
               }).pipe(
                 Effect.andThen(
-                  input.database
-                    .removeCache(input.environmentId, input.kind, input.cacheKey)
-                    .pipe(Effect.ignore),
+                  Effect.uninterruptible(
+                    input.database
+                      .removeCache(input.environmentId, input.kind, input.cacheKey)
+                      .pipe(Effect.ignore),
+                  ),
                 ),
                 Effect.as(Option.none<B>()),
               ),

@@ -550,6 +550,8 @@ function mergeThreadSnapshotForDisk(
   settledItems: ReadonlyMap<string, OrchestrationV2TurnItem>,
   authoritativeReplacement: boolean,
   invalidatedDisks: ReadonlyArray<OrchestrationV2ThreadDetailSnapshot>,
+  candidateOwned: boolean,
+  ownedDiskBaselines: ReadonlyArray<OrchestrationV2ThreadDetailSnapshot>,
 ): Option.Option<ThreadSnapshotMergePlan> {
   if (Option.isNone(disk)) {
     const projection =
@@ -558,7 +560,7 @@ function mergeThreadSnapshotForDisk(
         : settleTurnItems(threadId, candidate.projection, settledItems);
     return Option.some({
       snapshot: projection === candidate.projection ? candidate : { ...candidate, projection },
-      ownedByCandidate: true,
+      ownedByCandidate: candidateOwned,
     });
   }
   const existing = disk.value;
@@ -572,7 +574,7 @@ function mergeThreadSnapshotForDisk(
       !supersedesDifferentIncarnation(
         existing,
         candidate,
-        authoritativeReplacement,
+        authoritativeReplacement && candidateOwned,
         invalidatedDisks,
       )
     ) {
@@ -584,11 +586,12 @@ function mergeThreadSnapshotForDisk(
         : settleTurnItems(threadId, candidate.projection, settledItems);
     return Option.some({
       snapshot: projection === candidate.projection ? candidate : { ...candidate, projection },
-      ownedByCandidate: true,
+      ownedByCandidate: candidateOwned,
     });
   }
   if (
     authoritativeReplacement &&
+    candidateOwned &&
     matchesAnyInvalidatedDisk(existing, candidate, invalidatedDisks)
   ) {
     const projection =
@@ -617,10 +620,14 @@ function mergeThreadSnapshotForDisk(
         : settleTurnItems(threadId, candidateWithSubagents, combined);
     return Option.some({
       snapshot: projection === candidate.projection ? candidate : { ...candidate, projection },
-      ownedByCandidate: true,
+      ownedByCandidate: candidateOwned,
     });
   }
-  if (existing.snapshotSequence === candidate.snapshotSequence && authoritativeReplacement) {
+  if (
+    existing.snapshotSequence === candidate.snapshotSequence &&
+    authoritativeReplacement &&
+    candidateOwned
+  ) {
     const sameSeqBaseline = invalidatedDisks.find(
       (inv) =>
         inv.snapshotSequence === existing.snapshotSequence &&
@@ -651,12 +658,17 @@ function mergeThreadSnapshotForDisk(
     combined.size === 0
       ? existingWithSubagents
       : settleTurnItems(threadId, existingWithSubagents, combined);
-  return mergedProjection === existing.projection
-    ? Option.none()
-    : Option.some({
-        snapshot: { ...existing, projection: mergedProjection },
-        ownedByCandidate: false,
-      });
+  if (mergedProjection === existing.projection) return Option.none();
+  const ownedByCandidate =
+    candidateOwned &&
+    ownedDiskBaselines.some(
+      (owned) =>
+        existing.snapshotSequence === owned.snapshotSequence && sameFullSnapshot(existing, owned),
+    );
+  return Option.some({
+    snapshot: { ...existing, projection: mergedProjection },
+    ownedByCandidate,
+  });
 }
 
 interface InFlightCacheWrite {
@@ -670,6 +682,7 @@ interface InFlightCacheWrite {
 interface PendingStopRepair {
   readonly snapshot: OrchestrationV2ThreadDetailSnapshot;
   readonly settledItems: ReadonlyMap<string, OrchestrationV2TurnItem>;
+  readonly ownedByClient?: boolean;
   saved: boolean;
   persistedSnapshot?: OrchestrationV2ThreadDetailSnapshot;
   committedSnapshot?: OrchestrationV2ThreadDetailSnapshot;
@@ -857,7 +870,8 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       ? retained.pendingFinalizerSave
       : undefined;
   const inheritedSaveCompleted =
-    retained?.pendingFinalizerSave?.saved === true || retained?.pendingRepair?.saved === true;
+    retained?.pendingFinalizerSave?.saved === true ||
+    (retained?.pendingRepair?.saved === true && retained.pendingRepair.ownedByClient !== false);
   const initialLastKnownDisk =
     retained?.pendingFinalizerSave?.saved === true
       ? (retained.pendingFinalizerSave.committedSnapshot ??
@@ -970,11 +984,13 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     if (persistGeneration !== 0) return;
     if (!syncedInheritedRepairSave && inheritedRepair?.saved === true) {
       syncedInheritedRepairSave = true;
-      invalidatedDisks = [];
-      invalidatedWrites.clear();
-      authoritativeReplacement = false;
-      if (inheritedRepair.committedSnapshot !== undefined) {
-        lastKnownDisk = inheritedRepair.committedSnapshot;
+      if (inheritedRepair.ownedByClient !== false) {
+        invalidatedDisks = [];
+        invalidatedWrites.clear();
+        authoritativeReplacement = false;
+        if (inheritedRepair.committedSnapshot !== undefined) {
+          lastKnownDisk = inheritedRepair.committedSnapshot;
+        }
       }
       removePersistedSettlements(inheritedRepair.settledItems);
     }
@@ -1112,6 +1128,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     readonly repair?: PendingStopRepair;
   }
   let deletionGeneration = 0;
+  let rollbackGeneration = 0;
   let persistGeneration = 0;
   let lastKnownDisk: OrchestrationV2ThreadDetailSnapshot | undefined = initialLastKnownDisk;
   let invalidatedDisks: Array<OrchestrationV2ThreadDetailSnapshot> = initialInvalidatedDisks;
@@ -1123,6 +1140,9 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
   let inheritedInFlight: Deferred.Deferred<boolean> | undefined =
     inheritedRepair?.inFlight ?? inheritedFinalizerSave?.inFlight;
   const unpersistedSettledItems = initialUnpersistedSettledItems;
+  const reconciledSettledItems = new Map<string, OrchestrationV2TurnItem>(
+    initialUnpersistedSettledItems,
+  );
   const persistence = yield* Queue.sliding<PendingPersist>(1);
   let queuedPersist: PendingPersist | undefined =
     inheritedRepair !== undefined
@@ -1141,10 +1161,30 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       ? undefined
       : { generation: persistGeneration, snapshot: initialRepairBaselineSnapshot };
   let savedSnapshot = inheritedRepair !== undefined ? undefined : queuedPersist?.snapshot;
+  const currentOwnedDiskBaselines = (): ReadonlyArray<OrchestrationV2ThreadDetailSnapshot> => {
+    const baselines: Array<OrchestrationV2ThreadDetailSnapshot> = [];
+    if (lastKnownDisk !== undefined) baselines.push(lastKnownDisk);
+    for (const snap of uncertainCommittedSnapshots) baselines.push(snap);
+    if (resumeCache !== undefined) {
+      for (const snap of sharedUncertainSnapshotsFor(resumeCache)) baselines.push(snap);
+    }
+    return baselines;
+  };
+  const isOwnedDiskSnapshot = (disk: OrchestrationV2ThreadDetailSnapshot): boolean =>
+    currentOwnedDiskBaselines().some(
+      (owned) => disk.snapshotSequence === owned.snapshotSequence && sameFullSnapshot(disk, owned),
+    );
   const resolveFreshestRepairBaseline = Effect.fnUntraced(function* (
     fallback: OrchestrationV2ThreadDetailSnapshot | undefined,
+    fallbackOwned: boolean,
     expectedCreatedAt: DateTime.Utc,
-  ): Effect.fn.Return<OrchestrationV2ThreadDetailSnapshot | undefined> {
+  ): Effect.fn.Return<
+    | {
+        readonly snapshot: OrchestrationV2ThreadDetailSnapshot;
+        readonly ownedByClient: boolean;
+      }
+    | undefined
+  > {
     syncInheritedSaveState();
     syncInvalidatedWrites();
     const disk = Option.getOrUndefined(
@@ -1157,16 +1197,20 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       DateTime.Equivalence(fallback.projection.thread.createdAt, expectedCreatedAt)
         ? fallback
         : undefined;
-    if (disk === undefined) return validFallback;
+    if (disk === undefined) {
+      return validFallback === undefined
+        ? undefined
+        : { snapshot: validFallback, ownedByClient: fallbackOwned };
+    }
     if (!DateTime.Equivalence(disk.projection.thread.createdAt, expectedCreatedAt)) {
       if (validFallback === undefined) return undefined;
       return supersedesDifferentIncarnation(
         disk,
         validFallback,
-        authoritativeReplacement,
+        authoritativeReplacement && fallbackOwned,
         invalidatedDisks,
       )
-        ? validFallback
+        ? { snapshot: validFallback, ownedByClient: fallbackOwned }
         : undefined;
     }
     if (validFallback === undefined) {
@@ -1174,19 +1218,26 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         (inv) => disk.snapshotSequence === inv.snapshotSequence && sameFullSnapshot(disk, inv),
       )
         ? undefined
-        : disk;
+        : { snapshot: disk, ownedByClient: isOwnedDiskSnapshot(disk) };
     }
-    if (validFallback.snapshotSequence > disk.snapshotSequence) return validFallback;
-    if (validFallback.snapshotSequence === disk.snapshotSequence && authoritativeReplacement) {
-      return validFallback;
+    if (validFallback.snapshotSequence > disk.snapshotSequence) {
+      return { snapshot: validFallback, ownedByClient: fallbackOwned };
+    }
+    if (
+      validFallback.snapshotSequence === disk.snapshotSequence &&
+      authoritativeReplacement &&
+      fallbackOwned
+    ) {
+      return { snapshot: validFallback, ownedByClient: true };
     }
     if (
       authoritativeReplacement &&
+      fallbackOwned &&
       matchesAnyInvalidatedDisk(disk, validFallback, invalidatedDisks)
     ) {
-      return validFallback;
+      return { snapshot: validFallback, ownedByClient: true };
     }
-    return disk;
+    return { snapshot: disk, ownedByClient: isOwnedDiskSnapshot(disk) };
   });
   const recordInvalidatedDisk = (snapshot: OrchestrationV2ThreadDetailSnapshot) => {
     if (
@@ -1224,6 +1275,10 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         incomingProjection.thread.createdAt,
       )
     ) {
+      if (previous.status !== "deleted" && Option.isSome(previous.data)) {
+        rollbackGeneration += 1;
+      }
+      reconciledSettledItems.clear();
       return {
         projection: incomingProjection,
         preserveSettlements: new Map<string, OrchestrationV2TurnItem>(),
@@ -1246,6 +1301,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     }
     const priorTerminal = collectTerminalItems(threadId, previous.data.value);
     const allCandidates = new Map(priorTerminal);
+    for (const [id, item] of reconciledSettledItems) allCandidates.set(id, item);
     for (const [id, item] of preserveSettlements) allCandidates.set(id, item);
     const checkIncoming = (id: string, item: OrchestrationV2TurnItem) => {
       if (!isOrchestrationV2WorkActive(item.status)) return;
@@ -1253,6 +1309,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       if (settled === undefined) return;
       if (!canSettleTurnItem(item, settled)) {
         preserveSettlements.delete(id);
+        reconciledSettledItems.delete(id);
         allCandidates.delete(id);
       } else {
         preserveSettlements.set(id, settled);
@@ -1431,6 +1488,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         if (sharedSave !== undefined) sharedSave.saved = true;
         return;
       }
+      const candidateOwned = repair?.ownedByClient !== false;
       let observedDisk: OrchestrationV2ThreadDetailSnapshot | undefined;
       let skippedAsAlreadyCurrent = false;
       let ownsWrittenCursor = false;
@@ -1467,6 +1525,8 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
               includedSettlements,
               authoritativeReplacement,
               invalidatedDisks,
+              candidateOwned,
+              currentOwnedDiskBaselines(),
             );
             if (Option.isSome(plan)) {
               activeWrite.snapshot = plan.value.snapshot;
@@ -1500,6 +1560,8 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
               includedSettlements,
               authoritativeReplacement,
               invalidatedDisks,
+              candidateOwned,
+              currentOwnedDiskBaselines(),
             );
             if (Option.isNone(plan)) {
               ownsWrittenCursor = false;
@@ -1556,6 +1618,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
                 if (ownedCommittedSnapshot !== undefined) {
                   sharedSave.committedSnapshot = ownedCommittedSnapshot;
                 } else if (
+                  candidateOwned &&
                   skippedAsAlreadyCurrent &&
                   observedDisk !== undefined &&
                   observedDisk.snapshotSequence === snapshot.snapshotSequence &&
@@ -1573,15 +1636,18 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
               }
               if (generation !== persistGeneration) return;
               if (resumeCache !== undefined && resumeCache.owner !== owner) return;
-              invalidatedDisks = [];
-              invalidatedWrites.clear();
-              inheritedSharedWrites.clear();
-              uncertainCommittedSnapshots.clear();
-              if (resumeCache !== undefined) sharedUncertainSnapshotsFor(resumeCache).clear();
-              authoritativeReplacement = false;
+              if (candidateOwned || ownsWrittenCursor) {
+                invalidatedDisks = [];
+                invalidatedWrites.clear();
+                inheritedSharedWrites.clear();
+                uncertainCommittedSnapshots.clear();
+                if (resumeCache !== undefined) sharedUncertainSnapshotsFor(resumeCache).clear();
+                authoritativeReplacement = false;
+              }
               if (ownedCommittedSnapshot !== undefined) {
                 lastKnownDisk = ownedCommittedSnapshot;
               } else if (
+                candidateOwned &&
                 skippedAsAlreadyCurrent &&
                 observedDisk !== undefined &&
                 observedDisk.snapshotSequence === snapshot.snapshotSequence &&
@@ -2104,6 +2170,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       sequence: yield* SubscriptionRef.get(lastSequence),
     });
     deletionGeneration += 1;
+    reconciledSettledItems.clear();
     yield* invalidatePendingPersistence();
     yield* remember;
     if (resumeCache !== undefined && resumeCache.owner !== owner) return;
@@ -2221,6 +2288,8 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     const applyEvent = (
       current: EnvironmentThreadState,
       item: EventItem,
+      activeSettlements: Map<string, OrchestrationV2TurnItem>,
+      reopenedIds: Array<string>,
     ): readonly [EventApplyResult, EnvironmentThreadState] => {
       if (current.status === "deleted") {
         return [{ _tag: "noop" }, current];
@@ -2245,10 +2314,27 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
               latestLocalTurnOrdinal: current.history.latestLocalTurnOrdinal,
             }
           : undefined;
-      const next = applyOrchestrationV2ProjectionEvent(current.data.value, item.event, partial);
-      if (next === null || next === current.data.value) {
+      const rawNext = applyOrchestrationV2ProjectionEvent(current.data.value, item.event, partial);
+      if (rawNext === null || rawNext === current.data.value) {
         return [{ _tag: "noop" }, current];
       }
+      if (item.event.type === "turn-item.updated") {
+        const settled = activeSettlements.get(item.event.payload.id);
+        if (settled !== undefined) {
+          if (isOrchestrationV2WorkActive(item.event.payload.status)) {
+            if (!canSettleTurnItem(item.event.payload, settled)) {
+              activeSettlements.delete(item.event.payload.id);
+              reopenedIds.push(item.event.payload.id);
+            }
+          } else {
+            activeSettlements.set(item.event.payload.id, item.event.payload);
+          }
+        }
+      }
+      const next =
+        activeSettlements.size === 0
+          ? rawNext
+          : settleTurnItems(threadId, rawNext, activeSettlements);
 
       let history = current.history;
       if (partial !== undefined && item.event.type === "turn-item.updated") {
@@ -2269,12 +2355,21 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       return [{ _tag: "applied", projection: next, history: updated.history }, updated];
     };
 
+    const reopenedIds: Array<string> = [];
     const result = yield* SubscriptionRef.modify(
       state,
       (current): readonly [EventApplyResult, EnvironmentThreadState] => {
+        const activeSettlements = new Map<string, OrchestrationV2TurnItem>();
+        if (!live && Option.isSome(current.data)) {
+          for (const [id, item] of collectTerminalItems(threadId, current.data.value)) {
+            activeSettlements.set(id, item);
+          }
+        }
+        for (const [id, item] of reconciledSettledItems) activeSettlements.set(id, item);
+        for (const [id, item] of unpersistedSettledItems) activeSettlements.set(id, item);
         let result: EventApplyResult = { _tag: "noop" };
         for (const item of fresh) {
-          const [applied, next] = applyEvent(current, item);
+          const [applied, next] = applyEvent(current, item, activeSettlements, reopenedIds);
           current = next;
           if (applied._tag !== "noop") result = applied;
           if (applied._tag === "delete") break;
@@ -2283,6 +2378,10 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         return [result, result._tag === "noop" ? current : { ...current, sequence }];
       },
     );
+    for (const id of reopenedIds) {
+      reconciledSettledItems.delete(id);
+      unpersistedSettledItems.delete(id);
+    }
 
     if (result._tag === "delete") {
       httpMisses = 0;
@@ -2627,6 +2726,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
   const reconcilePendingWork = Effect.fn("EnvironmentThreadState.reconcilePendingWork")(
     function* () {
       const startDeletionGeneration = deletionGeneration;
+      const startRollbackGeneration = rollbackGeneration;
       const current = yield* SubscriptionRef.get(state);
       if (current.status === "deleted" || Option.isNone(current.data)) return;
       const startCreatedAt = current.data.value.thread.createdAt;
@@ -2650,7 +2750,11 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       );
       yield* applyLock.withPermits(1)(
         Effect.gen(function* () {
-          if (startDeletionGeneration !== deletionGeneration) return;
+          if (
+            startDeletionGeneration !== deletionGeneration ||
+            startRollbackGeneration !== rollbackGeneration
+          )
+            return;
           const latest = yield* SubscriptionRef.get(state);
           if (
             latest.status === "deleted" ||
@@ -2659,10 +2763,23 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
           )
             return;
           const thread = settleTurnItems(threadId, latest.data.value, settled);
+          const terminalAfterLive = collectTerminalItems(threadId, thread);
           if (thread !== latest.data.value) {
-            for (const [id, item] of settled) unpersistedSettledItems.set(id, item);
+            for (const [id, item] of settled) {
+              if (terminalAfterLive.get(id) === item) {
+                unpersistedSettledItems.set(id, item);
+                reconciledSettledItems.set(id, item);
+              }
+            }
             yield* setThread(thread);
             yield* remember;
+          } else {
+            for (const [id] of settled) {
+              const currentTerminal = terminalAfterLive.get(id);
+              if (currentTerminal !== undefined) {
+                reconciledSettledItems.set(id, currentTerminal);
+              }
+            }
           }
           // An expanded timeline is never saved, so reload would bring the stale row back.
           // Repair the snapshot last handed to the cache instead, keeping its window and cursor.
@@ -2670,14 +2787,27 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
           if (shouldPersistThread(thread, latest.history)) return;
           // A terminal event that landed during the lookup is newer than any reply, and the
           // expanded live state never saves it, whatever the lookup returned.
-          const latestItems = new Map(settled);
+          const latestItems = new Map<string, OrchestrationV2TurnItem>();
+          for (const [id, item] of settled) {
+            const liveItem = thread.turnItems.find((candidate) => candidate.id === id);
+            if (
+              liveItem === undefined ||
+              !isOrchestrationV2WorkActive(liveItem.status) ||
+              canSettleTurnItem(liveItem, item)
+            ) {
+              latestItems.set(id, item);
+            }
+          }
           for (const item of thread.turnItems) {
             if (queried.has(item.id) && !isOrchestrationV2WorkActive(item.status)) {
               latestItems.set(item.id, item);
             }
           }
           if (latestItems.size === 0) return;
-          for (const [id, item] of latestItems) unpersistedSettledItems.set(id, item);
+          for (const [id, item] of latestItems) {
+            unpersistedSettledItems.set(id, item);
+            reconciledSettledItems.set(id, item);
+          }
           const repairGeneration = persistGeneration;
           const activeRepair =
             queuedPersist?.generation === repairGeneration &&
@@ -2691,8 +2821,10 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
             ...latestItems,
           ]);
           let fallback: OrchestrationV2ThreadDetailSnapshot | undefined;
+          let fallbackOwned = true;
           if (activeRepair !== undefined) {
             fallback = activeRepair.snapshot;
+            fallbackOwned = activeRepair.ownedByClient !== false;
           } else if (
             queuedPersist?.generation === repairGeneration &&
             queuedPersist.repair === undefined
@@ -2701,20 +2833,27 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
           } else if (repairBaseline?.generation === repairGeneration) {
             fallback = repairBaseline.snapshot;
           }
-          const saved = yield* resolveFreshestRepairBaseline(fallback, startCreatedAt);
+          const resolved = yield* resolveFreshestRepairBaseline(
+            fallback,
+            fallbackOwned,
+            startCreatedAt,
+          );
           if (
-            saved === undefined ||
-            !DateTime.Equivalence(saved.projection.thread.createdAt, startCreatedAt) ||
+            resolved === undefined ||
+            !DateTime.Equivalence(resolved.snapshot.projection.thread.createdAt, startCreatedAt) ||
             startDeletionGeneration !== deletionGeneration ||
+            startRollbackGeneration !== rollbackGeneration ||
             repairGeneration !== persistGeneration
           )
             return;
+          const saved = resolved.snapshot;
           const projection = settleTurnItems(threadId, saved.projection, itemsToSettle);
           if (projection !== saved.projection) {
             const repairedSnapshot = { ...saved, projection };
             yield* queuePersist(repairedSnapshot, repairGeneration, {
               snapshot: repairedSnapshot,
               settledItems: itemsToSettle,
+              ownedByClient: resolved.ownedByClient,
               saved: false,
               inFlight: undefined,
             });
@@ -3101,6 +3240,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
                 };
                 if (resumeCache?.owner === owner) resumeCache.snapshot = undefined;
                 deletionGeneration += 1;
+                reconciledSettledItems.clear();
                 yield* invalidatePendingPersistence();
                 // Keep shared disk state and skip the empty request announcement so a concurrent
                 // restore and any unsent question answer in another tab stay intact.

@@ -15,6 +15,7 @@ import { vi } from "vite-plus/test";
 
 const filesMock = new Map<string, string>();
 let writeHook: ((path: string, contents: string) => Promise<void>) | undefined;
+let removeHook: ((path: string) => Promise<void>) | undefined;
 
 vi.mock("../platform/native.ts", () => ({
   t3Platform: () => ({
@@ -26,6 +27,9 @@ vi.mock("../platform/native.ts", () => ({
       filesMock.set(path, contents);
     },
     removeCacheFiles: async (path: string) => {
+      if (removeHook !== undefined) {
+        await removeHook(path);
+      }
       filesMock.delete(path);
     },
     cacheFilesSize: async () => 0,
@@ -219,6 +223,122 @@ describe("NitroCache thread writes", () => {
         Effect.ensuring(
           Effect.sync(() => {
             writeHook = undefined;
+            removeHook = undefined;
+            filesMock.clear();
+          }),
+        ),
+      );
+    }),
+  );
+
+  it.effect("holds the thread lock until an interrupted corrupt-record discard settles", () =>
+    Effect.gen(function* () {
+      filesMock.clear();
+      writeHook = undefined;
+      removeHook = undefined;
+      const now = DateTime.makeUnsafe("2026-06-20T00:00:00.000Z");
+      const environmentId = EnvironmentId.make("env-nitro-corrupt-lock");
+      const threadId = ThreadId.make("thread-nitro-corrupt-lock");
+      const projectId = ProjectId.make("project-nitro-corrupt-lock");
+      const providerInstanceId = ProviderInstanceId.make("codex");
+      const threadPath = `${encodeURIComponent(environmentId)}/threads/${encodeURIComponent(threadId)}.json`;
+      const snapshot: OrchestrationV2ThreadDetailSnapshot = {
+        snapshotSequence: 6,
+        projection: {
+          thread: {
+            id: threadId,
+            projectId,
+            title: "Fresh save",
+            providerInstanceId,
+            modelSelection: { instanceId: providerInstanceId, model: "gpt-5.4" },
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: null,
+            activeProviderThreadId: null,
+            lineage: { rootThreadId: threadId, parentThreadId: null, relationshipToParent: null },
+            forkedFrom: null,
+            createdBy: "user",
+            creationSource: "mobile",
+            createdAt: now,
+            updatedAt: now,
+            archivedAt: null,
+            settledOverride: null,
+            settledAt: null,
+            lastVisitedAt: null,
+            deletedAt: null,
+          },
+          runs: [],
+          attempts: [],
+          nodes: [],
+          subagents: [],
+          providerSessions: [],
+          providerThreads: [],
+          providerTurns: [],
+          runtimeRequests: [],
+          messages: [],
+          plans: [],
+          turnItems: [],
+          checkpointScopes: [],
+          checkpoints: [],
+          contextHandoffs: [],
+          contextTransfers: [],
+          visibleTurnItems: [],
+          updatedAt: now,
+        },
+      };
+
+      yield* Effect.gen(function* () {
+        const store = yield* Persistence.EnvironmentCacheStore;
+        filesMock.set(threadPath, "{corrupt json");
+
+        let removeStartedResolve!: () => void;
+        const removeStarted = new Promise<void>((res) => {
+          removeStartedResolve = res;
+        });
+        let releaseRemove!: () => void;
+        const removeGate = new Promise<void>((res) => {
+          releaseRemove = res;
+        });
+        let writeStarted = false;
+        removeHook = async () => {
+          removeStartedResolve();
+          await removeGate;
+        };
+        writeHook = async () => {
+          writeStarted = true;
+        };
+
+        const loadFiber = yield* store.loadThread(environmentId, threadId).pipe(Effect.forkChild);
+        yield* Effect.promise(() => removeStarted);
+
+        const interrupting = yield* Fiber.interrupt(loadFiber).pipe(
+          Effect.forkChild({ startImmediately: true }),
+        );
+        const saveFiber = yield* store
+          .saveThread(environmentId, snapshot)
+          .pipe(Effect.forkChild({ startImmediately: true }));
+
+        for (let i = 0; i < 4; i += 1) {
+          yield* Effect.promise(() => new Promise<void>((resolve) => queueMicrotask(resolve)));
+          yield* Effect.yieldNow;
+        }
+        expect(writeStarted).toBe(false);
+
+        releaseRemove();
+        yield* Fiber.join(interrupting);
+        yield* Fiber.join(saveFiber);
+
+        expect(writeStarted).toBe(true);
+        const loaded = Option.getOrThrow(yield* store.loadThread(environmentId, threadId));
+        expect(loaded.snapshotSequence).toBe(6);
+        expect(loaded.projection.thread.title).toBe("Fresh save");
+      }).pipe(
+        Effect.provide(nitroCacheLayer),
+        Effect.ensuring(
+          Effect.sync(() => {
+            writeHook = undefined;
+            removeHook = undefined;
             filesMock.clear();
           }),
         ),

@@ -1278,11 +1278,13 @@ export const layer = Layer.effectContext(
                       : Option.none(),
                   ),
                 ),
-                removeDatabaseValue(
+                compareAndSwapDatabaseValue(
                   database,
                   THREAD_STORE_NAME,
                   threadCacheKey(environmentId, threadId),
-                ),
+                  raw,
+                  Option.none(),
+                ).pipe(Effect.asVoid),
               );
             }),
             Effect.mapError((cause) => persistenceError("load-thread", cause)),

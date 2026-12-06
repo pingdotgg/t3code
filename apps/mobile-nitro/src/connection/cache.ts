@@ -137,7 +137,7 @@ const loadRecord = <A, B, E>(input: {
         ? Effect.succeedNone
         : decodeOrDiscardOrchestrationCache(
             input.decode(raw).pipe(Effect.map(input.select)),
-            remove(input.path, input.operation),
+            Effect.uninterruptible(remove(input.path, input.operation)),
           ),
     ),
   );
