@@ -120,10 +120,9 @@ import {
   selectableChoices,
 } from "./thread-settings-options";
 import {
-  canCommitPendingModel,
   favoriteCatalogModels,
   modelFavoriteKey,
-  pendingModelAfterPress,
+  modelSelectionForPress,
   providerSectionIsCollapsed,
   visibleCatalogModels,
 } from "./thread-settings-sheet-state";
@@ -337,15 +336,13 @@ type ThreadSettingsSessionValue = {
   readonly reportedModelSelection: ModelSelection | null;
   readonly providerExpansionOverrides: ReadonlySet<string>;
   readonly hasLegacyModels: boolean;
-  readonly pendingModel: ModelOption | null;
   readonly favoritesOnly: boolean;
   readonly providerFilter: string | null;
   readonly searchQuery: string;
   readonly showLegacy: boolean;
   readonly applyOptionChange: (id: string, value: string | boolean) => void;
-  readonly commitPendingModel: () => boolean;
   readonly isApplied: (option: ModelOption) => boolean;
-  readonly isDisplayed: (option: ModelOption) => boolean;
+  readonly isInitiallyApplied: (option: ModelOption) => boolean;
   readonly pressModel: (option: ModelOption) => void;
   readonly setFavoritesOnly: (favoritesOnly: boolean) => void;
   readonly setProviderFilter: (providerKey: string | null) => void;
@@ -361,7 +358,6 @@ const ThreadSettingsSessionContext = createContext<ThreadSettingsSessionValue | 
 function ThreadSettingsSessionProvider(
   props: ThreadSettingsSessionProps & { readonly children: ReactNode },
 ) {
-  const gt = useGT();
   const messages = useMessages();
   const registry = use(RegistryContext);
   const preferences = useAtomValue(mobilePreferencesAtom);
@@ -517,25 +513,19 @@ function ThreadSettingsSessionProvider(
   const [providerExpansionOverrides, setProviderExpansionOverrides] = useState<ReadonlySet<string>>(
     () => new Set(),
   );
-  const [pendingModel, setPendingModel] = useState<ModelOption | null>(null);
-  const [pendingPrompt, setPendingPrompt] = useState<string | null>(null);
-  const displayedPrompt = pendingModel ? (pendingPrompt ?? props.prompt) : props.prompt;
+  // Snapshot the selection on open so picking a model does not collapse or shift provider sections.
+  const [initialSelectedModel] = useState<ModelSelection | null>(() => props.selectedModel);
 
   const isApplied = (option: ModelOption) =>
     option.selection.instanceId === props.selectedModel?.instanceId &&
     option.selection.model === props.selectedModel.model;
-  const isDisplayed = (option: ModelOption) =>
-    pendingModel ? option.key === pendingModel.key : isApplied(option);
+  const isInitiallyApplied = (option: ModelOption) =>
+    option.selection.instanceId === initialSelectedModel?.instanceId &&
+    option.selection.model === initialSelectedModel.model;
 
-  const displayedDescriptors = pendingModel
-    ? resolveProviderOptionDescriptors({
-        capabilities: pendingModel.capabilities,
-        selections: pendingModel.selection.options,
-      })
-    : props.optionDescriptors;
-  const promptTraits = getPromptControlledTraits(displayedDescriptors, displayedPrompt);
+  const displayedDescriptors = props.optionDescriptors;
+  const promptTraits = getPromptControlledTraits(displayedDescriptors, props.prompt);
   const displayedModel =
-    pendingModel ??
     props.providerGroups.flatMap((group) => group.models).find((option) => isApplied(option)) ??
     null;
   // The sheet mounts when it opens, which asks again once the last answer is a few seconds old.
@@ -564,23 +554,6 @@ function ThreadSettingsSessionProvider(
   const hasLegacyModels = props.providerGroups.some((group) =>
     group.models.some((model) => model.isLegacy),
   );
-  const commitPendingModel = () => {
-    if (pendingModel) {
-      if (!canCommitPendingModel(pendingModel, props.providerGroups)) {
-        Dialog.alert(
-          gt`Model unavailable`,
-          gt`Set up this provider on web or desktop, or select another model.`,
-        );
-        return false;
-      }
-      void Haptics.selectionAsync();
-      props.onSelectModel(pendingModel);
-      if (pendingPrompt !== null && pendingPrompt !== props.prompt) {
-        props.onPromptChange(pendingPrompt);
-      }
-    }
-    return true;
-  };
 
   const applyOptionChange = (id: string, value: string | boolean) => {
     const descriptor = displayedDescriptors.find((entry) => entry.id === id);
@@ -589,18 +562,14 @@ function ThreadSettingsSessionProvider(
         ? getTraitSelectChange(
             { ...promptTraits, descriptors: displayedDescriptors },
             descriptor,
-            displayedPrompt,
+            props.prompt,
             value,
           )
         : null;
     if (descriptor?.type === "select") {
       if (!change) return;
-      if (change.prompt !== displayedPrompt) {
-        if (pendingModel) {
-          setPendingPrompt(change.prompt);
-        } else {
-          props.onPromptChange(change.prompt);
-        }
+      if (change.prompt !== props.prompt) {
+        props.onPromptChange(change.prompt);
       }
     }
     const next = change
@@ -609,14 +578,7 @@ function ThreadSettingsSessionProvider(
     if (!next) {
       return;
     }
-    if (pendingModel) {
-      setPendingModel({
-        ...pendingModel,
-        selection: { ...pendingModel.selection, options: next },
-      });
-    } else {
-      props.onUpdateOptionSelections(next);
-    }
+    props.onUpdateOptionSelections(next);
   };
 
   const toggleProvider = (providerKey: string) => {
@@ -630,18 +592,15 @@ function ThreadSettingsSessionProvider(
   };
 
   const pressModel = (option: ModelOption) => {
+    const next = modelSelectionForPress({
+      pressed: option,
+      pressedIsApplied: isApplied(option),
+      providerGroups: props.providerGroups,
+      restoreSelection: props.restoreSelection,
+    });
+    if (!next) return;
     void Haptics.selectionAsync();
-    if (isApplied(option) || option.key !== pendingModel?.key) {
-      setPendingPrompt(null);
-    }
-    setPendingModel((current) =>
-      pendingModelAfterPress({
-        current,
-        pressed: option,
-        pressedIsApplied: isApplied(option),
-        restoreSelection: props.restoreSelection,
-      }),
-    );
+    props.onSelectModel(next);
   };
 
   const environmentId = props.environmentId;
@@ -664,21 +623,19 @@ function ThreadSettingsSessionProvider(
     onUpdateRuntimeMode: props.onUpdateRuntimeMode,
     displayedDescriptors,
     promptTraits,
-    displayedModelSelection: pendingModel?.selection ?? props.selectedModel,
-    reportedModelSelection: pendingModel ? null : (props.reportedModelSelection ?? null),
+    displayedModelSelection: props.selectedModel,
+    reportedModelSelection: props.reportedModelSelection ?? null,
     favoriteKeys,
     favoritesLoaded,
     providerExpansionOverrides,
     hasLegacyModels,
-    pendingModel,
     favoritesOnly,
     providerFilter,
     searchQuery,
     showLegacy: showLegacyToggle,
     applyOptionChange,
-    commitPendingModel,
     isApplied,
-    isDisplayed,
+    isInitiallyApplied,
     pressModel,
     setFavoritesOnly,
     setProviderFilter,
@@ -802,7 +759,7 @@ function ThreadSettingsModelListRow(props: {
       hiddenUpdatePending={session.pendingHiddenKeys.has(props.option.key)}
       option={props.option}
       showProvider={props.showProvider === true}
-      selected={session.isDisplayed(props.option)}
+      selected={session.isApplied(props.option)}
     />
   );
 }
@@ -913,7 +870,7 @@ function subProviderCatalogItems(
       const collapsed =
         subProvider.unavailableReason !== undefined ||
         providerSectionIsCollapsed({
-          defaultExpanded: backendModels.some(session.isApplied),
+          defaultExpanded: backendModels.some(session.isInitiallyApplied),
           hasExpansionOverride: session.providerExpansionOverrides.has(expansionKey),
           isNarrowed: false,
         });
@@ -983,7 +940,7 @@ function buildThreadSettingsCatalogItems(
         favoriteKeys: session.favoriteKeys,
         favoritesOnly: session.favoritesOnly,
         showLegacy: session.manageHidden || session.showLegacy,
-        isDisplayed: session.isDisplayed,
+        isDisplayed: session.isApplied,
       });
       const updateRequiredNotice =
         group.updateRequired && !session.favoritesOnly
@@ -998,14 +955,14 @@ function buildThreadSettingsCatalogItems(
         return [];
       }
       const isPrimary = driver !== undefined && PRIMARY_PROVIDER_DRIVERS.has(driver);
-      const containsAppliedSelection = group.models.some(session.isApplied);
+      const containsInitialSelection = group.models.some(session.isInitiallyApplied);
       const isNarrowed =
         session.favoritesOnly ||
         session.providerFilter !== null ||
         session.searchQuery.trim().length > 0;
       const collapsible = !isNarrowed;
       const collapsed = providerSectionIsCollapsed({
-        defaultExpanded: isPrimary || containsAppliedSelection,
+        defaultExpanded: isPrimary || containsInitialSelection,
         hasExpansionOverride: session.providerExpansionOverrides.has(group.providerKey),
         isNarrowed,
       });
@@ -1418,10 +1375,6 @@ function ThreadSettingsModelsScreen() {
   const navigation = useNavigation<NativeStackNavigationProp<ThreadSettingsPickerStackParams>>();
   const hasCustomCatalogFilter =
     session.favoritesOnly || session.providerFilter !== null || session.showLegacy;
-  const commitAndClose = useEffectEvent(() => {
-    if (!session.commitPendingModel()) return;
-    presentation.onClose();
-  });
   const search: AppBarSearch = {
     value: session.searchQuery,
     onChangeText: session.setSearchQuery,
@@ -1445,7 +1398,7 @@ function ThreadSettingsModelsScreen() {
       <AppBar
         title={gt`Thread settings`}
         onClose={presentation.onClose}
-        closeAccessibilityLabel={gt`Cancel thread settings`}
+        closeAccessibilityLabel={gt`Close thread settings`}
         search={search}
         menus={[
           {
@@ -1490,12 +1443,6 @@ function ThreadSettingsModelsScreen() {
           session.showLegacy,
           session.hasLegacyModels,
         ]}
-        confirm={{
-          label: session.pendingModel
-            ? gt({ context: "verb, button" })`Save`
-            : gt({ context: "button that closes the sheet" })`Done`,
-          onPress: commitAndClose,
-        }}
         hideBottomBorder
       />
       <ScreenContent>
