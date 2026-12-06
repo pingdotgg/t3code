@@ -568,7 +568,7 @@ const make = Effect.gen(function* () {
       threadId: input.threadId,
     });
     // The registry admits this open against sign-in changes, like any other open.
-    const adapter = yield* registry.get(thread.modelSelection.instanceId);
+    const adapter = yield* registry.get(providerThread.providerInstanceId);
     const workspace = yield* workspaceFolders.forThread({
       projectId: thread.projectId,
       worktreePath: thread.worktreePath,
@@ -577,7 +577,13 @@ const make = Effect.gen(function* () {
       .openSession({
         threadId: input.threadId,
         providerSessionId,
-        modelSelection: thread.modelSelection,
+        modelSelection:
+          thread.modelSelection.instanceId === providerThread.providerInstanceId
+            ? thread.modelSelection
+            : {
+                instanceId: providerThread.providerInstanceId,
+                model: DEFAULT_MODEL_BY_PROVIDER[providerThread.driver] ?? DEFAULT_MODEL,
+              },
         runtimePolicy: {
           runtimeMode: thread.runtimeMode,
           interactionMode: thread.interactionMode,

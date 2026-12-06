@@ -720,6 +720,22 @@ it.effect(
         Effect.sync(() => accessDenied),
       );
       expect((yield* projections.getThreadShell(threadId))?.lastErrorCode).toBeNull();
+      const { thread } = yield* projections.getThreadRecords(threadId, []);
+      yield* (yield* EventSink.EventSinkV2).write({
+        events: [
+          {
+            id: EventId.make("change-provider-before-repair"),
+            type: "thread.metadata-updated",
+            threadId,
+            occurredAt: now,
+            payload: {
+              ...thread,
+              providerInstanceId: CLAUDE_MODEL_SELECTION.instanceId,
+              modelSelection: CLAUDE_MODEL_SELECTION,
+            },
+          },
+        ],
+      });
       failRead = false;
       expect(yield* importHistory).toBe(3);
       expect(resolved).toEqual([
@@ -734,6 +750,7 @@ it.effect(
         expect(attempt).toMatchObject({
           threadId,
           initialNativeThreadId: source.source.providerSessionId,
+          modelSelection: { instanceId: CODEX_MODEL_SELECTION.instanceId },
           preserveImportedSession: true,
           runtimePolicy: { cwd: "/workspace/project", workspace: historyWorkspace },
         });
