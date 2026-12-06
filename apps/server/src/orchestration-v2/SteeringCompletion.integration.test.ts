@@ -22,6 +22,7 @@ import {
   TurnItemId,
   type ModelSelection,
   type OrchestrationV2DomainEvent,
+  type OrchestrationV2Run,
 } from "@t3tools/contracts";
 import {
   expandAssistantCitationsForProvider,
@@ -4354,6 +4355,115 @@ it.effect(
               : [],
           ),
           ["Stopped to send a queued message"],
+        );
+        const startedSkillRun = projection.runs.find((run) => run.id === queuedRun.id);
+        assert.isUndefined(startedSkillRun?.needsOwnTurn);
+      }).pipe(Effect.provide(layer));
+    }),
+);
+
+it.effect(
+  "exposes needsOwnTurn on queued-run projections for own-turn messages and updates it on edit",
+  () =>
+    Effect.gen(function* () {
+      let includeDynamicSkill = false;
+      const { layer, startFirstTurn, send } = yield* goalHarness(
+        "own-turn-projection",
+        undefined,
+        ({ text }) =>
+          Effect.succeed(text.includes("$aso") || (includeDynamicSkill && text.includes("$late"))),
+      );
+      yield* Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const threadId = yield* startFirstTurn;
+        yield* send("ordinary", "follow up normally", "queue");
+        yield* send("skill", "list it using $aso", "queue");
+        yield* send("late", "run $late later", "queue");
+        yield* send("command", "/review $aso", "queue");
+
+        const ownTurnByMessage = (runs: ReadonlyArray<OrchestrationV2Run>) =>
+          Object.fromEntries(
+            runs
+              .filter((run) => run.status === "queued")
+              .map((run) => [String(run.userMessageId), run.needsOwnTurn]),
+          );
+
+        const expected = {
+          "message:ordinary": undefined,
+          "message:skill": true,
+          "message:late": undefined,
+          "message:command": undefined,
+        };
+        assert.deepEqual(
+          ownTurnByMessage((yield* orchestrator.getThreadProjection(threadId)).runs),
+          expected,
+        );
+        assert.deepEqual(
+          ownTurnByMessage((yield* orchestrator.getThreadSnapshot(threadId)).projection.runs),
+          expected,
+        );
+        assert.deepEqual(
+          ownTurnByMessage(
+            (yield* orchestrator.getThreadSnapshotWindow(threadId, { rowLimit: 20 })).projection
+              .runs,
+          ),
+          expected,
+        );
+
+        includeDynamicSkill = true;
+        const expectedWithLate = {
+          "message:ordinary": undefined,
+          "message:skill": true,
+          "message:late": true,
+          "message:command": undefined,
+        };
+        assert.deepEqual(
+          ownTurnByMessage((yield* orchestrator.getThreadProjection(threadId)).runs),
+          expectedWithLate,
+        );
+        assert.deepEqual(
+          ownTurnByMessage((yield* orchestrator.getThreadSnapshot(threadId)).projection.runs),
+          expectedWithLate,
+        );
+        assert.deepEqual(
+          ownTurnByMessage(
+            (yield* orchestrator.getThreadSnapshotWindow(threadId, { rowLimit: 20 })).projection
+              .runs,
+          ),
+          expectedWithLate,
+        );
+
+        const initial = yield* orchestrator.getThreadProjection(threadId);
+        const ordinaryRun = initial.runs.find(
+          (run) => run.userMessageId === MessageId.make("message:ordinary"),
+        )!;
+        const skillRun = initial.runs.find(
+          (run) => run.userMessageId === MessageId.make("message:skill"),
+        )!;
+
+        yield* orchestrator.dispatch({
+          type: "queued-run.edit",
+          commandId: CommandId.make("edit-to-skill"),
+          threadId,
+          runId: ordinaryRun.id,
+          text: "now run $aso",
+        });
+        yield* orchestrator.dispatch({
+          type: "queued-run.edit",
+          commandId: CommandId.make("edit-to-ordinary"),
+          threadId,
+          runId: skillRun.id,
+          text: "plain follow up",
+        });
+
+        assert.deepEqual(
+          ownTurnByMessage((yield* orchestrator.getThreadProjection(threadId)).runs),
+          {
+            "message:ordinary": true,
+            "message:skill": undefined,
+            "message:late": true,
+            "message:command": undefined,
+          },
         );
       }).pipe(Effect.provide(layer));
     }),

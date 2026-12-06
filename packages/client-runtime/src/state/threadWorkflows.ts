@@ -239,13 +239,14 @@ export function deriveThreadQueueWorkflowState(
   ).map((run, index) => {
     const message = projection.messages.find((candidate) => candidate.id === run.userMessageId);
     const isCommand = message !== undefined && isSlashCommand(message);
+    const needsOwnTurn = isCommand || run.needsOwnTurn === true;
     const promotionAction: QueuedRunPromotionAction = !hasPromotableActiveRun
       ? "blocked"
       : promoteSkipsCompaction
         ? "interrupt_and_run"
         : run.freshContext === true
           ? "blocked"
-          : isCommand
+          : needsOwnTurn
             ? canInterruptForCommand
               ? "interrupt_and_run"
               : index > 0
@@ -258,7 +259,7 @@ export function deriveThreadQueueWorkflowState(
       hasPromotableActiveRun &&
       promotionAction === "blocked" &&
       (run.freshContext !== true || promoteSkipsCompaction) &&
-      (isCommand || canPromoteToSteer);
+      (needsOwnTurn || canPromoteToSteer);
     return {
       run,
       // A queued guest message shows the guest's words; the agent still gets the attributed text.

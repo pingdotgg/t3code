@@ -422,6 +422,179 @@ describe("thread workflows", () => {
     ]);
   });
 
+  it("maps own-turn queued items to interrupt_and_run while keeping steer for ordinary follow-ups", () => {
+    const state = deriveThreadQueueWorkflowState({
+      thread: { id: "thread", activeProviderThreadId: "provider-thread", worktreePath: "/repo" },
+      runs: [
+        {
+          id: "active",
+          ordinal: 1,
+          status: "running",
+          userMessageId: "first",
+          activeAttemptId: "attempt",
+        },
+        { id: "plain", ordinal: 2, status: "queued", userMessageId: "m-plain" },
+        {
+          id: "skill",
+          ordinal: 3,
+          status: "queued",
+          userMessageId: "m-skill",
+          needsOwnTurn: true,
+        },
+        {
+          id: "explicit-false",
+          ordinal: 4,
+          status: "queued",
+          userMessageId: "m-false",
+          needsOwnTurn: false,
+        },
+      ],
+      messages: [
+        { id: "first", text: "First", attachments: [] },
+        { id: "m-plain", text: "Ordinary follow up", attachments: [] },
+        { id: "m-skill", text: "Check with $full-send", attachments: [] },
+        { id: "m-false", text: "Check $HOME/cache", attachments: [] },
+      ],
+      providerThreads: [
+        { id: "provider-thread", appThreadId: "thread", providerSessionId: "session" },
+      ],
+      providerSessions: [
+        {
+          id: "session",
+          status: "running",
+          capabilities: capabilities({ steer: true, interrupt: true }),
+        },
+      ],
+      providerTurns: [{ runAttemptId: "attempt", status: "running" }],
+      turnItems: [],
+    } as never);
+
+    expect(state.canPromoteToSteer).toBe(true);
+    expect(
+      state.queuedRuns.map(({ run, stopBlocksPromotion, promotionAction }) => [
+        run.id,
+        stopBlocksPromotion,
+        promotionAction,
+      ]),
+    ).toEqual([
+      ["plain", false, "steer"],
+      ["skill", false, "interrupt_and_run"],
+      ["explicit-false", false, "steer"],
+    ]);
+  });
+
+  it.each([
+    [
+      "Stop already requested",
+      {
+        worktreePath: "/repo",
+        activeStatus: "running" as const,
+        activeText: "First",
+        interrupt: true,
+        stopped: true,
+      },
+    ],
+    [
+      "active /logout turn",
+      {
+        worktreePath: "/repo",
+        activeStatus: "running" as const,
+        activeText: "/logout",
+        interrupt: true,
+        stopped: false,
+      },
+    ],
+    [
+      "provider with supportsInterrupt: false",
+      {
+        worktreePath: "/repo",
+        activeStatus: "running" as const,
+        activeText: "First",
+        interrupt: false,
+        stopped: false,
+      },
+    ],
+    [
+      "active worktree preparation",
+      {
+        worktreePath: null,
+        activeStatus: "preparing" as const,
+        activeText: "First",
+        interrupt: true,
+        stopped: false,
+        workspacePreparation: { type: "worktree" as const, baseRef: "main" },
+      },
+    ],
+  ])(
+    "blocks position-1 own-turn promotion and offers move_first at position 2 for %s",
+    (_, cfg) => {
+      const state = deriveThreadQueueWorkflowState({
+        thread: {
+          id: "thread",
+          activeProviderThreadId: "provider-thread",
+          worktreePath: cfg.worktreePath,
+        },
+        runs: [
+          {
+            id: "active",
+            ordinal: 1,
+            status: cfg.activeStatus,
+            userMessageId: "first",
+            activeAttemptId: "attempt",
+            ...("workspacePreparation" in cfg
+              ? { workspacePreparation: cfg.workspacePreparation }
+              : {}),
+          },
+          {
+            id: "skill1",
+            ordinal: 2,
+            status: "queued",
+            userMessageId: "m1",
+            needsOwnTurn: true,
+          },
+          {
+            id: "skill2",
+            ordinal: 3,
+            status: "queued",
+            userMessageId: "m2",
+            needsOwnTurn: true,
+          },
+          { id: "plain", ordinal: 4, status: "queued", userMessageId: "m3" },
+        ],
+        messages: [
+          { id: "first", text: cfg.activeText, attachments: [] },
+          { id: "m1", text: "Run $first-skill", attachments: [] },
+          { id: "m2", text: "Run $second-skill", attachments: [] },
+          { id: "m3", text: "Ordinary follow up", attachments: [] },
+        ],
+        providerThreads: [
+          { id: "provider-thread", appThreadId: "thread", providerSessionId: "session" },
+        ],
+        providerSessions: [
+          {
+            id: "session",
+            status: "running",
+            capabilities: capabilities({ steer: true, interrupt: cfg.interrupt }),
+          },
+        ],
+        providerTurns: [{ runAttemptId: "attempt", status: "running" }],
+        turnItems: cfg.stopped ? [{ runId: "active", type: "run_interrupt_request" }] : [],
+      } as never);
+
+      expect(
+        state.queuedRuns.map(({ run, stopBlocksPromotion, promotionAction }) => [
+          run.id,
+          stopBlocksPromotion,
+          promotionAction,
+        ]),
+      ).toEqual([
+        ["skill1", true, "blocked"],
+        ["skill2", false, "move_first"],
+        ["plain", cfg.stopped, cfg.stopped ? "blocked" : "steer"],
+      ]);
+    },
+  );
+
   it.each(["completed", "interrupted", "cancelled", "failed"])(
     "allows sending a held message after a %s turn without a live session",
     (status) => {

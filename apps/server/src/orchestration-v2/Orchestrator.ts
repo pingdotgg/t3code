@@ -937,6 +937,20 @@ function isLiveRun(run: OrchestrationV2Run): boolean {
   return run.status === "preparing" || run.status === "starting" || run.status === "running";
 }
 
+function withQueuedRunNeedsOwnTurn(
+  run: OrchestrationV2Run,
+  needsOwnTurn: boolean,
+): OrchestrationV2Run {
+  if (needsOwnTurn) {
+    return run.needsOwnTurn === true ? run : { ...run, needsOwnTurn: true };
+  }
+  if (run.needsOwnTurn === undefined) {
+    return run;
+  }
+  const { needsOwnTurn: _removed, ...rest } = run;
+  return rest;
+}
+
 function hasLiveRun(projection: Pick<OrchestrationV2ThreadProjection, "runs">): boolean {
   return projection.runs.some(isLiveRun);
 }
@@ -1806,6 +1820,69 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
     return driver === "codex" || driver === "claudeAgent" ? driver : undefined;
   });
+
+  const queuedMessageNeedsOwnTurn = (input: {
+    readonly activeRun: OrchestrationV2Run | undefined;
+    readonly message: {
+      readonly text: string;
+      readonly attachments: ReadonlyArray<ChatAttachment>;
+      readonly delegatedCompletion?: unknown;
+      readonly notification?: unknown;
+    };
+  }): Effect.Effect<boolean> => {
+    const { activeRun, message } = input;
+    if (
+      activeRun === undefined ||
+      !isLiveRun(activeRun) ||
+      activeRun.providerThreadId === null ||
+      message.delegatedCompletion !== undefined ||
+      message.notification !== undefined ||
+      isSlashCommand(message)
+    ) {
+      return Effect.succeed(false);
+    }
+    const providerThreadId = activeRun.providerThreadId;
+    return providerAdapters.get(activeRun.providerInstanceId).pipe(
+      Effect.flatMap(
+        (adapter) =>
+          adapter.needsOwnTurn?.({
+            text: message.text,
+            providerThreadId,
+          }) ?? Effect.succeed(false),
+      ),
+      Effect.orElseSucceed(() => false),
+    );
+  };
+
+  const annotateProjectionQueuedRuns = (
+    projection: OrchestrationV2ThreadProjection,
+  ): Effect.Effect<OrchestrationV2ThreadProjection> => {
+    if (!projection.runs.some((run) => run.status === "queued")) {
+      return Effect.succeed(projection);
+    }
+    const activeRun = projection.runs.findLast(isLiveRun);
+    return Effect.gen(function* () {
+      let changed = false;
+      const runs = yield* Effect.forEach(projection.runs, (run) => {
+        if (run.status !== "queued") {
+          return Effect.succeed(run);
+        }
+        const message = projection.messages.find((candidate) => candidate.id === run.userMessageId);
+        return (
+          message === undefined
+            ? Effect.succeed(false)
+            : queuedMessageNeedsOwnTurn({ activeRun, message })
+        ).pipe(
+          Effect.map((needsOwnTurn) => {
+            const next = withQueuedRunNeedsOwnTurn(run, needsOwnTurn);
+            if (next !== run) changed = true;
+            return next;
+          }),
+        );
+      });
+      return changed ? { ...projection, runs } : projection;
+    });
+  };
 
   /** Unsupported goal controls can become new objectives in native providers. */
   const ensureGoalCommandSupported = Effect.fn("Orchestrator.ensureGoalCommandSupported")(
@@ -3255,7 +3332,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ? "explicit-queue"
           : "automatic-queue";
       const startingRun: OrchestrationV2Run = {
-        ...queuedRun,
+        ...withQueuedRunNeedsOwnTurn(queuedRun, false),
         providerThreadId: queuedProviderThread.id,
         ordinal,
         status: "starting",
@@ -8671,6 +8748,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               .map((candidate) => candidate.queuePosition ?? candidate.ordinal),
           ) + 1;
       }
+      const needsOwnTurn = yield* queuedMessageNeedsOwnTurn({
+        activeRun,
+        message: incomingMessage,
+      });
       const run: OrchestrationV2Run = {
         id: runId,
         threadId: command.threadId,
@@ -8683,6 +8764,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         activeAttemptId: attemptId,
         status: "queued",
         ...(command.explicitQueue === true ? { explicitQueue: true as const } : {}),
+        ...(needsOwnTurn ? { needsOwnTurn: true } : {}),
         ...(steerWhenReadyRunId === undefined ? {} : { steerWhenReadyRunId }),
         // A restart cancels its run; nobody knows whether the provider read the steer, so a person decides.
         ...(worktreeMissingRun !== undefined ||
@@ -12932,21 +13014,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     // A steered command replaces the turn's task, so promoting one stops the active turn to run next.
     const isCommand = goalCommand !== null || isSlashCommand(queuedMessage);
     // The agent would decline this steer and queue it again, so promoting it stops the active turn too.
-    const needsOwnTurn =
-      !isCommand && target !== undefined && isLiveRun(target)
-        ? yield* providerAdapters.get(target.providerInstanceId).pipe(
-            Effect.flatMap(
-              (adapter) =>
-                (target.providerThreadId === null
-                  ? undefined
-                  : adapter.needsOwnTurn?.({
-                      text: queuedMessage.text,
-                      providerThreadId: target.providerThreadId,
-                    })) ?? Effect.succeed(false),
-            ),
-            Effect.orElseSucceed(() => false),
-          )
-        : false;
+    const needsOwnTurn = !isCommand
+      ? yield* queuedMessageNeedsOwnTurn({ activeRun: target, message: queuedMessage })
+      : false;
     if (isCommand || needsOwnTurn) {
       if (goalCommand !== null) {
         yield* ensureGoalCommandSupported(command, queuedMessage, modelSelection.instanceId);
@@ -13416,6 +13486,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const { steerWhenReadyRunId: _, ...queued } = updatedRun;
       updatedRun = queued;
     }
+    const editedNeedsOwnTurn = yield* queuedMessageNeedsOwnTurn({
+      activeRun: projection.runs.findLast(isLiveRun),
+      message: {
+        text: command.text,
+        attachments: command.attachments ?? queuedMessage.attachments,
+        delegatedCompletion: queuedMessage.delegatedCompletion,
+        notification: queuedMessage.notification,
+      },
+    });
+    updatedRun = withQueuedRunNeedsOwnTurn(updatedRun, editedNeedsOwnTurn);
     if (updatedRun !== queuedRun) {
       yield* emitEvent({
         type: "run.updated",
@@ -18265,6 +18345,55 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 ),
               );
             }
+            const remainingQueued =
+              pending.length > 0
+                ? (yield* projectionStore.getThreadRecords(threadId, ["runs"], {
+                    runStatuses: ["queued"],
+                  })).runs
+                : projection.runs.filter((candidate) => candidate.status === "queued");
+            if (remainingQueued.length > 0) {
+              const adapter = yield* providerAdapters
+                .get(run.providerInstanceId)
+                .pipe(Effect.option);
+              const hasOwnTurnClassifier =
+                Option.isSome(adapter) &&
+                adapter.value.needsOwnTurn !== undefined &&
+                run.providerThreadId !== null;
+              if (hasOwnTurnClassifier || remainingQueued.some((queued) => queued.needsOwnTurn)) {
+                const messages = hasOwnTurnClassifier
+                  ? (yield* projectionStore.getThreadRecords(threadId, ["messages"], {
+                      messageIds: remainingQueued.map((queued) => queued.userMessageId),
+                      messageRoles: ["user"],
+                    })).messages
+                  : [];
+                const now = yield* DateTime.now;
+                const updates: Array<Omit<OrchestrationV2DomainEvent, "id">> = [];
+                for (const queued of remainingQueued) {
+                  const message = messages.find(
+                    (candidate) => candidate.id === queued.userMessageId,
+                  );
+                  const needsOwnTurn =
+                    hasOwnTurnClassifier && message !== undefined
+                      ? yield* queuedMessageNeedsOwnTurn({ activeRun: run, message })
+                      : false;
+                  const updated = withQueuedRunNeedsOwnTurn(queued, needsOwnTurn);
+                  if (updated !== queued) {
+                    updates.push({
+                      type: "run.updated",
+                      threadId,
+                      runId: queued.id,
+                      ...(queued.rootNodeId === null ? {} : { nodeId: queued.rootNodeId }),
+                      providerInstanceId: queued.providerInstanceId,
+                      occurredAt: now,
+                      payload: updated,
+                    });
+                  }
+                }
+                if (updates.length > 0) {
+                  yield* writeSystemEvents(updates);
+                }
+              }
+            }
           },
           (effect, stored) => threadDispatch.withLock(stored.event.threadId, effect),
           Effect.catchCause((cause) =>
@@ -18699,9 +18828,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       },
     ),
     getThreadProjection: Effect.fn("OrchestratorV2.getThreadProjection")(function (threadId) {
-      return projectionStore
-        .getThreadProjection(threadId)
-        .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
+      return projectionStore.getThreadProjection(threadId).pipe(
+        Effect.flatMap(annotateProjectionQueuedRuns),
+        Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })),
+      );
     }),
     getCheckpointContext: Effect.fn("OrchestratorV2.getCheckpointContext")(function (threadId) {
       return projectionStore
@@ -18709,15 +18839,29 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
     }),
     getThreadSnapshot: Effect.fn("OrchestratorV2.getThreadSnapshot")(function (threadId) {
-      return projectionStore
-        .getThreadSnapshot(threadId)
-        .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
+      return projectionStore.getThreadSnapshot(threadId).pipe(
+        Effect.flatMap((snapshot) =>
+          annotateProjectionQueuedRuns(snapshot.projection).pipe(
+            Effect.map((projection) =>
+              projection === snapshot.projection ? snapshot : { ...snapshot, projection },
+            ),
+          ),
+        ),
+        Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })),
+      );
     }),
     getThreadSnapshotWindow: Effect.fn("OrchestratorV2.getThreadSnapshotWindow")(
       function (threadId, options) {
-        return projectionStore
-          .getThreadSnapshotWindow(threadId, options)
-          .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
+        return projectionStore.getThreadSnapshotWindow(threadId, options).pipe(
+          Effect.flatMap((snapshot) =>
+            annotateProjectionQueuedRuns(snapshot.projection).pipe(
+              Effect.map((projection) =>
+                projection === snapshot.projection ? snapshot : { ...snapshot, projection },
+              ),
+            ),
+          ),
+          Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })),
+        );
       },
     ),
     getPullRequestSnapshot: Effect.fn("OrchestratorV2.getPullRequestSnapshot")(function (options) {
