@@ -27,10 +27,12 @@ import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as Queue from "effect/Queue";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
+import * as TestClock from "effect/testing/TestClock";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as BackgroundPolicy from "../../background/BackgroundPolicy.ts";
@@ -701,8 +703,7 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
     "awaits the update check during explicit refresh before returning the snapshot",
     () =>
       Effect.gen(function* () {
-        const checkStarted = yield* Deferred.make<void>();
-        const releaseCheck = yield* Deferred.make<void>();
+        const checkStarts = yield* Queue.unbounded<void>();
         let gated = false;
         const h = yield* makeHarness({
           installState: {
@@ -713,8 +714,11 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
           checkForUpdate: ({ installState, manifestVersion }) =>
             Effect.gen(function* () {
               if (!gated) return;
-              yield* Deferred.succeed(checkStarted, undefined);
-              yield* Deferred.await(releaseCheck);
+              const delay = yield* Effect.sleep("1 second").pipe(
+                Effect.forkChild({ startImmediately: true }),
+              );
+              yield* Queue.offer(checkStarts, undefined);
+              yield* Fiber.join(delay);
               yield* SubscriptionRef.set(manifestVersion, "1.5.18");
               yield* SubscriptionRef.update(installState, (current) => ({
                 ...current,
@@ -725,11 +729,13 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
         yield* Deferred.await(h.updateChecked);
 
         gated = true;
+        // The check only completes once the clock moves, so a refresh that does not await it
+        // returns the stale advisory.
+        yield* Stream.fromQueue(checkStarts).pipe(
+          Stream.runForEach(() => TestClock.adjust("1 second")),
+          Effect.forkChild,
+        );
         const refreshing = yield* h.instance.snapshot.refresh.pipe(Effect.forkChild);
-        yield* Deferred.await(checkStarted);
-        expect(refreshing.pollUnsafe()).toBeUndefined();
-
-        yield* Deferred.succeed(releaseCheck, undefined);
         const refreshed = yield* Fiber.join(refreshing);
         expect(refreshed.versionAdvisory).toMatchObject({
           status: "behind_latest",
