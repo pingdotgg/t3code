@@ -7,6 +7,11 @@ import type { HomeProjectScope } from "../home/homeThreadList";
 import type { ResolvedHomeListOptions } from "../home/home-list-options";
 import { scopedProjectKey } from "../../lib/scopedEntities";
 import type { ThreadListV2ListItem } from "./threadListV2";
+import { isThreadWorking } from "@t3tools/client-runtime/state/thread-inbox";
+import {
+  hasUnseenCompletion,
+  resolveThreadListRowStatus,
+} from "@t3tools/client-runtime/state/thread-status";
 
 /** The phone drawer always searches all environments and projects without changing saved filters. */
 export function drawerListOptions(
@@ -29,7 +34,7 @@ export type DrawerProjectItem =
   | {
       readonly type: "drawer-section-label";
       readonly key: string;
-      readonly section: "pinned" | "projects" | "recent";
+      readonly section: "pinned" | "projects" | "standalone" | "priority";
     }
   | {
       readonly type: "drawer-project";
@@ -42,6 +47,19 @@ export type DrawerProjectItem =
     }
   | { readonly type: "drawer-project-thread"; readonly key: string; readonly item: ProjectThread }
   | { readonly type: "drawer-project-empty"; readonly key: string; readonly projectKey: string }
+  | {
+      readonly type: "drawer-history";
+      readonly key: string;
+      readonly projectKey: string;
+      readonly expanded: boolean;
+      readonly count: number;
+    }
+  | {
+      readonly type: "drawer-history-more";
+      readonly key: string;
+      readonly hiddenCount: number;
+      readonly state: "loading" | "failed" | undefined;
+    }
   | {
       readonly type: "drawer-project-more";
       readonly key: string;
@@ -70,6 +88,17 @@ function threadActivityTimestamp(item: Extract<ProjectThread, { readonly type: "
     toSortableTimestamp(item.item.thread.createdAt) ??
     Number.NEGATIVE_INFINITY
   );
+}
+
+export function isDrawerHistoryThread(item: ThreadListV2ListItem): boolean {
+  return item.type === "v2-thread" && item.item.variant === "slim" && !item.item.snoozed;
+}
+
+export interface DrawerHistory {
+  readonly counts: ReadonlyMap<string, number>;
+  readonly expandedKey: string | null;
+  readonly rows: readonly ProjectThread[];
+  readonly state: "loading" | "failed" | undefined;
 }
 
 /** Pending drafts lead, then pinned chats in pin order, then unpinned chats newest first. */
@@ -114,7 +143,7 @@ export function drawerProjectItems(
   expanded: ReadonlySet<string>,
   showAll: ReadonlySet<string> = new Set(),
   keepVisible: (item: ProjectThread) => boolean = () => false,
-  countsByScope?: ReadonlyMap<string, number>,
+  history?: DrawerHistory,
 ): DrawerProjectItem[] {
   if (scopes.length === 0) return [];
   const scopeByProject = new Map(
@@ -126,6 +155,7 @@ export function drawerProjectItems(
   );
   const threadsByScope = new Map<string, ProjectThread[]>();
   for (const item of listItems) {
+    if (isDrawerHistoryThread(item)) continue;
     const thread = threadOf(item);
     if (!thread) continue;
     const scope = scopeByProject.get(scopedProjectKey(thread.environmentId, thread.projectId));
@@ -134,9 +164,38 @@ export function drawerProjectItems(
     items.push(item as ProjectThread);
     threadsByScope.set(scope, items);
   }
-  const pinned = scopes.filter((scope) => scope.pinned);
-  const unpinned = scopes.filter((scope) => !scope.pinned);
+  const standalone = scopes.find((scope) => scope.representative?.isScratch);
+  const pinned = scopes.filter((scope) => scope !== standalone && scope.pinned);
+  const unpinned = scopes.filter((scope) => scope !== standalone && !scope.pinned);
   const rows: DrawerProjectItem[] = [];
+  const addHistory = (scope: HomeProjectScope, count: number) => {
+    if (count === 0) return;
+    const expanded = history?.expandedKey === scope.key;
+    rows.push({
+      type: "drawer-history",
+      key: `drawer-history:${scope.key}`,
+      projectKey: scope.key,
+      expanded,
+      count,
+    });
+    if (!expanded) return;
+    for (const item of history.rows) {
+      rows.push({
+        type: "drawer-project-thread",
+        key: `drawer-project-thread:${scope.key}:${item.key}`,
+        item,
+      });
+    }
+    const hiddenCount = Math.max(0, count - history.rows.length);
+    if (hiddenCount > 0 || history.state !== undefined) {
+      rows.push({
+        type: "drawer-history-more",
+        key: `drawer-history-more:${scope.key}`,
+        hiddenCount,
+        state: history.state,
+      });
+    }
+  };
   const section = (name: "pinned" | "projects", group: ReadonlyArray<HomeProjectScope>) => {
     if (group.length === 0) return;
     rows.push({ type: "drawer-section-label", key: `drawer-section:${name}`, section: name });
@@ -150,10 +209,11 @@ export function drawerProjectItems(
         title: scope.title,
         pinned: scope.pinned,
         expanded: open,
-        count: open ? items.length : (countsByScope?.get(scope.key) ?? items.length),
+        count: items.length,
       });
       if (open) {
-        if (items.length === 0) {
+        const historyCount = history?.counts.get(scope.key) ?? 0;
+        if (items.length === 0 && historyCount === 0) {
           rows.push({
             type: "drawer-project-empty",
             key: `drawer-project-empty:${scope.key}`,
@@ -181,11 +241,31 @@ export function drawerProjectItems(
             showingAll: all,
           });
         }
+        addHistory(scope, historyCount);
       }
     }
   };
   section("pinned", pinned);
   section("projects", unpinned);
+  if (standalone) {
+    const items = sortProjectThreads(threadsByScope.get(standalone.key) ?? []);
+    const historyCount = history?.counts.get(standalone.key) ?? 0;
+    if (items.length > 0 || historyCount > 0) {
+      rows.push({
+        type: "drawer-section-label",
+        key: "drawer-section:standalone",
+        section: "standalone",
+      });
+      rows.push(
+        ...items.map((item) => ({
+          type: "drawer-chrono-thread" as const,
+          key: `drawer-chrono:${item.key}`,
+          item,
+        })),
+      );
+      addHistory(standalone, historyCount);
+    }
+  }
   return rows;
 }
 
@@ -207,26 +287,62 @@ function bucketKey(bucket: DrawerDateBucket) {
   return bucket.kind === "calendar" ? `${bucket.year}-${bucket.month}` : bucket.kind;
 }
 
-/** Every conversation newest first under Today, Yesterday and older date headings; drafts lead. */
+function drawerAttentionRank(
+  item: Extract<ProjectThread, { readonly type: "v2-thread" }>,
+): number | null {
+  const thread = item.item.thread;
+  const status = resolveThreadListRowStatus(thread);
+  const working = isThreadWorking(thread);
+  if (
+    status === "approval" ||
+    status === "input" ||
+    status === "request" ||
+    status === "failed" ||
+    status === "limited" ||
+    (thread.hasActionableProposedPlan && !working)
+  )
+    return 0;
+  if (hasUnseenCompletion(thread)) return 1;
+  if (working) return 2;
+  return null;
+}
+
 export function chronologicalDrawerItems(
   listItems: ReadonlyArray<ThreadListV2ListItem>,
   now: Date,
+  prioritize = false,
+  collapsed: ReadonlySet<string> = new Set(),
 ): DrawerProjectItem[] {
   const pending: ProjectThread[] = [];
+  const priority: { readonly item: ProjectThread; readonly rank: number; readonly at: number }[] =
+    [];
   const dated: { readonly item: ProjectThread; readonly at: number }[] = [];
   for (const item of listItems) {
-    if (item.type === "v2-pending") pending.push(item);
+    if (item.type === "v2-pending") {
+      if (prioritize) priority.push({ item, rank: 3, at: 0 });
+      else pending.push(item);
+    }
     if (item.type !== "v2-thread") continue;
-    const at =
-      toSortableTimestamp(resolveThreadActivityTimestamp(item.item.thread) ?? undefined) ??
-      toSortableTimestamp(item.item.thread.createdAt) ??
-      Number.NEGATIVE_INFINITY;
-    dated.push({ item, at });
+    if (item.item.snoozed || isDrawerHistoryThread(item)) continue;
+    const at = threadActivityTimestamp(item);
+    const rank = prioritize ? drawerAttentionRank(item) : null;
+    if (rank === null) dated.push({ item, at });
+    else priority.push({ item, rank, at });
   }
   dated.sort((left, right) => right.at - left.at);
   const rows: DrawerProjectItem[] = [];
-  if (pending.length + dated.length > 0) {
-    rows.push({ type: "drawer-section-label", key: "drawer-section:recent", section: "recent" });
+  if (priority.length > 0) {
+    priority.sort((left, right) => left.rank - right.rank || right.at - left.at);
+    rows.push({
+      type: "drawer-section-label",
+      key: "drawer-section:priority",
+      section: "priority",
+    });
+    if (!collapsed.has("drawer-section:priority")) {
+      for (const { item } of priority) {
+        rows.push({ type: "drawer-chrono-thread", key: `drawer-chrono:${item.key}`, item });
+      }
+    }
   }
   rows.push(
     ...pending.map((item) => ({
@@ -243,7 +359,9 @@ export function chronologicalDrawerItems(
       rows.push({ type: "drawer-date-label", key: `drawer-date:${key}`, bucket });
       previous = key;
     }
-    rows.push({ type: "drawer-chrono-thread", key: `drawer-chrono:${item.key}`, item });
+    if (!collapsed.has(`drawer-date:${key}`)) {
+      rows.push({ type: "drawer-chrono-thread", key: `drawer-chrono:${item.key}`, item });
+    }
   }
   return rows;
 }

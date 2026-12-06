@@ -1,8 +1,9 @@
-import { EnvironmentId, ProjectId } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, RunId, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import type { HomeProjectScope } from "../home/homeThreadList";
-import type { ThreadListV2ListItem } from "./threadListV2";
+import type { ThreadListV2ListItem, ThreadListV2ThreadListItem } from "./threadListV2";
+import { makeThreadShellFixture } from "../../test-fixtures";
 import {
   chronologicalDrawerItems,
   drawerDateBucket,
@@ -30,7 +31,11 @@ const thread = (
     key,
     item: {
       pinned,
-      thread: { environmentId, projectId: ProjectId.make(projectId), updatedAt },
+      thread: makeThreadShellFixture({
+        environmentId,
+        projectId: ProjectId.make(projectId),
+        updatedAt,
+      }),
     },
   }) as ThreadListV2ListItem;
 const pending = (key: string, projectId: string): ThreadListV2ListItem =>
@@ -172,6 +177,117 @@ describe("drawer project groups", () => {
     ).toEqual(["pinned", "drawer-project:pinned", "projects", "drawer-project:other"]);
   });
 
+  it("shows only scratch chats in Standalone and keeps completed project chats in History", () => {
+    const scratch = {
+      ...project("scratch", ["scratch"]),
+      representative: { isScratch: true },
+    } as HomeProjectScope;
+    const done = thread("done", "a") as ThreadListV2ThreadListItem;
+    const historyRow = { ...done, item: { ...done.item, variant: "slim" as const } };
+    const items = [thread("project-chat", "a"), thread("standalone-chat", "scratch"), historyRow];
+    const history = {
+      counts: new Map([["project", 2]]),
+      expandedKey: "project",
+      rows: [historyRow],
+      state: undefined,
+    };
+    const projects = [project("project", ["a"]), scratch];
+    const rows = drawerProjectItems(
+      projects,
+      items,
+      new Set(["project"]),
+      new Set(),
+      undefined,
+      history,
+    );
+    expect(rows.map((row) => row.key)).toEqual([
+      "drawer-section:projects",
+      "drawer-project:project",
+      "drawer-project-thread:project:project-chat",
+      "drawer-history:project",
+      "drawer-project-thread:project:done",
+      "drawer-history-more:project",
+      "drawer-section:standalone",
+      "drawer-chrono:standalone-chat",
+    ]);
+    const moved = drawerProjectItems(
+      projects,
+      [thread("standalone-chat", "a")],
+      new Set(["project"]),
+    );
+    expect(moved.map((row) => row.key)).toEqual([
+      "drawer-section:projects",
+      "drawer-project:project",
+      "drawer-project-thread:project:standalone-chat",
+    ]);
+    const olderOnly = drawerProjectItems(projects, [], new Set(["project"]), new Set(), undefined, {
+      ...history,
+      expandedKey: null,
+      rows: [],
+    });
+    expect(olderOnly.at(-1)).toMatchObject({ type: "drawer-history", count: 2, expanded: false });
+  });
+
+  it("moves a read result from Priority to its activity date without duplicating or rekeying it", () => {
+    const now = new Date(2026, 11, 5, 18);
+    const yesterday = new Date(2026, 11, 4, 16).toISOString();
+    const today = new Date(2026, 11, 5, 10).toISOString();
+    const result = makeThreadShellFixture({
+      id: ThreadId.make("result"),
+      environmentId,
+      lastVisitedAt: new Date(2026, 11, 4, 14).toISOString(),
+      latestRun: {
+        runId: RunId.make("result-run"),
+        status: "completed",
+        requestedAt: yesterday,
+        startedAt: yesterday,
+        completedAt: yesterday,
+        assistantMessageId: null,
+      },
+    });
+    const makeRow = (
+      entry: ReturnType<typeof makeThreadShellFixture>,
+    ): ThreadListV2ThreadListItem => {
+      const base = thread(entry.id, "a") as ThreadListV2ThreadListItem;
+      return { ...base, item: { ...base.item, thread: entry } };
+    };
+    const needsInput = makeRow(
+      makeThreadShellFixture({ id: ThreadId.make("question"), hasPendingUserInput: true }),
+    );
+    const working = makeRow(
+      makeThreadShellFixture({ id: ThreadId.make("working"), remoteWorking: true }),
+    );
+    const idle = thread("idle", "b", today);
+    const keys = (resultRow: ThreadListV2ThreadListItem, collapsed?: ReadonlySet<string>) =>
+      chronologicalDrawerItems([idle, working, resultRow, needsInput], now, true, collapsed).map(
+        (row) => row.key,
+      );
+    expect(keys(makeRow(result))).toEqual([
+      "drawer-section:priority",
+      "drawer-chrono:question",
+      "drawer-chrono:result",
+      "drawer-chrono:working",
+      "drawer-date:today",
+      "drawer-chrono:idle",
+    ]);
+    const read = makeRow({ ...result, lastVisitedAt: today });
+    expect(keys(read)).toEqual([
+      "drawer-section:priority",
+      "drawer-chrono:question",
+      "drawer-chrono:working",
+      "drawer-date:today",
+      "drawer-chrono:idle",
+      "drawer-date:yesterday",
+      "drawer-chrono:result",
+    ]);
+    expect(keys(read, new Set(["drawer-section:priority", "drawer-date:yesterday"]))).toEqual([
+      "drawer-section:priority",
+      "drawer-date:today",
+      "drawer-chrono:idle",
+      "drawer-date:yesterday",
+    ]);
+  });
+
   it("buckets dates relative to the start of today", () => {
     const now = new Date(2026, 11, 5, 9);
     const at = (days: number) => new Date(2026, 11, 5 - days, 12).getTime();
@@ -197,7 +313,6 @@ describe("drawer project groups", () => {
       now,
     );
     expect(rows.map((row) => row.key)).toEqual([
-      "drawer-section:recent",
       "drawer-chrono:draft",
       "drawer-date:today",
       "drawer-chrono:new",
@@ -266,7 +381,6 @@ describe("drawer project groups", () => {
 
     const rows = chronologicalDrawerItems([undated, createdOnly], now);
     expect(rows.map((row) => row.key)).toEqual([
-      "drawer-section:recent",
       "drawer-date:today",
       "drawer-chrono:created-only",
       "drawer-date:older",

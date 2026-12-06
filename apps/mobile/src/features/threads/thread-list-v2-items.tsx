@@ -352,7 +352,7 @@ export function ThreadRowStatus(props: {
 type UnresolvedMenuAction = Omit<MenuAction, "title"> & { readonly title: string | Msg };
 
 const CARD_MENU_ACTIONS: UnresolvedMenuAction[] = [
-  { id: "settle", title: msg({ context: "verb, thread action" })`Settle`, image: "checkmark" },
+  { id: "settle", title: msg({ context: "verb, thread action" })`Mark done`, image: "checkmark" },
   {
     id: "delete",
     title: msg({ context: "verb, thread action" })`Delete`,
@@ -364,7 +364,7 @@ const CARD_MENU_ACTIONS: UnresolvedMenuAction[] = [
 const SLIM_MENU_ACTIONS: UnresolvedMenuAction[] = [
   {
     id: "unsettle",
-    title: msg({ context: "verb, thread action" })`Un-settle`,
+    title: msg({ context: "verb, thread action" })`Reopen`,
     image: "arrow.uturn.backward",
   },
   {
@@ -467,17 +467,17 @@ const SHELF_COPY = {
     expand: msg("Expands the snoozed threads."),
   },
   settled: {
-    label: msg({ context: "thread list section" })`Settled`,
+    label: msg({ context: "thread list section" })`History`,
     count: ({ count }: { count: number }) =>
       msg`${plural(
         { count },
         {
-          one: part`${{ count }} settled thread`,
-          other: part`${{ count }} settled threads`,
+          one: part`${{ count }} completed thread`,
+          other: part`${{ count }} completed threads`,
         },
       )}`,
-    collapse: msg("Collapses the settled threads."),
-    expand: msg("Expands the settled threads."),
+    collapse: msg("Collapses the history."),
+    expand: msg("Expands the history."),
   },
 } as const;
 
@@ -633,6 +633,7 @@ export const ThreadListV2PendingRow = memo(function ThreadListV2PendingRow(props
   /** Projects whose icons the row tries, in order, when its own checkout has none. */
   readonly projectIconFallbacks: ReadonlyArray<EnvironmentProject> | undefined;
   readonly environmentLabel: string | null;
+  readonly compactContext?: string | null;
   readonly environmentMachine?: EnvironmentMachineKind;
   readonly pane?: "screen" | "sidebar";
   readonly phoneDrawer?: boolean;
@@ -794,7 +795,7 @@ export const ThreadListV2PendingRow = memo(function ThreadListV2PendingRow(props
           </Text>
         </View>
       ) : null}
-      {branch || props.environmentLabel ? (
+      {branch || props.environmentLabel || props.compactContext ? (
         <View className="mt-1 flex-row items-center gap-1" style={{ paddingLeft: titleTextInset }}>
           {props.environmentLabel && props.environmentMachine ? (
             <EnvironmentMachineSymbol
@@ -840,6 +841,12 @@ export const ThreadListV2PendingRow = memo(function ThreadListV2PendingRow(props
               >
                 {props.environmentLabel}
               </Text>
+            ) : null}
+            {props.compactContext ? (
+              <>
+                {branch || props.environmentLabel ? "  ·  " : null}
+                {props.compactContext}
+              </>
             ) : null}
           </Text>
         </View>
@@ -890,7 +897,9 @@ export const ThreadListV2PendingRow = memo(function ThreadListV2PendingRow(props
                   ? gt`Opens the draft in the new task composer. Swipe left to discard.`
                   : gt`Sends when the environment reconnects. Opens the task for editing. Swipe left to delete.`
               }
-              accessibilityLabel={pendingTask.title}
+              accessibilityLabel={[pendingTask.title, props.environmentLabel, props.compactContext]
+                .filter(Boolean)
+                .join(", ")}
               accessibilityRole="button"
               accessibilityState={{ selected: props.selected ?? false }}
               accessibilityActions={[
@@ -1138,10 +1147,14 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     },
     m,
   );
-  const rowAccessibilityLabel =
-    hostPressure === null
-      ? baseAccessibilityLabel
-      : `${baseAccessibilityLabel}, ${hostPressure.title}`;
+  const rowAccessibilityLabel = [
+    baseAccessibilityLabel,
+    props.compact === "flush" ? props.environmentLabel : null,
+    props.compactContext,
+    hostPressure?.title,
+  ]
+    .filter(Boolean)
+    .join(", ");
 
   const visitThread = useAtomCommand(threadEnvironment.visit, { reportFailure: false });
   const markThreadUnread = useAtomCommand(threadEnvironment.markUnread, { reportFailure: false });
@@ -1305,7 +1318,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
         ? [
             {
               id: "auto-settle",
-              title: gt`Auto-settle behavior`,
+              title: gt`Automatically mark done`,
               image: "timer",
               subactions: [
                 {
@@ -1624,19 +1637,19 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     }
     return swipeActions.primary === "unsettle"
       ? {
-          accessibilityLabel: gt`Un-settle ${{ title: thread.title }}`,
+          accessibilityLabel: gt`Reopen ${{ title: thread.title }}`,
           icon: "arrow.uturn.backward" as const,
-          label: gt({ context: "verb, thread action" })`Un-settle`,
-          swipeHint: gt`Opens the thread. Swipe left to un-settle.`,
-          swipeSnoozeHint: gt`Opens the thread. Swipe left for un-settle and snooze actions.`,
+          label: gt({ context: "verb, thread action" })`Reopen`,
+          swipeHint: gt`Opens the thread. Swipe left to reopen.`,
+          swipeSnoozeHint: gt`Opens the thread. Swipe left for reopen and snooze actions.`,
           onPress: handleUnsettle,
         }
       : {
-          accessibilityLabel: gt`Settle ${{ title: thread.title }}`,
+          accessibilityLabel: gt`Mark ${{ title: thread.title }} done`,
           icon: "checkmark" as const,
-          label: gt({ context: "verb, thread action" })`Settle`,
-          swipeHint: gt`Opens the thread. Swipe left to settle.`,
-          swipeSnoozeHint: gt`Opens the thread. Swipe left for settle and snooze actions.`,
+          label: gt({ context: "verb, thread action" })`Mark done`,
+          swipeHint: gt`Opens the thread. Swipe left to mark done.`,
+          swipeSnoozeHint: gt`Opens the thread. Swipe left for mark done and snooze actions.`,
           onPress: handleSettle,
         };
   }, [
@@ -1839,33 +1852,53 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
         props.compact === "indented" ? "pl-10" : "pl-3",
       )}
     >
-      <Text
-        className={cn(
-          "min-w-0 flex-1",
-          phoneDrawer ? "text-lg" : "text-sm",
-          selected
-            ? selectedThreadRowColors.foregroundClassName
-            : recede
-              ? rowAppearance.mutedForegroundClassName
-              : rowAppearance.foregroundClassName,
-          isRegeneratingTitle && "opacity-55",
-        )}
-        numberOfLines={1}
-      >
-        {thread.title}
-        {props.compactContext ? (
-          <Text
-            className={cn(
-              phoneDrawer && "text-sm",
-              selected
-                ? selectedThreadRowColors.mutedForegroundClassName
-                : rowAppearance.tertiaryForegroundClassName,
-            )}
-          >
-            {`  ${props.compactContext}`}
-          </Text>
+      <View className="min-w-0 flex-1">
+        <Text
+          className={cn(
+            phoneDrawer ? "text-lg" : "text-sm",
+            selected
+              ? selectedThreadRowColors.foregroundClassName
+              : recede
+                ? rowAppearance.mutedForegroundClassName
+                : rowAppearance.foregroundClassName,
+            isRegeneratingTitle && "opacity-55",
+          )}
+          numberOfLines={1}
+        >
+          {thread.title}
+        </Text>
+        {props.compact === "flush" && (props.environmentLabel || props.compactContext) ? (
+          <View className="mt-0.5 flex-row items-center gap-2">
+            {props.environmentLabel ? (
+              <View
+                className={cn(
+                  "min-w-0 shrink flex-row items-center gap-1",
+                  props.compactContext && "max-w-[45%]",
+                )}
+              >
+                {props.environmentMachine ? (
+                  <EnvironmentMachineSymbol
+                    kind={props.environmentMachine}
+                    size={13}
+                    tintColorClassName={rowItemContent.tone.icon}
+                  />
+                ) : null}
+                <Text className={cn("shrink text-sm", rowItemContent.tone.text)} numberOfLines={1}>
+                  {props.environmentLabel}
+                </Text>
+              </View>
+            ) : null}
+            {props.compactContext ? (
+              <View className="min-w-0 flex-1 flex-row items-center gap-1">
+                <SymbolView name="folder" size={13} tintColorClassName={rowItemContent.tone.icon} />
+                <Text className={cn("shrink text-sm", rowItemContent.tone.text)} numberOfLines={1}>
+                  {props.compactContext}
+                </Text>
+              </View>
+            ) : null}
+          </View>
         ) : null}
-      </Text>
+      </View>
       {props.hasQueuedMessages ? <QueuedMessageIcon selected={selected} /> : null}
       {showsWoke || statusLabel ? (
         <View className="flex-row items-center gap-1">

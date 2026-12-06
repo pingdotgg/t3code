@@ -38,10 +38,10 @@ describe("PR agent tasks", () => {
     expect(actions.map((action) => action.title)).toEqual([
       "Start a new thread",
       "Existing work",
-      "Settled threads",
+      "Completed threads",
     ]);
     expect(actions[2]?.subactions).toMatchObject([
-      { id: `ask:${settled.id}`, subtitle: "Settled thread" },
+      { id: `ask:${settled.id}`, subtitle: "Completed thread" },
     ]);
     expect(pullRequestAgentThreadActions([thread], "ask", false)).toMatchObject([
       { id: `ask:${thread.id}`, subtitle: "Continue thread" },

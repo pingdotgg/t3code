@@ -120,7 +120,7 @@ export function ThreadUndoNotice(props: {
         <Toast
           message={
             notice.action === "Settled"
-              ? gt`Settled thread`
+              ? gt`Marked thread done`
               : notice.action === "Snoozed"
                 ? gt`Snoozed thread`
                 : gt`Unpinned thread`
