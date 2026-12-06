@@ -12,6 +12,7 @@ import {
   type UsageLimitSourceSnapshots,
   type UsageLimitsReport,
 } from "@t3tools/contracts";
+import { orchestrationV2WorktreePending } from "@t3tools/shared/orchestrationV2ThreadError";
 import { collectProviderUsageLimits, instanceHubs } from "@t3tools/shared/usageLimits";
 
 export type TaskListPlan = Extract<OrchestrationV2PlanArtifact, { readonly kind: "todo_list" }>;
@@ -226,10 +227,8 @@ export function isAwaitingRequestedWorktree(input: {
   if (input.worktreePath !== null) return false;
   if (input.pendingCreationWorkspaceMode === "worktree") return true;
   if (input.pendingCreationWorkspaceMode === "local") return false;
-  return (
-    input.projection?.runs.findLast((run) => run.workspacePreparation !== undefined)
-      ?.workspacePreparation?.type === "worktree"
-  );
+  if (input.projection === null) return true;
+  return orchestrationV2WorktreePending(input.worktreePath, input.projection.runs);
 }
 
 export function hostResourcePercent(fraction: number): number {
