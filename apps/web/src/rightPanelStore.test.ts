@@ -325,6 +325,64 @@ describe("rightPanelStore", () => {
     });
   });
 
+  it("opens a context-agent agent once, named by the latest click, and reopens it after a close", async () => {
+    const store = useRightPanelStore.getState();
+    const id = "context-agent:agent:card-s1";
+    const panel = () =>
+      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA);
+    store.openContextAgent(refA, { subagentId: "card-s1", title: "Write the parser" });
+    store.open(refA, "diff");
+    store.openContextAgent(refA, { subagentId: "card-s1", title: "Write the lexer" });
+    expect(panel()).toMatchObject({
+      activeSurfaceId: id,
+      surfaces: [
+        { id, kind: "context-agent", subagentId: "card-s1", title: "Write the lexer" },
+        { id: "diff", kind: "diff" },
+      ],
+    });
+    store.closeSurface(refA, id);
+    expect(panel().surfaces.map((surface) => surface.id)).toEqual(["diff"]);
+    await reopenClosedView(useClosedViewStore.getState().entries[0]!, {
+      workspaceAvailable: true,
+      openPreview: () => {
+        throw new Error("An agent's tab must not create a browser session");
+      },
+    });
+    expect(panel()).toMatchObject({ activeSurfaceId: id, surfaces: [{ id: "diff" }, { id }] });
+  });
+
+  it("keeps saved context-agent agents it can show and drops ones without an agent or title", () => {
+    const saved = {
+      id: "context-agent:agent:stale-id",
+      kind: "context-agent",
+      subagentId: "card-s1",
+      title: "Write the parser",
+    };
+    const migrated = migratePersistedRightPanelState({
+      byThreadKey: {
+        "env-1:thread-A": {
+          isOpen: true,
+          activeSurfaceId: "diff",
+          surfaces: [
+            saved,
+            { ...saved, subagentId: "" },
+            { ...saved, subagentId: "card-s2", title: undefined },
+            { id: "diff", kind: "diff" },
+          ],
+        },
+      },
+    });
+    expect(selectThreadRightPanelState(migrated.byThreadKey, refA).surfaces).toEqual([
+      {
+        id: "context-agent:agent:card-s1",
+        kind: "context-agent",
+        subagentId: "card-s1",
+        title: "Write the parser",
+      },
+      { id: "diff", kind: "diff" },
+    ]);
+  });
+
   it("opens a side chat or subagent once per thread, and never the panel's own thread", () => {
     const store = useRightPanelStore.getState();
     const child = ThreadId.make("child");
