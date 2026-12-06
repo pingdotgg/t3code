@@ -546,13 +546,7 @@ export interface ChatComposerProps {
   onAdvanceActivePendingUserInput: () => void;
   onDismissActivePendingUserInput: (requestId: RuntimeRequestId) => void;
   onPreviousActivePendingUserInputQuestion: () => void;
-  onChangeActivePendingUserInputCustomAnswer: (
-    questionId: string,
-    value: string,
-    nextCursor: number,
-    expandedCursor: number,
-    cursorAdjacentToMention: boolean,
-  ) => void;
+  onChangeActivePendingUserInputCustomAnswer: (questionId: string, value: string) => boolean;
 
   onProviderModelSelect: (
     instanceId: ProviderInstanceId,
@@ -1818,6 +1812,18 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
 
   const retainedContextPayloads = useRetainedContextPayloads(composerDraftTargetKey);
 
+  const onBeforePromptChange = (nextPrompt: string): boolean => {
+    if (activePendingProgress?.activeQuestion && pendingUserInputs.length > 0) {
+      if (activePendingProgress.activeQuestion.allowCustomAnswer === false) return false;
+      return onChangeActivePendingUserInputCustomAnswer(
+        activePendingProgress.activeQuestion.id,
+        nextPrompt,
+      );
+    }
+    return true;
+  };
+  const onBeforePromptChangeStable = useStableCallback(onBeforePromptChange);
+
   const onPromptChange = (
     nextPrompt: string,
     nextCursor: number,
@@ -1836,13 +1842,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       if (activePendingProgress.activeQuestion.allowCustomAnswer === false) return;
       setComposerCursor(nextCursor);
       updateTrigger(trigger);
-      onChangeActivePendingUserInputCustomAnswer(
-        activePendingProgress.activeQuestion.id,
-        nextPrompt,
-        nextCursor,
-        expandedCursor,
-        cursorAdjacentToMention,
-      );
       return;
     }
     onTypingGuardDraftChange();
@@ -2025,17 +2024,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         insertedSpaces: options.citationComment.insertedSpaces,
       });
     }
-    promptRef.current = next.text;
     const activePendingQuestion = activePendingProgress?.activeQuestion;
     if (activePendingQuestion && activePendingUserInput) {
-      onChangeActivePendingUserInputCustomAnswer(
-        activePendingQuestion.id,
-        next.text,
-        nextCursor,
-        nextExpandedCursor,
-        isLiteralPendingAnswer,
-      );
+      if (!onChangeActivePendingUserInputCustomAnswer(activePendingQuestion.id, next.text)) {
+        return false;
+      }
     } else {
+      promptRef.current = next.text;
       setPrompt(next.text);
       onTypingGuardDraftChange();
     }
@@ -4282,6 +4277,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     importContextFragment={importContextFragmentStable}
                     skills={selectedProviderSkills}
                     className={cn(showMobilePendingAnswerActions && "max-sm:pb-12")}
+                    onBeforeChange={onBeforePromptChangeStable}
                     onChange={onPromptChangeStable}
                     onCommandKeyDown={onComposerCommandKeyStable}
                     onPageScrollKeyDown={onPageScrollKeyDown}

@@ -9,7 +9,7 @@ import {
 } from "@t3tools/contracts";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { makeThreadRequestsResolvedAnnouncer } from "@t3tools/client-runtime/state/thread-requests";
-import { useLayoutEffect, useRef, type ComponentProps } from "react";
+import { useLayoutEffect, useRef, useState, type ComponentProps } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
@@ -23,8 +23,14 @@ import { threadContextRecord } from "@t3tools/shared/composerContextReferences";
 import {
   COMPOSER_DRAFT_STORAGE_KEY,
   DraftId,
+  hydrateImagesFromPersisted,
   useComposerDraftStore,
 } from "../../composerDraftStore";
+import { isMacPlatform } from "../../lib/utils";
+import {
+  ComposerPromptEditorTiptap,
+  type ComposerPromptEditorHandle,
+} from "../ComposerPromptEditorTiptap";
 import { threadContextReference } from "../../lib/composerContextRecords";
 import { formatInlineContextReference } from "../../lib/composerContextReferences";
 import {
@@ -778,4 +784,223 @@ it("enforces the request-wide attachment limit across questions and preparing im
   ]);
   expect(store.getComposerDraft(threadDraft)).toBeNull();
   removePreparingComposerImages(questionA, new Set([preparingImage.id]));
+});
+
+function PendingRequestsEditorProbe({ environmentId, projection, draftTarget }: ProbeProps) {
+  const promptRef = useRef("");
+  const composerEditorRef = useRef<ComposerPromptEditorHandle | null>(null);
+  const [composerCursor, setComposerCursor] = useState(0);
+  const composerRef = useRef({
+    resetCursorState: (options?: { cursor?: number }) => setComposerCursor(options?.cursor ?? 0),
+  });
+  const requests = usePendingThreadRequests({
+    environmentId,
+    activeThreadId: projection.thread.id,
+    serverProjection: projection,
+    supportsQuestionAttachments: true,
+    composerDraftTarget: draftTarget ?? { environmentId, threadId: projection.thread.id },
+    setComposerDraftPrompt: (target, prompt) =>
+      useComposerDraftStore.getState().setPrompt(target, prompt),
+    promptRef,
+    composerRef,
+    setThreadError: () => {},
+  });
+  const draft = usePendingUserInputDraft({
+    environmentId,
+    activeThreadId: projection.thread.id,
+    activePendingUserInput: requests.activePendingUserInput,
+    supportsQuestionAttachments: true,
+  });
+  const activeQuestion = draft.activePendingProgress?.activeQuestion ?? null;
+  const customAnswer = draft.activePendingProgress?.customAnswer ?? "";
+  const selectedOption =
+    draft.activePendingDraftAnswers[activeQuestion?.id ?? ""]?.selectedOptionValues?.[0] ?? "";
+
+  return (
+    <>
+      <output data-testid="selected-option">{selectedOption}</output>
+      <output data-testid="stored-answer">{customAnswer}</output>
+      <button
+        type="button"
+        onClick={() => {
+          if (activeQuestion) {
+            requests.onSelectActivePendingUserInputOption(activeQuestion.id, "Incremental");
+          }
+        }}
+      >
+        Choose Incremental
+      </button>
+      <button type="button" onClick={() => composerEditorRef.current?.focusAt(0)}>
+        Caret Start
+      </button>
+      <ComposerPromptEditorTiptap
+        draftKey={scopedThreadKey({ environmentId, threadId: projection.thread.id })}
+        answeringQuestion={draft.activePendingProgress !== null}
+        editorRef={composerEditorRef}
+        value={customAnswer}
+        cursor={composerCursor}
+        contextRecords={new Map()}
+        skills={[]}
+        disabled={false}
+        placeholder=""
+        onBeforeChange={(nextPrompt) => {
+          if (activeQuestion && requests.pendingUserInputs.length > 0) {
+            if (activeQuestion.allowCustomAnswer === false) return false;
+            return requests.onChangeActivePendingUserInputCustomAnswer(
+              activeQuestion.id,
+              nextPrompt,
+            );
+          }
+          return true;
+        }}
+        onChange={(_nextPrompt, nextCursor) => {
+          setComposerCursor(nextCursor);
+        }}
+        onPaste={() => {}}
+      />
+    </>
+  );
+}
+
+it("rejects Tiptap undo cleanly under quota failure with caret at start and restores text and photo on retry", async () => {
+  const environmentId = EnvironmentId.make("tiptap-undo-reject-env");
+  const projection = questionProjection(threadRef.threadId, ["tiptap-undo"]);
+  const threadDraft = { environmentId, threadId: projection.thread.id };
+  const questionDraft = questionAttachmentDraftId(
+    environmentId,
+    projection.thread.id,
+    "tiptap-undo",
+    "question-0",
+  );
+  const answer = "Keep this custom answer";
+  const savedPhoto = {
+    id: "tiptap-undo-photo",
+    name: "photo.png",
+    mimeType: "image/png",
+    sizeBytes: 8,
+    dataUrl: "data:image/png;base64,BwcHBwcHBwc=",
+  };
+  await using screen = await render(
+    <PendingRequestsEditorProbe environmentId={environmentId} projection={projection} />,
+  );
+  using toastAdd = vi.spyOn(toastManager, "add");
+  const originalSetItem = Storage.prototype.setItem;
+  let rejectQuestionKey = false;
+  using _setItem = vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (
+    this: Storage,
+    key: string,
+    value: string,
+  ) {
+    if (rejectQuestionKey && key === COMPOSER_DRAFT_STORAGE_KEY && value.includes(questionDraft)) {
+      throw new DOMException("Quota exceeded", "QuotaExceededError");
+    }
+    return originalSetItem.call(this, key, value);
+  });
+
+  const store = useComposerDraftStore.getState();
+  const textbox = screen.getByRole("textbox");
+  await userEvent.click(textbox);
+  await userEvent.type(textbox, answer);
+  await expect.element(textbox).toHaveTextContent(answer);
+  await expect.element(screen.getByTestId("stored-answer")).toHaveTextContent(answer);
+
+  const [photo] = hydrateImagesFromPersisted([savedPhoto]);
+  store.addImages(questionDraft, [photo!]);
+  await store.syncPersistedAttachments(questionDraft, [savedPhoto]);
+
+  // Put caret at start before selecting an option so cursor stays 0 across option selection and undo.
+  await userEvent.click(screen.getByRole("button", { name: "Caret Start" }));
+  await userEvent.click(screen.getByRole("button", { name: "Choose Incremental" }));
+
+  await expect.element(screen.getByTestId("selected-option")).toHaveTextContent("Incremental");
+  await expect.element(screen.getByTestId("stored-answer")).toBeEmptyDOMElement();
+  expect(textbox.element().textContent).toBe("");
+  expect(store.getComposerDraft(threadDraft)?.prompt).toBe(answer);
+  expect(store.getComposerDraft(threadDraft)?.persistedAttachments).toEqual([savedPhoto]);
+  expect(store.getComposerDraft(questionDraft)).toBeNull();
+
+  // Press Undo under quota failure: editor must stay empty, option selected, and history step intact.
+  toastAdd.mockClear();
+  rejectQuestionKey = true;
+  const undoShortcut = isMacPlatform(navigator.platform)
+    ? "{Meta>}z{/Meta}"
+    : "{Control>}z{/Control}";
+  await userEvent.click(textbox);
+  await userEvent.keyboard(undoShortcut);
+
+  expect(toastAdd).toHaveBeenCalledWith(
+    expect.objectContaining({
+      type: "error",
+      title:
+        "Local storage is unavailable or full. Try again after freeing space or allowing storage.",
+    }),
+  );
+  expect(textbox.element().textContent).toBe("");
+  await expect.element(screen.getByTestId("selected-option")).toHaveTextContent("Incremental");
+  await expect.element(screen.getByTestId("stored-answer")).toBeEmptyDOMElement();
+  expect(store.getComposerDraft(threadDraft)?.prompt).toBe(answer);
+  expect(store.getComposerDraft(threadDraft)?.persistedAttachments).toEqual([savedPhoto]);
+  expect(store.getComposerDraft(questionDraft)).toBeNull();
+
+  // Free space and press Undo again: both custom answer text and saved photo must restore.
+  rejectQuestionKey = false;
+  await userEvent.keyboard(undoShortcut);
+
+  await expect.element(textbox).toHaveTextContent(answer);
+  await expect.element(screen.getByTestId("stored-answer")).toHaveTextContent(answer);
+  await expect.element(screen.getByTestId("selected-option")).toBeEmptyDOMElement();
+  expect(store.getComposerDraft(threadDraft)).toBeNull();
+  expect(store.getComposerDraft(questionDraft)?.images.map((image) => image.id)).toEqual([
+    savedPhoto.id,
+  ]);
+  expect(store.getComposerDraft(questionDraft)?.persistedAttachments).toEqual([savedPhoto]);
+});
+
+it("surfaces a conflict error toast instead of a storage quota toast when another tab edits a photo", async () => {
+  const environmentId = EnvironmentId.make("conflict-toast-env");
+  const projection = questionProjection(threadRef.threadId, ["conflict-toast"]);
+  const questionDraft = questionAttachmentDraftId(
+    environmentId,
+    projection.thread.id,
+    "conflict-toast",
+    "question-0",
+  );
+  const originalPhoto = {
+    id: "conflict-toast-photo",
+    name: "photo.png",
+    mimeType: "image/png",
+    sizeBytes: 4,
+    dataUrl: "data:image/png;base64,T0xEX1ZFUg==",
+  };
+  const editedPhoto = {
+    ...originalPhoto,
+    dataUrl: "data:image/png;base64,TkVXX1ZFUg==",
+  };
+  await using _screen = await render(
+    <PendingRequestsProbe environmentId={environmentId} projection={projection} />,
+  );
+  using toastAdd = vi.spyOn(toastManager, "add");
+  const store = useComposerDraftStore.getState();
+  const [hydrated] = hydrateImagesFromPersisted([originalPhoto]);
+  store.addImages(questionDraft, [hydrated!]);
+  await store.syncPersistedAttachments(questionDraft, [originalPhoto]);
+
+  // Simulate another tab editing the photo directly in durable storage.
+  const raw = JSON.parse(localStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY) ?? "{}");
+  raw.state.draftsByThreadKey[questionDraft].attachments = [editedPhoto];
+  localStorage.setItem(COMPOSER_DRAFT_STORAGE_KEY, JSON.stringify(raw));
+
+  toastAdd.mockClear();
+  let taken = true;
+  await act(() => {
+    taken = requests.onSelectActivePendingUserInputOption("question-0", "Incremental");
+  });
+
+  expect(taken).toBe(false);
+  expect(toastAdd).toHaveBeenCalledWith(
+    expect.objectContaining({
+      type: "error",
+      title: "Attachments changed in another tab. Reload and try again.",
+    }),
+  );
 });

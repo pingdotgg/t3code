@@ -25,6 +25,7 @@ import { useRef, useState, type RefObject, type SetStateAction } from "react";
 import { useShallow } from "zustand/react/shallow";
 import {
   composerTargetKey,
+  countComposerAttachmentsIncludingStored,
   type ComposerThreadDraftState,
   type DraftId,
   useComposerDraftStore,
@@ -53,7 +54,6 @@ import {
 } from "../../pendingUserInput";
 import {
   changeQuestionAttachmentPreparation,
-  countQuestionAttachments,
   moveDraftAttachments,
   questionAttachmentDraftId,
   setQuestionAttachmentsAside,
@@ -250,6 +250,21 @@ function readPendingUserInputDraft(scope: PendingUserInputDraftScope) {
   );
 }
 
+function attachmentTransferFailureMessage(reason: "limit" | "storage" | "conflict"): string {
+  switch (reason) {
+    case "storage":
+      return m(
+        msg(
+          "Local storage is unavailable or full. Try again after freeing space or allowing storage.",
+        ),
+      );
+    case "conflict":
+      return m(msg("Attachments changed in another tab. Reload and try again."));
+    case "limit":
+      return m(msg("The attachment limit has been reached."));
+  }
+}
+
 function makePendingCustomAnswerSetter(input: {
   readonly activePendingUserInput: PendingUserInput | null;
   readonly activePendingRequestKey: string;
@@ -259,17 +274,17 @@ function makePendingCustomAnswerSetter(input: {
     update: SetStateAction<Record<string, Record<string, PendingUserInputDraftAnswer>>>,
   ) => void;
 }) {
-  return (questionId: string, value: string) => {
+  return (questionId: string, value: string): boolean => {
     const { activePendingUserInput, activePendingRequestKey } = input;
     if (!activePendingUserInput) {
-      return;
+      return false;
     }
     const question = activePendingUserInput.questions.find((entry) => entry.id === questionId);
     if (!question || question.allowCustomAnswer === false) {
-      return;
+      return false;
     }
     if (!input.withdrawRestoredAnswer(questionId, value)) {
-      return;
+      return false;
     }
     input.writePrompt(value);
     input.setPendingUserInputAnswersByRequestId((existing) => ({
@@ -284,6 +299,7 @@ function makePendingCustomAnswerSetter(input: {
       },
     }));
     // Resetting selection before rendering can re-enter Lexical with stale skill-token offsets.
+    return true;
   };
 }
 
@@ -295,7 +311,7 @@ export function usePendingThreadRequests(input: {
   readonly composerDraftTarget: ScopedThreadRef | DraftId;
   readonly setComposerDraftPrompt: (target: ScopedThreadRef | DraftId, prompt: string) => void;
   readonly promptRef: { current: string };
-  readonly composerRef: RefObject<ChatComposerHandle | null>;
+  readonly composerRef: RefObject<Pick<ChatComposerHandle, "resetCursorState"> | null>;
   readonly setThreadError: (threadId: ThreadId, error: string | null) => void;
 }) {
   const {
@@ -583,14 +599,7 @@ export function usePendingThreadRequests(input: {
     if (typeof attachmentIds === "string") {
       toastManager.add({
         type: "error",
-        title:
-          attachmentIds === "storage"
-            ? m(
-                msg(
-                  "Local storage is unavailable or full. Try again after freeing space or allowing storage.",
-                ),
-              )
-            : m(msg("The attachment limit has been reached.")),
+        title: attachmentTransferFailureMessage(attachmentIds),
         data: { threadRef: activeThreadId ? { environmentId, threadId: activeThreadId } : null },
       });
       return false;
@@ -724,37 +733,32 @@ export function usePendingThreadRequests(input: {
           movedPreparingImageThread(image) !== undefined,
       ).length;
       const requestQuestionKeys = pendingUserInputDraftKeys(draftScope).questionKeys;
-      const otherQuestionsCount = countQuestionAttachments(
-        requestQuestionKeys.filter((questionKey) => questionKey !== questionTarget),
-      );
-      const targetDraft = store.getComposerDraft(questionTarget);
-      const targetLiveCount = (targetDraft?.images.length ?? 0) + (targetDraft?.files.length ?? 0);
-      const targetPreparingCount = Math.max(
-        useQuestionAttachmentPreparation.getState().counts[questionTarget] ?? 0,
-        countPreparingComposerImages(questionTarget),
+      const preparationCounts = useQuestionAttachmentPreparation.getState().counts;
+      const requestPreparingCount = requestQuestionKeys.reduce(
+        (total, questionKey) =>
+          total +
+          Math.max(preparationCounts[questionKey] ?? 0, countPreparingComposerImages(questionKey)),
+        0,
       );
       if (
-        otherQuestionsCount + targetLiveCount + targetPreparingCount + returningPreparingCount >
+        countComposerAttachmentsIncludingStored(requestQuestionKeys) +
+          requestPreparingCount +
+          returningPreparingCount >
         PROVIDER_SEND_TURN_MAX_ATTACHMENTS
       ) {
         toastManager.add({
           type: "error",
-          title: m(msg("The attachment limit has been reached.")),
+          title: attachmentTransferFailureMessage("limit"),
           data: {
             threadRef: { environmentId, threadId: activeThreadId },
           },
         });
         return false;
       }
-      const maxDestinationAttachments = Math.max(
-        0,
-        PROVIDER_SEND_TURN_MAX_ATTACHMENTS -
-          otherQuestionsCount -
-          targetPreparingCount -
-          returningPreparingCount,
-      );
       const moved = moveDraftAttachments(sources, questionTarget, ids, {
-        maxDestinationAttachments,
+        maxDestinationAttachments: PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
+        capacityScopeTargets: requestQuestionKeys,
+        reservedAttachments: requestPreparingCount + returningPreparingCount,
         ...(nextPrompt !== currentPrompt || removedThreadContextIds.size > 0
           ? {
               promptByTarget: [
@@ -772,14 +776,7 @@ export function usePendingThreadRequests(input: {
       if (typeof moved === "string") {
         toastManager.add({
           type: "error",
-          title:
-            moved === "storage"
-              ? m(
-                  msg(
-                    "Local storage is unavailable or full. Try again after freeing space or allowing storage.",
-                  ),
-                )
-              : m(msg("The attachment limit has been reached.")),
+          title: attachmentTransferFailureMessage(moved),
           data: {
             threadRef: { environmentId, threadId: activeThreadId },
           },

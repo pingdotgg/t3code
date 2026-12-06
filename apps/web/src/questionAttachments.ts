@@ -19,6 +19,7 @@ import {
   type ComposerThreadDraftState,
   type ComposerThreadTarget,
   composerTargetKey,
+  countComposerAttachmentsIncludingStored,
   DraftId,
   questionAttachmentDraftPrefix,
   useComposerDraftStore,
@@ -136,10 +137,9 @@ export function clearQuestionAttachmentDraft(
 }
 
 /**
- * Moves files and images (only `ids`, when given) from one or more drafts to another and returns
- * the ids that arrived, `"limit"` if the destination lacks room, or `"storage"` if a saved image
- * cannot be persisted in the destination (leaving sources and preview URLs untouched). Duplicate
- * items are released on commit; thread chips stay behind for undo.
+ * Moves files and images (only `ids`, when given) between drafts; returns arrived ids or a failure
+ * reason (`"limit"`, `"conflict"`, or `"storage"`), leaving sources and preview URLs untouched on
+ * failure. Releases duplicates on commit and keeps thread chips behind for undo.
  */
 export function moveDraftAttachments(
   from: ComposerThreadTarget | ReadonlyArray<ComposerThreadTarget>,
@@ -147,13 +147,15 @@ export function moveDraftAttachments(
   ids?: ReadonlySet<string>,
   options?: {
     readonly maxDestinationAttachments?: number;
+    readonly capacityScopeTargets?: ReadonlyArray<ComposerThreadTarget>;
+    readonly reservedAttachments?: number;
     readonly promptByTarget?: ReadonlyArray<{
       readonly target: ComposerThreadTarget;
       readonly prompt: string;
       readonly removeThreadContextIds?: ReadonlySet<string>;
     }>;
   },
-): string[] | "limit" | "storage" {
+): string[] | "limit" | "storage" | "conflict" {
   const sources = Array.isArray(from) ? from : [from];
   const result = useComposerDraftStore.getState().transferAttachments({
     from: sources,
@@ -161,6 +163,12 @@ export function moveDraftAttachments(
     ...(ids !== undefined ? { ids } : {}),
     ...(options?.maxDestinationAttachments !== undefined
       ? { maxDestinationAttachments: options.maxDestinationAttachments }
+      : {}),
+    ...(options?.capacityScopeTargets !== undefined
+      ? { capacityScopeTargets: options.capacityScopeTargets }
+      : {}),
+    ...(options?.reservedAttachments !== undefined
+      ? { reservedAttachments: options.reservedAttachments }
       : {}),
     ...(options?.promptByTarget !== undefined ? { promptByTarget: options.promptByTarget } : {}),
   });
@@ -191,16 +199,27 @@ export function setQuestionAttachmentsAside(
   key: DraftId,
   target: ComposerThreadTarget,
   thread: ScopedThreadRef,
-): string[] | "limit" | "storage" {
+): string[] | "limit" | "storage" | "conflict" {
+  const movingPreparing = countPreparingComposerImages(key);
   const moving = countDraftAttachments(key);
   if (
     [target, thread].some(
-      (draft) => countDraftAttachments(draft) + moving > PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
+      (draft) =>
+        countDraftAttachments(draft) + moving > PROVIDER_SEND_TURN_MAX_ATTACHMENTS ||
+        (movingPreparing > 0 &&
+          countComposerAttachmentsIncludingStored([draft]) +
+            countPreparingComposerImages(composerTargetKey(draft)) +
+            moving >
+            PROVIDER_SEND_TURN_MAX_ATTACHMENTS),
     )
   ) {
     return "limit";
   }
-  const moved = moveDraftAttachments(key, target);
+  const targetPreparing = countPreparingComposerImages(composerTargetKey(target));
+  const reservedAttachments =
+    targetPreparing +
+    (composerTargetKey(target) === composerTargetKey(thread) ? movingPreparing : 0);
+  const moved = moveDraftAttachments(key, target, undefined, { reservedAttachments });
   if (typeof moved === "string") {
     return moved;
   }

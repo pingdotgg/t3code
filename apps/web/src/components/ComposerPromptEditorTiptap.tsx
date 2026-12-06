@@ -5,6 +5,7 @@ import { documentChipKindForFileName } from "~/pierre-icons";
 import { isProviderSkillUserInvocable } from "@t3tools/client-runtime/providerSkills";
 import { formatProviderSkillDisplayName } from "@t3tools/shared/inlineSkills";
 import {
+  type Editor,
   Extension,
   findChildren,
   InputRule,
@@ -208,6 +209,8 @@ export interface ComposerPromptEditorProps {
   containerClassName?: string;
   className?: string;
   placeholderClassName?: string;
+  /** Returning false rejects a document edit before ProseMirror commits it or advances history. */
+  onBeforeChange?: (nextValue: string, fromHistory: boolean) => boolean;
   onChange: (
     nextValue: string,
     nextCursor: number,
@@ -865,6 +868,9 @@ function chipSelectionDecorations({ doc, selection }: EditorState): DecorationSe
 type TiptapEditor = NonNullable<ReturnType<typeof useEditor>>;
 
 const SILENT_SELECTION_META = "composerSilentSelection";
+const SKIP_BEFORE_CHANGE_META = "composerSkipBeforeChange";
+
+const beforeChangeGuards = new WeakMap<Editor, (transaction: Transaction) => boolean>();
 
 const questionAnswerKey = (draftKey: string) => `${draftKey}\u0000answer`;
 
@@ -872,7 +878,9 @@ function replaceSkillChips(
   editor: TiptapEditor,
   replacements: ReturnType<typeof skillChipReplacements>,
 ): void {
-  const transaction = editor.state.tr.setMeta("addToHistory", false);
+  const transaction = editor.state.tr
+    .setMeta("addToHistory", false)
+    .setMeta(SKIP_BEFORE_CHANGE_META, true);
   for (const { from, to, node } of replacements) transaction.replaceWith(from, to, node);
   editor.view.dispatch(transaction);
 }
@@ -912,6 +920,18 @@ export function ComposerPromptEditorTiptap(props: ComposerPromptEditorProps) {
   );
 }
 
+/** Intercept rejected edits before ProseMirror updates state or advances undo history. */
+const ComposerBeforeChangeExtension = Extension.create({
+  name: "composer-before-change",
+  dispatchTransaction({ transaction, next }) {
+    const guard = beforeChangeGuards.get(this.editor);
+    if (guard && !guard(transaction)) {
+      return;
+    }
+    next(transaction);
+  },
+});
+
 /** Decide grouping in dispatch middleware before the history plugin applies the transaction. */
 const ComposerUndoGroupingExtension = Extension.create<
   Record<string, never>,
@@ -930,6 +950,7 @@ const ComposerUndoGroupingExtension = Extension.create<
 // Module scope keeps extension identity stable; Tiptap hooks read config through this.
 function createComposerExtensions(richText: boolean) {
   return [
+    ComposerBeforeChangeExtension,
     StarterKit.configure({
       blockquote: false,
       bulletList: false,
@@ -1066,6 +1087,7 @@ function ComposerPromptEditorTiptapInner(
     className,
     placeholderClassName,
     placeholderSuffix,
+    onBeforeChange,
     onChange,
     onVisibleSelectionChange,
     onCommandKeyDown,
@@ -1093,6 +1115,7 @@ function ComposerPromptEditorTiptapInner(
   // The editor config is built once, so its handlers reach the current callbacks through here.
   const lastKeydownCodeRef = useRef("");
   const readCallbacks = useStableCallback(() => ({
+    onBeforeChange,
     onChange,
     onVisibleSelectionChange,
     onCommandKeyDown,
@@ -1151,6 +1174,22 @@ function ComposerPromptEditorTiptapInner(
       citationDraftRef.current = { key: nodeKey, comment };
     },
     onSubmitAndSend: onCitationSubmitAndSend ?? (() => false),
+  };
+
+  const allowTransaction = (transaction: Transaction): boolean => {
+    if (
+      !transaction.docChanged ||
+      isApplyingControlledUpdateRef.current ||
+      transaction.getMeta("preventUpdate") ||
+      transaction.getMeta(SKIP_BEFORE_CHANGE_META)
+    ) {
+      return true;
+    }
+    const beforeChange = readCallbacks().onBeforeChange;
+    if (!beforeChange) return true;
+    const nextValue = serializeEditorDoc(transaction.doc).value;
+    if (nextValue === snapshotRef.current.value) return true;
+    return beforeChange(nextValue, isHistoryTransaction(transaction));
   };
 
   const handleEditorChange = (updated: TiptapEditor, transaction: Transaction) => {
@@ -1365,6 +1404,9 @@ function ComposerPromptEditorTiptapInner(
   const editor = useEditor(
     {
       extensions: richText ? RICH_TEXT_EXTENSIONS : PLAIN_TEXT_EXTENSIONS,
+      onBeforeCreate: ({ editor: created }) => {
+        beforeChangeGuards.set(created, allowTransaction);
+      },
       content: buildDocJson(value, (name) => composerSkillMeta(skills, name), {
         styling: richText,
         literalText,
