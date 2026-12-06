@@ -2,7 +2,7 @@ import type { ThreadListStatus } from "@t3tools/client-runtime/state/thread-stat
 
 /** The card dims while its thread is busy; the title's weight follows the shared recede rule. */
 export function shouldFadeThreadRow(input: {
-  readonly status: ThreadListStatus;
+  readonly status: ThreadListStatus | "stuck";
   readonly selected: boolean;
 }): boolean {
   return (

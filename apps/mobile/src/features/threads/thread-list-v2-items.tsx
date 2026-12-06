@@ -35,6 +35,15 @@ import { toServerClock } from "@t3tools/client-runtime/clock";
 import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
 import { canSnooze, type SnoozePreset } from "@t3tools/client-runtime/state/thread-settled";
 import { shouldRecedeThreadListRow } from "@t3tools/client-runtime/state/thread-status";
+import {
+  countFinishedPipelineSegments,
+  isPipelineAttentionStatus,
+  mergePipelineParentStatus,
+  pipelineAttentionNoun,
+  pipelineStepLabelWithoutAttempt,
+  type PipelineProgressStatus,
+  type PipelineStepStatus,
+} from "@t3tools/client-runtime/state/pipeline-nesting";
 import { threadChipCopyTarget } from "@t3tools/client-runtime/thread-reference";
 import type { MenuAction } from "@react-native-menu/menu";
 import { StackActions, useNavigation } from "@react-navigation/native";
@@ -107,6 +116,7 @@ import {
   resolveThreadListV2SwipeActions,
   layoutThreadListV2RowMenuActions,
   threadListV2RowAccessibilityLabel,
+  type ThreadListV2PipelineSegment,
   type ThreadListV2Status,
 } from "./threadListV2";
 import { QueuedMessageIcon } from "./queued-message-icon";
@@ -187,6 +197,12 @@ const STATUS_LABEL_BY_STATUS: Partial<Record<ThreadListV2Status, StatusLabel>> =
     icon: "circle.dashed.inset.filled",
     className: "text-foreground-muted",
     iconTintClassName: "accent-foreground-muted",
+  },
+  stuck: {
+    label: msg({ context: "thread status" })`Possibly stuck`,
+    icon: "exclamationmark.circle",
+    className: "text-warning-foreground",
+    iconTintClassName: "accent-warning-foreground",
   },
   failed: {
     label: msg({ context: "thread status" })`Failed`,
@@ -330,6 +346,93 @@ export function ThreadRowStatus(props: {
   );
 }
 
+// A quiet rail under the parent's icon with a tick into each step; the last one closes it.
+function PipelineStepConnector(props: {
+  readonly left: number;
+  readonly last: boolean;
+  readonly className: string;
+}) {
+  return (
+    <>
+      <View
+        pointerEvents="none"
+        className={cn("absolute top-0 w-px", props.className)}
+        style={{ left: props.left, ...(props.last ? { height: "50%" } : { bottom: 0 }) }}
+      />
+      <View
+        pointerEvents="none"
+        className={cn("absolute top-1/2 h-px w-2.5", props.className)}
+        style={{ left: props.left }}
+      />
+    </>
+  );
+}
+
+const PIPELINE_SEGMENT_CLASS_NAME: Record<PipelineProgressStatus, string> = {
+  completed: "bg-adaptive-emerald-600-400",
+  running: "bg-adaptive-sky-600-400",
+  attention: "bg-adaptive-indigo-600-300",
+  failed: "bg-adaptive-rose-600-400",
+  stopped: "bg-foreground-muted",
+  skipped: "bg-foreground-muted/35",
+  pending: "bg-foreground-muted/15",
+};
+
+/** A pipeline parent's progress: one segment per step and a done count. Tapping it shows or hides the steps. */
+function PipelineProgressLine(props: {
+  readonly segments: ReadonlyArray<ThreadListV2PipelineSegment>;
+  /** Unset while no step has a row to show. */
+  readonly expanded: boolean | undefined;
+  readonly onToggle: () => void;
+  readonly iconTintClassName: string;
+  readonly countClassName: string;
+}) {
+  const gt = useGT();
+  const content = (
+    <>
+      {props.expanded === undefined ? null : (
+        <SymbolView
+          name="chevron.right"
+          size={10}
+          tintColorClassName={props.iconTintClassName}
+          type="monochrome"
+          weight="semibold"
+          style={{ transform: [{ rotate: props.expanded ? "90deg" : "0deg" }] }}
+        />
+      )}
+      <View className="min-w-0 flex-1 flex-row gap-0.5">
+        {props.segments.map((segment) => (
+          <View
+            key={segment.stepId}
+            className={cn("h-1 flex-1 rounded-full", PIPELINE_SEGMENT_CLASS_NAME[segment.status])}
+          />
+        ))}
+      </View>
+      <Text className={cn("text-2xs tabular-nums", props.countClassName)}>
+        {countFinishedPipelineSegments(props.segments)}/{props.segments.length}
+      </Text>
+    </>
+  );
+  if (props.expanded === undefined) {
+    return <View className="flex-row items-center gap-1.5">{content}</View>;
+  }
+  return (
+    <Pressable
+      // Padding cancelled by negative margin grows the touch target without moving the bar.
+      className="-my-1.5 flex-row items-center gap-1.5 py-1.5"
+      accessibilityRole="button"
+      accessibilityLabel={props.expanded ? gt`Hide pipeline steps` : gt`Show pipeline steps`}
+      accessibilityState={{ expanded: props.expanded }}
+      onPress={props.onToggle}
+      // Handle long-press so opening the iOS row menu cannot also toggle the steps on release.
+      onLongPress={() => undefined}
+      style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
+    >
+      {content}
+    </Pressable>
+  );
+}
+
 /** A menu action as a table holds it: its `title` is a `msg()` message until the menu opens. */
 type UnresolvedMenuAction = Omit<MenuAction, "title"> & { readonly title: string | Msg };
 
@@ -434,6 +537,19 @@ const SHELF_COPY = {
     collapse: msg("Collapses the working threads."),
     expand: msg("Expands the working threads."),
   },
+  stuck: {
+    label: msg({ context: "thread list section" })`Possibly stuck`,
+    count: ({ count }: { count: number }) =>
+      msg`${plural(
+        { count },
+        {
+          one: part`${{ count }} possibly stuck thread`,
+          other: part`${{ count }} possibly stuck threads`,
+        },
+      )}`,
+    collapse: msg("Collapses the possibly stuck threads."),
+    expand: msg("Expands the possibly stuck threads."),
+  },
   snoozed: {
     label: msg({ context: "thread list section" })`Snoozed`,
     count: ({ count }: { count: number }) =>
@@ -507,6 +623,12 @@ export const ThreadListV2WorkingShelfHeader = memo(function ThreadListV2WorkingS
   props: ThreadListV2ShelfHeaderProps,
 ) {
   return <ThreadListV2ShelfHeader {...props} kind="working" />;
+});
+
+export const ThreadListV2StuckShelfHeader = memo(function ThreadListV2StuckShelfHeader(
+  props: ThreadListV2ShelfHeaderProps,
+) {
+  return <ThreadListV2ShelfHeader {...props} kind="stuck" />;
 });
 
 export const ThreadListV2SnoozedShelfHeader = memo(function ThreadListV2SnoozedShelfHeader(
@@ -1070,10 +1192,31 @@ export const ThreadListV2PendingRow = memo(function ThreadListV2PendingRow(props
   );
 });
 
-export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
+const ThreadListV2ThreadRow = memo(function ThreadListV2ThreadRow(props: {
   readonly outline?: ThreadGroupRow | undefined;
   readonly thread: EnvironmentThreadShell;
   readonly variant: ThreadListV2Variant;
+  /** A pipeline step under its parent: indented, shows its own status, offers no settle, snooze or pin. */
+  readonly nested?: boolean;
+  readonly isLastStep?: boolean;
+  /** On a pipeline's parent: what its steps need; replaces a quiet status of its own. */
+  readonly stepStatus?: PipelineStepStatus | null;
+  /** On a pipeline step: its label under the parent; the thread title when unset. */
+  readonly stepLabel?: string;
+  /** On a step of a live run that will redo it: no unseen "Done". */
+  readonly suppressUnseenDone?: boolean;
+  /** Background work outlived the user's threshold since the last turn ended. */
+  readonly possiblyStuck?: boolean;
+  /** On an earlier attempt of a step: its number; the row is dimmed. */
+  readonly earlierAttempt?: number;
+  /** On a pipeline's parent: the step its attention badge opens; null opens the parent. */
+  readonly attentionTarget?: EnvironmentThreadShell | null;
+  readonly attentionLabel?: string;
+  /** On a pipeline's parent: its progress bar. */
+  readonly pipelineProgress?: ReadonlyArray<ThreadListV2PipelineSegment>;
+  /** On a pipeline's parent with step rows: whether they all show. */
+  readonly pipelineExpanded?: boolean;
+  readonly onTogglePipelineSteps?: (threadKey: string) => void;
   readonly hasQueuedMessages?: boolean;
   readonly snoozed?: boolean;
   readonly pinned?: boolean;
@@ -1166,12 +1309,18 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     onMoveThread,
     onStartMultiSelect,
     onToggleMultiSelect,
+    onTogglePipelineSteps,
   } = props;
   const snoozedRow = props.snoozed === true;
   const pinnedRow = props.pinned === true;
   const selectionMode = props.selectionMode === true;
   const multiSelected = selectionMode && props.multiSelected === true;
   const inFolder = variant === "folder";
+  // Steps follow their parent's shelf, so they offer none of the shelf actions.
+  const nested = props.nested === true;
+  const settlementSupported = props.settlementSupported && !nested;
+  const snoozeSupported = props.snoozeSupported && !nested;
+  const pinningSupported = props.pinningSupported && !nested;
   const dormant = useSwipeRowDormant(props.activationKey);
 
   const selectThread = () => onSelectThread(thread);
@@ -1209,8 +1358,12 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   const rowAppearance = getThreadListV2RowAppearance(theme, sidebarPane, selected);
 
   const rawStatus = resolveThreadListV2Status(thread);
-  const status = resolveThreadListV2RowStatus(thread);
-  const isUnread = status === "ready" && threadHasUnseenCompletion(thread);
+  const status = mergePipelineParentStatus(
+    resolveThreadListV2RowStatus(thread, props.possiblyStuck === true),
+    props.stepStatus ?? null,
+  );
+  const isUnread =
+    status === "ready" && props.suppressUnseenDone !== true && threadHasUnseenCompletion(thread);
   const showsWoke = status === "ready" && props.wokeAt !== null;
   const liveSyncing = useAtomValue(staleThreadRowEnvironmentIdsAtom, (ids) =>
     ids.has(thread.environmentId),
@@ -1225,13 +1378,16 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     ...statusEntry,
     label: statusEntry.label === null ? null : m(statusEntry.label),
   };
-  const recede = shouldRecedeThreadListRow({
-    status,
-    isUnread,
-    isWoke: showsWoke,
-    isActive: false,
-    isSelected: selected,
-  });
+  // A stuck row asks for a look, so it never recedes.
+  const recede =
+    status !== "stuck" &&
+    shouldRecedeThreadListRow({
+      status,
+      isUnread,
+      isWoke: showsWoke,
+      isActive: false,
+      isSelected: selected,
+    });
   const fadeCard = shouldFadeThreadRow({ status, selected });
   const livePendingSync = useAtomValue(
     threadEnvironment.pendingSyncAtom(thread.environmentId),
@@ -1260,28 +1416,6 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
             },
           )}`
         : null;
-  const baseAccessibilityLabel = threadListV2RowAccessibilityLabel(
-    {
-      title: thread.title,
-      variant,
-      woke: !pendingSync && showsWoke,
-      statusLabel: pendingSync ? undefined : (statusLabel?.label ?? undefined),
-      timeLabel,
-      snoozeWakeLabel: snoozedRow && !pendingSync ? snoozeWakeLabelText : undefined,
-      providerNameLabel,
-      hasQueuedMessages: props.hasQueuedMessages === true,
-      regeneratingTitle: isRegeneratingTitle,
-    },
-    m,
-  );
-  const threadAccessibilityLabel =
-    hostPressure === null
-      ? baseAccessibilityLabel
-      : `${baseAccessibilityLabel}, ${hostPressure.title}`;
-  // The group heading is drawn inside its first row, so that row announces it.
-  const rowAccessibilityLabel = props.outline?.heading
-    ? `${props.outline.heading}, ${threadAccessibilityLabel}`
-    : threadAccessibilityLabel;
 
   const visitThread = useAtomCommand(threadEnvironment.visit, { reportFailure: false });
   const markThreadUnread = useAtomCommand(threadEnvironment.markUnread, { reportFailure: false });
@@ -1296,9 +1430,46 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
       input: { threadId: thread.id, visitedAt: props.wokeAt },
     });
   }, [onToggleMultiSelect, props.preview, props.wokeAt, selectionMode, thread, visitThread]);
+  const pipelineProgress = props.pipelineProgress;
+  const pipelineExpanded = props.pipelineExpanded;
+  // A run's attention badge opens the step that needs the user, or the parent when it has no thread yet.
+  const attentionBadge =
+    !nested &&
+    props.attentionTarget !== undefined &&
+    props.stepStatus != null &&
+    props.stepStatus !== "working" &&
+    status === props.stepStatus;
+  const attentionTargetThread = props.attentionTarget ?? thread;
+  const attentionBadgeLabel =
+    props.attentionLabel === undefined || !isPipelineAttentionStatus(status)
+      ? `${thread.title} needs your attention`
+      : `${props.attentionLabel} needs your ${pipelineAttentionNoun(status)}`;
+  const earlierAttemptLabel =
+    nested && props.earlierAttempt !== undefined
+      ? pipelineStepLabelWithoutAttempt(props.stepLabel ?? thread.title)
+      : null;
+  const openAttention = useCallback(
+    () => onSelectThread(attentionTargetThread),
+    [onSelectThread, attentionTargetThread],
+  );
   // VoiceOver cannot focus buttons inside the accessible row.
+  const pipelineAccessibilityActions = useMemo(
+    () =>
+      pipelineExpanded === undefined
+        ? []
+        : [
+            {
+              name: "togglePipelineSteps",
+              label: pipelineExpanded ? gt`Hide pipeline steps` : gt`Show pipeline steps`,
+            },
+          ],
+    [gt, pipelineExpanded],
+  );
   const rowAccessibilityActions = useMemo(
     () => [
+      ...(attentionBadge && props.attentionLabel !== undefined
+        ? [{ name: "openAttention", label: gt`Open ${{ name: props.attentionLabel }}` }]
+        : []),
       ...(prBadgeLabel && !props.preview
         ? [{ name: "openPullRequests", label: prBadgeLabel }]
         : []),
@@ -1309,9 +1480,66 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
         ? [{ name: "dismissWoke", label: gt`Dismiss Woke notification` }]
         : []),
       ...(hostPressure ? [{ name: "hostPressure", label: hostPressure.title }] : []),
+      ...pipelineAccessibilityActions,
     ],
-    [gt, hostPressure, issueBadgeLabel, pendingSync, prBadgeLabel, props.preview, showsWoke],
+    [
+      attentionBadge,
+      gt,
+      hostPressure,
+      issueBadgeLabel,
+      pendingSync,
+      pipelineAccessibilityActions,
+      prBadgeLabel,
+      props.attentionLabel,
+      props.preview,
+      showsWoke,
+    ],
   );
+  const threadAccessibilityLabel = [
+    threadListV2RowAccessibilityLabel(
+      {
+        title:
+          earlierAttemptLabel === null
+            ? thread.title
+            : gt`${{ label: earlierAttemptLabel }}, attempt ${{ attempt: props.earlierAttempt }}`,
+        variant,
+        woke: !pendingSync && showsWoke,
+        // Working and waiting rows show only an icon and a duration, so name them for speech.
+        statusLabel:
+          pendingSync || !statusLabel
+            ? undefined
+            : (statusLabel.label ??
+              (status === "waiting"
+                ? gt({ context: "thread status" })`Waiting`
+                : gt({ context: "thread status" })`Working`)),
+        timeLabel,
+        snoozeWakeLabel: snoozedRow && !pendingSync ? snoozeWakeLabelText : undefined,
+        providerNameLabel,
+        hasQueuedMessages: props.hasQueuedMessages === true,
+        regeneratingTitle: isRegeneratingTitle,
+      },
+      m,
+    ),
+    attentionBadge
+      ? props.attentionLabel === undefined
+        ? "needs your attention"
+        : attentionBadgeLabel
+      : null,
+    pipelineProgress
+      ? `${countFinishedPipelineSegments(pipelineProgress)} of ${pipelineProgress.length} steps done`
+      : null,
+    hostPressure === null ? null : hostPressure.title,
+  ]
+    .filter((part) => part !== null)
+    .join(", ");
+  // The group heading is drawn inside its first row, so that row announces it.
+  const rowAccessibilityLabel = props.outline?.heading
+    ? `${props.outline.heading}, ${threadAccessibilityLabel}`
+    : threadAccessibilityLabel;
+  const rowAccessibilityState = {
+    selected,
+    ...(pipelineExpanded === undefined ? {} : { expanded: pipelineExpanded }),
+  };
 
   const handleDelete = useCallback(() => onDeleteThread(thread), [onDeleteThread, thread]);
   const handleRename = useCallback(() => onRenameThread(thread), [onRenameThread, thread]);
@@ -1352,6 +1580,27 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     setBoundIdentity(rowIdentity);
     setCustomSnoozeOpen(false);
   }
+  const togglePipelineSteps = useCallback(
+    () => onTogglePipelineSteps?.(rowIdentity),
+    [onTogglePipelineSteps, rowIdentity],
+  );
+  const pipelineProgressLine = pipelineProgress ? (
+    <PipelineProgressLine
+      segments={pipelineProgress}
+      expanded={pipelineExpanded}
+      onToggle={togglePipelineSteps}
+      iconTintClassName={
+        selected
+          ? selectedThreadRowColors.mutedIconTintClassName
+          : rowAppearance.tertiaryIconTintClassName
+      }
+      countClassName={
+        selected
+          ? selectedThreadRowColors.mutedForegroundClassName
+          : rowAppearance.tertiaryForegroundClassName
+      }
+    />
+  ) : null;
   const handleSnooze = useCallback(
     (snoozedUntil: string) => onSnoozeThread(thread, snoozedUntil),
     [onSnoozeThread, thread],
@@ -1372,7 +1621,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   // The gate's only time-dependent edge is the queued-turn grace window, so its
   // expiry is known without a clock: evaluate at the message's own timestamp.
   // A gate held by runtime status has no expiry, and no clock tick opens it.
-  const snoozeGateExpiryMs = props.snoozeSupported
+  const snoozeGateExpiryMs = snoozeSupported
     ? resolveThreadListV2SnoozeGateExpiryMs(thread, { now: thread.latestUserMessageAt ?? "" })
     : null;
   // The window is inclusive, so wake just past it.
@@ -1380,8 +1629,8 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   const snoozeGateNow = new Date(snoozeGateNowMs).toISOString();
   const swipeActions = resolveThreadListV2SwipeActions({
     variant,
-    settlementSupported: props.settlementSupported,
-    snoozeSupported: props.snoozeSupported,
+    settlementSupported,
+    snoozeSupported,
     snoozable: canSnooze(thread, { now: snoozeGateNow }),
     snoozed: snoozedRow,
   });
@@ -1409,7 +1658,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   );
   const reorderMenuItems = useMemo<MenuAction[]>(
     () =>
-      props.reorderSupported === true
+      props.reorderSupported === true && !nested
         ? [
             { id: "arrange", title: gt`Arrange threads…`, image: "line.3.horizontal" },
             {
@@ -1425,14 +1674,14 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
               attributes: { disabled: props.canMoveDown !== true },
             } satisfies MenuAction,
           ]
-        : props.pinningSupported
+        : pinningSupported
           ? [{ id: "arrange", title: gt`Arrange threads…`, image: "line.3.horizontal" }]
           : [],
-    [gt, props.canMoveDown, props.canMoveUp, props.pinningSupported, props.reorderSupported],
+    [gt, nested, pinningSupported, props.canMoveDown, props.canMoveUp, props.reorderSupported],
   );
   const pinMenuItems = useMemo<MenuAction[]>(
     () =>
-      props.pinningSupported
+      pinningSupported
         ? [
             thread.pinnedAt != null
               ? {
@@ -1443,7 +1692,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
               : { id: "pin", title: gt({ context: "verb, thread action" })`Pin`, image: "pin" },
           ]
         : [],
-    [gt, props.pinningSupported, thread.pinnedAt],
+    [gt, pinningSupported, thread.pinnedAt],
   );
   const autoSettleMenuItems = useMemo<MenuAction[]>(
     () =>
@@ -1510,7 +1759,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     ],
   );
   const menuActions = useMemo<MenuAction[]>(() => {
-    const nested = Platform.OS === "ios";
+    const nestedMenus = Platform.OS === "ios";
     const localized = (action: UnresolvedMenuAction): MenuAction => ({
       ...action,
       title: m(action.title),
@@ -1564,7 +1813,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     if (snoozedRow) {
       return layoutThreadListV2RowMenuActions(
         {
-          nested,
+          nested: nestedMenus,
           direct: [...direct, localized(SNOOZED_MENU_ACTIONS[0]!)],
           reorder: [],
           pin: [],
@@ -1578,10 +1827,10 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
         m,
       );
     }
-    if (!props.settlementSupported) {
+    if (!settlementSupported) {
       return layoutThreadListV2RowMenuActions(
         {
-          nested,
+          nested: nestedMenus,
           direct: [...direct, localized(LEGACY_MENU_ACTIONS[0]!)],
           reorder: reorderMenuItems,
           pin: pinMenuItems,
@@ -1593,7 +1842,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     if (canUnsettle) {
       return layoutThreadListV2RowMenuActions(
         {
-          nested,
+          nested: nestedMenus,
           direct: [...direct, localized(SLIM_MENU_ACTIONS[0]!)],
           reorder: reorderMenuItems.filter(
             (action) => action.id !== "move-up" && action.id !== "move-down",
@@ -1611,7 +1860,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     }
     return layoutThreadListV2RowMenuActions(
       {
-        nested,
+        nested: nestedMenus,
         direct: [
           ...direct,
           localized(CARD_MENU_ACTIONS[0]!),
@@ -1646,8 +1895,8 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     thread.runtime,
     canUnsettle,
     pinMenuItems,
-    props.settlementSupported,
     reorderMenuItems,
+    settlementSupported,
     snoozePresetActions,
     snoozedRow,
     gt,
@@ -1656,6 +1905,8 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     thread.branch,
     titleMenuItems,
   ]);
+  // A step is part of its run: no archive, delete, settle or auto-settle of its own.
+  const nestedMenuActions = titleMenuItems;
   const handleMenuAction = useCallback(
     ({ nativeEvent }: { readonly nativeEvent: { readonly event: string } }) => {
       if (nativeEvent.event === "select") {
@@ -1828,11 +2079,12 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   );
   const canSwipe =
     canOperateThread || (triageOnly && TRIAGE_MENU_ACTION_IDS.has(swipeActions.primary));
-  const swipeAccessibilityHint = !canSwipe
-    ? gt`Opens the thread`
-    : secondaryAction === null
-      ? primaryAction.swipeHint
-      : primaryAction.swipeSnoozeHint;
+  const swipeAccessibilityHint =
+    !canSwipe || nested
+      ? gt`Opens the thread`
+      : secondaryAction === null
+        ? primaryAction.swipeHint
+        : primaryAction.swipeSnoozeHint;
 
   const projectIconFallbacks = props.projectIconFallbacks ?? [];
   const rowItemContent: ThreadRowItemContent = {
@@ -1889,16 +2141,20 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   };
   const showsError =
     (rawStatus === "failed" || rawStatus === "limited") && Boolean(thread.runtime?.lastError);
+  // The slim row's horizontal padding (px-3 in the sidebar, px-5 on screen).
+  const rowInset = sidebarPane ? 12 : 20;
+  const titleClassName = cn(
+    "text-base",
+    inFolder && !recede && "font-t3-medium",
+    selected
+      ? selectedThreadRowColors.foregroundClassName
+      : inFolder
+        ? rowAppearance.foregroundClassName
+        : rowAppearance.mutedForegroundClassName,
+    (isRegeneratingTitle || (inFolder && fadeCard)) && "opacity-55",
+  );
   const hasTopTrailing = Boolean(props.hasQueuedMessages || pinnedRow || hostPressure);
-  const statusNode = pendingSync ? (
-    <Text className={cn("text-xs", rowItemContent.tone.time)}>{pendingLabel}</Text>
-  ) : showsWoke ? (
-    <ThreadRowStatus
-      environmentId={thread.environmentId}
-      selected={selected}
-      value={{ kind: "woke", onDismiss: handleAcknowledgeWoke }}
-    />
-  ) : statusEntry ? (
+  const runStatus = statusEntry ? (
     <ThreadRowStatus
       environmentId={thread.environmentId}
       selected={selected}
@@ -1913,8 +2169,32 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
               : null,
       }}
     />
-  ) : undefined;
-  const cardContent = (
+  ) : null;
+  const statusNode = pendingSync ? (
+    <Text className={cn("text-xs", rowItemContent.tone.time)}>{pendingLabel}</Text>
+  ) : showsWoke ? (
+    <ThreadRowStatus
+      environmentId={thread.environmentId}
+      selected={selected}
+      value={{ kind: "woke", onDismiss: handleAcknowledgeWoke }}
+    />
+  ) : runStatus === null ? undefined : attentionBadge ? (
+    <Pressable
+      // Padding cancelled by negative margin grows the touch target to about 44pt without moving the badge.
+      className="-m-3 p-3"
+      accessibilityRole="button"
+      accessibilityLabel={attentionBadgeLabel}
+      onPress={openAttention}
+      // Handle long-press so opening the iOS row menu cannot also open the step on release.
+      onLongPress={() => undefined}
+      style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
+    >
+      {runStatus}
+    </Pressable>
+  ) : (
+    runStatus
+  );
+  const cardLines = (
     <ThreadRowLines
       content={rowItemContent}
       layout={props.outline?.differences.layout ?? rowLayout}
@@ -1969,6 +2249,19 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
         ) : null
       }
     />
+  );
+  const cardContent = pipelineProgressLine ? (
+    <View>
+      {cardLines}
+      <View
+        className="mt-2"
+        style={{ paddingLeft: props.project ? metrics.projectIconSize + 8 : 0 }}
+      >
+        {pipelineProgressLine}
+      </View>
+    </View>
+  ) : (
+    cardLines
   );
 
   const fadedCardContent = props.outline ? (
@@ -2059,6 +2352,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
         ? [{ name: "dismissWoke", label: gt`Dismiss Woke notification` }]
         : []),
       ...(hostPressure ? [{ name: "hostPressure", label: hostPressure.title }] : []),
+      ...pipelineAccessibilityActions,
     ],
     [
       gt,
@@ -2066,6 +2360,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
       inFolder,
       issueBadgeLabel,
       pendingSync,
+      pipelineAccessibilityActions,
       props.preview,
       showsSlimIssues,
       showsWoke,
@@ -2095,18 +2390,20 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
         }
         accessibilityLabel={rowAccessibilityLabel}
         accessibilityRole={selectionMode ? "checkbox" : "button"}
-        accessibilityState={selectionMode ? { checked: multiSelected } : { selected }}
+        accessibilityState={selectionMode ? { checked: multiSelected } : rowAccessibilityState}
         accessibilityActions={selectionMode ? undefined : rowAccessibilityActions}
         onAccessibilityAction={
           selectionMode
             ? undefined
             : (event) => {
+                if (event.nativeEvent.actionName === "openAttention") openAttention();
                 if (event.nativeEvent.actionName === "openPullRequests") handleOpenPullRequests();
                 if (event.nativeEvent.actionName === "openIssues") handleOpenIssues();
                 if (event.nativeEvent.actionName === "dismissWoke") handleAcknowledgeWoke();
                 if (event.nativeEvent.actionName === "hostPressure" && hostPressure) {
                   showThreadHostPressureNote(hostPressure);
                 }
+                if (event.nativeEvent.actionName === "togglePipelineSteps") togglePipelineSteps();
               }
         }
         onPress={() => {
@@ -2137,7 +2434,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
         }
         accessibilityLabel={rowAccessibilityLabel}
         accessibilityRole={selectionMode ? "checkbox" : "button"}
-        accessibilityState={selectionMode ? { checked: multiSelected } : { selected }}
+        accessibilityState={selectionMode ? { checked: multiSelected } : rowAccessibilityState}
         accessibilityActions={selectionMode ? undefined : slimAccessibilityActions}
         onAccessibilityAction={
           selectionMode
@@ -2148,6 +2445,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
                 if (event.nativeEvent.actionName === "hostPressure" && hostPressure) {
                   showThreadHostPressureNote(hostPressure);
                 }
+                if (event.nativeEvent.actionName === "togglePipelineSteps") togglePipelineSteps();
               }
         }
         className={rowBackgroundClassName}
@@ -2159,7 +2457,6 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
         style={slimStyle}
       >
         <View
-          style={syncDimmed ? SYNC_DIMMED_STYLE : undefined}
           className={cn(
             "flex-row items-center gap-2",
             inFolder
@@ -2175,9 +2472,30 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
                   sidebarPane && "px-3",
                 ),
           )}
+          // Steps start where the parent's title does, with a rail under its icon.
+          style={
+            nested
+              ? {
+                  paddingLeft: rowInset + metrics.projectIconSize + 8,
+                  ...(props.earlierAttempt === undefined
+                    ? syncDimmed
+                      ? SYNC_DIMMED_STYLE
+                      : {}
+                    : { opacity: 0.55 }),
+                }
+              : syncDimmed
+                ? SYNC_DIMMED_STYLE
+                : undefined
+          }
         >
           {selectionCheckbox}
-          {!inFolder && props.project ? (
+          {nested ? (
+            <PipelineStepConnector
+              left={rowInset + metrics.projectIconSize / 2}
+              last={props.isLastStep === true}
+              className={sidebarPane ? "bg-drawer-border" : "bg-border"}
+            />
+          ) : !inFolder && props.project ? (
             <View className={selected && snoozedRow ? undefined : "opacity-40"}>
               <ProjectFavicon
                 environmentId={thread.environmentId}
@@ -2191,21 +2509,21 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
             </View>
           ) : null}
           <View className="min-w-0 flex-1">
-            <Text
-              className={cn(
-                "text-base",
-                inFolder && !recede && "font-t3-medium",
-                selected
-                  ? selectedThreadRowColors.foregroundClassName
-                  : inFolder
-                    ? rowAppearance.foregroundClassName
-                    : rowAppearance.mutedForegroundClassName,
-                (isRegeneratingTitle || (inFolder && fadeCard)) && "opacity-55",
-              )}
-              numberOfLines={1}
-            >
-              {thread.title}
-            </Text>
+            {earlierAttemptLabel === null ? (
+              <Text className={titleClassName} numberOfLines={1}>
+                {nested ? (props.stepLabel ?? thread.title) : thread.title}
+              </Text>
+            ) : (
+              // The step name truncates first so the attempt number stays readable.
+              <View className="flex-row">
+                <Text className={cn(titleClassName, "shrink")} numberOfLines={1}>
+                  {earlierAttemptLabel}
+                </Text>
+                <Text className={cn(titleClassName, "shrink-0")} numberOfLines={1}>
+                  {` · ${gt`attempt ${{ attempt: props.earlierAttempt }}`}`}
+                </Text>
+              </View>
+            )}
             {!inFolder && providerNameLabel ? (
               <Text
                 className={cn(
@@ -2228,6 +2546,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
                 selected={selected}
               />
             ) : null}
+            {pipelineProgressLine ? <View className="mt-1">{pipelineProgressLine}</View> : null}
           </View>
           {pinnedRow ? (
             <SymbolView
@@ -2253,7 +2572,36 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
             ? threadRowItemNode({ id: "issues", form: null, key: "issues" }, rowItemContent)
             : null}
           {props.hasQueuedMessages ? <QueuedMessageIcon selected={selected} /> : null}
-          {inFolder && statusNode ? (
+          {nested && statusLabel ? (
+            <View className="flex-row items-center gap-1">
+              <SymbolView
+                name={statusLabel.icon}
+                size={13}
+                tintColorClassName={
+                  selected
+                    ? selectedThreadRowColors.iconTintClassName
+                    : statusLabel.iconTintClassName
+                }
+                type="monochrome"
+                weight="semibold"
+              />
+              <Text
+                className={cn(
+                  "text-xs font-t3-bold",
+                  selected ? selectedThreadRowColors.foregroundClassName : statusLabel.className,
+                )}
+              >
+                {statusLabel.label}
+                {status === "working" ? (
+                  <ThreadListV2Duration
+                    environmentId={thread.environmentId}
+                    startedAt={resolveThreadWorkingStartedAt(thread)}
+                    leadingSpace={statusLabel.label !== null}
+                  />
+                ) : null}
+              </Text>
+            </View>
+          ) : inFolder && statusNode ? (
             fadeCard ? (
               <View className="opacity-55">{statusNode}</View>
             ) : (
@@ -2301,6 +2649,33 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   if (props.preview || selectionMode || !canSwipe)
     return <View style={rowAppearance.swipeContainerStyle}>{rowContent(() => {})}</View>;
 
+  // Steps never swipe to a destructive action; the row only opens the step.
+  if (nested)
+    return (
+      <View style={rowAppearance.swipeContainerStyle}>
+        <Menu
+          actions={[
+            ...(thread.branch
+              ? [
+                  {
+                    id: "new-thread-on-branch",
+                    title: getThreadListV2NewBranchMenuTitle(thread.branch),
+                    image: "square.and.pencil",
+                  },
+                ]
+              : []),
+            { id: "copy-thread", title: gt`Copy thread`, image: "text.bubble" },
+            { id: "copy-thread-id", title: gt`Copy thread ID`, image: "doc.on.doc" },
+            ...nestedMenuActions,
+          ]}
+          onPressAction={handleMenuAction}
+          shouldOpenOnLongPress
+        >
+          {rowContent(() => {})}
+        </Menu>
+      </View>
+    );
+
   return (
     <View collapsable={false}>
       {customSnoozeOpen && (
@@ -2321,7 +2696,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
         onSwipeableWillOpen={props.onSwipeableWillOpen}
         primaryAction={primaryAction}
         secondaryAction={secondaryAction}
-        resetKey={`${thread.environmentId}:${thread.id}:${variant}:${snoozedRow}:${thread.settledAt}:${thread.unsettledAt}:${thread.snoozedUntil}:${thread.pinnedAt}`}
+        resetKey={`${thread.environmentId}:${thread.id}:${variant}:${nested}:${snoozedRow}:${thread.settledAt}:${thread.unsettledAt}:${thread.snoozedUntil}:${thread.pinnedAt}`}
         simultaneousWith={props.simultaneousSwipeGesture}
         threadTitle={thread.title}
       >
@@ -2800,3 +3175,80 @@ export function ThreadRowLines(props: {
     </>
   );
 }
+/** The muted row ending a run's steps: how many earlier attempts there are, and a way to show them. */
+function ThreadListV2EarlierAttemptsRow(props: {
+  readonly fold: { readonly foldKey: string; readonly count: number; readonly expanded: boolean };
+  readonly pane?: "screen" | "sidebar";
+  readonly isLastStep?: boolean;
+  readonly onTogglePipelineSteps?: (threadKey: string) => void;
+}) {
+  const theme = useUniwindTheme();
+  const sidebarPane = props.pane === "sidebar";
+  const rowAppearance = getThreadListV2RowAppearance(theme, sidebarPane, false);
+  const titleTypography = useScaledTextRole("body");
+  const { fontScale } = useWindowDimensions();
+  const projectIconSize = titleTypography.fontSize * 1.25 * fontScale;
+  const rowInset = sidebarPane ? 12 : 20;
+  const { foldKey, count, expanded } = props.fold;
+  return (
+    <RowPressable
+      interactionClassName={rowAppearance.interactionClassName}
+      interactionOpacity={rowAppearance.interactionOpacity}
+      accessibilityLabel={`${count} earlier ${count === 1 ? "attempt" : "attempts"}`}
+      accessibilityRole="button"
+      accessibilityState={{ expanded }}
+      className={rowAppearance.className}
+      onPress={() => props.onTogglePipelineSteps?.(foldKey)}
+      style={rowAppearance.style}
+    >
+      <View
+        className={cn(
+          THREAD_LIST_V2_ROW_CONTENT_CLASS_NAME,
+          "min-h-[44px] flex-row items-center gap-1.5 py-2",
+          sidebarPane && "px-3",
+        )}
+        style={{ paddingLeft: rowInset + projectIconSize + 8 }}
+      >
+        <PipelineStepConnector
+          left={rowInset + projectIconSize / 2}
+          last={props.isLastStep === true}
+          className={sidebarPane ? "bg-drawer-border" : "bg-border"}
+        />
+        <SymbolView
+          name="chevron.right"
+          size={10}
+          tintColorClassName={rowAppearance.tertiaryIconTintClassName}
+          type="monochrome"
+          weight="semibold"
+          style={{ transform: [{ rotate: expanded ? "90deg" : "0deg" }] }}
+        />
+        <Text className={cn("text-sm", rowAppearance.tertiaryForegroundClassName)}>
+          {count} earlier {count === 1 ? "attempt" : "attempts"}
+        </Text>
+      </View>
+    </RowPressable>
+  );
+}
+
+export const ThreadListV2Row = memo(function ThreadListV2Row(
+  props: ComponentProps<typeof ThreadListV2ThreadRow> & {
+    readonly earlierFold?: {
+      readonly foldKey: string;
+      readonly count: number;
+      readonly expanded: boolean;
+    };
+  },
+) {
+  const { earlierFold, ...rowProps } = props;
+  if (earlierFold !== undefined) {
+    return (
+      <ThreadListV2EarlierAttemptsRow
+        fold={earlierFold}
+        pane={props.pane}
+        isLastStep={props.isLastStep}
+        onTogglePipelineSteps={props.onTogglePipelineSteps}
+      />
+    );
+  }
+  return <ThreadListV2ThreadRow {...rowProps} />;
+});

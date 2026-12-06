@@ -23175,5 +23175,534 @@
   "56a3cb02e961194c": "Aún no hay subagentes",
   "1108860eb12b1a2c": "Abrir los paneles de subagentes, pull requests y cambios de forma proactiva",
   "5343a6d5a58c9fee": "Abre primero los subagentes activos y las pull requests vinculadas. Si no hay, abre Cambios cuando se editan al menos 3 archivos o 50 líneas.",
-  "03f05e395eb0ecad": "proactivo abrir automáticamente subagentes agentes diff pull request pr panel derecho agente finalización"
+  "03f05e395eb0ecad": "proactivo abrir automáticamente subagentes agentes diff pull request pr panel derecho agente finalización",
+  "bbe0206d49272e4b": ["¿Eliminar \"", ["name"], "\"?"],
+  "de5632f3f00ebeeb": "Esperando el trabajo en segundo plano",
+  "0e3637761410eb83": [["name"], ": ", ["steps"], ". La ejecución solo admite texto."],
+  "4a2d7e34e993ec68": ["En pausa antes de ", ["name"]],
+  "998615a30e26b57e": "Sin traspaso",
+  "9e78ff1d180564fb": ["intento ", ["number"]],
+  "91e05ace4a24967d": "No se pudo continuar el pipeline",
+  "30cfb4875e1e5b7a": "Pipelines",
+  "caad822e7a76de05": "Ponle un nombre al paso.",
+  "10d6e91487d90f53": "Un nombre de skill tiene un carácter no válido.",
+  "ebc4e340e09cbc75": [
+    "Step ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "/",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " ·",
+    " ",
+    {
+      "i": 3,
+      "v": "v"
+    },
+    " ·",
+    " ",
+    {
+      "i": 4,
+      "v": "v"
+    }
+  ],
+  "ac6cfd6ee51f6e4a": [["name"], " está esperando el trabajo en segundo plano"],
+  "75d7ee66ea65dba0": "Completado",
+  "6f248feafba01e02": "Ejecución",
+  "f70e904b9b23640d": "Deshaz los cambios de archivos de este paso y vuelve a ejecutarlo. Los commits se quedan en la rama.",
+  "f0334111f1dc86ae": "Posiblemente atascado",
+  "9e5bcb5fa1af931c": "Compactar tras el traspaso",
+  "fed004612f9871ae": "Ejecuta un pipeline de pasos de agentes en lugar de un solo modelo",
+  "ee91aa0d1252dd9a": ["Abrir el hilo de ", ["name"]],
+  "3585c374cf00916d": "Cancelled",
+  "d1636626c93b0592": ["Bajar el paso ", ["number"]],
+  "6cfaa26e8ce27366": "Pipeline en blanco",
+  "ebdd4b636d2b5c5d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Checked pipeline status ", ["count"], " time"],
+        "other": ["Checked pipeline status ", ["count"], " times"]
+      }
+    ]
+  ],
+  "71a4b9541828d1fa": "Failed",
+  "067c47a17588f43d": ["Quitar la skill ", ["skill"]],
+  "b95298d7ad7d39fe": [
+    "Step ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "056fc5657820d5a4": "inactivo atascado trabajo en segundo plano horas monitor servidor de desarrollo barra lateral grupo stale stuck",
+  "73bdc4322cf858f2": "Agente",
+  "d03f21f91977522f": "Unknown",
+  "2a14abbe1c18084b": "Vuelve a conectar este entorno, en un servidor compatible con pipelines, antes de guardar.",
+  "3349b5d60cbee1b2": "Enviar",
+  "2fcf7d972977aab2": "Prompt inicial",
+  "e151db0963007008": "Primero se detiene el paso que se está ejecutando.",
+  "279e1bdab62da172": "No hay pipelines",
+  "6e4018cc6a01983a": "Elige o escribe el nombre de una skill",
+  "436b7a2c3844d1cd": "Nombre",
+  "32596d0ff1a91ed4": ["Falló el paso ", ["name"]],
+  "cb141bf0679ecac1": "Volver a ejecutar desde aquí",
+  "68e8ee3d84b5705d": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " fixes its work in its own thread, then every later step redoes its work."
+  ],
+  "8cc07fe4b685cc16": "En pausa",
+  "75527676aff214d4": "Las ejecuciones ya iniciadas conservan su propia copia de los pasos.",
+  "f3d1a9d6d69d8dcb": ["Expandir los comentarios sobre ", ["name"]],
+  "374bab9bfe6932ed": "Mostrar los pasos y el prompt de la ejecución",
+  "3ab49faf31010c47": "Ejecuta pasos uno tras otro, cada uno en su propio hilo con su propio modelo y prompt.",
+  "f582e6adf2947066": "Horas antes de marcar un hilo como posiblemente atascado",
+  "20654aab8d0c26d0": "Continuar",
+  "9591df8eac563cc8": "Enviar comentarios",
+  "570b3d70b0a25841": [["name"], " terminó sin hacer el traspaso"],
+  "055ee2b070db4f97": "Enviar comentarios",
+  "498fda8d8ad0e301": "Cancelled",
+  "7c880d2f77f32e55": "Abrir la página principal de la ejecución",
+  "19b72d7619238ed0": "Coordinador",
+  "429ab85671b685f1": "Tú",
+  "69546099becfa06b": "Stopped",
+  "8d626089423fb1cc": ["Terminando ", ["name"]],
+  "a257e85c4b1d33c9": "Hilo padre",
+  "181d8fbcd9b44621": "No se pudieron enviar los comentarios",
+  "f3d0eedfb174315c": "Restablecer Posiblemente atascado al valor predeterminado",
+  "2f72506b86a104da": "¿Descartar tus cambios en este pipeline?",
+  "7dcf1d7feb78de01": "Encadena pasos de agentes, cada uno con su propio modelo y prompt, e inicia toda la ejecución desde un hilo nuevo.",
+  "9dc32feb47ecc304": "Nombre",
+  "e8bbe78ac085818d": "Ejecuta una cadena de pasos de agentes desde un hilo nuevo",
+  "ad54e05246787c56": ["Enviar comentarios a ", ["name"]],
+  "f3bf1cf68a7fb14e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to check pipeline status ", ["count"], " time"],
+        "other": ["Tried to check pipeline status ", ["count"], " times"]
+      }
+    ]
+  ],
+  "2d6eea6c4c9afd2a": [
+    "El servidor de T3 Code en ",
+    ["environment"],
+    " es demasiado antiguo para ejecutar pipelines. Actualízalo y vuelve a cargar."
+  ],
+  "b1bbac75c4393b7e": "No se pudo guardar el pipeline",
+  "794488eaca67c383": "Skipped",
+  "d4ad60671d6fa27f": ["Comentarios (", ["count"], ")"],
+  "4d3d73f2ae2e94f8": "Pausar antes",
+  "b1464784d8b1652e": "Open",
+  "f45e2ae20a26b243": ["Se detuvo el paso ", ["name"]],
+  "84ad523281a9b0bc": "No se pudo volver a ejecutar el paso",
+  "9f5a95fada206f82": ["Iniciando ", ["name"]],
+  "417bc1a38fb19631": [
+    "Variables: ",
+    ["input"],
+    " es el texto con el que empieza la ejecución, ",
+    ["previous"],
+    " el último mensaje del paso anterior y ",
+    ["steps"],
+    " cualquier paso previo por id o nombre."
+  ],
+  "90f0335196a4ee36": "Pipeline no disponible",
+  "ccc78d5ac3dfa9e6": ["Abrir ", ["step"]],
+  "78f1d856c11d1424": "flujo de trabajo workflow pipeline cadena pasos secuencia implementar revisar traspaso varios modelos agentes plantilla de prompt pausa",
+  "f97f514ca50ebfd1": "Decide el coordinador",
+  "0513f1ff4fedd40c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Started ", ["count"], " pipeline"],
+        "other": ["Started ", ["count"], " pipelines"]
+      }
+    ]
+  ],
+  "510832e05b3e8904": "p. ej., Planificar, implementar, revisar",
+  "071338604d80a4c3": ["Usa como máximo ", ["max"], " caracteres para el nombre."],
+  "25793db657492438": [
+    "Vuelve a conectar ",
+    ["environment"],
+    " para ver sus pipelines (",
+    ["status"],
+    ")."
+  ],
+  "fa1ff164e6f9be48": "Reintentar con los archivos actuales",
+  "a910c8ff89ae8d96": [["name"], " está esperando una pull request"],
+  "8f3a63af6e304780": ["Usa como máximo ", ["max"], " caracteres."],
+  "1a99b32c3c53d497": ["Pausar antes de ", ["name"]],
+  "cbf41ce3f103985b": "Coordinador (nueva respuesta)",
+  "39dc57efd22eff02": "Pipeline iniciado",
+  "0d44e0102b13e176": "Reintentar desde el inicio del paso",
+  "cf48053347c364f4": ["Un pipeline tiene como máximo ", ["max"], " pasos."],
+  "70fee398705956e7": "Editar pipeline",
+  "a44acc49579ba001": [
+    "Skip ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "4f730f6e0f077117": "Pasos",
+  "25d28e3c8809987a": "No se pudo iniciar el pipeline",
+  "7fd22669bc4f7d1b": [
+    "Send feedback to ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "2eeb823d819b38d3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to continue ", ["count"], " pipeline run"],
+        "other": ["Tried to continue ", ["count"], " pipeline runs"]
+      }
+    ]
+  ],
+  "b91b07e2f75c083a": "Cargando el pipeline",
+  "ae25db46397d52aa": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to cancel ", ["count"], " pipeline run"],
+        "other": ["Tried to cancel ", ["count"], " pipeline runs"]
+      }
+    ]
+  ],
+  "93578cfe5d20a3bc": "Enviar a",
+  "293df1d850fa5743": "Stopped",
+  "bf7c6a07516ae8bb": "No se pudo actualizar la pausa",
+  "1dbaafe9dc97b301": "Unknown",
+  "cacd35b165de3144": "Trabajo en segundo plano",
+  "d5f8ae0410c40d70": "Añadir skill",
+  "5515d539ff7e5e73": "Nuevo pipeline",
+  "69dba10669cb16ad": ["El proveedor ", ["instance"], " no está disponible aquí."],
+  "be1b09fef9b6a9bd": "Pide al coordinador que revise, corrija o redirija esta ejecución…",
+  "74dab5b7510a6b80": [["name"], " te necesita"],
+  "937182390c9aca3a": "Deja que el coordinador lo dirija o envíalo a un paso concreto.",
+  "2c75ba4c4b336da3": [["name"], " espera tu respuesta"],
+  "9b41d3e771e6147d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Listed pipelines ", ["count"], " time"],
+        "other": ["Listed pipelines ", ["count"], " times"]
+      }
+    ]
+  ],
+  "c54057a50f876a25": "None",
+  "d4ce1ec255f93728": "Failed",
+  "594037c30db366ad": "Esperando la pull request",
+  "e31c9644c2ed7106": "Marcar hilos como posiblemente atascados tras",
+  "42dbca27c98aae36": [["name"], " pide aprobación"],
+  "e3adba0d06084831": "Pending",
+  "b9f6eea51152513f": [
+    ["name"],
+    " podría haberse atascado: el trabajo en segundo plano lleva mucho tiempo en ejecución"
+  ],
+  "cdcb80bde18ff1dd": "Mostrar la ejecución del pipeline",
+  "93a0be2f29c2dad0": "Envía un mensaje directamente a este paso",
+  "1b46a3057d86ce8c": [["name"], " se detuvo"],
+  "61d076c55f6de18b": ["Paso ", ["number"]],
+  "6b6afe8e2ec86b86": ["Quitar el paso ", ["number"]],
+  "f44870d420af31ef": ["Pipeline: ", ["name"]],
+  "5b7d4906e8e27bf1": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "Tried to pass a request to the pipeline coordinator",
+        "other": ["Tried to pass ", ["count"], " requests to the pipeline coordinator"]
+      }
+    ]
+  ],
+  "4c885c111af4c4bd": "Compacta el hilo de este paso cuando empieza el siguiente, para que volver a él cueste menos.",
+  "29150f26a842d812": "Comentarios",
+  "621e7e1e61f23c79": "Un hilo cuyo último turno terminó mientras el trabajo en segundo plano seguía en ejecución durante este número de horas aparece en Posiblemente atascado. El seguimiento de pull requests nunca cuenta. 0 lo desactiva.",
+  "71bdf938f50cb5f1": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Saved ", ["count"], " pipeline"],
+        "other": ["Saved ", ["count"], " pipelines"]
+      }
+    ]
+  ],
+  "4153e49ca1517ac0": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Read ", ["count"], " pipeline"],
+        "other": ["Read ", ["count"], " pipelines"]
+      }
+    ]
+  ],
+  "125579f9a9f93016": "No se pudo eliminar el pipeline",
+  "108de6cb23975efd": ["Un paso tiene como máximo ", ["max"], " skills."],
+  "26ac966ecde23a8c": "No se pudo reintentar el paso",
+  "2ca58171377f6f10": "¿Qué debe hacer este paso?",
+  "714f96591220a12f": "Pausar antes de este paso",
+  "77aba666d4c311c8": "p. ej., Planificar",
+  "ba34a15332b07d3f": "Ponle un nombre al pipeline.",
+  "01d98f8e505283ae": "Continuar con el último mensaje",
+  "78a1be7adba256e2": ["Contraer los comentarios sobre ", ["name"]],
+  "b58e4e2813ee1e77": "Compacta el hilo de este paso cuando termina la ejecución.",
+  "7a838029e11355e0": "Cargando la ejecución del pipeline...",
+  "e4eaefce047611eb": "Iniciar pipeline...",
+  "f40b4e79abcccb90": "Actualiza este servidor para usar pipelines",
+  "17bd9958304eabbd": "Añadir",
+  "f051542b6fdfc6f6": [["name"], " falló"],
+  "e09d3322d0de8b1f": "Conecta un entorno para gestionar pipelines.",
+  "7b4c37f9c837bfcb": ["Ejecutando el paso ", ["number"], " de ", ["total"], " · ", ["name"]],
+  "4184f0702565735e": "Guardar pipeline",
+  "7dbf2c835debf270": "Open",
+  "42caa885a7d06853": "Nota",
+  "ee90ca49e93c8cb4": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to start ", ["count"], " pipeline"],
+        "other": ["Tried to start ", ["count"], " pipelines"]
+      }
+    ]
+  ],
+  "09a2330b143b0930": "Este proveedor no está disponible aquí. Elige otro modelo.",
+  "11c14645e0183af7": ["Subir el paso ", ["number"]],
+  "c3a9b8a88131be6c": "Añadir paso",
+  "777b78c41e8ae9e4": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Listed pipeline runs ", ["count"], " time"],
+        "other": ["Listed pipeline runs ", ["count"], " times"]
+      }
+    ]
+  ],
+  "1ebc1e8298c4112b": "Completado",
+  "aaf4bc5da2c3e4a3": "Elige un modelo.",
+  "1de830b683f5ece5": "Working",
+  "2a4d8ef630feeac3": "Mostrar los pasos del pipeline",
+  "c150a5d43623906f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to list pipelines ", ["count"], " time"],
+        "other": ["Tried to list pipelines ", ["count"], " times"]
+      }
+    ]
+  ],
+  "b36080294561ffd3": "Coordinador",
+  "bc5e09af571f9f86": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Continued ", ["count"], " pipeline run"],
+        "other": ["Continued ", ["count"], " pipeline runs"]
+      }
+    ]
+  ],
+  "d5bbeaaad5951102": [
+    "Retry ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "bba0e41307b96884": "Escribe el nombre de una skill",
+  "2dbde0a693cc2390": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " step: ", ["names"]],
+        "other": [["count"], " steps: ", ["names"]]
+      }
+    ]
+  ],
+  "36b31b4a4e48790d": "Cargando pipelines",
+  "ae8203b28bb73939": "Cargando pipelines…",
+  "2f369fd378e0baa4": [["name"], " pide una respuesta"],
+  "2a9334b0d8aa8081": "Abrir el coordinador del pipeline",
+  "20ca832863f6e2ab": "El chat del coordinador no está disponible.",
+  "c543c5c628098b6e": "Enviar la selección como comentarios al pipeline",
+  "f3b8c455cf2241ff": ["Comentarios enviados a ", ["step"]],
+  "f37060b3ad39d329": "¿Qué debería cambiar?",
+  "e07881b1fc7f64f1": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Requested cancellation of ", ["count"], " pipeline run"],
+        "other": ["Requested cancellation of ", ["count"], " pipeline runs"]
+      }
+    ]
+  ],
+  "543408275ad52020": [
+    ["name"],
+    " podría haberse atascado: el trabajo en segundo plano lleva más de ",
+    ["hours"],
+    " h en ejecución"
+  ],
+  "6abd81b3da75f6b4": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "Passed a request to the pipeline coordinator",
+        "other": ["Passed ", ["count"], " requests to the pipeline coordinator"]
+      }
+    ]
+  ],
+  "37e5b380c226584d": "Este pipeline ya no existe. Elige otro o ninguno.",
+  "4101f92b3ad7578c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " step"],
+        "other": [["count"], " steps"]
+      }
+    ]
+  ],
+  "08f33bc5c4b000c6": "El chat del coordinador no está disponible.",
+  "43aa34b36c281a80": "No se pudo iniciar el pipeline.",
+  "8ea341bc1e9c6c0b": "Running",
+  "2dd42284e686b948": [
+    "Cancel \"",
+    ["name"],
+    "\"?\\nThe running step is stopped. You can retry or skip it afterwards."
+  ],
+  "7760192626f9dace": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to list pipeline runs ", ["count"], " time"],
+        "other": ["Tried to list pipeline runs ", ["count"], " times"]
+      }
+    ]
+  ],
+  "219d024b68f9ae77": [
+    "Attempt ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "2c1a9db4b5c138f6": "Ocultar los pasos del pipeline",
+  "9b5df864942c7460": "Cancelar ejecución",
+  "969cb73cf644766b": "No se pudo omitir el paso",
+  "b3c69b7a1a376de3": "Prompt inicial",
+  "4b196017ed7d6f92": "Running",
+  "0af50b00fbb1863e": ["Pipeline: ", ["name"], " · paso ", ["number"], "/", ["total"]],
+  "2946d31fef37a5bc": "No se pudo cancelar el pipeline",
+  "84194450401bc0af": ["Volver a ejecutar desde ", ["name"]],
+  "9b747c097eeed4ab": [
+    "Steps",
+    " ",
+    {
+      "t": "span",
+      "i": 1,
+      "c": [
+        "(",
+        {
+          "i": 2,
+          "v": "v"
+        },
+        "/",
+        {
+          "i": 3,
+          "v": "v"
+        },
+        ")"
+      ]
+    }
+  ],
+  "26616e59d56f2756": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Deleted ", ["count"], " pipeline"],
+        "other": ["Deleted ", ["count"], " pipelines"]
+      }
+    ]
+  ],
+  "5b4da42f26e5f00b": "La ejecución espera a que continúes antes de que empiece este paso.",
+  "f2e1b8a4ffba45d3": "Posiblemente atascado",
+  "4b629620e21ad430": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to read ", ["count"], " pipeline"],
+        "other": ["Tried to read ", ["count"], " pipelines"]
+      }
+    ]
+  ],
+  "65bff35152f2c7f2": "Añade al menos un paso.",
+  "c31e00973caa61b0": [
+    "Rerun from \"",
+    ["name"],
+    "\"?\\nThis step and every step after it run again. Earlier steps keep their results."
+  ],
+  "0f93fcac5b061130": ["opcional, hasta ", ["max"]],
+  "f2f0123fedd40a9b": "Coordinador",
+  "6518503a1ef0a5ba": [["step"], ": ", ["message"]],
+  "254e8e77af3b85db": "Crear pipeline",
+  "39821bc63e5293ad": "No se pudieron cargar los pipelines",
+  "7869ea067463c65c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to delete ", ["count"], " pipeline"],
+        "other": ["Tried to delete ", ["count"], " pipelines"]
+      }
+    ]
+  ],
+  "28d7ff0af35dd1f3": "Escribe una plantilla de prompt.",
+  "e2e78d4d13483faa": "Corrige su trabajo y luego los pasos posteriores rehacen el suyo.",
+  "516274a043632280": ["Pipeline: ", ["label"]],
+  "ff1fe972a82206e5": "Pasos del pipeline",
+  "81223ebd975295d0": "Nuevo pipeline",
+  "ba1d642d9d6c7a02": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to save ", ["count"], " pipeline"],
+        "other": ["Tried to save ", ["count"], " pipelines"]
+      }
+    ]
+  ],
+  "09cc6879720aa926": "Pipeline",
+  "0c00c926ff6cd387": "Gestionar pipelines…",
+  "2b70fd8b64d43b4d": "Sin traspaso",
+  "52526cf71920963d": "Posiblemente atascado",
+  "9dc1096e4d9e3481": "Ajustes de pipelines",
+  "fe1c5f37f12a4942": "Se pausa antes de este paso",
+  "bbe03127134cfe8f": "Enviar comentarios…"
 }

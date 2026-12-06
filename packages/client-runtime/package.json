@@ -496,6 +496,10 @@
       "types": "./src/state/pipelineNesting.ts",
       "default": "./src/state/pipelineNesting.ts"
     },
+    "./state/pipeline-thread-list": {
+      "types": "./src/state/pipelineThreadList.ts",
+      "default": "./src/state/pipelineThreadList.ts"
+    },
     "./state/thread-inbox": {
       "types": "./src/state/threadInbox.ts",
       "default": "./src/state/threadInbox.ts"

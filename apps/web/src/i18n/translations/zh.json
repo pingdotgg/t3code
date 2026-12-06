@@ -21608,5 +21608,519 @@
   "56a3cb02e961194c": "暂无子智能体",
   "1108860eb12b1a2c": "自动打开子智能体、PR 与改动面板",
   "5343a6d5a58c9fee": "优先打开运行中的子智能体和关联的 pull request；否则在改动至少 3 个文件或 50 行时打开“改动”面板。",
-  "03f05e395eb0ecad": "主动 自动打开 子智能体 智能体 差异 PR pr 右侧面板 完成"
+  "03f05e395eb0ecad": "主动 自动打开 子智能体 智能体 差异 PR pr 右侧面板 完成",
+  "bbe0206d49272e4b": ["删除“", ["name"], "”？"],
+  "de5632f3f00ebeeb": "正在等待后台任务",
+  "0e3637761410eb83": [["name"], "：", ["steps"], "。此次运行仅接受文本。"],
+  "4a2d7e34e993ec68": ["已在 ", ["name"], " 前暂停"],
+  "998615a30e26b57e": "未移交",
+  "9e78ff1d180564fb": ["第 ", ["number"], " 次尝试"],
+  "91e05ace4a24967d": "无法继续流水线",
+  "30cfb4875e1e5b7a": "流水线",
+  "caad822e7a76de05": "请为步骤命名。",
+  "10d6e91487d90f53": "技能名称包含无效字符。",
+  "ebc4e340e09cbc75": [
+    "Step ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "/",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " ·",
+    " ",
+    {
+      "i": 3,
+      "v": "v"
+    },
+    " ·",
+    " ",
+    {
+      "i": 4,
+      "v": "v"
+    }
+  ],
+  "ac6cfd6ee51f6e4a": [["name"], " 正在等待后台任务"],
+  "75d7ee66ea65dba0": "已完成",
+  "6f248feafba01e02": "运行",
+  "f70e904b9b23640d": "撤销此步骤的文件更改，然后重新运行。提交仍保留在分支上。",
+  "f0334111f1dc86ae": "可能卡住",
+  "9e5bcb5fa1af931c": "移交后压缩",
+  "fed004612f9871ae": "运行由智能体步骤组成的流水线，而不是单个模型",
+  "ee91aa0d1252dd9a": ["打开 ", ["name"], " 的会话"],
+  "3585c374cf00916d": "已取消",
+  "d1636626c93b0592": ["下移步骤 ", ["number"]],
+  "6cfaa26e8ce27366": "空白流水线",
+  "ebdd4b636d2b5c5d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Checked pipeline status ", ["count"], " time"],
+        "other": ["Checked pipeline status ", ["count"], " times"]
+      }
+    ]
+  ],
+  "71a4b9541828d1fa": "失败",
+  "067c47a17588f43d": ["移除技能 ", ["skill"]],
+  "b95298d7ad7d39fe": [
+    "Step ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "056fc5657820d5a4": "卡住 停滞 后台 任务 小时 监视 开发服务器 侧边栏 分组 stale stuck background",
+  "73bdc4322cf858f2": "智能体",
+  "d03f21f91977522f": "未知",
+  "2a14abbe1c18084b": "保存前，请在支持流水线的服务器上重新连接此环境。",
+  "3349b5d60cbee1b2": "发送",
+  "2fcf7d972977aab2": "初始提示词",
+  "e151db0963007008": "当前正在运行的步骤会先被停止。",
+  "279e1bdab62da172": "没有流水线",
+  "6e4018cc6a01983a": "选择或输入技能名称",
+  "436b7a2c3844d1cd": "名称",
+  "32596d0ff1a91ed4": ["步骤 ", ["name"], " 失败"],
+  "cb141bf0679ecac1": "从此处重新运行",
+  "68e8ee3d84b5705d": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " fixes its work in its own thread, then every later step redoes its work."
+  ],
+  "8cc07fe4b685cc16": "已暂停",
+  "75527676aff214d4": "已开始的运行会保留各自的步骤副本。",
+  "f3d1a9d6d69d8dcb": ["展开对 ", ["name"], " 的反馈"],
+  "374bab9bfe6932ed": "显示此次运行的步骤和提示词",
+  "3ab49faf31010c47": "依次运行各个步骤，每一步都在自己的会话中使用自己的模型和提示词。",
+  "f582e6adf2947066": "会话被标记为可能卡住前的小时数",
+  "20654aab8d0c26d0": "继续",
+  "9591df8eac563cc8": "发送反馈",
+  "570b3d70b0a25841": [["name"], " 未移交就结束了"],
+  "055ee2b070db4f97": "发送反馈",
+  "498fda8d8ad0e301": "已取消",
+  "7c880d2f77f32e55": "打开此次运行的主页面",
+  "19b72d7619238ed0": "协调者",
+  "429ab85671b685f1": "你",
+  "69546099becfa06b": "已停止",
+  "8d626089423fb1cc": ["正在完成 ", ["name"]],
+  "a257e85c4b1d33c9": "父会话",
+  "181d8fbcd9b44621": "无法发送反馈",
+  "f3d0eedfb174315c": "将可能卡住的判定时间恢复为默认值",
+  "2f72506b86a104da": "放弃对此流水线的更改？",
+  "7dcf1d7feb78de01": "将多个智能体步骤串联起来，每一步都有自己的模型和提示词，并从新会话启动整个运行。",
+  "9dc32feb47ecc304": "名称",
+  "e8bbe78ac085818d": "从新会话运行一串智能体步骤",
+  "ad54e05246787c56": ["向 ", ["name"], " 发送反馈"],
+  "f3bf1cf68a7fb14e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to check pipeline status ", ["count"], " time"],
+        "other": ["Tried to check pipeline status ", ["count"], " times"]
+      }
+    ]
+  ],
+  "2d6eea6c4c9afd2a": [
+    ["environment"],
+    " 上的 T3 Code 服务器版本过旧，无法运行流水线。请更新后重新加载。"
+  ],
+  "b1bbac75c4393b7e": "无法保存流水线",
+  "794488eaca67c383": "已跳过",
+  "d4ad60671d6fa27f": ["反馈（", ["count"], "）"],
+  "4d3d73f2ae2e94f8": "运行前暂停",
+  "b1464784d8b1652e": "Open",
+  "f45e2ae20a26b243": ["步骤 ", ["name"], " 已停止"],
+  "84ad523281a9b0bc": "无法重新运行步骤",
+  "9f5a95fada206f82": ["正在启动 ", ["name"]],
+  "417bc1a38fb19631": [
+    "变量：",
+    ["input"],
+    " 是运行开始时的文本，",
+    ["previous"],
+    " 是上一步的最后一条消息，",
+    ["steps"],
+    " 按 ID 或名称引用之前的步骤。"
+  ],
+  "90f0335196a4ee36": "流水线不可用",
+  "ccc78d5ac3dfa9e6": ["打开 ", ["step"]],
+  "78f1d856c11d1424": "流水线 工作流 串联 步骤 顺序 实现 审查 移交 多模型 智能体 提示词 模板 暂停 pipeline workflow handoff",
+  "f97f514ca50ebfd1": "由协调者决定",
+  "0513f1ff4fedd40c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Started ", ["count"], " pipeline"],
+        "other": ["Started ", ["count"], " pipelines"]
+      }
+    ]
+  ],
+  "510832e05b3e8904": "例如：规划、实现、审查",
+  "071338604d80a4c3": ["名称最多 ", ["max"], " 个字符。"],
+  "25793db657492438": ["请重新连接 ", ["environment"], " 以查看其流水线（", ["status"], "）。"],
+  "fa1ff164e6f9be48": "使用当前文件重试",
+  "a910c8ff89ae8d96": [["name"], " 正在等待 pull request"],
+  "8f3a63af6e304780": ["最多 ", ["max"], " 个字符。"],
+  "1a99b32c3c53d497": ["在 ", ["name"], " 前暂停"],
+  "cbf41ce3f103985b": "协调者（新回复）",
+  "39dc57efd22eff02": "流水线已启动",
+  "0d44e0102b13e176": "从步骤开头重试",
+  "cf48053347c364f4": ["一条流水线最多 ", ["max"], " 个步骤。"],
+  "70fee398705956e7": "编辑流水线",
+  "a44acc49579ba001": [
+    "Skip ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "4f730f6e0f077117": "步骤",
+  "25d28e3c8809987a": "无法启动流水线",
+  "7fd22669bc4f7d1b": [
+    "Send feedback to ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "2eeb823d819b38d3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to continue ", ["count"], " pipeline run"],
+        "other": ["Tried to continue ", ["count"], " pipeline runs"]
+      }
+    ]
+  ],
+  "b91b07e2f75c083a": "正在加载流水线",
+  "ae25db46397d52aa": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to cancel ", ["count"], " pipeline run"],
+        "other": ["Tried to cancel ", ["count"], " pipeline runs"]
+      }
+    ]
+  ],
+  "93578cfe5d20a3bc": "发送给",
+  "293df1d850fa5743": "已停止",
+  "bf7c6a07516ae8bb": "无法更新暂停设置",
+  "1dbaafe9dc97b301": "未知",
+  "cacd35b165de3144": "后台任务",
+  "d5f8ae0410c40d70": "添加技能",
+  "5515d539ff7e5e73": "新建流水线",
+  "69dba10669cb16ad": ["提供方 ", ["instance"], " 在此处不可用。"],
+  "be1b09fef9b6a9bd": "让协调者检查、修复或引导此次运行…",
+  "74dab5b7510a6b80": [["name"], " 等你处理"],
+  "937182390c9aca3a": "由协调者决定发给谁，或直接发送给某个步骤。",
+  "2c75ba4c4b336da3": [["name"], " 正在等待你的回复"],
+  "9b41d3e771e6147d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Listed pipelines ", ["count"], " time"],
+        "other": ["Listed pipelines ", ["count"], " times"]
+      }
+    ]
+  ],
+  "c54057a50f876a25": "无",
+  "d4ce1ec255f93728": "失败",
+  "594037c30db366ad": "正在等待 pull request",
+  "e31c9644c2ed7106": "多久后将会话标记为可能卡住",
+  "42dbca27c98aae36": [["name"], " 正在请求批准"],
+  "e3adba0d06084831": "Pending",
+  "b9f6eea51152513f": [["name"], " 可能卡住了：后台任务已运行很长时间"],
+  "cdcb80bde18ff1dd": "显示流水线运行",
+  "93a0be2f29c2dad0": "直接给此步骤发消息",
+  "1b46a3057d86ce8c": [["name"], " 已停止"],
+  "61d076c55f6de18b": ["步骤 ", ["number"]],
+  "6b6afe8e2ec86b86": ["移除步骤 ", ["number"]],
+  "f44870d420af31ef": ["流水线：", ["name"]],
+  "5b7d4906e8e27bf1": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "Tried to pass a request to the pipeline coordinator",
+        "other": ["Tried to pass ", ["count"], " requests to the pipeline coordinator"]
+      }
+    ]
+  ],
+  "4c885c111af4c4bd": "下一步开始后即压缩此步骤的会话，以降低之后返回时的开销。",
+  "29150f26a842d812": "反馈",
+  "621e7e1e61f23c79": "如果会话的最后一轮已结束，但后台任务持续运行达到此小时数，该会话会列在“可能卡住”下。监视 pull request 不计入。设为 0 即关闭。",
+  "71bdf938f50cb5f1": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Saved ", ["count"], " pipeline"],
+        "other": ["Saved ", ["count"], " pipelines"]
+      }
+    ]
+  ],
+  "4153e49ca1517ac0": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Read ", ["count"], " pipeline"],
+        "other": ["Read ", ["count"], " pipelines"]
+      }
+    ]
+  ],
+  "125579f9a9f93016": "无法删除流水线",
+  "108de6cb23975efd": ["一个步骤最多 ", ["max"], " 个技能。"],
+  "26ac966ecde23a8c": "无法重试步骤",
+  "2ca58171377f6f10": "此步骤要做什么？",
+  "714f96591220a12f": "在此步骤前暂停",
+  "77aba666d4c311c8": "例如：规划",
+  "ba34a15332b07d3f": "请为流水线命名。",
+  "01d98f8e505283ae": "使用最后一条消息继续",
+  "78a1be7adba256e2": ["收起对 ", ["name"], " 的反馈"],
+  "b58e4e2813ee1e77": "运行完成时压缩此步骤的会话。",
+  "7a838029e11355e0": "正在加载流水线运行…",
+  "e4eaefce047611eb": "启动流水线…",
+  "f40b4e79abcccb90": "更新此服务器以使用流水线",
+  "17bd9958304eabbd": "添加",
+  "f051542b6fdfc6f6": [["name"], " 失败"],
+  "e09d3322d0de8b1f": "请连接一个环境以管理流水线。",
+  "7b4c37f9c837bfcb": ["正在运行第 ", ["number"], "/", ["total"], " 步 · ", ["name"]],
+  "4184f0702565735e": "保存流水线",
+  "7dbf2c835debf270": "Open",
+  "42caa885a7d06853": "注意",
+  "ee90ca49e93c8cb4": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to start ", ["count"], " pipeline"],
+        "other": ["Tried to start ", ["count"], " pipelines"]
+      }
+    ]
+  ],
+  "09a2330b143b0930": "此提供方在此处不可用。请选择其他模型。",
+  "11c14645e0183af7": ["上移步骤 ", ["number"]],
+  "c3a9b8a88131be6c": "添加步骤",
+  "777b78c41e8ae9e4": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Listed pipeline runs ", ["count"], " time"],
+        "other": ["Listed pipeline runs ", ["count"], " times"]
+      }
+    ]
+  ],
+  "1ebc1e8298c4112b": "已完成",
+  "aaf4bc5da2c3e4a3": "请选择模型。",
+  "1de830b683f5ece5": "运行中",
+  "2a4d8ef630feeac3": "显示流水线步骤",
+  "c150a5d43623906f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to list pipelines ", ["count"], " time"],
+        "other": ["Tried to list pipelines ", ["count"], " times"]
+      }
+    ]
+  ],
+  "b36080294561ffd3": "协调者",
+  "bc5e09af571f9f86": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Continued ", ["count"], " pipeline run"],
+        "other": ["Continued ", ["count"], " pipeline runs"]
+      }
+    ]
+  ],
+  "d5bbeaaad5951102": [
+    "Retry ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "bba0e41307b96884": "输入技能名称",
+  "2dbde0a693cc2390": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " step: ", ["names"]],
+        "other": [["count"], " steps: ", ["names"]]
+      }
+    ]
+  ],
+  "36b31b4a4e48790d": "正在加载流水线",
+  "ae8203b28bb73939": "正在加载流水线…",
+  "2f369fd378e0baa4": [["name"], " 正在请求输入"],
+  "2a9334b0d8aa8081": "打开流水线协调者",
+  "20ca832863f6e2ab": "协调者聊天不可用。",
+  "c543c5c628098b6e": "将所选内容作为反馈发送给流水线",
+  "f3b8c455cf2241ff": ["已向 ", ["step"], " 发送反馈"],
+  "f37060b3ad39d329": "需要改什么？",
+  "e07881b1fc7f64f1": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Requested cancellation of ", ["count"], " pipeline run"],
+        "other": ["Requested cancellation of ", ["count"], " pipeline runs"]
+      }
+    ]
+  ],
+  "543408275ad52020": [["name"], " 可能卡住了：后台任务已运行超过 ", ["hours"], " 小时"],
+  "6abd81b3da75f6b4": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "Passed a request to the pipeline coordinator",
+        "other": ["Passed ", ["count"], " requests to the pipeline coordinator"]
+      }
+    ]
+  ],
+  "37e5b380c226584d": "此流水线已不存在。请选择其他流水线或“无”。",
+  "4101f92b3ad7578c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " step"],
+        "other": [["count"], " steps"]
+      }
+    ]
+  ],
+  "08f33bc5c4b000c6": "协调者聊天不可用。",
+  "43aa34b36c281a80": "启动流水线失败。",
+  "8ea341bc1e9c6c0b": "Running",
+  "2dd42284e686b948": [
+    "Cancel \"",
+    ["name"],
+    "\"?\\nThe running step is stopped. You can retry or skip it afterwards."
+  ],
+  "7760192626f9dace": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to list pipeline runs ", ["count"], " time"],
+        "other": ["Tried to list pipeline runs ", ["count"], " times"]
+      }
+    ]
+  ],
+  "219d024b68f9ae77": [
+    "Attempt ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "2c1a9db4b5c138f6": "隐藏流水线步骤",
+  "9b5df864942c7460": "取消运行",
+  "969cb73cf644766b": "无法跳过步骤",
+  "b3c69b7a1a376de3": "初始提示词",
+  "4b196017ed7d6f92": "Running",
+  "0af50b00fbb1863e": ["流水线：", ["name"], " · 第 ", ["number"], "/", ["total"], " 步"],
+  "2946d31fef37a5bc": "无法取消流水线",
+  "84194450401bc0af": ["从 ", ["name"], " 重新运行"],
+  "9b747c097eeed4ab": [
+    "Steps",
+    " ",
+    {
+      "t": "span",
+      "i": 1,
+      "c": [
+        "(",
+        {
+          "i": 2,
+          "v": "v"
+        },
+        "/",
+        {
+          "i": 3,
+          "v": "v"
+        },
+        ")"
+      ]
+    }
+  ],
+  "26616e59d56f2756": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Deleted ", ["count"], " pipeline"],
+        "other": ["Deleted ", ["count"], " pipelines"]
+      }
+    ]
+  ],
+  "5b4da42f26e5f00b": "此步骤开始前，运行会等待你继续。",
+  "f2e1b8a4ffba45d3": "可能卡住",
+  "4b629620e21ad430": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to read ", ["count"], " pipeline"],
+        "other": ["Tried to read ", ["count"], " pipelines"]
+      }
+    ]
+  ],
+  "65bff35152f2c7f2": "请至少添加一个步骤。",
+  "c31e00973caa61b0": [
+    "Rerun from \"",
+    ["name"],
+    "\"?\\nThis step and every step after it run again. Earlier steps keep their results."
+  ],
+  "0f93fcac5b061130": ["可选，最多 ", ["max"], " 个"],
+  "f2f0123fedd40a9b": "协调者",
+  "6518503a1ef0a5ba": [["step"], "：", ["message"]],
+  "254e8e77af3b85db": "创建流水线",
+  "39821bc63e5293ad": "无法加载流水线",
+  "7869ea067463c65c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to delete ", ["count"], " pipeline"],
+        "other": ["Tried to delete ", ["count"], " pipelines"]
+      }
+    ]
+  ],
+  "28d7ff0af35dd1f3": "请填写提示词模板。",
+  "e2e78d4d13483faa": "它会修改自己的工作，之后的步骤会重做各自的工作。",
+  "516274a043632280": ["流水线：", ["label"]],
+  "ff1fe972a82206e5": "流水线步骤",
+  "81223ebd975295d0": "新建流水线",
+  "ba1d642d9d6c7a02": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to save ", ["count"], " pipeline"],
+        "other": ["Tried to save ", ["count"], " pipelines"]
+      }
+    ]
+  ],
+  "09cc6879720aa926": "流水线",
+  "0c00c926ff6cd387": "管理流水线…",
+  "2b70fd8b64d43b4d": "未移交",
+  "52526cf71920963d": "可能卡住",
+  "9dc1096e4d9e3481": "流水线设置",
+  "fe1c5f37f12a4942": "在此步骤前暂停",
+  "bbe03127134cfe8f": "发送反馈…"
 }

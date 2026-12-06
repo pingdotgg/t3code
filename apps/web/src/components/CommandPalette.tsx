@@ -1611,6 +1611,7 @@ function OpenCommandPaletteDialog(props: {
         (project) => !isScratchProject(project, scratchWorkspaceRootFor(project.environmentId)),
       ),
       locationByEnvironmentId: projectEnvironmentLocationById,
+      projectGroupByTargetKey,
       pipelinesByEnvironment,
       pipelineIcon: <WorkflowIcon className={ITEM_ICON_CLASS} />,
       addonIcon: <WorkflowIcon className={ADDON_ICON_CLASS} />,

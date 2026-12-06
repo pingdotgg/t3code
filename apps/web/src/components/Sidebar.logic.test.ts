@@ -31,6 +31,7 @@ import {
   type SidebarListMarker,
   type SidebarSection,
   resolveSidebarDropVerb,
+  resolveSidebarRowStatus,
   groupSidebarThreadsByProject,
   threadGroupDestinations,
   withoutRemovedCheckout,
@@ -583,12 +584,16 @@ describe("Working shelf (beta)", () => {
       row("a2", "active"),
       marker("working-header"),
       row("w1", "working"),
+      marker("stuck-header"),
+      row("k1", "stuck"),
       marker("settled-header"),
       row("s1", "settled"),
     ];
 
-    it("never drops into the Working shelf, and keeps it out of the inbox order", () => {
+    it("never drops into the Working or Possibly stuck shelf, and keeps them out of the inbox order", () => {
       expect(resolveSidebarDropTarget(items, "a1", "w1")).toBeNull();
+      expect(resolveSidebarDropTarget(items, "a1", "k1")).toBeNull();
+      expect(resolveSidebarDropVerb("active", "stuck")).toBeNull();
       expect(resolveSidebarDropTarget(items, "p1", "a2")).toMatchObject({
         section: "active",
         pinnedOrder: [],
@@ -1006,5 +1011,29 @@ describe("resolveScopedNewThreadProjectRef", () => {
         viewed: { environmentId: "env-remote", projectId: "api-remote" },
       }),
     ).toBe(remote);
+  });
+});
+
+describe("resolveSidebarRowStatus", () => {
+  it("marks a quiet thread possibly stuck, but never hides a status that needs the user", () => {
+    const quiet = {
+      hasPendingApprovals: false,
+      hasPendingUserInput: false,
+      runtime: {
+        status: "idle" as const,
+        activeRunId: null,
+        providerInstanceId: ProviderInstanceId.make("codex"),
+        providerName: "Codex",
+        lastError: null,
+        updatedAt: "2026-03-09T10:05:00.000Z",
+      },
+      latestRun: makeLatestRun(),
+    };
+    expect(resolveSidebarRowStatus(quiet)).toBe("waiting");
+    expect(resolveSidebarRowStatus(quiet, true)).toBe("stuck");
+    expect(resolveSidebarRowStatus({ ...quiet, hasPendingUserInput: true }, true)).toBe("input");
+    expect(
+      resolveSidebarRowStatus({ ...quiet, runtime: { ...quiet.runtime, status: "failed" } }, true),
+    ).toBe("failed");
   });
 });

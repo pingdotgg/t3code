@@ -8,7 +8,6 @@ import {
   NodeId,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2Run,
-  type OrchestrationV2RunAttempt,
   PipelineRunId,
   PipelineStepId,
   PlanId,

@@ -1733,103 +1733,103 @@ function ThreadDetailBody(
             </RenderErrorBoundary>
           ) : null}
           <View style={{ flex: 1 }}>
-          <RenderErrorBoundary
-            key={selectedThreadKey}
-            resetKeys={[props.threadCwd]}
-            renderFallback={(fallback) => (
-              <RenderFailureView
-                {...fallback}
-                title={gt`The conversation couldn't be displayed`}
-                bottomInset={estimatedOverlayHeight}
-              />
-            )}
-          >
-            <WorkspaceMutationIdProvider threadRef={props.selectedThreadDetailRef}>
-              <ColumnWidth width={columnWidth}>
-                <McpServerIconsProvider environmentId={props.environmentId}>
-                  <ThreadFeed
-                    toolCallVisibility={toolCallVisibility}
-                    windowsHost={props.serverConfig?.environment.platform.os === "windows"}
-                    environmentId={props.environmentId}
-                    threadId={props.selectedThread.id}
-                    detailRef={props.selectedThreadDetailRef}
-                    workspaceRoot={props.threadCwd}
-                    feed={props.selectedThreadFeed}
-                    pendingHandoff={props.pendingHandoff}
-                    statusLines={statusLines}
-                    footer={
-                      props.missingWorkspace ? (
-                        <MissingWorkspaceCard
-                          thread={props.selectedThread}
-                          workspace={props.missingWorkspace}
-                        />
-                      ) : null
-                    }
-                    worktreeSetup={props.worktreeSetup}
-                    preparingWorktree={
-                      props.creationState?.kind === "preparing" &&
-                      props.creationState.preparingWorktree &&
-                      !props.worktreeSetup
-                    }
-                    queuedMessages={props.queuedMessages}
-                    dispatchingMessageId={props.dispatchingMessageId}
-                    // A native subagent has no composer to edit a pending message in;
-                    // Cancel on the edit banner would discard it.
-                    onEditPendingMessage={
-                      isProviderSubagent || pendingMessageEditBlocked
-                        ? null
-                        : handleEditPendingMessage
-                    }
-                    contentPresentation={props.contentPresentation}
-                    syncing={props.syncing}
-                    threadTitle={props.selectedThread.title}
-                    latestRun={props.activityRun}
-                    activeWorkStartedAt={props.activeWorkStartedAt}
-                    runlessWorkActive={props.runlessWorkActive ?? false}
-                    listRef={listRef}
-                    freeze={freeze}
-                    anchorMessageId={anchorMessageId}
-                    resumePosition={resumePosition}
-                    jumpToMessageId={jumpMessageLoaded ? jumpMessageId : null}
-                    onJumpedToMessage={() => finishThreadMessageJump(selectedThreadKey)}
-                    contentInsetEndAdjustment={combinedContentInsetEndAdjustment}
-                    keyboardOffset={composerKeyboardOffset}
-                    sendingWithKeyboard={sendingWithKeyboard}
-                    fitShortFeedToViewport={questionInFlow && !isKeyboardVisible}
-                    contentBottomInset={
-                      questionInFlow
-                        ? 0
-                        : estimatedOverlayHeight +
-                          (showFloatingStatus ? FLOATING_WORKING_CONTROL_COVERAGE : FEED_END_GAP)
-                    }
-                    contentMaxWidth={contentMaxWidth}
-                    historyControls={props.historyControls}
-                    contentSideInsets={deriveContentSideInsets(nativeMetrics)}
-                    layoutVariant={layoutVariant}
-                    // The run panel above the feed already clears the header.
-                    usesAutomaticContentInsets={
-                      pipelineParentRunId === null ? props.usesAutomaticContentInsets : false
-                    }
-                    onSendFeedback={pipelineStep === null ? undefined : handleSendStepFeedback}
-                    onHeaderMaterialVisibilityChange={props.onHeaderMaterialVisibilityChange}
-                    onIsAtEndChange={setIsAtEnd}
-                    skills={selectedProviderSkills}
-                    onCiteAssistantText={canCiteAssistantText ? handleCiteAssistantText : undefined}
-                    onAttachPreviewFile={
-                      props.canOperateThread &&
-                      !isProviderSubagent &&
-                      !composerSlotHidden &&
-                      !props.isSavingQueuedEdit &&
-                      props.composerDraftKey !== null
-                        ? props.onAttachPreviewFile
-                        : undefined
-                    }
-                    onUseArtifactTemplate={handleUseArtifactTemplate}
-                  />
-                </McpServerIconsProvider>
-              </ColumnWidth>
-            </WorkspaceMutationIdProvider>
-          </RenderErrorBoundary>
+            <RenderErrorBoundary
+              key={selectedThreadKey}
+              resetKeys={[props.threadCwd]}
+              renderFallback={(fallback) => (
+                <RenderFailureView
+                  {...fallback}
+                  title={gt`The conversation couldn't be displayed`}
+                  bottomInset={estimatedOverlayHeight}
+                />
+              )}
+            >
+              <WorkspaceMutationIdProvider threadRef={props.selectedThreadDetailRef}>
+                <ColumnWidth width={columnWidth}>
+                  <McpServerIconsProvider environmentId={props.environmentId}>
+                    <ThreadFeed
+                      toolCallVisibility={toolCallVisibility}
+                      windowsHost={props.serverConfig?.environment.platform.os === "windows"}
+                      environmentId={props.environmentId}
+                      threadId={props.selectedThread.id}
+                      detailRef={props.selectedThreadDetailRef}
+                      workspaceRoot={props.threadCwd}
+                      feed={props.selectedThreadFeed}
+                      pendingHandoff={props.pendingHandoff}
+                      statusLines={statusLines}
+                      footer={
+                        props.missingWorkspace ? (
+                          <MissingWorkspaceCard
+                            thread={props.selectedThread}
+                            workspace={props.missingWorkspace}
+                          />
+                        ) : null
+                      }
+                      worktreeSetup={props.worktreeSetup}
+                      preparingWorktree={
+                        props.creationState?.kind === "preparing" &&
+                        props.creationState.preparingWorktree &&
+                        !props.worktreeSetup
+                      }
+                      queuedMessages={props.queuedMessages}
+                      dispatchingMessageId={props.dispatchingMessageId}
+                      // A native subagent has no composer to edit a pending message in;
+                      // Cancel on the edit banner would discard it.
+                      onEditPendingMessage={
+                        isProviderSubagent || pendingMessageEditBlocked
+                          ? null
+                          : handleEditPendingMessage
+                      }
+                      contentPresentation={props.contentPresentation}
+                      syncing={props.syncing}
+                      threadTitle={props.selectedThread.title}
+                      latestRun={props.activityRun}
+                      activeWorkStartedAt={props.activeWorkStartedAt}
+                      runlessWorkActive={props.runlessWorkActive ?? false}
+                      listRef={listRef}
+                      freeze={freeze}
+                      anchorMessageId={anchorMessageId}
+                      resumePosition={resumePosition}
+                      jumpToMessageId={jumpMessageLoaded ? jumpMessageId : null}
+                      onJumpedToMessage={() => finishThreadMessageJump(selectedThreadKey)}
+                      contentInsetEndAdjustment={combinedContentInsetEndAdjustment}
+                      keyboardOffset={composerKeyboardOffset}
+                      sendingWithKeyboard={sendingWithKeyboard}
+                      fitShortFeedToViewport={questionInFlow && !isKeyboardVisible}
+                      contentBottomInset={
+                        questionInFlow
+                          ? 0
+                          : estimatedOverlayHeight +
+                            (showFloatingStatus ? FLOATING_WORKING_CONTROL_COVERAGE : FEED_END_GAP)
+                      }
+                      contentMaxWidth={contentMaxWidth}
+                      historyControls={props.historyControls}
+                      contentSideInsets={deriveContentSideInsets(nativeMetrics)}
+                      layoutVariant={layoutVariant}
+                      // The run panel above the feed already clears the header.
+                      usesAutomaticContentInsets={
+                        pipelineParentRunId === null ? props.usesAutomaticContentInsets : false
+                      }
+                      onSendFeedback={pipelineStep === null ? undefined : handleSendStepFeedback}
+                      onHeaderMaterialVisibilityChange={props.onHeaderMaterialVisibilityChange}
+                      onIsAtEndChange={setIsAtEnd}
+                      skills={selectedProviderSkills}
+                      onCiteAssistantText={canCiteAssistantText ? handleCiteAssistantText : undefined}
+                      onAttachPreviewFile={
+                        props.canOperateThread &&
+                        !isProviderSubagent &&
+                        !composerSlotHidden &&
+                        !props.isSavingQueuedEdit &&
+                        props.composerDraftKey !== null
+                          ? props.onAttachPreviewFile
+                          : undefined
+                      }
+                      onUseArtifactTemplate={handleUseArtifactTemplate}
+                    />
+                  </McpServerIconsProvider>
+                </ColumnWidth>
+              </WorkspaceMutationIdProvider>
+            </RenderErrorBoundary>
           </View>
         </View>
       ) : (

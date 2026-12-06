@@ -89,6 +89,7 @@ import {
   ThreadListV2SettledShelfHeader,
   ThreadListV2ShowMoreRow,
   ThreadListV2SnoozedShelfHeader,
+  ThreadListV2StuckShelfHeader,
   ThreadListV2WorkingShelfHeader,
 } from "./thread-list-v2-items";
 import { useThreadRowProviderInstanceResolver } from "./thread-provider-instance";
@@ -325,6 +326,10 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     toggleSnoozedShelf,
     toggleWorkingShelf,
     toggleProjectFolder,
+    stuckShelfExpanded,
+    expandedPipelineKeys,
+    toggleStuckShelf,
+    togglePipelineExpanded,
   } = useThreadListV2ShelfPreferences();
   const {
     projectFolders,
@@ -347,6 +352,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     machineByEnvironmentId,
     settlementEnvironmentIds,
     snoozeEnvironmentIds,
+    pipelineEnvironmentIds,
     snoozePresetsByEnvironmentId,
     pinningEnvironmentIds,
     autoSettleOptOutEnvironmentIds,
@@ -376,6 +382,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
       ? {}
       : { environmentLabelById: searchEnvironmentLabelById }),
     settlementEnvironmentIds,
+    pipelineEnvironmentIds,
     snoozeEnvironmentIds,
     pinReorderEnvironmentIds,
     activeReorderEnvironmentIds,
@@ -387,8 +394,10 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     workingShelfEnabled,
     workingShelfExpanded,
     projectFolders,
+    stuckShelfExpanded,
     snoozedShelfExpanded,
     settledShelfExpanded,
+    expandedPipelineKeys,
     selectedThreadKey,
   });
   const visibleThreads = threadListV2Items.flatMap((item) =>
@@ -591,6 +600,19 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
             thread={thread}
             variant={item.item.variant}
             outline={item.item.outline}
+            nested={item.item.nested}
+            isLastStep={item.item.isLastStep}
+            stepStatus={item.item.stepStatus}
+            stepLabel={item.item.stepLabel}
+            suppressUnseenDone={item.item.suppressUnseenDone}
+            possiblyStuck={item.item.possiblyStuck}
+            earlierAttempt={item.item.earlierAttempt}
+            earlierFold={item.item.earlierFold}
+            attentionTarget={item.item.attentionTarget}
+            attentionLabel={item.item.attentionLabel}
+            pipelineProgress={item.item.pipelineProgress}
+            pipelineExpanded={item.item.pipelineExpanded}
+            onTogglePipelineSteps={togglePipelineExpanded}
             hasQueuedMessages={item.hasQueuedMessages}
             snoozed={item.item.snoozed}
             pinned={item.item.pinned}
@@ -688,6 +710,16 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
             disabled={item.disabled}
             expanded={item.expanded}
             onToggle={toggleWorkingShelf}
+            pane="sidebar"
+          />
+        );
+      case "v2-stuck-shelf":
+        return (
+          <ThreadListV2StuckShelfHeader
+            count={item.count}
+            disabled={item.disabled}
+            expanded={item.expanded}
+            onToggle={toggleStuckShelf}
             pane="sidebar"
           />
         );

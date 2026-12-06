@@ -13780,5 +13780,503 @@
   "5a6ecd53c23f1ef1": [["address"], " · paired directly"],
   "d26940b4c84bc412": "Could not pair directly",
   "cf60d69dc03bf548": "This route changed or was removed while pairing.",
-  "20102b1884591f73": "No agents yet"
+  "20102b1884591f73": "No agents yet",
+  "16e8c4831b2f5382": "A thread whose last turn ended while background work kept running this long is listed under Possibly stuck. Pull request watches never count. 0 turns it off.",
+  "0d0ebe731397aaf5": "Output",
+  "9b41d3e771e6147d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Listed pipelines ", ["count"], " time"],
+        "other": ["Listed pipelines ", ["count"], " times"]
+      }
+    ]
+  ],
+  "bbc2a9fbc8d82fe6": "Cancel this pipeline?",
+  "6826a8f3499a83ee": "Wait for the pipeline to finish saving before leaving.",
+  "d77b08435ad26753": "Your feedback",
+  "d4ce1ec255f93728": "Failed",
+  "de5632f3f00ebeeb": "Waiting on background work",
+  "ea782d064dc38162": [
+    "All steps run in the same workspace, one after another. Each prompt template can use",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " (the text you start the pipeline with),",
+    " ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " and ",
+    {
+      "i": 3,
+      "v": "v"
+    },
+    "."
+  ],
+  "56a6cea252256bc1": "Send to",
+  "b57308b82592ebdd": "Feedback",
+  "594037c30db366ad": "Waiting on pull request",
+  "42dbca27c98aae36": [["name"], " is asking for approval"],
+  "e94f22b3aac799e7": "Saving pipeline",
+  "a837cdb0e52e5799": "The pipeline couldn't be displayed",
+  "7d0982e123664637": "No pipelines yet.",
+  "d97efbb9384324f0": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " possibly stuck thread"],
+        "other": [["count"], " possibly stuck threads"]
+      }
+    ]
+  ],
+  "099cc59edc817b2d": "Expand output",
+  "e3adba0d06084831": "Pending",
+  "b9f6eea51152513f": [["name"], " may be stuck: background work has run for a long time"],
+  "4a2d7e34e993ec68": ["Paused before ", ["name"]],
+  "998615a30e26b57e": "No handoff",
+  "93a0be2f29c2dad0": "Message this step directly",
+  "1b46a3057d86ce8c": [["name"], " stopped"],
+  "74dc3956b380d314": "Off",
+  "61d076c55f6de18b": ["Step ", ["number"]],
+  "0ee15eedf10efbc8": "Choose a branch instead of a pull request to start a pipeline.",
+  "6b6afe8e2ec86b86": ["Remove step ", ["number"]],
+  "f44870d420af31ef": ["Pipeline: ", ["name"]],
+  "1faff748b269f37f": "The current step is stopped and the remaining steps will not run. Finished steps keep their threads.",
+  "c3e206b114384f99": ["Pause before step ", ["number"]],
+  "5b7d4906e8e27bf1": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "Tried to pass a request to the pipeline coordinator",
+        "other": ["Tried to pass ", ["count"], " requests to the pipeline coordinator"]
+      }
+    ]
+  ],
+  "30cfb4875e1e5b7a": "Pipelines",
+  "71bdf938f50cb5f1": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Saved ", ["count"], " pipeline"],
+        "other": ["Saved ", ["count"], " pipelines"]
+      }
+    ]
+  ],
+  "c7df13c37e65b02f": "Output preview",
+  "f7e1f745aa6d2f27": "Possibly stuck",
+  "4153e49ca1517ac0": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Read ", ["count"], " pipeline"],
+        "other": ["Read ", ["count"], " pipelines"]
+      }
+    ]
+  ],
+  "3245c3d5a462059a": ["Edit ", ["name"]],
+  "4dd190aca447c2e7": "The coordinator replied",
+  "125579f9a9f93016": "Could not delete pipeline",
+  "8d6c7105cc042170": ["Attempt ", ["attempt"]],
+  "1b185d218cbf434e": "Add step",
+  "caad822e7a76de05": "Give the step a name.",
+  "10d6e91487d90f53": "A skill name has an invalid character.",
+  "108de6cb23975efd": ["A step has at most ", ["max"], " skills."],
+  "ac6cfd6ee51f6e4a": [["name"], " is waiting on background work"],
+  "81bf992266aa2a72": "Step name",
+  "75d7ee66ea65dba0": "Completed",
+  "80ac169019a2c20c": "Name",
+  "7bfaef17e62587d4": "Retry step",
+  "714f96591220a12f": "Pause before this step",
+  "ba34a15332b07d3f": "Give the pipeline a name.",
+  "344d2b9aa94c78c0": ["Compact step ", ["number"], " after handoff"],
+  "8a3b2b5faee96216": [["step"], " is revising. Later steps redo their work after it."],
+  "9e5bcb5fa1af931c": "Compact after handoff",
+  "36f8f764f04b68ed": ["Pipeline · step ", ["number"], "/", ["total"]],
+  "0276d7d2ca4ab15c": "The run will appear in your thread list shortly.",
+  "3585c374cf00916d": "Cancelled",
+  "73ba10d58e391306": "Back",
+  "6cd87907aa27f980": [["label"], ", attempt ", ["attempt"]],
+  "83b49ece734e891b": "Collapse output",
+  "d1636626c93b0592": ["Move step ", ["number"], " down"],
+  "ebdd4b636d2b5c5d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Checked pipeline status ", ["count"], " time"],
+        "other": ["Checked pipeline status ", ["count"], " times"]
+      }
+    ]
+  ],
+  "346a631821a181ae": "Waiting for your input in this step",
+  "71a4b9541828d1fa": "Failed",
+  "783402a2acbe5715": "Coordinator decides",
+  "067c47a17588f43d": ["Remove skill ", ["skill"]],
+  "f051542b6fdfc6f6": [["name"], " failed"],
+  "5752f07b346736df": "Could not retry the step",
+  "7b4c37f9c837bfcb": ["Running step ", ["number"], " of ", ["total"], " · ", ["name"]],
+  "056cbd4decd6db9b": "Pipelines take text only",
+  "b02499a1c61b9a66": "Cancel",
+  "73bdc4322cf858f2": "Agent",
+  "d03f21f91977522f": "Unknown",
+  "8bccadfd4cdcd277": "Connect an environment that supports pipelines, or update its server, to create one.",
+  "d5a57aa645485471": "Keep running",
+  "2fcf7d972977aab2": "Starting prompt",
+  "36ea0935f84c316c": "Waiting",
+  "ee90ca49e93c8cb4": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to start ", ["count"], " pipeline"],
+        "other": ["Tried to start ", ["count"], " pipelines"]
+      }
+    ]
+  ],
+  "6a18ec852fc33eae": [
+    "Variables: ",
+    ["input"],
+    ", ",
+    ["stepOutput"],
+    ". This step's id is ",
+    ["id"],
+    "."
+  ],
+  "5c55d40b25eae703": "Delete",
+  "11c14645e0183af7": ["Move step ", ["number"], " up"],
+  "4047e7ef7852e49c": ["Open ", ["name"], " thread"],
+  "32596d0ff1a91ed4": ["Step ", ["name"], " failed"],
+  "a5fd85b1b623ba73": "No pipeline",
+  "3bf6f6b7997aafba": ["Later steps redo their work after ", ["name"]],
+  "777b78c41e8ae9e4": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Listed pipeline runs ", ["count"], " time"],
+        "other": ["Listed pipeline runs ", ["count"], " times"]
+      }
+    ]
+  ],
+  "903713a09c93122a": "Reconnect to the machine to start a pipeline, or choose No pipeline.",
+  "81b5e062c0892483": "Retry with current files",
+  "aeda01b6de02944d": "Add a skill name",
+  "30ef54990a253d28": "Selected pipeline",
+  "a9a5851a675e2546": "Retry from step start undoes this step's file changes, then runs it again. Commits stay on the branch.",
+  "1ebc1e8298c4112b": "Completed",
+  "296556b6d809532b": "Could not cancel the pipeline",
+  "8cc07fe4b685cc16": "Paused",
+  "aaf4bc5da2c3e4a3": "Choose a model.",
+  "2a4d8ef630feeac3": "Show pipeline steps",
+  "c150a5d43623906f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to list pipelines ", ["count"], " time"],
+        "other": ["Tried to list pipelines ", ["count"], " times"]
+      }
+    ]
+  ],
+  "0f45a94d1e5bf59b": "Loading pipeline…",
+  "3e69afde4417760e": ["Moves past ", ["name"], " without running it"],
+  "fabdfa2b5f314899": "Open a pipeline form first.",
+  "f582e6adf2947066": "Hours before a thread is marked possibly stuck",
+  "20654aab8d0c26d0": "Continue",
+  "9591df8eac563cc8": "Send feedback",
+  "13960596f7a6c85e": "Pipeline: none",
+  "b36080294561ffd3": "Coordinator",
+  "bc5e09af571f9f86": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Continued ", ["count"], " pipeline run"],
+        "other": ["Continued ", ["count"], " pipeline runs"]
+      }
+    ]
+  ],
+  "570b3d70b0a25841": [["name"], " ended without handing off"],
+  "498fda8d8ad0e301": "Cancelled",
+  "75cc0cb840c0b2c3": "Prompt template",
+  "131ec10d645a6b66": "Quoted",
+  "21ef54c9ca91c869": ["Retry ", ["name"]],
+  "429ab85671b685f1": "You",
+  "ed0c251300043946": "The pipeline run could not be started.",
+  "69546099becfa06b": "Stopped",
+  "c41cac14c21d9d51": "Blank pipeline",
+  "2dbde0a693cc2390": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " step: ", ["names"]],
+        "other": [["count"], " steps: ", ["names"]]
+      }
+    ]
+  ],
+  "8d626089423fb1cc": ["Finishing ", ["name"]],
+  "2f369fd378e0baa4": [["name"], " is asking for input"],
+  "181d8fbcd9b44621": "Could not send feedback",
+  "f37060b3ad39d329": "What should change?",
+  "e07881b1fc7f64f1": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Requested cancellation of ", ["count"], " pipeline run"],
+        "other": ["Requested cancellation of ", ["count"], " pipeline runs"]
+      }
+    ]
+  ],
+  "543408275ad52020": [
+    ["name"],
+    " may be stuck: background work has run for over ",
+    ["hours"],
+    " h"
+  ],
+  "03f9ee0490528717": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          "Feedback is ",
+          ["excess"],
+          " character over the ",
+          ["limit"],
+          "-character limit. Shorten it before sending."
+        ],
+        "other": [
+          "Feedback is ",
+          ["excess"],
+          " characters over the ",
+          ["limit"],
+          "-character limit. Shorten it before sending."
+        ]
+      }
+    ]
+  ],
+  "c838407958b030ac": "Edit",
+  "dabbb68878b90af2": "Chat with the pipeline coordinator",
+  "ffae7a93970e25d9": "Retry from step start",
+  "34e8e102b661e145": "This environment is disconnected or does not support pipelines. Reconnect before saving.",
+  "6abd81b3da75f6b4": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "Passed a request to the pipeline coordinator",
+        "other": ["Passed ", ["count"], " requests to the pipeline coordinator"]
+      }
+    ]
+  ],
+  "2a5e2c29b945ee1d": "Reset models",
+  "494aca1a47fe8531": "Could not skip the step",
+  "4101f92b3ad7578c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " step"],
+        "other": [["count"], " steps"]
+      }
+    ]
+  ],
+  "75aec1dd0c685b40": "Needs attention",
+  "f3bf1cf68a7fb14e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to check pipeline status ", ["count"], " time"],
+        "other": ["Tried to check pipeline status ", ["count"], " times"]
+      }
+    ]
+  ],
+  "807ff809ab622aa9": "This pipeline is not available on the connected machine. Choose another pipeline or No pipeline.",
+  "8ea341bc1e9c6c0b": "Running",
+  "230919de00f17f04": "The coordinator picks which step to revise.",
+  "b1bbac75c4393b7e": "Could not save pipeline",
+  "7760192626f9dace": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to list pipeline runs ", ["count"], " time"],
+        "other": ["Tried to list pipeline runs ", ["count"], " times"]
+      }
+    ]
+  ],
+  "4d95cc43e6fe513b": ["Step ", ["number"], "/", ["total"]],
+  "794488eaca67c383": "Skipped",
+  "7010528119a8e8ed": "This pipeline no longer exists.",
+  "d0f4286a4f3e5549": "Skip step",
+  "2c1a9db4b5c138f6": "Hide pipeline steps",
+  "f45e2ae20a26b243": ["Step ", ["name"], " stopped"],
+  "1518e5cfcac600ae": ["Runs ", ["name"], " again"],
+  "9f5a95fada206f82": ["Starting ", ["name"]],
+  "aad4a58b050cfb8e": "Expands the possibly stuck threads.",
+  "7b7478a5fc76d23b": ["Save on ", ["name"], "?"],
+  "b4d0ec39174cd45b": "Later steps redo their work after this feedback. A later step that is running is stopped.",
+  "af183b0aac8d2961": "Coordinator",
+  "90f0335196a4ee36": "Pipeline unavailable",
+  "4b196017ed7d6f92": "Running",
+  "59d19cf027794f10": [
+    "To step ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "267faac4998663c8": "Could not update the pipeline",
+  "0af50b00fbb1863e": ["Pipeline: ", ["name"], " · step ", ["number"], "/", ["total"]],
+  "0513f1ff4fedd40c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Started ", ["count"], " pipeline"],
+        "other": ["Started ", ["count"], " pipelines"]
+      }
+    ]
+  ],
+  "071338604d80a4c3": ["Use at most ", ["max"], " characters for the name."],
+  "a04e6522b9d52cd1": "Incomplete pipeline",
+  "1a15e3a79d2a9a23": "Feedback sent",
+  "2398a809440c8c1c": "Fix the highlighted problems first.",
+  "616b808061f76b56": "Send",
+  "6c31bb19bccb685a": "You cannot message this pipeline.",
+  "a910c8ff89ae8d96": [["name"], " is waiting on a pull request"],
+  "5925b940c825ac47": "Plan, build, review",
+  "b9c61463b18d45db": ["Prompt template for step ", ["number"]],
+  "275b2158266964eb": "Connect an environment to view and create pipelines.",
+  "26616e59d56f2756": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Deleted ", ["count"], " pipeline"],
+        "other": ["Deleted ", ["count"], " pipelines"]
+      }
+    ]
+  ],
+  "8f3a63af6e304780": ["Use at most ", ["max"], " characters."],
+  "1a99b32c3c53d497": ["Pause before ", ["name"]],
+  "18e0e18997b95947": "Step models belong to the machine, so they reset to its default.",
+  "6c296fe688b3c67d": "Delete pipeline?",
+  "f2e1b8a4ffba45d3": "Possibly stuck",
+  "22056a64cd335714": "Cancel feedback",
+  "4b629620e21ad430": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to read ", ["count"], " pipeline"],
+        "other": ["Tried to read ", ["count"], " pipelines"]
+      }
+    ]
+  ],
+  "39dc57efd22eff02": "Pipeline started",
+  "65bff35152f2c7f2": "Add at least one step.",
+  "351aa06e597cdc65": "Expand starting prompt",
+  "77c4c36fd187472b": "Saved on",
+  "370fd16685755f55": "Mark threads as possibly stuck after",
+  "a7d584a5aa5c0020": [
+    "Variables: ",
+    ["input"],
+    ", ",
+    ["previousOutput"],
+    ", ",
+    ["stepOutput"],
+    ". This step's id is ",
+    ["id"],
+    "."
+  ],
+  "ebd7588e0a661ef9": "Feedback",
+  "cf48053347c364f4": ["A pipeline has at most ", ["max"], " steps."],
+  "70f8fe3cf6db6c41": "Pipelines cannot start from a pull request",
+  "70fee398705956e7": "Edit pipeline",
+  "199145c6a44dbf64": "Loading pipelines…",
+  "6518503a1ef0a5ba": [["step"], ": ", ["message"]],
+  "7d258664a6f62f98": "Collapse starting prompt",
+  "fe3f31c14de7c45b": ["attempt ", ["attempt"]],
+  "263a68303cccdf1c": ["Actions for ", ["name"]],
+  "254e8e77af3b85db": "Create pipeline",
+  "8a2c9613dd56bd10": ["Runs ", ["name"]],
+  "5112731a778f3eb0": "Open pipeline",
+  "7869ea067463c65c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to delete ", ["count"], " pipeline"],
+        "other": ["Tried to delete ", ["count"], " pipelines"]
+      }
+    ]
+  ],
+  "28d7ff0af35dd1f3": "Write a prompt template.",
+  "5ec88e5999a45808": "Collapses the possibly stuck threads.",
+  "25d28e3c8809987a": "Could not start pipeline",
+  "81223ebd975295d0": "New pipeline",
+  "6aa9290b92d074a1": "Could not upload attachments",
+  "2eeb823d819b38d3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to continue ", ["count"], " pipeline run"],
+        "other": ["Tried to continue ", ["count"], " pipeline runs"]
+      }
+    ]
+  ],
+  "ee89a753c13ae3ff": "Model",
+  "ba1d642d9d6c7a02": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to save ", ["count"], " pipeline"],
+        "other": ["Tried to save ", ["count"], " pipelines"]
+      }
+    ]
+  ],
+  "1c9b7e94746b8384": "Open step",
+  "09cc6879720aa926": "Pipeline",
+  "ae25db46397d52aa": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to cancel ", ["count"], " pipeline run"],
+        "other": ["Tried to cancel ", ["count"], " pipeline runs"]
+      }
+    ]
+  ],
+  "55e87b9db375bc3b": "Open",
+  "3ce33ec3997388e9": ["Up to ", ["count"], " steps"],
+  "293df1d850fa5743": "Stopped",
+  "9c174cc5a6d08aee": "Could not continue the pipeline",
+  "2b70fd8b64d43b4d": "No handoff",
+  "6977f360fad09092": "An image was not uploaded to the server.",
+  "f810afe8a63a1b8c": "This server doesn't support pipelines yet. Update it to use them.",
+  "52526cf71920963d": "Possibly stuck",
+  "1dbaafe9dc97b301": "Unknown",
+  "cacd35b165de3144": "Background work",
+  "e79a675f9918ef25": "This server takes text only for pipelines. Update T3 Code there to attach files, or remove attachments and context.",
+  "d5f8ae0410c40d70": "Add skill",
+  "83e6e573046bd9cd": "Permissions",
+  "69dba10669cb16ad": ["Provider ", ["instance"], " isn't available here."],
+  "74dab5b7510a6b80": [["name"], " needs you"],
+  "4ebad3a0708124a9": "Skills",
+  "2c75ba4c4b336da3": [["name"], " is waiting for your response"]
 }

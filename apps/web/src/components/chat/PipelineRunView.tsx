@@ -54,7 +54,7 @@ import { useStepWait } from "../../hooks/useStepWait";
 import { deriveProviderInstanceEntries } from "../../providerInstances";
 import { useEnvironmentQuery } from "../../state/query";
 import { useQuietThreadShell, useQuietThreadShells } from "../../state/entities";
-import { resolveSidebarThreadStatus } from "../Sidebar.logic";
+import { resolveThreadListStatus } from "@t3tools/client-runtime/state/thread-status";
 import { EMPTY_SERVER_PROVIDERS, serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { buildThreadRouteParams } from "../../threadRoutes";
@@ -240,7 +240,7 @@ function PipelineRunStatusBar(props: {
   const needsYou = pipelineRunNeedsYou(
     run,
     pipelineRunStepShells(shells, environmentId, run.id),
-    resolveSidebarThreadStatus,
+    resolveThreadListStatus,
     waitOf,
     stuckAfterHours,
     m,

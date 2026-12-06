@@ -62,7 +62,7 @@ export function AssistantSelectionToolbar({
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- measures the toolbar DOM node and places it beside the selection before paint; its size follows the actions shown
   useLayoutEffect(() => {
-    const toolbar = wrapperRef.current;
+    const toolbar = toolbarRef.current;
     if (!toolbar || !selection) return;
     const viewport = { width: view.innerWidth, height: view.innerHeight };
     // Set before measuring: a narrow timeline wraps the actions, which changes the height, and
@@ -160,7 +160,7 @@ export function AssistantSelectionToolbar({
     };
     const actions = observeSelectionActions({
       element: viewport,
-      getActionElement: () => wrapperRef.current,
+      getActionElement: () => toolbarRef.current,
       restoreAfterScroll: true,
       immediateMultiClick: true,
       onSelection: update,
@@ -168,7 +168,7 @@ export function AssistantSelectionToolbar({
     });
     actionsRef.current = actions;
     const focusActions = (event: KeyboardEvent) => {
-      const wrapper = wrapperRef.current;
+      const toolbar = toolbarRef.current;
       if (
         event.key !== "Tab" ||
         event.shiftKey ||
@@ -177,8 +177,8 @@ export function AssistantSelectionToolbar({
         event.metaKey ||
         event.isComposing ||
         event.defaultPrevented ||
-        !wrapper ||
-        wrapper.contains(event.target as Node)
+        !toolbar ||
+        toolbar.contains(event.target as Node)
       ) {
         return;
       }

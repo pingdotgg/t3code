@@ -873,9 +873,6 @@ it("readThread names the pipeline run on a pipeline's parent and step threads", 
   }).pipe(Effect.provide(layer), Effect.runPromise);
 });
 
-        Layer.mock(PipelineService.PipelineService)({}),
-        Layer.mock(PipelineService.PipelineService)({}),
-        Layer.mock(PipelineService.PipelineService)({}),
 it("readThread and sendToThread reach threads in other projects", async () => {
   let parentShell: OrchestrationV2ThreadShell | null = null;
   let parentRuns: ReadonlyArray<unknown> = [
@@ -1471,8 +1468,8 @@ it("requestSecret delivers a fields card as one file per field", async () => {
         }),
         Layer.mock(RemoteDelegation.RemoteDelegation)({}),
         Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
-        Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({}),
         Layer.mock(PipelineService.PipelineService)({}),
+        Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({}),
         NodeCrypto.layer,
       ),
     ),

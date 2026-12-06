@@ -1,9 +1,14 @@
 import { useAtomValue } from "@effect/atom-react";
+import { withPipelineExpanded } from "@t3tools/client-runtime/state/pipeline-nesting";
 import { AsyncResult } from "effect/reactivity";
 import { useMemo } from "react";
 
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
 import { useAtomCommand } from "../../state/use-atom-command";
+
+// Pipelines start collapsed, so only the latest expansions are worth keeping.
+const MAX_EXPANDED_PIPELINES = 200;
+const NO_EXPANDED_PIPELINES: readonly string[] = [];
 
 export function useThreadListV2ShelfPreferences() {
   const preferencesResult = useAtomValue(mobilePreferencesAtom);
@@ -24,6 +29,11 @@ export function useThreadListV2ShelfPreferences() {
     () => new Set(collapsedFolders ?? []),
     [collapsedFolders],
   );
+  const stuckShelfExpanded =
+    loaded && preferencesResult.value.threadListStuckShelfExpanded === true;
+  const expandedPipelineKeys =
+    (loaded ? preferencesResult.value.threadListExpandedPipelines : undefined) ??
+    NO_EXPANDED_PIPELINES;
 
   // Transforms read optimistic state so same-frame presses toggle twice.
   const toggleSnoozedShelf = () => {
@@ -60,6 +70,30 @@ export function useThreadListV2ShelfPreferences() {
       },
     });
   };
+  const toggleStuckShelf = () => {
+    if (!loaded) return;
+    savePreferences({
+      transform: (current) => ({
+        threadListStuckShelfExpanded: current.threadListStuckShelfExpanded !== true,
+      }),
+    });
+  };
+  const togglePipelineExpanded = (threadKey: string) => {
+    if (!loaded) return;
+    void savePreferences({
+      transform: (current) => {
+        const keys = current.threadListExpandedPipelines ?? [];
+        return {
+          threadListExpandedPipelines: withPipelineExpanded(
+            keys,
+            threadKey,
+            !keys.includes(threadKey),
+            MAX_EXPANDED_PIPELINES,
+          ),
+        };
+      },
+    });
+  };
 
   return {
     loaded,
@@ -69,9 +103,13 @@ export function useThreadListV2ShelfPreferences() {
     workingShelfExpanded,
     boringSidebarEnabled,
     collapsedProjectFolderKeys,
+    stuckShelfExpanded,
+    expandedPipelineKeys,
     toggleSettledShelf,
     toggleSnoozedShelf,
     toggleWorkingShelf,
     toggleProjectFolder,
+    toggleStuckShelf,
+    togglePipelineExpanded,
   } as const;
 }

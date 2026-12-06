@@ -23016,5 +23016,531 @@
   "56a3cb02e961194c": "Inga subagenter ännu",
   "1108860eb12b1a2c": "Öppna panelerna för subagenter, pull requests och ändringar proaktivt",
   "5343a6d5a58c9fee": "Öppna aktiva subagenter och länkade pull requests först. Annars öppnas Ändringar för redigeringar av minst 3 filer eller 50 rader.",
-  "03f05e395eb0ecad": "proaktiv öppna automatiskt subagenter agenter diff pull request pr högerpanel agent slutförd"
+  "03f05e395eb0ecad": "proaktiv öppna automatiskt subagenter agenter diff pull request pr högerpanel agent slutförd",
+  "bbe0206d49272e4b": ["Ta bort ”", ["name"], "”?"],
+  "de5632f3f00ebeeb": "Väntar på bakgrundsarbete",
+  "0e3637761410eb83": [["name"], ": ", ["steps"], ". Körningen tar bara emot text."],
+  "4a2d7e34e993ec68": ["Pausad före ", ["name"]],
+  "998615a30e26b57e": "Ingen överlämning",
+  "9e78ff1d180564fb": ["försök ", ["number"]],
+  "91e05ace4a24967d": "Kunde inte fortsätta pipelinen",
+  "30cfb4875e1e5b7a": "Pipelines",
+  "caad822e7a76de05": "Ge steget ett namn.",
+  "10d6e91487d90f53": "Ett färdighetsnamn innehåller ett ogiltigt tecken.",
+  "ebc4e340e09cbc75": [
+    "Step ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "/",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " ·",
+    " ",
+    {
+      "i": 3,
+      "v": "v"
+    },
+    " ·",
+    " ",
+    {
+      "i": 4,
+      "v": "v"
+    }
+  ],
+  "ac6cfd6ee51f6e4a": [["name"], " väntar på bakgrundsarbete"],
+  "75d7ee66ea65dba0": "Slutförd",
+  "6f248feafba01e02": "Körning",
+  "f70e904b9b23640d": "Ångra stegets filändringar och kör det sedan igen. Commits stannar kvar på grenen.",
+  "f0334111f1dc86ae": "Kan ha fastnat",
+  "9e5bcb5fa1af931c": "Komprimera efter överlämning",
+  "fed004612f9871ae": "Kör en pipeline med agentsteg i stället för en enda modell",
+  "ee91aa0d1252dd9a": ["Öppna tråden för ", ["name"]],
+  "3585c374cf00916d": "Avbruten",
+  "d1636626c93b0592": ["Flytta steg ", ["number"], " nedåt"],
+  "6cfaa26e8ce27366": "Tom pipeline",
+  "ebdd4b636d2b5c5d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Checked pipeline status ", ["count"], " time"],
+        "other": ["Checked pipeline status ", ["count"], " times"]
+      }
+    ]
+  ],
+  "71a4b9541828d1fa": "Failed",
+  "067c47a17588f43d": ["Ta bort färdigheten ", ["skill"]],
+  "b95298d7ad7d39fe": [
+    "Step ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "056fc5657820d5a4": "inaktuell fastnat hängd bakgrundsarbete timmar övervaka utvecklingsserver dev server sidofält grupp stale stuck",
+  "73bdc4322cf858f2": "Agent",
+  "d03f21f91977522f": "Okänd",
+  "2a14abbe1c18084b": "Återanslut miljön, på en server som stöder pipelines, innan du sparar.",
+  "3349b5d60cbee1b2": "Skicka",
+  "2fcf7d972977aab2": "Startprompt",
+  "e151db0963007008": "Steget som körs nu stoppas först.",
+  "279e1bdab62da172": "Inga pipelines",
+  "6e4018cc6a01983a": "Välj eller skriv ett färdighetsnamn",
+  "436b7a2c3844d1cd": "Namn",
+  "32596d0ff1a91ed4": ["Steget ", ["name"], " misslyckades"],
+  "cb141bf0679ecac1": "Kör om härifrån",
+  "68e8ee3d84b5705d": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " fixes its work in its own thread, then every later step redoes its work."
+  ],
+  "8cc07fe4b685cc16": "Pausad",
+  "75527676aff214d4": "Körningar som redan har startat behåller sin egen kopia av stegen.",
+  "f3d1a9d6d69d8dcb": ["Fäll ut feedback för ", ["name"]],
+  "374bab9bfe6932ed": "Visa körningens steg och prompt",
+  "3ab49faf31010c47": "Kör steg efter varandra, vart och ett i sin egen tråd med egen modell och prompt.",
+  "f582e6adf2947066": "Timmar innan en tråd visas under Kan ha fastnat",
+  "20654aab8d0c26d0": "Fortsätt",
+  "9591df8eac563cc8": "Skicka feedback",
+  "570b3d70b0a25841": [["name"], " avslutades utan överlämning"],
+  "055ee2b070db4f97": "Skicka feedback",
+  "498fda8d8ad0e301": "Avbruten",
+  "7c880d2f77f32e55": "Öppna körningens huvudsida",
+  "19b72d7619238ed0": "Koordinator",
+  "429ab85671b685f1": "Du",
+  "69546099becfa06b": "Stoppad",
+  "8d626089423fb1cc": ["Slutför ", ["name"]],
+  "a257e85c4b1d33c9": "Överordnad",
+  "181d8fbcd9b44621": "Kunde inte skicka feedback",
+  "f3d0eedfb174315c": "Återställ Kan ha fastnat till standard",
+  "2f72506b86a104da": "Vill du slänga dina ändringar i den här pipelinen?",
+  "7dcf1d7feb78de01": "Kedja ihop agentsteg, vart och ett med egen modell och prompt, och starta hela körningen från en ny tråd.",
+  "9dc32feb47ecc304": "Namn",
+  "e8bbe78ac085818d": "Kör en kedja av agentsteg från en ny tråd",
+  "ad54e05246787c56": ["Skicka feedback till ", ["name"]],
+  "f3bf1cf68a7fb14e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to check pipeline status ", ["count"], " time"],
+        "other": ["Tried to check pipeline status ", ["count"], " times"]
+      }
+    ]
+  ],
+  "2d6eea6c4c9afd2a": [
+    "T3 Code-servern på ",
+    ["environment"],
+    " är för gammal för att köra pipelines. Uppdatera den och läs sedan in igen."
+  ],
+  "b1bbac75c4393b7e": "Kunde inte spara pipelinen",
+  "794488eaca67c383": "Skipped",
+  "d4ad60671d6fa27f": ["Feedback (", ["count"], ")"],
+  "4d3d73f2ae2e94f8": "Pausa före",
+  "b1464784d8b1652e": "Open",
+  "f45e2ae20a26b243": ["Steget ", ["name"], " stoppades"],
+  "84ad523281a9b0bc": "Kunde inte köra om steget",
+  "9f5a95fada206f82": ["Startar ", ["name"]],
+  "417bc1a38fb19631": [
+    "Variabler: ",
+    ["input"],
+    " är texten som körningen startar med, ",
+    ["previous"],
+    " det föregående stegets sista meddelande, ",
+    ["steps"],
+    " ett tidigare steg via id eller namn."
+  ],
+  "90f0335196a4ee36": "Pipelinen är inte tillgänglig",
+  "ccc78d5ac3dfa9e6": ["Öppna ", ["step"]],
+  "78f1d856c11d1424": "pipeline arbetsflöde workflow kedja steg sekvens implementera granska överlämning flera modeller agenter promptmall paus",
+  "f97f514ca50ebfd1": "Koordinatorn bestämmer",
+  "0513f1ff4fedd40c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Started ", ["count"], " pipeline"],
+        "other": ["Started ", ["count"], " pipelines"]
+      }
+    ]
+  ],
+  "510832e05b3e8904": "t.ex. Planera, implementera, granska",
+  "071338604d80a4c3": ["Använd högst ", ["max"], " tecken för namnet."],
+  "25793db657492438": [
+    "Återanslut ",
+    ["environment"],
+    " för att se dess pipelines (",
+    ["status"],
+    ")."
+  ],
+  "fa1ff164e6f9be48": "Försök igen med nuvarande filer",
+  "a910c8ff89ae8d96": [["name"], " väntar på en pull request"],
+  "8f3a63af6e304780": ["Använd högst ", ["max"], " tecken."],
+  "1a99b32c3c53d497": ["Pausa före ", ["name"]],
+  "cbf41ce3f103985b": "Koordinator (nytt svar)",
+  "39dc57efd22eff02": "Pipelinen har startat",
+  "0d44e0102b13e176": "Försök igen från stegets start",
+  "cf48053347c364f4": ["En pipeline har högst ", ["max"], " steg."],
+  "70fee398705956e7": "Redigera pipeline",
+  "a44acc49579ba001": [
+    "Skip ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "4f730f6e0f077117": "Steg",
+  "25d28e3c8809987a": "Kunde inte starta pipelinen",
+  "7fd22669bc4f7d1b": [
+    "Send feedback to ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "2eeb823d819b38d3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to continue ", ["count"], " pipeline run"],
+        "other": ["Tried to continue ", ["count"], " pipeline runs"]
+      }
+    ]
+  ],
+  "b91b07e2f75c083a": "Läser in pipeline",
+  "ae25db46397d52aa": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to cancel ", ["count"], " pipeline run"],
+        "other": ["Tried to cancel ", ["count"], " pipeline runs"]
+      }
+    ]
+  ],
+  "93578cfe5d20a3bc": "Skicka till",
+  "293df1d850fa5743": "Stoppad",
+  "bf7c6a07516ae8bb": "Kunde inte uppdatera pausen",
+  "1dbaafe9dc97b301": "Okänd",
+  "cacd35b165de3144": "Bakgrundsarbete",
+  "d5f8ae0410c40d70": "Lägg till färdighet",
+  "5515d539ff7e5e73": "Ny pipeline",
+  "69dba10669cb16ad": ["Leverantören ", ["instance"], " är inte tillgänglig här."],
+  "be1b09fef9b6a9bd": "Be koordinatorn att kontrollera, rätta eller styra om den här körningen…",
+  "74dab5b7510a6b80": [["name"], " behöver dig"],
+  "937182390c9aca3a": "Låt koordinatorn välja vart det ska, eller skicka det till ett steg.",
+  "2c75ba4c4b336da3": [["name"], " väntar på ditt svar"],
+  "9b41d3e771e6147d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Listed pipelines ", ["count"], " time"],
+        "other": ["Listed pipelines ", ["count"], " times"]
+      }
+    ]
+  ],
+  "c54057a50f876a25": "None",
+  "d4ce1ec255f93728": "Failed",
+  "594037c30db366ad": "Väntar på pull request",
+  "e31c9644c2ed7106": "Visa trådar under Kan ha fastnat efter",
+  "42dbca27c98aae36": [["name"], " ber om godkännande"],
+  "e3adba0d06084831": "Pending",
+  "b9f6eea51152513f": [["name"], " kan ha fastnat: bakgrundsarbetet har pågått länge"],
+  "cdcb80bde18ff1dd": "Visa pipelinekörning",
+  "93a0be2f29c2dad0": "Skriv direkt till det här steget",
+  "1b46a3057d86ce8c": [["name"], " stoppades"],
+  "61d076c55f6de18b": ["Steg ", ["number"]],
+  "6b6afe8e2ec86b86": ["Ta bort steg ", ["number"]],
+  "f44870d420af31ef": ["Pipeline: ", ["name"]],
+  "5b7d4906e8e27bf1": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "Tried to pass a request to the pipeline coordinator",
+        "other": ["Tried to pass ", ["count"], " requests to the pipeline coordinator"]
+      }
+    ]
+  ],
+  "4c885c111af4c4bd": "Komprimerar stegets tråd när nästa steg startar, så att det kostar mindre att gå tillbaka till den.",
+  "29150f26a842d812": "Feedback",
+  "621e7e1e61f23c79": "En tråd där bakgrundsarbetet har fortsatt i så här många timmar efter att den senaste omgången avslutades visas under Kan ha fastnat. Bevakningar av pull requests räknas aldrig. 0 stänger av det.",
+  "71bdf938f50cb5f1": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Saved ", ["count"], " pipeline"],
+        "other": ["Saved ", ["count"], " pipelines"]
+      }
+    ]
+  ],
+  "4153e49ca1517ac0": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Read ", ["count"], " pipeline"],
+        "other": ["Read ", ["count"], " pipelines"]
+      }
+    ]
+  ],
+  "125579f9a9f93016": "Kunde inte ta bort pipelinen",
+  "108de6cb23975efd": ["Ett steg har högst ", ["max"], " färdigheter."],
+  "26ac966ecde23a8c": "Kunde inte köra steget igen",
+  "2ca58171377f6f10": "Vad ska det här steget göra?",
+  "714f96591220a12f": "Pausa före det här steget",
+  "77aba666d4c311c8": "t.ex. Plan",
+  "ba34a15332b07d3f": "Ge pipelinen ett namn.",
+  "01d98f8e505283ae": "Fortsätt med senaste meddelandet",
+  "78a1be7adba256e2": ["Fäll ihop feedback för ", ["name"]],
+  "b58e4e2813ee1e77": "Komprimerar stegets tråd när körningen är klar.",
+  "7a838029e11355e0": "Läser in pipelinekörning...",
+  "e4eaefce047611eb": "Starta pipeline...",
+  "f40b4e79abcccb90": "Uppdatera den här servern för att använda pipelines",
+  "17bd9958304eabbd": "Lägg till",
+  "f051542b6fdfc6f6": [["name"], " misslyckades"],
+  "e09d3322d0de8b1f": "Anslut en miljö för att hantera pipelines.",
+  "7b4c37f9c837bfcb": ["Kör steg ", ["number"], " av ", ["total"], " · ", ["name"]],
+  "4184f0702565735e": "Spara pipeline",
+  "7dbf2c835debf270": "Open",
+  "42caa885a7d06853": "Obs",
+  "ee90ca49e93c8cb4": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to start ", ["count"], " pipeline"],
+        "other": ["Tried to start ", ["count"], " pipelines"]
+      }
+    ]
+  ],
+  "09a2330b143b0930": "Den här leverantören är inte tillgänglig här. Välj en annan modell.",
+  "11c14645e0183af7": ["Flytta steg ", ["number"], " uppåt"],
+  "c3a9b8a88131be6c": "Lägg till steg",
+  "777b78c41e8ae9e4": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Listed pipeline runs ", ["count"], " time"],
+        "other": ["Listed pipeline runs ", ["count"], " times"]
+      }
+    ]
+  ],
+  "1ebc1e8298c4112b": "Slutförd",
+  "aaf4bc5da2c3e4a3": "Välj en modell.",
+  "1de830b683f5ece5": "Arbetar",
+  "2a4d8ef630feeac3": "Visa pipelinesteg",
+  "c150a5d43623906f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to list pipelines ", ["count"], " time"],
+        "other": ["Tried to list pipelines ", ["count"], " times"]
+      }
+    ]
+  ],
+  "b36080294561ffd3": "Koordinator",
+  "bc5e09af571f9f86": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Continued ", ["count"], " pipeline run"],
+        "other": ["Continued ", ["count"], " pipeline runs"]
+      }
+    ]
+  ],
+  "d5bbeaaad5951102": [
+    "Retry ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "bba0e41307b96884": "Skriv ett färdighetsnamn",
+  "2dbde0a693cc2390": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " step: ", ["names"]],
+        "other": [["count"], " steps: ", ["names"]]
+      }
+    ]
+  ],
+  "36b31b4a4e48790d": "Läser in pipelines",
+  "ae8203b28bb73939": "Läser in pipelines…",
+  "2f369fd378e0baa4": [["name"], " ber om indata"],
+  "2a9334b0d8aa8081": "Öppna pipelinekoordinatorn",
+  "20ca832863f6e2ab": "Koordinatorchatten är inte tillgänglig.",
+  "c543c5c628098b6e": "Skicka markeringen som feedback till pipelinen",
+  "f3b8c455cf2241ff": ["Feedback skickad till ", ["step"]],
+  "f37060b3ad39d329": "Vad ska ändras?",
+  "e07881b1fc7f64f1": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Requested cancellation of ", ["count"], " pipeline run"],
+        "other": ["Requested cancellation of ", ["count"], " pipeline runs"]
+      }
+    ]
+  ],
+  "543408275ad52020": [
+    ["name"],
+    " kan ha fastnat: bakgrundsarbetet har pågått i över ",
+    ["hours"],
+    " h"
+  ],
+  "6abd81b3da75f6b4": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "Passed a request to the pipeline coordinator",
+        "other": ["Passed ", ["count"], " requests to the pipeline coordinator"]
+      }
+    ]
+  ],
+  "37e5b380c226584d": "Den här pipelinen finns inte längre. Välj en annan eller ingen.",
+  "4101f92b3ad7578c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " step"],
+        "other": [["count"], " steps"]
+      }
+    ]
+  ],
+  "08f33bc5c4b000c6": "Koordinatorchatten är inte tillgänglig.",
+  "43aa34b36c281a80": "Det gick inte att starta pipelinen.",
+  "8ea341bc1e9c6c0b": "Running",
+  "2dd42284e686b948": [
+    "Cancel \"",
+    ["name"],
+    "\"?\\nThe running step is stopped. You can retry or skip it afterwards."
+  ],
+  "7760192626f9dace": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to list pipeline runs ", ["count"], " time"],
+        "other": ["Tried to list pipeline runs ", ["count"], " times"]
+      }
+    ]
+  ],
+  "219d024b68f9ae77": [
+    "Attempt ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "2c1a9db4b5c138f6": "Dölj pipelinesteg",
+  "9b5df864942c7460": "Avbryt körningen",
+  "969cb73cf644766b": "Kunde inte hoppa över steget",
+  "b3c69b7a1a376de3": "Startprompt",
+  "4b196017ed7d6f92": "Running",
+  "0af50b00fbb1863e": ["Pipeline: ", ["name"], " · steg ", ["number"], "/", ["total"]],
+  "2946d31fef37a5bc": "Kunde inte avbryta pipelinen",
+  "84194450401bc0af": ["Kör om från ", ["name"]],
+  "9b747c097eeed4ab": [
+    "Steps",
+    " ",
+    {
+      "t": "span",
+      "i": 1,
+      "c": [
+        "(",
+        {
+          "i": 2,
+          "v": "v"
+        },
+        "/",
+        {
+          "i": 3,
+          "v": "v"
+        },
+        ")"
+      ]
+    }
+  ],
+  "26616e59d56f2756": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Deleted ", ["count"], " pipeline"],
+        "other": ["Deleted ", ["count"], " pipelines"]
+      }
+    ]
+  ],
+  "5b4da42f26e5f00b": "Körningen väntar på att du fortsätter innan det här steget startar.",
+  "f2e1b8a4ffba45d3": "Kan ha fastnat",
+  "4b629620e21ad430": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to read ", ["count"], " pipeline"],
+        "other": ["Tried to read ", ["count"], " pipelines"]
+      }
+    ]
+  ],
+  "65bff35152f2c7f2": "Lägg till minst ett steg.",
+  "c31e00973caa61b0": [
+    "Rerun from \"",
+    ["name"],
+    "\"?\\nThis step and every step after it run again. Earlier steps keep their results."
+  ],
+  "0f93fcac5b061130": ["valfritt, upp till ", ["max"]],
+  "f2f0123fedd40a9b": "Koordinator",
+  "6518503a1ef0a5ba": [["step"], ": ", ["message"]],
+  "254e8e77af3b85db": "Skapa pipeline",
+  "39821bc63e5293ad": "Kunde inte läsa in pipelines",
+  "7869ea067463c65c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to delete ", ["count"], " pipeline"],
+        "other": ["Tried to delete ", ["count"], " pipelines"]
+      }
+    ]
+  ],
+  "28d7ff0af35dd1f3": "Skriv en promptmall.",
+  "e2e78d4d13483faa": "Steget rättar sitt arbete, sedan gör de senare stegen om sitt.",
+  "516274a043632280": ["Pipeline: ", ["label"]],
+  "ff1fe972a82206e5": "Pipelinesteg",
+  "81223ebd975295d0": "Ny pipeline",
+  "ba1d642d9d6c7a02": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to save ", ["count"], " pipeline"],
+        "other": ["Tried to save ", ["count"], " pipelines"]
+      }
+    ]
+  ],
+  "09cc6879720aa926": "Pipeline",
+  "0c00c926ff6cd387": "Hantera pipelines…",
+  "2b70fd8b64d43b4d": "Ingen överlämning",
+  "52526cf71920963d": "Kan ha fastnat",
+  "9dc1096e4d9e3481": "Inställningar för pipelines",
+  "fe1c5f37f12a4942": "Pausar före det här steget",
+  "bbe03127134cfe8f": "Skicka feedback…"
 }

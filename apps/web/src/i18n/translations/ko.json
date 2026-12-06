@@ -21988,5 +21988,532 @@
   "56a3cb02e961194c": "아직 서브에이전트가 없습니다",
   "1108860eb12b1a2c": "서브에이전트, 풀 리퀘스트 및 변경 사항 패널 미리 열기",
   "5343a6d5a58c9fee": "활성 서브에이전트와 연결된 풀 리퀘스트를 먼저 엽니다. 없으면 3개 이상의 파일 또는 50줄 이상이 편집되었을 때 변경 사항을 엽니다.",
-  "03f05e395eb0ecad": "자동 열기 서브에이전트 에이전트 변경 사항 풀 리퀘스트 PR 오른쪽 패널 완료"
+  "03f05e395eb0ecad": "자동 열기 서브에이전트 에이전트 변경 사항 풀 리퀘스트 PR 오른쪽 패널 완료",
+  "bbe0206d49272e4b": ["\"", ["name"], "\"을(를) 삭제할까요?"],
+  "de5632f3f00ebeeb": "백그라운드 작업 대기 중",
+  "0e3637761410eb83": [["name"], ": ", ["steps"], ". 실행에는 텍스트만 사용할 수 있습니다."],
+  "4a2d7e34e993ec68": [["name"], " 전에 일시 중지됨"],
+  "998615a30e26b57e": "인계 없음",
+  "9e78ff1d180564fb": [["number"], "번째 시도"],
+  "91e05ace4a24967d": "파이프라인을 계속할 수 없음",
+  "30cfb4875e1e5b7a": "파이프라인",
+  "caad822e7a76de05": "단계 이름을 입력하세요.",
+  "10d6e91487d90f53": "스킬 이름에 사용할 수 없는 문자가 있습니다.",
+  "ebc4e340e09cbc75": [
+    "Step ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "/",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " ·",
+    " ",
+    {
+      "i": 3,
+      "v": "v"
+    },
+    " ·",
+    " ",
+    {
+      "i": 4,
+      "v": "v"
+    }
+  ],
+  "ac6cfd6ee51f6e4a": [["name"], "이(가) 백그라운드 작업을 기다리는 중"],
+  "75d7ee66ea65dba0": "완료됨",
+  "6f248feafba01e02": "실행",
+  "f70e904b9b23640d": "이 단계의 파일 변경 사항을 되돌린 뒤 다시 실행합니다. 커밋은 브랜치에 남습니다.",
+  "f0334111f1dc86ae": "멈춤 의심",
+  "9e5bcb5fa1af931c": "인계 후 압축",
+  "fed004612f9871ae": "단일 모델 대신 에이전트 단계로 구성된 파이프라인 실행",
+  "ee91aa0d1252dd9a": [["name"], " 스레드 열기"],
+  "3585c374cf00916d": "취소됨",
+  "d1636626c93b0592": [["number"], "단계 아래로 이동"],
+  "6cfaa26e8ce27366": "빈 파이프라인",
+  "ebdd4b636d2b5c5d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Checked pipeline status ", ["count"], " time"],
+        "other": ["Checked pipeline status ", ["count"], " times"]
+      }
+    ]
+  ],
+  "71a4b9541828d1fa": "실패",
+  "067c47a17588f43d": [["skill"], " 스킬 제거"],
+  "b95298d7ad7d39fe": [
+    "Step ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "056fc5657820d5a4": "stale stuck 멈춤 의심 정체 background 백그라운드 작업 hours 시간 monitor 모니터 dev server 개발 서버 sidebar 사이드바 group 그룹",
+  "73bdc4322cf858f2": "에이전트",
+  "d03f21f91977522f": "알 수 없음",
+  "2a14abbe1c18084b": "저장하기 전에 파이프라인을 지원하는 서버에서 이 환경을 다시 연결하세요.",
+  "3349b5d60cbee1b2": "보내기",
+  "2fcf7d972977aab2": "시작 프롬프트",
+  "e151db0963007008": "지금 실행 중인 단계를 먼저 중지합니다.",
+  "279e1bdab62da172": "파이프라인 없음",
+  "6e4018cc6a01983a": "스킬 이름을 선택하거나 입력하세요",
+  "436b7a2c3844d1cd": "이름",
+  "32596d0ff1a91ed4": [["name"], " 단계 실패"],
+  "cb141bf0679ecac1": "여기부터 다시 실행",
+  "68e8ee3d84b5705d": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " fixes its work in its own thread, then every later step redoes its work."
+  ],
+  "8cc07fe4b685cc16": "일시 중지됨",
+  "75527676aff214d4": "이미 시작된 실행은 자체 단계 사본을 유지합니다.",
+  "f3d1a9d6d69d8dcb": [["name"], " 피드백 펼치기"],
+  "374bab9bfe6932ed": "실행의 단계와 프롬프트 표시",
+  "3ab49faf31010c47": "단계를 차례로 실행합니다. 각 단계는 자체 스레드에서 자체 모델과 프롬프트로 실행됩니다.",
+  "f582e6adf2947066": "스레드를 멈춤 의심으로 표시하기까지의 시간",
+  "20654aab8d0c26d0": "계속",
+  "9591df8eac563cc8": "피드백 보내기",
+  "570b3d70b0a25841": [["name"], "이(가) 인계 없이 종료됨"],
+  "055ee2b070db4f97": "피드백 보내기",
+  "498fda8d8ad0e301": "취소됨",
+  "7c880d2f77f32e55": "실행 기본 페이지 열기",
+  "19b72d7619238ed0": "코디네이터",
+  "429ab85671b685f1": "나",
+  "69546099becfa06b": "중지됨",
+  "8d626089423fb1cc": [["name"], " 마무리 중"],
+  "a257e85c4b1d33c9": "상위 스레드",
+  "181d8fbcd9b44621": "피드백을 보낼 수 없음",
+  "f3d0eedfb174315c": "멈춤 의심 설정을 기본값으로 재설정",
+  "2f72506b86a104da": "이 파이프라인의 변경 사항을 버릴까요?",
+  "7dcf1d7feb78de01": "각각 자체 모델과 프롬프트를 가진 에이전트 단계를 연결하고, 새 스레드에서 전체 실행을 시작하세요.",
+  "9dc32feb47ecc304": "이름",
+  "e8bbe78ac085818d": "새 스레드에서 연속된 에이전트 단계 실행",
+  "ad54e05246787c56": [["name"], "에 피드백 보내기"],
+  "f3bf1cf68a7fb14e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to check pipeline status ", ["count"], " time"],
+        "other": ["Tried to check pipeline status ", ["count"], " times"]
+      }
+    ]
+  ],
+  "2d6eea6c4c9afd2a": [
+    ["environment"],
+    "의 T3 Code 서버가 너무 오래되어 파이프라인을 실행할 수 없습니다. 업데이트한 뒤 다시 불러오세요."
+  ],
+  "b1bbac75c4393b7e": "파이프라인을 저장할 수 없음",
+  "794488eaca67c383": "건너뜀",
+  "d4ad60671d6fa27f": ["피드백(", ["count"], ")"],
+  "4d3d73f2ae2e94f8": "시작 전 일시 중지",
+  "b1464784d8b1652e": "Open",
+  "f45e2ae20a26b243": [["name"], " 단계 중지됨"],
+  "84ad523281a9b0bc": "단계를 다시 실행할 수 없음",
+  "9f5a95fada206f82": [["name"], " 시작 중"],
+  "417bc1a38fb19631": [
+    "변수: ",
+    ["input"],
+    "은(는) 실행을 시작하는 텍스트, ",
+    ["previous"],
+    "은(는) 이전 단계의 마지막 메시지, ",
+    ["steps"],
+    "은(는) ID나 이름으로 지정한 앞선 단계입니다."
+  ],
+  "90f0335196a4ee36": "파이프라인을 사용할 수 없음",
+  "ccc78d5ac3dfa9e6": [["step"], " 열기"],
+  "78f1d856c11d1424": "파이프라인 pipeline workflow 워크플로 chain 체인 steps 단계 sequence 순서 implement 구현 review 리뷰 handoff 인계 multi model 멀티 모델 agents 에이전트 prompt template 프롬프트 템플릿 pause 일시 중지",
+  "f97f514ca50ebfd1": "코디네이터가 결정",
+  "0513f1ff4fedd40c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Started ", ["count"], " pipeline"],
+        "other": ["Started ", ["count"], " pipelines"]
+      }
+    ]
+  ],
+  "510832e05b3e8904": "예: 계획, 구현, 리뷰",
+  "071338604d80a4c3": ["이름은 ", ["max"], "자 이하로 입력하세요."],
+  "25793db657492438": [
+    ["environment"],
+    "의 파이프라인을 보려면 다시 연결하세요(",
+    ["status"],
+    ")."
+  ],
+  "fa1ff164e6f9be48": "현재 파일로 다시 시도",
+  "a910c8ff89ae8d96": [["name"], "이(가) 풀 리퀘스트를 기다리는 중"],
+  "8f3a63af6e304780": [["max"], "자 이하로 입력하세요."],
+  "1a99b32c3c53d497": [["name"], " 전에 일시 중지"],
+  "cbf41ce3f103985b": "코디네이터(새 답장)",
+  "39dc57efd22eff02": "파이프라인 시작됨",
+  "0d44e0102b13e176": "단계 처음부터 다시 시도",
+  "cf48053347c364f4": ["파이프라인에는 단계를 최대 ", ["max"], "개까지 둘 수 있습니다."],
+  "70fee398705956e7": "파이프라인 편집",
+  "a44acc49579ba001": [
+    "Skip ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "4f730f6e0f077117": "단계",
+  "25d28e3c8809987a": "파이프라인을 시작할 수 없음",
+  "7fd22669bc4f7d1b": [
+    "Send feedback to ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "2eeb823d819b38d3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to continue ", ["count"], " pipeline run"],
+        "other": ["Tried to continue ", ["count"], " pipeline runs"]
+      }
+    ]
+  ],
+  "b91b07e2f75c083a": "파이프라인 불러오는 중",
+  "ae25db46397d52aa": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to cancel ", ["count"], " pipeline run"],
+        "other": ["Tried to cancel ", ["count"], " pipeline runs"]
+      }
+    ]
+  ],
+  "93578cfe5d20a3bc": "보낼 대상",
+  "293df1d850fa5743": "중지됨",
+  "bf7c6a07516ae8bb": "일시 중지 설정을 업데이트할 수 없음",
+  "1dbaafe9dc97b301": "알 수 없음",
+  "cacd35b165de3144": "백그라운드 작업",
+  "d5f8ae0410c40d70": "스킬 추가",
+  "5515d539ff7e5e73": "새 파이프라인",
+  "69dba10669cb16ad": ["여기서는 ", ["instance"], " 제공자를 사용할 수 없습니다."],
+  "be1b09fef9b6a9bd": "이 실행을 확인, 수정 또는 방향 조정하도록 코디네이터에게 요청하세요…",
+  "74dab5b7510a6b80": [["name"], " 확인 필요"],
+  "937182390c9aca3a": "코디네이터가 보낼 곳을 정하게 하거나, 한 단계에 직접 보내세요.",
+  "2c75ba4c4b336da3": [["name"], "이(가) 응답을 기다리는 중"],
+  "9b41d3e771e6147d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Listed pipelines ", ["count"], " time"],
+        "other": ["Listed pipelines ", ["count"], " times"]
+      }
+    ]
+  ],
+  "c54057a50f876a25": "없음",
+  "d4ce1ec255f93728": "실패",
+  "594037c30db366ad": "풀 리퀘스트 대기 중",
+  "e31c9644c2ed7106": "다음 시간이 지나면 스레드를 멈춤 의심으로 표시",
+  "42dbca27c98aae36": [["name"], "이(가) 승인을 요청하는 중"],
+  "e3adba0d06084831": "Pending",
+  "b9f6eea51152513f": [
+    ["name"],
+    "이(가) 멈췄을 수 있습니다: 백그라운드 작업이 오랫동안 실행되었습니다"
+  ],
+  "cdcb80bde18ff1dd": "파이프라인 실행 표시",
+  "93a0be2f29c2dad0": "이 단계에 직접 메시지 보내기",
+  "1b46a3057d86ce8c": [["name"], " 중지됨"],
+  "61d076c55f6de18b": [["number"], "단계"],
+  "6b6afe8e2ec86b86": [["number"], "단계 제거"],
+  "f44870d420af31ef": ["파이프라인: ", ["name"]],
+  "5b7d4906e8e27bf1": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "Tried to pass a request to the pipeline coordinator",
+        "other": ["Tried to pass ", ["count"], " requests to the pipeline coordinator"]
+      }
+    ]
+  ],
+  "4c885c111af4c4bd": "다음 단계가 시작되면 이 단계의 스레드를 압축하여, 다시 돌아올 때 비용을 줄입니다.",
+  "29150f26a842d812": "피드백",
+  "621e7e1e61f23c79": "마지막 턴이 끝난 뒤에도 백그라운드 작업이 이 시간만큼 계속 실행된 스레드는 멈춤 의심에 표시됩니다. 풀 리퀘스트 지켜보기는 포함되지 않습니다. 0이면 꺼집니다.",
+  "71bdf938f50cb5f1": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Saved ", ["count"], " pipeline"],
+        "other": ["Saved ", ["count"], " pipelines"]
+      }
+    ]
+  ],
+  "4153e49ca1517ac0": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Read ", ["count"], " pipeline"],
+        "other": ["Read ", ["count"], " pipelines"]
+      }
+    ]
+  ],
+  "125579f9a9f93016": "파이프라인을 삭제할 수 없음",
+  "108de6cb23975efd": ["단계에는 스킬을 최대 ", ["max"], "개까지 지정할 수 있습니다."],
+  "26ac966ecde23a8c": "단계를 다시 시도할 수 없음",
+  "2ca58171377f6f10": "이 단계에서 무엇을 해야 하나요?",
+  "714f96591220a12f": "이 단계 전에 일시 중지",
+  "77aba666d4c311c8": "예: 계획",
+  "ba34a15332b07d3f": "파이프라인 이름을 입력하세요.",
+  "01d98f8e505283ae": "마지막 메시지로 계속",
+  "78a1be7adba256e2": [["name"], " 피드백 접기"],
+  "b58e4e2813ee1e77": "실행이 완료되면 이 단계의 스레드를 압축합니다.",
+  "7a838029e11355e0": "파이프라인 실행 불러오는 중...",
+  "e4eaefce047611eb": "파이프라인 시작...",
+  "f40b4e79abcccb90": "파이프라인을 사용하려면 이 서버를 업데이트하세요",
+  "17bd9958304eabbd": "추가",
+  "f051542b6fdfc6f6": [["name"], " 실패"],
+  "e09d3322d0de8b1f": "파이프라인을 관리하려면 환경을 연결하세요.",
+  "7b4c37f9c837bfcb": [["total"], "단계 중 ", ["number"], "단계 실행 중 · ", ["name"]],
+  "4184f0702565735e": "파이프라인 저장",
+  "7dbf2c835debf270": "Open",
+  "42caa885a7d06853": "참고",
+  "ee90ca49e93c8cb4": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to start ", ["count"], " pipeline"],
+        "other": ["Tried to start ", ["count"], " pipelines"]
+      }
+    ]
+  ],
+  "09a2330b143b0930": "이 제공자는 여기서 사용할 수 없습니다. 다른 모델을 선택하세요.",
+  "11c14645e0183af7": [["number"], "단계 위로 이동"],
+  "c3a9b8a88131be6c": "단계 추가",
+  "777b78c41e8ae9e4": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Listed pipeline runs ", ["count"], " time"],
+        "other": ["Listed pipeline runs ", ["count"], " times"]
+      }
+    ]
+  ],
+  "1ebc1e8298c4112b": "완료됨",
+  "aaf4bc5da2c3e4a3": "모델을 선택하세요.",
+  "1de830b683f5ece5": "작업 중",
+  "2a4d8ef630feeac3": "파이프라인 단계 표시",
+  "c150a5d43623906f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to list pipelines ", ["count"], " time"],
+        "other": ["Tried to list pipelines ", ["count"], " times"]
+      }
+    ]
+  ],
+  "b36080294561ffd3": "코디네이터",
+  "bc5e09af571f9f86": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Continued ", ["count"], " pipeline run"],
+        "other": ["Continued ", ["count"], " pipeline runs"]
+      }
+    ]
+  ],
+  "d5bbeaaad5951102": [
+    "Retry ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "bba0e41307b96884": "스킬 이름을 입력하세요",
+  "2dbde0a693cc2390": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " step: ", ["names"]],
+        "other": [["count"], " steps: ", ["names"]]
+      }
+    ]
+  ],
+  "36b31b4a4e48790d": "파이프라인 불러오는 중",
+  "ae8203b28bb73939": "파이프라인 불러오는 중…",
+  "2f369fd378e0baa4": [["name"], "이(가) 입력을 요청하는 중"],
+  "2a9334b0d8aa8081": "파이프라인 코디네이터 열기",
+  "20ca832863f6e2ab": "코디네이터 채팅을 사용할 수 없습니다.",
+  "c543c5c628098b6e": "선택 영역을 파이프라인에 피드백으로 보내기",
+  "f3b8c455cf2241ff": [["step"], "에 피드백을 보냈습니다"],
+  "f37060b3ad39d329": "무엇을 바꿔야 하나요?",
+  "e07881b1fc7f64f1": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Requested cancellation of ", ["count"], " pipeline run"],
+        "other": ["Requested cancellation of ", ["count"], " pipeline runs"]
+      }
+    ]
+  ],
+  "543408275ad52020": [
+    ["name"],
+    "이(가) 멈췄을 수 있습니다: 백그라운드 작업이 ",
+    ["hours"],
+    "시간 넘게 실행되었습니다"
+  ],
+  "6abd81b3da75f6b4": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "Passed a request to the pipeline coordinator",
+        "other": ["Passed ", ["count"], " requests to the pipeline coordinator"]
+      }
+    ]
+  ],
+  "37e5b380c226584d": "이 파이프라인은 더 이상 존재하지 않습니다. 다른 파이프라인을 선택하거나 없음을 선택하세요.",
+  "4101f92b3ad7578c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " step"],
+        "other": [["count"], " steps"]
+      }
+    ]
+  ],
+  "08f33bc5c4b000c6": "코디네이터 채팅을 사용할 수 없습니다.",
+  "43aa34b36c281a80": "파이프라인을 시작하지 못했습니다.",
+  "8ea341bc1e9c6c0b": "Running",
+  "2dd42284e686b948": [
+    "Cancel \"",
+    ["name"],
+    "\"?\\nThe running step is stopped. You can retry or skip it afterwards."
+  ],
+  "7760192626f9dace": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to list pipeline runs ", ["count"], " time"],
+        "other": ["Tried to list pipeline runs ", ["count"], " times"]
+      }
+    ]
+  ],
+  "219d024b68f9ae77": [
+    "Attempt ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "2c1a9db4b5c138f6": "파이프라인 단계 숨기기",
+  "9b5df864942c7460": "실행 취소",
+  "969cb73cf644766b": "단계를 건너뛸 수 없음",
+  "b3c69b7a1a376de3": "시작 프롬프트",
+  "4b196017ed7d6f92": "Running",
+  "0af50b00fbb1863e": ["파이프라인: ", ["name"], " · ", ["number"], "/", ["total"], "단계"],
+  "2946d31fef37a5bc": "파이프라인을 취소할 수 없음",
+  "84194450401bc0af": [["name"], "부터 다시 실행"],
+  "9b747c097eeed4ab": [
+    "Steps",
+    " ",
+    {
+      "t": "span",
+      "i": 1,
+      "c": [
+        "(",
+        {
+          "i": 2,
+          "v": "v"
+        },
+        "/",
+        {
+          "i": 3,
+          "v": "v"
+        },
+        ")"
+      ]
+    }
+  ],
+  "26616e59d56f2756": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Deleted ", ["count"], " pipeline"],
+        "other": ["Deleted ", ["count"], " pipelines"]
+      }
+    ]
+  ],
+  "5b4da42f26e5f00b": "이 단계가 시작되기 전에 계속을 누를 때까지 실행이 기다립니다.",
+  "f2e1b8a4ffba45d3": "멈춤 의심",
+  "4b629620e21ad430": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to read ", ["count"], " pipeline"],
+        "other": ["Tried to read ", ["count"], " pipelines"]
+      }
+    ]
+  ],
+  "65bff35152f2c7f2": "단계를 하나 이상 추가하세요.",
+  "c31e00973caa61b0": [
+    "Rerun from \"",
+    ["name"],
+    "\"?\\nThis step and every step after it run again. Earlier steps keep their results."
+  ],
+  "0f93fcac5b061130": ["선택 사항, 최대 ", ["max"], "개"],
+  "f2f0123fedd40a9b": "코디네이터",
+  "6518503a1ef0a5ba": [["step"], ": ", ["message"]],
+  "254e8e77af3b85db": "파이프라인 만들기",
+  "39821bc63e5293ad": "파이프라인을 불러올 수 없음",
+  "7869ea067463c65c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to delete ", ["count"], " pipeline"],
+        "other": ["Tried to delete ", ["count"], " pipelines"]
+      }
+    ]
+  ],
+  "28d7ff0af35dd1f3": "프롬프트 템플릿을 작성하세요.",
+  "e2e78d4d13483faa": "해당 단계가 작업을 수정한 뒤 이후 단계가 작업을 다시 수행합니다.",
+  "516274a043632280": ["파이프라인: ", ["label"]],
+  "ff1fe972a82206e5": "파이프라인 단계",
+  "81223ebd975295d0": "새 파이프라인",
+  "ba1d642d9d6c7a02": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to save ", ["count"], " pipeline"],
+        "other": ["Tried to save ", ["count"], " pipelines"]
+      }
+    ]
+  ],
+  "09cc6879720aa926": "파이프라인",
+  "0c00c926ff6cd387": "파이프라인 관리…",
+  "2b70fd8b64d43b4d": "인계 없음",
+  "52526cf71920963d": "멈춤 의심",
+  "9dc1096e4d9e3481": "파이프라인 설정",
+  "fe1c5f37f12a4942": "이 단계 전에 일시 중지",
+  "bbe03127134cfe8f": "피드백 보내기…"
 }

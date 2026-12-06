@@ -343,4 +343,3 @@ it("still runs page commands such as the right panel toggle from an embedded cha
 
   expect(commandsRun).toEqual(["rightPanel.toggle"]);
 });
-

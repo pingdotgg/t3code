@@ -86,6 +86,7 @@ import {
   ThreadListV2SettledShelfHeader,
   ThreadListV2ShowMoreRow,
   ThreadListV2SnoozedShelfHeader,
+  ThreadListV2StuckShelfHeader,
   ThreadListV2WorkingShelfHeader,
 } from "../threads/thread-list-v2-items";
 import { useThreadRowProviderInstanceResolver } from "../threads/thread-provider-instance";
@@ -486,6 +487,10 @@ export function HomeScreen(props: HomeScreenProps) {
     toggleSnoozedShelf,
     toggleWorkingShelf,
     toggleProjectFolder,
+    stuckShelfExpanded,
+    expandedPipelineKeys,
+    toggleStuckShelf,
+    togglePipelineExpanded,
   } = useThreadListV2ShelfPreferences();
   const {
     projectFolders,
@@ -508,6 +513,7 @@ export function HomeScreen(props: HomeScreenProps) {
     machineByEnvironmentId,
     settlementEnvironmentIds,
     snoozeEnvironmentIds,
+    pipelineEnvironmentIds,
     snoozePresetsByEnvironmentId,
     pinningEnvironmentIds,
     autoSettleOptOutEnvironmentIds,
@@ -537,6 +543,7 @@ export function HomeScreen(props: HomeScreenProps) {
       ? {}
       : { environmentLabelById: searchEnvironmentLabelById }),
     settlementEnvironmentIds,
+    pipelineEnvironmentIds,
     snoozeEnvironmentIds,
     pinReorderEnvironmentIds,
     activeReorderEnvironmentIds,
@@ -548,8 +555,10 @@ export function HomeScreen(props: HomeScreenProps) {
     workingShelfEnabled,
     workingShelfExpanded,
     projectFolders,
+    stuckShelfExpanded,
     snoozedShelfExpanded,
     settledShelfExpanded,
+    expandedPipelineKeys,
     selectedThreadKey,
   });
   // Called as `props.onSelectThread(...)`, the compiler would cache this handler on the whole
@@ -727,6 +736,16 @@ export function HomeScreen(props: HomeScreenProps) {
         />
       );
     }
+    if (item.type === "v2-stuck-shelf") {
+      return (
+        <ThreadListV2StuckShelfHeader
+          count={item.count}
+          disabled={item.disabled}
+          expanded={item.expanded}
+          onToggle={toggleStuckShelf}
+        />
+      );
+    }
     if (item.type === "v2-snoozed-shelf") {
       return (
         <ThreadListV2SnoozedShelfHeader
@@ -767,6 +786,19 @@ export function HomeScreen(props: HomeScreenProps) {
         thread={thread}
         variant={item.item.variant}
         outline={item.item.outline}
+        nested={item.item.nested}
+        isLastStep={item.item.isLastStep}
+        stepStatus={item.item.stepStatus}
+        stepLabel={item.item.stepLabel}
+        suppressUnseenDone={item.item.suppressUnseenDone}
+        possiblyStuck={item.item.possiblyStuck}
+        earlierAttempt={item.item.earlierAttempt}
+        earlierFold={item.item.earlierFold}
+        attentionTarget={item.item.attentionTarget}
+        attentionLabel={item.item.attentionLabel}
+        pipelineProgress={item.item.pipelineProgress}
+        pipelineExpanded={item.item.pipelineExpanded}
+        onTogglePipelineSteps={togglePipelineExpanded}
         hasQueuedMessages={item.hasQueuedMessages}
         snoozed={item.item.snoozed}
         pinned={item.item.pinned}

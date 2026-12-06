@@ -14,6 +14,7 @@ import {
   toggleThreadSelection,
 } from "@t3tools/client-runtime/state/thread-selection";
 import { presentThreadShell } from "@t3tools/client-runtime/state/models";
+import { indexPipelineLiveRuns } from "@t3tools/client-runtime/state/pipeline-nesting";
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 import { planPinnedReorder } from "@t3tools/client-runtime/state/thread-sort";
@@ -48,6 +49,7 @@ import {
   layoutThreadListV2RowMenuActions,
   resolveThreadListV2RowStatus,
   resolveThreadListV2Status,
+  possiblyStuckThreadKeys,
   resolveThreadListV2WokeAt,
   threadListV2ListItemsAreEqual,
   threadHasUnseenCompletion,
@@ -355,6 +357,306 @@ describe("buildThreadListV2Items", () => {
 
     expect(layout.items.map((item) => item.thread.id)).toEqual(["active", "woken"]);
     expect(layout.snoozedCount).toBe(1);
+  });
+
+  it("lists a pipeline's steps under its parent, wherever the parent lists", () => {
+    const parent = (id: string, patch: Partial<EnvironmentThreadShell> = {}) =>
+      makeThread({
+        id: ThreadId.make(id),
+        title: `Flow: ${id}`,
+        createdAt: "2026-06-01T00:00:00.000Z",
+        pipeline: { runId: "run-1" as never, stepId: null },
+        ...patch,
+      });
+    const step = (id: string, createdAt: string, patch: Partial<EnvironmentThreadShell> = {}) =>
+      makeThread({
+        id: ThreadId.make(id),
+        title: `Flow · ${id}`,
+        createdAt,
+        pipeline: { runId: "run-1" as never, stepId: id as never },
+        ...patch,
+      });
+    const build = (
+      threads: EnvironmentThreadShell[],
+      collapsed?: { readonly selectedThreadKey?: string },
+    ) =>
+      buildThreadListV2Items({
+        threads,
+        environmentId: null,
+        searchQuery: "",
+        now: NOW,
+        expandedPipelineKeys: collapsed ? [] : [`${environmentId}:flow`],
+        selectedThreadKey: collapsed?.selectedThreadKey ?? null,
+      });
+    const steps = [
+      step("two", "2026-06-01T00:02:00.000Z"),
+      step("one", "2026-06-01T00:01:00.000Z", { settledOverride: "settled" }),
+    ];
+
+    // Collapsed by default: the parent carries a progress bar and lists only the open step.
+    const collapsed = build([parent("flow"), ...steps], {});
+    expect(collapsed.items.map((item) => item.thread.id)).toEqual(["flow"]);
+    expect(collapsed.items[0]?.pipelineExpanded).toBe(false);
+    expect(collapsed.items[0]?.pipelineProgress).toEqual([
+      { stepId: "one", status: "completed" },
+      { stepId: "two", status: "completed" },
+    ]);
+    const open = build([parent("flow"), ...steps], {
+      selectedThreadKey: `${environmentId}:two`,
+    });
+    expect(open.items.map((item) => [item.thread.id, item.isLastStep])).toEqual([
+      ["flow", undefined],
+      ["two", true],
+    ]);
+
+    // A newer step lifts the run above older threads; steps keep step order and ignore their own settled state.
+    const layout = build([
+      makeThread({
+        id: ThreadId.make("older"),
+        title: "Older",
+        createdAt: "2026-06-01T00:00:30.000Z",
+      }),
+      parent("flow"),
+      ...steps,
+    ]);
+    expect(layout.items.map((item) => [item.thread.id, item.nested ?? false])).toEqual([
+      ["flow", false],
+      ["one", true],
+      ["two", true],
+      ["older", false],
+    ]);
+    expect(layout.items.map((item) => item.isLastStep)).toEqual([
+      undefined,
+      false,
+      true,
+      undefined,
+    ]);
+
+    // Settling the parent moves the whole run to the settled shelf.
+    const settled = build([parent("flow", { settledOverride: "settled" }), ...steps]);
+    expect(settled.items.map((item) => item.thread.id)).toEqual(["flow", "one", "two"]);
+    expect(settled.settledShelfHeaderIndex).toBe(0);
+    expect(settled.settledCount).toBe(1);
+
+    // Without the parent in the list the steps stay top-level.
+    expect(build(steps).items.map((item) => item.nested)).toEqual([undefined, undefined]);
+  });
+
+  it("marks the step a paused run waits on and folds earlier attempts after a rerun", () => {
+    const run = { runId: "run-1" as never };
+    const flow = makeThread({
+      id: ThreadId.make("flow"),
+      title: "Flow: x",
+      pipeline: { ...run, stepId: null },
+    });
+    const step = (id: string, stepId: string, createdAt: string) =>
+      makeThread({
+        id: ThreadId.make(id),
+        title: `Flow · ${stepId}`,
+        createdAt,
+        pipeline: { ...run, stepId: stepId as never },
+      });
+    const threads = [
+      flow,
+      step("plan-1", "plan", "2026-06-01T00:01:00.000Z"),
+      step("build-1", "build", "2026-06-01T00:02:00.000Z"),
+      step("plan-2", "plan", "2026-06-01T00:03:00.000Z"),
+    ];
+    const pipelineRuns = indexPipelineLiveRuns([
+      {
+        environmentId,
+        runs: [
+          {
+            id: "run-1" as never,
+            status: "paused",
+            currentStepIndex: 0,
+            steps: [
+              { stepId: "plan", name: "Plan", status: "running", childThreadId: "plan-2" },
+              { stepId: "build", name: "Build", status: "pending", childThreadId: null },
+            ],
+          } as never,
+        ],
+      },
+    ]);
+    const build = (expandedPipelineKeys: string[]) =>
+      buildThreadListV2Items({
+        threads,
+        environmentId: null,
+        searchQuery: "",
+        now: NOW,
+        pipelineRuns,
+        expandedPipelineKeys,
+      });
+    const folded = build([`${environmentId}:flow`]);
+    expect(
+      folded.items.map((item) => [
+        item.thread.id,
+        item.stepStatus ?? null,
+        item.suppressUnseenDone ?? false,
+        item.earlierFold?.count ?? null,
+      ]),
+    ).toEqual([
+      ["flow", "input", false, null],
+      ["plan-2", "input", false, null],
+      ["build-1", null, true, null],
+      ["flow", null, false, 1],
+    ]);
+    expect(folded.items[0]?.attentionTarget?.id).toBe("plan-2");
+    expect(folded.items[0]?.attentionLabel).toBe("Plan");
+
+    const open = build([`${environmentId}:flow`, `${environmentId}:flow#earlier`]);
+    expect(
+      open.items.slice(3).map((item) => [item.thread.id, item.earlierAttempt ?? null]),
+    ).toEqual([
+      ["flow", null],
+      ["plan-1", 1],
+    ]);
+    const listItems = buildThreadListV2ListItems({ items: open.items, pendingTasks: [] });
+    expect(threadJumpTarget(listItems, "thread.jump.4")).toMatchObject({
+      item: { thread: { id: "plan-1" } },
+    });
+  });
+
+  it("keeps a pipeline on the Working shelf while any step works", () => {
+    const run = { runId: "run-1" as never };
+    const flow = makeThread({
+      id: ThreadId.make("flow"),
+      title: "Flow: x",
+      pipeline: { ...run, stepId: null },
+    });
+    const step = makeThread({
+      id: ThreadId.make("one"),
+      title: "Flow · one",
+      createdAt: "2026-06-01T00:01:00.000Z",
+      pipeline: { ...run, stepId: "one" as never },
+    });
+    const build = (working: ReadonlySet<string>, status?: "running" | "paused") =>
+      buildThreadListV2Items({
+        threads: [flow, step],
+        environmentId: null,
+        searchQuery: "",
+        now: NOW,
+        workingShelfEnabled: true,
+        workingShelfExpanded: true,
+        expandedPipelineKeys: [`${environmentId}:flow`],
+        isWorking: (thread) => working.has(thread.id),
+        pipelineRuns: indexPipelineLiveRuns([
+          {
+            environmentId,
+            runs: status
+              ? [
+                  {
+                    id: "run-1" as never,
+                    status,
+                    steps: [{ stepId: "one" as never, name: "Plan" }],
+                  } as never,
+                ]
+              : [],
+          },
+        ]),
+      });
+
+    const running = build(new Set(["one"]));
+    expect(running.workingCount).toBe(1);
+    expect(running.workingShelfHeaderIndex).toBe(0);
+    expect(running.items.map((item) => item.thread.id)).toEqual(["flow", "one"]);
+    // With no step working the group falls back to the parent's own placement.
+    expect(build(new Set()).workingCount).toBe(0);
+
+    // A run waiting on the user is attention, not work: the parent shows "needs input" off the shelf.
+    const paused = build(new Set(["one"]), "paused");
+    expect(paused.workingCount).toBe(0);
+    expect(paused.items.map((item) => item.stepStatus)).toEqual(["input", undefined]);
+    // A live run names its steps; without one the title is parsed.
+    expect(paused.items.map((item) => item.stepLabel)).toEqual([undefined, "Plan"]);
+    expect(build(new Set(["one"])).items[1]?.stepLabel).toBe("one");
+  });
+
+  it("lists a thread whose background work outlived the threshold on the Possibly stuck shelf", () => {
+    const withWork = (id: string, endedAt: string, taskId = "dev-server") =>
+      makeThread({
+        id: ThreadId.make(id),
+        title: id,
+        runtime: null,
+        latestRun: { completedAt: endedAt } as never,
+        pendingBackgroundTasks: [{ taskId, kind: "command" }],
+      });
+    const threads = [
+      withWork("stale", "2026-06-01T20:00:00.000Z"),
+      withWork("fresh", "2026-06-01T23:00:00.000Z"),
+      withWork("watching", "2026-06-01T20:00:00.000Z", "pull-request-watch:github.com/o/r#1"),
+    ];
+    const build = (afterHours: number) =>
+      buildThreadListV2Items({
+        threads,
+        environmentId: null,
+        searchQuery: "",
+        now: NOW,
+        stuckThreadKeys: new Set(
+          possiblyStuckThreadKeys(threads, () => ({ nowMs: Date.parse(NOW), afterHours })),
+        ),
+        stuckShelfExpanded: true,
+      });
+
+    const layout = build(2);
+    expect(layout.stuckCount).toBe(1);
+    expect(layout.items.map((item) => [item.thread.id, item.possiblyStuck === true])).toEqual([
+      ["fresh", false],
+      ["watching", false],
+      ["stale", true],
+    ]);
+    expect(layout.stuckShelfHeaderIndex).toBe(2);
+    expect(resolveThreadListV2RowStatus(layout.items[2]!.thread, true)).toBe("stuck");
+    // 0 turns the indicator off.
+    expect(build(0).stuckCount).toBe(0);
+  });
+
+  it("moves a settled pinned thread into the settled shelf — parity with web (#7969)", () => {
+    const layout = buildThreadListV2Items({
+      threads: [
+        makeThread({ id: ThreadId.make("active"), title: "Active" }),
+        makeThread({
+          id: ThreadId.make("pinned-settled"),
+          title: "Pinned while settled",
+          pinnedAt: "2026-06-01T12:00:00.000Z",
+          settledOverride: "settled",
+          settledAt: "2026-06-01T12:00:00.000Z",
+        }),
+      ],
+      environmentId: null,
+      searchQuery: "",
+      now: NOW,
+    });
+
+    expect(layout.items.map((item) => item.thread.id)).toEqual(["active", "pinned-settled"]);
+    expect(layout.items.map((item) => item.pinned)).toEqual([false, false]);
+    expect(layout.settledCount).toBe(1);
+  });
+
+  it("snooze hides a pinned thread and wake restores it to the pinned block", () => {
+    const snoozedInput = {
+      threads: [
+        makeThread({ id: ThreadId.make("active"), title: "Active" }),
+        makeThread({
+          id: ThreadId.make("pinned-snoozed"),
+          title: "Pinned and snoozed",
+          pinnedAt: "2026-06-01T12:00:00.000Z",
+          snoozedUntil: "2026-06-03T09:00:00.000Z",
+          snoozedAt: "2026-06-01T11:00:00.000Z",
+        }),
+      ],
+      environmentId: null,
+      searchQuery: "",
+    };
+
+    const whileSnoozed = buildThreadListV2Items({ ...snoozedInput, now: NOW });
+    expect(whileSnoozed.items.map((item) => item.thread.id)).toEqual(["active"]);
+    expect(whileSnoozed.snoozedCount).toBe(1);
+
+    const afterWake = buildThreadListV2Items({ ...snoozedInput, now: "2026-06-03T10:00:00.000Z" });
+    expect(afterWake.items.map((item) => item.thread.id)).toEqual(["pinned-snoozed", "active"]);
+    expect(afterWake.items[0]?.pinned).toBe(true);
+    expect(afterWake.snoozedCount).toBe(0);
   });
 
   it("builds snoozed rows between active and settled when the shelf is expanded", () => {

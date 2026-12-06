@@ -395,11 +395,9 @@ export function omitIdleSubagentShells(
 }
 
 /**
- * Opted-in snapshots keep the 25 newest settled top-level threads (and ties) and count the rest per
- * project in `olderSettled`; clients page them with `getOlderSettledThreads`. Older rows stay while
- * pinned, snoozed, live, above a kept subagent, side chat or subagent parent, the parent of a task
- * in a linked environment, or the parent of a kept pipeline step, so walks over shell rows and
- * other environments' tasks find them.
+ * Opted-in snapshots keep the 25 newest settled top-level threads and count the rest per project in
+ * `olderSettled`. Older rows stay while pinned, snoozed, live, or the parent of a kept subagent,
+ * side chat, linked-environment task or pipeline step, so walks over shell rows still find them.
  */
 export function omitOlderSettledShells(input: {
   readonly threads: ReadonlyArray<OrchestrationV2ThreadShell>;

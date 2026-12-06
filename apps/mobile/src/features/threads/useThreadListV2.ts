@@ -15,16 +15,21 @@ import {
 import type { EnvironmentId } from "@t3tools/contracts";
 import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
 import { useLocale, useMessages } from "gt-react-native";
+import { useAtomValue } from "@effect/atom-react";
+import { possiblyStuckClock } from "@t3tools/client-runtime/state/pipeline-nesting";
 import { useMemo, useState, useSyncExternalStore } from "react";
 
+import { environmentPresentations } from "../../state/presentation";
 import { scopedProjectKey, scopedThreadKey } from "../../lib/scopedEntities";
 import { useOlderSettledShelf, useOlderSettledShelfGrowth } from "../../state/olderSettledShelf";
+import { serverEnvironment } from "../../state/server";
 import type { PendingNewTask } from "../../state/use-pending-new-tasks";
 import {
   buildThreadListV2Items,
   buildThreadListV2ListItems,
   getThreadListV2OrderedSection,
   resolveThreadListV2SnoozePresetsByEnvironment,
+  possiblyStuckThreadKeys,
   threadListInboxReturns,
   threadListV2LayoutTime,
   type ThreadListV2Item,
@@ -175,6 +180,8 @@ export function useThreadListV2(input: {
   readonly projectTitleByKey?: LayoutInput["projectTitleByKey"];
   readonly environmentLabelById?: LayoutInput["environmentLabelById"];
   readonly settlementEnvironmentIds: ReadonlySet<EnvironmentId>;
+  /** Environments that offer pipelines; one live-run stream each feeds the paused-run status. */
+  readonly pipelineEnvironmentIds: ReadonlySet<EnvironmentId>;
   readonly snoozeEnvironmentIds: ReadonlySet<EnvironmentId>;
   readonly pinReorderEnvironmentIds: ReadonlySet<EnvironmentId>;
   readonly activeReorderEnvironmentIds: ReadonlySet<EnvironmentId>;
@@ -186,14 +193,25 @@ export function useThreadListV2(input: {
   readonly workingShelfEnabled: boolean;
   readonly workingShelfExpanded: boolean;
   readonly projectFolders?: ThreadListV2ProjectFolders | null;
+  readonly stuckShelfExpanded: boolean;
   readonly snoozedShelfExpanded: boolean;
   readonly settledShelfExpanded: boolean;
+  readonly expandedPipelineKeys: ReadonlyArray<string>;
   readonly selectedThreadKey: string | null;
 }) {
   // Rows hold resolved text, so two builds of an unchanged row compare equal; a language switch rebuilds them.
   const messages = useMessages();
   const { threads, workingShelfEnabled, projectFolders = null } = input;
   const activeReorderDisabled = workingShelfEnabled || projectFolders !== null;
+  const serverConfigs = useAtomValue(environmentPresentations.serverConfigsAtom);
+  const nowMs = Date.parse(input.now);
+  const stuckClockOf = (environmentId: EnvironmentId) =>
+    possiblyStuckClock(serverConfigs.get(environmentId)?.settings, nowMs);
+  const stuckThreadKeys = useKeySet(possiblyStuckThreadKeys(threads, stuckClockOf).join("\n"));
+  // Hermes lacks toSorted.
+  const pipelineRuns = useAtomValue(
+    serverEnvironment.pipelineLiveRunsAtom([...input.pipelineEnvironmentIds].sort().join("\n")),
+  );
   const layoutTime = useMemo(
     () => threadListV2LayoutTime({ threads, now: input.now, searchQuery: input.searchQuery }),
     [threads, input.now, input.searchQuery],
@@ -322,8 +340,12 @@ export function useThreadListV2(input: {
         workingShelfEnabled,
         workingShelfExpanded: input.workingShelfExpanded,
         projectFolders,
+        stuckThreadKeys,
+        stuckShelfExpanded: input.stuckShelfExpanded,
         inboxReturnAt: inbox.returnedAt,
         isWorking: inbox.isWorking,
+        pipelineRuns,
+        expandedPipelineKeys: input.expandedPipelineKeys,
         snoozedShelfExpanded: input.snoozedShelfExpanded,
         settledShelfExpanded: input.settledShelfExpanded,
         selectedThreadKey: input.selectedThreadKey,
@@ -357,8 +379,12 @@ export function useThreadListV2(input: {
       workingShelfEnabled,
       input.workingShelfExpanded,
       projectFolders,
+      stuckThreadKeys,
+      input.stuckShelfExpanded,
       inbox.returnedAt,
       inbox.isWorking,
+      pipelineRuns,
+      input.expandedPipelineKeys,
       input.snoozedShelfExpanded,
       input.settledShelfExpanded,
       input.selectedThreadKey,
@@ -405,6 +431,9 @@ export function useThreadListV2(input: {
       workingCount: layout.workingCount,
       workingShelfExpanded: input.workingShelfExpanded,
       workingShelfHeaderIndex: layout.workingShelfHeaderIndex,
+      stuckCount: layout.stuckCount,
+      stuckShelfExpanded: input.stuckShelfExpanded,
+      stuckShelfHeaderIndex: layout.stuckShelfHeaderIndex,
       snoozedCount: layout.snoozedCount,
       snoozedShelfExpanded: input.snoozedShelfExpanded,
       snoozedShelfHeaderIndex: layout.snoozedShelfHeaderIndex,
@@ -425,6 +454,7 @@ export function useThreadListV2(input: {
     layout,
     pendingTasks,
     input.workingShelfExpanded,
+    input.stuckShelfExpanded,
     input.snoozedShelfExpanded,
     input.settledShelfExpanded,
     input.now,

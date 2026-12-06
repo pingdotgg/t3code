@@ -108,7 +108,6 @@ const makeLayerRunExecutionTest = (
       ),
     ),
   );
-const layerRunExecutionTest = makeLayerRunExecutionTest();
 
 it.effect("routes shared-runtime events only to their owning root run", () =>
   Effect.gen(function* () {

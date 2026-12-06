@@ -24808,5 +24808,532 @@
   "56a3cb02e961194c": "Brak subagentów",
   "1108860eb12b1a2c": "Proaktywnie otwieraj panele subagentów, pull requestów i zmian",
   "5343a6d5a58c9fee": "Najpierw otwieraj aktywnych subagentów i powiązane pull requesty. Poza tym otwieraj Zmiany dla edycji w co najmniej 3 plikach lub 50 wierszach.",
-  "03f05e395eb0ecad": "proaktywnie automatycznie otwórz subagenci agenci diff pull request pr prawy panel agent zakończenie"
+  "03f05e395eb0ecad": "proaktywnie automatycznie otwórz subagenci agenci diff pull request pr prawy panel agent zakończenie",
+  "bbe0206d49272e4b": ["Usunąć „", ["name"], "”?"],
+  "de5632f3f00ebeeb": "Oczekuje na pracę w tle",
+  "0e3637761410eb83": [["name"], ": ", ["steps"], ". Uruchomienie przyjmuje tylko tekst."],
+  "4a2d7e34e993ec68": ["Wstrzymano przed krokiem ", ["name"]],
+  "998615a30e26b57e": "Brak przekazania",
+  "9e78ff1d180564fb": ["próba ", ["number"]],
+  "91e05ace4a24967d": "Nie udało się kontynuować potoku",
+  "30cfb4875e1e5b7a": "Potoki",
+  "caad822e7a76de05": "Nadaj krokowi nazwę.",
+  "10d6e91487d90f53": "Nazwa umiejętności zawiera niedozwolony znak.",
+  "ebc4e340e09cbc75": [
+    "Step ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "/",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " ·",
+    " ",
+    {
+      "i": 3,
+      "v": "v"
+    },
+    " ·",
+    " ",
+    {
+      "i": 4,
+      "v": "v"
+    }
+  ],
+  "ac6cfd6ee51f6e4a": ["Krok ", ["name"], " czeka na pracę w tle"],
+  "75d7ee66ea65dba0": "Ukończone",
+  "6f248feafba01e02": "Uruchomienie",
+  "f70e904b9b23640d": "Cofnij zmiany w plikach wprowadzone przez ten krok, a następnie uruchom go ponownie. Commity pozostają na gałęzi.",
+  "f0334111f1dc86ae": "Potencjalnie zawieszone",
+  "9e5bcb5fa1af931c": "Kompaktuj po przekazaniu",
+  "fed004612f9871ae": "Uruchom potok kroków agentów zamiast jednego modelu",
+  "ee91aa0d1252dd9a": ["Otwórz wątek kroku ", ["name"]],
+  "3585c374cf00916d": "Cancelled",
+  "d1636626c93b0592": ["Przenieś krok ", ["number"], " w dół"],
+  "6cfaa26e8ce27366": "Pusty potok",
+  "ebdd4b636d2b5c5d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Checked pipeline status ", ["count"], " time"],
+        "other": ["Checked pipeline status ", ["count"], " times"]
+      }
+    ]
+  ],
+  "71a4b9541828d1fa": "Failed",
+  "067c47a17588f43d": ["Usuń umiejętność ", ["skill"]],
+  "b95298d7ad7d39fe": [
+    "Step ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "056fc5657820d5a4": "nieaktualne zawieszone utknięte praca w tle godziny monitor serwer deweloperski pasek boczny grupa stale stuck",
+  "73bdc4322cf858f2": "Agent",
+  "d03f21f91977522f": "Nieznane",
+  "2a14abbe1c18084b": "Przed zapisaniem połącz ponownie to środowisko z serwerem, który obsługuje potoki.",
+  "3349b5d60cbee1b2": "Wyślij",
+  "2fcf7d972977aab2": "Prompt początkowy",
+  "e151db0963007008": "Najpierw zostanie zatrzymany krok, który jest teraz wykonywany.",
+  "279e1bdab62da172": "Brak potoków",
+  "6e4018cc6a01983a": "Wybierz lub wpisz nazwę umiejętności",
+  "436b7a2c3844d1cd": "Nazwa",
+  "32596d0ff1a91ed4": ["Krok ", ["name"], " nie powiódł się"],
+  "cb141bf0679ecac1": "Uruchom ponownie od tego miejsca",
+  "68e8ee3d84b5705d": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " fixes its work in its own thread, then every later step redoes its work."
+  ],
+  "8cc07fe4b685cc16": "Paused",
+  "75527676aff214d4": "Już rozpoczęte uruchomienia zachowują własną kopię kroków.",
+  "f3d1a9d6d69d8dcb": ["Rozwiń uwagi do kroku ", ["name"]],
+  "374bab9bfe6932ed": "Pokaż kroki i prompt uruchomienia",
+  "3ab49faf31010c47": "Uruchamiaj kroki jeden po drugim, każdy we własnym wątku, z własnym modelem i promptem.",
+  "f582e6adf2947066": "Liczba godzin, po której wątek jest oznaczany jako potencjalnie zawieszony",
+  "20654aab8d0c26d0": "Kontynuuj",
+  "9591df8eac563cc8": "Wyślij uwagi",
+  "570b3d70b0a25841": ["Krok ", ["name"], " zakończył się bez przekazania"],
+  "055ee2b070db4f97": "Wyślij uwagi",
+  "498fda8d8ad0e301": "Cancelled",
+  "7c880d2f77f32e55": "Otwórz stronę główną uruchomienia",
+  "19b72d7619238ed0": "Koordynator",
+  "429ab85671b685f1": "Ty",
+  "69546099becfa06b": "Stopped",
+  "8d626089423fb1cc": ["Kończenie kroku ", ["name"]],
+  "a257e85c4b1d33c9": "Nadrzędny",
+  "181d8fbcd9b44621": "Nie udało się wysłać uwag",
+  "f3d0eedfb174315c": "Przywróć domyślną wartość dla Potencjalnie zawieszone",
+  "2f72506b86a104da": "Odrzucić zmiany w tym potoku?",
+  "7dcf1d7feb78de01": "Łącz kroki agentów, każdy z własnym modelem i promptem, i uruchamiaj całość z nowego wątku.",
+  "9dc32feb47ecc304": "Nazwa",
+  "e8bbe78ac085818d": "Uruchom łańcuch kroków agentów z nowego wątku",
+  "ad54e05246787c56": ["Wyślij uwagi do kroku ", ["name"]],
+  "f3bf1cf68a7fb14e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to check pipeline status ", ["count"], " time"],
+        "other": ["Tried to check pipeline status ", ["count"], " times"]
+      }
+    ]
+  ],
+  "2d6eea6c4c9afd2a": [
+    "Serwer T3 Code na ",
+    ["environment"],
+    " jest zbyt stary, aby uruchamiać potoki. Zaktualizuj go, a następnie przeładuj."
+  ],
+  "b1bbac75c4393b7e": "Nie udało się zapisać potoku",
+  "794488eaca67c383": "Pominięte",
+  "d4ad60671d6fa27f": ["Uwagi (", ["count"], ")"],
+  "4d3d73f2ae2e94f8": "Wstrzymaj przed",
+  "b1464784d8b1652e": "Open",
+  "f45e2ae20a26b243": ["Krok ", ["name"], " został zatrzymany"],
+  "84ad523281a9b0bc": "Nie udało się ponownie uruchomić kroku",
+  "9f5a95fada206f82": ["Uruchamianie kroku ", ["name"]],
+  "417bc1a38fb19631": [
+    "Zmienne: ",
+    ["input"],
+    " to tekst, od którego zaczyna się uruchomienie, ",
+    ["previous"],
+    " to ostatnia wiadomość poprzedniego kroku, ",
+    ["steps"],
+    " to wcześniejszy krok według id lub nazwy."
+  ],
+  "90f0335196a4ee36": "Potok niedostępny",
+  "ccc78d5ac3dfa9e6": ["Otwórz krok ", ["step"]],
+  "78f1d856c11d1424": "potok pipeline przepływ pracy workflow łańcuch kroki sekwencja implementacja przegląd przekazanie wiele modeli agenci szablon promptu pauza wstrzymanie",
+  "f97f514ca50ebfd1": "Decyduje koordynator",
+  "0513f1ff4fedd40c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Started ", ["count"], " pipeline"],
+        "other": ["Started ", ["count"], " pipelines"]
+      }
+    ]
+  ],
+  "510832e05b3e8904": "np. Planuj, implementuj, przeglądaj",
+  "071338604d80a4c3": ["Nazwa może mieć maksymalnie ", ["max"], " znaków."],
+  "25793db657492438": [
+    "Połącz ponownie ",
+    ["environment"],
+    ", aby zobaczyć jego potoki (",
+    ["status"],
+    ")."
+  ],
+  "fa1ff164e6f9be48": "Ponów z bieżącymi plikami",
+  "a910c8ff89ae8d96": ["Krok ", ["name"], " czeka na pull request"],
+  "8f3a63af6e304780": ["Użyj maksymalnie ", ["max"], " znaków."],
+  "1a99b32c3c53d497": ["Wstrzymaj przed krokiem ", ["name"]],
+  "cbf41ce3f103985b": "Koordynator (nowa odpowiedź)",
+  "39dc57efd22eff02": "Potok uruchomiony",
+  "0d44e0102b13e176": "Ponów od początku kroku",
+  "cf48053347c364f4": ["Potok może mieć maksymalnie ", ["max"], " kroków."],
+  "70fee398705956e7": "Edytuj potok",
+  "a44acc49579ba001": [
+    "Skip ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "4f730f6e0f077117": "Kroki",
+  "25d28e3c8809987a": "Nie udało się uruchomić potoku",
+  "7fd22669bc4f7d1b": [
+    "Send feedback to ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "2eeb823d819b38d3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to continue ", ["count"], " pipeline run"],
+        "other": ["Tried to continue ", ["count"], " pipeline runs"]
+      }
+    ]
+  ],
+  "b91b07e2f75c083a": "Ładowanie potoku",
+  "ae25db46397d52aa": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to cancel ", ["count"], " pipeline run"],
+        "other": ["Tried to cancel ", ["count"], " pipeline runs"]
+      }
+    ]
+  ],
+  "93578cfe5d20a3bc": "Wyślij do",
+  "293df1d850fa5743": "Stopped",
+  "bf7c6a07516ae8bb": "Nie udało się zaktualizować wstrzymania",
+  "1dbaafe9dc97b301": "Nieznane",
+  "cacd35b165de3144": "Praca w tle",
+  "d5f8ae0410c40d70": "Dodaj umiejętność",
+  "5515d539ff7e5e73": "Nowy potok",
+  "69dba10669cb16ad": ["Dostawca ", ["instance"], " nie jest tutaj dostępny."],
+  "be1b09fef9b6a9bd": "Poproś koordynatora o sprawdzenie, poprawienie lub pokierowanie tym uruchomieniem…",
+  "74dab5b7510a6b80": ["Krok ", ["name"], " potrzebuje Ciebie"],
+  "937182390c9aca3a": "Pozwól koordynatorowi zdecydować, dokąd to trafi, albo wyślij do jednego kroku.",
+  "2c75ba4c4b336da3": ["Krok ", ["name"], " czeka na Twoją odpowiedź"],
+  "9b41d3e771e6147d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Listed pipelines ", ["count"], " time"],
+        "other": ["Listed pipelines ", ["count"], " times"]
+      }
+    ]
+  ],
+  "c54057a50f876a25": "Brak",
+  "d4ce1ec255f93728": "Failed",
+  "594037c30db366ad": "Oczekuje na pull request",
+  "e31c9644c2ed7106": "Oznaczaj wątki jako potencjalnie zawieszone po",
+  "42dbca27c98aae36": ["Krok ", ["name"], " prosi o zatwierdzenie"],
+  "e3adba0d06084831": "Pending",
+  "b9f6eea51152513f": ["Krok ", ["name"], " mógł się zawiesić: praca w tle trwa od dawna"],
+  "cdcb80bde18ff1dd": "Pokaż uruchomienie potoku",
+  "93a0be2f29c2dad0": "Napisz bezpośrednio do tego kroku",
+  "1b46a3057d86ce8c": ["Krok ", ["name"], " został zatrzymany"],
+  "61d076c55f6de18b": ["Krok ", ["number"]],
+  "6b6afe8e2ec86b86": ["Usuń krok ", ["number"]],
+  "f44870d420af31ef": ["Potok: ", ["name"]],
+  "5b7d4906e8e27bf1": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "Tried to pass a request to the pipeline coordinator",
+        "other": ["Tried to pass ", ["count"], " requests to the pipeline coordinator"]
+      }
+    ]
+  ],
+  "4c885c111af4c4bd": "Kompaktuje wątek tego kroku, gdy rozpocznie się następny krok, więc powrót do niego kosztuje mniej.",
+  "29150f26a842d812": "Uwagi",
+  "621e7e1e61f23c79": "Wątek, w którym po zakończeniu ostatniej tury praca w tle trwa już tyle godzin, trafia do grupy Potencjalnie zawieszone. Obserwowanie pull requestów nigdy się nie liczy. 0 wyłącza tę funkcję.",
+  "71bdf938f50cb5f1": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Saved ", ["count"], " pipeline"],
+        "other": ["Saved ", ["count"], " pipelines"]
+      }
+    ]
+  ],
+  "4153e49ca1517ac0": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Read ", ["count"], " pipeline"],
+        "other": ["Read ", ["count"], " pipelines"]
+      }
+    ]
+  ],
+  "125579f9a9f93016": "Nie udało się usunąć potoku",
+  "108de6cb23975efd": ["Krok może mieć maksymalnie ", ["max"], " umiejętności."],
+  "26ac966ecde23a8c": "Nie udało się ponowić kroku",
+  "2ca58171377f6f10": "Co ma zrobić ten krok?",
+  "714f96591220a12f": "Wstrzymaj przed tym krokiem",
+  "77aba666d4c311c8": "np. Plan",
+  "ba34a15332b07d3f": "Nadaj potokowi nazwę.",
+  "01d98f8e505283ae": "Kontynuuj z ostatnią wiadomością",
+  "78a1be7adba256e2": ["Zwiń uwagi do kroku ", ["name"]],
+  "b58e4e2813ee1e77": "Kompaktuje wątek tego kroku po zakończeniu uruchomienia.",
+  "7a838029e11355e0": "Ładowanie uruchomienia potoku...",
+  "e4eaefce047611eb": "Uruchom potok...",
+  "f40b4e79abcccb90": "Zaktualizuj ten serwer, aby korzystać z potoków",
+  "17bd9958304eabbd": "Dodaj",
+  "f051542b6fdfc6f6": ["Krok ", ["name"], " nie powiódł się"],
+  "e09d3322d0de8b1f": "Połącz środowisko, aby zarządzać potokami.",
+  "7b4c37f9c837bfcb": ["Wykonywanie kroku ", ["number"], " z ", ["total"], " · ", ["name"]],
+  "4184f0702565735e": "Zapisz potok",
+  "7dbf2c835debf270": "Open",
+  "42caa885a7d06853": "Uwaga",
+  "ee90ca49e93c8cb4": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to start ", ["count"], " pipeline"],
+        "other": ["Tried to start ", ["count"], " pipelines"]
+      }
+    ]
+  ],
+  "09a2330b143b0930": "Ten dostawca jest tutaj niedostępny. Wybierz inny model.",
+  "11c14645e0183af7": ["Przenieś krok ", ["number"], " w górę"],
+  "c3a9b8a88131be6c": "Dodaj krok",
+  "777b78c41e8ae9e4": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Listed pipeline runs ", ["count"], " time"],
+        "other": ["Listed pipeline runs ", ["count"], " times"]
+      }
+    ]
+  ],
+  "1ebc1e8298c4112b": "Ukończone",
+  "aaf4bc5da2c3e4a3": "Wybierz model.",
+  "1de830b683f5ece5": "Working",
+  "2a4d8ef630feeac3": "Pokaż kroki potoku",
+  "c150a5d43623906f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to list pipelines ", ["count"], " time"],
+        "other": ["Tried to list pipelines ", ["count"], " times"]
+      }
+    ]
+  ],
+  "b36080294561ffd3": "Koordynator",
+  "bc5e09af571f9f86": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Continued ", ["count"], " pipeline run"],
+        "other": ["Continued ", ["count"], " pipeline runs"]
+      }
+    ]
+  ],
+  "d5bbeaaad5951102": [
+    "Retry ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "bba0e41307b96884": "Wpisz nazwę umiejętności",
+  "2dbde0a693cc2390": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " step: ", ["names"]],
+        "other": [["count"], " steps: ", ["names"]]
+      }
+    ]
+  ],
+  "36b31b4a4e48790d": "Ładowanie potoków",
+  "ae8203b28bb73939": "Ładowanie potoków…",
+  "2f369fd378e0baa4": ["Krok ", ["name"], " prosi o odpowiedź"],
+  "2a9334b0d8aa8081": "Otwórz koordynatora potoku",
+  "20ca832863f6e2ab": "Czat koordynatora jest niedostępny.",
+  "c543c5c628098b6e": "Wyślij zaznaczenie jako uwagi do potoku",
+  "f3b8c455cf2241ff": ["Wysłano uwagi do kroku ", ["step"]],
+  "f37060b3ad39d329": "Co należy zmienić?",
+  "e07881b1fc7f64f1": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Requested cancellation of ", ["count"], " pipeline run"],
+        "other": ["Requested cancellation of ", ["count"], " pipeline runs"]
+      }
+    ]
+  ],
+  "543408275ad52020": [
+    "Krok ",
+    ["name"],
+    " mógł się zawiesić: praca w tle trwa ponad ",
+    ["hours"],
+    " h"
+  ],
+  "6abd81b3da75f6b4": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "Passed a request to the pipeline coordinator",
+        "other": ["Passed ", ["count"], " requests to the pipeline coordinator"]
+      }
+    ]
+  ],
+  "37e5b380c226584d": "Ten potok już nie istnieje. Wybierz inny lub żaden.",
+  "4101f92b3ad7578c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " step"],
+        "other": [["count"], " steps"]
+      }
+    ]
+  ],
+  "08f33bc5c4b000c6": "Czat koordynatora jest niedostępny.",
+  "43aa34b36c281a80": "Nie udało się uruchomić potoku.",
+  "8ea341bc1e9c6c0b": "Running",
+  "2dd42284e686b948": [
+    "Cancel \"",
+    ["name"],
+    "\"?\\nThe running step is stopped. You can retry or skip it afterwards."
+  ],
+  "7760192626f9dace": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to list pipeline runs ", ["count"], " time"],
+        "other": ["Tried to list pipeline runs ", ["count"], " times"]
+      }
+    ]
+  ],
+  "219d024b68f9ae77": [
+    "Attempt ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "2c1a9db4b5c138f6": "Ukryj kroki potoku",
+  "9b5df864942c7460": "Anuluj uruchomienie",
+  "969cb73cf644766b": "Nie udało się pominąć kroku",
+  "b3c69b7a1a376de3": "Prompt początkowy",
+  "4b196017ed7d6f92": "Running",
+  "0af50b00fbb1863e": ["Potok: ", ["name"], " · krok ", ["number"], "/", ["total"]],
+  "2946d31fef37a5bc": "Nie udało się anulować potoku",
+  "84194450401bc0af": ["Uruchom ponownie od kroku ", ["name"]],
+  "9b747c097eeed4ab": [
+    "Steps",
+    " ",
+    {
+      "t": "span",
+      "i": 1,
+      "c": [
+        "(",
+        {
+          "i": 2,
+          "v": "v"
+        },
+        "/",
+        {
+          "i": 3,
+          "v": "v"
+        },
+        ")"
+      ]
+    }
+  ],
+  "26616e59d56f2756": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Deleted ", ["count"], " pipeline"],
+        "other": ["Deleted ", ["count"], " pipelines"]
+      }
+    ]
+  ],
+  "5b4da42f26e5f00b": "Przed rozpoczęciem tego kroku uruchomienie czeka, aż je kontynuujesz.",
+  "f2e1b8a4ffba45d3": "Potencjalnie zawieszone",
+  "4b629620e21ad430": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to read ", ["count"], " pipeline"],
+        "other": ["Tried to read ", ["count"], " pipelines"]
+      }
+    ]
+  ],
+  "65bff35152f2c7f2": "Dodaj co najmniej jeden krok.",
+  "c31e00973caa61b0": [
+    "Rerun from \"",
+    ["name"],
+    "\"?\\nThis step and every step after it run again. Earlier steps keep their results."
+  ],
+  "0f93fcac5b061130": ["opcjonalnie, maks. ", ["max"]],
+  "f2f0123fedd40a9b": "Koordynator",
+  "6518503a1ef0a5ba": [["step"], ": ", ["message"]],
+  "254e8e77af3b85db": "Utwórz potok",
+  "39821bc63e5293ad": "Nie udało się wczytać potoków",
+  "7869ea067463c65c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to delete ", ["count"], " pipeline"],
+        "other": ["Tried to delete ", ["count"], " pipelines"]
+      }
+    ]
+  ],
+  "28d7ff0af35dd1f3": "Napisz szablon promptu.",
+  "e2e78d4d13483faa": "Krok poprawia swoją pracę, a potem kolejne kroki wykonują swoją od nowa.",
+  "516274a043632280": ["Potok: ", ["label"]],
+  "ff1fe972a82206e5": "Kroki potoku",
+  "81223ebd975295d0": "Nowy potok",
+  "ba1d642d9d6c7a02": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to save ", ["count"], " pipeline"],
+        "other": ["Tried to save ", ["count"], " pipelines"]
+      }
+    ]
+  ],
+  "09cc6879720aa926": "Potok",
+  "0c00c926ff6cd387": "Zarządzaj potokami…",
+  "2b70fd8b64d43b4d": "Brak przekazania",
+  "52526cf71920963d": "Potencjalnie zawieszone",
+  "9dc1096e4d9e3481": "Ustawienia potoków",
+  "fe1c5f37f12a4942": "Wstrzymuje przed tym krokiem",
+  "bbe03127134cfe8f": "Wyślij uwagi…"
 }

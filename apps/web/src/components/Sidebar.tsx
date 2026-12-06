@@ -41,7 +41,6 @@ import {
 } from "@t3tools/client-runtime/state/thread-inbox";
 import {
   deriveThreadListShelves,
-  partitionThreadList,
   PROJECT_FOLDER_PREVIEW_COUNT,
   resolveOlderSettledScopes,
   searchThreadList,
@@ -50,6 +49,19 @@ import {
 } from "@t3tools/client-runtime/state/thread-list";
 import { activeSortKeys, sortSettledThreads } from "@t3tools/client-runtime/state/thread-sort";
 import { threadGroups } from "@t3tools/client-runtime/state/thread-groups";
+import {
+  isShellPossiblyStuck,
+  livePipelineRunOf,
+  threadBackgroundWait,
+  pipelineEarlierFoldKey,
+  pipelineShownSteps,
+  pipelineStepAttempts,
+  pipelineStepLabel,
+  type PipelineLiveRuns,
+  type PipelineStepAttempts,
+  type PossiblyStuckClock,
+} from "@t3tools/client-runtime/state/pipeline-nesting";
+import { partitionPipelineThreadList } from "@t3tools/client-runtime/state/pipeline-thread-list";
 import {
   filterSearchableThreads,
   groupProjectIdsByEnvironment,
@@ -173,7 +185,7 @@ import {
   readEnvironmentThreadGroupsEnabled,
 } from "../state/entities";
 import { environmentPresentations } from "../state/presentation";
-import { primaryServerKeybindingsAtom } from "../state/server";
+import { primaryServerKeybindingsAtom, serverEnvironment } from "../state/server";
 import { environmentProjects } from "../state/projects";
 import { threadEnvironment } from "../state/threads";
 import { useOlderSettledShelf, useOlderSettledShelfGrowth } from "../state/olderSettledShelf";
@@ -234,6 +246,10 @@ import {
   resolveSidebarSweepKeys,
   resolveSidebarDropTarget,
   resolveSidebarDropVerb,
+  resolveSidebarPipelineAttention,
+  resolveSidebarPipelineProgress,
+  resolveSidebarPipelineStepStatus,
+  resolveSidebarStuckClock,
   resolveSidebarReorderableThreadKeys,
   shouldCreateNewThreadInCurrentProject,
   resolveScopedNewThreadProjectRef,
@@ -339,6 +355,10 @@ declare module "@tanstack/react-router" {
 }
 
 let nextFileDropNavigationId = 0;
+function claimFileDropNavigationId(): string {
+  nextFileDropNavigationId += 1;
+  return `sidebar-file-drop-${nextFileDropNavigationId}`;
+}
 
 function sameSidebarProviderEntries(
   left: ReadonlyMap<string, SidebarProviderEntry>,
@@ -433,6 +453,7 @@ const REVEAL_ROW_CLASS_NAME =
 const SETTLED_SHELF_EXPANDED_KEY = "t3code:sidebar:settled-expanded";
 const SNOOZED_SHELF_EXPANDED_KEY = "t3code:sidebar:snoozed-expanded";
 const WORKING_SHELF_EXPANDED_KEY = "t3code:sidebar:working-expanded";
+const STUCK_SHELF_EXPANDED_KEY = "t3code:sidebar:stuck-expanded";
 
 const inboxReturns = createInboxReturnTracker();
 
@@ -456,6 +477,7 @@ interface SidebarThreadPartitionInput {
   readonly delegatedUnderParent: ReadonlySet<string>;
   readonly serverConfigs: ReadonlyMap<EnvironmentId, EnvironmentServerConfig>;
   readonly connectedEnvironmentIds: readonly EnvironmentId[];
+  readonly pipelineLiveRuns: PipelineLiveRuns;
   readonly optimisticDrop: SidebarOptimisticDrop | null;
   readonly workingShelfEnabled: boolean;
   /** Boring mode: folders list active threads by the user's latest message. */
@@ -464,6 +486,8 @@ interface SidebarThreadPartitionInput {
   // on the clock, so the minute tick, the precise snooze-wake tick and the inbox
   // tracker's expiry version are inputs: a new key repartitions.
   readonly clockKey: string;
+  /** The minute clock, for the Possibly stuck check. */
+  readonly nowMinute: string;
 }
 
 function scrollSidebarToTop(content: HTMLElement | null) {
@@ -488,12 +512,20 @@ function resolveDraggedSettledOrder(
   ]).map(threadShellKey);
 }
 
+// A pipeline's steps show with their parent, so an open step keeps the parent's row in view.
 function routeThreadOnly(
   threads: readonly EnvironmentThreadShell[],
   routeThreadKey: string | null,
+  stepsByParentKey: ReadonlyMap<string, readonly EnvironmentThreadShell[]>,
 ): readonly EnvironmentThreadShell[] {
   if (routeThreadKey === null) return EMPTY_THREADS;
-  const routeThread = threads.find((thread) => threadShellKey(thread) === routeThreadKey);
+  const routeThread = threads.find(
+    (thread) =>
+      threadShellKey(thread) === routeThreadKey ||
+      stepsByParentKey
+        .get(threadShellKey(thread))
+        ?.some((step) => threadShellKey(step) === routeThreadKey),
+  );
   return routeThread === undefined ? EMPTY_THREADS : [routeThread];
 }
 
@@ -503,6 +535,7 @@ function useSidebarThreads(input: {
   readonly scopedProjectKeys: ReadonlySet<string> | null;
   readonly serverConfigs: ReadonlyMap<EnvironmentId, EnvironmentServerConfig>;
   readonly connectedEnvironmentIds: readonly EnvironmentId[];
+  readonly pipelineLiveRuns: PipelineLiveRuns;
   readonly optimisticDrop: SidebarOptimisticDrop | null;
   readonly threads: readonly EnvironmentThreadShell[];
   readonly delegatedUnderParent: ReadonlySet<string>;
@@ -518,6 +551,7 @@ function useSidebarThreads(input: {
     scopedProjectKeys,
     serverConfigs,
     connectedEnvironmentIds,
+    pipelineLiveRuns,
     optimisticDrop,
     threads,
     delegatedUnderParent,
@@ -552,10 +586,17 @@ function useSidebarThreads(input: {
     false,
     Schema.Boolean,
   );
+  const [stuckShelfExpanded, setStuckShelfExpanded] = useLocalStorage(
+    STUCK_SHELF_EXPANDED_KEY,
+    false,
+    Schema.Boolean,
+  );
   // Shared with the old per-project sidebar, so folders keep their open state.
   const projectExpandedById = useUiStateStore((store) => store.projectExpandedById);
   const setProjectExpanded = useUiStateStore((store) => store.setProjectExpanded);
   const [showAllFolderKeys, setShowAllFolderKeys] = useState<ReadonlySet<string>>(() => new Set());
+  const expandedPipelineThreadKeys = useUiStateStore((store) => store.expandedPipelineThreadKeys);
+  const setPipelineExpanded = useUiStateStore((store) => store.setPipelineExpanded);
   const [settledTail, setSettledTail] = useState({
     scopeKey: projectScopeKey,
     count: THREAD_LIST_SETTLED_INITIAL_COUNT,
@@ -574,14 +615,24 @@ function useSidebarThreads(input: {
     delegatedUnderParent,
     serverConfigs,
     connectedEnvironmentIds,
+    pipelineLiveRuns,
     optimisticDrop,
     workingShelfEnabled,
     sortActiveBySend: folderGroups !== null,
     clockKey: `${nowMinute}:${snoozeWakeClock}:${inboxReturnsVersion}`,
+    nowMinute,
   });
 
-  const { pinnedThreads, activeThreads, workingThreads, snoozedThreads, settledThreads } =
-    partition;
+  const {
+    pinnedThreads,
+    activeThreads,
+    workingThreads,
+    stuckThreads,
+    snoozedThreads,
+    settledThreads,
+    pipelineStepsByParentKey,
+    pipelineParentKeyByStepKey,
+  } = partition;
   // Older settled threads load in pages; the shelf lists them only as far as they are loaded.
   const olderSettledShelf = useOlderSettledShelf({
     scopes: resolveOlderSettledScopes({
@@ -591,6 +642,9 @@ function useSidebarThreads(input: {
     expanded: settledShelfExpanded,
     visibleCount: settledVisibleCount,
   });
+  // An open step keeps its run's row in view, so the shelves look for the parent.
+  const parentRouteKey = (key: string | null) =>
+    key === null ? null : (pipelineParentKeyByStepKey.get(key) ?? key);
   const shelves = deriveThreadListShelves({
     workingThreads,
     snoozedThreads,
@@ -598,8 +652,8 @@ function useSidebarThreads(input: {
     workingShelfExpanded,
     snoozedShelfExpanded,
     settledShelfExpanded,
-    workingRouteThreadKey: routeRowThreadKey,
-    parkedRouteThreadKey: shelfRouteThreadKey,
+    workingRouteThreadKey: parentRouteKey(routeRowThreadKey),
+    parkedRouteThreadKey: parentRouteKey(shelfRouteThreadKey),
     settledLimit: settledVisibleCount,
     isListedSettled: olderSettledShelf.isListed,
     unloadedSettledCount: olderSettledShelf.unloadedCount(partition.visibleThreads),
@@ -612,6 +666,9 @@ function useSidebarThreads(input: {
     visibleSnoozedThreads,
     visibleWorkingThreads,
   } = shelves;
+  const visibleStuckThreads = stuckShelfExpanded
+    ? stuckThreads
+    : routeThreadOnly(stuckThreads, routeRowThreadKey, pipelineStepsByParentKey);
   const projectFolders =
     folderGroups === null
       ? null
@@ -624,49 +681,98 @@ function useSidebarThreads(input: {
           // A closed folder previews nothing; either way the open thread stays listed.
           const previewCount = collapsed ? 0 : PROJECT_FOLDER_PREVIEW_COUNT;
           const tail = folder.threads.slice(previewCount);
-          const hidden = tail.filter((thread) => threadShellKey(thread) !== routeRowThreadKey);
+          const routeTail = routeThreadOnly(tail, routeRowThreadKey, pipelineStepsByParentKey);
+          const hidden = tail.filter((thread) => !routeTail.includes(thread));
           const listsAll = showAll || hidden.length === 0;
           return {
             group: folder.group,
             collapsed,
             threads: listsAll
               ? folder.threads
-              : [
-                  ...folder.threads.slice(0, previewCount),
-                  ...routeThreadOnly(tail, routeRowThreadKey),
-                ],
-            hiddenThreads: listsAll ? EMPTY_THREADS : hidden,
+              : [...folder.threads.slice(0, previewCount), ...routeTail],
+            // Steps count with their parent, so a closed folder still shows a running step.
+            hiddenThreads: listsAll
+              ? EMPTY_THREADS
+              : hidden.flatMap((thread) => [
+                  thread,
+                  ...(pipelineStepsByParentKey.get(threadShellKey(thread)) ?? EMPTY_THREADS),
+                ]),
             canShowLess: showAll && hidden.length > 0,
           };
         });
+  // A collapsed pipeline draws its progress bar instead of its steps, like a closed folder
+  // keeping only the open step in view.
+  const expandedPipelines = new Set(expandedPipelineThreadKeys);
+  const shownPipelineStepsByParentKey = new Map<string, readonly EnvironmentThreadShell[]>();
+  const pipelineAttemptsByParentKey = new Map<
+    string,
+    {
+      readonly attempts: PipelineStepAttempts<EnvironmentThreadShell>;
+      readonly earlierExpanded: boolean;
+      readonly currentShown: number;
+      readonly foldCount: number;
+    }
+  >();
+  for (const [parentKey, steps] of pipelineStepsByParentKey) {
+    const attempts = pipelineStepAttempts(livePipelineRunOf(pipelineLiveRuns, steps[0]!), steps);
+    const earlierExpanded = expandedPipelines.has(pipelineEarlierFoldKey(parentKey));
+    const shownSteps = pipelineShownSteps(attempts, {
+      expanded: expandedPipelines.has(parentKey),
+      foldExpanded: earlierExpanded,
+      isOpen: (step) => threadShellKey(step) === routeRowThreadKey,
+    });
+    const shown = [...shownSteps.current, ...shownSteps.earlier.map((entry) => entry.thread)];
+    pipelineAttemptsByParentKey.set(parentKey, {
+      attempts,
+      earlierExpanded,
+      currentShown: shownSteps.current.length,
+      foldCount: shownSteps.foldCount,
+    });
+    if (shown.length > 0) shownPipelineStepsByParentKey.set(parentKey, shown);
+  }
+  const withStepsFrom =
+    (stepsByParentKey: ReadonlyMap<string, readonly EnvironmentThreadShell[]>) =>
+    (list: readonly EnvironmentThreadShell[]) =>
+      stepsByParentKey.size === 0
+        ? list
+        : list.flatMap((thread) => [
+            thread,
+            ...(stepsByParentKey.get(threadShellKey(thread)) ?? EMPTY_THREADS),
+          ]);
+  const withSteps = withStepsFrom(pipelineStepsByParentKey);
+  // Keyboard order, jump numbers and range selection follow the rows as drawn: shown steps right after their parent.
+  const withShownSteps = withStepsFrom(shownPipelineStepsByParentKey);
   const orderedThreads = [
-    ...pinnedThreads,
-    ...(projectFolders === null
-      ? activeThreads
-      : projectFolders.flatMap((folder) => folder.threads)),
-    ...visibleWorkingThreads,
-    ...visibleSnoozedThreads,
-    ...renderedSettledThreads,
+    ...withShownSteps(pinnedThreads),
+    ...withShownSteps(
+      projectFolders === null ? activeThreads : projectFolders.flatMap((folder) => folder.threads),
+    ),
+    ...withShownSteps(visibleWorkingThreads),
+    ...withShownSteps(visibleStuckThreads),
+    ...withShownSteps(visibleSnoozedThreads),
+    ...withShownSteps(renderedSettledThreads),
   ];
   const sectionByThreadKey = new Map<string, SidebarSection>();
   for (const [list, section] of [
     [pinnedThreads, "pinned"],
     [activeThreads, "active"],
     [workingThreads, "working"],
+    [stuckThreads, "stuck"],
     [snoozedThreads, "snoozed"],
     [settledThreads, "settled"],
   ] as const) {
-    for (const thread of list) sectionByThreadKey.set(threadShellKey(thread), section);
+    for (const thread of withSteps(list)) sectionByThreadKey.set(threadShellKey(thread), section);
   }
   return {
     ...partition,
     threads,
     searchableThreads: [
-      ...pinnedThreads,
-      ...activeThreads,
-      ...workingThreads,
-      ...snoozedThreads,
-      ...settledThreads,
+      ...withSteps(pinnedThreads),
+      ...withSteps(activeThreads),
+      ...withSteps(workingThreads),
+      ...withSteps(stuckThreads),
+      ...withSteps(snoozedThreads),
+      ...withSteps(settledThreads),
     ],
     settledVisibleCount,
     settledCount,
@@ -683,6 +789,12 @@ function useSidebarThreads(input: {
     toggleSnoozedShelf: () => setSnoozedShelfExpanded((value) => !value),
     workingShelfExpanded,
     toggleWorkingShelf: () => setWorkingShelfExpanded((value) => !value),
+    stuckShelfExpanded,
+    toggleStuckShelf: () => setStuckShelfExpanded((value) => !value),
+    shownPipelineStepsByParentKey,
+    pipelineAttemptsByParentKey,
+    expandedPipelines,
+    setPipelineExpanded,
     projectFolders,
     toggleProjectFolder: (group: SidebarProjectSnapshot) => {
       const keys = sidebarFolderExpansionKeys(group);
@@ -697,10 +809,11 @@ function useSidebarThreads(input: {
     renderedSettledThreads,
     visibleSnoozedThreads,
     visibleWorkingThreads,
+    visibleStuckThreads,
     orderedThreadKeys: orderedThreads.map(threadShellKey),
     threadByKey: new Map(orderedThreads.map((thread) => [threadShellKey(thread), thread] as const)),
-    settledThreadKeys: new Set(settledThreads.map(threadShellKey)),
-    snoozedThreadKeys: new Set(snoozedThreads.map(threadShellKey)),
+    settledThreadKeys: new Set(withSteps(settledThreads).map(threadShellKey)),
+    snoozedThreadKeys: new Set(withSteps(snoozedThreads).map(threadShellKey)),
     sectionByThreadKey,
     pinnedKeys: pinnedThreads.map(threadShellKey),
     activeKeys: activeThreads.map(threadShellKey),
@@ -726,14 +839,27 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
     scopedProjectKeys,
     delegatedUnderParent,
     serverConfigs,
+    pipelineLiveRuns,
     optimisticDrop,
     workingShelfEnabled,
     sortActiveBySend,
   } = input;
   const preciseNow = new Date().toISOString();
+  const stuckClocks = new Map<EnvironmentId, PossiblyStuckClock | undefined>();
+  const stuckClockOf = (environmentId: EnvironmentId) => {
+    if (!stuckClocks.has(environmentId)) {
+      stuckClocks.set(
+        environmentId,
+        resolveSidebarStuckClock(serverConfigs.get(environmentId), input.nowMinute),
+      );
+    }
+    return stuckClocks.get(environmentId);
+  };
   const inboxObservation = inboxReturns.observe(workingShelfEnabled ? threads : null);
   // Availability gates dragging only; sorting stays consistent across clients.
-  const partition = partitionThreadList({
+  const partition = partitionPipelineThreadList({
+    liveRuns: pipelineLiveRuns,
+    waitOf: (thread) => threadBackgroundWait(thread, stuckClockOf(thread.environmentId)),
     threads,
     now: preciseNow,
     scopedProjectKeys,
@@ -775,11 +901,21 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
           },
   });
   const draggableThreadKeys = resolveSidebarReorderableThreadKeys({
-    threads: partition.visibleThreads,
+    // A pipeline's steps move with their parent, never on their own.
+    threads: partition.visibleThreads.filter(
+      (thread) => !partition.parentKeyByStepKey.has(threadShellKey(thread)),
+    ),
     serverConfigs,
     connectedEnvironmentIds: input.connectedEnvironmentIds,
   });
+  const pipelineStepsByParentKey = partition.stepsByParentKey;
+  const pipelineParentKeyByStepKey = partition.parentKeyByStepKey;
+  const waitOf = partition.waitOf;
   return {
+    pipelineStepsByParentKey,
+    pipelineParentKeyByStepKey,
+    stuckClockOf,
+    waitOf,
     pinnedThreads:
       optimisticDrop?.section !== "pinned" || optimisticDrop.order === null
         ? partition.pinnedThreads
@@ -798,6 +934,7 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
             getId: threadShellKey,
           }),
     workingThreads: partition.workingThreads,
+    stuckThreads: partition.stuckThreads,
     snoozedThreads: partition.snoozedThreads,
     settledThreads: partition.settledThreads,
     visibleThreads: partition.visibleThreads,
@@ -891,6 +1028,16 @@ function useSidebarLookups() {
   const projects = useProjects();
   const environments = useEnvironmentIdentities();
   const serverConfigs = useServerConfigs();
+  // One stream per environment that offers pipelines; rows read paused runs and step names from it.
+  const pipelineLiveRuns = useAtomValue(
+    serverEnvironment.pipelineLiveRunsAtom(
+      [...serverConfigs]
+        .filter(([, config]) => config.environment.capabilities.pipelines === true)
+        .map(([environmentId]) => environmentId)
+        .toSorted()
+        .join("\n"),
+    ),
+  );
   const providerEntriesByEnvironment = useAtomValue(sidebarProviderEntriesAtom);
   const projectGroups = useSidebarProjectGroups();
   const groupingSettings = useClientSettings(selectProjectGroupingSettings);
@@ -940,6 +1087,7 @@ function useSidebarLookups() {
   return {
     projects,
     serverConfigs,
+    pipelineLiveRuns,
     projectGroups,
     environmentLabelById,
     providerEntriesByEnvironment,
@@ -1014,6 +1162,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const {
     projects,
     serverConfigs,
+    pipelineLiveRuns,
     projectGroups,
     environmentLabelById,
     providerEntriesByEnvironment,
@@ -1441,14 +1590,23 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   );
 
   const {
+    stuckClockOf,
+    waitOf,
     pinnedThreads,
     draggableThreadKeys,
     activeThreads,
     workingThreads,
+    stuckThreads,
     snoozedThreads,
     settledThreads,
     snoozeNow,
     searchableThreads,
+    pipelineStepsByParentKey,
+    pipelineParentKeyByStepKey,
+    shownPipelineStepsByParentKey,
+    pipelineAttemptsByParentKey,
+    expandedPipelines,
+    setPipelineExpanded,
     settledVisibleCount,
     settledCount,
     olderSettledShelf,
@@ -1460,12 +1618,15 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     toggleSnoozedShelf,
     workingShelfExpanded,
     toggleWorkingShelf,
+    stuckShelfExpanded,
+    toggleStuckShelf,
     projectFolders,
     toggleProjectFolder,
     toggleProjectFolderShowAll,
     renderedSettledThreads,
     visibleSnoozedThreads,
     visibleWorkingThreads,
+    visibleStuckThreads,
     orderedThreadKeys: allOrderedThreadKeys,
     threadByKey,
     settledThreadKeys,
@@ -1480,6 +1641,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     scopedProjectKeys,
     serverConfigs,
     connectedEnvironmentIds,
+    pipelineLiveRuns,
     optimisticDrop,
     threads: listedThreads,
     delegatedUnderParent,
@@ -1685,7 +1847,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     // Hand files to the composer only once this drop's own history entry commits. Wait on that
     // entry, not navigate: TanStack leaves navigate pending when a blocker declines the push,
     // and settles it early when a later navigation starts.
-    const navigationId = `sidebar-file-drop-${(nextFileDropNavigationId += 1)}`;
+    const navigationId = claimFileDropNavigationId();
     const settled = Promise.withResolvers<void>();
     let queuedId: string | null = null;
     const unsubscribeCommit = router.history.subscribe(({ location }) => {
@@ -1766,7 +1928,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     renamingOriginalTitleRef.current = title;
   });
   const cancelThreadRename = () => setRenamingThreadRef(null);
-  const commitThreadRename = (threadRef: ScopedThreadRef, title: string) => {
+  const commitThreadRename = useStableCallback((threadRef: ScopedThreadRef, title: string) => {
     const originalTitle = renamingOriginalTitleRef.current;
     void (async () => {
       if (!readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope)) return;
@@ -1792,7 +1954,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         );
       }
     })();
-  };
+  });
 
   const readOpensPullRequestsInRightPanel = useStableCallback(() => routeThreadRef !== null);
   const handleThreadClick = (event: ReactMouseEvent, threadRef: ScopedThreadRef) => {
@@ -1822,13 +1984,19 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   };
   const handleThreadClickStable = useStableCallback(handleThreadClick);
 
+  // The route's row: an open pipeline step stands in as its parent, which is what settles or snoozes.
+  const readRouteRowKey = () => {
+    const routeKey = readRouteThreadKey(router);
+    return routeKey === null ? null : (pipelineParentKeyByStepKey.get(routeKey) ?? routeKey);
+  };
+
   // Snapshot navigation before partition mutation; background parks use a null plan.
   const planForwardNavigation = (
     threadKey: string,
     coParkingKeys?: ReadonlySet<string>,
     wrap = true,
   ): (() => void) | null => {
-    if (readRouteThreadKey(router) !== threadKey) return null;
+    if (readRouteRowKey() !== threadKey) return null;
     const shell = threadByKeyRef.current.get(threadKey);
     const orderedKeys = orderedThreadKeysRef.current;
     const settledKeys = settledThreadKeysRef.current;
@@ -1846,7 +2014,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             return thread &&
               !settledKeys.has(key) &&
               !snoozedKeys.has(key) &&
-              !coParkingKeys?.has(key)
+              !coParkingKeys?.has(key) &&
+              pipelineParentKeyByStepKey.get(key) !== threadKey
               ? [scopeThreadRef(thread.environmentId, thread.id)]
               : [];
           });
@@ -1868,9 +2037,16 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   };
 
   const attemptSettle = (
-    threadRef: ScopedThreadRef,
+    requestedRef: ScopedThreadRef,
     opts: { coSettlingKeys?: ReadonlySet<string> } = {},
   ) => {
+    // Only a pipeline's parent settles; a step stands for its run (settle-and-advance from an open step).
+    const parentKey = pipelineParentKeyByStepKey.get(scopedThreadKey(requestedRef));
+    const parent = parentKey === undefined ? undefined : threadByKeyRef.current.get(parentKey);
+    if (parentKey !== undefined && (parent === undefined || parent.settledOverride === "settled")) {
+      return;
+    }
+    const threadRef = parent ? scopeThreadRef(parent.environmentId, parent.id) : requestedRef;
     void (async () => {
       const threadKey = scopedThreadKey(threadRef);
       if (settlingThreadKeysRef.current.has(threadKey)) return;
@@ -1896,7 +2072,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       if (
         shouldNavigateAfterThreadPark({
           threadKey,
-          currentThreadKey: readRouteThreadKey(router),
+          currentThreadKey: readRouteRowKey(),
           action: "settle",
           now: new Date().toISOString(),
           thread: readThreadShell(threadRef),
@@ -1996,7 +2172,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const isContextDrag =
     projectFolders !== null ||
     dragState?.contextDrag === true ||
-    dragState?.activeSection === "working";
+    dragState?.activeSection === "working" ||
+    dragState?.activeSection === "stuck";
   const dragTargetSection = isContextDrag ? null : (dragState?.targetSection ?? null);
   const finishThreadDrag = (started: boolean) => {
     dragSensorRef.current = null;
@@ -2116,6 +2293,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         const thread = threadByKeyRef.current.get(key);
         return (
           thread !== undefined &&
+          !pipelineParentKeyByStepKey.has(key) &&
           sectionByThreadKeyRef.current.get(key) === originSection &&
           serverConfigs.has(thread.environmentId)
         );
@@ -2318,6 +2496,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       pinnedThreads.length +
         activeThreads.length +
         workingThreads.length +
+        stuckThreads.length +
         snoozedThreads.length +
         settledCount ===
         0
@@ -2334,6 +2513,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     if (workingThreads.length > 0) {
       items.push({ kind: "marker", marker: "working-header" });
       items.push(...rowsOf(visibleWorkingThreads, "working"));
+    }
+    if (stuckThreads.length > 0) {
+      items.push({ kind: "marker", marker: "stuck-header" });
+      items.push(...rowsOf(visibleStuckThreads, "stuck"));
     }
     if (snoozedThreads.length > 0) {
       items.push({ kind: "marker", marker: "snoozed-header" });
@@ -2392,6 +2575,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const listMotionPass = { layoutKey: listMotionLayoutKey, animate: listMotionAnimate };
   const shelfLayoutKey = [
     workingShelfExpanded,
+    stuckShelfExpanded,
     snoozedShelfExpanded,
     settledShelfExpanded,
     showEmptyState,
@@ -2612,7 +2796,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             settled &&
             shouldNavigateAfterThreadPark({
               threadKey: activeKey,
-              currentThreadKey: readRouteThreadKey(router),
+              currentThreadKey: readRouteRowKey(),
               action: "settle",
               now: new Date().toISOString(),
               thread: readThreadShell(threadRef),
@@ -2702,7 +2886,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     if (
       shouldNavigateAfterThreadPark({
         threadKey,
-        currentThreadKey: readRouteThreadKey(router),
+        currentThreadKey: readRouteRowKey(),
         action: "snooze",
         now: new Date().toISOString(),
         thread: readThreadShell(threadRef),
@@ -2793,14 +2977,20 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         const thread = threadByKeyRef.current.get(threadKey);
         return thread ? [thread] : [];
       });
-      const settlingThreads = selectedThreads.filter(
+      // Nested steps follow their parent, so settle, snooze and unpin act on the other rows only.
+      const parkableThreads = selectedThreads.filter(
+        (thread) => !pipelineParentKeyByStepKey.has(threadShellKey(thread)),
+      );
+      const settlingThreads = parkableThreads.filter(
         (thread) => thread.settledOverride !== "settled",
       );
-      const canSnoozeSelection = selectedThreads.every(
-        (thread) =>
-          serverConfigs.has(thread.environmentId) &&
-          canSnooze(thread, { now: selectionNow.toISOString() }),
-      );
+      const canSnoozeSelection =
+        parkableThreads.length > 0 &&
+        parkableThreads.every(
+          (thread) =>
+            serverConfigs.has(thread.environmentId) &&
+            canSnooze(thread, { now: selectionNow.toISOString() }),
+        );
       const titleRegenerationThreads = selectedThreads.filter((thread) =>
         serverConfigs.has(thread.environmentId),
       );
@@ -2811,7 +3001,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         supportedCount: titleRegenerationThreads.length,
         actionableCount: regeneratableTitleThreads.length,
       });
-      const pinnedSelectedThreads = selectedThreads.filter(
+      const pinnedSelectedThreads = parkableThreads.filter(
         (thread) => serverConfigs.has(thread.environmentId) && thread.pinnedAt != null,
       );
       const unpinMenuItem = buildBulkUnpinContextMenuItem({
@@ -2852,20 +3042,20 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               ? [
                   {
                     id: "snooze",
-                    label: gt`Snooze (${{ count }})`,
-                    disabled: !canOperateThreads(selectedThreads, true),
+                    label: gt`Snooze (${{ count: parkableThreads.length }})`,
+                    disabled: !canOperateThreads(parkableThreads, true),
                     children: [
                       ...snoozePresets.map((preset) => ({
                         id: `snooze:${preset.id}`,
                         label: preset.label,
                         detail: preset.whenLabel,
-                        disabled: !canOperateThreads(selectedThreads, true),
+                        disabled: !canOperateThreads(parkableThreads, true),
                       })),
                       {
                         id: "snooze:custom",
                         label: gt`Custom…`,
                         separatorBefore: snoozePresets.length > 0,
-                        disabled: !canOperateThreads(selectedThreads, true),
+                        disabled: !canOperateThreads(parkableThreads, true),
                       },
                     ],
                   },
@@ -2913,7 +3103,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   );
                   return current && current.settledOverride !== "settled" ? [current] : [];
                 })
-              : selectedThreads;
+              : clicked.value?.startsWith("snooze:")
+                ? parkableThreads
+                : selectedThreads;
       if (clicked.value === "settle" && actionTargets.length === 0) return;
       if (
         clicked.value !== "mark-unread" &&
@@ -2944,7 +3136,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 selectedThreads[0]!.environmentId,
               );
         if (preset) {
-          await snoozeThreads(selectedThreads, preset);
+          await snoozeThreads(parkableThreads, preset);
         }
         return;
       }
@@ -3125,8 +3317,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           thread.worktreePath ??
           projectByKey.get(`${thread.environmentId}:${thread.projectId}`)?.workspaceRoot ??
           null;
+        // A nested step follows its parent's section, so these are the parent's to offer.
+        const isNestedStep = pipelineParentKeyByStepKey.has(threadKey);
         const configLoaded = serverConfigs.has(thread.environmentId);
         const supportsAutoSettleOptOut =
+          !isNestedStep &&
           serverConfigs.get(thread.environmentId)?.environment.capabilities
             .threadAutoSettleOptOut === true;
         const isRegeneratingTitle = thread.titleRegeneration != null;
@@ -3190,10 +3385,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               canPopout: threadPopoutWindowsEnabled && threadPopoutsSupported,
               isPoppedOut: wasPoppedOut,
               supports: {
-                settlement: configLoaded,
+                settlement: configLoaded && !isNestedStep,
                 autoSettleOptOut: supportsAutoSettleOptOut,
-                snooze: configLoaded,
-                pinning: configLoaded,
+                snooze: configLoaded && !isNestedStep,
+                pinning: configLoaded && !isNestedStep,
                 titleRegeneration: configLoaded,
               },
               snoozePresets,
@@ -4013,7 +4208,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         scopeThreadRef(thread.environmentId, thread.id),
                       );
                       const isCard =
-                        section === "active" || section === "pinned" || section === "working";
+                        section === "active" ||
+                        section === "pinned" ||
+                        section === "working" ||
+                        section === "stuck";
                       const outline = outlines.get(threadKey);
                       const rowVariant = outline
                         ? "outline"
@@ -4024,6 +4222,105 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           : isCard
                             ? "card"
                             : "slim";
+                      const rowProps = (row: EnvironmentThreadShell, isStep: boolean) => {
+                        const key = scopedThreadKey(scopeThreadRef(row.environmentId, row.id));
+                        return {
+                          thread: row,
+                          possiblyStuck: isShellPossiblyStuck(row, stuckClockOf(row.environmentId)),
+                          // Steps follow their parent's section, so they offer no settle, snooze or pin of their own.
+                          settlementSupported: !isStep && serverConfigs.has(row.environmentId),
+                          snoozeSupported: !isStep && serverConfigs.has(row.environmentId),
+                          pinningSupported: !isStep && serverConfigs.has(row.environmentId),
+                          multiplePullRequestsSupported: serverConfigs.has(row.environmentId),
+                          isPinned: !isStep && row.pinnedAt != null,
+                          variantAction:
+                            section === "snoozed"
+                              ? ("unsnooze" as const)
+                              : section === "settled"
+                                ? ("unsettle" as const)
+                                : ("settle" as const),
+                          navigationParent: isStep ? threadKey : undefined,
+                          dropVerb:
+                            !isStep && dragState?.activeKey === key
+                              ? resolveSidebarDropVerb(dragState.activeSection, dragTargetSection)
+                              : null,
+                          dragOverPinned:
+                            !isStep &&
+                            dragState?.activeKey === key &&
+                            dragTargetSection === "pinned",
+                          sweepAction: actionSweep?.keys.has(key) ? actionSweep.action : null,
+                          snoozeWakeLabelText:
+                            !isStep &&
+                            section === "snoozed" &&
+                            !outline?.sharedWakeAt &&
+                            row.snoozedUntil != null
+                              ? snoozeWakeLabel(
+                                  row.snoozedUntil,
+                                  { now: new Date().toISOString() },
+                                  messages,
+                                )
+                              : null,
+                          stepLabel: isStep ? pipelineStepLabel(pipelineLiveRuns, row) : undefined,
+                          wokeAt: threadWokeAt(row, { now: snoozeNow }),
+                          isActive: routeRowThreadKey === key,
+                          revealRef: routeRowThreadKey === key ? revealActiveRow : undefined,
+                          isRouteThread: routeThreadKey === key,
+                          readOpensPullRequestsInRightPanel,
+                          jumpLabel: showJumpHints ? (jumpLabelByKey.get(key) ?? null) : null,
+                          environmentLabel: environmentLabelById.get(row.environmentId) ?? null,
+                          environmentMachine:
+                            environmentMachineById.get(row.environmentId) ?? ("server" as const),
+                          project:
+                            projectByKey.get(`${row.environmentId}:${row.projectId}`) ?? null,
+                          projectIconFallbacks: projectIconFallbacksByKey.get(
+                            `${row.environmentId}:${row.projectId}`,
+                          ),
+                          projectDisplayName:
+                            projectDisplayNameByKey.get(`${row.environmentId}:${row.projectId}`) ??
+                            null,
+                          providerEntryByInstanceId:
+                            providerEntriesByEnvironment.get(row.environmentId) ??
+                            EMPTY_PROVIDER_ENTRIES,
+                          timestampFormat,
+                          onThreadClick: handleThreadClickStable,
+                          onThreadActivate: navigateToThread,
+                          onStartRename: startThreadRename,
+                          onRenameTitleChange: setRenamingTitle,
+                          onCommitRename: commitThreadRename,
+                          onCancelRename: cancelThreadRename,
+                          isRenaming: renamingThreadKey === key,
+                          renamingTitle: renamingThreadKey === key ? renamingTitle : "",
+                          onContextMenu: handleThreadContextMenu,
+                          onSettle: attemptSettleStable,
+                          onActionSweepStart: startActionSweep,
+                          onUnsettle: attemptUnsettle,
+                          onSnooze: attemptSnooze,
+                          onUnsnooze: attemptUnsnooze,
+                          onUnpin: attemptUnpin,
+                          onAcknowledgeWoke: acknowledgeWoke,
+                          onFileDropThreads: handleThreadFileDrop,
+                        };
+                      };
+                      const steps = pipelineStepsByParentKey.get(threadKey);
+                      const liveRun = livePipelineRunOf(pipelineLiveRuns, thread);
+                      const isPipelineParent =
+                        thread.pipeline != null && thread.pipeline.stepId === null;
+                      const attention = isPipelineParent
+                        ? resolveSidebarPipelineAttention(liveRun, steps ?? EMPTY_THREADS, waitOf)
+                        : undefined;
+                      const attemptInfo = pipelineAttemptsByParentKey.get(threadKey);
+                      const stepRowProps = (step: EnvironmentThreadShell) => {
+                        const stepKey = threadShellKey(step);
+                        const earlier = attemptInfo?.attempts.earlier.find(
+                          (entry) => threadShellKey(entry.thread) === stepKey,
+                        );
+                        return {
+                          ...rowProps(step, true),
+                          stepStatus: attention?.attentionThreads.get(stepKey) ?? null,
+                          suppressUnseenDone: attemptInfo?.attempts.redoKeys.has(stepKey),
+                          earlierAttempt: earlier?.attempt,
+                        };
+                      };
                       return (
                         <MemoSortableThreadRow
                           key={threadKey}
@@ -4034,7 +4331,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             !draggableThreadKeys.has(threadKey) ||
                             optimisticDrop !== null
                           }
-                          thread={thread}
                           variant={rowVariant}
                           showsModelName={outline?.differences.model}
                           lastInGroup={outline?.members.at(-1) === thread}
@@ -4046,89 +4342,48 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               : null
                           }
                           activeGroup={outline?.active}
+                          {...rowProps(thread, false)}
                           layout={outline?.differences.layout ?? rowLayout}
                           navigationParent={
                             outline?.id ??
                             folderRow ??
-                            (section === "working" || section === "snoozed" || section === "settled"
+                            (section === "working" ||
+                            section === "stuck" ||
+                            section === "snoozed" ||
+                            section === "settled"
                               ? `shelf:${section}`
                               : undefined)
                           }
-                          variantAction={
-                            section === "snoozed"
-                              ? "unsnooze"
-                              : section === "settled"
-                                ? "unsettle"
-                                : "settle"
-                          }
-                          settlementSupported={serverConfigs.has(thread.environmentId)}
-                          snoozeSupported={serverConfigs.has(thread.environmentId)}
-                          pinningSupported={serverConfigs.has(thread.environmentId)}
-                          multiplePullRequestsSupported={serverConfigs.has(thread.environmentId)}
-                          isPinned={thread.pinnedAt != null}
-                          dropVerb={
-                            dragState?.activeKey === threadKey
-                              ? resolveSidebarDropVerb(dragState.activeSection, dragTargetSection)
-                              : null
-                          }
-                          dragOverPinned={
-                            dragState?.activeKey === threadKey && dragTargetSection === "pinned"
-                          }
-                          sweepAction={actionSweep?.keys.has(threadKey) ? actionSweep.action : null}
-                          snoozeWakeLabelText={
-                            section === "snoozed" &&
-                            !outline?.sharedWakeAt &&
-                            thread.snoozedUntil != null
-                              ? snoozeWakeLabel(
-                                  thread.snoozedUntil,
-                                  { now: new Date().toISOString() },
-                                  messages,
-                                )
-                              : null
-                          }
-                          wokeAt={threadWokeAt(thread, { now: snoozeNow })}
-                          isActive={routeRowThreadKey === threadKey}
-                          revealRef={routeRowThreadKey === threadKey ? revealActiveRow : undefined}
-                          isRouteThread={routeThreadKey === threadKey}
-                          readOpensPullRequestsInRightPanel={readOpensPullRequestsInRightPanel}
-                          jumpLabel={showJumpHints ? (jumpLabelByKey.get(threadKey) ?? null) : null}
-                          environmentLabel={environmentLabelById.get(thread.environmentId) ?? null}
-                          environmentMachine={
-                            environmentMachineById.get(thread.environmentId) ?? "server"
-                          }
-                          project={
-                            projectByKey.get(`${thread.environmentId}:${thread.projectId}`) ?? null
-                          }
-                          projectIconFallbacks={projectIconFallbacksByKey.get(
-                            `${thread.environmentId}:${thread.projectId}`,
+                          stepStatus={resolveSidebarPipelineStepStatus(
+                            steps ?? EMPTY_THREADS,
+                            liveRun,
+                            waitOf,
                           )}
-                          projectDisplayName={
-                            projectDisplayNameByKey.get(
-                              `${thread.environmentId}:${thread.projectId}`,
-                            ) ?? null
+                          pipelineSteps={shownPipelineStepsByParentKey
+                            .get(threadKey)
+                            ?.map(stepRowProps)}
+                          attentionThreadId={
+                            attention === undefined ? undefined : (attention.target?.id ?? null)
                           }
-                          providerEntryByInstanceId={
-                            providerEntriesByEnvironment.get(thread.environmentId) ??
-                            EMPTY_PROVIDER_ENTRIES
+                          attentionLabel={
+                            attention?.target == null
+                              ? undefined
+                              : pipelineStepLabel(pipelineLiveRuns, attention.target)
                           }
-                          timestampFormat={timestampFormat}
-                          onThreadClick={handleThreadClickStable}
-                          onThreadActivate={navigateToThread}
-                          onStartRename={startThreadRename}
-                          onRenameTitleChange={setRenamingTitle}
-                          onCommitRename={commitThreadRename}
-                          onCancelRename={cancelThreadRename}
-                          isRenaming={renamingThreadKey === threadKey}
-                          renamingTitle={renamingThreadKey === threadKey ? renamingTitle : ""}
-                          onContextMenu={handleThreadContextMenu}
-                          onSettle={attemptSettleStable}
-                          onActionSweepStart={startActionSweep}
-                          onUnsettle={attemptUnsettle}
-                          onSnooze={attemptSnooze}
-                          onUnsnooze={attemptUnsnooze}
-                          onUnpin={attemptUnpin}
-                          onAcknowledgeWoke={acknowledgeWoke}
-                          onFileDropThreads={handleThreadFileDrop}
+                          pipelineEarlierCount={attemptInfo?.foldCount}
+                          pipelineEarlierExpanded={attemptInfo?.earlierExpanded}
+                          pipelineEarlierIndex={attemptInfo?.currentShown}
+                          pipelineProgress={
+                            thread.pipeline != null && thread.pipeline.stepId === null
+                              ? resolveSidebarPipelineProgress(
+                                  liveRun,
+                                  steps ?? EMPTY_THREADS,
+                                  waitOf,
+                                )
+                              : undefined
+                          }
+                          pipelineExpanded={expandedPipelines.has(threadKey)}
+                          onPipelineExpandedChange={setPipelineExpanded}
                         />
                       );
                     };
@@ -4351,12 +4606,29 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             />,
                           );
                           break;
+                        case "stuck-header":
+                          items.push(
+                            <SidebarSectionHeader
+                              key="stuck-shelf-header"
+                              marker="stuck-header"
+                              className={cn(workingThreads.length === 0 && "mt-auto")}
+                              label={gt({ context: "sidebar section" })`Possibly stuck`}
+                              count={stuckThreads.length}
+                              toggle={{
+                                expanded: stuckShelfExpanded,
+                                onToggle: toggleStuckShelf,
+                              }}
+                            />,
+                          );
+                          break;
                         case "snoozed-header":
                           items.push(
                             <SidebarSectionHeader
                               key="snoozed-shelf-header"
                               marker="snoozed-header"
-                              className={cn(workingThreads.length === 0 && "mt-auto")}
+                              className={cn(
+                                workingThreads.length + stuckThreads.length === 0 && "mt-auto",
+                              )}
                               label={gt({ context: "sidebar section" })`Snoozed`}
                               count={snoozedThreads.length}
                               toggle={{
@@ -4372,7 +4644,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               key="settled-shelf-header"
                               marker="settled-header"
                               className={cn(
-                                workingThreads.length + snoozedThreads.length === 0 && "mt-auto",
+                                workingThreads.length +
+                                  stuckThreads.length +
+                                  snoozedThreads.length ===
+                                  0 && "mt-auto",
                               )}
                               label={gt({ context: "sidebar section" })`Settled`}
                               count={settledCount}

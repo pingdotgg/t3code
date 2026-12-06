@@ -32,7 +32,7 @@ interface ProjectItemsInput {
 }
 
 /** A grouped project shows a nested checkout's icon when its own has none, as the sidebar does. */
-function projectFaviconIcon(input: ProjectItemsInput) {
+function projectFaviconIcon(input: Pick<ProjectItemsInput, "projectGroupByTargetKey">) {
   return (project: CommandPaletteProject) => (
     <ProjectFavicon
       project={project}
@@ -120,7 +120,10 @@ export function buildNewThreadInProjectItems(
 
 /** Projects as the first step of "Start pipeline...", each opening its pipelines. */
 export function buildStartPipelineItems(
-  input: Pick<ProjectItemsInput, "projects" | "locationByEnvironmentId"> &
+  input: Pick<
+    ProjectItemsInput,
+    "projects" | "locationByEnvironmentId" | "projectGroupByTargetKey"
+  > &
     Pick<
       Parameters<typeof buildStartPipelineProjectItems>[0],
       "pipelinesByEnvironment" | "pipelineIcon" | "addonIcon" | "describeSteps" | "start"
@@ -128,7 +131,7 @@ export function buildStartPipelineItems(
 ) {
   return buildStartPipelineProjectItems({
     ...input,
-    projectIcon: projectFaviconIcon,
+    projectIcon: projectFaviconIcon(input),
     projectDescription: (project) => (
       <ProjectLocationDescription
         location={input.locationByEnvironmentId.get(project.environmentId)}
