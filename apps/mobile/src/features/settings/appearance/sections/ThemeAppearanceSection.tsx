@@ -5,9 +5,15 @@ import Svg, { Circle, Defs, RadialGradient, Stop } from "react-native-svg";
 import { ScopedTheme, ScopedVariables } from "uniwind";
 
 import { mixThemePreviewBase, THEME_PREVIEW_RENDER_SPECS } from "@t3tools/shared/themePreview";
+import { SURFACE_STYLES } from "@t3tools/contracts/settings";
+import {
+  MOBILE_SURFACE_STYLE_LABEL,
+  MOBILE_SURFACE_STYLE_LABELS,
+} from "@t3tools/shared/mobileSurfaceStyle";
 
 import { SymbolView } from "../../../../components/ui/AppSymbol";
 import { AppText as Text } from "../../../../components/ui/AppText";
+import { Menu } from "../../../../components/ui/Menu";
 import {
   getMobileThemePreviewColors,
   MOBILE_THEME_OPTIONS,
@@ -19,6 +25,8 @@ import {
 import { getMobileUniwindThemeName } from "../../../../lib/mobileThemeRuntime";
 import type { MessageResolver } from "../../../../i18n/messages";
 import { cn } from "../../../../lib/cn";
+import { SettingsRow } from "../../components/SettingsRow";
+import { SettingsSection } from "../../components/SettingsSection";
 import { useAppearancePreferences } from "../AppearancePreferencesProvider";
 
 const THEME_NAMES: Readonly<Record<string, string | Msg>> = {
@@ -140,6 +148,7 @@ function ThemeCard(props: {
   readonly themeId: MobileThemeId;
 }) {
   const gt = useGT();
+  const { surfaceTokens } = useAppearancePreferences();
   const choice = (appearance: MobileThemeAppearance, selected: boolean) => (
     <Pressable
       accessibilityHint={
@@ -177,7 +186,10 @@ function ThemeCard(props: {
   );
 
   return (
-    <View className="min-w-36 flex-1 basis-[47%] gap-3 rounded-[24px] border border-border bg-grouped-card px-2 py-4">
+    <View
+      className="min-w-36 flex-1 basis-[47%] gap-3 rounded-[24px] border px-2 py-4"
+      style={surfaceTokens.card}
+    >
       <Pressable
         accessibilityHint={gt`Sets both light and dark appearances`}
         accessibilityLabel={gt`${{ theme: props.label }} theme`}
@@ -279,6 +291,7 @@ function ModeCard(props: {
   readonly themeIds: MobileThemeIds;
 }) {
   const gt = useGT();
+  const { surfaceTokens } = useAppearancePreferences();
   return (
     <Pressable
       accessibilityLabel={gt`${{ mode: props.label }} appearance`}
@@ -286,10 +299,13 @@ function ModeCard(props: {
       accessibilityState={{ checked: props.selected, disabled: props.disabled }}
       className={cn(
         "min-w-0 flex-1 gap-2 rounded-[24px] p-2 active:scale-[0.97]",
-        props.selected
-          ? "border-2 border-primary bg-subtle"
-          : "border border-border bg-grouped-card",
+        props.selected ? "border-2 border-primary bg-subtle" : "border",
       )}
+      style={
+        props.selected
+          ? surfaceTokens.selectionFill && { backgroundColor: surfaceTokens.selectionFill }
+          : surfaceTokens.card
+      }
       disabled={props.disabled}
       onPress={props.onPress}
     >
@@ -319,10 +335,13 @@ export function ThemeAppearanceSection() {
     setThemeIdForAppearance,
     setThemeIdForBothAppearances,
     setThemeMode,
+    setSurfaceStyle,
+    surfaceStyle,
     themeIds,
     themeMode,
     systemColorsAvailable,
   } = useAppearancePreferences();
+  const styleLabel = m(MOBILE_SURFACE_STYLE_LABEL);
 
   return (
     <View className="gap-6">
@@ -342,6 +361,30 @@ export function ThemeAppearanceSection() {
           ))}
         </View>
       </View>
+
+      <SettingsSection>
+        <Menu
+          title={styleLabel}
+          actions={SURFACE_STYLES.map((id) => ({
+            id,
+            title: m(MOBILE_SURFACE_STYLE_LABELS[id]),
+            state: id === surfaceStyle ? ("on" as const) : ("off" as const),
+            attributes: { disabled: !isReady },
+          }))}
+          onPressAction={({ nativeEvent }) => {
+            const style = SURFACE_STYLES.find((id) => id === nativeEvent.event);
+            if (isReady && style !== undefined) setSurfaceStyle(style);
+          }}
+        >
+          <SettingsRow
+            disabled={!isReady}
+            icon="slider.horizontal.3"
+            label={styleLabel}
+            valuePosition="trailing"
+            value={m(MOBILE_SURFACE_STYLE_LABELS[surfaceStyle])}
+          />
+        </Menu>
+      </SettingsSection>
 
       <View className="gap-3">
         <SectionLabel>{gt`Themes`}</SectionLabel>

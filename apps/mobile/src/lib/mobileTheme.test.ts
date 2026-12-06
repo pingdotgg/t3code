@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
+import { SURFACE_STYLES } from "@t3tools/contracts/settings";
+import { resolveMobileSurfaceStyleTokens } from "@t3tools/shared/mobileSurfaceStyle";
 import {
   BUILT_IN_THEMES,
   T3_CHAT_THEME,
@@ -41,6 +43,34 @@ function contrastRatio(first: string, second: string): number {
 }
 
 describe("mobile themes", () => {
+  it.each(MOBILE_THEME_IDS)("keeps %s table text and accent actions readable", (themeId) => {
+    for (const appearance of ["light", "dark"] as const) {
+      const colors = getMobileThemeRuntimeVariables(themeId, appearance, "ios");
+      for (const style of SURFACE_STYLES) {
+        const { primaryFill, table } = resolveMobileSurfaceStyleTokens(
+          style,
+          colors,
+          appearance === "dark",
+        );
+        const label = `${appearance} ${style}`;
+        expect(contrastRatio(colors["--color-md-body"], table.fill), label).toBeGreaterThanOrEqual(
+          4.5,
+        );
+        expect(
+          contrastRatio(colors["--color-md-strong"], table.headerFill),
+          label,
+        ).toBeGreaterThanOrEqual(4.5);
+        expect(
+          contrastRatio(colors["--color-user-bubble-foreground"], table.headerFill),
+          label,
+        ).toBeGreaterThanOrEqual(4.5);
+        if (primaryFill) {
+          expect(contrastRatio(primaryFill, "#ffffff"), label).toBeGreaterThanOrEqual(4.5);
+        }
+      }
+    }
+  });
+
   it("declares every runtime theme variable in the static stylesheet", () => {
     const generatedVariables = createMobileThemeVariables(T3_CHAT_THEME.colors, "light");
     expect(Object.keys(readDefaultMobileThemeVariables("light")).sort()).toEqual(

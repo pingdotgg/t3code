@@ -1,5 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { ToolCallVisibility } from "@t3tools/contracts/settings";
+import { SURFACE_STYLES, type ToolCallVisibility } from "@t3tools/contracts/settings";
+import {
+  MOBILE_SURFACE_STYLE_LABEL,
+  MOBILE_SURFACE_STYLE_LABELS,
+} from "@t3tools/shared/mobileSurfaceStyle";
 import {
   getMobileThemePreviewColors,
   MOBILE_THEME_OPTIONS,
@@ -49,6 +53,10 @@ const MODES: ReadonlyArray<{ readonly id: ThemePreference; readonly label: strin
   { id: "light", label: msg({ context: "light appearance" })`Light` },
   { id: "dark", label: msg({ context: "dark appearance" })`Dark` },
 ];
+const SURFACE_STYLE_CHOICES = SURFACE_STYLES.map((id) => ({
+  id,
+  label: MOBILE_SURFACE_STYLE_LABELS[id],
+}));
 
 const THEME_NAMES: Readonly<Record<string, string | Msg>> = {
   grove: msg({ context: "color theme name" })`Grove`,
@@ -307,7 +315,11 @@ function ThemeCard(props: {
         paddingRight: 8,
         borderWidth: 1,
       }}
-      style={{ background: theme.groupedCard, borderColor: theme.border, cornerRadius: 24 }}
+      style={{
+        background: theme.surfaceTokens.card.backgroundColor,
+        borderColor: theme.surfaceTokens.card.borderColor,
+        cornerRadius: 24,
+      }}
     >
       <View layout={{ flexDirection: "row", justifyContent: "center", gap: 8 }}>
         <Orb
@@ -589,6 +601,16 @@ export function AppearanceScreen() {
           ))}
         </View>
       </View>
+
+      <GroupedSection key="style">
+        <FontMenuRow
+          icon="slider.horizontal.3"
+          label={m(MOBILE_SURFACE_STYLE_LABEL)}
+          choices={SURFACE_STYLE_CHOICES}
+          selected={preferences.surfaceStyle}
+          onSelect={(surfaceStyle) => void savePreferences({ surfaceStyle })}
+        />
+      </GroupedSection>
 
       <View key="themes" layout={{ gap: 12 }}>
         <SectionLabel>{m(msg("Themes"))}</SectionLabel>

@@ -3,6 +3,7 @@ import {
   sourceControlClients,
 } from "@t3tools/client-runtime/source-control-clients";
 import { INLINE_CODE_FILE_LINK_REGEX } from "@t3tools/shared/markdownLinks";
+import { MOBILE_TABLE_LAYOUT } from "@t3tools/shared/mobileSurfaceStyle";
 import {
   flattenThemeColor,
   isDarkThemeColor,
@@ -138,6 +139,7 @@ function buildStyleJson(
   const linkColor = hex(theme, v["--color-md-link"]);
   const dividerColor = hex(theme, v["--color-md-hr"]);
   const codeBackground = hex(theme, v["--color-md-code-bg"]);
+  const table = theme.surfaceTokens.table;
   const mutedColor = bodyColor;
   const body = {
     FontSize: sizes.body,
@@ -222,13 +224,15 @@ function buildStyleJson(
     table: {
       ...body,
       ...block,
-      HeaderFontFamily: "",
+      BorderColor: table.hairline,
+      BorderRadius: MOBILE_TABLE_LAYOUT.borderRadius,
+      HeaderFontFamily: uiBoldFamily,
       HeaderTextColor: strongColor,
-      HeaderBackgroundColor: codeBackground,
-      RowEvenBackgroundColor: TRANSPARENT,
-      RowOddBackgroundColor: TRANSPARENT,
-      CellPaddingHorizontal: 10,
-      CellPaddingVertical: 7,
+      HeaderBackgroundColor: table.headerFill,
+      RowEvenBackgroundColor: table.fill,
+      RowOddBackgroundColor: table.fill,
+      CellPaddingHorizontal: MOBILE_TABLE_LAYOUT.cellPaddingHorizontal,
+      CellPaddingVertical: MOBILE_TABLE_LAYOUT.cellPaddingVertical,
       HorizontalOverflow: 0,
       Align: "",
     },
