@@ -45,6 +45,7 @@ export interface EnvironmentListItem {
   readonly status: EnvironmentListStatus;
   /** The connection's own wording, such as a failure reason. */
   readonly statusText: string;
+  /** The server measured that this machine stays online all day. Unknown counts as false. */
   readonly always: boolean;
   /** Pinned machines come first in every list of machines in the app. */
   readonly pinned: boolean;

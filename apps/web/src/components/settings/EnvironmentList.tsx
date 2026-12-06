@@ -54,8 +54,6 @@ import { useEnvironmentInventory } from "./useEnvironmentInventory";
 
 const groupSchema = Schema.Literals(listGroups);
 const sortSchema = Schema.Struct({ key: Schema.Literals(listSorts), reverse: Schema.Boolean });
-const alwaysKey = "t3code:environments:always-online";
-const alwaysSchema = Schema.Array(Schema.String);
 // Total memory and cores do not change while a machine sleeps, so the list keeps them.
 const specsKey = "t3code:environments:specs";
 const specsSchema = Schema.Record(
@@ -66,7 +64,6 @@ const specsSchema = Schema.Record(
 export function clearEnvironmentListPreferences(id: EnvironmentId) {
   clearEnvironmentWallpaper(id);
   clearEnvironmentLastSeen(id);
-  writeLocalStorageValue(alwaysKey, (ids) => ids.filter((other) => other !== id), [], alwaysSchema);
   writeLocalStorageValue(specsKey, ({ [id]: _removed, ...rest }) => rest, {}, specsSchema);
 }
 
@@ -206,7 +203,6 @@ export function EnvironmentList({
   const inventory = useEnvironmentInventory(environments);
   const lastSeen = useEnvironmentLastSeen();
   const now = Date.parse(`${useNowMinute()}:00.000Z`);
-  const [always, setAlways] = useLocalStorage(alwaysKey, [], alwaysSchema);
   const [specs] = useLocalStorage(specsKey, {}, specsSchema);
 
   const liveSpecs = inventory
@@ -245,7 +241,7 @@ export function EnvironmentList({
     const id = environment.environmentId;
     const { phase } = environment.connection;
     const target = environment.entry.target;
-    const marked = always.includes(id);
+    const always = environment.serverConfig?.environment.alwaysOn === true;
     const status =
       phase === "unsupported"
         ? "unsupported"
@@ -255,7 +251,7 @@ export function EnvironmentList({
             ? "online"
             : phase === "connecting"
               ? "connecting"
-              : marked
+              : always
                 ? "unreachable"
                 : "offline";
     const seen = Math.max(lastSeen[id] ?? 0, relaySeenAt ?? 0) || null;
@@ -267,7 +263,7 @@ export function EnvironmentList({
       local: target._tag === "PrimaryConnectionTarget" || isDesktopLocalConnectionTarget(target),
       status,
       statusText: savedBackendStatus(environment, messages).text,
-      always: marked,
+      always,
       pinned: environment.pinned,
       resources,
       memoryBytes: resources?.totalMemoryBytes ?? specs[id]?.ram ?? null,
@@ -279,16 +275,7 @@ export function EnvironmentList({
           : gt`Last seen ${{ time: formatRelativeTimeLabel(new Date(seen).toISOString(), now, messages) }}`,
     };
   });
-  return (
-    <EnvironmentTable
-      items={items}
-      controls={controls}
-      actions={actions}
-      onAlways={(id, checked) =>
-        setAlways((ids) => (checked ? [...ids, id] : ids.filter((other) => other !== id)))
-      }
-    />
-  );
+  return <EnvironmentTable items={items} controls={controls} actions={actions} />;
 }
 
 /** The table itself, from finished rows. */
@@ -296,12 +283,10 @@ function EnvironmentTable({
   items,
   controls,
   actions,
-  onAlways,
 }: {
   items: readonly Item[];
   controls: Controls;
   actions: Actions;
-  onAlways: (id: EnvironmentId, always: boolean) => void;
 }) {
   const gt = useGT();
   const [open, setOpen] = useState<EnvironmentId | null>(null);
@@ -325,7 +310,6 @@ function EnvironmentTable({
       )
     : items;
   const ordered = orderEnvironments(filtered, sort.key, sort.reverse);
-  const mark = (id: EnvironmentId) => (checked: boolean) => onAlways(id, checked);
 
   return (
     <div className="@container/table -mb-px min-w-0 overflow-clip rounded-xl">
@@ -391,7 +375,6 @@ function EnvironmentTable({
                   item={item}
                   open={open === item.id}
                   onToggle={() => setOpen(open === item.id ? null : item.id)}
-                  onAlways={mark(item.id)}
                   actions={actions}
                 />
               )),
@@ -405,7 +388,6 @@ function EnvironmentTable({
 
 type EntryProps = {
   item: Item;
-  onAlways: (always: boolean) => void;
   actions: Actions;
 };
 
@@ -413,7 +395,6 @@ function Entry({
   item,
   open,
   onToggle,
-  onAlways,
   actions,
 }: EntryProps & { open: boolean; onToggle: () => void }) {
   const { wallpaper, controls } = useEnvironmentWallpaper(item.id);
@@ -435,13 +416,7 @@ function Entry({
         }
       />
       {open ? (
-        <Detail
-          item={item}
-          wallpaper={wallpaper}
-          wallpaperControls={controls}
-          onAlways={onAlways}
-          actions={actions}
-        />
+        <Detail item={item} wallpaper={wallpaper} wallpaperControls={controls} actions={actions} />
       ) : null}
     </div>
   );
