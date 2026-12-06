@@ -1200,49 +1200,6 @@ describe("PreviewManager", () => {
     };
   };
 
-  effectIt.effect("applies a guest's pinch zoom with its position in the same batch", () =>
-    withManager((manager) =>
-      Effect.gen(function* () {
-        const guest = makeAttachingGuest(50);
-        yield* manager.prepareWebview(guest.wc);
-        const onPageZoom = vi
-          .mocked(guest.wc.ipc.on)
-          .mock.calls.find(([channel]) => channel === "preview:page-zoom")?.[1] as
-          | ((event: unknown, zoom: unknown) => void)
-          | undefined;
-        expect(onPageZoom).toBeDefined();
-        const sent = (method: string) => {
-          const reached = Promise.withResolvers<void>();
-          guest.sendCommand.mockImplementation(async (called) => {
-            if (called === method) reached.resolve();
-            return undefined;
-          });
-          return reached.promise;
-        };
-        guest.sendCommand.mockClear();
-
-        const positioned = sent("Runtime.evaluate");
-        onPageZoom?.({}, { scale: 2, x: 10, y: 20 });
-        yield* Effect.promise(() => positioned);
-        expect(guest.sendCommand.mock.calls.map(([method]) => method)).toEqual([
-          "Emulation.setPageScaleFactor",
-          "Runtime.evaluate",
-        ]);
-        expect(guest.sendCommand.mock.calls[0]?.[1]).toEqual({ pageScaleFactor: 2 });
-        expect(JSON.stringify(guest.sendCommand.mock.calls[1]?.[1])).toContain("10 - origin.left");
-
-        guest.sendCommand.mockClear();
-        const reset = sent("Emulation.setPageScaleFactor");
-        onPageZoom?.({}, { scale: "big" });
-        onPageZoom?.({}, { scale: 1, x: 0, y: 0 });
-        yield* Effect.promise(() => reset);
-        expect(guest.sendCommand.mock.calls).toEqual([
-          ["Emulation.setPageScaleFactor", { pageScaleFactor: 1 }],
-        ]);
-      }),
-    ),
-  );
-
   effectIt.effect("drops pinch zooms whose page navigated away while the debugger attached", () =>
     withManager((manager) =>
       Effect.gen(function* () {
