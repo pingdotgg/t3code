@@ -384,6 +384,7 @@ function ModelChip(props: { readonly threadRef: ScopedThreadRef; readonly compac
 
 type ComposerMount = {
   readonly loadDraft: (text: string, caret?: number) => void;
+  readonly syncDraft: (text: string) => void;
   readonly insertCitation: (citation: AssistantCitation) => void;
 };
 
@@ -1116,6 +1117,9 @@ export function Composer(props: {
       if (view === null) return;
       const mount: ComposerMount = {
         loadDraft: (text, caret) => latestReplaceDraft.current(text, caret),
+        syncDraft: (text) => {
+          if (draftRef.current !== text) latestReplaceDraft.current(text);
+        },
         insertCitation: (citation) => latestInsertCitation.current(citation),
       };
       const stack = mountedComposers.get(composerKey);
@@ -1125,8 +1129,11 @@ export function Composer(props: {
         const current = mountedComposers.get(composerKey);
         if (!current) return;
         const index = current.lastIndexOf(mount);
-        if (index !== -1) current.splice(index, 1);
+        if (index === -1) return;
+        const wasTop = index === current.length - 1;
+        current.splice(index, 1);
         if (current.length === 0) mountedComposers.delete(composerKey);
+        else if (wasTop) current.at(-1)?.syncDraft(readComposerDraft(composerKey).text);
       };
     },
     [composerKey],
