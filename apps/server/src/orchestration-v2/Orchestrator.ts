@@ -13034,9 +13034,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         target.workspacePreparation?.type === "worktree";
       const stopAlreadyReached =
         target !== undefined && (yield* stopReachedRun(command, command.threadId, target.id));
+      // A /goal that only shows the goal, or clears or pauses one that isn't active, leaves the turn running.
+      const goalAllowsStop =
+        goalCommand === null ||
+        goalCommandStopsActiveRun(
+          goalCommand,
+          projection.providerThreads.find((candidate) => candidate.id === target?.providerThreadId)
+            ?.goal?.status ?? null,
+        );
       const stops =
         target !== undefined &&
         isLiveRun(target) &&
+        goalAllowsStop &&
         targetCanInterrupt &&
         !targetIsMaintenance &&
         !targetPreparingWorktree &&
