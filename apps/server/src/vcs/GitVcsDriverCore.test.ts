@@ -5931,7 +5931,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         }),
     );
 
-    it.effect("repacks the packs that background upstream fetches pile up", (ctx) =>
+    it.effect("returns refreshed upstream status while repacking fetched objects", (ctx) =>
       Effect.gen(function* () {
         if (!gitAtLeast(41))
           return ctx.skip("Needs Git 2.41 or later for a safe geometric repack.");
@@ -5950,10 +5950,41 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         const packCount = git(cwd, ["count-objects", "-v"]).pipe(
           Effect.map((stdout) => Number(stdout.match(/^packs: (\d+)$/m)?.[1])),
         );
-        const driver = yield* GitVcsDriver.GitVcsDriver;
+        const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const repackStarted = yield* Deferred.make<void>();
+        const releaseRepack = yield* Deferred.make<void>();
+        const repackExits = yield* Queue.unbounded<number>();
+        const spawner = ChildProcessSpawner.make((command) =>
+          Effect.gen(function* () {
+            if (
+              !ChildProcess.isStandardCommand(command) ||
+              !command.args.includes("--geometric=2")
+            ) {
+              return yield* delegate.spawn(command);
+            }
+            yield* Deferred.succeed(repackStarted, undefined);
+            yield* Deferred.await(releaseRepack);
+            const handle = yield* delegate.spawn(command);
+            return ChildProcessSpawner.makeHandle({
+              ...handle,
+              exitCode: handle.exitCode.pipe(Effect.tap((code) => Queue.offer(repackExits, code))),
+            });
+          }),
+        );
+        const driver = yield* makeGitVcsDriverCore().pipe(
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        );
 
         yield* pileUpPacks;
-        yield* driver.statusDetailsRemote(cwd);
+        yield* git(cwd, ["push", "origin", "HEAD"]);
+        yield* git(cwd, ["reset", "--hard", "HEAD~1"]);
+        yield* git(cwd, ["update-ref", `refs/remotes/origin/${initialBranch}`, "HEAD"]);
+
+        const status = yield* driver.statusDetailsRemote(cwd).pipe(Effect.forkChild);
+        yield* Deferred.await(repackStarted);
+        assert.equal((yield* Fiber.join(status)).behindCount, 1);
+        yield* Deferred.succeed(releaseRepack, undefined);
+        assert.equal(yield* Queue.take(repackExits), 0);
         assert.isAtMost(yield* packCount, 2);
 
         // A repack that cannot get under the limit must not run again on every poll.
@@ -5963,6 +5994,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         assert.isAtLeast(yield* packCount, 51);
         yield* TestClock.adjust("1 hour");
         yield* driver.statusDetailsRemote(cwd);
+        assert.equal(yield* Queue.take(repackExits), 0);
         assert.isAtMost(yield* packCount, 2);
         yield* git(cwd, ["fsck", "--strict"]);
       }),
