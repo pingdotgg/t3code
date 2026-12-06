@@ -12,7 +12,7 @@ const PREVIEW_BUDGET_CHARS = 8_000;
 const NOTE_MAX_CHARS = 500;
 
 const SUMMARY_LINE =
-  /^(?:Found \d+ (?:match(?:es)?|files?)(?: \((?:showing first \d+|more matches available)\))?|No (?:files|matches) found)(?: for pattern ".*" (?:in (?:path ".*"|the workspace directory)|across \d+ workspace directories)(?: \(filter: ".*"\))?(?: \(results limited to \d+ matches for performance\))?[:.])?$/i;
+  /^(?:Found \d+ (?:match(?:es)?|files?)(?: \((?:showing first \d+|more matches available)\))?|No (?:files|matches) found)(?: for pattern ".*" (?:in (?:path "[^"]*"|the workspace directory)|across \d+ workspace directories)(?: \(filter: "[^"]*"\))?(?: \(results limited to \d+ matches for performance\))?[:.])?$/i;
 const NOTE_LINE = /^\(.*\)$/;
 const FILE_HEADING = /^File: (.+)$/;
 // OpenCode and Gemini put a space after the colon; ripgrep's `--heading` lines start right after it.
@@ -48,10 +48,13 @@ export function parseGrepOutput(
     }
     if (trimmed === "--" || trimmed === "---") continue;
     const nextLine = lines[index + 1] ?? "";
-    if (
-      SUMMARY_LINE.test(trimmed) &&
-      !(ripgrepFormat !== "inline" && RIPGREP_NUMBERED_LINE.test(nextLine))
-    ) {
+    const isNextRipgrepLine =
+      RIPGREP_NUMBERED_LINE.test(nextLine) &&
+      !(
+        COLON_HEADING.test(nextLine.trimEnd()) &&
+        OPENCODE_NUMBERED_LINE.test(lines[index + 2] ?? "")
+      );
+    if (SUMMARY_LINE.test(trimmed) && !(ripgrepFormat !== "inline" && isNextRipgrepLine)) {
       if (PATH_LINE_TEXT.test(line)) {
         if (ripgrepFormat === "inline") return undefined;
         sawInlineSummary = true;
@@ -76,7 +79,7 @@ export function parseGrepOutput(
     const colonHeading = COLON_HEADING.exec(line.trimEnd());
     const inline =
       colonHeading && OPENCODE_NUMBERED_LINE.test(nextLine) ? null : PATH_LINE_TEXT.exec(line);
-    if (ripgrepFormat !== "inline" && RIPGREP_NUMBERED_LINE.test(nextLine)) {
+    if (ripgrepFormat !== "inline" && isNextRipgrepLine) {
       // Two inline rows can also look like a bare heading and its numbered match.
       if (
         ripgrepFormat === undefined &&

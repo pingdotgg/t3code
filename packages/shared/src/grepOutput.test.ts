@@ -33,6 +33,9 @@ describe("parseGrepOutput", () => {
     expect(
       parseGrepOutput("Found 1 matches\n/tmp/a:12:b.txt:\n  Line 2: needle second\n", "/tmp"),
     ).toEqual([{ fileName: "/tmp/a:12:b.txt", line: 2, preview: "needle second" }]);
+    expect(parseGrepOutput(`${summary}\n123:file.ts:\n  Line 2: needle\n`, "/tmp")).toEqual([
+      { fileName: "123:file.ts", line: 2, preview: "needle" },
+    ]);
   });
 
   it("reads ripgrep's inline and heading forms", () => {
@@ -98,6 +101,7 @@ describe("parseGrepOutput", () => {
 
   it.each([
     'Found 2 matches for pattern "foo:12:bar" in path "src":',
+    'Found 2 matches for pattern "const x = "foo:12:bar"" in path "src":',
     'Found 2 matches for pattern "foo:12:bar" in path "." (filter: "*.ts"):',
     'Found 2 matches for pattern "foo:12:bar" in the workspace directory:',
     'Found 2 matches for pattern "foo:12:bar" across 2 workspace directories (results limited to 2 matches for performance):',
