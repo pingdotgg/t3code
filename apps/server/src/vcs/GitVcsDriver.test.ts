@@ -344,6 +344,75 @@ it.effect.each(["interrupt", "timeout", "success"] as const)(
     }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
 
+it.effect.each(["committed", "unborn"] as const)(
+  "a checkpoint that would add more new data than the limit is skipped on a %s HEAD",
+  (head) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const driver = yield* GitVcsDriver.makeVcsDriverShape().pipe(
+        Effect.provideService(GitVcsDriver.CheckpointCaptureMaxBytes, 512 * 1024),
+      );
+      const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3-checkpoint-limit-" });
+      const git = (args: ReadonlyArray<string>) =>
+        driver.execute({ operation: "checkpoint-test", cwd, args });
+      yield* git(["init"]);
+      yield* git(["config", "user.name", "Test"]);
+      yield* git(["config", "user.email", "test@test.com"]);
+      const cache = path.join(cwd, ".next-cache", "0.pack.gz");
+      yield* fs.makeDirectory(path.dirname(cache));
+      // Incompressible, like the build caches that change on every build.
+      const crypto = yield* SecureRandom.SecureRandom;
+      const rebuild = Effect.flatMap(crypto.randomBytes(1024 * 1024), (bytes) =>
+        fs.writeFile(cache, bytes),
+      );
+      yield* fs.writeFileString(path.join(cwd, "file.txt"), "initial\n");
+      if (head === "committed") {
+        yield* git(["add", "file.txt"]);
+        yield* git(["commit", "-m", "initial"]);
+      }
+      const stored = Effect.map(git(["count-objects", "-v"]), ({ stdout }) => stdout);
+      const refs = Effect.map(git(["for-each-ref", "refs/t3/"]), ({ stdout }) => stdout);
+      const before = yield* stored;
+
+      // Each thread has its own ref prefix, so a new one must not get a first capture for free.
+      for (const scope of ["a", "b"]) {
+        yield* rebuild;
+        const error = yield* driver.checkpoints
+          .captureCheckpoint({
+            cwd,
+            checkpointRef: CheckpointRef.make(`refs/t3/checkpoints/${scope}/ordinal/0`),
+          })
+          .pipe(Effect.flip);
+        assert.strictEqual(error._tag, "VcsCheckpointSizeLimitError");
+        assert.include(error.message, ".gitignore");
+      }
+      assert.strictEqual(yield* refs, "");
+      assert.strictEqual(yield* stored, before);
+      assert.deepStrictEqual(
+        (yield* fs.readDirectory(path.join(cwd, ".git", "objects"))).filter((entry) =>
+          entry.startsWith("tmp_"),
+        ),
+        [],
+      );
+
+      // A rewind's safety copy is taken whatever its size.
+      const unbounded = CheckpointRef.make("refs/t3/checkpoints/a/pre-rewind");
+      yield* driver.checkpoints.captureCheckpoint({
+        cwd,
+        checkpointRef: unbounded,
+        unbounded: true,
+      });
+      // The repository now holds the file, so capturing it unchanged adds nothing.
+      const unchanged = CheckpointRef.make("refs/t3/checkpoints/a/ordinal/1");
+      yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef: unchanged });
+      assert.strictEqual(
+        (yield* git(["rev-parse", `${unchanged}^{tree}`])).stdout,
+        (yield* git(["rev-parse", `${unbounded}^{tree}`])).stdout,
+      );
+    }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
+);
+
 const checkpointLfsStorageCases = [undefined, "lfs objects\u00a0"];
 
 it.effect.each(checkpointLfsStorageCases)(

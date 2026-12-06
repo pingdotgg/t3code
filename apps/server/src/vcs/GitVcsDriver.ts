@@ -15,6 +15,7 @@ import { ChildProcessSpawner } from "effect/process";
 
 import {
   GitCommandError,
+  VcsCheckpointSizeLimitError,
   VcsCheckpointStorageError,
   VcsProcessExitError,
   VcsRepositoryDetectionError,
@@ -417,6 +418,16 @@ export const BackgroundGitWork = Context.Reference<boolean>("t3/vcs/BackgroundGi
   defaultValue: () => false,
 });
 
+/**
+ * The most new Git object data one checkpoint may add. Everything a checkpoint ref reaches stays
+ * in the repository until the ref is pruned, so a large unignored file that changes every turn,
+ * such as a build cache, would otherwise be stored again each time.
+ */
+export const CheckpointCaptureMaxBytes = Context.Reference<number>(
+  "t3/vcs/CheckpointCaptureMaxBytes",
+  { defaultValue: () => 256 * 1024 * 1024 },
+);
+
 export class GitVcsDriver extends Context.Service<
   GitVcsDriver,
   {
@@ -763,6 +774,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
   const vcsProcess = yield* VcsProcess.VcsProcess;
   const random = yield* SecureRandom.SecureRandom;
   const hostPlatform = yield* HostProcess.Platform;
+  const captureMaxBytes = yield* CheckpointCaptureMaxBytes;
   // Returns stdout, or null when there is no work tree. A non-repository exits 128 like a broken
   // one, so only Git's message (pinned to the C locale) or a missing cwd tells them apart.
   const probeWorkTree = Effect.fn("GitVcsDriver.probeWorkTree")(function* (
@@ -1873,6 +1885,39 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
             detail: "git write-tree returned an empty tree oid.",
           });
         }
+        // Every file is hashed by now, and nothing is in the shared store yet. Content the
+        // repository already holds was not written again, so it does not count.
+        if (input.unbounded !== true) {
+          const newBytes = yield* fileSystem
+            .readDirectory(privateObjects, { recursive: true })
+            .pipe(
+              Effect.flatMap((entries) =>
+                Effect.forEach(
+                  entries.filter((entry) => /^(?:pack|[0-9a-f]{2})[\\/]/.test(entry)),
+                  (entry) => fileSystem.stat(path.join(privateObjects, entry)),
+                  { concurrency: 16 },
+                ),
+              ),
+              Effect.map((stats) => stats.reduce((total, stat) => total + Number(stat.size), 0)),
+              Effect.mapError(
+                (cause) =>
+                  new VcsCheckpointStorageError({
+                    operation,
+                    cwd: input.cwd,
+                    stage: "publish",
+                    cause,
+                  }),
+              ),
+            );
+          if (newBytes > captureMaxBytes) {
+            return yield* new VcsCheckpointSizeLimitError({
+              operation,
+              cwd: input.cwd,
+              newBytes,
+              maxBytes: captureMaxBytes,
+            });
+          }
+        }
         // Git converts a file whose stat is unchanged by the rules it was first hashed under.
         if (
           previousTree !== undefined &&
@@ -2204,7 +2249,11 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
             submodules,
             (cwd) =>
               checkpoints
-                .captureCheckpoint({ cwd, checkpointRef: input.checkpointRef })
+                .captureCheckpoint({
+                  cwd,
+                  checkpointRef: input.checkpointRef,
+                  ...(input.unbounded === true ? { unbounded: true } : {}),
+                })
                 .pipe(
                   Effect.catch((cause) =>
                     Effect.logWarning("submodule checkpoint capture failed", { cwd, cause }).pipe(

@@ -100,6 +100,8 @@ On web and desktop, select **Edit from here** under a sent message to rewind the
 
 Rewinding removes later messages from the active thread and provider history (requires provider rewind support), but cannot undo external actions or separate provider memory.
 
+Checkpoints are kept for a thread's latest 50 turns. A thread that has been archived or settled for two weeks and is not pinned loses its checkpoints, and with them the file changes of its turns and **Revert files too**. A turn is not checkpointed when it would add more than 256 MiB of new files to the Git repository; add large generated files, such as build caches, to `.gitignore`.
+
 ## Prompt stash
 
 On web and desktop, press `Cmd+S` (macOS) or `Ctrl+S` (Windows/Linux) to stash the current draft and its attachments (wait for uploads to finish first). Press the same shortcut in an empty composer to restore the stash (or open the stash menu if you have multiple).

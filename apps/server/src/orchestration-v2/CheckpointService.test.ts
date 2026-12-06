@@ -431,6 +431,49 @@ it.effect(
 );
 
 // A project can hold dozens of repositories with work in progress that a turn never touches.
+it.effect("a rewind's safety snapshot is exempt from the checkpoint size limit", () =>
+  Effect.gen(function* () {
+    const scope = {
+      id: CheckpointScopeId.make("checkpoint-scope:rewind"),
+      cwd: "/repo/rewind",
+    };
+    const captures = yield* Ref.make<ReadonlyArray<CheckpointStore.CaptureCheckpointInput>>([]);
+    const layerTest = CheckpointService.layer.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          layerNoTrackedFolders,
+          Layer.mock(CheckpointStore.CheckpointStore)({
+            hasCheckpointRef: ({ checkpointRef }) =>
+              Effect.succeed(!checkpointRef.endsWith("/pre-rewind")),
+            captureCheckpoint: (input) =>
+              Ref.update(captures, (current) => [...current, input]).pipe(Effect.as(null)),
+            restoreCheckpoint: () => Effect.succeed(true),
+            deleteCheckpointRefs: () => Effect.void,
+          }),
+        ),
+      ),
+      Layer.provideMerge(NodeCrypto.layer),
+    );
+
+    yield* Effect.gen(function* () {
+      const checkpoints = yield* CheckpointService.CheckpointServiceV2;
+      const ref = yield* CheckpointService.checkpointRefForScopeOrdinal({
+        scopeId: scope.id,
+        ordinalWithinScope: 1,
+      });
+      yield* checkpoints.restore({
+        targets: [{ scope, checkpoint: { ordinalWithinScope: 1, ref, status: "ready" } }],
+        scopes: [scope],
+      });
+      assert.deepEqual(
+        (yield* Ref.get(captures)).map((capture) => capture.unbounded),
+        [true],
+      );
+    }).pipe(Effect.provide(layerTest));
+  }),
+);
+
 it.effect("copies the baseline of a repository whose uncommitted work a turn left alone", () =>
   Effect.gen(function* () {
     const repository: OrchestrationV2CheckpointScope = {

@@ -20,6 +20,8 @@ export interface VcsCaptureCheckpointInput {
   readonly previousCheckpointRef?: CheckpointRef;
   /** Folders below `cwd` (relative, `/`-separated) that other checkpoints own, such as nested clones. */
   readonly excludePaths?: ReadonlyArray<string>;
+  /** Captures whatever the size: a rewind's safety copy, without which the rewind cannot run. */
+  readonly unbounded?: true;
 }
 
 /**

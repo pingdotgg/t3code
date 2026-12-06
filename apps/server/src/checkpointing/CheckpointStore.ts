@@ -14,6 +14,8 @@ export interface CaptureCheckpointInput {
   readonly previousCheckpointRef?: CheckpointRef;
   /** Folders below `cwd` (relative, `/`-separated) that have their own checkpoints. */
   readonly excludePaths?: ReadonlyArray<string>;
+  /** Captures whatever the size: a rewind's safety copy, without which the rewind cannot run. */
+  readonly unbounded?: true;
 }
 
 export type CheckpointRange = VcsCheckpointRange;

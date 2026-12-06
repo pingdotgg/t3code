@@ -930,6 +930,7 @@ export const layer: Layer.Layer<
                   yield* checkpointStore.captureCheckpoint({
                     ...folder,
                     checkpointRef: preRewindRef,
+                    unbounded: true,
                   });
                 }
                 snapshots.push({ ...folder, checkpointRef: preRewindRef });

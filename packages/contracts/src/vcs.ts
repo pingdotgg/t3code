@@ -274,8 +274,24 @@ export class VcsCheckpointStorageError extends Schema.TaggedError<VcsCheckpointS
   }
 }
 
+export class VcsCheckpointSizeLimitError extends Schema.TaggedError<VcsCheckpointSizeLimitError>()(
+  "VcsCheckpointSizeLimitError",
+  {
+    operation: Schema.String,
+    cwd: Schema.String,
+    newBytes: Schema.Number,
+    maxBytes: Schema.Number,
+  },
+) {
+  override get message(): string {
+    const mib = (bytes: number) => Math.ceil(bytes / (1024 * 1024));
+    return `Skipped the checkpoint of ${this.cwd}: it would add ${mib(this.newBytes)} MiB of new files to the Git repository, over the ${mib(this.maxBytes)} MiB limit. Add large generated files, such as build caches, to .gitignore or .git/info/exclude.`;
+  }
+}
+
 export const VcsError = Schema.Union([
   VcsCheckpointStorageError,
+  VcsCheckpointSizeLimitError,
   VcsProcessSpawnError,
   VcsProcessExitError,
   VcsProcessTimeoutError,

@@ -109,6 +109,11 @@ class WorktreeDirectoryReadError extends Schema.TaggedError<WorktreeDirectoryRea
 }
 
 const DAY_MS = 86_400_000;
+// Every checkpoint ref keeps a snapshot of its folder in the repository, untracked files included,
+// so they are bounded: a thread keeps its latest turns, and one set aside loses them after a while.
+// The oldest kept ref is the turn before the oldest kept turn, which that turn's diff starts from.
+const CHECKPOINT_RETAINED_TURNS = 50;
+const CHECKPOINT_RETENTION_DAYS = 14;
 // Give settle scripts time to open terminals that protect the worktree.
 const SETTLE_SCRIPT_GRACE_MS = 60_000;
 // Worktree creation can precede its thread row, including review-guide checkouts.
@@ -2131,8 +2136,13 @@ const make = Effect.gen(function* () {
   });
 
   const reportRef = yield* SubscriptionRef.make<StorageCleanupReport | null>(null);
-  const cleanCheckpointRefs = Effect.fn("StorageCleanup.cleanCheckpointRefs")(function* () {
-    // Forks display their source history even after its thread is deleted. Keep
+  const cleanCheckpointRefs = Effect.fn("StorageCleanup.cleanCheckpointRefs")(function* (
+    now: number,
+  ) {
+    const expiredBefore = DateTime.formatIso(
+      DateTime.makeUnsafe(now - CHECKPOINT_RETENTION_DAYS * DAY_MS),
+    );
+    // Forks display their source history even after its thread is deleted or has expired. Keep
     // that ancestry, including deleted intermediate forks and archived children.
     const rows = yield* sql<{
       threadId: string;
@@ -2140,34 +2150,57 @@ const make = Effect.gen(function* () {
       workspaceRoot: string | null;
       scopeId: string | null;
       cwd: string | null;
+      retained: number;
+      latestOrdinal: number | null;
     }>`
       WITH RECURSIVE retained_checkpoint_threads(thread_id) AS (
-        SELECT thread_id FROM orchestration_v2_projection_threads WHERE deleted_at IS NULL
+        SELECT thread_id FROM orchestration_v2_projection_threads
+        WHERE deleted_at IS NULL
+          AND NOT (
+            (archived_at IS NOT NULL OR json_extract(payload_json, '$.settledAt') IS NOT NULL)
+            AND json_extract(payload_json, '$.pinnedAt') IS NULL
+            AND updated_at < ${expiredBefore}
+          )
         UNION
         SELECT json_extract(t.payload_json, '$.forkedFrom.threadId')
         FROM orchestration_v2_projection_threads t
         JOIN retained_checkpoint_threads retained ON retained.thread_id = t.thread_id
         WHERE json_extract(t.payload_json, '$.forkedFrom.type') = 'run'
+      ),
+      candidates AS (
+        SELECT t.thread_id, t.project_id, t.payload_json,
+          EXISTS (
+            SELECT 1 FROM retained_checkpoint_threads WHERE thread_id = t.thread_id
+          ) AS retained,
+          (
+            SELECT MAX(c.ordinal_within_scope) FROM orchestration_v2_projection_checkpoints c
+            WHERE c.thread_id = t.thread_id
+          ) AS latest_ordinal
+        FROM orchestration_v2_projection_threads t
+        WHERE NOT EXISTS (
+          SELECT 1 FROM orchestration_v2_effect_outbox e
+          WHERE e.thread_id = t.thread_id AND e.status IN ('pending', 'running')
+        )
       )
       SELECT t.thread_id AS "threadId",
         json_extract(t.payload_json, '$.worktreePath') AS "worktreePath",
         p.workspace_root AS "workspaceRoot", s.scope_id AS "scopeId",
-        json_extract(s.payload_json, '$.cwd') AS cwd
-      FROM orchestration_v2_projection_threads t
+        json_extract(s.payload_json, '$.cwd') AS cwd,
+        t.retained AS retained, t.latest_ordinal AS "latestOrdinal"
+      FROM candidates t
       LEFT JOIN projection_projects p ON p.project_id = t.project_id
       LEFT JOIN orchestration_v2_projection_checkpoint_scopes s ON s.thread_id = t.thread_id
-      WHERE t.deleted_at IS NOT NULL
-        AND NOT EXISTS (SELECT 1 FROM retained_checkpoint_threads WHERE thread_id = t.thread_id)
-        AND NOT EXISTS (
-          SELECT 1 FROM orchestration_v2_effect_outbox e
-          WHERE e.thread_id = t.thread_id AND e.status IN ('pending', 'running')
-        )
+      WHERE NOT t.retained OR t.latest_ordinal > ${CHECKPOINT_RETAINED_TURNS}
     `.pipe(NodeSqliteClient.readOnly);
-    const targets = new Map<string, Set<string>>();
+    // Per folder and ref prefix, the first ordinal that stays. Infinity drops the whole scope.
+    const targets = new Map<string, Map<string, number>>();
     for (const row of rows) {
-      // Derive ownership from tombstones, never from absence in this database:
+      const keepFrom =
+        row.retained === 0 ? Infinity : (row.latestOrdinal ?? 0) - CHECKPOINT_RETAINED_TURNS;
+      // Derive ownership from this database's threads, never from absence in it:
       // another T3 home can own refs in the same Git repository.
-      const prefixes = [`refs/t3/checkpoints/${Base64Url.encode(row.threadId)}/turn/`];
+      const prefixes =
+        row.retained === 0 ? [`refs/t3/checkpoints/${Base64Url.encode(row.threadId)}/turn/`] : [];
       if (row.scopeId !== null) {
         prefixes.push(
           (yield* checkpointRefForScopeOrdinal({
@@ -2180,12 +2213,12 @@ const make = Effect.gen(function* () {
       for (const cwd of [row.cwd, row.worktreePath, row.workspaceRoot]) {
         if (cwd === null || isWslSharePath(cwd)) continue;
         const key = path.resolve(cwd);
-        const owned = targets.get(key) ?? new Set<string>();
-        for (const prefix of prefixes) owned.add(prefix);
+        const owned = targets.get(key) ?? new Map<string, number>();
+        for (const prefix of prefixes) owned.set(prefix, keepFrom);
         targets.set(key, owned);
       }
     }
-    const repositories = new Map<string, { cwd: string; prefixes: Set<string> }>();
+    const repositories = new Map<string, { cwd: string; prefixes: Map<string, number> }>();
     for (const [cwd, prefixes] of targets) {
       yield* Effect.gen(function* () {
         if (!(yield* fs.exists(cwd))) return;
@@ -2197,8 +2230,11 @@ const make = Effect.gen(function* () {
         });
         if (result.exitCode !== 0) return;
         const commonDir = yield* fs.realPath(result.stdout.trim());
-        const repository = repositories.get(commonDir) ?? { cwd, prefixes: new Set<string>() };
-        for (const prefix of prefixes) repository.prefixes.add(prefix);
+        const repository = repositories.get(commonDir) ?? {
+          cwd,
+          prefixes: new Map<string, number>(),
+        };
+        for (const [prefix, keepFrom] of prefixes) repository.prefixes.set(prefix, keepFrom);
         repositories.set(commonDir, repository);
       }).pipe(
         Effect.catch((cause) =>
@@ -2208,13 +2244,18 @@ const make = Effect.gen(function* () {
     }
     for (const [commonDir, { cwd, prefixes }] of repositories) {
       yield* Effect.gen(function* () {
-        yield* CheckpointCaptureIndex.removeForScopes(fs, path, commonDir, prefixes);
-        // Small sets of deleted scopes need not enumerate active threads' refs.
+        yield* CheckpointCaptureIndex.removeForScopes(
+          fs,
+          path,
+          commonDir,
+          [...prefixes].flatMap(([prefix, keepFrom]) => (keepFrom === Infinity ? [prefix] : [])),
+        );
+        // Small sets of scopes need not enumerate every other thread's refs.
         // For large sets, retain the single broad query rather than spawning
         // multiple Git processes or building an unbounded command line.
         const patterns =
           prefixes.size <= 64
-            ? [...prefixes].map((prefix) => prefix.slice(0, -1))
+            ? [...prefixes.keys()].map((prefix) => prefix.slice(0, -1))
             : ["refs/t3/checkpoints/", "refs/t3/orchestration-v2/checkpoints/"];
         const result = yield* git.execute({
           operation: "StorageCleanup.listCheckpointRefs",
@@ -2224,10 +2265,11 @@ const make = Effect.gen(function* () {
         });
         const refs = result.stdout.split("\n").filter((ref) => {
           const ordinalStart = ref.lastIndexOf("/") + 1;
-          return (
-            prefixes.has(ref.slice(0, ordinalStart)) &&
-            /^(0|[1-9]\d*)$/.test(ref.slice(ordinalStart))
-          );
+          const keepFrom = prefixes.get(ref.slice(0, ordinalStart));
+          const ordinal = ref.slice(ordinalStart);
+          if (keepFrom === undefined || !/^(0|[1-9]\d*)$/.test(ordinal)) return false;
+          // Ordinal 0 is what a thread's whole diff starts from.
+          return keepFrom === Infinity || (ordinal !== "0" && Number(ordinal) < keepFrom);
         });
         if (refs.length === 0) return;
         yield* git.execute({
@@ -2257,7 +2299,7 @@ const make = Effect.gen(function* () {
     const serverSettings = yield* settingsService.getSettings;
     const settings = serverSettings.storageCleanup;
     const entries: StorageCleanupReportEntry[] = [];
-    yield* cleanCheckpointRefs().pipe(
+    yield* cleanCheckpointRefs(now).pipe(
       Effect.catch((cause) => Effect.logWarning("checkpoint ref cleanup failed", { cause })),
     );
     yield* retryLeftovers(entries).pipe(
