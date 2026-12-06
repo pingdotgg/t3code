@@ -1,6 +1,6 @@
 import { assert, describe, it } from "vite-plus/test";
 
-import { T3_PIERRE_ICONS } from "./pierre-icons";
+import { basenameOfPath, T3_PIERRE_ICONS } from "./pierre-icons";
 
 describe("Pierre file icons", () => {
   it("ships every custom icon referenced by the extended resolver", () => {
@@ -13,5 +13,12 @@ describe("Pierre file icons", () => {
     for (const iconName of customIconNames) {
       assert.include(T3_PIERRE_ICONS.spriteSheet, `id="${iconName}"`);
     }
+  });
+});
+
+describe("basenameOfPath", () => {
+  it("returns the last segment of an absolute Windows path", () => {
+    assert.equal(basenameOfPath("D:\\projects\\b"), "b");
+    assert.equal(basenameOfPath("C:\\Users\\me\\notes.txt"), "notes.txt");
   });
 });
