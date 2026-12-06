@@ -244,8 +244,7 @@ export function projectEnvironmentConnectionSummary(
   };
 }
 
-/** See `EnvironmentConnectionSummary.isExpectedOffline`. */
-export function isExpectedOffline(environment: EnvironmentPresentation): boolean {
+function isExpectedOffline(environment: EnvironmentPresentation): boolean {
   return (
     environment.serverConfig?.environment.alwaysOn === false &&
     (environment.connection.phase === "connecting" ||

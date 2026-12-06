@@ -72,24 +72,41 @@ function overallConnectionState(
   return "available";
 }
 
-function projectWorkspaceConnectionState(input: {
-  readonly isReady: boolean;
-  readonly networkStatus: NetworkStatus;
-  readonly environments: ReadonlyArray<WorkspaceEnvironment>;
-}): WorkspaceConnectionState {
-  const activeEnvironments = input.environments.filter((environment) => environment.isEnabled);
-  // A machine that is often offline is left out only while another machine is connected or
-  // can connect. Next to blocked machines alone it is still the user's workspace.
-  const hasAlternative = activeEnvironments.some(
+/**
+ * The enabled machines a workspace does not wait for or report: those that are often offline
+ * and do not answer, while another machine is connected or can connect. Next to blocked
+ * machines alone, such a machine is still the user's workspace.
+ */
+function leftOutEnvironmentIds(
+  environments: ReadonlyArray<WorkspaceEnvironment>,
+): ReadonlySet<EnvironmentId> {
+  const active = environments.filter((environment) => environment.isEnabled);
+  const hasAlternative = active.some(
     (environment) =>
       !environment.isExpectedOffline &&
       (environment.connectionState === "connected" ||
         environment.connectionState === "connecting" ||
         environment.connectionState === "reconnecting"),
   );
-  const reportedEnvironments = hasAlternative
-    ? activeEnvironments.filter((environment) => !environment.isExpectedOffline)
-    : activeEnvironments;
+  return new Set(
+    hasAlternative
+      ? active
+          .filter((environment) => environment.isExpectedOffline)
+          .map((environment) => environment.environmentId)
+      : [],
+  );
+}
+
+function projectWorkspaceConnectionState(input: {
+  readonly isReady: boolean;
+  readonly networkStatus: NetworkStatus;
+  readonly environments: ReadonlyArray<WorkspaceEnvironment>;
+}): WorkspaceConnectionState {
+  const activeEnvironments = input.environments.filter((environment) => environment.isEnabled);
+  const leftOut = leftOutEnvironmentIds(input.environments);
+  const reportedEnvironments = activeEnvironments.filter(
+    (environment) => !leftOut.has(environment.environmentId),
+  );
   const failedEnvironment = reportedEnvironments.find(
     (environment) => environment.connectionError !== null,
   );
@@ -163,7 +180,10 @@ export function createWorkspaceConnectionAtoms(input: {
       environments: get(environmentsAtom),
     }),
   ).pipe(Atom.withLabel("workspace-connection-state"));
-  return { environmentsAtom, stateAtom, isReadyAtom };
+  const leftOutEnvironmentIdsAtom = Atom.make((get) =>
+    leftOutEnvironmentIds(get(environmentsAtom)),
+  );
+  return { environmentsAtom, stateAtom, isReadyAtom, leftOutEnvironmentIdsAtom };
 }
 
 export interface WorkspaceConnectionStatusPresentation {

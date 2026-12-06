@@ -31,17 +31,18 @@ export function recordUptime(history: UptimeHistory | null, nowMillis: number): 
   if (history !== null && history.slots.at(-1) === slot) return history;
   const oldest = slot - SLOTS_PER_DAY * HISTORY_DAYS;
   // A slot after this one comes from a clock that moved back.
-  const kept = (history?.slots ?? []).filter((recorded) => recorded > oldest && recorded < slot);
+  const kept = (history?.slots ?? []).filter((recorded) => recorded >= oldest && recorded < slot);
   return { since: Math.min(history?.since ?? slot, slot), slots: [...kept, slot] };
 }
 
 /**
  * True when the machine answered for 22 hours in two of the last three days, false when it
  * missed that in two of them, undefined until two full days are measured. Two of three lets
- * one day of maintenance pass without a change.
+ * one day of maintenance pass without a change. The current slot does not count: its check
+ * may not have run yet, and the answer must not change when it does.
  */
 export function classifyAlwaysOn(history: UptimeHistory, nowMillis: number): boolean | undefined {
-  const end = slotOf(nowMillis) + 1;
+  const end = slotOf(nowMillis);
   let on = 0;
   let off = 0;
   for (let day = 0; day < HISTORY_DAYS; day++) {
