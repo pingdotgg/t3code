@@ -1,11 +1,12 @@
 import "~/index.css";
 
 import { expect, it, vi } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 import { render } from "../../test/render";
 import { RightPanelSheet } from "../components/RightPanelSheet";
 import { BrowserSurfaceSlot } from "./BrowserSurfaceSlot";
+import { focusBrowserSurfaceNeighbor, takeBrowserSurfaceExitTarget } from "./browserSurfaceFocus";
 import { browserSurfaceElementId, useBrowserSurfaceStore } from "./browserSurfaceStore";
 
 it("presents a webview in the right panel sheet above the sheet, and its overlays above the webview", async () => {
@@ -39,4 +40,63 @@ it("presents a webview in the right panel sheet above the sheet, and its overlay
   await find.click();
   expect(onFind).toHaveBeenCalledOnce();
   expect(onClose).not.toHaveBeenCalled();
+});
+
+function HostedPage(props: { readonly tabId: string; readonly onFocus?: () => void }) {
+  return (
+    <div data-electron-browser-host>
+      <div id={browserSurfaceElementId(props.tabId)}>
+        <webview tabIndex={-1} onFocus={props.onFocus} />
+        <button type="button">Page toolbar</button>
+      </div>
+    </div>
+  );
+}
+
+it("puts the page in the Tab order where the slot is, not where its layer is", async () => {
+  await using _screen = await render(
+    <>
+      <button type="button">Preview menu</button>
+      <BrowserSurfaceSlot tabId="tab-order" visible className="h-40 w-40" />
+      <button type="button">Composer</button>
+      <HostedPage tabId="tab-order" />
+    </>,
+  );
+  page.getByRole("button", { name: "Preview menu" }).element().focus();
+
+  await userEvent.tab();
+  expect(document.activeElement?.tagName).toBe("WEBVIEW");
+
+  focusBrowserSurfaceNeighbor("tab-order", "forward");
+  expect(document.activeElement).toBe(page.getByRole("button", { name: "Composer" }).element());
+  expect(takeBrowserSurfaceExitTarget()).toBe(document.activeElement);
+  expect(takeBrowserSurfaceExitTarget()).toBeNull();
+  focusBrowserSurfaceNeighbor("tab-order", "backward");
+  expect(document.activeElement).toBe(page.getByRole("button", { name: "Preview menu" }).element());
+});
+
+it("keeps the page's Tab neighbors inside the right panel sheet", async () => {
+  const onPageFocus = vi.fn();
+  await using _screen = await render(
+    <>
+      <button type="button">Composer</button>
+      <RightPanelSheet open animationDurationMs={0} onClose={vi.fn()}>
+        <button type="button">Preview menu</button>
+        <BrowserSurfaceSlot tabId="sheet-order" visible className="h-40 w-40" />
+      </RightPanelSheet>
+      <HostedPage tabId="sheet-order" onFocus={onPageFocus} />
+    </>,
+  );
+  const menu = page.getByRole("button", { name: "Preview menu" });
+  await expect.element(menu).toBeVisible();
+  menu.element().focus();
+
+  // A real guest takes focus out of the document; this stand-in loses it to the sheet's trap.
+  await userEvent.tab();
+  expect(onPageFocus).toHaveBeenCalledOnce();
+
+  focusBrowserSurfaceNeighbor("sheet-order", "backward");
+  expect(document.activeElement).toBe(menu.element());
+  focusBrowserSurfaceNeighbor("sheet-order", "forward");
+  expect(document.activeElement?.closest('[role="dialog"]')).not.toBeNull();
 });
