@@ -2835,6 +2835,14 @@ export const layerWsRpc = (
           ).pipe(Effect.map(({ threads }) => ({ threadIds: threads.map((thread) => thread.id) }))),
         [ORCHESTRATION_V2_WS_METHODS.getThreadProjection]: (input) => {
           const pruneOffWindowMessages = input.acceptPrunedOffWindowMessages === true;
+          const stripCheckpointFiles = (
+            checkpoints: OrchestrationV2ThreadProjection["checkpoints"],
+          ) =>
+            input.omitCheckpointFiles === true
+              ? checkpoints.map((checkpoint) =>
+                  checkpoint.files.length === 0 ? checkpoint : { ...checkpoint, files: [] },
+                )
+              : checkpoints;
           const sliceProjection = (
             records: Pick<OrchestrationV2ThreadProjection, "thread"> &
               Partial<OrchestrationV2ThreadProjection>,
@@ -2867,12 +2875,7 @@ export const layerWsRpc = (
               checkpointScopes: requested.has("checkpointScopes")
                 ? (records.checkpointScopes ?? [])
                 : [],
-              checkpoints:
-                input.omitCheckpointFiles === true
-                  ? rawCheckpoints.map((checkpoint) =>
-                      checkpoint.files.length === 0 ? checkpoint : { ...checkpoint, files: [] },
-                    )
-                  : rawCheckpoints,
+              checkpoints: stripCheckpointFiles(rawCheckpoints),
               contextHandoffs: requested.has("contextHandoffs")
                 ? (records.contextHandoffs ?? [])
                 : [],
@@ -2923,7 +2926,11 @@ export const layerWsRpc = (
                           snapshotSequence: snapshot.snapshotSequence,
                           pruneOffWindowMessages,
                         }).projection;
-                        return input.fields === undefined ? bounded : sliceProjection(bounded);
+                        return input.fields !== undefined
+                          ? sliceProjection(bounded)
+                          : input.omitCheckpointFiles === true
+                            ? { ...bounded, checkpoints: stripCheckpointFiles(bounded.checkpoints) }
+                            : bounded;
                       }),
                     )
               ).pipe(

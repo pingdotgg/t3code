@@ -30,7 +30,7 @@ const REPORT_TIMEOUT_MS = 15_000;
 // Matches server MAX_LEASE_TTL_MS (120s), leaving 45s headroom over REPORT_INTERVAL_MS.
 const LEASE_TTL_MS = 120_000;
 // Unchanged re-sends within 25s skip while keeping worst-case renewal (25s + 75s) under 120s.
-const UNCHANGED_SKIP_WINDOW_MS = 25_000;
+const UNCHANGED_SKIP_WINDOW_NANOS = 25_000_000_000n;
 const RECENT_INTERACTION_WINDOW_MS = LEASE_TTL_MS;
 const BASELINE_SCOPES: ReadonlyArray<BackgroundScope> = [{ type: "provider-status" }];
 
@@ -42,7 +42,7 @@ interface ReportStateKey {
 }
 
 interface LastSentReport extends ReportStateKey {
-  readonly sentAtMs: number;
+  readonly sentAtNanos: bigint;
 }
 
 interface InFlightReport extends ReportStateKey {
@@ -259,6 +259,7 @@ export const layer = Layer.effectDiscard(
       typeof registry.state === "function"
         ? registry.state(environmentId).pipe(
             Effect.map((state) => (state.phase === "connected" ? state.generation : undefined)),
+            Effect.timeout(`${REPORT_TIMEOUT_MS} millis`),
             Effect.orElseSucceed(() => undefined),
           )
         : Effect.undefined;
@@ -319,6 +320,7 @@ export const layer = Layer.effectDiscard(
 
     const report = Effect.gen(function* () {
       const observedAtMs = yield* Clock.currentTimeMillis;
+      const observedAtNanos = yield* Clock.monotonicTimeNanos;
       const entries = yield* SubscriptionRef.get(registry.entries);
       const enabledEntries = [...entries.entries()].filter(([, entry]) => entry.enabled);
       const enabledIds = new Set(enabledEntries.map(([environmentId]) => environmentId));
@@ -339,7 +341,11 @@ export const layer = Layer.effectDiscard(
               previous.generation === generation &&
               previous.reassertEpoch === attemptReassertEpoch &&
               previous.fingerprint === fingerprint;
-            if (unchanged && observedAtMs - previous.sentAtMs < UNCHANGED_SKIP_WINDOW_MS) {
+            if (
+              unchanged &&
+              observedAtNanos >= previous.sentAtNanos &&
+              observedAtNanos - previous.sentAtNanos < UNCHANGED_SKIP_WINDOW_NANOS
+            ) {
               return;
             }
             const inFlight = inFlightByEnvironment.get(environmentId);
@@ -391,7 +397,7 @@ export const layer = Layer.effectDiscard(
                       generation,
                       reassertEpoch: attemptReassertEpoch,
                       fingerprint,
-                      sentAtMs: observedAtMs,
+                      sentAtNanos: observedAtNanos,
                     });
                     return;
                   }

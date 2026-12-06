@@ -6451,6 +6451,19 @@ it.effect(
       assert.equal(snapshotWindowCalls, 2);
       assert.equal(legacyFull.messages.length, 1);
       assert.equal(legacyFull.checkpoints[0]?.files.length, 1);
+
+      const legacyWithoutCheckpointFiles = yield* client[
+        ORCHESTRATION_V2_WS_METHODS.getThreadProjection
+      ]({
+        threadId,
+        omitCheckpointFiles: true,
+      });
+      assert.equal(snapshotWindowCalls, 3);
+      assert.equal(legacyWithoutCheckpointFiles.messages.length, 1);
+      assert.deepEqual(
+        legacyWithoutCheckpointFiles.checkpoints.map((entry) => [entry.id, entry.files]),
+        [[checkpoint.id, []]],
+      );
     }).pipe(Effect.provide(layerWorkflowRpcTest), Effect.scoped),
 );
 
