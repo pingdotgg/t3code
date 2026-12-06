@@ -1,4 +1,4 @@
-import { ExecutionEnvironmentDescriptor } from "@t3tools/contracts";
+import { ExecutionEnvironmentDescriptor, type TailscaleServeFailure } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NetService from "@t3tools/shared/Net";
 import { isLocalLoopbackHost, normalizeHostname } from "@t3tools/shared/hostClassification";
@@ -760,139 +760,236 @@ export const readTailscaleServeRootHolder = Effect.fn("tailscale.readTailscaleSe
   },
 );
 
-const TAILSCALE_SERVE_REPAIR_INTERVAL = Duration.seconds(30);
+const TAILSCALE_SERVE_INITIAL_RETRY_MS = 5_000;
+const TAILSCALE_SERVE_HEALTH_INTERVAL_MS = 30_000;
+
+export const sameTailscaleServeFailure = (
+  left: TailscaleServeFailure | undefined,
+  right: TailscaleServeFailure | undefined,
+): boolean => left?.reason === right?.reason && left?.servePort === right?.servePort;
+
+const classifyTailscaleServeError = (
+  error: TailscaleCommandError | TailscaleServeHttpsDisabledError | TailscaleStatusParseError,
+  servePort: number,
+): TailscaleServeFailure => {
+  if (error._tag === "TailscaleServeHttpsDisabledError")
+    return { reason: "https-disabled", servePort };
+  if (error._tag === "TailscaleCommandSpawnError") return { reason: "not-running", servePort };
+  if (error._tag === "TailscaleCommandExitError") {
+    switch (error.stderrDiagnostic) {
+      case "permission-denied":
+      case "unsupported-target":
+      case "not-running":
+      case "not-logged-in":
+        return { reason: error.stderrDiagnostic, servePort };
+    }
+  }
+  return { reason: "unknown", servePort };
+};
+
+export const formatTailscaleServeFailureMessage = (
+  failure: TailscaleServeFailure,
+  options?: { readonly platform?: NodeJS.Platform; readonly localHost?: string },
+): string => {
+  switch (failure.reason) {
+    case "permission-denied":
+      return options?.platform === "linux"
+        ? "Tailscale Serve failed: permission denied. Run `sudo tailscale set --operator=$USER` once on this machine."
+        : "Tailscale Serve failed: permission denied. Check Tailscale permissions on this machine.";
+    case "https-disabled":
+      return "Tailscale Serve failed: HTTPS certificates are disabled on your tailnet. Enable HTTPS certificates at https://login.tailscale.com/admin/dns.";
+    case "port-occupied":
+      return failure.servePort !== undefined
+        ? `Tailscale Serve failed: HTTPS port ${String(failure.servePort)} already serves another server or app.`
+        : "Tailscale Serve failed: its HTTPS port already serves another server or app.";
+    case "unsupported-target":
+      return `Tailscale Serve failed: this Tailscale install can only proxy to localhost${options?.localHost ? `, not ${options.localHost}` : ""}. Bind --host 127.0.0.1 or 0.0.0.0 instead.`;
+    case "not-running":
+      return "Tailscale Serve failed: Tailscale is not running on this machine. Start Tailscale and wait for it to connect.";
+    case "not-logged-in":
+      return "Tailscale Serve failed: Tailscale is not signed in. Run `tailscale up` on this machine.";
+    case "unknown":
+      return failure.servePort !== undefined
+        ? `Tailscale Serve failed on HTTPS port ${String(failure.servePort)}. Check that Tailscale is running with MagicDNS and HTTPS certificates enabled.`
+        : "Tailscale Serve failed. Check that Tailscale is running with MagicDNS and HTTPS certificates enabled.";
+  }
+};
 
 /**
  * Publishes `localHost:localPort` on Tailscale Serve's HTTPS `servePort` for the lifetime of the
- * scope, leaving another live server's route alone, repairing a route left on a dead port, and
- * turning off only the root route we still own on release.
+ * scope. Failures go to `onFailure` (cleared with `undefined` on success) and are retried with
+ * backoff; a route left on a dead port is repaired, another live server's route is left alone, and
+ * only the root route we still own is turned off on release.
  */
 export const manageTailscaleServe = Effect.fn("tailscale.manageTailscaleServe")(function* (input: {
   readonly localPort: number;
   readonly servePort: number;
   readonly localHost?: string;
+  readonly onFailure?: (failure: TailscaleServeFailure | undefined) => Effect.Effect<void>;
 }): Effect.fn.Return<
   void,
   never,
   ChildProcessSpawner.ChildProcessSpawner | NetService.NetService | Scope.Scope
 > {
   const urlHost = input.localHost ?? "127.0.0.1";
-  const localHost = urlHost.replace(/^\[|\]$/gu, "");
   const route = {
     localPort: input.localPort,
     urlHost,
-    localHost,
+    localHost: urlHost.replace(/^\[|\]$/gu, ""),
     servePort: input.servePort,
   };
   const target = { host: route.localHost, port: route.localPort };
+  const platform = yield* HostProcess.Platform;
+  const onFailure = input.onFailure ?? (() => Effect.void);
+  let active = false;
 
-  const configured = yield* Effect.acquireRelease(
-    Effect.gen(function* () {
+  // Registered before the loop starts so scope close stops the loop before cleanup.
+  yield* Effect.addFinalizer(() =>
+    !active
+      ? Effect.void
+      : Effect.all([readTailscaleServeRoutesTo(target), readTailscaleStatus], {
+          concurrency: 2,
+        }).pipe(
+          // Another service may hold the root route by now, or it may sit under a
+          // former name, where `off` would act on the current one; only ours goes.
+          Effect.map(([routes, status]) =>
+            routes.some(
+              (entry) =>
+                entry.servePort === route.servePort &&
+                entry.mount === "/" &&
+                entry.owner === undefined &&
+                entry.ambiguous === undefined &&
+                entry.host?.toLowerCase() === status.magicDnsName?.toLowerCase(),
+            ),
+          ),
+          Effect.orElseSucceed(() => false),
+          Effect.flatMap((ours) =>
+            ours
+              ? disableTailscaleServe({ servePort: route.servePort }).pipe(
+                  Effect.tap(() =>
+                    Effect.logInfo("Tailscale Serve disabled", { servePort: route.servePort }),
+                  ),
+                )
+              : Effect.logInfo("Tailscale Serve left on; its root route is not known to be ours", {
+                  servePort: route.servePort,
+                }),
+          ),
+          Effect.catch((cause) =>
+            Effect.logWarning("Failed to disable Tailscale Serve", {
+              cause,
+              servePort: route.servePort,
+            }),
+          ),
+        ),
+  );
+
+  let consecutiveFailures = 0;
+  let lastLoggedFailure: TailscaleServeFailure | undefined;
+  // Logs only on the first failure or a change of reason.
+  const recordFailure = Effect.fnUntraced(function* (
+    failure: TailscaleServeFailure,
+    cause: unknown,
+    willRetry: boolean,
+  ) {
+    consecutiveFailures += 1;
+    yield* onFailure(failure);
+    if (sameTailscaleServeFailure(lastLoggedFailure, failure)) return;
+    lastLoggedFailure = failure;
+    const message = formatTailscaleServeFailureMessage(failure, { platform, localHost: urlHost });
+    yield* Effect.logWarning(willRetry ? `${message} Retrying in the background.` : message, {
+      ...(cause === undefined ? {} : { cause }),
+      reason: failure.reason,
+      localPort: route.localPort,
+      servePort: route.servePort,
+    });
+  });
+  const retryDelay = () =>
+    Duration.millis(
+      Math.min(
+        TAILSCALE_SERVE_INITIAL_RETRY_MS * 2 ** Math.max(0, consecutiveFailures - 1),
+        TAILSCALE_SERVE_HEALTH_INTERVAL_MS,
+      ),
+    );
+
+  const loop = Effect.gen(function* () {
+    while (true) {
       const holder = yield* readTailscaleServeRootHolder(route.servePort, target).pipe(
-        Effect.orElseSucceed(() => "unreadable" as const),
+        Effect.result,
       );
-      if (holder === "other" || holder === "unreadable") {
-        yield* Effect.logWarning(
-          holder === "other"
-            ? "Tailscale Serve left off; its port already serves another server or app"
-            : "Tailscale Serve left off; its current routes could not be read",
-          { localPort: route.localPort, servePort: route.servePort },
+      if (holder._tag === "Failure") {
+        yield* recordFailure(
+          classifyTailscaleServeError(holder.failure, route.servePort),
+          holder.failure,
+          true,
         );
-        return route;
+        yield* Effect.sleep(retryDelay());
+        continue;
       }
-      return yield* ensureTailscaleServe({
-        localPort: route.localPort,
-        servePort: route.servePort,
-        localHost: route.urlHost,
-      }).pipe(
-        Effect.as(route),
-        Effect.tap(() =>
-          Effect.logInfo("Tailscale Serve configured", {
+      if (holder.success === "other") {
+        yield* recordFailure(
+          { reason: "port-occupied", servePort: route.servePort },
+          undefined,
+          true,
+        );
+        yield* Effect.sleep(retryDelay());
+        continue;
+      }
+      // A route to our port may sit under a former MagicDNS name, so only skip `serve --bg` once
+      // this loop has configured the current one.
+      if (holder.success === "ours" && active) {
+        consecutiveFailures = 0;
+        yield* onFailure(undefined);
+        if (lastLoggedFailure !== undefined) {
+          lastLoggedFailure = undefined;
+          yield* Effect.logInfo("Tailscale Serve configured", {
             localPort: route.localPort,
             servePort: route.servePort,
-          }),
-        ),
-        Effect.catch((cause) =>
-          Effect.logWarning(
-            cause._tag === "TailscaleCommandExitError" &&
-              cause.stderrDiagnostic === "unsupported-target"
-              ? `Tailscale Serve left off; this Tailscale install can only proxy to localhost, not ${route.urlHost}. Bind --host 127.0.0.1 or 0.0.0.0 instead`
-              : "Failed to configure Tailscale Serve",
-            { cause, localPort: route.localPort, servePort: route.servePort },
-          ).pipe(Effect.as(null)),
+          });
+        }
+        yield* Effect.sleep(Duration.millis(TAILSCALE_SERVE_HEALTH_INTERVAL_MS));
+        continue;
+      }
+
+      const wasActive = active;
+      // Acquisition and marking active stay together so release always cleans up a route we set.
+      const ensured = yield* Effect.uninterruptible(
+        ensureTailscaleServe({
+          localPort: route.localPort,
+          servePort: route.servePort,
+          localHost: route.urlHost,
+        }).pipe(
+          Effect.tap(() =>
+            Effect.sync(() => {
+              active = true;
+            }),
+          ),
+          Effect.result,
         ),
       );
-    }),
-    (active) =>
-      active
-        ? Effect.all([readTailscaleServeRoutesTo(target), readTailscaleStatus], {
-            concurrency: 2,
-          }).pipe(
-            // Another service may hold the root route by now, or it may sit under a
-            // former name, where `off` would act on the current one; only ours goes.
-            Effect.map(([routes, status]) =>
-              routes.some(
-                (entry) =>
-                  entry.servePort === active.servePort &&
-                  entry.mount === "/" &&
-                  entry.owner === undefined &&
-                  entry.ambiguous === undefined &&
-                  entry.host?.toLowerCase() === status.magicDnsName?.toLowerCase(),
-              ),
-            ),
-            Effect.orElseSucceed(() => false),
-            Effect.flatMap((ours) =>
-              ours
-                ? disableTailscaleServe({ servePort: active.servePort }).pipe(
-                    Effect.tap(() =>
-                      Effect.logInfo("Tailscale Serve disabled", {
-                        servePort: active.servePort,
-                      }),
-                    ),
-                  )
-                : Effect.logInfo(
-                    "Tailscale Serve left on; its root route is not known to be ours",
-                    {
-                      servePort: active.servePort,
-                    },
-                  ),
-            ),
-            Effect.catch((cause) =>
-              Effect.logWarning("Failed to disable Tailscale Serve", {
-                cause,
-                servePort: active.servePort,
-              }),
-            ),
-          )
-        : Effect.void,
-  );
-
-  if (configured === null) return;
-
-  // Startup is not the only time the route can go stale, so whoever finds it on a dead
-  // port takes it back.
-  yield* Effect.sleep(TAILSCALE_SERVE_REPAIR_INTERVAL).pipe(
-    Effect.andThen(readTailscaleServeRootHolder(configured.servePort, target)),
-    Effect.flatMap((holder) =>
-      holder === "dead"
-        ? ensureTailscaleServe({
-            localPort: configured.localPort,
-            servePort: configured.servePort,
-            localHost: configured.urlHost,
-          }).pipe(
-            Effect.andThen(
-              Effect.logInfo("Tailscale Serve repaired", {
-                localPort: configured.localPort,
-                servePort: configured.servePort,
-              }),
-            ),
-          )
-        : Effect.void,
-    ),
-    Effect.ignore,
-    Effect.forever,
-    Effect.forkScoped,
-  );
+      if (ensured._tag === "Success") {
+        const repaired = wasActive && holder.success === "dead";
+        consecutiveFailures = 0;
+        lastLoggedFailure = undefined;
+        yield* onFailure(undefined);
+        yield* Effect.logInfo(
+          repaired ? "Tailscale Serve repaired" : "Tailscale Serve configured",
+          {
+            localPort: route.localPort,
+            servePort: route.servePort,
+          },
+        );
+        yield* Effect.sleep(Duration.millis(TAILSCALE_SERVE_HEALTH_INTERVAL_MS));
+        continue;
+      }
+      const failure = classifyTailscaleServeError(ensured.failure, route.servePort);
+      // A bind address Tailscale refuses cannot change without restarting the server.
+      const willRetry = failure.reason !== "unsupported-target";
+      yield* recordFailure(failure, ensured.failure, willRetry);
+      if (!willRetry) return;
+      yield* Effect.sleep(retryDelay());
+    }
+  });
+  yield* loop.pipe(Effect.forkScoped({ startImmediately: true }));
 });
 
 export const probeTailscaleHttpsEndpoint = Effect.fn("tailscale.probeTailscaleHttpsEndpoint")(

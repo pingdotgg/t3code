@@ -7,6 +7,7 @@ import {
 import * as NodeCrypto from "node:crypto";
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { sameTailscaleServeFailure } from "@t3tools/tailscale";
 import * as HttpObservability from "@t3tools/shared/httpObservability";
 import {
   KEYBINDINGS_DEFAULTS_DIGEST,
@@ -541,12 +542,7 @@ const withLateConfigDiscovery = <E, R>(
             ];
           }
           case "tailscaleServeFailureUpdated": {
-            if (
-              DirectEndpoints.sameTailscaleServeFailure(
-                current.tailscaleServeFailure,
-                event.failure,
-              )
-            ) {
+            if (sameTailscaleServeFailure(current.tailscaleServeFailure, event.failure)) {
               return [current, []];
             }
             const { tailscaleServeFailure: _previous, ...rest } = current;

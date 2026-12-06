@@ -268,7 +268,7 @@ import * as OrchestrationHttp from "./orchestration-v2/http.ts";
 import * as ProjectHttp from "./project/http.ts";
 import * as NetService from "@t3tools/shared/Net";
 import * as RelayClient from "@t3tools/shared/relayClient";
-import { manageTailscaleServe } from "@t3tools/tailscale";
+import { manageTailscaleServe, sameTailscaleServeFailure } from "@t3tools/tailscale";
 import * as ServerActivation from "./serverActivation.ts";
 
 // Escaped MCP handoff provenance can exceed find-my-way's 100-character segment default.
@@ -1109,7 +1109,7 @@ const layerMakeServer = Layer.unwrap(
         if (config.tailscaleServeEnabled) {
           yield* directEndpoints.streamTailscaleServeFailure.pipe(
             Stream.runForEach((failure) => {
-              if (DirectEndpoints.sameTailscaleServeFailure(lastPublishedFailure, failure)) {
+              if (sameTailscaleServeFailure(lastPublishedFailure, failure)) {
                 return Effect.void;
               }
               lastPublishedFailure = failure;
@@ -1130,10 +1130,12 @@ const layerMakeServer = Layer.unwrap(
             if (typeof address === "string" || !("port" in address)) {
               return;
             }
+            const directEndpoints = yield* DirectEndpoints.DirectEndpoints;
             yield* manageTailscaleServe({
               localPort: address.port,
               servePort: config.tailscaleServePort,
               localHost: loopbackUrlHostForAddress(address),
+              onFailure: directEndpoints.recordTailscaleServeFailure,
             });
           }),
         ).pipe(Layer.provide(NetService.layer))

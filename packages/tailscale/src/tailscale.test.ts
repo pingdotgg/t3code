@@ -384,4 +384,93 @@ describe("tailscale", () => {
         assert.isNull(currentRoot);
       }),
   );
+
+  it.effect(
+    "manageTailscaleServe reports each failure, retries, and clears it once Serve works",
+    () =>
+      Effect.gen(function* () {
+        let attempt = 0;
+        const failures: Array<unknown> = [];
+        const statusJson = JSON.stringify({
+          BackendState: "Running",
+          Self: {
+            DNSName: "desktop.tail.ts.net.",
+            TailscaleIPs: ["100.100.100.100"],
+            CapMap: { https: [] },
+          },
+        });
+        const layer = Layer.mergeAll(
+          layerMockSpawner((_command, args) => {
+            if (args[0] === "status") return { stdout: statusJson };
+            if (args[1] === "status") {
+              attempt += 1;
+              return attempt === 1
+                ? { code: 1, stderr: "failed to connect to local tailscaled: connection refused" }
+                : { stdout: "{}" };
+            }
+            if (args.includes("--bg") && attempt === 2) {
+              return {
+                code: 1,
+                stderr: "sending serve config: Access denied: serve config denied",
+              };
+            }
+            return { stdout: "" };
+          }),
+          Layer.succeed(HostProcess.Platform, "linux"),
+          Layer.mock(NetService.NetService, { hasListenerOnHost: () => Effect.succeed(false) }),
+        );
+
+        const scope = yield* Scope.make("sequential");
+        yield* manageTailscaleServe({
+          localPort: 3773,
+          servePort: 8443,
+          onFailure: (failure) => Effect.sync(() => failures.push(failure)),
+        }).pipe(Scope.provide(scope), Effect.provide(layer));
+        yield* TestClock.adjust(Duration.millis(0));
+        assert.deepEqual(failures, [{ reason: "not-running", servePort: 8443 }]);
+
+        yield* TestClock.adjust(Duration.seconds(5));
+        assert.deepEqual(failures.at(-1), { reason: "permission-denied", servePort: 8443 });
+
+        yield* TestClock.adjust(Duration.seconds(10));
+        assert.isUndefined(failures.at(-1));
+        yield* Scope.close(scope, Exit.void);
+      }),
+  );
+
+  it.effect(
+    "manageTailscaleServe configures the current name when an old-name route reaches this port",
+    () =>
+      Effect.gen(function* () {
+        const calls: Array<ReadonlyArray<string>> = [];
+        const layer = Layer.mergeAll(
+          layerMockSpawner((_command, args) => {
+            calls.push(args);
+            if (args[0] === "status") return { stdout: tailscaleStatusJson };
+            if (args[1] === "status") {
+              return {
+                stdout: JSON.stringify({
+                  Web: {
+                    "old.tail.ts.net:8443": {
+                      Handlers: { "/": { Proxy: "http://127.0.0.1:3773" } },
+                    },
+                  },
+                }),
+              };
+            }
+            return { stdout: "" };
+          }),
+          Layer.mock(NetService.NetService, { hasListenerOnHost: () => Effect.succeed(true) }),
+        );
+
+        const scope = yield* Scope.make("sequential");
+        yield* manageTailscaleServe({ localPort: 3773, servePort: 8443 }).pipe(
+          Scope.provide(scope),
+          Effect.provide(layer),
+        );
+        yield* TestClock.adjust(Duration.millis(0));
+        assert.isTrue(calls.some((args) => args.includes("--bg")));
+        yield* Scope.close(scope, Exit.void);
+      }),
+  );
 });
