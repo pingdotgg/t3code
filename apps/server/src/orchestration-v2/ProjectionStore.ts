@@ -364,7 +364,7 @@ export type ProjectionRuntimeRecoveryState = Pick<
   | "runtimeRequests"
   | "messages"
   | "turnItems"
->;
+> & { readonly lastReplyWrite?: { readonly type: string; readonly id: string } };
 
 export type ProjectionPendingUserInputs = Pick<
   OrchestrationV2ThreadProjection,
@@ -775,6 +775,7 @@ export interface ProjectionStoreV2Shape {
   ) => Effect.Effect<OrchestrationV2ThreadProjection, ProjectionStoreV2Error>;
   readonly getRuntimeRecoveryProjection: (
     threadId: ThreadId,
+    options?: { readonly includeLastReplyWrite: boolean },
   ) => Effect.Effect<ProjectionRuntimeRecoveryState, ProjectionStoreV2Error>;
   readonly getPendingNativeUserInputs: (
     threadId: ThreadId,
@@ -5902,7 +5903,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
 
     const getRuntimeRecoveryProjection: ProjectionStoreV2Shape["getRuntimeRecoveryProjection"] =
       Effect.fn("ProjectionStore.getRuntimeRecoveryProjection")(
-        function* (threadId) {
+        function* (threadId, options) {
           const threadRows = yield* sql<PayloadRow>`
             SELECT payload_json FROM orchestration_v2_projection_threads
             WHERE thread_id = ${threadId}
@@ -6246,6 +6247,19 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             decodeRows(decodeMessagePayload, threadId)(readRows("messages")),
             decodeRows(decodeTurnItemPayload, threadId)(readRows("turnItems")),
           ]);
+          // Recovery requests this inside its write transaction. Limit before filtering.
+          const last = options?.includeLastReplyWrite
+            ? (yield* sql<{ readonly type: string; readonly id: string }>`
+                SELECT event_type AS type, json_extract(payload_json, '$.id') AS id
+                FROM (
+                  SELECT event_type, payload_json
+                  FROM orchestration_events INDEXED BY idx_orchestration_events_agent_stream_sequence
+                  WHERE application_event_version = 2 AND aggregate_kind = 'thread' AND stream_id = ${threadId}
+                  ORDER BY sequence DESC LIMIT 1
+                )
+                WHERE event_type IN ('message.updated', 'turn-item.updated') AND json_valid(payload_json)
+              `)[0]
+            : undefined;
           return {
             thread,
             runs,
@@ -6258,6 +6272,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             runtimeRequests,
             messages,
             turnItems,
+            ...(last && { lastReplyWrite: last }),
           } satisfies ProjectionRuntimeRecoveryState;
         },
         (effect, threadId) =>

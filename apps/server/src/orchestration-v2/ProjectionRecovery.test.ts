@@ -948,9 +948,15 @@ it.effect("includes shared sessions and provider-owned background rosters in rec
   }).pipe(Effect.provide(layerTest)),
 );
 
-it.effect.each(["message", "timeline item"] as const)(
-  "keeps the final reply when only its %s finished before restart",
-  (finished) =>
+it.effect.each([
+  { finished: "message", tied: false, reopened: false },
+  { finished: "timeline item", tied: false, reopened: false },
+  { finished: "message", tied: true, reopened: false },
+  { finished: "timeline item", tied: true, reopened: false },
+  { finished: "timeline item", tied: true, reopened: true },
+] as const)(
+  "recovers an interrupted reply with a finished $finished (tied $tied, reopened $reopened)",
+  ({ finished, tied, reopened }) =>
     Effect.gen(function* () {
       const projections = yield* ProjectionStore.ProjectionStoreV2;
       const recovery = yield* ProviderRuntimeRecovery.ProviderRuntimeRecoveryService;
@@ -959,13 +965,13 @@ it.effect.each(["message", "timeline item"] as const)(
       const messageId = MessageId.make("message:reply");
       const itemId = TurnItemId.make("item:reply");
       const startedAt = yield* DateTime.now;
-      const finishedAt = DateTime.add(startedAt, { milliseconds: 1 });
+      const finishedAt = tied ? startedAt : DateTime.add(startedAt, { milliseconds: 1 });
       const partial = "First check passed.\n\n";
       const text = partial + "Final check failed.";
       const itemFinished = finished === "timeline item";
       const itemTime = itemFinished ? finishedAt : startedAt;
       const messageTime = itemFinished ? startedAt : finishedAt;
-      const writeItem = projections.apply({
+      const itemEvent = {
         id: EventId.make("event:item"),
         type: "turn-item.updated",
         threadId,
@@ -991,8 +997,8 @@ it.effect.each(["message", "timeline item"] as const)(
           text: itemFinished ? text : partial,
           streaming: !itemFinished,
         },
-      });
-      const writeMessage = projections.apply({
+      } as const;
+      const messageEvent = {
         id: EventId.make("event:message"),
         type: "message.updated",
         threadId,
@@ -1012,20 +1018,24 @@ it.effect.each(["message", "timeline item"] as const)(
           createdBy: "agent",
           creationSource: "provider",
         },
-      });
+      } as const;
 
-      yield* Effect.all(itemFinished ? [writeMessage, writeItem] : [writeItem, writeMessage]);
+      const sink = yield* EventSink.EventSinkV2;
+      const store = yield* EventStore.EventStoreV2;
+      yield* sink.write({
+        events: itemFinished && !reopened ? [messageEvent, itemEvent] : [itemEvent, messageEvent],
+      });
+      const afterSequence = yield* store.latestSequence({ threadId });
       yield* recovery.reconcile("startup");
       const after = yield* projections.getThreadProjection(threadId);
-      assert.include(after.messages[0], { text, streaming: false });
+      assert.include(after.messages[0], { text: reopened ? partial : text, streaming: false });
       const item = after.turnItems.find((entry) => entry.id === itemId);
       assert.include(item, {
         text,
         status: itemFinished ? "completed" : "cancelled",
         streaming: false,
       });
-      const eventStore = yield* EventStore.EventStoreV2;
-      const stored = yield* eventStore.read({ threadId }).pipe(Stream.runCollect);
+      const stored = yield* store.read({ threadId, afterSequence }).pipe(Stream.runCollect);
       assert.isFalse(
         stored.some(({ event }) =>
           itemFinished
@@ -1132,8 +1142,10 @@ it.effect("bounds streaming recovery reads by candidate runs and preserves messa
         JSON.stringify(plan),
       );
       assert.isTrue(
-        plan.some((row) =>
-          row.detail.includes("turn_items_message_ordinal_idx (thread_id=? AND <expr>=?)"),
+        plan.some(
+          (row) =>
+            row.detail.includes("turn_items_message_ordinal_idx") &&
+            (row.detail.match(/=\s*\?/g)?.length ?? 0) >= 2,
         ),
         JSON.stringify(plan),
       );

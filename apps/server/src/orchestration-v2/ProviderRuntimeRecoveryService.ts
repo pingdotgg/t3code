@@ -100,6 +100,41 @@ function nonterminalRuns(projection: ProjectionStore.ProjectionRuntimeRecoverySt
   });
 }
 
+// A provider can finish either record first or reopen it with a shorter reply.
+function replyExtension(
+  item: Extract<
+    OrchestrationV2ThreadProjection["turnItems"][number],
+    { type: "assistant_message" }
+  >,
+  message: OrchestrationV2ThreadProjection["messages"][number],
+) {
+  if (message.role !== "assistant" || message.runId !== item.runId || message.text === item.text)
+    return;
+  const order = DateTime.Order(message.updatedAt, item.updatedAt);
+  if (
+    item.streaming &&
+    (order > 0 || (order === 0 && !message.streaming)) &&
+    message.text.startsWith(item.text)
+  )
+    return { type: "message.updated", id: message.id, tied: order === 0 };
+  if (
+    message.streaming &&
+    (order < 0 || (order === 0 && item.status === "completed" && !item.streaming)) &&
+    item.text.startsWith(message.text)
+  )
+    return { type: "turn-item.updated", id: item.id, tied: order === 0 };
+  return;
+}
+
+function hasTiedReply(projection: ProjectionStore.ProjectionRuntimeRecoveryState) {
+  const messages = new Map(projection.messages?.map((message) => [message.id, message]));
+  return projection.turnItems?.some((item) => {
+    if (item.type !== "assistant_message") return false;
+    const message = messages.get(item.messageId);
+    return message && replyExtension(item, message)?.tied;
+  });
+}
+
 function isBackgroundCapableTurnItemType(type: string): boolean {
   return type === "command_execution" || type === "dynamic_tool" || type === "subagent";
 }
@@ -783,27 +818,17 @@ export const make = Effect.gen(function* () {
             .filter((message) => message.runId === run.id)
             .map((message) => [message.id, message]),
         );
-        // A provider can finish either record first. Keep finished records read-only.
-        // Only copy a newer extension because a shorter or different reply can be a rewrite.
         const items = runItems.map((item) => {
           if (item.type !== "assistant_message" || (!item.streaming && item.status !== "completed"))
             return item;
           const message = messages.get(item.messageId);
-          if (message?.role !== "assistant" || message.text === item.text) return item;
-          if (
-            item.streaming &&
-            DateTime.isGreaterThan(message.updatedAt, item.updatedAt) &&
-            message.text.startsWith(item.text)
-          ) {
-            return { ...item, text: message.text };
-          }
-          if (
-            message.streaming &&
-            DateTime.isGreaterThan(item.updatedAt, message.updatedAt) &&
-            item.text.startsWith(message.text)
-          ) {
-            messages.set(message.id, { ...message, text: item.text });
-          }
+          if (!message) return item;
+          const source = replyExtension(item, message);
+          if (!source) return item;
+          const last = stored.lastReplyWrite;
+          if (source.tied && (last?.type !== source.type || last.id !== source.id)) return item;
+          if (source.type === "message.updated") return { ...item, text: message.text };
+          messages.set(message.id, { ...message, text: item.text });
           return item;
         });
         for (const message of messages.values()) {
@@ -1162,21 +1187,31 @@ export const make = Effect.gen(function* () {
       // Read and decide on the writer so shared sessions see earlier updates in this group.
       const reconcileGroup = Effect.gen(function* () {
         for (const threadId of threadIds.slice(offset, offset + groupSize)) {
-          const projection = yield* projections.getRuntimeRecoveryProjection(threadId).pipe(
-            Effect.mapError(
-              (cause) =>
-                new ProviderRuntimeRecoveryError({
-                  operation: "read-projections",
-                  threadId,
-                  cause,
-                }),
-            ),
-          );
-          const enabled =
-            continueAfterRestart !== null &&
-            resolveProjectSettings(continueAfterRestart, projection.thread.projectId).settings
-              .continueThreadsAfterServerUpdate;
-          const result = yield* reconcileProjection(projection, trigger, enabled, stoppedThisPass);
+          const read = (includeLastReplyWrite: boolean) =>
+            projections.getRuntimeRecoveryProjection(threadId, { includeLastReplyWrite }).pipe(
+              Effect.mapError(
+                (cause) =>
+                  new ProviderRuntimeRecoveryError({
+                    operation: "read-projections",
+                    threadId,
+                    cause,
+                  }),
+              ),
+            );
+          const apply = (projection: ProjectionStore.ProjectionRuntimeRecoveryState) => {
+            const enabled =
+              continueAfterRestart !== null &&
+              resolveProjectSettings(continueAfterRestart, projection.thread.projectId).settings
+                .continueThreadsAfterServerUpdate;
+            return reconcileProjection(projection, trigger, enabled, stoppedThisPass).pipe(
+              Effect.map((result) => ({ projection, result })),
+            );
+          };
+          const initial = yield* read(false);
+          // For ties only, read both records and the latest event in the transaction that closes them.
+          const { projection, result } = yield* hasTiedReply(initial)
+            ? eventSink.withProviderBatch(read(true).pipe(Effect.flatMap(apply)))
+            : apply(initial);
           for (const session of projection.providerSessions) {
             if (session.status !== "stopped" && session.status !== "error") {
               stoppedThisPass.set(session.id, session);
