@@ -190,8 +190,9 @@ export function UserMessageMedia(props: {
   const imageBackground = `${theme.userBubbleForeground}26`;
 
   if (attachments.length > 1 && images.length === attachments.length) {
-    const cell = (attachment: ChatAttachment, height: number) => (
-      <View key={attachment.id} layout={{ flex: 1, minWidth: 0 }}>
+    // A cell grows only along a row; in an auto-height column `flex: 1` would collapse it.
+    const cell = (attachment: ChatAttachment, height: number, inRow: boolean) => (
+      <View key={attachment.id} layout={inRow ? { flex: 1, minWidth: 0 } : undefined}>
         <AttachmentImage
           threadRef={props.threadRef}
           attachment={attachment}
@@ -214,17 +215,17 @@ export function UserMessageMedia(props: {
       >
         {images.length === 3 ? (
           <View layout={{ flexDirection: "row", gap: HAIRLINE }}>
-            <View layout={{ flex: 3, minWidth: 0 }}>{cell(images[0]!, COLLAGE_HEIGHT)}</View>
+            <View layout={{ flex: 3, minWidth: 0 }}>{cell(images[0]!, COLLAGE_HEIGHT, false)}</View>
             <View layout={{ flex: 2, minWidth: 0, gap: HAIRLINE }}>
-              {cell(images[1]!, (COLLAGE_HEIGHT - HAIRLINE) / 2)}
-              {cell(images[2]!, (COLLAGE_HEIGHT - HAIRLINE) / 2)}
+              {cell(images[1]!, (COLLAGE_HEIGHT - HAIRLINE) / 2, false)}
+              {cell(images[2]!, (COLLAGE_HEIGHT - HAIRLINE) / 2, false)}
             </View>
           </View>
         ) : (
           rows.map((row) => (
             <View key={row[0]!.id} layout={{ flexDirection: "row", gap: HAIRLINE }}>
               {row.map((attachment) =>
-                cell(attachment, images.length === 2 ? COLLAGE_HEIGHT : COLLAGE_HEIGHT / 2),
+                cell(attachment, images.length === 2 ? COLLAGE_HEIGHT : COLLAGE_HEIGHT / 2, true),
               )}
             </View>
           ))
