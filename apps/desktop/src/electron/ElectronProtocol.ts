@@ -223,18 +223,22 @@ const serveDesktopAsset = Effect.fn("desktop.protocol.serveAsset")(function* (
   if (assetPath !== root && !assetPath.startsWith(root + path.sep)) {
     return new Response(null, { status: 404 });
   }
-  const stat = yield* fileSystem.stat(assetPath).pipe(Effect.orElseSucceed(() => null));
+  // Only app routes fall back to index.html; bundled chunks can skip stat and rely on readFile.
+  const mayFallbackToIndex =
+    path.extname(assetPath) === "" || request.headers.get("accept")?.includes("text/html") === true;
   let filePath = assetPath;
-  if (stat?.type !== "File") {
-    const wantsHtml = request.headers.get("accept")?.includes("text/html") ?? false;
-    if (path.extname(assetPath) !== "" && !wantsHtml) {
-      return new Response(null, { status: 404 });
-    }
-    filePath = path.join(root, "index.html");
+  if (mayFallbackToIndex) {
+    const stat = yield* fileSystem.stat(assetPath).pipe(Effect.orElseSucceed(() => null));
+    if (stat?.type !== "File") filePath = path.join(root, "index.html");
   }
   const contents = yield* fileSystem.readFile(filePath).pipe(Effect.orElseSucceed(() => null));
   if (contents === null) return new Response(null, { status: 404 });
-  return new Response(request.method === "HEAD" ? null : new Uint8Array(contents), {
+  // Slice the exact view instead of copying, without exposing the rest of a pooled Buffer slab.
+  const body =
+    contents.buffer instanceof ArrayBuffer
+      ? new Uint8Array(contents.buffer, contents.byteOffset, contents.byteLength)
+      : new Uint8Array(contents);
+  return new Response(request.method === "HEAD" ? null : body, {
     headers: {
       "content-type": Option.getOrElse(Mime.getType(filePath), () => "application/octet-stream"),
     },
@@ -258,10 +262,9 @@ export const make = Effect.gen(function* () {
           try: () => {
             Electron.protocol.handle(input.scheme, async (request) => {
               if ("assetDirectory" in input) {
-                return withContentSecurityPolicy(
-                  await runPromise(serveDesktopAsset(request, input.assetDirectory)),
-                  contentSecurityPolicy,
-                );
+                const response = await runPromise(serveDesktopAsset(request, input.assetDirectory));
+                response.headers.set("Content-Security-Policy", contentSecurityPolicy);
+                return response;
               }
               return runPromise(
                 proxyRequest(request, input.targetOrigin, contentSecurityPolicy).pipe(
