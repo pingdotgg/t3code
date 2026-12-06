@@ -36,7 +36,7 @@ import {
   MenuSubPopup,
   MenuTrigger,
 } from "../ui/menu";
-import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { type EditorIconOption, editorIconOptions } from "../editorIcons";
 import { announce } from "~/lib/announce";
 import { cn } from "~/lib/utils";
@@ -159,19 +159,19 @@ export const OpenInPicker = memo(function OpenInPicker({
   const primaryOption = options.find(({ value }) => value === preferredEditor) ?? null;
   const primaryLabel = isPanel
     ? primaryOption
-      ? gt("Open in {editor}", { editor: primaryOption.label })
-      : gt("Open in editor")
-    : gt("Open", { $context: "verb, opens the project in the preferred editor" });
+      ? gt`Open in ${{ editor: primaryOption.label }}`
+      : gt`Open in editor`
+    : gt({ context: "verb, opens the project in the preferred editor" })`Open`;
 
   const unavailableReason =
     remote.mode === "remote-unavailable"
       ? environmentLabel !== null
-        ? gt("No SSH route to {environment}", { environment: environmentLabel })
-        : gt("No SSH route to this machine")
+        ? gt`No SSH route to ${{ environment: environmentLabel }}`
+        : gt`No SSH route to this machine`
       : remote.mode === "remote-links" && options.length === 0
         ? environmentLabel !== null
-          ? gt("Open from a computer to edit on {environment}", { environment: environmentLabel })
-          : gt("Open from a computer to edit on this machine")
+          ? gt`Open from a computer to edit on ${{ environment: environmentLabel }}`
+          : gt`Open from a computer to edit on this machine`
         : null;
 
   const editorItems = (
@@ -214,10 +214,8 @@ export const OpenInPicker = memo(function OpenInPicker({
           {remote.mode === "remote-links" && !remoteHintSeen && (
             <MenuItem density={presentation === "menu" ? "touch" : "default"} disabled>
               {environmentLabel !== null
-                ? gt("Opens over SSH. Needs your key on {environment}", {
-                    environment: environmentLabel,
-                  })
-                : gt("Opens over SSH. Needs your key on this machine")}
+                ? gt`Opens over SSH. Needs your key on ${{ environment: environmentLabel }}`
+                : gt`Opens over SSH. Needs your key on this machine`}
             </MenuItem>
           )}
         </>
@@ -257,7 +255,7 @@ export const OpenInPicker = memo(function OpenInPicker({
     );
   }
 
-  const primaryControlLabel = compact ? gt("Open file in preferred editor") : primaryLabel;
+  const primaryControlLabel = compact ? gt`Open file in preferred editor` : primaryLabel;
   const primaryControl = (
     <ThreadDetailsControl
       aria-label={primaryControlLabel}
@@ -275,7 +273,7 @@ export const OpenInPicker = memo(function OpenInPicker({
         if (!preferredEditor) return;
         const label = editorLabelForPlatform(preferredEditor, navigator.platform);
         void openInEditor(preferredEditor).then((opened) => {
-          if (opened) announce(gt("Opened in {editor}", { editor: label }));
+          if (opened) announce(gt`Opened in ${{ editor: label }}`);
         });
       }}
     >
@@ -305,49 +303,46 @@ export const OpenInPicker = memo(function OpenInPicker({
 
   return (
     <ActionGroup
-      aria-label={gt("Open in editor")}
+      aria-label={gt`Open in editor`}
       role="group"
       {...(isPanel
         ? { className: THREAD_DETAILS_PANEL_SPLIT_GROUP_CLASS, ref: panelAnchorRef }
         : {})}
     >
-      <Tooltip>
-        <TooltipTrigger render={primaryControl} />
-        <TooltipPopup side="top">{primaryControlLabel}</TooltipPopup>
-      </Tooltip>
+      <SharedTooltipTrigger render={primaryControl} label={primaryControlLabel} />
       {isPanel ? (
         <span aria-hidden="true" className={THREAD_DETAILS_PANEL_SPLIT_SEPARATOR_CLASS} />
       ) : (
         <GroupSeparator {...(!compact ? { className: "hidden @3xl/header-actions:block" } : {})} />
       )}
       <Menu open={menuOpen} onOpenChange={setMenuOpen}>
-        <Tooltip>
-          <TooltipTrigger
-            render={
-              <MenuTrigger
-                disabled={isHostEditorDenied}
-                render={
-                  <ThreadDetailsControl
-                    aria-label={gt("Choose editor")}
-                    data-toolbar-control=""
-                    size={isPanel ? "sm" : "icon-xs"}
-                    variant={isPanel ? "ghost" : "outline"}
-                    part="secondary"
-                    panel={isPanel}
-                  />
-                }
-              />
-            }
-          >
-            <ChevronDownIcon
-              aria-hidden="true"
-              className={isPanel ? THREAD_DETAILS_PANEL_CHEVRON_CLASS : "size-4"}
+        <SharedTooltipTrigger
+          render={
+            <MenuTrigger
+              disabled={isHostEditorDenied}
+              render={
+                <ThreadDetailsControl
+                  aria-label={gt`Choose editor`}
+                  data-toolbar-control=""
+                  size={isPanel ? "sm" : "icon-xs"}
+                  variant={isPanel ? "ghost" : "outline"}
+                  part="secondary"
+                  panel={isPanel}
+                />
+              }
             />
-          </TooltipTrigger>
-          <TooltipPopup side="top">
-            <T>Choose editor</T>
-          </TooltipPopup>
-        </Tooltip>
+          }
+          label={
+            <>
+              <T>Choose editor</T>
+            </>
+          }
+        >
+          <ChevronDownIcon
+            aria-hidden="true"
+            className={isPanel ? THREAD_DETAILS_PANEL_CHEVRON_CLASS : "size-4"}
+          />
+        </SharedTooltipTrigger>
         <MenuPopup
           align="end"
           {...(isPanel ? { anchor: panelAnchorRef } : {})}

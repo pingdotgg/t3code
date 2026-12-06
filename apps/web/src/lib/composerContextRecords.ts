@@ -28,7 +28,7 @@ import type {
   ThreadContextRecord,
   ThreadId,
 } from "@t3tools/contracts";
-import { decodeMsg, msg } from "gt-react";
+import { mFallback, msg, plural as gtPlural, part, select } from "gt-react";
 import { upgradeLegacyContextMessage } from "@t3tools/shared/composerContextLegacy";
 import { encodeComposerContextFragment } from "@t3tools/shared/composerContextClipboard";
 import {
@@ -43,7 +43,12 @@ import {
 } from "./composerContextReferences";
 import type { ComposerFileAttachment, ComposerImageAttachment } from "~/composerDraftStore";
 import type { AttachmentUploadState } from "./attachmentUploadState";
-import { normalizeElementContextSelection } from "./elementContext";
+import {
+  clampOptionalShortString,
+  clampPageTitle,
+  clampPageUrl,
+  normalizeElementContextSelection,
+} from "./elementContext";
 import {
   formatTerminalContextLabel,
   normalizeTerminalContextText,
@@ -85,17 +90,16 @@ function diffRangeLabel(
   }
   if (end === undefined) {
     return before
-      ? resolve(msg("L{start} (before)", { $context: "line in the old version of a diff" }), {
-          start,
-        })
+      ? resolve(msg({ context: "line in the old version of a diff" })`L${{ start }} (before)`)
       : `L${start}`;
   }
   return before
     ? resolve(
-        msg("L{start} to L{end} (before)", { $context: "line range in the old version of a diff" }),
-        { start, end },
+        msg({
+          context: "line range in the old version of a diff",
+        })`L${{ start }} to L${{ end }} (before)`,
       )
-    : resolve(msg("L{start} to L{end}", { $context: "line range in a diff" }), { start, end });
+    : resolve(msg({ context: "line range in a diff" })`L${{ start }} to L${{ end }}`);
 }
 
 /** Without `resolve` the label stays English, for records sent to the agent. */
@@ -126,7 +130,7 @@ export function reviewCommentSectionText(sectionTitle: string, resolve: MessageR
   const known = REVIEW_SECTION_TITLES.get(sectionTitle);
   if (known !== undefined) return resolve(known);
   const number = /^PR #(\d+) review$/u.exec(sectionTitle)?.[1];
-  return number === undefined ? sectionTitle : resolve(msg("PR #{number} review", { number }));
+  return number === undefined ? sectionTitle : resolve(msg`PR #${{ number }} review`);
 }
 
 /** A stored `rangeLabel` such as "+12 to +15" or "L3 to L9" for display. */
@@ -134,10 +138,11 @@ export function reviewCommentRangeText(rangeLabel: string, resolve: MessageResol
   const range = /^([+-]?L?\d+) to ([+-]?L?\d+)$/u.exec(rangeLabel);
   return range === null
     ? rangeLabel
-    : resolve(msg("{start} to {end}", { $context: "a range of lines in a file or diff" }), {
-        start: range[1]!,
-        end: range[2]!,
-      });
+    : resolve(
+        msg({
+          context: "a range of lines in a file or diff",
+        })`${{ start: range[1]! }} to ${{ end: range[2]! }}`,
+      );
 }
 
 /** A preview annotation record's `targetSummary` rebuilt in the UI language when it has counts. */
@@ -156,27 +161,39 @@ export function previewAnnotationTargetText(
   if (elements > 0) {
     parts.push(
       resolve(
-        msg("{count, plural, one {{count} selected element} other {{count} selected elements}}", {
-          count: elements,
-        }),
+        msg`${gtPlural(
+          { count: elements },
+          {
+            one: part`${{ count: elements }} selected element`,
+            other: part`${{ count: elements }} selected elements`,
+          },
+        )}`,
       ),
     );
   }
   if ((record.regionCount ?? 0) > 0) {
     parts.push(
       resolve(
-        msg("{count, plural, one {{count} marked region} other {{count} marked regions}}", {
-          count: record.regionCount!,
-        }),
+        msg`${gtPlural(
+          { count: record.regionCount! },
+          {
+            one: part`${{ count: record.regionCount! }} marked region`,
+            other: part`${{ count: record.regionCount! }} marked regions`,
+          },
+        )}`,
       ),
     );
   }
   if ((record.strokeCount ?? 0) > 0) {
     parts.push(
       resolve(
-        msg("{count, plural, one {{count} drawing} other {{count} drawings}}", {
-          count: record.strokeCount!,
-        }),
+        msg`${gtPlural(
+          { count: record.strokeCount! },
+          {
+            one: part`${{ count: record.strokeCount! }} drawing`,
+            other: part`${{ count: record.strokeCount! }} drawings`,
+          },
+        )}`,
       ),
     );
   }
@@ -223,36 +240,58 @@ export function pullRequestContextKindLabel(
     switch (state) {
       case null:
         return resolve(
-          msg("{term, select, mr {Merge request} cr {Change request} other {Pull request}}"),
-          variables,
+          msg`${select(
+            { term: variables.term },
+            {
+              mr: "Merge request",
+              cr: "Change request",
+              other: "Pull request",
+            },
+          )}`,
         );
       case "open":
         return resolve(
-          msg(
-            "{term, select, mr {Open merge request} cr {Open change request} other {Open pull request}}",
-          ),
-          variables,
+          msg`${select(
+            { term: variables.term },
+            {
+              mr: "Open merge request",
+              cr: "Open change request",
+              other: "Open pull request",
+            },
+          )}`,
         );
       case "draft":
         return resolve(
-          msg(
-            "{term, select, mr {Draft merge request} cr {Draft change request} other {Draft pull request}}",
-          ),
-          variables,
+          msg`${select(
+            { term: variables.term },
+            {
+              mr: "Draft merge request",
+              cr: "Draft change request",
+              other: "Draft pull request",
+            },
+          )}`,
         );
       case "merged":
         return resolve(
-          msg(
-            "{term, select, mr {Merged merge request} cr {Merged change request} other {Merged pull request}}",
-          ),
-          variables,
+          msg`${select(
+            { term: variables.term },
+            {
+              mr: "Merged merge request",
+              cr: "Merged change request",
+              other: "Merged pull request",
+            },
+          )}`,
         );
       case "closed":
         return resolve(
-          msg(
-            "{term, select, mr {Closed merge request} cr {Closed change request} other {Closed pull request}}",
-          ),
-          variables,
+          msg`${select(
+            { term: variables.term },
+            {
+              mr: "Closed merge request",
+              cr: "Closed change request",
+              other: "Closed pull request",
+            },
+          )}`,
         );
     }
   }
@@ -272,10 +311,10 @@ export function previewAnnotationContextLabel(
     const previous = comment.charCodeAt(end - 1);
     const next = comment.charCodeAt(end);
     if (previous >= 0xd800 && previous <= 0xdbff && next >= 0xdc00 && next <= 0xdfff) end -= 1;
-    return `${comment.slice(0, end)}…`;
+    return `${comment.slice(0, end).trimEnd()}…`;
   }
   const fallback = msg("Preview annotation");
-  return annotation.pageTitle?.trim() || (resolve ? resolve(fallback) : decodeMsg(fallback));
+  return annotation.pageTitle?.trim() || (resolve ?? mFallback)(fallback);
 }
 
 export function terminalContextReference(context: TerminalContextDraft): ComposerContextReference {
@@ -449,8 +488,8 @@ export function previewAnnotationContextRecord(
       "preview-annotation",
     ),
     annotationId: annotation.id,
-    pageUrl: annotation.pageUrl,
-    pageTitle: annotation.pageTitle,
+    pageUrl: clampPageUrl(annotation.pageUrl),
+    pageTitle: clampPageTitle(annotation.pageTitle),
     comment: clampContextText(
       annotation.comment.trim(),
       COMPOSER_CONTEXT_PREVIEW_COMMENT_MAX_CHARS,
@@ -465,7 +504,10 @@ export function previewAnnotationContextRecord(
           elementIds: targets.map((target) => target.id),
         }
       : {}),
-    styleChangeDetails: annotation.styleChanges.map((change) => ({ ...change })),
+    styleChangeDetails: annotation.styleChanges.map((change) => ({
+      ...change,
+      selector: clampOptionalShortString(change.selector),
+    })),
     ...(annotation.regions.length > 0 ? { regionCount: annotation.regions.length } : {}),
     ...(annotation.strokes.length > 0 ? { strokeCount: annotation.strokes.length } : {}),
     ...(options?.screenshotContextId !== undefined
@@ -521,6 +563,17 @@ export function uploadedAttachmentContextRecord(
   return attachmentId === undefined
     ? null
     : attachmentContextRecord({ attachment, attachmentId, contextId });
+}
+
+/** A clipboard record pastes from the server id, or from local bytes until it has one. */
+export function copyableAttachmentContextRecord(
+  attachment: Extract<ComposerContextAttachment, { file: unknown }>,
+  upload: AttachmentUploadState | undefined,
+): ImageContextRecord | FileContextRecord | null {
+  return (
+    uploadedAttachmentContextRecord(attachment, upload) ??
+    (attachment.file ? attachmentContextRecord({ attachment, attachmentId: attachment.id }) : null)
+  );
 }
 
 export function attachmentContextRecord(
@@ -610,7 +663,13 @@ export function selectedMessageContextFragment(input: {
   const selectedIds = new Set(
     collectComposerContextReferences(input.markdown).map((occurrence) => occurrence.contextId),
   );
-  const records = input.records.filter((record) => selectedIds.has(record.contextId));
+  const retainedIds = new Set(selectedIds);
+  for (const record of input.records) {
+    const known = asKnownContextRecord(record);
+    if (known?.kind !== "preview-annotation" || !known.screenshotContextId) continue;
+    if (selectedIds.has(known.contextId)) retainedIds.add(known.screenshotContextId);
+  }
+  const records = input.records.filter((record) => retainedIds.has(record.contextId));
   if (records.length === 0) return null;
   return encodeComposerContextFragment({
     version: 1,

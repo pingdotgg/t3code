@@ -8,7 +8,7 @@ import { AppBar } from "../../components/ui/AppBar";
 import type { AppBarMenuItem } from "../../components/ui/AppBar.types";
 import type { ReviewSectionItem } from "./reviewModel";
 import { useReviewHeaderPresentation } from "./useReviewHeaderPresentation";
-import { T, useGT, Var } from "gt-react-native";
+import { T, useGT, Var, plural, part as gtPart } from "gt-react-native";
 import { type Ref, type ReactElement, useImperativeHandle, useRef, useState } from "react";
 import { Pressable, ScrollView, type NativeSyntheticEvent, StyleSheet, View } from "react-native";
 import { RefreshControl } from "../../components/ui/RefreshControl";
@@ -59,7 +59,7 @@ import { resolveSelectedReviewFileId } from "./reviewPaneSelection";
 import { buildReviewSectionMenu } from "./review-section-menu";
 import { reportShowcaseSceneRendered } from "../showcase/showcaseRenderSignal";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
-import type { usePullRequestFileFilter } from "../pull-requests/usePullRequestFileFilter";
+import type { useHideTestFilesPreference } from "../pull-requests/usePullRequestFileFilter";
 
 function ReviewHeader(
   props: Parameters<typeof useReviewHeaderPresentation>[0] & {
@@ -68,7 +68,7 @@ function ReviewHeader(
     readonly showChangedFilesToggle: boolean;
     readonly selectedRepositoryKey: string | null;
     readonly onSelectRepository: (key: string | null) => void;
-    readonly fileFilter: ReturnType<typeof usePullRequestFileFilter>;
+    readonly fileFilter: ReturnType<typeof useHideTestFilesPreference>;
     readonly onSelectSection: (sectionId: string) => void;
     readonly onReturnToThread: () => void;
   },
@@ -92,14 +92,14 @@ function ReviewHeader(
       subtitle={presentation.subtitle}
       onBack={props.onReturnToThread}
       hideBottomBorder
-      backInSplitView={{ accessibilityLabel: gt("Back to chat"), icon: "chevron.left" }}
+      backInSplitView={{ accessibilityLabel: gt`Back to chat`, icon: "chevron.left" }}
       actions={
         props.showChangedFilesToggle
           ? [
               {
                 accessibilityLabel: panes.auxiliaryPaneVisible
-                  ? gt("Hide changed files")
-                  : gt("Show changed files"),
+                  ? gt`Hide changed files`
+                  : gt`Show changed files`,
                 icon: "sidebar.right",
                 selected: panes.auxiliaryPaneVisible,
                 onPress: toggleAuxiliaryPane,
@@ -112,7 +112,7 @@ function ReviewHeader(
         ...(props.showSectionToolbar
           ? [
               {
-                title: gt("Select diff"),
+                title: gt`Select diff`,
                 icon: presentation.menuIcon,
                 items: [
                   {
@@ -121,13 +121,13 @@ function ReviewHeader(
                     items: [
                       sectionAction(
                         props.sectionMenu.branchChanges,
-                        gt("Changes", { $context: "diff section: branch changes" }),
+                        gt({ context: "diff section: branch changes" })`Changes`,
                       ),
                       sectionAction(
                         props.sectionMenu.workingTree,
-                        gt("Uncommitted", { $context: "diff section: working tree" }),
+                        gt({ context: "diff section: working tree" })`Uncommitted`,
                       ),
-                      sectionAction(props.sectionMenu.latestTurn, gt("Latest turn")),
+                      sectionAction(props.sectionMenu.latestTurn, gt`Latest turn`),
                     ],
                   },
                   {
@@ -136,7 +136,7 @@ function ReviewHeader(
                     items: [
                       {
                         id: "hide-tests",
-                        title: gt("Hide test files"),
+                        title: gt`Hide test files`,
                         icon: "line.3.horizontal.decrease",
                         selected: props.fileFilter.hideTestFiles,
                         onPress: props.fileFilter.toggle,
@@ -147,7 +147,7 @@ function ReviewHeader(
                     ? [
                         {
                           id: "turns",
-                          title: gt("Turn", { $context: "agent turn, diff section menu" }),
+                          title: gt({ context: "agent turn, diff section menu" })`Turn`,
                           items: props.sectionMenu.turns.map((section) => ({
                             id: `section:${section.id}`,
                             title: section.title,
@@ -162,11 +162,11 @@ function ReviewHeader(
                     ? [
                         {
                           id: "repositories",
-                          title: gt("Repository"),
+                          title: gt`Repository`,
                           items: [
                             {
                               id: "repository:all",
-                              title: gt("All repositories"),
+                              title: gt`All repositories`,
                               selected: props.selectedRepositoryKey === null,
                               onPress: () => props.onSelectRepository(null),
                             },
@@ -296,14 +296,20 @@ const ReviewFileNavigatorRow = function ReviewFileNavigatorRow(props: {
       >
         {file.path}
       </Text>
-      <View className="mt-1 flex-row gap-2">
-        <Text className="text-2xs font-t3-bold text-adaptive-emerald-700-300">
-          +{formatDiffCount(file.additions)}
-        </Text>
-        <Text className="text-2xs font-t3-bold text-adaptive-rose-700-300">
-          -{formatDiffCount(file.deletions)}
-        </Text>
-      </View>
+      {file.additions > 0 || file.deletions > 0 ? (
+        <View className="mt-1 flex-row gap-2">
+          {file.additions > 0 ? (
+            <Text className="text-2xs font-t3-bold text-adaptive-emerald-700-300">
+              +{formatDiffCount(file.additions)}
+            </Text>
+          ) : null}
+          {file.deletions > 0 ? (
+            <Text className="text-2xs font-t3-bold text-adaptive-rose-700-300">
+              −{formatDiffCount(file.deletions)}
+            </Text>
+          ) : null}
+        </View>
+      ) : null}
     </PaneListItem>
   );
 };
@@ -366,10 +372,14 @@ function ReviewFileNavigator({ files, sectionId, onSelectFile, ref }: ReviewFile
   return (
     <SheetPane>
       <AppBar
-        title={gt("Changed files")}
-        subtitle={gt("{count, plural, one {{count} file} other {{count} files}}", {
-          count: files.length,
-        })}
+        title={gt`Changed files`}
+        subtitle={gt`${plural(
+          { count: files.length },
+          {
+            one: gtPart`${{ count: files.length }} file`,
+            other: gtPart`${{ count: files.length }} files`,
+          },
+        )}`}
         hideBottomBorder
       />
       <ScreenContent insetHorizontal>
@@ -477,6 +487,8 @@ export function ReviewSheet(props: ReviewSheetProps) {
     setIsPullRefreshing(false);
   };
   const isRefreshing = isPullRefreshing || isSelectedSectionPending || areFilePatchesPending;
+  const isFallbackLoadingStatus =
+    selectedSection?.isLoading === true && selectedSection.diff === null && !error;
   // A refresh that starts programmatically adds its height to the native top inset and
   // subtracts it when it ends. If topContentInset changes in between, the inset ends up
   // short and the content sits under the header, so the fallback ScrollView starts over.
@@ -669,10 +681,10 @@ export function ReviewSheet(props: ReviewSheetProps) {
       children.push(
         <EmptyState
           key="review-tests-hidden"
-          title={gt("Only test files changed")}
-          detail={gt("Test files are hidden from this review.")}
+          title={gt`Only test files changed`}
+          detail={gt`Test files are hidden from this review.`}
           action={
-            <Button label={gt("Show test files")} tone="contrast" onPress={fileFilter.showAll} />
+            <Button label={gt`Show test files`} tone="contrast" onPress={fileFilter.showAll} />
           }
           variant="plain"
         />,
@@ -690,14 +702,18 @@ export function ReviewSheet(props: ReviewSheetProps) {
     headerDiffSummary.additions,
     headerDiffSummary.deletions,
     pendingReviewCommentCount > 0
-      ? gt("{count, plural, one {{count} comment} other {{count} comments}}", {
-          count: pendingReviewCommentCount,
-        })
+      ? gt`${plural(
+          { count: pendingReviewCommentCount },
+          {
+            one: gtPart`${{ count: pendingReviewCommentCount }} comment`,
+            other: gtPart`${{ count: pendingReviewCommentCount }} comments`,
+          },
+        )}`
       : null,
   ]
     .filter(Boolean)
     .join(" · ");
-  const headerTitleText = selectedSection?.title ?? gt("Review changes");
+  const headerTitleText = selectedSection?.title ?? gt`Review changes`;
 
   return (
     <>
@@ -733,7 +749,7 @@ export function ReviewSheet(props: ReviewSheetProps) {
               <EnvironmentConnectionNotice
                 environmentLabel={
                   environment.presentation?.entry.target.label ??
-                  gt("Environment", { $context: "fallback name for a server" })
+                  gt({ context: "fallback name for a server" })`Environment`
                 }
                 connection={
                   environment.presentation?.connection ?? {
@@ -766,6 +782,11 @@ export function ReviewSheet(props: ReviewSheetProps) {
                   <NativeReviewDiffView
                     collapsable={false}
                     testID="review-native-diff-view"
+                    loadingFallback={
+                      <View style={contentStatusContainerStyle}>
+                        <ContentStatus loading detail={gt`Loading diff…`} />
+                      </View>
+                    }
                     refreshing={
                       isPullRefreshing || isSelectedSectionPending || areFilePatchesPending
                     }
@@ -814,8 +835,9 @@ export function ReviewSheet(props: ReviewSheetProps) {
               className="flex-1"
               refreshControl={
                 // Fallback and empty states need refresh controls; only Android has an explicit refresh menu.
+                // While "Loading diff…" shows, a second spinner above it would push it down.
                 <RefreshControl
-                  refreshing={isRefreshing}
+                  refreshing={isPullRefreshing || (isRefreshing && !isFallbackLoadingStatus)}
                   onRefresh={() => void handlePullToRefresh()}
                 />
               }
@@ -824,19 +846,16 @@ export function ReviewSheet(props: ReviewSheetProps) {
               {!selectedSection ? (
                 error ? null : (
                   <ContentStatus
-                    title={gt("No review diffs")}
-                    detail={gt(
-                      "This thread has no ready turn diffs and the worktree diff is empty.",
-                    )}
+                    title={gt`No review diffs`}
+                    detail={gt`This thread has no ready turn diffs and the worktree diff is empty.`}
                   />
                 )
-              ) : error && selectedSection.diff === null ? null : selectedSection.isLoading &&
-                selectedSection.diff === null ? (
-                <ContentStatus loading detail={gt("Loading diff…")} />
+              ) : error && selectedSection.diff === null ? null : isFallbackLoadingStatus ? (
+                <ContentStatus loading detail={gt`Loading diff…`} />
               ) : parsedDiff.kind === "empty" ? (
                 <ContentStatus
-                  title={gt("No changes")}
-                  detail={selectedSection.subtitle ?? gt("This diff is empty.")}
+                  title={gt`No changes`}
+                  detail={selectedSection.subtitle ?? gt`This diff is empty.`}
                 />
               ) : parsedDiff.kind === "raw" ? (
                 <ContentBand spacing="roomy">

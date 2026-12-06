@@ -3,6 +3,7 @@ import {
   type WorkflowHook,
   WorkflowQuestion,
   type WorkflowRunReference,
+  type WorkflowRunsAboutInput,
   applyWorkflowRunsUpdate,
   type WorkflowRunsSnapshot,
   type WorkflowRunsUpdate,
@@ -87,11 +88,14 @@ export class Workflows extends Context.Service<
         readonly parent?: WorkflowStore.RunParent;
         /** The version to run, when the caller holds a definition. Without it, the newest. */
         readonly version?: number;
+        /** What a new run is about. A start that finds its run already there leaves it be. */
+        readonly subject?: WorkflowStore.ReferenceInput;
       },
     ) => Effect.Effect<{ readonly runId: string }, WorkflowError>;
     /**
      * Say that something a run waits on happened. `delivered` woke a wait; `buffered` is kept for
-     * a wait that has not opened yet, for `ttl` (seven days by default).
+     * a wait that has not opened yet, for `ttl` (seven days by default); `already_delivered` is a
+     * retry of an id that already woke a wait, so it woke nothing.
      */
     readonly signal: (
       address: WorkflowStore.SignalAddress,
@@ -104,7 +108,7 @@ export class Workflows extends Context.Service<
         /** The client session that sent it, where one did. A name is shared; this is not. */
         readonly answeredBySession?: string | undefined;
       },
-    ) => Effect.Effect<"delivered" | "buffered", WorkflowInputError>;
+    ) => Effect.Effect<"delivered" | "buffered" | "already_delivered", WorkflowInputError>;
     /**
      * Answer the question a run asks a person. One answer per time it is asked: a second, a
      * double click, wakes nothing and is not kept for later.
@@ -133,6 +137,9 @@ export class Workflows extends Context.Service<
         readonly run: WorkflowStore.WorkflowRun;
         readonly steps: ReadonlyArray<WorkflowStore.WorkflowStep>;
         readonly references: ReadonlyArray<WorkflowRunReference>;
+        /** Its open questions. */
+        readonly questions: ReadonlyArray<WorkflowQuestion>;
+        readonly children?: ReadonlyArray<WorkflowStore.WorkflowRun>;
       },
       WorkflowRunNotFoundError | WorkflowInputError
     >;
@@ -140,7 +147,21 @@ export class Workflows extends Context.Service<
       readonly status?: WorkflowStore.WorkflowRunStatus;
       /** Only runs their workflow tagged with this. */
       readonly tag?: string;
+      /** Only runs about this: their subject's web address, or its key, such as a thread id. */
+      readonly subject?: string;
     }) => Effect.Effect<ReadonlyArray<WorkflowStore.WorkflowRun>, WorkflowInputError>;
+    /**
+     * The runs about an item, by its web address (as `list` reads `subject`) or by the issue or
+     * pull request it is, and the questions they have open, for the item's own view: the runs
+     * list is the newest runs of every subject.
+     */
+    readonly about: (item: WorkflowRunsAboutInput) => Effect.Effect<
+      {
+        readonly runs: ReadonlyArray<WorkflowStore.WorkflowRun>;
+        readonly questions: ReadonlyArray<WorkflowQuestion>;
+      },
+      WorkflowInputError
+    >;
     /** The run once `done` holds for it. Looks now, then on every change to the run. */
     readonly waitFor: (
       runId: string,
@@ -208,6 +229,9 @@ export const disabled = Workflows.of({
   list: Effect.fn("Workflows.list")(function* () {
     return yield* Effect.succeed<ReadonlyArray<WorkflowStore.WorkflowRun>>([]);
   }),
+  about: Effect.fn("Workflows.about")(function* () {
+    return yield* Effect.succeed({ runs: [], questions: [] });
+  }),
   waitFor: Effect.fn("Workflows.waitFor")(function* () {
     return yield* Effect.never;
   }),
@@ -261,6 +285,7 @@ export const off = Workflows.of({
   withdraw: refuseOff,
   get: refuseOff,
   list: refuseOff,
+  about: refuseOff,
   questions: refuseOff(),
   hooks: refuseOff(),
   stored: refuseOff,

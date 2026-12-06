@@ -27,7 +27,10 @@ const WithdrawResult = Schema.Struct({
   withdrawal: Schema.Literals(["withdrawn", "not_open"]),
 });
 const ThreadTitleResult = Schema.Struct({ thread: Schema.Struct({ title: Schema.String }) });
-const SignalResult = Schema.Struct({ delivery: Schema.Literals(["delivered", "buffered"]) });
+const SignalResult = Schema.Struct({
+  delivery: Schema.Literals(["delivered", "buffered"]),
+  alreadyDelivered: Schema.optional(Schema.Boolean),
+});
 
 const decodeJson = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Json));
 const jsonArgument = (text: string, what: string) =>
@@ -108,6 +111,10 @@ const listCommand = Command.make("list", {
     Flag.withDescription("Only runs their workflow tagged with this."),
     Flag.optional,
   ),
+  subject: Flag.String("subject").pipe(
+    Flag.withDescription("Only runs about this: the web address of their subject, or a thread id."),
+    Flag.optional,
+  ),
   json: jsonFlag,
 }).pipe(
   Command.withDescription("List workflow runs, newest first."),
@@ -121,6 +128,7 @@ const listCommand = Command.make("list", {
             action: "list",
             ...(Option.isSome(flags.status) ? { status: flags.status.value } : {}),
             ...(Option.isSome(flags.tag) ? { tag: flags.tag.value } : {}),
+            ...(Option.isSome(flags.subject) ? { subject: flags.subject.value } : {}),
           },
           RunsResult,
         );
@@ -281,7 +289,7 @@ const signalCommand = Command.make("signal", {
         // Named on the answer to a question it sends.
         { ...flags, json: false, clientLabel: threadTitle || "t3 workflow signal" },
         Effect.fn("cli.workflow.signal")(function* (tools) {
-          const { delivery } = yield* tools.call(
+          const { delivery, alreadyDelivered } = yield* tools.call(
             "t3_workflow",
             {
               action: "signal",
@@ -295,7 +303,11 @@ const signalCommand = Command.make("signal", {
             SignalResult,
           );
           yield* Console.log(
-            delivery === "delivered" ? "Delivered." : "Kept until a run waits for it.",
+            alreadyDelivered === true
+              ? "Already delivered."
+              : delivery === "delivered"
+                ? "Delivered."
+                : "Kept until a run waits for it.",
           );
         }),
       );
