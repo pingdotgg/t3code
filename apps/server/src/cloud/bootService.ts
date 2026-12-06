@@ -1380,18 +1380,13 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
       }
     }
 
-    // A managed policy that turns updates off still lets an installed runtime run the service;
-    // only the download it would otherwise do is refused. The installer rechecks this, because a
-    // prune in another process can remove the cached runtime between the two reads.
+    // A cached runtime reconciles offline, so only a download asks the mirror for the release.
     const [entryExists, sentinel] = yield* Effect.all([
       fs.exists(runtimePaths.entryPath),
       fs.readFileString(runtimePaths.sentinelPath).pipe(Effect.option),
     ]).pipe(Effect.mapError((cause) => new BootServiceInstallError({ cause })));
     const runtimeInstalled =
       entryExists && Option.isSome(sentinel) && sentinel.value.trim() === input.cliVersion;
-    if (options?.updates?.refusal !== undefined && !runtimeInstalled) {
-      return yield* new BootServiceUpdatesRefusedError({ reason: options.updates.refusal });
-    }
 
     yield* ensurePinnedRuntimeInstalled({
       baseDir: input.baseDir,
@@ -1403,7 +1398,6 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
       platform,
       arch,
       releaseBaseUrl: options?.updates?.releaseBaseUrl ?? releaseBaseUrl,
-      // A cached runtime is validated locally; only a download needs the release source.
       requirePublishedRelease:
         !runtimeInstalled && options?.updates?.requirePublishedRelease === true,
       ...(options?.updates?.refusal === undefined ? {} : { refusal: options.updates.refusal }),

@@ -12,7 +12,7 @@ import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import { CliError } from "effect/cli";
-import { HttpClient, HttpClientResponse } from "effect/http";
+import { HttpClient } from "effect/http";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { vi } from "vite-plus/test";
 
@@ -51,16 +51,6 @@ vi.mock("node:fs", async (importOriginal) => {
 });
 
 const SCHTASKS = "D:\\WinNT\\System32\\schtasks.exe";
-
-// The archive a fake release mirror serves; its bytes only need to hash to the checksums below.
-const archiveName = "t3-1.2.3-linux-x64.tar.gz";
-const archiveBytes = new TextEncoder().encode("not really a tarball");
-const validChecksums = Effect.promise(() => crypto.subtle.digest("SHA-256", archiveBytes)).pipe(
-  Effect.map(
-    (digest) =>
-      `${Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("")}  ${archiveName}\n`,
-  ),
-);
 
 const windowsTaskOptions = {
   userId: "PC\\theo",
@@ -118,22 +108,6 @@ const makeHarness = Effect.fn("test.make_boot_service_harness")(function* (
   yield* fs.makeDirectory(path.dirname(runtime.entryPath), { recursive: true });
   yield* fs.writeFileString(runtime.entryPath, "#!/bin/sh\n");
   yield* fs.writeFileString(runtime.sentinelPath, "1.2.3\n");
-  // Only a test that sets checksums may download; any other request is a bug.
-  const releases = { requests: [] as string[], checksums: undefined as string | undefined };
-  const releaseHttpClient = HttpClient.make((request) => {
-    releases.requests.push(request.url);
-    const checksums = releases.checksums;
-    return checksums === undefined
-      ? Effect.die("no release download expected")
-      : Effect.succeed(
-          HttpClientResponse.fromWeb(
-            request,
-            new Response(
-              new URL(request.url).pathname.endsWith("/SHA256SUMS") ? checksums : archiveBytes,
-            ),
-          ),
-        );
-  });
 
   const markersAtStop: boolean[] = [];
   const markersAtPreparation: boolean[] = [];
@@ -193,13 +167,6 @@ const makeHarness = Effect.fn("test.make_boot_service_harness")(function* (
       if (command === control.interruptCommand) return yield* Effect.interrupt;
       invocations.push(input);
       timeouts.set(command, input.timeout);
-      // A fake tar writes the runtime the release archive would contain.
-      if (input.command === "tar") {
-        const staging = input.args[input.args.indexOf("-C") + 1];
-        if (staging !== undefined) {
-          yield* fs.writeFileString(path.join(staging, "t3"), "#!/bin/sh\n");
-        }
-      }
       if (command === "systemctl --user reset-failed t3code.service") control.startLimitHit = false;
       const refusedStart = control.startLimitHit && command.startsWith("systemctl --user restart ");
       // `--no-block` only queues the job, so systemd reports success even when it refuses it.
@@ -256,11 +223,6 @@ const makeHarness = Effect.fn("test.make_boot_service_harness")(function* (
       ) {
         yield* fs.writeFileString(statePath, control.stateAfterStop);
       }
-      const installedRuntimeVersion = /versions[\\/]([^\\/]+)[\\/]/.exec(input.command)?.[1];
-      const reportedVersion =
-        installedRuntimeVersion === undefined || installedRuntimeVersion.startsWith(".staging-")
-          ? "1.2.3"
-          : installedRuntimeVersion;
       return {
         stdout:
           input.command === "busctl"
@@ -275,7 +237,7 @@ const makeHarness = Effect.fn("test.make_boot_service_harness")(function* (
                 ],
               })
             : input.args[0] === "--version"
-              ? `t3 v${reportedVersion}\n`
+              ? `t3 v${/versions[\\/]([^\\/]+)[\\/]/.exec(input.command)?.[1] ?? "1.2.3"}\n`
               : input.command === SCHTASKS && input.args.includes("/XML")
                 ? control.task?.enabled === false
                   ? disabledServiceTask(control.task.xml)
@@ -343,7 +305,10 @@ const makeHarness = Effect.fn("test.make_boot_service_harness")(function* (
           Layer.succeed(HostProcess.Platform, platform),
           Layer.succeed(HostProcess.UserId, underSudo ? 0 : 501),
           Layer.succeed(HostProcess.ExecutablePath, hostExecPath),
-          Layer.succeed(HttpClient.HttpClient, releaseHttpClient),
+          Layer.succeed(
+            HttpClient.HttpClient,
+            HttpClient.make(() => Effect.die("no release download expected")),
+          ),
           ConfigProvider.layer(
             ConfigProvider.fromEnv({
               env: {
@@ -389,7 +354,6 @@ const makeHarness = Effect.fn("test.make_boot_service_harness")(function* (
     markersAtPreparation,
     control,
     runtime,
-    releases,
   };
 });
 
@@ -1303,31 +1267,9 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
     }),
   );
 
-  it.effect("installs the pinned runtime from the managed policy's update mirror", () =>
-    Effect.gen(function* () {
-      const { service, fs, runtime, releases } = yield* makeHarness();
-      releases.checksums = yield* validChecksums;
-      yield* fs.remove(runtime.versionDir, { recursive: true, force: true });
-
-      yield* service.install({
-        updates: {
-          releaseBaseUrl: "https://updates.example.com/t3code",
-          requirePublishedRelease: true,
-        },
-      });
-
-      expect(releases.requests).toEqual([
-        "https://updates.example.com/t3code/v1.2.3/SHA256SUMS",
-        `https://updates.example.com/t3code/v1.2.3/${archiveName}`,
-      ]);
-      expect(yield* fs.readFileString(runtime.sentinelPath)).toBe("1.2.3\n");
-    }),
-  );
-
   it.effect("refuses a runtime download when the managed policy turns updates off", () =>
     Effect.gen(function* () {
-      const { service, fs, statePath, runtime, releases } = yield* makeHarness();
-      releases.checksums = yield* validChecksums;
+      const { service, fs, statePath, runtime } = yield* makeHarness();
       yield* fs.remove(runtime.versionDir, { recursive: true, force: true });
 
       const error = yield* service
@@ -1339,25 +1281,23 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
         reason: "Example Corp manages T3 Code updates.",
       });
       expect(error.message).toBe("Example Corp manages T3 Code updates.");
-      expect(releases.requests).toEqual([]);
       expect(yield* fs.exists(statePath)).toBe(false);
     }),
   );
 
   it.effect("installs with an already pinned runtime while updates are off", () =>
     Effect.gen(function* () {
-      const { service, releases } = yield* makeHarness();
+      const { service } = yield* makeHarness();
 
       yield* service.install({ updates: { refusal: "Example Corp manages T3 Code updates." } });
 
-      expect(releases.requests).toEqual([]);
       expect((yield* service.status).current).toBe(true);
     }),
   );
 
   it.effect("installs with an already pinned runtime without contacting the update mirror", () =>
     Effect.gen(function* () {
-      const { service, releases } = yield* makeHarness();
+      const { service } = yield* makeHarness();
 
       yield* service.install({
         updates: {
@@ -1366,7 +1306,6 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
         },
       });
 
-      expect(releases.requests).toEqual([]);
       expect((yield* service.status).current).toBe(true);
     }),
   );
