@@ -13325,14 +13325,13 @@
   "9c628cb3fde9da73": "Videos over 50 MB cannot be shared directly. Save it to your device instead, or share a temporary link (recipients must be able to reach this server).",
   "c8e72948aaef7156": "Saved",
   "d7607321ec3bd1a8": "Save",
-  "88d7330e38e21263": "Share sender context with agents",
   "4c54620c65f7fffc": "sender context",
   "2c1d83527b7a33e1": "sent from",
+  "c54f663d67f9d6a2": "sender details",
   "c2debd923c524455": "Local",
   "39b9bfb370c09c5b": "Remote",
-  "657c81c416af9af0": "Copy sender details",
-  "70244c61bb69ac00": "Sender details",
-  "f0faf24d91f06e15": "Tell agents which device and connection you use so they can share links that work for you. Select the info icon beside a message to see its sender details.",
-  "c54f663d67f9d6a2": "sender details",
-  "53480b0c62e8ed08": ["Sender details · ", ["reach"]]
+  "184af2aa2c42f00b": "Sent from",
+  "cf829610b18140f3": "Sender context",
+  "4ceb1b775794fe7c": "Tell agents which device and connection sent each message so links work where you are.",
+  "5537078030182ae9": ["Sent from · ", ["reach"]]
 }

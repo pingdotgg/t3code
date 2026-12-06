@@ -339,13 +339,13 @@ function SenderContextRow() {
       serverScoped
       {...searchableSetting("sender-context-beta")}
       settingKeys={["senderContextEnabled"]}
-      description={gt`Tell agents which device and connection you use so they can share links that work for you. Select the info icon beside a message to see its sender details.`}
+      description={gt`Tell agents which device and connection sent each message so links work where you are.`}
       control={
         <ScopedSwitch
           settingKeys={["senderContextEnabled"]}
           checked={settings.senderContextEnabled}
           onCheckedChange={(checked) => updateSettings({ senderContextEnabled: Boolean(checked) })}
-          aria-label={gt`Share sender context with agents`}
+          aria-label={gt`Sender context`}
         />
       }
     />

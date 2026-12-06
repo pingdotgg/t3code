@@ -1205,14 +1205,13 @@ function UserMessageSentFromButton({ sentFrom }: { readonly sentFrom: string }) 
   const gt = useGT();
   const [open, setOpen] = useState(false);
   const { summary, reach } = summarizeSentFrom(sentFrom);
-  const rawNote = sentFrom.trim();
   const reachLabel =
     reach === "local"
       ? gt({ context: "connection reachability, user is at this machine" })`Local`
       : reach === "remote"
         ? gt({ context: "connection reachability, user is on another device" })`Remote`
         : undefined;
-  const label = gt`Sender details`;
+  const label = gt`Sent from`;
 
   return (
     <Popover open={open} onOpenChange={setOpen}>
@@ -1230,7 +1229,7 @@ function UserMessageSentFromButton({ sentFrom }: { readonly sentFrom: string }) 
         <InfoIcon aria-hidden="true" className="size-3" />
       </SharedTooltipTrigger>
       <PopoverPopup width="md" padding="compact" side="top" align="end" touchBackdrop>
-        <div className="flex flex-col gap-1.5">
+        <div className="flex flex-col gap-1">
           <div className="flex items-center justify-between gap-2">
             <PopoverTitle>{label}</PopoverTitle>
             <div className="flex shrink-0 items-center gap-1">
@@ -1245,13 +1244,8 @@ function UserMessageSentFromButton({ sentFrom }: { readonly sentFrom: string }) 
               />
             </div>
           </div>
-          {summary !== rawNote ? (
-            <p className="min-w-0 select-text whitespace-pre-wrap text-xs text-foreground [overflow-wrap:anywhere]">
-              {summary}
-            </p>
-          ) : null}
           <p className="min-w-0 select-text whitespace-pre-wrap text-xs text-muted-foreground [overflow-wrap:anywhere]">
-            {rawNote}
+            {summary}
           </p>
         </div>
       </PopoverPopup>

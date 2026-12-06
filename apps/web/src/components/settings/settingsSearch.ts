@@ -637,7 +637,7 @@ const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "sender-context-beta",
-    title: msg("Share sender context with agents"),
+    title: msg("Sender context"),
     to: "/settings/labs",
     scope: "environment",
     searchTerms: [

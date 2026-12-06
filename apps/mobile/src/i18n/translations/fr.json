@@ -13585,14 +13585,13 @@
   "9c628cb3fde9da73": "Les vidéos de plus de 50 Mo ne peuvent pas être partagées directement. Enregistrez-la sur votre appareil ou partagez un lien temporaire (les destinataires doivent pouvoir accéder à ce serveur).",
   "c8e72948aaef7156": "Enregistré",
   "d7607321ec3bd1a8": "Enregistrer",
-  "88d7330e38e21263": "Partager le contexte d'envoi avec les agents",
   "4c54620c65f7fffc": "contexte d'envoi",
   "2c1d83527b7a33e1": "envoyé depuis",
+  "c54f663d67f9d6a2": "détails de l’expéditeur",
   "c2debd923c524455": "Local",
   "39b9bfb370c09c5b": "Distant",
-  "657c81c416af9af0": "Copier les détails de l'expéditeur",
-  "70244c61bb69ac00": "Détails de l’expéditeur",
-  "f0faf24d91f06e15": "Indiquez aux agents quel appareil et quelle connexion vous utilisez afin que les liens fonctionnent là où vous êtes. Sélectionnez l’icône d’information à côté d’un message pour voir les détails de l’expéditeur.",
-  "c54f663d67f9d6a2": "détails de l’expéditeur",
-  "53480b0c62e8ed08": ["Détails de l’expéditeur · ", ["reach"]]
+  "184af2aa2c42f00b": "Envoyé depuis",
+  "cf829610b18140f3": "Contexte de l’expéditeur",
+  "4ceb1b775794fe7c": "Indiquez aux agents quel appareil et quelle connexion ont envoyé chaque message afin que les liens fonctionnent là où vous êtes.",
+  "5537078030182ae9": ["Envoyé depuis · ", ["reach"]]
 }

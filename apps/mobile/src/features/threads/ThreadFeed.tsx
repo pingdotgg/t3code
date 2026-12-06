@@ -503,26 +503,25 @@ function UserMessageSentFromButton(props: {
   readonly tintColor: ColorValue;
 }) {
   const gt = useGT();
-  const { reach } = summarizeSentFrom(props.sentFrom);
+  const { summary, reach } = summarizeSentFrom(props.sentFrom);
   const reachLabel =
     reach === "local"
       ? gt({ context: "connection reachability, user is at this machine" })`Local`
       : reach === "remote"
         ? gt({ context: "connection reachability, user is on another device" })`Remote`
         : undefined;
-  const title =
-    reachLabel === undefined ? gt`Sender details` : gt`Sender details · ${{ reach: reachLabel }}`;
+  const title = reachLabel === undefined ? gt`Sent from` : gt`Sent from · ${{ reach: reachLabel }}`;
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={gt`Sender details`}
+      accessibilityLabel={gt`Sent from`}
       hitSlop={8}
       className="size-7 items-center justify-center"
       onPress={() => {
-        Dialog.alert(title, props.sentFrom.trim(), [
+        Dialog.alert(title, summary, [
           { text: gt`Close`, style: "cancel" },
           {
-            text: gt`Copy sender details`,
+            text: gt`Copy`,
             onPress: () => {
               void tryCopyTextWithHaptic(props.sentFrom, { target: "sender details" });
             },

@@ -24390,8 +24390,8 @@
   "c2debd923c524455": "Lokalnie",
   "39b9bfb370c09c5b": "Zdalnie",
   "657c81c416af9af0": "Kopiuj szczegóły nadawcy",
-  "88d7330e38e21263": "Udostępniaj agentom kontekst nadawcy",
-  "70244c61bb69ac00": "Szczegóły nadawcy",
-  "f0faf24d91f06e15": "Informuj agentów, z jakiego urządzenia i połączenia korzystasz, aby udostępniali działające u Ciebie linki. Wybierz ikonę informacji obok wiadomości, aby zobaczyć szczegóły nadawcy.",
-  "dae1eaaa86ea4207": "beta wysłano z szczegóły nadawcy urządzenie klient połączenie lokalne zdalne tailnet localhost pochodzenie info"
+  "dae1eaaa86ea4207": "beta wysłano z szczegóły nadawcy urządzenie klient połączenie lokalne zdalne tailnet localhost pochodzenie info",
+  "184af2aa2c42f00b": "Wysłano z",
+  "cf829610b18140f3": "Kontekst nadawcy",
+  "4ceb1b775794fe7c": "Informuj agentów, z jakiego urządzenia i połączenia wysłano każdą wiadomość, aby linki działały u Ciebie."
 }

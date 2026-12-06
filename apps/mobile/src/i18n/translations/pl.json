@@ -14593,14 +14593,13 @@
   "9c628cb3fde9da73": "Nie można bezpośrednio udostępniać filmów większych niż 50 MB. Zapisz je na urządzeniu lub udostępnij tymczasowy link (odbiorcy muszą mieć dostęp do tego serwera).",
   "c8e72948aaef7156": "Zapisano",
   "d7607321ec3bd1a8": "Zapisz",
-  "88d7330e38e21263": "Udostępniaj agentom kontekst nadawcy",
   "4c54620c65f7fffc": "kontekst nadawcy",
   "2c1d83527b7a33e1": "wysłano z",
+  "c54f663d67f9d6a2": "szczegóły nadawcy",
   "c2debd923c524455": "Lokalnie",
   "39b9bfb370c09c5b": "Zdalnie",
-  "657c81c416af9af0": "Kopiuj szczegóły nadawcy",
-  "70244c61bb69ac00": "Szczegóły nadawcy",
-  "f0faf24d91f06e15": "Informuj agentów, z jakiego urządzenia i połączenia korzystasz, aby udostępniali działające u Ciebie linki. Wybierz ikonę informacji obok wiadomości, aby zobaczyć szczegóły nadawcy.",
-  "c54f663d67f9d6a2": "szczegóły nadawcy",
-  "53480b0c62e8ed08": ["Szczegóły nadawcy · ", ["reach"]]
+  "184af2aa2c42f00b": "Wysłano z",
+  "cf829610b18140f3": "Kontekst nadawcy",
+  "4ceb1b775794fe7c": "Informuj agentów, z jakiego urządzenia i połączenia wysłano każdą wiadomość, aby linki działały u Ciebie.",
+  "5537078030182ae9": ["Wysłano z · ", ["reach"]]
 }

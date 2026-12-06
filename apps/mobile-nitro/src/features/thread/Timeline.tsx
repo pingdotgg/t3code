@@ -366,7 +366,7 @@ const UserMessageSentFromButton = memo(function UserMessageSentFromButton(props:
 }) {
   const theme = useTheme();
   const m = useMessages();
-  const { reach } = summarizeSentFrom(props.sentFrom);
+  const { summary, reach } = summarizeSentFrom(props.sentFrom);
   const reachLabel =
     reach === "local"
       ? m(msg({ context: "connection reachability, user is at this machine" })`Local`)
@@ -374,15 +374,13 @@ const UserMessageSentFromButton = memo(function UserMessageSentFromButton(props:
         ? m(msg({ context: "connection reachability, user is on another device" })`Remote`)
         : undefined;
   const title =
-    reachLabel === undefined
-      ? m(msg("Sender details"))
-      : m(msg`Sender details · ${{ reach: reachLabel }}`);
+    reachLabel === undefined ? m(msg("Sent from")) : m(msg`Sent from · ${{ reach: reachLabel }}`);
   return (
     <Pressable
       onPress={() => {
-        void showAlert(title, props.sentFrom.trim(), [
+        void showAlert(title, summary, [
           { title: m(msg("Close")), style: "cancel" },
-          { title: m(msg("Copy sender details")) },
+          { title: m(msg("Copy")) },
         ]).then((index) => {
           if (index === 1) copyText(props.sentFrom);
         });

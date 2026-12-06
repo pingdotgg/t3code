@@ -122,10 +122,10 @@ export function LabsScreen() {
       {environments.length === 0 ? null : (
         <GroupedSection
           key="sender-context"
-          title={m(msg`Beta: ${{ feature: m(msg("Share sender context with agents")) }}`)}
+          title={m(msg`Beta: ${{ feature: m(msg("Sender context")) }}`)}
           footer={m(
             msg(
-              "Tell agents which device and connection you use so they can share links that work for you. Select the info icon beside a message to see its sender details.",
+              "Tell agents which device and connection sent each message so links work where you are.",
             ),
           )}
         >

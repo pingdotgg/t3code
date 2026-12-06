@@ -22821,8 +22821,8 @@
   "c2debd923c524455": "Lokal",
   "39b9bfb370c09c5b": "Remote",
   "657c81c416af9af0": "Absenderdetails kopieren",
-  "88d7330e38e21263": "Absenderkontext mit Agents teilen",
-  "70244c61bb69ac00": "Absenderdetails",
-  "f0faf24d91f06e15": "Teile Agenten mit, welches Gerät und welche Verbindung du nutzt, damit Links bei dir funktionieren. Wähle das Info-Symbol neben einer Nachricht, um die Absenderdetails anzuzeigen.",
-  "dae1eaaa86ea4207": "beta gesendet von absenderdetails gerät client verbindung lokal entfernt tailnet localhost herkunft info"
+  "dae1eaaa86ea4207": "beta gesendet von absenderdetails gerät client verbindung lokal entfernt tailnet localhost herkunft info",
+  "184af2aa2c42f00b": "Gesendet von",
+  "cf829610b18140f3": "Absenderkontext",
+  "4ceb1b775794fe7c": "Teile Agenten mit, welches Gerät und welche Verbindung jede Nachricht gesendet haben, damit Links bei dir funktionieren."
 }

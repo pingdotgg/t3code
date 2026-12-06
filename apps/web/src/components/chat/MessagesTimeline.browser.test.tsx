@@ -1960,23 +1960,23 @@ it("shows sender details in a popover beside copy without intercepting right-cli
     });
     expect(rightClickEvent.defaultPrevented).toBe(false);
 
-    // Only the stamped message renders the Sender details button.
-    const triggers = screen.getByRole("button", { name: "Sender details" }).elements();
+    // Only the stamped message renders the Sent from button.
+    const triggers = screen.getByRole("button", { name: "Sent from" }).elements();
     expect(triggers).toHaveLength(1);
     const trigger = triggers[0] as HTMLElement;
 
-    // Open with keyboard (Enter), verify full wrapped details, copy raw note, and dismiss with Escape.
+    // Open with keyboard (Enter), verify concise summary, copy raw note, and dismiss with Escape.
     trigger.focus();
     await userEvent.keyboard("{Enter}");
     await vi.waitFor(() => {
       const popup = document.querySelector<HTMLElement>('[data-slot="popover-popup"]');
       expect(popup).not.toBeNull();
-      expect(popup!.textContent).toContain("Sender details");
+      expect(popup!.textContent).toContain("Sent from");
       expect(popup!.textContent).toContain("Remote");
       expect(popup!.textContent).toContain(
         "T3 Code mobile on iOS (phone) → Mainbook via T3 Connect",
       );
-      expect(popup!.textContent).toContain(sentFrom);
+      expect(popup!.textContent).not.toContain("User sent this message from");
     });
 
     const copyDetailsButton = document.querySelector<HTMLButtonElement>(

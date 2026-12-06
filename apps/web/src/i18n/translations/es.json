@@ -22753,8 +22753,8 @@
   "c2debd923c524455": "Local",
   "39b9bfb370c09c5b": "Remoto",
   "657c81c416af9af0": "Copiar detalles del remitente",
-  "88d7330e38e21263": "Compartir el contexto del remitente con los agentes",
-  "70244c61bb69ac00": "Detalles del remitente",
-  "f0faf24d91f06e15": "Indica a los agentes qué dispositivo y conexión usas para que compartan enlaces que funcionen donde estás. Selecciona el icono de información junto a un mensaje para ver los detalles del remitente.",
-  "dae1eaaa86ea4207": "beta enviado desde detalles del remitente dispositivo cliente conexión local remoto tailnet localhost origen info"
+  "dae1eaaa86ea4207": "beta enviado desde detalles del remitente dispositivo cliente conexión local remoto tailnet localhost origen info",
+  "184af2aa2c42f00b": "Enviado desde",
+  "cf829610b18140f3": "Contexto del remitente",
+  "4ceb1b775794fe7c": "Indica a los agentes qué dispositivo y conexión enviaron cada mensaje para que los enlaces funcionen donde estás."
 }

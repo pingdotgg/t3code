@@ -62,10 +62,10 @@ export function SettingsLabsRouteScreen() {
           description={gt`On a Mac, clone new worktrees from a checkout cached in the T3 home folder instead of writing every file. Uses Git’s normal checkout when it can’t. Turning it off deletes the cache.`}
         />
         <MachineBetaSection
-          title={gt`Share sender context with agents`}
+          title={gt`Sender context`}
           icon="laptopcomputer"
           setting="senderContextEnabled"
-          description={gt`Tell agents which device and connection you use so they can share links that work for you. Select the info icon beside a message to see its sender details.`}
+          description={gt`Tell agents which device and connection sent each message so links work where you are.`}
         />
         <AgentFeedbackSection />
       </ScrollView>
