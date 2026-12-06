@@ -832,6 +832,31 @@ it.layer(NodeServices.layer)("ensurePinnedRuntimeInstalled", (it) => {
       chainedLink: true,
       step: "lib/sub/out links outside it",
     },
+    {
+      name: "a member whose name splits on a backslash",
+      members: [`l3-${version}-linux-x64/l3`, `l3-${version}-linux-x64/a\\b/link`],
+      verbose: [
+        `-rwxr-xr-x  0 l3 l3  9 Jan  1 00:00 l3-${version}-linux-x64/l3`,
+        `lrwxr-xr-x  0 l3 l3  0 Jan  1 00:00 l3-${version}-linux-x64/a\\b/link -> ../../x`,
+      ],
+      step: "is not a POSIX path",
+    },
+    {
+      name: "an extracted link below a directory named with a backslash",
+      backslashDirectory: true,
+      step: "links outside it",
+    },
+    {
+      name: "a provenance member at the runtime root",
+      members: [`l3-${version}-linux-x64/l3`, `l3-${version}-linux-x64/.provenance`],
+      step: ".provenance is reserved",
+    },
+    {
+      name: "a sentinel member reached through ./",
+      members: [`l3-${version}-linux-x64/l3`, `./l3-${version}-linux-x64/./.install-complete`],
+      step: ".install-complete is reserved",
+    },
+    { name: "an extracted link at a reserved name", reservedLink: true, step: "is reserved" },
     { name: "an extracted hardlink", hardlink: true, step: "is not a file, directory, or symlink" },
     { name: "a symlinked entrypoint", entryLink: true, step: "not an executable file" },
     { name: "a non-executable entrypoint", mode: 0o644, step: "not an executable file" },
@@ -874,6 +899,13 @@ it.layer(NodeServices.layer)("ensurePinnedRuntimeInstalled", (it) => {
                 yield* fs.symlink("up/../..", path.join(dir, "lib", "sub", "out"));
               }
               if (row.hardlink === true) yield* fs.link(entry, path.join(dir, "again"));
+              if (row.backslashDirectory === true) {
+                // One POSIX directory, so `../..` climbs out of the staging directory.
+                yield* fs.makeDirectory(path.join(dir, "a\\b"));
+                yield* fs.symlink("../../x", path.join(dir, "a\\b", "link"));
+              }
+              // A metadata write through this link would overwrite the executable.
+              if (row.reservedLink === true) yield* fs.symlink("l3", path.join(dir, ".provenance"));
             }),
         }),
         validate: () => Effect.sync(() => void (validated = true)),
@@ -881,6 +913,66 @@ it.layer(NodeServices.layer)("ensurePinnedRuntimeInstalled", (it) => {
       assert.include(error.message, row.step);
       assert.isFalse(validated);
       assert.deepEqual(yield* fs.readDirectory(path.join(baseDir, "runtime", "versions")), []);
+    }),
+  );
+
+  it.effect("checks the staged tree again after validating and recording it", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "l3-pinned-recheck-" });
+      const error = yield* ensurePinnedRuntimeInstalled({
+        baseDir,
+        version,
+        fs,
+        path,
+        platform: "linux",
+        arch: "x64",
+        httpClient: releaseHttpClient(yield* validChecksums),
+        runner: extractingRunner(fs, path),
+        // The validated executable runs, so it can change the tree after the first check.
+        validate: (staging) =>
+          fs.symlink("/etc/passwd", path.join(staging.versionDir, "escape")).pipe(Effect.orDie),
+      }).pipe(Effect.flip);
+      assert.include(error.message, "escape links outside it");
+      assert.deepEqual(yield* fs.readDirectory(path.join(baseDir, "runtime", "versions")), []);
+    }),
+  );
+
+  // regression: a crash between the swap's two renames left the version directory missing
+  it.effect("restores a runtime an interrupted swap moved aside before resolving it", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "l3-pinned-swap-crash-" });
+      const finalPaths = pinnedRuntimePaths(path, baseDir, version, "linux");
+      const versionsDir = path.dirname(finalPaths.versionDir);
+      const held = path.join(versionsDir, ".previous-abc123", version);
+      yield* fs.makeDirectory(held, { recursive: true });
+      yield* fs.writeFileString(path.join(held, "l3"), "cached\n");
+      yield* fs.writeFileString(path.join(held, ".install-complete"), `${version}\n`);
+      yield* fs.writeFileString(
+        path.join(held, PINNED_RUNTIME_PROVENANCE_FILE),
+        JSON.stringify({ url: releaseUrl(archiveName), sha256: yield* archiveHex(archiveBytes) }),
+      );
+
+      const requests: string[] = [];
+      const installed = yield* ensurePinnedRuntimeInstalled({
+        baseDir,
+        version,
+        fs,
+        path,
+        platform: "linux",
+        arch: "x64",
+        httpClient: releaseHttpClient(yield* validChecksums, requests),
+        runner: extractingRunner(fs, path),
+        validate: () => Effect.void,
+      });
+
+      assert.deepEqual(installed, finalPaths);
+      assert.deepEqual(requests, [releaseUrl("SHA256SUMS")]);
+      assert.equal(yield* fs.readFileString(finalPaths.entryPath), "cached\n");
+      assert.deepEqual(yield* fs.readDirectory(versionsDir), [version]);
     }),
   );
 
@@ -1078,6 +1170,30 @@ it.layer(NodeServices.layer)("prunePinnedRuntimes", (it) => {
         Effect.provideService(HostProcess.Environment, {}),
       );
       assert.deepEqual(removed, ["1.0.0"]);
+    }),
+  );
+
+  // regression: the holder of an interrupted swap may be the only copy of a runtime in use
+  it.effect("never removes a swap holder whose runtime is missing", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const { baseDir, versionsDir, install } = yield* setup(["1.0.0"]);
+      yield* install(".previous-orphan/1.1.0");
+      yield* install(".previous-done/1.0.0");
+      for (const holder of [".previous-orphan", ".previous-done"]) {
+        yield* fs.utimes(path.join(versionsDir, holder), 0, 0);
+      }
+
+      yield* prunePinnedRuntimes({ baseDir, keep: ["1.0.0"] }).pipe(
+        Effect.provideService(ProcessRunner.ProcessRunner, lsofRunner("p1\nftxt\nn/bin/sh\n")),
+        Effect.provideService(HostProcess.Platform, "darwin"),
+        Effect.provideService(HostProcess.Environment, {}),
+      );
+      assert.deepEqual((yield* fs.readDirectory(versionsDir)).toSorted(), [
+        ".previous-orphan",
+        "1.0.0",
+      ]);
     }),
   );
 
