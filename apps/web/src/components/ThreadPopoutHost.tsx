@@ -8,6 +8,8 @@ import { createPortal } from "react-dom";
 
 import { ComposerHandleContext } from "../composerHandleContext";
 import type { SideChatParentPanel } from "../lib/sideChatPane";
+import { useRightPanelStore } from "../rightPanelStore";
+import { useDiffPanelStore } from "../diffPanelStore";
 import { OwnerWindowContext } from "../lib/ownerWindow";
 import { useQuietThreadShell } from "../state/entities";
 import { useEnvironmentShellStatus } from "../state/shell";
@@ -67,7 +69,11 @@ function ThreadPopoutWindow({ popout }: { readonly popout: ThreadPopout }) {
   };
   const panel: SideChatParentPanel = {
     hostRef: threadRef,
-    openToolDiff: returnToMainWindow,
+    openToolDiff: (target) => {
+      useDiffPanelStore.getState().selectToolCall(threadRef, target);
+      useRightPanelStore.getState().open(threadRef, "diff");
+      returnToMainWindow();
+    },
     runShellCommand: returnToMainWindow,
   };
   return createPortal(
