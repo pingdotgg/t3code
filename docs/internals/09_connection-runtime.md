@@ -51,6 +51,17 @@ active connections stay manageable without extending the credential's lifetime.
   client holds a chain (a dormant chain wakes, or a resumed stream has not sent it), it sends an
   authoritative snapshot in place of the child. A resumed stream trusts only the root.
 
+## Machines that are often offline
+
+- A server measures its own uptime and sets
+  [`alwaysOn`](../../packages/contracts/src/environment.ts) on its descriptor. `false` marks a
+  machine that is often offline, such as a laptop. Clients read it from the cached server
+  configuration, because the answer matters most while the machine does not answer.
+- Code that waits for every environment, or reports one that fails to connect, must skip an
+  `alwaysOn: false` machine that is connecting or retrying, as long as another machine is
+  connected or can connect. Treat an absent value as always on. Blocked connections (sign-in,
+  version), a device that is offline itself, and environments the user opened stay as they are.
+
 ## Subscriptions, caching, and mutations
 
 - [Thread detail](../../packages/client-runtime/src/state/threads.ts) separates subscription

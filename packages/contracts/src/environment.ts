@@ -246,6 +246,12 @@ export const ExecutionEnvironmentDescriptor = Schema.Struct({
   orchestrationProtocolVersion: Schema.optionalKey(Schema.Int),
   /** Highest migration this server's database holds; absent on older servers. */
   databaseMigration: Schema.optionalKey(Schema.Int),
+  /**
+   * Whether this machine stays online all day, measured by the server from its own uptime.
+   * False marks a machine that is often offline, such as a laptop, so clients do not wait
+   * for it or report it as failing. Absent on older servers and until two days are measured.
+   */
+  alwaysOn: Schema.optionalKey(Schema.Boolean),
   capabilities: ExecutionEnvironmentCapabilities,
 });
 export type ExecutionEnvironmentDescriptor = typeof ExecutionEnvironmentDescriptor.Type;

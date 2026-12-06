@@ -743,6 +743,7 @@ const make = Effect.gen(function* () {
         itemId: reply.itemId,
         textOffset,
         maxCharsPerItem: 20_000,
+        runLimit: 1,
       });
       const part = rest.items[0];
       if (part === undefined) break;
