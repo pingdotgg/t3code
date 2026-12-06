@@ -84,6 +84,7 @@ const SQL_SHELL = {
     "--user",
     "--username",
     "-separator",
+    "-newline",
     "-nullvalue",
     "-init",
   ]),
@@ -154,10 +155,20 @@ const INTERPRETERS: Record<string, Interpreter> = {
   },
   ruby: {
     language: "ruby",
-    // Bundles like -ne and -lane; -i, -I, -r and -C take a value, so an e after them is that value.
+    // Bundles like -ne and -lane; -i, -I, -r, -C and -E take a value, so an e after them is that value.
     inline: flagIn("-e"),
     shortFlags: /^-(?!-)(?:[acdlnpsSUvwy]|0[0-7]{0,3}|W[0-7]?|K[\x20-\x7e]?)*/u,
-    valueOptions: new Set(["-r", "-I", "-C"]),
+    valueOptions: new Set([
+      "-r",
+      "-I",
+      "-C",
+      "-E",
+      "--encoding",
+      "--external-encoding",
+      "--internal-encoding",
+      "--enable",
+      "--disable",
+    ]),
     stdin: "without-script-file",
     repeatable: true,
   },
@@ -203,7 +214,7 @@ const INTERPRETERS: Record<string, Interpreter> = {
   sqlite3: { ...SQL_SHELL, inline: flagIn("-cmd"), positionalScript: 1 },
   duckdb: {
     ...SQL_SHELL,
-    inline: flagIn("-c", "-cmd"),
+    inline: flagIn("-c", "-cmd", "-s"),
     scriptFileOptions: new Set(["-f"]),
     positionalScript: 1,
   },

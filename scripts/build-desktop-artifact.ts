@@ -1429,10 +1429,9 @@ export function resolveFffNativeDependencies(
     );
   }
 
+  // Linux builds link glibc, so a musl host cannot start them and never loads fff's musl binary.
   return Object.fromEntries(
-    architectures.flatMap((architecture) =>
-      ["gnu", "musl"].map((libc) => [`@ff-labs/fff-bin-linux-${architecture}-${libc}`, version]),
-    ),
+    architectures.map((architecture) => [`@ff-labs/fff-bin-linux-${architecture}-gnu`, version]),
   );
 }
 
@@ -2893,8 +2892,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
         NSAutoFillRequiresTextContentTypeForOneTimeCodeOnMac: true,
         NSLocalNetworkUsageDescription:
           "mTalk connects to devices on your local network for remote environments and commands run by terminals and coding agents.",
-        NSCalendarsUsageDescription:
-          "Commands you run in mTalk may need access to your calendars.",
+        NSCalendarsUsageDescription: "Commands you run in mTalk may need access to your calendars.",
         NSCalendarsFullAccessUsageDescription:
           "Commands you run in mTalk may need to read and write your calendar events.",
         NSCalendarsWriteOnlyAccessUsageDescription:

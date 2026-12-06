@@ -9,11 +9,7 @@ import * as NodePath from "node:path";
 import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 
-import {
-  FleetIndexDb,
-  buildSafeFtsQuery,
-  normalizeRepoIdentifier,
-} from "./FleetIndexDb.ts";
+import { FleetIndexDb, buildSafeFtsQuery, normalizeRepoIdentifier } from "./FleetIndexDb.ts";
 import { summarizeToolTurnItem } from "./FleetIndexer.ts";
 import { parseReposJsonText, resolveCloneDestination } from "./FleetService.ts";
 
@@ -367,12 +363,22 @@ describe("mTalk FleetIndexDb & Mirror Sync", () => {
       NodeChildProcess.execFileSync("git", ["init", "--bare", originBare], { stdio: "ignore" });
       NodeChildProcess.execFileSync("git", ["init", seedDir], { stdio: "ignore" });
       NodeFS.writeFileSync(NodePath.join(seedDir, "README.md"), "# Demo\n", "utf8");
-      NodeChildProcess.execFileSync("git", ["-C", seedDir, "config", "user.email", "test@example.com"]);
+      NodeChildProcess.execFileSync("git", [
+        "-C",
+        seedDir,
+        "config",
+        "user.email",
+        "test@example.com",
+      ]);
       NodeChildProcess.execFileSync("git", ["-C", seedDir, "config", "user.name", "Test"]);
       NodeChildProcess.execFileSync("git", ["-C", seedDir, "add", "README.md"]);
-      NodeChildProcess.execFileSync("git", ["-C", seedDir, "commit", "-m", "init"], { stdio: "ignore" });
+      NodeChildProcess.execFileSync("git", ["-C", seedDir, "commit", "-m", "init"], {
+        stdio: "ignore",
+      });
       NodeChildProcess.execFileSync("git", ["-C", seedDir, "remote", "add", "origin", originBare]);
-      NodeChildProcess.execFileSync("git", ["-C", seedDir, "push", "origin", "HEAD:main"], { stdio: "ignore" });
+      NodeChildProcess.execFileSync("git", ["-C", seedDir, "push", "origin", "HEAD:main"], {
+        stdio: "ignore",
+      });
 
       NodeFS.mkdirSync(NodePath.dirname(targetDir), { recursive: true });
       NodeChildProcess.execFileSync("git", ["clone", originBare, targetDir], { stdio: "ignore" });

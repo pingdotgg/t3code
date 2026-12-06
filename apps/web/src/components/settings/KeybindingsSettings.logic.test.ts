@@ -15,6 +15,7 @@ import {
   buildKeybindingRows,
   buildWhenVariableOptions,
   commandLabel,
+  commandMatchesQuery,
   filterKeybindingRows,
   groupKeybindingRows,
   keybindingConflictLabels,
@@ -63,6 +64,29 @@ describe("KeybindingsSettings.logic", () => {
     expect(search("Benutzerdefiniert")).toEqual(["chat.new"]);
     expect(search("projekt")).toEqual(["script.build.run"]);
     expect(search("Custom")).toEqual(["chat.new"]);
+  });
+
+  it("matches command labels and source badges typed with decomposed accents", () => {
+    const rows = buildKeybindingRows(
+      compileResolvedKeybindingsConfig([
+        { command: "sidebar.toggle", key: "mod+b" },
+        { command: "chat.new", key: "mod+alt+n" },
+      ]),
+      "Linux x86_64",
+    );
+    const french = {
+      "Sidebar: Toggle": "Barre latérale : afficher/masquer",
+      Custom: "Personnalisé",
+    };
+    const resolve = ((message: string | Msg) => {
+      const source = mFallback(message);
+      return french[source as keyof typeof french] ?? source;
+    }) as MessageResolver;
+    const search = (query: string) =>
+      filterKeybindingRows(rows, query, resolve, "Linux x86_64").map((row) => row.command);
+    expect(search("late\u0301rale")).toEqual(["sidebar.toggle"]);
+    expect(search("personnalise\u0301")).toEqual(["chat.new"]);
+    expect(commandMatchesQuery("sidebar.toggle", "late\u0301rale", resolve)).toBe(true);
   });
 
   it("lists back and forward under Navigation", () => {

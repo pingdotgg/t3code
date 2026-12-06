@@ -7,6 +7,10 @@
       "types": "./src/pullRequestDiffFold.ts",
       "default": "./src/pullRequestDiffFold.ts"
     },
+    "./turn-fold-replies": {
+      "types": "./src/turnFoldReplies.ts",
+      "default": "./src/turnFoldReplies.ts"
+    },
     "./highlighting-extensions": {
       "types": "./src/highlightingExtensions.ts",
       "default": "./src/highlightingExtensions.ts"

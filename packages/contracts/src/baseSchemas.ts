@@ -33,6 +33,27 @@ export const NonBlankString = Schema.String.pipe(
   Schema.decodeTo(Schema.toType(TrimmedNonEmptyString)),
 );
 
+// The CLI tokenizer splits on ASCII whitespace only, so pasted padding such as U+00A0 would
+// become a token. A trailing backslash-escaped space stays part of the last argument.
+export function trimUnescapedCliArgEdges(launchArgs: string): string {
+  const start = launchArgs.trimStart();
+  const trimmed = start.trimEnd();
+  return trimmed.length < start.length && trimmed.endsWith("\\")
+    ? start.slice(0, trimmed.length + 1)
+    : trimmed;
+}
+
+/** A CLI argument string trimmed at its edges, keeping a trailing escaped space. */
+export const CliArgsString = Schema.String.pipe(
+  Schema.decodeTo(
+    Schema.String,
+    SchemaTransformation.transformEffect({
+      decode: (value) => Effect.succeed(trimUnescapedCliArgEdges(value)),
+      encode: (value) => Effect.succeed(trimUnescapedCliArgEdges(value)),
+    }),
+  ),
+);
+
 // Git forbids ASCII space and control characters in ref names but allows Unicode whitespace such
 // as U+00A0 and U+3000, which `String.prototype.trim` would strip from a name's edges.
 export function trimAsciiWhitespace(value: string): string {

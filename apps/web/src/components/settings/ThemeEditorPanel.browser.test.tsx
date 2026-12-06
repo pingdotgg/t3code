@@ -443,6 +443,30 @@ describe("ThemeEditorPanel", () => {
     expect(view.onSettingsOpenChange).not.toHaveBeenCalled();
   });
 
+  it("finds a French color label with decomposed accents", async () => {
+    await using screen = await render(
+      <ThemeEditorPanel
+        open
+        onOpenChange={() => {}}
+        onSaved={() => true}
+        editingTheme={null}
+        initialAppearance="dark"
+        restoreTheme={() => {}}
+      />,
+      { locale: "fr" },
+    );
+    const panel = screen.getByRole("dialog", { name: "Créer un thème" });
+    await act(() => (panel.getByRole("switch").element() as HTMLElement).click());
+
+    const filter = panel.getByRole("textbox", { name: "Filtrer les couleurs" });
+    const raisedSurface = panel.getByText("Surface surélevée", { exact: true });
+    await filter.fill("Surface surélevée");
+    await expect.element(raisedSurface).toBeVisible();
+
+    await filter.fill("Surface sure\u0301leve\u0301e");
+    expect(raisedSurface.query()).not.toBeNull();
+  });
+
   it("clears the advanced color filter on Escape before closing on a second Escape", async () => {
     await using view = await renderBesideSettings();
     (await editorElement('[aria-label="Use advanced theme colors"]')).click();

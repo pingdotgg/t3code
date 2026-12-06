@@ -17,7 +17,6 @@ import { serverEnvironment } from "~/state/server";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { writeTextToClipboard } from "./useCopyToClipboard";
 import { useNewThreadHandler } from "./useHandleNewThread";
-import { useScratchProject } from "./useScratchProject";
 
 export const TRIAGE_CLI_COMMAND = "npx t3 triage";
 
@@ -41,7 +40,6 @@ const copyTriageCliCommand = () =>
  */
 export function useStartTriage() {
   const router = useRouter();
-  const { scratchWorkspaceRootFor } = useScratchProject();
   const handleNewThread = useNewThreadHandler();
   const prepare = useAtomCommand(serverEnvironment.prepareTriage, { reportFailure: false });
   const openScratch = useAtomCommand(projectEnvironment.openScratch, { reportFailure: false });
@@ -90,10 +88,6 @@ export function useStartTriage() {
   };
 
   return async (environmentId: EnvironmentId) => {
-    if (scratchWorkspaceRootFor(environmentId) === null) {
-      fail(m(msg("This machine cannot start threads without a project.")));
-      return;
-    }
     const requestingRouteHref = router.state.location.href;
     // The palette is already closed, and a slow network can hold up the source
     // lookup, so say something when the draft does not open at once.

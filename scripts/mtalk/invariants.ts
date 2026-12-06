@@ -58,14 +58,14 @@ const IDENTITY_CHECKS: ReadonlyArray<{
     label: "Desktop DEFAULT_DESKTOP_BACKEND_PORT must be 4773",
   },
   {
-    file: "apps/mobile/app.config.ts",
-    mustContain: /iosBundleIdentifier:\s*"com\.markwai\.mtalk"/,
-    label: "Mobile production iOS bundle ID must be com.markwai.mtalk",
+    file: "scripts/mtalk/mobile-identity.ts",
+    mustContain: /production: identity\("mTalk", "mtalk", "com\.markwai\.mtalk"\)/,
+    label: "Mobile production app must be mTalk, scheme mtalk, bundle ID com.markwai.mtalk",
   },
   {
     file: "apps/mobile/app.config.ts",
-    mustContain: /scheme:\s*"mtalk"/,
-    label: "Mobile URL scheme must be mtalk",
+    mustContain: /iosBundleIdentifier: MOBILE_IDENTITY\.production\.bundleId/,
+    label: "Mobile app config must take its identity from scripts/mtalk/mobile-identity.ts",
   },
   {
     file: "apps/desktop/package.json",
@@ -93,11 +93,17 @@ function listTrackedFiles(rootDir: string): ReadonlyArray<string> {
     const out = NodeChildProcess.execFileSync("git", ["ls-files"], {
       cwd: rootDir,
       encoding: "utf8",
+      // The default 1 MB is smaller than this repo's file list, and the overflow threw into the
+      // catch below, so every file-based rule ran on nothing.
+      maxBuffer: 256 * 1024 * 1024,
     });
-    return out
-      .split("\n")
-      .map((line) => line.trim())
-      .filter(Boolean);
+    return (
+      out
+        .split("\n")
+        .map((line) => line.trim())
+        // `.repos/` holds vendored read-only references, not code the app ships.
+        .filter((line) => line.length > 0 && !line.startsWith(".repos/"))
+    );
   } catch {
     return [];
   }
@@ -198,6 +204,48 @@ export function checkInvariants(rootDir: string = REPO_ROOT): ReadonlyArray<Viol
           detail: `Contains ${name} (${re.source})`,
         });
       }
+    }
+  }
+
+  // A merge that takes upstream's copy of a file whole brings its product name back.
+  const brandFiles = [
+    ...sourceFiles.filter((f) => !f.startsWith("apps/docs/")),
+    ...tracked.filter((f) => /^apps\/[^/]+\/src\/i18n\/translations\/[^/]+\.json$/.test(f)),
+  ];
+  for (const rel of brandFiles) {
+    const full = NodePath.join(rootDir, rel);
+    if (!NodeFS.existsSync(full)) continue;
+    const count = NodeFS.readFileSync(full, "utf8").split("T3 Code").length - 1;
+    if (count > 0) {
+      violations.push({
+        rule: "upstream-brand",
+        file: rel,
+        detail: `Says "T3 Code" ${count} time(s); it should say mTalk`,
+      });
+    }
+  }
+
+  // Tooling that builds, installs or opens the mobile app must read scripts/mtalk/mobile-identity.ts.
+  // Upstream hardcodes its own app in these files, and a merge brings that back.
+  const upstreamMobileIdentity =
+    /com\.t3tools\.t3code(?:\.dev|\.preview)?["`]|t3code(?:-dev|-preview)?:\/\/|["`/]T3Code(?:Dev)?[."`]|"t3code-dev"/;
+  const toolingFiles = tracked.filter(
+    (f) =>
+      ((f.startsWith("scripts/") && !f.startsWith("scripts/mtalk/")) ||
+        f.startsWith(".agents/skills/test-t3-mobile/")) &&
+      /\.(?:ts|sh|md)$/.test(f) &&
+      !f.startsWith("scripts/build-desktop-artifact"),
+  );
+  for (const rel of toolingFiles) {
+    const full = NodePath.join(rootDir, rel);
+    if (!NodeFS.existsSync(full)) continue;
+    const match = upstreamMobileIdentity.exec(NodeFS.readFileSync(full, "utf8"));
+    if (match) {
+      violations.push({
+        rule: "upstream-mobile-identity",
+        file: rel,
+        detail: `Names upstream's mobile app (${match[0]}); read scripts/mtalk/mobile-identity.ts instead`,
+      });
     }
   }
 

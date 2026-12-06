@@ -27,6 +27,7 @@ import {
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as ServerConfig from "./config.ts";
+import { ManagedProjectFolders } from "./project/ManagedProjectFolders.ts";
 import * as StorageCleanup from "./storageCleanup.ts";
 import * as CheckpointCaptureIndex from "./vcs/checkpointCaptureIndex.ts";
 import * as GitVcsDriver from "./vcs/GitVcsDriver.ts";
@@ -342,6 +343,7 @@ const cleanupFixture = (
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const config = yield* ServerConfig.ServerConfig;
+    let scratchRoot = `${config.baseDir}/scratch`;
     const git = yield* GitVcsDriver.GitVcsDriver;
     const repo = yield* fs.realPath(yield* fs.makeTempDirectoryScoped({ prefix: "cleanup-repo-" }));
     const command = (cwd: string, args: string[]) =>
@@ -542,7 +544,16 @@ const cleanupFixture = (
       Effect.provideService(PendingSettleScripts.PendingSettleScripts, {
         has: (threadId) => pendingSettleThreadIds.includes(threadId),
         track: () => (effect) => effect,
+        unstarted: [],
+        enqueue: () => Effect.void,
+        settle: () => Effect.void,
       }),
+      Effect.provide(
+        Layer.mock(ManagedProjectFolders)({
+          scratchRoot: Effect.sync(() => Option.some(scratchRoot)),
+          namedProjectsRoot: "",
+        }),
+      ),
       Effect.provideService(ServerActivation, Deferred.await(activated)),
       Effect.provideService(TaskFolders.TaskFolders, {
         find: (target: string) => taskFolders.find(target),
@@ -569,6 +580,9 @@ const cleanupFixture = (
       fs,
       worktree,
       config,
+      setScratchRoot: (root: string) => {
+        scratchRoot = root;
+      },
       command,
       enableFiles: () => {
         settings = {
@@ -1319,6 +1333,41 @@ it.live.each([
 
       expect(report.entries.find((entry) => entry.path === root)).toMatchObject({ outcome });
       expect(yield* fs.exists(root)).toBe(outcome === "kept");
+    }),
+  ),
+);
+
+it.live("skips a task folder whose project checkout was already removed", () =>
+  runCleanupTest(
+    Effect.gen(function* () {
+      const { service, fs, repo, worktree, setTaskFolders, setThreads, setStoredWorktreePaths } =
+        yield* cleanupFixture({
+          ...DEFAULT_SERVER_SETTINGS.storageCleanup,
+          worktreeOnMerge: true,
+        });
+      // The checkout is gone but its empty task folder is still on disk.
+      const root = `${worktree}-task`;
+      const projectCheckout = `${root}/app`;
+      yield* fs.makeDirectory(root, { recursive: true });
+      setTaskFolders({
+        find: () =>
+          Effect.succeed({
+            root,
+            projectId: ProjectId.make("project-1"),
+            projectRoot: repo,
+            anchor: repo,
+            projectPath: projectCheckout,
+            projectIsWorktree: true,
+            repositories: [],
+          }),
+        remove: () => Effect.succeed({ removed: [], kept: [] }),
+      });
+      setStoredWorktreePaths([projectCheckout]);
+      setThreads([shell({ branch: "task", worktreePath: projectCheckout })]);
+
+      const report = yield* service.runNow;
+
+      expect(report.entries.filter((entry) => entry.outcome === "failed")).toEqual([]);
     }),
   ),
 );
@@ -2199,6 +2248,34 @@ describe("deleted thread worktrees", () => {
         worktreeKeepWhen: "tracked-changes",
       });
       const scratchRoot = `${fixture.config.baseDir}/scratch`;
+      const folder = `${scratchRoot}/quiet-otter`;
+      yield* fixture.fs.makeDirectory(folder, { recursive: true });
+      yield* fixture.fs.writeFileString(`${folder}/notes.md`, "scratch\n");
+      fixture.setProjectRoots([scratchRoot]);
+      fixture.setStoredWorktreePaths([]);
+      fixture.setThreads([]);
+      fixture.setDeletedThreads([
+        shell({ worktreePath: folder, branch: null, deletedAt: at(-DAY_MS) }),
+      ]);
+      const report = yield* fixture.service.runNow;
+      expect(report.entries).toEqual([
+        expect.objectContaining({ path: folder, outcome: "removed" }),
+      ]);
+      expect(yield* fixture.fs.exists(folder)).toBe(false);
+    }).pipe(Effect.provide(cleanupTestLayer)),
+  );
+
+  it.effect("removes a scratch folder from the relocated managed root", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(NOW_MS);
+      const fixture = yield* cleanupFixture({
+        ...DEFAULT_SERVER_SETTINGS.storageCleanup,
+        worktreeAfterDays: null,
+        worktreeOnDelete: true,
+        worktreeKeepWhen: "tracked-changes",
+      });
+      const scratchRoot = `${fixture.config.baseDir}/relocated/scratch`;
+      fixture.setScratchRoot(scratchRoot);
       const folder = `${scratchRoot}/quiet-otter`;
       yield* fixture.fs.makeDirectory(folder, { recursive: true });
       yield* fixture.fs.writeFileString(`${folder}/notes.md`, "scratch\n");

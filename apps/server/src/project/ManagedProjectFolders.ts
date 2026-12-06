@@ -1,12 +1,11 @@
 import {
   CommandId,
   GitCommandError,
-  type GitManagerServiceError,
   ProjectId,
   type ProjectScript,
   type ThreadId,
-  VcsProcessSpawnError,
 } from "@t3tools/contracts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import { foldLatinDiacritics, newProjectFolderName } from "@t3tools/shared/path";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
@@ -21,10 +20,13 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
 import * as Result from "effect/Result";
+import * as PubSub from "effect/PubSub";
+import * as Stream from "effect/Stream";
 import * as Schema from "effect/Schema";
+import * as Scope from "effect/Scope";
 
 import * as ServerConfig from "../config.ts";
-import * as GitWorkflow from "../git/GitWorkflowService.ts";
+import * as ProcessRunner from "../processRunner.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as ProjectService from "./ProjectService.ts";
 
@@ -32,14 +34,28 @@ export class ScratchUnavailableError extends Schema.TaggedError<ScratchUnavailab
   "ScratchUnavailableError",
   {
     baseDir: Schema.String,
+    tried: Schema.Array(Schema.Struct({ path: Schema.String, reason: Schema.String })),
+    transientPath: Schema.optional(Schema.String),
+    detail: Schema.optional(Schema.String),
     repositoryRoot: Schema.optional(Schema.String),
   },
 ) {
   override get message(): string {
-    if (this.repositoryRoot === undefined) {
-      return "Threads without a project are not available on this environment.";
+    if (this.transientPath !== undefined) {
+      return !this.detail
+        ? `mTalk couldn't check whether ${this.transientPath} is inside a Git repository. Try again.`
+        : `Git couldn't check whether ${this.transientPath} is inside a repository: ${this.detail}`;
     }
-    return `Threads without a project are off because the T3 home ${this.baseDir} is inside the Git repository ${this.repositoryRoot}. If that repository was created by mistake, move ${this.repositoryRoot}/.git out of the way; otherwise point T3CODE_HOME (or --base-dir) at a folder outside it. Then restart mTalk.`;
+    const reasons = this.tried.map((candidate) => `• ${candidate.path}: ${candidate.reason}`);
+    const advice =
+      this.repositoryRoot !== undefined
+        ? "Move that repository's .git out of the way, or point MTALK_HOME (on Linux, XDG_DATA_HOME) outside it and restart mTalk."
+        : "Check that mTalk can create these folders.";
+    return [
+      "Threads without a project are off on this machine. mTalk tried:",
+      ...reasons,
+      advice,
+    ].join("\n");
   }
 }
 
@@ -67,9 +83,49 @@ export class ScratchProjectError extends Schema.TaggedError<ScratchProjectError>
   }
 }
 
-/** Where No project threads keep their folders, whether or not this T3 home allows them. */
+/** The default root, preserved for existing mTalk homes. */
 export const scratchFolderRoot = (baseDir: string, path: Path.Path) =>
   path.resolve(baseDir, "scratch");
+
+// Only tells mTalk homes apart; it is not a security boundary.
+const fnv1a = (text: string) => {
+  let hash = 0x811c9dc5;
+  for (const char of text) hash = Math.imul(hash ^ (char.codePointAt(0) ?? 0), 0x01000193) >>> 0;
+  return hash.toString(16).padStart(8, "0");
+};
+
+export const scratchRootName = (baseDir: string, path: Path.Path) =>
+  `scratch-${fnv1a(path.resolve(baseDir))}`;
+
+export const scratchRootCandidates = (
+  input: {
+    readonly baseDir: string;
+    readonly home: string;
+    readonly platform: NodeJS.Platform;
+    readonly env: NodeJS.ProcessEnv;
+    readonly darwinUserDir?: string;
+  },
+  path: Path.Path,
+): ReadonlyArray<string> => {
+  const roots = [scratchFolderRoot(input.baseDir, path)];
+  const suffix = scratchRootName(input.baseDir, path);
+  const xdg = input.env.XDG_DATA_HOME;
+  const dataDir =
+    input.platform === "linux" && xdg && path.isAbsolute(xdg)
+      ? path.join(xdg, "mtalk")
+      : input.platform === "darwin"
+        ? path.join(input.home, "Library", "Application Support", "mTalk Scratch")
+        : input.platform === "linux"
+          ? path.join(input.home, ".local", "share", "mtalk")
+          : input.platform === "win32" && input.env.LOCALAPPDATA
+            ? path.join(input.env.LOCALAPPDATA, "mTalk")
+            : undefined;
+  if (dataDir !== undefined) roots.push(path.resolve(dataDir, suffix));
+  if (input.platform === "darwin" && input.darwinUserDir) {
+    roots.push(path.resolve(input.darwinUserDir, "mTalk", suffix));
+  }
+  return [...new Set(roots)];
+};
 
 export type ScratchError = ScratchUnavailableError | ScratchFolderError | ScratchProjectError;
 
@@ -113,6 +169,7 @@ export class ManagedProjectFolders extends Context.Service<
   ManagedProjectFolders,
   {
     readonly scratchRoot: Effect.Effect<Option.Option<string>>;
+    readonly subscribeScratchRootChanges: Effect.Effect<Stream.Stream<string>, never, Scope.Scope>;
     readonly ensureScratchProject: Effect.Effect<{ readonly projectId: ProjectId }, ScratchError>;
     readonly isScratchProject: (projectId: ProjectId) => Effect.Effect<boolean>;
     readonly folderForThread: (input: {
@@ -219,20 +276,13 @@ function describeCommitFailure(stderr: string): string {
   return lines.at(-1) ?? "Git could not make the first commit.";
 }
 
-const isVcsProcessSpawnError = Schema.is(VcsProcessSpawnError);
-
-const isGitMissing = (error: GitManagerServiceError) =>
-  error._tag === "GitManagerError" &&
-  isVcsProcessSpawnError(error.cause) &&
-  PlatformError.isPlatformError(error.cause.cause) &&
-  error.cause.cause.reason._tag === "NotFound";
-
 const make = Effect.gen(function* () {
   const config = yield* ServerConfig.ServerConfig;
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const gitWorkflow = yield* GitWorkflow.GitWorkflowService;
+  const vcs = yield* GitVcsDriver.makeVcsDriver;
   const git = yield* GitVcsDriver.GitVcsDriver;
+  const processRunner = yield* ProcessRunner.ProcessRunner;
   const projects = yield* ProjectService.ProjectService;
   const random = yield* SecureRandom.SecureRandom;
 
@@ -256,34 +306,61 @@ const make = Effect.gen(function* () {
     }
   });
 
-  // Scratch inside a checkout would inherit its git status and checkpoints; require a data dir outside work trees.
-  const [probe, invalidate] = yield* Effect.cachedInvalidateWithTTL(
-    gitWorkflow.repositoryRoot(config.baseDir).pipe(
-      Effect.catchIf(isGitMissing, () => Effect.succeed(null)),
-      Effect.flatMap(
-        (repositoryRoot): Effect.Effect<Result.Result<string, ScratchUnavailableError>> => {
-          if (repositoryRoot === null) {
-            return Effect.succeed(Result.succeed(scratchFolderRoot(config.baseDir, path)));
-          }
-          const unavailable = new ScratchUnavailableError({
-            baseDir: config.baseDir,
-            repositoryRoot,
-          });
-          return Effect.logWarning(unavailable.message).pipe(Effect.as(Result.fail(unavailable)));
+  const home = yield* HostProcess.HomeDirectory;
+  const platform = yield* HostProcess.Platform;
+  const env = yield* HostProcess.Environment;
+  const uid = yield* HostProcess.UserId;
+  // Only an answer is kept; a failed or timed-out lookup is asked again on the next probe.
+  let knownDarwinUserDir: string | undefined;
+  const candidatesWithSystemRoot = Effect.fn("ManagedProjectFolders.candidates")(function* (
+    persistedRoots: ReadonlyArray<string>,
+  ) {
+    const lookedUp =
+      platform === "darwin" && knownDarwinUserDir === undefined
+        ? yield* processRunner
+            .run({ command: "getconf", args: ["DARWIN_USER_DIR"], timeout: "2 seconds" })
+            .pipe(
+              Effect.map((result) =>
+                result.code === 0 && !result.timedOut
+                  ? result.stdout.trim() || undefined
+                  : undefined,
+              ),
+              Effect.orElseSucceed(() => undefined),
+            )
+        : knownDarwinUserDir;
+    knownDarwinUserDir = lookedUp;
+    // Without an answer, a No project already in the system folder still counts, so it can't move.
+    const name = scratchRootName(config.baseDir, path);
+    const persisted = persistedRoots.find(
+      (root) => path.basename(root) === name && path.basename(path.dirname(root)) === "mTalk",
+    );
+    const darwinUserDir =
+      lookedUp ??
+      (platform === "darwin" && persisted !== undefined
+        ? path.dirname(path.dirname(persisted))
+        : undefined);
+    return {
+      candidates: scratchRootCandidates(
+        {
+          baseDir: config.baseDir,
+          home,
+          platform,
+          env,
+          ...(darwinUserDir ? { darwinUserDir } : {}),
         },
+        path,
       ),
-    ),
-    // A failed git check (say, a timeout on a busy machine) is not an answer; ask again next time.
-    Exit.match({ onSuccess: () => Duration.infinity, onFailure: () => Duration.zero }),
+      systemScratchRoot: darwinUserDir ? path.resolve(darwinUserDir, "mTalk", name) : undefined,
+    };
+  });
+  const rootChanges = yield* PubSub.unbounded<string>();
+  const subscribeScratchRootChanges = PubSub.subscribe(rootChanges).pipe(
+    Effect.map((subscription) => Stream.fromSubscription(subscription)),
   );
-  const scratchProbe = probe.pipe(
-    Effect.catchCause((cause) =>
-      Cause.hasInterrupts(cause)
-        ? Effect.interrupt
-        : Effect.succeed(Result.fail(new ScratchUnavailableError({ baseDir: config.baseDir }))),
-    ),
-    Effect.onInterrupt(() => invalidate),
-  );
+  let lastWarning: string | undefined;
+  let loggedRoot = false;
+  let probeFailed = false;
+
   // A symlinked scratch folder lets the No project live at either the link or its target.
   const scratchProjectRoot = (root: string) =>
     fileSystem.realPath(root).pipe(
@@ -296,6 +373,159 @@ const make = Effect.gen(function* () {
       ),
       Effect.orElseSucceed(() => root),
     );
+
+  const prepareCandidate = Effect.fn("ManagedProjectFolders.prepareCandidate")(function* (
+    candidate: string,
+    systemScratchRoot: string | undefined,
+  ) {
+    if (candidate === systemScratchRoot) {
+      const privateDir = path.dirname(candidate);
+      const systemDir = path.dirname(privateDir);
+      const systemInfo = yield* fileSystem.lstat(systemDir);
+      if (
+        uid === undefined ||
+        systemInfo.type !== "Directory" ||
+        Option.getOrUndefined(systemInfo.uid) !== uid ||
+        (systemInfo.mode & 0o022) !== 0
+      ) {
+        return "not a private folder owned by you";
+      }
+      yield* fileSystem.makeDirectory(privateDir, { mode: 0o700 }).pipe(
+        Effect.catchIf(
+          (error) => error.reason._tag === "AlreadyExists",
+          () => Effect.void,
+        ),
+      );
+      const info = yield* fileSystem.lstat(privateDir);
+      if (info.type !== "Directory" || Option.getOrUndefined(info.uid) !== uid) {
+        return "not a private folder owned by you";
+      }
+      if ((info.mode & 0o7777) !== 0o700) yield* fileSystem.chmod(privateDir, 0o700);
+    }
+    yield* fileSystem.makeDirectory(candidate, { recursive: true, mode: 0o700 });
+    return undefined;
+  });
+
+  // A timeout is not evidence about a location: stop rather than moving the root.
+  const [probe, invalidate] = yield* Effect.cachedInvalidateWithTTL(
+    Effect.gen(function* () {
+      // An unreadable project list is not an empty one: fail so the next probe asks again.
+      const activeProjects = (yield* projects.snapshot).projects.filter(
+        (project) => project.deletedAt === null,
+      );
+      const { candidates, systemScratchRoot } = yield* candidatesWithSystemRoot(
+        activeProjects.map((project) => path.resolve(project.workspaceRoot)),
+      );
+      const preferred: Array<{ candidate: string; createdAt: string }> = [];
+      for (const candidate of candidates) {
+        const realRoot = yield* fileSystem
+          .realPath(candidate)
+          .pipe(Effect.orElseSucceed(() => candidate));
+        for (const project of activeProjects) {
+          const root = path.resolve(project.workspaceRoot);
+          if (root === candidate || root === realRoot)
+            preferred.push({ candidate, createdAt: project.createdAt });
+        }
+      }
+      preferred.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+      let repositoryRoot: string | undefined;
+      const tried: Array<{ path: string; reason: string }> = [];
+      for (const candidate of new Set([
+        ...preferred.map((entry) => entry.candidate),
+        ...candidates,
+      ])) {
+        const preparation = yield* prepareCandidate(candidate, systemScratchRoot).pipe(
+          Effect.catch((error) => Effect.succeed(`could not be created (${error.reason._tag})`)),
+        );
+        if (preparation !== undefined) {
+          tried.push({ path: candidate, reason: preparation });
+          continue;
+        }
+        const checked = yield* vcs.detectRepository(candidate).pipe(Effect.result);
+        if (Result.isFailure(checked)) {
+          return Result.fail(
+            new ScratchUnavailableError({
+              baseDir: config.baseDir,
+              tried: [
+                ...tried,
+                { path: candidate, reason: "could not check for a Git repository" },
+              ],
+              transientPath: candidate,
+              ...(checked.failure._tag === "VcsProcessTimeoutError"
+                ? {}
+                : {
+                    detail: ("detail" in checked.failure
+                      ? checked.failure.detail
+                      : checked.failure.message
+                    )
+                      .trim()
+                      .split("\n")[0],
+                  }),
+              ...(repositoryRoot === undefined ? {} : { repositoryRoot }),
+            }),
+          );
+        }
+        if (checked.success !== null) {
+          repositoryRoot ??= checked.success.rootPath;
+          tried.push({
+            path: candidate,
+            reason: `inside the Git repository ${checked.success.rootPath}`,
+          });
+          continue;
+        }
+        const root = yield* scratchProjectRoot(candidate);
+        if (candidate !== candidates[0] && !loggedRoot) {
+          yield* Effect.logInfo("Threads without a project use a folder outside the mTalk home", {
+            scratchRoot: root,
+          });
+          loggedRoot = true;
+        }
+        yield* PubSub.publish(rootChanges, root);
+        return Result.succeed(candidate);
+      }
+      const unavailable = new ScratchUnavailableError({
+        baseDir: config.baseDir,
+        tried,
+        ...(repositoryRoot === undefined ? {} : { repositoryRoot }),
+      });
+      if (lastWarning !== unavailable.message) {
+        yield* Effect.logWarning(unavailable.message);
+        lastWarning = unavailable.message;
+      }
+      return Result.fail(unavailable);
+    }).pipe(
+      Effect.tap((result) =>
+        Effect.sync(() => {
+          probeFailed = Result.isFailure(result);
+        }),
+      ),
+    ),
+    Exit.match({
+      onSuccess: (result) =>
+        Result.isSuccess(result)
+          ? Duration.infinity
+          : result.failure.transientPath !== undefined
+            ? Duration.zero
+            : Duration.seconds(30),
+      onFailure: () => Duration.zero,
+    }),
+  );
+  const scratchProbe = probe.pipe(
+    Effect.catchCause((cause) =>
+      Cause.hasInterrupts(cause)
+        ? Effect.interrupt
+        : Effect.succeed(
+            Result.fail(
+              new ScratchUnavailableError({
+                baseDir: config.baseDir,
+                tried: [],
+                transientPath: scratchFolderRoot(config.baseDir, path),
+              }),
+            ),
+          ),
+    ),
+    Effect.onInterrupt(() => invalidate),
+  );
   const scratchRoot = scratchProbe.pipe(
     Effect.flatMap((probed) =>
       Result.isSuccess(probed)
@@ -306,14 +536,16 @@ const make = Effect.gen(function* () {
 
   const makeScratchFolder = (folder: string) =>
     fileSystem
-      .makeDirectory(folder, { recursive: true })
+      .makeDirectory(folder, { recursive: true, mode: 0o700 })
       .pipe(Effect.mapError((cause) => new ScratchFolderError({ folder, cause })));
 
   const ensureScratchProject: ManagedProjectFolders["Service"]["ensureScratchProject"] = Effect.gen(
     function* () {
+      if (probeFailed) yield* invalidate;
       const probedRoot = yield* scratchProbe.pipe(Effect.flatMap(Effect.fromResult));
       yield* makeScratchFolder(probedRoot);
       const workspaceRoot = yield* scratchProjectRoot(probedRoot);
+      yield* PubSub.publish(rootChanges, workspaceRoot);
       const id = yield* random
         .uuidV4()
         .pipe(Effect.mapError((cause) => new ScratchProjectError({ workspaceRoot, cause })));
@@ -515,6 +747,7 @@ const make = Effect.gen(function* () {
 
   return ManagedProjectFolders.of({
     scratchRoot,
+    subscribeScratchRootChanges,
     ensureScratchProject,
     isScratchProject,
     folderForThread,

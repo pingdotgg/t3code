@@ -1,3 +1,9 @@
+import {
+  availableScratchWorkspaceRoot,
+  canCreateProjectInEnvironment,
+} from "@t3tools/client-runtime/operations/projects";
+import type { EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
+import type { EnvironmentId, ServerConfig } from "@t3tools/contracts";
 import type { PromptLinkRepository } from "@t3tools/shared/promptLinks";
 import { msg } from "gt-react-native";
 
@@ -60,6 +66,28 @@ export function promptLinkNotice(
 export function linkedThreadDraftAction(currentText: string, prompt: string) {
   if (currentText.trim().length === 0) return "fill" as const;
   return currentText === prompt ? ("keep" as const) : ("ask" as const);
+}
+
+export function promptLinkScratchEnvironmentIds(
+  environments: ReadonlyArray<{
+    readonly environmentId: EnvironmentId;
+    readonly connectionState: EnvironmentConnectionPhase;
+  }>,
+  serverConfigs: ReadonlyMap<EnvironmentId, Pick<ServerConfig, "scratchWorkspaceRoot">>,
+): ReadonlyArray<EnvironmentId> {
+  const connected = environments.filter((environment) =>
+    canCreateProjectInEnvironment(environment.connectionState),
+  );
+  const offering = connected.filter(
+    (environment) =>
+      availableScratchWorkspaceRoot(
+        environment.connectionState,
+        serverConfigs.get(environment.environmentId),
+      ) !== null,
+  );
+  return (offering.length > 0 ? offering : connected).map(
+    (environment) => environment.environmentId,
+  );
 }
 
 export function promptLinkScratchEnvironmentId<Id extends string>(

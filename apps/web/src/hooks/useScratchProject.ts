@@ -1,7 +1,10 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { RegistryContext } from "@effect/atom-react";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
-import { availableScratchWorkspaceRoot } from "@t3tools/client-runtime/operations/projects";
+import {
+  availableScratchWorkspaceRoot,
+  canCreateProjectInEnvironment,
+} from "@t3tools/client-runtime/operations/projects";
 import {
   isAtomCommandInterrupted,
   runAtomCommand,
@@ -51,15 +54,30 @@ export function createScratchProjectActions(input: {
     return availableScratchWorkspaceRoot(environment?.connection.phase, environment?.serverConfig);
   };
 
-  // The primary (local) environment wins; `fallback` only applies when it offers no scratch root.
+  const canStartScratch = (environmentId: EnvironmentId | null) =>
+    [...input.environments()].some(
+      (entry) =>
+        entry.environmentId === environmentId &&
+        canCreateProjectInEnvironment(entry.connection.phase),
+    );
+
+  // The primary (local) environment wins, then `fallback`. A connected machine that has not
+  // reported a root is still offered last; opening it asks the server and shows its reason.
   const scratchEnvironmentId = (fallback: EnvironmentId | null): EnvironmentId | null => {
     const primary = input.primaryEnvironmentId();
     if (primary !== null && scratchWorkspaceRootFor(primary) !== null) return primary;
     if (fallback !== null && scratchWorkspaceRootFor(fallback) !== null) return fallback;
-    const offering = [...input.environments()].filter(
+    const connected = [...input.environments()].filter((entry) =>
+      canCreateProjectInEnvironment(entry.connection.phase),
+    );
+    const offering = connected.filter(
       (entry) => scratchWorkspaceRootFor(entry.environmentId) !== null,
     );
-    return offering.length === 1 ? (offering[0]?.environmentId ?? null) : null;
+    if (offering.length === 1) return offering[0]?.environmentId ?? null;
+    if (offering.length > 1) return null;
+    if (canStartScratch(primary)) return primary;
+    if (canStartScratch(fallback)) return fallback;
+    return connected.length === 1 ? (connected[0]?.environmentId ?? null) : null;
   };
 
   const openScratchProject = async (

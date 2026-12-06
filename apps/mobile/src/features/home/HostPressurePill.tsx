@@ -52,7 +52,10 @@ type Strained = {
  * One pill however many machines are strained. It expands in place to explain and offer hide
  * options; swiping it away hides it until the problem clears.
  */
-export function HostPressurePill(props: { readonly onOpenThread: OpenThread }) {
+export function HostPressurePill(props: {
+  readonly onOpenThread: OpenThread;
+  readonly onCollapsedHeightChange: (height: number) => void;
+}) {
   const gt = useGT();
   const configs = useServerConfigs();
   const presentations = useAtomValue(environmentPresentations.presentationsAtom);
@@ -114,6 +117,7 @@ export function HostPressurePill(props: { readonly onOpenThread: OpenThread }) {
       onDismiss={() => hide(canHideUntilClear ? "untilClear" : "hour")}
       expanded={expanded}
       onExpandedChange={setExpanded}
+      onCollapsedHeightChange={props.onCollapsedHeightChange}
     >
       <Details
         strained={strained}

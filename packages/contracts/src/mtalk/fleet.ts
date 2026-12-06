@@ -1,6 +1,12 @@
 import * as Schema from "effect/Schema";
 
-import { EnvironmentId, NonNegativeInt, ProjectId, ThreadId, TrimmedNonEmptyString } from "../baseSchemas.ts";
+import {
+  EnvironmentId,
+  NonNegativeInt,
+  ProjectId,
+  ThreadId,
+  TrimmedNonEmptyString,
+} from "../baseSchemas.ts";
 
 /** Fork-only read-only peer feed route for side-effect-free fleet index mirroring. */
 export const MTALK_FLEET_FEED_ROUTE = "/api/mtalk/fleet/feed" as const;

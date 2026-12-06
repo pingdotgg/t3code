@@ -69,11 +69,15 @@ export interface FleetServiceShape {
     readonly limit?: number;
   }) => Effect.Effect<FleetFeedPayload, FleetError>;
   readonly listRepos: () => Effect.Effect<FleetListReposResult, FleetError>;
-  readonly upsertRepo: (input: FleetUpsertRepoInput) => Effect.Effect<FleetListReposResult, FleetError>;
+  readonly upsertRepo: (
+    input: FleetUpsertRepoInput,
+  ) => Effect.Effect<FleetListReposResult, FleetError>;
   readonly importReposJson: (
     input: FleetImportReposJsonInput,
   ) => Effect.Effect<FleetImportReposJsonResult, FleetError>;
-  readonly ensureRepo: (input: FleetEnsureRepoInput) => Effect.Effect<FleetEnsureRepoResult, FleetError>;
+  readonly ensureRepo: (
+    input: FleetEnsureRepoInput,
+  ) => Effect.Effect<FleetEnsureRepoResult, FleetError>;
 }
 
 export class FleetService extends Context.Service<FleetService, FleetServiceShape>()(
@@ -190,9 +194,7 @@ export interface FleetServiceOptions {
   readonly fetchFn?: typeof fetch;
 }
 
-export const make = Effect.fn("FleetService.make")(function* (
-  options: FleetServiceOptions = {},
-) {
+export const make = Effect.fn("FleetService.make")(function* (options: FleetServiceOptions = {}) {
   const serverConfig = yield* ServerConfig.ServerConfig;
   const serverEnv = yield* ServerEnvironment.ServerEnvironment;
   const peerLinksOption = yield* Effect.serviceOption(PeerLinks.PeerLinks);

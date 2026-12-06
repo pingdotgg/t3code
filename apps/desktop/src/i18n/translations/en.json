@@ -4,11 +4,7 @@
   "0d4569fb5cff90e0": "Checking for a newer version…",
   "be924a534cb8ecc5": ["Version ", ["version"], " is available. It can contain a fix."],
   "72dea87608e4858d": ["Update to ", ["version"]],
-  "f5d6ce2d99bfd656": [
-    "Downloading ",
-    ["version"],
-    ". mTalk restarts when the download is done."
-  ],
+  "f5d6ce2d99bfd656": ["Downloading ", ["version"], ". mTalk restarts when the download is done."],
   "0bd4046617777107": [
     "Downloading ",
     ["version"],

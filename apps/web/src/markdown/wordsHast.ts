@@ -161,7 +161,24 @@ function tokenize(html: string, offsetOf: (byte: number) => number): Tokenized {
   let svgDepth = 0;
   let last = 0;
   // rehypePreserveBareAnchorPlaceholders: an `<a>` with no attributes that never closes is text.
-  const anchors: Array<{ element: Element; parent: Root | Element; tag: string } | null> = [];
+  // One that does close also closed the attributed anchor it opened in (`nested`), as `<a>` does.
+  const anchors: Array<{
+    element: Element;
+    parent: Root | Element;
+    tag: string;
+    nested: boolean;
+  } | null> = [];
+  // Where `anchors` holds attributed ones (`null`), so finding the last is not a scan.
+  const links: number[] = [];
+  const popAnchor = () => {
+    const anchor = anchors.pop();
+    if (links.at(-1) === anchors.length) links.pop();
+    return anchor;
+  };
+  // Bare anchors closed by a later attributed one: each opening tag stays as text.
+  const unclosed = new Map<Element, { tag: string; parent: Root | Element }>();
+  // The attributed anchor opened last, which the next attributed `<a>` closes.
+  let link: Element | undefined;
   const text = (end: number) => {
     if (end <= last) return;
     const parent = stack.at(-1)!;
@@ -176,7 +193,7 @@ function tokenize(html: string, offsetOf: (byte: number) => number): Tokenized {
     const tagName = match[2]?.toLowerCase();
     if (!tagName) continue;
     if (match[1]) {
-      if (tagName === "a") anchors.pop();
+      const anchor = tagName === "a" ? popAnchor() : undefined;
       if (tagName === "p" && openParagraph(stack) < 0) {
         // A stray `</p>` is an empty paragraph to an HTML parser.
         (stack.at(-1)!.children as ElementContent[]).push({
@@ -194,6 +211,17 @@ function tokenize(html: string, offsetOf: (byte: number) => number): Tokenized {
         }
         stack.length = at;
       }
+      if (anchor?.nested) {
+        popAnchor();
+        const outer = stack.findLastIndex(
+          (node) => node.type === "element" && node.tagName === "a",
+        );
+        if (outer > 0) {
+          stack.length = outer;
+          anchor.parent.children.splice(anchor.parent.children.indexOf(anchor.element), 1);
+          (stack.at(-1)!.children as ElementContent[]).push(anchor.element);
+        }
+      }
       continue;
     }
     const inSvg = svgDepth > 0 || tagName === "svg";
@@ -210,6 +238,16 @@ function tokenize(html: string, offsetOf: (byte: number) => number): Tokenized {
     if (!inSvg && CLOSES_PARAGRAPH.has(tagName)) {
       const paragraph = openParagraph(stack);
       if (paragraph > 0) stack.length = paragraph;
+    }
+    const attributed = Boolean(match[3]?.trim());
+    const outer = !inSvg && attributed && tagName === "a" ? (links.pop() ?? -1) : -1;
+    if (outer >= 0) {
+      // Bare anchors opened inside the attributed one close with it and stay text.
+      for (const anchor of anchors.splice(outer)) {
+        if (anchor) unclosed.set(anchor.element, anchor);
+      }
+      const at = link ? stack.indexOf(link) : -1;
+      if (at > 0) stack.length = at;
     }
     const element: Element = {
       type: "element",
@@ -230,7 +268,11 @@ function tokenize(html: string, offsetOf: (byte: number) => number): Tokenized {
     const parent = stack.at(-1)!;
     (parent.children as ElementContent[]).push(element);
     if (tagName === "a") {
-      anchors.push(match[3]?.trim() ? null : { element, parent, tag: match[0] });
+      if (attributed && !inSvg) link = element;
+      if (attributed) links.push(anchors.length);
+      anchors.push(
+        attributed ? null : { element, parent, tag: match[0], nested: anchors.at(-1) === null },
+      );
     }
     // The HTML parser ignores `/>` on elements that are not void, such as `<a/>`.
     if (!VOID.has(tagName) && (!match[4] || !inSvg)) {
@@ -239,12 +281,38 @@ function tokenize(html: string, offsetOf: (byte: number) => number): Tokenized {
     }
   }
   text(html.length);
+  // One pass per outermost placeholder, so a long chain of them moves each child once.
+  for (const [element, { tag, parent }] of unclosed) {
+    if (parent.type === "element" && unclosed.has(parent)) continue;
+    const flat: ElementContent[] = [{ type: "text", value: tag }];
+    const pending = element.children.toReversed();
+    element.children = [];
+    for (let node = pending.pop(); node; node = pending.pop()) {
+      const nested = node.type === "element" ? unclosed.get(node) : undefined;
+      if (node.type !== "element" || !nested) {
+        flat.push(node);
+        continue;
+      }
+      flat.push({ type: "text", value: nested.tag });
+      for (let index = node.children.length - 1; index >= 0; index--) {
+        pending.push(node.children[index]!);
+      }
+      node.children = [];
+    }
+    const siblings = parent.children as ElementContent[];
+    const at = siblings.indexOf(element);
+    // Not `splice(...flat)`: a long chain passes more arguments than a call allows.
+    if (at >= 0) parent.children = siblings.slice(0, at).concat(flat, siblings.slice(at + 1));
+  }
   for (const anchor of anchors) {
     if (!anchor) continue;
     const siblings = anchor.parent.children as ElementContent[];
     const at = siblings.indexOf(anchor.element);
-    if (at >= 0)
-      siblings.splice(at, 1, { type: "text", value: anchor.tag }, ...anchor.element.children);
+    if (at < 0) continue;
+    const flat: ElementContent[] = [{ type: "text", value: anchor.tag }];
+    anchor.parent.children = siblings
+      .slice(0, at)
+      .concat(flat, anchor.element.children, siblings.slice(at + 1));
   }
   normalizeRawTables(root);
   // Words ends each block with a newline; hast from remark has none after the last.
@@ -1406,13 +1474,14 @@ function directiveLabel(markdown: string, directive: Element): string {
  */
 export function markdownTree(
   markdown: string,
-  options: { skipHtml?: boolean; singleTilde?: boolean; math?: boolean } = {},
+  options: { skipHtml?: boolean; escapeHtml?: boolean; singleTilde?: boolean; math?: boolean } = {},
 ): Root {
   return parse(markdown, {
     windowsPaths: true,
     autolinkBoundaries: true,
     cjk: true,
     skipHtml: options.skipHtml === true,
+    escapeHtml: options.escapeHtml === true,
     singleTilde: options.singleTilde !== false,
     math: options.math === true,
     texDelimiters: options.math === true,

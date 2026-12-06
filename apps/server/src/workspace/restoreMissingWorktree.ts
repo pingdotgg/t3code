@@ -19,7 +19,7 @@ import * as Schema from "effect/Schema";
 import * as ServerConfig from "../config.ts";
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import type * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
-import { scratchFolderRoot } from "../project/ManagedProjectFolders.ts";
+import { scratchFolderRoot, scratchRootName } from "../project/ManagedProjectFolders.ts";
 import { parseGitfileTarget } from "../project/worktreeContainer.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import { makeIsManagedWorktreePath } from "../worktreesDirectory.ts";
@@ -86,14 +86,22 @@ export const makeRestoreMissingWorktree = Effect.gen(function* () {
       const project = Option.getOrUndefined(yield* projects.getById(thread.projectId));
       if (project === undefined || path.dirname(folder) !== path.resolve(project.workspaceRoot))
         return;
-      const root = scratchFolderRoot(serverConfig.baseDir, path);
-      const realRoot = yield* fileSystem.realPath(root).pipe(Effect.orElseSucceed(() => root));
-      if (path.dirname(folder) !== root && path.dirname(folder) !== realRoot) return;
+      const parent = path.dirname(folder);
+      const defaultRoot = scratchFolderRoot(serverConfig.baseDir, path);
+      const realDefaultRoot = yield* fileSystem
+        .realPath(defaultRoot)
+        .pipe(Effect.orElseSucceed(() => defaultRoot));
+      if (
+        parent !== defaultRoot &&
+        parent !== realDefaultRoot &&
+        path.basename(parent) !== scratchRootName(serverConfig.baseDir, path)
+      )
+        return;
       yield* Effect.logWarning("recreating missing scratch folder", {
         threadId: thread.id,
         folder,
       });
-      yield* fileSystem.makeDirectory(folder, { recursive: true });
+      yield* fileSystem.makeDirectory(folder, { recursive: true, mode: 0o700 });
     },
     // Turn start reports a folder that is still missing.
     Effect.orElseSucceed(() => undefined),
@@ -149,6 +157,13 @@ export const makeRestoreMissingWorktree = Effect.gen(function* () {
         : path.join(path.resolve(worktreePath, adminDir), PENDING_SUBMODULES_MARK);
     },
     Effect.orElseSucceed(() => null),
+  );
+  const recordPendingSubmodules = Effect.fn("restoreMissingWorktree.recordPendingSubmodules")(
+    function* (worktreePath: string) {
+      const mark = yield* pendingSubmodulesMark(worktreePath);
+      if (mark !== null) yield* fileSystem.writeFileString(mark, "");
+      return mark;
+    },
   );
   const findPendingSubmodules = Effect.fn("restoreMissingWorktree.findPendingSubmodules")(
     function* (worktreePath: string) {
@@ -242,22 +257,22 @@ export const makeRestoreMissingWorktree = Effect.gen(function* () {
     yield* addCheckout(input, {
       progress: {
         onWorktreeClaimed: (worktreePath) =>
-          pendingSubmodulesMark(worktreePath).pipe(
-            Effect.flatMap((path) =>
-              path === null
-                ? Effect.void
-                : fileSystem.writeFileString(path, "").pipe(
-                    Effect.andThen(
-                      Effect.sync(() => {
-                        mark = path;
-                      }),
-                    ),
-                  ),
-            ),
+          recordPendingSubmodules(worktreePath).pipe(
+            Effect.map((pending) => {
+              mark = pending;
+            }),
             Effect.ignore({ log: true }),
           ),
       },
-    });
+    }).pipe(
+      // A failed post-checkout hook can leave the worktree before Git reaches the claim callback.
+      Effect.tapError(() =>
+        recordPendingSubmodules(input.worktreePath).pipe(
+          Effect.ignore({ log: true }),
+          Effect.uninterruptible,
+        ),
+      ),
+    );
     if (mark !== null) yield* fileSystem.remove(mark, { force: true });
   });
 

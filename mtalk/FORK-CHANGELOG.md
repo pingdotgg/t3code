@@ -15,7 +15,7 @@ Each entry has:
 - **On conflict**: the rule the sync follows without asking.
 - **Still works when**: the check that proves the feature survived a merge.
 
-Last synced with upstream: `6b12843cbe` (2026-12-02).
+Last synced with upstream: `a542d25f85` (2026-12-04).
 
 ---
 
@@ -33,6 +33,19 @@ Last synced with upstream: `6b12843cbe` (2026-12-02).
   `mtalk/HUMAN-DECISIONS.md`.
 - **Still works when:** `vp run check:mtalk` passes.
 
+### Mobile tooling uses mTalk's app identity
+
+- **What it does:** `mobile:install`, the mobile test and scenario scripts, the showcase capture and
+  the `test-t3-mobile` pairing helper build, install, open and deep-link mTalk's app, not upstream's.
+  The name, scheme and bundle id are spelled once, in `scripts/mtalk/mobile-identity.ts`.
+- **Upstream files touched:** `apps/mobile/app.config.ts`, `scripts/mobile-native-client.ts`,
+  `scripts/mobile-showcase.ts`, `scripts/mobile-e2e.ts`, `scripts/mobile-e2e/`,
+  `scripts/mobile-behavior/device.ts`, `scripts/e2e.config.ts`, `scripts/scenarios/`,
+  `.agents/skills/test-t3-mobile/`.
+- **On conflict:** take upstream's change, then replace any upstream bundle id, scheme or Xcode name
+  with a read from `mobile-identity.ts`.
+- **Still works when:** `vp run check:mtalk` passes (rule `upstream-mobile-identity`).
+
 ### Rebrand and isolated state
 
 - **What it does:** the app is `mTalk`, bundle ID `com.markwai.mtalk`, URL scheme `mtalk://`, CLI
@@ -43,9 +56,11 @@ Last synced with upstream: `6b12843cbe` (2026-12-02).
   (`scripts/build-desktop-artifact.ts`), `apps/server/src/config.ts`, every `package.json` version
   (reset to `0.0.1`), and user-facing copy including translation catalogs.
 - **On conflict:** take upstream's logic, keep mTalk's names, IDs, port and paths. Translation
-  catalogs: take upstream, then re-run `vp run i18n:generate`.
-- **Still works when:** `vp run check:mtalk` passes and no new `~/.t3`, `t3code://`, `3773` or
-  `T3 Code` product strings appear in the merge diff outside vendored references.
+  catalogs: take upstream's copy, then re-apply the rename (`T3 Code` → `mTalk`). Taking upstream's
+  copy alone brings "T3 Code" back, as the 2026-12-04 sync did to both `zh.json` files.
+- **Still works when:** `vp run check:mtalk` passes (its `upstream-brand` rule fails on any
+  "T3 Code" in product source or translation catalogs) and no new `~/.t3`, `t3code://` or `3773`
+  appears in the merge diff outside vendored references.
 
 ### Global Antigravity CLI
 

@@ -180,7 +180,10 @@ function setup(failedBaseRef: string | null) {
       branchBaseRefByThreadKey: {},
       gitRepositoryPathByThreadKey: {},
     });
-    useDiffPanelSessionStore.setState({ collapsedFileKeysByScopeKey: {} });
+    useDiffPanelSessionStore.setState({
+      collapsedFileKeysByScopeKey: {},
+      knownFileKeysByScopeKey: {},
+    });
     useRightPanelStore.setState({ byThreadKey: {}, threadPanelVisibilityByThreadKey: {} });
     useComposerDraftStore.setState({
       draftsByThreadKey: {},
@@ -516,6 +519,48 @@ it.each([false, true])(
   },
 );
 
+it("keeps a file that appears later collapsed after another one was expanded", async () => {
+  using context = setup("origin/orphan");
+  state.diffFilesCollapsed = true;
+  const metadata = preview();
+  const stat = (path: string) => ({ path, previousPath: null, additions: 1, deletions: 1 });
+  const diff = (path: string) =>
+    `diff --git a/${path} b/${path}\n--- a/${path}\n+++ b/${path}\n@@ -1 +1 @@\n-before\n+after\n`;
+  const source = { ...metadata.sources[0]!, files: [stat("first.txt")], diff: diff("first.txt") };
+  const previewAtom = Atom.make(
+    AsyncResult.success({ ...metadata, sources: [{ ...source, patchesDeferred: false }] }),
+  );
+  state.previews.set("main", previewAtom);
+  useDiffPanelStore.getState().selectBranchBaseRef(context.threadRef, "main");
+  await using screen = await render(
+    <RegistryContext.Provider value={context.registry}>
+      <div style={{ height: 600, display: "flex", flexDirection: "column" }}>
+        <DiffPanel composerDraftTarget={context.threadRef} workspaceMutationId={null} visible />
+      </div>
+    </RegistryContext.Provider>,
+  );
+  await userEvent.click(screen.getByRole("button", { name: "Expand first.txt", exact: true }));
+  await act(() =>
+    context.registry.set(
+      previewAtom,
+      AsyncResult.success({
+        ...metadata,
+        sources: [
+          {
+            ...source,
+            patchesDeferred: false,
+            files: [stat("first.txt"), stat("second.txt")],
+            diff: diff("first.txt") + diff("second.txt"),
+          },
+        ],
+      }),
+    ),
+  );
+  await expect
+    .element(screen.getByRole("button", { name: "Expand second.txt", exact: true }))
+    .toHaveAttribute("aria-expanded", "false");
+});
+
 it.each([
   { label: "an existing thread", draft: false, path: "changed.png" },
   { label: "a new thread", draft: true, path: "draft-changed.png" },
@@ -816,4 +861,47 @@ it("selects the first matching base ref on Enter after searching", async () => {
     });
     expect(useDiffPanelStore.getState().branchBaseRefByThreadKey[key]).toBe("origin/orphan");
   });
+});
+
+it("hides the Turn submenu in the diff scope menu until a turn completes", async () => {
+  using context = setup("origin/orphan");
+  useDiffPanelStore.getState().selectBranchBaseRef(context.threadRef, "main");
+  await using screen = await render(
+    <RegistryContext.Provider value={context.registry}>
+      <DiffPanel composerDraftTarget={context.threadRef} workspaceMutationId={null} visible />
+    </RegistryContext.Provider>,
+  );
+
+  const scopeButton = screen.getByRole("button", { name: "Diff scope: Changes" });
+  await userEvent.click(scopeButton);
+  await expect
+    .element(page.getByRole("menuitemradio", { name: "Changes", exact: true }))
+    .toBeVisible();
+  await expect
+    .element(page.getByRole("menuitemradio", { name: "Latest turn", exact: true }))
+    .toBeVisible();
+  await expect
+    .element(page.getByRole("menuitem", { name: "Turn", exact: true }))
+    .not.toBeInTheDocument();
+
+  await userEvent.keyboard("{Escape}");
+  state.checkpoints = [
+    {
+      runId: RunId.make("run-1"),
+      checkpointTurnCount: 1,
+      checkpointRef: CheckpointRef.make("refs/t3/root-1"),
+      status: "ready",
+      files: [],
+      assistantMessageId: null,
+      completedAt: "2026-01-01T00:00:00Z",
+    },
+  ];
+  await screen.rerender(
+    <RegistryContext.Provider value={context.registry}>
+      <DiffPanel composerDraftTarget={context.threadRef} workspaceMutationId={null} visible />
+    </RegistryContext.Provider>,
+  );
+
+  await userEvent.click(scopeButton);
+  await expect.element(page.getByRole("menuitem", { name: "Turn", exact: true })).toBeVisible();
 });

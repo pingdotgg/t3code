@@ -1,5 +1,6 @@
 import { act, render } from "../../../test/render";
 import { expect, it, vi } from "vite-plus/test";
+import { createRef } from "react";
 import "~/index.css";
 
 const { refresh, assetUrlState } = vi.hoisted(() => ({
@@ -276,6 +277,34 @@ it("reports the final slide at maximum scroll after page visibility changes", as
     scroller.scrollTop = 10;
   });
   await vi.waitFor(() => expect(changed).toHaveBeenLastCalledWith(0));
+});
+
+it("scrolls to a page requested before layout adds it once its row mounts", async () => {
+  const { OfficePages } = await import("./office/OfficePages");
+  const scroll = createRef<(index: number, y?: number) => void>();
+  const container = document.createElement("div");
+  container.style.cssText = "display:flex;flex-direction:column;width:400px;height:400px";
+  const pages = (count: number) => (
+    <OfficePages
+      pages={Array.from({ length: count }, () => ({ width: 400, height: 240 }))}
+      kind="page"
+      paint={async () => undefined}
+      scrollRef={scroll}
+      onError={(error) => {
+        throw error;
+      }}
+    />
+  );
+  await using screen = await render(pages(6), { container });
+  const scroller = screen.container.querySelector<HTMLElement>("[data-office-pages]")!;
+  await act(() => scroll.current?.(58));
+  expect(scroller.scrollTop).toBe(0);
+  await screen.rerender(pages(60));
+  await vi.waitFor(() => {
+    const row = screen.container.querySelector<HTMLElement>('[aria-label="Page 59"]');
+    expect(row).not.toBeNull();
+    expect(scroller.scrollTop).toBe(row!.offsetTop - 24);
+  });
 });
 
 it("preserves merged text across tile clears", async () => {
