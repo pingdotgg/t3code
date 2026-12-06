@@ -22,6 +22,7 @@ import type { StackNavigationProp } from "nitro-ui-navigation";
 import { m as mNow, type MessageResolver, useMessages } from "../../../i18n/messages.ts";
 import type { DetailRoutes } from "../../../routes.ts";
 import { commandError } from "../../../state/forge.ts";
+import { useReconciledThreadPullRequests } from "../../../state/pullRequestObservations.ts";
 import { appAtomRegistry } from "../../../state/registry.ts";
 import { environmentServerConfigsAtom } from "../../../state/threadList.ts";
 import {
@@ -187,6 +188,10 @@ export function useThreadGitMenu(input: {
     environmentServerConfigsAtom,
     (configs) => configs.get(threadRef.environmentId) !== undefined,
   );
+  const reconciledPullRequests = useReconciledThreadPullRequests(
+    threadRef.environmentId,
+    shell?.pullRequests,
+  );
   const busy = git.operationLabel !== null;
   const isRepo = status?.isRepo ?? true;
   const tracksRepositories = (project?.trackedFolders?.length ?? 0) > 0;
@@ -269,7 +274,7 @@ export function useThreadGitMenu(input: {
   const branchLabel = status?.refName ?? shell?.branch ?? m(msg("Detached HEAD"));
   const statusPrUrl = status?.pr?.state === "open" ? status.pr.url : null;
   const linkedPrPlan = selectInlineLinkedPullRequests(
-    supportsPullRequestLinks ? (shell?.pullRequests ?? []) : [],
+    supportsPullRequestLinks ? reconciledPullRequests : [],
     statusPrUrl,
     quickAction.kind,
   );

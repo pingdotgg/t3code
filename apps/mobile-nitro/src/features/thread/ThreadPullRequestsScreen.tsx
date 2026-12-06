@@ -33,6 +33,7 @@ import { Text, View } from "nitro-ui-renderer";
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { openUrl } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
+import { useReconciledThreadPullRequests } from "../../state/pullRequestObservations.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { useEnvironmentScope } from "../../state/server.ts";
 import { environmentServerConfigsAtom } from "../../state/threadList.ts";
@@ -151,9 +152,11 @@ export function ThreadPullRequestsScreen() {
   const terminology = sourceControlClients.get(project?.repositoryIdentity?.provider).changeRequest;
   const term = changeRequestTermKind(terminology.singular);
 
-  const lines = openFirstPullRequestListLines(
-    capabilities === undefined ? [] : (thread?.pullRequests ?? []),
+  const pullRequests = useReconciledThreadPullRequests(
+    threadRef.environmentId,
+    thread?.pullRequests,
   );
+  const lines = openFirstPullRequestListLines(capabilities === undefined ? [] : pullRequests);
   const openCount = lines.filter((line) => isOpenLink(line.link)).length;
 
   const setLinked = (
