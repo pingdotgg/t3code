@@ -22668,6 +22668,18 @@
   "f505b62311ba6476": "Andra miljöer",
   "36fe056f9e13d36f": ["Lossa ", ["label"]],
   "b71568956ab7ff02": ["Fäst ", ["label"]],
+  "34bb5bc6948a02bf": [
+    "Kunde inte läsa in aktivitet för ",
+    [
+      "term",
+      "select",
+      {
+        "cr": "ändringsbegäran",
+        "mr": "merge requesten",
+        "other": "pull requesten"
+      }
+    ]
+  ],
   "08ebab2999917626": "Visa i sidofältet",
   "1538da092812d9e6": "Dölj från sidofältet",
   "a45012d286d9f755": "Det gick inte att uppdatera synligheten i sidofältet",

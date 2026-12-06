@@ -22883,6 +22883,19 @@
   "f505b62311ba6476": "Andere Umgebungen",
   "36fe056f9e13d36f": [["label"], " loslösen"],
   "b71568956ab7ff02": [["label"], " anheften"],
+  "34bb5bc6948a02bf": [
+    "Aktivität für ",
+    [
+      "term",
+      "select",
+      {
+        "cr": "Änderungsanfrage",
+        "mr": "Merge Request",
+        "other": "Pull Request"
+      }
+    ],
+    " konnte nicht geladen werden"
+  ],
   "08ebab2999917626": "In Seitenleiste anzeigen",
   "1538da092812d9e6": "Aus Seitenleiste ausblenden",
   "a45012d286d9f755": "Sichtbarkeit in der Seitenleiste konnte nicht aktualisiert werden",
