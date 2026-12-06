@@ -117,11 +117,13 @@ export function useReviewFilePatches({
   const open = (path: string) =>
     update((current) => {
       const index = indexByPath.get(path);
-      if (index === undefined || current.opened.includes(path)) return current;
+      if (index === undefined) return current;
       const loaded = background.has(path) && patches.get(index)?._tag === "Success";
+      const isOpened = current.opened.includes(path);
+      if (isOpened && (loaded || !current.background.includes(path))) return current;
       return {
         ...current,
-        opened: [...current.opened, path],
+        opened: isOpened ? current.opened : [...current.opened, path],
         background: loaded
           ? [...current.background.filter((p) => p !== path), path]
           : current.background.filter((p) => p !== path),
