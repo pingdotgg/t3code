@@ -147,7 +147,8 @@ it.effect("publishes validated HTTP quotas as display-only accounts", () => {
     const [snapshot] = yield* sources.current;
     expect(snapshot).toMatchObject({ kind: "http", accounts: [], quotaAccounts: accounts });
     expect(snapshot?.origin).toBeUndefined();
-    expect(snapshot?.endpoint).toBe("https://quota.test/v1");
+    // The token may scope the dataset, so this source is never shared across environments.
+    expect(snapshot?.endpoint).toBeUndefined();
     usedPercent = 101;
     yield* sources.refresh;
     const [failed] = yield* sources.current;

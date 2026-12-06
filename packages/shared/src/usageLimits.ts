@@ -321,35 +321,27 @@ export interface LimitAccount {
 }
 
 export function collectHttpQuotaSources(presentations: Parameters<typeof collectLimitAccounts>[0]) {
-  type QuotaAccount = NonNullable<UsageLimitSourceSnapshot["quotaAccounts"]>[number];
   const sources = new Map<
     string,
-    {
-      source: UsageLimitSourceSnapshot;
-      accounts: Map<string, QuotaAccount>;
-      environmentLabels: Set<string>;
-    }
+    { source: UsageLimitSourceSnapshot; environmentLabels: Set<string> }
   >();
   for (const [environmentId, presentation] of presentations) {
     for (const source of presentation.serverConfig?.usageLimitSources ?? []) {
       if (source.kind !== "http" || !source.quotaAccounts?.length) continue;
       const key = hubIdentity(environmentId, source);
       const seen = sources.get(key);
-      const fresher = !seen || Date.parse(source.checkedAt) > Date.parse(seen.source.checkedAt);
-      // Environments may read one endpoint with different credentials, so keep every account.
-      const accounts = seen?.accounts ?? new Map<string, QuotaAccount>();
-      for (const account of source.quotaAccounts) {
-        if (fresher || !accounts.has(account.id)) accounts.set(account.id, account);
-      }
       const environmentLabels = seen?.environmentLabels ?? new Set<string>();
       environmentLabels.add(presentation.entry.target.label);
-      sources.set(key, { source: fresher ? source : seen.source, accounts, environmentLabels });
+      const freshest =
+        seen && Date.parse(seen.source.checkedAt) >= Date.parse(source.checkedAt)
+          ? seen.source
+          : source;
+      sources.set(key, { source: freshest, environmentLabels });
     }
   }
-  return [...sources].map(([key, { source, accounts, environmentLabels }]) => ({
+  return [...sources].map(([key, { source, environmentLabels }]) => ({
     ...source,
     key,
-    quotaAccounts: [...accounts.values()],
     label:
       presentations.size > 1 && environmentLabels.size === 1
         ? `${[...environmentLabels][0]} · ${source.label}`

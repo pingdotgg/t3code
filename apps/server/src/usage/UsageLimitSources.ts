@@ -162,8 +162,13 @@ export const make = Effect.gen(function* () {
             endpoint: `${url.origin}${url.pathname.replace(/(\/management\.html)?\/*$/i, "")}`,
           }
         : {}),
-      // A query can select a different dataset or carry a key, so only a bare URL names a shared source.
-      ...(config.kind === "http" && url && /^https?:$/.test(url.protocol) && !url.search
+      // A token or query can scope the dataset, and neither may reach clients, so only an
+      // anonymous bare URL names a source that environments share.
+      ...(config.kind === "http" &&
+      url &&
+      /^https?:$/.test(url.protocol) &&
+      !url.search &&
+      config.managementKey === ""
         ? { endpoint: `${url.origin}${url.pathname.replace(/\/*$/, "")}` }
         : {}),
       checkedAt,

@@ -565,47 +565,38 @@ describe("pools", () => {
   );
 
   it.each([
-    [
-      "a remote quota source once, keeping each environment's accounts",
-      "http://100.64.0.1:8320/quota",
-      ["Gateway"],
-      ["a 11:30", "b 11:00"],
-    ],
+    ["an anonymous remote quota source once", "http://100.64.0.1:8320/quota", ["Gateway"]],
     [
       "a loopback quota source per environment",
       "http://localhost:8320/quota",
       ["Laptop · Gateway", "Desktop · Gateway"],
-      ["a 11:00", "b 11:00"],
     ],
-  ] as const)("shows %s", (_, endpoint, labels, firstAccounts) => {
-    const quota = (time: string, ids: readonly string[]) => ({
+  ] as const)("shows %s", (_, endpoint, labels) => {
+    const quota = (at: string) => ({
       ...source,
       kind: "http" as const,
       label: "Gateway",
       endpoint,
-      checkedAt: `2026-09-03T${time}:00.000Z`,
+      checkedAt: at,
       accounts: [],
-      quotaAccounts: ids.map((id) => ({ id, label: `${id} ${time}`, windows: [window] })),
+      quotaAccounts: [{ id: "a", label: at, windows: [window] }],
     });
     const input = new Map([
       [
         EnvironmentId.make("env-a"),
-        {
-          ...laptop,
-          serverConfig: { providers: [], usageLimitSources: [quota("11:00", ["a", "b"])] },
-        },
+        { ...laptop, serverConfig: { providers: [], usageLimitSources: [quota(checkedAt)] } },
       ],
       [
         EnvironmentId.make("env-b"),
         {
           entry: { target: { label: "Desktop" } },
-          serverConfig: { providers: [], usageLimitSources: [quota("11:30", ["a"])] },
+          serverConfig: { providers: [], usageLimitSources: [quota("2026-09-03T11:30:00.000Z")] },
         },
       ],
     ]);
     const sources = collectHttpQuotaSources(input);
     expect(sources.map((quotaSource) => quotaSource.label)).toEqual(labels);
-    expect(sources[0]?.quotaAccounts.map((account) => account.label)).toEqual(firstAccounts);
+    expect(sources.at(-1)?.quotaAccounts?.[0]?.label).toBe("2026-09-03T11:30:00.000Z");
   });
 
   it("names a failed account of a hub shared by two environments once", () => {
