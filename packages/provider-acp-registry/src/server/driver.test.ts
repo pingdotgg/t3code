@@ -843,12 +843,13 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
     instanceId: ProviderInstanceId,
     spawn: { readonly command: string; readonly args: ReadonlyArray<string> },
     version: string,
+    token?: string,
   ) =>
     AcpRegistryDriver.create({
       instanceId,
       displayName: identity.displayName,
       enabled: true,
-      environment: [],
+      environment: token === undefined ? [] : [{ name: "TOKEN", value: token, sensitive: true }],
       config: decodeSettings({ agentId: "test-agent" }),
     }).pipe(
       Effect.provideService(AcpRegistrySupport.AcpRegistryCatalog, {
@@ -882,15 +883,17 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
         const credential = path.join(directory, "credential");
         yield* fs.writeFileString(agentPath, fakeAgentSource);
         yield* fs.writeFileString(credential, "revoked");
-        const create = createRegistryInstance(
-          identity.instanceId,
-          {
-            command: process.execPath,
-            args: [agentPath, path.join(directory, "models"), credential],
-          },
-          "1.0.0",
-        );
-        const instance = yield* create;
+        const create = (token: string) =>
+          createRegistryInstance(
+            identity.instanceId,
+            {
+              command: process.execPath,
+              args: [agentPath, path.join(directory, "models"), credential],
+            },
+            "1.0.0",
+            token,
+          );
+        const instance = yield* create("old");
         const open = (provider: typeof instance) =>
           provider
             .orchestrationAdapter!.openSession({
@@ -910,7 +913,8 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
         yield* fs.writeFileString(credential, "valid");
         yield* instance.invalidateCaches ?? Effect.void;
         expect(yield* open(instance)).toBe(false);
-        expect(yield* open(yield* create)).toBe(true);
+        expect(yield* open(yield* create("old"))).toBe(false);
+        expect(yield* open(yield* create("new"))).toBe(true);
       }),
   );
   const refreshUntilEffortLevels = (

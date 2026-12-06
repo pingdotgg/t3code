@@ -4981,6 +4981,7 @@ describe("AcpAdapterV2", () => {
         modelSelection,
         runtimePolicy,
         initialNativeThreadId: "stale-session",
+        preserveImportedSession: true,
       });
       const replacementThread = yield* runtime.ensureThread({
         threadId,

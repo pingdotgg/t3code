@@ -667,10 +667,14 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
       environment,
       hostEnvironment,
     );
-    let deniedSessions = new Map<string, import("effect-acp/errors").AcpError>();
-    const resetSessionAccess = Effect.sync(() => {
-      deniedSessions = new Map();
-    });
+    const confirmedAuthentication =
+      yield* AcpRegistryAuthenticationState.makeAcpRegistryAuthenticationState({
+        cacheDir: host.paths.providerStatusCacheDir,
+        instanceId,
+        settings: effectiveConfig,
+        environment,
+        processEnvironment,
+      });
     const orchestrationAdapter = yield* AcpRegistryAdapterV2Driver.create({
       instanceId,
       displayName,
@@ -678,7 +682,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
       environment,
       enabled,
       config,
-      deniedSessions: () => deniedSessions,
+      guardSessionAccess: confirmedAuthentication.guardSessionAccess,
     }).pipe(
       Effect.mapError(
         (cause) =>
@@ -695,14 +699,6 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
       settings: effectiveConfig,
       environment: processEnvironment,
     };
-    const confirmedAuthentication =
-      yield* AcpRegistryAuthenticationState.makeAcpRegistryAuthenticationState({
-        cacheDir: host.paths.providerStatusCacheDir,
-        instanceId,
-        settings: effectiveConfig,
-        environment,
-        processEnvironment,
-      });
     // Refreshes rebuild the snapshot from the probe, so per-model options
     // reported by sessions and probe discovery are kept here and on disk.
     const learnedModelOptions = yield* makeAcpRegistryLearnedModelOptionsStore({
@@ -1216,7 +1212,6 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
         confirmedAuthentication
           .set(authenticated)
           .pipe(
-            Effect.andThen(authenticated ? resetSessionAccess : Effect.void),
             Effect.andThen(authenticated ? Effect.void : clearLiveState),
             Effect.andThen(liveSnapshotSemaphore.withPermit(invalidateEnrichmentCache)),
             Effect.andThen(snapshot.refresh),

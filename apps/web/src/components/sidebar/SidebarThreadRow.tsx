@@ -972,20 +972,20 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                           className: "text-success-foreground",
                         }
                       : null;
+  const connectionLabel =
+    status === "connecting"
+      ? gt`Connecting`
+      : status === "reconnecting"
+        ? gt`Reconnecting`
+        : status === "disconnected"
+          ? gt`Disconnected`
+          : status === "offline"
+            ? gt`Offline`
+            : null;
   const topStatus =
-    status === "connecting" ||
-    status === "reconnecting" ||
-    status === "offline" ||
-    status === "disconnected"
+    connectionLabel !== null
       ? {
-          label:
-            status === "connecting"
-              ? gt`Connecting`
-              : status === "reconnecting"
-                ? gt`Reconnecting`
-                : status === "disconnected"
-                  ? gt`Disconnected`
-                  : gt`Offline`,
+          label: connectionLabel,
           icon: "connection" as const,
           className: "text-muted-foreground",
         }

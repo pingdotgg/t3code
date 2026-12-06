@@ -1051,6 +1051,13 @@ export function resolveThreadStatusPill(input: {
 }): ThreadStatusPill | null {
   const { thread } = input;
 
+  const muted = {
+    colorClass: "text-sidebar-muted-foreground",
+    dotClass: "bg-sidebar-muted-foreground",
+    pulse: false,
+  };
+  if (isProviderSessionDisconnected(thread.runtime))
+    return { ...muted, label: msg("Disconnected") };
   if (thread.hasPendingApprovals || thread.pendingSubagentRequest === "approval") {
     return {
       label: msg("Pending Approval"),
@@ -1087,9 +1094,7 @@ export function resolveThreadStatusPill(input: {
           : connectionStatus === "reconnecting"
             ? msg("Reconnecting")
             : msg("Offline"),
-      colorClass: "text-sidebar-muted-foreground",
-      dotClass: "bg-sidebar-muted-foreground",
-      pulse: false,
+      ...muted,
     };
   }
 
@@ -1121,13 +1126,8 @@ export function resolveThreadStatusPill(input: {
 
   const waiting = {
     label: msg("Waiting"),
-    colorClass: "text-sidebar-muted-foreground",
-    dotClass: "bg-sidebar-muted-foreground",
-    pulse: false,
+    ...muted,
   };
-  if (isProviderSessionDisconnected(thread.runtime)) {
-    return { ...waiting, label: msg("Disconnected") };
-  }
   if (thread.runtime?.status === "running" && thread.blockedOnThreadWait === true) return waiting;
 
   // A failed run goes to the inbox even while background work holds the thread.

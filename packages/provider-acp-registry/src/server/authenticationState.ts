@@ -10,9 +10,17 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
+import { isAcpSessionAccessDenied } from "@t3tools/provider-core/server/failure";
+import { AcpRequestError, type AcpError } from "effect-acp/errors";
 
 const decodeState = Schema.decodeUnknownEffect(
-  Schema.fromJsonString(Schema.Struct({ binding: Schema.String, authenticated: Schema.Boolean })),
+  Schema.fromJsonString(
+    Schema.Struct({
+      binding: Schema.String,
+      authenticated: Schema.Boolean,
+      deniedSessions: Schema.optionalKey(Schema.Array(Schema.String)),
+    }),
+  ),
 );
 const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 const hash = Effect.fn("AcpRegistryAuthenticationState.hash")(function* (value: unknown) {
@@ -23,6 +31,32 @@ const hash = Effect.fn("AcpRegistryAuthenticationState.hash")(function* (value: 
     .pipe(Effect.orDie);
   return Hex.encode(digest);
 });
+
+export function guardSessionAccess(getDenied: () => Set<string>, save: Effect.Effect<void>) {
+  return <A, R>(id: string | undefined, operation: Effect.Effect<A, AcpError, R>) =>
+    Effect.suspend(() => {
+      if (id === undefined) return operation;
+      const denied = getDenied();
+      if (denied.has(id))
+        return Effect.fail(
+          new AcpRequestError({
+            method: "session/load",
+            code: -32000,
+            errorMessage: "Session access denied.",
+          }),
+        );
+      return operation.pipe(
+        Effect.tapError((cause) =>
+          Effect.suspend(() => {
+            if (!isAcpSessionAccessDenied(cause) || denied !== getDenied() || denied.has(id))
+              return Effect.void;
+            denied.add(id);
+            return save;
+          }),
+        ),
+      );
+    });
+}
 
 export const makeAcpRegistryAuthenticationState = Effect.fn("makeAcpRegistryAuthenticationState")(
   function* (input: {
@@ -59,11 +93,12 @@ export const makeAcpRegistryAuthenticationState = Effect.fn("makeAcpRegistryAuth
       Effect.orElseSucceed(() => undefined),
     );
     const confirmed = yield* Ref.make(saved?.binding === binding && saved.authenticated);
+    let denied = new Set(saved?.binding === binding ? saved.deniedSessions : []);
     const lock = yield* Semaphore.make(1);
     const persist = (authenticated: boolean) =>
       writeFileStringAtomically({
         filePath,
-        contents: JSON.stringify({ binding, authenticated }),
+        contents: JSON.stringify({ binding, authenticated, deniedSessions: [...denied] }),
       }).pipe(
         Effect.provideService(FileSystem.FileSystem, fs),
         Effect.provideService(Path.Path, path),
@@ -73,9 +108,17 @@ export const makeAcpRegistryAuthenticationState = Effect.fn("makeAcpRegistryAuth
     if (saved && saved.binding !== binding) yield* persist(false);
     return {
       get: Ref.get(confirmed),
+      guardSessionAccess: guardSessionAccess(
+        () => denied,
+        lock.withPermit(Ref.get(confirmed).pipe(Effect.flatMap(persist))),
+      ),
       set: (authenticated: boolean) =>
         lock.withPermit(
-          Ref.set(confirmed, authenticated).pipe(Effect.andThen(persist(authenticated))),
+          Effect.gen(function* () {
+            if (authenticated) denied = new Set();
+            yield* Ref.set(confirmed, authenticated);
+            yield* persist(authenticated);
+          }),
         ),
     };
   },

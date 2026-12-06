@@ -23,6 +23,7 @@ import { prefersHttpMcpTransport } from "./mcpTransport.ts";
 import { defaultInstanceIdForDriver, ProviderDriverKind } from "@t3tools/contracts";
 import { readCustomModelEntries } from "@t3tools/shared/model";
 import { AcpRegistrySettings } from "../settings.ts";
+import { guardSessionAccess } from "./authenticationState.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveSelfInvocation, type SelfInvocation } from "@t3tools/shared/nodeRuntime";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -77,7 +78,7 @@ const DEFAULT_ACP_REGISTRY_SETTINGS = Schema.decodeSync(AcpRegistrySettings)({})
 const isAcpRequestError = Schema.is(EffectAcpErrors.AcpRequestError);
 
 export interface AcpRegistryAdapterV2Options {
-  readonly deniedSessions?: () => Map<string, EffectAcpErrors.AcpError>;
+  readonly guardSessionAccess?: ReturnType<typeof guardSessionAccess>;
   readonly instanceId: Parameters<typeof makeAcpAdapterV2>[0]["instanceId"];
   readonly settings: AcpRegistrySettings;
   readonly environment: NodeJS.ProcessEnv;
@@ -147,7 +148,8 @@ function makeAcpRegistryRuntime(
   options: AcpRegistryAdapterV2Options,
   catalog: AcpRegistrySupport.AcpRegistryCatalog["Service"],
 ) {
-  const localDenials = new Map<string, EffectAcpErrors.AcpError>();
+  const denied = new Set<string>();
+  const guard = options.guardSessionAccess ?? guardSessionAccess(() => denied, Effect.void);
   return (
     input: AcpAdapterV2RuntimeInput,
   ): Effect.Effect<
@@ -157,22 +159,6 @@ function makeAcpRegistryRuntime(
   > =>
     Effect.gen(function* () {
       const { processEnvironment, ...runtimeInput } = input;
-      const guard = <A, R>(
-        id: string | undefined,
-        operation: Effect.Effect<A, EffectAcpErrors.AcpError, R>,
-      ) =>
-        Effect.suspend(() => {
-          const denied = options.deniedSessions?.() ?? localDenials;
-          const previous = id === undefined ? undefined : denied.get(id);
-          if (previous !== undefined) return Effect.fail(previous);
-          return operation.pipe(
-            Effect.tapError((cause) =>
-              Effect.sync(() => {
-                if (id !== undefined && isAcpSessionAccessDenied(cause)) denied.set(id, cause);
-              }),
-            ),
-          );
-        });
       const resolved = yield* catalog
         .resolve(options.settings, input.cwd, options.environment)
         .pipe(
@@ -512,14 +498,16 @@ export const AcpRegistryAdapterV2Driver = {
   create: Effect.fn("AcpRegistryAdapterV2Driver.create")(
     function* (
       input: ProviderAdapterDriverCreateInput<AcpRegistrySettings> &
-        Pick<AcpRegistryAdapterV2Options, "deniedSessions">,
+        Pick<AcpRegistryAdapterV2Options, "guardSessionAccess">,
     ) {
       const hostEnvironment = yield* HostProcess.Environment;
       const selfInvocation = yield* resolveSelfInvocation();
       const providerEventLoggers = yield* ProviderEventLoggers.ProviderEventLoggers;
       const makeNativeLogger = yield* makeAcpNativeLoggerFactory();
       return yield* makeAcpRegistryAdapterV2({
-        ...(input.deniedSessions === undefined ? {} : { deniedSessions: input.deniedSessions }),
+        ...(input.guardSessionAccess === undefined
+          ? {}
+          : { guardSessionAccess: input.guardSessionAccess }),
         instanceId: input.instanceId,
         settings: { ...input.config, enabled: input.enabled },
         environment: yield* mergeProviderInstanceEnvironment(input.environment, hostEnvironment),

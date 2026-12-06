@@ -58,6 +58,7 @@ export function hasUnseenCompletion(thread: ThreadUnseenCompletionInput): boolea
 }
 
 export function resolveThreadListStatus(thread: ThreadListStatusInput): ThreadListStatus {
+  if (isProviderSessionDisconnected(thread.runtime)) return "disconnected";
   if (thread.hasPendingApprovals || thread.pendingSubagentRequest === "approval") {
     return "approval";
   }
@@ -87,7 +88,6 @@ export function resolveThreadListStatus(thread: ThreadListStatusInput): ThreadLi
   }
   if (thread.remoteWorking) return "working";
   if (thread.runtime?.status === "failed") {
-    if (isProviderSessionDisconnected(thread.runtime)) return "disconnected";
     return thread.runtime.lastErrorClass === "usage_limit" ? "limited" : "failed";
   }
   return "ready";
