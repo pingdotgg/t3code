@@ -1,13 +1,8 @@
-import { createContext, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import { Platform, View } from "react-native";
 
-import { useAppearancePreferences } from "../../features/settings/appearance/AppearancePreferencesProvider";
 import { MOBILE_SHAPE } from "../../lib/designTokens";
 import { AppText as Text } from "./AppText";
-import { SurfaceFrame } from "./SurfaceFrame";
-
-/** True when a grouped section already paints its own card surface underneath its rows. */
-export const ListSectionSurfaceContext = createContext(false);
 
 export function ListSection(props: {
   readonly title?: string;
@@ -16,9 +11,6 @@ export function ListSection(props: {
   readonly children: ReactNode;
   readonly footer?: string;
 }) {
-  const { surfaceTokens } = useAppearancePreferences();
-  const borderRadius =
-    Platform.OS === "android" ? MOBILE_SHAPE.group.android : MOBILE_SHAPE.group.ios;
   return (
     <View className="gap-2">
       {props.title ? (
@@ -38,18 +30,15 @@ export function ListSection(props: {
           {props.trailing}
         </View>
       ) : null}
-      {surfaceTokens ? (
-        <SurfaceFrame tokens={surfaceTokens.card} borderRadius={borderRadius}>
-          <ListSectionSurfaceContext value={true}>{props.children}</ListSectionSurfaceContext>
-        </SurfaceFrame>
-      ) : (
-        <View
-          className="overflow-hidden border-continuous bg-grouped-card"
-          style={{ borderRadius }}
-        >
-          {props.children}
-        </View>
-      )}
+      <View
+        className="overflow-hidden border-continuous bg-grouped-card"
+        style={{
+          borderRadius:
+            Platform.OS === "android" ? MOBILE_SHAPE.group.android : MOBILE_SHAPE.group.ios,
+        }}
+      >
+        {props.children}
+      </View>
       {props.footer ? (
         <Text textRole="footnote" className="px-4 text-foreground-muted">
           {props.footer}

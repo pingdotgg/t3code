@@ -137,7 +137,7 @@ export function SwitchGlyph(props: {
         background: props.on
           ? props.classic === true
             ? theme.online
-            : (theme.surfaceTokens.primaryFill ?? theme.switchActiveTrack)
+            : theme.switchActiveTrack
           : theme.appearance === "light"
             ? "rgba(120, 120, 128, 0.16)"
             : "rgba(120, 120, 128, 0.32)",

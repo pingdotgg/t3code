@@ -12,7 +12,7 @@ import {
   type SurfaceTokens,
 } from "@t3tools/shared/mobileSurfaceStyle";
 
-export function surfaceShadowStyle(
+function surfaceShadowStyle(
   input: Pick<SurfaceTokens, "shadow" | "shadows"> | SurfaceShadowToken | null,
 ): ViewStyle | undefined {
   if (input === null) return undefined;
@@ -34,14 +34,14 @@ export function surfaceShadowStyle(
   return { boxShadow };
 }
 
-export function surfaceFillBackgroundImage(tokens: SurfaceTokens): string | undefined {
+function surfaceFillBackgroundImage(tokens: SurfaceTokens): string | undefined {
   const distinct =
     tokens.fillColors.length >= 2 &&
     tokens.fillColors.some((color) => color !== tokens.fillColors[0]);
   return distinct ? formatLinearGradientCss(tokens.fillColors, tokens.fillLocations) : undefined;
 }
 
-export function surfaceRimBackgroundImage(tokens: SurfaceTokens): string | undefined {
+function surfaceRimBackgroundImage(tokens: SurfaceTokens): string | undefined {
   return tokens.rimColors ? formatLinearGradientCss(tokens.rimColors) : undefined;
 }
 

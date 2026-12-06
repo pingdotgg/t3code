@@ -147,7 +147,6 @@ function ThemeCard(props: {
   readonly themeId: MobileThemeId;
 }) {
   const gt = useGT();
-  const { surfaceTokens } = useAppearancePreferences();
   const choice = (appearance: MobileThemeAppearance, selected: boolean) => (
     <Pressable
       accessibilityHint={
@@ -185,12 +184,7 @@ function ThemeCard(props: {
   );
 
   return (
-    <SurfaceFrame
-      tokens={surfaceTokens.card}
-      borderRadius={24}
-      className="min-w-36 flex-1 basis-[47%]"
-      contentClassName="gap-3 px-2 py-4"
-    >
+    <View className="min-w-36 flex-1 basis-[47%] gap-3 rounded-[24px] border border-border bg-grouped-card px-2 py-4">
       <Pressable
         accessibilityHint={gt`Sets both light and dark appearances`}
         accessibilityLabel={gt`${{ theme: props.label }} theme`}
@@ -214,7 +208,7 @@ function ThemeCard(props: {
       >
         {props.label}
       </Text>
-    </SurfaceFrame>
+    </View>
   );
 }
 
@@ -292,9 +286,20 @@ function ModeCard(props: {
   readonly themeIds: MobileThemeIds;
 }) {
   const gt = useGT();
-  const { surfaceTokens } = useAppearancePreferences();
-  const content = (
-    <>
+  return (
+    <Pressable
+      accessibilityLabel={gt`${{ mode: props.label }} appearance`}
+      accessibilityRole="radio"
+      accessibilityState={{ checked: props.selected, disabled: props.disabled }}
+      className={cn(
+        "min-w-0 flex-1 gap-2 rounded-[24px] p-2 active:scale-[0.97]",
+        props.selected
+          ? "border-2 border-primary bg-subtle"
+          : "border border-border bg-grouped-card",
+      )}
+      disabled={props.disabled}
+      onPress={props.onPress}
+    >
       <ModePreview mode={props.mode} themeIds={props.themeIds} />
       <Text
         className={
@@ -305,37 +310,6 @@ function ModeCard(props: {
       >
         {props.label}
       </Text>
-    </>
-  );
-  if (props.selected) {
-    return (
-      <Pressable
-        accessibilityLabel={gt`${{ mode: props.label }} appearance`}
-        accessibilityRole="radio"
-        accessibilityState={{ checked: true, disabled: props.disabled }}
-        className="min-w-0 flex-1 gap-2 rounded-[24px] border-2 border-primary bg-subtle p-2 active:scale-[0.97]"
-        style={
-          surfaceTokens.selectionFill ? { backgroundColor: surfaceTokens.selectionFill } : undefined
-        }
-        disabled={props.disabled}
-        onPress={props.onPress}
-      >
-        {content}
-      </Pressable>
-    );
-  }
-  return (
-    <Pressable
-      accessibilityLabel={gt`${{ mode: props.label }} appearance`}
-      accessibilityRole="radio"
-      accessibilityState={{ checked: false, disabled: props.disabled }}
-      className="min-w-0 flex-1 active:scale-[0.97]"
-      disabled={props.disabled}
-      onPress={props.onPress}
-    >
-      <SurfaceFrame tokens={surfaceTokens.card} borderRadius={24} contentClassName="gap-2 p-2">
-        {content}
-      </SurfaceFrame>
     </Pressable>
   );
 }
@@ -417,9 +391,20 @@ function SurfaceStyleCard(props: {
   readonly selected: boolean;
   readonly styleId: SurfaceStyle;
 }) {
-  const { surfaceTokens } = useAppearancePreferences();
-  const content = (
-    <>
+  return (
+    <Pressable
+      accessibilityLabel={props.label}
+      accessibilityRole="radio"
+      accessibilityState={{ checked: props.selected, disabled: props.disabled }}
+      className={cn(
+        "min-w-0 flex-1 gap-1.5 rounded-[20px] border-continuous p-1.5 pb-2 active:scale-[0.97]",
+        props.selected
+          ? "border-2 border-primary bg-subtle"
+          : "border border-border bg-grouped-card",
+      )}
+      disabled={props.disabled}
+      onPress={props.onPress}
+    >
       <SurfaceStylePreview styleId={props.styleId} />
       <Text
         adjustsFontSizeToFit
@@ -433,41 +418,6 @@ function SurfaceStyleCard(props: {
       >
         {props.label}
       </Text>
-    </>
-  );
-  if (props.selected) {
-    return (
-      <Pressable
-        accessibilityLabel={props.label}
-        accessibilityRole="radio"
-        accessibilityState={{ checked: true, disabled: props.disabled }}
-        className="min-w-0 flex-1 gap-1.5 rounded-[20px] border-2 border-primary border-continuous bg-subtle p-1 pb-1.5 active:scale-[0.97]"
-        style={
-          surfaceTokens.selectionFill ? { backgroundColor: surfaceTokens.selectionFill } : undefined
-        }
-        disabled={props.disabled}
-        onPress={props.onPress}
-      >
-        {content}
-      </Pressable>
-    );
-  }
-  return (
-    <Pressable
-      accessibilityLabel={props.label}
-      accessibilityRole="radio"
-      accessibilityState={{ checked: false, disabled: props.disabled }}
-      className="min-w-0 flex-1 active:scale-[0.97]"
-      disabled={props.disabled}
-      onPress={props.onPress}
-    >
-      <SurfaceFrame
-        tokens={surfaceTokens.card}
-        borderRadius={20}
-        contentClassName="gap-1.5 p-1.5 pb-2"
-      >
-        {content}
-      </SurfaceFrame>
     </Pressable>
   );
 }

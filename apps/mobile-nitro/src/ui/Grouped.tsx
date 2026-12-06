@@ -3,7 +3,6 @@ import { type ColorValue, Text, View } from "nitro-ui-renderer";
 
 import { Icon } from "./Icon.tsx";
 import { Pressable } from "./Pressable.tsx";
-import { SurfaceFrame } from "./SurfaceFrame.tsx";
 import { useTheme } from "./theme.ts";
 
 /** An inset grouped card, like the RN app's settings sections. Rows get hairlines between them. */
@@ -21,7 +20,10 @@ export function GroupedSection(props: {
           {props.title}
         </Text>
       )}
-      <SurfaceFrame tokens={theme.surfaceTokens.card} cornerRadius={24}>
+      <View
+        layout={{ overflow: "hidden" }}
+        style={{ background: theme.groupedCard, cornerRadius: 24 }}
+      >
         {rows.map((row, index) => (
           // Children.toArray gives each row a stable key.
           <Fragment key={isValidElement(row) ? row.key : null}>
@@ -34,7 +36,7 @@ export function GroupedSection(props: {
             {row}
           </Fragment>
         ))}
-      </SurfaceFrame>
+      </View>
       {props.footer === undefined ? null : (
         <Text
           fontSize={14}
