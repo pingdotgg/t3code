@@ -84,6 +84,7 @@ export const adoptDiscoveredEnvironments = Effect.fn("connection.adoptDiscovered
     // Unset until a listing starts here: a list discovery already holds may predate a sign-out.
     let listingGeneration: number | undefined;
     let asked = false;
+    const scope = yield* Effect.scope;
     yield* SubscriptionRef.changes(discovery.state).pipe(
       // Stamped ahead of the buffer, so a listing that waits behind a slow save keeps the
       // generation it started in and a sign-out cleanup in between still rejects it.
@@ -94,7 +95,7 @@ export const adoptDiscoveredEnvironments = Effect.fn("connection.adoptDiscovered
           // Asked once this subscription is live, so the start of that listing is seen here.
           if (!asked) {
             asked = true;
-            yield* discovery.refresh.pipe(Effect.forkScoped);
+            yield* discovery.refresh.pipe(Effect.forkIn(scope));
           }
           return { current, generation: listingGeneration };
         }),
