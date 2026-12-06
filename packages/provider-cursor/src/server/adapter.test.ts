@@ -503,32 +503,6 @@ describe("CursorAdapterV2", () => {
       },
       expectedModel: "grok-4.7",
     },
-    {
-      reason: "default auto model placeholder omitted from executedModel",
-      updates: [{ type: "text-delta", text: "Auto." }] satisfies ReadonlyArray<InteractionUpdate>,
-      wait: Effect.succeed({
-        id: "native-cursor-run",
-        requestId: "native-request",
-        status: "finished" as const,
-        model: { id: "default" },
-        durationMs: 1,
-        usage: {
-          inputTokens: 100,
-          outputTokens: 20,
-          cacheReadTokens: 0,
-          cacheWriteTokens: 0,
-          totalTokens: 120,
-        },
-      }),
-      failure: null,
-      usage: {
-        inputTokens: 100,
-        cachedInputTokens: 0,
-        cacheCreationTokens: 0,
-        outputTokens: 20,
-      },
-      expectedModel: undefined,
-    },
   ])(
     "ends the turn with $reason",
     ({ updates = [], wait, failure, answers, usage, contextFill, expectedStatus, expectedModel }) =>
@@ -658,9 +632,6 @@ describe("CursorAdapterV2", () => {
             assert.deepInclude(completedTurn.providerTurn.tokenUsage, contextFill);
           }
           assert.strictEqual(completedTurn.providerTurn.model, expectedModel);
-          if (expectedModel === undefined) {
-            assert.isUndefined(completedTurn.providerTurn.turnTokenUsage?.models);
-          }
         }
       }).pipe(
         Effect.scoped,

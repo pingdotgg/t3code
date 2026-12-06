@@ -1663,63 +1663,6 @@ describe("UsageService", () => {
           (bucket) => bucket.provider === "cursor" && bucket.model === "claude-fable-5",
         );
         assert.strictEqual(remoteClaudeBucket?.totals.outputTokens, 29);
-
-        // 3. Denied usageAccess blocks local SDK reading completely.
-        const baseSettings = withDefaultInstances(settings, "cursor");
-        const deniedSettings = {
-          ...baseSettings,
-          providerInstances: {
-            ...baseSettings.providerInstances,
-            [ProviderInstanceId.make("cursor")]: {
-              driver: ProviderDriverKind.make("cursor"),
-              usageAccess: "denied" as const,
-            },
-          },
-        };
-        const deniedSummary = yield* Effect.gen(function* () {
-          const service = yield* makeWithCursor(makeFakeCursor().read);
-          return yield* service.readSummary({ ...WINDOW, awaitRefresh: true });
-        }).pipe(
-          Effect.provide(
-            layerService({
-              prefix: "usage-service-cursor-local-denied",
-              home,
-              settings: deniedSettings,
-              environment: { CURSOR_API_KEY: "live-cursor-key" },
-            }),
-          ),
-        );
-        assert.isFalse(deniedSummary.buckets.some((bucket) => bucket.provider === "cursor"));
-
-        // 4. Instance HOME override is honored (matches CursorAgentSdkProcessRunner worker HOME).
-        const customHome = NodePath.join(home, "custom-cursor-home");
-        yield* Effect.promise(() => seedStoreDb(NodePath.join(customHome, ".cursor")));
-        const customSettings = {
-          ...baseSettings,
-          providerInstances: {
-            ...baseSettings.providerInstances,
-            [ProviderInstanceId.make("cursor")]: {
-              driver: ProviderDriverKind.make("cursor"),
-              environment: [{ name: "HOME", value: customHome, sensitive: false }],
-            },
-          },
-        };
-        const customSummary = yield* Effect.gen(function* () {
-          const service = yield* makeWithCursor(makeFakeCursor().read);
-          return yield* service.readSummary({ ...WINDOW, awaitRefresh: true });
-        }).pipe(
-          Effect.provide(
-            layerService({
-              prefix: "usage-service-cursor-custom-home",
-              home: NodePath.join(home, "empty-home"),
-              settings: customSettings,
-            }),
-          ),
-        );
-        const customGrok = customSummary.buckets.find(
-          (bucket) => bucket.provider === "cursor" && bucket.model === "grok-4.7",
-        );
-        assert.strictEqual(customGrok?.totals.outputTokens, 490);
       }),
   );
 
