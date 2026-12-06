@@ -885,34 +885,38 @@ describe("pooled account columns", () => {
     expect(accounts).toEqual(snapshot);
   });
 
-  it("groups Antigravity windows by model family with 5-hour before weekly", () => {
+  it.each([false, true])("groups Antigravity model families (unnamed: %s)", (unnamed) => {
+    const firstId = unnamed ? "alpha" : "gemini";
+    const firstLabel = unnamed ? "Antigravity" : "Gemini Models";
+    const secondId = unnamed ? "beta" : "3p";
+    const secondLabel = unnamed ? "Antigravity" : "Claude and GPT models";
     const antigravity = ProviderDriverKind.make("antigravity");
     const interleaved = [
       {
-        id: "gemini-weekly",
+        id: `${firstId}-weekly`,
         kind: "weekly" as const,
-        label: "Gemini Models · Weekly",
+        label: `${firstLabel} · Weekly`,
         usedPercent: 55,
         windowDurationMins: 10_080,
       },
       {
-        id: "3p-5h",
+        id: `${secondId}-5h`,
         kind: "session" as const,
-        label: "Claude and GPT models · 5-hour",
+        label: `${secondLabel} · 5-hour`,
         usedPercent: 10,
         windowDurationMins: 300,
       },
       {
-        id: "gemini-5h",
+        id: `${firstId}-5h`,
         kind: "session" as const,
-        label: "Gemini Models · 5-hour",
+        label: `${firstLabel} · 5-hour`,
         usedPercent: 80,
         windowDurationMins: 300,
       },
       {
-        id: "3p-weekly",
+        id: `${secondId}-weekly`,
         kind: "weekly" as const,
-        label: "Claude and GPT models · Weekly",
+        label: `${secondLabel} · Weekly`,
         usedPercent: 25,
         windowDurationMins: 10_080,
       },
@@ -935,10 +939,10 @@ describe("pooled account columns", () => {
       now,
     );
     expect(pool?.windows.map((row) => row.id)).toEqual([
-      "gemini-5h",
-      "gemini-weekly",
-      "3p-5h",
-      "3p-weekly",
+      `${firstId}-5h`,
+      `${firstId}-weekly`,
+      `${secondId}-5h`,
+      `${secondId}-weekly`,
     ]);
 
     const agyInstance = provider({
@@ -948,10 +952,10 @@ describe("pooled account columns", () => {
     });
     const report = collectProviderUsageLimits(agyInstance.instanceId, [agyInstance], [], now);
     expect(report?.accounts[0]?.limits.windows.map((row) => row.id)).toEqual([
-      "gemini-5h",
-      "gemini-weekly",
-      "3p-5h",
-      "3p-weekly",
+      `${firstId}-5h`,
+      `${firstId}-weekly`,
+      `${secondId}-5h`,
+      `${secondId}-weekly`,
     ]);
   });
 });

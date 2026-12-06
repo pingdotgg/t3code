@@ -578,7 +578,8 @@ function antigravityWindowGroup(window: Pick<ServerProviderUsageWindow, "id" | "
   const separator = window.label.indexOf(" · ");
   const labelGroup = separator > 0 ? window.label.slice(0, separator).trim().toLowerCase() : null;
   const idPrefix = window.id.match(/^(.+)-[^-]+$/)?.[1]?.toLowerCase() ?? null;
-  const key = labelGroup ?? idPrefix ?? window.id.toLowerCase();
+  const key =
+    (labelGroup !== "antigravity" ? labelGroup : null) ?? idPrefix ?? window.id.toLowerCase();
   if (
     idPrefix === "gemini" ||
     idPrefix?.startsWith("gemini-") ||
