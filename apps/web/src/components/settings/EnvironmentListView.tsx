@@ -28,7 +28,6 @@ import {
   diskUsedFraction,
   type EnvironmentGroupKey,
   type EnvironmentListItem,
-  type ListLayout,
   type ListSort,
 } from "./environmentList.logic";
 
@@ -303,63 +302,40 @@ function StatusLabel({ item, className }: ItemProps & { className?: string }) {
 
 const dash = <span className="text-muted-foreground/60">–</span>;
 
-// Rows and the column header share one template so every column lines up. The widths belong
-// to the table's own container, because the inspector takes part of the page.
-const GRID = {
-  standard:
-    "grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)_minmax(0,.8fr)_0.875rem] @min-[30rem]/table:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)_minmax(0,1.1fr)_minmax(0,.85fr)_0.875rem] @min-[36rem]/table:grid-cols-[minmax(0,1.55fr)_minmax(0,1fr)_minmax(0,1.13fr)_minmax(0,1.1fr)_minmax(0,.9fr)_0.875rem] @min-[42rem]/table:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)_minmax(0,1.09fr)_minmax(0,1.01fr)_minmax(0,1.03fr)_minmax(0,.88fr)_0.875rem] @min-[49rem]/table:grid-cols-[minmax(0,1.55fr)_minmax(0,1.05fr)_minmax(0,1.16fr)_minmax(0,1.05fr)_minmax(0,1.1fr)_minmax(0,.74fr)_minmax(0,.91fr)_0.875rem] @min-[54rem]/table:grid-cols-[minmax(0,1.65fr)_minmax(0,1.03fr)_minmax(0,1.19fr)_minmax(0,1.17fr)_minmax(0,1.22fr)_minmax(0,.78fr)_minmax(0,.8fr)_minmax(0,.91fr)_0.875rem]",
-  activity:
-    "grid-cols-[minmax(0,1.3fr)_minmax(0,.7fr)_minmax(0,1.3fr)_0.875rem] @min-[30rem]/table:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)_minmax(0,.9fr)_minmax(0,1.3fr)_0.875rem] @min-[36rem]/table:grid-cols-[minmax(0,1.58fr)_minmax(0,1fr)_minmax(0,1.15fr)_minmax(0,.91fr)_minmax(0,1.5fr)_0.875rem] @min-[42rem]/table:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)_minmax(0,1.05fr)_minmax(0,1.02fr)_minmax(0,.85fr)_minmax(0,1.35fr)_0.875rem] @min-[49rem]/table:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)_minmax(0,1.1fr)_minmax(0,1.1fr)_minmax(0,1fr)_minmax(0,.8fr)_minmax(0,1.65fr)_0.875rem]",
-};
+// Rows and the column header share one template so every column lines up.
+const GRID =
+  "grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)_minmax(0,.8fr)_0.875rem] @min-[30rem]/table:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)_minmax(0,1.1fr)_minmax(0,.85fr)_0.875rem] @min-[36rem]/table:grid-cols-[minmax(0,1.55fr)_minmax(0,1fr)_minmax(0,1.13fr)_minmax(0,1.1fr)_minmax(0,.9fr)_0.875rem] @min-[42rem]/table:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)_minmax(0,1.09fr)_minmax(0,1.01fr)_minmax(0,1.03fr)_minmax(0,.88fr)_0.875rem] @min-[49rem]/table:grid-cols-[minmax(0,1.55fr)_minmax(0,1.05fr)_minmax(0,1.16fr)_minmax(0,1.05fr)_minmax(0,1.1fr)_minmax(0,.74fr)_minmax(0,.91fr)_0.875rem] @min-[54rem]/table:grid-cols-[minmax(0,1.65fr)_minmax(0,1.03fr)_minmax(0,1.19fr)_minmax(0,1.17fr)_minmax(0,1.22fr)_minmax(0,.78fr)_minmax(0,.8fr)_minmax(0,.91fr)_0.875rem]";
 const SHOWN = {
-  standard: {
-    status: "inline-flex",
-    net: "hidden @min-[36rem]/table:flex",
-    cpu: "hidden @min-[42rem]/table:flex",
-    ram: "hidden @min-[30rem]/table:flex",
-    disk: "hidden @min-[49rem]/table:flex",
-    up: "hidden @min-[54rem]/table:flex",
-    task: "hidden",
-  },
-  activity: {
-    status: "hidden @min-[30rem]/table:inline-flex",
-    net: "hidden @min-[42rem]/table:flex",
-    cpu: "hidden @min-[49rem]/table:flex",
-    ram: "hidden @min-[36rem]/table:flex",
-    disk: "hidden",
-    up: "hidden",
-    task: "flex",
-  },
+  net: "hidden @min-[36rem]/table:flex",
+  cpu: "hidden @min-[42rem]/table:flex",
+  ram: "hidden @min-[30rem]/table:flex",
+  disk: "hidden @min-[49rem]/table:flex",
+  up: "hidden @min-[54rem]/table:flex",
 };
-const gridOf = (layout: ListLayout) => (layout === "activity" ? "activity" : "standard");
 
 export function FleetColumns({
-  layout,
   sort,
   onSort,
 }: {
-  layout: ListLayout;
   sort: { key: ListSort; reverse: boolean };
   onSort: (key: ListSort) => void;
 }) {
   const gt = useGT();
-  const kind = gridOf(layout);
-  const shown = SHOWN[kind];
   const columns: ReadonlyArray<readonly [ListSort, string, string]> = [
     ["name", gt({ context: "column: the machine's name" })`Machine`, "flex"],
     ["status", gt({ context: "column: connection status" })`Status`, "flex"],
-    ["net", gt({ context: "column: how this device reaches the machine" })`Connection`, shown.net],
-    ["cpu", gt({ context: "column: processor use" })`CPU`, shown.cpu],
-    ["ram", gt({ context: "column: memory in use" })`Memory`, shown.ram],
-    ["disk", gt({ context: "column: disk space in use" })`Disk`, shown.disk],
-    ["up", gt({ context: "column: time since the machine started" })`Uptime`, shown.up],
+    ["net", gt({ context: "column: how this device reaches the machine" })`Connection`, SHOWN.net],
+    ["cpu", gt({ context: "column: processor use" })`CPU`, SHOWN.cpu],
+    ["ram", gt({ context: "column: memory in use" })`Memory`, SHOWN.ram],
+    ["disk", gt({ context: "column: disk space in use" })`Disk`, SHOWN.disk],
+    ["up", gt({ context: "column: time since the machine started" })`Uptime`, SHOWN.up],
     ["threads", gt`Threads`, "flex justify-center"],
   ];
   return (
     <div
       className={cn(
         "sticky top-0 z-1 hidden h-9 items-center gap-x-2.5 border-b border-border/60 bg-background px-3 text-xs font-medium text-muted-foreground @min-[30rem]/table:grid",
-        GRID[kind],
+        GRID,
       )}
     >
       {columns.map(([key, label, className]) => {
@@ -389,11 +365,6 @@ export function FleetColumns({
           </button>
         );
       })}
-      {kind === "activity" ? (
-        <span className={cn("min-w-0 items-center", shown.task)}>
-          <span className="truncate">{gt`Latest thread`}</span>
-        </span>
-      ) : null}
     </div>
   );
 }
@@ -402,13 +373,11 @@ export function GroupBand({
   group,
   items,
   open,
-  layout,
   onToggle,
 }: {
   group: EnvironmentGroupKey;
   items: readonly EnvironmentListItem[];
   open: boolean;
-  layout: ListLayout;
   onToggle: () => void;
 }) {
   const gt = useGT();
@@ -421,12 +390,9 @@ export function GroupBand({
       type="button"
       aria-expanded={open}
       onClick={onToggle}
-      className={cn(
-        "flex w-full cursor-pointer items-center gap-2.5 border-b border-border/60 bg-muted/40 px-3 text-left text-xs text-muted-foreground outline-none hover:bg-muted/70 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-        layout === "compact" ? "h-8" : "h-10",
-      )}
+      className="flex h-10 w-full cursor-pointer items-center gap-2.5 border-b border-border/60 bg-muted/40 px-3 text-left text-xs text-muted-foreground outline-none hover:bg-muted/70 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
     >
-      <span className={cn("flex shrink-0 justify-center", layout === "compact" ? "w-5" : "w-7")}>
+      <span className="flex w-7 shrink-0 justify-center">
         <Icon className="size-4 text-foreground/80" />
       </span>
       <span className="truncate text-sm font-medium text-foreground">{groupLabel(group, gt)}</span>
@@ -446,24 +412,19 @@ export function GroupBand({
   );
 }
 
+/** One machine. Its picture, when it has one, fades in behind the name. */
 export function FleetRow({
   item,
-  layout,
   wallpaper,
   expanded,
   onToggle,
 }: ItemProps & {
-  layout: ListLayout;
   wallpaper: string | null;
   expanded: boolean;
   onToggle: () => void;
 }) {
   const gt = useGT();
-  const kind = gridOf(layout);
-  const shown = SHOWN[kind];
-  const compact = layout === "compact";
   const online = item.status === "online";
-  const backdrop = layout === "wallpaper" ? wallpaper : null;
   const live = online ? item.resources : null;
   const RouteIcon = item.route ? routeIcons[item.route] : UnplugIcon;
   const disk = diskUsedFraction(live);
@@ -485,43 +446,40 @@ export function FleetRow({
       aria-expanded={expanded}
       onClick={onToggle}
       className={cn(
-        "grid w-full cursor-pointer items-center gap-x-2.5 px-3 text-left text-xs leading-tight tabular-nums outline-none hover:bg-muted/40 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-        GRID[kind],
-        compact ? "min-h-9 py-1" : layout === "wallpaper" ? "min-h-16 py-2" : "min-h-15 py-2",
-        expanded && (layout === "inspector" ? "bg-muted" : "bg-muted/40"),
-        backdrop && "relative isolate",
+        "grid min-h-15 w-full cursor-pointer items-center gap-x-2.5 px-3 py-2 text-left text-xs leading-tight tabular-nums outline-none hover:bg-muted/40 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+        GRID,
+        expanded && "bg-muted/40",
+        wallpaper && "relative isolate",
       )}
     >
-      {backdrop ? (
+      {wallpaper ? (
         <img
           alt=""
-          src={backdrop}
+          src={wallpaper}
           className={cn(
             "pointer-events-none absolute inset-y-0 left-0 -z-10 h-full w-1/2 mask-r-from-20% object-cover",
             online ? "opacity-45 dark:opacity-60" : "opacity-25 grayscale",
           )}
         />
       ) : null}
-      <span className={cn("flex min-w-0 items-center", compact ? "gap-2" : "gap-2.5")}>
-        <DeviceGlyph item={item} plain={backdrop !== null} className={compact ? "w-5" : "w-7"} />
+      <span className="flex min-w-0 items-center gap-2.5">
+        <DeviceGlyph item={item} plain={wallpaper !== null} className="w-7" />
         <span
-          className={cn("min-w-0", backdrop && "dark:text-shadow-black/70 dark:text-shadow-sm")}
+          className={cn("min-w-0", wallpaper && "dark:text-shadow-black/70 dark:text-shadow-sm")}
         >
           <span className="block truncate text-sm font-medium text-foreground">{item.label}</span>
-          {compact ? null : (
-            <span
-              className={cn(
-                "mt-0.5 block truncate text-2xs",
-                backdrop ? "text-foreground/80" : "text-muted-foreground",
-              )}
-            >
-              {subtitle}
-            </span>
-          )}
+          <span
+            className={cn(
+              "mt-0.5 block truncate text-2xs",
+              wallpaper ? "text-foreground/80" : "text-muted-foreground",
+            )}
+          >
+            {subtitle}
+          </span>
         </span>
       </span>
-      <StatusLabel item={item} className={shown.status} />
-      <span className={cn("min-w-0 items-center gap-1.5", shown.net)}>
+      <StatusLabel item={item} />
+      <span className={cn("min-w-0 items-center gap-1.5", SHOWN.net)}>
         {online ? (
           <>
             <RouteIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
@@ -529,18 +487,18 @@ export function FleetRow({
               <span className="block truncate">
                 {item.route ? routeLabel(item.route, gt) : gt`Connected`}
               </span>
-              {compact || !item.routeDetail ? null : (
+              {item.routeDetail ? (
                 <span className="mt-0.5 block truncate text-2xs text-muted-foreground">
                   {item.routeDetail}
                 </span>
-              )}
+              ) : null}
             </span>
           </>
         ) : (
           <span className="truncate text-2xs text-muted-foreground">{item.seenLabel ?? "–"}</span>
         )}
       </span>
-      <span className={cn("min-w-0 items-center gap-1.5", shown.cpu)}>
+      <span className={cn("min-w-0 items-center gap-1.5", SHOWN.cpu)}>
         {live?.cpuUtilization == null ? (
           dash
         ) : (
@@ -550,7 +508,7 @@ export function FleetRow({
           </>
         )}
       </span>
-      <span className={cn("min-w-0 flex-col justify-center", shown.ram)}>
+      <span className={cn("min-w-0 flex-col justify-center", SHOWN.ram)}>
         {live ? (
           <>
             <span className="block truncate">
@@ -570,7 +528,7 @@ export function FleetRow({
           <span className="text-2xs text-muted-foreground">{gigabytes(item.memoryBytes)} GB</span>
         )}
       </span>
-      <span className={cn("min-w-0 flex-col justify-center", shown.disk)}>
+      <span className={cn("min-w-0 flex-col justify-center", SHOWN.disk)}>
         {disk === null ? (
           dash
         ) : (
@@ -580,7 +538,7 @@ export function FleetRow({
           </>
         )}
       </span>
-      <span className={cn("min-w-0 items-center", shown.up)}>
+      <span className={cn("min-w-0 items-center", SHOWN.up)}>
         <span className="truncate">
           {live?.uptimeSeconds === undefined ? dash : uptimeLabel(live.uptimeSeconds, gt)}
         </span>
@@ -601,43 +559,22 @@ export function FleetRow({
           </>
         )}
       </span>
-      {kind === "activity" ? (
-        <span className={cn("min-w-0 flex-col justify-center text-xs", shown.task)}>
-          {item.latestThread === null ? (
-            dash
-          ) : (
-            <>
-              <span className="block truncate">{item.latestThread}</span>
-              {compact ? null : (
-                <span className="mt-0.5 block truncate text-2xs text-muted-foreground">
-                  {item.active ? gt`Running` : gt`Last thread`}
-                </span>
-              )}
-            </>
-          )}
-        </span>
-      ) : null}
       <ChevronRightIcon
         aria-hidden
-        className={cn(
-          "size-3.5 justify-self-end text-muted-foreground",
-          expanded && layout !== "inspector" && "rotate-90",
-        )}
+        className={cn("size-3.5 justify-self-end text-muted-foreground", expanded && "rotate-90")}
       />
     </button>
   );
 }
 
-/** A machine's details: below its row, or in the inspector beside the list. */
+/** A machine's details, below its row. */
 export function EnvironmentDetail({
   item,
-  pane,
   wallpaper,
   wallpaperControls,
   row,
   onAlways,
 }: ItemProps & {
-  pane: boolean;
   wallpaper: string | null;
   wallpaperControls: ReactNode;
   /** Connection controls of a saved environment. This machine itself has none. */
@@ -669,14 +606,7 @@ export function EnvironmentDetail({
       ]
     : [item.seenLabel];
   return (
-    <div
-      className={cn(
-        "grid gap-x-6 gap-y-4 text-xs",
-        pane
-          ? "rounded-lg border border-border/60 p-4"
-          : "border-t border-border/60 bg-muted/20 px-4 py-4 @min-[42rem]/table:grid-cols-[minmax(0,1fr)_minmax(0,1.7fr)_minmax(0,1fr)] @min-[42rem]/table:items-start",
-      )}
-    >
+    <div className="grid gap-x-6 gap-y-4 border-t border-border/60 bg-muted/20 px-4 py-4 text-xs @min-[42rem]/table:grid-cols-[minmax(0,1fr)_minmax(0,1.7fr)_minmax(0,1fr)] @min-[42rem]/table:items-start">
       <div className="min-w-0">
         {wallpaper ? (
           <img

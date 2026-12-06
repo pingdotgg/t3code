@@ -5,8 +5,6 @@ import type {
   HostResourcesSnapshot,
 } from "@t3tools/contracts";
 
-export const listLayouts = ["fleet", "compact", "wallpaper", "activity", "inspector"] as const;
-export type ListLayout = (typeof listLayouts)[number];
 export const listSorts = [
   "ram",
   "net",
