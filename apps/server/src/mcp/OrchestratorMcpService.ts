@@ -165,7 +165,7 @@ const TASK_WAKE_EVENTS = [
   { thread: "child", eventType: "runtime-request.updated" },
 ] as const;
 const SECRET_REQUEST_POLL_INTERVAL_MS = 500;
-const SECRET_REQUEST_STEER_DELIVERY_WAIT_MS = 15_000;
+const SECRET_REQUEST_STEER_DELIVERY_WAIT_MS = 500;
 const MAX_LISTED_TASKS = 10;
 const DEFAULT_THREAD_LIST_LIMIT = 10;
 const DEFAULT_THREAD_READ_LIMIT = 10;
@@ -2923,8 +2923,8 @@ const make = Effect.gen(function* () {
         (_, exit) => (Exit.isSuccess(exit) && Option.isSome(exit.value) ? Effect.void : closeCard),
       );
       if (Option.isSome(answered) && answered.value.kind === "cancelled_in_run") {
-        // Best-effort wait for in-flight steers to submit before returning cancelled; if an
-        // earlier steer holds the serial outbox lane open, the redirect arrives right after.
+        // Let fast steers reach the provider before returning cancelled; bounded so adapters
+        // whose steer waits on tool return (ACP, Cursor) never stall.
         yield* threadManagement
           .awaitActiveSteerDelivery(threadId)
           .pipe(Effect.timeoutOption(Duration.millis(SECRET_REQUEST_STEER_DELIVERY_WAIT_MS)));

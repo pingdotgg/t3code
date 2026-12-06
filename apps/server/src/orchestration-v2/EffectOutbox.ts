@@ -254,10 +254,6 @@ export interface EffectOutboxV2Shape {
   readonly signalCancellations: (effectIds: ReadonlyArray<string>) => Effect.Effect<void>;
   readonly awaitCancellation: (effectId: string) => Effect.Effect<void>;
   readonly clearCancellation: (effectId: string) => Effect.Effect<void>;
-  /** Marks an active attempt as submitted on the wire before `steerTurn` finishes waiting for injection. */
-  readonly signalSubmitted: (effectId: string) => Effect.Effect<void>;
-  /** Resolves once the effect signals submission or settles, or right away when it does not exist. */
-  readonly awaitSubmitted: (effectId: string) => Effect.Effect<void, EffectOutboxError>;
   /** Resolves once the effect is neither pending nor running, or right away when it does not exist. */
   readonly awaitSettled: (effectId: string) => Effect.Effect<void, EffectOutboxError>;
   readonly reconcileAfterProcessLoss: Effect.Effect<
@@ -339,23 +335,18 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
     const sql = yield* SqlClient.SqlClient;
     const available = yield* Queue.dropping<void>(64);
     const cancellationSignals = new Map<string, Deferred.Deferred<void>>();
-    const submittedSignals = new Map<string, Deferred.Deferred<void>>();
     const settledSignals = new Map<string, Deferred.Deferred<void>>();
     const signalSettled = (effectIds: ReadonlyArray<string>) =>
-      Effect.sync(() => {
-        for (const effectId of effectIds) {
-          const submitted = submittedSignals.get(effectId);
-          if (submitted !== undefined) {
-            submittedSignals.delete(effectId);
-            Deferred.doneUnsafe(submitted, Effect.void);
-          }
+      Effect.forEach(
+        effectIds,
+        (effectId) => {
           const signal = settledSignals.get(effectId);
-          if (signal !== undefined) {
-            settledSignals.delete(effectId);
-            Deferred.doneUnsafe(signal, Effect.void);
-          }
-        }
-      });
+          if (signal === undefined) return Effect.void;
+          settledSignals.delete(effectId);
+          return Deferred.succeed(signal, undefined);
+        },
+        { discard: true },
+      );
     const notifyAvailable = (count = 1) =>
       Queue.offerAll(
         available,
@@ -525,15 +516,14 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
             WHERE thread_id = ${threadId}
               AND status IN ('pending', 'running')
               AND effect_type = 'provider-turn.steer'
-            ORDER BY rowid ASC
+            ORDER BY created_at ASC, effect_id ASC
           `,
         (effect) =>
           effect.pipe(
             NodeSqliteClient.readOnly,
-            Effect.map((rows) => rows.map((row) => row.effect_id)),
+            Effect.map((rows) => rows.map(({ effect_id }) => effect_id)),
             Effect.mapError(
-              (cause) =>
-                new EffectOutboxError({ operation: "list-unsettled-steer-effects", cause }),
+              (cause) => new EffectOutboxError({ operation: "list-unsettled-steers", cause }),
             ),
           ),
       ),
@@ -610,35 +600,7 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
       clearCancellation: (effectId) =>
         Effect.sync(() => {
           cancellationSignals.delete(effectId);
-          const submitted = submittedSignals.get(effectId);
-          if (submitted !== undefined && Deferred.isDoneUnsafe(submitted)) {
-            submittedSignals.delete(effectId);
-          }
         }),
-      signalSubmitted: (effectId) =>
-        Effect.sync(() => {
-          const existing = submittedSignals.get(effectId);
-          if (existing !== undefined) {
-            Deferred.doneUnsafe(existing, Effect.void);
-            return;
-          }
-          const cancel = cancellationSignals.get(effectId);
-          if (cancel === undefined || Deferred.isDoneUnsafe(cancel)) return;
-          const signal = Deferred.makeUnsafe<void>();
-          Deferred.doneUnsafe(signal, Effect.void);
-          submittedSignals.set(effectId, signal);
-        }),
-      awaitSubmitted: Effect.fn("EffectOutbox.awaitSubmitted")(function* (effectId) {
-        // Registered before the read, so a submit or settle right after it still resolves.
-        const signal = submittedSignals.get(effectId) ?? Deferred.makeUnsafe<void>();
-        submittedSignals.set(effectId, signal);
-        if (Deferred.isDoneUnsafe(signal)) return;
-        const effect = yield* service.get(effectId);
-        if (Option.exists(effect, ({ status }) => status === "pending" || status === "running")) {
-          return yield* Deferred.await(signal);
-        }
-        yield* signalSettled([effectId]);
-      }),
       awaitSettled: Effect.fn("EffectOutbox.awaitSettled")(function* (effectId) {
         // Registered before the read, so a settle right after it still resolves.
         const signal = settledSignals.get(effectId) ?? Deferred.makeUnsafe<void>();
@@ -814,10 +776,6 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
           `;
           if (rows.length === 1) {
             cancellationSignals.delete(effectId);
-            const submitted = submittedSignals.get(effectId);
-            if (submitted !== undefined && Deferred.isDoneUnsafe(submitted)) {
-              submittedSignals.delete(effectId);
-            }
             yield* notifyAvailable();
           }
           return rows.length === 1;

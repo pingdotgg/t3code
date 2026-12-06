@@ -3762,15 +3762,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const awaitActiveSteerDelivery = Effect.fn("Orchestrator.awaitActiveSteerDelivery")(
     function* (threadId: ThreadId) {
       const effectIds = yield* effectOutbox.listUnsettledSteerEffectIds(threadId);
-      for (const effectId of effectIds) {
-        yield* effectOutbox.awaitSubmitted(effectId);
-        // An effect still running after submission (for example ACP or Cursor awaiting
-        // tool return) holds the thread's outbox lane; waiting on later steers would deadlock.
-        const effect = yield* effectOutbox.get(effectId);
-        if (Option.exists(effect, ({ status }) => status === "pending" || status === "running")) {
-          break;
-        }
-      }
+      yield* Effect.forEach(effectIds, effectOutbox.awaitSettled, { discard: true });
     },
     (effect) => Effect.ignore(effect),
   );

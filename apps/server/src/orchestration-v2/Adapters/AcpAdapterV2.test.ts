@@ -9946,12 +9946,7 @@ describe("AcpAdapterV2", () => {
             driver: ACP_TEST_DRIVER,
             nativeTurnId: acpScopedNativeId(instanceId, `${sessionId}:turn:${ordinal}`),
           });
-        const steer = (
-          ordinal: number,
-          text: string,
-          note: string,
-          onSubmitted?: Effect.Effect<void>,
-        ) =>
+        const steer = (ordinal: number, text: string, note: string) =>
           runtime.steerTurn({
             threadId,
             runId: RunId.make(`run:${threadId}:${ordinal}`),
@@ -9965,7 +9960,6 @@ describe("AcpAdapterV2", () => {
               attachments: [],
             },
             appContext: [{ key: "mcp_app_item-1", text: note }],
-            ...(onSubmitted === undefined ? {} : { onSubmitted }),
           });
 
         const turn1 = yield* queueGate();
@@ -10033,28 +10027,17 @@ describe("AcpAdapterV2", () => {
         yield* Deferred.await(turn2.started);
         assert.notInclude(prompts.at(-1) ?? "", "external_mcp_app_item-1");
 
-        // A queued steer whose turn settles before injection must not mark Note C delivered,
-        // and still signals `onSubmitted` once `steering.send` completes on the wire.
+        // A queued steer whose turn settles before injection must not mark Note C delivered.
         const droppedSteerSent = yield* Deferred.make<void>();
-        const droppedSteerSubmitted = yield* Deferred.make<void>();
         steerOutcomes.push({
           _tag: "waitId",
           steerId: "steer-dropped-1",
           sent: droppedSteerSent,
         });
         const droppedSteerFiber = yield* Effect.forkScoped(
-          Effect.exit(
-            steer(
-              2,
-              "Dropped steer",
-              "Note C",
-              Deferred.succeed(droppedSteerSubmitted, undefined).pipe(Effect.asVoid),
-            ),
-          ),
+          Effect.exit(steer(2, "Dropped steer", "Note C")),
         );
         yield* Deferred.await(droppedSteerSent);
-        yield* Deferred.await(droppedSteerSubmitted);
-        assert.isUndefined(droppedSteerFiber.pollUnsafe());
         yield* Deferred.succeed(turn2.gate, { stopReason: "end_turn" });
         const droppedExit = yield* Fiber.join(droppedSteerFiber);
         assert.isTrue(Exit.isFailure(droppedExit));

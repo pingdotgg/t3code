@@ -12515,7 +12515,6 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 steerText,
                 images,
               );
-              if (turnInput.onSubmitted !== undefined) yield* turnInput.onSubmitted;
               let steerConfirmed = true;
               if (steerId !== undefined) {
                 const injected = steerInjection(steerId);

@@ -642,8 +642,6 @@ export interface ProviderAdapterV2SteerInput {
   readonly modelSelection?: ModelSelection;
   /** The thread's MCP app notes; the adapter sends those the agent has not seen yet. */
   readonly appContext?: ProviderAdapterV2TurnInput["appContext"];
-  /** Signals once the steer has reached the provider for adapters that keep `steerTurn` open afterward. */
-  readonly onSubmitted?: Effect.Effect<void>;
 }
 
 export interface ProviderAdapterV2InterruptInput {

@@ -1,7 +1,6 @@
 import { assert, it } from "@effect/vitest";
 import {
   CommandId,
-  EnvironmentId,
   EventId,
   MessageId,
   NodeId,
@@ -14,39 +13,22 @@ import {
   RunAttemptId,
   RunId,
   ScheduledTaskId,
-  SECRET_REQUEST_UNSAVED_NOTE,
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
-import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
-import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
 import * as DateTime from "effect/DateTime";
-import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as Layer from "effect/Layer";
-import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
-import * as TestClock from "effect/testing/TestClock";
-import * as OrchestratorMcpService from "../mcp/OrchestratorMcpService.ts";
-import * as RemoteDelegation from "../peer/RemoteDelegation.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
-import * as ProjectService from "../project/ProjectService.ts";
-import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
-import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
-import * as SecretRequests from "../secrets/SecretRequests.ts";
-import * as ServerSettings from "../serverSettings.ts";
-import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
-import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
-import * as EffectWorker from "./EffectWorker.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
-import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
-import * as ThreadLaunchService from "./ThreadLaunchService.ts";
-import * as ThreadManagementService from "./ThreadManagementService.ts";
+import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 
@@ -57,7 +39,25 @@ const adapter = {
   driver: ProviderDriverKind.make("codex"),
   getCapabilities: () => Effect.succeed(CodexProviderCapabilitiesV2),
   planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" as const }),
-  openSession: () => Effect.die("No provider process needed for record controls"),
+  openSession: (input) =>
+    Effect.succeed({
+      instanceId,
+      driver: ProviderDriverKind.make("codex"),
+      providerSessionId: input.providerSessionId,
+      providerSession: {
+        id: input.providerSessionId,
+        driver: ProviderDriverKind.make("codex"),
+        providerInstanceId: instanceId,
+        status: "ready",
+        cwd: input.runtimePolicy.cwd,
+        model: modelSelection.model,
+        capabilities: CodexProviderCapabilitiesV2,
+        createdAt: now,
+        updatedAt: now,
+        lastError: null,
+      },
+      events: Stream.never,
+    } as unknown as ProviderAdapter.ProviderAdapterV2SessionRuntime),
 } as ProviderAdapter.ProviderAdapterV2["Service"];
 const layerDatabase = SqlitePersistence.layerMemory;
 const layerTest = Layer.mergeAll(
@@ -73,10 +73,8 @@ const layerTest = Layer.mergeAll(
 
 const projectId = ProjectId.make("project:secret-request-record");
 const threadId = ThreadId.make("thread:secret-request-record");
-const sessionId = ProviderSessionId.make("session:secret-request-record");
 const providerThreadId = ProviderThreadId.make("provider-thread:secret-request-record");
 const runId = RunId.make("run:secret-request-record");
-const firstAttemptId = RunAttemptId.make("attempt:secret-request-record:1");
 const steeredAttemptId = RunAttemptId.make("attempt:secret-request-record:2");
 const originalRoot = NodeId.make("node:secret-request-record:original");
 const steeredRoot = NodeId.make("node:secret-request-record:steered");
@@ -85,6 +83,204 @@ const messageId = MessageId.make("message:secret-request-record");
 const cardId = TurnItemId.make("turn-item:secret-request:secret-request-record");
 const staleCardId = TurnItemId.make("turn-item:secret-request:secret-request-record:stale");
 const now = DateTime.makeUnsafe("2026-11-11T20:00:00.000Z");
+
+const seedRunningTurn = Effect.fn("seedRunningTurn")(function* (
+  scope: string,
+  openSession = false,
+) {
+  const orchestrator = yield* Orchestrator.OrchestratorV2;
+  const projections = yield* ProjectionStore.ProjectionStoreV2;
+  const providerSessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
+  const seededThreadId = ThreadId.make(`thread:${scope}`);
+  const seededSessionId = ProviderSessionId.make(`session:${scope}`);
+  const seededProviderThreadId = ProviderThreadId.make(`provider-thread:${scope}`);
+  const seededRunId = RunId.make(`run:${scope}`);
+  const seededAttemptId = RunAttemptId.make(`attempt:${scope}:1`);
+  const seededRoot = NodeId.make(`node:${scope}:original`);
+  const seededTurnId = ProviderTurnId.make(`provider-turn:${scope}:original`);
+  yield* orchestrator.dispatch({
+    type: "thread.create",
+    commandId: CommandId.make(`create:${scope}`),
+    threadId: seededThreadId,
+    projectId,
+    title: scope,
+    modelSelection,
+    runtimeMode: "full-access",
+    interactionMode: "default",
+    branch: null,
+    worktreePath: null,
+    createdBy: "user",
+    creationSource: "web",
+  });
+  if (openSession) {
+    yield* providerSessions.open({
+      threadId: seededThreadId,
+      providerSessionId: seededSessionId,
+      modelSelection,
+      runtimePolicy: {
+        cwd: process.cwd(),
+        runtimeMode: "full-access",
+        interactionMode: "default",
+      },
+    });
+  }
+  yield* projections.apply({
+    id: EventId.make(`${scope}:session`),
+    type: "provider-session.attached",
+    threadId: seededThreadId,
+    occurredAt: now,
+    payload: {
+      id: seededSessionId,
+      driver: adapter.driver,
+      providerInstanceId: instanceId,
+      status: "ready",
+      cwd: "/repo",
+      model: modelSelection.model,
+      capabilities: CodexProviderCapabilitiesV2,
+      createdAt: now,
+      updatedAt: now,
+      lastError: null,
+    },
+  });
+  yield* projections.apply({
+    id: EventId.make(`${scope}:provider-thread`),
+    type: "provider-thread.updated",
+    threadId: seededThreadId,
+    occurredAt: now,
+    payload: {
+      id: seededProviderThreadId,
+      driver: adapter.driver,
+      providerInstanceId: instanceId,
+      providerSessionId: seededSessionId,
+      appThreadId: seededThreadId,
+      ownerNodeId: null,
+      nativeThreadRef: { driver: adapter.driver, nativeId: `native:${scope}`, strength: "strong" },
+      nativeConversationHeadRef: null,
+      status: "idle",
+      firstRunOrdinal: 1,
+      lastRunOrdinal: 1,
+      handoffIds: [],
+      forkedFrom: null,
+      createdAt: now,
+      updatedAt: now,
+    },
+  });
+  yield* projections.apply({
+    id: EventId.make(`${scope}:run`),
+    type: "run.created",
+    threadId: seededThreadId,
+    occurredAt: now,
+    payload: {
+      id: seededRunId,
+      threadId: seededThreadId,
+      ordinal: 1,
+      providerInstanceId: instanceId,
+      modelSelection,
+      providerThreadId: seededProviderThreadId,
+      userMessageId: MessageId.make(`message:${scope}`),
+      rootNodeId: seededRoot,
+      activeAttemptId: seededAttemptId,
+      status: "running",
+      requestedAt: now,
+      startedAt: now,
+      completedAt: null,
+      checkpointId: null,
+      contextHandoffId: null,
+    },
+  });
+  yield* projections.apply({
+    id: EventId.make(`${scope}:node`),
+    type: "node.updated",
+    threadId: seededThreadId,
+    occurredAt: now,
+    payload: {
+      id: seededRoot,
+      threadId: seededThreadId,
+      runId: seededRunId,
+      parentNodeId: null,
+      rootNodeId: seededRoot,
+      kind: "root_turn",
+      status: "running",
+      countsForRun: true,
+      providerThreadId: seededProviderThreadId,
+      providerTurnId: seededTurnId,
+      nativeItemRef: null,
+      runtimeRequestId: null,
+      checkpointScopeId: null,
+      startedAt: now,
+      completedAt: null,
+    },
+  });
+  yield* projections.apply({
+    id: EventId.make(`${scope}:attempt-1`),
+    type: "run-attempt.created",
+    threadId: seededThreadId,
+    occurredAt: now,
+    payload: {
+      id: seededAttemptId,
+      runId: seededRunId,
+      attemptOrdinal: 1,
+      rootNodeId: seededRoot,
+      providerInstanceId: instanceId,
+      providerThreadId: seededProviderThreadId,
+      providerTurnId: seededTurnId,
+      reason: "initial",
+      status: "running",
+      startedAt: now,
+      completedAt: null,
+    },
+  });
+  yield* projections.apply({
+    id: EventId.make(`${scope}:turn`),
+    type: "provider-turn.updated",
+    threadId: seededThreadId,
+    occurredAt: now,
+    payload: {
+      id: seededTurnId,
+      providerThreadId: seededProviderThreadId,
+      nodeId: seededRoot,
+      runAttemptId: seededAttemptId,
+      nativeTurnRef: { driver: adapter.driver, nativeId: `turn:${scope}`, strength: "strong" },
+      ordinal: 1,
+      status: "running",
+      startedAt: now,
+      completedAt: null,
+    },
+  });
+
+  const record = (commandId: string, nodeId: NodeId, turnItemId: TurnItemId) =>
+    orchestrator.dispatch({
+      type: "secret_request.record",
+      commandId: CommandId.make(commandId),
+      threadId: seededThreadId,
+      runId: seededRunId,
+      nodeId,
+      turnItemId,
+      label: "Booking details",
+      reason: "To check the passenger in.",
+      secretStatus: "pending" as const,
+    });
+  const readCard = (id: TurnItemId) =>
+    projections
+      .getThreadRecords(seededThreadId, ["turnItems"], {
+        turnItemTypes: ["secret_request"],
+        messageRoles: [],
+      })
+      .pipe(
+        Effect.map((records) => {
+          const item = records.turnItems.find((candidate) => candidate.id === id);
+          return item?.type === "secret_request" ? item : undefined;
+        }),
+      );
+  return {
+    threadId: seededThreadId,
+    runId: seededRunId,
+    rootNodeId: seededRoot,
+    turnId: seededTurnId,
+    record,
+    readCard,
+  };
+});
 
 /**
  * A pending secret card must stay closable after a steering restart replaces the
@@ -95,147 +291,7 @@ it.effect("closes a secret card recorded under an earlier root after a steering 
   Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;
     const projections = yield* ProjectionStore.ProjectionStoreV2;
-    yield* orchestrator.dispatch({
-      type: "thread.create",
-      commandId: CommandId.make("create-secret-request-record"),
-      threadId,
-      projectId,
-      title: "Secret request record",
-      modelSelection,
-      runtimeMode: "full-access",
-      interactionMode: "default",
-      branch: null,
-      worktreePath: null,
-      createdBy: "user",
-      creationSource: "web",
-    });
-    yield* projections.apply({
-      id: EventId.make("secret-request-record:session"),
-      type: "provider-session.attached",
-      threadId,
-      occurredAt: now,
-      payload: {
-        id: sessionId,
-        driver: adapter.driver,
-        providerInstanceId: instanceId,
-        status: "ready",
-        cwd: "/repo",
-        model: modelSelection.model,
-        capabilities: CodexProviderCapabilitiesV2,
-        createdAt: now,
-        updatedAt: now,
-        lastError: null,
-      },
-    });
-    yield* projections.apply({
-      id: EventId.make("secret-request-record:provider-thread"),
-      type: "provider-thread.updated",
-      threadId,
-      occurredAt: now,
-      payload: {
-        id: providerThreadId,
-        driver: adapter.driver,
-        providerInstanceId: instanceId,
-        providerSessionId: sessionId,
-        appThreadId: threadId,
-        ownerNodeId: null,
-        nativeThreadRef: { driver: adapter.driver, nativeId: "native-thread", strength: "strong" },
-        nativeConversationHeadRef: null,
-        status: "idle",
-        firstRunOrdinal: 1,
-        lastRunOrdinal: 1,
-        handoffIds: [],
-        forkedFrom: null,
-        createdAt: now,
-        updatedAt: now,
-      },
-    });
-    yield* projections.apply({
-      id: EventId.make("secret-request-record:run"),
-      type: "run.created",
-      threadId,
-      occurredAt: now,
-      payload: {
-        id: runId,
-        threadId,
-        ordinal: 1,
-        providerInstanceId: instanceId,
-        modelSelection,
-        providerThreadId,
-        userMessageId: messageId,
-        rootNodeId: originalRoot,
-        activeAttemptId: firstAttemptId,
-        status: "running",
-        requestedAt: now,
-        startedAt: now,
-        completedAt: null,
-        checkpointId: null,
-        contextHandoffId: null,
-      },
-    });
-    yield* projections.apply({
-      id: EventId.make("secret-request-record:attempt-1"),
-      type: "run-attempt.created",
-      threadId,
-      occurredAt: now,
-      payload: {
-        id: firstAttemptId,
-        runId,
-        attemptOrdinal: 1,
-        rootNodeId: originalRoot,
-        providerInstanceId: instanceId,
-        providerThreadId,
-        providerTurnId: null,
-        reason: "initial",
-        status: "running",
-        startedAt: now,
-        completedAt: null,
-      },
-    });
-
-    // The first attempt reached the provider; the card is asked on that turn.
-    yield* projections.apply({
-      id: EventId.make("secret-request-record:turn"),
-      type: "provider-turn.updated",
-      threadId,
-      occurredAt: now,
-      payload: {
-        id: originalTurnId,
-        providerThreadId,
-        nodeId: originalRoot,
-        runAttemptId: firstAttemptId,
-        nativeTurnRef: null,
-        ordinal: 1,
-        status: "running",
-        startedAt: now,
-        completedAt: null,
-      },
-    });
-
-    const record = (commandId: string, nodeId: NodeId, turnItemId: TurnItemId) =>
-      orchestrator.dispatch({
-        type: "secret_request.record",
-        commandId: CommandId.make(commandId),
-        threadId,
-        runId,
-        nodeId,
-        turnItemId,
-        label: "Booking details",
-        reason: "To check the passenger in.",
-        secretStatus: "pending" as const,
-      });
-    const readCard = (id: TurnItemId) =>
-      projections
-        .getThreadRecords(threadId, ["turnItems"], {
-          turnItemTypes: ["secret_request"],
-          messageRoles: [],
-        })
-        .pipe(
-          Effect.map((records) => {
-            const item = records.turnItems.find((candidate) => candidate.id === id);
-            return item?.type === "secret_request" ? item : undefined;
-          }),
-        );
+    const { record, readCard } = yield* seedRunningTurn("secret-request-record");
 
     yield* record("secret-request-record:open", originalRoot, cardId);
     const opened = yield* readCard(cardId);
@@ -314,610 +370,133 @@ it.effect("closes a secret card recorded under an earlier root after a steering 
   }).pipe(Effect.provide(layerTest)),
 );
 
-const steerSecretHarness = Effect.fn("steerSecretHarness")(function* (
-  name: string,
-  onSteer: (
-    turn: ProviderAdapter.ProviderAdapterV2SteerInput,
-  ) => Effect.Effect<void, ProviderAdapter.ProviderAdapterV2Error> = () => Effect.void,
-  options?: { readonly supportsSteeringByInterruptRestart?: boolean },
-) {
-  const driver = ProviderDriverKind.make("codex");
-  const cwd = yield* checkpointWorkspace(name);
-  const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
-  const started: ProviderAdapter.ProviderAdapterV2TurnInput[] = [];
-  const steered: string[] = [];
-  const capabilities = {
-    ...CodexProviderCapabilitiesV2,
-    turns: {
-      ...CodexProviderCapabilitiesV2.turns,
-      supportsActiveSteering: true,
-      supportsSteeringByInterruptRestart: options?.supportsSteeringByInterruptRestart ?? true,
-    },
-  };
-  const liveAdapter: ProviderAdapter.ProviderAdapterV2["Service"] = {
-    instanceId,
-    driver,
-    getCapabilities: () => Effect.succeed(capabilities),
-    planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
-    openSession: (input) =>
-      Effect.gen(function* () {
-        const openedAt = yield* DateTime.now;
-        const emitTurn = (
-          turn: ProviderAdapter.ProviderAdapterV2TurnInput,
-          status: "running" | "interrupted",
-        ) =>
-          Queue.offer(events, {
-            type: "provider_turn.updated",
-            driver,
-            providerTurn: {
-              id: ProviderTurnId.make(`provider-turn:${turn.attemptId}`),
-              providerThreadId: turn.providerThread.id,
-              nodeId: turn.rootNodeId,
-              runAttemptId: turn.attemptId,
-              nativeTurnRef: {
-                driver,
-                nativeId: `native:${turn.attemptId}`,
-                strength: "strong",
-              },
-              ordinal: turn.providerTurnOrdinal,
-              status,
-              startedAt: openedAt,
-              completedAt: status === "running" ? null : openedAt,
-            },
-          });
-        const startTurn = (turn: ProviderAdapter.ProviderAdapterV2TurnInput) =>
-          Effect.gen(function* () {
-            started.push(turn);
-            yield* emitTurn(turn, "running");
-          });
-        return {
-          instanceId,
-          driver,
-          providerSessionId: input.providerSessionId,
-          providerSession: {
-            id: input.providerSessionId,
-            driver,
-            providerInstanceId: instanceId,
-            status: "ready",
-            cwd,
-            model: modelSelection.model,
-            capabilities,
-            createdAt: openedAt,
-            updatedAt: openedAt,
-            lastError: null,
-          },
-          events: Stream.fromQueue(events),
-          ensureThread: ({ threadId: appThreadId }) =>
-            Effect.succeed({
-              id: ProviderThreadId.make(`provider-thread:${appThreadId}`),
-              driver,
-              providerInstanceId: instanceId,
-              providerSessionId: input.providerSessionId,
-              appThreadId,
-              ownerNodeId: null,
-              nativeThreadRef: { driver, nativeId: "native-thread", strength: "strong" },
-              nativeConversationHeadRef: null,
-              status: "idle",
-              firstRunOrdinal: null,
-              lastRunOrdinal: null,
-              handoffIds: [],
-              forkedFrom: null,
-              createdAt: openedAt,
-              updatedAt: openedAt,
-            }),
-          resumeThread: ({ providerThread }) => Effect.succeed(providerThread),
-          startTurn,
-          compactThread: startTurn,
-          steerTurn: (turn) =>
-            Effect.sync(() => {
-              steered.push(turn.message.text);
-            }).pipe(Effect.andThen(onSteer(turn))),
-          interruptTurn: ({ providerTurnId }) =>
-            Effect.forEach(
-              started.filter(
-                (turn) => ProviderTurnId.make(`provider-turn:${turn.attemptId}`) === providerTurnId,
-              ),
-              (turn) =>
-                emitTurn(turn, "interrupted").pipe(
-                  Effect.andThen(
-                    Queue.offer(events, {
-                      type: "turn.terminal",
-                      driver,
-                      providerThreadId: turn.providerThread.id,
-                      providerTurnId,
-                      runOrdinal: turn.runOrdinal,
-                      status: "interrupted",
-                      failure: null,
-                      threadDisposition: "reusable",
-                    }),
-                  ),
-                ),
-              { discard: true },
-            ),
-          respondToRuntimeRequest: () => Effect.void,
-          readThreadSnapshot: () => Effect.die("unused"),
-          rollbackThread: () => Effect.die("unused"),
-          forkThread: () => Effect.die("unused"),
-        };
-      }),
-  };
-  const layer = ProviderReplayHarness.layerWithRegistry(
-    { name },
-    ProviderAdapterRegistry.layerFromAdapters([liveAdapter]),
-    { runEffectWorker: false },
-  );
-  const startActiveRun = Effect.gen(function* () {
-    const orchestrator = yield* Orchestrator.OrchestratorV2;
-    const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
-    const activeThreadId = ThreadId.make(`thread:${name}`);
-    yield* orchestrator.dispatch({
-      type: "thread.create",
-      commandId: CommandId.make(`create:${name}`),
-      threadId: activeThreadId,
-      projectId: ProjectId.make(`project:${name}`),
-      title: "Secret steer test",
-      modelSelection,
-      runtimeMode: "full-access",
-      interactionMode: "default",
-      branch: null,
-      worktreePath: cwd,
-      createdBy: "user",
-      creationSource: "web",
-    });
-    const running = yield* orchestrator.streamDomainEvents.pipe(
-      Stream.filter(
-        (event) => event.type === "provider-turn.updated" && event.payload.status === "running",
-      ),
-      Stream.take(1),
-      Stream.runDrain,
-      Effect.forkScoped,
-    );
-    yield* orchestrator.dispatch({
-      type: "message.dispatch",
-      commandId: CommandId.make(`start:${name}`),
-      threadId: activeThreadId,
-      messageId: MessageId.make(`message:start:${name}`),
-      text: "Connect Dreamehome",
-      attachments: [],
-      modelSelection,
-      dispatchMode: { type: "start_immediately" },
-      createdBy: "user",
-      creationSource: "web",
-    });
-    yield* worker.drain();
-    yield* Fiber.join(running);
-    yield* (yield* ThreadCommandExecutor.ThreadCommandExecutor).withLock(
-      activeThreadId,
-      Effect.void,
-    );
-    return activeThreadId;
-  });
-  return { steered, layer, startActiveRun };
-});
-
 it.effect(
-  "dismisses pending secret cards on user active steers, promoted steers, and restart steers, but keeps them on queued or automatic steers",
+  "dismisses pending secret cards on user steers, restarts, and interrupts, keeps them on queued or automatic steers, and awaits steer settlement",
   () =>
     Effect.gen(function* () {
-      const { steered, layer, startActiveRun } =
-        yield* steerSecretHarness("secret-dismiss-on-steer");
-      yield* Effect.gen(function* () {
-        const orchestrator = yield* Orchestrator.OrchestratorV2;
-        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
-        const activeThreadId = yield* startActiveRun;
-        const initial = yield* orchestrator.getThreadProjection(activeThreadId);
-        const activeRun = initial.runs[0]!;
-        assert.isNotNull(activeRun.rootNodeId);
-        const rootNodeId = activeRun.rootNodeId;
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const seeded = yield* seedRunningTurn("secret-steer-dismiss", true);
 
-        const openCard = (id: string) =>
-          orchestrator.dispatch({
-            type: "secret_request.record",
-            commandId: CommandId.make(`open:${id}`),
-            threadId: activeThreadId,
-            runId: activeRun.id,
-            nodeId: rootNodeId,
-            turnItemId: TurnItemId.make(id),
-            label: "Dreamehome app login",
-            reason: "To connect Dreamehome.",
-            secretStatus: "pending",
-          });
-        const readCard = (id: string) =>
-          orchestrator
-            .getThreadRecords(activeThreadId, ["turnItems"], {
-              turnItemTypes: ["secret_request"],
-              messageRoles: [],
-            })
-            .pipe(
-              Effect.map((records) => {
-                const item = records.turnItems.find((candidate) => candidate.id === id);
-                return item?.type === "secret_request" ? item : undefined;
-              }),
-            );
-
-        // Card 1: stays pending on queued messages, agent steers, and scheduled-task steers;
-        // closes on a promoted user steer.
-        const promotedCardId = "turn-item:secret-request:promoted";
-        yield* openCard(promotedCardId);
-        const opened = yield* readCard(promotedCardId);
-        assert.equal(opened?.secretStatus, "pending");
-        const shellPending = yield* orchestrator.getThreadShell(activeThreadId);
-        assert.isNotNull(shellPending?.pendingRuntimeRequest ?? null);
-
-        yield* orchestrator.dispatch({
-          type: "message.dispatch",
-          commandId: CommandId.make("queue-while-secret-open"),
-          threadId: activeThreadId,
-          messageId: MessageId.make("message:queued"),
-          text: "after this, check the lights",
-          attachments: [],
-          dispatchMode: { type: "queue_after_active" },
-          createdBy: "user",
-          creationSource: "web",
-        });
-        assert.equal((yield* readCard(promotedCardId))?.secretStatus, "pending");
-
-        yield* orchestrator.dispatch({
-          type: "message.dispatch",
-          commandId: CommandId.make("agent-steer-while-secret-open"),
-          threadId: activeThreadId,
-          messageId: MessageId.make("message:agent-steer"),
-          text: "background update from another agent",
-          attachments: [],
-          dispatchMode: { type: "steer_active", targetRunId: activeRun.id },
-          createdBy: "agent",
-          creationSource: "mcp",
-        });
-        assert.equal((yield* readCard(promotedCardId))?.secretStatus, "pending");
-
-        yield* orchestrator.dispatch({
-          type: "message.dispatch",
-          commandId: CommandId.make("scheduled-steer-while-secret-open"),
-          threadId: activeThreadId,
-          messageId: MessageId.make("message:scheduled-steer"),
-          text: "scheduled reminder",
-          attachments: [],
-          dispatchMode: { type: "steer_active", targetRunId: activeRun.id },
-          createdBy: "user",
-          creationSource: "server",
-          scheduledTaskId: ScheduledTaskId.make("task:scheduled-secret"),
-        });
-        assert.equal((yield* readCard(promotedCardId))?.secretStatus, "pending");
-
-        const queuedRun = (yield* orchestrator.getThreadProjection(activeThreadId)).runs.find(
-          (run) => run.status === "queued",
-        )!;
-        yield* orchestrator.dispatch({
-          type: "queued-message.promote-to-steer",
-          commandId: CommandId.make("promote-steer"),
-          threadId: activeThreadId,
-          queuedRunId: queuedRun.id,
-          targetRunId: activeRun.id,
-        });
-        const promotedClosed = yield* readCard(promotedCardId);
-        assert.equal(promotedClosed?.secretStatus, "cancelled");
-        assert.equal(promotedClosed?.status, "cancelled");
-        assert.isNotNull(promotedClosed?.completedAt);
-        assert.equal(promotedClosed?.nodeId, rootNodeId);
-        assert.equal(promotedClosed?.providerTurnId, opened?.providerTurnId);
-        assert.isNull((yield* orchestrator.getThreadShell(activeThreadId))?.pendingRuntimeRequest);
-
-        // Card 2: closes immediately on a direct active user steer.
-        const directCardId = "turn-item:secret-request:direct";
-        yield* openCard(directCardId);
-        assert.equal((yield* readCard(directCardId))?.secretStatus, "pending");
-        yield* orchestrator.dispatch({
-          type: "message.dispatch",
-          commandId: CommandId.make("direct-steer"),
-          threadId: activeThreadId,
-          messageId: MessageId.make("message:direct-steer"),
-          text: "im signed into it with google",
-          attachments: [],
-          dispatchMode: { type: "steer_active", targetRunId: activeRun.id },
-          createdBy: "user",
-          creationSource: "web",
-        });
-        const directClosed = yield* readCard(directCardId);
-        assert.equal(directClosed?.secretStatus, "cancelled");
-        assert.equal(directClosed?.status, "cancelled");
-        assert.isNull((yield* orchestrator.getThreadShell(activeThreadId))?.pendingRuntimeRequest);
-
-        yield* worker.drain();
-        assert.include(steered, "after this, check the lights");
-        assert.include(steered, "im signed into it with google");
-
-        // Card 3: closes immediately on an interrupt-restart steer before the worker runs.
-        const restartCardId = "turn-item:secret-request:restart";
-        yield* openCard(restartCardId);
-        assert.equal((yield* readCard(restartCardId))?.secretStatus, "pending");
-        yield* orchestrator.dispatch({
-          type: "message.dispatch",
-          commandId: CommandId.make("restart-steer"),
-          threadId: activeThreadId,
-          messageId: MessageId.make("message:restart-steer"),
-          text: "start over with google sign-in",
-          attachments: [],
-          dispatchMode: { type: "restart_active", targetRunId: activeRun.id },
-          createdBy: "user",
-          creationSource: "web",
-        });
-        const restartClosed = yield* readCard(restartCardId);
-        assert.equal(restartClosed?.secretStatus, "cancelled");
-        assert.equal(restartClosed?.status, "cancelled");
-        assert.equal(restartClosed?.nodeId, rootNodeId);
-      }).pipe(Effect.provide(layer));
-    }),
-);
-
-it.effect(
-  "dismisses pending secret cards immediately on restart_active when the provider stops via interrupt",
-  () =>
-    Effect.gen(function* () {
-      const { layer, startActiveRun } = yield* steerSecretHarness(
-        "secret-dismiss-on-interrupt-restart",
-        undefined,
-        { supportsSteeringByInterruptRestart: false },
+      // Queued messages, agent steers, and scheduled steers leave the pending card open;
+      // promoting the queued message to a user steer dismisses it immediately.
+      const promotedCard = TurnItemId.make("turn-item:secret:promoted");
+      yield* seeded.record("open:promoted", seeded.rootNodeId, promotedCard);
+      assert.isNotNull(
+        (yield* orchestrator.getThreadShell(seeded.threadId))?.pendingRuntimeRequest,
       );
-      yield* Effect.gen(function* () {
-        const orchestrator = yield* Orchestrator.OrchestratorV2;
-        const activeThreadId = yield* startActiveRun;
-        const activeRun = (yield* orchestrator.getThreadProjection(activeThreadId)).runs[0]!;
-        assert.isNotNull(activeRun.rootNodeId);
-        const cardId = TurnItemId.make("turn-item:secret-interrupt-restart");
-        yield* orchestrator.dispatch({
-          type: "secret_request.record",
-          commandId: CommandId.make("record:interrupt-restart"),
-          threadId: activeThreadId,
-          runId: activeRun.id,
-          nodeId: activeRun.rootNodeId,
-          turnItemId: cardId,
-          label: "Dreamehome app login",
-          reason: "Connect Dreamehome.",
-          secretStatus: "pending",
-        });
-        assert.equal(
-          String((yield* orchestrator.getThreadShell(activeThreadId))?.pendingRuntimeRequest?.id),
-          cardId,
-        );
 
-        // Before `provider-turn.interrupt` executes, the queued restart already dismisses the card.
-        yield* orchestrator.dispatch({
-          type: "message.dispatch",
-          commandId: CommandId.make("restart-via-interrupt"),
-          threadId: activeThreadId,
-          messageId: MessageId.make("message:restart-via-interrupt"),
-          text: "restart with google",
-          attachments: [],
-          dispatchMode: { type: "restart_active", targetRunId: activeRun.id },
-          createdBy: "user",
-          creationSource: "web",
-        });
-        const items = (yield* orchestrator.getThreadRecords(activeThreadId, ["turnItems"], {
-          turnItemTypes: ["secret_request"],
-        })).turnItems;
-        const closed = items.find((item) => item.id === cardId);
-        assert.equal(closed?.type === "secret_request" ? closed.secretStatus : null, "cancelled");
-        assert.equal(closed?.status, "cancelled");
-        assert.isNull((yield* orchestrator.getThreadShell(activeThreadId))?.pendingRuntimeRequest);
-        // No active steer effect is pending, so awaiting steer delivery does not block on interrupt.
-        yield* orchestrator.awaitActiveSteerDelivery(activeThreadId);
-      }).pipe(Effect.provide(layer));
-    }),
-);
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("queue-while-secret"),
+        threadId: seeded.threadId,
+        messageId: MessageId.make("message:queued"),
+        text: "after this, check the lights",
+        attachments: [],
+        dispatchMode: { type: "queue_after_active" },
+        createdBy: "user",
+        creationSource: "web",
+      });
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("agent-steer-while-secret"),
+        threadId: seeded.threadId,
+        messageId: MessageId.make("message:agent-steer"),
+        text: "background agent update",
+        attachments: [],
+        dispatchMode: { type: "steer_active", targetRunId: seeded.runId },
+        createdBy: "agent",
+        creationSource: "mcp",
+      });
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("scheduled-steer-while-secret"),
+        threadId: seeded.threadId,
+        messageId: MessageId.make("message:scheduled-steer"),
+        text: "scheduled reminder",
+        attachments: [],
+        dispatchMode: { type: "steer_active", targetRunId: seeded.runId },
+        createdBy: "user",
+        creationSource: "server",
+        scheduledTaskId: ScheduledTaskId.make("task:scheduled-secret"),
+      });
+      assert.equal((yield* seeded.readCard(promotedCard))?.secretStatus, "pending");
 
-it.effect(
-  "awaitActiveSteerDelivery waits past slow steer prep until settled, and wakes on onSubmitted without deadlocking queued steers",
-  () =>
-    Effect.gen(function* () {
-      const slowEntered = yield* Deferred.make<void>();
-      const releaseSlow = yield* Deferred.make<void>();
-      const holdEntered = yield* Deferred.make<void>();
-      const releaseHold = yield* Deferred.make<void>();
-      const { layer, startActiveRun } = yield* steerSecretHarness(
-        "secret-steer-delivery-wait",
-        (turn) => {
-          if (turn.message.text === "slow-prep") {
-            return Deferred.succeed(slowEntered, undefined).pipe(
-              Effect.andThen(Deferred.await(releaseSlow)),
-            );
-          }
-          if (turn.message.text === "holds-after-submit") {
-            return Deferred.succeed(holdEntered, undefined).pipe(
-              Effect.andThen(turn.onSubmitted ?? Effect.void),
-              Effect.andThen(Deferred.await(releaseHold)),
-            );
-          }
-          return Effect.void;
-        },
+      const queuedRun = (yield* orchestrator.getThreadProjection(seeded.threadId)).runs.find(
+        (run) => run.status === "queued",
+      )!;
+      yield* orchestrator.dispatch({
+        type: "queued-message.promote-to-steer",
+        commandId: CommandId.make("promote-steer"),
+        threadId: seeded.threadId,
+        queuedRunId: queuedRun.id,
+        targetRunId: seeded.runId,
+      });
+      assert.equal((yield* seeded.readCard(promotedCard))?.secretStatus, "cancelled");
+      assert.isNull((yield* orchestrator.getThreadShell(seeded.threadId))?.pendingRuntimeRequest);
+
+      // Direct active user steer dismisses the card and `awaitActiveSteerDelivery` waits until settled.
+      const directCard = TurnItemId.make("turn-item:secret:direct");
+      yield* seeded.record("open:direct", seeded.rootNodeId, directCard);
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("direct-steer"),
+        threadId: seeded.threadId,
+        messageId: MessageId.make("message:direct-steer"),
+        text: "im signed into it with google",
+        attachments: [],
+        dispatchMode: { type: "steer_active", targetRunId: seeded.runId },
+        createdBy: "user",
+        creationSource: "web",
+      });
+      assert.equal((yield* seeded.readCard(directCard))?.secretStatus, "cancelled");
+      assert.isNull((yield* orchestrator.getThreadShell(seeded.threadId))?.pendingRuntimeRequest);
+
+      const waiter = yield* orchestrator
+        .awaitActiveSteerDelivery(seeded.threadId)
+        .pipe(Effect.forkChild({ startImmediately: true }));
+      yield* Effect.yieldNow;
+      assert.isUndefined(waiter.pollUnsafe());
+      const cancelledIds = yield* outbox.cancelUnsettled({
+        threadId: seeded.threadId,
+        effectTypes: ["provider-turn.steer"],
+        reason: "settled in test",
+      });
+      assert.isAbove(cancelledIds.length, 0);
+      yield* outbox.signalCancellations(cancelledIds);
+      yield* Fiber.join(waiter);
+
+      // Interrupt-restart steer dismisses pending cards before the worker runs.
+      const restartCard = TurnItemId.make("turn-item:secret:restart");
+      yield* seeded.record("open:restart", seeded.rootNodeId, restartCard);
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("restart-steer"),
+        threadId: seeded.threadId,
+        messageId: MessageId.make("message:restart-steer"),
+        text: "start over with google",
+        attachments: [],
+        dispatchMode: { type: "restart_active", targetRunId: seeded.runId },
+        createdBy: "user",
+        creationSource: "web",
+      });
+      assert.equal((yield* seeded.readCard(restartCard))?.secretStatus, "cancelled");
+
+      // `run.interrupt` (Stop or interrupt-then-queue restart) also dismisses pending cards.
+      const interrupted = yield* seedRunningTurn("secret-interrupt-dismiss");
+      const interruptCard = TurnItemId.make("turn-item:secret:interrupt");
+      yield* interrupted.record("open:interrupt", interrupted.rootNodeId, interruptCard);
+      yield* orchestrator.dispatch({
+        type: "run.interrupt",
+        commandId: CommandId.make("interrupt-while-secret"),
+        threadId: interrupted.threadId,
+        runId: interrupted.runId,
+        reason: "user_stop",
+      });
+      assert.equal((yield* interrupted.readCard(interruptCard))?.secretStatus, "cancelled");
+      assert.isNull(
+        (yield* orchestrator.getThreadShell(interrupted.threadId))?.pendingRuntimeRequest,
       );
-      yield* Effect.gen(function* () {
-        const orchestrator = yield* Orchestrator.OrchestratorV2;
-        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
-        const activeThreadId = yield* startActiveRun;
-        const activeRun = (yield* orchestrator.getThreadProjection(activeThreadId)).runs[0]!;
-
-        // 1. Slow steer prep (e.g. Claude backgroundForegroundSubagents) blocks until settled.
-        yield* orchestrator.dispatch({
-          type: "message.dispatch",
-          commandId: CommandId.make("steer-delivery-slow"),
-          threadId: activeThreadId,
-          messageId: MessageId.make("message:steer-delivery-slow"),
-          text: "slow-prep",
-          attachments: [],
-          dispatchMode: { type: "steer_active", targetRunId: activeRun.id },
-          createdBy: "user",
-          creationSource: "web",
-        });
-        const slowDrain = yield* worker.drain().pipe(Effect.forkChild({ startImmediately: true }));
-        yield* Deferred.await(slowEntered);
-
-        const waitDone = yield* Deferred.make<void>();
-        const waiter = yield* orchestrator.awaitActiveSteerDelivery(activeThreadId).pipe(
-          Effect.tap(() => Deferred.succeed(waitDone, undefined)),
-          Effect.forkChild({ startImmediately: true }),
-        );
-        // Advance clock and yield so the initial SQL query finishes; only awaitSubmitted keeps it parked.
-        yield* TestClock.adjust("6 seconds");
-        yield* Effect.yieldNow;
-        assert.isUndefined(waiter.pollUnsafe());
-        assert.isFalse(yield* Deferred.isDone(waitDone));
-
-        yield* Deferred.succeed(releaseSlow, undefined);
-        yield* Fiber.join(waiter);
-        yield* Fiber.join(slowDrain);
-        assert.isTrue(yield* Deferred.isDone(waitDone));
-
-        // 2. An adapter that signals `onSubmitted` while holding `steerTurn` open wakes waiters
-        // immediately and stops before a second steer queued behind it in the thread's outbox lane.
-        yield* orchestrator.dispatch({
-          type: "message.dispatch",
-          commandId: CommandId.make("steer-delivery-hold"),
-          threadId: activeThreadId,
-          messageId: MessageId.make("message:steer-delivery-hold"),
-          text: "holds-after-submit",
-          attachments: [],
-          dispatchMode: { type: "steer_active", targetRunId: activeRun.id },
-          createdBy: "user",
-          creationSource: "web",
-        });
-        yield* orchestrator.dispatch({
-          type: "message.dispatch",
-          commandId: CommandId.make("steer-delivery-queued-behind"),
-          threadId: activeThreadId,
-          messageId: MessageId.make("message:steer-delivery-queued-behind"),
-          text: "queued-behind",
-          attachments: [],
-          dispatchMode: { type: "steer_active", targetRunId: activeRun.id },
-          createdBy: "user",
-          creationSource: "web",
-        });
-        const holdDrain = yield* worker.drain().pipe(Effect.forkChild({ startImmediately: true }));
-        yield* Deferred.await(holdEntered);
-        // Unblocks even while `holds-after-submit` is still running and `queued-behind` is still pending.
-        yield* orchestrator.awaitActiveSteerDelivery(activeThreadId);
-
-        yield* Deferred.succeed(releaseHold, undefined);
-        yield* Fiber.join(holdDrain);
-      }).pipe(Effect.provide(layer));
-    }),
-);
-
-it.effect(
-  "requestSecret end-to-end dismisses on user active steer and returns only after steer submission",
-  () =>
-    Effect.gen(function* () {
-      const steerEntered = yield* Deferred.make<void>();
-      const releaseSteer = yield* Deferred.make<void>();
-      const { steered, layer, startActiveRun } = yield* steerSecretHarness(
-        "secret-mcp-e2e-steer",
-        () =>
-          Deferred.succeed(steerEntered, undefined).pipe(
-            Effect.andThen(Deferred.await(releaseSteer)),
-          ),
-      );
-      const threadManagementLayer = ThreadManagementService.layer.pipe(
-        Layer.provideMerge(
-          Layer.mergeAll(
-            layer,
-            ServerSettings.layerTest(),
-            Layer.mock(CommandReceiptStore.CommandReceiptStoreV2)({}),
-          ),
-        ),
-      );
-      const mcpLayer = OrchestratorMcpService.layer.pipe(
-        Layer.provideMerge(threadManagementLayer),
-        Layer.provide(
-          Layer.mergeAll(
-            Layer.mock(ThreadLaunchService.ThreadLaunchService)({}),
-            Layer.mock(GitVcsDriver.GitVcsDriver)({}),
-            Layer.mock(ProviderRegistry.ProviderRegistry)({ getProviders: Effect.succeed([]) }),
-            Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({}),
-            Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
-            Layer.mock(ProjectService.ProjectService)({}),
-            Layer.mock(SecretRequests.SecretRequests)({}),
-            Layer.mock(RemoteDelegation.RemoteDelegation)({}),
-            NodeCrypto.layer,
-          ),
-        ),
-      );
-      yield* Effect.gen(function* () {
-        const orchestrator = yield* Orchestrator.OrchestratorV2;
-        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
-        const mcp = yield* OrchestratorMcpService.OrchestratorMcpService;
-        const activeThreadId = yield* startActiveRun;
-        const activeRun = (yield* orchestrator.getThreadProjection(activeThreadId)).runs[0]!;
-        const cardRecorded = yield* orchestrator.streamDomainEvents.pipe(
-          Stream.filter(
-            (event) =>
-              event.type === "turn-item.updated" &&
-              event.payload.type === "secret_request" &&
-              event.payload.secretStatus === "pending",
-          ),
-          Stream.take(1),
-          Stream.runDrain,
-          Effect.forkScoped({ startImmediately: true }),
-        );
-        const request = yield* mcp
-          .requestSecret(
-            {
-              environmentId: EnvironmentId.make("env:secret-mcp-e2e"),
-              requestNamespace: "provider-session-secret-mcp-e2e",
-              thread: {
-                threadId: activeThreadId,
-                providerSessionId: "provider-session-secret-mcp-e2e",
-                providerInstanceId: instanceId,
-              },
-              client: undefined,
-              capabilities: new Set(["orchestration"]),
-              issuedAt: 1,
-            },
-            {
-              label: "Dreamehome app login",
-              reason: "Connect Dreamehome.",
-              timeoutMs: 60_000,
-            },
-          )
-          .pipe(Effect.forkChild({ startImmediately: true }));
-        yield* Effect.raceFirst(
-          Fiber.join(cardRecorded),
-          Fiber.join(request).pipe(
-            Effect.flatMap((result) =>
-              Effect.die(`requestSecret returned before recording card: ${JSON.stringify(result)}`),
-            ),
-          ),
-        );
-        assert.isNotNull(
-          (yield* orchestrator.getThreadShell(activeThreadId))?.pendingRuntimeRequest,
-        );
-
-        yield* orchestrator.dispatch({
-          type: "message.dispatch",
-          commandId: CommandId.make("steer-e2e"),
-          threadId: activeThreadId,
-          messageId: MessageId.make("message:steer-e2e"),
-          text: "im signed into it with google",
-          attachments: [],
-          dispatchMode: { type: "steer_active", targetRunId: activeRun.id },
-          createdBy: "user",
-          creationSource: "web",
-        });
-        assert.isNull((yield* orchestrator.getThreadShell(activeThreadId))?.pendingRuntimeRequest);
-
-        const drain = yield* worker.drain().pipe(Effect.forkChild({ startImmediately: true }));
-        yield* Deferred.await(steerEntered);
-        // Advance past both the 500ms poll interval and Claude's 5s backgrounding window.
-        yield* TestClock.adjust("6 seconds");
-        yield* Effect.yieldNow;
-        assert.isUndefined(request.pollUnsafe());
-
-        yield* Deferred.succeed(releaseSteer, undefined);
-        const result = yield* Fiber.join(request);
-        yield* Fiber.join(drain);
-        assert.deepEqual(result, {
-          status: "cancelled",
-          note: SECRET_REQUEST_UNSAVED_NOTE.cancelled,
-        });
-        assert.deepEqual(steered, ["im signed into it with google"]);
-      }).pipe(Effect.provide(mcpLayer));
-    }),
+      yield* orchestrator.awaitActiveSteerDelivery(interrupted.threadId);
+    }).pipe(Effect.provide(layerTest)),
 );
