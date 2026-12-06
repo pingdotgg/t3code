@@ -146,7 +146,7 @@ export function TextAppearanceSection() {
       />
       <SettingsRow
         disabled={!isReady}
-        icon="arrow.counterclockwise"
+        icon="arrow.uturn.backward"
         label={gt`Reset reply spacing`}
         onPress={() => {
           setChatLineSpacing("default");
