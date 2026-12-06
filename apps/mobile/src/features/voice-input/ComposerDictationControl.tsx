@@ -505,6 +505,7 @@ export function ComposerDictationPrimaryAction({
   readonly onStart: () => void;
   readonly onConfirm: () => void;
   readonly onCancel: () => void;
+  readonly secondary?: boolean;
 }) {
   const gt = useGT();
   if (props.presentation.trailingAction === "confirm") {
@@ -521,7 +522,7 @@ export function ComposerDictationPrimaryAction({
         icon="checkmark"
         loading={!props.presentation.confirmationEnabled}
         onPress={props.onConfirm}
-        variant="primary"
+        variant={props.secondary ? "plain" : "primary"}
       />
     );
   }
