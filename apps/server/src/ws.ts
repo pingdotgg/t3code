@@ -398,7 +398,7 @@ const withLateConfigDiscovery = <E, R>(
   directEndpoints: Pick<
     DirectEndpoints.DirectEndpoints["Service"],
     "resolve" | "streamTailscaleServeFailure"
-  >,
+  > & { readonly refresh: DirectEndpoints.DirectEndpoints["Service"]["resolve"] },
   environmentLabel: Effect.Effect<string>,
   options?: { readonly discoveryDeltas?: boolean },
 ) => {
@@ -456,9 +456,24 @@ const withLateConfigDiscovery = <E, R>(
     Stream.map((endpoints) => ({ type: "directEndpointsResolved" as const, endpoints })),
   );
 
+  // Settled discovery ran while Serve was failing, so a recovery has to probe again to advertise the URL.
+  let hadServeFailure = config.tailscaleServeFailure !== undefined;
   const tailscaleServeFailureUpdates = directEndpoints.streamTailscaleServeFailure.pipe(
     Stream.catchCause(() => Stream.empty),
-    Stream.map((failure) => ({ type: "tailscaleServeFailureUpdated" as const, failure })),
+    Stream.flatMap((failure) => {
+      const recovered = hadServeFailure && failure === undefined;
+      hadServeFailure = failure !== undefined;
+      const update = Stream.make({ type: "tailscaleServeFailureUpdated" as const, failure });
+      return recovered
+        ? Stream.concat(
+            update,
+            Stream.fromEffect(directEndpoints.refresh()).pipe(
+              Stream.catchCause(() => Stream.empty),
+              Stream.map((endpoints) => ({ type: "directEndpointsResolved" as const, endpoints })),
+            ),
+          )
+        : update;
+    }),
   );
 
   return Stream.merge(
@@ -4608,6 +4623,7 @@ export const layerWsRpc = (
                 { resolveTargets: () => remoteOpenTargets.resolveSettledTargets() },
                 {
                   resolve: () => directDiscovery.settled,
+                  refresh: () => directEndpoints.resolve(),
                   streamTailscaleServeFailure: directEndpoints.streamTailscaleServeFailure,
                 },
                 serverEnvironment.getDescriptor.pipe(Effect.map((descriptor) => descriptor.label)),

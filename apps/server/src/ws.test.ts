@@ -14,6 +14,7 @@ import {
   AuthProvidersManageScope,
   AuthSettingsWriteScope,
   type ManagedPolicySummary,
+  type ServerDirectEndpoint,
   type TailscaleServeFailure,
   type WorkflowRun,
   type WorkflowStep,
@@ -2150,6 +2151,7 @@ it.effect(
         ...bound,
         { kind: "tailnet" as const, httpBaseUrl: "https://test.ts.net/" },
       ];
+      let advertised: ReadonlyArray<ServerDirectEndpoint> = endpoints;
       const responses = yield* Queue.unbounded<ServerConfigStreamEvent>();
       const tailscaleFailureRef = yield* SubscriptionRef.make<TailscaleServeFailure | undefined>(
         undefined,
@@ -2175,7 +2177,7 @@ it.effect(
         }),
         Layer.mock(DirectEndpoints.DirectEndpoints)({
           resolveAvailable: () => Effect.succeed(bound),
-          resolve: () => Deferred.await(finishDirect).pipe(Effect.as(endpoints)),
+          resolve: () => Deferred.await(finishDirect).pipe(Effect.as(advertised)),
           getTailscaleServeFailure: SubscriptionRef.get(tailscaleFailureRef),
           streamTailscaleServeFailure: SubscriptionRef.changes(tailscaleFailureRef),
         }),
@@ -2291,12 +2293,24 @@ it.effect(
       });
       yield* acknowledge;
 
+      const recovered = [
+        ...bound,
+        { kind: "tailnet" as const, httpBaseUrl: "https://test.ts.net:8443/" },
+      ];
+      advertised = recovered;
       yield* SubscriptionRef.set(tailscaleFailureRef, undefined);
       const clearedEvent = yield* Queue.take(responses);
       assert.deepEqual(clearedEvent, {
         version: 1,
         type: "discoveryUpdated",
         payload: { tailscaleServeFailure: null },
+      });
+      yield* acknowledge;
+      const recoveredEvent = yield* Queue.take(responses);
+      assert.deepEqual(recoveredEvent, {
+        version: 1,
+        type: "discoveryUpdated",
+        payload: { directEndpoints: recovered },
       });
       yield* acknowledge;
 
