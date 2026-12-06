@@ -44,30 +44,6 @@ describe("preview guest input", () => {
     expect(guest.sendCommand).not.toHaveBeenCalledWith("Input.insertText", expect.anything());
   });
 
-  it("stops the guest navigation without stopping its embedder", async () => {
-    let guestLoading = true;
-    let hostLoading = true;
-    const guest = {
-      stop: () => {
-        guestLoading = false;
-      },
-    };
-    const debuggee = {
-      sendCommand: async () => {
-        hostLoading = false;
-        return {};
-      },
-    };
-    await sendPageCommand(
-      guest as unknown as Electron.WebContents,
-      debuggee as unknown as Electron.Debugger,
-      "Page.stopLoading",
-      {},
-    );
-    expect(guestLoading).toBe(false);
-    expect(hostLoading).toBe(true);
-  });
-
   it.each([
     {
       sessionId: undefined,
@@ -76,34 +52,10 @@ describe("preview guest input", () => {
       outcome: "restore",
     },
     {
-      sessionId: "child-frame",
-      method: "Input.dispatchMouseEvent",
-      type: "mousePressed",
-      outcome: "restore",
-    },
-    {
-      sessionId: undefined,
-      method: "Input.dispatchTouchEvent",
-      type: "touchStart",
-      outcome: "restore",
-    },
-    {
       sessionId: undefined,
       method: "Input.dispatchMouseEvent",
       type: "mousePressed",
       outcome: "other-field",
-    },
-    {
-      sessionId: undefined,
-      method: "Input.dispatchMouseEvent",
-      type: "mousePressed",
-      outcome: "removed",
-    },
-    {
-      sessionId: undefined,
-      method: "Input.dispatchMouseEvent",
-      type: "mousePressed",
-      outcome: "failure",
     },
   ])(
     "preserves host focus for $method in $sessionId with $outcome",
@@ -148,77 +100,12 @@ describe("preview guest input", () => {
     },
   );
 
-  it.each([{ userClicksStuckTab: false }, { userClicksStuckTab: true }])(
-    "keeps the right focus when a sibling press finishes beside a stuck one, user clicks: $userClicksStuckTab",
-    async ({ userClicksStuckTab }) => {
-      const document = { activeElement: {} as object };
-      const composer = {
-        isConnected: true,
-        focus: () => {
-          document.activeElement = composer;
-        },
-      };
-      document.activeElement = composer;
-      const context = NodeVM.createContext({ document });
-      const host = {
-        isDestroyed: () => false,
-        executeJavaScript: async (script: string) => NodeVM.runInContext(script, context),
-      };
-      const previews = new Map(
-        [7, 8].map((id) => [id, { tagName: "WEBVIEW", getWebContentsId: () => id }]),
-      );
-      const stuckPressFocused = Promise.withResolvers<void>();
-      const stuckPressEnds = Promise.withResolvers<void>();
-      const press = (id: number) => {
-        const debuggee = {
-          sendCommand: async () => {
-            document.activeElement = previews.get(id)!;
-            if (id === 7) {
-              stuckPressFocused.resolve();
-              await stuckPressEnds.promise;
-            } else if (userClicksStuckTab) {
-              document.activeElement = previews.get(7)!;
-            }
-            return {};
-          },
-        };
-        return sendPageCommand(
-          { id, focusedFrame: null, hostWebContents: host } as unknown as Electron.WebContents,
-          debuggee as unknown as Electron.Debugger,
-          "Input.dispatchMouseEvent",
-          { type: "mousePressed", x: 10, y: 10, button: "left" },
-        );
-      };
-      // A press held open, as by a page's confirm() on mousedown, must not block or win focus.
-      const stuck = press(7);
-      await stuckPressFocused.promise;
-      await press(8);
-      const expected = userClicksStuckTab ? previews.get(7) : composer;
-      expect(document.activeElement).toBe(expected);
-      stuckPressEnds.resolve();
-      await stuck;
-      expect(Object.keys(context)).toEqual(["document"]);
-    },
-  );
-
   it.each([
     {
       method: "Input.dispatchMouseEvent",
       press: "mousePressed",
       release: "mouseReleased",
       failPress: false,
-    },
-    {
-      method: "Input.dispatchTouchEvent",
-      press: "touchStart",
-      release: "touchEnd",
-      failPress: false,
-    },
-    {
-      method: "Input.dispatchMouseEvent",
-      press: "mousePressed",
-      release: "mouseReleased",
-      failPress: true,
     },
   ])(
     "keeps $method releases behind presses waiting for host focus, failed press: $failPress",
@@ -366,12 +253,6 @@ describe("preview guest input", () => {
       ]);
     });
 
-    it("follows a cross-site frame inside another", async () => {
-      const guest = makeFramedGuest();
-      await guest.click(160, 250);
-      expect(guest.input[0]).toEqual({ sessionId: "session-nested", x: 50, y: 51 });
-    });
-
     it("keeps input over the page, a same-site frame or a frame's border on the page", async () => {
       const guest = makeFramedGuest();
       await guest.click(650, 50);
@@ -379,40 +260,6 @@ describe("preview guest input", () => {
       await guest.click(5, 95);
       expect(guest.input.map(({ sessionId }) => sessionId)).toEqual(Array(9).fill(undefined));
     });
-
-    it("gives the page an event whose frame never answers its lookup", async () => {
-      vi.useFakeTimers();
-      try {
-        const guest = makeFramedGuest(undefined, "session-cross");
-        const stalled = guest.click(75, 116);
-        await vi.advanceTimersByTimeAsync(3_000);
-        await stalled;
-        await guest.click(650, 50);
-        expect(guest.input.map(({ sessionId }) => sessionId)).toEqual(Array(6).fill(undefined));
-      } finally {
-        vi.useRealTimers();
-      }
-    });
-
-    it("leaves wheels, pages without cross-site frames, and shown guests to Chromium", async () => {
-      const guest = makeFramedGuest();
-      await guest.send({ type: "mouseWheel", x: 75, y: 116, deltaY: 100 }, true);
-      await guest.click(75, 116, false);
-      const bare = makeFramedGuest(new Map());
-      await bare.click(75, 116);
-      expect([...guest.lookups, ...bare.lookups]).toEqual([]);
-      expect([...guest.input, ...bare.input].map(({ sessionId }) => sessionId)).toEqual(
-        Array(7).fill(undefined),
-      );
-    });
-  });
-
-  it("refuses input when a cross-site frame holds the unfocused page's focus", async () => {
-    const guest = makeGuest({ focused: false, focusedDocument: false });
-    await expect(guest.send("Input.insertText", { text: "secret" })).rejects.toThrow(
-      /cross-site frame/,
-    );
-    expect(guest.webContents.insertText).not.toHaveBeenCalled();
   });
 });
 

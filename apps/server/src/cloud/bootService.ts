@@ -134,11 +134,9 @@ export function renderBootServiceUnit(plan: BootServicePlan): string {
     // Reclaim takes the agents' unprotected pages first. The kernel caps this at the
     // protection of user.slice and user@.service, which only root can grant.
     "MemoryLow=1536M",
-    // A user manager's own score, the lowest it may set: below its other services (200) and agents (800).
+    // A user manager's own score, the lowest it may set: below its other services (200) and agents (300).
     // `t3 service protect` lowers it further through a drop-in.
     "OOMScoreAdjust=100",
-    // systemd-oomd ignores this preference when the watched cgroup is root-owned, as user-1000.slice usually is.
-    "ManagedOOMPreference=avoid",
     `StandardOutput=append:${escapeSystemdSpecifiers(plan.logPath)}`,
     `StandardError=append:${escapeSystemdSpecifiers(plan.logPath)}`,
     "",
@@ -482,6 +480,8 @@ interface WindowsTaskSteps {
   readonly remove: Effect.Effect<void, BootServiceCommandError>;
 }
 
+const schtasksPath = (systemRoot: string) => `${systemRoot}\\System32\\schtasks.exe`;
+
 function schtasksManager(input: {
   readonly path: Path.Path;
   readonly homeDir: string;
@@ -489,13 +489,14 @@ function schtasksManager(input: {
   readonly steps: WindowsTaskSteps;
 }): BootServiceManager {
   const unitPath = scheduledTaskPath(input.path, input.session.localAppData);
+  const schtasks = schtasksPath(input.session.systemRoot);
   const task = ["/TN", input.session.taskName];
   const register = {
     step: "registering the scheduled task",
-    command: "schtasks",
+    command: schtasks,
     args: ["/Create", "/XML", unitPath, ...task, "/F"],
   };
-  const run = { step: "starting the service", command: "schtasks", args: ["/Run", ...task] };
+  const run = { step: "starting the service", command: schtasks, args: ["/Run", ...task] };
   const stop: ReadonlyArray<BootServiceStep> = [
     { step: "disabling the scheduled task", run: input.steps.disable },
     {
@@ -519,7 +520,7 @@ function schtasksManager(input: {
     restart: [
       {
         step: "enabling the scheduled task",
-        command: "schtasks",
+        command: schtasks,
         args: ["/Change", ...task, "/ENABLE"],
       },
       { ...run, step: "restarting the service after a failed update" },
@@ -531,7 +532,7 @@ function schtasksManager(input: {
       restart: [
         {
           step: "ending the scheduled task",
-          command: "schtasks",
+          command: schtasks,
           args: ["/End", ...task],
           optional: true,
         },
@@ -859,9 +860,37 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
   const host = input.host ?? { execPath: hostExecPath };
   const runtimePaths = pinnedRuntimePaths(path, input.baseDir, input.cliVersion, platform);
   const versionsDir = pinnedRuntimeVersionsDir(path, input.baseDir);
+  const workingDirectory = yield* HostProcess.WorkingDirectory;
+  const isInside = (parent: string, child: string) => {
+    const relative = path.relative(parent, child);
+    return (
+      relative === "" ||
+      (relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative))
+    );
+  };
+  const isHomeOrAbove = (directory: string) => homeDir !== "" && isInside(directory, homeDir);
+  // The nearest enclosing repository below home, else the directory itself.
+  const projectRoot = Effect.fn("cloud.boot_service.projectRoot")(function* (directory: string) {
+    if (!path.isAbsolute(directory) || isHomeOrAbove(directory)) return undefined;
+    for (let candidate = directory; ; candidate = path.dirname(candidate)) {
+      if (yield* fs.exists(path.join(candidate, ".git")).pipe(Effect.orElseSucceed(() => false)))
+        return candidate;
+      const parent = path.dirname(candidate);
+      if (parent === candidate || isHomeOrAbove(parent)) return directory;
+    }
+  });
+  // A package runner (npx, pnpm dlx, npm run) or a project shell puts the project's own
+  // executables on PATH; the always-on service must not keep resolving names there. The shell's
+  // PWD keeps the project's path as reached through a symlink.
+  const projectDirectories = [
+    yield* projectRoot(workingDirectory),
+    yield* projectRoot(yield* Config.String("PWD").pipe(Config.withDefault(""))),
+  ].filter((directory) => directory !== undefined);
   const xmlSafeInstallerDirectories = installerPath.split(":").filter(
     (directory) =>
-      directory.length > 0 &&
+      path.isAbsolute(directory) &&
+      !/\/node_modules\/\.bin(\/|$)/.test(directory) &&
+      !projectDirectories.some((project) => isInside(project, directory)) &&
       Array.from(directory).every((character) => {
         const code = character.charCodeAt(0);
         return code >= 0x20 || code === 0x09 || code === 0x0a || code === 0x0d;
@@ -895,7 +924,8 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
       yield* windowsVariable("USERDOMAIN"),
       yield* windowsVariable("USERNAME"),
     ),
-    systemRoot: (yield* windowsVariable("SystemRoot")) || "C:\\Windows",
+    systemRoot:
+      (yield* windowsVariable("SystemRoot")) || (yield* windowsVariable("windir")) || "C:\\Windows",
   };
   // The unit is per user, so the launcher to stop is the one serving the installed unit's home.
   const launcherLockPath = (unit: Option.Option<string>) =>
@@ -903,6 +933,7 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
       Option.getOrUndefined(Option.flatMapNullishOr(unit, bootServiceBaseDirOf)) ?? input.baseDir,
     );
   const windowsTask = ["/TN", windowsSession.taskName];
+  const schtasks = schtasksPath(windowsSession.systemRoot);
   /** Runs a command that changes the task; a task that is not registered has nothing to change. */
   const changeWindowsTask = Effect.fn("cloud.boot_service.change_windows_task")(function* (
     step: string,
@@ -911,12 +942,12 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
   ) {
     const toError = (cause: unknown) => new BootServiceCommandError({ step, cause });
     const changed = yield* runner
-      .run({ command: "schtasks", args: [verb, ...windowsTask, flag] })
+      .run({ command: schtasks, args: [verb, ...windowsTask, flag] })
       .pipe(Effect.mapError(toError));
     if (changed.code === 0) return;
     const queried = yield* runner
       .run({
-        command: "schtasks",
+        command: schtasks,
         args: ["/Query", ...windowsTask, "/HRESULT"],
         timeout: Duration.seconds(5),
       })
@@ -951,14 +982,14 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
     unit: string,
   ) {
     const register = (xmlPath: string) =>
-      runStep("registering the scheduled task", "schtasks", [
+      runStep("registering the scheduled task", schtasks, [
         "/Create",
         "/XML",
         xmlPath,
         ...windowsTask,
         "/F",
       ]);
-    const registered = yield* probe("schtasks", ["/Query", ...windowsTask, "/XML"]);
+    const registered = yield* probe(schtasks, ["/Query", ...windowsTask, "/XML"]);
     if (
       Option.isSome(registered) &&
       registered.value.code === 0 &&
@@ -981,7 +1012,7 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
   // Task Scheduler then reports the task stopped at once, so the lock says when it really is.
   const stopWindowsLauncher = Effect.gen(function* () {
     const unit = yield* readUnit().pipe(Effect.option);
-    yield* runner.run({ command: "schtasks", args: ["/End", ...windowsTask] }).pipe(Effect.ignore);
+    yield* runner.run({ command: schtasks, args: ["/End", ...windowsTask] }).pipe(Effect.ignore);
     yield* Effect.tryPromise({
       try: (signal) => waitForServiceLauncherExit(launcherLockPath(unit), signal),
       catch: (cause) =>
@@ -1124,6 +1155,28 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
     runner.run({ command, args, timeout: Duration.seconds(5) }).pipe(Effect.option);
   const succeeded = (result: Option.Option<ProcessRunner.ProcessRunOutput>) =>
     Option.isSome(result) && result.value.code === 0;
+  const launchdJobLoaded = probe("launchctl", [
+    "print",
+    `gui/${uid}/${BOOT_SERVICE_LAUNCHD_LABEL}`,
+  ]).pipe(Effect.map(succeeded));
+  const readLaunchdProblems = Effect.fn("cloud.boot_service.read_launchd_problems")(function* () {
+    const [loaded, disabled] = yield* Effect.all(
+      [launchdJobLoaded, probe("launchctl", ["print-disabled", `gui/${uid}`])],
+      { concurrency: "unbounded" },
+    );
+    const problems: BootServiceProblem[] = [];
+    if (
+      Option.isSome(disabled) &&
+      disabled.value.code === 0 &&
+      // Older macOS versions print `true` instead of `disabled`.
+      (disabled.value.stdout.includes(`"${BOOT_SERVICE_LAUNCHD_LABEL}" => disabled`) ||
+        disabled.value.stdout.includes(`"${BOOT_SERVICE_LAUNCHD_LABEL}" => true`))
+    ) {
+      problems.push("service-disabled");
+    }
+    if (!loaded) problems.push("service-stopped");
+    return problems;
+  });
   const lingerArgs = [
     "show-user",
     ...(uid === undefined ? [] : [String(uid)]),
@@ -1215,7 +1268,7 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
   ) {
     const [task, running] = yield* Effect.all(
       [
-        probe("schtasks", ["/Query", "/TN", windowsSession.taskName, "/XML"]),
+        probe(schtasks, ["/Query", "/TN", windowsSession.taskName, "/XML"]),
         Effect.promise(() => serviceLauncherIsRunning(launcherLockPath(unit))),
       ],
       { concurrency: "unbounded" },
@@ -1410,7 +1463,9 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
               );
             }
             // Read the final version after stopping the launcher; a remote update may finish after the status check.
+            // Uninstall keeps the state file, so without a unit there is no service to downgrade.
             if (
+              currentlyInstalled &&
               installedVersion !== undefined &&
               options?.allowDowngrade !== true &&
               compareExactServiceVersions(input.cliVersion, installedVersion) < 0
@@ -1549,9 +1604,7 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
               (problems) =>
                 !problems.includes("service-disabled") || !problems.includes("service-stopped"),
             )
-          : succeeded(
-              yield* probe("launchctl", ["print", `gui/${uid}/${BOOT_SERVICE_LAUNCHD_LABEL}`]),
-            );
+          : yield* launchdJobLoaded;
     return yield* Effect.acquireUseRelease(
       // Require every stop before repair when restoring, so the server releases the database.
       // Otherwise stops are best-effort; launchd rejects bootout of an unloaded job.
@@ -1619,7 +1672,7 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
         ? [...(yield* readSystemdProblems(true))]
         : manager.kind === "schtasks"
           ? [...(yield* readSchtasksProblems(Option.some(unit)))]
-          : [];
+          : [...(yield* readLaunchdProblems())];
     if (yield* fs.exists(restartPendingPath)) problems.push("restart-pending");
     return {
       supported: true,

@@ -2,7 +2,10 @@ import { useRef } from "react";
 
 import { observeResize } from "~/lib/observeResize";
 
-import { filterSidebarV2VisibleThreads } from "../Sidebar.logic";
+import {
+  filterVisibleThreadListThreads,
+  type VisibleThreadListThread,
+} from "@t3tools/client-runtime/state/thread-list";
 
 // AppSidebarLayout owns this so drawer and Settings remounts preserve the chosen project scope.
 // Only route changes may widen that scope; scroll position is lost on remount.
@@ -15,7 +18,7 @@ export interface SidebarRouteReveal {
   pendingInPlace?: boolean;
 }
 
-export function pendingSidebarRouteReveal(
+function pendingSidebarRouteReveal(
   reveal: SidebarRouteReveal,
   routeKey: string | null,
   inPlace = false,
@@ -29,7 +32,7 @@ export function pendingSidebarRouteReveal(
   return reveal.pendingKey;
 }
 
-export function completeSidebarRouteReveal(reveal: SidebarRouteReveal): void {
+function completeSidebarRouteReveal(reveal: SidebarRouteReveal): void {
   reveal.pendingKey = null;
 }
 
@@ -47,6 +50,14 @@ export function useActiveRowReveal(
   const revealRow = (row: HTMLElement | null, rowKey: string): (() => void) | undefined => {
     if (row === null) return undefined;
     if (reveal.pendingKey !== rowKey && !mountRevealOwed.current) return undefined;
+    const revealInPlace = reveal.pendingKey === rowKey && reveal.pendingInPlace === true;
+    // A row under the pointer was just clicked, so it is in view. Both cases skip the scroll,
+    // so settle them before measuring: this runs mid-commit, where a measure forces layout.
+    if (revealInPlace || row.matches(":hover")) {
+      completeSidebarRouteReveal(reveal);
+      mountRevealOwed.current = false;
+      return undefined;
+    }
     // The closed narrow sheet keeps rows mounted but hidden, and opening it does not
     // re-render them, so wait for the row to get a box before spending the reveal.
     if (row.getClientRects().length === 0) {
@@ -57,19 +68,16 @@ export function useActiveRowReveal(
       });
       return stopWaiting;
     }
-    const revealInPlace = reveal.pendingKey === rowKey && reveal.pendingInPlace === true;
     completeSidebarRouteReveal(reveal);
     mountRevealOwed.current = false;
-    // A row under the pointer was just clicked, so it is in view; scrolling it would force a
-    // layout mid-commit. Keyboard activation can come from a focused row scrolled out of view.
-    if (revealInPlace || row.matches(":hover")) return undefined;
+    // Keyboard activation can come from a focused row scrolled out of view.
     row.scrollIntoView({ block: "nearest" });
     return undefined;
   };
   return revealRow;
 }
 
-type RevealableThread = Parameters<typeof filterSidebarV2VisibleThreads>[0][number];
+type RevealableThread = VisibleThreadListThread;
 
 // Render records the route before deciding, so the first render of a new route
 // already widens the scope. Only a route reveal widens: the once-per-mount
@@ -91,7 +99,8 @@ export function resolveSidebarRouteReveal<T extends RevealableThread>(input: {
   const widensScope =
     thread !== undefined &&
     scopedProjectKeys !== null &&
-    filterSidebarV2VisibleThreads([thread], scopedProjectKeys, delegatedUnderParent).length === 0 &&
-    filterSidebarV2VisibleThreads([thread], null, delegatedUnderParent).length === 1;
+    filterVisibleThreadListThreads([thread], { scopedProjectKeys, delegatedUnderParent }).length ===
+      0 &&
+    filterVisibleThreadListThreads([thread], { delegatedUnderParent }).length === 1;
   return { pendingKey, widensScope };
 }

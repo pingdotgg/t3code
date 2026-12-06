@@ -1,5 +1,6 @@
 import { type KnownTerminalSession } from "@t3tools/client-runtime/state/terminal";
 import { DEFAULT_TERMINAL_ID, type ProjectScript } from "@t3tools/contracts";
+import { fileBasename, isWindowsAbsolutePath } from "@t3tools/shared/path";
 import { nextTerminalId } from "@t3tools/shared/terminalLabels";
 import { resolveTerminalSessionLabel } from "@t3tools/shared/terminalLabelsCopy";
 import * as Arr from "effect/Array";
@@ -31,14 +32,12 @@ export function basename(input: string | null): string | null {
   if (!input) {
     return null;
   }
-
-  const normalized = input.replace(/\/+$/, "");
-  if (normalized.length === 0) {
-    return "/";
+  // A backslash is a legal character in POSIX folder names, so only Windows paths split on it.
+  if (isWindowsAbsolutePath(input)) {
+    return fileBasename(input);
   }
-
-  const segments = normalized.split("/");
-  return segments[segments.length - 1] ?? normalized;
+  const normalized = input.replace(/\/+$/, "");
+  return normalized.length === 0 ? "/" : normalized.slice(normalized.lastIndexOf("/") + 1);
 }
 
 export function getTerminalStatusLabel(
@@ -50,20 +49,20 @@ export function getTerminalStatusLabel(
 ): string {
   if (input.status === "running") {
     return input.hasRunningSubprocess
-      ? resolve(msg("Task running", { $context: "terminal status" }))
-      : resolve(msg("Ready", { $context: "terminal status" }));
+      ? resolve(msg({ context: "terminal status" })`Task running`)
+      : resolve(msg({ context: "terminal status" })`Ready`);
   }
   if (input.status === "starting") {
-    return resolve(msg("Starting", { $context: "terminal status" }));
+    return resolve(msg({ context: "terminal status" })`Starting`);
   }
   if (input.status === "exited") {
-    return resolve(msg("Exited", { $context: "terminal status" }));
+    return resolve(msg({ context: "terminal status" })`Exited`);
   }
   if (input.status === "error") {
-    return resolve(msg("Error", { $context: "terminal status" }));
+    return resolve(msg({ context: "terminal status" })`Error`);
   }
 
-  return resolve(msg("Not started", { $context: "terminal status" }));
+  return resolve(msg({ context: "terminal status" })`Not started`);
 }
 
 /** Count the mounted terminal before sessions load, or new-terminal navigation may replace it with itself. */

@@ -1,22 +1,10 @@
-import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import {
-  EnvironmentId,
-  ProjectId,
-  ProviderInstanceId,
-  ThreadId,
-  type ServerConfig,
-} from "@t3tools/contracts";
+import { EnvironmentId, ThreadId, type ServerConfig } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 import { Atom, AtomRegistry } from "effect/reactivity";
 
 import { computeThreadMoveAvailability, createThreadMovePlanner } from "./threadOrder";
 import { makeThreadShellFixture } from "../../test-fixtures";
 import { createThreadListEnvironmentsAtom } from "../../state/thread-list-environments";
-
-import {
-  createThreadRowProviderInstanceResolver,
-  resolveThreadProviderInstance,
-} from "./thread-provider-instance";
 
 function makeConfig(
   providers: ReadonlyArray<{
@@ -32,144 +20,6 @@ function makeConfig(
     settings: {},
   } as unknown as ServerConfig;
 }
-
-function makeThread(environmentId: EnvironmentId, instanceId: string): EnvironmentThreadShell {
-  return {
-    environmentId,
-    id: ThreadId.make("thread-1"),
-    projectId: ProjectId.make("project-1"),
-    title: "Thread",
-    modelSelection: { instanceId: ProviderInstanceId.make(instanceId), model: "gpt-5.4" },
-    runtimeMode: "full-access",
-    interactionMode: "default",
-    branch: null,
-    worktreePath: null,
-    latestRun: null,
-    createdAt: "2026-06-01T00:00:00.000Z",
-    updatedAt: "2026-06-01T00:00:00.000Z",
-    archivedAt: null,
-    settledOverride: null,
-    settledAt: null,
-    runtime: null,
-    latestUserMessageAt: null,
-    hasPendingApprovals: false,
-    hasPendingUserInput: false,
-    hasActionableProposedPlan: false,
-  } as unknown as EnvironmentThreadShell;
-}
-
-describe("resolveThreadProviderInstance", () => {
-  it("resolves two environments with the same default instance id independently", () => {
-    const environmentA = EnvironmentId.make("environment-a");
-    const environmentB = EnvironmentId.make("environment-b");
-    const serverConfigs = new Map<EnvironmentId, ServerConfig>([
-      [
-        environmentA,
-        makeConfig([{ instanceId: "codex", driver: "codex", accentColor: "#ff8800" }]),
-      ],
-      [environmentB, makeConfig([{ instanceId: "codex", driver: "codex" }])],
-    ]);
-
-    const threadA = makeThread(environmentA, "codex");
-    const threadB = makeThread(environmentB, "codex");
-
-    expect(
-      resolveThreadProviderInstance(serverConfigs.get(environmentA)?.providers, threadA)
-        ?.accentColor,
-    ).toBe("#ff8800");
-    expect(
-      resolveThreadProviderInstance(serverConfigs.get(environmentB)?.providers, threadB)
-        ?.accentColor,
-    ).toBeUndefined();
-  });
-
-  it("uses the current runtime owner after a provider handoff", () => {
-    const environmentId = EnvironmentId.make("environment-a");
-    const serverConfigs = new Map<EnvironmentId, ServerConfig>([
-      [
-        environmentId,
-        makeConfig([
-          { instanceId: "claudeAgent", driver: "claudeAgent" },
-          { instanceId: "codex", driver: "codex", displayName: "Codex" },
-          { instanceId: "codex_work", driver: "codex", displayName: "Codex" },
-        ]),
-      ],
-    ]);
-    const thread = {
-      ...makeThread(environmentId, "claudeAgent"),
-      runtime: {
-        status: "running" as const,
-        activeRunId: null,
-        providerInstanceId: ProviderInstanceId.make("codex_work"),
-        providerName: "Codex",
-        lastError: null,
-        updatedAt: "2026-06-01T00:01:00.000Z",
-      },
-    };
-
-    expect(
-      resolveThreadProviderInstance(serverConfigs.get(environmentId)?.providers, thread),
-    ).toMatchObject({
-      driverKind: "codex",
-      displayName: "Codex Work",
-      showBadge: true,
-    });
-  });
-});
-
-describe("createThreadRowProviderInstanceResolver", () => {
-  it("updates thread badges through the environment projection when a sibling is disabled and re-enabled", () => {
-    const environmentId = EnvironmentId.make("environment-a");
-    const personal = makeThread(environmentId, "codex");
-    const work = makeThread(environmentId, "codex_work");
-    const config = makeConfig([
-      { instanceId: "codex", driver: "codex" },
-      { instanceId: "codex_work", driver: "codex" },
-    ]);
-    const configs = Atom.make<ReadonlyMap<EnvironmentId, ServerConfig>>(
-      new Map([[environmentId, config]]),
-    );
-    const environments = createThreadListEnvironmentsAtom(configs, Atom.make([environmentId]));
-    const registry = AtomRegistry.make();
-    registry.mount(environments);
-    try {
-      const before = createThreadRowProviderInstanceResolver(
-        registry.get(environments).providersByEnvironmentId,
-      );
-      expect(before(personal)?.showBadge).toBe(true);
-      expect(before(work)?.showBadge).toBe(true);
-
-      registry.set(
-        configs,
-        new Map([
-          [
-            environmentId,
-            {
-              ...config,
-              providers: config.providers.map((provider) =>
-                provider.instanceId === "codex_work" ? { ...provider, enabled: false } : provider,
-              ),
-            },
-          ],
-        ]),
-      );
-      const disabled = createThreadRowProviderInstanceResolver(
-        registry.get(environments).providersByEnvironmentId,
-      );
-      expect(disabled(personal)?.showBadge).toBe(false);
-      expect(disabled(work)?.showBadge).toBe(true);
-
-      registry.set(configs, new Map([[environmentId, config]]));
-      const restored = createThreadRowProviderInstanceResolver(
-        registry.get(environments).providersByEnvironmentId,
-      );
-      expect(restored(personal)?.showBadge).toBe(true);
-      expect(restored(work)?.showBadge).toBe(true);
-    } finally {
-      registry.dispose();
-    }
-  });
-});
 
 describe("thread list reorder availability", () => {
   it.each(["active", "pinned"] as const)(
@@ -208,13 +58,22 @@ describe("thread list reorder availability", () => {
                 : current.activeReorderEnvironmentIds,
           };
         };
-        expect(createThreadMovePlanner(plannerInput())(movedId, "down")).toHaveLength(2);
+        // Active rows sort by an implied key, so moving past an unarranged row writes only the mover.
+        const expectMoveDown = (neighborWritable: boolean) => {
+          const movable = section === "active" || neighborWritable;
+          expect(createThreadMovePlanner(plannerInput())(movedId, "down")?.length).toBe(
+            movable ? (section === "active" ? 1 : 2) : undefined,
+          );
+          expect(computeThreadMoveAvailability(plannerInput()).get(movedId)?.canMoveDown).toBe(
+            movable,
+          );
+        };
+        expectMoveDown(true);
         const before = registry.get(environments);
 
         registry.set(connected, [onlineId]);
 
-        expect(createThreadMovePlanner(plannerInput())(movedId, "down")).toBeNull();
-        expect(computeThreadMoveAvailability(plannerInput()).get(movedId)?.canMoveDown).toBe(false);
+        expectMoveDown(false);
         expect(registry.get(environments).pinningEnvironmentIds.has(offlineId)).toBe(true);
         expect(registry.get(environments).settlementEnvironmentIds.has(offlineId)).toBe(true);
         expect(registry.get(environments).providersByEnvironmentId.get(offlineId)).toBe(
@@ -260,7 +119,7 @@ describe("thread list reorder availability", () => {
         );
         expect(updated.pinReorderEnvironmentIds.has(offlineId)).toBe(false);
         expect(updated.activeReorderEnvironmentIds.has(offlineId)).toBe(false);
-        expect(createThreadMovePlanner(plannerInput())(movedId, "down")).toBeNull();
+        expectMoveDown(false);
 
         registry.set(
           configs,
@@ -284,16 +143,14 @@ describe("thread list reorder availability", () => {
 
         registry.set(connected, [onlineId, offlineId]);
 
-        expect(createThreadMovePlanner(plannerInput())(movedId, "down")).toHaveLength(2);
-        expect(computeThreadMoveAvailability(plannerInput()).get(movedId)?.canMoveDown).toBe(true);
+        expectMoveDown(true);
         expect(registry.get(environments).snoozePresetsByEnvironmentId.get(offlineId)).toBe(
           updated.snoozePresetsByEnvironmentId.get(offlineId),
         );
 
         registry.set(configs, new Map([[onlineId, config]]));
 
-        expect(createThreadMovePlanner(plannerInput())(movedId, "down")).toBeNull();
-        expect(computeThreadMoveAvailability(plannerInput()).get(movedId)?.canMoveDown).toBe(false);
+        expectMoveDown(false);
       } finally {
         registry.dispose();
       }
