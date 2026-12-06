@@ -137,7 +137,7 @@ export function reconcileMountedInspectorPanes(
 export const FILE_INSPECTOR_MIN_VIEWPORT_WIDTH = 820;
 
 export interface InspectorVisibilityState {
-  /** Root detail route key (`base[1]?.key ?? null`); changing it resets inspector visibility. */
+  /** Root detail route key (`base[1]?.key ?? null`) the inspector was opened under; a different one resets visibility. */
   readonly rootDetailKey: string | null;
   /** Whether the user (or an active pushed route's auto-reveal) wants the 3rd inspector column shown. */
   readonly showsColumn: boolean;
@@ -167,6 +167,15 @@ export function reconcileInspectorVisibility(
   },
 ): InspectorVisibilityState {
   if (current.rootDetailKey !== input.rootDetailKey) {
+    // Nothing to reset. A navigator opened on a nested screen gets a new key for that route on
+    // every render until it commits, so following the key here would re-render without end.
+    if (
+      !current.showsColumn &&
+      current.sheetRouteKey === null &&
+      current.autoRevealedRouteKey === null
+    ) {
+      return current;
+    }
     return {
       rootDetailKey: input.rootDetailKey,
       showsColumn: false,
@@ -242,13 +251,14 @@ export function closeInspectorVisibility(
 /** Auto-reveals the inspector column for `routeKey` without clobbering an already-open user inspector. */
 export function autoRevealInspectorVisibility(
   current: InspectorVisibilityState,
-  routeKey: string,
+  input: { readonly rootDetailKey: string | null; readonly routeKey: string },
 ): InspectorVisibilityState {
   if (current.showsColumn) return current;
   return {
-    ...current,
+    rootDetailKey: input.rootDetailKey,
     showsColumn: true,
-    autoRevealedRouteKey: routeKey,
+    sheetRouteKey: current.sheetRouteKey,
+    autoRevealedRouteKey: input.routeKey,
   };
 }
 
