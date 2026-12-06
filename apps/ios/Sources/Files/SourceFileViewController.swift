@@ -907,7 +907,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
                 localFailure = false
             } catch {
                 guard !Task.isCancelled else { return }
-                if !localFailure { localCopyFailed(fallback: window?.rootViewController) }
+                if !localFailure { localCopyFailed(error, fallback: window?.rootViewController) }
             }
             writing = nil
         }
@@ -1135,7 +1135,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         } catch {
             saving = false
             updateControls()
-            localCopyFailed(fallback: editorWindow?.rootViewController)
+            localCopyFailed(error, fallback: editorWindow?.rootViewController)
             return false
         }
     }
@@ -1233,7 +1233,9 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         })
     }
 
-    private func localCopyFailed(fallback: UIViewController?) {
+    private func localCopyFailed(_ error: Error, fallback: UIViewController?) {
+        // FileEdits rejects late writes after machine removal. Never offer that file on the signed-out screen.
+        if case WorkspaceError.unavailable = error, viewIfLoaded?.window == nil { return }
         localFailure = true
         if hasSavedCopies {
             showNotice(String(localized: "The server has your draft. Couldn’t update the local copy."), action: reviewCopies)
