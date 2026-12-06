@@ -13,7 +13,11 @@ import {
 } from "@t3tools/contracts";
 import { getProviderOptionCurrentValue } from "@t3tools/shared/model";
 import { themeColorWithAlpha } from "@t3tools/shared/mobileTheme";
-import { resolveModelPreferences } from "@t3tools/shared/serverSettings";
+import {
+  modelFavoriteChanges,
+  resolveModelFavoriteSlug,
+  resolveModelPreferences,
+} from "@t3tools/shared/serverSettings";
 import { T3UIKit } from "app-t3uikit";
 import { Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
@@ -632,8 +636,12 @@ function ModelPickerContent() {
   const runtimeMode = draftTarget ? draftTarget.runtimeMode : threadPicks.runtimeMode;
 
   const favorites = resolveModelPreferences(config?.settings ?? DEFAULT_SERVER_SETTINGS).favorites;
+  const providers = config?.providers ?? [];
+  // A favorite saved under an alias sits on its catalog row.
   const favoriteKeys = new Set(
-    favorites.map((favorite) => `${favorite.provider}:${favorite.model}`),
+    favorites.map(
+      (favorite) => `${favorite.provider}:${resolveModelFavoriteSlug(providers, favorite)}`,
+    ),
   );
   const groups = groupByProvider(options);
   const validRailChoice =
@@ -718,13 +726,12 @@ function ModelPickerContent() {
           environmentId: target.environmentId,
           input: {
             patch: {
-              setModelFavorites: [
-                {
-                  provider: option.selection.instanceId,
-                  model: option.selection.model,
-                  favorite: !favoriteKeys.has(option.key),
-                },
-              ],
+              setModelFavorites: modelFavoriteChanges(
+                providers,
+                favorites,
+                { provider: option.selection.instanceId, model: option.selection.model },
+                !favoriteKeys.has(option.key),
+              ),
               // A first write claims the list, as apps/mobile's migration does.
               ...(settings.favorites === null ? { migrateModelPreferences: { favorites } } : {}),
             },
