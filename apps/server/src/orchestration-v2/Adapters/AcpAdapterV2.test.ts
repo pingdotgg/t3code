@@ -10457,9 +10457,12 @@ describe("AcpAdapterV2", () => {
                       checkOptions?: Parameters<typeof realCheck>[1],
                     ) => {
                       turn2CheckCalls += 1;
-                      return turn2CheckCalls >= 2
-                        ? Effect.succeed("inconclusive" as const)
-                        : realCheck(result, checkOptions);
+                      if (turn2CheckCalls >= 2) {
+                        return Effect.succeed("inconclusive" as const);
+                      }
+                      const { boundTurnStartToOwnUserInput: _ignored, ...firstCheckOptions } =
+                        checkOptions ?? {};
+                      return realCheck(result, firstCheckOptions);
                     },
                     {
                       baseCheck: realCheck,
@@ -10861,7 +10864,10 @@ describe("AcpAdapterV2", () => {
                   }
                   if (isUnavailableRefreshRealSqliteMode && promptCalls === 2) {
                     // Turn 2 prompt 1 answers in SQLite, then pauses so a user steer can follow.
-                    appendRealSteps([[15, Buffer.from("Turn 2 initial planner reply")]]);
+                    appendRealSteps([
+                      [14, Buffer.from("Turn 2 prompt")],
+                      [15, Buffer.from("Turn 2 initial planner reply")],
+                    ]);
                     yield* sessionUpdateHandler!({
                       sessionId: "mock-session-1",
                       update: {
@@ -10875,6 +10881,7 @@ describe("AcpAdapterV2", () => {
                   if (isUnavailableRefreshRealSqliteMode && promptCalls === 3) {
                     // Steered prompt hits a 404 after Turn 2 already reached the model; must be retryable.
                     appendRealSteps([
+                      [14, Buffer.from("Follow up")],
                       [
                         17,
                         Buffer.concat([
@@ -10889,7 +10896,10 @@ describe("AcpAdapterV2", () => {
                   }
                   if (isUnavailableRefreshRealSqliteMode && promptCalls === 4) {
                     // Automatic retry confirms Turn 2 preserved its original promptBaselines identity.
-                    appendRealSteps([[15, Buffer.from("Recovered steer answer")]]);
+                    appendRealSteps([
+                      [14, Buffer.from("continue")],
+                      [15, Buffer.from("Recovered steer answer")],
+                    ]);
                     yield* sessionUpdateHandler!({
                       sessionId: "mock-session-1",
                       update: {

@@ -230,6 +230,9 @@ export function makeAntigravityAcpAdapterFlavor(
             );
             if (!ready) {
               // Stop came before the prompt reached agy, so its cancel had nothing to target.
+              if (promptOptions?.abortedBeforeSend) {
+                yield* Deferred.succeed(promptOptions.abortedBeforeSend, undefined);
+              }
               if (promptOptions?.dispatched) {
                 yield* Deferred.succeed(promptOptions.dispatched, undefined);
               }

@@ -845,7 +845,9 @@ describe("watchAntigravityPromptOutcome", () => {
         const statement = originalPrepare.call(this, sql);
         if (
           !injectedBetweenReads &&
-          sql.includes("SELECT min(idx) AS idx FROM steps WHERE idx > ? AND step_type = ?")
+          sql.includes(
+            "SELECT idx FROM steps WHERE idx > ? AND step_type = ? ORDER BY idx ASC LIMIT 1 OFFSET ?",
+          )
         ) {
           const originalGet = statement.get;
           const wrappedGet: typeof statement.get = (...args: ReadonlyArray<unknown>) => {
@@ -1488,6 +1490,168 @@ describe("watchAntigravityPromptOutcome", () => {
       );
       assert.equal(failureOf(postInputRefusal)?.failure.code, "QUOTA_EXHAUSTED");
       assert.isUndefined(failureOf(postInputRefusal)?.failure.resetAt);
+
+      // Structured USER_INPUT matching: wrapped ACP first prompts, 40-byte ASCII protobuf fields,
+      // small text fields inside >1 MiB protobuf payloads, and distinct >1 MiB prompts sharing edges.
+      const encodeProtoLengthDelimited = (fieldNumber: number, payload: Uint8Array): Buffer => {
+        const headerBytes: Array<number> = [];
+        const writeVarint = (value: number) => {
+          let remaining = value;
+          while (remaining >= 0x80) {
+            headerBytes.push((remaining & 0x7f) | 0x80);
+            remaining = Math.floor(remaining / 128);
+          }
+          headerBytes.push(remaining);
+        };
+        writeVarint(fieldNumber * 8 + 2);
+        writeVarint(payload.byteLength);
+        return Buffer.concat([Buffer.from(headerBytes), payload]);
+      };
+      const wrappedFirstPrompt =
+        "<t3_code_instructions>\nDefault mode.\n</t3_code_instructions>\n\n<user_request>\nShip the fix\n</user_request>";
+      writeResumedEdgeSteps([
+        [USER_INPUT, 3, encodeProtoLengthDelimited(1, Buffer.from(wrappedFirstPrompt))],
+      ]);
+      const wrappedCheck = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+        undefined,
+        {
+          unanchoredPriorPromptCount: 1,
+          unanchoredPriorPromptTexts: ["Ship the fix"],
+        },
+      );
+      assert.equal(wrappedCheck.remainingUnanchoredPriorPromptCount, 0);
+
+      const ascii40Prompt = "0123456789abcdefghijklmnopqrstuvwxyzABCD";
+      assert.equal(ascii40Prompt.length, 40);
+      writeResumedEdgeSteps([
+        [USER_INPUT, 3, encodeProtoLengthDelimited(1, Buffer.from(ascii40Prompt))],
+      ]);
+      const ascii40Check = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+        undefined,
+        {
+          unanchoredPriorPromptCount: 1,
+          unanchoredPriorPromptTexts: [ascii40Prompt],
+        },
+      );
+      assert.equal(ascii40Check.remainingUnanchoredPriorPromptCount, 0);
+
+      const binaryAttachment = Buffer.alloc(1_200_000, 0xff);
+      writeResumedEdgeSteps([
+        [
+          USER_INPUT,
+          3,
+          Buffer.concat([
+            encodeProtoLengthDelimited(1, Buffer.from("continue")),
+            encodeProtoLengthDelimited(2, binaryAttachment),
+          ]),
+        ],
+      ]);
+      const hugeProtoSmallFieldCheck = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+        undefined,
+        {
+          unanchoredPriorPromptCount: 1,
+          unanchoredPriorPromptTexts: ["continue"],
+        },
+      );
+      assert.equal(hugeProtoSmallFieldCheck.remainingUnanchoredPriorPromptCount, 0);
+
+      const sharedEdgeHead = "H".repeat(4_096);
+      const sharedEdgeTail = "T".repeat(4_096);
+      const hugeDifferentA = `${sharedEdgeHead}${"A".repeat(1_200_000)}${sharedEdgeTail}`;
+      const hugeDifferentB = `${sharedEdgeHead}${"B".repeat(1_200_000)}${sharedEdgeTail}`;
+      writeResumedEdgeSteps([[USER_INPUT, 3, Buffer.from(hugeDifferentA)]]);
+      const hugeEdgeMismatchCheck = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+        undefined,
+        {
+          unanchoredPriorPromptCount: 1,
+          unanchoredPriorPromptTexts: [hugeDifferentB],
+        },
+      );
+      assert.equal(hugeEdgeMismatchCheck.remainingUnanchoredPriorPromptCount, 1);
+
+      // stopBeforeUserInputAfter honors the upper watcher's ownUserInputOffset so a delayed Turn 1
+      // USER_INPUT does not hide a wake 502 that landed before Turn 2's own USER_INPUT.
+      const offsetWakeBase = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+      );
+      const offsetTurn2Base = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+        undefined,
+        {
+          priorPromptCount: 1,
+          promptCountBaseline: offsetWakeBase,
+        },
+      );
+      writeResumedEdgeSteps([
+        [USER_INPUT, 3, Buffer.from("Delayed Turn 1")],
+        [PLANNER_RESPONSE, 3, reply],
+        [ERROR_MESSAGE, 3, BAD_GATEWAY_ERROR],
+        [USER_INPUT, 3, Buffer.from("Turn 2")],
+        [PLANNER_RESPONSE, 3, reply],
+      ]);
+      const boundedWakeOutcome = yield* offsetWakeBase(
+        { stopReason: "end_turn" },
+        {
+          stopBeforeUserInputAfter: () => offsetTurn2Base,
+          requireUserInputUpperBound: true,
+        },
+      );
+      assert.equal(failureOf(boundedWakeOutcome)?.failure.code, "502 Bad Gateway");
+
+      // boundTurnStartToOwnUserInput ignores Turn 1's delayed PLANNER_RESPONSE before Turn 2's
+      // USER_INPUT (so Turn 2's first 404 is not retryable), while preserving retry across a steer
+      // once Turn 2 itself has produced a PLANNER_RESPONSE.
+      const progressTurn1Base = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+      );
+      const progressTurn2Base = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+        undefined,
+        {
+          priorPromptCount: 1,
+          promptCountBaseline: progressTurn1Base,
+        },
+      );
+      writeResumedEdgeSteps([
+        [USER_INPUT, 3, Buffer.from("Turn 1 delayed")],
+        [PLANNER_RESPONSE, 3, reply],
+        [USER_INPUT, 3, Buffer.from("Turn 2 input")],
+        [ERROR_MESSAGE, 3, NOT_FOUND_ERROR],
+      ]);
+      const turn2First404 = yield* progressTurn2Base(
+        { stopReason: "end_turn" },
+        { boundErrorToOwnUserInput: true, boundTurnStartToOwnUserInput: true },
+      );
+      assert.equal(failureOf(turn2First404)?.failure.code, "NOT_FOUND");
+      assert.isUndefined(failureOf(turn2First404)?.resumeWith);
+      writeResumedEdgeSteps([[PLANNER_RESPONSE, 3, reply]]);
+      const progressSteerBase = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+        progressTurn2Base,
+      );
+      writeResumedEdgeSteps([
+        [USER_INPUT, 3, Buffer.from("Turn 2 steer")],
+        [ERROR_MESSAGE, 3, NOT_FOUND_ERROR],
+      ]);
+      const steerMidTurn404 = yield* progressSteerBase(
+        { stopReason: "end_turn" },
+        { boundErrorToOwnUserInput: true, boundTurnStartToOwnUserInput: true },
+      );
+      assert.equal(failureOf(steerMidTurn404)?.failure.code, "NOT_FOUND");
+      assert.equal(failureOf(steerMidTurn404)?.resumeWith, "continue");
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 });

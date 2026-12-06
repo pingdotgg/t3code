@@ -1193,12 +1193,14 @@ export class AcpSessionRuntime extends Context.Service<
     /**
      * options.dispatched settles when cancel can target this prompt. options.released lets the
      * next prompt go out while this one's response is still held; it still resolves this call.
+     * options.abortedBeforeSend settles when cancellation aborted the prompt before reaching the agent.
      */
     readonly prompt: (
       payload: Omit<EffectAcpSchema.PromptRequest, "sessionId">,
       options?: {
         readonly dispatched?: Deferred.Deferred<void>;
         readonly released?: Deferred.Deferred<void>;
+        readonly abortedBeforeSend?: Deferred.Deferred<void>;
       },
     ) => Effect.Effect<EffectAcpSchema.PromptResponse, EffectAcpErrors.AcpError>;
     readonly cancel: Effect.Effect<void, EffectAcpErrors.AcpError>;
