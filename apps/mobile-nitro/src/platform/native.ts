@@ -35,7 +35,7 @@ export function subscribeClipboardWriteStart(listener: () => void): () => void {
   };
 }
 
-function notifyClipboardWriteStart(): void {
+export function notifyClipboardWriteStart(): void {
   for (const listener of clipboardWriteListeners) {
     listener();
   }

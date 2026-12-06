@@ -2990,4 +2990,148 @@ describe("createWorkRowCopyCoordinator", () => {
     expect(commitCopy).toHaveBeenCalledTimes(1);
     expect(clipboard).toContain(fullA.text);
   });
+
+  it("cancels another screen's pending work-row copy via shared clipboard-start notifications without cancelling itself", async () => {
+    const { rowA, rowBAsync, rowBSync, fullA, fullB } = buildCopyRows();
+    const clipboardListeners = new Set<() => void>();
+    const notifyClipboardWriteStart = () => {
+      for (const listener of clipboardListeners) {
+        listener();
+      }
+    };
+    const subscribeClipboardWriteStart = (listener: () => void) => {
+      clipboardListeners.add(listener);
+      return () => {
+        clipboardListeners.delete(listener);
+      };
+    };
+
+    const coordinatorA = createWorkRowCopyCoordinator({ onCopyStart: notifyClipboardWriteStart });
+    const coordinatorB = createWorkRowCopyCoordinator({ onCopyStart: notifyClipboardWriteStart });
+    const unsubA = subscribeClipboardWriteStart(() => coordinatorA.cancel());
+    const unsubB = subscribeClipboardWriteStart(() => coordinatorB.cancel());
+
+    let clipboard: string | null = null;
+    const onCopyA = vi.fn((_rowId: string, value: string) => {
+      notifyClipboardWriteStart();
+      clipboard = value;
+    });
+    const onCopyB = vi.fn((_rowId: string, value: string) => {
+      notifyClipboardWriteStart();
+      clipboard = value;
+    });
+
+    try {
+      // Screen A starts an async fetch, then Screen B starts its own async fetch.
+      const deferredA = createDeferred<OrchestrationV2TurnItem | null>();
+      const deferredB = createDeferred<OrchestrationV2TurnItem | null>();
+      let signalA: AbortSignal | undefined;
+      let signalB: AbortSignal | undefined;
+
+      const copyA = coordinatorA.copy({
+        row: rowA,
+        fetchedItem: null,
+        isRead: false,
+        onCopy: onCopyA,
+        fetchTurnItem: async (_request, signal) => {
+          signalA = signal;
+          return deferredA.promise;
+        },
+      });
+      expect(signalA?.aborted).toBe(false);
+
+      const copyB = coordinatorB.copy({
+        row: rowBAsync,
+        fetchedItem: null,
+        isRead: false,
+        onCopy: onCopyB,
+        fetchTurnItem: async (_request, signal) => {
+          signalB = signal;
+          return deferredB.promise;
+        },
+      });
+      expect(signalA?.aborted).toBe(true);
+      expect(signalB?.aborted).toBe(false);
+
+      // Even if Screen A's older fetch resolves first, it must not write or cancel Screen B.
+      deferredA.resolve(fullA);
+      await copyA;
+      expect(onCopyA).not.toHaveBeenCalled();
+      expect(clipboard).toBeNull();
+      expect(signalB?.aborted).toBe(false);
+
+      deferredB.resolve(fullB);
+      await copyB;
+      expect(onCopyB).toHaveBeenCalledTimes(1);
+      expect(clipboard).toContain(fullB.text);
+
+      // Screen A's fetch already resolved before Screen B starts, ahead of A's continuation.
+      const deferredA2 = createDeferred<OrchestrationV2TurnItem | null>();
+      const deferredB2 = createDeferred<OrchestrationV2TurnItem | null>();
+      let signalB2: AbortSignal | undefined;
+
+      const copyA2 = coordinatorA.copy({
+        row: rowA,
+        fetchedItem: null,
+        isRead: false,
+        onCopy: onCopyA,
+        fetchTurnItem: () => deferredA2.promise,
+      });
+      deferredA2.resolve(fullA);
+      await Promise.resolve();
+
+      const copyB2 = coordinatorB.copy({
+        row: rowBAsync,
+        fetchedItem: null,
+        isRead: false,
+        onCopy: onCopyB,
+        fetchTurnItem: async (_request, signal) => {
+          signalB2 = signal;
+          return deferredB2.promise;
+        },
+      });
+
+      await copyA2;
+      expect(onCopyA).not.toHaveBeenCalled();
+      expect(signalB2?.aborted).toBe(false);
+
+      deferredB2.resolve(fullB);
+      await copyB2;
+      expect(onCopyB).toHaveBeenCalledTimes(2);
+      expect(clipboard).toContain(fullB.text);
+
+      // A synchronous copy on Screen B cancels Screen A's pending fetch before A resolves late.
+      const deferredA3 = createDeferred<OrchestrationV2TurnItem | null>();
+      let signalA3: AbortSignal | undefined;
+      const copyA3 = coordinatorA.copy({
+        row: rowA,
+        fetchedItem: null,
+        isRead: false,
+        onCopy: onCopyA,
+        fetchTurnItem: async (_request, signal) => {
+          signalA3 = signal;
+          return deferredA3.promise;
+        },
+      });
+      const copyB3 = coordinatorB.copy({
+        row: rowBSync,
+        fetchedItem: null,
+        isRead: false,
+        onCopy: onCopyB,
+        fetchTurnItem: vi.fn(async () => null),
+      });
+      expect(signalA3?.aborted).toBe(true);
+      expect(clipboard).toBe(rowBSync.getCopyText());
+      await copyB3;
+
+      deferredA3.resolve(fullA);
+      await copyA3;
+      expect(onCopyA).not.toHaveBeenCalled();
+      expect(onCopyB).toHaveBeenCalledTimes(3);
+      expect(clipboard).toBe(rowBSync.getCopyText());
+    } finally {
+      unsubA();
+      unsubB();
+    }
+  });
 });

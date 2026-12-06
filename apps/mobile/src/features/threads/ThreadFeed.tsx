@@ -196,7 +196,10 @@ import { NativeScrollViewMarker } from "../../native/NativeScrollViewMarker";
 import Animated, { FadeIn, FadeInDown, type SharedValue } from "react-native-reanimated";
 import { useUniwindTheme } from "../../lib/useUniwindTheme";
 import { scopedThreadKey } from "../../lib/scopedEntities";
-import { subscribeClipboardWriteStart } from "../../lib/clipboardWriteObserver";
+import {
+  notifyClipboardWriteStart,
+  subscribeClipboardWriteStart,
+} from "../../lib/clipboardWriteObserver";
 import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
 import { downloadAndShareAttachment } from "../../lib/attachmentDownload";
 import type { AttachPreviewFile } from "../../lib/mediaActionsSource";
@@ -3317,7 +3320,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     markdownLinkRequest.current?.abort();
   };
   const cancelPendingWorkRowCopy = () => {
-    workRowCopyRef.current?.cancel();
+    notifyClipboardWriteStart();
   };
   useFocusEffect(
     useCallback(
@@ -4520,7 +4523,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   const onCopyWorkRow = (request: WorkRowCopyRequest) => {
     let coordinator = workRowCopyRef.current;
     if (coordinator === null) {
-      coordinator = createWorkRowCopyCoordinator();
+      coordinator = createWorkRowCopyCoordinator({ onCopyStart: notifyClipboardWriteStart });
       workRowCopyRef.current = coordinator;
     }
     void coordinator.copy({

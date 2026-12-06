@@ -1021,7 +1021,13 @@ export interface WorkRowCopyCoordinator {
   cancel(): void;
 }
 
-export function createWorkRowCopyCoordinator(): WorkRowCopyCoordinator {
+export interface WorkRowCopyCoordinatorOptions {
+  readonly onCopyStart?: () => void;
+}
+
+export function createWorkRowCopyCoordinator(
+  options?: WorkRowCopyCoordinatorOptions,
+): WorkRowCopyCoordinator {
   let generation = 0;
   let activeController: AbortController | null = null;
 
@@ -1032,6 +1038,7 @@ export function createWorkRowCopyCoordinator(): WorkRowCopyCoordinator {
   };
 
   const copy: WorkRowCopyCoordinator["copy"] = (input) => {
+    options?.onCopyStart?.();
     generation += 1;
     const requestGeneration = generation;
     activeController?.abort();

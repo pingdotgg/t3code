@@ -93,7 +93,7 @@ import {
   visitThread,
 } from "../../state/threads.ts";
 import { vcsEnvironment } from "../../state/vcs.ts";
-import { subscribeClipboardWriteStart } from "../../platform/native.ts";
+import { notifyClipboardWriteStart, subscribeClipboardWriteStart } from "../../platform/native.ts";
 import { KeyboardInset } from "../../ui/KeyboardInset.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { useSafeArea } from "../../ui/safeArea.ts";
@@ -1239,7 +1239,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       copyWorkRow: (request, onCopied) => {
         let coordinator = workRowCopyRef.current;
         if (coordinator === null) {
-          coordinator = createWorkRowCopyCoordinator();
+          coordinator = createWorkRowCopyCoordinator({ onCopyStart: notifyClipboardWriteStart });
           workRowCopyRef.current = coordinator;
         }
         void coordinator.copy({
