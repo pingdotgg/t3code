@@ -202,7 +202,10 @@ import {
   type OlderSettledThreadsQuery,
   type ShellSnapshotOptions,
 } from "./ProjectionStore.ts";
-import { BotPlatformHooks } from "@t3tools/bot-core/server/BotPlatformShared";
+import {
+  BotPlatformHooks,
+  workerMilestoneStateFromRunStatus,
+} from "@t3tools/bot-core/server/BotPlatformShared";
 import { ProviderAdapterRegistryV2 } from "./ProviderAdapterRegistry.ts";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
@@ -17179,6 +17182,22 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               .pipe(Effect.ignore);
           }),
         ),
+        Effect.forkScoped,
+      );
+    yield* eventSink
+      .stream({ afterSequence: terminalEventsAfterSequence, eventType: "run.updated" })
+      .pipe(
+        Stream.runForEach((stored) => {
+          const state =
+            stored.event.type === "run.updated"
+              ? workerMilestoneStateFromRunStatus(stored.event.payload.status)
+              : null;
+          return state === null
+            ? Effect.void
+            : botPlatformHooks
+                .recordWorkerThreadMilestone({ threadId: stored.event.threadId, state })
+                .pipe(Effect.ignoreCause({ log: true }));
+        }),
         Effect.forkScoped,
       );
   }

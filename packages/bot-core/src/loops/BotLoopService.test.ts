@@ -649,6 +649,81 @@ describe("BotLoopService", () => {
     }).pipe(Effect.provide(testLayer())),
   );
 
+  it.effect("runs triggers on demand with wrong-bot, single-flight, and budget guards", () =>
+    Effect.gen(function* () {
+      const loops = yield* BotLoopService;
+      const trigger = yield* loops.createTrigger({
+        botId: botA,
+        name: "standup",
+        kind: "interval",
+        prompt: "run standup",
+        everyMinutes: 30,
+      });
+
+      // A trigger owned by another bot is rejected the same as a missing one.
+      const wrongBot = yield* Effect.flip(
+        loops.runNow({ botId: botB, triggerId: trigger.id, nowIso: monday, maxRunsPerDay: 10 }),
+      );
+      assert.strictEqual(wrongBot._tag, "BotLoopNotFoundError");
+
+      const started = yield* loops.runNow({
+        botId: botA,
+        triggerId: trigger.id,
+        nowIso: monday,
+        maxRunsPerDay: 10,
+      });
+      assert.strictEqual(started.status, "started");
+      assert.strictEqual(started.run.status, "started");
+      assert.strictEqual(started.run.triggerId, trigger.id);
+      assert.strictEqual(started.trigger?.lastTriggeredAt, monday);
+      const storedTrigger = (yield* loops.listTriggers({ botId: botA })).triggers[0];
+      assert.strictEqual(storedTrigger?.lastTriggeredAt, monday);
+
+      // The in-flight started run blocks a second manual run under the single-flight lease.
+      const blocked = yield* loops.runNow({
+        botId: botA,
+        triggerId: trigger.id,
+        nowIso: "2026-01-05T09:05:00.000Z",
+        maxRunsPerDay: 10,
+      });
+      assert.strictEqual(blocked.status, "skipped_cooldown");
+      assert.strictEqual(blocked.run.status, "skipped_cooldown");
+
+      // Once the run finishes, manual runs resume, but the daily budget still applies.
+      yield* loops.finishLoopRun({
+        runId: started.run.id,
+        status: "completed",
+        summary: "done",
+        notifiedUser: false,
+        finishedAt: "2026-01-05T09:06:00.000Z",
+      });
+      const overBudget = yield* loops.runNow({
+        botId: botA,
+        triggerId: trigger.id,
+        nowIso: "2026-01-05T09:10:00.000Z",
+        maxRunsPerDay: 1,
+      });
+      assert.strictEqual(overBudget.status, "skipped_budget");
+      assert.strictEqual(overBudget.run.status, "skipped_budget");
+
+      // Manual runs without a trigger still record a run row.
+      const freeform = yield* loops.runNow({ botId: botB, nowIso: monday, maxRunsPerDay: 10 });
+      assert.strictEqual(freeform.status, "started");
+      assert.isNull(freeform.trigger);
+      assert.isNull(freeform.run.triggerId);
+
+      const missing = yield* Effect.flip(
+        loops.runNow({
+          botId: botA,
+          triggerId: trigger.id.replace(/.$/, "z") as typeof trigger.id,
+          nowIso: monday,
+          maxRunsPerDay: 10,
+        }),
+      );
+      assert.strictEqual(missing._tag, "BotLoopNotFoundError");
+    }).pipe(Effect.provide(testLayer())),
+  );
+
   it.effect("skips webhook fires while a loop run is in flight", () =>
     Effect.gen(function* () {
       const loops = yield* BotLoopService;

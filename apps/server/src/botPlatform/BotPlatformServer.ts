@@ -1,12 +1,10 @@
 // @effect-diagnostics effectFnOpportunity:off catchToIgnore:off anyUnknownInErrorContext:off -- thin RPC boundary delegates ownership of domain errors and keeps wrappers deliberately uniform.
 import {
-  BotLoopRunId,
   BotPlatformError,
   CommandId,
   isProviderAvailable,
   ProjectId,
   ProviderInstanceId,
-  type BotLoopRun,
   type BotPlatformPushEvent,
   type BotPlatformRpcSchemas,
   type BotTrigger,
@@ -33,7 +31,6 @@ import * as Layer from "effect/Layer";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as SecureRandom from "effect/crypto/SecureRandom";
-import * as SqlClient from "effect/sql/SqlClient";
 import type * as Stream from "effect/Stream";
 
 import * as ProjectService from "../project/ProjectService.ts";
@@ -368,7 +365,6 @@ export const layer = Layer.effect(
     const memory = yield* BotMemoryServiceModule.BotMemoryService;
     const reviewer = yield* BotMemoryReviewerModule.BotMemoryReviewer;
     const connections = yield* BotMcpConnectionsServiceModule.BotMcpConnectionsService;
-    const sql = yield* SqlClient.SqlClient;
     const events = yield* BotPlatformEventBus;
     const projectsOption = yield* Effect.serviceOption(ProjectService.ProjectService);
     const providerRegistryOption = yield* Effect.serviceOption(
@@ -397,6 +393,18 @@ export const layer = Layer.effect(
       if (expired > 0) yield* publish(events, "signInCardChanged");
       const expiredDecisions = yield* decisions.expireStaleDecisions(at);
       if (expiredDecisions > 0) yield* publish(events, "decisionsChanged");
+      const botList = yield* registry.listBots();
+      const maxRunsPerDayByBot = new Map<string, number>();
+      for (const bot of botList.bots) {
+        const policy = yield* decisions.getAutonomyPolicy({ botId: bot.id });
+        maxRunsPerDayByBot.set(bot.id, policy.maxRunsPerDay);
+      }
+      const claimed = yield* loops.claimDueTriggers({
+        nowIso: at,
+        maxRunsPerDayByBot: (botId) =>
+          maxRunsPerDayByBot.get(botId) ?? BotDecisionServiceModule.DEFAULT_MAX_RUNS_PER_DAY,
+      });
+      if (claimed.length > 0) yield* publish(events, "loopsChanged");
       yield* reviewer.evaluateDueBots(at);
     }).pipe(Effect.catchCause(() => Effect.void));
     yield* Effect.repeat(tick, Schedule.spaced("30 seconds")).pipe(Effect.forkScoped);
@@ -811,38 +819,15 @@ export const layer = Layer.effect(
       triggersRunNow: (input) =>
         mapRpcError(
           Effect.gen(function* () {
-            if (input.triggerId !== undefined) {
-              const owned = yield* loops.listTriggers({ botId: input.botId });
-              if (!owned.triggers.some((trigger) => trigger.id === input.triggerId)) {
-                return yield* new BotPlatformError({
-                  detail: "The trigger does not exist for this bot.",
-                });
-              }
-            }
-            // The loop domain has no manual-run API, so the run row is recorded here directly.
-            const at = DateTime.formatIso(yield* DateTime.now);
-            const run: BotLoopRun = {
-              id: BotLoopRunId.make(yield* random.uuidV4()),
+            const policy = yield* decisions.getAutonomyPolicy({ botId: input.botId });
+            const result = yield* loops.runNow({
               botId: input.botId,
-              triggerId: input.triggerId ?? null,
-              workerThreadId: null,
-              status: "started",
-              summary: null,
-              notifiedUser: false,
-              startedAt: at as BotLoopRun["startedAt"],
-              finishedAt: null,
-            };
-            yield* sql`
-              INSERT INTO bot_loop_runs (
-                id, bot_id, trigger_id, worker_thread_id, status, summary, notified_user,
-                started_at, finished_at
-              ) VALUES (
-                ${run.id}, ${run.botId}, ${run.triggerId}, ${run.workerThreadId}, ${run.status},
-                ${run.summary}, ${0}, ${run.startedAt}, ${run.finishedAt}
-              )
-            `;
+              ...(input.triggerId === undefined ? {} : { triggerId: input.triggerId }),
+              nowIso: DateTime.formatIso(yield* DateTime.now),
+              maxRunsPerDay: policy.maxRunsPerDay,
+            });
             yield* loopsChanged;
-            return { run };
+            return { run: result.run };
           }),
         ),
       workersList: (input) =>

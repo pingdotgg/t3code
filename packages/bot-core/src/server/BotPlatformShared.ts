@@ -4,6 +4,7 @@ import {
   type BotPlatformPushEvent,
   type BotProfile,
   type BotSession,
+  type BotTrackedWorkerState,
   type ThreadId,
   type TurnId,
 } from "@t3tools/contracts";
@@ -211,7 +212,19 @@ export type BotPlatformHooksError =
   | BotMemoryServiceModule.BotMemoryServiceError
   | BotMemoryReviewerModule.BotMemoryReviewerError
   | BotMcpConnectionsServiceModule.BotMcpConnectionsError
+  | BotLoopServiceModule.BotLoopError
   | BotPlatformMasterSecretError;
+
+/**
+ * Maps an orchestration run status to the tracked-worker milestone a bot cares about: a run
+ * parked on a pending runtime request is `waiting_approval`; terminal statuses pass through.
+ */
+export const workerMilestoneStateFromRunStatus = (status: string): BotTrackedWorkerState | null =>
+  status === "waiting"
+    ? "waiting_approval"
+    : status === "completed" || status === "failed" || status === "cancelled"
+      ? status
+      : null;
 
 export class BotPlatformHooks extends Context.Service<
   BotPlatformHooks,
@@ -241,6 +254,12 @@ export class BotPlatformHooks extends Context.Service<
       readonly occurredAt?: string;
       readonly hidden?: boolean;
     }) => Effect.Effect<void, BotPlatformHooksError>;
+    readonly recordWorkerThreadMilestone: (input: {
+      readonly threadId: ThreadId;
+      readonly state: BotTrackedWorkerState;
+      readonly summary?: string | undefined;
+      readonly occurredAt?: string | undefined;
+    }) => Effect.Effect<void, BotPlatformHooksError>;
   }
 >()("@t3tools/bot-core/server/BotPlatformShared/BotPlatformHooks") {}
 
@@ -252,6 +271,7 @@ export const layerHooks = Layer.effect(
     const memory = yield* BotMemoryServiceModule.BotMemoryService;
     const reviewer = yield* BotMemoryReviewerModule.BotMemoryReviewer;
     const connections = yield* BotMcpConnectionsServiceModule.BotMcpConnectionsService;
+    const loops = yield* BotLoopServiceModule.BotLoopService;
     const eventsOption = yield* Effect.serviceOption(BotPlatformEventBus);
     const workspaceContextOption = yield* Effect.serviceOption(BotWorkspaceContextRegistry);
     const config = yield* BotPlatformConfig;
@@ -395,6 +415,31 @@ export const layerHooks = Layer.effect(
         },
       ),
       recordCompletedTurn,
+      recordWorkerThreadMilestone: Effect.fn("BotPlatformHooks.recordWorkerThreadMilestone")(
+        function* (input) {
+          // Worker threads are ordinary non-bot threads; a bot's own session thread never
+          // produces worker milestones.
+          const session = yield* sessions.getSessionByThreadId(input.threadId);
+          if (Option.isSome(session)) return;
+          const delivered = yield* loops.recordWorkerMilestone({
+            workerThreadId: input.threadId,
+            state: input.state,
+            ...(input.summary === undefined ? {} : { summary: input.summary }),
+            nowIso: input.occurredAt ?? DateTime.formatIso(yield* DateTime.now),
+          });
+          if (delivered.length === 0) return;
+          if (input.state === "waiting_approval" || input.state === "failed") {
+            for (const worker of delivered) {
+              yield* registry.setUnread({ botId: worker.botId, unread: true });
+            }
+          }
+          if (Option.isNone(eventsOption)) return;
+          yield* eventsOption.value.publish({ type: "loopsChanged" });
+          if (input.state === "waiting_approval" || input.state === "failed") {
+            yield* eventsOption.value.publish({ type: "botsChanged" });
+          }
+        },
+      ),
     });
   }),
 );
@@ -422,6 +467,42 @@ const memoryScope = (value: string | undefined) =>
     : value === "shared" || value === "bot" || value === "project"
       ? Effect.succeed(value)
       : failInvalidInput("scope must be shared, bot, or project");
+
+const READ_ONLY_SERVICE_TOOL =
+  /^(get|list|read|search|fetch|query|describe|inspect|find|check)[_-]/i;
+const HIGH_RISK_SERVICE_TOOL =
+  /(delete|remove|drop|refund|charge|pay|transfer|send|publish|merge|deploy|revoke)/i;
+
+/**
+ * Server-side autonomy gate for external `bot_service_call` tools. Read-only lookup tools are
+ * auto-allowed so bots can observe metrics and data freely unless the action class lands inside
+ * a protected domain; everything else is a mutating side effect evaluated against the bot's
+ * autonomy policy.
+ */
+export const makeAuthorizeServiceCall = (
+  decisions: BotDecisionServiceModule.BotDecisionService["Service"],
+): NonNullable<BotSystemMcpRuntime["authorizeServiceCall"]> =>
+  Effect.fn("BotPlatform.authorizeServiceCall")(function* ({ botId, serviceKey, toolName }) {
+    const actionClass = `mcp:${serviceKey}:${toolName}`.toLowerCase();
+    const readOnly = READ_ONLY_SERVICE_TOOL.test(toolName);
+    if (readOnly && !BotDecisionServiceModule.matchesProtectedDomain(actionClass, [])) {
+      return { allowed: true as const };
+    }
+    const policy = yield* decisions.getAutonomyPolicy({ botId });
+    const risk = readOnly
+      ? ("low" as const)
+      : HIGH_RISK_SERVICE_TOOL.test(toolName)
+        ? ("high" as const)
+        : ("medium" as const);
+    const evaluation = BotDecisionServiceModule.evaluateAutonomyDecision({
+      policy,
+      actionClass,
+      risk,
+    });
+    return evaluation.autoExecute
+      ? { allowed: true as const }
+      : { allowed: false as const, reason: evaluation.reason };
+  });
 
 export const makeBotSystemMcpRuntime = (input: {
   readonly memory: BotMemoryServiceModule.BotMemoryService["Service"];
@@ -520,6 +601,7 @@ export const makeBotSystemMcpRuntime = (input: {
   ...(input.decisions === undefined
     ? {}
     : {
+        authorizeServiceCall: makeAuthorizeServiceCall(input.decisions),
         decisionPropose: Effect.fn("decisionPropose")(function* ({
           botId,
           actionClass,

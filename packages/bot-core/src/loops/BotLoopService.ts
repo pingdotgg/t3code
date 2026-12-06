@@ -89,6 +89,19 @@ export interface BotLoopWebhookResult {
   readonly run: BotLoopRun | null;
 }
 
+export interface BotLoopRunNowInput {
+  readonly botId: BotId;
+  readonly triggerId?: BotTriggerId | undefined;
+  readonly nowIso: string;
+  readonly maxRunsPerDay: number;
+}
+
+export interface BotLoopRunNowResult {
+  readonly status: "started" | "skipped_cooldown" | "skipped_budget";
+  readonly trigger: BotTrigger | null;
+  readonly run: BotLoopRun;
+}
+
 export interface BotLoopFinishRunInput {
   readonly runId: BotLoopRunId;
   readonly status: BotLoopRunStatus;
@@ -136,6 +149,9 @@ export class BotLoopService extends Context.Service<
     readonly triggerWebhook: (
       input: BotLoopTriggerWebhookInput,
     ) => Effect.Effect<BotLoopWebhookResult, BotLoopError>;
+    readonly runNow: (
+      input: BotLoopRunNowInput,
+    ) => Effect.Effect<BotLoopRunNowResult, BotLoopError>;
     readonly finishLoopRun: (
       input: BotLoopFinishRunInput,
     ) => Effect.Effect<BotLoopRun, BotLoopError>;
@@ -807,6 +823,74 @@ const make = Effect.gen(function* () {
     (effect, input) => effect.pipe(mapStorageErrors("triggerWebhook", input.webhookKey)),
   );
 
+  const runNow: BotLoopService["Service"]["runNow"] = Effect.fn("BotLoopService.runNow")(
+    function* (input: BotLoopRunNowInput) {
+      const now = input.nowIso;
+      let triggerRow: BotTriggerRow | null = null;
+      if (input.triggerId !== undefined) {
+        const row = yield* requireTriggerRow(input.triggerId);
+        if (row.bot_id !== input.botId) {
+          return yield* new BotLoopNotFoundError({
+            entityKind: "trigger",
+            entityId: input.triggerId,
+          });
+        }
+        triggerRow = row;
+      }
+      const triggerId = triggerRow === null ? null : (triggerRow.id as BotTriggerId);
+      const decodeTrigger = () =>
+        triggerRow === null ? Effect.succeed(null) : decodeTriggerRow(triggerRow);
+      const dayAgoIso = DateTime.formatIso(DateTime.add(DateTime.makeUnsafe(now), { days: -1 }));
+      const recentRuns = yield* countRecentRuns(input.botId, dayAgoIso);
+      if (recentRuns >= input.maxRunsPerDay) {
+        const run = yield* insertLoopRun({
+          botId: input.botId,
+          triggerId,
+          workerThreadId: null,
+          status: "skipped_budget",
+          summary: null,
+          notifiedUser: false,
+          startedAt: now,
+          finishedAt: now,
+        });
+        return { status: "skipped_budget" as const, trigger: yield* decodeTrigger(), run };
+      }
+      if (yield* hasInFlightRun(input.botId, now)) {
+        const run = yield* insertLoopRun({
+          botId: input.botId,
+          triggerId,
+          workerThreadId: null,
+          status: "skipped_cooldown",
+          summary: null,
+          notifiedUser: false,
+          startedAt: now,
+          finishedAt: now,
+        });
+        return { status: "skipped_cooldown" as const, trigger: yield* decodeTrigger(), run };
+      }
+      if (triggerRow !== null) {
+        yield* sql`
+          UPDATE bot_triggers
+          SET last_triggered_at = ${now}, updated_at = ${now}
+          WHERE id = ${triggerRow.id}
+        `;
+        triggerRow = { ...triggerRow, last_triggered_at: now, updated_at: now };
+      }
+      const run = yield* insertLoopRun({
+        botId: input.botId,
+        triggerId,
+        workerThreadId: null,
+        status: "started",
+        summary: null,
+        notifiedUser: false,
+        startedAt: now,
+        finishedAt: null,
+      });
+      return { status: "started" as const, trigger: yield* decodeTrigger(), run };
+    },
+    (effect, input) => effect.pipe(mapStorageErrors("runNow", input.botId)),
+  );
+
   const finishLoopRun: BotLoopService["Service"]["finishLoopRun"] = Effect.fn(
     "BotLoopService.finishLoopRun",
   )(
@@ -1000,6 +1084,7 @@ const make = Effect.gen(function* () {
     listTriggers,
     claimDueTriggers,
     triggerWebhook,
+    runNow,
     finishLoopRun,
     listLoopRuns,
     trackWorkerThread,

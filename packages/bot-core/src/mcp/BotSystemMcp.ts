@@ -150,6 +150,15 @@ export interface BotSystemMcpRuntime {
     readonly botId: BotId;
     readonly activeOnly?: boolean | undefined;
   }) => RuntimeEffect;
+  readonly authorizeServiceCall?: (input: {
+    readonly botId: BotId;
+    readonly serviceKey: string;
+    readonly toolName: string;
+  }) => Effect.Effect<
+    { readonly allowed: true } | { readonly allowed: false; readonly reason: string },
+    unknown,
+    never
+  >;
 }
 
 export interface BotSystemMcpHttpReply {
@@ -443,6 +452,35 @@ const serviceCallPayload = (result: BotMcpToolCallResult) => ({
   },
   isError: false,
 });
+
+const approvalRequiredPayload = (input: {
+  readonly serviceKey: string;
+  readonly toolName: string;
+  readonly reason: string;
+}) => {
+  const actionClass = `mcp:${input.serviceKey}:${input.toolName}`;
+  return {
+    content: [
+      {
+        type: "text",
+        text: `This side effect needs user approval before it can run: ${input.reason} Propose it with bot_decision (action "propose", actionKind "mcp_tool", actionClass "${actionClass}") so the user can approve or tweak it.`,
+      },
+    ],
+    structuredContent: {
+      status: "approval_required",
+      serviceKey: input.serviceKey,
+      toolName: input.toolName,
+      reason: input.reason,
+      nextStep: {
+        tool: "bot_decision",
+        action: "propose",
+        actionKind: "mcp_tool",
+        actionClass,
+      },
+    },
+    isError: false,
+  };
+};
 
 export interface BotT3AppMcpBridge {
   readonly searchToolsForBot: (input: {
@@ -839,6 +877,28 @@ export const handleBotMcpRequest = Effect.fn("BotSystemMcp.handleRequest")(funct
         return Result.isSuccess(t3CallResult)
           ? rpcResult(id, serviceCallPayload(t3CallResult.success))
           : rpcError(id, -32000, "Tool execution failed.");
+      }
+      if (input.runtime.authorizeServiceCall !== undefined) {
+        const authorization = yield* Effect.result(
+          input.runtime.authorizeServiceCall({
+            botId: bot,
+            serviceKey,
+            toolName: serviceToolName,
+          }),
+        );
+        if (Result.isFailure(authorization)) {
+          return rpcError(id, -32000, "Tool execution failed.");
+        }
+        if (authorization.success.allowed === false) {
+          return rpcResult(
+            id,
+            approvalRequiredPayload({
+              serviceKey,
+              toolName: serviceToolName,
+              reason: authorization.success.reason,
+            }),
+          );
+        }
       }
       const result = yield* Effect.result(
         input.connections.callToolForBot({

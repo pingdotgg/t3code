@@ -115,7 +115,7 @@ const withProtectedDomainFloor = (domains: ReadonlyArray<string>): Array<string>
   return result;
 };
 
-const matchesProtectedDomain = (
+export const matchesProtectedDomain = (
   actionClass: string,
   protectedDomains: ReadonlyArray<string>,
 ): boolean => {
@@ -249,7 +249,7 @@ const clampLimit = (limit: number | undefined, fallback: number) =>
   Math.min(Math.max(limit ?? fallback, 1), 200);
 
 const DEFAULT_LIST_LIMIT = 50;
-const DEFAULT_MAX_RUNS_PER_DAY = 12;
+export const DEFAULT_MAX_RUNS_PER_DAY = 12;
 
 const RESOLUTION_TO_STATE: Record<BotDecisionResolution, BotDecisionState> = {
   approve: "approved",

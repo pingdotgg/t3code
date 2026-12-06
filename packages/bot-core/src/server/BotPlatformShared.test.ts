@@ -1,7 +1,10 @@
 import { assert, describe, it } from "@effect/vitest";
 import type { BotId, BotProfile, ThreadId } from "@t3tools/contracts";
 
-import { buildBotSessionIsolationConfig } from "./BotPlatformShared.ts";
+import {
+  buildBotSessionIsolationConfig,
+  workerMilestoneStateFromRunStatus,
+} from "./BotPlatformShared.ts";
 
 const bot: BotProfile = {
   id: "bot-a" as BotId,
@@ -78,5 +81,17 @@ describe("buildBotSessionIsolationConfig", () => {
     assert.strictEqual(config.mcpServer.type, "http");
     assert.strictEqual(config.mcpServer.url, "http://127.0.0.1:3360/bot/mcp");
     assert.match(config.mcpServer.headers.authorization ?? "", /^Bearer /);
+  });
+});
+
+describe("workerMilestoneStateFromRunStatus", () => {
+  it("maps waiting runs to waiting_approval and passes terminal states through", () => {
+    assert.strictEqual(workerMilestoneStateFromRunStatus("waiting"), "waiting_approval");
+    assert.strictEqual(workerMilestoneStateFromRunStatus("completed"), "completed");
+    assert.strictEqual(workerMilestoneStateFromRunStatus("failed"), "failed");
+    assert.strictEqual(workerMilestoneStateFromRunStatus("cancelled"), "cancelled");
+    assert.isNull(workerMilestoneStateFromRunStatus("running"));
+    assert.isNull(workerMilestoneStateFromRunStatus("interrupted"));
+    assert.isNull(workerMilestoneStateFromRunStatus("rolled_back"));
   });
 });

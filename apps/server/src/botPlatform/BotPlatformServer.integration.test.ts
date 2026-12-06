@@ -11,6 +11,7 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   ThreadId,
+  type BotId,
   type ServerProvider,
 } from "@t3tools/contracts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
@@ -27,15 +28,25 @@ import { handleBotMcpRequest, mintBotMcpToken } from "@t3tools/bot-core/mcp/syst
 import * as BotCockpitService from "@t3tools/bot-core/cockpit/BotCockpitService";
 import * as BotDecisionService from "@t3tools/bot-core/decisions/BotDecisionService";
 import * as BotLoopService from "@t3tools/bot-core/loops/BotLoopService";
+import * as BotMemoryReviewer from "@t3tools/bot-core/memory/BotMemoryReviewer";
 import * as BotMemoryService from "@t3tools/bot-core/memory/BotMemoryService";
 import * as BotRegistryService from "@t3tools/bot-core/registry/BotRegistryService";
 import * as BotSessionService from "@t3tools/bot-core/sessions/BotSessionService";
 import {
+  BotPlatformHooks,
   buildBotSessionIsolationConfig,
+  layerConfig,
+  layerEventBus,
+  layerHooks,
   makeBotSystemMcpRuntime,
 } from "@t3tools/bot-core/server/BotPlatformShared";
 import { requiredScopeForRpcMethod } from "../auth/RpcAuthorization.ts";
-import { resolveBotSessionModelSelection } from "./BotPlatformServer.ts";
+import * as ServerConfig from "../config.ts";
+import {
+  BotPlatformServer,
+  layer as botPlatformServerLayer,
+  resolveBotSessionModelSelection,
+} from "./BotPlatformServer.ts";
 
 const servicesLayer = (rootDir: string) => {
   const platform = Layer.mergeAll(
@@ -86,6 +97,77 @@ const withServices = <A, E>(effect: Effect.Effect<A, E, TestServices | Scope.Sco
       prefix: "t3-bot-platform-test-",
     });
     return yield* effect.pipe(Effect.provide(servicesLayer(rootDir)));
+  }).pipe(Effect.provide(NodeServices.layer));
+
+const serverServicesLayer = (rootDir: string) => {
+  const platform = Layer.mergeAll(
+    NodeServices.layer,
+    NodeCrypto.layerSecureRandom,
+    NodeSqliteClient.layer({ filename: ":memory:" }),
+    BotRegistryService.layerWorkspacesConfig(`${rootDir}/workspaces`),
+    Layer.succeed(BotMcpHttp.BotMcpHttpTransport, {
+      execute: () =>
+        Effect.succeed({
+          status: 200,
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ jsonrpc: "2.0", id: 1, result: { tools: [] } }),
+        }),
+    }),
+    Layer.succeed(BotMcpHttp.BotMcpDnsResolver, {
+      lookup: () => Effect.succeed(["127.0.0.1"]),
+    }),
+    Layer.succeed(ServerConfig.ServerConfig, {
+      port: 13773,
+      stateDir: rootDir,
+    } as unknown as ServerConfig.ServerConfig["Service"]),
+  );
+  const base = BotMcpCredentialStore.layer({ stateDir: rootDir }).pipe(
+    Layer.provideMerge(platform),
+  );
+  const reviewer = BotMemoryReviewer.layer.pipe(
+    Layer.provide(BotMemoryService.layer),
+    Layer.provide(
+      Layer.succeed(
+        BotMemoryReviewer.BotMemoryReviewExecutor,
+        BotMemoryReviewer.BotMemoryReviewExecutor.of({
+          execute: () => Effect.succeed(null),
+        }),
+      ),
+    ),
+  );
+  const domain = Layer.mergeAll(
+    BotRegistryService.layer,
+    BotSessionService.layer,
+    BotCockpitService.layer,
+    BotDecisionService.layer,
+    BotLoopService.layer,
+    BotMemoryService.layer,
+    reviewer,
+    BotMcpConnectionsService.layer({ redirectUri: "http://127.0.0.1:13773/bot/oauth/callback" }),
+  ).pipe(Layer.provideMerge(base));
+  const platformConfig = layerConfig({ stateDir: rootDir, loopbackPort: 13773 });
+  const hooks = layerHooks.pipe(
+    Layer.provide(domain),
+    Layer.provide(platformConfig),
+    Layer.provide(layerEventBus),
+  );
+  const core = Layer.mergeAll(platformConfig, layerEventBus, domain, hooks);
+  return botPlatformServerLayer.pipe(Layer.provideMerge(core));
+};
+
+type ServerTestServices =
+  | TestServices
+  | BotPlatformServer
+  | BotPlatformHooks
+  | BotMemoryReviewer.BotMemoryReviewer;
+
+const withServerServices = <A, E>(effect: Effect.Effect<A, E, ServerTestServices | Scope.Scope>) =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const rootDir = yield* fileSystem.makeTempDirectoryScoped({
+      prefix: "t3-bot-server-test-",
+    });
+    return yield* effect.pipe(Effect.provide(serverServicesLayer(rootDir)));
   }).pipe(Effect.provide(NodeServices.layer));
 
 describe("BotPlatform server integration", () => {
@@ -562,4 +644,102 @@ describe("BotPlatform server integration", () => {
     );
     assert.isFalse(preferredCodex.ok);
   });
+
+  it.effect("wires worker milestones and manual trigger runs through the live platform", () =>
+    withServerServices(
+      Effect.gen(function* () {
+        const server = yield* BotPlatformServer;
+        const hooks = yield* BotPlatformHooks;
+        const registry = yield* BotRegistryService.BotRegistryService;
+        const loops = yield* BotLoopService.BotLoopService;
+        const sessions = yield* BotSessionService.BotSessionService;
+        const bot = (yield* registry.createBot({ name: "Wired" })).bot;
+
+        const trigger = yield* loops.createTrigger({
+          botId: bot.id,
+          name: "pulse",
+          kind: "interval",
+          prompt: "check in",
+          everyMinutes: 30,
+        });
+        const first = yield* server.triggersRunNow({ botId: bot.id, triggerId: trigger.id });
+        assert.strictEqual(first.run.status, "started");
+        assert.strictEqual(first.run.triggerId, trigger.id);
+        assert.isNotNull(
+          (yield* loops.listTriggers({ botId: bot.id })).triggers[0]?.lastTriggeredAt,
+        );
+        const second = yield* server.triggersRunNow({ botId: bot.id, triggerId: trigger.id });
+        assert.strictEqual(second.run.status, "skipped_cooldown");
+        const wrongBot = yield* Effect.flip(
+          server.triggersRunNow({ botId: "bot-other" as BotId, triggerId: trigger.id }),
+        );
+        assert.strictEqual(wrongBot._tag, "BotPlatformError");
+
+        const workerThreadId = ThreadId.make("thread:worker-wired");
+        yield* loops.trackWorkerThread({
+          botId: bot.id,
+          workerThreadId,
+          purpose: "wire the loop",
+        });
+        yield* hooks.recordWorkerThreadMilestone({
+          threadId: workerThreadId,
+          state: "waiting_approval",
+          summary: "needs a deploy approval",
+        });
+        const waitingWorker = (yield* loops.listTrackedWorkers({ botId: bot.id }))[0];
+        assert.strictEqual(waitingWorker?.state, "waiting_approval");
+        assert.strictEqual(waitingWorker?.lastSummary, "needs a deploy approval");
+        assert.strictEqual((yield* registry.getBot(bot.id)).unread, true);
+
+        yield* registry.setUnread({ botId: bot.id, unread: false });
+        yield* hooks.recordWorkerThreadMilestone({
+          threadId: workerThreadId,
+          state: "completed",
+          summary: "shipped",
+        });
+        const completedWorker = (yield* loops.listTrackedWorkers({ botId: bot.id }))[0];
+        assert.strictEqual(completedWorker?.state, "completed");
+        assert.strictEqual((yield* registry.getBot(bot.id)).unread, false);
+
+        yield* loops.trackWorkerThread({
+          botId: bot.id,
+          workerThreadId,
+          purpose: "wire the loop again",
+        });
+        yield* hooks.recordWorkerThreadMilestone({
+          threadId: workerThreadId,
+          state: "failed",
+          summary: "deploy exploded",
+        });
+        assert.strictEqual((yield* registry.getBot(bot.id)).unread, true);
+        assert.strictEqual(
+          (yield* loops.listTrackedWorkers({ botId: bot.id }))[0]?.state,
+          "failed",
+        );
+
+        const sessionThreadId = ThreadId.make("thread:bot-session-wired");
+        yield* sessions.startNewSession({
+          botId: bot.id,
+          threadId: sessionThreadId,
+          title: "Main",
+        });
+        yield* loops.trackWorkerThread({
+          botId: bot.id,
+          workerThreadId: sessionThreadId,
+          purpose: "accidental self track",
+        });
+        yield* registry.setUnread({ botId: bot.id, unread: false });
+        yield* hooks.recordWorkerThreadMilestone({
+          threadId: sessionThreadId,
+          state: "failed",
+          summary: "must be ignored",
+        });
+        const selfTracked = (yield* loops.listTrackedWorkers({ botId: bot.id })).find(
+          (worker) => worker.workerThreadId === sessionThreadId,
+        );
+        assert.strictEqual(selfTracked?.state, "running");
+        assert.strictEqual((yield* registry.getBot(bot.id)).unread, false);
+      }),
+    ),
+  );
 });

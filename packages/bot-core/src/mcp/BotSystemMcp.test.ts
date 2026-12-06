@@ -1,9 +1,11 @@
 // @effect-diagnostics nodeBuiltinImport:off -- tests create isolated temporary state directories with deterministic filesystem fixtures.
-import type { BotId } from "@t3tools/contracts";
+import type { BotAutonomyPolicy, BotId } from "@t3tools/contracts";
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 
 import type { BotMcpLazyToolDescriptor, BotMcpToolCallResult } from "./BotMcpConnectionsService.ts";
+import type * as BotDecisionServiceModule from "../decisions/BotDecisionService.ts";
+import { makeAuthorizeServiceCall } from "../server/BotPlatformShared.ts";
 import {
   handleBotMcpRequest,
   mintBotMcpToken,
@@ -276,6 +278,99 @@ describe("BotSystemMcp", () => {
       );
       assert.isFalse(payload.includes("secret-webhook-key"));
       assert.isTrue(payload.includes('"webhookKey":null'));
+    }),
+  );
+
+  it.effect("gates external service calls through the bot's autonomy policy", () =>
+    Effect.gen(function* () {
+      const policy = (
+        level: BotAutonomyPolicy["level"],
+        autoAllowedClasses: Array<string> = [],
+      ): BotAutonomyPolicy => ({
+        botId,
+        level,
+        autoAllowedClasses,
+        protectedDomains: ["billing", "auth", "credentials"],
+        maxRunsPerDay: 12,
+        requireVerificationBeforeShip: true,
+        updatedAt: "2026-01-05T09:00:00.000Z",
+      });
+      const decisionsStub = (p: BotAutonomyPolicy) =>
+        ({
+          getAutonomyPolicy: () => Effect.succeed(p),
+        }) as unknown as BotDecisionServiceModule.BotDecisionService["Service"];
+      const serviceCalls: Array<string> = [];
+      const gatedConnections = {
+        searchToolsForBot: () => Effect.succeed(descriptors),
+        callToolForBot: (input: { toolName: string }) =>
+          Effect.sync(() => (serviceCalls.push(input.toolName), serviceCall)),
+      };
+      const callService = (p: BotAutonomyPolicy, toolName: string, serviceKey = "notion") =>
+        handleBotMcpRequest({
+          masterSecret,
+          authorization: `Bearer ${mintBotMcpToken(masterSecret, botId)}`,
+          knownBotIds: [botId],
+          body: {
+            jsonrpc: "2.0",
+            id: 1,
+            method: "tools/call",
+            params: {
+              name: "bot_service_call",
+              arguments: { serviceKey, toolName },
+            },
+          },
+          runtime: {
+            ...runtime([]),
+            authorizeServiceCall: makeAuthorizeServiceCall(decisionsStub(p)),
+          },
+          connections: gatedConnections,
+        });
+      const structuredStatus = (reply: { body?: unknown }) =>
+        (reply.body as { result: { structuredContent: { status: string } } }).result
+          .structuredContent.status;
+
+      // Mutating calls are blocked under co-build and co-pilot and never reach the service.
+      const coBuild = yield* callService(policy("co-build"), "update_page");
+      assert.strictEqual(structuredStatus(coBuild), "approval_required");
+      const coPilot = yield* callService(policy("co-pilot"), "update_page");
+      assert.strictEqual(structuredStatus(coPilot), "approval_required");
+      assert.deepStrictEqual(serviceCalls, []);
+      const blockedText = (coPilot.body as { result: { content: Array<{ text: string }> } }).result
+        .content[0]!.text;
+      assert.include(blockedText, "bot_decision");
+      const blockedNextStep = (
+        coPilot.body as {
+          result: { structuredContent: { nextStep: { action: string; actionClass: string } } };
+        }
+      ).result.structuredContent.nextStep;
+      assert.strictEqual(blockedNextStep.action, "propose");
+      assert.strictEqual(blockedNextStep.actionClass, "mcp:notion:update_page");
+
+      // Read-only lookup tools are auto-allowed even under co-build.
+      const readOnly = yield* callService(policy("co-build"), "get_page");
+      assert.strictEqual(structuredStatus(readOnly), "ok");
+      assert.deepStrictEqual(serviceCalls, ["get_page"]);
+
+      // Autopilot blocks medium-risk mutating tools outside auto-allowed classes.
+      const autopilotBlocked = yield* callService(policy("autopilot"), "update_page");
+      assert.strictEqual(structuredStatus(autopilotBlocked), "approval_required");
+      const autopilotAllowed = yield* callService(
+        policy("autopilot", ["mcp:notion:update_page"]),
+        "update_page",
+      );
+      assert.strictEqual(structuredStatus(autopilotAllowed), "ok");
+
+      // High-risk tools always require approval, even when the class is auto-allowed.
+      const highRisk = yield* callService(
+        policy("autopilot", ["mcp:notion:delete_page"]),
+        "delete_page",
+      );
+      assert.strictEqual(structuredStatus(highRisk), "approval_required");
+
+      // Protected domains like billing gate even read-only tools under autopilot.
+      const protectedRead = yield* callService(policy("autopilot"), "get_invoices", "billing");
+      assert.strictEqual(structuredStatus(protectedRead), "approval_required");
+      assert.deepStrictEqual(serviceCalls, ["get_page", "update_page"]);
     }),
   );
 
