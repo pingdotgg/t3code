@@ -50,8 +50,16 @@ export function useThreadSettingsSheetPresentation(input: {
     focusRestoreIdRef.current += 1;
     clearDismissRestoreTimer();
     restorePendingRef.current = false;
-    restoreFocusAfterDismissRef.current =
+    const needsKeyboardDismiss =
       phase === "restoring" || isEditorFocusedRef.current || KeyboardController.isVisible();
+    restoreFocusAfterDismissRef.current = needsKeyboardDismiss;
+
+    if (!needsKeyboardDismiss) {
+      setPhase("visible");
+      onPresent(section);
+      return;
+    }
+
     setPhase("opening");
 
     const openingId = openingIdRef.current + 1;

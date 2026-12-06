@@ -57,10 +57,10 @@ const DRAWER_ORGANIZATIONS: ReadonlyArray<DrawerOrganization> = [
   "chronological",
 ];
 
-// Critically damped feel with no bounce so gesture flicks and button taps settle smoothly.
+// Critically damped feel with no bounce so gesture flicks and button taps settle smoothly and snappily.
 const DRAWER_SPRING_CONFIG = {
-  damping: 32,
-  stiffness: 340,
+  damping: 36,
+  stiffness: 420,
   mass: 1,
   overshootClamping: true,
 } as const;
@@ -125,18 +125,23 @@ export function PhoneWorkspaceDrawer(props: {
     const handle = requestIdleCallback(() => setMounted(true), { timeout: 500 });
     return () => cancelIdleCallback(handle);
   }, [props.enabled, mounted]);
+  const dismissKeyboardIfVisible = () => {
+    if (KeyboardController.isVisible()) {
+      void KeyboardController.dismiss({ animated: true });
+    }
+  };
   const beginOpenDrag = () => {
-    void KeyboardController.dismiss({ animated: true });
+    dismissKeyboardIfVisible();
     if (!mounted) setMounted(true);
   };
   const open = () => {
-    void KeyboardController.dismiss({ animated: true });
+    dismissKeyboardIfVisible();
     if (!mounted) setMounted(true);
     setVisible(true);
   };
   const close = () => {
     searchInputRef.current?.blur();
-    void KeyboardController.dismiss({ animated: true });
+    dismissKeyboardIfVisible();
     setSearchFocused(false);
     setVisible(false);
   };

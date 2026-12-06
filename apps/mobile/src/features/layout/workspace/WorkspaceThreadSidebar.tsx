@@ -66,8 +66,8 @@ export function WorkspaceThreadSidebar(
   const openThreadPullRequests = useOpenThreadPullRequests();
   const selectedThread = useNavigationState(selectedThreadKey);
   const selectThreadRoute = (params: ReactNavigation.RootParamList["Thread"]) => {
-    props.onNavigate?.();
     selectDetail({ name: "Thread", params });
+    props.onNavigate?.();
   };
   const { openPendingTask } = usePendingTaskListActions(selectThreadRoute);
   return (

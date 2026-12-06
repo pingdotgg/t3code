@@ -78,25 +78,31 @@ export function withKnownPullRequestSummary<
   return initialSummary === undefined ? params : { ...params, initialSummary };
 }
 
-export function useThreadPr(thread: EnvironmentThreadShell): ThreadPrPresentation | null {
-  const demand = use(ThreadPrDemandContext);
+export function useThreadPr(
+  thread: EnvironmentThreadShell,
+  enabled = true,
+): ThreadPrPresentation | null {
+  const demand = use(ThreadPrDemandContext) && enabled;
   const resolve = useMessages();
   const supportsLinks = useAtomValue(
     serverEnvironment.configValueAtom(thread.environmentId),
-    (config) => config !== null,
+    (config) => enabled && config !== null,
   );
   const { linkedPresentation, pullRequestRef } = useMemo(
     () =>
-      resolveThreadPrSource(
-        {
-          pullRequests: thread.pullRequests,
-          linkedPullRequest: thread.linkedPullRequest,
-          branchPullRequest: thread.branchPullRequest,
-        },
-        supportsLinks,
-        resolve,
-      ),
+      enabled
+        ? resolveThreadPrSource(
+            {
+              pullRequests: thread.pullRequests,
+              linkedPullRequest: thread.linkedPullRequest,
+              branchPullRequest: thread.branchPullRequest,
+            },
+            supportsLinks,
+            resolve,
+          )
+        : { linkedPresentation: null, pullRequestRef: null },
     [
+      enabled,
       thread.pullRequests,
       thread.linkedPullRequest,
       thread.branchPullRequest,
@@ -104,7 +110,8 @@ export function useThreadPr(thread: EnvironmentThreadShell): ThreadPrPresentatio
       resolve,
     ],
   );
-  const key = pullRequestRef === null ? null : snapshotKey(thread.environmentId, pullRequestRef);
+  const key =
+    !enabled || pullRequestRef === null ? null : snapshotKey(thread.environmentId, pullRequestRef);
   // Select this row's entry so answers for other pull requests do not re-render it.
   const snapshot = useAtomValue(pullRequestSnapshotsAtom, (current) =>
     key === null ? undefined : current.get(key),
