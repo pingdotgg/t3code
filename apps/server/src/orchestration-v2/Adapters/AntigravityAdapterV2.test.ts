@@ -4205,9 +4205,12 @@ describe("AntigravityAdapterV2 runtime mode ceiling", () => {
       assert.equal((yield* runtime!.getModeState)?.currentModeId, "default");
     }).pipe(Effect.provide(layerSession), Effect.scoped),
   );
+});
 
-  // regression: #39917 a restarted runtime loaded the session though agy is resumed
-  it.effect("resumes the session on a runtime that replaced a dead one", () =>
+// regression: #39917 a runtime that replaced a dead agent loaded the session, lost the model list,
+// and every later send failed on the rejected model.
+describe("AntigravityAdapterV2 runtime restart", () => {
+  const threadAfterAgentExit = (env: Record<string, string>) =>
     Effect.gen(function* () {
       const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
       const path = yield* Path.Path;
@@ -4216,9 +4219,9 @@ describe("AntigravityAdapterV2 runtime mode ceiling", () => {
         new URL("../../../scripts/acp-mock-agent.ts", import.meta.url),
       );
       type RuntimeService = AcpSessionRuntime.AcpSessionRuntime["Service"];
-      const activations: Array<string> = [];
+      const activations: Array<"load" | "resume"> = [];
       let terminate: AntigravityAdapterV2RuntimeInput["onTermination"];
-      const instanceId = ProviderInstanceId.make("antigravity-restart-resume-test");
+      const instanceId = ProviderInstanceId.make("antigravity-restart-test");
       const adapter = yield* makeAntigravityAdapterV2({
         instanceId,
         selfInvocation: yield* resolveSelfInvocation(),
@@ -4231,7 +4234,7 @@ describe("AntigravityAdapterV2 runtime mode ceiling", () => {
               command: process.execPath,
               args: [mockAgentPath],
               cwd: input.cwd,
-              env: { T3_ACP_ANTIGRAVITY: "1" },
+              env: { T3_ACP_ANTIGRAVITY: "1", ...env },
             },
           }).pipe(
             Effect.provideService(SecureRandom.SecureRandom, crypto),
@@ -4251,7 +4254,7 @@ describe("AntigravityAdapterV2 runtime mode ceiling", () => {
         withProcess: (_stop, task) => task,
         defaultModel: Effect.undefined,
       });
-      const threadId = ThreadId.make("thread-antigravity-restart-resume");
+      const threadId = ThreadId.make("thread-antigravity-restart");
       const modelSelection = { instanceId, model: "gemini-test-low" } as const;
       const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
         runtimeMode: "full-access",
@@ -4260,7 +4263,7 @@ describe("AntigravityAdapterV2 runtime mode ceiling", () => {
       });
       const session = yield* adapter.openSession({
         threadId,
-        providerSessionId: ProviderSessionId.make("provider-session-antigravity-restart-resume"),
+        providerSessionId: ProviderSessionId.make("provider-session-antigravity-restart"),
         modelSelection,
         runtimePolicy,
       });
@@ -4274,7 +4277,7 @@ describe("AntigravityAdapterV2 runtime mode ceiling", () => {
         modelSelection,
         runtimePolicy,
       });
-      const runTurn = (ordinal: number) =>
+      const send = (ordinal: number) =>
         Effect.gen(function* () {
           yield* session.startTurn(
             makeTurnInput({
@@ -4287,17 +4290,34 @@ describe("AntigravityAdapterV2 runtime mode ceiling", () => {
               ordinal,
             }),
           );
-          return yield* Stream.fromQueue(events).pipe(
+          const terminal = yield* Stream.fromQueue(events).pipe(
             Stream.filter((event) => event.type === "turn.terminal"),
             Stream.runHead,
           );
+          return Option.map(terminal, (event) => event.status);
         });
-      yield* runTurn(1);
+      assert.deepEqual(yield* send(1), Option.some("completed"));
       yield* terminate!(
         new EffectAcpErrors.AcpTransportError({ detail: "agent exited", cause: "exit" }),
       );
-      yield* runTurn(2);
-      assert.deepEqual(activations, ["resume"]);
+      return { send, activations };
+    });
+
+  it.effect("resumes the session when loading it would drop the model list", () =>
+    Effect.gen(function* () {
+      const thread = yield* threadAfterAgentExit({ T3_ACP_LOAD_OMITS_CONFIG_OPTIONS: "1" });
+      assert.deepEqual(yield* thread.send(2), Option.some("completed"));
+      assert.deepEqual(thread.activations, ["resume"]);
+    }).pipe(Effect.provide(layerSession), Effect.scoped),
+  );
+
+  it.effect("activates the session again on the send after its model was rejected", () =>
+    Effect.gen(function* () {
+      const thread = yield* threadAfterAgentExit({ T3_ACP_RESUMES_OMITTING_CONFIG_OPTIONS: "1" });
+      const rejected = yield* Effect.flip(thread.send(2));
+      assert.instanceOf(rejected, ProviderAdapter.ProviderAdapterTurnStartError);
+      assert.deepEqual(yield* thread.send(3), Option.some("completed"));
+      assert.deepEqual(thread.activations, ["resume", "resume"]);
     }).pipe(Effect.provide(layerSession), Effect.scoped),
   );
 });
