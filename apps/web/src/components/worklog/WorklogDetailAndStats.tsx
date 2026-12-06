@@ -40,6 +40,7 @@ import {
   SelectValue,
 } from "~/components/ui/select";
 import { Separator } from "~/components/ui/separator";
+import { usePrimaryEnvironmentId } from "~/state/environments";
 import {
   buildIcalSubscriptionUrl,
   type EnvironmentWorklogStatus,
@@ -403,6 +404,7 @@ export interface WorklogIcalDialogProps {
 
 export function WorklogIcalDialog(props: WorklogIcalDialogProps) {
   const gt = useGT();
+  const primaryEnvironmentId = usePrimaryEnvironmentId();
   const connectedEnvironments = props.environments.filter((env) => env.isConnected);
   const [selectedEnvId, setSelectedEnvId] = useState<EnvironmentId | null>(
     props.defaultEnvironmentId ?? connectedEnvironments[0]?.environmentId ?? null,
@@ -418,7 +420,9 @@ export function WorklogIcalDialog(props: WorklogIcalDialogProps) {
   const [copiedUrl, setCopiedUrl] = useState(false);
 
   const handleDownloadIcs = () => {
+    if (primaryEnvironmentId === null) return;
     const ics = generateWorklogDownload(props.blocks, {
+      primaryEnvironmentId,
       timeZone: props.timeZone,
       generatedAt: props.nowMs,
     });
@@ -484,7 +488,12 @@ export function WorklogIcalDialog(props: WorklogIcalDialogProps) {
                 })}
               </div>
             </div>
-            <Button size="sm" variant="default" onClick={handleDownloadIcs}>
+            <Button
+              size="sm"
+              variant="default"
+              onClick={handleDownloadIcs}
+              disabled={primaryEnvironmentId === null}
+            >
               <DownloadIcon className="size-4" />
               {gt("Download .ics")}
             </Button>
