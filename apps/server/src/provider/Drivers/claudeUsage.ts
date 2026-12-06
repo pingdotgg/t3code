@@ -157,6 +157,6 @@ export const claudeUsageReader: ProviderUsageReader<
       filePattern: /\.jsonl$/,
       exclude: [projectsDir],
     });
-    return [{ dir: projectsDir }, ...cliproxyDirs.map((dir) => ({ dir }))];
+    return [{ dir: projectsDir }, ...cliproxyDirs.map((dir) => ({ dir, cliproxy: true as const }))];
   }),
 };

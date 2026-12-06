@@ -1816,8 +1816,26 @@ describe("UsageService", () => {
           }) + "\n",
         );
       });
-      const summary = yield* UsageService.make.pipe(
-        Effect.flatMap((service) => service.readSummary(WINDOW)),
+      yield* Effect.gen(function* () {
+        const service = yield* UsageService.make;
+        const summary = yield* service.readSummary(WINDOW);
+        assert.strictEqual(totalOutputTokens(summary), 13);
+        assert.isTrue(
+          summary.sources.some((source) => source.fingerprint.resolvedHomePath === proxySessions),
+        );
+        yield* service.awaitPersisted;
+
+        // Cleanup can remove the confirming transcript before retention expires. The cached source
+        // still counts while the CLIProxyAPI root remains configured.
+        yield* Effect.promise(() => NodeFSP.rm(proxySessions, { recursive: true, force: true }));
+        const restarted = yield* UsageService.make;
+        const retained = yield* restarted.readSummary(WINDOW);
+        assert.strictEqual(totalOutputTokens(retained), 13);
+        assert.isTrue(
+          retained.sources.some((source) => source.fingerprint.resolvedHomePath === proxySessions),
+        );
+      }).pipe(
+        Effect.scoped,
         Effect.provide(
           layerService({
             prefix: "usage-service-cliproxy-grok-test",
@@ -1830,10 +1848,6 @@ describe("UsageService", () => {
             },
           }),
         ),
-      );
-      assert.strictEqual(totalOutputTokens(summary), 13);
-      assert.isTrue(
-        summary.sources.some((source) => source.fingerprint.resolvedHomePath === proxySessions),
       );
     }),
   );
@@ -2906,6 +2920,11 @@ describe("UsageService", () => {
                   value: NodePath.join(home, "claude"),
                   sensitive: false,
                 },
+                {
+                  name: "CLIPROXY_HOME",
+                  value: NodePath.join(home, "proxy-a"),
+                  sensitive: false,
+                },
               ],
             },
             [ProviderInstanceId.make("pi")]: {
@@ -2957,6 +2976,7 @@ describe("UsageService", () => {
           assert.notInclude(persistedText, mcpSecret);
           assert.notInclude(persistedText, "--no-mcp");
           assert.include(persistedText, piSessionDir);
+          assert.include(persistedText, NodePath.join(home, "proxy-a"));
           assert.include(persistedText, "sha256:");
 
           // Restart serves provisional directly from usage-summary-cache-v1.json with refreshing: true.

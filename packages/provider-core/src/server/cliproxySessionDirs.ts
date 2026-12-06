@@ -24,30 +24,29 @@ const MAX_LEAF_DEPTH = 4;
 const DEFAULT_FILE_PROBE_DEPTH = 4;
 
 /** CLIProxyAPI data dirs that may hold provider homes: env overrides first, then the default. */
-const cliproxyDataDirs = Effect.fn("cliproxySessionDirs.cliproxyDataDirs")(function* (
-  environment: NodeJS.ProcessEnv,
-) {
-  const path = yield* Path.Path;
-  const home = yield* HostProcess.HomeDirectory;
-  const processEnvironment = yield* HostProcess.Environment;
-  const fileSystem = yield* FileSystem.FileSystem;
-  const candidates = [
-    ...CLIPROXY_DIR_ENV_NAMES.map(
-      (name) => environment[name]?.trim() || processEnvironment[name]?.trim() || "",
-    ),
-    path.join(home, DEFAULT_CLIPROXY_DIR_NAME),
-  ];
-  const seen = new Set<string>();
-  const roots: Array<string> = [];
-  for (const candidate of candidates) {
-    if (!candidate) continue;
-    const dir = path.resolve(expandHomePath(candidate, home));
-    if (seen.has(dir)) continue;
-    seen.add(dir);
-    if (yield* isDirectory(fileSystem, dir)) roots.push(dir);
-  }
-  return roots;
-});
+export const resolveCliproxyDataDirs = Effect.fn("cliproxySessionDirs.resolveCliproxyDataDirs")(
+  function* (environment: NodeJS.ProcessEnv) {
+    const path = yield* Path.Path;
+    const home = yield* HostProcess.HomeDirectory;
+    const processEnvironment = yield* HostProcess.Environment;
+    const candidates = [
+      ...CLIPROXY_DIR_ENV_NAMES.map(
+        (name) => environment[name]?.trim() || processEnvironment[name]?.trim() || "",
+      ),
+      path.join(home, DEFAULT_CLIPROXY_DIR_NAME),
+    ];
+    const seen = new Set<string>();
+    const roots: Array<string> = [];
+    for (const candidate of candidates) {
+      if (!candidate) continue;
+      const dir = path.resolve(expandHomePath(candidate, home));
+      if (seen.has(dir)) continue;
+      seen.add(dir);
+      roots.push(dir);
+    }
+    return roots;
+  },
+);
 
 const isDirectory = (fileSystem: FileSystem.FileSystem, dir: string) =>
   fileSystem.stat(dir).pipe(
@@ -100,7 +99,7 @@ export const discoverCliproxySessionDirs = Effect.fn(
   const excluded = new Set((options.exclude ?? []).map((dir) => path.resolve(dir)));
   const seen = new Set<string>();
   const found: Array<string> = [];
-  for (const root of yield* cliproxyDataDirs(options.environment)) {
+  for (const root of yield* resolveCliproxyDataDirs(options.environment)) {
     const stack: Array<{ dir: string; depth: number }> = [{ dir: root, depth: 0 }];
     while (stack.length > 0) {
       const { dir: current, depth } = stack.pop()!;

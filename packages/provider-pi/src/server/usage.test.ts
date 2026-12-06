@@ -45,7 +45,7 @@ describe("piUsageReader CLIProxyAPI discovery", () => {
 
       expect(directories).toEqual([
         { dir: path.join(home, ".pi", "agent", "sessions") },
-        { dir: piSessions },
+        { dir: piSessions, cliproxy: true as const },
       ]);
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );

@@ -160,7 +160,7 @@ export const piUsageReader: ProviderUsageReader<PiSettings, PiUsageReaderEnv> = 
         ? [{ dir: path.resolve(launchDir) }]
         : []),
       { dir: sessionsDir },
-      ...cliproxyDirs.map((dir) => ({ dir })),
+      ...cliproxyDirs.map((dir) => ({ dir, cliproxy: true as const })),
     ];
   }),
 };

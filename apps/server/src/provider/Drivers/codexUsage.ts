@@ -577,6 +577,6 @@ export const codexUsageReader: ProviderUsageReader<
       filePattern: /^rollout-.*\.jsonl$/,
       exclude: [sessionsDir],
     });
-    return [{ dir: sessionsDir }, ...cliproxyDirs.map((dir) => ({ dir }))];
+    return [{ dir: sessionsDir }, ...cliproxyDirs.map((dir) => ({ dir, cliproxy: true as const }))];
   }),
 };

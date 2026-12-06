@@ -153,7 +153,7 @@ export const museUsageReader: ProviderUsageReader<MuseSettings, MuseUsageReaderE
     });
     return [
       ...(sessionsDir === null ? [] : [{ dir: sessionsDir, fileName: "session.jsonl" }]),
-      ...cliproxyDirs.map((dir) => ({ dir, fileName: "session.jsonl" })),
+      ...cliproxyDirs.map((dir) => ({ dir, fileName: "session.jsonl", cliproxy: true as const })),
     ];
   }),
 };
