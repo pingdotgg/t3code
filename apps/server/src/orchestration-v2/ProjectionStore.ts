@@ -11660,7 +11660,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   AND t.archived_at IS NULL
                   AND ${indexedField("$.lineage.relationshipToParent")} IS NOT 'subagent'
                   AND ${indexedField("$.lineage.sideChat")} IS NOT 1
-                  AND ${indexedField("$.lineage.workflowStep")} IS NOT 1
+                  -- workflowStep is not in active_shell_idx; listedOnly filters the matched top-level ids below.
                   AND (
                     ${mayBeLiveSql}
                     OR EXISTS (
@@ -11686,21 +11686,28 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               if (candidates.length === 0) {
                 return { threadRows: [], providerThreadRows: [], pendingTurnItemRows: [] };
               }
-              const candidateIds = candidates.map((row) => ThreadId.make(row.thread_id));
-              const childIds = new Set(
-                candidates.flatMap((row) => (row.is_child === 1 ? [row.thread_id] : [])),
+              const topLevelIds = candidates.flatMap((row) =>
+                row.is_child === 0 ? [ThreadId.make(row.thread_id)] : [],
               );
-              const fetchedRows = yield* selectShellThreadRows(undefined, {
-                location: "active",
-                threadIds: candidateIds,
-              });
-              threadRows =
-                childIds.size === 0
-                  ? fetchedRows
-                  : [
-                      ...fetchedRows.filter((row) => !childIds.has(row.thread_id)),
-                      ...fetchedRows.filter((row) => childIds.has(row.thread_id)),
-                    ];
+              const childIds = candidates.flatMap((row) =>
+                row.is_child === 1 ? [ThreadId.make(row.thread_id)] : [],
+              );
+              const topLevelRows =
+                topLevelIds.length === 0
+                  ? []
+                  : yield* selectShellThreadRows(undefined, {
+                      location: "active",
+                      listedOnly: true,
+                      threadIds: topLevelIds,
+                    });
+              const childRows =
+                childIds.length === 0
+                  ? []
+                  : yield* selectShellThreadRows(undefined, {
+                      location: "active",
+                      threadIds: childIds,
+                    });
+              threadRows = [...topLevelRows, ...childRows];
             } else {
               threadRows = yield* selectShellThreadRows(
                 threadId,

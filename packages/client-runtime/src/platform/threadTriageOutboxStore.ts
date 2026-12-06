@@ -336,6 +336,7 @@ export function makeThreadTriageOutboxStore(
             const next = change(current);
             output = next.value;
             removedHoldTokens = [];
+            deferredHoldsDelta = undefined;
             if (!next.entriesChanged && !next.holdsChanged) return null;
             const nextTokens = next.holdsChanged
               ? new Set(next.holds.map((hold) => hold.token))
