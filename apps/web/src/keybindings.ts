@@ -11,11 +11,13 @@ import {
 } from "@t3tools/contracts";
 import {
   duplicateSymbolLetterKey,
+  evaluateKeybindingWhenNode,
   isMacPlatform,
   matchesKeybindingShortcut,
   matchesKeybindingShortcutModifiers,
   normalizeEventKey,
   resolveEventKeys,
+  shortcutConflictKey as sharedShortcutConflictKey,
   type ShortcutEventLike as SharedShortcutEventLike,
   type ShortcutModifierStateLike,
   type ShortcutKeyboardLayoutMap,
@@ -89,43 +91,21 @@ function resolveContext(options: ShortcutMatchOptions | undefined): ShortcutMatc
   };
 }
 
-function evaluateWhenNode(node: KeybindingWhenNode, context: ShortcutMatchContext): boolean {
-  switch (node.type) {
-    case "identifier":
-      if (node.name === "true") return true;
-      if (node.name === "false") return false;
-      return Object.hasOwn(context, node.name) && Boolean(context[node.name]);
-    case "not":
-      return !evaluateWhenNode(node.node, context);
-    case "and":
-      return evaluateWhenNode(node.left, context) && evaluateWhenNode(node.right, context);
-    case "or":
-      return evaluateWhenNode(node.left, context) || evaluateWhenNode(node.right, context);
-  }
-}
-
 function matchesWhenClause(
   whenAst: KeybindingWhenNode | undefined,
   context: ShortcutMatchContext,
 ): boolean {
-  if (!whenAst) return true;
-  return evaluateWhenNode(whenAst, context);
+  return evaluateKeybindingWhenNode(
+    whenAst,
+    (name) => Object.hasOwn(context, name) && Boolean(context[name]),
+  );
 }
 
 export function shortcutConflictKey(
   shortcut: KeybindingShortcut,
   platform = navigator.platform,
 ): string {
-  const useMetaForMod = isMacPlatform(platform);
-  const metaKey = shortcut.metaKey || (shortcut.modKey && useMetaForMod);
-  const ctrlKey = shortcut.ctrlKey || (shortcut.modKey && !useMetaForMod);
-  return [
-    shortcut.key,
-    metaKey ? "meta" : "",
-    ctrlKey ? "ctrl" : "",
-    shortcut.shiftKey ? "shift" : "",
-    shortcut.altKey ? "alt" : "",
-  ].join("|");
+  return sharedShortcutConflictKey(shortcut, platform);
 }
 
 export function shortcutForContext(

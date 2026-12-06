@@ -177,6 +177,59 @@ describe("composerSubmissionIntentForKey", () => {
   ])("does not submit with %j", (override) => {
     expect(composerSubmissionIntentForKey({ ...input, event: enter, ...override })).toBeNull();
   });
+
+  it("lets Ctrl+Enter fall through to foreground submit when no queued message intercepted it", () => {
+    expect(
+      composerSubmissionIntentForKey({
+        ...input,
+        platform: "MacIntel",
+        context: { editableFocus: true, composerEmpty: false },
+        sendShortcut: "enter",
+        prompt: "hello",
+        event: { ...enter, ctrlKey: true },
+      }),
+    ).toBe("foreground");
+    expect(
+      composerSubmissionIntentForKey({
+        ...input,
+        platform: "MacIntel",
+        context: { editableFocus: true, composerEmpty: false },
+        sendShortcut: "mod-enter",
+        prompt: "hello",
+        event: { ...enter, ctrlKey: true },
+      }),
+    ).toBe("foreground");
+    expect(
+      composerSubmissionIntentForKey({
+        ...input,
+        platform: "Linux",
+        context: { editableFocus: true, composerEmpty: true },
+        sendShortcut: "mod-enter",
+        prompt: "",
+        event: { ...enter, ctrlKey: true },
+      }),
+    ).toBe("foreground");
+    expect(
+      composerSubmissionIntentForKey({
+        ...input,
+        platform: "MacIntel",
+        context: { editableFocus: true, composerEmpty: true },
+        sendShortcut: "enter",
+        prompt: "hello",
+        event: { ...enter, metaKey: true, shiftKey: true },
+      }),
+    ).toBeNull();
+    expect(
+      composerSubmissionIntentForKey({
+        ...input,
+        platform: "Linux",
+        context: { editableFocus: true, composerEmpty: true },
+        sendShortcut: "enter",
+        prompt: "hello",
+        event: { ...enter, ctrlKey: true, shiftKey: true },
+      }),
+    ).toBeNull();
+  });
 });
 
 describe("detectComposerTrigger", () => {

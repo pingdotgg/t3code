@@ -40,11 +40,14 @@ import { resolveSymlinkTarget } from "@t3tools/shared/symlink";
 import { fromJsonStringPretty, fromLenientJson } from "@t3tools/shared/schemaJson";
 import {
   DEFAULT_KEYBINDINGS,
-  mergeWithDefaultKeybindings,
+  collectKeybindingWhenIdentifiers,
   compileResolvedKeybindingRule,
   compileResolvedKeybindingsConfig,
+  evaluateKeybindingWhenNode,
+  mergeWithDefaultKeybindings,
   parseKeybindingShortcut,
   parseKeybindingWhenExpression,
+  shortcutConflictKey,
 } from "@t3tools/shared/keybindings";
 
 export const ResolvedKeybindingFromConfig = KeybindingRule.pipe(
@@ -98,6 +101,14 @@ function isSameKeybindingRule(left: KeybindingRule, right: KeybindingRule): bool
   return keybindingRuleIdentity(left) === keybindingRuleIdentity(right);
 }
 
+function requireDefaultKeybinding(command: KeybindingRule["command"], key: string): KeybindingRule {
+  const rule = DEFAULT_KEYBINDINGS.find((entry) => entry.command === command && entry.key === key);
+  if (!rule) {
+    throw new Error(`Missing default keybinding ${command} (${key})`);
+  }
+  return rule;
+}
+
 const LATE_DEFAULT_KEYBINDINGS: ReadonlyArray<{
   readonly id: string;
   readonly alongside: KeybindingRule;
@@ -106,41 +117,17 @@ const LATE_DEFAULT_KEYBINDINGS: ReadonlyArray<{
 }> = [
   {
     id: "composer.sendBackground:mod+enter",
-    alongside: {
-      key: "mod+alt+enter",
-      command: "composer.sendBackground",
-      when: "composerFocus && draftThreadRoute",
-    },
-    rule: {
-      key: "mod+enter",
-      command: "composer.sendBackground",
-      when: "composerFocus && draftThreadRoute",
-    },
+    alongside: requireDefaultKeybinding("composer.sendBackground", "mod+alt+enter"),
+    rule: requireDefaultKeybinding("composer.sendBackground", "mod+enter"),
   },
   {
     id: "thread.steerQueuedMessage:ctrl+enter",
-    alongside: {
-      key: "mod+shift+enter",
-      command: "thread.steerQueuedMessage",
-      when: "!terminalFocus",
-    },
+    alongside: requireDefaultKeybinding("thread.steerQueuedMessage", "mod+shift+enter"),
     after: [
-      {
-        key: "mod+enter",
-        command: "composer.sendAlternate",
-        when: "composerFocus && turnRunning",
-      },
-      {
-        key: "mod+enter",
-        command: "composer.sendBackground",
-        when: "composerFocus && draftThreadRoute",
-      },
+      requireDefaultKeybinding("composer.sendAlternate", "mod+enter"),
+      requireDefaultKeybinding("composer.sendBackground", "mod+enter"),
     ],
-    rule: {
-      key: "ctrl+enter",
-      command: "thread.steerQueuedMessage",
-      when: "!terminalFocus && (isMac || !composerFocus || composerEmpty)",
-    },
+    rule: requireDefaultKeybinding("thread.steerQueuedMessage", "ctrl+enter"),
   },
 ];
 
@@ -149,7 +136,9 @@ function keybindingShortcutContext(rule: KeybindingRule): string | null {
   if (!parsed) return null;
   const encoded = encodeShortcut(parsed);
   if (!encoded) return null;
-  return `${encoded}\u0000${rule.when ?? ""}`;
+  if (rule.when === undefined) return `${encoded}\u0000`;
+  const whenAst = parseKeybindingWhenExpression(rule.when);
+  return `${encoded}\u0000${whenAst ? encodeWhenAst(whenAst) : rule.when}`;
 }
 
 function hasSameShortcutContext(left: KeybindingRule, right: KeybindingRule): boolean {
@@ -157,58 +146,6 @@ function hasSameShortcutContext(left: KeybindingRule, right: KeybindingRule): bo
   const rightContext = keybindingShortcutContext(right);
   if (!leftContext || !rightContext) return false;
   return leftContext === rightContext;
-}
-
-function matchesPlatformShortcut(
-  left: KeybindingShortcut,
-  right: KeybindingShortcut,
-  isMac: boolean,
-): boolean {
-  return (
-    left.key === right.key &&
-    left.altKey === right.altKey &&
-    left.shiftKey === right.shiftKey &&
-    (left.metaKey || (left.modKey && isMac)) === (right.metaKey || (right.modKey && isMac)) &&
-    (left.ctrlKey || (left.modKey && !isMac)) === (right.ctrlKey || (right.modKey && !isMac))
-  );
-}
-
-function evaluateWhenNode(
-  node: KeybindingWhenNode | null | undefined,
-  env: ReadonlyMap<string, boolean>,
-): boolean {
-  if (!node) return true;
-  switch (node.type) {
-    case "identifier":
-      if (node.name === "true") return true;
-      if (node.name === "false") return false;
-      return env.get(node.name) ?? false;
-    case "not":
-      return !evaluateWhenNode(node.node, env);
-    case "and":
-      return evaluateWhenNode(node.left, env) && evaluateWhenNode(node.right, env);
-    case "or":
-      return evaluateWhenNode(node.left, env) || evaluateWhenNode(node.right, env);
-  }
-}
-
-function collectWhenVariables(node: KeybindingWhenNode | null | undefined, out: Set<string>): void {
-  if (!node) return;
-  switch (node.type) {
-    case "identifier":
-      if (node.name !== "true" && node.name !== "false" && node.name !== "isMac") {
-        out.add(node.name);
-      }
-      return;
-    case "not":
-      collectWhenVariables(node.node, out);
-      return;
-    case "and":
-    case "or":
-      collectWhenVariables(node.left, out);
-      collectWhenVariables(node.right, out);
-      return;
-  }
 }
 
 function whenConditionsOverlap(
@@ -222,17 +159,24 @@ function whenConditionsOverlap(
     return true;
   }
   const variables = new Set<string>();
-  collectWhenVariables(leftAst, variables);
-  collectWhenVariables(rightAst, variables);
+  collectKeybindingWhenIdentifiers(leftAst, variables);
+  collectKeybindingWhenIdentifiers(rightAst, variables);
+  variables.delete("true");
+  variables.delete("false");
+  variables.delete("isMac");
   if (variables.size > 8) return true;
   const names = [...variables];
   const env = new Map<string, boolean>([["isMac", isMac]]);
+  const lookup = (name: string) => env.get(name) ?? false;
   const total = 1 << names.length;
   for (let mask = 0; mask < total; mask += 1) {
     for (let index = 0; index < names.length; index += 1) {
       env.set(names[index]!, ((mask >> index) & 1) === 1);
     }
-    if (evaluateWhenNode(leftAst, env) && evaluateWhenNode(rightAst, env)) {
+    if (
+      evaluateKeybindingWhenNode(leftAst, lookup) &&
+      evaluateKeybindingWhenNode(rightAst, lookup)
+    ) {
       return true;
     }
   }
@@ -244,9 +188,10 @@ function rulesOverlap(left: KeybindingRule, right: KeybindingRule): boolean {
   const rightShortcut = parseKeybindingShortcut(right.key);
   if (!leftShortcut || !rightShortcut) return false;
   return (
-    (matchesPlatformShortcut(leftShortcut, rightShortcut, true) &&
+    (shortcutConflictKey(leftShortcut, "MacIntel") ===
+      shortcutConflictKey(rightShortcut, "MacIntel") &&
       whenConditionsOverlap(left.when, right.when, true)) ||
-    (matchesPlatformShortcut(leftShortcut, rightShortcut, false) &&
+    (shortcutConflictKey(leftShortcut, "Linux") === shortcutConflictKey(rightShortcut, "Linux") &&
       whenConditionsOverlap(left.when, right.when, false))
   );
 }

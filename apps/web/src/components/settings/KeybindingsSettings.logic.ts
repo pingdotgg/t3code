@@ -8,6 +8,7 @@ import {
   type ResolvedKeybindingsConfig,
 } from "@t3tools/contracts";
 import {
+  collectKeybindingWhenIdentifiers,
   DEFAULT_RESOLVED_KEYBINDINGS,
   duplicateSymbolLetterKey,
   parseKeybindingShortcut,
@@ -82,7 +83,7 @@ const CORE_WHEN_VARIABLES = [
 
 const DEFAULT_WHEN_VARIABLES = new Set<string>(CORE_WHEN_VARIABLES);
 for (const binding of DEFAULT_RESOLVED_KEYBINDINGS) {
-  collectWhenIdentifiersFromNode(binding.whenAst, DEFAULT_WHEN_VARIABLES);
+  collectKeybindingWhenIdentifiers(binding.whenAst, DEFAULT_WHEN_VARIABLES);
 }
 
 export const DEFAULT_WHEN_VARIABLE =
@@ -426,33 +427,13 @@ export function filterKeybindingRows(
   });
 }
 
-function collectWhenIdentifiersFromNode(
-  node: KeybindingWhenNode | undefined,
-  identifiers: Set<string>,
-): void {
-  if (!node) return;
-  switch (node.type) {
-    case "identifier":
-      identifiers.add(node.name);
-      return;
-    case "not":
-      collectWhenIdentifiersFromNode(node.node, identifiers);
-      return;
-    case "and":
-    case "or":
-      collectWhenIdentifiersFromNode(node.left, identifiers);
-      collectWhenIdentifiersFromNode(node.right, identifiers);
-      return;
-  }
-}
-
 export function isKnownWhenVariable(identifier: string): boolean {
   return KNOWN_WHEN_VARIABLES.has(identifier);
 }
 
 export function unknownWhenVariables(node: KeybindingWhenNode | undefined): ReadonlyArray<string> {
   const identifiers = new Set<string>();
-  collectWhenIdentifiersFromNode(node, identifiers);
+  collectKeybindingWhenIdentifiers(node, identifiers);
   return [...identifiers].filter((identifier) => !isKnownWhenVariable(identifier)).toSorted();
 }
 

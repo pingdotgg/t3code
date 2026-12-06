@@ -10,6 +10,8 @@ import {
   THREAD_JUMP_KEYBINDING_COMMANDS,
 } from "@t3tools/contracts";
 
+import { isMacPlatform } from "./keybindingMatching.ts";
+
 export {
   duplicateSymbolLetterKey,
   EVENT_CODE_SHORTCUT_KEYS,
@@ -107,7 +109,7 @@ export const DEFAULT_KEYBINDINGS: ReadonlyArray<KeybindingRule> = [
   {
     key: "ctrl+enter",
     command: "thread.steerQueuedMessage",
-    when: "!terminalFocus && (isMac || !composerFocus || composerEmpty)",
+    when: "!terminalFocus && (!editableFocus || composerFocus) && (isMac || !composerFocus || composerEmpty)",
   },
   {
     key: "mod+alt+enter",
@@ -371,6 +373,64 @@ export function parseKeybindingWhenExpression(expression: string): KeybindingWhe
   const ast = parseOr(0);
   if (!ast || index !== tokens.length) return null;
   return ast;
+}
+
+export function evaluateKeybindingWhenNode(
+  node: KeybindingWhenNode | null | undefined,
+  lookup: (name: string) => boolean,
+): boolean {
+  if (!node) return true;
+  switch (node.type) {
+    case "identifier":
+      if (node.name === "true") return true;
+      if (node.name === "false") return false;
+      return lookup(node.name);
+    case "not":
+      return !evaluateKeybindingWhenNode(node.node, lookup);
+    case "and":
+      return (
+        evaluateKeybindingWhenNode(node.left, lookup) &&
+        evaluateKeybindingWhenNode(node.right, lookup)
+      );
+    case "or":
+      return (
+        evaluateKeybindingWhenNode(node.left, lookup) ||
+        evaluateKeybindingWhenNode(node.right, lookup)
+      );
+  }
+}
+
+export function collectKeybindingWhenIdentifiers(
+  node: KeybindingWhenNode | null | undefined,
+  identifiers: Set<string>,
+): void {
+  if (!node) return;
+  switch (node.type) {
+    case "identifier":
+      identifiers.add(node.name);
+      return;
+    case "not":
+      collectKeybindingWhenIdentifiers(node.node, identifiers);
+      return;
+    case "and":
+    case "or":
+      collectKeybindingWhenIdentifiers(node.left, identifiers);
+      collectKeybindingWhenIdentifiers(node.right, identifiers);
+      return;
+  }
+}
+
+export function shortcutConflictKey(shortcut: KeybindingShortcut, platform: string): string {
+  const useMetaForMod = isMacPlatform(platform);
+  const metaKey = shortcut.metaKey || (shortcut.modKey && useMetaForMod);
+  const ctrlKey = shortcut.ctrlKey || (shortcut.modKey && !useMetaForMod);
+  return [
+    shortcut.key,
+    metaKey ? "meta" : "",
+    ctrlKey ? "ctrl" : "",
+    shortcut.shiftKey ? "shift" : "",
+    shortcut.altKey ? "alt" : "",
+  ].join("|");
 }
 
 export function compileResolvedKeybindingRule(rule: KeybindingRule): ResolvedKeybindingRule | null {

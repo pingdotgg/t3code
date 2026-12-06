@@ -566,7 +566,7 @@ describe("composer and pull request shortcuts", () => {
     },
   );
 
-  it("binds Ctrl+Enter to send the first queued message without breaking alternate send while typing", () => {
+  it("binds Ctrl+Enter to send the first queued message without breaking alternate send or other inputs", () => {
     const ctrlEnter = event({ key: "Enter", ctrlKey: true });
 
     for (const composerFocus of [false, true]) {
@@ -574,7 +574,12 @@ describe("composer and pull request shortcuts", () => {
         assert.strictEqual(
           resolveShortcutCommand(ctrlEnter, DEFAULT_RESOLVED_KEYBINDINGS, {
             platform: "MacIntel",
-            context: { composerFocus, composerEmpty, turnRunning: true },
+            context: {
+              composerFocus,
+              editableFocus: composerFocus,
+              composerEmpty,
+              turnRunning: true,
+            },
           }),
           "thread.steerQueuedMessage",
         );
@@ -587,25 +592,54 @@ describe("composer and pull request shortcuts", () => {
       }),
     );
 
+    for (const platform of ["MacIntel", "Win32", "Linux"]) {
+      assert.isNull(
+        resolveShortcutCommand(ctrlEnter, DEFAULT_RESOLVED_KEYBINDINGS, {
+          platform,
+          context: {
+            editableFocus: true,
+            composerFocus: false,
+            composerEmpty: true,
+            turnRunning: true,
+          },
+        }),
+      );
+    }
+
     for (const platform of ["Win32", "Linux"]) {
       assert.strictEqual(
         resolveShortcutCommand(ctrlEnter, DEFAULT_RESOLVED_KEYBINDINGS, {
           platform,
-          context: { composerFocus: false, composerEmpty: false, turnRunning: true },
+          context: {
+            composerFocus: false,
+            editableFocus: false,
+            composerEmpty: false,
+            turnRunning: true,
+          },
         }),
         "thread.steerQueuedMessage",
       );
       assert.strictEqual(
         resolveShortcutCommand(ctrlEnter, DEFAULT_RESOLVED_KEYBINDINGS, {
           platform,
-          context: { composerFocus: true, composerEmpty: true, turnRunning: true },
+          context: {
+            composerFocus: true,
+            editableFocus: true,
+            composerEmpty: true,
+            turnRunning: true,
+          },
         }),
         "thread.steerQueuedMessage",
       );
       assert.strictEqual(
         resolveShortcutCommand(ctrlEnter, DEFAULT_RESOLVED_KEYBINDINGS, {
           platform,
-          context: { composerFocus: true, composerEmpty: false, turnRunning: true },
+          context: {
+            composerFocus: true,
+            editableFocus: true,
+            composerEmpty: false,
+            turnRunning: true,
+          },
         }),
         "composer.sendAlternate",
       );

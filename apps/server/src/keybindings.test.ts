@@ -574,58 +574,103 @@ it.layer(NodeServices.layer)("keybindings", (it) => {
   );
 
   it.effect(
-    "preserves precedence of leading overlapping custom rules and orders Ctrl+Enter after stock composer Mod+Enter when steer is missing",
+    "preserves precedence of leading overlapping custom rules while keeping disjoint leading rules out of composer ordering",
     () =>
       Effect.gen(function* () {
-        const { keybindingsConfigPath } = yield* ServerConfig.ServerConfig;
-        const leadingCustom = {
-          key: "ctrl+enter",
-          command: "script.leading-custom.run",
-        } as const;
         const existingWithoutCtrlEnter = SharedKeybindings.DEFAULT_KEYBINDINGS.filter(
           (rule) => !(rule.command === "thread.steerQueuedMessage" && rule.key === "ctrl+enter"),
         );
-        yield* writeKeybindingsConfig(keybindingsConfigPath, [
-          leadingCustom,
-          ...existingWithoutCtrlEnter,
-        ]);
 
-        const keybindings = yield* Keybindings.Keybindings;
-        yield* keybindings.syncDefaultKeybindingsOnStartup;
+        // Overlapping leading custom rule keeps higher precedence than migrated Ctrl+Enter.
+        yield* Effect.gen(function* () {
+          const { keybindingsConfigPath } = yield* ServerConfig.ServerConfig;
+          const leadingCustom = {
+            key: "ctrl+enter",
+            command: "script.leading-custom.run",
+          } as const;
+          yield* writeKeybindingsConfig(keybindingsConfigPath, [
+            leadingCustom,
+            ...existingWithoutCtrlEnter,
+          ]);
+          const keybindings = yield* Keybindings.Keybindings;
+          yield* keybindings.syncDefaultKeybindingsOnStartup;
 
-        const withLeadingCustom = yield* readKeybindingsConfig(keybindingsConfigPath);
-        const ctrlEnterBeforeCustom = withLeadingCustom.findIndex(
-          (rule) => rule.command === "thread.steerQueuedMessage" && rule.key === "ctrl+enter",
-        );
-        const leadingCustomIndex = withLeadingCustom.findIndex(
-          (rule) => rule.command === leadingCustom.command,
-        );
-        assert.isAtLeast(ctrlEnterBeforeCustom, 0);
-        assert.isBelow(ctrlEnterBeforeCustom, leadingCustomIndex);
+          const persisted = yield* readKeybindingsConfig(keybindingsConfigPath);
+          const ctrlEnterIndex = persisted.findIndex(
+            (rule) => rule.command === "thread.steerQueuedMessage" && rule.key === "ctrl+enter",
+          );
+          const leadingCustomIndex = persisted.findIndex(
+            (rule) => rule.command === leadingCustom.command,
+          );
+          assert.isAtLeast(ctrlEnterIndex, 0);
+          assert.isBelow(ctrlEnterIndex, leadingCustomIndex);
+        }).pipe(Effect.provide(layerKeybindings()));
 
-        const withoutSteerCommand = SharedKeybindings.DEFAULT_KEYBINDINGS.filter(
-          (rule) => rule.command !== "thread.steerQueuedMessage",
-        );
-        const disjointLeadingCustom = {
-          key: "ctrl+enter",
-          command: "script.terminal-only.run",
-          when: "terminalFocus",
-        } as const;
-        yield* writeKeybindingsConfig(keybindingsConfigPath, [
-          disjointLeadingCustom,
-          ...withoutSteerCommand,
-        ]);
-        yield* keybindings.syncDefaultKeybindingsOnStartup;
+        // Disjoint leading custom rule (terminalFocus) keeps migrated Ctrl+Enter after composer Mod+Enter.
+        yield* Effect.gen(function* () {
+          const { keybindingsConfigPath } = yield* ServerConfig.ServerConfig;
+          const disjointLeadingCustom = {
+            key: "ctrl+enter",
+            command: "script.terminal-only.run",
+            when: "terminalFocus",
+          } as const;
+          yield* writeKeybindingsConfig(keybindingsConfigPath, [
+            disjointLeadingCustom,
+            ...existingWithoutCtrlEnter,
+          ]);
+          const keybindings = yield* Keybindings.Keybindings;
+          yield* keybindings.syncDefaultKeybindingsOnStartup;
 
-        const afterMissingSteer = yield* readKeybindingsConfig(keybindingsConfigPath);
-        const ctrlEnterAfterComposer = afterMissingSteer.findIndex(
-          (rule) => rule.command === "thread.steerQueuedMessage" && rule.key === "ctrl+enter",
-        );
-        const sendAlternateIndex = afterMissingSteer.findIndex(
-          (rule) => rule.command === "composer.sendAlternate" && rule.key === "mod+enter",
-        );
-        assert.isAbove(ctrlEnterAfterComposer, sendAlternateIndex);
-      }).pipe(Effect.provide(layerKeybindings())),
+          const persisted = yield* readKeybindingsConfig(keybindingsConfigPath);
+          const ctrlEnterIndex = persisted.findIndex(
+            (rule) => rule.command === "thread.steerQueuedMessage" && rule.key === "ctrl+enter",
+          );
+          const sendAlternateIndex = persisted.findIndex(
+            (rule) => rule.command === "composer.sendAlternate" && rule.key === "mod+enter",
+          );
+          assert.isAbove(ctrlEnterIndex, sendAlternateIndex);
+
+          const withoutSteerCommand = SharedKeybindings.DEFAULT_KEYBINDINGS.filter(
+            (rule) => rule.command !== "thread.steerQueuedMessage",
+          );
+          yield* writeKeybindingsConfig(keybindingsConfigPath, [
+            disjointLeadingCustom,
+            ...withoutSteerCommand,
+          ]);
+          yield* keybindings.syncDefaultKeybindingsOnStartup;
+          const afterMissingSteer = yield* readKeybindingsConfig(keybindingsConfigPath);
+          assert.isAbove(
+            afterMissingSteer.findIndex(
+              (rule) => rule.command === "thread.steerQueuedMessage" && rule.key === "ctrl+enter",
+            ),
+            afterMissingSteer.findIndex(
+              (rule) => rule.command === "composer.sendAlternate" && rule.key === "mod+enter",
+            ),
+          );
+        }).pipe(Effect.provide(layerKeybindings()));
+
+        // Settings-serialized parenthesized `when` spelling is recognized and not duplicated on startup.
+        yield* Effect.gen(function* () {
+          const { keybindingsConfigPath } = yield* ServerConfig.ServerConfig;
+          const serializedCtrlEnter = {
+            key: "ctrl+enter",
+            command: "thread.steerQueuedMessage",
+            when: "((!(terminalFocus) && (!(editableFocus) || composerFocus)) && ((isMac || !(composerFocus)) || composerEmpty))",
+          } as const;
+          yield* writeKeybindingsConfig(keybindingsConfigPath, [
+            ...existingWithoutCtrlEnter,
+            serializedCtrlEnter,
+          ]);
+          const keybindings = yield* Keybindings.Keybindings;
+          yield* keybindings.syncDefaultKeybindingsOnStartup;
+
+          const persisted = yield* readKeybindingsConfig(keybindingsConfigPath);
+          const ctrlEnterRules = persisted.filter(
+            (rule) => rule.command === "thread.steerQueuedMessage" && rule.key === "ctrl+enter",
+          );
+          assert.equal(ctrlEnterRules.length, 1);
+        }).pipe(Effect.provide(layerKeybindings()));
+      }),
   );
 
   it.effect("refuses to overwrite malformed keybindings config", () =>
