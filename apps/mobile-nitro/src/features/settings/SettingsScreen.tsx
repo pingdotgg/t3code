@@ -547,7 +547,7 @@ export function SettingsScreen() {
       <ScrollPage
         gap={28}
         paddingTop={8}
-        paddingBottom={Platform.OS === "android" ? insets.bottom + 96 : 24}
+        paddingBottom={Platform.OS === "android" ? insets.bottom + 152 : 24}
         background={inSidebar ? theme.drawer : theme.screen}
       >
         {sections.length === 0 ? (
