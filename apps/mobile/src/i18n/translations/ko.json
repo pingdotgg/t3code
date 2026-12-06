@@ -10736,7 +10736,7 @@
   "916ef61df1b2381a": "이슈 더 불러오기 재시도",
   "ceb3277ddbff1866": "이슈 더 불러오기",
   "c0a2d58ea50122a3": "트래커가 거부했습니다.",
-  "3ed9c97f8d57c3ee": "Thread details",
+  "3ed9c97f8d57c3ee": "스레드 세부 정보",
   "f101ed3586e8039c": "명령 팔레트 닫기",
   "fc080539514cc277": "명령, 프로젝트, 스레드 검색",
   "dbc0288da29ce1d4": "메시지를 검색하는 중…",
@@ -11983,68 +11983,65 @@
   "3dc87739c7bec663": "메시지를 편집할 수 없습니다",
   "2d70e3b344c65591": "대화를 표시할 수 없습니다",
   "3931dd33281646aa": "작업 시작 중…",
-  "db2ab9179ba7afa9": "Could not stop server",
-  "89b47ad6c14843e3": "Servers",
-  "e3fcd929eb8ea654": ["Stop ", ["label"]],
-  "923f23c203c37117": "Tasks",
-  "db959cbdc54ec6cf": "Show fewer tasks",
+  "db2ab9179ba7afa9": "서버를 중지할 수 없습니다",
+  "89b47ad6c14843e3": "서버",
+  "e3fcd929eb8ea654": [["label"], " 중지"],
+  "923f23c203c37117": "작업",
+  "db959cbdc54ec6cf": "작업 적게 보기",
   "a6b3d36a72052782": [
     [
       "count",
       "plural",
       {
-        "one": ["Show ", ["count"], " more task"],
-        "other": ["Show ", ["count"], " more tasks"]
+        "other": ["작업 ", ["count"], "개 더 보기"]
       }
     ]
   ],
-  "b2ca78e944d7f42b": "Could not update automation",
-  "78807d2cfb173b59": "Automations",
-  "8b287f411af695f6": "Paused",
-  "8e87a705b94895b2": "Running",
-  "9abfdf286e275f95": "Last run failed",
-  "0325345a208bc875": "Active",
-  "3077560fdab78024": "Manage scheduled tasks",
-  "8adb8d5bf0dd8021": "Machine load",
+  "b2ca78e944d7f42b": "자동화를 업데이트할 수 없습니다",
+  "78807d2cfb173b59": "자동화",
+  "8b287f411af695f6": "일시 중지됨",
+  "8e87a705b94895b2": "진행 중",
+  "9abfdf286e275f95": "마지막 실행 실패",
+  "0325345a208bc875": "활성",
+  "3077560fdab78024": "예약된 작업 관리",
+  "8adb8d5bf0dd8021": "머신 부하",
   "a249c54a2e2de3b4": "CPU",
-  "15166c1be00d83be": "Unavailable",
+  "15166c1be00d83be": "사용할 수 없음",
   "9086c514bf648d6b": [
     [
       "count",
       "plural",
       {
-        "one": [["count"], " CPU"],
-        "other": [["count"], " CPUs"]
+        "other": ["CPU ", ["count"], "개"]
       }
     ]
   ],
-  "74e11fa4858279e7": "Memory",
-  "1c528b5b00db717f": [["available"], " available"],
-  "b4d3e3d43fd03323": "Disk",
-  "76e2fbdd0af19a6b": [["free"], " free"],
-  "f5da861729fb37e6": "Could not open editor.",
-  "731c739a4f63f30a": "Browse workspace files",
+  "74e11fa4858279e7": "메모리",
+  "1c528b5b00db717f": [["available"], " 사용 가능"],
+  "b4d3e3d43fd03323": "디스크",
+  "76e2fbdd0af19a6b": [["free"], " 남음"],
+  "f5da861729fb37e6": "편집기를 열 수 없습니다.",
+  "731c739a4f63f30a": "워크스페이스 파일 탐색",
   "7a1e248de17e2685": [
     [
       "count",
       "plural",
       {
-        "one": [["count"], " open session"],
-        "other": [["count"], " open sessions"]
+        "other": ["열린 세션 ", ["count"], "개"]
       }
     ]
   ],
-  "5aeb17ee01023d97": "Open a shell for this thread",
-  "d8e6512314e18e52": "Inspect changes and turn diffs",
-  "eff1bc5c16169972": "Project scripts",
-  "620891bfd5a9a102": "Lineage & side chats",
-  "8199deb7ae65312b": "Parent thread",
-  "dbb1528cf8ba5791": "Fork",
-  "e8b26c1ae443eec4": "Related thread",
-  "f70dcd91536eb023": "Context window",
-  "c7544b1b91c150cf": "Used",
-  "a82ba9ffb1e47311": [["percent"], "% of context window"],
-  "57821eab41d8c31c": "All usage limits",
+  "5aeb17ee01023d97": "이 스레드용 셸 열기",
+  "d8e6512314e18e52": "변경 사항과 턴 차이 검사",
+  "eff1bc5c16169972": "프로젝트 스크립트",
+  "620891bfd5a9a102": "계보 및 사이드 채팅",
+  "8199deb7ae65312b": "상위 스레드",
+  "dbb1528cf8ba5791": "포크",
+  "e8b26c1ae443eec4": "관련 스레드",
+  "f70dcd91536eb023": "컨텍스트 창",
+  "c7544b1b91c150cf": "사용됨",
+  "a82ba9ffb1e47311": ["컨텍스트 창의 ", ["percent"], "%"],
+  "57821eab41d8c31c": "모든 사용량 한도",
   "1e4799a24780496c": "프롬프트 링크 복사",
   "c8b554791f39f200": [["title"], " ", ["before"], " → ", ["after"], " 토큰"],
   "a2195e7a986c1341": "전송 대기 중",
@@ -12094,8 +12091,8 @@
   "f174b5d3c91658f9": "스레드는 대화와 코드와 함께 이동하며, 푸시하지 않은 커밋과 커밋하지 않은 변경 사항도 포함됩니다. 이 사본은 읽기 전용이 됩니다.",
   "a87c05459518cd4a": "이 기기에 전송 대기 중인 메시지가 있습니다. 먼저 보내거나 삭제하세요.",
   "7fa8a4d836b4d075": "이 머신에는 연결된 머신이 없습니다. 데스크톱 또는 웹의 설정에서 연결하세요.",
-  "113f94797ab87dd9": "Close thread details",
-  "c8d9aa66b3c604cb": "Open thread details",
+  "113f94797ab87dd9": "스레드 세부 정보 닫기",
+  "c8d9aa66b3c604cb": "스레드 세부 정보 열기",
   "195408eb265c7db4": "파일 닫기",
   "895fa5806e9d7771": ["오디오 · ", ["size"]],
   "b25c8e5689b78802": "오디오",

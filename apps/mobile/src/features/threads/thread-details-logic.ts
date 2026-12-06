@@ -114,11 +114,7 @@ export function resolveThreadDetailsUsageAccount(
   if (providerInstanceId === null) return null;
   const report = collectProviderUsageLimits(providerInstanceId, providers, sources, now, model);
   if (!report || report.accounts.length === 0) return null;
-  return (
-    report.accounts.find((account) => account.instanceId === providerInstanceId) ??
-    report.accounts[0] ??
-    null
-  );
+  return report.accounts.find((account) => account.instanceId === providerInstanceId) ?? null;
 }
 
 export function hostResourcePercent(fraction: number): number {

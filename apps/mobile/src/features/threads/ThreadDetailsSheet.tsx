@@ -591,9 +591,19 @@ function ThreadDetailsSheetContent(props: ThreadDetailsSheetProps) {
   const threadId = ThreadId.make(props.route.params.threadId);
   const threadRef = scopeThreadRef(environmentId, threadId);
 
-  const threadShell = useThreadShell(threadRef);
-  const { selectedThreadProject, selectedEnvironmentConnection, selectedEnvironmentRuntime } =
-    useThreadSelection();
+  const {
+    selectedThread,
+    selectedThreadProject,
+    selectedEnvironmentConnection,
+    selectedEnvironmentRuntime,
+  } = useThreadSelection();
+  const threadShell =
+    useThreadShell(threadRef) ??
+    (selectedThread !== null &&
+    selectedThread.environmentId === environmentId &&
+    selectedThread.id === threadId
+      ? selectedThread
+      : null);
   const project =
     useProject(threadShell ? scopeProjectRef(environmentId, threadShell.projectId) : null) ??
     selectedThreadProject;
@@ -612,8 +622,8 @@ function ThreadDetailsSheetContent(props: ThreadDetailsSheetProps) {
   const reportedModelSelection = useThreadReportedModelSelection(threadRef);
 
   const { selectedThreadCwd, selectedThreadWorktreePath } = useSelectedThreadWorktree();
-  const threadCwd = threadShell?.worktreePath ?? project?.workspaceRoot ?? selectedThreadCwd;
-  const threadWorktreePath = threadShell?.worktreePath ?? selectedThreadWorktreePath;
+  const threadCwd = selectedThreadCwd;
+  const threadWorktreePath = selectedThreadWorktreePath;
 
   const canOperateThread = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const canReadTerminal = useEnvironmentScope(environmentId, AuthTerminalReadScope);
@@ -625,6 +635,14 @@ function ThreadDetailsSheetContent(props: ThreadDetailsSheetProps) {
     replace: presentation === "sheet",
     context: threadShell ?? undefined,
   });
+  const handleOpenPullRequest = (url: string): Promise<boolean> => {
+    if (!closeInspectorSheet) return openPullRequest(url);
+    return new Promise((resolve) => {
+      presentRoute(() => {
+        void openPullRequest(url).then(resolve, () => resolve(false));
+      });
+    });
+  };
 
   const gitStatus = useEnvironmentQuery(
     threadShell !== null && threadCwd !== null
@@ -655,6 +673,7 @@ function ThreadDetailsSheetContent(props: ThreadDetailsSheetProps) {
     project !== null &&
     !isScratchProject(project, serverConfig.scratchWorkspaceRoot);
   const isRepo = gitStatus.data?.isRepo ?? false;
+  const canReviewChanges = isRepo || (project?.trackedFolders?.length ?? 0) > 0;
   const currentBranchLabel = gitStatus.data?.refName ?? threadShell?.branch ?? gt`Detached HEAD`;
   const gitStatusText = statusSummary(gitStatus.data, m);
   const linkedIssues: ReadonlyArray<ThreadIssueLink> = threadShell?.issues ?? [];
@@ -833,10 +852,10 @@ function ThreadDetailsSheetContent(props: ThreadDetailsSheetProps) {
   }) => {
     if (presentation === "sheet") {
       navigation.goBack();
+      openLinkedThread(target);
     } else {
-      closeInspectorSheet?.();
+      presentRoute(() => openLinkedThread(target));
     }
-    openLinkedThread(target);
   };
 
   const environmentLabel =
@@ -932,7 +951,7 @@ function ThreadDetailsSheetContent(props: ThreadDetailsSheetProps) {
                 description={gitStatusText}
                 onPress={handleOpenGit}
               />
-              {isRepo ? (
+              {canReviewChanges ? (
                 <View className="border-t border-border-subtle">
                   <ListRow
                     icon="text.bubble"
@@ -963,7 +982,7 @@ function ThreadDetailsSheetContent(props: ThreadDetailsSheetProps) {
                 line={line}
                 separator={false}
                 surfaceClassName="text-grouped-card"
-                openPullRequest={openPullRequest}
+                openPullRequest={handleOpenPullRequest}
                 actions={linkedPrActions}
               />
             </View>

@@ -10823,7 +10823,7 @@
   "916ef61df1b2381a": "Issue の追加読み込みを再試行",
   "ceb3277ddbff1866": "さらに Issue を読み込む",
   "c0a2d58ea50122a3": "トラッカーが拒否しました。",
-  "3ed9c97f8d57c3ee": "Thread details",
+  "3ed9c97f8d57c3ee": "スレッドの詳細",
   "f101ed3586e8039c": "コマンドパレットを閉じる",
   "fc080539514cc277": "コマンド、プロジェクト、スレッドを検索",
   "dbc0288da29ce1d4": "メッセージを検索しています…",
@@ -12066,68 +12066,65 @@
   "3dc87739c7bec663": "メッセージを編集できませんでした",
   "2d70e3b344c65591": "会話を表示できませんでした",
   "3931dd33281646aa": "タスクを開始しています…",
-  "db2ab9179ba7afa9": "Could not stop server",
-  "89b47ad6c14843e3": "Servers",
-  "e3fcd929eb8ea654": ["Stop ", ["label"]],
-  "923f23c203c37117": "Tasks",
-  "db959cbdc54ec6cf": "Show fewer tasks",
+  "db2ab9179ba7afa9": "サーバーを停止できませんでした",
+  "89b47ad6c14843e3": "サーバー",
+  "e3fcd929eb8ea654": [["label"], " を停止"],
+  "923f23c203c37117": "タスク",
+  "db959cbdc54ec6cf": "タスクの表示を減らす",
   "a6b3d36a72052782": [
     [
       "count",
       "plural",
       {
-        "one": ["Show ", ["count"], " more task"],
-        "other": ["Show ", ["count"], " more tasks"]
+        "other": ["さらに ", ["count"], " 件のタスクを表示"]
       }
     ]
   ],
-  "b2ca78e944d7f42b": "Could not update automation",
-  "78807d2cfb173b59": "Automations",
-  "8b287f411af695f6": "Paused",
-  "8e87a705b94895b2": "Running",
-  "9abfdf286e275f95": "Last run failed",
-  "0325345a208bc875": "Active",
-  "3077560fdab78024": "Manage scheduled tasks",
-  "8adb8d5bf0dd8021": "Machine load",
+  "b2ca78e944d7f42b": "自動化を更新できませんでした",
+  "78807d2cfb173b59": "自動化",
+  "8b287f411af695f6": "一時停止中",
+  "8e87a705b94895b2": "実行中",
+  "9abfdf286e275f95": "前回の実行に失敗",
+  "0325345a208bc875": "アクティブ",
+  "3077560fdab78024": "スケジュールタスクを管理",
+  "8adb8d5bf0dd8021": "マシンの負荷",
   "a249c54a2e2de3b4": "CPU",
-  "15166c1be00d83be": "Unavailable",
+  "15166c1be00d83be": "利用不可",
   "9086c514bf648d6b": [
     [
       "count",
       "plural",
       {
-        "one": [["count"], " CPU"],
-        "other": [["count"], " CPUs"]
+        "other": [["count"], " 個の CPU"]
       }
     ]
   ],
-  "74e11fa4858279e7": "Memory",
-  "1c528b5b00db717f": [["available"], " available"],
-  "b4d3e3d43fd03323": "Disk",
-  "76e2fbdd0af19a6b": [["free"], " free"],
-  "f5da861729fb37e6": "Could not open editor.",
-  "731c739a4f63f30a": "Browse workspace files",
+  "74e11fa4858279e7": "メモリ",
+  "1c528b5b00db717f": [["available"], " 使用可能"],
+  "b4d3e3d43fd03323": "ディスク",
+  "76e2fbdd0af19a6b": ["空き ", ["free"]],
+  "f5da861729fb37e6": "エディタを開けませんでした。",
+  "731c739a4f63f30a": "ワークスペースのファイルを参照",
   "7a1e248de17e2685": [
     [
       "count",
       "plural",
       {
-        "one": [["count"], " open session"],
-        "other": [["count"], " open sessions"]
+        "other": ["開いているセッション ", ["count"], " 件"]
       }
     ]
   ],
-  "5aeb17ee01023d97": "Open a shell for this thread",
-  "d8e6512314e18e52": "Inspect changes and turn diffs",
-  "eff1bc5c16169972": "Project scripts",
-  "620891bfd5a9a102": "Lineage & side chats",
-  "8199deb7ae65312b": "Parent thread",
-  "dbb1528cf8ba5791": "Fork",
-  "e8b26c1ae443eec4": "Related thread",
-  "f70dcd91536eb023": "Context window",
-  "c7544b1b91c150cf": "Used",
-  "a82ba9ffb1e47311": [["percent"], "% of context window"],
-  "57821eab41d8c31c": "All usage limits",
+  "5aeb17ee01023d97": "このスレッド用のシェルを開く",
+  "d8e6512314e18e52": "変更とターンの差分を確認",
+  "eff1bc5c16169972": "プロジェクトスクリプト",
+  "620891bfd5a9a102": "系譜とサイドチャット",
+  "8199deb7ae65312b": "親スレッド",
+  "dbb1528cf8ba5791": "フォーク",
+  "e8b26c1ae443eec4": "関連スレッド",
+  "f70dcd91536eb023": "コンテキストウィンドウ",
+  "c7544b1b91c150cf": "使用済み",
+  "a82ba9ffb1e47311": ["コンテキストウィンドウの ", ["percent"], "%"],
+  "57821eab41d8c31c": "すべての使用量の上限",
   "1e4799a24780496c": "プロンプトのリンクをコピー",
   "c8b554791f39f200": [["title"], " ", ["before"], " → ", ["after"], " トークン"],
   "a2195e7a986c1341": "送信待ち",
@@ -12177,8 +12174,8 @@
   "f174b5d3c91658f9": "スレッドは会話とコードごと移動します。プッシュしていないコミットや未コミットの変更も含まれます。このコピーは読み取り専用になります。",
   "a87c05459518cd4a": "このデバイスに送信待ちのメッセージがあります。先に送信するか破棄してください。",
   "7fa8a4d836b4d075": "このマシンにはリンクされたマシンがありません。デスクトップまたは Web の設定でリンクしてください。",
-  "113f94797ab87dd9": "Close thread details",
-  "c8d9aa66b3c604cb": "Open thread details",
+  "113f94797ab87dd9": "スレッドの詳細を閉じる",
+  "c8d9aa66b3c604cb": "スレッドの詳細を開く",
   "195408eb265c7db4": "ファイルを閉じる",
   "895fa5806e9d7771": ["音声 · ", ["size"]],
   "b25c8e5689b78802": "音声",
