@@ -115,12 +115,16 @@ function scanSnapshotContinuation(state: number, data: string, limit = data.leng
     }
     replacementCount = remainingBytes;
   };
+  // Inside a CSI Ghostty executes 0x00-0x0F as they arrive, so a dropped CSI keeps them.
+  let executed = "";
   let end = 0;
   while (state !== TERMINAL_SEQUENCE_GROUND && end < limit) {
-    state = nextTerminalSequenceState(state, data.charCodeAt(end), replayC1);
+    const unit = data.charCodeAt(end);
+    if ((state & 7) === SEQUENCE_CSI && unit < 0x10) executed += data[end];
+    state = nextTerminalSequenceState(state, unit, replayC1);
     end += 1;
   }
-  return { state, end, control, replacementCount };
+  return { state, end, control: executed + control, replacementCount };
 }
 
 /** Skip the continuation of an omitted snapshot prefix, retaining any new escape sequence. */
@@ -144,10 +148,10 @@ export function skipTerminalSnapshotContinuation(state: number, data: string) {
     return { state: next, data: control + "\ufffd".repeat(replacementCount) + data.slice(end) };
   }
   // Hold a final ESC until we know whether it starts a new sequence or completes ST.
-  if (end + 1 === data.length) return { state: SEQUENCE_ESCAPE, data: "" };
+  if (end + 1 === data.length) return { state: SEQUENCE_ESCAPE, data: control };
   return {
     state: TERMINAL_SEQUENCE_GROUND,
-    data: data.slice(data[end + 1] === "\\" ? end + 2 : end),
+    data: control + data.slice(data[end + 1] === "\\" ? end + 2 : end),
   };
 }
 
@@ -160,12 +164,14 @@ export function retainedTerminalHistory(history: string, maxBytes: number): stri
     return "";
   }
 
-  const encoded = historyEncoder.encode(history);
-  if (encoded.byteLength <= maxBytes) {
+  // Each UTF-16 unit encodes to at least one UTF-8 byte; +1 ensures a split leading surrogate falls outside maxBytes.
+  const suffix = history.length > maxBytes + 1 ? history.slice(-(maxBytes + 1)) : history;
+  const encoded = historyEncoder.encode(suffix);
+  if (suffix.length === history.length && encoded.byteLength <= maxBytes) {
     return history;
   }
 
-  let start = encoded.byteLength - maxBytes;
+  let start = Math.max(0, encoded.byteLength - maxBytes);
   while (start < encoded.length) {
     const byte = encoded[start];
     if (byte === undefined || (byte & 0b1100_0000) !== 0b1000_0000) {
@@ -181,8 +187,17 @@ export function retainedTerminalHistory(history: string, maxBytes: number): stri
     0,
     history.length - retained.length,
   );
-  const { end, control, replacementCount } = scanSnapshotContinuation(state, retained);
-  const tail = retained.slice(end);
+  if (state === TERMINAL_SEQUENCE_GROUND) return retained;
+  const escape = retained.indexOf("\u001b");
+  const {
+    state: next,
+    end,
+    control,
+    replacementCount,
+  } = scanSnapshotContinuation(state, retained, escape < 0 ? retained.length : escape);
+  const tail = retained.slice(
+    next !== TERMINAL_SEQUENCE_GROUND && retained[end + 1] === "\\" ? end + 2 : end,
+  );
   if (replacementCount === 0) return control + tail;
   // The two-byte ESC form fits where the consumed code point did. Each replacement
   // glyph takes three bytes, so keep only as many as fit alongside the control and tail.
@@ -193,17 +208,13 @@ export function retainedTerminalHistory(history: string, maxBytes: number): stri
 /** Keep a whole unfinished prefix when possible, or skip its continuation during replay. */
 export function retainTerminalSnapshotHistory(history: string, maxBytes: number) {
   const retained = retainedTerminalHistory(history, maxBytes);
-  if (retained.length > 0) return { history: retained };
-
-  // The last ESC starts a sequence independently of the discarded prefix.
+  // The last ESC starts a sequence independently of the discarded prefix. Without one in
+  // the retained text, a history ending outside ground was cut inside its final sequence.
   const start = history.lastIndexOf("\u001b");
-  if (start < 0) return { history: retained };
+  if (start < 0 || retained.includes("\u001b")) return { history: retained };
   const state = terminalSequenceStateAfter(TERMINAL_SEQUENCE_GROUND, history, start);
   if (state === TERMINAL_SEQUENCE_GROUND) return { history: retained };
-  const pending = history.slice(start);
-  return historyEncoder.encode(pending).byteLength <= maxBytes
-    ? { history: pending }
-    : { history: "", historySequenceState: state };
+  return { history: retained, historySequenceState: state };
 }
 
 const TrimmedNonEmptyStringSchema = TrimmedNonEmptyString;
@@ -250,6 +261,11 @@ export const TerminalObserveInput = Schema.Struct({
   ...TerminalSessionInput.fields,
   // The viewer can skip a discarded prefix using the snapshot's parser state.
   supportsSnapshotSequenceState: Schema.optional(Schema.Boolean),
+  // Snapshots carry only the history a client this bounded keeps; older servers ignore it.
+  maxHistoryBytes: Schema.optional(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
+  // Incremental attach cursor; older servers ignore these and return a full snapshot.
+  afterSequence: Schema.optional(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
+  sessionGeneration: Schema.optional(TrimmedNonEmptyStringSchema.check(Schema.isMaxLength(128))),
 });
 export type TerminalObserveInput = Schema.Codec.Encoded<typeof TerminalObserveInput>;
 
@@ -265,8 +281,6 @@ export const TerminalAttachInput = Schema.Struct({
   restartIfNotRunning: Schema.optional(Schema.Boolean),
   // Resubscriptions preserve stopped terminals; unknown IDs recover after a server restart.
   resume: Schema.optional(Schema.Boolean),
-  // Snapshots carry only the history a client this bounded keeps; older servers ignore it.
-  maxHistoryBytes: Schema.optional(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
 });
 export type TerminalAttachInput = typeof TerminalAttachInput.Type;
 
@@ -353,6 +367,10 @@ export const TerminalSessionSnapshot = Schema.Struct({
   label: Schema.String.check(Schema.isMaxLength(128)),
   updatedAt: Schema.String,
   sequence: Schema.optional(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
+  // Rotates on restart or clear so stale incremental attach cursors fall back to a full snapshot.
+  sessionGeneration: Schema.optional(TrimmedNonEmptyStringSchema.check(Schema.isMaxLength(128))),
+  // True when `history` holds only output after the caller's `afterSequence`.
+  incremental: Schema.optional(Schema.Boolean),
   // The PTY grid every renderer of this terminal should draw; absent from older servers.
   cols: Schema.optional(TerminalColsSchema),
   rows: Schema.optional(TerminalRowsSchema),
