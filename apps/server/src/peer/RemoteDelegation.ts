@@ -36,6 +36,8 @@ import * as Stream from "effect/Stream";
 import * as Tool from "effect/ai/Tool";
 import { withExecutedModelNote } from "@t3tools/provider-core/server/subagentProjection";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
+import { isDelegateRoleDisabled, resolveDelegateRolePrompt } from "@t3tools/shared/delegateRoles";
+import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 
 import type * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import { ProjectToolkit } from "../mcp/toolkits/project/tools.ts";
@@ -53,6 +55,7 @@ import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import { forkParked } from "../serverActivation.ts";
 import * as PeerForwarding from "./PeerForwarding.ts";
 import {
@@ -175,6 +178,7 @@ const make = Effect.gen(function* () {
   const projects = yield* ProjectService.ProjectService;
   const repositoryIdentities = yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
   const random = yield* SecureRandom.SecureRandom;
+  const serverSettings = yield* ServerSettings.ServerSettingsService;
   const hereId = yield* ServerEnvironment.ServerEnvironment.pipe(
     Effect.flatMap((environment) => environment.getEnvironmentId),
   );
@@ -369,7 +373,37 @@ const make = Effect.gen(function* () {
       // Both are scoped to the provider session, as every key a caller passes is:
       // the forwarder scopes the launch's, and the record's names it.
       const key = input.clientRequestId ?? (yield* random.uuidV4());
-      const task = taskPrompt(input);
+      const commandId = CommandId.make(
+        `command:mcp:${encodeURIComponent(scope.requestNamespace)}:remote-delegate:${encodeURIComponent(key)}`,
+      );
+      const isRetryOfAcceptedDelegation = yield* threads.hasReceipt(commandId);
+      // The peer runs the task elsewhere, but role enablement and prompt resolve from the LOCAL parent project.
+      const { roleDisabled, rolePrefix } = yield* serverSettings.getSettings.pipe(
+        Effect.map((settings) => {
+          const resolved = resolveProjectSettings(settings, parent.thread.projectId).settings;
+          return {
+            roleDisabled:
+              !isRetryOfAcceptedDelegation && isDelegateRoleDisabled(resolved, input.role),
+            rolePrefix: resolveDelegateRolePrompt(settings, parent.thread.projectId, input.role),
+          };
+        }),
+        Effect.mapError(
+          () =>
+            new OrchestratorMcpFailure({
+              code: "orchestration_error",
+              message: "Unable to read server settings.",
+            }),
+        ),
+      );
+      if (roleDisabled) {
+        return yield* Effect.fail(
+          new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message: `Delegation role "${input.role}" is disabled.`,
+          }),
+        );
+      }
+      const task = taskPrompt(input, rolePrefix);
       const title = input.title ?? parent.thread.title;
       const launched = yield* forwarding
         .call(scope, ProjectToolkit.tools.t3_thread_launch, target.environmentId, {
@@ -410,9 +444,6 @@ const make = Effect.gen(function* () {
       const link = yield* links.get(target.environmentId).pipe(
         Effect.map(Option.getOrUndefined),
         Effect.orElseSucceed(() => undefined),
-      );
-      const commandId = CommandId.make(
-        `command:mcp:${encodeURIComponent(scope.requestNamespace)}:remote-delegate:${encodeURIComponent(key)}`,
       );
       const remoteChild: OrchestrationV2RemoteTaskChild = {
         environmentId: target.environmentId,

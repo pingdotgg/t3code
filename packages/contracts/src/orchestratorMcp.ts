@@ -48,6 +48,12 @@ import {
   isProviderNativeSubagentThread,
 } from "./orchestrationV2.ts";
 import {
+  BUILTIN_DELEGATE_ROLES,
+  DELEGATE_ROLE_PATTERN,
+  DelegateRoleId,
+  type BuiltinDelegateRole,
+} from "./delegateRole.ts";
+import {
   ProviderOptionSelection,
   ProviderOptionSelections,
   ProviderOptionSelectionValue,
@@ -160,15 +166,10 @@ export const OrchestratorMcpInteractionMode = Schema.Union([
 ]);
 export type OrchestratorMcpInteractionMode = typeof OrchestratorMcpInteractionMode.Type;
 
-export const OrchestratorMcpTaskRole = Schema.Literals([
-  "implementation",
-  "research",
-  "review",
-  "design",
-  "test",
-  "general",
-]);
-export type OrchestratorMcpTaskRole = typeof OrchestratorMcpTaskRole.Type;
+export { BUILTIN_DELEGATE_ROLES, DELEGATE_ROLE_PATTERN, type BuiltinDelegateRole };
+
+export const OrchestratorMcpTaskRole = DelegateRoleId;
+export type OrchestratorMcpTaskRole = DelegateRoleId;
 
 export const OrchestratorMcpDelegatedTaskStatus = Schema.Literals([
   "queued",
