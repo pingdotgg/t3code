@@ -493,6 +493,41 @@ it("offers the server's other sign-in methods and a terminal, and restarts with 
   expect(state.startProviderAuth.mock.calls[1]![0].input.methodId).toBe("console");
 });
 
+it("stops a sign-in that was still starting when setup is cancelled", async () => {
+  setup([agent("claudeAgent", "Claude Code", signedOut), agent("codex", "Codex")]);
+  const started = Promise.withResolvers<unknown>();
+  state.startProviderAuth.mockReturnValue(started.promise);
+  await using _screen = await mountWelcome();
+
+  await click("Set up Claude Code");
+  await vi.waitFor(() => expect(state.startProviderAuth).toHaveBeenCalledOnce());
+  await click("Cancel setup: Claude Code");
+  expect(state.cancelProviderAuth).not.toHaveBeenCalled();
+  await act(async () => started.resolve(AsyncResult.success(signIn("claudeAgent", {}))));
+  await vi.waitFor(() =>
+    expect(state.cancelProviderAuth).toHaveBeenCalledWith({
+      environmentId: primaryId,
+      input: { instanceId: "claudeAgent", flowId: "claudeAgent-flow" },
+    }),
+  );
+});
+
+it("does not restart a sign-in with another method once setup is cancelled", async () => {
+  setup([agent("claudeAgent", "Claude Code", signedOut), agent("codex", "Codex")]);
+  signInsStartWith({ claudeAgent: claudeBrowser(true) });
+  await using _screen = await mountWelcome();
+
+  await click("Set up Claude Code");
+  await vi.waitFor(() => expect(pageText()).toContain("Sign in at claude.ai"));
+  const stopped = Promise.withResolvers<unknown>();
+  state.cancelProviderAuth.mockReturnValue(stopped.promise);
+  await click("Other ways to sign in");
+  await click("Anthropic Console");
+  await click("Cancel setup: Claude Code");
+  await act(async () => stopped.resolve(AsyncResult.success(undefined)));
+  expect(state.startProviderAuth).toHaveBeenCalledOnce();
+});
+
 it("signs in through the terminal on a server that cannot sign in for the user", async () => {
   setup([
     agent("claudeAgent", "Claude Code", { ...signedOut, setup: undefined }),
@@ -508,9 +543,15 @@ it("signs in through the terminal on a server that cannot sign in for the user",
 });
 
 it("keeps a signed-in ChatGPT account ready, and moves a signed-out one to the Codex CLI", async () => {
+  const codexWork = ProviderInstanceId.make("codex-work");
   const managed = {
     [ProviderInstanceId.make("codex")]: {
       driver: ProviderDriverKind.make("codex"),
+      config: { setupMode: "managed" },
+    },
+    [codexWork]: {
+      driver: ProviderDriverKind.make("codex"),
+      enabled: false,
       config: { setupMode: "managed" },
     },
   };
@@ -524,11 +565,23 @@ it("keeps a signed-in ChatGPT account ready, and moves a signed-out one to the C
     expect(pageText()).not.toMatch(NO_CHATGPT_CONNECTION);
   }
 
-  setup([agent("codex", "Codex", signedOut)], managed);
+  setup(
+    [
+      agent("codex", "Codex", signedOut),
+      agent("codex", "Codex Work", { ...signedOut, instanceId: codexWork }),
+    ],
+    managed,
+  );
   await using _screen = await mountWelcome();
   await click("Set up Codex");
   await vi.waitFor(() => expect(state.mutateProviderInstance).toHaveBeenCalledOnce());
-  expect(
-    state.mutateProviderInstance.mock.calls[0]![0].input.providerInstanceMutation.instance.config,
-  ).toEqual({ setupMode: "existing" });
+  const saved = () =>
+    state.mutateProviderInstance.mock.lastCall![0].input.providerInstanceMutation.instance;
+  expect(saved().config).toEqual({ setupMode: "existing" });
+
+  // Turn on only enables a second account; it keeps its ChatGPT account mode.
+  await click("Add more agents");
+  await click("Turn on: Codex Work");
+  await vi.waitFor(() => expect(state.mutateProviderInstance).toHaveBeenCalledTimes(2));
+  expect(saved()).toMatchObject({ enabled: true, config: { setupMode: "managed" } });
 });

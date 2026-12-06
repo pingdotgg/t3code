@@ -151,6 +151,8 @@ export function useWelcomeSetup({
   const controllersRef = useRef(new Map<ProviderInstanceId, AbortController>());
   // The agents whose sign-in already started for this Set up, so it starts once by itself.
   const signInBegunRef = useRef(new Set<ProviderInstanceId>());
+  // Counts each agent's stopped sign-ins, so work that resumes after one stops does not go on.
+  const attemptsRef = useRef(new Map<ProviderInstanceId, number>());
   // The sign-in method the user picked under Other ways to sign in.
   const [methods, setMethods] = useState<ReadonlyMap<ProviderInstanceId, string>>(() => new Map());
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- ends the waits on server state when the page unmounts
@@ -160,6 +162,8 @@ export function useWelcomeSetup({
       for (const controller of controllers.values()) controller.abort();
     };
   }, []);
+
+  const attemptOf = (instanceId: ProviderInstanceId) => attemptsRef.current.get(instanceId) ?? 0;
 
   const withId = <V,>(set: ReadonlySet<V>, id: V, on: boolean) => {
     const next = new Set(set);
@@ -304,6 +308,7 @@ export function useWelcomeSetup({
       next.delete(instanceId);
       return next;
     });
+    const attempt = attemptOf(instanceId);
     const result = await startAuth({
       environmentId,
       input: {
@@ -313,6 +318,14 @@ export function useWelcomeSetup({
       },
     });
     setStartingSignIn((current) => withId(current, instanceId, false));
+    if (attemptOf(instanceId) !== attempt) {
+      // The stop could not see this flow while it was starting, so stop it now.
+      const started = result._tag === "Success" ? result.value : null;
+      if (started !== null && isAuthRunning(started) && started.flowId) {
+        void cancelAuth({ environmentId, input: { instanceId, flowId: started.flowId } });
+      }
+      return;
+    }
     if (result._tag === "Success" || isAtomCommandInterrupted(result)) return;
     const message =
       commandFailureMessage(result) ??
@@ -328,6 +341,7 @@ export function useWelcomeSetup({
   };
 
   const cancelRunningSignIn = async (instanceId: ProviderInstanceId) => {
+    attemptsRef.current.set(instanceId, attemptOf(instanceId) + 1);
     const state = readAuth(instanceId);
     if (state !== null && isAuthRunning(state) && state.flowId) {
       await cancelAuth({ environmentId, input: { instanceId, flowId: state.flowId } });
@@ -337,7 +351,11 @@ export function useWelcomeSetup({
   /** Restarts the sign-in with another method, such as an API key instead of the browser. */
   const switchMethod = async (provider: ServerProvider, methodId: string) => {
     setMethods((current) => new Map(current).set(provider.instanceId, methodId));
-    await cancelRunningSignIn(provider.instanceId);
+    const stopping = cancelRunningSignIn(provider.instanceId);
+    const attempt = attemptOf(provider.instanceId);
+    await stopping;
+    // Cancel can close the agent while the old sign-in stops.
+    if (attempt !== attemptOf(provider.instanceId)) return;
     await startSignIn(provider, methodId);
   };
 

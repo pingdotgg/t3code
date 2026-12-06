@@ -50,6 +50,23 @@ export type FirstClassAgentDriver = (typeof FIRST_CLASS_AGENT_DRIVERS)[number];
 export const isFirstClassAgentDriver = (driver: string): driver is FirstClassAgentDriver =>
   (FIRST_CLASS_AGENT_DRIVERS as ReadonlyArray<string>).includes(driver);
 
+const firstClassAgents = (allowed: ReadonlyArray<ServerProvider>) =>
+  FIRST_CLASS_AGENT_DRIVERS.flatMap((driver) => {
+    const pick =
+      allowed.find((provider) => provider.instanceId === driver) ??
+      allowed.find((provider) => provider.driver === driver);
+    return pick === undefined ? [] : [pick];
+  });
+
+/**
+ * Whether the Welcome page guides this instance's setup. It guides only the first-class rows, so
+ * a second account of the same agent, such as `codex-work`, is set up in Settings instead.
+ */
+export const welcomeGuidesInstance = (
+  allowed: ReadonlyArray<ServerProvider>,
+  instanceId: ProviderInstanceId,
+) => firstClassAgents(allowed).some((provider) => provider.instanceId === instanceId);
+
 /**
  * Splits allowed providers into first-class agents (each driver's default instance, else its
  * first), other agents already on the computer, and agents to add. Other groups sort by state,
@@ -65,12 +82,7 @@ export function groupWelcomeAgents(
   const found: Array<{ readonly provider: ServerProvider; readonly state: FoundState }> = [];
   const available: ServerProvider[] = [];
   const allowed = (providers ?? []).filter(isAllowed);
-  const firstClass = FIRST_CLASS_AGENT_DRIVERS.flatMap((driver) => {
-    const pick =
-      allowed.find((provider) => provider.instanceId === driver) ??
-      allowed.find((provider) => provider.driver === driver);
-    return pick === undefined ? [] : [pick];
-  });
+  const firstClass = firstClassAgents(allowed);
   let checking = providers == null;
   let readyCount = 0;
   for (const provider of allowed) {

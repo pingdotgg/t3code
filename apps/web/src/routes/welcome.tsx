@@ -31,9 +31,10 @@ function WelcomeRouteView() {
   const hash = useLocation({ select: (location) => location.hash });
   const { setup: setupInstanceId } = Route.useSearch();
   const reviewProjects = hash.startsWith("projects:");
+  const resumeAgents = hash.startsWith("agents:");
   // Sign-in and project import shortcuts carry the computer they were opened for.
   const resumeEnvironmentId =
-    hash.startsWith("agents:") || reviewProjects
+    resumeAgents || reviewProjects
       ? Option.getOrUndefined(decodeEnvironmentId(hash.slice(hash.indexOf(":") + 1)))
       : undefined;
   const primaryEnvironmentId = usePrimaryEnvironmentId();
@@ -48,6 +49,8 @@ function WelcomeRouteView() {
   const environmentId =
     (resumeKnown ? resumeEnvironmentId : undefined) ??
     (reviewProjects ? null : primaryEnvironmentId);
+  // A Set up asked for one computer never starts on another.
+  const setupForEnvironment = resumeAgents && !resumeKnown ? undefined : setupInstanceId;
   // The root can remount this pending outlet after navigation; do not reopen setup.
   const isWelcomeRoute = useLocation({ select: (location) => location.pathname === "/welcome" });
   const [dismissed, setDismissed] = useState(false);
@@ -59,7 +62,7 @@ function WelcomeRouteView() {
       key={environmentId}
       environmentId={environmentId}
       reviewProjects={reviewProjects}
-      setupInstanceId={setupInstanceId}
+      setupInstanceId={setupForEnvironment}
       onDone={async (projectRef) => {
         setDismissed(true);
         if (projectRef !== undefined) {

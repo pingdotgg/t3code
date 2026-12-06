@@ -70,6 +70,7 @@ import {
   groupWelcomeAgents,
   isBrokenVersion,
   isFirstClassAgentDriver,
+  turnedOnInstance,
   welcomeAgentState,
   welcomeOffersPhone,
 } from "../../onboarding/welcomePage.logic";
@@ -593,7 +594,8 @@ function AgentsSection({
     });
   };
 
-  const turnOn = async (provider: ServerProvider) => {
+  // Turn on only enables the agent; Set up also moves a ChatGPT account instance to the CLI.
+  const turnOn = async (provider: ServerProvider, setUp: boolean) => {
     const config = readConfig();
     if (config === null) return false;
     const instance = config.settings.providerInstances[provider.instanceId] ?? {
@@ -602,7 +604,9 @@ function AgentsSection({
     const result = await persistProviderInstance({
       operation: "upsert",
       instanceId: provider.instanceId,
-      instance: setUpInstance(instance, setupModeLocked(provider)),
+      instance: setUp
+        ? setUpInstance(instance, setupModeLocked(provider))
+        : turnedOnInstance(instance),
     });
     if (result._tag === "Failure") {
       if (!isAtomCommandInterrupted(result)) {
@@ -620,7 +624,11 @@ function AgentsSection({
     return true;
   };
 
-  const setup = useWelcomeSetup({ environmentId, setupModeLocked, turnOn });
+  const setup = useWelcomeSetup({
+    environmentId,
+    setupModeLocked,
+    turnOn: (provider) => turnOn(provider, true),
+  });
   const canSetUp = canManageProviders && serverConfig !== null;
   const toSetUp = firstClass.filter((provider) => stepOf(provider) !== "done");
   const needsWork = (instanceId: ProviderInstanceId) =>
@@ -665,7 +673,7 @@ function AgentsSection({
           variant="outline"
           aria-label={gt`Turn on: ${{ agent: name }}`}
           disabled={!canManageProviders || serverConfig === null}
-          onClick={() => void turnOn(provider)}
+          onClick={() => void turnOn(provider, false)}
         >
           <T>Turn on</T>
         </Button>

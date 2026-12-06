@@ -1,3 +1,4 @@
+import type { PreparedConnection } from "@t3tools/client-runtime/connection";
 import type { EnvironmentId } from "@t3tools/contracts";
 import { isLoopbackHost } from "@t3tools/shared/preview";
 
@@ -6,11 +7,17 @@ import { environmentPresentations } from "../../state/presentation";
 import { primaryEnvironmentIdAtom } from "../../state/primaryEnvironment";
 import { readPreparedConnection } from "../../state/session";
 
-export const isLoopbackUrl = (url: string | null) =>
-  url !== null && isLoopbackHost(new URL(url).hostname);
+/**
+ * Whether the server runs on this client's machine. An SSH tunnel also gives a loopback URL, but
+ * only for the forwarded API port, so the provider's callback port on the remote stays unreachable.
+ */
+export const isLocalConnection = (connection: PreparedConnection | null) =>
+  connection !== null &&
+  connection.target._tag !== "SshConnectionTarget" &&
+  isLoopbackHost(new URL(connection.httpBaseUrl).hostname);
 
 const isLocalEnvironment = (environmentId: EnvironmentId) =>
-  isLoopbackUrl(readPreparedConnection(environmentId)?.httpBaseUrl ?? null);
+  isLocalConnection(readPreparedConnection(environmentId));
 
 /**
  * Where a provider's sign-in should send its callback: `server` when this client runs on the
