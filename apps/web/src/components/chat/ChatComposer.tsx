@@ -3847,6 +3847,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       pendingUserInputs.length,
       projectSelectionRequired,
       speechInput.freezesEditor,
+      voiceInputActive,
       applyPromptReplacementStable,
       isComposerModelPickerOpen,
       openModelPickerStable,

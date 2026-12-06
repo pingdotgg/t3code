@@ -126,6 +126,7 @@ const LATE_DEFAULT_KEYBINDINGS: ReadonlyArray<{
     after: [
       requireDefaultKeybinding("composer.sendAlternate", "mod+enter"),
       requireDefaultKeybinding("composer.sendBackground", "mod+enter"),
+      requireDefaultKeybinding("composer.sendAndNextThread", "mod+enter"),
     ],
     rule: requireDefaultKeybinding("thread.steerQueuedMessage", "ctrl+enter"),
   },

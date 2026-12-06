@@ -515,6 +515,11 @@ it.layer(NodeServices.layer)("keybindings", (it) => {
           command: "composer.sendBackground",
           when: "composerFocus && draftThreadRoute",
         } as const;
+        const sendAndNextDefault = {
+          key: "mod+enter",
+          command: "composer.sendAndNextThread",
+          when: "composerFocus && !draftThreadRoute && !turnRunning",
+        } as const;
         const trailingCustom = {
           key: "ctrl+enter",
           command: "script.custom-enter.run",
@@ -552,12 +557,19 @@ it.layer(NodeServices.layer)("keybindings", (it) => {
             rule.key === sendBackgroundDefault.key &&
             rule.when === sendBackgroundDefault.when,
         );
+        const sendAndNextIndex = persisted.findIndex(
+          (rule) =>
+            rule.command === sendAndNextDefault.command &&
+            rule.key === sendAndNextDefault.key &&
+            rule.when === sendAndNextDefault.when,
+        );
         const trailingCustomIndex = persisted.findIndex(
           (rule) => rule.command === trailingCustom.command,
         );
         assert.isAbove(ctrlEnterIndex, steerDefaultIndex);
         assert.isAbove(ctrlEnterIndex, sendAlternateIndex);
         assert.isAbove(ctrlEnterIndex, sendBackgroundIndex);
+        assert.isAbove(ctrlEnterIndex, sendAndNextIndex);
         assert.isBelow(ctrlEnterIndex, trailingCustomIndex);
 
         // Removing the backfilled rule stays removed on subsequent startups.

@@ -643,6 +643,30 @@ describe("composer and pull request shortcuts", () => {
         }),
         "composer.sendAlternate",
       );
+      assert.strictEqual(
+        resolveShortcutCommand(ctrlEnter, DEFAULT_RESOLVED_KEYBINDINGS, {
+          platform,
+          context: {
+            composerFocus: true,
+            editableFocus: true,
+            composerEmpty: true,
+            turnRunning: false,
+          },
+        }),
+        "thread.steerQueuedMessage",
+      );
+      assert.strictEqual(
+        resolveShortcutCommand(ctrlEnter, DEFAULT_RESOLVED_KEYBINDINGS, {
+          platform,
+          context: {
+            composerFocus: true,
+            editableFocus: true,
+            composerEmpty: false,
+            turnRunning: false,
+          },
+        }),
+        "composer.sendAndNextThread",
+      );
     }
 
     for (const platform of ["MacIntel", "Win32", "Linux"]) {

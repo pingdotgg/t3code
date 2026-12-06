@@ -107,11 +107,6 @@ export const DEFAULT_KEYBINDINGS: ReadonlyArray<KeybindingRule> = [
     when: "composerFocus && draftThreadRoute",
   },
   {
-    key: "ctrl+enter",
-    command: "thread.steerQueuedMessage",
-    when: "!terminalFocus && (!editableFocus || composerFocus) && (isMac || !composerFocus || composerEmpty)",
-  },
-  {
     key: "mod+alt+enter",
     command: "composer.sendBackground",
     when: "composerFocus && draftThreadRoute",
@@ -125,6 +120,11 @@ export const DEFAULT_KEYBINDINGS: ReadonlyArray<KeybindingRule> = [
     key: "mod+enter",
     command: "composer.sendAndNextThread",
     when: "composerFocus && !draftThreadRoute && !turnRunning",
+  },
+  {
+    key: "ctrl+enter",
+    command: "thread.steerQueuedMessage",
+    when: "!terminalFocus && (!editableFocus || composerFocus) && (isMac || !composerFocus || composerEmpty)",
   },
   { key: "mod+n", command: "chat.new", when: "!terminalFocus" },
   { key: "mod+shift+o", command: "chat.new", when: "!terminalFocus" },
