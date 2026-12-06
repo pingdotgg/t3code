@@ -1,4 +1,5 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { useRightPanelStore } from "~/rightPanelStore";
 import { DownloadIcon, CopyIcon, CheckIcon, Code2Icon, EyeIcon, Table2Icon } from "lucide-react";
 import { msg, T, useGT, useMessages, Var, plural, part } from "gt-react";
 import { m, type MessageResolver } from "~/i18n/messages";
@@ -1324,6 +1325,10 @@ function FilePreviewPanelContent({
   selectedFilePending,
   workspaceMutationId,
 }: FilePreviewPanelProps) {
+  const handlePendingChange = useStableCallback((path: string, pending: boolean) => {
+    if (pending) useRightPanelStore.getState().keepFile(threadRef, path);
+    onPendingChange(path, pending);
+  });
   const relativePath =
     attachment === undefined ? resolveFilePreviewPath(requestedPath, cwd) : requestedPath;
   const draft = typeof composerDraftTarget === "string";
@@ -1996,7 +2001,7 @@ function FilePreviewPanelContent({
                 readOnly={
                   file.data.truncated || file.data.readOnly === true || isHostFile || !canWriteFiles
                 }
-                onPendingChange={onPendingChange}
+                onPendingChange={handlePendingChange}
               />
             ) : tableDelimiter && renderTable ? (
               <DelimitedTablePreview
@@ -2032,7 +2037,7 @@ function FilePreviewPanelContent({
                   revealRequestId={revealRequestId}
                   wordWrap={wordWrap}
                   onPostRender={fileLineReveal("virtualizer")}
-                  onPendingChange={onPendingChange}
+                  onPendingChange={handlePendingChange}
                   onEditorChange={handleEditorChangeStable}
                 />
               </DiffWorkerPoolProvider>
@@ -2060,7 +2065,13 @@ function FilePreviewPanelContent({
                     : trailChildOf(hostFolderPath, breadcrumbTrail ?? hostFolderPath)
                 }
                 selectedPathRevealId={revealRequestId}
-                onOpenFile={onOpenFile}
+                onOpenFile={(path, tabMode) => {
+                  if (tabMode === "preview") {
+                    useRightPanelStore.getState().openFile(threadRef, path, undefined, "preview");
+                  } else {
+                    onOpenFile(path);
+                  }
+                }}
                 onOpenFilePreview={(path) => {
                   setRenderMarkdownPreferred(true);
                   onOpenFile(path);

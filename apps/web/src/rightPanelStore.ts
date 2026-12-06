@@ -71,6 +71,7 @@ export type RightPanelSurface =
       relativePath: string;
       revealLine: number | null;
       revealRequestId: number;
+      tabMode?: "preview" | "kept";
       attachment?: ChatFileAttachment;
       /** Deepest workspace path retained for navigating back down after moving up. */
       folderTrail?: string;
@@ -212,7 +213,13 @@ interface RightPanelStoreState {
   openDevice: (ref: ScopedThreadRef, target: DeviceTabTarget, automatic?: boolean) => void;
   renameDevice: (ref: ScopedThreadRef, surfaceId: string, title: string) => void;
   openBrowser: (ref: ScopedThreadRef, tabId: string | null) => void;
-  openFile: (ref: ScopedThreadRef, relativePath: string, line?: number) => void;
+  openFile: (
+    ref: ScopedThreadRef,
+    relativePath: string,
+    line?: number,
+    tabMode?: "preview" | "kept",
+  ) => void;
+  keepFile: (ref: ScopedThreadRef, relativePath: string) => void;
   /** Moves in place; "" opens the root explorer. folderTrail keeps the return path; keepSource opens beside the source. */
   navigateFolder: (
     ref: ScopedThreadRef,
@@ -1146,7 +1153,7 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             ),
           }));
         }),
-      openFile: (ref, requestedPath, line) =>
+      openFile: (ref, requestedPath, line, tabMode = "kept") =>
         set((state) =>
           userAction(state, scopedThreadKey(ref), (current) => {
             if (requestedPath === ".") {
@@ -1169,6 +1176,13 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
               normalizeRevealLine(line),
               ++lastFileRevealRequestId,
             );
+            const preview = tabMode === "preview" && (!existing || existing.tabMode === "preview");
+            if (surface.kind === "file" && preview) surface.tabMode = "preview";
+            const previewIndex = preview
+              ? withoutStandaloneExplorer.findIndex(
+                  (entry) => entry.kind === "file" && entry.tabMode === "preview",
+                )
+              : -1;
             return {
               ...current,
               isOpen: true,
@@ -1177,10 +1191,28 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
                 ? withoutStandaloneExplorer.map((entry) =>
                     entry.id === surface.id ? surface : entry,
                   )
-                : [...withoutStandaloneExplorer, surface],
+                : previewIndex < 0
+                  ? [...withoutStandaloneExplorer, surface]
+                  : withoutStandaloneExplorer.map((entry, index) =>
+                      index === previewIndex ? surface : entry,
+                    ),
             };
           }),
         ),
+      keepFile: (ref, relativePath) =>
+        set((state) => {
+          const threadKey = scopedThreadKey(ref);
+          const existing = state.byThreadKey[threadKey]?.surfaces.find(
+            (surface) => surface.kind === "file" && surface.relativePath === relativePath,
+          );
+          if (existing?.kind !== "file" || existing.tabMode !== "preview") return state;
+          return automaticUpdate(state, threadKey, (current) => ({
+            ...current,
+            surfaces: current.surfaces.map((surface) =>
+              surface.id === existing.id ? { ...existing, tabMode: "kept" } : surface,
+            ),
+          }));
+        }),
       navigateFolder: (ref, surfaceId, relativePath, folderTrail, keepSource = false) =>
         set((state) =>
           userAction(state, scopedThreadKey(ref), (current) => {

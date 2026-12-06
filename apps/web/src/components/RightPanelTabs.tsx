@@ -154,6 +154,7 @@ export interface RightPanelTabsProps {
   previewRuntimeTabId?: ((tabId: string) => string) | undefined;
   terminalLabelsById: ReadonlyMap<string, string>;
   onActivate: (surface: RightPanelSurface) => void;
+  onKeepFile?: (relativePath: string) => void;
   onRenameDevice?: (surfaceId: string, title: string) => void;
   onCloseSurface: (surface: RightPanelSurface) => void;
   onCloseSelectedSurfaces: (surfaces: readonly RightPanelSurface[]) => void;
@@ -990,6 +991,7 @@ function SortableTabList(props: {
 }
 
 interface RightPanelTabHandlers {
+  onKeepFile: ((relativePath: string) => void) | undefined;
   onActivate: (surface: RightPanelSurface, extendSelection: boolean) => void;
   onClose: (surface: RightPanelSurface) => void;
   onAuxClick: (event: ReactMouseEvent, surface: RightPanelSurface) => void;
@@ -1138,6 +1140,9 @@ function RightPanelTab(
             <button
               type="button"
               onDoubleClick={(event) => {
+                if (!event.shiftKey && surface.kind === "file") {
+                  props.onKeepFile?.(surface.relativePath);
+                }
                 if (!event.shiftKey && surface.kind === "device" && props.canRename) {
                   onStartRename(surface.id);
                 }
@@ -1151,7 +1156,14 @@ function RightPanelTab(
               }
               onClick={(event) => onActivate(surface, event.shiftKey)}
             >
-              <span className="truncate">{title}</span>
+              <span
+                className={cn(
+                  "truncate",
+                  surface.kind === "file" && surface.tabMode === "preview" && "italic",
+                )}
+              >
+                {title}
+              </span>
             </button>
           }
           label={
@@ -1693,6 +1705,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
                       canRename={props.onRenameDevice !== undefined}
                       ownsDesktopTitleBar={ownsDesktopTitleBar}
                       onActivate={onActivateTab}
+                      onKeepFile={props.onKeepFile}
                       onClose={onCloseTab}
                       onAuxClick={onTabAuxClick}
                       onContextMenu={onTabContextMenu}

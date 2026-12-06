@@ -476,6 +476,34 @@ describe("rightPanelStore", () => {
     });
   });
 
+  it("reuses a file preview while preserving files opened permanently", () => {
+    const store = useRightPanelStore.getState();
+    const state = () =>
+      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA);
+    store.open(refA, "files");
+    store.openFile(refA, "src/index.ts", undefined, "preview");
+    store.openFile(refA, "README.md", undefined, "preview");
+    expect(state().surfaces.map((surface) => surface.id)).toEqual(["file:README.md"]);
+
+    store.openFile(refA, "README.md");
+    store.openFile(refA, "src/app.ts", undefined, "preview");
+    store.openFile(refA, "README.md", undefined, "preview");
+    store.openFile(refA, "package.json", undefined, "preview");
+    expect(state().surfaces.map((surface) => surface.id)).toEqual([
+      "file:README.md",
+      "file:package.json",
+    ]);
+    expect(state().activeSurfaceId).toBe("file:package.json");
+    store.keepFile(refA, "package.json");
+    store.openFile(refA, "src/other.ts", undefined, "preview");
+    expect(state().surfaces.map((surface) => surface.id)).toEqual([
+      "file:README.md",
+      "file:package.json",
+      "file:src/other.ts",
+    ]);
+    expect(useClosedViewStore.getState().entries).toEqual([]);
+  });
+
   it("updates line reveal requests when reopening a file surface", () => {
     useRightPanelStore.getState().openFile(refA, "src/index.ts", 42);
     const requestId = () => {
