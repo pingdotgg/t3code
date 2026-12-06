@@ -1,4 +1,5 @@
-import { deriveRevertTurnCountByUserMessageId, findRevertCheckpoint } from "../session-logic";
+import { deriveRevertTurnCountByUserMessageId } from "../session-logic";
+import { findRevertCheckpoint } from "@t3tools/client-runtime/state/thread-checkpoints";
 import { rewindFileRestore } from "@t3tools/client-runtime/state/thread-repositories";
 import { rewindToMessage } from "./chat/chatViewSend";
 import * as session from "../state/session";

@@ -30,13 +30,13 @@ import {
   deriveTimelineEntriesFromVisibleTurnItemsWithState,
   deriveRevertTurnCountByUserMessageId,
   derivePhase,
-  findRevertCheckpoint,
   isLatestRunSettled,
   selectMessageImageResources,
   type TimelineEntry,
   workEntryDisplayIndicatesToolFailure,
   workEntryIndicatesToolSuccess,
 } from "./session-logic";
+import { findRevertCheckpoint } from "@t3tools/client-runtime/state/thread-checkpoints";
 import {
   makeStreamingTimelineFixture,
   makeStreamingWorkTimelineFixture,
