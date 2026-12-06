@@ -258,10 +258,16 @@ const extractWrappedUserRequest = (candidate: string): string | undefined => {
   // Antigravity may concatenate a trailing <runtime_info> text block directly onto </user_request>.
   const runtimeSuffixMarker = "\n</user_request><runtime_info>";
   const runtimeSuffixIndex = normalized.lastIndexOf(runtimeSuffixMarker);
-  if (runtimeSuffixIndex >= bodyStart) {
+  if (runtimeSuffixIndex >= bodyStart && normalized.endsWith("</runtime_info>")) {
     return normalized.slice(bodyStart, runtimeSuffixIndex).trim();
   }
   return undefined;
+};
+
+const stripTrailingRuntimeInfo = (text: string): string => {
+  if (!text.endsWith("</runtime_info>")) return text;
+  const runtimeStart = text.lastIndexOf("<runtime_info>");
+  return runtimeStart > 0 ? text.slice(0, runtimeStart).trim() : text;
 };
 
 const matchesUserInputCandidate = (candidate: string, expected: string): boolean => {
@@ -269,12 +275,7 @@ const matchesUserInputCandidate = (candidate: string, expected: string): boolean
   const wrapped = extractWrappedUserRequest(candidate);
   if (wrapped !== undefined && wrapped === expected) return true;
   const stripped = stripLeadingAppContextBlocks(candidate);
-  if (stripped !== candidate) {
-    if (stripped === expected || candidate.endsWith(`\n\n${expected}`)) {
-      return true;
-    }
-  }
-  return false;
+  return stripTrailingRuntimeInfo(stripped) === expected;
 };
 
 const matchesUnanchoredUserInputRow = (
@@ -314,6 +315,7 @@ const inspectStepsAfter =
     ignoreTurnEvidenceAtOrBefore?: number,
     stopBeforeUserInputAfterIndex?: number,
     stopBeforeUserInputOffset = 0,
+    stopBeforeUserInputCompletionOffset = stopBeforeUserInputOffset,
     requireUserInputUpperBound?: boolean,
     requireUserInputBeforeComplete?: boolean,
     boundErrorToOwnUserInput?: boolean,
@@ -322,6 +324,7 @@ const inspectStepsAfter =
     completionUserInputOffset = ownUserInputOffset,
     turnStartOwnUserInputStartIndex = startIndex,
     turnStartOwnUserInputOffset = ownUserInputOffset,
+    turnStartOwnUserInputCompletionOffset = turnStartOwnUserInputOffset,
   ) =>
   (database: NodeSqlite.DatabaseSync): StepInspection | undefined => {
     const hasStatus =
@@ -349,7 +352,13 @@ const inspectStepsAfter =
     const maxExclusiveIndex =
       stopBeforeUserInputAfterIndex === undefined
         ? undefined
-        : selectUserInputAfter(stopBeforeUserInputAfterIndex, stopBeforeUserInputOffset);
+        : ((stopBeforeUserInputCompletionOffset !== stopBeforeUserInputOffset
+            ? selectUserInputAfter(
+                stopBeforeUserInputAfterIndex,
+                stopBeforeUserInputCompletionOffset,
+              )
+            : undefined) ??
+          selectUserInputAfter(stopBeforeUserInputAfterIndex, stopBeforeUserInputOffset));
     if (requireUserInputUpperBound === true && maxExclusiveIndex === undefined) {
       return undefined;
     }
@@ -368,28 +377,37 @@ const inspectStepsAfter =
             maxExclusiveIndex,
           );
     if (typeof newestRow?.idx !== "number" || typeof newestRow?.type !== "number") return undefined;
-    const baseOwnUserInputIndex =
-      requireUserInputBeforeComplete === true || boundErrorToOwnUserInput === true
-        ? selectUserInputAfter(startIndex, ownUserInputOffset, maxExclusiveIndex)
-        : undefined;
-    const completionUserInputIndex =
-      requireUserInputBeforeComplete !== true && boundErrorToOwnUserInput !== true
-        ? undefined
-        : completionUserInputOffset === ownUserInputOffset
-          ? baseOwnUserInputIndex
-          : selectUserInputAfter(startIndex, completionUserInputOffset, maxExclusiveIndex);
+    const needsOwnUserInput =
+      requireUserInputBeforeComplete === true ||
+      boundErrorToOwnUserInput === true ||
+      boundTurnStartToOwnUserInput === true;
+    const baseOwnUserInputIndex = needsOwnUserInput
+      ? selectUserInputAfter(startIndex, ownUserInputOffset, maxExclusiveIndex)
+      : undefined;
+    const completionUserInputIndex = !needsOwnUserInput
+      ? undefined
+      : completionUserInputOffset === ownUserInputOffset
+        ? baseOwnUserInputIndex
+        : selectUserInputAfter(startIndex, completionUserInputOffset, maxExclusiveIndex);
     // When an unanchored text match left completionUserInputOffset > ownUserInputOffset, seeing
     // completionUserInputIndex proves the prior prompt was uncommitted and locates this prompt's input.
     const ownUserInputIndex = completionUserInputIndex ?? baseOwnUserInputIndex;
+    const resolvedTurnStartOwnOffset =
+      completionUserInputIndex !== undefined && completionUserInputOffset !== ownUserInputOffset
+        ? turnStartOwnUserInputCompletionOffset
+        : turnStartOwnUserInputOffset;
     const turnStartOwnUserInputIndex =
       boundTurnStartToOwnUserInput !== true
         ? undefined
         : turnStartOwnUserInputStartIndex === startIndex &&
-            turnStartOwnUserInputOffset === ownUserInputOffset
+            resolvedTurnStartOwnOffset ===
+              (completionUserInputIndex !== undefined
+                ? completionUserInputOffset
+                : ownUserInputOffset)
           ? ownUserInputIndex
           : selectUserInputAfter(
               turnStartOwnUserInputStartIndex,
-              turnStartOwnUserInputOffset,
+              resolvedTurnStartOwnOffset,
               maxExclusiveIndex,
             );
     const baseErrorLowerBound =
@@ -672,6 +690,7 @@ interface PromptBaseline {
   readonly identity: { readonly dev: number; readonly ino: number } | undefined;
   readonly startIndex: number;
   readonly ownUserInputOffset: number;
+  readonly completionUserInputOffset: number;
 }
 
 // Where each check's prompt started, so a prompt-steer can read the whole turn.
@@ -989,6 +1008,10 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
         sameFile && afterLookup._tag === "managed" && upperBoundResolved
           ? upperBoundBaseline.ownUserInputOffset
           : 0,
+      stopBeforeUserInputCompletionOffset:
+        sameFile && afterLookup._tag === "managed" && upperBoundResolved
+          ? upperBoundBaseline.completionUserInputOffset
+          : 0,
     } as const;
   };
   const effectiveUserInputOffset = (baseOffset: number, userInputOffsetDelta?: number): number =>
@@ -1033,10 +1056,17 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
       const maxExclusiveIndex =
         upperBound.stopBeforeUserInputAfterIndex === undefined
           ? undefined
-          : selectAfter(
+          : ((upperBound.stopBeforeUserInputCompletionOffset !==
+            upperBound.stopBeforeUserInputOffset
+              ? selectAfter(
+                  upperBound.stopBeforeUserInputAfterIndex,
+                  upperBound.stopBeforeUserInputCompletionOffset,
+                )
+              : undefined) ??
+            selectAfter(
               upperBound.stopBeforeUserInputAfterIndex,
               upperBound.stopBeforeUserInputOffset,
-            );
+            ));
       if (options?.requireUserInputUpperBound === true && maxExclusiveIndex === undefined) {
         return undefined;
       }
@@ -1103,7 +1133,10 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
       const turnStartOwnStartIndex = matchedTurnBaseline ? turnBaseline.startIndex : startIndex;
       const turnStartOwnOffset = matchedTurnBaseline
         ? turnBaseline.ownUserInputOffset
-        : effectiveOwnOffset;
+        : ownUserInputOffset;
+      const turnStartOwnCompletionOffset = matchedTurnBaseline
+        ? turnBaseline.completionUserInputOffset
+        : completionUserInputOffset;
       const readOutcome:
         | { readonly _tag: "ok"; readonly inspection: StepInspection | undefined }
         | { readonly _tag: "unreadable" } = upperBound.upperBoundUnresolved
@@ -1118,6 +1151,7 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
                 options?.ignoreTurnEvidenceAtOrBefore,
                 upperBound.stopBeforeUserInputAfterIndex,
                 upperBound.stopBeforeUserInputOffset,
+                upperBound.stopBeforeUserInputCompletionOffset,
                 options?.requireUserInputUpperBound,
                 options?.requireUserInputBeforeComplete,
                 options?.boundErrorToOwnUserInput,
@@ -1126,6 +1160,7 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
                 effectiveCompletionOffset,
                 turnStartOwnStartIndex,
                 turnStartOwnOffset,
+                turnStartOwnCompletionOffset,
               ),
             ).pipe(
               Effect.map((inspection) => ({ _tag: "ok" as const, inspection })),
@@ -1190,6 +1225,7 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
     identity: before.identity,
     startIndex,
     ownUserInputOffset,
+    completionUserInputOffset,
   });
   return check;
 });

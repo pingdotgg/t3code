@@ -4581,6 +4581,305 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
   );
 
   it.effect(
+    "retains prompt counts across a reusable max_tokens failure so delayed Turn 1 steps cannot complete Turn 2",
+    () =>
+      Effect.gen(function* () {
+        const { profileDirectory, appendStatusSteps } = yield* makeStatusStepAppender(
+          "t3-agy-max-tokens-anchor-",
+        );
+        const turn2Reached = yield* Deferred.make<void>();
+        const opened = yield* openSessionWithRunningCommand(
+          {},
+          undefined,
+          { agentVersion: "1.5.11", holdsFirstPrompt: false },
+          {
+            profileDirectory,
+            initialToolCalls: [],
+            skipInitialReply: true,
+            skipInitialUsage: true,
+            onInitialPrompt: ({ promptOptions }) =>
+              Effect.gen(function* () {
+                if (promptOptions?.dispatched !== undefined) {
+                  yield* Deferred.succeed(promptOptions.dispatched, undefined);
+                }
+                return { stopReason: "max_tokens" as const };
+              }),
+            onSteerPrompt: () =>
+              Deferred.succeed(turn2Reached, undefined).pipe(Effect.andThen(Effect.never)),
+          },
+        );
+        yield* opened.startTurn(1, false, "Prompt 1 hitting max_tokens");
+        const turn1Done = yield* opened.until((event) => event.type === "turn.terminal");
+        const turn1Terminal = turn1Done.at(-1);
+        assert.equal(turn1Terminal?.type === "turn.terminal" && turn1Terminal.status, "failed");
+        // Turn 2 starts while Turn 1's USER_INPUT + DONE planner row have not yet committed.
+        yield* opened.startTurn(2, false, "Prompt 2");
+        yield* Deferred.await(turn2Reached);
+        appendStatusSteps([
+          [14, 3, Buffer.from("Prompt 1 hitting max_tokens")],
+          [15, 3, Buffer.from("Prompt 1 delayed reply.")],
+        ]);
+        yield* TestClock.adjust("15 minutes");
+        const turn2Done = yield* opened.until((event) => event.type === "turn.terminal");
+        const turn2Terminal = turn2Done.at(-1);
+        assert.equal(
+          turn2Terminal?.type === "turn.terminal" && turn2Terminal.status,
+          "failed",
+          "a reusable max_tokens turn must retain its prompt count anchor for Turn 2",
+        );
+      }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect(
+    "does not clear a bounded pre-intervening-turn wake failure when continuation usage_update sees Turn C progress",
+    () =>
+      Effect.gen(function* () {
+        const { profileDirectory, appendStatusSteps } = yield* makeStatusStepAppender(
+          "t3-agy-bounded-usage-progress-",
+        );
+        const badGateway = Buffer.from(
+          "Agent execution terminated due to error.\u0012agent executor error: Error 502, Message: Bad gateway, Status: 502 Bad Gateway",
+        );
+        const serviceUnavailable = Buffer.from(
+          "Agent execution terminated due to error.\u0012agent executor error: Error 503, Message: Service unavailable, Status: 503 Service Unavailable",
+        );
+        const turnCReached = yield* Deferred.make<void>();
+        const turnCRelease = yield* Deferred.make<EffectAcpSchema.PromptResponse>();
+        const opened = yield* openSessionWithRunningCommand(
+          { WaitMsBeforeAsync: 10000 },
+          undefined,
+          { agentVersion: "1.5.11", holdsFirstPrompt: false },
+          {
+            profileDirectory,
+            onSteerPrompt: ({ attempt, send }) =>
+              attempt === 1
+                ? Effect.succeed({ stopReason: "end_turn" as const })
+                : Effect.gen(function* () {
+                    yield* Deferred.succeed(turnCReached, undefined);
+                    const result = yield* Deferred.await(turnCRelease);
+                    yield* send({
+                      sessionUpdate: "agent_message_chunk",
+                      content: { type: "text", text: "Turn C answered." },
+                    });
+                    yield* send({ sessionUpdate: "usage_update", used: 9000, size: 1048576 });
+                    return result;
+                  }),
+          },
+        );
+        yield* opened.startTurn(1, false, "Prompt A");
+        const settled1 = yield* opened.throughPromptSettled;
+        yield* Queue.take(opened.promptSettledWithBackgroundWork);
+        const turn1Id = settled1.flatMap((event) =>
+          event.type === "provider_turn.updated" ? [event.providerTurn.id] : [],
+        )[0]!;
+        appendStatusSteps([
+          [14, 3, Buffer.from("Prompt A")],
+          [15, 3, Buffer.from("Started command.")],
+        ]);
+        yield* opened.session.steerTurn({
+          threadId: ThreadId.make("thread-antigravity-wake"),
+          runId: RunId.make("run-antigravity-wake-1"),
+          providerThread: opened.providerThread,
+          providerTurnId: turn1Id,
+          message: {
+            messageId: MessageId.make("message-antigravity-bounded-progress-steer-b"),
+            text: "Steer B",
+            attachments: [],
+            createdBy: "user",
+            creationSource: "web",
+          },
+        });
+        yield* Queue.take(opened.promptSettledWithBackgroundWork);
+        // Soft interrupt captures A's 502 as tentative before Steer B's USER_INPUT commits.
+        appendStatusSteps([[17, 3, badGateway]]);
+        yield* opened.session.interruptTurn({
+          providerThread: opened.providerThread,
+          providerTurnId: turn1Id,
+        });
+        const turn1Done = yield* opened.until((event) => event.type === "turn.terminal");
+        const turn1Terminal = turn1Done.at(-1);
+        assert.equal(
+          turn1Terminal?.type === "turn.terminal" && turn1Terminal.status,
+          "interrupted",
+        );
+        // Detached wake queues a continuation.
+        yield* opened.send({
+          sessionUpdate: "tool_call_update",
+          ...opened.command,
+          status: "completed",
+          rawOutput: { output: "Command finished.", exit_code: 0 },
+        });
+        yield* opened.send({
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: "Wake reply." },
+        });
+        assert.lengthOf(opened.offers, 1);
+        // Ordinary Turn C starts; B's USER_INPUT + delayed 503 and C's USER_INPUT + reply commit.
+        yield* opened.startTurn(2, false, "Ordinary Turn C");
+        yield* Deferred.await(turnCReached);
+        appendStatusSteps([
+          [14, 3, Buffer.from("Steer B")],
+          [17, 3, serviceUnavailable],
+          [14, 3, Buffer.from("Ordinary Turn C")],
+          [15, 3, Buffer.from("Turn C reply.")],
+        ]);
+        yield* Deferred.succeed(turnCRelease, { stopReason: "end_turn" });
+        const turnCDone = yield* opened.until((event) => event.type === "turn.terminal");
+        const turnCTerminal = turnCDone.at(-1);
+        assert.equal(turnCTerminal?.type === "turn.terminal" && turnCTerminal.status, "completed");
+        // Continuation D receives usage_update (whose live check sees Turn C's completed progress)
+        // and must still revalidate B's bounded watcher to surface B's 503.
+        yield* opened.startTurn(3, true);
+        yield* opened.until((event) => event.type === "provider_turn.updated");
+        yield* opened.send(opened.usage);
+        yield* TestClock.adjust("3 seconds");
+        const turnDDone = yield* opened.until((event) => event.type === "turn.terminal");
+        const turnDTerminal = turnDDone.at(-1);
+        assert.equal(
+          turnDTerminal?.type === "turn.terminal" && turnDTerminal.status,
+          "failed",
+          "usage progress on Turn C must not clear a bounded pre-Turn-C tentative failure",
+        );
+        if (turnDTerminal?.type === "turn.terminal") {
+          assert.equal(turnDTerminal.failure?.code, "503 Service Unavailable");
+        }
+      }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect(
+    "does not clear a bounded pre-intervening-turn wake failure during a second ordinary turn's buffered snapshot",
+    () =>
+      Effect.gen(function* () {
+        const { profileDirectory, appendStatusSteps } = yield* makeStatusStepAppender(
+          "t3-agy-bounded-snapshot-progress-",
+        );
+        const badGateway = Buffer.from(
+          "Agent execution terminated due to error.\u0012agent executor error: Error 502, Message: Bad gateway, Status: 502 Bad Gateway",
+        );
+        const serviceUnavailable = Buffer.from(
+          "Agent execution terminated due to error.\u0012agent executor error: Error 503, Message: Service unavailable, Status: 503 Service Unavailable",
+        );
+        const turnC1Reached = yield* Deferred.make<void>();
+        const turnC1Release = yield* Deferred.make<EffectAcpSchema.PromptResponse>();
+        const turnC2Reached = yield* Deferred.make<void>();
+        const turnC2Release = yield* Deferred.make<EffectAcpSchema.PromptResponse>();
+        const opened = yield* openSessionWithRunningCommand(
+          { WaitMsBeforeAsync: 10000 },
+          undefined,
+          { agentVersion: "1.5.11", holdsFirstPrompt: false },
+          {
+            profileDirectory,
+            onSteerPrompt: ({ attempt, send }) => {
+              if (attempt === 1) {
+                return Effect.succeed({ stopReason: "end_turn" as const });
+              }
+              const reached = attempt === 2 ? turnC1Reached : turnC2Reached;
+              const release = attempt === 2 ? turnC1Release : turnC2Release;
+              return Effect.gen(function* () {
+                yield* Deferred.succeed(reached, undefined);
+                const result = yield* Deferred.await(release);
+                yield* send({
+                  sessionUpdate: "agent_message_chunk",
+                  content: { type: "text", text: `Turn C${attempt - 1} answered.` },
+                });
+                yield* send({ sessionUpdate: "usage_update", used: 9000, size: 1048576 });
+                return result;
+              });
+            },
+          },
+        );
+        yield* opened.startTurn(1, false, "Prompt A");
+        const settled1 = yield* opened.throughPromptSettled;
+        yield* Queue.take(opened.promptSettledWithBackgroundWork);
+        const turn1Id = settled1.flatMap((event) =>
+          event.type === "provider_turn.updated" ? [event.providerTurn.id] : [],
+        )[0]!;
+        appendStatusSteps([
+          [14, 3, Buffer.from("Prompt A")],
+          [15, 3, Buffer.from("Started command.")],
+        ]);
+        yield* opened.session.steerTurn({
+          threadId: ThreadId.make("thread-antigravity-wake"),
+          runId: RunId.make("run-antigravity-wake-1"),
+          providerThread: opened.providerThread,
+          providerTurnId: turn1Id,
+          message: {
+            messageId: MessageId.make("message-antigravity-bounded-snapshot-steer-b"),
+            text: "Steer B",
+            attachments: [],
+            createdBy: "user",
+            creationSource: "web",
+          },
+        });
+        yield* Queue.take(opened.promptSettledWithBackgroundWork);
+        appendStatusSteps([[17, 3, badGateway]]);
+        yield* opened.session.interruptTurn({
+          providerThread: opened.providerThread,
+          providerTurnId: turn1Id,
+        });
+        const turn1Done = yield* opened.until((event) => event.type === "turn.terminal");
+        const turn1Terminal = turn1Done.at(-1);
+        assert.equal(
+          turn1Terminal?.type === "turn.terminal" && turn1Terminal.status,
+          "interrupted",
+        );
+        yield* opened.send({
+          sessionUpdate: "tool_call_update",
+          ...opened.command,
+          status: "completed",
+          rawOutput: { output: "Command finished.", exit_code: 0 },
+        });
+        yield* opened.send({
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: "Wake reply." },
+        });
+        assert.lengthOf(opened.offers, 1);
+        yield* opened.startTurn(2, false, "Ordinary Turn C1");
+        yield* Deferred.await(turnC1Reached);
+        appendStatusSteps([
+          [14, 3, Buffer.from("Steer B")],
+          [17, 3, serviceUnavailable],
+          [14, 3, Buffer.from("Ordinary Turn C1")],
+          [15, 3, Buffer.from("Turn C1 reply.")],
+        ]);
+        yield* Deferred.succeed(turnC1Release, { stopReason: "end_turn" });
+        const turnC1Done = yield* opened.until((event) => event.type === "turn.terminal");
+        const turnC1Terminal = turnC1Done.at(-1);
+        assert.equal(
+          turnC1Terminal?.type === "turn.terminal" && turnC1Terminal.status,
+          "completed",
+        );
+        // Ordinary Turn C2 runs snapshotBufferedWakeFailure against Turn C1's completed progress;
+        // it must revalidate B's bounded watcher and preserve B's 503 instead of clearing it.
+        yield* opened.startTurn(3, false, "Ordinary Turn C2");
+        yield* Deferred.await(turnC2Reached);
+        appendStatusSteps([
+          [14, 3, Buffer.from("Ordinary Turn C2")],
+          [15, 3, Buffer.from("Turn C2 reply.")],
+        ]);
+        yield* Deferred.succeed(turnC2Release, { stopReason: "end_turn" });
+        const turnC2Done = yield* opened.until((event) => event.type === "turn.terminal");
+        const turnC2Terminal = turnC2Done.at(-1);
+        assert.equal(
+          turnC2Terminal?.type === "turn.terminal" && turnC2Terminal.status,
+          "completed",
+        );
+        yield* opened.startTurn(4, true);
+        yield* TestClock.adjust("3 seconds");
+        const turnDDone = yield* opened.until((event) => event.type === "turn.terminal");
+        const turnDTerminal = turnDDone.at(-1);
+        assert.equal(
+          turnDTerminal?.type === "turn.terminal" && turnDTerminal.status,
+          "failed",
+          "snapshotBufferedWakeFailure progress on Turn C1 must revalidate instead of clearing a bounded pre-Turn-C1 wake failure",
+        );
+        if (turnDTerminal?.type === "turn.terminal") {
+          assert.equal(turnDTerminal.failure?.code, "503 Service Unavailable");
+        }
+      }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect(
     "preserves QUOTA_EXHAUSTED classification on a replacement prompt refusal while background work runs",
     () =>
       Effect.gen(function* () {

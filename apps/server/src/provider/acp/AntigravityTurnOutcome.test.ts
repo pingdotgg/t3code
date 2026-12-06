@@ -1652,6 +1652,107 @@ describe("watchAntigravityPromptOutcome", () => {
       );
       assert.equal(failureOf(steerMidTurn404)?.failure.code, "NOT_FOUND");
       assert.equal(failureOf(steerMidTurn404)?.resumeWith, "continue");
+
+      // Busy SQLite steer fallback (userInputOffsetDelta > 0) keeps turn-start ownership at the
+      // original turn's USER_INPUT so a pre-steer PLANNER_RESPONSE still makes a steer 404 retryable.
+      const fallbackTurn2Base = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+      );
+      writeResumedEdgeSteps([
+        [USER_INPUT, 3, Buffer.from("Fallback Turn 2 input")],
+        [PLANNER_RESPONSE, 3, reply],
+        [USER_INPUT, 3, Buffer.from("Fallback Steer B input")],
+        [ERROR_MESSAGE, 3, NOT_FOUND_ERROR],
+      ]);
+      const fallbackSteer404 = yield* fallbackTurn2Base(
+        { stopReason: "end_turn" },
+        {
+          boundErrorToOwnUserInput: true,
+          boundTurnStartToOwnUserInput: true,
+          userInputOffsetDelta: 1,
+        },
+      );
+      assert.equal(failureOf(fallbackSteer404)?.failure.code, "NOT_FOUND");
+      assert.equal(failureOf(fallbackSteer404)?.resumeWith, "continue");
+
+      // External-context prompts must compare the full extracted request, never an unrelated suffix.
+      writeResumedEdgeSteps([
+        [
+          USER_INPUT,
+          3,
+          Buffer.from("<external_file>meta</external_file>\n\nDifferent request\n\ncontinue"),
+        ],
+      ]);
+      const suffixMismatchCheck = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+        undefined,
+        {
+          unanchoredPriorPromptCount: 1,
+          unanchoredPriorPromptTexts: ["continue"],
+        },
+      );
+      assert.equal(suffixMismatchCheck.remainingUnanchoredPriorPromptCount, 1);
+
+      writeResumedEdgeSteps([
+        [
+          USER_INPUT,
+          3,
+          Buffer.from(
+            "<external_file>meta</external_file>\n\ncontinue<runtime_info>harness</runtime_info>",
+          ),
+        ],
+      ]);
+      const exactExternalCheck = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+        undefined,
+        {
+          unanchoredPriorPromptCount: 1,
+          unanchoredPriorPromptTexts: ["continue"],
+        },
+      );
+      assert.equal(exactExternalCheck.remainingUnanchoredPriorPromptCount, 0);
+
+      // Ambiguous historical text match preserves completionUserInputOffset on the upper bound so
+      // delayed A -> wake 502 -> B does not slip between the wake upper bound and B's ownUserInputIndex.
+      const ambiguousWakeBase = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+      );
+      writeResumedEdgeSteps([
+        [USER_INPUT, 3, Buffer.from("continue")],
+        [PLANNER_RESPONSE, 3, reply],
+      ]);
+      const ambiguousTurnBBase = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        resumedEdgeSessionId,
+        undefined,
+        {
+          unanchoredPriorPromptCount: 1,
+          unanchoredPriorPromptTexts: ["continue"],
+        },
+      );
+      writeResumedEdgeSteps([
+        [USER_INPUT, 3, Buffer.from("continue")],
+        [ERROR_MESSAGE, 3, BAD_GATEWAY_ERROR],
+        [USER_INPUT, 3, Buffer.from("Prompt B")],
+        [PLANNER_RESPONSE, 3, reply],
+      ]);
+      const turnBOwnOutcome = yield* ambiguousTurnBBase(
+        { stopReason: "end_turn" },
+        { boundErrorToOwnUserInput: true },
+      );
+      assert.isUndefined(turnBOwnOutcome);
+      const ambiguousBoundedWake = yield* ambiguousWakeBase(
+        { stopReason: "end_turn" },
+        {
+          stopBeforeUserInputAfter: () => ambiguousTurnBBase,
+          requireUserInputUpperBound: true,
+        },
+      );
+      assert.equal(failureOf(ambiguousBoundedWake)?.failure.code, "502 Bad Gateway");
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 });
