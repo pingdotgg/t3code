@@ -15,6 +15,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import * as TestClock from "effect/testing/TestClock";
 import * as TestConsole from "effect/testing/TestConsole";
@@ -33,6 +34,7 @@ import {
   threadCommand,
   type ThreadTools,
   waitForRun,
+  withEnvironment,
 } from "./thread.ts";
 
 vi.mock("../auth/EnvironmentAuth.ts", async (importOriginal) => {
@@ -645,4 +647,28 @@ it.live("resolves a path inside a git worktree of the project's repository to th
     yield* Effect.addFinalizer(() => Effect.sync(() => vi.unstubAllEnvs()));
     assert.deepStrictEqual(yield* resolveFrom([sample], path.join(worktree, "pkg")), sample);
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect("--environment sends thread and project calls to the linked environment", () =>
+  Effect.gen(function* () {
+    const calls: Array<{ tool: string; args: Readonly<Record<string, unknown>> }> = [];
+    const local: ThreadTools = {
+      call: (tool, args) => {
+        calls.push({ tool, args });
+        return Effect.succeed(undefined as never);
+      },
+    };
+    const remote = withEnvironment(local, "env-laptop");
+    yield* remote.call("t3_thread_send", { threadId: "t1", message: "hi" }, Schema.Unknown);
+    yield* remote.call("t3_project_list", {}, Schema.Unknown);
+    yield* remote.call("t3_feedback", { text: "x" }, Schema.Unknown);
+    assert.deepStrictEqual(calls, [
+      {
+        tool: "t3_thread_send",
+        args: { threadId: "t1", message: "hi", environmentId: "env-laptop" },
+      },
+      { tool: "t3_project_list", args: { environmentId: "env-laptop" } },
+      { tool: "t3_feedback", args: { text: "x" } },
+    ]);
+  }),
 );

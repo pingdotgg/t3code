@@ -247,6 +247,29 @@ const makeThreadTools = (session: McpToolSession, origin: string) => {
 };
 export type ThreadTools = ReturnType<typeof makeThreadTools>;
 
+/** Sends every thread and project tool call to a linked environment, over the server's peer link. */
+export const withEnvironment = (tools: ThreadTools, environmentId: string): ThreadTools => ({
+  call: <S extends Schema.Decoder<unknown>>(
+    tool: string,
+    args: Readonly<Record<string, unknown>>,
+    schema: S,
+  ) =>
+    tools.call(
+      tool,
+      tool.startsWith("t3_thread_") || tool.startsWith("t3_project_")
+        ? { ...args, environmentId }
+        : args,
+      schema,
+    ),
+});
+
+const environmentFlag = Flag.String("environment").pipe(
+  Flag.withDescription(
+    "Id of a linked environment to act in, reached over this server's peer link. Omit for this machine.",
+  ),
+  Flag.optional,
+);
+
 /**
  * Signs in as a short-lived MCP client of the running server, the same way an
  * outside agent does, and revokes that session when the command ends.
@@ -256,6 +279,7 @@ export const withThreadTools = Effect.fn("cli.thread.withThreadTools")(function*
     readonly baseDir: Option.Option<string>;
     readonly json: boolean;
     readonly clientLabel?: string;
+    readonly environment?: Option.Option<string>;
   },
   run: (tools: ThreadTools) => Effect.Effect<A, E, R>,
 ) {
@@ -286,7 +310,13 @@ export const withThreadTools = Effect.fn("cli.thread.withThreadTools")(function*
       authorization: `Bearer ${issued.token}`,
       clientName: "t3-thread-cli",
     }).pipe(Effect.mapError((cause) => new ThreadServerUnreachableError({ origin, cause })));
-    return yield* run(makeThreadTools(session, origin));
+    const tools = makeThreadTools(session, origin);
+    return yield* run(
+      Option.match(flags.environment ?? Option.none(), {
+        onNone: () => tools,
+        onSome: (environmentId) => withEnvironment(tools, environmentId),
+      }),
+    );
   }).pipe(
     Effect.scoped,
     Effect.provideService(References.MinimumLogLevel, minimumLogLevel),
@@ -965,6 +995,7 @@ const decodeThreadId = (value: string) =>
 
 const threadListCommand = Command.make("list", {
   ...projectLocationFlags,
+  environment: environmentFlag,
   project: Flag.String("project").pipe(
     Flag.withDescription("Project id or a path inside the project. Defaults to this directory."),
     Flag.withDefault("."),
@@ -976,13 +1007,17 @@ const threadListCommand = Command.make("list", {
     withThreadTools(
       flags,
       Effect.fn("cli.thread.list")(function* (tools) {
-        const project = yield* resolveProject(tools, flags.project);
+        // A linked environment has no path on this machine: list all of its projects, or the one named by id.
+        const remoteAll = Option.isSome(flags.environment) && flags.project === ".";
+        const scope = remoteAll
+          ? { allProjects: true }
+          : { projectId: (yield* resolveProject(tools, flags.project)).id };
         const threads: Array<OrchestratorMcpThreadListItem> = [];
         let cursor: number | null = 0;
         while (cursor !== null) {
           const page: OrchestratorMcpThreadListResult = yield* tools.call(
             "t3_thread_list",
-            { projectId: project.id, includeSubagents: true, limit: 100, cursor },
+            { ...scope, includeSubagents: true, limit: 100, cursor },
             OrchestratorMcpThreadListResult,
           );
           threads.push(
@@ -1091,6 +1126,7 @@ const threadStartCommand = Command.make("start", {
 
 const threadSendCommand = Command.make("send", {
   ...projectLocationFlags,
+  environment: environmentFlag,
   thread: threadArgument,
   message: messageArgument,
   outputSchema: outputSchemaFlag,
@@ -1134,6 +1170,7 @@ const threadSendCommand = Command.make("send", {
 
 const threadShowCommand = Command.make("show", {
   ...projectLocationFlags,
+  environment: environmentFlag,
   thread: threadArgument,
   messages: Flag.Int("messages").pipe(
     Flag.withSchema(NonNegativeInt),
