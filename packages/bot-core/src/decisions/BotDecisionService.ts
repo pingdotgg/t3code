@@ -86,17 +86,41 @@ export interface EvaluateAutonomyDecisionResult {
   readonly reason: string;
 }
 
+const GENERIC_ACTION_CLASSES: ReadonlySet<string> = new Set([
+  "*",
+  "all",
+  "any",
+  "default",
+  "custom",
+  "mcp_tool",
+]);
+
 const normalizeActionClass = (actionClass: string) => actionClass.trim().toLowerCase();
 
 const normalizeDomainToken = (domain: string) =>
-  domain.trim().toLowerCase().replace(/[.*]+$/, "");
+  domain
+    .trim()
+    .toLowerCase()
+    .replace(/[.*]+$/, "");
+
+const withProtectedDomainFloor = (domains: ReadonlyArray<string>): Array<string> => {
+  const seen = new Set<string>();
+  const result: Array<string> = [];
+  for (const domain of [...DEFAULT_BOT_PROTECTED_DOMAINS, ...domains]) {
+    const normalized = domain.trim().toLowerCase();
+    if (normalized.length === 0 || seen.has(normalized)) continue;
+    seen.add(normalized);
+    result.push(normalized);
+  }
+  return result;
+};
 
 const matchesProtectedDomain = (
   actionClass: string,
   protectedDomains: ReadonlyArray<string>,
 ): boolean => {
   const normalized = normalizeActionClass(actionClass);
-  for (const domain of protectedDomains) {
+  for (const domain of withProtectedDomainFloor(protectedDomains)) {
     const token = normalizeDomainToken(domain);
     if (token.length === 0) continue;
     if (normalized === token || normalized.startsWith(`${token}.`) || normalized.includes(token)) {
@@ -278,18 +302,18 @@ const make = Effect.gen(function* () {
   const random = yield* SecureRandom.SecureRandom;
 
   const decodeStoredArray = (json: string, detail: string) =>
-    decodeStringArray(json).pipe(
-      Effect.mapError(() => new BotDecisionStorageError({ detail })),
-    );
+    decodeStringArray(json).pipe(Effect.mapError(() => new BotDecisionStorageError({ detail })));
 
   const policyFromRow = Effect.fnUntraced(function* (row: PolicyRow) {
     const autoAllowedClasses = yield* decodeStoredArray(
       row.auto_allowed_classes_json,
       `autonomy policy for bot ${row.bot_id} has malformed auto_allowed_classes_json`,
     );
-    const protectedDomains = yield* decodeStoredArray(
-      row.protected_domains_json,
-      `autonomy policy for bot ${row.bot_id} has malformed protected_domains_json`,
+    const protectedDomains = withProtectedDomainFloor(
+      yield* decodeStoredArray(
+        row.protected_domains_json,
+        `autonomy policy for bot ${row.bot_id} has malformed protected_domains_json`,
+      ),
     );
     return {
       botId: row.bot_id as BotId,
@@ -378,10 +402,11 @@ const make = Effect.gen(function* () {
           input.autoAllowedClasses === undefined
             ? current.autoAllowedClasses
             : yield* normalizeListInput(input.autoAllowedClasses, "autoAllowedClasses");
-        const protectedDomains =
+        const protectedDomains = withProtectedDomainFloor(
           input.protectedDomains === undefined
             ? current.protectedDomains
-            : yield* normalizeListInput(input.protectedDomains, "protectedDomains");
+            : yield* normalizeListInput(input.protectedDomains, "protectedDomains"),
+        );
         const maxRunsPerDay = input.maxRunsPerDay ?? current.maxRunsPerDay;
         if (!Number.isInteger(maxRunsPerDay) || maxRunsPerDay < 1) {
           return yield* new BotDecisionValidationError({
@@ -427,7 +452,8 @@ const make = Effect.gen(function* () {
     }
     if (containsSecretKey(proposed)) {
       return yield* new BotDecisionValidationError({
-        detail: "proposedActionJson must not contain access tokens, refresh tokens, PKCE verifiers, passwords, or secrets.",
+        detail:
+          "proposedActionJson must not contain access tokens, refresh tokens, PKCE verifiers, passwords, or secrets.",
       });
     }
     const now = yield* currentIso;
@@ -528,20 +554,32 @@ const make = Effect.gen(function* () {
 
         const nextState = RESOLUTION_TO_STATE[input.resolution];
         const note = input.note ?? null;
-        yield* sql`
+        const claimed = yield* sql<{ readonly id: string }>`
           UPDATE bot_decisions
           SET state = ${nextState}, resolution_note = ${note}, resolved_at = ${now}
           WHERE id = ${decision.id}
+            AND state = 'pending'
+            AND (expires_at IS NULL OR expires_at > ${now})
+          RETURNING id
         `;
+        if (claimed.length !== 1) {
+          const latest = yield* getDecision({ decisionId: input.decisionId });
+          return yield* new BotDecisionStateError({
+            decisionId: latest.id,
+            state: latest.state === "pending" ? "expired" : latest.state,
+          });
+        }
 
         let promotedActionClass: string | null = null;
         if (input.resolution === "approve_auto") {
           const policy = yield* getAutonomyPolicy({ botId: decision.botId });
+          const normalized = normalizeActionClass(decision.actionClass);
           if (
+            decision.actionKind !== "custom" &&
+            !GENERIC_ACTION_CLASSES.has(normalized) &&
             !matchesProtectedDomain(decision.actionClass, policy.protectedDomains) &&
             decision.risk !== "high"
           ) {
-            const normalized = normalizeActionClass(decision.actionClass);
             if (!isAutoAllowedClass(decision.actionClass, policy.autoAllowedClasses)) {
               yield* writePolicy({
                 ...policy,
@@ -563,7 +601,8 @@ const make = Effect.gen(function* () {
             resolutionNote: note,
             resolvedAt: now,
           },
-          promotedActionClass: promotedActionClass as BotDecisionMutationResult["promotedActionClass"],
+          promotedActionClass:
+            promotedActionClass as BotDecisionMutationResult["promotedActionClass"],
         };
       }),
     );

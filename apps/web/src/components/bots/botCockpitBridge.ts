@@ -1,28 +1,39 @@
 import {
-  BotDecisionId,
   type BotCockpitAppSnapshot,
   type BotDecision,
   type BotDecisionActionKind,
-  type BotDecisionResolution,
+  type BotDecisionId,
   type BotDecisionRisk,
   type BotDecisionState,
   type BotId,
 } from "@t3tools/contracts";
 
 export const COCKPIT_BRIDGE_MAX_PROMPT_CHARS = 8_000;
-export const COCKPIT_BRIDGE_MAX_NOTE_CHARS = 1_000;
 export const COCKPIT_BRIDGE_MAX_ID_CHARS = 128;
 export const COCKPIT_BRIDGE_MAX_PAYLOAD_BYTES = 16 * 1024;
+export const COCKPIT_BRIDGE_MIN_ACTION_INTERVAL_MS = 2_000;
 
+const COCKPIT_CSP_DIRECTIVES = [
+  "default-src 'none'",
+  "script-src 'unsafe-inline' blob:",
+  "style-src 'unsafe-inline'",
+  "img-src data: blob:",
+  "font-src data:",
+  "media-src data: blob:",
+  "connect-src 'none'",
+  "frame-src 'none'",
+  "object-src 'none'",
+  "base-uri 'none'",
+  "form-action 'none'",
+].join("; ");
+
+const COCKPIT_CSP_META = `<meta http-equiv="Content-Security-Policy" content="${COCKPIT_CSP_DIRECTIVES}">`;
+const DOCTYPE_PREFIX = /^\s*<!doctype\s+html[^>]*>/i;
+
+// Decisions can never be resolved through iframe postMessage; only trusted host chrome resolves them.
 export type CockpitHostBoundMessage =
   | { readonly type: "t3bot:ready" }
   | { readonly type: "t3bot:sendPrompt"; readonly prompt: string }
-  | {
-      readonly type: "t3bot:resolveDecision";
-      readonly decisionId: BotDecisionId;
-      readonly resolution: BotDecisionResolution;
-      readonly note?: string;
-    }
   | { readonly type: "t3bot:triggerRun"; readonly triggerId?: string };
 
 export interface CockpitBridgeDecision {
@@ -50,13 +61,6 @@ export interface CockpitStateMessage {
   readonly decisions: ReadonlyArray<CockpitBridgeDecision>;
 }
 
-const VALID_RESOLUTIONS: ReadonlySet<string> = new Set<BotDecisionResolution>([
-  "approve",
-  "approve_auto",
-  "tweak",
-  "reject",
-]);
-
 const FORBIDDEN_RECORD_KEYS: ReadonlySet<string> = new Set([
   "__proto__",
   "constructor",
@@ -83,9 +87,6 @@ const hasOnlyAllowedKeys = (
 
 const byteLength = (value: string): number => utf8Encoder.encode(value).byteLength;
 
-const isBotDecisionResolution = (value: unknown): value is BotDecisionResolution =>
-  typeof value === "string" && VALID_RESOLUTIONS.has(value);
-
 const parseTrimmedString = (value: unknown, maxChars: number): string | null => {
   if (typeof value !== "string") return null;
   const trimmed = value.trim();
@@ -103,13 +104,17 @@ const parseJsonOrRaw = (json: string): unknown => {
 
 const READY_KEYS: ReadonlySet<string> = new Set(["type"]);
 const SEND_PROMPT_KEYS: ReadonlySet<string> = new Set(["type", "prompt"]);
-const RESOLVE_DECISION_KEYS: ReadonlySet<string> = new Set([
-  "type",
-  "decisionId",
-  "resolution",
-  "note",
-]);
 const TRIGGER_RUN_KEYS: ReadonlySet<string> = new Set(["type", "triggerId"]);
+
+/** Prepends an air-gapped CSP before any bot-authored tags or scripts run inside srcDoc. */
+export function injectCockpitCsp(html: string): string {
+  const withoutBom = html.startsWith("\uFEFF") ? html.slice(1) : html;
+  const doctype = DOCTYPE_PREFIX.exec(withoutBom);
+  if (doctype === null) {
+    return `${COCKPIT_CSP_META}\n${withoutBom}`;
+  }
+  return `${doctype[0]}\n${COCKPIT_CSP_META}\n${withoutBom.slice(doctype[0].length)}`;
+}
 
 export function parseCockpitBridgeMessage(raw: unknown): CockpitHostBoundMessage | null {
   if (!isPlainRecord(raw)) return null;
@@ -127,31 +132,6 @@ export function parseCockpitBridgeMessage(raw: unknown): CockpitHostBoundMessage
       if (prompt === null) return null;
       if (byteLength(prompt) > COCKPIT_BRIDGE_MAX_PAYLOAD_BYTES) return null;
       return { type: "t3bot:sendPrompt", prompt };
-    }
-    case "t3bot:resolveDecision": {
-      if (!hasOnlyAllowedKeys(raw, RESOLVE_DECISION_KEYS)) return null;
-      const decisionId = parseTrimmedString(raw.decisionId, COCKPIT_BRIDGE_MAX_ID_CHARS);
-      if (decisionId === null) return null;
-      if (!isBotDecisionResolution(raw.resolution)) return null;
-
-      let note: string | undefined;
-      if (raw.note !== undefined) {
-        if (typeof raw.note !== "string") return null;
-        const trimmedNote = raw.note.trim();
-        if (trimmedNote.length > COCKPIT_BRIDGE_MAX_NOTE_CHARS) return null;
-        if (trimmedNote.length > 0) note = trimmedNote;
-      }
-
-      const totalBytes =
-        byteLength(decisionId) + byteLength(raw.resolution) + (note ? byteLength(note) : 0);
-      if (totalBytes > COCKPIT_BRIDGE_MAX_PAYLOAD_BYTES) return null;
-
-      return {
-        type: "t3bot:resolveDecision",
-        decisionId: BotDecisionId.make(decisionId),
-        resolution: raw.resolution,
-        ...(note !== undefined ? { note } : {}),
-      };
     }
     case "t3bot:triggerRun": {
       if (!hasOnlyAllowedKeys(raw, TRIGGER_RUN_KEYS)) return null;

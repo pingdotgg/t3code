@@ -29,7 +29,12 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from ".
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { BotAvatar } from "./BotAvatar";
 import { BotDecisionQueue } from "./BotDecisionQueue";
-import { buildCockpitStateMessage, parseCockpitBridgeMessage } from "./botCockpitBridge";
+import {
+  buildCockpitStateMessage,
+  COCKPIT_BRIDGE_MIN_ACTION_INTERVAL_MS,
+  injectCockpitCsp,
+  parseCockpitBridgeMessage,
+} from "./botCockpitBridge";
 
 type CockpitViewMode = "cockpit" | "state";
 
@@ -179,6 +184,7 @@ export function BotCockpitPanel({
 }: BotCockpitPanelProps) {
   const gt = useGT();
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
+  const lastActionAtRef = useRef(0);
   const [view, setView] = useState<CockpitViewMode>("cockpit");
   const [decisionsExpanded, setDecisionsExpanded] = useState(true);
 
@@ -188,6 +194,8 @@ export function BotCockpitPanel({
   const shortHash = snapshot?.versionHash ? snapshot.versionHash.slice(0, 7) : null;
   const stateMessage =
     hasApp && snapshot !== null ? buildCockpitStateMessage(snapshot, decisions) : null;
+  const hardenedSrcDoc =
+    hasApp && snapshot?.entryHtml != null ? injectCockpitCsp(snapshot.entryHtml) : null;
 
   const pushStateToIframe = useStableCallback(() => {
     if (stateMessage === null) return;
@@ -196,6 +204,18 @@ export function BotCockpitPanel({
     // Sandboxed srcDoc iframes without allow-same-origin have an opaque origin, so "*" is required.
     frameWindow.postMessage(stateMessage, "*");
   });
+
+  const canAcceptBridgeAction = (): boolean => {
+    const iframe = iframeRef.current;
+    if (iframe === null || document.activeElement !== iframe) return false;
+    const activation = (navigator as Navigator & { userActivation?: { isActive?: boolean } })
+      .userActivation;
+    if (activation !== undefined && activation.isActive !== true) return false;
+    const now = Date.now();
+    if (now - lastActionAtRef.current < COCKPIT_BRIDGE_MIN_ACTION_INTERVAL_MS) return false;
+    lastActionAtRef.current = now;
+    return true;
+  };
 
   const handleBridgeMessage = useStableCallback((event: MessageEvent) => {
     const frameWindow = iframeRef.current?.contentWindow;
@@ -208,16 +228,11 @@ export function BotCockpitPanel({
         pushStateToIframe();
         return;
       case "t3bot:sendPrompt":
+        if (!canAcceptBridgeAction()) return;
         onSendPrompt(message.prompt);
         return;
-      case "t3bot:resolveDecision":
-        onResolveDecision({
-          decisionId: message.decisionId,
-          resolution: message.resolution,
-          ...(message.note !== undefined ? { note: message.note } : {}),
-        });
-        return;
       case "t3bot:triggerRun":
+        if (!canAcceptBridgeAction()) return;
         onTriggerRun?.(message.triggerId);
         return;
     }
@@ -346,7 +361,7 @@ export function BotCockpitPanel({
               <T>Loading cockpit…</T>
             </span>
           </div>
-        ) : hasApp && snapshot !== null && snapshot.entryHtml !== null ? (
+        ) : hasApp && snapshot !== null && hardenedSrcDoc !== null ? (
           activeView === "cockpit" ? (
             <iframe
               ref={iframeRef}
@@ -354,7 +369,7 @@ export function BotCockpitPanel({
               title={gt("{name} cockpit", { name: bot.name })}
               sandbox="allow-scripts"
               referrerPolicy="no-referrer"
-              srcDoc={snapshot.entryHtml}
+              srcDoc={hardenedSrcDoc}
               onLoad={pushStateToIframe}
               className="min-h-0 w-full flex-1 border-0 bg-background"
               data-slot="bot-cockpit-frame"

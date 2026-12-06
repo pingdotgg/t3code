@@ -64,8 +64,9 @@ product owns a live interactive view rendered inside a dedicated **Cockpit** tab
 
 - Backed by a small platform-managed KV/state table (`bot_state`) and bot-authored view files inside
   the bot's workspace (`<workspace>/app/`).
-- Rendered inside a sandboxed iframe/WebView with a narrow bridge back to `botPlatform` RPCs
-  (`readState`, `resolveDecision`, `sendPrompt`, `triggerRun`).
+- Rendered inside a sandboxed iframe/WebView with an air-gapped CSP and a narrow user-activated
+  bridge back to `botPlatform` (`readState`, `sendPrompt`, `triggerRun`). Decision Cards and
+  policy mutations stay strictly in trusted host chrome—never exposed over iframe `postMessage`.
 - Chat stays alongside the Cockpit as the steering lane rather than the entire interface.
 
 ### 2. Closed-Loop Conductor (back of glass)

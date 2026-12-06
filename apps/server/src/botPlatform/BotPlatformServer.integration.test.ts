@@ -348,7 +348,7 @@ describe("BotPlatform server integration", () => {
     assert.isFalse(onlyCodexEnabled.ok);
   });
 
-  it("accepts local ACP harnesses, ranks them last, and still rejects Codex", () => {
+  it("accepts explicit local ACP harnesses without auto-falling back to them, and rejects Codex", () => {
     const provider = (
       instanceId: string,
       driver: ServerProvider["driver"],
@@ -372,11 +372,7 @@ describe("BotPlatform server integration", () => {
     const acpOnly = resolveBotSessionModelSelection(null, [
       provider("acpRegistry", ProviderDriverKind.make("acpRegistry"), true, "local-operator"),
     ]);
-    assert.isTrue(acpOnly.ok);
-    if (acpOnly.ok) {
-      assert.strictEqual(acpOnly.modelSelection.instanceId, "acpRegistry");
-      assert.strictEqual(acpOnly.modelSelection.model, "local-operator");
-    }
+    assert.isFalse(acpOnly.ok);
 
     const allEnabled = resolveBotSessionModelSelection(null, [
       provider("acpRegistry", ProviderDriverKind.make("acpRegistry"), true, "local-operator"),

@@ -49,11 +49,12 @@ const BOT_SESSION_ALLOWED_DRIVERS: ReadonlySet<string> = new Set([
   "acpRegistry",
 ]);
 
-const BOT_SESSION_DRIVER_RANK: Readonly<Record<string, number>> = {
+// Automatic fallback stays on native bot engines; local ACP harnesses are opt-in per bot so
+// bots never silently fall back onto unisolated remote ACP registry coding CLIs.
+const BOT_SESSION_FALLBACK_DRIVER_RANK: Readonly<Record<string, number>> = {
   claudeAgent: 0,
   antigravity: 1,
   pi: 2,
-  acpRegistry: 3,
 };
 
 const FALLBACK_BOT_MODEL_SELECTION: ModelSelection = {
@@ -94,14 +95,14 @@ export const resolveBotSessionModelSelection = (
   const enabledCandidates = snapshots
     .filter(
       (snapshot) =>
-        BOT_SESSION_ALLOWED_DRIVERS.has(snapshot.driver) &&
+        Object.hasOwn(BOT_SESSION_FALLBACK_DRIVER_RANK, snapshot.driver) &&
         snapshot.enabled === true &&
         isProviderAvailable(snapshot),
     )
     .toSorted(
       (left, right) =>
-        (BOT_SESSION_DRIVER_RANK[left.driver] ?? 99) -
-        (BOT_SESSION_DRIVER_RANK[right.driver] ?? 99),
+        (BOT_SESSION_FALLBACK_DRIVER_RANK[left.driver] ?? 99) -
+        (BOT_SESSION_FALLBACK_DRIVER_RANK[right.driver] ?? 99),
     );
 
   for (const snapshot of enabledCandidates) {

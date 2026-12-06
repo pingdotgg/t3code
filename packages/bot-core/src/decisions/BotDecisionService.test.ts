@@ -261,9 +261,7 @@ describe("BotDecisionService", () => {
       assert.strictEqual(fetched.resolutionNote, null);
       assert.strictEqual(fetched.resolvedAt, null);
 
-      const missing = yield* Effect.flip(
-        decisions.getDecision({ decisionId: "missing" as never }),
-      );
+      const missing = yield* Effect.flip(decisions.getDecision({ decisionId: "missing" as never }));
       assert.strictEqual(missing._tag, "BotDecisionNotFoundError");
 
       const resolved = yield* decisions.resolveDecision({
@@ -388,5 +386,40 @@ describe("BotDecisionService", () => {
       const secondRun = yield* decisions.expireStaleDecisions("2026-06-01T00:00:00.000Z");
       assert.strictEqual(secondRun, 0);
     }).pipe(Effect.provide(testLayer())),
+  );
+
+  it.effect(
+    "preserves the immutable protected-domain floor and refuses custom or wildcard auto-promotion",
+    () =>
+      Effect.gen(function* () {
+        const decisions = yield* BotDecisionService;
+        const wiped = yield* decisions.setAutonomyPolicy({
+          botId: botA,
+          level: "autopilot",
+          protectedDomains: [],
+        });
+        assert.deepEqual(wiped.protectedDomains, ["billing", "auth", "credentials"]);
+
+        const custom = yield* decisions.proposeDecision(
+          proposeInput({ actionKind: "custom", actionClass: "ops.cleanup", risk: "low" }),
+        );
+        const customResolved = yield* decisions.resolveDecision({
+          decisionId: custom.id,
+          resolution: "approve_auto",
+        });
+        assert.strictEqual(customResolved.promotedActionClass, null);
+
+        const wildcard = yield* decisions.proposeDecision(
+          proposeInput({ actionKind: "mcp_tool", actionClass: "*", risk: "low" }),
+        );
+        const wildcardResolved = yield* decisions.resolveDecision({
+          decisionId: wildcard.id,
+          resolution: "approve_auto",
+        });
+        assert.strictEqual(wildcardResolved.promotedActionClass, null);
+
+        const policyAfter = yield* decisions.getAutonomyPolicy({ botId: botA });
+        assert.deepEqual(policyAfter.autoAllowedClasses, []);
+      }).pipe(Effect.provide(testLayer())),
   );
 });

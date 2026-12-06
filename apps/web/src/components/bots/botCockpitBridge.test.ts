@@ -11,9 +11,9 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   buildCockpitStateMessage,
   COCKPIT_BRIDGE_MAX_ID_CHARS,
-  COCKPIT_BRIDGE_MAX_NOTE_CHARS,
   COCKPIT_BRIDGE_MAX_PAYLOAD_BYTES,
   COCKPIT_BRIDGE_MAX_PROMPT_CHARS,
+  injectCockpitCsp,
   parseCockpitBridgeMessage,
 } from "./botCockpitBridge";
 
@@ -78,32 +78,6 @@ describe("parseCockpitBridgeMessage", () => {
       prompt: "Summarize today's funnel metrics",
     });
 
-    expect(
-      parseCockpitBridgeMessage({
-        type: "t3bot:resolveDecision",
-        decisionId: "dec-1",
-        resolution: "approve_auto",
-      }),
-    ).toEqual({
-      type: "t3bot:resolveDecision",
-      decisionId: BotDecisionId.make("dec-1"),
-      resolution: "approve_auto",
-    });
-
-    expect(
-      parseCockpitBridgeMessage({
-        type: "t3bot:resolveDecision",
-        decisionId: "dec-2",
-        resolution: "tweak",
-        note: "  Keep the rollout at 10% first  ",
-      }),
-    ).toEqual({
-      type: "t3bot:resolveDecision",
-      decisionId: BotDecisionId.make("dec-2"),
-      resolution: "tweak",
-      note: "Keep the rollout at 10% first",
-    });
-
     expect(parseCockpitBridgeMessage({ type: "t3bot:triggerRun" })).toEqual({
       type: "t3bot:triggerRun",
     });
@@ -119,19 +93,22 @@ describe("parseCockpitBridgeMessage", () => {
     });
   });
 
-  it("drops empty optional note on resolveDecision", () => {
+  it("rejects decision-resolution and policy-mutation messages from untrusted cockpit iframes", () => {
+    expect(
+      parseCockpitBridgeMessage({
+        type: "t3bot:resolveDecision",
+        decisionId: "dec-1",
+        resolution: "approve_auto",
+      }),
+    ).toBeNull();
+
     expect(
       parseCockpitBridgeMessage({
         type: "t3bot:resolveDecision",
         decisionId: "dec-1",
         resolution: "approve",
-        note: "   ",
       }),
-    ).toEqual({
-      type: "t3bot:resolveDecision",
-      decisionId: BotDecisionId.make("dec-1"),
-      resolution: "approve",
-    });
+    ).toBeNull();
   });
 
   it("rejects malformed, non-plain, unknown, and extra-property messages", () => {
@@ -151,7 +128,7 @@ describe("parseCockpitBridgeMessage", () => {
     expect(parseCockpitBridgeMessage({ type: "t3bot:triggerRun", triggerId: 123 })).toBeNull();
   });
 
-  it("rejects oversized prompts, notes, ids, and multi-byte payloads", () => {
+  it("rejects oversized prompts, ids, and multi-byte payloads", () => {
     expect(
       parseCockpitBridgeMessage({
         type: "t3bot:sendPrompt",
@@ -171,47 +148,28 @@ describe("parseCockpitBridgeMessage", () => {
 
     expect(
       parseCockpitBridgeMessage({
-        type: "t3bot:resolveDecision",
-        decisionId: "d".repeat(COCKPIT_BRIDGE_MAX_ID_CHARS + 1),
-        resolution: "approve",
-      }),
-    ).toBeNull();
-
-    expect(
-      parseCockpitBridgeMessage({
-        type: "t3bot:resolveDecision",
-        decisionId: "dec-1",
-        resolution: "tweak",
-        note: "n".repeat(COCKPIT_BRIDGE_MAX_NOTE_CHARS + 1),
+        type: "t3bot:triggerRun",
+        triggerId: "t".repeat(COCKPIT_BRIDGE_MAX_ID_CHARS + 1),
       }),
     ).toBeNull();
   });
+});
 
-  it("rejects unknown or malformed decision resolutions", () => {
-    expect(
-      parseCockpitBridgeMessage({
-        type: "t3bot:resolveDecision",
-        decisionId: "dec-1",
-        resolution: "force_ship",
-      }),
-    ).toBeNull();
+describe("injectCockpitCsp", () => {
+  it("prepends an air-gapped CSP after doctype and strips BOM", () => {
+    const wrapped = injectCockpitCsp("\uFEFF<!doctype html><html><script>1</script></html>");
+    expect(wrapped.startsWith('<!doctype html>\n<meta http-equiv="Content-Security-Policy"')).toBe(
+      true,
+    );
+    expect(wrapped).toContain("connect-src 'none'");
+    expect(wrapped).toContain("base-uri 'none'");
+    expect(wrapped.indexOf("Content-Security-Policy")).toBeLessThan(wrapped.indexOf("<script>"));
+  });
 
-    expect(
-      parseCockpitBridgeMessage({
-        type: "t3bot:resolveDecision",
-        decisionId: "",
-        resolution: "approve",
-      }),
-    ).toBeNull();
-
-    expect(
-      parseCockpitBridgeMessage({
-        type: "t3bot:resolveDecision",
-        decisionId: "dec-1",
-        resolution: "reject",
-        note: { text: "bad" },
-      }),
-    ).toBeNull();
+  it("prepends CSP even when doctype is omitted", () => {
+    const wrapped = injectCockpitCsp("<div>Hi</div>");
+    expect(wrapped.startsWith('<meta http-equiv="Content-Security-Policy"')).toBe(true);
+    expect(wrapped).toContain("<div>Hi</div>");
   });
 });
 
