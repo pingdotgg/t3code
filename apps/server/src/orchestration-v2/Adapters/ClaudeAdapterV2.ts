@@ -5534,8 +5534,17 @@ function providerFailureFromResult(
       resetAt: gatewayResetAt,
     });
   }
+  // CLIProxyAPI answers 503 auth_unavailable when every pooled credential is cooling down;
+  // the ingestor asks the hub when one frees up.
+  const hubPoolUnavailable =
+    message.subtype === "success" &&
+    message.terminal_reason === "api_error" &&
+    message.api_error_status === 503 &&
+    message.result.trim().startsWith("API Error: 503 auth_unavailable: no auth available");
   const failureClass =
-    (message.subtype === "success" && message.api_error_status === 429) || usageLimited
+    (message.subtype === "success" && message.api_error_status === 429) ||
+    usageLimited ||
+    hubPoolUnavailable
       ? "usage_limit"
       : "provider_error";
   const listedError = resultUserFacingError(message);
@@ -5588,7 +5597,7 @@ function providerFailureFromResult(
         ? (message.terminal_reason ?? "sdk_result_error")
         : `api_error_${apiErrorStatus}`,
     class: failureClass,
-    retryable: apiErrorStatus === 429 || apiErrorStatus === 529 ? true : null,
+    retryable: apiErrorStatus === 429 || apiErrorStatus === 529 || hubPoolUnavailable ? true : null,
     resetAt: resetAt ?? null,
   });
 }

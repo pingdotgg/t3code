@@ -12,13 +12,14 @@ import {
   type UsageLimitSourceSnapshot,
 } from "@t3tools/contracts";
 import { resolveServerBackgroundActivitySettings } from "@t3tools/shared/backgroundActivitySettings";
-import { hubRoutes } from "@t3tools/shared/usageLimits";
+import { hubModelIds, hubRoutes } from "@t3tools/shared/usageLimits";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
@@ -33,7 +34,7 @@ import * as SecretResolverLayer from "../secrets/SecretResolver.ts";
 import { resolveSettingsSecrets } from "../secrets/settingsSecretValue.ts";
 import * as Settings from "../serverSettings.ts";
 import { windowLimitsModel } from "../provider/claudeUsageLimits.ts";
-import { makeCliproxyApi } from "./cliproxyApi.ts";
+import { makeCliproxyApi, type HubCooldown } from "./cliproxyApi.ts";
 
 const decodeHttpQuotaJson = Schema.decodeUnknownEffect(Schema.fromJsonString(HttpQuotaResponse));
 const decodeHttpQuotaResponse = Effect.fn("UsageLimitSources.decodeHttpQuotaResponse")(function* (
@@ -68,6 +69,12 @@ export class UsageLimitSources extends Context.Service<
     readonly current: Effect.Effect<ReadonlyArray<UsageLimitSourceSnapshot>>;
     readonly streamChanges: Stream.Stream<ReadonlyArray<UsageLimitSourceSnapshot>>;
     readonly refresh: Effect.Effect<void>;
+    /** When a cooling-down hub pool at this endpoint next has an account for the model. */
+    readonly cooldownResetAt: (
+      endpoint: string,
+      driver: ProviderDriverKind,
+      model: string | null,
+    ) => Effect.Effect<string | null>;
     readonly consumeResetCredit: (
       input: UsageLimitSourceConsumeResetCreditInput,
     ) => Effect.Effect<ProviderConsumeResetCreditResult, UsageLimitSourceError>;
@@ -121,6 +128,9 @@ function keepLastGoodReadings(
   });
 }
 
+const hubEndpoint = (url: URL) =>
+  `${url.origin}${url.pathname.replace(/(\/management\.html)?\/*$/i, "")}`;
+
 function missingManagementKey(config: UsageLimitSourceConfig): string {
   return typeof config.managementKey === "string"
     ? "No management key configured."
@@ -157,10 +167,7 @@ export const make = Effect.gen(function* () {
       kind: config.kind,
       label: sourceLabel(id, config),
       ...(config.kind === "cliproxy" && url && /^https?:$/.test(url.protocol)
-        ? {
-            origin: url.origin,
-            endpoint: `${url.origin}${url.pathname.replace(/(\/management\.html)?\/*$/i, "")}`,
-          }
+        ? { origin: url.origin, endpoint: hubEndpoint(url) }
         : {}),
       checkedAt,
     } as const;
@@ -265,6 +272,44 @@ export const make = Effect.gen(function* () {
     return result;
   }, refreshLock.withPermits(1));
 
+  const cooldownResetAt = Effect.fn("UsageLimitSources.cooldownResetAt")(
+    function* (endpoint: string, driver: ProviderDriverKind, model: string | null) {
+      const settings = yield* settingsService.getSettings;
+      const atEndpoint = (yield* Ref.get(stateRef)).filter((source) => source.origin === endpoint);
+      const hubs = yield* Effect.forEach(
+        atEndpoint,
+        (snapshot) =>
+          Effect.gen(function* () {
+            const config = settings.usageLimitSources[snapshot.id];
+            const url = config === undefined ? null : URL.parse(config.url);
+            // A source moved to another hub keeps the old hub's snapshot until a refresh lands.
+            if (!config?.enabled || config.kind !== "cliproxy" || !url) return null;
+            if (hubEndpoint(url) !== snapshot.endpoint) return null;
+            const managementKey = yield* readManagementKey(config);
+            if (managementKey.length === 0) return null;
+            const cooldowns = yield* api.cooldowns({ url: config.url, managementKey });
+            return { snapshot, cooldowns };
+          }),
+        { concurrency: "unbounded" },
+      );
+      // A hub whose cooldowns could not be read may hold the free account.
+      if (hubs.length === 0 || hubs.some((hub) => hub === null)) return null;
+      return hubPoolCooldownResetAt(
+        hubs.flatMap((hub) => (hub === null ? [] : [hub])),
+        driver,
+        model,
+        DateTime.toEpochMillis(yield* DateTime.now),
+      );
+    },
+    (effect, endpoint) =>
+      effect.pipe(
+        Effect.tapCause((cause) =>
+          Effect.logDebug("usage limit source cooldown read failed", { endpoint, cause }),
+        ),
+        Effect.orElseSucceed(() => null),
+      ),
+  );
+
   yield* settingsService.streamChanges.pipe(
     Stream.map((settings) => settings.usageLimitSources),
     Stream.changes,
@@ -297,6 +342,7 @@ export const make = Effect.gen(function* () {
   return {
     current: Ref.get(stateRef),
     consumeResetCredit,
+    cooldownResetAt,
     refresh,
     get streamChanges() {
       return Stream.unwrap(
@@ -341,21 +387,83 @@ export function hubPoolResetAt(
   return earliest === null ? null : DateTime.formatIso(DateTime.makeUnsafe(earliest));
 }
 
+/**
+ * The hub routes around cooling-down accounts, so a refusal means each account serving the model
+ * has a live cooldown; the pool refills when the first of them clears all of its own.
+ */
+export function hubPoolCooldownResetAt(
+  hubs: ReadonlyArray<{
+    readonly snapshot: UsageLimitSourceSnapshot;
+    readonly cooldowns: ReadonlyMap<string, ReadonlyArray<HubCooldown> | null>;
+  }>,
+  driver: ProviderDriverKind,
+  model: string | null,
+  now: number,
+): string | null {
+  const { full, base } = hubModelIds(model);
+  const routes = hubRoutes(
+    hubs.map((hub) => hub.snapshot),
+    driver,
+    model,
+  );
+  let earliest: number | null = null;
+  for (const { snapshot, cooldowns } of hubs) {
+    for (const account of snapshot.accounts.filter(routes)) {
+      const blocking = (cooldowns.get(account.id) ?? []).filter(
+        (cooldown) =>
+          cooldown.scope === "credential" ||
+          (cooldown.scope === "model" &&
+            cooldown.model_key != null &&
+            (cooldown.model_key === full || cooldown.model_key === base)),
+      );
+      // An account with a live 401/402/403 cooldown stays refused after it, so it is not the one
+      // that recovers.
+      const refused = blocking.some(
+        (cooldown) =>
+          REFUSED_STATUSES.has(cooldown.http_status ?? 0) &&
+          !(Date.parse(cooldown.retry_at ?? "") <= now),
+      );
+      if (refused) continue;
+      const retries = blocking.map((cooldown) => Date.parse(cooldown.retry_at ?? ""));
+      if (retries.some((retry) => !Number.isFinite(retry))) return null;
+      const freeAt = Math.max(...retries);
+      // No live cooldown: the hub could have routed to this account, so its refusal is unexplained.
+      if (!(freeAt > now)) return null;
+      earliest = earliest === null ? freeAt : Math.min(earliest, freeAt);
+    }
+  }
+  // The failed run is stamped complete after this lookup, and a reset at or before that stamp
+  // never arms recovery; a cooldown about to end resumes a few seconds late instead.
+  return earliest === null
+    ? null
+    : DateTime.formatIso(DateTime.makeUnsafe(Math.max(earliest, now + COOLDOWN_RESUME_FLOOR_MS)));
+}
+
+const COOLDOWN_RESUME_FLOOR_MS = 10_000;
+const REFUSED_STATUSES = new Set([401, 402, 403]);
+
 export class UsageLimitResetFallback extends Context.Reference<{
   readonly resetAt: (
     driver: ProviderDriverKind,
     endpoint: string,
     model: string | null,
   ) => Effect.Effect<string | null>;
+  /** Whether limited threads resume on their own, which is what a guessed retry time is for. */
+  readonly autoResume: Effect.Effect<boolean>;
 }>("t3/usage/UsageLimitResetFallback", {
-  defaultValue: () => ({ resetAt: () => Effect.succeed(null) }),
+  defaultValue: () => ({ resetAt: () => Effect.succeed(null), autoResume: Effect.succeed(false) }),
 }) {}
 
 export const layerResetFallback = Layer.effect(
   UsageLimitResetFallback,
   Effect.gen(function* () {
     const sources = yield* UsageLimitSources;
+    const settings = yield* Settings.ServerSettingsService;
     return {
+      autoResume: settings.getSettings.pipe(
+        Effect.map((current) => current.autoResumeLimitedThreads),
+        Effect.orElseSucceed(() => false),
+      ),
       resetAt: Effect.fn("UsageLimitResetFallback.resetAt")(function* (driver, endpoint, model) {
         // Only the hub at the instance's endpoint serves its turns.
         const atEndpoint = Effect.map(sources.current, (current) =>
@@ -364,11 +472,17 @@ export const layerResetFallback = Layer.effect(
         if ((yield* atEndpoint).length === 0) return null;
         // The pool usually ran out after the last poll, so the cached accounts still show room.
         yield* sources.refresh.pipe(Effect.timeout("5 seconds"), Effect.ignore);
-        return hubPoolResetAt(
-          yield* atEndpoint,
-          driver,
-          model,
-          DateTime.toEpochMillis(yield* DateTime.now),
+        // Spent usage windows name the real reset; short throttles show only as hub cooldowns.
+        return (
+          hubPoolResetAt(
+            yield* atEndpoint,
+            driver,
+            model,
+            DateTime.toEpochMillis(yield* DateTime.now),
+          ) ??
+          (yield* sources
+            .cooldownResetAt(endpoint, driver, model)
+            .pipe(Effect.timeoutOption("5 seconds"), Effect.map(Option.getOrNull)))
         );
       }),
     };
