@@ -380,7 +380,8 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
     const dir = path.dirname(file);
     const prefix = `${path.basename(file).replace(CODE, "")}.`;
     for (const entry of yield* fs.readDirectory(inRoot(dir))) {
-      if (entry.startsWith(prefix) && TEST.test(entry)) tests.add(path.join(dir, entry));
+      if (entry.startsWith(prefix) && TEST.test(entry))
+        tests.add(path.join(dir, entry).replaceAll("\\", "/"));
     }
   }
   for (const test of [...docReaderTests(files), ...packageReaderTests(affected)]) tests.add(test);
@@ -419,9 +420,7 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
   });
 
   const { vitestTests, nodeTests } = splitTests(
-    [...tests].filter(
-      (test) => !compilerApps.some((app) => app.test === test.replaceAll("\\", "/")),
-    ),
+    [...tests].filter((test) => !compilerApps.some((app) => app.test === test)),
   );
 
   // knip:check cannot be scoped to a package. Any code change can leave a file,

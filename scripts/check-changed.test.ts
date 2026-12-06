@@ -406,7 +406,10 @@ it("lists the ignored inputs that main's pathspecs list, without entering node_m
   assert.deepStrictEqual(await inFixture(ignoredCheckInputs(project.root)), old);
 });
 
-function launcherFixture(compilerCase?: "matching" | "missing" | "skipped" | "partial") {
+function launcherFixture(
+  compilerCase?: "matching" | "missing" | "skipped" | "partial",
+  colocated = false,
+) {
   const root = NodeFS.realpathSync(
     NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3 checks & (fixture) ")),
   );
@@ -458,13 +461,12 @@ function launcherFixture(compilerCase?: "matching" | "missing" | "skipped" | "pa
     process.exit(args[0] === process.env.FAIL_STEP ? 23 : 0);
   `,
   );
-  // Select the Windows launcher without changing the Effect runtime's host platform.
+  // Exercise Windows launch and sibling paths without changing the Effect runtime's host platform.
   write(
     "scripts/check-changed.ts",
-    NodeFS.readFileSync(NodePath.join(import.meta.dirname, "check-changed.ts"), "utf8").replace(
-      "vitePlusCommand(args, platform)",
-      'vitePlusCommand(args, "win32")',
-    ),
+    NodeFS.readFileSync(NodePath.join(import.meta.dirname, "check-changed.ts"), "utf8")
+      .replace("vitePlusCommand(args, platform)", 'vitePlusCommand(args, "win32")')
+      .replace("path.join(dir, entry)", 'path.join(dir, entry).replaceAll("/", "\\\\")'),
   );
   for (const name of ["effect", "@effect/platform-node", "@t3tools/shared"]) {
     const dest = NodePath.join(root, "node_modules", name);
@@ -481,7 +483,8 @@ function launcherFixture(compilerCase?: "matching" | "missing" | "skipped" | "pa
       write(`apps/${app}/package.json`, JSON.stringify({ name: `@t3tools/${app}` }));
       write(`apps/${app}/src/Example.tsx`, "export const Example = 1;");
       write(`apps/${app}/src/Other.tsx`, "export const Other = 1;");
-      const caseName = app === "web" ? "apps/web/src/Example.tsx" : "src/Example.tsx";
+      const sourceName = colocated ? "reactCompilerCoverage.ts" : "Example.tsx";
+      const caseName = `${app === "web" ? "apps/web/" : ""}src/${sourceName}`;
       write(
         `apps/${app}/src/reactCompilerCoverage.test.ts`,
         `
@@ -598,6 +601,24 @@ it.each(["install", "lint"])("reports a failing %s step with its output", (step)
     NodeFS.existsSync(NodePath.join(project.root, "node_modules/.cache/check-changed.json")),
   ).toBe(false);
 });
+it.each(["web", "mobile"])(
+  "runs the full %s compiler suite selected by a Windows colocated path",
+  (app) => {
+    using project = launcherFixture("matching", true);
+    project.write(`apps/${app}/src/reactCompilerCoverage.ts`, "export const coverage = 1;");
+    const result = project.run();
+    expect(result.status, result.stdout + result.stderr).toBe(0);
+    const compilerRuns = project
+      .calls()
+      .filter(
+        ({ args }) =>
+          args[0] === "test" && args.includes(`apps/${app}/src/reactCompilerCoverage.test.ts`),
+      );
+    expect(compilerRuns).toHaveLength(1);
+    expect(compilerRuns[0]?.args.includes("-t")).toBe(false);
+  },
+);
+
 it.each(
   ([false, true] as const).flatMap((suiteChanged) =>
     (["matching", "missing", "skipped", "partial"] as const).map((mode) => ({
