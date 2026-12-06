@@ -78,6 +78,34 @@ describe("renderCliShim", () => {
     expect(closedStdin.status).toBe(3);
   });
 
+  // nohup, daemons and the desktop app's own children start t3 with HUP ignored, which the
+  // mounter inherits; INT and TERM are already ignored there. A pending stop runs before the probe.
+  it("leaves no mounter behind when started with hangups ignored", async () => {
+    const { root, shim } = fakeAppImage();
+    const child = NodeChildProcess.spawn("sh", ["-c", 'trap "" HUP; exec "$0" --version', shim], {
+      stdio: ["ignore", "ignore", "ignore", "pipe"],
+    });
+    const report = child.stdio[3]!;
+    let output = "";
+    const done = new Promise<void>((resolve) => {
+      report.on("data", (chunk: Buffer) => {
+        output += chunk.toString();
+        if (output.includes("mounted\n") && !output.includes("unmounted")) resolve();
+      });
+      report.on("close", () => resolve());
+    });
+    await new Promise((resolve) => child.on("exit", resolve));
+    const mounter = Number(NodeFS.readFileSync(`${root}/mounter.pid`, "utf8"));
+    try {
+      process.kill(mounter, "SIGWINCH");
+    } catch {}
+    await done;
+    try {
+      process.kill(mounter, "SIGKILL");
+    } catch {}
+    expect(output).not.toMatch(/^mounted$/m);
+  });
+
   it("keeps the install's T3 home under sudo, unless one is set", () => {
     const root = tempRoot();
     writeExecutable(NodePath.join(root, "app"), REPORTER);
