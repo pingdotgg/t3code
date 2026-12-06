@@ -21115,6 +21115,8 @@
   "2fbd421139ce3c29": "Gå tillbaka",
   "c4828c33d09ed09c": "Gå framåt",
   "18600b36873c0a35": "T3 Code start",
+  "ad02e6617f1a56dd": "Arbetsyta: Arbetsflöden",
+  "8e6f6680e8a883e1": "Arbetsyta: Threads",
   "7de6cc7b1fe0d9e6": "Threads",
   "2d6107cb78382d08": "Arbetsflöden",
   "aba2fe3ecdb4e1ed": [
@@ -22289,7 +22291,6 @@
   "59242bf7656eda70": "Pausad",
   "653d4c0672c71cf7": "Avbryt körningen",
   "d7d74ac6a9f96f6a": "Stoppa",
-  "8bcb2174415df170": "Result",
   "21e5f768537773a1": "Vad körningen rörde",
   "0836cfd62a0a5244": ["Länkar · ", ["count"]],
   "47618e124a8c9437": ["försöker igen själv om ", ["duration"]],
@@ -22310,7 +22311,23 @@
   "a10e5816028d73f9": [["who"], " svarade ", ["choice"]],
   "5d909061745095f6": "ingen svarade",
   "db1c267a8ced14b6": ["återkallad av ", ["by"]],
-  "44c5d5bd0898dc3e": "Arbetsflödesresultat",
+  "d4dfca102438f25e": "JSON",
+  "8bcb2174415df170": "Result",
+  "98296381d3f487f6": "ja",
+  "c92f6e7285cfd4fe": "nej",
+  "1a805b65b49ead02": "ingen",
+  "557302853a6fc25b": ["Visa alla ", ["count"]],
+  "81db71f156e79fe1": [["count"], " till i JSON"],
+  "812339636e6dee60": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " fält"],
+        "other": [["count"], " fält"]
+      }
+    ]
+  ],
   "8035e62c81c88803": "Snabba steg",
   "cd29db2808e23bcb": ["Återkallad av ", ["by"], "."],
   "f6f26af74f5e9ec3": ["Återkallad av ", ["by"], ": ", ["reason"]],
@@ -22348,10 +22365,17 @@
     " again from there; the steps before it keep their results."
   ],
   "f92d9132f7b85d1a": "Läser in steg…",
-  "b805711b9c15625d": "Result",
   "21189e045edfffa1": "Touched",
   "d9d310bf33cef69e": "Före",
   "a6683f414423c8e4": "Efter",
+  "b805711b9c15625d": "Result",
+  "1c8fbdd3d75ac3ae": [
+    "Tråd på ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "e3ae04e712a854da": [
     {
       "i": 1,
@@ -22429,13 +22453,6 @@
     }
   ],
   "c98009be9a273b31": "Öppna körning",
-  "1c8fbdd3d75ac3ae": [
-    "Tråd på ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
   "16f1a3f1b6ae2035": "Den här tråden finns inte längre.",
   "4963c6955bddfb92": "Läser in tråden…",
   "6dee991a67aeabcf": "Miljö",

@@ -1,4 +1,11 @@
-import { ArrowLeftIcon, ArrowRightIcon, ChartNoAxesColumnIcon, SettingsIcon } from "lucide-react";
+import {
+  ArrowLeftIcon,
+  ArrowRightIcon,
+  ChartNoAxesColumnIcon,
+  CheckIcon,
+  ChevronDownIcon,
+  SettingsIcon,
+} from "lucide-react";
 import type { ReactNode } from "react";
 import { T, useGT } from "gt-react";
 import { memo } from "react";
@@ -45,6 +52,7 @@ import { SidebarUpdateArchitectureWarning, SidebarUpdatePill } from "./SidebarUp
 import { PullRequestGlyph } from "~/components/pullRequest/pullRequestIcons";
 import { observeResize } from "~/lib/observeResize";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 
 export const SidebarChromeHeader = memo(function SidebarChromeHeader({
   isElectron,
@@ -186,6 +194,10 @@ function HistoryNavigationButton({
 
 function SidebarBrand({ onBackdrop }: { onBackdrop: boolean }) {
   const gt = useGT();
+  const enabled = useWorkflowEnvironmentIds().length > 0;
+  if (enabled) {
+    return <SidebarModeSwitch onBackdrop={onBackdrop} />;
+  }
   return (
     <Link
       aria-label={gt`T3 Code home`}
@@ -200,19 +212,32 @@ function SidebarBrand({ onBackdrop }: { onBackdrop: boolean }) {
   );
 }
 
-function SidebarBrandMark({ onBackdrop }: { onBackdrop: boolean }) {
+function SidebarBrandMark({ onBackdrop, scope }: { onBackdrop: boolean; scope?: string }) {
   return (
     <span className="inline-flex min-w-0 items-baseline gap-1 text-sm font-medium tracking-tight">
       <T3Wordmark aria-label="T3" className="h-[1cap] w-auto shrink-0" />
       <span
         className={cn(
-          "truncate [text-box:trim-both_cap_alphabetic] supports-[text-box:trim-both_cap_alphabetic]:py-1",
+          "shrink-0 [text-box:trim-both_cap_alphabetic] supports-[text-box:trim-both_cap_alphabetic]:py-1",
           onBackdrop ? "text-white/70" : "text-muted-foreground",
         )}
       >
         {/* oxlint-disable-next-line t3code/no-untranslated-copy -- product wordmark */}
         Code
       </span>
+      {scope === undefined ? null : (
+        <span
+          className={cn(
+            "inline-flex min-w-0 items-baseline gap-1 truncate [text-box:trim-both_cap_alphabetic] supports-[text-box:trim-both_cap_alphabetic]:py-1",
+            onBackdrop ? "text-white/70" : "text-muted-foreground",
+          )}
+        >
+          <span aria-hidden className="opacity-50">
+            /
+          </span>
+          <span className="truncate">{scope}</span>
+        </span>
+      )}
     </span>
   );
 }
@@ -241,10 +266,11 @@ function SidebarUtilityItem({
 }
 
 /**
- * Quiet, borderless workspace strip right below the `T3 Code` header. Keeps the product wordmark
- * untouched, stays mounted across switches, and scales cleanly to a 3rd mode (such as Bots).
+ * Quiet top-left workspace dropdown in the `T3 Code` brand slot. Keeps `T3 Code` intact on Threads,
+ * appends `/ Workflows` when Workflows is active, carries no notification badges, and scales to
+ * additional workspaces (such as Bots) as one menu row each.
  */
-export function SidebarModeSwitch() {
+export function SidebarModeSwitch({ onBackdrop = false }: { readonly onBackdrop?: boolean }) {
   const gt = useGT();
   const navigate = useNavigate();
   const navigateToMainApp = useNavigateToMainApp();
@@ -252,47 +278,64 @@ export function SidebarModeSwitch() {
   const onWorkflows = useLocation({ select: (loc) => loc.pathname === "/workflows" });
   if (!enabled) return null;
   const activeMode = onWorkflows ? "workflows" : "threads";
+  const scopeLabel = onWorkflows ? gt`Workflows` : undefined;
   const choose = (mode: "threads" | "workflows") => {
     if (mode === activeMode) return;
     if (mode === "workflows") void navigate({ to: "/workflows" });
     else void navigateToMainApp();
   };
   return (
-    <div
-      role="group"
-      aria-label={gt`Workspace`}
-      data-sidebar-mode-switch=""
-      className="flex shrink-0 items-center px-(--sidebar-content-inset) pt-0.5 pb-1 text-xs"
-    >
-      <div className="flex items-center gap-3 px-2">
-        <button
-          type="button"
-          aria-pressed={activeMode === "threads"}
-          onClick={() => choose("threads")}
+    <Menu>
+      <MenuTrigger
+        render={
+          <button
+            type="button"
+            data-sidebar-mode-switch=""
+            aria-label={onWorkflows ? gt`Workspace: Workflows` : gt`Workspace: Threads`}
+            className={cn(
+              "group/brand relative z-10 ml-1 flex h-7 max-w-full min-w-0 shrink cursor-pointer items-center gap-1 rounded-md px-1 outline-hidden ring-ring transition-colors [-webkit-app-region:no-drag] focus-visible:ring-2 focus-visible:ring-inset md:ml-[calc(var(--workspace-titlebar-content-left)-4px)]",
+              onBackdrop
+                ? "text-white hover:bg-white/10 data-popup-open:bg-white/10"
+                : "text-foreground hover:bg-sidebar-row-hover data-popup-open:bg-sidebar-row-hover",
+            )}
+          />
+        }
+      >
+        <SidebarBrandMark
+          onBackdrop={onBackdrop}
+          {...(scopeLabel === undefined ? {} : { scope: scopeLabel })}
+        />
+        <ChevronDownIcon
+          aria-hidden
           className={cn(
-            "relative cursor-pointer py-1 transition-colors outline-hidden ring-ring focus-visible:rounded-sm focus-visible:ring-2 focus-visible:ring-inset",
-            activeMode === "threads"
-              ? "font-medium text-sidebar-foreground after:absolute after:inset-x-0 after:bottom-0 after:h-[1.5px] after:rounded-full after:bg-sidebar-foreground/75"
-              : "text-sidebar-muted-foreground hover:text-sidebar-foreground",
+            "size-3 shrink-0 opacity-50 transition-opacity group-hover/brand:opacity-80 group-focus-visible/brand:opacity-80 group-data-popup-open/brand:opacity-90",
+            onBackdrop ? "text-white/80" : "text-muted-foreground",
           )}
-        >
-          <T>Threads</T>
-        </button>
-        <button
-          type="button"
-          aria-pressed={activeMode === "workflows"}
-          onClick={() => choose("workflows")}
-          className={cn(
-            "relative cursor-pointer py-1 transition-colors outline-hidden ring-ring focus-visible:rounded-sm focus-visible:ring-2 focus-visible:ring-inset",
-            activeMode === "workflows"
-              ? "font-medium text-sidebar-foreground after:absolute after:inset-x-0 after:bottom-0 after:h-[1.5px] after:rounded-full after:bg-sidebar-foreground/75"
-              : "text-sidebar-muted-foreground hover:text-sidebar-foreground",
-          )}
-        >
-          <T>Workflows</T>
-        </button>
-      </div>
-    </div>
+        />
+      </MenuTrigger>
+      <MenuPopup align="start" side="bottom" sideOffset={4}>
+        <MenuItem onClick={() => choose("threads")}>
+          <span className="flex min-w-36 items-center gap-2">
+            <span className="min-w-0 flex-1">
+              <T>Threads</T>
+            </span>
+            {activeMode === "threads" ? (
+              <CheckIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+            ) : null}
+          </span>
+        </MenuItem>
+        <MenuItem onClick={() => choose("workflows")}>
+          <span className="flex min-w-36 items-center gap-2">
+            <span className="min-w-0 flex-1">
+              <T>Workflows</T>
+            </span>
+            {activeMode === "workflows" ? (
+              <CheckIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+            ) : null}
+          </span>
+        </MenuItem>
+      </MenuPopup>
+    </Menu>
   );
 }
 

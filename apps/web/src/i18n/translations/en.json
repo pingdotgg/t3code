@@ -20954,6 +20954,8 @@
   "2fbd421139ce3c29": "Go back",
   "c4828c33d09ed09c": "Go forward",
   "18600b36873c0a35": "T3 Code home",
+  "ad02e6617f1a56dd": "Workspace: Workflows",
+  "8e6f6680e8a883e1": "Workspace: Threads",
   "7de6cc7b1fe0d9e6": "Threads",
   "2d6107cb78382d08": "Workflows",
   "aba2fe3ecdb4e1ed": [
@@ -22144,7 +22146,6 @@
   "59242bf7656eda70": "Paused",
   "653d4c0672c71cf7": "Cancel run",
   "d7d74ac6a9f96f6a": "Stop",
-  "8bcb2174415df170": "Result",
   "21e5f768537773a1": "What the run touched",
   "0836cfd62a0a5244": ["Links · ", ["count"]],
   "47618e124a8c9437": ["tries again by itself in ", ["duration"]],
@@ -22165,7 +22166,23 @@
   "a10e5816028d73f9": [["who"], " said ", ["choice"]],
   "5d909061745095f6": "nobody answered",
   "db1c267a8ced14b6": ["withdrawn by ", ["by"]],
-  "44c5d5bd0898dc3e": "Workflow result",
+  "d4dfca102438f25e": "JSON",
+  "8bcb2174415df170": "Result",
+  "98296381d3f487f6": "yes",
+  "c92f6e7285cfd4fe": "no",
+  "1a805b65b49ead02": "none",
+  "557302853a6fc25b": ["Show all ", ["count"]],
+  "81db71f156e79fe1": [["count"], " more in JSON"],
+  "812339636e6dee60": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " field"],
+        "other": [["count"], " fields"]
+      }
+    ]
+  ],
   "8035e62c81c88803": "Quick steps",
   "cd29db2808e23bcb": ["Withdrawn by ", ["by"], "."],
   "f6f26af74f5e9ec3": ["Withdrawn by ", ["by"], ": ", ["reason"]],
@@ -22203,10 +22220,17 @@
     " again from there; the steps before it keep their results."
   ],
   "f92d9132f7b85d1a": "Loading steps…",
-  "b805711b9c15625d": "Result",
   "21189e045edfffa1": "Touched",
   "d9d310bf33cef69e": "Before",
   "a6683f414423c8e4": "After",
+  "b805711b9c15625d": "Result",
+  "1c8fbdd3d75ac3ae": [
+    "Thread on ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "e3ae04e712a854da": [
     {
       "i": 1,
@@ -22284,13 +22308,6 @@
     }
   ],
   "c98009be9a273b31": "Open run",
-  "1c8fbdd3d75ac3ae": [
-    "Thread on ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
   "16f1a3f1b6ae2035": "This thread is no longer there.",
   "4963c6955bddfb92": "Loading the thread…",
   "6dee991a67aeabcf": "Environment",

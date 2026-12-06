@@ -1,6 +1,6 @@
 import { EnvironmentId } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 import { useThreadUndoNotice } from "../../hooks/showThreadUndoNotice";
@@ -54,7 +54,7 @@ const modeSwitch = (
   </SharedTooltipProvider>
 );
 
-describe("the Threads | Workflows workspace strip", () => {
+describe("the T3 Code workspace dropdown", () => {
   it("is absent while no connected server has workflows on", async () => {
     setup(0);
     await using screen = await render(footer);
@@ -64,15 +64,17 @@ describe("the Threads | Workflows workspace strip", () => {
     expect(document.querySelector("[data-sidebar-mode-switch]")).toBeNull();
   });
 
-  it("stays quiet without notification badges and opens workflows", async () => {
+  it("keeps T3 Code branding without notification badges and opens workflows", async () => {
     setup(2);
     await using screen = await render(modeSwitch);
-    const workflows = screen.getByRole("button", { name: "Workflows" });
+    const trigger = screen.getByRole("button", { name: "Workspace: Threads" });
+    await expect.element(trigger).toBeVisible();
+    expect(trigger.element().textContent).toBe("Code");
+
+    await userEvent.click(trigger);
+    await expect.element(page.getByRole("menuitem", { name: "Threads" })).toBeVisible();
+    const workflows = page.getByRole("menuitem", { name: "Workflows" });
     await expect.element(workflows).toBeVisible();
-    await expect
-      .element(screen.getByRole("button", { name: "Threads" }))
-      .toHaveAttribute("aria-pressed", "true");
-    expect(screen.container.textContent).toBe("ThreadsWorkflows");
 
     await userEvent.click(workflows);
     await expect.poll(() => screen.router!.state.location.pathname).toBe("/workflows");

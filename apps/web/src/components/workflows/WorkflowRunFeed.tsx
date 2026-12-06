@@ -31,9 +31,10 @@ import {
   MoonIcon,
 } from "lucide-react";
 import { secondTick } from "@t3tools/client-runtime/clock";
-import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
+import { Fragment, useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 
 import { requestConfirmDialog } from "../../confirmDialog";
+import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { cn } from "../../lib/utils";
 import { useQuietThreadShell } from "../../state/entities";
@@ -49,6 +50,7 @@ import ChatMarkdown from "../ChatMarkdown";
 import { HtmlRenderDocument } from "../files/BrowserDocumentFrame";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import { Button } from "../ui/button";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import {
   buildWorkflowFeed,
@@ -61,9 +63,11 @@ import {
   workflowFlowFocus,
   workflowPausedBeat,
   workflowResultLines,
+  workflowResultValue,
   workflowRunNow,
   workflowRunState,
   workflowReferenceLabel,
+  workflowValueText,
   workflowWithdrawal,
   workflowSaidStart,
   workflowStepReferences,
@@ -71,9 +75,11 @@ import {
   workflowOneLine,
   type WorkflowBeat,
   type WorkflowFeedRow,
+  type WorkflowField,
   type WorkflowQuickSteps,
   type WorkflowRunNode,
   type WorkflowRunTone,
+  type WorkflowValue,
 } from "@t3tools/client-runtime/workflows";
 import { WorkflowReferenceChip, WorkflowReferenceMark } from "./WorkflowReferences";
 import { useWorkflowThreadOpen } from "./useWorkflowThreadOpen";
@@ -149,7 +155,7 @@ function stepHasMeaningfulDetails(beat: WorkflowBeat, touchedCount: number): boo
   if (touchedCount > 0) return true;
   if (beat.status === "failed" || beat.status === "running") return true;
   if (beat.kind !== "step") return true;
-  return workflowResultLines(beat.result).length > 0;
+  return workflowResultValue(beat.result) !== null;
 }
 
 function stepAsideSummary(result: WorkflowBeat["result"]): string | null {
@@ -375,10 +381,12 @@ export function WorkflowRunFeed({
       child={node.children.find((child) => child.run.runId === beat.childRun?.runId) ?? null}
       nowMs={nowMs}
       onSelect={onSelect}
+      onOpenThread={onOpenThread}
     />
   );
   // A list sends a large result cut short; the run itself has all of it.
-  const resultLines = workflowResultLines(detail.data?.run?.result ?? run.result);
+  const rawResult = detail.data?.run?.result ?? run.result;
+  const resultValue = workflowResultValue(rawResult);
   const pausedApart = run.status === "paused" && pausedAt === null;
   const keys = new Set([
     ...(feed ?? []).flatMap((row) => (row.kind === "quick" ? [`quick:${row.steps[0]?.name}`] : [])),
@@ -458,7 +466,15 @@ export function WorkflowRunFeed({
     const quick = (feed ?? []).find(
       (row) => row.kind === "quick" && `quick:${row.steps[0]?.name}` === key,
     );
-    if (quick?.kind === "quick") return <WorkflowQuickStepsCard row={quick} />;
+    if (quick?.kind === "quick") {
+      return (
+        <WorkflowQuickStepsCard
+          row={quick}
+          environmentId={environmentId}
+          onOpenThread={onOpenThread}
+        />
+      );
+    }
     const beat = beats.find((candidate) => `step:${candidate.name}` === key);
     if (beat === undefined) return null;
     // With one reference, the header already says it.
@@ -653,13 +669,14 @@ export function WorkflowRunFeed({
           />
         </div>
       )}
-      {ended && resultLines.length > 0 ? (
-        <section aria-label={gt`Result`} className="mt-5 border-t pt-4">
-          <h3 className="text-xs font-medium text-muted-foreground">
-            <T context="what a workflow run ended with">Result</T>
-          </h3>
-          <ResultLines lines={resultLines} environmentId={environmentId} title={headline} />
-        </section>
+      {ended && resultValue !== null ? (
+        <WorkflowRunResultSection
+          raw={rawResult}
+          value={resultValue}
+          environmentId={environmentId}
+          title={headline}
+          onOpenThread={onOpenThread}
+        />
       ) : null}
       {references.length === 0 ? null : (
         <section aria-label={gt`What the run touched`} className="mt-5 border-t pt-4">
@@ -1723,89 +1740,707 @@ function CardHead({
   );
 }
 
-const looksLikeMarkdown = (value: string) => /[\n`*_#[\]]|<[a-z][\w-]*[\s>]/i.test(value);
+const isCompactListItem = (value: WorkflowValue): boolean =>
+  value.kind === "text" ||
+  value.kind === "number" ||
+  value.kind === "boolean" ||
+  value.kind === "id" ||
+  value.kind === "time" ||
+  value.kind === "empty";
 
-function ResultLines({
-  lines,
-  environmentId,
-  title,
+function isInlineWorkflowValue(value: WorkflowValue): boolean {
+  switch (value.kind) {
+    case "text":
+    case "number":
+    case "boolean":
+    case "link":
+    case "thread":
+    case "time":
+    case "id":
+    case "empty":
+      return true;
+    case "list":
+      return (
+        value.more === 0 &&
+        value.items.length <= 6 &&
+        value.items.every(isCompactListItem) &&
+        value.items.map(workflowValueText).join(", ").length < 80
+      );
+    case "prose":
+    case "html":
+    case "table":
+    case "group":
+      return false;
+  }
+}
+
+const canToggleRawJson = (value: WorkflowValue | null): boolean =>
+  value !== null && (value.kind === "group" || value.kind === "list" || value.kind === "table");
+
+function withUniqueKeys<T>(
+  items: ReadonlyArray<T>,
+  keyOf: (item: T) => string,
+): ReadonlyArray<{ readonly key: string; readonly item: T }> {
+  const seen = new Map<string, number>();
+  return items.map((item) => {
+    const base = keyOf(item);
+    const count = (seen.get(base) ?? 0) + 1;
+    seen.set(base, count);
+    return { key: count === 1 ? base : `${base}#${count}`, item };
+  });
+}
+
+function truncateMiddleId(text: string): string {
+  if (text.length <= 16) return text;
+  return `${text.slice(0, 8)}…${text.slice(-6)}`;
+}
+
+function formatAbsoluteTimestamp(
+  iso: string,
+  dateOnly: boolean,
+  locale: string | undefined,
+): string {
+  const ms = Date.parse(iso);
+  if (!Number.isFinite(ms)) return iso;
+  return new Intl.DateTimeFormat(
+    locale,
+    dateOnly ? { dateStyle: "medium" } : { dateStyle: "medium", timeStyle: "short" },
+  ).format(new Date(ms));
+}
+
+function formatTimelineTimestamp(
+  iso: string,
+  dateOnly: boolean,
+  locale: string | undefined,
+): string {
+  const ms = Date.parse(iso);
+  if (!Number.isFinite(ms)) return iso;
+  return new Intl.DateTimeFormat(
+    locale,
+    dateOnly
+      ? { month: "short", day: "numeric", year: "numeric" }
+      : { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false },
+  ).format(new Date(ms));
+}
+
+function formatRawJson(raw: unknown): string {
+  let target = raw;
+  if (typeof target === "string") {
+    const trimmed = target.trim();
+    if (
+      (trimmed.startsWith("{") && trimmed.endsWith("}")) ||
+      (trimmed.startsWith("[") && trimmed.endsWith("]"))
+    ) {
+      try {
+        target = JSON.parse(trimmed);
+      } catch {
+        // Keep the raw string when it is not valid JSON.
+      }
+    }
+  }
+  try {
+    return JSON.stringify(target, null, 2) ?? String(target);
+  } catch {
+    return String(target);
+  }
+}
+
+function RawJsonToggle({
+  open,
+  onToggle,
 }: {
-  readonly lines: ReadonlyArray<{ readonly label: string | null; readonly value: string }>;
-  readonly environmentId?: EnvironmentId | undefined;
-  readonly title?: string | undefined;
+  readonly open: boolean;
+  readonly onToggle: () => void;
 }) {
   const gt = useGT();
-  if (lines.length === 0) return null;
-  const htmlLine = lines.find((line) => line.label?.toLowerCase() === "html") ?? null;
-  const remaining = htmlLine === null ? lines : lines.filter((line) => line !== htmlLine);
   return (
-    <>
-      {remaining.length === 0 ? null : remaining.every((line) => line.label === null) ? (
-        <div className="mt-3 space-y-1 text-sm">
-          {remaining.map((line) =>
-            looksLikeMarkdown(line.value) ? (
-              <ChatMarkdown
-                key={line.value}
-                text={line.value}
-                cwd={undefined}
-                environmentId={environmentId}
-                previewMarkdownFences
-                className="text-sm"
-              />
-            ) : (
-              <p key={line.value} className="break-words whitespace-pre-wrap">
-                {line.value}
-              </p>
-            ),
-          )}
-        </div>
-      ) : (
-        <Facts
-          facts={remaining.map((line) => ({ label: line.label ?? "", value: line.value }))}
-          environmentId={environmentId}
-        />
-      )}
-      {htmlLine === null ? null : (
-        <WorkflowHtmlBlock
-          key={htmlLine.value}
-          html={htmlLine.value}
-          title={title ?? gt`Workflow result`}
-        />
-      )}
-    </>
+    <Button size="compact" variant="ghost" aria-pressed={open} onClick={onToggle}>
+      {gt({ context: "toggle raw JSON view of a workflow result" })`JSON`}
+    </Button>
   );
 }
 
-/** What a step left behind, as a list of names and values. */
-function Facts({
-  facts,
-  environmentId,
-}: {
-  readonly facts: ReadonlyArray<{ readonly label: string; readonly value: string }>;
-  readonly environmentId?: EnvironmentId | undefined;
-}) {
+function RawJsonBlock({ raw }: { readonly raw: unknown }) {
   return (
-    <dl className="mt-3 grid grid-cols-[minmax(0,max-content)_minmax(0,1fr)] gap-x-4 gap-y-1.5 text-sm">
-      {facts.map((fact) => (
-        <div key={fact.label} className="contents">
-          <dt className="truncate text-muted-foreground">{fact.label}</dt>
-          <dd className="min-w-0 break-words whitespace-pre-wrap">
-            {looksLikeMarkdown(fact.value) ? (
-              <ChatMarkdown
-                text={fact.value}
-                cwd={undefined}
-                environmentId={environmentId}
-                previewMarkdownFences
-                className="text-sm"
-              />
-            ) : (
-              fact.value
-            )}
-          </dd>
+    <pre className="mt-2 max-h-96 overflow-auto rounded-md bg-muted/40 p-3 font-mono text-xs leading-5 wrap-anywhere whitespace-pre-wrap text-muted-foreground">
+      {formatRawJson(raw)}
+    </pre>
+  );
+}
+
+function WorkflowRunResultSection({
+  raw,
+  value,
+  environmentId,
+  title,
+  onOpenThread,
+}: {
+  readonly raw: unknown;
+  readonly value: WorkflowValue;
+  readonly environmentId: EnvironmentId;
+  readonly title: string;
+  readonly onOpenThread: (thread: WorkflowThreadTarget) => void;
+}) {
+  const gt = useGT();
+  const [showJson, setShowJson] = useState(false);
+  return (
+    <section aria-label={gt`Result`} className="mt-5 border-t pt-4">
+      <div className="flex items-center justify-between gap-2">
+        <h3 className="text-xs font-medium text-muted-foreground">
+          <T context="what a workflow run ended with">Result</T>
+        </h3>
+        {canToggleRawJson(value) ? (
+          <RawJsonToggle open={showJson} onToggle={() => setShowJson((open) => !open)} />
+        ) : null}
+      </div>
+      {showJson ? (
+        <RawJsonBlock raw={raw} />
+      ) : (
+        <div className="mt-2">
+          <WorkflowValueView
+            value={value}
+            environmentId={environmentId}
+            title={title}
+            onOpenThread={onOpenThread}
+          />
         </div>
-      ))}
+      )}
+    </section>
+  );
+}
+
+function FieldLabel({ field }: { readonly field: WorkflowField }) {
+  const label = <dt className="truncate text-xs text-muted-foreground">{field.label}</dt>;
+  if (field.label === field.key) return label;
+  return <SharedTooltipTrigger label={field.key} render={label} />;
+}
+
+function CopyIdValue({ text }: { readonly text: string }) {
+  const gt = useGT();
+  const { copyToClipboard, isCopied } = useCopyToClipboard();
+  return (
+    <SharedTooltipTrigger
+      label={isCopied ? gt`Copied` : text}
+      render={
+        <button
+          type="button"
+          className="inline-flex max-w-full cursor-pointer items-center gap-1.5 rounded-sm font-mono text-xs text-foreground/85 transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset focus-visible:outline-none"
+          onClick={() => copyToClipboard(text, undefined)}
+        >
+          <span className="truncate">{truncateMiddleId(text)}</span>
+          {isCopied ? (
+            <span className="inline-flex items-center gap-0.5 font-sans text-xs text-muted-foreground">
+              <CheckIcon aria-hidden className="size-3 text-success-foreground" />
+              {gt`Copied`}
+            </span>
+          ) : null}
+        </button>
+      }
+    />
+  );
+}
+
+function WorkflowResultThreadLink({
+  environmentId,
+  thread,
+  onOpenThread,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly thread: WorkflowThreadTarget;
+  readonly onOpenThread: (thread: WorkflowThreadTarget) => void;
+}) {
+  const gt = useGT();
+  const threadEnvironmentId =
+    thread.environmentId == null ? environmentId : EnvironmentId.make(thread.environmentId);
+  const threadOpen = useWorkflowThreadOpen(environmentId, threadEnvironmentId);
+  if (threadOpen.open === "unavailable") {
+    return (
+      <span className="truncate text-xs text-muted-foreground">
+        <T>
+          Thread on <Var>{threadEnvironmentId}</Var>
+        </T>
+      </span>
+    );
+  }
+  return (
+    <button
+      type="button"
+      className="inline-flex cursor-pointer items-center gap-1 rounded-sm text-sm text-info-foreground hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset focus-visible:outline-none"
+      onClick={() => onOpenThread(thread)}
+    >
+      <BotIcon aria-hidden className="size-3.5 shrink-0" />
+      <span>{gt`Open thread`}</span>
+    </button>
+  );
+}
+
+function InlineWorkflowValue({
+  value,
+  environmentId,
+  onOpenThread,
+}: {
+  readonly value: WorkflowValue;
+  readonly environmentId: EnvironmentId;
+  readonly onOpenThread: (thread: WorkflowThreadTarget) => void;
+}) {
+  const gt = useGT();
+  const locale = useFormattingLocale();
+  switch (value.kind) {
+    case "text":
+      return <span className="break-words text-foreground">{value.text}</span>;
+    case "number":
+      return (
+        <span className="text-foreground tabular-nums">
+          {new Intl.NumberFormat(locale).format(value.value)}
+        </span>
+      );
+    case "boolean":
+      return (
+        <span className={value.value ? "text-foreground" : "text-muted-foreground"}>
+          {value.value
+            ? gt({ context: "boolean workflow value" })`yes`
+            : gt({ context: "boolean workflow value" })`no`}
+        </span>
+      );
+    case "link":
+      return (
+        <SharedTooltipTrigger
+          label={value.url}
+          render={
+            <a
+              href={value.url}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex max-w-full min-w-0 items-baseline gap-1 rounded-sm text-foreground underline decoration-border underline-offset-2 hover:decoration-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset focus-visible:outline-none"
+            >
+              <span className="truncate">
+                {value.host}
+                {value.path ? <span className="text-muted-foreground">{value.path}</span> : null}
+              </span>
+              <ExternalLinkIcon
+                aria-hidden
+                className="size-3 shrink-0 self-center text-muted-foreground"
+              />
+            </a>
+          }
+        />
+      );
+    case "thread":
+      return (
+        <WorkflowResultThreadLink
+          environmentId={environmentId}
+          thread={{ threadId: value.threadId, environmentId: value.environmentId }}
+          onOpenThread={onOpenThread}
+        />
+      );
+    case "time": {
+      const absolute = formatAbsoluteTimestamp(value.iso, value.dateOnly, locale);
+      if (value.dateOnly) {
+        return <span className="text-foreground tabular-nums">{absolute}</span>;
+      }
+      return (
+        <SharedTooltipTrigger
+          label={absolute}
+          render={
+            <time dateTime={value.iso} className="text-foreground tabular-nums">
+              <RelativeLabel value={value.iso} />
+            </time>
+          }
+        />
+      );
+    }
+    case "id":
+      return <CopyIdValue text={value.text} />;
+    case "empty":
+      return (
+        <span className="text-muted-foreground">
+          {gt({ context: "empty workflow value" })`none`}
+        </span>
+      );
+    case "list": {
+      const keyedItems = withUniqueKeys(value.items, workflowValueText);
+      return (
+        <span className="break-words text-foreground">
+          {keyedItems.map(({ key, item }, index) => (
+            <Fragment key={key}>
+              {index > 0 ? ", " : null}
+              <InlineWorkflowValue
+                value={item}
+                environmentId={environmentId}
+                onOpenThread={onOpenThread}
+              />
+            </Fragment>
+          ))}
+        </span>
+      );
+    }
+    case "prose":
+    case "html":
+    case "table":
+    case "group":
+      return <span className="break-words text-foreground">{workflowValueText(value)}</span>;
+  }
+}
+
+const LIST_PREVIEW_COUNT = 8;
+const TIMELINE_PREVIEW_COUNT = 5;
+const TABLE_PREVIEW_COUNT = 10;
+
+function ListValueView({
+  value,
+  environmentId,
+  title,
+  onOpenThread,
+  depth,
+}: {
+  readonly value: Extract<WorkflowValue, { readonly kind: "list" }>;
+  readonly environmentId: EnvironmentId;
+  readonly title: string;
+  readonly onOpenThread: (thread: WorkflowThreadTarget) => void;
+  readonly depth: number;
+}) {
+  const gt = useGT();
+  const [expanded, setExpanded] = useState(false);
+  const totalCount = value.items.length + value.more;
+  const visibleItems = withUniqueKeys(
+    expanded ? value.items : value.items.slice(0, LIST_PREVIEW_COUNT),
+    workflowValueText,
+  );
+  const hasHidden = value.items.length > LIST_PREVIEW_COUNT;
+  const hasGroups = value.items.some((item) => item.kind === "group");
+  return (
+    <div>
+      <ul className={cn("text-sm leading-6", hasGroups ? "space-y-2.5" : "space-y-0.5")}>
+        {visibleItems.map(({ key, item }) => (
+          <li key={key} className="min-w-0">
+            <WorkflowValueView
+              value={item}
+              environmentId={environmentId}
+              title={title}
+              onOpenThread={onOpenThread}
+              depth={depth + 1}
+            />
+          </li>
+        ))}
+      </ul>
+      {hasHidden ? (
+        <button
+          type="button"
+          aria-expanded={expanded}
+          className="mt-1 cursor-pointer rounded-sm text-xs text-muted-foreground underline underline-offset-2 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset focus-visible:outline-none"
+          onClick={() => setExpanded((open) => !open)}
+        >
+          {expanded ? gt`Show less` : gt`Show all ${{ count: totalCount }}`}
+        </button>
+      ) : null}
+      {value.more > 0 && (expanded || !hasHidden) ? (
+        <p className="mt-1 text-xs text-muted-foreground">{gt`${{ count: value.more }} more in JSON`}</p>
+      ) : null}
+    </div>
+  );
+}
+
+function TimelineTableView({
+  value,
+  timeColumn,
+  environmentId,
+  onOpenThread,
+}: {
+  readonly value: Extract<WorkflowValue, { readonly kind: "table" }>;
+  readonly timeColumn: number;
+  readonly environmentId: EnvironmentId;
+  readonly onOpenThread: (thread: WorkflowThreadTarget) => void;
+}) {
+  const gt = useGT();
+  const locale = useFormattingLocale();
+  const [expanded, setExpanded] = useState(false);
+  const totalCount = value.rows.length + value.more;
+  const hasHidden = value.rows.length > TIMELINE_PREVIEW_COUNT;
+  const visibleRows = withUniqueKeys(
+    expanded ? value.rows : value.rows.slice(-TIMELINE_PREVIEW_COUNT),
+    (row) => row.map(workflowValueText).join("|"),
+  );
+  return (
+    <div>
+      <div className="grid grid-cols-[max-content_minmax(0,1fr)] items-baseline gap-x-3 gap-y-0.5 text-sm leading-6">
+        {visibleRows.map(({ key: rowKey, item: row }) => {
+          const timeCell = row[timeColumn];
+          const otherCells = withUniqueKeys(
+            row.filter((_, index) => index !== timeColumn).filter((cell) => cell.kind !== "empty"),
+            workflowValueText,
+          );
+          return (
+            <div key={rowKey} className="contents">
+              {timeCell?.kind === "time" ? (
+                <SharedTooltipTrigger
+                  label={formatAbsoluteTimestamp(timeCell.iso, timeCell.dateOnly, locale)}
+                  render={
+                    <time
+                      dateTime={timeCell.iso}
+                      className="text-xs text-muted-foreground tabular-nums"
+                    >
+                      {formatTimelineTimestamp(timeCell.iso, timeCell.dateOnly, locale)}
+                    </time>
+                  }
+                />
+              ) : (
+                <span className="text-xs text-muted-foreground tabular-nums">
+                  {timeCell === undefined ? "" : workflowValueText(timeCell)}
+                </span>
+              )}
+              <div className="min-w-0 break-words">
+                {otherCells.length === 0 ? (
+                  <span className="text-muted-foreground">
+                    {gt({ context: "empty workflow value" })`none`}
+                  </span>
+                ) : (
+                  otherCells.map(({ key: cellKey, item: cell }, cellIndex) => (
+                    <Fragment key={cellKey}>
+                      {cellIndex > 0 ? <span className="text-muted-foreground"> · </span> : null}
+                      <InlineWorkflowValue
+                        value={cell}
+                        environmentId={environmentId}
+                        onOpenThread={onOpenThread}
+                      />
+                    </Fragment>
+                  ))
+                )}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+      {hasHidden ? (
+        <button
+          type="button"
+          aria-expanded={expanded}
+          className="mt-1 cursor-pointer rounded-sm text-xs text-muted-foreground underline underline-offset-2 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset focus-visible:outline-none"
+          onClick={() => setExpanded((open) => !open)}
+        >
+          {expanded ? gt`Show less` : gt`Show all ${{ count: totalCount }}`}
+        </button>
+      ) : null}
+      {value.more > 0 && (expanded || !hasHidden) ? (
+        <p className="mt-1 text-xs text-muted-foreground">{gt`${{ count: value.more }} more in JSON`}</p>
+      ) : null}
+    </div>
+  );
+}
+
+function DataTableView({
+  value,
+  environmentId,
+  onOpenThread,
+}: {
+  readonly value: Extract<WorkflowValue, { readonly kind: "table" }>;
+  readonly environmentId: EnvironmentId;
+  readonly onOpenThread: (thread: WorkflowThreadTarget) => void;
+}) {
+  const gt = useGT();
+  const [expanded, setExpanded] = useState(false);
+  const totalCount = value.rows.length + value.more;
+  const hasHidden = value.rows.length > TABLE_PREVIEW_COUNT;
+  const columns = withUniqueKeys(value.columns, (column) => column);
+  const visibleRows = withUniqueKeys(
+    expanded ? value.rows : value.rows.slice(0, TABLE_PREVIEW_COUNT),
+    (row) => row.map(workflowValueText).join("|"),
+  );
+  return (
+    <div>
+      <div className="overflow-x-auto">
+        <table className="w-full border-collapse text-xs">
+          <thead>
+            <tr>
+              {columns.map(({ key: columnKey, item: column }) => (
+                <th
+                  key={columnKey}
+                  className="pr-4 pb-1 text-left font-normal text-muted-foreground"
+                >
+                  {column}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {visibleRows.map(({ key: rowKey, item: row }) => {
+              const cells = withUniqueKeys(
+                row.map((cell, columnIdx) => ({
+                  cell,
+                  column: columns[columnIdx]?.key ?? workflowValueText(cell),
+                })),
+                (entry) => entry.column,
+              );
+              return (
+                <tr key={rowKey}>
+                  {cells.map(({ key: cellKey, item: { cell } }) => (
+                    <td key={cellKey} className="max-w-64 truncate py-0.5 pr-4 align-baseline">
+                      <InlineWorkflowValue
+                        value={cell}
+                        environmentId={environmentId}
+                        onOpenThread={onOpenThread}
+                      />
+                    </td>
+                  ))}
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+      {hasHidden ? (
+        <button
+          type="button"
+          aria-expanded={expanded}
+          className="mt-1 cursor-pointer rounded-sm text-xs text-muted-foreground underline underline-offset-2 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset focus-visible:outline-none"
+          onClick={() => setExpanded((open) => !open)}
+        >
+          {expanded ? gt`Show less` : gt`Show all ${{ count: totalCount }}`}
+        </button>
+      ) : null}
+      {value.more > 0 && (expanded || !hasHidden) ? (
+        <p className="mt-1 text-xs text-muted-foreground">{gt`${{ count: value.more }} more in JSON`}</p>
+      ) : null}
+    </div>
+  );
+}
+
+function GroupValueView({
+  value,
+  environmentId,
+  onOpenThread,
+  depth,
+}: {
+  readonly value: Extract<WorkflowValue, { readonly kind: "group" }>;
+  readonly environmentId: EnvironmentId;
+  readonly onOpenThread: (thread: WorkflowThreadTarget) => void;
+  readonly depth: number;
+}) {
+  const gt = useGT();
+  const [expanded, setExpanded] = useState(false);
+  if (depth >= 3 && !expanded) {
+    return (
+      <button
+        type="button"
+        aria-expanded={false}
+        className="cursor-pointer rounded-sm text-xs text-muted-foreground underline underline-offset-2 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset focus-visible:outline-none"
+        onClick={() => setExpanded(true)}
+      >
+        {gt`${plural(
+          { count: value.fields.length },
+          {
+            one: gtPart`${{ count: value.fields.length }} field`,
+            other: gtPart`${{ count: value.fields.length }} fields`,
+          },
+        )}`}
+      </button>
+    );
+  }
+  return (
+    <dl
+      className={cn(
+        "grid grid-cols-[fit-content(10rem)_minmax(0,1fr)] items-baseline gap-x-5 gap-y-1 text-sm leading-6",
+        depth > 0 && "pl-3",
+      )}
+    >
+      {value.fields.map((field) =>
+        isInlineWorkflowValue(field.value) ? (
+          <div key={field.key} className="contents">
+            <FieldLabel field={field} />
+            <dd className="min-w-0 break-words">
+              <InlineWorkflowValue
+                value={field.value}
+                environmentId={environmentId}
+                onOpenThread={onOpenThread}
+              />
+            </dd>
+          </div>
+        ) : (
+          <div key={field.key} className="col-span-2 mt-1.5 min-w-0">
+            <FieldLabel field={field} />
+            <dd className="mt-0.5 min-w-0">
+              <WorkflowValueView
+                value={field.value}
+                environmentId={environmentId}
+                title={field.label}
+                onOpenThread={onOpenThread}
+                depth={depth + 1}
+              />
+            </dd>
+          </div>
+        ),
+      )}
     </dl>
   );
+}
+
+function WorkflowValueView({
+  value,
+  environmentId,
+  title,
+  onOpenThread,
+  depth = 0,
+}: {
+  readonly value: WorkflowValue;
+  readonly environmentId: EnvironmentId;
+  readonly title: string;
+  readonly onOpenThread: (thread: WorkflowThreadTarget) => void;
+  readonly depth?: number;
+}) {
+  if (isInlineWorkflowValue(value)) {
+    return (
+      <p className="text-sm leading-6 break-words">
+        <InlineWorkflowValue
+          value={value}
+          environmentId={environmentId}
+          onOpenThread={onOpenThread}
+        />
+      </p>
+    );
+  }
+  switch (value.kind) {
+    case "prose":
+      return (
+        <ChatMarkdown
+          text={value.text}
+          cwd={undefined}
+          environmentId={environmentId}
+          previewMarkdownFences
+          className="text-sm"
+        />
+      );
+    case "html":
+      return <WorkflowHtmlBlock key={value.html} html={value.html} title={title} />;
+    case "list":
+      return (
+        <ListValueView
+          value={value}
+          environmentId={environmentId}
+          title={title}
+          onOpenThread={onOpenThread}
+          depth={depth}
+        />
+      );
+    case "table":
+      return value.timeColumn !== null ? (
+        <TimelineTableView
+          value={value}
+          timeColumn={value.timeColumn}
+          environmentId={environmentId}
+          onOpenThread={onOpenThread}
+        />
+      ) : (
+        <DataTableView value={value} environmentId={environmentId} onOpenThread={onOpenThread} />
+      );
+    case "group":
+      return (
+        <GroupValueView
+          value={value}
+          environmentId={environmentId}
+          onOpenThread={onOpenThread}
+          depth={depth}
+        />
+      );
+  }
 }
 
 function FailureLog({ text }: { readonly text: string }) {
@@ -1819,31 +2454,120 @@ function FailureLog({ text }: { readonly text: string }) {
 /** A step with nothing to show but that it happened, and what it left behind. */
 function Note({
   label,
+  action,
   children,
   detail,
 }: {
   readonly label: string;
+  readonly action?: ReactNode;
   readonly children: ReactNode;
   readonly detail?: ReactNode;
 }) {
   return (
     <FeedCard label={label}>
-      <CardHead mark={null} sub={children} />
+      <CardHead mark={null} sub={children} action={action} />
       {detail}
     </FeedCard>
   );
 }
 
-function WorkflowQuickStepsCard({ row }: { readonly row: WorkflowQuickSteps }) {
+function QuickStepItem({
+  step,
+  displayName,
+  environmentId,
+  onOpenThread,
+}: {
+  readonly step: WorkflowQuickSteps["steps"][number];
+  readonly displayName: string;
+  readonly environmentId: EnvironmentId;
+  readonly onOpenThread: (thread: WorkflowThreadTarget) => void;
+}) {
+  const [showJson, setShowJson] = useState(false);
+  const value = workflowResultValue(step.result);
+  if (value === null) {
+    return <li className="text-xs text-muted-foreground">{displayName}</li>;
+  }
+  const isCompactGroup =
+    value.kind === "group" &&
+    value.fields.length <= 4 &&
+    value.fields.every((field) => isInlineWorkflowValue(field.value));
+  if (isCompactGroup) {
+    return (
+      <li className="min-w-0">
+        <div className="text-sm font-medium text-foreground">{displayName}</div>
+        <p className="mt-0.5 flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-sm leading-6">
+          {value.fields.map((field, index) => (
+            <Fragment key={field.key}>
+              {index > 0 ? <span className="text-muted-foreground/60">·</span> : null}
+              <span className="inline-flex items-baseline gap-1.5">
+                {field.label === field.key ? (
+                  <span className="text-xs text-muted-foreground">{field.label}</span>
+                ) : (
+                  <SharedTooltipTrigger
+                    label={field.key}
+                    render={<span className="text-xs text-muted-foreground">{field.label}</span>}
+                  />
+                )}
+                <InlineWorkflowValue
+                  value={field.value}
+                  environmentId={environmentId}
+                  onOpenThread={onOpenThread}
+                />
+              </span>
+            </Fragment>
+          ))}
+        </p>
+      </li>
+    );
+  }
+  return (
+    <li className="min-w-0">
+      <div className="flex items-center justify-between gap-2">
+        <span className="min-w-0 flex-1 truncate text-sm font-medium text-foreground">
+          {displayName}
+        </span>
+        {canToggleRawJson(value) ? (
+          <RawJsonToggle open={showJson} onToggle={() => setShowJson((open) => !open)} />
+        ) : null}
+      </div>
+      {showJson ? (
+        <RawJsonBlock raw={step.result} />
+      ) : (
+        <div className="mt-1">
+          <WorkflowValueView
+            value={value}
+            environmentId={environmentId}
+            title={displayName}
+            onOpenThread={onOpenThread}
+          />
+        </div>
+      )}
+    </li>
+  );
+}
+
+function WorkflowQuickStepsCard({
+  row,
+  environmentId,
+  onOpenThread,
+}: {
+  readonly row: WorkflowQuickSteps;
+  readonly environmentId: EnvironmentId;
+  readonly onOpenThread: (thread: WorkflowThreadTarget) => void;
+}) {
   const gt = useGT();
+  const formatPool = (pool: string) => gt`Waited for ${{ pool }}`;
   return (
     <FeedCard label={gt`Quick steps`}>
-      <ul className="space-y-1.5 text-sm">
+      <ul className="space-y-3">
         {row.steps.map((step) => (
-          <li key={step.name} className="break-words">
-            <span className="font-semibold">{step.name}</span>
-            <ResultLines lines={workflowResultLines(step.result)} />
-          </li>
+          <QuickStepItem
+            key={step.name}
+            step={step}
+            displayName={cleanStepName(step.name, formatPool)}
+            environmentId={environmentId}
+            onOpenThread={onOpenThread}
+          />
         ))}
       </ul>
     </FeedCard>
@@ -1856,22 +2580,27 @@ function WorkflowBeatCard({
   child,
   nowMs,
   onSelect,
+  onOpenThread,
 }: {
   readonly environmentId: EnvironmentId;
   readonly beat: WorkflowBeat;
   readonly child: WorkflowRunNode | null;
   readonly nowMs: number;
   readonly onSelect: (runId: string) => void;
+  readonly onOpenThread: (thread: WorkflowThreadTarget) => void;
 }) {
   const gt = useGT();
   const m = useMessages();
   const sessionId = useEnvironmentSessionId(environmentId);
+  const [showJson, setShowJson] = useState(false);
   const under = beat.status === "running";
   const length = formatCoarseDuration(elapsedOf(beat), m);
   const tries = beat.attempts > 1 ? ` · ${nthTry(beat.attempts, m)}` : "";
   switch (beat.kind) {
     case "agent":
-      return <WorkflowAgentCard environmentId={environmentId} beat={beat} />;
+      return (
+        <WorkflowAgentCard environmentId={environmentId} beat={beat} onOpenThread={onOpenThread} />
+      );
     case "ask": {
       const answer = workflowAnswer(beat.result);
       const withdrawal = answer === null ? workflowWithdrawal(beat.result) : null;
@@ -2018,14 +2747,30 @@ function WorkflowBeatCard({
           </FeedCard>
         );
       }
-      const lines = workflowResultLines(beat.result);
+      const resultValue = workflowResultValue(beat.result);
       return (
         <Note
           label={beat.name}
+          action={
+            canToggleRawJson(resultValue) ? (
+              <RawJsonToggle open={showJson} onToggle={() => setShowJson((open) => !open)} />
+            ) : null
+          }
           detail={
             <>
               {beat.status === "failed" && beat.detail ? <FailureLog text={beat.detail} /> : null}
-              <ResultLines lines={lines} environmentId={environmentId} title={beat.name} />
+              {resultValue === null ? null : showJson ? (
+                <RawJsonBlock raw={beat.result} />
+              ) : (
+                <div className="mt-2">
+                  <WorkflowValueView
+                    value={resultValue}
+                    environmentId={environmentId}
+                    title={beat.name}
+                    onOpenThread={onOpenThread}
+                  />
+                </div>
+              )}
             </>
           }
         >
@@ -2083,9 +2828,11 @@ function WorkflowThreadAction({
 function WorkflowAgentCard({
   environmentId,
   beat,
+  onOpenThread,
 }: {
   readonly environmentId: EnvironmentId;
   readonly beat: WorkflowBeat;
+  readonly onOpenThread: (thread: WorkflowThreadTarget) => void;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -2104,6 +2851,12 @@ function WorkflowAgentCard({
   const under = beat.status === "running";
   const length = formatCoarseDuration(elapsedOf(beat), m);
   const summary = workflowAgentSummary(beat);
+  const factsValue =
+    summary.facts.length === 0
+      ? null
+      : workflowResultValue(
+          Object.fromEntries(summary.facts.map((fact) => [fact.label, fact.value])),
+        );
   const start = summary.said === null ? null : workflowSaidStart(summary.said, SAID_SHOWN);
   const liveWord = !under
     ? null
@@ -2148,8 +2901,15 @@ function WorkflowAgentCard({
           ) : null}
         </div>
       )}
-      {summary.facts.length === 0 ? null : (
-        <Facts facts={summary.facts} environmentId={environmentId} />
+      {factsValue === null ? null : (
+        <div className="mt-2">
+          <WorkflowValueView
+            value={factsValue}
+            environmentId={environmentId}
+            title={beat.name}
+            onOpenThread={onOpenThread}
+          />
+        </div>
       )}
     </FeedCard>
   );

@@ -21296,6 +21296,8 @@
   "2fbd421139ce3c29": "Zurück",
   "c4828c33d09ed09c": "Vorwärts",
   "18600b36873c0a35": "T3-Code-Startseite",
+  "ad02e6617f1a56dd": "Arbeitsbereich: Workflows",
+  "8e6f6680e8a883e1": "Arbeitsbereich: Threads",
   "7de6cc7b1fe0d9e6": "Threads",
   "2d6107cb78382d08": "Workflows",
   "aba2fe3ecdb4e1ed": [
@@ -22505,7 +22507,6 @@
   "59242bf7656eda70": "Pausiert",
   "653d4c0672c71cf7": "Ausführung abbrechen",
   "d7d74ac6a9f96f6a": "Stoppen",
-  "8bcb2174415df170": "Result",
   "21e5f768537773a1": "Was die Ausführung berührt hat",
   "0836cfd62a0a5244": ["Links · ", ["count"]],
   "47618e124a8c9437": ["versucht es in ", ["duration"], " von selbst erneut"],
@@ -22526,7 +22527,23 @@
   "a10e5816028d73f9": [["who"], " hat ", ["choice"], " gesagt"],
   "5d909061745095f6": "niemand hat geantwortet",
   "db1c267a8ced14b6": ["zurückgezogen von ", ["by"]],
-  "44c5d5bd0898dc3e": "Workflow-Ergebnis",
+  "d4dfca102438f25e": "JSON",
+  "8bcb2174415df170": "Result",
+  "98296381d3f487f6": "ja",
+  "c92f6e7285cfd4fe": "nein",
+  "1a805b65b49ead02": "keine",
+  "557302853a6fc25b": ["Alle ", ["count"], " anzeigen"],
+  "81db71f156e79fe1": [["count"], " weitere in JSON"],
+  "812339636e6dee60": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Feld"],
+        "other": [["count"], " Felder"]
+      }
+    ]
+  ],
   "8035e62c81c88803": "Kurze Schritte",
   "cd29db2808e23bcb": ["Zurückgezogen von ", ["by"], "."],
   "f6f26af74f5e9ec3": ["Zurückgezogen von ", ["by"], ": ", ["reason"]],
@@ -22564,10 +22581,17 @@
     " again from there; the steps before it keep their results."
   ],
   "f92d9132f7b85d1a": "Schritte werden geladen…",
-  "b805711b9c15625d": "Result",
   "21189e045edfffa1": "Touched",
   "d9d310bf33cef69e": "Vorher",
   "a6683f414423c8e4": "Nachher",
+  "b805711b9c15625d": "Result",
+  "1c8fbdd3d75ac3ae": [
+    "Thread auf ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "e3ae04e712a854da": [
     {
       "i": 1,
@@ -22645,13 +22669,6 @@
     }
   ],
   "c98009be9a273b31": "Ausführung öffnen",
-  "1c8fbdd3d75ac3ae": [
-    "Thread auf ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
   "16f1a3f1b6ae2035": "Diesen Thread gibt es nicht mehr.",
   "4963c6955bddfb92": "Thread wird geladen…",
   "6dee991a67aeabcf": "Umgebung",

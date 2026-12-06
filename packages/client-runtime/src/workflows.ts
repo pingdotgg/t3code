@@ -19,6 +19,7 @@ import {
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { markdownLinkDestinationScanner } from "@t3tools/shared/markdownLinks";
+import { parseThreadLinkHref } from "@t3tools/shared/threadLinks";
 import { parseUrl } from "@t3tools/shared/url";
 
 export interface WorkflowQuestionChoice {
@@ -647,42 +648,232 @@ function unwrapResultEnvelope(value: unknown): unknown {
   return current;
 }
 
+export type WorkflowValue =
+  | { readonly kind: "text"; readonly text: string }
+  | { readonly kind: "prose"; readonly text: string }
+  | { readonly kind: "html"; readonly html: string }
+  | { readonly kind: "number"; readonly value: number }
+  | { readonly kind: "boolean"; readonly value: boolean }
+  | { readonly kind: "link"; readonly url: string; readonly host: string; readonly path: string }
+  | { readonly kind: "thread"; readonly threadId: string; readonly environmentId: string | null }
+  | { readonly kind: "time"; readonly iso: string; readonly dateOnly: boolean }
+  | { readonly kind: "id"; readonly text: string }
+  | { readonly kind: "empty" }
+  | { readonly kind: "list"; readonly items: ReadonlyArray<WorkflowValue>; readonly more: number }
+  | {
+      readonly kind: "table";
+      readonly columns: ReadonlyArray<string>;
+      readonly rows: ReadonlyArray<ReadonlyArray<WorkflowValue>>;
+      readonly timeColumn: number | null;
+      readonly more: number;
+    }
+  | { readonly kind: "group"; readonly fields: ReadonlyArray<WorkflowField> };
+
+export interface WorkflowField {
+  readonly key: string;
+  readonly label: string;
+  readonly value: WorkflowValue;
+}
+
+const MAX_ARRAY_ITEMS = 200;
+const ISO_DATE_ONLY_RE = /^\d{4}-\d{2}-\d{2}$/;
+const ISO_DATETIME_RE =
+  /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})$/;
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const HEX_ID_RE = /^[0-9a-f]{12,}$/i;
+const OPAQUE_TOKEN_RE = /^(?=.*[a-zA-Z])(?=.*\d)[a-zA-Z0-9._:-]{24,}$/;
+const REAL_MARKDOWN_RE =
+  /(?:^|\n)\s*(?:#{1,6}\s|[-*]\s|\d+\.\s|>\s)|\*\*[^*]+\*\*|`[^`]+`|\[[^\]]+\]\([^)]+\)/;
+const HTML_DOC_RE = /^(?:<!doctype\s+html|<html[\s>]|<body[\s>])/i;
+
+function humanizeFieldKey(key: string): string {
+  return key
+    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+    .replace(/([A-Z]+)([A-Z][a-z])/g, "$1 $2")
+    .replace(/[-_]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .toLowerCase();
+}
+
+function classifyString(raw: string, fieldKey?: string): WorkflowValue {
+  const trimmed = raw.trim();
+  if (trimmed === "") return { kind: "empty" };
+  if (fieldKey?.toLowerCase() === "html" || HTML_DOC_RE.test(trimmed)) {
+    return { kind: "html", html: raw };
+  }
+  if (trimmed === "true") return { kind: "boolean", value: true };
+  if (trimmed === "false") return { kind: "boolean", value: false };
+  if (/^https?:\/\/\S+$/.test(trimmed)) {
+    const parsed = parseUrl(trimmed);
+    if (parsed !== null) {
+      const path = `${parsed.pathname === "/" ? "" : parsed.pathname}${parsed.search}${parsed.hash}`;
+      return { kind: "link", url: trimmed, host: parsed.host, path };
+    }
+  }
+  if (trimmed.startsWith("t3-thread://")) {
+    const parsed = parseThreadLinkHref(trimmed);
+    if (parsed !== null) {
+      return {
+        kind: "thread",
+        threadId: parsed.threadId,
+        environmentId: parsed.environmentId,
+      };
+    }
+  }
+  if (ISO_DATE_ONLY_RE.test(trimmed) && Number.isFinite(Date.parse(trimmed))) {
+    return { kind: "time", iso: trimmed, dateOnly: true };
+  }
+  if (ISO_DATETIME_RE.test(trimmed) && Number.isFinite(Date.parse(trimmed))) {
+    return { kind: "time", iso: trimmed, dateOnly: false };
+  }
+  if (UUID_RE.test(trimmed) || HEX_ID_RE.test(trimmed) || OPAQUE_TOKEN_RE.test(trimmed)) {
+    return { kind: "id", text: trimmed };
+  }
+  if (trimmed.includes("\n") || REAL_MARKDOWN_RE.test(trimmed) || trimmed.length > 120) {
+    return { kind: "prose", text: raw };
+  }
+  return { kind: "text", text: trimmed };
+}
+
+const isScalarWorkflowValue = (value: WorkflowValue): boolean =>
+  value.kind !== "group" &&
+  value.kind !== "list" &&
+  value.kind !== "table" &&
+  value.kind !== "html";
+
+function classifyValue(raw: unknown, fieldKey?: string): WorkflowValue {
+  const value = parseJsonResult(raw);
+  if (value === null || value === undefined) return { kind: "empty" };
+  if (typeof value === "boolean") return { kind: "boolean", value };
+  if (typeof value === "number") return { kind: "number", value };
+  if (typeof value === "string") return classifyString(value, fieldKey);
+  if (Array.isArray(value)) {
+    if (value.length === 0) return { kind: "empty" };
+    const capped = value.slice(0, MAX_ARRAY_ITEMS);
+    const more = Math.max(0, value.length - capped.length);
+    const allPlainObjects = capped.every(
+      (item) => item !== null && typeof item === "object" && !Array.isArray(item),
+    );
+    if (allPlainObjects) {
+      const records = capped as ReadonlyArray<Record<string, unknown>>;
+      const columns = Object.keys(records[0]!);
+      if (columns.length > 0 && columns.length <= 6) {
+        const keySignature = columns.join("\0");
+        const sameShape = records.every(
+          (record) => Object.keys(record).join("\0") === keySignature,
+        );
+        if (sameShape) {
+          const rows = records.map((record) =>
+            columns.map((column) => classifyValue(record[column], column)),
+          );
+          const allScalar = rows.every((row) => row.every(isScalarWorkflowValue));
+          if (allScalar) {
+            const timeColumns = columns
+              .map((_, index) => index)
+              .filter((index) => rows.every((row) => row[index]?.kind === "time"));
+            return {
+              kind: "table",
+              columns: columns.map(humanizeFieldKey),
+              rows,
+              timeColumn: timeColumns.length === 1 ? timeColumns[0]! : null,
+              more,
+            };
+          }
+        }
+      }
+    }
+    return {
+      kind: "list",
+      items: capped.map((item) => classifyValue(item)),
+      more,
+    };
+  }
+  if (typeof value === "object") {
+    const entries = Object.entries(value as Record<string, unknown>);
+    const fields: Array<WorkflowField> = [];
+    for (const [key, entryValue] of entries) {
+      if (entryValue === null || entryValue === undefined) continue;
+      if (key === "outcome" && isQuietOutcome(entryValue)) continue;
+      fields.push({
+        key,
+        label: humanizeFieldKey(key) || key,
+        value: classifyValue(entryValue, key),
+      });
+    }
+    if (fields.length === 0) return { kind: "empty" };
+    return { kind: "group", fields };
+  }
+  return { kind: "text", text: String(value) };
+}
+
+/**
+ * Classifies a step or run result into a typed value tree after unwrapping `{ outcome, value }`
+ * envelopes and parsing JSON strings. Returns null when nothing meaningful remains.
+ */
+export function workflowResultValue(result: WorkflowRun["result"]): WorkflowValue | null {
+  const unwrapped = unwrapResultEnvelope(result);
+  if (unwrapped === null || unwrapped === undefined) return null;
+  const classified = classifyValue(unwrapped);
+  return classified.kind === "empty" ? null : classified;
+}
+
+/** A plain one-line representation of any `WorkflowValue`, for summaries and compact lists. */
+export function workflowValueText(value: WorkflowValue): string {
+  switch (value.kind) {
+    case "text":
+      return value.text;
+    case "prose":
+      return workflowOneLine(value.text) || value.text.trim();
+    case "html":
+      return "HTML";
+    case "number":
+      return String(value.value);
+    case "boolean":
+      return value.value ? "yes" : "no";
+    case "link":
+      return value.path ? `${value.host}${value.path}` : value.host;
+    case "thread":
+      return value.threadId;
+    case "time":
+      return value.iso;
+    case "id":
+      return value.text;
+    case "empty":
+      return "none";
+    case "list": {
+      const total = value.items.length + value.more;
+      if (value.items.every(isScalarWorkflowValue) && value.more === 0 && value.items.length <= 4) {
+        const joined = value.items.map(workflowValueText).join(", ");
+        if (joined.length <= 60) return joined;
+      }
+      return total === 1 ? "1 item" : `${total} items`;
+    }
+    case "table": {
+      const total = value.rows.length + value.more;
+      return total === 1 ? "1 item" : `${total} items`;
+    }
+    case "group":
+      return value.fields
+        .slice(0, 3)
+        .map((field) => `${field.label}: ${workflowValueText(field.value)}`)
+        .join(" · ");
+  }
+}
+
 /** A run's result as lines a person can read: a sentence, or the fields of an object. */
 export function workflowResultLines(
   result: WorkflowRun["result"],
 ): ReadonlyArray<{ readonly label: string | null; readonly value: string }> {
-  const unwrapped = unwrapResultEnvelope(result);
-  if (unwrapped === null || unwrapped === undefined) return [];
-  if (typeof unwrapped !== "object") {
-    const textValue = String(unwrapped).trim();
-    return textValue === "" ? [] : [{ label: null, value: textValue }];
+  const value = workflowResultValue(result);
+  if (value === null) return [];
+  if (value.kind === "group") {
+    return value.fields.map((field) => ({
+      label: field.label,
+      value: workflowValueText(field.value),
+    }));
   }
-  if (Array.isArray(unwrapped)) {
-    return unwrapped.length === 0 ? [] : [{ label: null, value: JSON.stringify(unwrapped) }];
-  }
-  const lines: Array<{ readonly label: string | null; readonly value: string }> = [];
-  for (const [label, raw] of Object.entries(unwrapped)) {
-    if (raw === null || raw === undefined) continue;
-    if (label === "outcome" && isQuietOutcome(raw)) continue;
-    const value = parseJsonResult(raw);
-    if (typeof value === "string") {
-      if (value.trim() !== "") lines.push({ label, value });
-    } else if (typeof value === "number" || typeof value === "boolean") {
-      lines.push({ label, value: String(value) });
-    } else if (value !== null && typeof value === "object" && !Array.isArray(value)) {
-      for (const [nestedKey, nestedVal] of Object.entries(value)) {
-        if (nestedVal === null || nestedVal === undefined) continue;
-        if (nestedKey === "outcome" && isQuietOutcome(nestedVal)) continue;
-        lines.push({
-          label: `${label}.${nestedKey}`,
-          value: typeof nestedVal === "string" ? nestedVal : JSON.stringify(nestedVal),
-        });
-      }
-    } else {
-      lines.push({ label, value: JSON.stringify(value) });
-    }
-  }
-  return lines;
+  return [{ label: null, value: workflowValueText(value) }];
 }
 
 // A step this short is bookkeeping between the parts of a run that take time.

@@ -66,27 +66,25 @@ it("switches to Workflows inside the same mounted sidebar without moving T3 Code
   await using screen = await render(<AppRoot router={router} />, { router: false });
 
   const sidebarEl = threadSidebar()!;
-  const brand = () => screen.getByRole("link", { name: "T3 Code home" }).element();
-  const modeSwitch = () => screen.getByRole("group", { name: "Workspace" }).element();
-  const workflows = screen.getByRole("button", { name: "Workflows" });
-  await expect.element(workflows).toBeVisible();
-  expect(workflows.element().textContent).toBe("Workflows");
+  const switcher = () => document.querySelector<HTMLElement>("[data-sidebar-mode-switch]")!;
+  await expect.poll(() => switcher().getAttribute("aria-label")).toBe("Workspace: Threads");
+  expect(switcher().textContent).toContain("Code");
+  expect(switcher().textContent).not.toContain("Workflows");
 
-  const threadsBrand = box(brand());
-  const threadsSwitch = box(modeSwitch());
+  const threadsSwitch = box(switcher());
   expect(sidebarEl.getBoundingClientRect().width).toBeGreaterThan(0);
 
-  await workflows.click();
+  await userEvent.click(switcher());
+  await page.getByRole("menuitem", { name: "Workflows" }).click();
   await expect.element(screen.getByText("No workflow runs yet")).toBeVisible();
   expect(router.state.location.pathname).toBe("/workflows");
   // The exact same Sidebar DOM node stays mounted — zero skeleton reload.
   expect(threadSidebar()).toBe(sidebarEl);
   expect(document.querySelector("[data-thread-sidebar-host]")?.hasAttribute("hidden")).toBe(true);
-  expect(box(brand())).toEqual(threadsBrand);
-  expect(box(modeSwitch())).toEqual(threadsSwitch);
-  await expect
-    .element(screen.getByRole("button", { name: "Threads" }))
-    .toHaveAttribute("aria-pressed", "false");
+  await expect.poll(() => switcher().getAttribute("aria-label")).toBe("Workspace: Workflows");
+  expect(switcher().textContent).toContain("Code");
+  expect(switcher().textContent).toContain("Workflows");
+  expect(box(switcher())).toMatchObject({ x: threadsSwitch.x, y: threadsSwitch.y });
 
   const undo = vi.fn(async () => AsyncResult.success(undefined));
   showThreadUndoNotice({
@@ -101,19 +99,17 @@ it("switches to Workflows inside the same mounted sidebar without moving T3 Code
   await userEvent.keyboard("{ControlOrMeta>}z{/ControlOrMeta}");
   expect(undo).not.toHaveBeenCalled();
 
-  await screen.getByRole("button", { name: "Threads" }).click();
+  await userEvent.click(switcher());
+  await page.getByRole("menuitem", { name: "Threads" }).click();
   await expect.poll(() => router.state.location.pathname).toBe(threadPath);
   await expect.element(screen.getByText("Answer 0 for thread-mode.")).toBeVisible();
   expect(threadSidebar()).toBe(sidebarEl);
-  expect(box(brand())).toEqual(threadsBrand);
-  expect(box(modeSwitch())).toEqual(threadsSwitch);
+  expect(box(switcher())).toMatchObject({ x: threadsSwitch.x, y: threadsSwitch.y });
 
   openCommandPalette({ query: "Open workflows" });
   await page.getByRole("option", { name: /Open workflows/ }).click();
   await expect.element(screen.getByText("No workflow runs yet")).toBeVisible();
   expect(router.state.location.pathname).toBe("/workflows");
   expect(threadSidebar()).toBe(sidebarEl);
-  await expect
-    .element(screen.getByRole("button", { name: "Workflows" }))
-    .toHaveAttribute("aria-pressed", "true");
+  await expect.poll(() => switcher().getAttribute("aria-label")).toBe("Workspace: Workflows");
 });

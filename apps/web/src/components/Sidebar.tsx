@@ -269,11 +269,7 @@ import {
   useComboboxFilter,
 } from "./ui/combobox";
 import { SidebarContent, SidebarGroup, useSidebarMobile } from "./ui/sidebar";
-import {
-  SidebarChromeFooter,
-  SidebarChromeHeader,
-  SidebarModeSwitch,
-} from "./sidebar/SidebarChrome";
+import { SidebarChromeFooter, SidebarChromeHeader } from "./sidebar/SidebarChrome";
 import { isSidebarUtilityPage } from "./sidebar/mainAppLocation";
 import { onNavigationBlocked } from "../lib/navigationBlockers";
 import { SidebarHeaderIconButton, SidebarThreadHeader } from "./sidebar/SidebarThreadHeader";
@@ -3273,12 +3269,7 @@ export default function Sidebar({
   const newThreadInProjectShortcutLabel = shortcutLabelForCommand(keybindings, "chat.newLocal");
   return (
     <SidebarFolderDrop>
-      {renderChrome ? (
-        <>
-          <SidebarChromeHeader isElectron={isElectron} />
-          <SidebarModeSwitch />
-        </>
-      ) : null}
+      {renderChrome ? <SidebarChromeHeader isElectron={isElectron} /> : null}
       <SidebarContent
         ref={sidebarContentRef}
         className="min-h-full"

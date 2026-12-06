@@ -41,11 +41,7 @@ import {
 } from "../panelAnimations";
 import { BackgroundThreadAnnouncer } from "./BackgroundThreadAnnouncer";
 import { HistorySwipeNavigation } from "./HistorySwipeNavigation";
-import {
-  SidebarChromeFooter,
-  SidebarChromeHeader,
-  SidebarModeSwitch,
-} from "./sidebar/SidebarChrome";
+import { SidebarChromeFooter, SidebarChromeHeader } from "./sidebar/SidebarChrome";
 import { WorkflowSidebarSlotContext } from "./sidebar/workflowSidebarSlot";
 import ThreadSidebar from "./Sidebar";
 import { SidebarBrandWidthProbe } from "./sidebar/SidebarChrome";
@@ -520,7 +516,6 @@ export function AppSidebarLayout({
                 style={windowControlsInsetStyle}
               >
                 <SidebarChromeHeader isElectron={isElectron} />
-                <SidebarModeSwitch />
                 {/* Kept mounted while Workflows shows its own list, so threads keep their scroll. */}
                 <div
                   data-thread-sidebar-host=""

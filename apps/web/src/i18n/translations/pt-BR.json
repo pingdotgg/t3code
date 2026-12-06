@@ -21242,6 +21242,8 @@
   "2fbd421139ce3c29": "Voltar",
   "c4828c33d09ed09c": "Avançar",
   "18600b36873c0a35": "Início do T3 Code",
+  "ad02e6617f1a56dd": "Espaço de trabalho: Workflows",
+  "8e6f6680e8a883e1": "Espaço de trabalho: Threads",
   "7de6cc7b1fe0d9e6": "Threads",
   "2d6107cb78382d08": "Workflows",
   "aba2fe3ecdb4e1ed": [
@@ -22450,7 +22452,6 @@
   "59242bf7656eda70": "Pausada",
   "653d4c0672c71cf7": "Cancelar execução",
   "d7d74ac6a9f96f6a": "Parar",
-  "8bcb2174415df170": "Result",
   "21e5f768537773a1": "O que a execução tocou",
   "0836cfd62a0a5244": ["Links · ", ["count"]],
   "47618e124a8c9437": ["tenta de novo sozinha em ", ["duration"]],
@@ -22471,7 +22472,23 @@
   "a10e5816028d73f9": [["who"], " disse ", ["choice"]],
   "5d909061745095f6": "ninguém respondeu",
   "db1c267a8ced14b6": ["retirada por ", ["by"]],
-  "44c5d5bd0898dc3e": "Resultado do fluxo de trabalho",
+  "d4dfca102438f25e": "JSON",
+  "8bcb2174415df170": "Result",
+  "98296381d3f487f6": "sim",
+  "c92f6e7285cfd4fe": "não",
+  "1a805b65b49ead02": "nenhum",
+  "557302853a6fc25b": ["Mostrar todos (", ["count"], ")"],
+  "81db71f156e79fe1": [["count"], " mais em JSON"],
+  "812339636e6dee60": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " campo"],
+        "other": [["count"], " campos"]
+      }
+    ]
+  ],
   "8035e62c81c88803": "Etapas rápidas",
   "cd29db2808e23bcb": ["Retirada por ", ["by"], "."],
   "f6f26af74f5e9ec3": ["Retirada por ", ["by"], ": ", ["reason"]],
@@ -22509,10 +22526,17 @@
     " again from there; the steps before it keep their results."
   ],
   "f92d9132f7b85d1a": "Carregando etapas…",
-  "b805711b9c15625d": "Result",
   "21189e045edfffa1": "Touched",
   "d9d310bf33cef69e": "Antes",
   "a6683f414423c8e4": "Depois",
+  "b805711b9c15625d": "Result",
+  "1c8fbdd3d75ac3ae": [
+    "Thread em ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "e3ae04e712a854da": [
     {
       "i": 1,
@@ -22590,13 +22614,6 @@
     }
   ],
   "c98009be9a273b31": "Abrir execução",
-  "1c8fbdd3d75ac3ae": [
-    "Thread em ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
   "16f1a3f1b6ae2035": "Esta thread não existe mais.",
   "4963c6955bddfb92": "Carregando a thread…",
   "6dee991a67aeabcf": "Ambiente",
