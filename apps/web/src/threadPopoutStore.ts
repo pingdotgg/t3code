@@ -137,6 +137,8 @@ function stylesLoaded(child: Document): Promise<unknown> {
 }
 
 const opening = new Set<string>();
+// Counts `closeAllThreadPopouts` calls, so an open that was waiting through one does not finish.
+let closedAll = 0;
 
 /** Opens the thread in its own window, or raises the one it already has. */
 export async function openThreadPopout(threadRef: ScopedThreadRef): Promise<void> {
@@ -145,10 +147,12 @@ export async function openThreadPopout(threadRef: ScopedThreadRef): Promise<void
   // A second request for the same thread can arrive while the first one waits.
   if (opening.has(key)) return;
   opening.add(key);
+  const closedAllAtStart = closedAll;
   try {
     openedPopouts += 1;
     const name = `t3-thread-popout:${openedPopouts}`;
     await window.desktopBridge?.allowThreadPopout(name);
+    if (closedAll !== closedAllAtStart) return;
     const child = window.open("about:blank", name, "popup");
     if (child === null) return;
     const stopMirroringStyles = mirrorDocumentStyles(child.document);
@@ -156,8 +160,10 @@ export async function openThreadPopout(threadRef: ScopedThreadRef): Promise<void
     const closed = new Promise<"closed">((resolve) => {
       child.addEventListener("pagehide", () => resolve("closed"), { once: true });
     });
-    if ((await Promise.race([stylesLoaded(child.document), closed])) === "closed") {
+    const stopped = (await Promise.race([stylesLoaded(child.document), closed])) === "closed";
+    if (stopped || closedAll !== closedAllAtStart) {
       stopMirroringStyles();
+      child.close();
       return;
     }
     const popout: ThreadPopout = {
@@ -179,6 +185,7 @@ export async function openThreadPopout(threadRef: ScopedThreadRef): Promise<void
 
 /** Closes every pop-out. Nothing draws into them once the part of the app that does is gone. */
 export function closeAllThreadPopouts(): void {
+  closedAll += 1;
   for (const popout of useThreadPopoutStore.getState().popouts) closeThreadPopout(popout.threadRef);
 }
 

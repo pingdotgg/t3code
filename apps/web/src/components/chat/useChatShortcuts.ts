@@ -221,7 +221,17 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
       context: input.getShortcutContext(event.target),
     });
     let run: ChatShortcutHandler | undefined;
-    if (command && SIDE_CHAT_OWN_COMMANDS.has(command)) run = input.commands[command];
+    // A thread pop-out is the only chat in its window, so its stop shortcut stops its thread.
+    // Escape still closes an open layer first.
+    const stopsOwnThread =
+      command === "thread.stop" &&
+      pane.ownerDocument !== document &&
+      !(
+        event.key === "Escape" &&
+        pane.ownerDocument.querySelector(TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR) !== null
+      );
+    if (command && (SIDE_CHAT_OWN_COMMANDS.has(command) || stopsOwnThread))
+      run = input.commands[command];
     else if (
       command &&
       (isInsideComposerFloatingLayer(event.target) ||
