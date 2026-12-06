@@ -519,6 +519,8 @@ it.effect(
       const thread = { projectId: ProjectId.make("project:backoff"), worktreePath: null };
       const rootCaptures = yield* Ref.make(0);
       const nestedCaptures = yield* Ref.make(0);
+      const nestedHead = yield* Ref.make<string | null>(null);
+      const refs = yield* Ref.make(new Set<string>());
       const timeoutError = (cwd: string) =>
         new VcsProcessTimeoutError({
           operation: "GitVcsDriver.checkpoints.captureCheckpoint",
@@ -541,8 +543,12 @@ it.effect(
             }),
             Layer.mock(CheckpointStore.CheckpointStore)({
               isGitRepository: () => Effect.succeed(true),
-              resolveCleanHead: () => Effect.succeed(null),
-              hasCheckpointRef: () => Effect.succeed(false),
+              resolveCleanHead: (cwd) =>
+                cwd === nestedRepoCwd ? Ref.get(nestedHead) : Effect.succeed(null),
+              hasCheckpointRef: ({ checkpointRef }) =>
+                Ref.get(refs).pipe(Effect.map((written) => written.has(checkpointRef))),
+              captureHeadCheckpoint: ({ checkpointRef }) =>
+                Ref.update(refs, (written) => new Set(written).add(checkpointRef)),
               copyCheckpointRefIfUnchanged: () => Effect.succeed(false),
               // Staging this workspace outlasts the default Git timeout.
               captureCheckpoint: ({ cwd, stagingTimeoutMs }) =>
@@ -602,6 +608,33 @@ it.effect(
           checkpoints.captureBaseline({ scope: rootScope, ordinalWithinScope: 12, thread }),
         );
         assert.strictEqual(yield* Ref.get(nestedCaptures), 2);
+
+        // Backoff only skips staging: once the repository is committed clean, another thread
+        // still records the commit its turn starts from.
+        const otherRoot: OrchestrationV2CheckpointScope = {
+          ...rootScope,
+          id: CheckpointScopeId.make("checkpoint-scope:backoff-other"),
+          threadId: ThreadId.make("thread:backoff-other"),
+        };
+        yield* Ref.set(nestedHead, "a".repeat(40));
+        yield* Effect.result(
+          checkpoints.captureBaseline({ scope: otherRoot, ordinalWithinScope: 0, thread }),
+        );
+        yield* Ref.set(nestedHead, null);
+        const [otherNested] = yield* checkpoints.repositoryScopes({
+          rootScope: otherRoot,
+          ...thread,
+        });
+        const recorded = yield* checkpoints.captureRepository({
+          scope: otherNested!,
+          runId: otherRoot.runId!,
+          nodeId: otherRoot.nodeId,
+          ordinalWithinScope: 1,
+          capturedAt: otherRoot.createdAt,
+          baselineCapturedAt: otherRoot.createdAt,
+          baselineRecorded: false,
+        });
+        assert.strictEqual(Option.getOrThrow(recorded).baseline?.status, "ready");
       }).pipe(Effect.provide(layerTest));
     }),
 );

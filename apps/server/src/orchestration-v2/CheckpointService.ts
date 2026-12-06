@@ -619,7 +619,6 @@ export const layer: Layer.Layer<
       readonly ordinalWithinScope: number;
       readonly excludePaths: ReadonlyArray<string> | undefined;
     }) {
-      if (yield* skipBaselineAfterRepeatedTimeouts(input)) return;
       yield* withWorkspaceLock(
         input.scope.cwd,
         Effect.gen(function* () {
