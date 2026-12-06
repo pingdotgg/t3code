@@ -36,7 +36,6 @@ export interface CommandScopeOptions {
 
 interface CommandScope {
   readonly commands: CommandHandlers;
-  readonly hasCommands: boolean;
   readonly options: CommandScopeOptions;
 }
 
@@ -87,7 +86,7 @@ function makeDispatchMemo(event: KeyboardEvent): DispatchMemo {
 }
 
 function scopeCommandHandler(scope: CommandScope, event: KeyboardEvent, memo: DispatchMemo) {
-  if (!scope.hasCommands || event.isComposing || event.keyCode === 229) return undefined;
+  if (event.isComposing || event.keyCode === 229) return undefined;
   const { commands, options } = scope;
   const command = resolveShortcutCommand(
     event,
@@ -167,11 +166,7 @@ export function registerCommands(
   options: CommandScopeOptions = {},
 ): () => void {
   const scopes = options.observe ? observerScopes : options.capture ? captureScopes : globalScopes;
-  return pushScope(scopes, {
-    commands,
-    hasCommands: Object.keys(commands).length > 0,
-    options,
-  });
+  return pushScope(scopes, { commands, options });
 }
 
 type MenuActionHandler = () => void;

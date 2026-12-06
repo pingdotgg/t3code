@@ -71,11 +71,8 @@ export function isCommandPalettePopupMounted(): boolean {
 export function registerCommandPalettePopup(node: Element | null): (() => void) | undefined {
   if (node === null) return undefined;
   mountedPalettePopups += 1;
-  let released = false;
   return () => {
-    if (released) return;
-    released = true;
-    mountedPalettePopups = Math.max(0, mountedPalettePopups - 1);
+    mountedPalettePopups -= 1;
   };
 }
 
