@@ -19,6 +19,7 @@ import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import packageJson from "../../package.json" with { type: "json" };
@@ -148,6 +149,7 @@ export class QuietRestartGate extends Context.Service<
     readonly releaseRolloverFence: () => Effect.Effect<void>;
     readonly isDraining: Effect.Effect<boolean>;
     readonly pendingBackendRollover: Effect.Effect<boolean>;
+    readonly pendingBackendRolloverChanges: Stream.Stream<boolean>;
     readonly isServerIdle: Effect.Effect<boolean>;
   }
 >()("t3/desktopUpdate/QuietRestartGate") {}
@@ -167,7 +169,7 @@ export const makeWithDeps = Effect.fn("desktopUpdate.quietRestartGate.makeWithDe
 ) {
   const fence = admission ?? (yield* Admission.make());
   const { mutex, lease, inFlight, isDraining } = fence;
-  const pendingBackendRolloverRef = yield* Ref.make(false);
+  const pendingBackendRolloverRef = yield* SubscriptionRef.make(false);
   const pendingUiOnlyProbeRef = yield* Ref.make<string | null>(null);
   const backendHandoffCommittedRef = yield* Ref.make(false);
   const serverVersion = deps.serverVersion ?? packageJson.version;
@@ -213,7 +215,7 @@ export const makeWithDeps = Effect.fn("desktopUpdate.quietRestartGate.makeWithDe
           yield* Ref.set(lease, request.requestId);
           yield* Ref.set(pendingUiOnlyProbeRef, null);
           yield* Ref.set(backendHandoffCommittedRef, false);
-          yield* Ref.set(pendingBackendRolloverRef, false);
+          yield* SubscriptionRef.set(pendingBackendRolloverRef, false);
           yield* deps.publishUpdateMarker.pipe(
             Effect.catchCause((cause) =>
               Effect.logWarning("Could not publish update-in-progress marker for quiet restart", {
@@ -223,7 +225,7 @@ export const makeWithDeps = Effect.fn("desktopUpdate.quietRestartGate.makeWithDe
           );
         } else if (decision.admitted && decision.mode === "ui-only") {
           yield* Ref.set(pendingUiOnlyProbeRef, request.requestId);
-          yield* Ref.set(pendingBackendRolloverRef, true);
+          yield* SubscriptionRef.set(pendingBackendRolloverRef, true);
         }
 
         return decision;
@@ -242,7 +244,7 @@ export const makeWithDeps = Effect.fn("desktopUpdate.quietRestartGate.makeWithDe
         if (!(yield* Ref.get(backendHandoffCommittedRef))) {
           // Leave any active rollover fence to holdRolloverFence/syncIdleMarker so the idle
           // marker is withdrawn before admission reopens.
-          yield* Ref.set(pendingBackendRolloverRef, false);
+          yield* SubscriptionRef.set(pendingBackendRolloverRef, false);
         }
       }),
     );
@@ -255,13 +257,14 @@ export const makeWithDeps = Effect.fn("desktopUpdate.quietRestartGate.makeWithDe
       Effect.gen(function* () {
         if (detached) {
           yield* Ref.set(backendHandoffCommittedRef, true);
+          yield* SubscriptionRef.set(pendingBackendRolloverRef, true);
           return;
         }
         yield* Ref.set(backendHandoffCommittedRef, false);
         yield* Ref.set(pendingUiOnlyProbeRef, null);
         // Leave any active rollover fence to holdRolloverFence/syncIdleMarker so the idle
         // marker is withdrawn before admission reopens.
-        yield* Ref.set(pendingBackendRolloverRef, false);
+        yield* SubscriptionRef.set(pendingBackendRolloverRef, false);
       }),
     );
   });
@@ -295,7 +298,10 @@ export const makeWithDeps = Effect.fn("desktopUpdate.quietRestartGate.makeWithDe
     acquireRolloverFence,
     releaseRolloverFence,
     isDraining,
-    pendingBackendRollover: Ref.get(pendingBackendRolloverRef),
+    pendingBackendRollover: SubscriptionRef.get(pendingBackendRolloverRef),
+    pendingBackendRolloverChanges: SubscriptionRef.changes(pendingBackendRolloverRef).pipe(
+      Stream.changes,
+    ),
     isServerIdle,
   });
 });
@@ -383,6 +389,43 @@ export const makeIdleMarkerSync = Effect.fn("desktopUpdate.quietRestartGate.make
         yield* FiberHandle.run(rolloverHold, holdRolloverFence);
       }).pipe(Effect.ignore);
     });
+  },
+);
+
+export const runIdleStateSync = Effect.fn("desktopUpdate.quietRestartGate.runIdleStateSync")(
+  function* <E = never>(options: {
+    readonly gate: QuietRestartGate["Service"];
+    readonly triggers: ReadonlyArray<Stream.Stream<void, E>>;
+    readonly sendIdleTransition: (idle: boolean) => Effect.Effect<void>;
+    readonly syncIdleMarker: (idle: boolean) => Effect.Effect<void>;
+  }) {
+    const lastSentIdleRef = yield* Ref.make<boolean | undefined>(undefined);
+    yield* Stream.mergeAll(
+      [...options.triggers, options.gate.pendingBackendRolloverChanges.pipe(Stream.as(undefined))],
+      { concurrency: "unbounded" },
+    ).pipe(
+      Stream.mapEffect(() =>
+        Effect.all([options.gate.isServerIdle, options.gate.pendingBackendRollover], {
+          concurrency: "unbounded",
+        }),
+      ),
+      Stream.changesWith(
+        ([prevIdle, prevPending], [nextIdle, nextPending]) =>
+          prevIdle === nextIdle && prevPending === nextPending,
+      ),
+      Stream.runForEach(([idle]) =>
+        Effect.gen(function* () {
+          const previousIdle = yield* Ref.getAndSet(lastSentIdleRef, idle);
+          yield* Effect.all(
+            [
+              previousIdle === idle ? Effect.void : options.sendIdleTransition(idle),
+              options.syncIdleMarker(idle),
+            ],
+            { concurrency: "unbounded", discard: true },
+          );
+        }),
+      ),
+    );
   },
 );
 
@@ -521,22 +564,13 @@ export const layer = Layer.effect(
         ),
       );
 
-      yield* Stream.mergeAll([runChanges, sessionChanges, terminalChanges], {
-        concurrency: "unbounded",
-      }).pipe(
-        Stream.mapEffect(() => gate.isServerIdle),
-        Stream.changes,
-        Stream.runForEach((idle) =>
-          Effect.all(
-            [
-              receiver.sendQuietRestartIdleTransition(idle).pipe(Effect.ignore),
-              syncIdleMarker(idle),
-            ],
-            { concurrency: "unbounded", discard: true },
-          ),
-        ),
-        Effect.forkScoped,
-      );
+      yield* runIdleStateSync({
+        gate,
+        triggers: [runChanges, sessionChanges, terminalChanges],
+        sendIdleTransition: (idle) =>
+          receiver.sendQuietRestartIdleTransition(idle).pipe(Effect.ignore),
+        syncIdleMarker,
+      }).pipe(Effect.forkScoped);
     }
 
     return gate;

@@ -9,7 +9,10 @@ import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as PubSub from "effect/PubSub";
+import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
+import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as Admission from "./QuietRestartAdmission.ts";
@@ -18,6 +21,7 @@ import {
   isRemoteConnectedClientSession,
   makeIdleMarkerSync,
   makeWithDeps,
+  runIdleStateSync,
 } from "./QuietRestartGate.ts";
 
 const now = DateTime.makeUnsafe("2026-12-03T12:00:00.000Z");
@@ -741,6 +745,197 @@ describe("QuietRestartGate", () => {
         yield* TestClock.adjust("2 seconds");
         assert.isFalse(yield* Ref.get(markerPublished));
         assert.isFalse(yield* gate.isDraining);
+      }),
+  );
+
+  it.effect(
+    "emits pendingBackendRolloverChanges on ui-only probe, uncommitted release, and handoff commits",
+    () =>
+      Effect.gen(function* () {
+        const admission = yield* Admission.make();
+        const gate = yield* makeWithDeps(
+          {
+            hasActiveRun: Effect.succeed(false),
+            remoteClientCount: Effect.succeed(0),
+            hasRunningTerminalSubprocess: Effect.succeed(false),
+            publishUpdateMarker: Effect.void,
+          },
+          admission,
+        );
+
+        const observed = yield* Queue.unbounded<boolean>();
+        yield* gate.pendingBackendRolloverChanges.pipe(
+          Stream.runForEach((pending) => Queue.offer(observed, pending).pipe(Effect.asVoid)),
+          Effect.forkScoped,
+        );
+        assert.isFalse(yield* Queue.take(observed));
+
+        const inFlight = yield* Deferred.make<void>();
+        const proceed = yield* Deferred.make<void>();
+        const work = yield* admission
+          .admit(
+            "active_run",
+            Deferred.succeed(inFlight, undefined).pipe(Effect.andThen(Deferred.await(proceed))),
+          )
+          .pipe(Effect.forkScoped);
+        yield* Deferred.await(inFlight);
+
+        const decision = yield* gate.probe({
+          version: 1,
+          type: "quietRestartProbe",
+          requestId: "req-ui-only-stream",
+          targetVersion: "1.42.0",
+          targetProtocolVersion: ORCHESTRATION_PROTOCOL_VERSION,
+          allowUiOnlyDetach: true,
+        });
+        assert.equal(decision.mode, "ui-only");
+        assert.isTrue(yield* gate.isServerIdle);
+        assert.isTrue(yield* Queue.take(observed));
+
+        yield* Deferred.succeed(proceed, undefined);
+        yield* Fiber.join(work);
+
+        yield* gate.releaseLease("req-ui-only-stream");
+        assert.isFalse(yield* Queue.take(observed));
+
+        yield* gate.commitBackendHandoff(true);
+        assert.isTrue(yield* Queue.take(observed));
+
+        yield* gate.commitBackendHandoff(false);
+        assert.isFalse(yield* Queue.take(observed));
+      }),
+  );
+
+  it.effect(
+    "publishes and withdraws the idle marker on pendingBackendRolloverChanges while already idle without duplicate idle transitions",
+    () =>
+      Effect.gen(function* () {
+        const admission = yield* Admission.make();
+        const busyRef = yield* Ref.make(false);
+        const externalTriggers = yield* PubSub.unbounded<void>();
+        const gate = yield* makeWithDeps(
+          {
+            hasActiveRun: Ref.get(busyRef),
+            remoteClientCount: Effect.succeed(0),
+            hasRunningTerminalSubprocess: Effect.succeed(false),
+            publishUpdateMarker: Effect.void,
+          },
+          admission,
+        );
+
+        const idleTransitions = yield* Ref.make<ReadonlyArray<boolean>>([]);
+        const idleTransitionQueue = yield* Queue.unbounded<boolean>();
+        const markerEvents = yield* Queue.unbounded<"publish" | "remove">();
+        const orderingEvents = yield* Ref.make<ReadonlyArray<string>>([]);
+        const leaseReleasedQueue = yield* Queue.unbounded<void>();
+        const markerPublished = yield* Ref.make(false);
+
+        yield* admission.onLeaseReleased(
+          Ref.update(orderingEvents, (log) => [...log, "lease-released"]).pipe(
+            Effect.andThen(Queue.offer(leaseReleasedQueue, undefined)),
+            Effect.asVoid,
+          ),
+        );
+
+        const syncIdleMarker = yield* makeIdleMarkerSync({
+          gate,
+          publishIdleMarker: Ref.set(markerPublished, true).pipe(
+            Effect.andThen(Ref.update(orderingEvents, (log) => [...log, "publish"])),
+            Effect.andThen(Queue.offer(markerEvents, "publish")),
+            Effect.asVoid,
+          ),
+          removeIdleMarker: Ref.set(markerPublished, false).pipe(
+            Effect.andThen(Ref.update(orderingEvents, (log) => [...log, "remove"])),
+            Effect.andThen(Queue.offer(markerEvents, "remove")),
+            Effect.asVoid,
+          ),
+          retryInterval: Duration.seconds(1),
+        });
+
+        yield* runIdleStateSync({
+          gate,
+          triggers: [Stream.fromPubSub(externalTriggers)],
+          sendIdleTransition: (idle) =>
+            Ref.update(idleTransitions, (history) => [...history, idle]).pipe(
+              Effect.andThen(Queue.offer(idleTransitionQueue, idle)),
+              Effect.asVoid,
+            ),
+          syncIdleMarker,
+        }).pipe(Effect.forkScoped);
+
+        assert.isTrue(yield* Queue.take(idleTransitionQueue));
+        assert.equal(yield* Queue.take(markerEvents), "remove");
+        assert.deepEqual(yield* Ref.get(idleTransitions), [true]);
+
+        // UI-only probe on an already-idle server triggers marker sync with no run/session/terminal event.
+        const inFlight = yield* Deferred.make<void>();
+        const proceed = yield* Deferred.make<void>();
+        const work = yield* admission
+          .admit(
+            "active_run",
+            Deferred.succeed(inFlight, undefined).pipe(Effect.andThen(Deferred.await(proceed))),
+          )
+          .pipe(Effect.forkScoped);
+        yield* Deferred.await(inFlight);
+
+        const decision = yield* gate.probe({
+          version: 1,
+          type: "quietRestartProbe",
+          requestId: "req-idle-ui-only",
+          targetVersion: "1.42.0",
+          targetProtocolVersion: ORCHESTRATION_PROTOCOL_VERSION,
+          allowUiOnlyDetach: true,
+        });
+        assert.equal(decision.mode, "ui-only");
+        assert.isTrue(yield* gate.isServerIdle);
+        assert.equal(yield* Queue.take(markerEvents), "remove");
+
+        yield* Deferred.succeed(proceed, undefined);
+        yield* Fiber.join(work);
+        yield* TestClock.adjust("1 second");
+
+        assert.equal(yield* Queue.take(markerEvents), "publish");
+        assert.isTrue(yield* Ref.get(markerPublished));
+        assert.isTrue(yield* gate.isDraining);
+        assert.deepEqual(yield* Ref.get(idleTransitions), [true]);
+
+        // Releasing the uncommitted probe withdraws the marker before releasing the rollover fence.
+        yield* Ref.set(orderingEvents, []);
+        yield* gate.releaseLease("req-idle-ui-only");
+        assert.equal(yield* Queue.take(markerEvents), "remove");
+        yield* Queue.take(leaseReleasedQueue);
+        assert.deepEqual(yield* Ref.get(orderingEvents), ["remove", "lease-released"]);
+        assert.isFalse(yield* Ref.get(markerPublished));
+        assert.isFalse(yield* gate.isDraining);
+        assert.deepEqual(yield* Ref.get(idleTransitions), [true]);
+
+        // Committing and disarming backend handoff while already idle publishes and withdraws the marker.
+        yield* gate.commitBackendHandoff(true);
+        assert.equal(yield* Queue.take(markerEvents), "publish");
+        assert.isTrue(yield* Ref.get(markerPublished));
+        assert.isTrue(yield* gate.isDraining);
+        assert.deepEqual(yield* Ref.get(idleTransitions), [true]);
+
+        yield* Ref.set(orderingEvents, []);
+        yield* gate.commitBackendHandoff(false);
+        assert.equal(yield* Queue.take(markerEvents), "remove");
+        yield* Queue.take(leaseReleasedQueue);
+        assert.deepEqual(yield* Ref.get(orderingEvents), ["remove", "lease-released"]);
+        assert.isFalse(yield* Ref.get(markerPublished));
+        assert.isFalse(yield* gate.isDraining);
+        assert.deepEqual(yield* Ref.get(idleTransitions), [true]);
+
+        // Real idle transitions still propagate to sendIdleTransition.
+        yield* Ref.set(busyRef, true);
+        yield* PubSub.publish(externalTriggers, undefined);
+        assert.isFalse(yield* Queue.take(idleTransitionQueue));
+        assert.equal(yield* Queue.take(markerEvents), "remove");
+
+        yield* Ref.set(busyRef, false);
+        yield* PubSub.publish(externalTriggers, undefined);
+        assert.isTrue(yield* Queue.take(idleTransitionQueue));
+        assert.equal(yield* Queue.take(markerEvents), "remove");
+        assert.deepEqual(yield* Ref.get(idleTransitions), [true, false, true]);
       }),
   );
 });
