@@ -623,4 +623,47 @@ describe("mobile background activity", () => {
         ]);
       }),
   );
+  it.effect(
+    "re-asserts once and then goes quiet when every report takes longer than the debounce",
+    () =>
+      Effect.gen(function* () {
+        reports.length = 0;
+        const appState = makeAppState();
+        const activity = makeActivity(appState);
+        const environmentId = EnvironmentId.make("mobile-slow-link-env");
+        const entries = yield* SubscriptionRef.make(new Map([[environmentId, { enabled: true }]]));
+        const sent: Array<readonly [number, boolean]> = [];
+        const registry = EnvironmentRegistry.EnvironmentRegistry.of({
+          entries,
+          run: () => {
+            const payload = reports.at(-1)!;
+            return Effect.gen(function* () {
+              sent.push([yield* Clock.currentTimeMillis, payload.visible]);
+              yield* Effect.sleep("500 millis");
+            });
+          },
+        } as unknown as EnvironmentRegistry.EnvironmentRegistry["Service"]);
+
+        yield* Layer.build(
+          activity.layerReporter.pipe(
+            Layer.provide(Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, registry)),
+          ),
+        );
+        yield* TestClock.adjust("1 second");
+        expect(sent).toEqual([[250, true]]);
+
+        // Background sends at 1.0s (acks 1.5s); resume sends at 1.35s (acks 1.85s). The background
+        // ack lands while the resume is in flight, so one re-assert goes out at 1.75s.
+        appState.change("background");
+        yield* TestClock.adjust("100 millis");
+        appState.change("active");
+        yield* TestClock.adjust("10 seconds");
+        expect(sent).toEqual([
+          [250, true],
+          [1000, false],
+          [1350, true],
+          [1750, true],
+        ]);
+      }),
+  );
 });

@@ -45,7 +45,7 @@ interface LastSentReport extends ReportStateKey {
   readonly sentAtNanos: bigint;
 }
 
-interface InFlightReport extends ReportStateKey {
+interface ReportAttempt extends ReportStateKey {
   readonly attemptSeq: number;
 }
 
@@ -224,8 +224,8 @@ export const layer = Layer.effectDiscard(
     const reportRequests = yield* Queue.sliding<void>(1);
     const requestReport = () => Queue.offerUnsafe(reportRequests, undefined);
     const lastSentByEnvironment = new Map<EnvironmentId, LastSentReport>();
-    const inFlightByEnvironment = new Map<EnvironmentId, InFlightReport>();
-    const latestAttemptSeqByEnvironment = new Map<EnvironmentId, number>();
+    const inFlightByEnvironment = new Map<EnvironmentId, ReportAttempt>();
+    const latestAttemptByEnvironment = new Map<EnvironmentId, ReportAttempt>();
     const reassertEpochByEnvironment = new Map<EnvironmentId, number>();
     const stateWatchers = new Map<EnvironmentId, Fiber.Fiber<void, never>>();
     let nextAttemptSeq = 0;
@@ -233,7 +233,7 @@ export const layer = Layer.effectDiscard(
     const resetEnvironmentTracking = (environmentId: EnvironmentId) => {
       lastSentByEnvironment.delete(environmentId);
       inFlightByEnvironment.delete(environmentId);
-      latestAttemptSeqByEnvironment.delete(environmentId);
+      latestAttemptByEnvironment.delete(environmentId);
       reassertEpochByEnvironment.delete(environmentId);
     };
 
@@ -248,7 +248,7 @@ export const layer = Layer.effectDiscard(
           resetEnvironmentTracking(environmentId);
         }
       }
-      for (const environmentId of latestAttemptSeqByEnvironment.keys()) {
+      for (const environmentId of latestAttemptByEnvironment.keys()) {
         if (!enabledIds.has(environmentId)) {
           resetEnvironmentTracking(environmentId);
         }
@@ -359,17 +359,18 @@ export const layer = Layer.effectDiscard(
               return;
             }
             const attemptSeq = ++nextAttemptSeq;
-            latestAttemptSeqByEnvironment.set(environmentId, attemptSeq);
-            // Invalidate the cached fingerprint as soon as a new report goes on the wire so a
-            // failed, timed-out, or superseded attempt cannot suppress a quick state restore.
-            lastSentByEnvironment.delete(environmentId);
-            inFlightByEnvironment.set(environmentId, {
+            const attempt: ReportAttempt = {
               attemptSeq,
               entry,
               generation,
               reassertEpoch: attemptReassertEpoch,
               fingerprint,
-            });
+            };
+            latestAttemptByEnvironment.set(environmentId, attempt);
+            // Invalidate the cached fingerprint as soon as a new report goes on the wire so a
+            // failed, timed-out, or superseded attempt cannot suppress a quick state restore.
+            lastSentByEnvironment.delete(environmentId);
+            inFlightByEnvironment.set(environmentId, attempt);
             yield* Effect.suspend(() =>
               registry.run(environmentId, request(WS_METHODS.serverReportClientActivity, payload)),
             ).pipe(
@@ -382,35 +383,33 @@ export const layer = Layer.effectDiscard(
                   if (inFlightByEnvironment.get(environmentId)?.attemptSeq === attemptSeq) {
                     inFlightByEnvironment.delete(environmentId);
                   }
+                  const latest = latestAttemptByEnvironment.get(environmentId);
                   if (Exit.isFailure(exit)) {
-                    if (latestAttemptSeqByEnvironment.get(environmentId) === attemptSeq) {
+                    if (latest?.attemptSeq === attemptSeq) {
                       lastSentByEnvironment.delete(environmentId);
                     }
                     return;
                   }
-                  const latestSeq = latestAttemptSeqByEnvironment.get(environmentId);
-                  if (latestSeq === undefined) return;
+                  if (latest === undefined) return;
                   const currentReassertEpoch = reassertEpochByEnvironment.get(environmentId) ?? 0;
-                  if (latestSeq === attemptSeq && currentReassertEpoch === attemptReassertEpoch) {
-                    lastSentByEnvironment.set(environmentId, {
-                      entry,
-                      generation,
-                      reassertEpoch: attemptReassertEpoch,
-                      fingerprint,
-                      sentAtNanos: observedAtNanos,
-                    });
+                  if (latest.attemptSeq === attemptSeq) {
+                    if (currentReassertEpoch === attemptReassertEpoch) {
+                      lastSentByEnvironment.set(environmentId, {
+                        ...attempt,
+                        sentAtNanos: observedAtNanos,
+                      });
+                    }
                     return;
                   }
-                  // A superseded report settled after a newer one started; re-assert current
-                  // state so a late out-of-order server write cannot stick until the next heartbeat.
-                  const latestSent = lastSentByEnvironment.get(environmentId);
-                  const alreadyConfirmedCurrent =
-                    latestSent !== undefined &&
-                    latestSent.entry === entry &&
-                    latestSent.generation === generation &&
-                    latestSent.reassertEpoch === currentReassertEpoch &&
-                    latestSent.fingerprint === fingerprint;
-                  if (latestSeq !== attemptSeq && !alreadyConfirmedCurrent) {
+                  // A superseded report settled after a newer one started. If it carried other
+                  // state, the server may have applied it last, so re-assert current state once.
+                  // Same-state reports cannot overwrite anything, and re-asserting them would
+                  // chain forever whenever acks take longer than the report debounce.
+                  if (
+                    latest.entry !== entry ||
+                    latest.generation !== generation ||
+                    latest.fingerprint !== fingerprint
+                  ) {
                     reassertEpochByEnvironment.set(environmentId, currentReassertEpoch + 1);
                     requestReport();
                   }

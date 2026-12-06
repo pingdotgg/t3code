@@ -439,4 +439,48 @@ describe("layer", () => {
         ]);
       }),
   );
+  it.effect(
+    "re-asserts once and then goes quiet when every report takes longer than the debounce",
+    () =>
+      Effect.gen(function* () {
+        const environmentId = EnvironmentId.make("environment-slow-link");
+        const entries = yield* SubscriptionRef.make(new Map([[environmentId, { enabled: true }]]));
+        const sent: Array<readonly [number, boolean]> = [];
+        const registry = EnvironmentRegistry.EnvironmentRegistry.of({
+          entries,
+          run: () => {
+            const payload = reports.at(-1)!;
+            return Effect.gen(function* () {
+              sent.push([yield* Clock.currentTimeMillis, payload.visible]);
+              yield* Effect.sleep("500 millis");
+            });
+          },
+        } as unknown as EnvironmentRegistry.EnvironmentRegistry["Service"]);
+
+        yield* Layer.build(
+          layer.pipe(
+            Layer.provide(Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, registry)),
+          ),
+        );
+        yield* TestClock.adjust("1 second");
+        expect(sent).toEqual([[250, true]]);
+
+        // Hidden sends at 1.25s (acks 1.75s); visible sends at 1.55s (acks 2.05s). The hidden ack
+        // lands while the visible report is in flight, so one re-assert goes out at 2.0s.
+        visibilityState = "hidden";
+        focused = false;
+        documentTarget.dispatchEvent(new Event("visibilitychange"));
+        yield* TestClock.adjust("300 millis");
+        visibilityState = "visible";
+        focused = true;
+        documentTarget.dispatchEvent(new Event("visibilitychange"));
+        yield* TestClock.adjust("10 seconds");
+        expect(sent).toEqual([
+          [250, true],
+          [1250, false],
+          [1550, true],
+          [2000, true],
+        ]);
+      }),
+  );
 });
