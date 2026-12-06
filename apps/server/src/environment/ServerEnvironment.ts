@@ -360,28 +360,26 @@ export const make = Effect.gen(function* () {
   // A settings `environmentName` renames this environment live; empty uses the machine's name.
   // Settings are cached in memory, but a reload can wait on disk, so a stall keeps the last name.
   let lastEnvironmentName = "";
-  const labelFor = (machineLabel: string) =>
-    serverSettings.getSettings.pipe(
-      Effect.map((settings) => {
-        lastEnvironmentName = settings.environmentName.trim();
-        return lastEnvironmentName;
-      }),
-      Effect.timeoutOption("1 second"),
-      Effect.map(Option.getOrElse(() => lastEnvironmentName)),
-      Effect.orElseSucceed(() => lastEnvironmentName),
-      Effect.map((name) => name || machineLabel),
-    );
+  const environmentName = serverSettings.getSettings.pipe(
+    Effect.map((settings) => {
+      lastEnvironmentName = settings.environmentName.trim();
+      return lastEnvironmentName;
+    }),
+    Effect.timeoutOption("1 second"),
+    Effect.map(Option.getOrElse(() => lastEnvironmentName)),
+    Effect.orElseSucceed(() => lastEnvironmentName),
+  );
 
   return ServerEnvironment.of({
     getEnvironmentId: Effect.succeed(environmentId),
     getDescriptor: Effect.gen(function* () {
-      const [{ label: machineLabel, machine }, { agentActivityPublishing, alwaysOn }] =
-        yield* Effect.all([Fiber.join(hostMetadataFiber), runtimeFields], {
+      const [{ label: machineLabel, machine }, { agentActivityPublishing, alwaysOn }, name] =
+        yield* Effect.all([Fiber.join(hostMetadataFiber), runtimeFields, environmentName], {
           concurrency: "unbounded",
         });
       return {
         ...baseDescriptor,
-        label: yield* labelFor(machineLabel),
+        label: name || machineLabel,
         platform: {
           os: platformOs(hostPlatform),
           arch: platformArch(hostArchitecture),
