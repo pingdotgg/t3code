@@ -44,6 +44,9 @@ describe("appendTerminalOutput", () => {
       "\u001b[2A\u001b[2Klayer a: done\n\u001b[2Klayer b: done\n",
     ];
     expect(feed(frames).text).toBe("layer a: done\nlayer b: done\n");
+  });
+
+  it("advances tabs to the next stop so an absolute-column redraw replaces the status", () => {
     expect(feed(["build\tFAILED", "\r\u001b[9GOK\u001b[K"]).text).toBe("build   OK");
   });
 
