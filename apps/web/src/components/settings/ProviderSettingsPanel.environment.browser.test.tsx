@@ -169,6 +169,7 @@ vi.mock(import("../ProviderUpdatesAction"), async (original) => ({
 }));
 
 import { appAtomRegistry } from "~/rpc/atomRegistry";
+import { providerManualRefreshStampAtom } from "../../state/server";
 import { EnvironmentProviderSettings } from "./ProviderSettingsPanel";
 
 const environmentId = EnvironmentId.make("remote-device");
@@ -392,5 +393,35 @@ describe("EnvironmentProviderSettings instance removal", () => {
         instanceId: customId,
       }),
     );
+  });
+  it("records the latest server checkedAt on refresh completion after a concurrent provider push", async () => {
+    await setup();
+    const initial = provider();
+    await setProviders([initial]);
+    let resolveRefresh!: (value: AsyncResult.AsyncResult<undefined>) => void;
+    state.refresh.mockImplementationOnce(
+      () =>
+        new Promise<AsyncResult.AsyncResult<undefined>>((resolve) => {
+          resolveRefresh = resolve;
+        }),
+    );
+
+    await using _screen = await render(panel());
+    await userEvent.click(page.getByRole("button", { name: /Refresh provider status/ }));
+    expect(state.refresh).toHaveBeenCalledTimes(1);
+
+    // A concurrent provider push advances checkedAt before the refresh RPC resolves.
+    const concurrentCheckedAt = "2026-07-24T12:01:00.000Z";
+    await setProviders([{ ...initial, checkedAt: concurrentCheckedAt }]);
+
+    await act(async () => {
+      resolveRefresh(AsyncResult.success(undefined));
+    });
+
+    await expect
+      .poll(
+        () => appAtomRegistry.get(providerManualRefreshStampAtom(environmentId))?.serverCheckedAt,
+      )
+      .toBe(concurrentCheckedAt);
   });
 });

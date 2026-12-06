@@ -382,6 +382,38 @@ describe("source file focus", () => {
     await vi.waitFor(() => expect(editor()?.textContent).toContain("port = 3"));
     expect(state.optimistic).toBeNull();
   });
+
+  it("drops a comment draft whose line a reload from disk removed, so lines can be commented again", async () => {
+    using _settings = setup();
+    await preloadHighlighter({ themes: Object.values(DEFAULT_THEMES), langs: ["typescript"] });
+    const file = (contents: string) => {
+      state.file = {
+        relativePath: "server.ts",
+        contents,
+        byteLength: contents.length,
+        truncated: false,
+      };
+      return filePreview("server.ts");
+    };
+    const lineNumber = (line: number) =>
+      [...document.querySelectorAll("*")]
+        .map((element) =>
+          element.shadowRoot?.querySelector<HTMLElement>(`[data-column-number="${line}"]`),
+        )
+        .find((cell) => cell != null);
+
+    await using screen = await render(file("const a = 1;\nconst b = 2;\nconst c = 3;\n"));
+    await vi.waitFor(() => expect(lineNumber(3)).toBeDefined());
+    await userEvent.click(lineNumber(3)!);
+    await screen.getByRole("textbox", { name: "Comment on lines L3" }).fill("Unsent note");
+
+    await screen.rerender(file("const a = 1;\n"));
+    await vi.waitFor(() => expect(lineNumber(3)).toBeUndefined());
+    await userEvent.click(lineNumber(1)!);
+    await expect
+      .element(screen.getByRole("textbox", { name: "Comment on lines L1" }))
+      .toBeInTheDocument();
+  });
 });
 
 describe("source file scroll", () => {
