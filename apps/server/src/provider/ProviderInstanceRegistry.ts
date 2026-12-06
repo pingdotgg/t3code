@@ -91,6 +91,7 @@ const withLivePresentation = (
   instance: ProviderInstance,
   created: ProviderInstanceConfig,
   defaultSnapshotDisplayName: string | undefined,
+  retired: Effect.Effect<void>,
 ) => {
   let current = created;
   const restamp = <S extends ServerProvider>(snapshot: S): S => {
@@ -104,7 +105,7 @@ const withLivePresentation = (
     }
     return next;
   };
-  const { snapshot, snapshotForCwd } = instance;
+  const { snapshot, snapshotForCwd, workspaceRescans } = instance;
   const wrapped: ProviderInstance = {
     ...instance,
     get displayName() {
@@ -117,8 +118,15 @@ const withLivePresentation = (
       ...snapshot,
       getSnapshot: Effect.suspend(() => snapshot.getSnapshot).pipe(Effect.map(restamp)),
       refresh: Effect.suspend(() => snapshot.refresh).pipe(Effect.map(restamp)),
-      streamChanges: Stream.suspend(() => snapshot.streamChanges).pipe(Stream.map(restamp)),
+      // A retained instance outlives its retirement; what it reports then belongs to old settings.
+      streamChanges: Stream.suspend(() => snapshot.streamChanges).pipe(
+        Stream.map(restamp),
+        Stream.interruptWhen(retired),
+      ),
     },
+    ...(workspaceRescans
+      ? { workspaceRescans: workspaceRescans.pipe(Stream.interruptWhen(retired)) }
+      : {}),
     ...(snapshotForCwd
       ? { snapshotForCwd: (cwd: string) => snapshotForCwd(cwd).pipe(Effect.map(restamp)) }
       : {}),
@@ -450,6 +458,7 @@ const buildEntry = Effect.fn("ProviderInstanceRegistry.buildEntry")(function* <R
     },
     entry,
     driver.metadata.snapshotOmitsDisplayName ? undefined : driver.metadata.displayName,
+    Deferred.await(retired),
   );
   const setLiveEntry = (next: ProviderInstanceConfig) => {
     setPresentation(next);

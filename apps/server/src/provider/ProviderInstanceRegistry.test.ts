@@ -34,6 +34,7 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as PubSub from "effect/PubSub";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import { HttpClient, HttpClientResponse } from "effect/http";
 
@@ -384,15 +385,21 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
         drivers: [driver],
         configMap: { [instanceId]: entry },
       });
-      const adapter = (yield* registry.getInstance(instanceId))!.orchestrationAdapter;
+      const old = (yield* registry.getInstance(instanceId))!;
+      const adapter = old.orchestrationAdapter;
       const session = yield* Scope.make();
       yield* adapter.retain!.pipe(Effect.provideService(Scope.Scope, session));
+      // Its snapshots would overwrite the replacement's under the same instance id.
+      const oldChanges = yield* Stream.runDrain(old.snapshot.streamChanges).pipe(
+        Effect.forkChild({ startImmediately: true }),
+      );
 
       yield* mutator.reconcile({
         [instanceId]: { ...entry, config: makeCodexConfig({ customModels: ["next"] }) },
       });
       yield* adapter.retired!;
       expect(closed).toBe(0);
+      yield* Fiber.join(oldChanges);
       expect(yield* registry.getInstance(instanceId)).not.toBe(undefined);
 
       yield* Scope.close(session, Exit.void);
