@@ -1,21 +1,46 @@
+import * as Duration from "effect/Duration";
 import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 
+import { EnvironmentId, ProjectId } from "./baseSchemas.ts";
+import { canonicalJsonDigest } from "./canonicalDigest.ts";
 import { ExecutionEnvironmentDescriptor } from "./environment.ts";
+import type { ProviderOptionDescriptor } from "./model.ts";
+import { ProviderDriverKind, ProviderInstanceId } from "./providerInstance.ts";
 import {
   applyServerProviderDeltas,
   compactProviderModelCapabilities,
+  expandCompactServerConfig,
   expandProviderModelCapabilities,
   resolveEnvironmentMachineKind,
   ServerConfigProviderStatusDeltasPayload,
+  ServerConfigStreamEvent,
   ServerProvider,
   serverProviderDeltas,
   ServerProviders,
 } from "./server.ts";
-import { ServerSettings } from "./settings.ts";
+import {
+  DEFAULT_SERVER_SETTINGS,
+  SERVER_SETTINGS_DEFAULTS_DIGEST,
+  ServerSettings,
+  ServerSettingsUpdateResult,
+  applyServerSettingsWirePatch,
+  decodeSparseServerSettings,
+  diffServerSettingsWire,
+  encodeSparseServerSettings,
+} from "./settings.ts";
 
 const decodeServerProvider = Schema.decodeUnknownSync(ServerProvider);
 const decodeServerProviders = Schema.decodeUnknownSync(ServerProviders);
+const serverConfigStreamEventJson = Schema.toCodecJson(ServerConfigStreamEvent);
+const decodeServerConfigStreamEvent = Schema.decodeUnknownSync(serverConfigStreamEventJson);
+const serverSettingsJson = Schema.toCodecJson(ServerSettings);
+const encodeServerSettingsJson = Schema.encodeSync(serverSettingsJson);
+const serverSettingsUpdateResultJson = Schema.toCodecJson(ServerSettingsUpdateResult);
+const encodeServerSettingsUpdateResult = Schema.encodeSync(serverSettingsUpdateResultJson);
+const decodeServerSettingsUpdateResult = Schema.decodeUnknownSync(serverSettingsUpdateResultJson);
+const textEncoder = new TextEncoder();
+const utf8Bytes = (value: string) => textEncoder.encode(value).byteLength;
 
 const baseProviderSnapshot = {
   instanceId: "codex",
@@ -170,5 +195,371 @@ describe("model capability profiles", () => {
       "effort",
     ]);
     expect(rebuilt[1]).toEqual(next[1]);
+  });
+  it("skips unknown future option descriptor kinds in hoisted profiles without rejecting stream events", () => {
+    const sharedClaudeOptions: ReadonlyArray<ProviderOptionDescriptor> = [
+      {
+        id: "effort",
+        label: "Effort",
+        type: "select",
+        currentValue: "high",
+        options: [
+          { id: "low", label: "Low" },
+          { id: "high", label: "High", isDefault: true },
+        ],
+      },
+      {
+        id: "fastMode",
+        label: "Fast mode",
+        type: "boolean",
+        currentValue: false,
+      },
+    ];
+    const rawProfiles = {
+      p0: [
+        sharedClaudeOptions[0],
+        {
+          id: "futureRange",
+          label: "Temperature",
+          type: "range",
+          min: 0,
+          max: 2,
+          currentValue: 0.7,
+        },
+      ],
+      p1: [
+        {
+          id: "futureOnly",
+          label: "Unknown control",
+          type: "matrix",
+        },
+      ],
+      p2: [sharedClaudeOptions[1]],
+    };
+    const rawProvider = {
+      ...baseProviderSnapshot,
+      instanceId: "claudeAgent",
+      driver: "claudeAgent",
+      models: [
+        {
+          slug: "claude-a",
+          name: "Claude A",
+          isCustom: false,
+          capabilities: { optionProfileId: "p0" },
+        },
+        {
+          slug: "claude-b",
+          name: "Claude B",
+          isCustom: false,
+          capabilities: { optionProfileId: "p1" },
+        },
+        {
+          slug: "claude-c",
+          name: "Claude C",
+          isCustom: false,
+          capabilities: { optionProfileId: "p2" },
+        },
+      ],
+    };
+
+    const events = [
+      {
+        version: 1,
+        type: "compactSnapshot",
+        config: {
+          environment: {
+            environmentId: "env-1",
+            label: "Env",
+            platform: { os: "linux", arch: "x64" },
+            serverVersion: "1.0.0",
+            capabilities: { repositoryIdentity: true },
+          },
+          auth: {
+            policy: "loopback-browser",
+            bootstrapMethods: [],
+            sessionMethods: ["browser-session-cookie"],
+            sessionCookieName: "t3_session",
+          },
+          cwd: "/tmp",
+          keybindingsConfigPath: "/tmp/keybindings.json",
+          keybindings: [],
+          issues: [],
+          providers: [rawProvider],
+          availableEditors: [],
+          observability: {
+            logsDirectoryPath: "/tmp/logs",
+            localTracingEnabled: false,
+            otlpTracesEnabled: false,
+            otlpMetricsEnabled: false,
+            otlpLogsEnabled: false,
+          },
+          sparseSettings: {},
+          modelCapabilityProfiles: rawProfiles,
+        },
+      },
+      {
+        version: 1,
+        type: "providerStatuses",
+        payload: {
+          providers: [rawProvider],
+          modelCapabilityProfiles: rawProfiles,
+        },
+      },
+      {
+        version: 1,
+        type: "providerStatusDeltas",
+        payload: {
+          providers: [rawProvider],
+          modelCapabilityProfiles: rawProfiles,
+        },
+      },
+    ] as const;
+
+    for (const rawEvent of events) {
+      const decoded = decodeServerConfigStreamEvent(rawEvent);
+      const profiles =
+        decoded.type === "compactSnapshot"
+          ? decoded.config.modelCapabilityProfiles
+          : decoded.type === "providerStatuses" || decoded.type === "providerStatusDeltas"
+            ? decoded.payload.modelCapabilityProfiles
+            : undefined;
+      expect(profiles).toEqual({
+        p0: [sharedClaudeOptions[0]],
+        p1: [],
+        p2: [sharedClaudeOptions[1]],
+      });
+      const providers =
+        decoded.type === "compactSnapshot"
+          ? expandCompactServerConfig(decoded.config).providers
+          : decoded.type === "providerStatuses" || decoded.type === "providerStatusDeltas"
+            ? expandProviderModelCapabilities(decoded.payload.providers, profiles)
+            : [];
+      expect(providers[0]?.models?.[0]?.capabilities).toEqual({
+        optionDescriptors: [sharedClaudeOptions[0]],
+      });
+      expect(providers[0]?.models?.[1]?.capabilities).toEqual({
+        optionDescriptors: [],
+      });
+      expect(providers[0]?.models?.[2]?.capabilities).toEqual({
+        optionDescriptors: [sharedClaudeOptions[1]],
+      });
+    }
+  });
+});
+
+describe("SERVER_SETTINGS_DEFAULTS_DIGEST", () => {
+  it("computes a key-order-independent hex digest that changes when defaults change", () => {
+    expect(SERVER_SETTINGS_DEFAULTS_DIGEST).toMatch(/^[0-9a-f]{16}$/);
+    expect(canonicalJsonDigest({ a: 1, b: { y: true, x: "hi" } })).toBe(
+      canonicalJsonDigest({ b: { x: "hi", y: true }, a: 1 }),
+    );
+    const alteredDefaults = {
+      ...(encodeServerSettingsJson(DEFAULT_SERVER_SETTINGS) as Record<string, unknown>),
+      defaultAutoPull: true,
+    };
+    expect(canonicalJsonDigest(alteredDefaults)).not.toBe(
+      canonicalJsonDigest(encodeServerSettingsJson(DEFAULT_SERVER_SETTINGS)),
+    );
+  });
+});
+
+describe("sparse ServerSettings wire encoding", () => {
+  it("strips default fields and restores defaults and derived legacy maps identically", () => {
+    const serverNormalizedDefault = {
+      ...DEFAULT_SERVER_SETTINGS,
+      idleCompaction: "onReturn" as const,
+    };
+    const sparseDefault = encodeSparseServerSettings(serverNormalizedDefault);
+    expect(sparseDefault).toEqual({ idleCompaction: "onReturn" });
+    expect(decodeSparseServerSettings(sparseDefault)).toEqual(serverNormalizedDefault);
+
+    const fullBytes = utf8Bytes(JSON.stringify(encodeServerSettingsJson(serverNormalizedDefault)));
+    const sparseBytes = utf8Bytes(JSON.stringify(sparseDefault));
+    expect(sparseBytes).toBeLessThan(fullBytes * 0.05);
+
+    const projectId = ProjectId.make("project-1");
+    const customSettings = {
+      ...serverNormalizedDefault,
+      defaultAutoPull: true,
+      enableProviderUpdateChecks: false,
+      defaultThreadEnvMode: "worktree" as const,
+      idleCompaction: "beforeCacheExpires" as const,
+      compactIdleThreads: true,
+      storageCleanup: {
+        ...DEFAULT_SERVER_SETTINGS.storageCleanup,
+        worktreeOnMerge: true,
+        logsAfterDays: 14,
+      },
+      observability: {
+        ...DEFAULT_SERVER_SETTINGS.observability,
+        otlpTracesUrl: "https://collector.example.test/v1/traces",
+      },
+      cloudSpeechCredentials: {
+        ...DEFAULT_SERVER_SETTINGS.cloudSpeechCredentials,
+        openai: "configured",
+      },
+      sourceControlWritingStyle: {
+        ...DEFAULT_SERVER_SETTINGS.sourceControlWritingStyle,
+        mode: "conventional_commits" as const,
+      },
+      backgroundActivity: {
+        schemaVersion: 1 as const,
+        profile: "performance" as const,
+        overrides: {},
+      },
+      automaticGitFetchInterval: Duration.seconds(15),
+      providerHealthRefreshInterval: Duration.minutes(1),
+      backgroundActivityProfile: "performance" as const,
+      projectSettingsOverrides: {
+        [projectId]: {
+          defaultAutoPull: true,
+          enableAgentBrowserAccess: false,
+          defaultProjectScripts: [
+            {
+              id: "build",
+              name: "Build",
+              command: "vp build",
+              icon: "build" as const,
+              runOnWorktreeCreate: false,
+            },
+          ],
+        },
+      },
+      projectAutoPullOverrides: { [projectId]: true },
+      projectAgentBrowserAccessOverrides: { [projectId]: false },
+      projectScriptOverrides: {
+        [projectId]: [
+          {
+            id: "build",
+            name: "Build",
+            command: "vp build",
+            icon: "build" as const,
+            runOnWorktreeCreate: false,
+          },
+        ],
+      },
+      providerInstances: {
+        [ProviderInstanceId.make("codex")]: {
+          driver: ProviderDriverKind.make("codex"),
+          enabled: false,
+          config: {},
+        },
+      },
+    };
+
+    const sparseCustom = encodeSparseServerSettings(customSettings);
+    // Legacy project override maps mirror `projectSettingsOverrides` and are omitted on the wire.
+    expect(sparseCustom).not.toHaveProperty("projectAutoPullOverrides");
+    expect(sparseCustom).not.toHaveProperty("projectAgentBrowserAccessOverrides");
+    expect(sparseCustom).not.toHaveProperty("projectScriptOverrides");
+    expect(sparseCustom.storageCleanup).toEqual({ worktreeOnMerge: true, logsAfterDays: 14 });
+    expect(sparseCustom.observability).toEqual({
+      otlpTracesUrl: "https://collector.example.test/v1/traces",
+    });
+
+    const roundTripped = decodeSparseServerSettings(JSON.parse(JSON.stringify(sparseCustom)));
+    expect(roundTripped).toEqual(customSettings);
+    expect(Duration.toMillis(roundTripped.automaticGitFetchInterval)).toBe(15_000);
+    expect(Duration.toMillis(roundTripped.providerHealthRefreshInterval)).toBe(60_000);
+    expect(roundTripped.projectAutoPullOverrides).toEqual({ [projectId]: true });
+    expect(roundTripped.projectAgentBrowserAccessOverrides).toEqual({ [projectId]: false });
+    expect(roundTripped.projectScriptOverrides).toEqual(customSettings.projectScriptOverrides);
+
+    // Non-derived legacy maps are preserved explicitly instead of being overwritten by derivation.
+    const divergentLegacy = { ...customSettings, projectAutoPullOverrides: {} };
+    const sparseDivergent = encodeSparseServerSettings(divergentLegacy);
+    expect(sparseDivergent.projectAutoPullOverrides).toEqual({});
+    expect(decodeSparseServerSettings(sparseDivergent)).toEqual(divergentLegacy);
+  });
+
+  it("diffs and applies single-field updates and resets back to defaults", () => {
+    const initial = {
+      ...DEFAULT_SERVER_SETTINGS,
+      idleCompaction: "onReturn" as const,
+      worktreesDirectory: "/custom/worktrees",
+      storageCleanup: {
+        ...DEFAULT_SERVER_SETTINGS.storageCleanup,
+        worktreeOnMerge: true,
+        logsAfterDays: 7,
+      },
+    };
+    const edited = { ...initial, defaultAutoPull: true };
+    const editPatch = diffServerSettingsWire(initial, edited);
+    expect(editPatch).toEqual({ set: { defaultAutoPull: true } });
+    expect(applyServerSettingsWirePatch(initial, editPatch)).toEqual(edited);
+
+    const resetBack = {
+      ...edited,
+      defaultAutoPull: false,
+      worktreesDirectory: "",
+      storageCleanup: { ...DEFAULT_SERVER_SETTINGS.storageCleanup },
+    };
+    const resetPatch = diffServerSettingsWire(edited, resetBack);
+    expect(resetPatch.set).toEqual({});
+    expect(new Set(resetPatch.reset)).toEqual(
+      new Set(["defaultAutoPull", "worktreesDirectory", "storageCleanup"]),
+    );
+    expect(applyServerSettingsWirePatch(edited, resetPatch)).toEqual(resetBack);
+  });
+
+  it("encodes ServerSettingsUpdateResult sparsely only when opted in and decodes both forms", () => {
+    const updated = {
+      ...DEFAULT_SERVER_SETTINGS,
+      idleCompaction: "onReturn" as const,
+      defaultAutoPull: true,
+    };
+    const legacyWire = JSON.parse(JSON.stringify(encodeServerSettingsUpdateResult(updated)));
+    expect(legacyWire).not.toHaveProperty("_tag");
+    expect(decodeServerSettingsUpdateResult(legacyWire)).toEqual(updated);
+
+    const sparseWire = JSON.parse(
+      JSON.stringify(encodeServerSettingsUpdateResult({ ...updated, sparseWire: true as const })),
+    );
+    expect(sparseWire).toEqual({
+      _tag: "SparseServerSettings",
+      settings: { idleCompaction: "onReturn", defaultAutoPull: true },
+    });
+    const decodedSparse = decodeServerSettingsUpdateResult(sparseWire);
+    expect(decodedSparse).not.toHaveProperty("sparseWire");
+    expect(decodedSparse).toEqual(updated);
+
+    const legacyBytes = utf8Bytes(JSON.stringify(legacyWire));
+    const sparseBytes = utf8Bytes(JSON.stringify(sparseWire));
+    expect(sparseBytes).toBeLessThan(legacyBytes * 0.1);
+  });
+
+  it("expands CompactServerConfig with sparseSettings and modelCapabilityProfiles", () => {
+    const compact = expandCompactServerConfig({
+      environment: {
+        environmentId: EnvironmentId.make("env-1"),
+        label: "Env",
+        platform: { os: "linux", arch: "x64" },
+        serverVersion: "1.0.0",
+        capabilities: { repositoryIdentity: true },
+      },
+      auth: {
+        policy: "loopback-browser",
+        bootstrapMethods: [],
+        sessionMethods: ["browser-session-cookie"],
+        sessionCookieName: "t3_session",
+      },
+      cwd: "/tmp",
+      keybindingsConfigPath: "/tmp/keybindings.json",
+      keybindings: [],
+      issues: [],
+      providers: [],
+      availableEditors: [],
+      observability: {
+        logsDirectoryPath: "/tmp/logs",
+        localTracingEnabled: false,
+        otlpTracesEnabled: false,
+        otlpMetricsEnabled: false,
+        otlpLogsEnabled: false,
+      },
+      sparseSettings: { defaultAutoPull: true },
+    });
+    expect(compact.settings.defaultAutoPull).toBe(true);
+    expect(compact.settings.enableProviderUpdateChecks).toBe(true);
+    expect(compact).not.toHaveProperty("sparseSettings");
   });
 });
