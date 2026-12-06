@@ -14,6 +14,7 @@ import {
 import { SymbolView } from "../../../../components/ui/AppSymbol";
 import { AppText as Text } from "../../../../components/ui/AppText";
 import { Menu } from "../../../../components/ui/Menu";
+import { SurfaceFrame } from "../../../../components/ui/SurfaceFrame";
 import {
   getMobileThemePreviewColors,
   MOBILE_THEME_OPTIONS,
@@ -185,25 +186,12 @@ function ThemeCard(props: {
     </Pressable>
   );
 
-  const cardHasBorder = surfaceTokens.card.borderColor !== "transparent";
-  const cardShadow =
-    surfaceTokens.shadowOpacity > 0
-      ? {
-          shadowColor: "#000000",
-          shadowOffset: { width: 0, height: 1 },
-          shadowOpacity: surfaceTokens.shadowOpacity,
-          shadowRadius: 3,
-          elevation: 2,
-        }
-      : undefined;
-
   return (
-    <View
-      className={cn(
-        "min-w-36 flex-1 basis-[47%] gap-3 rounded-[24px] px-2 py-4",
-        cardHasBorder && "border",
-      )}
-      style={[surfaceTokens.card, cardShadow]}
+    <SurfaceFrame
+      tokens={surfaceTokens.card}
+      borderRadius={24}
+      className="min-w-36 flex-1 basis-[47%]"
+      contentClassName="gap-3 px-2 py-4"
     >
       <Pressable
         accessibilityHint={gt`Sets both light and dark appearances`}
@@ -228,7 +216,7 @@ function ThemeCard(props: {
       >
         {props.label}
       </Text>
-    </View>
+    </SurfaceFrame>
   );
 }
 
@@ -307,35 +295,8 @@ function ModeCard(props: {
 }) {
   const gt = useGT();
   const { surfaceTokens } = useAppearancePreferences();
-  const cardHasBorder = surfaceTokens.card.borderColor !== "transparent";
-  const cardShadow =
-    surfaceTokens.shadowOpacity > 0
-      ? {
-          shadowColor: "#000000",
-          shadowOffset: { width: 0, height: 1 },
-          shadowOpacity: surfaceTokens.shadowOpacity,
-          shadowRadius: 3,
-          elevation: 2,
-        }
-      : undefined;
-  return (
-    <Pressable
-      accessibilityLabel={gt`${{ mode: props.label }} appearance`}
-      accessibilityRole="radio"
-      accessibilityState={{ checked: props.selected, disabled: props.disabled }}
-      className={cn(
-        "min-w-0 flex-1 gap-2 rounded-[24px] p-2 active:scale-[0.97]",
-        props.selected ? "border-2 border-primary bg-subtle" : cardHasBorder && "border",
-      )}
-      style={[
-        props.selected
-          ? surfaceTokens.selectionFill && { backgroundColor: surfaceTokens.selectionFill }
-          : surfaceTokens.card,
-        !props.selected && cardShadow,
-      ]}
-      disabled={props.disabled}
-      onPress={props.onPress}
-    >
+  const content = (
+    <>
       <ModePreview mode={props.mode} themeIds={props.themeIds} />
       <Text
         className={
@@ -346,6 +307,37 @@ function ModeCard(props: {
       >
         {props.label}
       </Text>
+    </>
+  );
+  if (props.selected) {
+    return (
+      <Pressable
+        accessibilityLabel={gt`${{ mode: props.label }} appearance`}
+        accessibilityRole="radio"
+        accessibilityState={{ checked: true, disabled: props.disabled }}
+        className="min-w-0 flex-1 gap-2 rounded-[24px] border-2 border-primary bg-subtle p-2 active:scale-[0.97]"
+        style={
+          surfaceTokens.selectionFill ? { backgroundColor: surfaceTokens.selectionFill } : undefined
+        }
+        disabled={props.disabled}
+        onPress={props.onPress}
+      >
+        {content}
+      </Pressable>
+    );
+  }
+  return (
+    <Pressable
+      accessibilityLabel={gt`${{ mode: props.label }} appearance`}
+      accessibilityRole="radio"
+      accessibilityState={{ checked: false, disabled: props.disabled }}
+      className="min-w-0 flex-1 active:scale-[0.97]"
+      disabled={props.disabled}
+      onPress={props.onPress}
+    >
+      <SurfaceFrame tokens={surfaceTokens.card} borderRadius={24} contentClassName="gap-2 p-2">
+        {content}
+      </SurfaceFrame>
     </Pressable>
   );
 }

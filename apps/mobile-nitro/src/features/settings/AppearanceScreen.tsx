@@ -45,6 +45,7 @@ import {
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
+import { SurfaceFrame } from "../../ui/SurfaceFrame.tsx";
 import { type Theme, themeFor, useTheme } from "../../ui/theme.ts";
 import { ChoiceRow, Note, ToggleRow } from "./controls.tsx";
 
@@ -180,42 +181,8 @@ function ModeCard(props: {
   const theme = useTheme();
   const panes: ReadonlyArray<MobileThemeAppearance> =
     props.mode === "auto" ? ["light", "dark"] : [props.mode];
-  const card = theme.surfaceTokens.card;
-  const bordered = card.borderColor !== "transparent";
-  const shadowOpacity = theme.surfaceTokens.shadowOpacity;
-  return (
-    <Pressable
-      onPress={() => void savePreferences({ theme: props.mode })}
-      layout={{
-        flex: 1,
-        gap: 8,
-        padding: 8,
-        borderWidth: props.selected ? 2 : bordered ? 1 : 0,
-      }}
-      style={{
-        background: props.selected
-          ? (theme.surfaceTokens.selectionFill ?? theme.subtle)
-          : card.backgroundColor,
-        ...(props.selected
-          ? { borderColor: theme.primary }
-          : bordered
-            ? { borderColor: card.borderColor }
-            : {}),
-        ...(!props.selected && shadowOpacity > 0
-          ? {
-              boxShadow: [
-                {
-                  offsetX: 0,
-                  offsetY: 1,
-                  blurRadius: 3,
-                  color: `rgba(0, 0, 0, ${shadowOpacity})`,
-                },
-              ],
-            }
-          : {}),
-        cornerRadius: 24,
-      }}
-    >
+  const inner = (
+    <>
       <View
         layout={{ width: 56, height: 96, alignSelf: "center", padding: 3, borderWidth: 1.5 }}
         style={{ borderColor: theme.border, cornerRadius: 16, background: theme.sheet }}
@@ -240,7 +207,34 @@ function ModeCard(props: {
       >
         {props.label}
       </Text>
-    </Pressable>
+    </>
+  );
+  if (props.selected) {
+    return (
+      <Pressable
+        onPress={() => void savePreferences({ theme: props.mode })}
+        layout={{ flex: 1, gap: 8, padding: 8, borderWidth: 2 }}
+        style={{
+          background: theme.surfaceTokens.selectionFill ?? theme.subtle,
+          borderColor: theme.primary,
+          cornerRadius: 24,
+        }}
+      >
+        {inner}
+      </Pressable>
+    );
+  }
+  return (
+    <SurfaceFrame
+      tokens={theme.surfaceTokens.card}
+      cornerRadius={24}
+      layout={{ flex: 1 }}
+      contentLayout={{ gap: 8, padding: 8 }}
+    >
+      <Pressable onPress={() => void savePreferences({ theme: props.mode })} layout={{ gap: 8 }}>
+        {inner}
+      </Pressable>
+    </SurfaceFrame>
   );
 }
 
@@ -329,59 +323,44 @@ function ThemeCard(props: {
   readonly darkSelected: boolean;
 }) {
   const theme = useTheme();
-  const card = theme.surfaceTokens.card;
-  const bordered = card.borderColor !== "transparent";
-  const shadowOpacity = theme.surfaceTokens.shadowOpacity;
   return (
-    <Pressable
-      onPress={() => void savePreferences({ lightThemeId: props.id, darkThemeId: props.id })}
-      layout={{
-        flex: 1,
+    <SurfaceFrame
+      tokens={theme.surfaceTokens.card}
+      cornerRadius={24}
+      layout={{ flex: 1 }}
+      contentLayout={{
         gap: 12,
         paddingTop: 16,
         paddingBottom: 16,
         paddingLeft: 8,
         paddingRight: 8,
-        borderWidth: bordered ? 1 : 0,
-      }}
-      style={{
-        background: card.backgroundColor,
-        ...(bordered ? { borderColor: card.borderColor } : {}),
-        ...(shadowOpacity > 0
-          ? {
-              boxShadow: [
-                {
-                  offsetX: 0,
-                  offsetY: 1,
-                  blurRadius: 3,
-                  color: `rgba(0, 0, 0, ${shadowOpacity})`,
-                },
-              ],
-            }
-          : {}),
-        cornerRadius: 24,
       }}
     >
-      <View layout={{ flexDirection: "row", justifyContent: "center", gap: 8 }}>
-        <Orb
-          themeId={props.id}
-          appearance="light"
-          systemPalettes={props.systemPalettes}
-          selected={props.lightSelected}
-          onPress={() => void savePreferences({ lightThemeId: props.id })}
-        />
-        <Orb
-          themeId={props.id}
-          appearance="dark"
-          systemPalettes={props.systemPalettes}
-          selected={props.darkSelected}
-          onPress={() => void savePreferences({ darkThemeId: props.id })}
-        />
-      </View>
-      <Text fontSize={18} fontWeight="medium" color={theme.foreground} textAlign="center">
-        {props.label}
-      </Text>
-    </Pressable>
+      <Pressable
+        onPress={() => void savePreferences({ lightThemeId: props.id, darkThemeId: props.id })}
+        layout={{ gap: 12 }}
+      >
+        <View layout={{ flexDirection: "row", justifyContent: "center", gap: 8 }}>
+          <Orb
+            themeId={props.id}
+            appearance="light"
+            systemPalettes={props.systemPalettes}
+            selected={props.lightSelected}
+            onPress={() => void savePreferences({ lightThemeId: props.id })}
+          />
+          <Orb
+            themeId={props.id}
+            appearance="dark"
+            systemPalettes={props.systemPalettes}
+            selected={props.darkSelected}
+            onPress={() => void savePreferences({ darkThemeId: props.id })}
+          />
+        </View>
+        <Text fontSize={18} fontWeight="medium" color={theme.foreground} textAlign="center">
+          {props.label}
+        </Text>
+      </Pressable>
+    </SurfaceFrame>
   );
 }
 

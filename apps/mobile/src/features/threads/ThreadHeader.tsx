@@ -1,5 +1,6 @@
 import { useGT, useMessages } from "gt-react-native";
 import { useAtomValue } from "@effect/atom-react";
+import { Platform } from "react-native";
 import { AuthOrchestrationOperateScope, EnvironmentId } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
@@ -26,7 +27,7 @@ import {
 } from "./ThreadGitControls";
 
 function menuSymbolName(icon: AppSymbolName): string {
-  return typeof icon === "string" ? icon : icon.ios;
+  return typeof icon === "string" ? icon : Platform.OS === "android" ? icon.android : icon.ios;
 }
 
 export function ThreadHeader(props: {

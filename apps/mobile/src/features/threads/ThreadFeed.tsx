@@ -207,6 +207,7 @@ import {
 } from "../../native/SelectableMarkdownText";
 
 import { AppText as Text } from "../../components/ui/AppText";
+import { SurfaceFrame } from "../../components/ui/SurfaceFrame";
 import { VideoPreviewModal, type VideoPreviewSource } from "../../components/ui/VideoPreviewModal";
 import { markdownFileEmbedLabel, resolveMarkdownMediaPreview } from "../../lib/markdownMedia";
 import {
@@ -2542,14 +2543,11 @@ function renderFeedEntry(
             </View>
           ) : null}
           {hasBubble ? (
-            <View
-              className="min-w-0 rounded-[20px]"
+            <SurfaceFrame
+              tokens={props.userBubbleSurface}
+              borderRadius={20}
+              className="min-w-0"
               style={{
-                ...props.userBubbleSurface,
-                borderWidth:
-                  props.userBubbleSurface.borderColor === "transparent"
-                    ? 0
-                    : StyleSheet.hairlineWidth,
                 maxWidth: props.duoColumns ? "85%" : props.userBubbleMaxWidth,
                 ...(!bubbleBodyVisible
                   ? null
@@ -2677,7 +2675,7 @@ function renderFeedEntry(
                   ) : null}
                 </View>
               ) : null}
-            </View>
+            </SurfaceFrame>
           ) : null}
           {switchNote}
           {bubbleBodyVisible ? (

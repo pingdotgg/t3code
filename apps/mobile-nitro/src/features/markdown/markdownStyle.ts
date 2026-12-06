@@ -41,6 +41,20 @@ function hex(theme: Theme, color: string): string {
   return flattenThemeColor(color, theme.variables["--color-screen"]);
 }
 
+/** T3Markdown's JSON style parser accepts #RRGGBB and #RRGGBBAA hex only. */
+function hexWithAlpha(color: string, fallback: string): string {
+  if (color.startsWith("#")) return color;
+  const match = /^rgba\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)\s*\)$/.exec(
+    color.trim(),
+  );
+  if (!match) return fallback;
+  const byte = (value: number) =>
+    Math.max(0, Math.min(255, Math.round(value)))
+      .toString(16)
+      .padStart(2, "0");
+  return `#${byte(Number(match[1]))}${byte(Number(match[2]))}${byte(Number(match[3]))}${byte(Number(match[4]) * 255)}`;
+}
+
 /** apps/mobile's contextChipAccent for an assistant message's text color. */
 function chipAccent(theme: Theme, accent: string): string {
   const v = theme.variables;
@@ -100,6 +114,7 @@ export function markdownStyleJson(
   theme: Theme,
   resolve: MessageResolver,
   typography?: AppearanceTypography,
+  framedTable = false,
 ): string {
   let byResolver = styleJsons.get(theme);
   if (byResolver === undefined) {
@@ -111,11 +126,11 @@ export function markdownStyleJson(
     byTypography = new Map();
     byResolver.set(resolve, byTypography);
   }
-  const cacheKey = typography?.key ?? "default";
+  const cacheKey = `${typography?.key ?? "default"}:${framedTable ? "framed" : "plain"}`;
   let json = byTypography.get(cacheKey);
   if (json === undefined) {
-    if (byTypography.size >= 8) byTypography.clear();
-    json = buildStyleJson(theme, resolve, typography);
+    if (byTypography.size >= 16) byTypography.clear();
+    json = buildStyleJson(theme, resolve, typography, framedTable);
     byTypography.set(cacheKey, json);
   }
   return json;
@@ -125,6 +140,7 @@ function buildStyleJson(
   theme: Theme,
   resolve: MessageResolver,
   typography?: AppearanceTypography,
+  framedTable = false,
 ): string {
   const sizes = resolveMarkdownFontSizes(
     typography?.appearance.baseFontSize ?? DEFAULT_BASE_FONT_SIZE,
@@ -139,7 +155,12 @@ function buildStyleJson(
   const strongColor = hex(theme, v["--color-md-strong"]);
   const linkColor = hex(theme, v["--color-md-link"]);
   const dividerColor = hex(theme, v["--color-md-hr"]);
-  const codeBackground = hex(theme, v["--color-md-code-bg"]);
+  const codeBlockSurface = theme.surfaceTokens.codeBlockSurface;
+  const codeBackground = hex(theme, codeBlockSurface.backgroundColor);
+  const codeBorderColor =
+    codeBlockSurface.borderColor === "transparent"
+      ? dividerColor
+      : hex(theme, codeBlockSurface.borderColor);
   const table = theme.surfaceTokens.table;
   const mutedColor = bodyColor;
   const body = {
@@ -154,9 +175,9 @@ function buildStyleJson(
   const block = {
     MarginTop: 4,
     MarginBottom: 12,
-    BorderRadius: 8,
-    BorderWidth: HAIRLINE,
-    BorderColor: dividerColor,
+    BorderRadius: 10,
+    BorderWidth: codeBlockSurface.borderColor === "transparent" ? 0 : HAIRLINE,
+    BorderColor: codeBorderColor,
   };
   const heading = (level: number) => {
     const fontSize = sizes.headingSizes[level - 1]!;
@@ -225,15 +246,20 @@ function buildStyleJson(
     table: {
       ...body,
       ...block,
+      MarginTop: framedTable ? 0 : block.MarginTop,
+      MarginBottom: framedTable ? 0 : block.MarginBottom,
       FontSize: Math.max(12, Math.round(sizes.body * 0.93)),
       LineHeight: Math.round(sizes.bodyLineHeight * 0.93),
+      BorderWidth: HAIRLINE,
       BorderColor: table.hairline,
-      BorderRadius: MOBILE_TABLE_LAYOUT.borderRadius,
+      BorderRadius: framedTable ? 0 : MOBILE_TABLE_LAYOUT.borderRadius,
       HeaderFontFamily: table.headerBold ? uiBoldFamily : uiMediumFamily,
       HeaderTextColor: table.headerBold ? strongColor : bodyColor,
-      HeaderBackgroundColor: table.headerFill,
-      RowEvenBackgroundColor: table.fill,
-      RowOddBackgroundColor: table.fill,
+      HeaderBackgroundColor: framedTable
+        ? hexWithAlpha(table.headerOverlay, table.headerFill)
+        : table.headerFill,
+      RowEvenBackgroundColor: framedTable ? TRANSPARENT : table.fill,
+      RowOddBackgroundColor: framedTable ? TRANSPARENT : table.fill,
       CellPaddingHorizontal: MOBILE_TABLE_LAYOUT.cellPaddingHorizontal,
       CellPaddingVertical: MOBILE_TABLE_LAYOUT.cellPaddingVertical,
       HorizontalOverflow: 0,

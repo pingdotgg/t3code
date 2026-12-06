@@ -1,5 +1,5 @@
 import { decodeComposerContextFragment } from "@t3tools/shared/composerContextClipboard";
-import { MOBILE_TABLE_LAYOUT } from "@t3tools/shared/mobileSurfaceStyle";
+import { MOBILE_TABLE_LAYOUT, splitMarkdownTableBlocks } from "@t3tools/shared/mobileSurfaceStyle";
 import {
   markdownForNativeRendering,
   markdownWithFileEmbeds,
@@ -9,7 +9,14 @@ import {
   markdownWithTextDirection,
 } from "../lib/markdownDocument";
 import { useGT } from "gt-react-native";
-import { isValidElement, useMemo, useState, type ReactElement, type ReactNode } from "react";
+import {
+  isValidElement,
+  useMemo,
+  useRef,
+  useState,
+  type ReactElement,
+  type ReactNode,
+} from "react";
 import { Platform, Share, StyleSheet, useWindowDimensions, View } from "react-native";
 import {
   EnrichedMarkdownText,
@@ -28,6 +35,7 @@ import type { SelectableMarkdownTextProps } from "./SelectableMarkdownText.types
 
 import { useAppearancePreferences } from "../features/settings/appearance/AppearancePreferencesProvider";
 import { Menu } from "../components/ui/Menu";
+import { SurfaceFrame } from "../components/ui/SurfaceFrame";
 import { useEnrichedLinkVariants } from "./useEnrichedLinkVariants";
 import { useRetryingImageSource } from "./useRetryingImageSource";
 import * as Dialog from "../components/ui/Dialog";
@@ -47,18 +55,22 @@ function enrichedStyle(
   style: SelectableMarkdownTextProps["textStyle"],
   dark: boolean,
   fontScale: number,
-  table: ReturnType<typeof useAppearancePreferences>["surfaceTokens"]["table"],
+  surfaceTokens: ReturnType<typeof useAppearancePreferences>["surfaceTokens"],
   mediumFontFamily: string,
 ): MarkdownStyle {
+  const { table, codeBlockSurface } = surfaceTokens;
   const monospace = style.monoFontFamily;
   // The system family bolds only by weight, and Android bolds fallback glyphs only at a bold weight (app.config.ts).
   const boldFontWeight = "bold";
   const block = {
     marginTop: 4,
     marginBottom: 12,
-    borderRadius: 8,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: style.dividerColor,
+    borderRadius: 10,
+    borderWidth: codeBlockSurface.borderColor === "transparent" ? 0 : StyleSheet.hairlineWidth,
+    borderColor:
+      codeBlockSurface.borderColor === "transparent"
+        ? style.dividerColor
+        : codeBlockSurface.borderColor,
   };
   const body = {
     color: style.color,
@@ -113,7 +125,7 @@ function enrichedStyle(
     codeBlock: {
       ...body,
       color: style.codeColor,
-      backgroundColor: style.codeBlockBackgroundColor,
+      backgroundColor: codeBlockSurface.backgroundColor,
       fontFamily: monospace,
       fontSize: style.fontSize * 0.9,
       ...block,
@@ -237,12 +249,9 @@ function codeBlockElement(
 export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
   const { renderImage, resolveImageSource, fileEmbedLabel } = props;
   const gt = useGT();
-  const {
-    themeAppearance,
-    mathRenderingEnabled,
-    fontFamilies,
-    surfaceTokens: { table },
-  } = useAppearancePreferences();
+  const { themeAppearance, mathRenderingEnabled, fontFamilies, surfaceTokens } =
+    useAppearancePreferences();
+  const { table, tableSurface } = surfaceTokens;
   const mediumFontFamily = fontFamilies?.medium ?? props.textStyle.fontFamily;
   // The library fills in {n}, {content} and {speech} itself when VoiceOver or TalkBack speaks.
   const accessibilityLabels = useMemo<AccessibilityLabels>(
@@ -297,8 +306,16 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
     };
   }, [props.markdown, fileEmbedLabel]);
   const [parsedLinkUrls, setParsedLinkUrls] = useState<ReadonlyArray<string>>([]);
-  const onLinksChange = (links: MarkdownLinkOccurrence[]) => {
-    const urls = [...new Set(links.map((link) => link.url))];
+  const parsedLinksBySegmentRef = useRef(new Map<number, ReadonlyArray<string>>());
+  const markdownSegments = useMemo(() => splitMarkdownTableBlocks(markdown), [markdown]);
+  const onSegmentLinksChange = (segmentKey: number, links: MarkdownLinkOccurrence[]) => {
+    const validKeys = new Set(markdownSegments.map((segment) => segment.line));
+    for (const key of parsedLinksBySegmentRef.current.keys()) {
+      if (!validKeys.has(key)) parsedLinksBySegmentRef.current.delete(key);
+    }
+    const segmentUrls = [...new Set(links.map((link) => link.url))];
+    parsedLinksBySegmentRef.current.set(segmentKey, segmentUrls);
+    const urls = [...new Set([...parsedLinksBySegmentRef.current.values()].flat())];
     setParsedLinkUrls((previous) =>
       previous.length === urls.length && previous.every((url, index) => url === urls[index])
         ? previous
@@ -397,7 +414,7 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
       props.textStyle,
       themeAppearance === "dark",
       fontScale,
-      table,
+      surfaceTokens,
       mediumFontFamily,
     );
     return {
@@ -406,12 +423,36 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
         ? { ...style.paragraph, textAlign: props.textAlign }
         : style.paragraph,
     };
-  }, [props.textStyle, props.textAlign, themeAppearance, fontScale, table, mediumFontFamily]);
+  }, [
+    props.textStyle,
+    props.textAlign,
+    themeAppearance,
+    fontScale,
+    surfaceTokens,
+    mediumFontFamily,
+  ]);
   // Link variants change as a message streams. The code renderer reads only the base style, so
   // it stays the same function and the library keeps its rendered blocks.
   const markdownStyle = useMemo(
     () => ({ ...baseMarkdownStyle, linkVariants }),
     [baseMarkdownStyle, linkVariants],
+  );
+  // Top-level tables sit inside SurfaceFrame (gradient rim + vertical fill + shadow), so the inner
+  // native grid drops its own outer margins, corner outline, and opaque row fill.
+  const framedTableMarkdownStyle = useMemo(
+    () => ({
+      ...markdownStyle,
+      table: {
+        ...markdownStyle.table,
+        marginTop: 0,
+        marginBottom: 0,
+        borderRadius: 0,
+        headerBackgroundColor: table.headerOverlay,
+        rowEvenBackgroundColor: "transparent",
+        rowOddBackgroundColor: "transparent",
+      },
+    }),
+    [markdownStyle, table.headerOverlay],
   );
   const renderers = {
     image: renderImage
@@ -453,6 +494,65 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
           }
         : undefined;
 
+    const renderText = (
+      segmentText: string,
+      segmentKey: number,
+      styleForSegment: MarkdownStyle,
+    ) => (
+      <EnrichedMarkdownText
+        markdown={segmentText}
+        markdownStyle={styleForSegment}
+        writingDirection={props.writingDirection}
+        onLinksChange={(links) => onSegmentLinksChange(segmentKey, links)}
+        renderers={renderers}
+        resolveImageSource={resolveNativeImageSource}
+        onImagePress={
+          props.onImagePress || props.onLinkPress
+            ? ({ url }) => (props.onImagePress ?? props.onLinkPress)?.(url)
+            : undefined
+        }
+        linkRecognition={linkRecognition}
+        containerStyle={{ flexShrink: 1, minWidth: 0 }}
+        flavor="github"
+        selectable
+        contextMenuItems={
+          props.onCiteText
+            ? [
+                {
+                  text: gt({ context: "verb, quote selected text" })`Cite`,
+                  icon: "quote.bubble",
+                  onPress: ({ text }) => props.onCiteText?.(text),
+                },
+              ]
+            : undefined
+        }
+        copyLinksAs={contextClipboardFragment ? "markdown" : undefined}
+        onSelectionCopy={onSelectionCopy}
+        selectionMenuConfig={selectionMenuConfig}
+        selectionColor={props.textStyle.selectionColor}
+        selectionHandleColor={props.textStyle.selectionHandleColor}
+        md4cFlags={{
+          latexMath: mathRenderingEnabled,
+          hardSoftBreaks: props.preserveSoftBreaks ?? false,
+          admonitions: true,
+          preserveWindowsPaths: true,
+        }}
+        enableTaskListItemToggle={props.onTaskListItemPress !== undefined}
+        onTaskListItemPress={props.onTaskListItemPress}
+        enableCodeBlockWrapToggle
+        spoilerOverlay="solid"
+        onLinkPress={
+          props.onLinkPress || props.onImagePress ? ({ url }) => onLinkPress(url) : undefined
+        }
+        onLinkLongPress={onLinkLongPress}
+        linkContextMenuItems={linkContextMenuItems}
+        linkPillContent={linkPillContent}
+        accessibilityLabels={accessibilityLabels}
+      />
+    );
+
+    const hasFramedTable = markdownSegments.some((segment) => segment.kind === "table");
+
     return (
       <View
         style={{
@@ -462,56 +562,24 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
           marginBottom: props.marginBottom,
         }}
       >
-        <EnrichedMarkdownText
-          markdown={markdown}
-          markdownStyle={markdownStyle}
-          writingDirection={props.writingDirection}
-          onLinksChange={onLinksChange}
-          renderers={renderers}
-          resolveImageSource={resolveNativeImageSource}
-          onImagePress={
-            props.onImagePress || props.onLinkPress
-              ? ({ url }) => (props.onImagePress ?? props.onLinkPress)?.(url)
-              : undefined
-          }
-          linkRecognition={linkRecognition}
-          containerStyle={{ flexShrink: 1, minWidth: 0 }}
-          flavor="github"
-          selectable
-          contextMenuItems={
-            props.onCiteText
-              ? [
-                  {
-                    text: gt({ context: "verb, quote selected text" })`Cite`,
-                    icon: "quote.bubble",
-                    onPress: ({ text }) => props.onCiteText?.(text),
-                  },
-                ]
-              : undefined
-          }
-          copyLinksAs={contextClipboardFragment ? "markdown" : undefined}
-          onSelectionCopy={onSelectionCopy}
-          selectionMenuConfig={selectionMenuConfig}
-          selectionColor={props.textStyle.selectionColor}
-          selectionHandleColor={props.textStyle.selectionHandleColor}
-          md4cFlags={{
-            latexMath: mathRenderingEnabled,
-            hardSoftBreaks: props.preserveSoftBreaks ?? false,
-            admonitions: true,
-            preserveWindowsPaths: true,
-          }}
-          enableTaskListItemToggle={props.onTaskListItemPress !== undefined}
-          onTaskListItemPress={props.onTaskListItemPress}
-          enableCodeBlockWrapToggle
-          spoilerOverlay="solid"
-          onLinkPress={
-            props.onLinkPress || props.onImagePress ? ({ url }) => onLinkPress(url) : undefined
-          }
-          onLinkLongPress={onLinkLongPress}
-          linkContextMenuItems={linkContextMenuItems}
-          linkPillContent={linkPillContent}
-          accessibilityLabels={accessibilityLabels}
-        />
+        {!hasFramedTable
+          ? renderText(markdown, 0, markdownStyle)
+          : markdownSegments.map((segment) =>
+              segment.kind === "table" ? (
+                <SurfaceFrame
+                  key={`table:${segment.line}`}
+                  tokens={tableSurface}
+                  borderRadius={MOBILE_TABLE_LAYOUT.borderRadius}
+                  style={{ marginTop: 4, marginBottom: 12 }}
+                >
+                  {renderText(segment.text, segment.line, framedTableMarkdownStyle)}
+                </SurfaceFrame>
+              ) : (
+                <View key={`md:${segment.line}`} style={{ flexShrink: 1, minWidth: 0 }}>
+                  {renderText(segment.text, segment.line, markdownStyle)}
+                </View>
+              ),
+            )}
       </View>
     );
   };

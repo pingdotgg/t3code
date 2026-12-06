@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from "react";
-import { I18nManager, Platform, StyleSheet, type ViewStyle } from "react-native";
+import { I18nManager, Platform, StyleSheet, View, type ViewStyle } from "react-native";
 import Animated, {
   FadeIn,
   type LayoutAnimationFunction,
@@ -27,6 +27,11 @@ import {
 import type { ScaledTextRole } from "../features/settings/appearance/useScaledTextRole";
 import { MOBILE_TYPOGRAPHY } from "../lib/typography";
 import { useUniwindTheme } from "../lib/useUniwindTheme";
+import {
+  surfaceFillBackgroundImage,
+  surfaceRimBackgroundImage,
+  surfaceShadowStyle,
+} from "./ui/SurfaceFrame";
 
 const COLLAPSED_EDITOR_DEFAULT_INSET = 6;
 // iOS puts line-height slack above glyphs. DM Sans's lowercase midline is
@@ -194,47 +199,96 @@ export function ComposerSurface(props: {
   }));
   const layoutTransition = shouldAnimate ? COMPOSER_LAYOUT_TRANSITION : undefined;
 
-  const hasBorder = surfaceTokens.composer.borderColor !== "transparent";
-  const shadowStyle =
-    surfaceTokens.shadowOpacity > 0
-      ? {
-          shadowColor: "#000000",
-          shadowOffset: { width: 0, height: 1 },
-          shadowOpacity: surfaceTokens.shadowOpacity,
-          shadowRadius: 3,
-          elevation: 2,
-        }
-      : undefined;
+  const composer = surfaceTokens.composer;
+  const hasGradientRim = composer.rimColors !== null;
+  const hasSolidBorder = !hasGradientRim && composer.borderColor !== "transparent";
+  const rimGradient = surfaceRimBackgroundImage(composer);
+  const fillGradient = surfaceFillBackgroundImage(composer);
+  const shadowStyle = surfaceShadowStyle(composer.shadow);
+  const animatedInnerShapeStyle = useAnimatedStyle(() => ({
+    borderRadius: Math.max(0, animatedBorderRadius.value - (hasGradientRim ? 1 : 0)),
+    ...(borderCurve ? { borderCurve } : {}),
+  }));
 
   // Keep the background's clip in sync with the changing composer shape.
+  // Plain Views hold CSS gradients so Reanimated Animated.View never drops them on Android.
   return (
-    <Animated.View layout={layoutTransition} style={[animatedShapeStyle, shadowStyle]}>
+    <Animated.View
+      layout={layoutTransition}
+      style={[
+        animatedShapeStyle,
+        shadowStyle ? { backgroundColor: composer.backgroundColor } : undefined,
+        shadowStyle,
+      ]}
+    >
       <Animated.View
         layout={layoutTransition}
         style={[
           animatedShapeStyle,
           {
             overflow: "hidden",
+            padding: hasGradientRim ? 1 : 0,
+            ...(hasGradientRim ? { backgroundColor: composer.backgroundColor } : {}),
           },
         ]}
       >
+        {hasGradientRim ? (
+          <View
+            pointerEvents="none"
+            style={[
+              StyleSheet.absoluteFill,
+              rimGradient
+                ? { experimental_backgroundImage: rimGradient }
+                : { backgroundColor: composer.borderColor },
+            ]}
+          />
+        ) : null}
         <Animated.View
-          pointerEvents="none"
           layout={layoutTransition}
           style={[
-            StyleSheet.absoluteFill,
-            { borderWidth: hasBorder ? StyleSheet.hairlineWidth : 0 },
-            surfaceTokens.composer,
-            animatedShapeStyle,
+            animatedInnerShapeStyle,
+            {
+              overflow: "hidden",
+              ...(hasSolidBorder
+                ? {
+                    borderWidth: StyleSheet.hairlineWidth,
+                    borderColor: composer.borderColor,
+                  }
+                : {}),
+            },
           ]}
-        />
-        <Animated.View
-          collapsable={false}
-          className={props.tone === "warning" ? "bg-warning" : undefined}
-          layout={layoutTransition}
-          style={[props.style, animatedShapeStyle]}
         >
-          {props.children}
+          <View
+            pointerEvents="none"
+            style={[
+              StyleSheet.absoluteFill,
+              {
+                backgroundColor: composer.backgroundColor,
+                ...(fillGradient ? { experimental_backgroundImage: fillGradient } : {}),
+              },
+            ]}
+          />
+          {composer.topHighlightColor ? (
+            <View
+              pointerEvents="none"
+              style={{
+                position: "absolute",
+                top: 0,
+                left: 0,
+                right: 0,
+                height: StyleSheet.hairlineWidth,
+                backgroundColor: composer.topHighlightColor,
+              }}
+            />
+          ) : null}
+          <Animated.View
+            collapsable={false}
+            className={props.tone === "warning" ? "bg-warning" : undefined}
+            layout={layoutTransition}
+            style={[props.style, animatedInnerShapeStyle]}
+          >
+            {props.children}
+          </Animated.View>
         </Animated.View>
       </Animated.View>
     </Animated.View>

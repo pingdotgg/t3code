@@ -1,3 +1,4 @@
+import { MOBILE_TABLE_LAYOUT, splitMarkdownTableBlocks } from "@t3tools/shared/mobileSurfaceStyle";
 import { T3MarkdownView } from "app-t3markdown";
 import { memo, type ReactNode, useCallback, useContext } from "react";
 import {
@@ -11,6 +12,7 @@ import {
 import { type MessageResolver, useMessages } from "../../i18n/messages.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { appearanceTypographyAtom, useAppearanceTypography } from "../../ui/fonts.ts";
+import { SurfaceFrame } from "../../ui/SurfaceFrame.tsx";
 import { type Theme, useTheme } from "../../ui/theme.ts";
 import {
   type MarkdownImage,
@@ -66,19 +68,35 @@ export function prewarmMarkdown(
   prewarmHost ??= new T3MarkdownView();
   const typography = appAtomRegistry.get(appearanceTypographyAtom);
   const styleJson = markdownStyleJson(theme, m, typography);
+  const framedTableStyleJson = markdownStyleJson(theme, m, typography, true);
   const fileColor = fileLinkColor(theme);
   const width = options?.width ?? 0;
+  const prewarmChunk = (chunk: string) => {
+    const prepared = markdownWithMultilineFileLinks(chunk);
+    const segments = splitMarkdownTableBlocks(prepared);
+    if (!segments.some((segment) => segment.kind === "table")) {
+      prewarmHost!.prewarm(prepared, styleJson, markdownLinksJson(prepared, fileColor), width);
+      return;
+    }
+    for (const segment of segments) {
+      const segStyle = segment.kind === "table" ? framedTableStyleJson : styleJson;
+      prewarmHost!.prewarm(
+        segment.text,
+        segStyle,
+        markdownLinksJson(segment.text, fileColor),
+        width,
+      );
+    }
+  };
   if (options?.splitImages) {
     const parts = markdownParts(text);
     for (const part of parts) {
       if (part.kind !== "markdown" || part.text.trim().length === 0) continue;
-      const prepared = markdownWithMultilineFileLinks(part.text);
-      prewarmHost.prewarm(prepared, styleJson, markdownLinksJson(prepared, fileColor), width);
+      prewarmChunk(part.text);
     }
     return;
   }
-  const prepared = markdownWithMultilineFileLinks(text);
-  prewarmHost.prewarm(prepared, styleJson, markdownLinksJson(prepared, fileColor), width);
+  prewarmChunk(text);
 }
 
 export type { MarkdownImage };
@@ -146,6 +164,8 @@ export const Markdown = memo(function Markdown(props: MarkdownProps) {
   );
 });
 
+const TABLE_FRAME_LAYOUT = { marginTop: 4, marginBottom: 12 } as const;
+
 const MarkdownText = memo(function MarkdownText(props: {
   readonly text: string;
   readonly streaming?: boolean | undefined;
@@ -163,7 +183,6 @@ const MarkdownText = memo(function MarkdownText(props: {
   const m = useMessages();
   const styleJson = markdownStyleJson(theme, m, typography);
   const preparedText = markdownWithMultilineFileLinks(props.text);
-  const linksJson = markdownLinksJson(preparedText, fileLinkColor(theme));
   const { onLinkPress, onImagePress, onTaskListItemPress, onBlockSlotsLayout } = props;
   const imagePress = onImagePress ?? onLinkPress;
   const bind = useCallback(
@@ -193,14 +212,50 @@ const MarkdownText = memo(function MarkdownText(props: {
     },
     [requestLayout, onLinkPress, imagePress, onTaskListItemPress, onBlockSlotsLayout],
   );
+  const hasBlockSlots = (props.blockSlotsJson ?? "").length > 0;
+  const segments = hasBlockSlots ? null : splitMarkdownTableBlocks(preparedText);
+  const hasFramedTable = segments !== null && segments.some((segment) => segment.kind === "table");
+  if (!hasFramedTable) {
+    return (
+      <NativeMarkdown
+        styleJson={styleJson}
+        linksJson={markdownLinksJson(preparedText, fileLinkColor(theme))}
+        blockSlotsJson={props.blockSlotsJson ?? ""}
+        markdown={preparedText}
+        streaming={props.streaming ?? false}
+        ref={bind}
+      />
+    );
+  }
+  const framedTableStyleJson = markdownStyleJson(theme, m, typography, true);
+  const linkColor = fileLinkColor(theme);
   return (
-    <NativeMarkdown
-      styleJson={styleJson}
-      linksJson={linksJson}
-      blockSlotsJson={props.blockSlotsJson ?? ""}
-      markdown={preparedText}
-      streaming={props.streaming ?? false}
-      ref={bind}
-    />
+    <View layout={PARTS_LAYOUT}>
+      {segments.map((segment, index) => {
+        const isLast = index === segments.length - 1;
+        const markdownView = (
+          <NativeMarkdown
+            styleJson={segment.kind === "table" ? framedTableStyleJson : styleJson}
+            linksJson={markdownLinksJson(segment.text, linkColor)}
+            blockSlotsJson=""
+            markdown={segment.text}
+            streaming={props.streaming === true && isLast}
+            ref={bind}
+          />
+        );
+        return segment.kind === "table" ? (
+          <SurfaceFrame
+            key={`table:${segment.line}`}
+            tokens={theme.surfaceTokens.tableSurface}
+            cornerRadius={MOBILE_TABLE_LAYOUT.borderRadius}
+            layout={TABLE_FRAME_LAYOUT}
+          >
+            {markdownView}
+          </SurfaceFrame>
+        ) : (
+          <View key={`md:${segment.line}`}>{markdownView}</View>
+        );
+      })}
+    </View>
   );
 });

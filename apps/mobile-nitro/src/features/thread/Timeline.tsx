@@ -77,6 +77,7 @@ import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { Button } from "../../ui/Button.tsx";
 import { fileIconName, Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
+import { SurfaceFrame } from "../../ui/SurfaceFrame.tsx";
 import { imageLoaderFor } from "../../ui/RemoteImage.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { type Theme, useTheme } from "../../ui/theme.ts";
@@ -261,10 +262,6 @@ const USER_BUBBLE_LAYOUT = {
   paddingTop: 10,
   paddingBottom: 10,
 } as const;
-const USER_BUBBLE_BORDERED_LAYOUT = {
-  ...USER_BUBBLE_LAYOUT,
-  borderWidth: 1,
-} as const;
 const USER_META_LAYOUT = {
   flexDirection: "row",
   alignItems: "center",
@@ -309,46 +306,13 @@ const ACTIVITY_GROUP_END = { paddingLeft: 20, paddingRight: 16, paddingBottom: 4
 const SENT_MESSAGE_OUTER = { paddingLeft: 16, paddingRight: 16, paddingBottom: 4 } as const;
 
 interface TimelineThemeStyles {
-  readonly userBubbleBordered: boolean;
-  readonly userBubble: {
-    readonly background: string;
-    readonly cornerRadius: 20;
-    readonly borderColor?: string;
-    readonly boxShadow?: ReadonlyArray<{
-      readonly offsetX: number;
-      readonly offsetY: number;
-      readonly blurRadius: number;
-      readonly color: string;
-    }>;
-  };
   readonly divider: { readonly background: string };
 }
 const timelineThemeStyles = new WeakMap<Theme, TimelineThemeStyles>();
 function getTimelineThemeStyles(theme: Theme): TimelineThemeStyles {
   let cached = timelineThemeStyles.get(theme);
   if (cached === undefined) {
-    const bubble = theme.surfaceTokens.bubble;
-    const bordered = bubble.borderColor !== "transparent";
-    const shadowOpacity = theme.surfaceTokens.shadowOpacity;
     cached = {
-      userBubbleBordered: bordered,
-      userBubble: {
-        background: bubble.backgroundColor,
-        cornerRadius: 20,
-        ...(bordered ? { borderColor: bubble.borderColor } : {}),
-        ...(shadowOpacity > 0
-          ? {
-              boxShadow: [
-                {
-                  offsetX: 0,
-                  offsetY: 1,
-                  blurRadius: 3,
-                  color: `rgba(0, 0, 0, ${shadowOpacity})`,
-                },
-              ],
-            }
-          : {}),
-      },
       divider: { background: theme.borderSubtle },
     };
     timelineThemeStyles.set(theme, cached);
@@ -481,7 +445,6 @@ const UserMessage = memo(function UserMessage(props: {
   readonly compactionActive?: boolean;
 }) {
   const theme = useTheme();
-  const styles = getTimelineThemeStyles(theme);
   const m = useMessages();
   const { threadRef } = useActions();
   const { message } = props.entry;
@@ -558,9 +521,10 @@ const UserMessage = memo(function UserMessage(props: {
           </View>
         ) : null}
         {text.length > 0 || files.length > 0 || citations.length > 0 ? (
-          <View
-            layout={styles.userBubbleBordered ? USER_BUBBLE_BORDERED_LAYOUT : USER_BUBBLE_LAYOUT}
-            style={styles.userBubble}
+          <SurfaceFrame
+            tokens={theme.surfaceTokens.bubble}
+            cornerRadius={20}
+            contentLayout={USER_BUBBLE_LAYOUT}
           >
             {presentation.attribution === "guest" ? <GuestBubbleTint /> : null}
             {citations.length > 0 ? (
@@ -604,7 +568,7 @@ const UserMessage = memo(function UserMessage(props: {
                 {shown}
               </Text>
             ) : null}
-          </View>
+          </SurfaceFrame>
         ) : null}
         {switchSource ? (
           <UserMessageSwitchNote

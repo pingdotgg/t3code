@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vite-plus/test";
 import { SURFACE_STYLES } from "@t3tools/contracts/settings";
-import { resolveMobileSurfaceStyleTokens } from "@t3tools/shared/mobileSurfaceStyle";
+import {
+  formatLinearGradientCss,
+  resolveMobileSurfaceStyleTokens,
+  splitMarkdownTableBlocks,
+} from "@t3tools/shared/mobileSurfaceStyle";
 import {
   BUILT_IN_THEMES,
   T3_CHAT_THEME,
@@ -85,27 +89,87 @@ describe("mobile themes", () => {
       expect(standard.table.columnRules).toBe(true);
       expect(standard.table.headerBold).toBe(false);
       expect(standard.table.headerFill).not.toBe(standard.table.fill);
+      expect(standard.tableSurface.rimColors).not.toBeNull();
+      expect(standard.tableSurface.shadow).not.toBeNull();
+      expect(standard.tableSurface.fillColors.length).toBeGreaterThanOrEqual(2);
+      expect(standard.codeBlockSurface.rimColors).not.toBeNull();
+      expect(standard.codeBlockSurface.shadow).not.toBeNull();
+      expect(standard.pill.surface.rimColors).not.toBeNull();
+      expect(standard.pill.surface.shadow).not.toBeNull();
+      expect(standard.pill.iconColor).toBe(colors["--color-icon-muted"]);
 
       expect(flat.composer.borderColor).toBe("transparent");
       expect(flat.bubble.borderColor).toBe("transparent");
+      expect(flat.tableSurface.rimColors).toBeNull();
+      expect(flat.tableSurface.shadow).toBeNull();
+      expect(flat.pill.surface.rimColors).toBeNull();
+      expect(flat.pill.surface.shadow).toBeNull();
       expect(flat.table.columnRules).toBe(false);
       expect(flat.table.headerBold).toBe(true);
       expect(flat.table.headerFill).not.toBe(flat.table.fill);
 
       expect(soft.card.borderColor).toBe("transparent");
       expect(soft.composer.borderColor).toBe("transparent");
+      expect(soft.tableSurface.rimColors).toBeNull();
+      expect(soft.tableSurface.shadow).not.toBeNull();
+      expect(soft.tableSurface.fillColors.length).toBeGreaterThanOrEqual(2);
       expect(soft.shadowOpacity).toBeGreaterThan(0);
 
       expect(gloss.shadowOpacity).toBeGreaterThan(0);
+      expect(gloss.tableSurface.rimColors).not.toBeNull();
+      expect(gloss.tableSurface.topHighlightColor).not.toBeNull();
+      expect(gloss.pill.surface.fillColors).toHaveLength(4);
       expect(gloss.primaryFill).toBeUndefined();
       expect(accentGloss.primaryFill).toBeDefined();
       expect(accentGloss.selectionFill).toBeDefined();
+      expect(accentGloss.pill.foregroundColor).toBe("#ffffff");
 
       expect(outline.card.backgroundColor).not.toBe("transparent");
       expect(outline.bubble.backgroundColor).not.toBe("transparent");
+      expect(outline.tableSurface.rimColors).not.toBeNull();
+      expect(outline.tableSurface.shadow).toBeNull();
       expect(outline.shadowOpacity).toBe(0);
       expect(outline.card.borderTopColor).not.toBe(outline.card.borderColor);
     }
+  });
+
+  it("formats linear gradient CSS and splits top-level markdown tables safely", () => {
+    expect(formatLinearGradientCss(["#111111"])).toBeUndefined();
+    expect(formatLinearGradientCss(["#111111", "#222222"])).toBe(
+      "linear-gradient(180deg, #111111, #222222)",
+    );
+    expect(formatLinearGradientCss(["#111111", "#222222"], [0, 0.5])).toBe(
+      "linear-gradient(180deg, #111111 0%, #222222 50%)",
+    );
+
+    expect(splitMarkdownTableBlocks("Plain paragraph without tables")).toEqual([
+      { kind: "markdown", text: "Plain paragraph without tables", line: 0 },
+    ]);
+
+    const withCodeFence = [
+      "Intro",
+      "",
+      "```md",
+      "| Not | A Table |",
+      "| --- | --- |",
+      "| 1 | 2 |",
+      "```",
+      "",
+      "| Col A | Col B |",
+      "| --- | ---: |",
+      "| [Ref][r] | 42 |",
+      "",
+      "Outro",
+      "",
+      "[r]: https://example.com",
+    ].join("\n");
+
+    const segments = splitMarkdownTableBlocks(withCodeFence);
+    expect(segments.map((segment) => segment.kind)).toEqual(["markdown", "table", "markdown"]);
+    expect(segments[0]!.text).toContain("```md");
+    expect(segments[1]!.text).toContain("| Col A | Col B |");
+    expect(segments[1]!.text).toContain("[r]: https://example.com");
+    expect(segments[2]!.text).toContain("Outro");
   });
 
   it("declares every runtime theme variable in the static stylesheet", () => {

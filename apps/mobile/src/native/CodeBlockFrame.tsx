@@ -2,6 +2,8 @@ import type { ReactNode } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 
 import { SymbolView, type AppSymbolName } from "../components/ui/AppSymbol";
+import { SurfaceFrame } from "../components/ui/SurfaceFrame";
+import { useAppearancePreferences } from "../features/settings/appearance/AppearancePreferencesProvider";
 import { themeColorWithAlpha } from "../lib/mobileTheme";
 import type { NativeMarkdownTextStyle } from "./SelectableMarkdownText.types";
 
@@ -16,20 +18,13 @@ export function CodeBlockFrame(props: {
   readonly children: ReactNode;
 }) {
   const { textStyle } = props;
+  const { codeBlockSurface } = useAppearancePreferences().surfaceTokens;
   return (
-    <View
-      style={[
-        styles.block,
-        {
-          backgroundColor: textStyle.codeBlockBackgroundColor,
-          borderColor: textStyle.dividerColor,
-        },
-      ]}
-    >
+    <SurfaceFrame tokens={codeBlockSurface} borderRadius={10}>
       <View
         style={[
           styles.header,
-          { borderBottomColor: themeColorWithAlpha(textStyle.codeColor, 0.2) },
+          { borderBottomColor: themeColorWithAlpha(textStyle.codeColor, 0.14) },
         ]}
       >
         <Text
@@ -46,7 +41,7 @@ export function CodeBlockFrame(props: {
         <View style={styles.actions}>{props.actions}</View>
       </View>
       {props.children}
-    </View>
+    </SurfaceFrame>
   );
 }
 
@@ -80,11 +75,6 @@ export function CodeBlockHeaderButton(props: {
 }
 
 const styles = StyleSheet.create({
-  block: {
-    borderRadius: 8,
-    borderWidth: StyleSheet.hairlineWidth,
-    overflow: "hidden",
-  },
   header: {
     minHeight: 32,
     paddingHorizontal: 12,

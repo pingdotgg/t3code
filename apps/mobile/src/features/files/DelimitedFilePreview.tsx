@@ -4,6 +4,7 @@ import { ScrollView, StyleSheet, View } from "react-native";
 import type { parseDelimitedPreview } from "@t3tools/shared/delimitedPreview";
 import { MOBILE_TABLE_LAYOUT } from "@t3tools/shared/mobileSurfaceStyle";
 import { AppText as Text } from "../../components/ui/AppText";
+import { SurfaceFrame } from "../../components/ui/SurfaceFrame";
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { FilePreviewNotice } from "./FilePreviewFeedback";
@@ -12,7 +13,7 @@ export function DelimitedFilePreview(props: {
   readonly table: ReturnType<typeof parseDelimitedPreview>;
 }) {
   const gt = useGT();
-  const { table } = useAppearancePreferences().surfaceTokens;
+  const { table, tableSurface } = useAppearancePreferences().surfaceTokens;
   const headerRule = {
     borderBottomColor: table.border,
     borderBottomWidth: StyleSheet.hairlineWidth,
@@ -33,22 +34,21 @@ export function DelimitedFilePreview(props: {
           {gt`Table limited to the first 100 rows and 30 columns. Source shows the rest.`}
         </FilePreviewNotice>
       ) : null}
-      <ScrollView horizontal contentContainerStyle={{ alignItems: "flex-start" }}>
-        <View
-          className="overflow-hidden"
-          style={{
-            backgroundColor: table.fill,
-            borderColor: table.border,
-            borderRadius: MOBILE_TABLE_LAYOUT.borderRadius,
-            borderWidth: StyleSheet.hairlineWidth,
-          }}
-        >
+      <ScrollView
+        horizontal
+        contentContainerStyle={{
+          alignItems: "flex-start",
+          paddingHorizontal: 12,
+          paddingVertical: 8,
+        }}
+      >
+        <SurfaceFrame tokens={tableSurface} borderRadius={MOBILE_TABLE_LAYOUT.borderRadius}>
           {props.table.rows.map((row, rowIndex) => (
             <View
               key={rowIndex}
               className="flex-row"
               style={[
-                rowIndex === 0 && { backgroundColor: table.headerFill },
+                rowIndex === 0 && { backgroundColor: table.headerOverlay },
                 rowIndex < props.table.rows.length - 1 && (rowIndex === 0 ? headerRule : rowRule),
               ]}
             >
@@ -77,7 +77,7 @@ export function DelimitedFilePreview(props: {
               ))}
             </View>
           ))}
-        </View>
+        </SurfaceFrame>
       </ScrollView>
     </NativeScrollView>
   );
