@@ -337,7 +337,12 @@ it("clears the read-aloud missing-key warning when dictation saves the same key"
           });
         if (url.pathname === "/api/voice/synthesis/xai/models")
           return Promise.resolve(
-            Response.json({ ...EMPTY_SPEECH_SYNTHESIS_CATALOG, apiKeyProvider: "xai" }),
+            Response.json({
+              ...EMPTY_SPEECH_SYNTHESIS_CATALOG,
+              apiKeyProvider: "xai",
+              supportsModelSelection: hasXaiKey,
+              models: hasXaiKey ? [{ id: "grok-tts", name: "Grok TTS", voices: [] }] : [],
+            }),
           );
         return null;
       },
@@ -357,6 +362,9 @@ it("clears the read-aloud missing-key warning when dictation saves the same key"
         await expect.element(destination).toHaveTextContent("Grok Voice Transcribe via Laptop");
         expect(hasXaiKey).toBe(true);
         await expect.element(missingKey).not.toBeInTheDocument();
+        await expect
+          .element(screen.getByRole("combobox", { name: "Read-aloud model" }))
+          .toBeVisible();
       },
     );
   } finally {

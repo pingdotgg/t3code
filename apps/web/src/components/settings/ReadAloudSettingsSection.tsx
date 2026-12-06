@@ -538,7 +538,8 @@ export function ReadAloudSettingsSection({ keysRevision = 0 }: { keysRevision?: 
   const { environments } = useEnvironments();
 
   const prepared = Option.getOrNull(usePreparedConnection(settings.environmentId));
-  const [catalogVersion, setCatalogVersion] = useState(0);
+  const [catalogRefreshes, setCatalogRefreshes] = useState(0);
+  const catalogVersion = catalogRefreshes + keysRevision;
   // A hosted provider is confirmed in its key dialog before read aloud switches to it.
   const [pendingCloud, setPendingCloud] = useState<{
     readonly provider: CloudSpeechSynthesisProvider;
@@ -562,7 +563,7 @@ export function ReadAloudSettingsSection({ keysRevision = 0 }: { keysRevision?: 
   const model = settings.model || catalog.defaultModel;
   const localModels =
     settings.provider === "local" ? catalog.models.filter((entry) => entry.install) : [];
-  const refreshCatalog = () => setCatalogVersion((value) => value + 1);
+  const refreshCatalog = () => setCatalogRefreshes((value) => value + 1);
   const [systemVoices, setSystemVoices] = useState<SpeechSynthesisVoice[]>([]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- The preview belongs to this page, so closing settings stops it.
   useEffect(
