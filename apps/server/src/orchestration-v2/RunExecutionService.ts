@@ -204,11 +204,6 @@ function childTurnsContinue(terminal: ProviderTerminalEvent): boolean {
   return terminal.status === "failed" && terminal.childTurnsContinue === true;
 }
 
-/** Launching runs still ingest running subagents; taking them over would duplicate events. */
-export function canRouteRelatedSubagent(status: OrchestrationV2Subagent["status"]): boolean {
-  return status === "completed";
-}
-
 function emptyOpenRunOwnedSubagentProjection(): OpenRunOwnedSubagentProjection {
   return {
     subagents: new Map(),

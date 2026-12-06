@@ -33,11 +33,11 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { useRemoteConnections } from "../../state/use-remote-environment-registry";
 import { ConnectionEnvironmentRow } from "../connection/ConnectionEnvironmentRow";
 import { EnvironmentRoutesSection } from "./EnvironmentRoutesSection";
-import { ForkEnvironmentNameSection } from "./ForkEnvironmentNameSection"; // fork: env-name
 import { OutdatedServerUpdateSection } from "./OutdatedServerUpdateSection";
 import { ListActionRow as SettingsActionRow } from "../../components/ui/ListActionRow";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
+import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
 import {
   canMaintainEnvironment,
   canUpdateEnvironmentProvider,
@@ -229,7 +229,17 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
                 onReconnect={connections.onReconnectEnvironment}
                 onRemove={connections.onRemoveEnvironmentPress}
                 onSetEnabled={connections.onSetEnvironmentEnabled}
+                onSetPinned={connections.onSetEnvironmentPinned}
                 onUpdate={connections.onUpdateEnvironment}
+              />
+              <SettingsSwitchRow
+                icon="pin"
+                label={gt({ context: "verb, keep the environment at the top" })`Pin`}
+                subtitle={gt`Pinned environments come first in environment pickers.`}
+                value={environment.isPinned}
+                onValueChange={(pinned) =>
+                  void connections.onSetEnvironmentPinned(environmentId, pinned)
+                }
               />
             </SettingsSection>
             <EnvironmentRoutesSection
@@ -271,8 +281,6 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
             {notice ? <Text className="px-2 text-sm text-foreground-muted">{notice}</Text> : null}
             {config && !outdated ? (
               <>
-                {/* fork: env-name */}
-                <ForkEnvironmentNameSection environmentId={environmentId} config={config} />
                 <SettingsSection title="T3 Code">
                   <View className="gap-1 p-4">
                     <Text className="text-base text-foreground">

@@ -4,7 +4,6 @@ import {
   latestThreadEnvironmentIds,
   linkedThreadDraftAction,
   promptLinkNotice,
-  promptLinkRepositoryName,
   promptLinkScratchEnvironmentId,
   promptLinkSearchFromParams,
   promptLinkSearchFromQuery,
@@ -53,9 +52,6 @@ describe("prompt-link-model", () => {
     expect(order).toEqual(["env-b", "env-a"]);
     expect(promptLinkScratchEnvironmentId(order, ["env-a", "env-c"])).toBe("env-a");
     expect(promptLinkScratchEnvironmentId([], ["env-c"])).toBe("env-c");
-    expect(promptLinkRepositoryName({ owner: "pingdotgg", name: "t3code" })).toBe(
-      "pingdotgg/t3code",
-    );
   });
 
   it("advances pending prompt links only while the target screen stays on stack", () => {

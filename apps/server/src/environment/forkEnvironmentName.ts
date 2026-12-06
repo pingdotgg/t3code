@@ -1,23 +1,24 @@
-import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
-import * as Option from "effect/Option";
+import * as FileSystem from "effect/FileSystem";
 
+import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
 
-const labelOverridden = Config.String("T3CODE_ENVIRONMENT_LABEL").pipe(
-  Config.map((label) => label.trim() !== ""),
-  Config.withDefault(false),
-);
-
-/** The live label: the env override, then the named setting, then the label resolved at startup. */
-export const makeForkEnvironmentLabel = Effect.fn("makeForkEnvironmentLabel")(function* (
-  resolvedLabel: string,
-) {
-  const overridden = yield* labelOverridden.pipe(Effect.orElseSucceed(() => false));
-  const settings = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
-  if (overridden || Option.isNone(settings)) return Effect.succeed(resolvedLabel);
-  return settings.value.getSettings.pipe(
-    Effect.map(({ forkEnvironmentName }) => forkEnvironmentName || resolvedLabel),
-    Effect.orElseSucceed(() => resolvedLabel),
-  );
-});
+/**
+ * The fork named environments with `forkEnvironmentName` until upstream shipped `environmentName`.
+ * Copies a set name across once; the settings write then drops the old key, so it never runs again.
+ */
+export const migrateForkEnvironmentName = Effect.gen(function* () {
+  const { settingsPath } = yield* ServerConfig.ServerConfig;
+  const raw = yield* (yield* FileSystem.FileSystem).readFileString(settingsPath);
+  const parsed: unknown = JSON.parse(raw);
+  const legacy =
+    typeof parsed === "object" && parsed !== null && "forkEnvironmentName" in parsed
+      ? parsed.forkEnvironmentName
+      : undefined;
+  if (typeof legacy !== "string" || legacy.trim() === "") return;
+  const settings = yield* ServerSettings.ServerSettingsService;
+  if ((yield* settings.getSettings).environmentName !== "") return;
+  yield* settings.updateSettings({ environmentName: legacy.trim() });
+  yield* Effect.logInfo("fork: moved forkEnvironmentName to environmentName");
+}).pipe(Effect.ignore);

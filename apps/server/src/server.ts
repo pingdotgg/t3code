@@ -16,6 +16,7 @@ import * as ForkBotHubReporter from "./orchestration-v2/ForkBotHubReporter.ts"; 
 import * as ForkBotReplyReactor from "./orchestration-v2/ForkBotReplyReactor.ts"; // fork: bots
 import * as ForkBots from "./orchestration-v2/ForkBots.ts"; // fork: bots
 import * as ForkThreadOwners from "./mcp/forkThreadOwners.ts"; // fork: bots
+import * as ForkEnvironmentName from "./environment/forkEnvironmentName.ts"; // fork: env-name
 import * as MilestoneHub from "./milestones/MilestoneHub.ts";
 import * as OrchestrationMilestones from "./milestones/OrchestrationMilestones.ts";
 // Effect wraps this raw Node HTTP server after its startup and write-error guards attach.
@@ -212,6 +213,7 @@ import * as CloudHttp from "./cloud/http.ts";
 import * as GuestHttp from "./guest/http.ts";
 import * as LinkThreadHttp from "./peer/linkThreadHttp.ts";
 import * as CloudLink from "./cloud/CloudLink.ts";
+import * as HostEnrollment from "./cloud/HostEnrollment.ts";
 import * as ConnectReachability from "./cloud/ConnectReachability.ts";
 import { pendingServiceUpdateExists } from "./cloud/updateHandoff.ts";
 import * as RelayTracing from "./cloud/relayTracing.ts";
@@ -611,7 +613,7 @@ const layerProjectFaviconResolver = ProjectFaviconResolver.layer.pipe(
 
 const layerServerEnvironment = ServerEnvironment.layer.pipe(
   Layer.provide(ServerSecretStore.layer),
-  Layer.provide(layerServerSettings), // fork: env-name
+  Layer.provide(layerServerSettings),
 );
 
 const layerAuth = EnvironmentAuth.layer.pipe(
@@ -829,6 +831,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   ProviderInstallation.layer,
   ReplayMarkers.layer,
   Layer.effectDiscard(ProjectSettingsOverrideSweep.sweep),
+  Layer.effectDiscard(ForkEnvironmentName.migrateForkEnvironmentName), // fork: env-name
 ).pipe(
   Layer.provideMerge(layerOrchestrationApplication),
   // One hub, which the feeders above and the workflow store inside the runtime publish to.
@@ -1404,6 +1407,34 @@ const layerMakeServer = Layer.unwrap(
                     }).pipe(Effect.as({ status: "unavailable" as const })),
               ),
             );
+            const registerAfterLink = registerManagedTunnel.pipe(
+              Effect.flatMap((registration) =>
+                registration.status === "recovery_required"
+                  ? endpointRuntime.requestRecovery(registration.config)
+                  : Effect.void,
+              ),
+            );
+            if (hasCloudPublicConfig) {
+              yield* HostEnrollment.runHostEnrollment((record, challenge) =>
+                cloudLink
+                  .linkFromHostRequest(localOrigin, {
+                    relayUrl: record.relayUrl,
+                    requestId: record.requestId,
+                    challenge,
+                  })
+                  .pipe(
+                    // A failed install can still leave a usable link; let registration recover it.
+                    Effect.tapError(() => registerAfterLink),
+                    Effect.tap((linked) =>
+                      linked
+                        ? Effect.logInfo("T3 Connect host request linked").pipe(
+                            Effect.andThen(registerAfterLink),
+                          )
+                        : Effect.void,
+                    ),
+                  ),
+              ).pipe(Effect.forkScoped);
+            }
             // Jitter registrations so update waves do not hit the relay simultaneously.
             if (!startedConfirmed && desiredCliLinkMode !== "publish_only") {
               const jitter = yield* Random.nextIntBetween(
@@ -1446,10 +1477,7 @@ const layerMakeServer = Layer.unwrap(
                   ),
                 );
               if (reconciledMode === "managed") {
-                const afterReconcile = yield* registerManagedTunnel;
-                if (afterReconcile.status === "recovery_required") {
-                  yield* endpointRuntime.requestRecovery(afterReconcile.config);
-                }
+                yield* registerAfterLink;
               }
             }
           }),
@@ -1501,10 +1529,7 @@ const layerMakeServer = Layer.unwrap(
       ),
       Layer.provideMerge(AgentMcpServers.layer),
       Layer.provideMerge(McpServerIcons.layer),
-      Layer.provideMerge(
-        // fork: env-name. Layers memoize by reference; the bare layer here would shadow the named one.
-        McpSessionRegistry.layer.pipe(Layer.provide(layerServerEnvironment)),
-      ),
+      Layer.provideMerge(McpSessionRegistry.layer.pipe(Layer.provide(layerServerEnvironment))),
       Layer.provide(layerActivation),
       Layer.provideMerge(
         RelayTracing.layerServerRelayBroker.pipe(Layer.provide(ManagedPolicy.layer)),

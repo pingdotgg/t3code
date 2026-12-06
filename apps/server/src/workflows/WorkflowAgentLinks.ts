@@ -178,6 +178,7 @@ export const make = Effect.gen(function* () {
         itemId: last.itemId,
         textOffset,
         maxCharsPerItem: 50_000,
+        runLimit: 1,
       });
       const part = rest.items[0];
       if (part === undefined) break;
