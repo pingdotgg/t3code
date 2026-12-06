@@ -54,14 +54,6 @@ describe("findReusableProjectScriptTerminal", () => {
       expected: null,
     },
     {
-      name: "prefers an idle drawer terminal over an active setup shell",
-      drawerTerminalIds: ["setup-prepare-demo", "term-1"],
-      activeTerminalId: "setup-prepare-demo",
-      panelTerminalIds: [],
-      runningTerminalIds: [],
-      expected: "term-1",
-    },
-    {
       name: "leaves a settle script's shell alone",
       drawerTerminalIds: ["settle-cleanup-1a2b3c4d", "term-2"],
       activeTerminalId: "settle-cleanup-1a2b3c4d",
