@@ -56,7 +56,7 @@ export const BranchToolbarEnvironmentSelector = memo(function BranchToolbarEnvir
   const gt = useGT();
   const [open, setOpen] = useState(false);
   const setEnvironmentPinned = useSetEnvironmentPinned();
-  const composerFloatingLayerProps = useComposerMenuProps();
+  const composerFloatingLayerProps = useComposerMenuProps(() => setOpen(false));
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const shortcutLabel = shortcutLabelForCommand(keybindings, "composer.host");
   const pinShortcutLabel = shortcutLabelForCommand(keybindings, "thread.pin");
