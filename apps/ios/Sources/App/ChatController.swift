@@ -26,7 +26,10 @@ final class ChatController: UIViewController {
         let state = thread?.raw["handoff"]["state"].string
         return state != "departing" && state != "departed"
     }
-    private var canOperate: Bool { canWrite && !showingCache && workspace?.connected == true }
+    private var canOperate: Bool {
+        guard let workspace, workspace.canOperate, detail?.isCached != true else { return false }
+        return thread != nil || workspace.project(project.id)?.raw["archivedAt"] == .null
+    }
     var canManageGoal: Bool { canOperate && canCompose && streamError == nil && connectionMessage == nil }
     private lazy var goal = ThreadGoalBar(chat: self)
     private lazy var fileRecovery = FileRecoveryButton(chat: self)
@@ -64,8 +67,6 @@ final class ChatController: UIViewController {
         title: String(localized: "Threads"), image: UIImage(systemName: "sidebar.left")
     ) { [weak self] _ in self?.workspace?.showThreadList() })
     private var bottomClearance: NSLayoutConstraint!
-    private var keyboardBottom: NSLayoutConstraint!
-    private weak var otherPaneInput: UIView?
     private var finding = false
     private lazy var controls = UIStackView(arrangedSubviews: [banner, guest, agents, queue, goal, start, fileRecovery, composer.view])
     private var controlsCenter: NSLayoutConstraint!
@@ -78,10 +79,13 @@ final class ChatController: UIViewController {
             done(actions())
         }
     ]))
-    private lazy var filesButton = UIBarButtonItem(image: UIImage(named: "t3-folder"), primaryAction: UIAction { [weak self] _ in
+    private lazy var filesButton = UIBarButtonItem(image: UIImage(named: "t3-files"), primaryAction: UIAction { [weak self] _ in
         guard let self else { return }
         if threadTools?.showingFiles == true { workspace?.closeTool(from: self) }
         else { files() }
+    })
+    private lazy var resumeButton = UIBarButtonItem(primaryAction: UIAction { [weak self] _ in
+        self?.workspace?.resumeTool()
     })
 
     init(workspace: WorkspaceController, project: Project, thread: ThreadSummary?) {
@@ -110,7 +114,6 @@ final class ChatController: UIViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        workspace?.restoreReadingPosition(of: self)
         view.backgroundColor = .black
         if #unavailable(iOS 26) {
             heading.addAction(UIAction { [weak self] _ in self?.timeline.showMessageIndex() }, for: .touchUpInside)
@@ -122,6 +125,10 @@ final class ChatController: UIViewController {
         actionButton.accessibilityIdentifier = "thread.actions"
         filesButton.accessibilityLabel = String(localized: "Files")
         filesButton.accessibilityIdentifier = "thread.files"
+        filesButton.menu = UIMenu(children: [UIDeferredMenuElement.uncached { [weak self] done in
+            guard let self, let workspace else { done([]); return }
+            done(workspace.menuActions([.files, .changes, .terminal], from: self))
+        }])
         addChild(timeline)
         addChild(composer)
         view.addSubview(timeline.view)
@@ -160,22 +167,16 @@ final class ChatController: UIViewController {
         controlsWidth = controls.widthAnchor.constraint(lessThanOrEqualTo: safe.widthAnchor)
         preferredWidth = controls.widthAnchor.constraint(equalTo: safe.widthAnchor)
         preferredWidth.priority = .defaultHigh
-        keyboardBottom = controls.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor)
+        let keyboardBottom = controls.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor)
         keyboardBottom.priority = .init(999)
-        keyboardBottom.identifier = "chat.followKeyboard"
         let restingBottom = controls.bottomAnchor.constraint(equalTo: safe.bottomAnchor)
         restingBottom.priority = .init(998)
-        let center = NotificationCenter.default
-        for name in [UITextField.textDidBeginEditingNotification, UITextView.textDidBeginEditingNotification] {
-            center.addObserver(self, selector: #selector(editingBegan(_:)), name: name, object: nil)
-        }
         bottomClearance = controls.bottomAnchor.constraint(lessThanOrEqualTo: view.bottomAnchor)
         // A request can arrive while Find has replaced the composer.
         let chatBottom = prompts.bottomAnchor.constraint(equalTo: controls.topAnchor)
         let findBottom = prompts.bottomAnchor.constraint(equalTo: controls.bottomAnchor)
         timeline.onFindVisibility = { [weak self] searching in
             self?.finding = searching
-            self?.updateKeyboardAnchor()
             self?.controls.isHidden = searching
             self?.updateHeading()
             (searching ? chatBottom : findBottom).isActive = false
@@ -201,37 +202,42 @@ final class ChatController: UIViewController {
         composer.configure(draftID: draftID, rpc: rpc)
         if threadID == nil { reviewOrigin = composer.reviewOrigin }
         wireActions()
+        workspace?.restoreReadingPosition(of: self)
         updateHeading()
         setConnectionMessage(workspace?.connectionMessage)
     }
 
-    @objc private func editingBegan(_ notification: Notification) {
-        guard let input = notification.object as? UIView, let window = view.window, input.window === window else { return }
-        var owner: UIResponder? = input
-        while let current = owner, !(current is ChatController) { owner = current.next }
-        otherPaneInput = owner == nil ? input : nil
-        updateKeyboardAnchor()
-    }
-
-    private func updateKeyboardAnchor() {
-        // Leave the conversation in place when typing in the sidebar or a tool.
-        let follow = finding || splitViewController?.isCollapsed != false || otherPaneInput?.window == nil
-        if keyboardBottom.isActive != follow { keyboardBottom.isActive = follow }
-    }
-
     override func viewWillLayoutSubviews() {
         super.viewWillLayoutSubviews()
-        updateKeyboardAnchor()
         updateBarButtons()
     }
 
     var showsFilesButton: Bool {
-        view.bounds.width >= 370 && environment.permissions.contains("filesystem:read") &&
+        workspace?.hiddenTool == nil && view.bounds.width >= 370 && environment.permissions.contains("filesystem:read") &&
             workspace?.connected == true && !showingCache
     }
 
     private func updateBarButtons() {
-        let trailing = showsFilesButton ? [actionButton, filesButton] : [actionButton]
+        // The cover's clock shares this bar. Two trailing buttons displace
+        // both the thread title and the machine name.
+        let cover = workspace?.hasHinge == true && (view.window?.bounds.width ?? view.bounds.width) < 600
+        if cover != (navigationItem.titleMenuProvider != nil) {
+            if cover {
+                navigationItem.titleMenuProvider = { [weak self] _ in
+                    guard let self else { return nil }
+                    return UIMenu(title: navigationItem.title ?? "", children: actions())
+                }
+            } else { navigationItem.titleMenuProvider = nil }
+        }
+        var trailing = cover ? [] : [actionButton]
+        if let tool = workspace?.hiddenTool {
+            if resumeButton.accessibilityLabel != tool.label.title {
+                resumeButton.image = .workspaceIcon(tool.label.symbol)
+                resumeButton.accessibilityLabel = tool.label.title
+                resumeButton.accessibilityIdentifier = "thread.resumeTool"
+            }
+            trailing.append(resumeButton)
+        } else if showsFilesButton { trailing.append(filesButton) }
         if navigationItem.rightBarButtonItems != trailing { navigationItem.rightBarButtonItems = trailing }
         let open = threadTools?.showingFiles == true
         if filesButton.isSelected != open { filesButton.isSelected = open }
@@ -256,7 +262,7 @@ final class ChatController: UIViewController {
         let divisions = view.reservedRegions(kind: .division).map { $0.frame }
         let occlusions = view.reservedRegions(kind: .occlusion).map { $0.frame }
         let height = prompts.bounds.height + (finding ? 0 : controls.bounds.height)
-        let keyboardTop: CGFloat? = keyboardBottom.isActive && !keyboard.isEmpty ? keyboard.minY : nil
+        let keyboardTop: CGFloat? = keyboard.isEmpty ? nil : keyboard.minY
         let extra = WorkspaceGeometry.composerInsets(bounds: view.bounds, safe: safe, divisions: divisions,
             occlusions: occlusions, controlsHeight: height, keyboardTop: keyboardTop)
         let center = (extra.left - extra.right) / 2
@@ -433,6 +439,7 @@ final class ChatController: UIViewController {
                 return
             }
             let uploads = try await composer.upload(message.attachments)
+            guard canCompose, canOperate else { throw WorkspaceError.readOnly }
             let target: JSON? = thread == nil
                 ? try await commands.launchWorkspace(submission.workspace, project: project, catalog: workspace?.catalog,
                                                      permissions: environment.permissions)
@@ -492,8 +499,8 @@ final class ChatController: UIViewController {
         }
     }
 
-    private func markVisited() {
-        guard canWrite, !showingCache, let threadID, viewIfLoaded?.window != nil else { return }
+    func markVisited() {
+        guard canOperate, let threadID, viewIfLoaded?.window != nil else { return }
         Task { [commands] in try? await commands.visit(threadID: threadID) }
     }
 
@@ -642,10 +649,13 @@ final class ChatController: UIViewController {
             && workspace?.availableActions(for: self).contains(.changes) == true
     }
 
-    func updateProject(_ value: Project) {
-        guard project != value else { return }
-        project = value
-        updateHeading()
+    func updateProject() {
+        if let value = workspace?.project(project.id), project != value {
+            project = value
+            updateHeading()
+        }
+        // A draft stays readable when its project disappears. Refresh Send
+        // even if the same project returns without any changes.
         refreshComposer()
     }
 
@@ -700,6 +710,7 @@ final class ChatController: UIViewController {
         fileRecovery.update()
         start.isHidden = thread != nil || !canWrite || project.isScratch(root: workspace?.catalog?.scratchWorkspaceRoot)
         guard !start.isHidden else { return }
+        start.isEnabled = canOperate
         let useWorktree = workspace?.catalog?.prefersWorktree(for: project) == true
         var config = UIButton.Configuration.plain()
         config.title = selectedWorkspace.map(NewWorkspacePicker.title(for:)) ?? (useWorktree ? String(localized: "New worktree") : String(localized: "Current checkout"))
@@ -710,10 +721,12 @@ final class ChatController: UIViewController {
     }
 
     func chooseWorkspace() {
+        guard canOperate else { return }
         let useWorktree = workspace?.catalog?.prefersWorktree(for: project) == true
         let selection: JSON = selectedWorkspace ?? ["type": useWorktree ? "worktree" : "root"]
         let picker = NewWorkspacePicker(rpc: rpc, project: project, selection: selection) { [weak self] in
-            self?.selectedWorkspace = $0
+            guard let self, canOperate else { return }
+            selectedWorkspace = $0
         }
         present(UINavigationController(rootViewController: picker), animated: true)
     }

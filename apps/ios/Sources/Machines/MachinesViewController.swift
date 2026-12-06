@@ -8,7 +8,8 @@ final class MachinesViewController: UITableViewController, UITextFieldDelegate {
     private enum Row: Hashable {
         case thread(MachineInbox.ID)
         case notice(String)
-        case project(MachineInbox.Section)
+        case heading(MachineInbox.Section)
+        case draft(String)
     }
 
     private final class Source: UITableViewDiffableDataSource<MachineInbox.Section, Row> {
@@ -22,6 +23,7 @@ final class MachinesViewController: UITableViewController, UITextFieldDelegate {
         override func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
             guard let group = sectionIdentifier(for: section) else { return nil }
             if case .project = group { return nil }
+            if group == .settled || group == .snoozed { return nil }
             return group.title
         }
     }
@@ -35,7 +37,8 @@ final class MachinesViewController: UITableViewController, UITextFieldDelegate {
     private var searchOnAppear = false
     private var restoreTop = true
     private var pendingJump: Int?
-    private var collapsed = Set<MachineInbox.Section>()
+    private var collapsed: Set<MachineInbox.Section> = [.snoozed, .settled]
+    private var displayedCollapsed = Set<MachineInbox.Section>()
     private var toolbarActions: [WorkspaceAction]?
     private var shortcuts: [UIBarButtonItem] = []
     private lazy var undo = SidebarUndo(presenter: self) { [weak self] in self?.updateToolbar() }
@@ -47,21 +50,30 @@ final class MachinesViewController: UITableViewController, UITextFieldDelegate {
     private lazy var source = Source(tableView: tableView) { [weak self] table, path, row in
         guard let self else { return nil }
         switch row {
-        case .project(let section):
-            guard case .project(let machine, let id, let title) = section else { return nil }
+        case .heading(let section):
             let cell = table.dequeueReusableCell(withIdentifier: "thread", for: path) as! SidebarCell
+            let count = (display.sections[section]?.count ?? 0) + (display.draftIDs[section]?.count ?? 0)
+            guard case .project(let machine, let id) = section, let heading = display.projects[section] else {
+                cell.heading(section.title, count: count, collapsed: isCollapsed(section), project: false, create: nil)
+                return cell
+            }
             var create: (() -> Void)?
-            if let workspace = feeds[machine]?.workspace, MachineFeed.canEdit(workspace), workspace.project(id)?.raw["archivedAt"] == .null {
-                create = { [weak self] in
+            if heading.canCreate, let workspace = feeds[machine]?.workspace, MachineFeed.canEdit(workspace) {
+                create = { [weak self, weak workspace] in
                     self?.search.resignFirstResponder()
                     self?.active?.sessions?.select(machine) { target in
-                        guard MachineFeed.canEdit(target), let project = target.project(id), project.raw["archivedAt"] == .null else { return }
+                        guard target === workspace, MachineFeed.canEdit(target), let project = target.project(id),
+                              project.raw["archivedAt"] == .null, !project.isScratch(root: target.catalog?.scratchWorkspaceRoot) else { return }
                         target.startFreshDraft(project)
                     }
                 }
             }
-            cell.heading(title, machine: feeds[machine]?.name, count: display.sections[section]?.count ?? 0, collapsed: collapsed.contains(section),
-                         project: true, create: create)
+            let name = heading.offline ? heading.machine + " · " + String(localized: "Offline") : heading.machine
+            cell.heading(heading.title, machine: name, count: count, collapsed: isCollapsed(section), project: true, create: create)
+            return cell
+        case .draft(let id):
+            let cell = table.dequeueReusableCell(withIdentifier: "thread", for: path) as! SidebarCell
+            if let draft = display.drafts[id] { cell.show(draft.label) }
             return cell
         case .thread(let id):
             let cell = table.dequeueReusableCell(withIdentifier: "thread", for: path) as! SidebarCell
@@ -276,7 +288,7 @@ final class MachinesViewController: UITableViewController, UITextFieldDelegate {
         guard visible || pendingJump != nil else { return }
         guard rendering == nil, !tableView.isDragging && !tableView.isDecelerating else { deferred = true; return }
         deferred = false
-        let slices = feeds.values.map(\.inbox)
+        let slices = machines.sorted().compactMap { feeds[$0]?.inbox }
         rendering = Task { [weak self, display] in
             let result = await display.replacing(with: slices)
             guard !Task.isCancelled, let self else { return }
@@ -292,9 +304,17 @@ final class MachinesViewController: UITableViewController, UITextFieldDelegate {
         }
     }
 
+    private func isCollapsed(_ section: MachineInbox.Section) -> Bool {
+        if case .project(let machine, let id) = section {
+            return feeds[machine]?.workspace?.sidebar.isCollapsed(.project(id)) == true
+        }
+        return collapsed.contains(section)
+    }
+
     private func apply(_ fresh: MachineInbox.Display, moved: Bool, changed: [MachineInbox.ID]) {
         let status = feeds.compactMapValues(\.notice)
-        guard moved || !changed.isEmpty || notices != status || restoreTop else {
+        let hidden = Set(fresh.order.filter(isCollapsed))
+        guard moved || !changed.isEmpty || notices != status || displayedCollapsed != hidden || restoreTop else {
             display = fresh
             return
         }
@@ -303,10 +323,18 @@ final class MachinesViewController: UITableViewController, UITextFieldDelegate {
         for section in fresh.order {
             guard let ids = fresh.sections[section] else { continue }
             next.appendSections([section])
-            if case .project = section {
-                next.appendItems([.project(section)], toSection: section)
-                if source.indexPath(for: .project(section)) != nil { updates.append(.project(section)) }
-                if collapsed.contains(section) { continue }
+            if fresh.projects[section] != nil || section == .settled || section == .snoozed {
+                next.appendItems([.heading(section)], toSection: section)
+                if display.projects[section] != fresh.projects[section] ||
+                    display.sections[section]?.count != ids.count || display.draftIDs[section]?.count != fresh.draftIDs[section]?.count ||
+                    displayedCollapsed.contains(section) != hidden.contains(section) {
+                    updates.append(.heading(section))
+                }
+                if hidden.contains(section) { continue }
+            }
+            for id in fresh.draftIDs[section] ?? [] {
+                next.appendItems([.draft(id)], toSection: section)
+                if display.drafts[id] != fresh.drafts[id] { updates.append(.draft(id)) }
             }
             next.appendItems(ids.map(Row.thread), toSection: section)
         }
@@ -328,6 +356,7 @@ final class MachinesViewController: UITableViewController, UITextFieldDelegate {
             return (row, tableView.rectForRow(at: path).minY - offset, entry.section == old?.section && entry.updated == old?.updated)
         } ?? []
         notices = status
+        displayedCollapsed = hidden
         display = fresh
         next.reconfigureItems(updates.filter { next.indexOfItem($0) != nil && source.indexPath(for: $0) != nil })
         source.apply(next, animatingDifferences: false)
@@ -355,11 +384,12 @@ final class MachinesViewController: UITableViewController, UITextFieldDelegate {
     }
 
     private func selectCurrent() {
-        let selected = active.flatMap { workspace -> MachineInbox.ID? in
-            guard !workspace.isCollapsed else { return nil }
-            return workspace.chat?.threadID.map { MachineInbox.ID(machine: workspace.environment.id, thread: $0) }
+        let selected = active.flatMap { workspace -> Row? in
+            guard !workspace.isCollapsed, let chat = workspace.chat else { return nil }
+            if let thread = chat.threadID { return .thread(.init(machine: workspace.environment.id, thread: thread)) }
+            return .draft(chat.draftID)
         }
-        let path = selected.flatMap { source.indexPath(for: .thread($0)) }
+        let path = selected.flatMap { source.indexPath(for: $0) }
         if tableView.indexPathForSelectedRow != path {
             tableView.selectRow(at: path, animated: false, scrollPosition: .none)
         }
@@ -375,9 +405,18 @@ final class MachinesViewController: UITableViewController, UITextFieldDelegate {
 
     override func tableView(_ tableView: UITableView, didSelectRowAt path: IndexPath) {
         switch source.itemIdentifier(for: path) {
-        case .project(let section):
-            if !collapsed.insert(section).inserted { collapsed.remove(section) }
+        case .heading(let section):
+            if case .project(let machine, let id) = section {
+                feeds[machine]?.workspace?.sidebar.toggleCollapsed(.project(id))
+            } else if !collapsed.insert(section).inserted { collapsed.remove(section) }
             apply(display, moved: true, changed: [])
+        case .draft(let id):
+            guard let draft = display.drafts[id] else { return }
+            search.resignFirstResponder()
+            active?.sessions?.select(draft.machine) { workspace in
+                guard let project = workspace.project(draft.preview.projectID) else { return }
+                workspace.resumeDraft(project, key: draft.preview.key)
+            }
         case .thread(let id): open(id)
         case .notice(let id):
             selectCurrent()
@@ -387,7 +426,8 @@ final class MachinesViewController: UITableViewController, UITextFieldDelegate {
     }
 
     private func open(_ id: MachineInbox.ID) {
-        guard let entry = feeds[id.machine]?.inbox.entries.first(where: { $0.id == id }) else { return }
+        guard let feed = feeds[id.machine], let entry = feed.inbox.entries.first(where: { $0.id == id }),
+              feed.thread(id.thread) != nil else { return }
         search.resignFirstResponder()
         onThread?(id.machine, ThreadDestination(id: id.thread, search: entry.search))
     }
@@ -424,7 +464,7 @@ final class MachinesViewController: UITableViewController, UITextFieldDelegate {
     }
 
     private func canEdit(_ id: MachineInbox.ID) -> Bool {
-        guard let entry = display.entries[id], entry.section != .saved, let workspace = feeds[id.machine]?.workspace else { return false }
+        guard display.entries[id]?.cached == false, let workspace = feeds[id.machine]?.workspace else { return false }
         return MachineFeed.canEdit(workspace)
     }
 

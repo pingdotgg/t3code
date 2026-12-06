@@ -3,11 +3,16 @@ import UIKit
 // Keep the active navigation stack in the window through a fold. Moving a
 // focused input between a sheet and an inspector leaves a keyboard host behind
 // on every display change on iOS 27.2.
-final class ChatColumns: UIViewController {
+final class ChatColumns: UIViewController, UIGestureRecognizerDelegate {
     let main = WorkspaceColumn()
     let inspector: WorkspaceColumn
     private let pane: UIViewController
     private var width: CGFloat?
+    private var prefersChat = false
+    var hiddenTool: WorkspaceAction? {
+        guard width == nil, main.parent === self else { return nil }
+        return (inspector as? ThreadTools)?.selected
+    }
 
     init(inspector: WorkspaceColumn) {
         self.inspector = inspector
@@ -21,10 +26,51 @@ final class ChatColumns: UIViewController {
 
     required init?(coder: NSCoder) { fatalError() }
 
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        guard inspector is ThreadTools else { return }
+        let touches = UITapGestureRecognizer()
+        touches.delegate = self
+        view.addGestureRecognizer(touches)
+        for name in [UITextField.textDidChangeNotification, UITextView.textDidChangeNotification] {
+            NotificationCenter.default.addObserver(self, selector: #selector(typed(_:)), name: name, object: nil)
+        }
+    }
+
+    // UIKit can restore or dismiss focus during a fold. Remember the last touch
+    // or edit instead. Decline the touch so it always goes to the original control.
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        rememberPane(touch.view)
+        return false
+    }
+
+    @objc private func typed(_ note: Notification) {
+        rememberPane(note.object as? UIView)
+    }
+
+    private func rememberPane(_ input: UIView?) {
+        guard width != nil, let input else { return }
+        if input.isDescendant(of: main.view) { prefersChat = true }
+        else if input.isDescendant(of: pane.view) { prefersChat = false }
+    }
+
+    func showTool() {
+        prefersChat = false
+        display(trailingWidth: width)
+    }
+
+    func showChat() {
+        prefersChat = true
+        display(trailingWidth: width)
+    }
+
     func display(trailingWidth: CGFloat?) {
         width = trailingWidth
-        if width == nil { remove(main) } else { attach(main) }
-        attach(pane)
+        let chatOnly = width == nil && prefersChat && inspector.presentedViewController == nil
+        if width != nil || chatOnly { attach(main) } else { remove(main) }
+        if chatOnly { remove(pane) } else { attach(pane) }
+        (pane as? ToolPane)?.showsThread = width == nil
+        main.topViewController?.viewIfLoaded?.setNeedsLayout()
         layoutColumns()
     }
 
@@ -59,7 +105,8 @@ final class ChatColumns: UIViewController {
         }
         #endif
         guard let width else {
-            pane.view.frame = bounds
+            if main.parent === self { main.view.frame = bounds }
+            if pane.parent === self { pane.view.frame = bounds }
             return
         }
         let edge = rtl ? view.safeAreaInsets.left : view.safeAreaInsets.right

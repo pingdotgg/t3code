@@ -70,6 +70,14 @@ class FindBar: UIView, UITextFieldDelegate {
 
     required init?(coder: NSCoder) { fatalError() }
 
+    struct Input {
+        let text: String
+        let method: UITextSearchOptions.WordMatchMethod
+        let matchCase: Bool
+    }
+
+    var input: Input { Input(text: field.text ?? "", method: method, matchCase: matchCase) }
+
     func searchQuery(options: NSString.CompareOptions = []) -> TimelineQuery? {
         guard field.markedTextRange == nil, let value = field.text, !value.isEmpty else { return nil }
         return TimelineQuery(text: value, options: matchCase ? options : options.union(.caseInsensitive),
@@ -193,7 +201,12 @@ class FindBar: UIView, UITextFieldDelegate {
         }
     }
 
-    func show() {
+    func show(restoring saved: Input? = nil) {
+        if let saved {
+            field.text = saved.text
+            method = saved.method
+            matchCase = saved.matchCase
+        }
         updateMenu()
         measureQuery()
         if isHidden {
@@ -203,6 +216,7 @@ class FindBar: UIView, UITextFieldDelegate {
             superview?.layoutIfNeeded()
             queryChanged()
         }
+        guard saved == nil else { return }
         field.becomeFirstResponder()
         field.selectAll(nil)
     }

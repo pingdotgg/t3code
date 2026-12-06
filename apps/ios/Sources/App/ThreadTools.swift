@@ -8,7 +8,7 @@ final class ThreadTools: WorkspaceColumn, UINavigationControllerDelegate {
     weak var source: ChatController?
     private var saved: [WorkspaceAction: [UIViewController]] = [:]
     var showingFiles: Bool { selected == .files && parent is ToolPane }
-    private var selected: WorkspaceAction?
+    private(set) var selected: WorkspaceAction?
     private var context: Context?
     private(set) var isVisible = false
 

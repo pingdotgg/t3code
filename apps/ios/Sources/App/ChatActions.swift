@@ -13,7 +13,7 @@ extension ChatController {
         let more = workspace.menuActions([.changes, .browser, .devices, .agents, .pulls, .issues], from: self)
         var items: [UIMenuElement] = main.isEmpty ? [] : [UIMenu(options: .displayInline, children: main)]
         if !more.isEmpty {
-            let menu = UIMenu(title: String(localized: "Workspace tools"), image: UIImage(systemName: "wrench.and.screwdriver"), children: more)
+            let menu = UIMenu(title: String(localized: "Tools"), image: UIImage(named: "t3-workflow"), children: more)
             items.append(menu)
         }
         return items + reviewActions()
@@ -35,7 +35,7 @@ extension ChatController {
         let common = UIMenu(options: .displayInline, children: [workspace.paletteAction(from: self)])
         if showingCache { return items + [common] }
         var threads: [UIMenuElement] = []
-        if canWrite {
+        if workspace.canOperate, workspace.project(project.id)?.raw["archivedAt"] == .null {
             items.append(UIAction(title: String(localized: "New thread"), image: UIImage(named: "t3-square-pen")) { [weak self] _ in
                 if let self { self.workspace?.startFreshDraft(project) }
             })

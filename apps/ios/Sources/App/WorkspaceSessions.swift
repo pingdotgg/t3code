@@ -24,7 +24,19 @@ final class WorkspaceSessions {
     private func makeInbox() -> MachinesViewController {
         let inbox = MachinesViewController()
         inbox.onMachine = { [weak self] id in self?.select(id, combined: false) { $0.show(.primary) } }
-        inbox.onThread = { [weak self] id, target in self?.select(id) { $0.openThread(target) } }
+        inbox.onThread = { [weak self] id, target in
+            self?.select(id) { workspace in
+                let shell = workspace.sidebar.displayedShell
+                if shell.isCached {
+                    guard shell.cachedThreadIDs.contains(target.id),
+                          let row = shell.threads.first(where: { $0.id == target.id }),
+                          !workspace.sidebar.visibleThreads([row]).isEmpty else { return }
+                    workspace.open(row)
+                } else {
+                    workspace.openThread(target)
+                }
+            }
+        }
         inbox.onCompose = { [weak self] in self?.compose() }
         return inbox
     }

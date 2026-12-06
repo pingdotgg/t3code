@@ -36,8 +36,7 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
     private var lastQuery: String?
     private var moreResults: UIButton?
     private var match: TimelineMatch?
-    private enum MatchPosition { case reading, pending, shown }
-    private var matchPosition = MatchPosition.reading
+    private var pendingMatch = false
     private var items: [TimelineItem] = []
     private var filter = TimelineFilter()
     private var activeRun: String?
@@ -121,13 +120,28 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
                         ordinal: item?.raw["ordinal"].int, run: item?.runId, width: metrics.width, open: expanded)
     }
 
-    func restore(_ bookmark: Bookmark?) {
+    var findState: TimelineFindSession.State? {
+        guard let session = findSession else { return nil }
+        var target = session.pendingTarget
+        if target == nil, let match {
+            let item = indices[.item(match.id)].map { items[rows[$0].range.lowerBound] }
+            target = .init(entryID: match.id, range: match.range, ordinal: item?.raw["ordinal"].int, run: item?.runId)
+        }
+        return .init(input: session.input, target: target, followsMatch: session.followsMatch && target != nil)
+    }
+
+    func restore(_ bookmark: Bookmark?, find: TimelineFindSession.State? = nil) {
         reflow = nil
-        restoring = bookmark?.anchor == nil ? nil : bookmark
+        restoring = bookmark?.anchor == nil || find?.followsMatch == true ? nil : bookmark
         requestedPages = nil
         open = bookmark?.open ?? []
         followsEnd = true
         jumping = false
+        if let find, findSession == nil {
+            loadViewIfNeeded()
+            if filter.mode != .showAll { filter.revealed = find.target?.entryID }
+            startFind().restore(find)
+        }
         guard viewport != .zero else { return }
         rebuild()
         applyPosition()
@@ -596,10 +610,8 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
     }
 
     func scrollToBottom(animated: Bool = true) {
-        matchPosition = .reading
-        restoring = nil
+        beginReading()
         followsEnd = true
-        reflow = nil
         jumping = animated && !UIAccessibility.isReduceMotionEnabled && bottom - list.contentOffset.y > 1
         if jumping && bottom - list.contentOffset.y > viewport.height * 2 {
             list.contentOffset.y = bottom - viewport.height
@@ -618,8 +630,9 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
         return true
     }
 
-    private func beginReading() {
-        matchPosition = .reading
+    private func beginReading(followingMatch: Bool = false) {
+        findSession?.followsMatch = followingMatch
+        pendingMatch = false
         restoring = nil
         jumping = false
         followsEnd = false
@@ -929,6 +942,7 @@ extension TimelineViewController {
     }
 
     private func updateSearch() {
+        guard viewport != .zero else { return }
         findSession?.update(items: items, metrics: metrics, pages: pages,
                             loadingEarlier: loading != nil, isCached: isCached)
     }
@@ -965,8 +979,8 @@ extension TimelineViewController {
         session.field.text = lastQuery
         session.findEntry = findEntry
         session.loadEarlier = { [weak self, weak session] in
-            guard let self, let request = pages.request(for: session?.historyTarget) ?? pages.next else { return }
-            load(request)
+            guard let request = session?.historyRequest else { return }
+            self?.load(request)
         }
         session.showMore = { [weak self] in self?.showMoreResults($0) }
         session.onHighlight = { [weak self] in self?.reveal($0, itemID: $1) }
@@ -988,14 +1002,17 @@ extension TimelineViewController {
 
     private func reveal(_ result: TimelineMatch?, itemID: String?) {
         match = result
-        matchPosition = .reading
+        pendingMatch = false
         let target = result?.id ?? itemID
         if filter.mode != .showAll, filter.revealed != target {
             filter.revealed = target
             rebuild()
         }
-        guard let id = target, let index = index(for: .item(id)) else { configureVisibleCells(); return }
-        beginReading()
+        guard findSession?.followsMatch == true, let id = target, let index = index(for: .item(id)) else {
+            configureVisibleCells()
+            return
+        }
+        beginReading(followingMatch: true)
         let row = rows[index]
         var changed = false
         if case .group = row.id { changed = open.insert(row.id).inserted }
@@ -1006,27 +1023,27 @@ extension TimelineViewController {
         guard let destination = indices[.item(id)] else { return }
         jump(to: layout.frames.top(destination) - list.contentInset.top)
         configureVisibleCells()
-        if result != nil { matchPosition = .pending }
+        pendingMatch = result != nil
         jumpToMatchIfReady()
     }
 
     // A fold or the keyboard can move the match out of view. A deliberate
     // scroll switches back to the normal reading anchor until the next result.
     private func keepMatchVisible() {
-        guard matchPosition != .reading, let match, let index = indices[.item(match.id)] else { return }
+        guard findSession?.followsMatch == true, let match, let index = indices[.item(match.id)] else { return }
         if visibleCell(for: .item(match.id)) == nil {
             jump(to: layout.frames.top(index) - list.contentInset.top)
         }
-        matchPosition = .pending
+        pendingMatch = true
         jumpToMatchIfReady()
     }
 
     private func jumpToMatchIfReady() {
-        guard matchPosition == .pending, let match, let index = indices[.item(match.id)],
+        guard pendingMatch, let match, let index = indices[.item(match.id)],
               texts[match.id]?.metrics == metrics,
               let cell = list.cellForItem(at: IndexPath(item: index, section: 0)) as? TimelineCell,
               let top = cell.matchTop else { return }
-        matchPosition = .shown
+        pendingMatch = false
         let visibleHeight = viewport.height - list.contentInset.top - list.contentInset.bottom
         let target = layout.frames.top(index) + top - list.contentInset.top - visibleHeight / 3
         jump(to: target)

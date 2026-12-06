@@ -7,18 +7,19 @@ struct MachineInbox: Sendable {
     }
 
     enum Section: Hashable, Sendable {
-        case attention, pinned, working, recent, saved, machines
+        case attention, pinned, working, recent, snoozed, settled, machines
 
-        case project(machine: String, id: String, title: String)
+        case project(machine: String, id: String)
 
         var title: String {
             switch self {
-            case .project(_, _, let title): title
+            case .project: ""
             case .attention: String(localized: "Needs attention")
             case .pinned: String(localized: "Pinned")
             case .working: String(localized: "Working")
             case .recent: String(localized: "Recent")
-            case .saved: String(localized: "Saved previews")
+            case .snoozed: String(localized: "Snoozed")
+            case .settled: String(localized: "Settled")
             case .machines: String(localized: "Machines")
             }
         }
@@ -29,12 +30,30 @@ struct MachineInbox: Sendable {
         let section: Section
         let label: SidebarList.Label
         let updated: Date
+        let cached: Bool
         let pinOrder: String?
         let query: String?
         let messageID: String?
         var search: (query: String, messageID: String?)? { query.map { ($0, messageID) } }
     }
 
+    struct Heading: Equatable, Sendable {
+        let title: String
+        let machine: String
+        let offline: Bool
+        let canCreate: Bool
+        let pinned: Bool
+    }
+
+    struct Draft: Equatable, Sendable {
+        let machine: String
+        let preview: SidebarDraft
+        let label: SidebarList.Label
+        let section: Section
+    }
+
+    var projects: [(Section, Heading)] = []
+    var drafts: [Draft] = []
     var entries: [Entry] = []
     var nextWake: Date?
 
@@ -59,49 +78,60 @@ struct MachineInbox: Sendable {
     }
 
     @concurrent static func build(machine: SavedEnvironment, shell: ShellSnapshot, tags: SidebarTags,
-                                  query: String, matches: [ThreadSummary], name: String? = nil, now: Date = Date()) async -> Self {
-        guard machine.permissions.contains("orchestration:read"), tags.environmentID == machine.id,
-              tags.hidden != nil else { return Self() }
-        var filter = SidebarFilter()
-        filter.grouping = .none
+                                  query: String, matches: [ThreadSummary], name: String? = nil, now: Date = Date(),
+                                  drafts: [SidebarDraft] = [], scratchRoot: String? = nil) async -> Self {
+        guard machine.permissions.contains("orchestration:read"), tags.environmentID == machine.id else { return Self() }
+        let filter = SidebarFilter(query: query, grouping: .project)
         let name = name ?? machine.name
-        filter.query = query
+        let writable = machine.permissions.contains("orchestration:operate")
         let list = await SidebarList.build(shell: shell, filter: filter, matches: shell.isCached ? [] : matches,
-                                           now: now, tags: tags)
-        let projects = Dictionary(shell.projects.map { ($0.id, $0.title) }, uniquingKeysWith: { first, _ in first })
+                                           now: now, tags: tags, drafts: writable ? drafts : [], scratchRoot: scratchRoot)
+        let projects = Dictionary(shell.projects.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         var result = Self(nextWake: list.nextWake)
-        for (id, label) in list.labels {
+        let source = shell.isCached ? name + " · " + String(localized: "Offline") : name
+        func scoped(_ label: SidebarList.Label, in section: Section) -> SidebarList.Label {
+            if case .project = section { return label }
+            let detail = [source, label.detail].filter { !$0.isEmpty }.joined(separator: " · ")
+            return .init(title: label.title, detail: detail, date: label.date, state: label.state,
+                         unread: label.unread, wrapTitle: label.wrapTitle)
+        }
+
+        var section = Section.recent
+        for row in list.rows {
             if Task.isCancelled { return Self() }
-            guard let thread = list.threads[id] else { continue }
-            let section: Section
-            if shell.isCached {
-                guard shell.cachedThreadIDs.contains(id) else { continue }
-                section = .saved
-            } else {
-                switch label.state {
-                case .attention: section = .attention
-                case .settled where query.isEmpty, .snoozed where query.isEmpty: continue
-                case _ where thread.isPinned: section = .pinned
-                case .working: section = .working
-                default:
-                    if query.isEmpty, let project = projects[thread.projectId] {
-                        section = .project(machine: machine.id, id: thread.projectId, title: project)
-                    } else { section = .recent }
+            switch row {
+            case .group(.project(let id)):
+                guard let project = projects[id] else { section = .recent; continue }
+                section = .project(machine: machine.id, id: id)
+                let heading = Heading(title: list.groupNames[.project(id)] ?? project.title, machine: name,
+                                      offline: shell.isCached, canCreate: writable && !shell.isCached && list.composeProjects.contains(id),
+                                      pinned: project.raw["pinnedAt"] != .null)
+                result.projects.append((section, heading))
+            case .group(.attention): section = .attention
+            case .group(.pinned): section = .pinned
+            case .group(.working): section = .working
+            case .group(.snoozed): section = .snoozed
+            case .group(.settled): section = .settled
+            case .draft(let id):
+                guard let draft = list.drafts[id], let label = list.draftLabels[id] else { continue }
+                result.drafts.append(Draft(machine: machine.id, preview: draft, label: scoped(label, in: section), section: section))
+            case .thread(let id):
+                guard let label = list.labels[id], let thread = list.threads[id] else { continue }
+                // Search has no project headings, but urgent results still come first.
+                var destination = section
+                if !query.isEmpty {
+                    if label.state == .attention { destination = .attention }
+                    else if thread.isPinned { destination = .pinned }
+                    else if label.state == .working { destination = .working }
                 }
+                let messageQuery = list.messageQueries[id]
+                result.entries.append(Entry(id: ID(machine: machine.id, thread: id), section: destination,
+                                            label: scoped(label, in: destination),
+                                            updated: thread.dates.activityAt ?? thread.dates.createdAt ?? thread.updatedAt ?? .distantPast,
+                                            cached: shell.isCached, pinOrder: destination == .pinned ? thread.raw["pinOrderKey"].string : nil,
+                                            query: messageQuery, messageID: messageQuery == nil ? nil : thread.searchMessageID))
+            default: break
             }
-            let detail: String
-            if case .project = section {
-                detail = filter.detail(thread, project: nil, snippet: nil)
-            } else {
-                detail = [name, label.detail].filter { !$0.isEmpty }.joined(separator: " · ")
-            }
-            let scoped = SidebarList.Label(title: label.title, detail: detail, date: label.date,
-                                           state: label.state, unread: label.unread, wrapTitle: true)
-            let messageQuery = list.messageQueries[id]
-            result.entries.append(Entry(id: ID(machine: machine.id, thread: id), section: section, label: scoped,
-                                        updated: thread.dates.activityAt ?? thread.dates.createdAt ?? thread.updatedAt ?? .distantPast,
-                                        pinOrder: section == .pinned ? thread.raw["pinOrderKey"].string : nil,
-                                        query: messageQuery, messageID: messageQuery == nil ? nil : thread.searchMessageID))
         }
         return result
     }
@@ -125,6 +155,9 @@ struct MachineInbox: Sendable {
         var sections: [Section: [ID]] = [:]
         var order: [Section] = []
         var entries: [ID: Entry] = [:]
+        var projects: [Section: Heading] = [:]
+        var drafts: [String: Draft] = [:]
+        var draftIDs: [Section: [String]] = [:]
 
         @concurrent func replacing(with inboxes: [MachineInbox]) async -> (next: Self, moved: Bool, changed: [ID]) {
             let groups = await MachineInbox.grouped(inboxes)
@@ -137,16 +170,23 @@ struct MachineInbox: Sendable {
                     next.entries[row.id] = row
                 }
             }
-            let projects = groups.compactMap { section, rows -> Entry? in
-                guard case .project = section else { return nil }
-                return rows.first
-            }.sorted {
-                if $0.updated != $1.updated { return $0.updated > $1.updated }
-                if $0.id.machine != $1.id.machine { return $0.id.machine < $1.id.machine }
-                return $0.id.thread < $1.id.thread
+            var pinned: [Section] = [], projects: [Section] = []
+            for inbox in inboxes {
+                for (section, heading) in inbox.projects {
+                    next.projects[section] = heading
+                    if next.sections[section] == nil { next.sections[section] = [] }
+                    if heading.pinned { pinned.append(section) } else { projects.append(section) }
+                }
+                for draft in inbox.drafts {
+                    next.drafts[draft.preview.id] = draft
+                    next.draftIDs[draft.section, default: []].append(draft.preview.id)
+                    if next.sections[draft.section] == nil { next.sections[draft.section] = [] }
+                }
             }
-            next.order = [.attention, .pinned, .working] + projects.map(\.section) + [.recent, .saved]
-            return (next, next.sections != sections || next.order != order, changed)
+            next.order = [.attention, .pinned, .working] + pinned + projects + [.recent, .snoozed, .settled]
+            let moved = next.sections != sections || next.order != order || next.projects != self.projects ||
+                next.drafts != drafts || next.draftIDs != draftIDs
+            return (next, moved, changed)
         }
     }
 }

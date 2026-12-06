@@ -70,6 +70,38 @@ final class NewConversationTests: XCTestCase {
     }
 
     @MainActor
+    func testSidebarTracksOnlyThisMachinesNewDraftsThroughPromotion() async {
+        let id = UUID().uuidString
+        let host = SavedEnvironment(id: id, name: "Desk", baseURL: URL(string: "https://example.invalid")!,
+                                    isCloud: true, permissions: ["orchestration:read", "orchestration:operate"])
+        let project = Project(id: "p", title: "Orbit")
+        let key = id + "/checkout/0/p"
+        let other = UUID().uuidString
+        defer { ComposerDrafts.remove(environmentID: id); ComposerDrafts.remove(environmentID: other) }
+        ComposerDrafts.save(.init(text: "First"), for: key)
+        ComposerDrafts.save(.init(text: "Other"), for: other + "/checkout/0/p")
+        let workspace = WorkspaceController(environment: host)
+        defer { workspace.stop() }
+        let sidebar = workspace.sidebar
+        XCTAssertEqual(sidebar.drafts.map(\.id), [key])
+        ComposerDrafts.save(.init(text: "Updated"), for: key)
+        ComposerDrafts.persist()
+        let shell = ShellSnapshot(projects: [project], isCached: true)
+        let result = await SidebarList.build(shell: shell, filter: .init(grouping: .project), matches: [], now: Date(),
+                                             drafts: sidebar.drafts)
+        XCTAssertEqual(result.rows, [.group(.project("p")), .draft(key)])
+        XCTAssertEqual(result.drafts[key]?.title, "Updated")
+        let page = ChatController(workspace: workspace, project: project, thread: nil)
+        sidebar.select(threadID: nil, draft: page)
+        XCTAssertEqual(Set(sidebar.drafts.map(\.id)), [key, id + "/new/p"])
+        let composer = ComposerViewController()
+        composer.configure(draftID: key, rpc: workspace.rpc)
+        composer.promoteDraft(to: id + "/thread/t")
+        sidebar.select(threadID: "t")
+        XCTAssertTrue(sidebar.drafts.isEmpty)
+    }
+
+    @MainActor
     func testFreshDraftUsesOrdinaryKeyFirstAndSkipsOpenSlotsWithoutInheritingACheckout() throws {
         let environment = UUID().uuidString
         defer { ComposerDrafts.remove(environmentID: environment) }

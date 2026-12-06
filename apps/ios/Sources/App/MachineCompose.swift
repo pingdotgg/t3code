@@ -6,18 +6,19 @@ final class MachineCompose: UITableViewController, UISearchResultsUpdating {
         let projects: [Project]
         let scratchRoot: String?
         let unavailable: String?
+        let drafts: [SidebarDraft]
 
         @MainActor static func current(_ workspace: WorkspaceController) -> Self {
             let unavailable: String?
             if !workspace.canWrite {
                 unavailable = String(localized: "Read only")
-            } else if !workspace.connected || !workspace.receivedShell || workspace.showingCache {
+            } else if !workspace.sidebar.canWrite {
                 unavailable = workspace.sidebar.statusMessage ?? String(localized: "Connecting…")
             } else {
                 unavailable = nil
             }
             return Self(machine: workspace.environment, projects: workspace.projects,
-                        scratchRoot: workspace.catalog?.scratchWorkspaceRoot, unavailable: unavailable)
+                        scratchRoot: workspace.sidebar.scratchWorkspaceRoot, unavailable: unavailable, drafts: workspace.sidebar.drafts)
         }
     }
 
@@ -40,15 +41,17 @@ final class MachineCompose: UITableViewController, UISearchResultsUpdating {
         @MainActor init(_ source: Source, among machines: [SavedEnvironment]) {
             machine = source.machine
             name = MachineInbox.name(machine, among: machines)
-            if let reason = source.unavailable {
-                rows = [Row(title: reason, detail: nil, icon: "info.circle", target: nil)]
-                return
-            }
             let active = source.projects.filter { $0.raw["archivedAt"] == .null }
-            let drafts = ProjectDraft.saved(environmentID: machine.id, projects: active, scratchRoot: source.scratchRoot)
-            rows = drafts.map {
-                Row(title: $0.title, detail: String(localized: "Draft") + " · " + $0.detail,
-                    icon: "square.and.pencil", target: .draft($0.project.id, key: $0.key))
+            let byID = Dictionary(uniqueKeysWithValues: active.map { ($0.id, $0) })
+            rows = source.drafts.compactMap { draft in
+                guard let project = byID[draft.projectID] else { return nil }
+                let name = project.isScratch(root: source.scratchRoot) ? String(localized: "No project") : project.title
+                return Row(title: draft.title, detail: draft.label(project: name).detail, icon: "square.and.pencil",
+                           target: .draft(project.id, key: draft.key))
+            }
+            if let reason = source.unavailable {
+                rows.insert(Row(title: reason, detail: nil, icon: "info.circle", target: nil), at: 0)
+                return
             }
             if source.scratchRoot != nil {
                 rows.append(Row(title: String(localized: "No project"), detail: nil, icon: "text.bubble", target: .scratch))
@@ -164,13 +167,14 @@ final class MachineCompose: UITableViewController, UISearchResultsUpdating {
         let id = section.machine.id
         navigationController?.presentingViewController?.dismiss(animated: true) { [activate] in
             activate(id) { workspace in
-                guard workspace.environment.id == id, Source.current(workspace).unavailable == nil else {
-                    workspace.reportFailure(WorkspaceError.unavailable)
-                    return
-                }
+                guard workspace.environment.id == id else { return }
                 switch target {
-                case .add: workspace.newProject()
-                case .scratch: workspace.newScratchThread()
+                case .add:
+                    guard workspace.sidebar.canWrite else { return }
+                    workspace.newProject()
+                case .scratch:
+                    guard workspace.sidebar.canWrite else { return }
+                    workspace.newScratchThread()
                 case .project(let id):
                     guard let project = workspace.project(id), project.raw["archivedAt"] == .null,
                           !project.isScratch(root: workspace.catalog?.scratchWorkspaceRoot) else {

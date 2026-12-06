@@ -25,6 +25,7 @@ private extension SidebarList.State {
         case .pinned: ("pin.fill", .secondaryLabel, String(localized: "Pinned"))
         case .settled: ("checkmark", .secondaryLabel, String(localized: "Settled"))
         case .archived: ("archivebox", .secondaryLabel, String(localized: "Archived"))
+        case .draft: ("square.and.pencil", .secondaryLabel, nil)
         case .idle: (nil, .secondaryLabel, nil)
         }
     }

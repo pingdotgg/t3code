@@ -1,6 +1,7 @@
 import Foundation
 
 final class ShellProjection {
+    var synchronizedSocketID: Int?
     private(set) var sequence: Int
     private(set) var projects: [Project]
     private(set) var threads: [String: ThreadSummary] = [:]
@@ -9,7 +10,8 @@ final class ShellProjection {
     private var changedAt: [String: Int] = [:]
 
     var snapshot: ShellSnapshot {
-        ShellSnapshot(projects: projects, threads: Array(threads.values), hasOlderSettled: olderBefore != nil)
+        ShellSnapshot(synchronizedSocketID: synchronizedSocketID, projects: projects,
+                      threads: Array(threads.values), hasOlderSettled: olderBefore != nil)
     }
 
     init(snapshot: JSON) throws {

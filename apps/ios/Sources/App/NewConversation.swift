@@ -61,6 +61,24 @@ private extension ComposerDraft {
     var untouched: Bool { self == Self(workspace: initialWorkspace, initialWorkspace: initialWorkspace) }
 }
 
+struct SidebarDraft: Equatable, Sendable {
+    let id: String
+    let projectID: String
+    let key: String?
+    var title = String(localized: "Draft")
+    var checkout: String?
+
+    func detail(project: String?) -> String {
+        [project, checkout].compactMap { $0 }.joined(separator: " · ")
+    }
+
+    func label(project: String?, wrapTitle: Bool = true) -> SidebarList.Label {
+        let draft = String(localized: "Draft")
+        let detail = [title == draft ? "" : draft, detail(project: project)].filter { !$0.isEmpty }.joined(separator: " · ")
+        return .init(title: title, detail: detail, date: nil, state: .draft, unread: false, wrapTitle: wrapTitle)
+    }
+}
+
 @MainActor struct ProjectDraft {
     let id: String
     let project: Project
@@ -88,30 +106,36 @@ private extension ComposerDraft {
         }
     }
 
-    static func saved(environmentID: String, projects: [Project], scratchRoot: String? = nil) -> [Self] {
+    static func read(_ id: String, environmentID: String, value: ComposerDraft? = nil) -> (preview: SidebarDraft, draft: ComposerDraft)? {
         let prefix = environmentID + "/"
+        guard id.hasPrefix(prefix) else { return nil }
+        let path = id.dropFirst(prefix.count)
+        let projectID: Substring
+        let key: String?
+        if path.hasPrefix("new/") {
+            projectID = path.dropFirst("new/".count)
+            key = nil
+        } else if path.hasPrefix("checkout/") {
+            let parts = path.split(separator: "/", maxSplits: 2, omittingEmptySubsequences: false)
+            guard parts.count == 3, let slot = Int(parts[1]), slot >= 0 else { return nil }
+            projectID = parts[2]
+            key = String(path)
+        } else { return nil }
+        guard let draft = value ?? ComposerDrafts.readIfValid(id), !draft.untouched else { return nil }
+        let text = draft.text.prefix(120).trimmingCharacters(in: .whitespacesAndNewlines)
+        let title = text.isEmpty ? draft.attachments.first?.name ?? String(localized: "Draft") : text
+        return (SidebarDraft(id: id, projectID: String(projectID), key: key, title: title,
+                             checkout: draft.workspace.map(NewWorkspacePicker.title(for:))), draft)
+    }
+
+    static func saved(environmentID: String, projects: [Project], scratchRoot: String? = nil) -> [Self] {
         let byID = Dictionary(uniqueKeysWithValues: projects.map { ($0.id, $0) })
-        return ComposerDrafts.keys(startingWith: prefix).compactMap { id -> Self? in
-            let path = id.dropFirst(prefix.count)
-            let projectID: Substring
-            let key: String?
-            if path.hasPrefix("new/") {
-                projectID = path.dropFirst("new/".count)
-                key = nil
-            } else if path.hasPrefix("checkout/") {
-                let parts = path.split(separator: "/", maxSplits: 2, omittingEmptySubsequences: false)
-                guard parts.count == 3, let slot = Int(parts[1]), slot >= 0 else { return nil }
-                projectID = parts[2]
-                key = String(path)
-            } else { return nil }
-            guard let project = byID[String(projectID)], let draft = ComposerDrafts.readIfValid(id),
-                  !draft.untouched else { return nil }
-            let text = draft.text.prefix(120).trimmingCharacters(in: .whitespacesAndNewlines)
-            let title = text.isEmpty ? draft.attachments.first?.name ?? String(localized: "Draft") : text
-            let checkout = draft.workspace.map(NewWorkspacePicker.title(for:))
+        return ComposerDrafts.keys(startingWith: environmentID + "/").compactMap { id -> Self? in
+            guard let (preview, draft) = read(id, environmentID: environmentID),
+                  let project = byID[preview.projectID] else { return nil }
             let name = project.isScratch(root: scratchRoot) ? String(localized: "No project") : project.title
-            return Self(id: id, project: project, key: key, title: title,
-                        detail: [name, checkout].compactMap { $0 }.joined(separator: " · "), draft: draft)
+            return Self(id: id, project: project, key: preview.key, title: preview.title,
+                        detail: preview.detail(project: name), draft: draft)
         }.sorted { $0.id < $1.id }
     }
 
@@ -141,7 +165,7 @@ private extension ComposerDraft {
 
 extension WorkspaceController {
     func newScratchThread() {
-        guard canWrite, connected, !showingCache, catalog?.scratchWorkspaceRoot != nil else {
+        guard sidebar.canWrite, catalog?.scratchWorkspaceRoot != nil else {
             reportFailure(ScratchUnavailable())
             return
         }
@@ -155,8 +179,8 @@ extension WorkspaceController {
                 guard !Task.isCancelled, let self else { return }
                 opening = nil
                 guard viewIfLoaded?.window != nil, presentedViewController == nil else { return }
-                guard connected, !showingCache else { throw ScratchUnavailable() }
-                startFreshDraft(project)
+                guard canOperate else { throw ScratchUnavailable() }
+                openFreshDraft(project, checkout: nil)
             } catch {
                 guard !Task.isCancelled else { return }
                 self?.opening = nil
@@ -166,7 +190,7 @@ extension WorkspaceController {
     }
 
     func canStartOnSameCheckout(_ thread: ThreadSummary) -> Bool {
-        guard canWrite, !showingCache, let project = project(thread.projectId) else { return false }
+        guard sidebar.canWrite, let project = project(thread.projectId) else { return false }
         return project.raw["archivedAt"] == .null && !project.isScratch(root: catalog?.scratchWorkspaceRoot)
     }
 
@@ -181,8 +205,11 @@ extension WorkspaceController {
     }
 
     func startFreshDraft(_ selected: Project, checkout: JSON? = nil) {
-        let project = project(selected.id) ?? selected
-        guard canWrite, !showingCache, project.raw["archivedAt"] == .null else { return }
+        guard canOperate, let project = project(selected.id), project.raw["archivedAt"] == .null else { return }
+        openFreshDraft(project, checkout: checkout)
+    }
+
+    private func openFreshDraft(_ project: Project, checkout: JSON?) {
         cancelOpening()
         let next = ChatController(workspace: self, project: project, thread: nil)
         next.newDraftKey = ProjectDraft.start(environmentID: environment.id, projectID: project.id,
@@ -192,11 +219,12 @@ extension WorkspaceController {
 
     func resumeDraft(_ selected: Project, key: String?) {
         let id = environment.id + "/" + (key ?? "new/" + selected.id)
-        guard canWrite, !showingCache, let project = project(selected.id), project.raw["archivedAt"] == .null,
-              ComposerDrafts.readIfValid(id)?.untouched == false else { return }
+        let existing = openChats.first { $0.draftID == id && $0.threadID == nil }
+        guard canWrite, environment.permissions.contains("orchestration:read"),
+              let project = project(selected.id), project.raw["archivedAt"] == .null,
+              existing != nil || ProjectDraft.read(id, environmentID: environment.id)?.preview.projectID == project.id else { return }
         cancelOpening()
-        let page = openChats.first { $0.draftID == id }
-            ?? ChatController(workspace: self, project: project, thread: nil)
+        let page = existing ?? ChatController(workspace: self, project: project, thread: nil)
         page.newDraftKey = key
         showChat(page, linked: false)
     }

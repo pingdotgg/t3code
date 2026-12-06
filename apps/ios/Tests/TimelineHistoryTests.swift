@@ -78,6 +78,53 @@ final class TimelineHistoryTests: TimelineTestCase {
         XCTAssertNil(session.historyTarget)
     }
 
+    func testReopeningChatRestoresTheSameFindOccurrenceWithoutMovingTheReader() async throws {
+        let environment = SavedEnvironment(id: UUID().uuidString, name: "Test",
+            baseURL: URL(string: "https://example.invalid")!, isCloud: false, permissions: [])
+        let workspace = WorkspaceController(environment: environment)
+        defer {
+            workspace.stop()
+            ReadingPositions.remove(environmentID: environment.id)
+        }
+        func openChat() -> ChatController {
+            let chat = ChatController(workspace: workspace, project: Project(id: "p", title: "Test"),
+                                      thread: ThreadSummary(id: "t", projectId: "p", title: "Retry limits"))
+            chat.view.frame = CGRect(x: 0, y: 0, width: 390, height: 640)
+            chat.view.layoutIfNeeded()
+            return chat
+        }
+        let older = TimelineItem(id: "limits", kind: .assistant, text: "20, **20**, 20")
+        let recent = (100..<150).map(message)
+        let first = openChat()
+        first.timeline.display([older] + recent)
+        let find = first.timeline.findInThread("20", messageID: older.id)
+        await find.searching?.value
+        find.forward()
+        XCTAssertEqual(find.highlightedResultIndex, 1)
+        first.timeline.scrollToBottom(animated: false)
+        workspace.saveReadingPosition(of: first)
+
+        let reopened = openChat()
+        let timeline = reopened.timeline
+        let restored = try XCTUnwrap(timeline.view.subviews.compactMap { $0 as? TimelineFindSession }.first)
+        XCTAssertEqual(restored.field.text, "20")
+        var requests: [TimelineRequest] = []
+        timeline.onLoadEarlier = { requests.append($0) }
+        timeline.display(recent, hasEarlier: true)
+        await restored.searching?.value
+        XCTAssertEqual(requests, [.entry(older.id)])
+        timeline.display([message(20), older] + recent)
+        await restored.searching?.value
+        while let task = timeline.rendering { await task.value }
+        XCTAssertEqual(restored.highlightedResultIndex, 2)
+        let list = timeline.scrollView
+        XCTAssertEqual(list.contentOffset.y + list.bounds.height, list.contentSize.height + list.contentInset.bottom, accuracy: 1)
+
+        restored.close()
+        workspace.saveReadingPosition(of: reopened)
+        XCTAssertFalse(openChat().timeline.view.subviews.contains { $0 is TimelineFindSession })
+    }
+
     func testDeferredStepControlAndBookmarkUseTheWorkCursor() async throws {
         let first = TimelineItem(id: "tool", kind: .tool, text: "Read", raw: [
             "ordinal": 2, "deferredWork": ["cursor": "tools", "itemCount": 300, "lastOrdinal": 301]

@@ -93,9 +93,21 @@ final class TimelineFindSession: FindBar {
     var findEntry: ((String) async throws -> String?)?
     var loadEarlier: (() -> Void)?
     var showMore: ((Bool) -> Void)?
+
+    struct Target {
+        let entryID: String
+        var range: NSRange?
+        var ordinal: Int?
+        var run: String?
+    }
+    struct State {
+        let input: Input
+        let target: Target?
+        let followsMatch: Bool
+    }
     private struct Destination {
         let query: String
-        var entryID: String?
+        var target: Target?
         var checkedServer = false
         var pages = 2
         var lastPage: TimelinePages?
@@ -109,7 +121,12 @@ final class TimelineFindSession: FindBar {
     private var canLoad: Bool { hasEarlier && !loadingEarlier && !isCached }
     private var revealedItem: String?
     var isSeeking: Bool { destination != nil }
-    var historyTarget: String? { revealedItem == nil ? destination?.entryID : nil }
+    var pendingTarget: Target? { destination?.target }
+    var historyTarget: String? { revealedItem == nil ? destination?.target?.entryID : nil }
+    var historyRequest: TimelineRequest? {
+        let target = destination?.target
+        return pages.request(for: historyTarget, ordinal: target?.ordinal, run: target?.run) ?? pages.next
+    }
     private let index = TimelineSearchIndex()
     private var items: [TimelineItem] = []
     private var metrics = TimelineMetrics(width: 0, category: .large)
@@ -117,9 +134,17 @@ final class TimelineFindSession: FindBar {
     private var matches: [TimelineMatch] = []
     private var current = NSNotFound
     private(set) var searching: Task<Void, Never>?
+    var followsMatch = true
 
     var resultCount: Int { matches.count }
     var highlightedResultIndex: Int { current }
+    private var currentMatch: TimelineMatch? { matches.indices.contains(current) ? matches[current] : nil }
+
+    func restore(_ state: State) {
+        if let target = state.target { destination = Destination(query: state.input.text, target: target) }
+        show(restoring: state.input)
+        followsMatch = state.followsMatch
+    }
 
     func update(items: [TimelineItem], metrics: TimelineMetrics, pages: TimelinePages, loadingEarlier: Bool, isCached: Bool) {
         self.items = items
@@ -134,7 +159,7 @@ final class TimelineFindSession: FindBar {
         stopSeeking()
         current = NSNotFound
         onHighlight?(nil, nil)
-        destination = Destination(query: query, entryID: messageID)
+        destination = Destination(query: query, target: messageID.map { Target(entryID: $0) })
         setQuery(query)
     }
 
@@ -157,7 +182,8 @@ final class TimelineFindSession: FindBar {
             loadEarlier?()
             return
         }
-        if destination == nil { destination = Destination(query: query.text, entryID: nil) }
+        followsMatch = true
+        if destination == nil { destination = Destination(query: query.text) }
         destination?.pages = 1
         destination?.lastPage = nil
         showMore?(false)
@@ -167,19 +193,19 @@ final class TimelineFindSession: FindBar {
     // A stale server match must not download an entire conversation. Stop
     // after two pages or a failed page and let the reader continue explicitly.
     private func requestHistory() {
-        guard canLoad, lookup == nil, let target = destination else { return }
-        if target.entryID == nil, !target.checkedServer, let findEntry {
+        guard canLoad, lookup == nil, let pending = destination else { return }
+        if pending.target == nil, !pending.checkedServer, let findEntry {
             destination?.checkedServer = true
             lookup = Task { [weak self] in
-                let id = try? await findEntry(target.query)
+                let id = try? await findEntry(pending.query)
                 guard let self, !Task.isCancelled else { return }
                 lookup = nil
-                destination?.entryID = id
+                destination?.target = id.map { Target(entryID: $0) }
                 search()
             }
             return
         }
-        guard target.pages > 0, target.lastPage != pages else { showMore?(true); return }
+        guard pending.pages > 0, pending.lastPage != pages else { showMore?(true); return }
         destination?.pages -= 1
         destination?.lastPage = pages
         showMore?(false)
@@ -187,8 +213,9 @@ final class TimelineFindSession: FindBar {
     }
 
     override func queryChanged() {
+        followsMatch = true
         guard let query = searchQuery(options: .diacriticInsensitive) else { invalidateFoundResults(); return }
-        if destination?.query != query.text {
+        if destination?.query != query.text || (self.query != nil && destination?.target?.range != nil) {
             stopSeeking()
             showMore?(false)
         }
@@ -199,19 +226,21 @@ final class TimelineFindSession: FindBar {
     private func search() {
         guard let query else { return }
         searching?.cancel()
-        searching = Task { [weak self, items, metrics, index, targetID = destination?.entryID] in
+        searching = Task { [weak self, items, metrics, index, targetID = destination?.target?.entryID] in
             let result = await index.matches(query, items: items, metrics: metrics, entryID: targetID)
             guard let self, !Task.isCancelled else { return }
             searching = nil
-            let previous = matches.indices.contains(current) ? matches[current] : nil
+            let previous = currentMatch
             matches = result.matches
-            if let target = result.target {
-                current = matches.firstIndex { $0.id == target } ?? NSNotFound
-                let selected = matches.indices.contains(current) ? matches[current] : nil
+            if let target = result.target, destination != nil {
+                let range = destination?.target?.range
+                current = range.flatMap { self.matches.firstIndex(of: TimelineMatch(id: target, range: $0)) }
+                    ?? matches.firstIndex { $0.id == target } ?? NSNotFound
+                let selected = currentMatch
                 // Server snippets can match separate words. Reveal the source
                 // message even when Find cannot highlight a literal phrase.
                 if selected != previous || revealedItem != target { onHighlight?(selected, target) }
-                if selected != nil && !isCached { stopSeeking() }
+                if (selected != nil || range != nil) && !isCached { stopSeeking() }
                 else { revealedItem = target }
                 showMore?(canLoad)
             } else if destination != nil, targetID != nil || matches.isEmpty, isCached || hasEarlier || items.isEmpty {
@@ -222,7 +251,7 @@ final class TimelineFindSession: FindBar {
             } else {
                 stopSeeking()
                 current = previous.flatMap { self.matches.firstIndex(of: $0) } ?? (matches.isEmpty ? NSNotFound : matches.count - 1)
-                let selected = matches.indices.contains(current) ? matches[current] : nil
+                let selected = currentMatch
                 if previous != selected { onHighlight?(selected, nil) }
                 showMore?(canLoad)
             }
@@ -232,6 +261,7 @@ final class TimelineFindSession: FindBar {
 
     override func highlightNextResult(in direction: UITextStorageDirection) {
         guard !matches.isEmpty else { return }
+        followsMatch = true
         stopSeeking()
         showMore?(canLoad)
         if current == NSNotFound { current = direction == .forward ? matches.count - 1 : 0 }

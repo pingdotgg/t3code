@@ -94,6 +94,7 @@ struct ComposerDraft: Codable, Equatable {
 }
 
 @MainActor enum ComposerDrafts {
+    static let didPersist = Notification.Name("ComposerDrafts.didPersist")
     private static let prefix = "composer.draft."
     private static var changes: [String: ComposerDraft] = [:]
     private static var flush: Task<Void, Never>?
@@ -130,16 +131,20 @@ struct ComposerDraft: Codable, Equatable {
             let value = draft == ComposerDraft() ? nil : try? JSONEncoder().encode(draft)
             UserDefaults.standard.set(value, forKey: prefix + key)
         }
+        guard !changes.isEmpty else { return }
+        let saved = changes
         changes.removeAll()
+        NotificationCenter.default.post(name: didPersist, object: saved)
     }
 
     static func remove(environmentID: String) {
         persist()
         let defaults = UserDefaults.standard
         for key in defaults.dictionaryRepresentation().keys where key.hasPrefix(prefix + environmentID + "/") {
-            let draft = read(String(key.dropFirst(prefix.count)))
-            draft.attachments.forEach { $0.remove() }
-            defaults.removeObject(forKey: key)
+            let id = String(key.dropFirst(prefix.count))
+            read(id).attachments.forEach { $0.remove() }
+            changes[id] = .init()
         }
+        persist()
     }
 }

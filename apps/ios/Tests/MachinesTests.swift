@@ -60,9 +60,19 @@ final class MachinesTests: XCTestCase {
         }
         let display = await MachineInbox.Display().replacing(with: inboxes).next
         for host in machines {
-            let group = MachineInbox.Section.project(machine: host.id, id: project.id, title: project.title)
+            let group = MachineInbox.Section.project(machine: host.id, id: project.id)
             XCTAssertEqual(display.sections[group], [.init(machine: host.id, thread: thread.id)])
         }
+        let renamed = Project(id: project.id, title: "Renamed")
+        let busy = ThreadSummary(id: thread.id, projectId: project.id, title: "Build", isRunning: true)
+        let updated = await MachineInbox.build(machine: machines[0], shell: .init(projects: [renamed], threads: [busy]),
+            tags: SidebarTags(environmentID: "a", hidden: []), query: "", matches: [])
+        let next = await display.replacing(with: [updated, inboxes[1]]).next
+        let original = MachineInbox.Section.project(machine: "a", id: project.id)
+        XCTAssertEqual(next.sections[original], [])
+        XCTAssertEqual(next.projects[original]?.title, renamed.title)
+        XCTAssertEqual(next.sections[.working], [.init(machine: "a", thread: thread.id)])
+        XCTAssertEqual(next.order.filter { next.projects[$0] != nil }, display.order.filter { display.projects[$0] != nil })
     }
 
     func testMovingConnectHostsKeepDistinctNamesAndDirectHostsKeepTheirAddress() {
@@ -98,7 +108,7 @@ final class MachinesTests: XCTestCase {
     }
 
     func testSavedPreviewsRequireReadAccessKnownTagsAndSavedMessages() async {
-        let shell = ShellSnapshot(threads: [
+        let shell = ShellSnapshot(projects: [Project(id: "p", title: "App"), Project(id: "empty", title: "Empty")], threads: [
             ThreadSummary(id: "allowed", projectId: "p", title: "Saved", raw: ["tags": []]),
             ThreadSummary(id: "hidden", projectId: "p", title: "Hidden", raw: ["tags": ["quiet"]]),
             ThreadSummary(id: "unknown", projectId: "p", title: "Old cache"),
@@ -107,7 +117,10 @@ final class MachinesTests: XCTestCase {
         let tags = SidebarTags(environmentID: "a", hidden: ["quiet"])
         let result = await MachineInbox.build(machine: machine("a"), shell: shell, tags: tags, query: "", matches: [])
         XCTAssertEqual(result.entries.map(\.id.thread), ["allowed"])
-        XCTAssertEqual(result.entries.first?.section, .saved)
+        XCTAssertEqual(result.entries.first?.section, .project(machine: "a", id: "p"))
+        let display = await MachineInbox.Display().replacing(with: [result]).next
+        XCTAssertEqual(display.sections[.project(machine: "a", id: "empty")], [])
+        XCTAssertTrue(display.projects[.project(machine: "a", id: "p")]?.offline == true)
         let denied = await MachineInbox.build(machine: machine("a", readable: false), shell: shell, tags: tags, query: "", matches: [])
         XCTAssertTrue(denied.entries.isEmpty)
         let unknown = await MachineInbox.build(machine: machine("a"), shell: shell, tags: SidebarTags(environmentID: "a"),

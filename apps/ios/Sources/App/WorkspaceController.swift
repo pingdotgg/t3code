@@ -14,6 +14,8 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
     let data: WorkspaceData
     let commands: ChatCommands
     var canWrite: Bool { environment.permissions.contains("orchestration:operate") }
+    var shellReady: Bool { connected && snapshot.synchronizedSocketID == socketID && shellError == nil && !stopped }
+    var canOperate: Bool { canWrite && shellReady }
     var onSettings: (() -> Void)?
     var onReconnect: (() -> Void)?
     var onSwitch: ((SavedEnvironment, WorkspaceRoute?) -> Void)?
@@ -57,6 +59,8 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
     private var columns: ChatColumns?
     private var inspector: WorkspaceColumn? { columns?.inspector }
     var hasInspector: Bool { inspector != nil }
+    var hiddenTool: WorkspaceAction? { columns?.hiddenTool }
+    func resumeTool() { columns?.showTool() }
     var canShowInspector: Bool {
         if #available(iOS 26, *) { return !isCollapsed && geometry?.supportsInspectorColumn == true }
         return false
@@ -76,7 +80,6 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
     private func displayColumns() {
         guard let columns else { return }
         columns.display(trailingWidth: canShowInspector ? geometry?.inspector : nil)
-        chat?.viewIfLoaded?.setNeedsLayout()
     }
 
     func revealConversation() {
@@ -115,7 +118,8 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
     private var transportError: String?
     private var shellError: String?
     private var catalogError: String?
-    private(set) var connected = false
+    private var socketID: Int?
+    var connected: Bool { socketID != nil }
 
     init(environment: SavedEnvironment) {
         self.environment = environment
@@ -132,7 +136,7 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
         sidebar.environmentID = environment.id
         sidebar.workspace = data
         sidebar.environmentName = environment.name
-        sidebar.canWrite = canWrite
+        sidebar.attach(self)
         sidebar.navigationItem.backButtonDisplayMode = .minimal
         sidebar.destinations = { [weak self] in self?.destinations() }
         wireSidebar()
@@ -199,11 +203,6 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
         guard next != geometry, view.bounds.width > 0 else { return }
         geometry = next
         updateSidebar()
-        let maximum = next.pinsSidebar ? next.sidebar : max(380, next.sidebar)
-        if maximum > maximumPrimaryColumnWidth { maximumPrimaryColumnWidth = maximum }
-        minimumPrimaryColumnWidth = next.pinsSidebar ? next.sidebar : 280
-        maximumPrimaryColumnWidth = maximum
-        preferredPrimaryColumnWidth = next.sidebar
         displayColumns()
     }
 
@@ -388,7 +387,7 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
     // A collapsed split can reparent the chat while the detail stack is offscreen.
     func showing(_ controller: ChatController) {
         guard chat === controller, selectedChat !== controller else { return }
-        if let current = project(controller.project.id) { controller.updateProject(current) }
+        controller.updateProject()
         controller.setConnectionMessage(connectionMessage)
         selectedChat = controller
         closeInspector()
@@ -402,7 +401,7 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
 
     private func recordSelection(_ id: String?) {
         guard !stopped else { return }
-        sidebar.select(threadID: id)
+        sidebar.select(threadID: id, draft: id == nil ? chat : nil)
         sessions?.changed(self)
         if let id, let thread = chat?.thread, thread.id == id {
             HomeShortcuts.update(environment: environment, thread: thread)
@@ -411,7 +410,8 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
     }
 
     func restoreReadingPosition(of chat: ChatController) {
-        if let id = chat.threadID, let bookmark = bookmarks[id] { chat.timeline.restore(bookmark) }
+        guard let id = chat.threadID else { return }
+        chat.timeline.restore(bookmarks[id], find: bookmarks[find: id])
     }
 
     func saveReadingPosition() {
@@ -419,8 +419,9 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
     }
 
     func saveReadingPosition(of chat: ChatController) {
-        guard !stopped, let id = chat.threadID, chat.detail != nil else { return }
-        bookmarks[id] = chat.timeline.bookmark
+        guard !stopped, let id = chat.threadID, chat.isViewLoaded else { return }
+        bookmarks[find: id] = chat.timeline.findState
+        if chat.detail != nil { bookmarks[id] = chat.timeline.bookmark }
     }
 
     func returnedToList(from controller: ChatController) {
@@ -437,7 +438,8 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
 
     func revealChat() {
         show(.secondary)
-        if !isCollapsed, geometry?.overlay == true || displayMode == .oneOverSecondary ||
+        // The outgoing tool's overlay can still be visible while UIKit restores the tiled list.
+        if !isCollapsed, geometry?.overlay == true || (displayMode == .oneOverSecondary && preferredSplitBehavior != .tile) ||
             (hasInspector && geometry?.roomForThree == false) { hide(.primary) }
     }
 
@@ -466,7 +468,11 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
     }
 
     private func presentInspector(_ nav: WorkspaceColumn) {
-        guard inspector !== nav else { return }
+        if inspector === nav {
+            columns?.showTool()
+            revealChat()
+            return
+        }
         closeInspector()
         let pages = secondaryNavigation.viewControllers
         let columns = ChatColumns(inspector: nav)
@@ -491,6 +497,16 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
         // override the user's choice. Keep it across transitions between them.
         let mode = sidebarOverride(in: geometry)
         let pin = mode == .oneBesideSecondary
+        // When the list covers chat, align its trailing edge with the open tool.
+        let overChat = hasInspector && hasHinge && geometry.supportsInspectorColumn && !geometry.roomForThree && !geometry.overlay
+        let available = view.bounds.width - view.safeAreaInsets.left - view.safeAreaInsets.right
+        let width = overChat ? available - geometry.inspector : geometry.sidebar
+        let fixed = geometry.pinsSidebar || overChat
+        let maximum = fixed ? width : max(380, width)
+        if maximum > maximumPrimaryColumnWidth { maximumPrimaryColumnWidth = maximum }
+        minimumPrimaryColumnWidth = fixed ? width : 280
+        maximumPrimaryColumnWidth = maximum
+        preferredPrimaryColumnWidth = width
         displayModeButtonVisibility = pin ? .never : .automatic
         presentsWithGesture = !pin
         if let mode {
@@ -535,10 +551,14 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
                     guard !Task.isCancelled, let self else { return }
                     needsAccount = false
                     switch status {
-                    case .connected: connected = true; transportError = nil
-                    case .connecting: connected = false; transportError = String(localized: "Connecting…")
+                    case .connected:
+                        let current = await rpc.connectedSocketID
+                        guard !Task.isCancelled else { return }
+                        socketID = current
+                        transportError = nil
+                    case .connecting: socketID = nil; transportError = String(localized: "Connecting…")
                     case .disconnected(let message, let signIn):
-                        connected = false
+                        socketID = nil
                         needsAccount = signIn
                         transportError = message
                     case .closed: return
@@ -551,7 +571,8 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
                 do {
                     for try await value in await data.shell() {
                         guard !Task.isCancelled, let self else { return }
-                        let cacheChanged = snapshot.isCached != value.isCached
+                        let statusChanged = snapshot.isCached != value.isCached || snapshot.synchronizedSocketID != value.synchronizedSocketID
+                        let projectsChanged = snapshot.projects != value.projects
                         receivedShell = true
                         snapshot = value
                         if let pendingPin, value.threads.contains(where: {
@@ -559,13 +580,10 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
                         }) { self.pendingPin = nil }
                         linkReview?.update(projects: projects, threads: value.threads, catalog: catalog)
                         sidebar.display(value)
-                        sessions?.changed(self)
-                        let writable = canWrite && !value.isCached
-                        if sidebar.canWrite != writable { sidebar.canWrite = writable }
-                        if pendingCompose && !value.isCached { follow(.compose) }
+                        if statusChanged { updateStatus() }
+                        else { sessions?.changed(self) }
                         if let target = pendingThread { openThread(target) }
-                        if let chat, let project = project(chat.project.id) { chat.updateProject(project) }
-                        if cacheChanged { updateStatus() }
+                        if projectsChanged { chat?.updateProject() }
                         restoreIfNeeded()
                         openPendingProject()
                         sharedItems?.workspaceChanged()
@@ -630,20 +648,29 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
 
     override func didReceiveMemoryWarning() {
         super.didReceiveMemoryWarning()
-        for page in openChats where page.threadTools?.viewIfLoaded?.window == nil { page.threadTools = nil }
+        for page in openChats where page.threadTools !== inspector && page.threadTools?.viewIfLoaded?.window == nil {
+            page.threadTools = nil
+        }
         Task { [data] in await data.releaseRecentThreads() }
     }
 
     private func updateStatus() {
+        let wasWritable = sidebar.canWrite
+        sidebar.setOnline(shellReady)
         updateWorkspaceButtons()
         for page in openChats { page.threadTools?.updateButtons() }
         sidebar.statusMessage = transportError ?? shellError ?? catalogError ?? cachedMessage
         sessions?.changed(self, status: true)
         chat?.setConnectionMessage(connectionMessage)
+        if !wasWritable && canOperate { chat?.markVisited() }
+        if pendingCompose && shellReady { follow(.compose) }
     }
 
-    private var cachedMessage: String? { snapshot.isCached ? String(localized: "Showing saved threads") : nil }
-    var connectionMessage: String? { transportError ?? catalogError ?? cachedMessage }
+    private var cachedMessage: String? {
+        if snapshot.isCached { return String(localized: "Showing saved threads") }
+        return connected && !shellReady ? String(localized: "Loading threads…") : nil
+    }
+    var connectionMessage: String? { transportError ?? shellError ?? catalogError ?? cachedMessage }
     var showingCache: Bool { snapshot.isCached }
 
     func retry() {
@@ -658,6 +685,7 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
     func stop() {
         guard !stopped else { return }
         stopped = true
+        sidebar.stop()
         if let child = presentedViewController as? WorkspaceController, child.sessions == nil { child.stop() }
         cancelOpening()
         tasks.forEach { $0.cancel() }

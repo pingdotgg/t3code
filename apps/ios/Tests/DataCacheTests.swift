@@ -131,7 +131,7 @@ final class DataCacheTests: XCTestCase {
     func testColdSidebarKeepsOrderingAndSnoozeInputsWithoutSavingRequestDetails() async throws {
         let (cache, root) = makeCache()
         let owner = WorkspaceCache.Owner("env")
-        let project = Project(id: "p", title: "App", raw: ["pinnedAt": 11])
+        let project = Project(id: "p", title: "App", raw: ["pinnedAt": 11, "archivedAt": 12, "isScratch": true])
         let wire: JSON = [
             "id": "t", "projectId": "p", "title": "Chat", "createdAt": "2026-01-01T00:00:00.123Z",
             "updatedAt": 15, "unsettledAt": 16, "pinnedAt": 17, "pinOrderKey": "a0", "activeOrderKey": "a0V",
@@ -145,6 +145,8 @@ final class DataCacheTests: XCTestCase {
         let cold = WorkspaceCache(root: root)
         let shell = await cold.shell(owner)
         XCTAssertEqual(shell?.projects.first?.raw["pinnedAt"], 11)
+        XCTAssertEqual(shell?.projects.first?.raw["archivedAt"], 12)
+        XCTAssertEqual(shell?.projects.first?.isScratch(root: nil), true)
         let restored = try XCTUnwrap(shell?.threads.first)
         for key in ["createdAt", "unsettledAt", "pinnedAt", "pinOrderKey", "activeOrderKey", "latestUserMessageAt",
                     "latestRunRequestedAt", "latestRunStartedAt", "latestRunCompletedAt", "settledOverride", "snoozedAt",

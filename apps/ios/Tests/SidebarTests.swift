@@ -159,6 +159,27 @@ final class SidebarTests: XCTestCase {
         XCTAssertEqual(merged.labels["busy"]?.state, .working)
     }
 
+    func testProjectHeadingsSurviveWorkingAndEmptyProjectsButFollowFilters() async {
+        let projects = [Project(id: "a", title: "App"), Project(id: "b", title: "Empty", raw: ["pinnedAt": 1]),
+                        Project(id: "c", title: "Old", raw: ["archivedAt": 1]),
+                        Project(id: "s", title: "Scratch", raw: ["isScratch": true])]
+        let shell = ShellSnapshot(projects: projects, threads: [
+            ThreadSummary(id: "busy", projectId: "a", title: "Busy", isRunning: true),
+            ThreadSummary(id: "private", projectId: "b", title: "Hidden", raw: ["tags": ["quiet"]])
+        ])
+        let tags = SidebarTags(environmentID: "host", hidden: ["quiet"])
+        var filter = SidebarFilter(grouping: .project)
+        let list = await SidebarList.build(shell: shell, filter: filter, matches: [], now: now, tags: tags)
+        XCTAssertEqual(list.rows, [.group(.working), .thread("busy"), .group(.project("b")), .group(.project("a"))])
+        filter.scope = .working
+        let working = await SidebarList.build(shell: shell, filter: filter, matches: [], now: now, tags: tags)
+        XCTAssertEqual(working.rows, [.group(.working), .thread("busy")])
+        filter.scope = .all
+        filter.projectID = "b"
+        let selected = await SidebarList.build(shell: shell, filter: filter, matches: [], now: now, tags: tags)
+        XCTAssertEqual(selected.rows, [.group(.project("b"))])
+    }
+
     func testKeyboardOrderUsesVisibleFilteredRowsAndIgnoresHeadersAndPaging() async {
         let projects = [Project(id: "a", title: "Alpha"), Project(id: "z", title: "Zulu", raw: ["pinnedAt": 1000])]
         let shell = ShellSnapshot(projects: projects, threads: [

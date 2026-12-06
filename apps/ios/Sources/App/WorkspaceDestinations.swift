@@ -31,9 +31,9 @@ extension WorkspaceController {
         let hasThread = chat?.threadID != nil
         return WorkspaceAction.allCases.filter { action in
             switch action {
-            case .newThread: return inbox != nil || (live && canWrite)
-            case .newProject: return live && canWrite
-            case .triage: return live && canWrite && catalog?.supportsTriage == true
+            case .newThread: return inbox != nil || canOperate
+            case .newProject: return canOperate
+            case .triage: return canOperate && catalog?.supportsTriage == true
             case .find, .messages, .copyLink: return hasThread
             case .files: return liveChat && scopes.contains("filesystem:read")
             case .changes: return liveChat && scopes.contains("orchestration:read")
@@ -115,7 +115,7 @@ extension WorkspaceController {
             let open: (WorkspaceController) -> Void = { machine in
                 switch target {
                 case .project(let id):
-                    guard machine.connected, machine.canWrite, !machine.showingCache,
+                    guard machine.canOperate,
                           let project = machine.project(id), project.raw["archivedAt"] == .null else { machine.reportFailure(WorkspaceError.unavailable); return }
                     machine.startFreshDraft(project)
                 case .thread(let id): machine.openThread(id)
@@ -331,7 +331,7 @@ extension WorkspaceController {
             if inbox != nil { sessions?.compose(); return }
             cancelOpening()
             skipRestoration()
-            if !receivedShell || snapshot.isCached || (catalog == nil && !sidebar.tagSettingsUnavailable) { pendingCompose = true }
+            if !shellReady || (catalog == nil && !sidebar.tagSettingsUnavailable) { pendingCompose = true }
             else if canWrite {
                 if let project = chat?.project { startFreshDraft(project) }
                 else { sidebar.newThread() }

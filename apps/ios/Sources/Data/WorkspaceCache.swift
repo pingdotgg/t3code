@@ -175,9 +175,15 @@ private struct SavedShell: Codable {
         let title: String
         let root: String
         let pinnedAt: JSON?
+        let archivedAt: JSON?
+        let isScratch: Bool?
 
         var value: Project {
-            Project(id: id, title: title, workspaceRoot: root, raw: pinnedAt.map { ["pinnedAt": $0] } ?? [:])
+            var raw: JSON = [:]
+            if let pinnedAt { raw["pinnedAt"] = pinnedAt }
+            if let archivedAt { raw["archivedAt"] = archivedAt }
+            if isScratch == true { raw["isScratch"] = true }
+            return Project(id: id, title: title, workspaceRoot: root, raw: raw)
         }
     }
 
@@ -187,7 +193,9 @@ private struct SavedShell: Codable {
     init(_ shell: ShellSnapshot) {
         projects = shell.projects.prefix(256).map {
             Folder(id: $0.id, title: preview($0.title, limit: 256), root: preview($0.workspaceRoot, limit: 2048),
-                   pinnedAt: $0.raw["pinnedAt"].workspaceDate == nil ? nil : $0.raw["pinnedAt"])
+                   pinnedAt: $0.raw["pinnedAt"].workspaceDate == nil ? nil : $0.raw["pinnedAt"],
+                   archivedAt: $0.raw["archivedAt"].workspaceDate == nil ? nil : $0.raw["archivedAt"],
+                   isScratch: $0.raw["isScratch"].bool)
         }
         let ids = Set(projects.map(\.id))
         threads = shell.threads.filter { row in

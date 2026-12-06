@@ -10,6 +10,7 @@ actor RPCClient {
     private let session = URLSession(configuration: .ephemeral, delegate: RejectRedirects(), delegateQueue: nil)
     private let network = NWPathMonitor()
     private var socket: URLSessionWebSocketTask?
+    var connectedSocketID: Int? { status == .connected ? socket?.taskIdentifier : nil }
     private var outbox: AsyncStream<JSON>.Continuation?
     private var workers: [Task<Void, Never>] = []
     private var connectionAttempt: Task<Void, Never>?
@@ -77,6 +78,11 @@ actor RPCClient {
     }
 
     func stream(_ method: String, _ payload: JSON = [:]) async throws -> AsyncThrowingStream<JSON, Error> {
+        try stream(method, payload) { value, _ in value }
+    }
+
+    func stream<Value: Sendable>(_ method: String, _ payload: JSON,
+                                 transform: @escaping @Sendable (JSON, Int) -> Value) throws -> AsyncThrowingStream<Value, Error> {
         let (id, stream) = try start(method, payload, isStream: true)
         // Acknowledge only after the reader takes the chunk. The server then bounds the backlog
         // independently for each stream, including busy terminals while the main thread is occupied.
@@ -84,7 +90,7 @@ actor RPCClient {
             var iterator = stream.makeAsyncIterator()
             while let delivery = try await iterator.next() {
                 switch delivery {
-                case .value(let value): return value
+                case .value(let value, let socketID): return transform(value, socketID)
                 case .endOfChunk(let socketID): await self?.acknowledge(id, on: socketID)
                 case .reply: return nil
                 }

@@ -205,13 +205,13 @@ final class GitViewController: UITableViewController {
                     title: String(localized: "Retry"), detail: statusError, symbol: "arrow.clockwise",
                     action: { [weak self] in self?.refresh() }))
         } else if local == .null {
-            summary.append(Row(title: String(localized: "Reading repository…"), symbol: "folder"))
+            summary.append(Row(title: String(localized: "Reading repository…"), symbol: "t3-folder"))
         } else if local["isRepo"].bool != true {
-            summary.append(Row(title: String(localized: "No repository"), detail: cwd, symbol: "folder"))
+            summary.append(Row(title: String(localized: "No repository"), detail: cwd, symbol: "t3-folder"))
             if !trackedFolders.isEmpty, threadID != nil, canSwitch {
                 summary.append(
                     Row(
-                        title: String(localized: "Worktrees"), detail: result, symbol: "folder",
+                        title: String(localized: "Worktrees"), detail: result, symbol: "t3-folder",
                         action: activity == nil ? { [weak self] in self?.chooseBranch() } : nil))
             } else if canWrite && trackedFolders.isEmpty {
                 summary.append(
@@ -221,7 +221,7 @@ final class GitViewController: UITableViewController {
             }
         } else {
             if permissions.contains("filesystem:read") { addWorkingTree() }
-            var branchRow = Row(title: branch ?? "HEAD", detail: trackingStatus, symbol: "arrow.triangle.branch")
+            var branchRow = Row(title: branch ?? "HEAD", detail: trackingStatus, symbol: "t3-git-branch")
             if canSwitch && activity == nil { branchRow.action = { [weak self] in self?.chooseBranch() } }
             summary.append(branchRow)
             if canWrite {
@@ -237,7 +237,7 @@ final class GitViewController: UITableViewController {
                 summary.append(
                     Row(
                         title: title, detail: request["state"].string,
-                        symbol: item == nil ? "arrow.up.right.square" : "arrow.triangle.pull",
+                        symbol: item == nil ? "arrow.up.right.square" : "t3-git-pull-request",
                         action: { [weak self] in
                             guard let self else { return }
                             guard let item else {
@@ -254,8 +254,8 @@ final class GitViewController: UITableViewController {
                 let title =
                     changes["baseRef"].string.map { String(localized: "Changes since \($0)") }
                     ?? String(localized: "Branch changes")
-                summary.append(review(.branch, title, "plus.forwardslash.minus", changes == .null ? nil : counts(changes)))
-                summary.append(review(.commits, String(localized: "Branch commits"), "clock.arrow.circlepath"))
+                summary.append(review(.branch, title, "t3-git-compare-arrows", changes == .null ? nil : counts(changes)))
+                summary.append(review(.commits, String(localized: "Branch commits"), "t3-history"))
             } else {
                 summary.append(
                     Row(title: String(localized: "File access is required to review the working tree."), symbol: "lock"))
@@ -267,7 +267,7 @@ final class GitViewController: UITableViewController {
             for repository in repositories where repository.path != cwd {
                 summary.append(
                     Row(
-                        title: repository.name, detail: repository.path, symbol: "folder",
+                        title: repository.name, detail: repository.path, symbol: "t3-folder",
                         action: { [weak self] in
                             guard let self else { return }
                             let child = GitViewController(rpc: rpc, environment: environment, cwd: repository.path)
@@ -287,13 +287,13 @@ final class GitViewController: UITableViewController {
         let files = tree["files"].array ?? []
         let title = String(localized: "Uncommitted")
         if files.count != 1 {
-            summary.append(review(.workingTree, title, "doc.on.doc", counts(tree)))
+            summary.append(review(.workingTree, title, "t3-files", counts(tree)))
         }
         // Status lacks rename metadata. Resolve the exact path in the fresh preview before opening it.
         for file in files.prefix(3) {
             guard let path = file["path"].string else { continue }
             let detail = [files.count == 1 ? title : nil, counts(file)].compactMap { $0 }.joined(separator: "   ")
-            summary.append(Row(title: path, detail: detail.isEmpty ? nil : detail, symbol: "doc", style: .path,
+            summary.append(Row(title: path, detail: detail.isEmpty ? nil : detail, symbol: "t3-file", style: .path,
                                action: { [weak self] in self?.openReview(.workingTree, title, path: path) }))
         }
     }
@@ -419,7 +419,8 @@ final class GitViewController: UITableViewController {
         let cell = tableView.dequeueReusableCell(withIdentifier: "row", for: indexPath)
         let row = row(at: indexPath)
         var config = UIListContentConfiguration.subtitleCell()
-        config.image = UIImage(systemName: row.symbol)
+        config.image = UIImage.workspaceIcon(row.symbol)
+        config.imageProperties.tintColor = .secondaryLabel
         config.imageProperties.reservedLayoutSize = CGSize(width: 26, height: 0)
         config.text = row.title
         if row.style == .path {

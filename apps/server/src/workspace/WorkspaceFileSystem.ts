@@ -253,10 +253,15 @@ async function writeExisting(
     return await stillNamesFile(requestedPath, filePath, current);
   };
 
+  // Leave the unchanged tail alone so readback can detect concurrent edits there.
+  // Skipping the prefix could leave a gap if another writer shortens the file.
+  let writeEnd = next.length;
+  while (writeEnd > 0 && bytes[writeEnd - 1] === next[writeEnd - 1]) writeEnd--;
+
   if (!(await stillNamesFile(requestedPath, filePath, stat))) return false;
   let offset = 0;
-  let length = next.length;
-  while (offset < next.length) {
+  let length = writeEnd;
+  while (offset < writeEnd) {
     if (offset > 0) {
       const original = bytes.subarray(offset, offset + length);
       if (!(await stillMatches(original, offset, Math.max(size, offset)))) return false;
@@ -266,7 +271,7 @@ async function writeExisting(
     offset += bytesWritten;
     // Check only the next overwrite. Doubling lets writes grow again while
     // keeping the total bytes rechecked linear even after many short writes.
-    length = Math.min(next.length - offset, 2 * bytesWritten);
+    length = Math.min(writeEnd - offset, 2 * bytesWritten);
   }
   if (next.length < size) {
     // Truncating before checking would hide an outside edit to the old tail.

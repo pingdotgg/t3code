@@ -36,6 +36,7 @@ const interceptFile = Effect.fn("interceptFile")(function* (
     maxLength?: number;
     maxWriteLength?: number;
     onEnd?: () => Promise<void>;
+    beforeFirstWrite?: (open: typeof NodeFSP.open) => Promise<void>;
     afterFirstWrite?: () => Promise<void>;
   },
 ) {
@@ -44,11 +45,16 @@ const interceptFile = Effect.fn("interceptFile")(function* (
   const open = vi.mocked(NodeFSP.open).mockImplementation(async (path, flags, mode) => {
     const handle = await native.open(path, flags, mode);
     if (typeof path === "string" && paths.includes(path)) {
-      if (options.maxWriteLength !== undefined || options.afterFirstWrite) {
+      if (
+        options.maxWriteLength !== undefined ||
+        options.beforeFirstWrite ||
+        options.afterFirstWrite
+      ) {
         const write = handle.write.bind(handle);
         Object.defineProperty(handle, "write", {
           value: async (buffer: Uint8Array, offset: number, length: number, position: number) => {
             const count = Math.min(length, options.maxWriteLength ?? length);
+            if (position === 0) await options.beforeFirstWrite?.(native.open);
             const result = await write(buffer, offset, count, position);
             if (position === 0) await options.afterFirstWrite?.();
             return result;
@@ -946,6 +952,27 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
           expect(error._tag).toBe("WorkspaceFileChangedError");
           expect(yield* fs.readFileString(target)).toBe(outside);
         }),
+    );
+
+    it.effect("preserves a concurrent edit to the unchanged tail and reports a conflict", () =>
+      Effect.gen(function* () {
+        const files = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+        const fs = yield* FileSystem.FileSystem;
+        const cwd = yield* makeTempDir;
+        yield* writeTextFile(cwd, "file", "original");
+        const target = yield* fs.realPath(`${cwd}/file`);
+        yield* interceptFile(target, {
+          beforeFirstWrite: async (open) => {
+            await using other = await open(target, "r+");
+            await other.write("!", 7);
+          },
+        });
+        const result = yield* files
+          .writeFile({ cwd, ...conditionalSave, contents: "Original" })
+          .pipe(Effect.result);
+        expect(yield* fs.readFileString(target)).toBe("Origina!");
+        expect(Result.isFailure(result) && result.failure._tag).toBe("WorkspaceFileChangedError");
+      }),
     );
 
     it.effect.each(["edited", "replaced", "moved"])(

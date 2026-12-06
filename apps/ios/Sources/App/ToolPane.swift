@@ -7,6 +7,9 @@ final class ToolPane: UIViewController {
     private let switcher = UIStackView()
     private var needsSwitcher: Bool { switcher.arrangedSubviews.count > 1 }
     private var bottom: NSLayoutConstraint?
+    var showsThread = false {
+        didSet { if showsThread != oldValue { tools.updateButtons() } }
+    }
 
     init(tools: ThreadTools) {
         self.tools = tools
@@ -51,31 +54,38 @@ final class ToolPane: UIViewController {
 
     func showSwitcher(_ items: [WorkspaceAction], selected: WorkspaceAction?, run: @escaping (WorkspaceAction) -> Void) {
         switcher.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        if showsThread {
+            addButton(String(localized: "Thread"), symbol: "t3-message-square", id: "thread", active: false) { [weak self] in
+                (self?.parent as? ChatColumns)?.showChat()
+            }
+        }
         for item in items {
-            let label = item.label
-            let active = item == selected
-            var config = UIButton.Configuration.plain()
-            config.contentInsets = .zero
-            config.image = UIImage.workspaceIcon(label.symbol)
-            config.imagePlacement = .top
-            config.imagePadding = 3
-            config.baseForegroundColor = active ? .label : .secondaryLabel
-            config.attributedTitle = AttributedString(label.title, attributes: AttributeContainer()
-                .font(UIFont.systemFont(ofSize: 11, weight: active ? .semibold : .regular)))
-            config.titleLineBreakMode = .byTruncatingTail
-            let button = UIButton(configuration: config, primaryAction: UIAction { _ in run(item) })
-            button.accessibilityLabel = label.title
-            button.accessibilityIdentifier = "tools." + item.rawValue
-            button.showsLargeContentViewer = true
-            button.largeContentTitle = label.title
-            button.largeContentImage = config.image
-            if active { button.accessibilityTraits.insert(.selected) }
-            switcher.addArrangedSubview(button)
+            addButton(item.label.title, symbol: item.label.symbol, id: item.rawValue, active: item == selected) { run(item) }
         }
         updateSwitcherVisibility()
         bottom?.isActive = false
         bottom = tools.view.bottomAnchor.constraint(equalTo: needsSwitcher ? switcher.topAnchor : view.bottomAnchor)
         bottom?.isActive = true
+    }
+
+    private func addButton(_ title: String, symbol: String, id: String, active: Bool, run: @escaping () -> Void) {
+        var config = UIButton.Configuration.plain()
+        config.contentInsets = .zero
+        config.image = UIImage.workspaceIcon(symbol)
+        config.imagePlacement = .top
+        config.imagePadding = 3
+        config.baseForegroundColor = active ? .label : .secondaryLabel
+        config.attributedTitle = AttributedString(title, attributes: AttributeContainer()
+            .font(UIFont.systemFont(ofSize: 11, weight: active ? .semibold : .regular)))
+        config.titleLineBreakMode = .byTruncatingTail
+        let button = UIButton(configuration: config, primaryAction: UIAction { _ in run() })
+        button.accessibilityLabel = title
+        button.accessibilityIdentifier = "tools." + id
+        button.showsLargeContentViewer = true
+        button.largeContentTitle = title
+        button.largeContentImage = config.image
+        if active { button.accessibilityTraits.insert(.selected) }
+        switcher.addArrangedSubview(button)
     }
 
     private func attachTools() {

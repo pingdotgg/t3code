@@ -40,12 +40,12 @@ import Foundation
 
     static func canEdit(_ workspace: WorkspaceController) -> Bool {
         workspace.sessions?.machine(workspace.environment.id) === workspace &&
-            workspace.connected && workspace.canWrite && !workspace.showingCache
+            workspace.connected && workspace.sidebar.canWrite && !workspace.showingCache
     }
 
     func thread(_ id: String) -> ThreadSummary? {
         guard let workspace, inbox.entries.contains(where: { $0.id.thread == id }),
-              let thread = workspace.snapshot.threads.first(where: { $0.id == id })
+              let thread = workspace.sidebar.displayedShell.threads.first(where: { $0.id == id })
                 ?? matches.first(where: { $0.id == id }), thread.archivedAt == nil else { return nil }
         return workspace.sidebar.visibleThreads([thread]).first
     }
@@ -86,11 +86,11 @@ import Foundation
         guard let workspace, workspace.environment.permissions.contains("orchestration:read") else { return }
         paused = false
         let tags = workspace.sidebar.tagVisibility
-        let online = workspace.connected && workspace.receivedShell && !workspace.showingCache && tags.hidden != nil
+        let online = workspace.connected && workspace.receivedShell && !workspace.sidebar.displayedShell.isCached && tags.hidden != nil
         let visibilityChanged = tags.hidden != self.tags.hidden || tags.revealed != self.tags.revealed
         if self.query != query || self.online != online || visibilityChanged || resumeSearch {
             resumeSearch = false
-            if visibilityChanged || self.query != query || self.online != online { inbox = MachineInbox() }
+            if visibilityChanged || self.query != query { inbox = MachineInbox() }
             self.query = query
             self.online = online
             self.tags = tags
@@ -131,17 +131,12 @@ import Foundation
         renderAgain = false
         wake?.cancel()
         let machine = workspace.environment
-        let snapshot = workspace.snapshot
-        let needsPreview = !workspace.connected && workspace.receivedShell && !snapshot.isCached
+        let shell = workspace.sidebar.displayedShell
+        let drafts = workspace.sidebar.drafts
+        let scratchRoot = workspace.sidebar.scratchWorkspaceRoot
         render = Task { [weak self, name, tags, query, matches] in
-            let shell: ShellSnapshot
-            if needsPreview {
-                shell = await WorkspaceCache.shared.shell(.init(machine.id)) ?? ShellSnapshot()
-            } else {
-                shell = snapshot
-            }
-            guard !Task.isCancelled else { return }
-            let next = await MachineInbox.build(machine: machine, shell: shell, tags: tags, query: query, matches: matches, name: name)
+            let next = await MachineInbox.build(machine: machine, shell: shell, tags: tags, query: query, matches: matches,
+                                                name: name, drafts: drafts, scratchRoot: scratchRoot)
             guard !Task.isCancelled, let self else { return }
             render = nil
             inbox = next

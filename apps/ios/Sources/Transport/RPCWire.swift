@@ -68,7 +68,7 @@ struct RPCReply: Sendable {
 struct RPCRequest {
     enum Delivery: Sendable {
         case reply(RPCReply)
-        case value(JSON)
+        case value(JSON, socketID: Int)
         case endOfChunk(socketID: Int)
     }
 
@@ -99,7 +99,7 @@ struct RPCRequest {
     mutating func enqueue(_ values: [JSON], socketID: Int) {
         var cursor: JSON?
         for value in values {
-            guard case .enqueued = results.yield(.value(value)) else { return }
+            guard case .enqueued = results.yield(.value(value, socketID: socketID)) else { return }
             // Reconnect keeps this queue. Discarding the queue also discards its cursor.
             switch method {
             case "terminal.attach" where value["type"] == "snapshot":

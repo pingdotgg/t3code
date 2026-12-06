@@ -20,6 +20,9 @@ final class TransportTests: XCTestCase {
         ], socketID: 1)
         XCTAssertEqual(shell.envelope["payload"], ["afterSequence": 51])
         XCTAssertTrue(shell.canResume)
+        // A delayed marker on the old connection must not enable Send on its replacement.
+        shell.enqueue([["kind": "synchronized"]], socketID: 1)
+        shell.enqueue([["kind": "synchronized"]], socketID: 2)
 
         var thread = RPCRequest(
             id: 2, method: "orchestration.subscribeThread", payload: ["threadId": "t"], isStream: true, results: output
@@ -30,14 +33,18 @@ final class TransportTests: XCTestCase {
         output.finish()
         var consumed = 0
         var boundaries: [Int] = []
+        var synchronized: [Int] = []
         for try await item in stream {
             switch item {
-            case .value: consumed += 1
+            case .value(let value, let socket):
+                consumed += 1
+                if value["kind"] == "synchronized" { synchronized.append(socket) }
             case .endOfChunk: boundaries.append(consumed)
             case .reply: XCTFail("Unexpected reply in a stream")
             }
         }
-        XCTAssertEqual(boundaries, [3, 5])
+        XCTAssertEqual(boundaries, [3, 4, 5, 7])
+        XCTAssertEqual(synchronized, [1, 2, 1])
     }
 
     func testCommandsCannotReplayEvenWhenTheyStreamProgress() {

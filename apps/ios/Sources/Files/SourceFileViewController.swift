@@ -167,7 +167,8 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
     private var dismissNoticeOnEdit = false
     private var localFailure = false
     private var saving = false
-    private lazy var saveButton = UIBarButtonItem(barButtonSystemItem: .save, target: self, action: #selector(save))
+    private lazy var saveButton = UIBarButtonItem(title: String(localized: "Save"), style: .done, target: self, action: #selector(save))
+    private lazy var doneButton = UIBarButtonItem(systemItem: .done, primaryAction: UIAction { [weak self] _ in self?.done() })
     private lazy var undoButton = UIBarButtonItem(barButtonSystemItem: .undo, target: self, action: #selector(undoEdit))
     private lazy var redoButton = UIBarButtonItem(barButtonSystemItem: .redo, target: self, action: #selector(redoEdit))
     private lazy var copiesButton = UIBarButtonItem(title: String(localized: "Copies"), primaryAction: reviewCopies)
@@ -982,9 +983,12 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
 
     private func updateControls() {
         guard edit != nil else { return }
-        let button = hasSavedCopies ? copiesButton : canEditDraft ? saveButton : copyButton
+        let button: UIBarButtonItem
+        if hasSavedCopies { button = copiesButton }
+        else if !canEditDraft { button = copyButton }
+        else { button = needsRecovery ? saveButton : doneButton }
         if navigationItem.pinnedTrailingGroup?.barButtonItems.first !== button { setFileAction(button) }
-        button.isEnabled = (!canEditDraft || needsRecovery) && !saving
+        button.isEnabled = !saving
         let enabled = canEditDraft && !saving
         if text.isEditable != enabled {
             text.isEditable = enabled

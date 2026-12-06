@@ -333,34 +333,29 @@ final class WorkspaceNavigationTests: XCTestCase, UINavigationControllerDelegate
     }
 
     @MainActor
-    private func focusSidebarSearch(_ workspace: WorkspaceController) async throws {
-        let search = try XCTUnwrap(workspace.sidebar.tableView.tableHeaderView as? UISearchBar)
-        let searching = expectation(forNotification: UITextField.textDidBeginEditingNotification,
-                                    object: search.searchTextField)
-        workspace.sidebar.focusSearch()
-        await fulfillment(of: [searching], timeout: 3)
-        await layout(workspace)
-        XCTAssertNotNil(search.window)
-        XCTAssertTrue(search.searchTextField.isFirstResponder)
-    }
-
-    @MainActor
-    func testOnlyTheFocusedPaneMovesItsComposer() async throws {
+    func testFoldWhileWritingInChatKeepsTheDraftAndRestoresTheFileOnUnfold() async throws {
+        guard #available(iOS 26, *) else { throw XCTSkip("Inspector columns require iOS 26.") }
         try await withDraft { workspace, _, chat in
-            workspace.show(.primary)
+            let file = UIViewController()
+            workspace.showTool(.files) { file }
             await layout(workspace)
-            XCTAssertNotNil(workspace.sidebar.view.window)
-            XCTAssertTrue(chat.splitViewController === workspace)
-            @MainActor func followsKeyboard() -> Bool {
-                chat.view.constraints.contains { $0.identifier == "chat.followKeyboard" && $0.isActive }
-            }
-            XCTAssertTrue(followsKeyboard())
-            try await focusSidebarSearch(workspace)
-            XCTAssertFalse(followsKeyboard())
+            let nav = try XCTUnwrap(file.navigationController)
+            let editor = UIViewController()
+            nav.pushViewController(editor, animated: false)
             chat.composer.focus()
             await layout(workspace)
-            XCTAssertTrue(followsKeyboard())
+            XCTAssertTrue(chat.composer.hasFocus)
+            chat.insert("!")
+            // The hinge can dismiss the keyboard before the window gets smaller.
             chat.view.window?.endEditing(true)
+            await fold(workspace)
+            XCTAssertNotNil(chat.viewIfLoaded?.window)
+            XCTAssertNil(editor.viewIfLoaded?.window)
+            await resize(workspace, .regular)
+            XCTAssertTrue(workspace.chat === chat)
+            XCTAssertNotNil(editor.viewIfLoaded?.window)
+            XCTAssertTrue(nav.topViewController === editor)
+            XCTAssertEqual(ComposerDrafts.read(chat.draftID).text, "Keep this draft!")
         }
     }
 

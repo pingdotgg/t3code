@@ -35,7 +35,7 @@ final class SidebarViewController: UITableViewController, UISearchBarDelegate {
     var workspaceButtons: [UIBarButtonItem] = [] { didSet { updateToolbar() } }
     var environmentName = "T3 Code" { didSet { updateTitle() } }
     var statusMessage: String? { didSet { if oldValue != statusMessage { refresh() } } }
-    var canWrite = true {
+    private(set) var canWrite = true {
         didSet {
             guard oldValue != canWrite, isViewLoaded else { return }
             source.canWrite = canWrite
@@ -68,13 +68,30 @@ final class SidebarViewController: UITableViewController, UISearchBarDelegate {
     var openDraftIDs: () -> Set<String>? = { nil }
     private var receivedCatalog = false
     private var waitingForCatalog: Bool { !environmentID.isEmpty && !receivedCatalog && !tagSettingsUnavailable }
+    private var catalogScratchRoot: String?
     var scratchWorkspaceRoot: String? {
-        didSet {
-            guard !receivedCatalog || oldValue != scratchWorkspaceRoot else { return }
+        get {
+            if receivedCatalog { return catalogScratchRoot }
+            guard let id = filter.scratchID else { return nil }
+            return shell?.projects.first { $0.id == id }?.workspaceRoot
+        }
+        set {
+            guard !receivedCatalog || catalogScratchRoot != newValue else { return }
             receivedCatalog = true
+            catalogScratchRoot = newValue
+            rememberScratch()
             if isViewLoaded { updateButtons(); refresh() }
         }
     }
+
+    private func rememberScratch() {
+        guard receivedCatalog, let shell, !shell.isCached else { return }
+        let id = shell.projects.first { $0.isScratch(root: catalogScratchRoot) }?.id
+        guard filter.scratchID != id else { return }
+        filter.scratchID = id
+        saveFilter()
+    }
+
     var onNewProject: (() -> Void)?
     var onProjectSettings: ((Project) -> Void)?
     var onRename: ((ThreadSummary, String) -> Void)?
@@ -83,7 +100,13 @@ final class SidebarViewController: UITableViewController, UISearchBarDelegate {
     var onRetry: (() -> Void)?
 
     private let search = UISearchBar()
+    private weak var owner: WorkspaceController?
     private var shell: ShellSnapshot?
+    private var online = false
+    private var previewTask: Task<Void, Never>?
+    private var preview: ShellSnapshot?
+    private var savedDrafts: [String: SidebarDraft] = [:]
+    private var selectedDraft: SidebarDraft?
     private var selectedID: String?
     private var filter = SidebarFilter()
     private var matches: [ThreadSummary] = []
@@ -115,6 +138,8 @@ final class SidebarViewController: UITableViewController, UISearchBarDelegate {
         switch row {
         case .thread(let id):
             if let label = list.labels[id] { cell.show(label) }
+        case .draft(let id):
+            if let label = list.draftLabels[id] { cell.show(label) }
         case .group(let group):
             let count = list.counts[group] ?? 0
             let name = list.name(for: group)
@@ -123,9 +148,11 @@ final class SidebarViewController: UITableViewController, UISearchBarDelegate {
             switch group {
             case .project(let id):
                 project = true
-                if canWrite, activeProjects.contains(where: { $0.id == id }) {
+                if canWrite, list.composeProjects.contains(id) {
                     create = { [weak self] in
-                        guard let self, canWrite, !selecting, let current = activeProjects.first(where: { $0.id == id }) else { return }
+                        guard let self, canWrite, !selecting, !filter.archived,
+                              let current = activeProjects.first(where: { $0.id == id }),
+                              !current.isScratch(root: scratchWorkspaceRoot) else { return }
                         search.resignFirstResponder()
                         onNewThread?(current)
                     }
@@ -202,6 +229,7 @@ final class SidebarViewController: UITableViewController, UISearchBarDelegate {
     }
 
     deinit {
+        previewTask?.cancel()
         renderTask?.cancel()
         jumpTask?.cancel()
         searchTask?.cancel()
@@ -209,8 +237,107 @@ final class SidebarViewController: UITableViewController, UISearchBarDelegate {
         wake?.invalidate()
     }
 
+    func attach(_ workspace: WorkspaceController) {
+        owner = workspace
+        canWrite = false
+        guard workspace.canWrite, workspace.environment.permissions.contains("orchestration:read") else { return }
+        for id in ComposerDrafts.keys(startingWith: environmentID + "/") {
+            savedDrafts[id] = ProjectDraft.read(id, environmentID: environmentID)?.preview
+        }
+        NotificationCenter.default.addObserver(self, selector: #selector(draftsChanged), name: ComposerDrafts.didPersist, object: nil)
+    }
+
+    func stop() {
+        NotificationCenter.default.removeObserver(self, name: ComposerDrafts.didPersist, object: nil)
+        owner = nil
+        online = false
+        canWrite = false
+        previewTask?.cancel()
+        searchTask?.cancel()
+        pageTask?.cancel()
+        jumpTask?.cancel()
+    }
+
+    // Index only project draft previews. A stream never enumerates defaults, and a flush
+    // only needs to revisit the drafts that changed since the previous flush.
+    @objc private func draftsChanged(_ notification: Notification) {
+        guard let changes = notification.object as? [String: ComposerDraft] else { return }
+        var changed = false
+        for (id, value) in changes {
+            let next = ProjectDraft.read(id, environmentID: environmentID, value: value)?.preview
+            guard savedDrafts[id] != next else { continue }
+            savedDrafts[id] = next
+            changed = true
+        }
+        guard changed else { return }
+        refresh()
+        if let owner { owner.sessions?.changed(owner) }
+    }
+
+    var drafts: [SidebarDraft] {
+        guard let owner, owner.canWrite, owner.environment.permissions.contains("orchestration:read") else { return [] }
+        var rows = savedDrafts
+        if let selectedDraft, rows[selectedDraft.id] == nil { rows[selectedDraft.id] = selectedDraft }
+        return rows.values.sorted { $0.id < $1.id }
+    }
+
+    var displayedShell: ShellSnapshot {
+        guard let shell else { return ShellSnapshot() }
+        if online || shell.isCached { return shell }
+        return preview ?? ShellSnapshot(projects: shell.projects, isCached: true)
+    }
+
+    func setOnline(_ connected: Bool) {
+        guard online != connected else { return }
+        online = connected
+        previewTask?.cancel()
+        previewTask = nil
+        preview = nil
+        pageTask?.cancel()
+        pageTask = nil
+        pageError = nil
+        updateAvailability()
+        searchRemote()
+        if online && filter.archived { loadPage() }
+    }
+
+    private func updateAvailability() {
+        let live = online && shell?.isCached == false
+        canWrite = live && owner?.canWrite == true
+        guard !online, let shell, !shell.isCached, previewTask == nil else { return }
+        // Read the bounded preview window once per disconnect. Keep newer project names
+        // and visibility metadata, including parents that have no saved messages.
+        previewTask = Task { [weak self, environmentID] in
+            let saved = await WorkspaceCache.shared.shell(.init(environmentID))
+            guard !Task.isCancelled, let self, let latest = self.shell else { return }
+            var next = latest
+            next.isCached = true
+            next.hasOlderSettled = false
+            next.cachedThreadIDs = saved?.cachedThreadIDs ?? []
+            let listed = Set(latest.threads.map(\.id))
+            let projects = Set(latest.projects.map(\.id))
+            next.threads += (saved?.threads ?? []).filter { !listed.contains($0.id) && projects.contains($0.projectId) }
+            preview = next
+            refresh()
+            if let owner { owner.sessions?.changed(owner) }
+        }
+    }
+
+    func isCollapsed(_ group: SidebarList.Group) -> Bool { filter.collapsed.contains(group) }
+
+    func toggleCollapsed(_ group: SidebarList.Group) {
+        if !filter.collapsed.insert(group).inserted { filter.collapsed.remove(group) }
+        saveFilter()
+        refresh()
+    }
+
     func display(_ snapshot: ShellSnapshot) {
+        let wasCached = shell?.isCached
+        let projectsChanged = wasCached != snapshot.isCached || shell?.projects != snapshot.projects
         shell = snapshot
+        if projectsChanged { rememberScratch() }
+        updateAvailability()
+        if online, wasCached != false, !snapshot.isCached, !filter.query.isEmpty { searchRemote() }
         if !snapshot.isCached, let id = filter.projectID {
             if snapshot.projects.contains(where: { $0.id == id }) { updateTitle() }
             else {
@@ -225,9 +352,10 @@ final class SidebarViewController: UITableViewController, UISearchBarDelegate {
     }
 
     func visibleThreads(_ threads: [ThreadSummary]) -> [ThreadSummary] {
-        guard !waitingForTags else { return [] }
+        guard hasTagSettings || environmentID.isEmpty else { return [] }
         guard tagVisibility.isFiltering else { return threads }
-        let hidden = tagVisibility.hiddenIDs(in: (shell?.threads ?? []) + threads, isCached: shell?.isCached == true)
+        let snapshot = displayedShell
+        let hidden = tagVisibility.hiddenIDs(in: snapshot.threads + threads, isCached: snapshot.isCached)
         return threads.filter { !hidden.contains($0.id) }
     }
 
@@ -243,10 +371,28 @@ final class SidebarViewController: UITableViewController, UISearchBarDelegate {
         onTagVisibilityChange?()
     }
 
-    func select(threadID: String?) {
+    func select(threadID: String?, draft: ChatController? = nil) {
         selectedID = threadID
+        let previous = selectedDraft
+        selectedDraft = draft.map { SidebarDraft(id: $0.draftID, projectID: $0.project.id, key: $0.newDraftKey) }
+        if selectedDraft != previous {
+            if let draft {
+                let group = draft.project.sidebarGroup(filter.grouping.projectMatch).group
+                let expand: [SidebarList.Group] = [.project(draft.project.id), filter.grouping.groupsProjects ? group : .active]
+                if expand.contains(where: filter.collapsed.contains) {
+                    filter.collapsed.subtract(expand)
+                    saveFilter()
+                }
+            }
+            refresh()
+        }
+        selectCurrent()
+    }
+
+    private func selectCurrent() {
         guard isViewLoaded, !selecting else { return }
-        let path = threadID.flatMap { source.indexPath(for: .thread($0)) }
+        let row = selectedDraft.map { SidebarList.Row.draft($0.id) } ?? selectedID.map(SidebarList.Row.thread)
+        let path = row.flatMap { source.indexPath(for: $0) }
         if tableView.indexPathForSelectedRow != path {
             tableView.selectRow(at: path, animated: false, scrollPosition: .none)
         }
@@ -306,9 +452,10 @@ final class SidebarViewController: UITableViewController, UISearchBarDelegate {
     func jumpToThread(at index: Int) {
         jumpTask?.cancel()
         guard !waitingForTags else { return }
-        if !visible, let shell {
-            jumpTask = Task { [weak self, filter, matches, tagVisibility] in
-                let latest = await SidebarList.build(shell: shell, filter: filter, matches: matches, now: Date(), tags: tagVisibility)
+        if !visible, shell != nil {
+            jumpTask = Task { [weak self, filter, matches, tagVisibility, shell = displayedShell, scratchWorkspaceRoot] in
+                let latest = await SidebarList.build(shell: shell, filter: filter, matches: matches, now: Date(), tags: tagVisibility,
+                                                     scratchRoot: scratchWorkspaceRoot)
                 if !Task.isCancelled, let thread = latest.thread(at: index) { self?.open(thread, in: latest) }
             }
         } else if let thread = list.thread(at: index) {
@@ -323,6 +470,8 @@ final class SidebarViewController: UITableViewController, UISearchBarDelegate {
     }
 
     private func open(_ thread: ThreadSummary, in results: SidebarList) {
+        let snapshot = displayedShell
+        guard !snapshot.isCached || snapshot.cachedThreadIDs.contains(thread.id), !visibleThreads([thread]).isEmpty else { return }
         if let query = results.messageQueries[thread.id], let onSelectMessage { onSelectMessage(thread, query) }
         else { onSelectThread?(thread) }
     }
@@ -342,7 +491,7 @@ final class SidebarViewController: UITableViewController, UISearchBarDelegate {
         searchStatus = nil
         defer { refresh() }
         let query = filter.query
-        guard query.count >= 2, !filter.archived, let workspace else { return }
+        guard online, shell?.isCached == false, query.count >= 2, !filter.archived, let workspace else { return }
         searchStatus = String(localized: "Searching messages…")
         searchTask = Task { [weak self] in
             do {
@@ -360,7 +509,7 @@ final class SidebarViewController: UITableViewController, UISearchBarDelegate {
     }
 
     private func loadPage() {
-        guard pageTask == nil, let workspace else { return }
+        guard online, shell?.isCached == false, pageTask == nil, let workspace else { return }
         let archived = filter.archived
         pageError = nil
         pageTask = Task { [weak self] in
@@ -388,9 +537,10 @@ final class SidebarViewController: UITableViewController, UISearchBarDelegate {
             return
         }
         deferredRefresh = false
-        let snapshot = waitingForTags ? ShellSnapshot() : shell ?? ShellSnapshot()
-        renderTask = Task { [weak self, filter, matches = waitingForTags ? [] : matches, list, tagVisibility] in
-            let result = await SidebarList.build(shell: snapshot, filter: filter, matches: matches, now: Date(), tags: tagVisibility)
+        let snapshot = displayedShell
+        renderTask = Task { [weak self, filter, matches = waitingForTags ? [] : matches, list, tagVisibility, drafts, scratchWorkspaceRoot] in
+            let result = await SidebarList.build(shell: snapshot, filter: filter, matches: matches, now: Date(), tags: tagVisibility,
+                                                 drafts: drafts, scratchRoot: scratchWorkspaceRoot)
             let changed = await result.changedRows(from: list)
             guard !Task.isCancelled, let self else { return }
             renderTask = nil
@@ -426,7 +576,10 @@ final class SidebarViewController: UITableViewController, UISearchBarDelegate {
         }
         if let message = pageError ?? searchStatus { next.rows.append(.searchStatus(message)) }
         if tagVisibility.revealed { next.rows.insert(.hideAgain, at: 0) }
-        if let statusMessage { next.rows.insert(.connection(statusMessage), at: 0) }
+        if let statusMessage {
+            let message = displayedShell.isCached ? String(localized: "Offline") + " · " + statusMessage : statusMessage
+            next.rows.insert(.connection(message), at: 0)
+        }
         let old = list
         list = next
         updateEmptyState()
@@ -509,14 +662,15 @@ final class SidebarViewController: UITableViewController, UISearchBarDelegate {
         switch row {
         case .thread(let id):
             if let thread = list.threads[id] {
-                selectedID = id
                 open(thread, in: list)
             }
             return
-        case .group(let group):
-            if !filter.collapsed.insert(group).inserted { filter.collapsed.remove(group) }
-            saveFilter()
-            refresh()
+        case .draft(let id):
+            if let draft = list.drafts[id], let project = activeProjects.first(where: { $0.id == draft.projectID }) {
+                onResumeDraft?(project, draft.key)
+            }
+            return
+        case .group(let group): toggleCollapsed(group)
         case .older: loadPage()
         case .connection: onRetry?()
         case .hideAgain: toggleHiddenThreads()
@@ -524,7 +678,7 @@ final class SidebarViewController: UITableViewController, UISearchBarDelegate {
             if pageError != nil { loadPage() } else { searchRemote() }
         }
         tableView.deselectRow(at: indexPath, animated: false)
-        select(threadID: selectedID)
+        selectCurrent()
     }
 
     private func saveFilter() {
@@ -600,7 +754,8 @@ final class SidebarViewController: UITableViewController, UISearchBarDelegate {
                 })
             }
             items.append(UIAction(title: String(localized: "Add project"), image: UIImage(systemName: "folder.badge.plus")) { [weak self] _ in
-                self?.onNewProject?()
+                guard let self, canWrite else { return }
+                onNewProject?()
             })
         }
         return items
@@ -674,6 +829,7 @@ final class SidebarViewController: UITableViewController, UISearchBarDelegate {
         }
         picker.onPick = { [weak self] project in
             guard let self, canWrite || mode == .filter else { return }
+            if let project, mode != .filter, shell?.projects.contains(where: { $0.id == project.id }) != true { return }
             if mode == .settings {
                 if let project { onProjectSettings?(project) }
             } else if mode == .filter {
@@ -723,11 +879,13 @@ extension SidebarViewController {
         let project = shell?.projects.first { $0.id == thread.projectId }
         if canWrite, let project, project.raw["archivedAt"] == .null {
             items.append(UIAction(title: String(localized: "New thread in project"), image: UIImage(systemName: "square.and.pencil")) { [weak self] _ in
-                self?.onNewThread?(project)
+                guard let self, canWrite, let current = activeProjects.first(where: { $0.id == project.id }) else { return }
+                onNewThread?(current)
             })
             if !project.isScratch(root: scratchWorkspaceRoot) {
                 items.append(UIAction(title: String(localized: "New thread in same checkout"), image: UIImage(systemName: "plus.square.on.square")) { [weak self] _ in
-                    self?.onSameCheckout?(thread)
+                    guard let self, canWrite else { return }
+                    onSameCheckout?(thread)
                 })
             }
         }
@@ -818,7 +976,7 @@ extension SidebarViewController {
     }
 
     private func restoreSelection(_ rows: [SidebarList.Row]) {
-        guard selecting else { select(threadID: selectedID); return }
+        guard selecting else { selectCurrent(); return }
         let paths = Set(rows.compactMap { source.indexPath(for: $0) })
         let current = Set(tableView.indexPathsForSelectedRows ?? [])
         for path in current.subtracting(paths) { tableView.deselectRow(at: path, animated: false) }
@@ -875,7 +1033,7 @@ extension SidebarViewController {
         tableView.setEditing(false, animated: true)
         updateButtons()
         updateToolbar()
-        select(threadID: selectedID)
+        selectCurrent()
     }
 
     private func triage(_ threads: [ThreadSummary], _ action: SidebarTriage) {

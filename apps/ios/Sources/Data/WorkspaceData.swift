@@ -71,14 +71,23 @@ actor WorkspaceData {
 
     private func followShell() async {
         do {
-            var input: JSON = ["omitIdleSubagents": true, "omitOlderSettled": true]
+            var input: JSON = ["omitIdleSubagents": true, "omitOlderSettled": true, "requestCompletionMarker": true]
             if let shellState { input["afterSequence"] = .number(Double(shellState.sequence)) }
-            let updates = try await rpc.stream("orchestration.subscribeShell", input)
-            for try await update in updates {
+            let updates = try await rpc.stream("orchestration.subscribeShell", input) { ($0, $1) }
+            for try await (update, socketID) in updates {
                 try Task.checkCancellation()
+                // A replacement socket can answer a ping before replaying project removals.
+                // Queued updates from the previous socket can still be in this stream.
+                if update["kind"] == "synchronized", let state = shellState {
+                    guard state.synchronizedSocketID != socketID else { continue }
+                    state.synchronizedSocketID = socketID
+                    publishShell(state)
+                    continue
+                }
                 let snapshot = update["kind"] == "snapshot" && update["resolvedRepositoryIdentityRoots"] == .null
                 if snapshot {
                     let state = try ShellProjection(snapshot: update["snapshot"])
+                    state.synchronizedSocketID = socketID
                     shellState = state
                     publishShell(state)
                 } else {

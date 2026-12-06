@@ -19,7 +19,7 @@ struct SidebarFilter: Codable, Equatable, Sendable {
 
     // Search text and the archive screen belong to this visit.
     private enum CodingKeys: CodingKey {
-        case projectID, projectMatch, grouping, workingSection, order, scope, fields, wrapTitle, collapsed
+        case projectID, projectMatch, grouping, workingSection, order, scope, fields, wrapTitle, collapsed, scratchID
     }
 
     var query = ""
@@ -36,6 +36,7 @@ struct SidebarFilter: Codable, Equatable, Sendable {
     var fields: Set<Field> = [.project, .tags, .branch, .time]
     var wrapTitle = true
     var collapsed: Set<SidebarList.Group> = []
+    var scratchID: String?
 
     static func load(for environmentID: String, defaults: UserDefaults = .standard) -> Self {
         guard let data = defaults.data(forKey: "sidebar/\(environmentID)"),
@@ -146,11 +147,11 @@ struct SidebarList: Sendable {
     }
 
     enum Row: Hashable, Sendable {
-        case connection(String), searchStatus(String), hideAgain, group(Group), thread(String), older(loading: Bool)
+        case connection(String), searchStatus(String), hideAgain, group(Group), draft(String), thread(String), older(loading: Bool)
     }
 
     enum State: Sendable {
-        case idle, unread, pinned, working, attention, failed, snoozed, settled, archived
+        case idle, unread, pinned, working, attention, failed, snoozed, settled, archived, draft
     }
 
     struct Label: Equatable, Sendable {
@@ -174,12 +175,15 @@ struct SidebarList: Sendable {
     }
 
     var rows: [Row] = []
+    var drafts: [String: SidebarDraft] = [:]
+    var draftLabels: [String: Label] = [:]
     var threads: [String: ThreadSummary] = [:]
     var labels: [String: Label] = [:]
     var messageQueries: [String: String] = [:]
     var counts: [Group: Int] = [:]
     var arrangeable: [Group: [String]] = [:]
     var groupNames: [Group: String] = [:]
+    var composeProjects: Set<String> = []
     var collapsed: Set<Group> = []
     var nextWake: Date?
     var hasHiddenRows = false
@@ -197,7 +201,8 @@ struct SidebarList: Sendable {
 
     static func build(
         shell: ShellSnapshot, filter: SidebarFilter, matches: [ThreadSummary], now: Date,
-        tags: SidebarTags = SidebarTags(environmentID: "", hidden: [])
+        tags: SidebarTags = SidebarTags(environmentID: "", hidden: []),
+        drafts: [SidebarDraft] = [], scratchRoot: String? = nil
     ) async -> Self {
         var list = Self()
         list.collapsed = filter.collapsed
@@ -205,27 +210,55 @@ struct SidebarList: Sendable {
         var projectGroups: [String: Group] = [:]
         var pinnedGroups: Set<Group> = []
         let projectIDs = filter.projectIDs(in: shell.projects)
+        let words = filter.query.split(whereSeparator: \.isWhitespace).map(String.init)
+        let showProjects = filter.grouping.groupsProjects && words.isEmpty
+        let showAll = !filter.archived && filter.scope == .all
+        var projectOrder: [Group: Int] = [:]
+        var active = Set<String>()
+        var groups: [Group: [Entry]] = [:]
         for project in shell.projects {
-            projectNames[project.id] = project.title
-            guard filter.grouping.groupsProjects else { continue }
+            guard projectIDs?.contains(project.id) != false else { continue }
+            let scratch = project.isScratch(root: scratchRoot)
+            let title = scratch ? String(localized: "No project") : project.title
+            projectNames[project.id] = title
+            let available = project.raw["archivedAt"] == .null
+            if available { active.insert(project.id) }
+            guard showProjects else { continue }
             let (group, name) = project.sidebarGroup(filter.grouping.projectMatch)
-            list.groupNames[group] = name
+            list.groupNames[group] = scratch ? title : name
             projectGroups[project.id] = group
+            if projectOrder[group] == nil { projectOrder[group] = projectOrder.count }
             if project.raw["pinnedAt"] != .null { pinnedGroups.insert(group) }
+            if available && !scratch && !filter.archived {
+                list.composeProjects.insert(project.id)
+                if showAll { groups[group] = [] }
+            }
         }
 
-        let words = filter.query.split(whereSeparator: \.isWhitespace).map(String.init)
+        var draftRows: [Group: [Row]] = [:]
+        if showAll {
+            for draft in drafts where active.contains(draft.projectID) {
+                let name = projectNames[draft.projectID]
+                let fields = [draft.title, draft.detail(project: name), String(localized: "Draft")]
+                guard words.allSatisfy({ word in fields.contains { $0.localizedStandardContains(word) } }) else { continue }
+                let group = projectGroups[draft.projectID] ?? .active
+                list.drafts[draft.id] = draft
+                list.draftLabels[draft.id] = draft.label(project: group == .project(draft.projectID) ? nil : name,
+                                                        wrapTitle: filter.wrapTitle)
+                draftRows[group, default: []].append(.draft(draft.id))
+            }
+        }
         let manual = filter.order == .manual && filter.grouping == .status && !filter.archived && words.isEmpty
         let hits = Dictionary(matches.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
-        var groups: [Group: [Entry]] = [:]
         // A search response can arrive after a live rename or archive. Keep the live row.
         var seen: Set<String> = []
-        let all = matches.isEmpty ? shell.threads : shell.threads + matches
+        let all = tags.hidden == nil ? [] : matches.isEmpty ? shell.threads : shell.threads + matches
         let hidden = tags.hiddenIDs(in: all, isCached: shell.isCached)
         list.hasHiddenRows = !hidden.isEmpty
         for var thread in all {
             if Task.isCancelled { return Self() }
-            guard !hidden.contains(thread.id), seen.insert(thread.id).inserted, (thread.archivedAt != nil) == filter.archived,
+            guard !shell.isCached || shell.cachedThreadIDs.contains(thread.id),
+                  !hidden.contains(thread.id), seen.insert(thread.id).inserted, (thread.archivedAt != nil) == filter.archived,
                   projectIDs?.contains(thread.projectId) != false else { continue }
             let project = projectNames[thread.projectId] ?? String(localized: "Unknown project")
             let hit = hits[thread.id]
@@ -278,7 +311,7 @@ struct SidebarList: Sendable {
             default: date = filter.order == .created ? created ?? activity : activity
             }
             let section: Group = switch words.isEmpty ? filter.grouping : .none {
-            case .project where group != .active: group
+            case .project where group != .active && !shell.isCached: group
             case .project, .repository, .repositoryPath: projectGroups[thread.projectId] ?? .project(thread.projectId)
             case .status: group
             case .none: .active
@@ -324,33 +357,41 @@ struct SidebarList: Sendable {
             }
         }
         var order: [Group] = [.attention, .pinned, .active, .working, .snoozed, .settled]
-        if filter.grouping.groupsProjects && words.isEmpty {
-            let projects = groups.compactMap { group, entries -> (Group, Entry)? in
+        let sections = Set(groups.keys).union(draftRows.keys)
+        if showProjects {
+            let sorted = sections.filter { group in
                 switch group {
-                case .project, .repository: return entries.first.map { (group, $0) }
-                default: return nil
+                case .project, .repository: true
+                default: false
                 }
-            }
-            let sorted = projects.sorted { lhs, rhs in
-                let pinned = pinnedGroups.contains(lhs.0)
-                if pinned != pinnedGroups.contains(rhs.0) { return pinned }
+            }.sorted { lhs, rhs in
+                let pinned = pinnedGroups.contains(lhs)
+                if pinned != pinnedGroups.contains(rhs) { return pinned }
                 if filter.order == .title {
-                    let comparison = (list.groupNames[lhs.0] ?? "").localizedStandardCompare(list.groupNames[rhs.0] ?? "")
-                    return comparison == .orderedSame ? lhs.1.id < rhs.1.id : comparison == .orderedAscending
+                    let comparison = (list.groupNames[lhs] ?? "").localizedStandardCompare(list.groupNames[rhs] ?? "")
+                    if comparison != .orderedSame { return comparison == .orderedAscending }
+                } else if filter.order != .manual {
+                    let left = groups[lhs]?.first?.date ?? .distantPast
+                    let right = groups[rhs]?.first?.date ?? .distantPast
+                    if left != right { return left > right }
                 }
-                return Entry.newer(lhs.1, rhs.1)
-            }.map(\.0)
+                // A thread moving into Working must not move its project. Keep the shell's order.
+                let left = projectOrder[lhs] ?? .max, right = projectOrder[rhs] ?? .max
+                if left != right { return left < right }
+                return (groups[lhs]?.first?.id ?? "") < (groups[rhs]?.first?.id ?? "")
+            }
             order = [.attention, .pinned, .working] + sorted + [.snoozed, .settled]
         }
         for group in order {
             let ids = groups[group] ?? []
-            guard !ids.isEmpty || (more && group == .settled && filter.grouping == .status) else { continue }
-            let singleInbox = group == .active && groups.count == 1 && !more && !filter.collapsed.contains(group)
+            guard sections.contains(group) || (more && group == .settled && filter.grouping == .status) else { continue }
+            let singleInbox = group == .active && sections.count == 1 && !more && !filter.collapsed.contains(group)
             if words.isEmpty && (filter.grouping.groupsProjects || (filter.grouping == .status && !filter.archived && !singleInbox)) {
                 list.rows.append(.group(group))
-                list.counts[group] = ids.count
+                list.counts[group] = ids.count + (draftRows[group]?.count ?? 0)
                 if filter.collapsed.contains(group) { continue }
             }
+            list.rows.append(contentsOf: draftRows[group] ?? [])
             list.rows.append(contentsOf: ids.map { .thread($0.id) })
         }
         if more && (filter.grouping != .status || !filter.collapsed.contains(.settled)) {
@@ -362,12 +403,14 @@ struct SidebarList: Sendable {
     func changedRows(from old: Self) async -> [Row] {
         rows.filter { row in
             switch row {
+            case .draft(let id): return old.draftLabels[id] != draftLabels[id]
             case .thread(let id):
                 return old.labels[id] != nil && old.labels[id] != labels[id]
             case .group(let group):
                 if old.counts[group] != counts[group] || old.collapsed.contains(group) != collapsed.contains(group) {
                     return true
                 }
+                if case .project(let id) = group, old.composeProjects.contains(id) != composeProjects.contains(id) { return true }
                 return old.groupNames[group] != groupNames[group]
             default: return false
             }
