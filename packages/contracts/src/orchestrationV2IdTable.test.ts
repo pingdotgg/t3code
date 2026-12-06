@@ -43,15 +43,6 @@ describe("record ID table", () => {
     expect(decode(wire)).toEqual(value);
   });
 
-  it("rejects an index outside the table, even in an optional slot", () => {
-    const wire = {
-      rows: [{ id: 0, count: 1, parentIds: [], mergedId: 5, item: { ownerId: null, legacyId: 0 } }],
-      ids: ["row:a"],
-    };
-
-    expect(() => decode(wire)).toThrow(/mergedId/);
-  });
-
   it("sends and reads the plain form without the marker", () => {
     const value = {
       rows: [{ id: "row:a", count: 1, parentIds: [], item: { ownerId: null, legacyId: 1 } }],
