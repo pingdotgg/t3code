@@ -139,7 +139,7 @@ export function ProviderAuthenticationSection({
           : gt`Checking your account…`
         : interaction?.type === "terminal"
           ? gt`Complete sign-in in the terminal.`
-          : interaction?.type === "credentials"
+          : interaction?.type === "credentials" && !url
             ? gt`Enter your credentials to continue.`
             : gt`Finish signing in in your browser.`
     : signedIn
@@ -353,6 +353,33 @@ export function ProviderAuthenticationSection({
     </div>
   ) : null;
 
+  const hasCredentialValue =
+    interaction?.type === "credentials" &&
+    interaction.fields.some((field) => Boolean(values[field.name]?.trim()));
+  const signInUrlActions = url ? (
+    <div className="flex flex-wrap items-center gap-2">
+      <Button
+        size="sm"
+        variant={hasCredentialValue ? "secondary" : "default"}
+        disabled={disabled}
+        onClick={() => void openBrowser()}
+      >
+        <ExternalLinkIcon aria-hidden />
+        <T>Open browser</T>
+      </Button>
+      <Button
+        aria-label={gt`Copy sign-in link`}
+        size="sm"
+        variant="secondary"
+        disabled={disabled}
+        onClick={copySignInLink}
+      >
+        <CopyIcon aria-hidden />
+        <T>Copy link</T>
+      </Button>
+    </div>
+  ) : null;
+
   const flowBody = (
     <div className="space-y-3">
       {showSignedInConfirmation ? (
@@ -425,6 +452,7 @@ export function ProviderAuthenticationSection({
           <p role="status" className="text-meta text-muted-foreground">
             <T>Complete sign-in in the terminal below.</T>
           </p>
+          {signInUrlActions}
           <Suspense
             fallback={
               <p className="text-meta text-muted-foreground">
@@ -476,9 +504,26 @@ export function ProviderAuthenticationSection({
           </Suspense>
         </div>
       ) : active && interaction?.type === "credentials" ? (
-        <div className="rounded-card surface-card p-4">
+        <div className="space-y-4 rounded-card surface-card p-4">
+          {url ? (
+            <div className="space-y-3">
+              <div className="space-y-1">
+                <Text variant="label" tone="strong" render={<p role="status" />}>
+                  {gt`Finish signing in in your browser.`}
+                </Text>
+                <p className="text-meta text-muted-foreground [overflow-wrap:anywhere]">
+                  {auth.message ? (
+                    auth.message
+                  ) : (
+                    <T>Approve access in your browser, then return here to continue.</T>
+                  )}
+                </p>
+              </div>
+              {signInUrlActions}
+            </div>
+          ) : null}
           <form
-            className="grid gap-3"
+            className={url ? "grid gap-3 border-t border-divider pt-4" : "grid gap-3"}
             onSubmit={(event) => {
               event.preventDefault();
               void send({ type: "credentials", values }).then((sent) => {
@@ -486,9 +531,11 @@ export function ProviderAuthenticationSection({
               });
             }}
           >
-            <p role="status" className="text-meta text-muted-foreground">
-              <T>Enter your credentials below.</T>
-            </p>
+            {!url ? (
+              <p role="status" className="text-meta text-muted-foreground [overflow-wrap:anywhere]">
+                {auth.message ? auth.message : <T>Enter your credentials below.</T>}
+              </p>
+            ) : null}
             {interaction.fields.map((field) => (
               <label key={field.name} className="grid gap-1.5 text-label text-foreground">
                 {field.label}
@@ -504,7 +551,12 @@ export function ProviderAuthenticationSection({
               </label>
             ))}
             <div className="flex justify-end pt-1">
-              <Button type="submit" size="sm" disabled={disabled}>
+              <Button
+                type="submit"
+                size="sm"
+                variant={url && !hasCredentialValue ? "secondary" : "default"}
+                disabled={disabled}
+              >
                 <T>Connect</T>
               </Button>
             </div>
@@ -529,24 +581,7 @@ export function ProviderAuthenticationSection({
               <T>Copy code</T>
             </Button>
           </div>
-          {url ? (
-            <div className="flex flex-wrap items-center gap-2">
-              <Button size="sm" disabled={disabled} onClick={() => void openBrowser()}>
-                <ExternalLinkIcon aria-hidden />
-                <T>Open browser</T>
-              </Button>
-              <Button
-                aria-label={gt`Copy sign-in link`}
-                size="sm"
-                variant="secondary"
-                disabled={disabled}
-                onClick={copySignInLink}
-              >
-                <CopyIcon aria-hidden />
-                <T>Copy link</T>
-              </Button>
-            </div>
-          ) : null}
+          {signInUrlActions}
         </div>
       ) : active && url ? (
         <div className="space-y-4 rounded-card surface-card p-4">
@@ -558,22 +593,7 @@ export function ProviderAuthenticationSection({
               <T>Approve access in your browser, then return here to continue.</T>
             </p>
           </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <Button size="sm" disabled={disabled} onClick={() => void openBrowser()}>
-              <ExternalLinkIcon aria-hidden />
-              <T>Open browser</T>
-            </Button>
-            <Button
-              aria-label={gt`Copy sign-in link`}
-              size="sm"
-              variant="secondary"
-              disabled={disabled}
-              onClick={copySignInLink}
-            >
-              <CopyIcon aria-hidden />
-              <T>Copy link</T>
-            </Button>
-          </div>
+          {signInUrlActions}
           {acceptsCallback ? (
             <form
               id={callbackFormId}
