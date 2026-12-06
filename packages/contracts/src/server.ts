@@ -9,8 +9,10 @@ import {
 import { AuthClientPresentationMetadata, ServerAuthDescriptor } from "./auth.ts";
 import {
   ForwardCompatibleArray,
+  ForwardCompatibleOptional,
   IsoDateTime,
   NonNegativeInt,
+  PortSchema,
   PositiveInt,
   ProjectId,
   ThreadId,
@@ -1055,6 +1057,23 @@ export const ServerDirectEndpoint = Schema.Struct({
 });
 export type ServerDirectEndpoint = typeof ServerDirectEndpoint.Type;
 
+export const TailscaleServeFailureReason = Schema.Literals([
+  "permission-denied",
+  "https-disabled",
+  "port-occupied",
+  "unsupported-target",
+  "not-running",
+  "not-logged-in",
+  "unknown",
+]);
+export type TailscaleServeFailureReason = typeof TailscaleServeFailureReason.Type;
+
+export const TailscaleServeFailure = Schema.Struct({
+  reason: TailscaleServeFailureReason,
+  servePort: Schema.optionalKey(PortSchema),
+});
+export type TailscaleServeFailure = typeof TailscaleServeFailure.Type;
+
 /**
  * A stretch where the server's event loop could not run, so it answered
  * nothing and clients may have dropped the connection.
@@ -1089,6 +1108,8 @@ export const ServerConfig = Schema.Struct({
   remoteOpenTargets: Schema.optionalKey(ForwardCompatibleArray(RemoteOpenTarget)),
   /** Hints only; verify each address answers as this environment. */
   directEndpoints: Schema.optionalKey(ForwardCompatibleArray(ServerDirectEndpoint)),
+  /** Present when Tailscale Serve was requested and the latest setup attempt failed. */
+  tailscaleServeFailure: ForwardCompatibleOptional(TailscaleServeFailure),
   observability: ServerObservability,
   settings: ServerSettings,
   /** Present when an administrator's policy file manages this environment. */
@@ -1358,6 +1379,7 @@ export const ServerConfigDiscoveryUpdatedPayload = Schema.Struct({
   shellRevealInFileManagerKind: Schema.optionalKey(FileManagerRevealKind),
   remoteOpenTargets: Schema.optionalKey(ForwardCompatibleArray(RemoteOpenTarget)),
   directEndpoints: Schema.optionalKey(ForwardCompatibleArray(ServerDirectEndpoint)),
+  tailscaleServeFailure: ForwardCompatibleOptional(Schema.NullOr(TailscaleServeFailure)),
 });
 export type ServerConfigDiscoveryUpdatedPayload = typeof ServerConfigDiscoveryUpdatedPayload.Type;
 

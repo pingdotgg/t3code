@@ -1,3 +1,4 @@
+import { tailscaleServeFailureMessage } from "@t3tools/client-runtime/connection";
 import { errorDisplayMessage, thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { m as resolveMessage } from "~/i18n/messages";
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
@@ -637,7 +638,7 @@ function ConnectionsSettingsContent({
     setIsUpdatingTailscaleServe(false);
   };
 
-  const handleStartTailscaleServeDisable = (_endpoint: AdvertisedEndpoint) => {
+  const handleStartTailscaleServeDisable = (_endpoint?: AdvertisedEndpoint) => {
     setDisableTailscaleServeDialogOpen(true);
   };
 
@@ -1150,6 +1151,20 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
     );
   };
 
+  const primaryTailscaleServeFailureText = tailscaleServeFailureMessage(
+    primaryServerConfig?.tailscaleServeFailure,
+    primaryServerConfig?.environment.platform.os,
+    m,
+  );
+  const accessServerConfig = accessEnvironment?.serverConfig ?? null;
+  const accessTailscaleServeFailureText = tailscaleServeFailureMessage(
+    accessServerConfig?.tailscaleServeFailure,
+    accessServerConfig?.environment.platform.os,
+    m,
+  );
+  const isTailscaleServeEnabled =
+    desktopServerExposureState?.tailscaleServeEnabled === true ||
+    tailscaleHttpsEndpoint?.status === "available";
   const renderTailscaleRow = () => (
     <SettingsRow
       title={searchableSetting("tailscale-https").title}
@@ -1160,25 +1175,40 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
             : gt`Use Tailscale Serve to expose this backend through a MagicDNS HTTPS URL.`
           : missingTailscaleEndpointDescription(desktopServerExposureState, m)
       }
+      status={
+        primaryTailscaleServeFailureText ? (
+          <span className="block text-destructive">{primaryTailscaleServeFailureText}</span>
+        ) : null
+      }
       control={
-        tailscaleHttpsEndpoint ? (
+        tailscaleHttpsEndpoint || desktopServerExposureState?.tailscaleServeEnabled ? (
           <Switch
-            checked={tailscaleHttpsEndpoint.status === "available"}
+            checked={isTailscaleServeEnabled}
             disabled={isUpdatingTailscaleServe}
             onCheckedChange={(checked) => {
               if (checked) {
-                handleStartTailscaleServeSetup(tailscaleHttpsEndpoint);
+                if (tailscaleHttpsEndpoint) {
+                  handleStartTailscaleServeSetup(tailscaleHttpsEndpoint);
+                }
                 return;
               }
-              handleStartTailscaleServeDisable(tailscaleHttpsEndpoint);
+              handleStartTailscaleServeDisable(tailscaleHttpsEndpoint ?? undefined);
             }}
             aria-label={gt`Enable Tailscale HTTPS`}
           />
         ) : null
       }
-      managed={tailscaleHttpsEndpoint?.status === "available" ? undefined : remoteClientsDenial}
+      managed={isTailscaleServeEnabled ? undefined : remoteClientsDenial}
     />
   );
+  const renderReadOnlyTailscaleFailureRow = () =>
+    accessTailscaleServeFailureText ? (
+      <SettingsRow
+        title={searchableSetting("tailscale-https").title}
+        description={gt`Change Tailscale Serve where the server process is launched.`}
+        status={<span className="block text-destructive">{accessTailscaleServeFailureText}</span>}
+      />
+    ) : null;
   const newestPairingLink = visibleDesktopPairingLinks.find(
     (pairingLink) => pairingLink.id === newestPairingLinkId,
   );
@@ -1285,7 +1315,6 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
     />
   );
 
-  const accessServerConfig = accessEnvironment?.serverConfig ?? null;
   const renameDialog = renameEnvironment ? (
     <RenameEnvironmentDialog
       open
@@ -1430,9 +1459,12 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
                 {renderTailscaleRow()}
                 {renderWslRow()}
               </>
-            ) : canManageLocalBackend ? (
-              renderDisabledNetworkAccessRow()
-            ) : null}
+            ) : (
+              <>
+                {canManageLocalBackend ? renderDisabledNetworkAccessRow() : null}
+                {renderReadOnlyTailscaleFailureRow()}
+              </>
+            )}
             {canReadRelay || canManageRelay ? (
               <CloudLinkRow
                 environmentId={accessEnvironmentId}

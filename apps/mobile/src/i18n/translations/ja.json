@@ -12953,5 +12953,18 @@
     ]
   ],
   "172bd168010e1783": "一致する音声モデルはありません。",
-  "15cf1e5f6faf65ee": "一致する音声はありません。"
+  "15cf1e5f6faf65ee": "一致する音声はありません。",
+  "e02c08b3f7ee2d96": "Tailscale Serve に失敗しました: 権限がありません。このマシンで一度 `sudo tailscale set --operator=$USER` を実行してください。",
+  "b05e6d0bc568c501": "Tailscale Serve に失敗しました: 権限がありません。このマシンの Tailscale 権限を確認してください。",
+  "9a9f9f40b394ac01": "Tailscale Serve に失敗しました: tailnet で HTTPS 証明書が無効になっています。https://login.tailscale.com/admin/dns で HTTPS 証明書を有効にしてください。",
+  "9daf34a49fe9bff1": [
+    "Tailscale Serve に失敗しました: HTTPS ポート ",
+    ["port"],
+    " は別のサーバーまたはアプリで使用されています。"
+  ],
+  "7be174c8de37d05f": "Tailscale Serve に失敗しました: この HTTPS ポートは別のサーバーまたはアプリで使用されています。",
+  "d248b843419cb3d8": "Tailscale Serve に失敗しました: この Tailscale インストールは localhost にのみプロキシできます。代わりに --host 127.0.0.1 または 0.0.0.0 を指定してください。",
+  "1a8744c7eb675632": "Tailscale Serve に失敗しました: このマシンで Tailscale が起動していません。Tailscale を起動して接続されるまでお待ちください。",
+  "e3f6e442c1817acc": "Tailscale Serve に失敗しました: Tailscale にサインインしていません。このマシンで `tailscale up` を実行してください。",
+  "c8720fc478f9ff61": "Tailscale Serve に失敗しました。Tailscale が起動しており、MagicDNS と HTTPS 証明書が有効になっているか確認してください。"
 }

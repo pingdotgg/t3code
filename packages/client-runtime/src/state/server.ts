@@ -797,6 +797,7 @@ export const makeEnvironmentServerConfigState = Effect.fn("EnvironmentServerConf
         lastEventLoopStall: _stall,
         hostPressure: _pressure,
         serverTime: _serverTime,
+        tailscaleServeFailure: _tailscaleServeFailure,
         ...cacheable
       } = config;
       if (lastPersisted !== undefined && sameCacheValue(lastPersisted, cacheable)) {

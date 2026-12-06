@@ -12564,5 +12564,18 @@
     ]
   ],
   "172bd168010e1783": "没有匹配的语音模型。",
-  "15cf1e5f6faf65ee": "没有匹配的声音。"
+  "15cf1e5f6faf65ee": "没有匹配的声音。",
+  "e02c08b3f7ee2d96": "Tailscale Serve 失败：权限被拒绝。请在此机器上运行一次 `sudo tailscale set --operator=$USER`。",
+  "b05e6d0bc568c501": "Tailscale Serve 失败：权限被拒绝。请检查此机器上的 Tailscale 权限。",
+  "9a9f9f40b394ac01": "Tailscale Serve 失败：你的 tailnet 未启用 HTTPS 证书。请在 https://login.tailscale.com/admin/dns 启用 HTTPS 证书。",
+  "9daf34a49fe9bff1": [
+    "Tailscale Serve 失败：HTTPS 端口 ",
+    ["port"],
+    " 已被其他服务器或应用占用。"
+  ],
+  "7be174c8de37d05f": "Tailscale Serve 失败：其 HTTPS 端口已被其他服务器或应用占用。",
+  "d248b843419cb3d8": "Tailscale Serve 失败：此 Tailscale 安装仅支持代理到 localhost。请改用 --host 127.0.0.1 或 0.0.0.0。",
+  "1a8744c7eb675632": "Tailscale Serve 失败：Tailscale 未在此机器上运行。请启动 Tailscale 并等待其连接。",
+  "e3f6e442c1817acc": "Tailscale Serve 失败：Tailscale 尚未登录。请在此机器上运行 `tailscale up`。",
+  "c8720fc478f9ff61": "Tailscale Serve 失败。请检查 Tailscale 是否正在运行，并已启用 MagicDNS 和 HTTPS 证书。"
 }

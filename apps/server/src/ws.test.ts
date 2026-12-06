@@ -14,6 +14,8 @@ import {
   AuthProvidersManageScope,
   AuthSettingsWriteScope,
   type ManagedPolicySummary,
+  type ServerDirectEndpoint,
+  type TailscaleServeFailure,
   type WorkflowRun,
   type WorkflowStep,
   AuthSessionId,
@@ -91,6 +93,7 @@ import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as TestClock from "effect/testing/TestClock";
 import { Headers, HttpRouter, HttpServer } from "effect/http";
 import * as Context from "effect/Context";
@@ -1935,6 +1938,8 @@ it.effect.each([
                   Effect.onExit(() => Deferred.succeed(directStopped, undefined)),
                 )
               : Effect.succeed(bound),
+          getTailscaleServeFailure: Effect.undefined,
+          streamTailscaleServeFailure: Stream.empty,
         }),
         Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
           scratchRoot: Effect.succeedNone,
@@ -2146,7 +2151,11 @@ it.effect(
         ...bound,
         { kind: "tailnet" as const, httpBaseUrl: "https://test.ts.net/" },
       ];
+      let advertised: ReadonlyArray<ServerDirectEndpoint> = endpoints;
       const responses = yield* Queue.unbounded<ServerConfigStreamEvent>();
+      const tailscaleFailureRef = yield* SubscriptionRef.make<TailscaleServeFailure | undefined>(
+        undefined,
+      );
       const configRpcServices = Layer.mergeAll(
         layerUnusedConfigRpcServices,
         Layer.mock(ExternalLauncher.ExternalLauncher)({
@@ -2168,7 +2177,9 @@ it.effect(
         }),
         Layer.mock(DirectEndpoints.DirectEndpoints)({
           resolveAvailable: () => Effect.succeed(bound),
-          resolve: () => Deferred.await(finishDirect).pipe(Effect.as(endpoints)),
+          resolve: () => Deferred.await(finishDirect).pipe(Effect.as(advertised)),
+          getTailscaleServeFailure: SubscriptionRef.get(tailscaleFailureRef),
+          streamTailscaleServeFailure: SubscriptionRef.changes(tailscaleFailureRef),
         }),
         Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
           scratchRoot: Effect.succeedNone,
@@ -2269,6 +2280,39 @@ it.effect(
 
       const deltaBytes = JSON.stringify([remoteEvent, directEvent, editorsEvent]).length;
       assert.isBelow(deltaBytes, snapshotBytes * 0.25);
+
+      yield* SubscriptionRef.set(tailscaleFailureRef, {
+        reason: "permission-denied" as const,
+        servePort: 443,
+      });
+      const failureEvent = yield* Queue.take(responses);
+      assert.deepEqual(failureEvent, {
+        version: 1,
+        type: "discoveryUpdated",
+        payload: { tailscaleServeFailure: { reason: "permission-denied", servePort: 443 } },
+      });
+      yield* acknowledge;
+
+      const recovered = [
+        ...bound,
+        { kind: "tailnet" as const, httpBaseUrl: "https://test.ts.net:8443/" },
+      ];
+      advertised = recovered;
+      yield* SubscriptionRef.set(tailscaleFailureRef, undefined);
+      const clearedEvent = yield* Queue.take(responses);
+      assert.deepEqual(clearedEvent, {
+        version: 1,
+        type: "discoveryUpdated",
+        payload: { tailscaleServeFailure: null },
+      });
+      yield* acknowledge;
+      const recoveredEvent = yield* Queue.take(responses);
+      assert.deepEqual(recoveredEvent, {
+        version: 1,
+        type: "discoveryUpdated",
+        payload: { directEndpoints: recovered },
+      });
+      yield* acknowledge;
 
       yield* server.write(0, { _tag: "Interrupt", requestId, interruptors: [] });
     }).pipe(
@@ -2489,6 +2533,8 @@ it.effect("on-demand clients get provider config without workspace snapshots", (
       Layer.mock(DirectEndpoints.DirectEndpoints)({
         resolve: () => Effect.succeed([]),
         resolveAvailable: () => Effect.succeed([]),
+        getTailscaleServeFailure: Effect.undefined,
+        streamTailscaleServeFailure: Stream.empty,
       }),
       Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
         scratchRoot: Effect.succeedNone,
@@ -2955,6 +3001,8 @@ it.effect(
         Layer.mock(DirectEndpoints.DirectEndpoints)({
           resolveAvailable: () => Effect.succeed([]),
           resolve: () => Effect.succeed([]),
+          getTailscaleServeFailure: Effect.undefined,
+          streamTailscaleServeFailure: Stream.empty,
         }),
         Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
           scratchRoot: Effect.succeedNone,
@@ -5490,6 +5538,8 @@ it.effect(
         Layer.mock(DirectEndpoints.DirectEndpoints)({
           resolve: () => Effect.succeed([]),
           resolveAvailable: () => Effect.succeed([]),
+          getTailscaleServeFailure: Effect.undefined,
+          streamTailscaleServeFailure: Stream.empty,
         }),
         Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
           scratchRoot: Effect.succeedNone,
@@ -5861,6 +5911,8 @@ it.effect(
         Layer.mock(DirectEndpoints.DirectEndpoints)({
           resolve: () => Effect.succeed([]),
           resolveAvailable: () => Effect.succeed([]),
+          getTailscaleServeFailure: Effect.undefined,
+          streamTailscaleServeFailure: Stream.empty,
         }),
         Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
           scratchRoot: Effect.succeedNone,
@@ -6646,6 +6698,8 @@ it.effect(
         }),
         Layer.mock(DirectEndpoints.DirectEndpoints)({
           resolve: () => Effect.succeed([]),
+          getTailscaleServeFailure: Effect.undefined,
+          streamTailscaleServeFailure: Stream.empty,
         }),
         Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
           scratchRoot: Effect.succeedNone,

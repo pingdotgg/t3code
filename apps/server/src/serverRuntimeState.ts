@@ -4,6 +4,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
+import { ForwardCompatibleOptional, TailscaleServeFailure } from "@t3tools/contracts";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import { formatHostForUrl, isWildcardHost } from "@t3tools/shared/hostClassification";
 import packageJson from "../package.json" with { type: "json" };
@@ -32,6 +33,7 @@ export const PersistedServerRuntimeState = Schema.Struct({
       }),
     ),
   ),
+  tailscaleServeFailure: ForwardCompatibleOptional(TailscaleServeFailure),
 });
 export type PersistedServerRuntimeState = typeof PersistedServerRuntimeState.Type;
 
@@ -69,6 +71,7 @@ export const makePersistedServerRuntimeState = (input: {
   readonly port: number;
   readonly serviceManaged?: boolean;
   readonly managedPolicy?: PersistedServerRuntimeState["managedPolicy"];
+  readonly tailscaleServeFailure?: TailscaleServeFailure;
 }): Effect.Effect<PersistedServerRuntimeState> =>
   Effect.map(DateTime.now, (now) => ({
     version: 1,
@@ -82,6 +85,9 @@ export const makePersistedServerRuntimeState = (input: {
     ...(input.serviceManaged ? { serviceManaged: true } : {}),
     serverVersion: packageJson.version,
     ...(input.managedPolicy === undefined ? {} : { managedPolicy: input.managedPolicy }),
+    ...(input.tailscaleServeFailure === undefined
+      ? {}
+      : { tailscaleServeFailure: input.tailscaleServeFailure }),
   }));
 
 export const persistServerRuntimeState = (input: {

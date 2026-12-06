@@ -12,6 +12,8 @@ import { afterEach, vi } from "vite-plus/test";
 
 import packageJson from "../../package.json" with { type: "json" };
 import * as BootService from "../cloud/bootService.ts";
+import * as ServerConfig from "../config.ts";
+import { persistServerRuntimeState } from "../serverRuntimeState.ts";
 import { resolveHostCliCommand } from "./invocation.ts";
 import { serviceCommand } from "./service.ts";
 
@@ -194,6 +196,50 @@ it.layer(Layer.mergeAll(NodeServices.layer, NetService.layer))("service commands
       );
       expect(uninstalls).toEqual(input.removed);
       expect(output).toContain(input.otherHome ? "--base-dir '/home/me/.t3'" : "Removed");
+    }),
+  );
+
+  it.effect("status surfaces an active Tailscale Serve failure from the live runtime state", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-service-cli-test-" });
+      const paths = yield* ServerConfig.deriveServerPaths(baseDir, undefined, {});
+      yield* fs.makeDirectory(`${baseDir}/userdata`, { recursive: true });
+      yield* persistServerRuntimeState({
+        path: paths.serverRuntimeStatePath,
+        state: {
+          version: 1,
+          pid: process.pid,
+          port: 3773,
+          origin: "http://127.0.0.1:3773",
+          startedAt: "2026-12-06T00:00:00.000Z",
+          serviceManaged: true,
+          tailscaleServeFailure: { reason: "permission-denied", servePort: 443 },
+        },
+      });
+      const { service } = makeTestService(status);
+      vi.spyOn(BootService, "layer").mockReturnValue(
+        Layer.succeed(BootService.BootService, service),
+      );
+
+      const output = yield* Command.runWith(serviceCommand, { version: packageJson.version })([
+        "status",
+        "--base-dir",
+        baseDir,
+      ]).pipe(
+        Effect.andThen(TestConsole.logLines),
+        Effect.map((lines) => lines.join("\n")),
+        Effect.provideService(HostProcess.Platform, "linux"),
+        Effect.provideService(HostProcess.Environment, {}),
+        Effect.provide(
+          Layer.mergeAll(
+            ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} })),
+            Layer.fresh(TestConsole.layer),
+          ),
+        ),
+      );
+      expect(output).toContain("Tailscale Serve: failed: permission denied.");
+      expect(output).toContain("sudo tailscale set --operator=$USER");
     }),
   );
 });

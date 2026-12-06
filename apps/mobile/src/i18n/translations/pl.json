@@ -14755,5 +14755,18 @@
     ]
   ],
   "172bd168010e1783": "Żaden model mowy nie pasuje.",
-  "15cf1e5f6faf65ee": "Żaden głos nie pasuje."
+  "15cf1e5f6faf65ee": "Żaden głos nie pasuje.",
+  "e02c08b3f7ee2d96": "Niepowodzenie Tailscale Serve: brak uprawnień. Uruchom raz `sudo tailscale set --operator=$USER` na tym urządzeniu.",
+  "b05e6d0bc568c501": "Niepowodzenie Tailscale Serve: brak uprawnień. Sprawdź uprawnienia Tailscale na tym urządzeniu.",
+  "9a9f9f40b394ac01": "Niepowodzenie Tailscale Serve: certyfikaty HTTPS są wyłączone w Twoim tailnecie. Włącz certyfikaty HTTPS na https://login.tailscale.com/admin/dns.",
+  "9daf34a49fe9bff1": [
+    "Niepowodzenie Tailscale Serve: port HTTPS ",
+    ["port"],
+    " obsługuje już inny serwer lub aplikację."
+  ],
+  "7be174c8de37d05f": "Niepowodzenie Tailscale Serve: jego port HTTPS obsługuje już inny serwer lub aplikację.",
+  "d248b843419cb3d8": "Niepowodzenie Tailscale Serve: ta instalacja Tailscale może przekazywać ruch tylko do localhost. Użyj zamiast tego --host 127.0.0.1 lub 0.0.0.0.",
+  "1a8744c7eb675632": "Niepowodzenie Tailscale Serve: Tailscale nie działa na tym urządzeniu. Uruchom Tailscale i poczekaj na połączenie.",
+  "e3f6e442c1817acc": "Niepowodzenie Tailscale Serve: Tailscale nie jest zalogowany. Uruchom `tailscale up` na tym urządzeniu.",
+  "c8720fc478f9ff61": "Niepowodzenie Tailscale Serve. Sprawdź, czy Tailscale działa oraz czy MagicDNS i certyfikaty HTTPS są włączone."
 }
