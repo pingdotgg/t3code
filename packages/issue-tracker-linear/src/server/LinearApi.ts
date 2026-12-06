@@ -356,7 +356,8 @@ export const make = Effect.gen(function* () {
                   after: cursor,
                 }),
               token,
-            );
+            ).pipe(Effect.orElseSucceed(() => null));
+            if (more === null) break;
             for (const team of more.project.teams.nodes) {
               teamKeys.push(team.key);
             }

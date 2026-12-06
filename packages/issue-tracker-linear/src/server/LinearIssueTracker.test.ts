@@ -659,7 +659,8 @@ describe("LinearIssueTracker", () => {
           expect.objectContaining({ teamId: "team_eng", projectId: "proj_eng" }),
         ]);
 
-        // A project-discovery error never rejects a valid API key or drops team scopes.
+        // A project-discovery error never rejects a valid API key or drops team scopes,
+        // and a failed T3ProjectTeams follow-up keeps already-read projects intact.
         const degraded = yield* fakeLinear({
           T3Viewer: () => ({
             viewer: JULIUS,
@@ -671,6 +672,39 @@ describe("LinearIssueTracker", () => {
           account: "julius",
           workspace: "acme",
           scopes: [{ key: "ENG", name: "Engineering" }],
+        });
+        const partial = yield* fakeLinear({
+          T3Viewer: () => ({
+            viewer: JULIUS,
+            organization: { urlKey: "acme" },
+            teams: { nodes: [{ id: "team_eng", key: "ENG", name: "Engineering" }] },
+          }),
+          T3Projects: () => ({
+            projects: {
+              nodes: [
+                {
+                  id: "proj_eng",
+                  name: "Eng",
+                  teams: {
+                    nodes: [{ key: "ENG" }],
+                    pageInfo: { hasNextPage: true, endCursor: "team_cur_fail" },
+                  },
+                },
+              ],
+              pageInfo: { hasNextPage: false, endCursor: null },
+            },
+          }),
+        }).tracker;
+        expect(yield* partial.probeCredential({ token: "token", fields: {} })).toEqual({
+          account: "julius",
+          workspace: "acme",
+          scopes: [
+            {
+              key: "ENG",
+              name: "Engineering",
+              subScopes: [{ key: "proj_eng", name: "Eng" }],
+            },
+          ],
         });
       }),
   );
