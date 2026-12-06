@@ -421,17 +421,20 @@ export const make = Effect.gen(function* () {
   ) {
     const replacement = yield* Ref.get(activeRef);
     if (status.status !== "running" || !replacement) {
-      // The supervisor skips exits while detached; request recovery explicitly.
-      const previousRunning = handedOffPrevious
-        ? yield* handedOffPrevious.child.isRunning.pipe(Effect.orElseSucceed(() => false))
-        : false;
-      if (handedOffPrevious && previousRunning) {
+      // The supervisor skips exits while detached; recheck after restoring so an exit cannot be orphaned.
+      if (handedOffPrevious) {
         yield* Ref.set(activeRef, handedOffPrevious);
-      } else {
+        const stillRunning = yield* handedOffPrevious.child.isRunning.pipe(
+          Effect.orElseSucceed(() => false),
+        );
+        if (stillRunning) {
+          return;
+        }
+        yield* Ref.set(activeRef, null);
         yield* stopConnector(handedOffPrevious);
-        // A failed spawn has no supervisor to request recovery.
-        yield* Queue.offer(recoveryRequests, desiredConfig);
       }
+      // A failed spawn has no supervisor to request recovery.
+      yield* Queue.offer(recoveryRequests, desiredConfig);
       return;
     }
     if (handedOffPrevious) {
