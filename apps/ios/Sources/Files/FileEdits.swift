@@ -1,4 +1,5 @@
 import CryptoKit
+import Darwin
 import Foundation
 
 actor FileEdits {
@@ -48,6 +49,22 @@ actor FileEdits {
         private(set) var previousBackups: [Data]?
         fileprivate var path: String?
 
+        // Value copies share a revision until one changes its recovery bytes.
+        fileprivate var revision = UUID()
+        private enum CodingKeys: String, CodingKey {
+            case baseline, text, position, backup, textBackup, repairBackup, previousBackups, path
+        }
+
+        fileprivate mutating func takeCopies() -> Copies {
+            let copies = Copies(backup: backup, textBackup: textBackup, repairBackup: repairBackup,
+                                previousBackups: previousBackups)
+            backup = nil
+            textBackup = nil
+            repairBackup = nil
+            previousBackups = nil
+            return copies
+        }
+
         init(original: String, text: String) {
             baseline = digest(original)
             self.text = text
@@ -61,6 +78,7 @@ actor FileEdits {
         }
 
         mutating func clearPreviousBackups() {
+            revision = UUID()
             previousBackups = nil
         }
 
@@ -77,6 +95,7 @@ actor FileEdits {
         mutating func keepBackup(_ bytes: Data, repairing: Bool) throws -> Bool {
             guard !needsBackupSpace(for: bytes, repairing: repairing) else { throw BackupLimitReached() }
             if hasCurrentBackup(bytes) { return false }
+            revision = UUID()
             guard backup != nil else {
                 backup = bytes
                 return true
@@ -133,6 +152,20 @@ actor FileEdits {
         }
     }
 
+    fileprivate struct Copies: Encodable {
+        let backup: Data?
+        let textBackup: Data?
+        let repairBackup: Data?
+        let previousBackups: [Data]?
+    }
+
+    private struct Prefix {
+        let revision: UUID
+        let count: Int
+        let digest: SHA256.Digest
+    }
+
+    private var prefixes: [URL: Prefix] = [:]
     private let root: URL
     private var removed: [String: ContinuousClock.Instant] = [:]
     private var recent: [String: [Entry]] = [:]
@@ -220,8 +253,12 @@ actor FileEdits {
         guard var folder = folder(key) else { throw WorkspaceError.unavailable }
         let entry = key.stored ?? existing(key, in: folder) ?? key.canonical
         let file = folder.appending(path: entry.file)
+        // A terminated process can leave one unpublished clone in this machine's directory.
+        let staging = folder.appending(path: ".pending")
         guard var draft else {
+            try delete(staging)
             try delete(file)
+            prefixes[file] = nil
             recent[key.machine]?.removeAll { $0.file == entry.file }
             // The editor can close as soon as save returns. Drop its cached recovery path first.
             var key = key
@@ -230,6 +267,7 @@ actor FileEdits {
             return
         }
         if !prepared.contains(key.machine) {
+            try delete(staging)
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             var values = URLResourceValues()
             values.isExcludedFromBackup = true
@@ -237,11 +275,72 @@ actor FileEdits {
             prepared.insert(key.machine)
         }
         draft.path = entry.path
-        try JSONEncoder().encode(draft).write(to: file, options: [.atomic, .completeFileProtection])
+        try write(draft, to: file, staging: staging)
         guard recent[key.machine]?.first?.file != entry.file else { return }
         recent[key.machine]?.removeAll { $0.file == entry.file }
         recent[key.machine]?.insert(entry, at: 0)
         await Self.changed()
+    }
+
+    private func write(_ draft: Draft, to file: URL, staging: URL) throws {
+        let encoder = JSONEncoder()
+        guard draft.backup != nil else {
+            try encoder.encode(draft).write(to: file, options: [.atomic, .completeFileProtection])
+            prefixes[file] = nil
+            return
+        }
+
+        // Join two nonempty JSON objects at their braces. Older builds read the same keys.
+        var body = draft
+        let copies = body.takeCopies()
+        var tail = try encoder.encode(body)
+        tail[0] = 0x2c // comma
+        if let prefix = prefixes[file], prefix.revision == draft.revision,
+           try updateClone(file, staging: staging, prefix: prefix, tail: tail) { return }
+
+        try delete(staging)
+        var data = try encoder.encode(copies)
+        data.removeLast()
+        let prefix = Prefix(revision: draft.revision, count: data.count, digest: SHA256.hash(data: data))
+        data.append(tail)
+        try data.write(to: file, options: [.atomic, .completeFileProtection])
+        prefixes[file] = prefix
+    }
+
+    private func updateClone(_ file: URL, staging: URL, prefix: Prefix, tail: Data) throws -> Bool {
+        let manager = FileManager.default
+        do {
+            try manager.createDirectory(at: staging, withIntermediateDirectories: false,
+                                        attributes: [.protectionKey: FileProtectionType.complete])
+        } catch { return false }
+        defer { try? manager.removeItem(at: staging) }
+        let copy = staging.appending(path: "draft")
+        #if os(iOS) && !targetEnvironment(simulator)
+        func protected(_ url: URL) -> Bool {
+            let attributes = try? manager.attributesOfItem(atPath: url.path)
+            return attributes?[.protectionKey] as? FileProtectionType == .complete
+        }
+        guard protected(file), protected(staging) else { return false }
+        #endif
+        guard clonefile(file.path, copy.path, 0) == 0 else { return false }
+        #if os(iOS) && !targetEnvironment(simulator)
+        guard protected(copy) else { return false }
+        #endif
+        // A missing or altered prefix must be rebuilt from the editor's recovery bytes.
+        let bytes = try Data(contentsOf: copy, options: .mappedIfSafe)
+        guard SHA256.hash(data: bytes.prefix(prefix.count)) == prefix.digest else { return false }
+        let handle = try FileHandle(forWritingTo: copy)
+        do {
+            try handle.seek(toOffset: UInt64(prefix.count))
+            try handle.write(contentsOf: tail)
+            try handle.truncate(atOffset: UInt64(prefix.count + tail.count))
+            try handle.close()
+        } catch {
+            try? handle.close()
+            throw error
+        }
+        guard rename(copy.path, file.path) == 0 else { throw POSIXError(.init(rawValue: errno) ?? .EIO) }
+        return true
     }
 
     func remove(environment: String) async throws {
@@ -249,6 +348,7 @@ actor FileEdits {
         // An editor can outlive its account while a write is in flight.
         removed[machine] = .now
         prepared.remove(machine)
+        prefixes.removeAll()
         try delete(root.appending(path: machine))
         recent[machine] = nil
         await Self.changed()

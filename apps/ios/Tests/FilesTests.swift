@@ -163,10 +163,15 @@ final class FilesTests: XCTestCase {
         XCTAssertTrue(try draft.keepBackup(host.bytes, repairing: false))
         let firstDamage = Data([0xff])
         XCTAssertTrue(try draft.keepBackup(firstDamage, repairing: true))
+        let edits = FileEdits(root: root)
+        try await edits.save(draft, for: key)
         let damaged = Data([0xef, 0xbb, 0xbf, 0xf0])
         XCTAssertTrue(try draft.keepBackup(damaged, repairing: true))
         XCTAssertFalse(try draft.keepBackup(damaged, repairing: true))
-        try await FileEdits(root: root).save(draft, for: key)
+        draft.text = "retry after another interrupted repair"
+        try await edits.save(draft, for: key)
+        draft.text = "try again"
+        try await edits.save(draft, for: key)
         let recovered = try await FileEdits(root: root).read(key)
         XCTAssertEqual(recovered?.backup, original)
         XCTAssertEqual(recovered?.textBackup, WorkspaceDocument.bom + Data("host".utf8))
@@ -186,6 +191,11 @@ final class FilesTests: XCTestCase {
             XCTAssertTrue($0 is FileEdits.BackupLimitReached)
         }
         XCTAssertEqual(draft.backupExports, full)
+        try await edits.save(draft, for: key)
+        draft.clearPreviousBackups()
+        try await edits.save(draft, for: key)
+        let cleared = try await FileEdits(root: root).read(key)
+        XCTAssertEqual(cleared?.backupExports, draft.backupExports)
     }
 
     func testRepairUsesTheOriginalBytesEvenWhenThePreviewMatchesTheDraft() throws {
