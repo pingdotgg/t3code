@@ -50,11 +50,11 @@ import { isUsageLimitsCommand } from "@t3tools/shared/usageLimits";
 import { trimMessageText } from "@t3tools/shared/model";
 import { msg } from "gt-i18n";
 import * as Cause from "effect/Cause";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Platform } from "nitro-ui-core";
 import { LiquidGlassView } from "nitro-ui-glass";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
-import { Text, View } from "nitro-ui-renderer";
+import { Text, View, type ViewRef } from "nitro-ui-renderer";
 
 import { useIsSplitExpanded } from "../../navigation/splitView.ts";
 import { useIOSChromePosture, usesLargeIOSComposerControls } from "../../ui/chromePosture.ts";
@@ -382,29 +382,35 @@ function ModelChip(props: { readonly threadRef: ScopedThreadRef; readonly compac
   );
 }
 
-// Each mounted thread composer, so the queue sheet's Edit and quote actions can update its draft.
-const draftLoaders = new Map<string, (text: string) => void>();
-const citationInserters = new Map<string, (citation: AssistantCitation) => void>();
+type ComposerMount = {
+  readonly loadDraft: (text: string, caret?: number) => void;
+  readonly insertCitation: (citation: AssistantCitation) => void;
+};
+
+// Mounted thread composers (newest last), so dictation, quote, and queue edits target the topmost one.
+const mountedComposers = new Map<string, ComposerMount[]>();
+const activeComposer = (key: string): ComposerMount | undefined =>
+  mountedComposers.get(key)?.at(-1);
 
 const draftKeyOf = (ref: ScopedThreadRef) => `${ref.environmentId}:${ref.threadId}`;
 
 /** Puts `text` in the thread's composer, if it is on screen. */
 export function loadComposerDraft(ref: ScopedThreadRef, text: string): void {
-  draftLoaders.get(draftKeyOf(ref))?.(text);
+  activeComposer(draftKeyOf(ref))?.loadDraft(text);
 }
 
 /** Puts `text` in the thread's composer now if it is on screen, else its saved draft. */
 export function queueComposerDraft(ref: ScopedThreadRef, text: string): void {
-  const loader = draftLoaders.get(draftKeyOf(ref));
-  if (loader) loader(text);
+  const active = activeComposer(draftKeyOf(ref));
+  if (active) active.loadDraft(text);
   else setComposerDraftText(draftKeyOf(ref), text);
 }
 
 /** Inserts an assistant citation chip into the thread's composer and focuses it. */
 export function insertComposerCitation(ref: ScopedThreadRef, citation: AssistantCitation): void {
-  const inserter = citationInserters.get(draftKeyOf(ref));
-  if (inserter) {
-    inserter(citation);
+  const active = activeComposer(draftKeyOf(ref));
+  if (active) {
+    active.insertCitation(citation);
     return;
   }
   const key = draftKeyOf(ref);
@@ -618,7 +624,7 @@ export function Composer(props: {
     ownerKey: composerKey,
     label: props.run !== undefined ? m(msg("Thread")) : m(msg("New thread")),
     read: () => {
-      const text = draftRef.current;
+      const text = readComposerDraft(composerKey).text;
       return {
         ownerKey: composerKey,
         text,
@@ -626,9 +632,9 @@ export function Composer(props: {
       };
     },
     commit: (text, nextSelection) => {
-      const loader = draftLoaders.get(composerKey);
-      if (loader) {
-        replaceDraft(text, nextSelection.end);
+      const active = activeComposer(composerKey);
+      if (active) {
+        active.loadDraft(text, nextSelection.end);
       } else {
         setComposerDraftText(composerKey, text);
       }
@@ -1105,17 +1111,29 @@ export function Composer(props: {
       )}
     </>
   );
+  const registerComposerRef = useCallback(
+    (view: ViewRef | null) => {
+      if (view === null) return;
+      const mount: ComposerMount = {
+        loadDraft: (text, caret) => latestReplaceDraft.current(text, caret),
+        insertCitation: (citation) => latestInsertCitation.current(citation),
+      };
+      const stack = mountedComposers.get(composerKey);
+      if (stack) stack.push(mount);
+      else mountedComposers.set(composerKey, [mount]);
+      return () => {
+        const current = mountedComposers.get(composerKey);
+        if (!current) return;
+        const index = current.lastIndexOf(mount);
+        if (index !== -1) current.splice(index, 1);
+        if (current.length === 0) mountedComposers.delete(composerKey);
+      };
+    },
+    [composerKey],
+  );
   return (
     <View
-      ref={(view) => {
-        if (view === null) return;
-        draftLoaders.set(composerKey, (text) => latestReplaceDraft.current(text));
-        citationInserters.set(composerKey, (citation) => latestInsertCitation.current(citation));
-        return () => {
-          draftLoaders.delete(composerKey);
-          citationInserters.delete(composerKey);
-        };
-      }}
+      ref={registerComposerRef}
       layout={{
         position: "absolute",
         left: sides.left + 12,
