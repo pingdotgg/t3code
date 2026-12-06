@@ -6,10 +6,11 @@ import {
   ProviderInstanceId,
   ServerConfig,
   type DesktopUpdateState,
+  type ServerUpdateStatus,
 } from "@l3tools/contracts";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { AsyncResult } from "effect/reactivity";
+import { AsyncResult, Atom } from "effect/reactivity";
 import type { useProviderUpdates } from "../ProviderUpdatesAction";
 import type { useServerUpdateCandidates } from "../ServerUpdatesDialog";
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -296,7 +297,15 @@ describe("SidebarUpdatePill update everything", () => {
     using _resetState = {
       [Symbol.dispose]: () => appAtomRegistry.set(state, { status: "idle" }),
     };
-    using refresh = vi.spyOn(serverEnvironment, "refreshUpdateStatus").mockImplementation(() => {});
+    const refreshed = Atom.make(
+      AsyncResult.success<ServerUpdateStatus>({
+        currentVersion: "0.0.49",
+        latestVersion: "0.0.51",
+        updateAvailable: true,
+        updater: "boot-service",
+      }),
+    );
+    using refresh = vi.spyOn(serverEnvironment, "refreshUpdateStatus").mockReturnValue(refreshed);
     mocks.updateServer
       .mockImplementationOnce(() => {
         appAtomRegistry.set(state, {
@@ -335,6 +344,105 @@ describe("SidebarUpdatePill update everything", () => {
       [environment, "0.0.50"],
       [environment, "0.0.51"],
     ]);
+  });
+
+  it("leaves the desktop-owned server pending when a remote update fails", async () => {
+    const remote = setupFleet({ ...availableUpdate([]), status: "idle", availableVersion: null });
+    const local = { environmentId: EnvironmentId.make("local"), label: "Local server" };
+    mocks.candidates.push({
+      environment: local,
+      offer: { kind: "available", version: "0.0.50" },
+      desktopOwned: true,
+    });
+    mocks.updateServer.mockResolvedValueOnce(false).mockResolvedValue(true);
+
+    await using screen = await render(<SidebarUpdatePill />);
+    await userEvent.click(screen.getByRole("button", { name: "Update everything" }));
+    const dialog = page.getByRole("dialog");
+    await userEvent.click(dialog.getByRole("button", { name: "Update all" }));
+    await expect.element(dialog.getByRole("button", { name: "Retry" })).toBeEnabled();
+    expect(mocks.updateServer.mock.calls).toEqual([[remote, "0.0.50"]]);
+    await expect
+      .element(
+        dialog
+          .getByRole("listitem")
+          .filter({ hasText: local.label })
+          .getByText("Ready to update to 0.0.50"),
+      )
+      .toBeVisible();
+  });
+
+  it.each([
+    {
+      currentVersion: "0.0.50",
+      latestVersion: "0.0.50",
+      reason: "l3@0.0.50 is not newer than the running 0.0.50; L3 Code never downgrades.",
+      detail: "You are up to date.",
+      desktopOwned: false,
+    },
+    {
+      currentVersion: "0.0.49",
+      latestVersion: null,
+      reason: "l3@0.0.50 is not a published L3 Code release.",
+      detail: "Unavailable",
+      desktopOwned: true,
+    },
+  ])("settles a rejected server offer as $detail", async (scenario) => {
+    const remote = setupFleet({ ...availableUpdate([]), status: "idle", availableVersion: null });
+    const local = { environmentId: EnvironmentId.make("local"), label: "Local server" };
+    if (scenario.desktopOwned) {
+      mocks.candidates.push({
+        environment: local,
+        offer: { kind: "available", version: "0.0.50" },
+        desktopOwned: true,
+      });
+    }
+    const state = serverUpdateStateAtom(remote.environmentId);
+    using _resetState = {
+      [Symbol.dispose]: () => appAtomRegistry.set(state, { status: "idle" }),
+    };
+    const refreshed = Atom.make(
+      AsyncResult.success<ServerUpdateStatus>({
+        currentVersion: scenario.currentVersion,
+        latestVersion: scenario.latestVersion,
+        updateAvailable: false,
+        updater: "boot-service",
+      }),
+    );
+    using refresh = vi.spyOn(serverEnvironment, "refreshUpdateStatus").mockReturnValue(refreshed);
+    mocks.updateServer
+      .mockImplementationOnce(() => {
+        appAtomRegistry.set(state, {
+          status: "failed",
+          stage: "downloading",
+          fromVersion: "0.0.49",
+          targetVersion: "0.0.50",
+          message: scenario.reason,
+          offerChanged: true,
+        });
+        return false;
+      })
+      .mockResolvedValue(true);
+
+    await using screen = await render(<SidebarUpdatePill />);
+    await userEvent.click(screen.getByRole("button", { name: "Update everything" }));
+    const dialog = page.getByRole("dialog");
+    const updateAll = dialog.getByRole("button", { name: "Update all" });
+    await userEvent.click(updateAll);
+    await expect.element(dialog.getByText("Close", { exact: true })).toBeEnabled();
+    const remoteRow = dialog.getByRole("listitem").filter({ hasText: remote.label });
+    expect(remoteRow.element().textContent).toContain(scenario.detail);
+    await expect.element(remoteRow.getByRole("button", { name: "Retry" })).not.toBeInTheDocument();
+    await expect.element(updateAll).toBeDisabled();
+    expect(refresh).toHaveBeenCalledExactlyOnceWith(appAtomRegistry, remote.environmentId);
+    expect(mocks.updateServer.mock.calls).toEqual(
+      scenario.desktopOwned
+        ? [
+            [remote, "0.0.50"],
+            [local, "0.0.50"],
+          ]
+        : [[remote, "0.0.50"]],
+    );
   });
 
   it("lists offline servers and retries a failed server before restarting the app", async () => {
@@ -434,7 +542,9 @@ it("refreshes server offers while the sidebar is mounted and stops on unmount", 
   setup(null);
   mocks.isElectron = false;
   mocks.online = true;
-  using refresh = vi.spyOn(serverEnvironment, "refreshUpdateStatus").mockImplementation(() => {});
+  using refresh = vi
+    .spyOn(serverEnvironment, "refreshUpdateStatus")
+    .mockReturnValue(Atom.make(AsyncResult.initial()));
   // The first mount registers the interval.
   using _timers = fakeTimers();
   await using screen = await render(<SidebarUpdatePill />);
