@@ -1,5 +1,4 @@
 const LINE_SPLIT = /(?<=\n)|(?<=\r)(?!\n)/u;
-const LINE_ENDING = /[\r\n]+$/u;
 // Backtick fence info strings cannot contain backticks (CommonMark §4.5).
 const FENCE_OPEN = /^( {0,3})(`{3,}(?![^`]*`)|~{3,})([\s\S]*)$/;
 const CAROUSEL_FENCE_HINT = /^[ \t]{0,3}(?:`{3,}|~{3,})[ \t]*carousel[ \t]*$/im;
@@ -30,8 +29,15 @@ interface OpenFence {
 }
 
 function splitLineEnding(line: string): readonly [content: string, ending: string] {
-  const ending = LINE_ENDING.exec(line)?.[0] ?? "";
-  return [line.slice(0, line.length - ending.length), ending];
+  const length = line.length;
+  if (length === 0) return ["", ""];
+  const last = line[length - 1];
+  if (last === "\n") {
+    const cut = length >= 2 && line[length - 2] === "\r" ? length - 2 : length - 1;
+    return [line.slice(0, cut), line.slice(cut)];
+  }
+  if (last === "\r") return [line.slice(0, length - 1), "\r"];
+  return [line, ""];
 }
 
 function parseOpenFence(content: string): OpenFence | null {
@@ -196,8 +202,9 @@ export function unwrapMarkdownCarouselBlocks(markdown: string): string {
     out.push(unwrapped);
     const nextLine = lines[cursor + 1];
     if (nextLine !== undefined && splitLineEnding(nextLine)[0].trim().length > 0) {
-      const unwrappedEnding = LINE_ENDING.exec(unwrapped)?.[0] ?? "";
-      out.push(unwrappedEnding ? newline : newline + newline);
+      const last = unwrapped.at(-1);
+      const endsWithNewline = last === "\n" || last === "\r";
+      out.push(endsWithNewline ? newline : newline + newline);
     }
     index = cursor;
   }
