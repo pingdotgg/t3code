@@ -3898,16 +3898,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         yield* effectOutbox.firstSteer(threadId, message.id),
       )?.request;
       const steer = firstSteer?.type === "provider-turn.steer" ? firstSteer : undefined;
-      const afterRunOrdinal = Math.max(
-        0,
-        Math.min(
-          steer?.steerFollowUpAfterRunOrdinal ??
-            Math.max(...projection.runs.map((candidate) => candidate.ordinal)),
-          ...projection.runs.flatMap((candidate) =>
-            candidate.userMessageId === message.id ? [candidate.ordinal - 1] : [],
-          ),
-        ),
-      );
+      let afterRunOrdinal = steer?.steerFollowUpAfterRunOrdinal ?? -Infinity;
+      if (steer?.steerFollowUpAfterRunOrdinal === undefined) {
+        for (const candidate of projection.runs) {
+          if (candidate.ordinal > afterRunOrdinal) {
+            afterRunOrdinal = candidate.ordinal;
+          }
+        }
+      }
+      for (const candidate of projection.runs) {
+        if (candidate.userMessageId === message.id && candidate.ordinal - 1 < afterRunOrdinal) {
+          afterRunOrdinal = candidate.ordinal - 1;
+        }
+      }
+      afterRunOrdinal = Math.max(0, afterRunOrdinal);
       placed.push({ item, run, message, steer, afterRunOrdinal });
     }
     // Each requeue starts the queue once it commits, so earlier places go first.
@@ -7223,9 +7227,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             providerTurnId: providerTurn.id,
             messageId: input.messageId,
             ...(steerCarriesSelection ? { modelSelection: input.modelSelection } : {}),
-            steerFollowUpAfterRunOrdinal: Math.max(
+            steerFollowUpAfterRunOrdinal: input.projection.runs.reduce(
+              (max, candidate) => (candidate.ordinal > max ? candidate.ordinal : max),
               0,
-              ...input.projection.runs.map((run) => run.ordinal),
             ),
           },
         } satisfies PendingOrchestrationEffectV2,
@@ -7238,11 +7242,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     );
     const currentRootNode = input.projection.nodes.find((candidate) => candidate.id === rootNodeId);
     const attemptOrdinal =
-      Math.max(
+      input.projection.attempts.reduce(
+        (max, candidate) =>
+          candidate.runId === targetRun.id && candidate.attemptOrdinal > max
+            ? candidate.attemptOrdinal
+            : max,
         0,
-        ...input.projection.attempts
-          .filter((candidate) => candidate.runId === targetRun.id)
-          .map((candidate) => candidate.attemptOrdinal),
       ) + 1;
     const nextAttemptId = idAllocator.derive.runAttempt({
       runId: targetRun.id,
@@ -8744,17 +8749,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ),
         );
         steerFollowUpQueuePosition =
-          Math.max(
-            0,
-            ...projection.runs
-              .filter(
-                (candidate) =>
-                  candidate.status === "queued" &&
-                  (candidate.ordinal <= afterRunOrdinal ||
-                    earlierSteerMessageIds.has(candidate.userMessageId)),
-              )
-              .map((candidate) => candidate.queuePosition ?? candidate.ordinal),
-          ) + 1;
+          projection.runs.reduce((max, candidate) => {
+            if (
+              candidate.status === "queued" &&
+              (candidate.ordinal <= afterRunOrdinal ||
+                earlierSteerMessageIds.has(candidate.userMessageId))
+            ) {
+              const pos = candidate.queuePosition ?? candidate.ordinal;
+              return pos > max ? pos : max;
+            }
+            return max;
+          }, 0) + 1;
       }
       const run: OrchestrationV2Run = {
         id: runId,
@@ -8782,12 +8787,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           queuedRunStop !== undefined
             ? 1
             : (steerFollowUpQueuePosition ??
-              Math.max(
-                0,
-                ...projection.runs
-                  .filter((candidate) => candidate.status === "queued")
-                  .map((candidate) => candidate.queuePosition ?? candidate.ordinal),
-              ) + 1),
+              projection.runs.reduce((max, candidate) => {
+                if (candidate.status === "queued") {
+                  const pos = candidate.queuePosition ?? candidate.ordinal;
+                  return pos > max ? pos : max;
+                }
+                return max;
+              }, 0) + 1),
         requestedAt: now,
         startedAt: null,
         completedAt: null,

@@ -25,6 +25,8 @@ import * as ProcessLauncher from "../process/ProcessLauncher.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as GitVcsDriver from "./GitVcsDriver.ts";
 import {
+  captureRepoFidelity,
+  createCheckpointRecoveryFidelity,
   restoreRepoFidelityWorktree,
   verifyRepoFidelity,
   type RepoFidelitySnapshot,
@@ -3326,6 +3328,8 @@ it.live(
         realCwd: realRepo,
         workspaceRoot: realRepo,
         topLevel: realRepo,
+        gitDirRealPath: path.join(realRepo, ".git"),
+        gitCommonDirRealPath: path.join(realRepo, ".git"),
         rootMode: rootStat.mode & 0o7777,
         headCommit: null,
         indexPath: path.join(realRepo, ".git", "index"),
@@ -3339,6 +3343,7 @@ it.live(
         excludePaths: [],
         nestedRepoDirs: new Set(),
         submoduleRealPaths: new Set(),
+        submodules: [],
       };
 
       const restoreErr = yield* restoreRepoFidelityWorktree({
@@ -3362,6 +3367,81 @@ it.live(
       assert.strictEqual(
         yield* fileSystem.readFileString(path.join(outsideNewDir, "precious.txt")),
         "keep-outside\n",
+      );
+    }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
+);
+
+it.live(
+  "handles 150,000+ pre-restore ignored paths during compensation without stack overflow",
+  () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const driver = yield* GitVcsDriver.makeVcsDriverShape();
+      const cwd = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "t3-large-ignored-compensation-",
+      });
+      const { git, checkpointRef } = yield* makeCheckpointFixture(driver, cwd);
+      yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef });
+
+      const realCwd = yield* fileSystem.realPath(cwd);
+      const gitDirRealPath = yield* fileSystem.realPath(path.join(realCwd, ".git"));
+      const headCommit = (yield* git(["rev-parse", "HEAD"])).stdout.trim();
+      const largeIgnoredCount = 160_000;
+      const preRestoreIgnoredRepoPaths = Array.from(
+        { length: largeIgnoredCount },
+        (_, index) => `ignored-bulk/dir-${index % 100}/entry-${index}.log`,
+      );
+      // Add a final colliding entry so compensation fails cleanly after processing all 160k paths
+      // without needing 160k real files on disk or mutating the workspace.
+      preRestoreIgnoredRepoPaths.push("file.txt");
+
+      const recoveryFidelity = createCheckpointRecoveryFidelity();
+      yield* Effect.ensuring(
+        Effect.gen(function* () {
+          yield* captureRepoFidelity({
+            handle: recoveryFidelity,
+            operation: "test.large-ignored-compensation",
+            cwd,
+            realCwd,
+            topLevel: realCwd,
+            gitDirRealPath,
+            gitCommonDirRealPath: gitDirRealPath,
+            headCommit,
+            indexPath: path.join(gitDirRealPath, "index"),
+            preserveContentPaths: new Set(),
+            preserveAllContent: false,
+            untrackedPaths: [],
+            ignoredDirs: new Set(),
+            ignoredFiles: new Set(preRestoreIgnoredRepoPaths),
+            preRestoreIgnoredRepoPaths,
+            preRestoreIgnoredCwdPaths: [],
+            excludePaths: [],
+            submoduleRelPaths: new Set(),
+            submoduleRealPaths: new Set(),
+            submodules: [],
+          });
+
+          let workspaceUnchanged = false;
+          const err = yield* driver.checkpoints
+            .restoreCheckpoint({
+              cwd,
+              checkpointRef,
+              preserveIgnoredFiles: true,
+              recoveryFidelity,
+              onConfirmedWorkspaceUnchanged: () => {
+                workspaceUnchanged = true;
+              },
+            })
+            .pipe(Effect.flip);
+
+          assert.strictEqual(err._tag, "VcsProcessExitError");
+          if (err._tag === "VcsProcessExitError") {
+            assert.include(err.detail, "pre-existing ignored files collide");
+          }
+          assert.isTrue(workspaceUnchanged);
+        }),
+        recoveryFidelity.cleanup,
       );
     }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );

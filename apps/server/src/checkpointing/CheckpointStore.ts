@@ -105,6 +105,8 @@ export interface DeleteCheckpointRefsInput {
   readonly checkpointRefs: ReadonlyArray<CheckpointRef>;
   /** Additional checkpoint refs whose gitlinks should be included when cleaning submodule refs. */
   readonly submoduleContextRefs?: ReadonlyArray<CheckpointRef>;
+  /** Optional fidelity store holding validated submodule gitdirs so deinitialized submodules are also cleaned. */
+  readonly recoveryFidelity?: VcsCheckpointRecoveryFidelity;
 }
 
 export class CheckpointStore extends Context.Service<

@@ -234,7 +234,9 @@ export const dispatchCommand = Effect.fn("ThreadMessageIntake.dispatchCommand")(
           threadId: command.threadId,
           attachments,
         });
-        claimedPaths.push(...claimed.claimedPaths);
+        for (const claimedPath of claimed.claimedPaths) {
+          claimedPaths.push(claimedPath);
+        }
         Object.defineProperty(attachmentsByQuestionId, questionId, {
           value: claimed.attachments,
           enumerable: true,

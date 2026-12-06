@@ -4217,7 +4217,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             unread.map((run) => run.id),
           );
           showPrompts(more);
-          prompts.push(...more);
+          for (const prompt of more) {
+            prompts.push(prompt);
+          }
         }
         if (batch.some((run) => anchorsModelSwitch(run, shownMessageIds))) break;
       }

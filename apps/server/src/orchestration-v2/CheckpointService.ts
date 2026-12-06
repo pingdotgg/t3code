@@ -993,6 +993,7 @@ export const layer: Layer.Layer<
                 ...(entry.snapshot.submoduleContextRefs === undefined
                   ? {}
                   : { submoduleContextRefs: entry.snapshot.submoduleContextRefs }),
+                recoveryFidelity: state.recoveryFidelity,
               })
               .pipe(Effect.ignore),
           { discard: true },
@@ -1058,6 +1059,7 @@ export const layer: Layer.Layer<
                               cwd: target.scope.cwd,
                               checkpointRefs: [preRewindRef, preRewindIndexRef],
                               submoduleContextRefs: [target.checkpoint.ref],
+                              recoveryFidelity: state.recoveryFidelity,
                             })
                             .pipe(Effect.ignore);
                           return yield* Effect.fail(

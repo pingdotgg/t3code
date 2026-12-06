@@ -32,11 +32,23 @@ export type CapturedWorktreeEntry =
         | { readonly storage: "file"; readonly path: string };
     };
 
+export interface RecordedSubmoduleEntry {
+  readonly realPath: string;
+  readonly gitDirRealPath: string;
+}
+
+export interface TrackedOrTargetPathInfo {
+  readonly hasNonGitlink: boolean;
+  readonly hasGitlink: boolean;
+}
+
 export interface RepoFidelitySnapshot {
   readonly cwd: string;
   readonly realCwd: string;
   readonly workspaceRoot: string;
   readonly topLevel: string;
+  readonly gitDirRealPath: string;
+  readonly gitCommonDirRealPath: string;
   readonly rootMode: number;
   readonly headCommit: string | null;
   readonly indexPath: string;
@@ -56,6 +68,7 @@ export interface RepoFidelitySnapshot {
   readonly excludePaths: ReadonlyArray<string>;
   readonly nestedRepoDirs: ReadonlySet<string>;
   readonly submoduleRealPaths: ReadonlySet<string>;
+  readonly submodules: ReadonlyArray<RecordedSubmoduleEntry>;
 }
 
 interface RecoveryFidelityStore {
@@ -531,27 +544,36 @@ const isExcludedPath = (relPath: string, excludePaths: ReadonlyArray<string>): b
   );
 };
 
-const hasProtectedDescendant = (
-  dirRelPath: string,
+const buildProtectedAncestors = (
   snapshot: Pick<
     RepoFidelitySnapshot,
     "excludePaths" | "ignoredDirs" | "ignoredFiles" | "nestedRepoDirs"
   >,
-): boolean => {
-  const prefix = `${dirRelPath}/`;
+): ReadonlySet<string> => {
+  const ancestors = new Set<string>();
+  const addAncestors = (relPath: string, includeSelf: boolean) => {
+    if (includeSelf) {
+      ancestors.add(relPath);
+    }
+    let slash = relPath.indexOf("/");
+    while (slash !== -1) {
+      ancestors.add(relPath.slice(0, slash));
+      slash = relPath.indexOf("/", slash + 1);
+    }
+  };
   for (const excluded of snapshot.excludePaths) {
-    if (excluded === dirRelPath || excluded.startsWith(prefix)) return true;
+    addAncestors(excluded, true);
   }
   for (const ignoredDir of snapshot.ignoredDirs) {
-    if (ignoredDir === dirRelPath || ignoredDir.startsWith(prefix)) return true;
+    addAncestors(ignoredDir, true);
   }
   for (const ignoredFile of snapshot.ignoredFiles) {
-    if (ignoredFile.startsWith(prefix)) return true;
+    addAncestors(ignoredFile, false);
   }
   for (const nestedDir of snapshot.nestedRepoDirs) {
-    if (nestedDir === dirRelPath || nestedDir.startsWith(prefix)) return true;
+    addAncestors(nestedDir, true);
   }
-  return false;
+  return ancestors;
 };
 
 const hasDotGitEntry = async (dirPath: string): Promise<boolean> => {
@@ -563,6 +585,194 @@ const hasDotGitEntry = async (dirPath: string): Promise<boolean> => {
     throw error;
   }
 };
+
+type RelativePathProbe =
+  | { readonly kind: "absent" }
+  | { readonly kind: "symlink-ancestor" }
+  | { readonly kind: "non-dir-ancestor" }
+  | { readonly kind: "symlink" }
+  | { readonly kind: "directory"; readonly fullPath: string }
+  | { readonly kind: "other" };
+
+export const assertNoNestedRepoBoundaryOverlap = Effect.fn(
+  "GitVcsDriver.assertNoNestedRepoBoundaryOverlap",
+)(function* (input: {
+  readonly operation: string;
+  readonly cwd: string;
+  readonly paths: ReadonlyMap<string, TrackedOrTargetPathInfo>;
+  readonly populatedSubmoduleRelPaths: ReadonlySet<string>;
+  readonly excludePaths: ReadonlyArray<string>;
+}): Effect.fn.Return<void, VcsError> {
+  if (input.paths.size === 0) {
+    return;
+  }
+  yield* Effect.tryPromise({
+    try: async () => {
+      const workspaceRootReal = await resolveWorkspaceRootReal(input.cwd);
+      const probeCache = new Map<string, RelativePathProbe>();
+      const dotGitCache = new Map<string, boolean>();
+      const scannedDirs = new Set<string>();
+
+      const probeRelativeNoFollow = async (relPath: string): Promise<RelativePathProbe> => {
+        const cached = probeCache.get(relPath);
+        if (cached !== undefined) return cached;
+        const segments = validateRelativeWorkspacePath(relPath);
+        let current = workspaceRootReal;
+        let prefix = "";
+        for (let i = 0; i < segments.length; i += 1) {
+          const segment = segments[i]!;
+          prefix = prefix.length === 0 ? segment : `${prefix}/${segment}`;
+          const segCached = probeCache.get(prefix);
+          if (segCached !== undefined) {
+            if (i < segments.length - 1) {
+              if (segCached.kind === "directory") {
+                current = segCached.fullPath;
+                continue;
+              }
+              const result: RelativePathProbe =
+                segCached.kind === "absent"
+                  ? { kind: "absent" }
+                  : segCached.kind === "symlink" || segCached.kind === "symlink-ancestor"
+                    ? { kind: "symlink-ancestor" }
+                    : { kind: "non-dir-ancestor" };
+              probeCache.set(relPath, result);
+              return result;
+            }
+            return segCached;
+          }
+          const next = NodePath.join(current, segment);
+          let stat: NodeFS.Stats;
+          try {
+            stat = await NodeFSP.lstat(next);
+          } catch (error) {
+            if (isErrno(error, "ENOENT", "ENOTDIR")) {
+              const absent: RelativePathProbe = { kind: "absent" };
+              probeCache.set(prefix, absent);
+              probeCache.set(relPath, absent);
+              return absent;
+            }
+            throw error;
+          }
+          if (stat.isSymbolicLink()) {
+            probeCache.set(prefix, { kind: "symlink" });
+            if (i < segments.length - 1) {
+              const symAnc: RelativePathProbe = { kind: "symlink-ancestor" };
+              probeCache.set(relPath, symAnc);
+              return symAnc;
+            }
+            return { kind: "symlink" };
+          }
+          if (stat.isDirectory()) {
+            const dirProbe: RelativePathProbe = { kind: "directory", fullPath: next };
+            probeCache.set(prefix, dirProbe);
+            current = next;
+            if (i === segments.length - 1) {
+              return dirProbe;
+            }
+            continue;
+          }
+          probeCache.set(prefix, { kind: "other" });
+          if (i < segments.length - 1) {
+            const nonDir: RelativePathProbe = { kind: "non-dir-ancestor" };
+            probeCache.set(relPath, nonDir);
+            return nonDir;
+          }
+          return { kind: "other" };
+        }
+        return { kind: "absent" };
+      };
+
+      const cachedHasDotGit = async (dirPath: string): Promise<boolean> => {
+        const cached = dotGitCache.get(dirPath);
+        if (cached !== undefined) return cached;
+        const result = await hasDotGitEntry(dirPath);
+        dotGitCache.set(dirPath, result);
+        return result;
+      };
+
+      const containsDescendantDotGit = async (
+        dirRelPath: string,
+        dirFullPath: string,
+      ): Promise<boolean> => {
+        if (scannedDirs.has(dirRelPath)) return false;
+        scannedDirs.add(dirRelPath);
+        const dirReal = await NodeFSP.realpath(dirFullPath);
+        if (!isStrictDescendantPath(workspaceRootReal, dirReal)) {
+          throw new Error(`Directory escaped workspace root: ${dirRelPath}`);
+        }
+        const names = await NodeFSP.readdir(dirReal);
+        for (const name of names) {
+          if (
+            name === "" ||
+            name === "." ||
+            name === ".." ||
+            name.includes("/") ||
+            name.includes("\0")
+          ) {
+            throw new Error(`Unsafe workspace entry name: ${name}`);
+          }
+          const childRelPath = `${dirRelPath}/${name}`;
+          if (isExcludedPath(childRelPath, input.excludePaths)) continue;
+          const childFullPath = NodePath.join(dirReal, name);
+          const stat = await NodeFSP.lstat(childFullPath);
+          if (stat.isSymbolicLink() || !stat.isDirectory()) continue;
+          if (await cachedHasDotGit(childFullPath)) {
+            return true;
+          }
+          if (await containsDescendantDotGit(childRelPath, childFullPath)) {
+            return true;
+          }
+        }
+        return false;
+      };
+
+      const strictAncestorDirs = new Set<string>();
+      for (const relPath of input.paths.keys()) {
+        let slash = relPath.indexOf("/");
+        while (slash !== -1) {
+          strictAncestorDirs.add(relPath.slice(0, slash));
+          slash = relPath.indexOf("/", slash + 1);
+        }
+      }
+
+      // 1. Any tracked/target/HEAD/index path strictly inside a directory containing `.git`
+      //    would let outer Git overwrite or delete files inside that nested repository.
+      for (const dirRel of strictAncestorDirs) {
+        const probe = await probeRelativeNoFollow(dirRel);
+        if (probe.kind === "directory" && (await cachedHasDotGit(probe.fullPath))) {
+          throw new Error(`Path overlaps nested repository at ${dirRel}.`);
+        }
+      }
+
+      // 2. Any tracked/target/HEAD/index path landing directly on or above a nested repository
+      //    (unless it is strictly a gitlink for a validated populated submodule) must fail closed.
+      for (const [relPath, info] of input.paths) {
+        const probe = await probeRelativeNoFollow(relPath);
+        if (probe.kind !== "directory") continue;
+        if (await cachedHasDotGit(probe.fullPath)) {
+          const isAllowedSubmoduleGitlink =
+            input.populatedSubmoduleRelPaths.has(relPath) && !info.hasNonGitlink;
+          if (!isAllowedSubmoduleGitlink) {
+            throw new Error(`Path collides with nested repository at ${relPath}.`);
+          }
+          continue;
+        }
+        if (info.hasNonGitlink || !input.populatedSubmoduleRelPaths.has(relPath)) {
+          if (await containsDescendantDotGit(relPath, probe.fullPath)) {
+            throw new Error(`Path overlaps descendant nested repository under ${relPath}.`);
+          }
+        }
+      }
+    },
+    catch: () =>
+      toFidelityError(
+        input.operation,
+        "git restore",
+        input.cwd,
+        "Cannot restore checkpoint because a tracked or target path overlaps a nested Git repository.",
+      ),
+  });
+});
 
 const pathDepth = (relPath: string): number => {
   let depth = 1;
@@ -601,6 +811,8 @@ export const captureRepoFidelity = Effect.fn("GitVcsDriver.captureRepoFidelity")
   readonly cwd: string;
   readonly realCwd: string;
   readonly topLevel: string;
+  readonly gitDirRealPath: string;
+  readonly gitCommonDirRealPath: string;
   readonly headCommit: string | null;
   readonly indexPath: string;
   readonly preserveContentPaths: ReadonlySet<string>;
@@ -613,6 +825,8 @@ export const captureRepoFidelity = Effect.fn("GitVcsDriver.captureRepoFidelity")
   readonly excludePaths: ReadonlyArray<string>;
   readonly submoduleRelPaths: ReadonlySet<string>;
   readonly submoduleRealPaths: ReadonlySet<string>;
+  readonly submodules: ReadonlyArray<RecordedSubmoduleEntry>;
+  readonly nestedRepoForbiddenPaths?: ReadonlyMap<string, TrackedOrTargetPathInfo>;
 }): Effect.fn.Return<void, VcsError> {
   const store = getStore(input.handle);
   if (store === undefined) {
@@ -648,6 +862,26 @@ export const captureRepoFidelity = Effect.fn("GitVcsDriver.captureRepoFidelity")
 
       const entries = new Map<string, CapturedWorktreeEntry>();
       const nestedRepoDirs = new Set<string>(input.submoduleRelPaths);
+      const forbiddenNestedAncestors = new Set<string>();
+      const forbiddenNestedExact = new Set<string>();
+      const addForbiddenPath = (relPath: string, allowSubmoduleGitlink: boolean) => {
+        let slash = relPath.indexOf("/");
+        while (slash !== -1) {
+          forbiddenNestedAncestors.add(relPath.slice(0, slash));
+          slash = relPath.indexOf("/", slash + 1);
+        }
+        if (!allowSubmoduleGitlink) {
+          forbiddenNestedExact.add(relPath);
+        }
+      };
+      for (const relPath of input.preserveContentPaths) {
+        addForbiddenPath(relPath, input.submoduleRelPaths.has(relPath));
+      }
+      if (input.nestedRepoForbiddenPaths !== undefined) {
+        for (const [relPath, info] of input.nestedRepoForbiddenPaths) {
+          addForbiddenPath(relPath, input.submoduleRelPaths.has(relPath) && !info.hasNonGitlink);
+        }
+      }
 
       const walkDir = async (dirRelPath: string | null, dirRealPath: string): Promise<void> => {
         const names = (await NodeFSP.readdir(dirRealPath)).toSorted();
@@ -664,9 +898,27 @@ export const captureRepoFidelity = Effect.fn("GitVcsDriver.captureRepoFidelity")
           }
           const childRelPath = dirRelPath === null ? name : `${dirRelPath}/${name}`;
           if (isExcludedPath(childRelPath, input.excludePaths)) continue;
-          if (input.ignoredDirs.has(childRelPath)) continue;
+          if (input.ignoredDirs.has(childRelPath)) {
+            if (
+              forbiddenNestedAncestors.has(childRelPath) ||
+              forbiddenNestedExact.has(childRelPath)
+            ) {
+              throw new Error(
+                `Ignored nested repository overlaps restorable path: ${childRelPath}`,
+              );
+            }
+            continue;
+          }
           if (input.ignoredFiles.has(childRelPath)) continue;
-          if (nestedRepoDirs.has(childRelPath)) continue;
+          if (nestedRepoDirs.has(childRelPath)) {
+            if (
+              forbiddenNestedAncestors.has(childRelPath) ||
+              forbiddenNestedExact.has(childRelPath)
+            ) {
+              throw new Error(`Nested repository overlaps restorable path: ${childRelPath}`);
+            }
+            continue;
+          }
 
           const childFullPath = NodePath.join(dirRealPath, name);
           const stat = await NodeFSP.lstat(childFullPath);
@@ -679,6 +931,12 @@ export const captureRepoFidelity = Effect.fn("GitVcsDriver.captureRepoFidelity")
 
           if (stat.isDirectory()) {
             if (await hasDotGitEntry(childFullPath)) {
+              if (
+                forbiddenNestedAncestors.has(childRelPath) ||
+                forbiddenNestedExact.has(childRelPath)
+              ) {
+                throw new Error(`Nested repository overlaps restorable path: ${childRelPath}`);
+              }
               nestedRepoDirs.add(childRelPath);
               continue;
             }
@@ -745,19 +1003,22 @@ export const captureRepoFidelity = Effect.fn("GitVcsDriver.captureRepoFidelity")
         realCwd: input.realCwd,
         workspaceRoot: workspaceRootReal,
         topLevel: input.topLevel,
+        gitDirRealPath: input.gitDirRealPath,
+        gitCommonDirRealPath: input.gitCommonDirRealPath,
         rootMode,
         headCommit: input.headCommit,
         indexPath: input.indexPath,
         index,
         entries,
-        untrackedPaths: input.untrackedPaths,
+        untrackedPaths: input.untrackedPaths.slice(),
         ignoredDirs: new Set(input.ignoredDirs),
         ignoredFiles: new Set(input.ignoredFiles),
-        preRestoreIgnoredRepoPaths: [...input.preRestoreIgnoredRepoPaths],
-        preRestoreIgnoredCwdPaths: [...input.preRestoreIgnoredCwdPaths],
-        excludePaths: [...input.excludePaths],
+        preRestoreIgnoredRepoPaths: input.preRestoreIgnoredRepoPaths.slice(),
+        preRestoreIgnoredCwdPaths: input.preRestoreIgnoredCwdPaths.slice(),
+        excludePaths: input.excludePaths.slice(),
         nestedRepoDirs,
         submoduleRealPaths: new Set(input.submoduleRealPaths),
+        submodules: input.submodules.slice(),
       };
     },
     catch: () =>
@@ -813,6 +1074,7 @@ export const restoreRepoFidelityWorktree = Effect.fn("GitVcsDriver.restoreRepoFi
 
         // 2. Walk current workspace without following symlinks to remove strays and unblock restrictive dirs.
         const strayOrMismatched: Array<string> = [];
+        const protectedAncestors = buildProtectedAncestors(input.snapshot);
         const shouldSkip = (relPath: string): boolean =>
           isExcludedPath(relPath, input.snapshot.excludePaths) ||
           input.snapshot.ignoredDirs.has(relPath) ||
@@ -849,7 +1111,7 @@ export const restoreRepoFidelityWorktree = Effect.fn("GitVcsDriver.restoreRepoFi
 
             if (stat.isDirectory()) {
               if (expected === undefined || expected.kind !== "directory") {
-                if (hasProtectedDescendant(childRelPath, input.snapshot)) {
+                if (protectedAncestors.has(childRelPath)) {
                   const childRealPath = await NodeFSP.realpath(childFullPath);
                   if (!isStrictDescendantPath(workspaceRootReal, childRealPath)) {
                     throw new Error(`Directory escaped workspace root: ${childRelPath}`);
@@ -1233,13 +1495,38 @@ export const verifyRepoFidelity = Effect.fn("GitVcsDriver.verifyRepoFidelity")(f
         return false;
       }
 
-      // 4. Confirm pre-existing ignored files still exist without following ancestor symlinks.
+      // 4. Confirm pre-existing ignored files still exist without following ancestor symlinks,
+      //    caching validated ancestor directories so large ignored sets do not repeat realpath.
+      const validatedParentDirs = new Map<string, string>();
+      validatedParentDirs.set("", workspaceRootReal);
       for (const rawIgnoredPath of input.snapshot.preRestoreIgnoredCwdPaths) {
         const relPath = rawIgnoredPath.endsWith("/") ? rawIgnoredPath.slice(0, -1) : rawIgnoredPath;
         if (relPath.length === 0) continue;
-        const resolved = await resolveSafeTargetInWorkspace(workspaceRootReal, relPath);
+        const lastSlash = relPath.lastIndexOf("/");
+        const parentRel = lastSlash === -1 ? "" : relPath.slice(0, lastSlash);
+        const leafName = lastSlash === -1 ? relPath : relPath.slice(lastSlash + 1);
+        let parentReal = validatedParentDirs.get(parentRel);
+        if (parentReal === undefined) {
+          const resolved = await resolveSafeTargetInWorkspace(workspaceRootReal, relPath);
+          if (resolved.status !== "ready") return false;
+          parentReal = resolved.parentDir;
+          validatedParentDirs.set(parentRel, parentReal);
+        } else {
+          validateRelativeWorkspacePath(relPath);
+        }
+        const fullPath = NodePath.join(parentReal, leafName);
+        if (!isStrictDescendantPath(workspaceRootReal, fullPath)) return false;
+        await NodeFSP.lstat(fullPath);
+      }
+
+      // 5. Confirm skipped nested repositories still exist as directories containing `.git`.
+      for (const nestedDir of input.snapshot.nestedRepoDirs) {
+        const resolved = await resolveSafeTargetInWorkspace(workspaceRootReal, nestedDir);
         if (resolved.status !== "ready") return false;
-        await NodeFSP.lstat(resolved.fullPath);
+        const stat = await NodeFSP.lstat(resolved.fullPath);
+        if (!stat.isDirectory() || !(await hasDotGitEntry(resolved.fullPath))) {
+          return false;
+        }
       }
 
       return true;

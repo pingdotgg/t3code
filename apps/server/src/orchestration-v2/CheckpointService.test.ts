@@ -2280,3 +2280,544 @@ it.live(
       ),
     ),
 );
+
+it.live(
+  "fails closed before mutating when an uncommitted nested repository overlaps a target checkpoint path",
+  () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const realVcsProcess = yield* VcsProcess.VcsProcess;
+      const git = (cwd: string, args: ReadonlyArray<string>) =>
+        realVcsProcess.run({ operation: "test.git", command: "git", cwd, args });
+
+      const initRepo = Effect.fn("initNestedBoundaryRepo")(function* (prefix: string) {
+        const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix });
+        yield* git(cwd, ["init", "-b", "main"]);
+        yield* git(cwd, ["config", "user.email", "test@example.com"]);
+        yield* git(cwd, ["config", "user.name", "Test"]);
+        yield* fileSystem.writeFileString(path.join(cwd, "tracked.txt"), "base\n");
+        yield* git(cwd, ["add", "."]);
+        yield* git(cwd, ["commit", "-m", "initial"]);
+        return cwd;
+      });
+
+      const repoA = yield* initRepo("t3-nested-overlap-a-");
+      const repoB = yield* initRepo("t3-nested-overlap-b-");
+      const nestedDir = path.join(repoA, "nested");
+      yield* fileSystem.makeDirectory(nestedDir, { recursive: true });
+      yield* fileSystem.writeFileString(path.join(nestedDir, "work.txt"), "target-version\n");
+      yield* git(repoA, ["add", "nested/work.txt"]);
+      yield* git(repoA, ["commit", "-m", "add nested/work.txt"]);
+
+      const listRefs = (cwd: string, needle: string) =>
+        git(cwd, ["for-each-ref", "--format=%(refname)", "refs/t3/orchestration-v2/"]).pipe(
+          Effect.map((result) => result.stdout.split("\n").filter((line) => line.includes(needle))),
+        );
+
+      const layerService = makeRealCheckpointServiceLayer(
+        Layer.succeed(VcsProcess.VcsProcess, realVcsProcess),
+        repoA,
+        "t3-nested-overlap-svc-",
+      );
+
+      yield* Effect.gen(function* () {
+        const store = yield* CheckpointStore.CheckpointStore;
+        const checkpoints = yield* CheckpointService.CheckpointServiceV2;
+        const now = DateTime.makeUnsafe("2026-07-28T00:00:00.000Z");
+        const scopeA: OrchestrationV2CheckpointScope = {
+          id: CheckpointScopeId.make("checkpoint-scope:nested-a"),
+          threadId: ThreadId.make("thread:nested"),
+          runId: RunId.make("run:nested:1"),
+          nodeId: NodeId.make("node:nested:1"),
+          parentScopeId: null,
+          providerThreadId: ProviderThreadId.make("provider-thread:nested"),
+          kind: "root_run",
+          ordinalWithinParent: 0,
+          advancesAppRunCount: true,
+          cwd: repoA,
+          createdAt: now,
+        };
+        const scopeB: OrchestrationV2CheckpointScope = {
+          ...scopeA,
+          id: CheckpointScopeId.make("checkpoint-scope:nested-b"),
+          kind: "manual",
+          cwd: repoB,
+        };
+        const targetRefA = CheckpointRef.make("refs/t3/checkpoints/nested-a/0");
+        const targetRefB = CheckpointRef.make("refs/t3/checkpoints/nested-b/0");
+        yield* store.captureCheckpoint({ cwd: repoA, checkpointRef: targetRefA });
+        yield* store.captureCheckpoint({ cwd: repoB, checkpointRef: targetRefB });
+
+        const checkpointA: OrchestrationV2Checkpoint = {
+          id: CheckpointId.make("checkpoint:nested-a:0"),
+          threadId: scopeA.threadId,
+          scopeId: scopeA.id,
+          runId: null,
+          nodeId: scopeA.nodeId,
+          parentCheckpointId: null,
+          ordinalWithinScope: 0,
+          appRunOrdinal: null,
+          ref: targetRefA,
+          status: "ready",
+          files: [],
+          capturedAt: now,
+        };
+        const checkpointB: OrchestrationV2Checkpoint = {
+          ...checkpointA,
+          id: CheckpointId.make("checkpoint:nested-b:0"),
+          scopeId: scopeB.id,
+          ref: targetRefB,
+        };
+
+        // Remove `nested/work.txt` in a later commit so `nested/` becomes a separate uncommitted nested repo.
+        yield* git(repoA, ["rm", "-r", "nested"]);
+        yield* fileSystem.writeFileString(path.join(repoA, "tracked.txt"), "evolved\n");
+        yield* git(repoA, ["add", "tracked.txt"]);
+        yield* git(repoA, ["commit", "-m", "remove nested"]);
+
+        const restoreTargets = [
+          { scope: scopeA, checkpoint: checkpointA },
+          { scope: scopeB, checkpoint: checkpointB },
+        ];
+        const scopes = [scopeA, scopeB];
+        const repoBLock = path.join(repoB, ".git", "index.lock");
+
+        yield* Effect.gen(function* () {
+          yield* fileSystem.writeFileString(repoBLock, "");
+
+          // Case 1: Prepare BEFORE `nested/` becomes an uncommitted nested repo, then create
+          // the nested repo with unsaved work before `restore` runs (simulating drift during rewind).
+          const preparedBeforeNested = yield* checkpoints.prepareRestore({
+            targets: restoreTargets,
+            scopes,
+          });
+          yield* fileSystem.makeDirectory(nestedDir, { recursive: true });
+          yield* git(nestedDir, ["init", "-b", "main"]);
+          yield* fileSystem.writeFileString(
+            path.join(nestedDir, "work.txt"),
+            "unsaved-nested-work\n",
+          );
+          yield* fileSystem.writeFileString(
+            path.join(nestedDir, "extra.txt"),
+            "unsaved-nested-extra\n",
+          );
+
+          const postPrepareErr = yield* checkpoints
+            .restore({ targets: restoreTargets, scopes, prepared: preparedBeforeNested })
+            .pipe(Effect.flip);
+          assert.equal(postPrepareErr._tag, "CheckpointRestoreError");
+          if (postPrepareErr._tag === "CheckpointRestoreError") {
+            assert.isTrue(postPrepareErr.workspaceUnchanged);
+          }
+          assert.equal(
+            yield* fileSystem.readFileString(path.join(nestedDir, "work.txt")),
+            "unsaved-nested-work\n",
+          );
+          assert.equal(
+            yield* fileSystem.readFileString(path.join(nestedDir, "extra.txt")),
+            "unsaved-nested-extra\n",
+          );
+          assert.equal(
+            yield* fileSystem.readFileString(path.join(repoA, "tracked.txt")),
+            "evolved\n",
+          );
+          assert.deepEqual(yield* listRefs(repoA, "/pre-rewind-"), []);
+          assert.deepEqual(yield* listRefs(repoB, "/pre-rewind-"), []);
+
+          // Case 2: `prepareRestore` itself fails closed before mutating anything or creating refs.
+          const prepareErr = yield* checkpoints
+            .prepareRestore({ targets: restoreTargets, scopes })
+            .pipe(Effect.flip);
+          assert.equal(prepareErr._tag, "CheckpointRestoreError");
+          if (prepareErr._tag === "CheckpointRestoreError") {
+            assert.isTrue(prepareErr.workspaceUnchanged);
+          }
+          assert.equal(
+            yield* fileSystem.readFileString(path.join(nestedDir, "work.txt")),
+            "unsaved-nested-work\n",
+          );
+          assert.equal(
+            yield* fileSystem.readFileString(path.join(nestedDir, "extra.txt")),
+            "unsaved-nested-extra\n",
+          );
+          assert.deepEqual(yield* listRefs(repoA, "/pre-rewind-"), []);
+          assert.deepEqual(yield* listRefs(repoB, "/pre-rewind-"), []);
+
+          // Case 3: Direct `restore` fails closed before mutating any repository.
+          const directErr = yield* checkpoints
+            .restore({ targets: restoreTargets, scopes })
+            .pipe(Effect.flip);
+          assert.equal(directErr._tag, "CheckpointRestoreError");
+          if (directErr._tag === "CheckpointRestoreError") {
+            assert.isTrue(directErr.workspaceUnchanged);
+          }
+          assert.equal(
+            yield* fileSystem.readFileString(path.join(nestedDir, "work.txt")),
+            "unsaved-nested-work\n",
+          );
+          assert.equal(
+            yield* fileSystem.readFileString(path.join(nestedDir, "extra.txt")),
+            "unsaved-nested-extra\n",
+          );
+          assert.equal(
+            yield* fileSystem.readFileString(path.join(repoA, "tracked.txt")),
+            "evolved\n",
+          );
+          assert.deepEqual(yield* listRefs(repoA, "/pre-rewind-"), []);
+          assert.deepEqual(yield* listRefs(repoB, "/pre-rewind-"), []);
+        }).pipe(Effect.ensuring(fileSystem.remove(repoBLock, { force: true }).pipe(Effect.ignore)));
+      }).pipe(Effect.provide(layerService));
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Layer.mergeAll(
+          NodeServices.layer,
+          NodeCrypto.layer,
+          VcsProcess.layer.pipe(
+            Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+          ),
+        ),
+      ),
+    ),
+);
+
+it.live(
+  "removes target-only files inside ignored directories on compensation and detects ignored-directory drift after prepareRestore",
+  () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const realVcsProcess = yield* VcsProcess.VcsProcess;
+      const git = (cwd: string, args: ReadonlyArray<string>) =>
+        realVcsProcess.run({ operation: "test.git", command: "git", cwd, args });
+
+      const initRepo = Effect.fn("initIgnoredDirRepo")(function* (prefix: string) {
+        const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix });
+        yield* git(cwd, ["init", "-b", "main"]);
+        yield* git(cwd, ["config", "user.email", "test@example.com"]);
+        yield* git(cwd, ["config", "user.name", "Test"]);
+        yield* fileSystem.writeFileString(path.join(cwd, ".gitignore"), "ignored-dir/\n");
+        yield* fileSystem.writeFileString(path.join(cwd, "tracked.txt"), "base\n");
+        yield* git(cwd, ["add", "."]);
+        yield* git(cwd, ["commit", "-m", "initial"]);
+        return cwd;
+      });
+
+      const repoA = yield* initRepo("t3-ign-dir-a-");
+      const repoB = yield* initRepo("t3-ign-dir-b-");
+      const ignoredDir = path.join(repoA, "ignored-dir");
+      yield* fileSystem.makeDirectory(ignoredDir, { recursive: true });
+      yield* fileSystem.writeFileString(
+        path.join(ignoredDir, "target-only.txt"),
+        "target-only-content\n",
+      );
+      yield* git(repoA, ["add", "-f", "ignored-dir/target-only.txt"]);
+      yield* git(repoA, ["commit", "-m", "force-add file inside ignored-dir"]);
+
+      const listRefs = (cwd: string, needle: string) =>
+        git(cwd, ["for-each-ref", "--format=%(refname)", "refs/t3/orchestration-v2/"]).pipe(
+          Effect.map((result) => result.stdout.split("\n").filter((line) => line.includes(needle))),
+        );
+
+      let injectStrayInIgnoredDir = false;
+      let compensationRestoreSeen = false;
+      const customVcsProcess = Layer.succeed(VcsProcess.VcsProcess, {
+        run: (input) =>
+          Effect.gen(function* () {
+            if (
+              injectStrayInIgnoredDir &&
+              input.cwd === repoA &&
+              input.args.includes("restore") &&
+              input.args.some((arg) => arg.includes("core.autocrlf=false"))
+            ) {
+              compensationRestoreSeen = true;
+            }
+            if (
+              injectStrayInIgnoredDir &&
+              compensationRestoreSeen &&
+              input.cwd === repoA &&
+              input.args.includes("ls-files") &&
+              input.args.includes("--others") &&
+              input.args.includes("--exclude-standard")
+            ) {
+              yield* fileSystem
+                .writeFileString(path.join(ignoredDir, "stray-left-behind.txt"), "stray\n")
+                .pipe(Effect.ignore);
+            }
+            return yield* realVcsProcess.run(input);
+          }),
+      });
+
+      const layerService = makeRealCheckpointServiceLayer(
+        customVcsProcess,
+        repoA,
+        "t3-ign-dir-svc-",
+      );
+
+      yield* Effect.gen(function* () {
+        const store = yield* CheckpointStore.CheckpointStore;
+        const checkpoints = yield* CheckpointService.CheckpointServiceV2;
+        const now = DateTime.makeUnsafe("2026-07-28T00:00:00.000Z");
+        const scopeA: OrchestrationV2CheckpointScope = {
+          id: CheckpointScopeId.make("checkpoint-scope:ign-dir-a"),
+          threadId: ThreadId.make("thread:ign-dir"),
+          runId: RunId.make("run:ign-dir:1"),
+          nodeId: NodeId.make("node:ign-dir:1"),
+          parentScopeId: null,
+          providerThreadId: ProviderThreadId.make("provider-thread:ign-dir"),
+          kind: "root_run",
+          ordinalWithinParent: 0,
+          advancesAppRunCount: true,
+          cwd: repoA,
+          createdAt: now,
+        };
+        const scopeB: OrchestrationV2CheckpointScope = {
+          ...scopeA,
+          id: CheckpointScopeId.make("checkpoint-scope:ign-dir-b"),
+          kind: "manual",
+          cwd: repoB,
+        };
+        const targetRefA = CheckpointRef.make("refs/t3/checkpoints/ign-dir-a/0");
+        const targetRefB = CheckpointRef.make("refs/t3/checkpoints/ign-dir-b/0");
+        yield* store.captureCheckpoint({ cwd: repoA, checkpointRef: targetRefA });
+        yield* store.captureCheckpoint({ cwd: repoB, checkpointRef: targetRefB });
+
+        const checkpointA: OrchestrationV2Checkpoint = {
+          id: CheckpointId.make("checkpoint:ign-dir-a:0"),
+          threadId: scopeA.threadId,
+          scopeId: scopeA.id,
+          runId: null,
+          nodeId: scopeA.nodeId,
+          parentCheckpointId: null,
+          ordinalWithinScope: 0,
+          appRunOrdinal: null,
+          ref: targetRefA,
+          status: "ready",
+          files: [],
+          capturedAt: now,
+        };
+        const checkpointB: OrchestrationV2Checkpoint = {
+          ...checkpointA,
+          id: CheckpointId.make("checkpoint:ign-dir-b:0"),
+          scopeId: scopeB.id,
+          ref: targetRefB,
+        };
+
+        // Remove `ignored-dir/target-only.txt` from later commits and place a pre-existing ignored file beside it.
+        yield* git(repoA, ["rm", "ignored-dir/target-only.txt"]);
+        yield* fileSystem.writeFileString(path.join(repoA, "tracked.txt"), "evolved\n");
+        yield* git(repoA, ["add", "tracked.txt"]);
+        yield* git(repoA, ["commit", "-m", "remove target-only file"]);
+        yield* fileSystem.makeDirectory(ignoredDir, { recursive: true });
+        yield* fileSystem.writeFileString(path.join(ignoredDir, "keep.txt"), "keep-ignored\n");
+
+        const restoreTargets = [
+          { scope: scopeA, checkpoint: checkpointA },
+          { scope: scopeB, checkpoint: checkpointB },
+        ];
+        const scopes = [scopeA, scopeB];
+        const repoBLock = path.join(repoB, ".git", "index.lock");
+
+        yield* Effect.gen(function* () {
+          yield* fileSystem.writeFileString(repoBLock, "");
+
+          // 1. Target-only file inside already-ignored directory alongside pre-existing ignored file:
+          //    compensation MUST remove `ignored-dir/target-only.txt` and preserve `ignored-dir/keep.txt`.
+          const prepared = yield* checkpoints.prepareRestore({ targets: restoreTargets, scopes });
+          const compErr = yield* checkpoints
+            .restore({ targets: restoreTargets, scopes, prepared })
+            .pipe(Effect.flip);
+          assert.equal(compErr._tag, "CheckpointRestoreError");
+          if (compErr._tag === "CheckpointRestoreError") {
+            assert.isTrue(compErr.workspaceUnchanged);
+          }
+          assert.isFalse(yield* fileSystem.exists(path.join(ignoredDir, "target-only.txt")));
+          assert.equal(
+            yield* fileSystem.readFileString(path.join(ignoredDir, "keep.txt")),
+            "keep-ignored\n",
+          );
+          assert.equal(
+            yield* fileSystem.readFileString(path.join(repoA, "tracked.txt")),
+            "evolved\n",
+          );
+          assert.deepEqual(yield* listRefs(repoA, "/pre-rewind-"), []);
+
+          // 2. Adding a file inside an already-ignored directory between `prepareRestore` and `restore`
+          //    MUST fail freshness verification (`isPreparedStateFresh`) and trigger recapture so the
+          //    new ignored file survives compensation.
+          const preparedBeforeDrift = yield* checkpoints.prepareRestore({
+            targets: restoreTargets,
+            scopes,
+          });
+          const addedInIgnoredDir = path.join(ignoredDir, "added-during-rewind.txt");
+          yield* fileSystem.writeFileString(addedInIgnoredDir, "must-survive-ignored\n");
+          const driftRestoreErr = yield* checkpoints
+            .restore({ targets: restoreTargets, scopes, prepared: preparedBeforeDrift })
+            .pipe(Effect.flip);
+          assert.equal(driftRestoreErr._tag, "CheckpointRestoreError");
+          if (driftRestoreErr._tag === "CheckpointRestoreError") {
+            assert.isTrue(driftRestoreErr.workspaceUnchanged);
+          }
+          assert.equal(
+            yield* fileSystem.readFileString(addedInIgnoredDir),
+            "must-survive-ignored\n",
+          );
+          assert.equal(
+            yield* fileSystem.readFileString(path.join(ignoredDir, "keep.txt")),
+            "keep-ignored\n",
+          );
+          assert.isFalse(yield* fileSystem.exists(path.join(ignoredDir, "target-only.txt")));
+          assert.deepEqual(yield* listRefs(repoA, "/pre-rewind-"), []);
+          yield* fileSystem.remove(addedInIgnoredDir);
+
+          // 3. If a stray file remains inside an already-ignored directory right before fidelity
+          //    verification, compensation MUST report `workspaceUnchanged: false` and retain recovery refs.
+          injectStrayInIgnoredDir = true;
+          compensationRestoreSeen = false;
+          const strayErr = yield* checkpoints
+            .restore({ targets: restoreTargets, scopes })
+            .pipe(Effect.flip);
+          injectStrayInIgnoredDir = false;
+          assert.isTrue(compensationRestoreSeen);
+          assert.equal(strayErr._tag, "CheckpointRestoreError");
+          if (strayErr._tag === "CheckpointRestoreError") {
+            assert.isFalse(strayErr.workspaceUnchanged);
+          }
+          assert.lengthOf(yield* listRefs(repoA, "/pre-rewind-attempts/"), 1);
+          assert.lengthOf(yield* listRefs(repoA, "/pre-rewind-index-attempts/"), 1);
+          yield* fileSystem.remove(path.join(ignoredDir, "stray-left-behind.txt"), { force: true });
+        }).pipe(Effect.ensuring(fileSystem.remove(repoBLock, { force: true }).pipe(Effect.ignore)));
+      }).pipe(Effect.provide(layerService));
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Layer.mergeAll(
+          NodeServices.layer,
+          NodeCrypto.layer,
+          VcsProcess.layer.pipe(
+            Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+          ),
+        ),
+      ),
+    ),
+);
+
+it.live(
+  "cleans up prepared submodule recovery refs even if the submodule is deinitialized before cleanup",
+  () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const realVcsProcess = yield* VcsProcess.VcsProcess;
+      const git = (cwd: string, args: ReadonlyArray<string>) =>
+        realVcsProcess.run({ operation: "test.git", command: "git", cwd, args });
+
+      const initRepo = Effect.fn("initDeinitSubRepo")(function* (prefix: string) {
+        const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix });
+        yield* git(cwd, ["init", "-b", "main"]);
+        yield* git(cwd, ["config", "user.email", "test@example.com"]);
+        yield* git(cwd, ["config", "user.name", "Test"]);
+        yield* fileSystem.writeFileString(path.join(cwd, "file.txt"), "base\n");
+        yield* git(cwd, ["add", "."]);
+        yield* git(cwd, ["commit", "-m", "initial"]);
+        return cwd;
+      });
+
+      const subSrc = yield* initRepo("t3-deinit-sub-src-");
+      const repoA = yield* initRepo("t3-deinit-repo-a-");
+      yield* git(repoA, ["-c", "protocol.file.allow=always", "submodule", "add", subSrc, "sub"]);
+      yield* git(repoA, ["commit", "-m", "add submodule"]);
+      const subCwd = path.join(repoA, "sub");
+
+      const listRefs = (cwd: string, needle: string) =>
+        git(cwd, ["for-each-ref", "--format=%(refname)", "refs/t3/orchestration-v2/"]).pipe(
+          Effect.map((result) => result.stdout.split("\n").filter((line) => line.includes(needle))),
+        );
+
+      const layerService = makeRealCheckpointServiceLayer(
+        Layer.succeed(VcsProcess.VcsProcess, realVcsProcess),
+        repoA,
+        "t3-deinit-sub-svc-",
+      );
+
+      yield* Effect.gen(function* () {
+        const store = yield* CheckpointStore.CheckpointStore;
+        const checkpoints = yield* CheckpointService.CheckpointServiceV2;
+        const now = DateTime.makeUnsafe("2026-07-28T00:00:00.000Z");
+        const scopeA: OrchestrationV2CheckpointScope = {
+          id: CheckpointScopeId.make("checkpoint-scope:deinit-sub-a"),
+          threadId: ThreadId.make("thread:deinit-sub"),
+          runId: RunId.make("run:deinit-sub:1"),
+          nodeId: NodeId.make("node:deinit-sub:1"),
+          parentScopeId: null,
+          providerThreadId: ProviderThreadId.make("provider-thread:deinit-sub"),
+          kind: "root_run",
+          ordinalWithinParent: 0,
+          advancesAppRunCount: true,
+          cwd: repoA,
+          createdAt: now,
+        };
+        const targetRefA = CheckpointRef.make("refs/t3/checkpoints/deinit-sub-a/0");
+        yield* store.captureCheckpoint({
+          cwd: repoA,
+          checkpointRef: targetRefA,
+          strictSubmodules: true,
+        });
+        const checkpointA: OrchestrationV2Checkpoint = {
+          id: CheckpointId.make("checkpoint:deinit-sub-a:0"),
+          threadId: scopeA.threadId,
+          scopeId: scopeA.id,
+          runId: null,
+          nodeId: scopeA.nodeId,
+          parentCheckpointId: null,
+          ordinalWithinScope: 0,
+          appRunOrdinal: null,
+          ref: targetRefA,
+          status: "ready",
+          files: [],
+          capturedAt: now,
+        };
+
+        const prepared = yield* checkpoints.prepareRestore({
+          targets: [{ scope: scopeA, checkpoint: checkpointA }],
+          scopes: [scopeA],
+        });
+        assert.lengthOf(yield* listRefs(repoA, "/pre-rewind-attempts/"), 1);
+        assert.lengthOf(yield* listRefs(repoA, "/pre-rewind-index-attempts/"), 1);
+        assert.lengthOf(yield* listRefs(subCwd, "/pre-rewind-attempts/"), 1);
+        assert.lengthOf(yield* listRefs(subCwd, "/pre-rewind-index-attempts/"), 1);
+
+        // Deinitialize the submodule so its worktree and `.git` file are gone before cleanup runs.
+        yield* git(repoA, ["submodule", "deinit", "-f", "sub"]);
+        assert.isFalse(yield* fileSystem.exists(path.join(subCwd, ".git")));
+
+        yield* prepared.cleanup;
+
+        // Reinitialize the submodule and confirm neither recovery ref remained in `.git/modules/sub`.
+        yield* git(repoA, [
+          "-c",
+          "protocol.file.allow=always",
+          "submodule",
+          "update",
+          "--init",
+          "sub",
+        ]);
+        assert.deepEqual(yield* listRefs(repoA, "/pre-rewind-attempts/"), []);
+        assert.deepEqual(yield* listRefs(repoA, "/pre-rewind-index-attempts/"), []);
+        assert.deepEqual(yield* listRefs(subCwd, "/pre-rewind-attempts/"), []);
+        assert.deepEqual(yield* listRefs(subCwd, "/pre-rewind-index-attempts/"), []);
+      }).pipe(Effect.provide(layerService));
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Layer.mergeAll(
+          NodeServices.layer,
+          NodeCrypto.layer,
+          VcsProcess.layer.pipe(
+            Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+          ),
+        ),
+      ),
+    ),
+);
