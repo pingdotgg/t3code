@@ -5,6 +5,7 @@
  */
 import {
   ANDROID_PACKAGE,
+  DISPLAY_NAME,
   IOS_BUNDLE_ID,
   IOS_SCHEME,
   LAST_SWIFT_BUILD,
@@ -89,10 +90,18 @@ function words<Value>(value: Value): Value {
   return value;
 }
 
+/** Upstream's plugin that names the share extension after the app (`name`), and the fork's, which gives it the shown name. */
+export const SHARE_NAME = [
+  "./plugins/withShareExtensionDisplayName.cjs",
+  "../../fork/mobile/share-name.cjs",
+] as const;
+
 function plugin(one: Plugin): Plugin {
   const name = nameOf(one);
   const options = optionsOf(one);
   switch (name) {
+    case SHARE_NAME[0]:
+      return SHARE_NAME[1];
     case "expo-sharing":
       return NO_GROUP ? [name, { ...options, ios: { enabled: false } }] : one;
     // A launch is the list's own ground, as each existing app's was: nothing on it on the iPhone, the I-beam on Android.
@@ -156,6 +165,8 @@ export function withFork<C extends Config>(upstream: C): C {
     updates: { enabled: false },
     ios: {
       ...ios,
+      // The home screen's name. `name` stays the project's, its scheme's and the app's file's, which the builds go by.
+      infoPlist: { ...ios.infoPlist, CFBundleDisplayName: DISPLAY_NAME },
       bundleIdentifier: `${IOS_BUNDLE_ID}${suffix}`,
       buildNumber: buildNumber(),
       icon: { light: icon("light.png"), dark: icon("dark.png"), tinted: icon("tinted.png") },

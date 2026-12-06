@@ -11,7 +11,7 @@ import * as NodePath from "node:path";
 import * as NodeTest from "node:test";
 
 import { ATTRIBUTION } from "../attribution.ts";
-import { PRODUCT } from "../ids.ts";
+import { DISPLAY_NAME, PRODUCT } from "../ids.ts";
 import { findings, bundlesAt } from "./check-bundle.mjs";
 import { ICON_DIR, withFork as withForkConfig } from "./config.ts";
 import { DIR, ICONS, RECTS, decode, draw } from "./icons.mjs";
@@ -143,13 +143,16 @@ NodeTest.test("the stand-ins say the fork's name and draw its I-beam, and nothin
       }
     }
   }
+  // Beside the I-beam, and as the I-beam is read out: the app's name as it is shown (fork/ids.ts).
   const title = read(NodePath.join(STUBS, "CompactBrandTitle.tsx"));
-  NodeAssert.match(title, /\{PRODUCT\}/);
+  NodeAssert.match(title, /\{DISPLAY_NAME\}/);
+  NodeAssert.match(title, /\{ product: DISPLAY_NAME \}/);
   NodeAssert.match(title, /<T3Wordmark /);
-  NodeAssert.doesNotMatch(withoutComments(title), /"Code"|>Code</);
-  NodeAssert.match(read(NodePath.join(STUBS, "BrandMark.tsx")), /\{PRODUCT\}/);
+  NodeAssert.doesNotMatch(withoutComments(title), /"Code"|>Code<|\bPRODUCT\b/);
+  NodeAssert.match(read(NodePath.join(STUBS, "BrandMark.tsx")), /\{DISPLAY_NAME\}/);
   // The wordmark draws the same I-beam as the icons, in its own box.
   const wordmark = read(NodePath.join(STUBS, "T3Wordmark.tsx"));
+  NodeAssert.match(wordmark, /accessibilityLabel=\{DISPLAY_NAME\}/);
   NodeAssert.ok(wordmark.includes(`"${I_BEAM}"`), "T3Wordmark.tsx doesn't draw the icons' I-beam");
   NodeAssert.ok(
     wordmark.includes(`viewBox="${I_BEAM_BOX}"`),
@@ -163,6 +166,7 @@ NodeTest.test("the stand-ins say the fork's name and draw its I-beam, and nothin
   );
   NodeAssert.equal(icon, "../../fork/mobile/icon/light.png");
   NodeAssert.equal(PRODUCT, "Invincible");
+  NodeAssert.equal(DISPLAY_NAME, "Invincible Wrangler");
 });
 
 NodeTest.test(

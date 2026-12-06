@@ -6,7 +6,15 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import { BRAND_IMAGES } from "./check-bundle.mjs";
 import { clerkKeys } from "./clerkKey.mjs";
-import { IOS_BUNDLE_ID, IOS_SCHEME, LAST_SWIFT_BUILD, MOBILE_VERSION, SCHEME } from "../ids.ts";
+import {
+  DISPLAY_NAME,
+  IOS_BUNDLE_ID,
+  IOS_SCHEME,
+  LAST_SWIFT_BUILD,
+  MOBILE_VERSION,
+  PRODUCT,
+  SCHEME,
+} from "../ids.ts";
 
 const [app, build, entitlements] = process.argv.slice(2);
 const group = process.env.INVINCIBLE_NO_GROUP !== "1";
@@ -24,7 +32,9 @@ const plist = (file) =>
 
 const info = plist(NodePath.join(app, "Info.plist"));
 is("id", info.CFBundleIdentifier, IOS_BUNDLE_ID);
-is("name", info.CFBundleDisplayName, "Invincible");
+is("name", info.CFBundleDisplayName, DISPLAY_NAME);
+// Only the name shown is DISPLAY_NAME: the bundle's and its program's are the project's, which the builds go by.
+is("bundle and program names", [info.CFBundleName, info.CFBundleExecutable], [PRODUCT, PRODUCT]);
 is("version", info.CFBundleShortVersionString, MOBILE_VERSION);
 if (build !== undefined) is("build", info.CFBundleVersion, build);
 if (!(Number(info.CFBundleVersion) > LAST_SWIFT_BUILD))

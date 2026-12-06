@@ -7,8 +7,18 @@ import * as NodeModule from "node:module";
 import * as NodePath from "node:path";
 import * as NodeTest from "node:test";
 
-import { ANDROID_PACKAGE, IOS_BUNDLE_ID, IOS_SCHEME, MOBILE_VERSION, SCHEME } from "../ids.ts";
-import { buildNumber, versionCode, withFork } from "./config.ts";
+import * as NodeOS from "node:os";
+
+import {
+  ANDROID_PACKAGE,
+  DISPLAY_NAME,
+  IOS_BUNDLE_ID,
+  IOS_SCHEME,
+  MOBILE_VERSION,
+  PRODUCT,
+  SCHEME,
+} from "../ids.ts";
+import { buildNumber, SHARE_NAME, versionCode, withFork } from "./config.ts";
 import { EDITS, PREPARED_MARK, inWriteOrder, prepared, preparedFiles } from "./prepare.mjs";
 
 const ROOT = NodePath.resolve(import.meta.dirname, "../..");
@@ -37,6 +47,7 @@ const upstream = (variant: string, id: string) => ({
   plugins: [
     ["@clerk/expo", { appleSignIn: true }],
     ["expo-widgets", { groupIdentifier: `group.${id}`, description: "Agents in T3 Code." }],
+    "./plugins/withShareExtensionDisplayName.cjs",
     "expo-router",
   ] as Array<string | [string, object]>,
   extra: {
@@ -76,7 +87,112 @@ for (const [variant, id, suffix] of [
       config.scheme,
       variant === "production" ? [IOS_SCHEME, SCHEME] : `${SCHEME}-dev`,
     );
+    // The home screen and the share sheet show the app's name; `name`, which names the Xcode project, its scheme and
+    // the app's file (Invincible.app, as the phone's build and release go by), stays the fork's word.
+    NodeAssert.equal(config.ios.infoPlist.CFBundleDisplayName, DISPLAY_NAME);
+    NodeAssert.match(config.ios.infoPlist.NSLocalNetworkUsageDescription, /^Allow Invincible /);
+    NodeAssert.equal(config.name, variant === "production" ? PRODUCT : `${PRODUCT} Dev`);
+    NodeAssert.ok(config.plugins.includes(SHARE_NAME[1]));
+    NodeAssert.ok(!config.plugins.includes(SHARE_NAME[0]));
   });
+
+NodeTest.test(
+  "upstream's share extension still takes its name from `name`, as share-name.cjs gives it",
+  () => {
+    NodeAssert.ok(
+      NodeFS.readFileSync(NodePath.join(ROOT, "apps/mobile/app.config.ts"), "utf8").includes(
+        `"${SHARE_NAME[0]}"`,
+      ),
+    );
+    NodeAssert.match(
+      NodeFS.readFileSync(NodePath.join(ROOT, "apps/mobile", SHARE_NAME[0]), "utf8"),
+      /const displayName = config\.name;/,
+    );
+    NodeAssert.ok(NodeFS.existsSync(NodePath.join(ROOT, "apps/mobile", SHARE_NAME[1])));
+  },
+);
+
+/** Expo's config plugins, where they are installed; elsewhere what runs them is skipped, and says so. */
+const expo = (() => {
+  try {
+    return require(
+      require.resolve("expo/config-plugins", { paths: [NodePath.join(ROOT, "apps/mobile")] }),
+    );
+  } catch {
+    return undefined;
+  }
+})();
+const withExpo = { skip: expo === undefined ? "Expo isn't installed" : false };
+
+NodeTest.test(
+  "Android's launcher says the app's shown name; the project keeps `name`",
+  withExpo,
+  () => {
+    const config = require("./plugin.cjs")({
+      name: PRODUCT,
+      scheme: [IOS_SCHEME, SCHEME],
+      ios: { bundleIdentifier: IOS_BUNDLE_ID },
+      extra: { appVariant: "production", noGroup: true },
+    });
+    NodeAssert.equal(config.name, PRODUCT);
+    const strings = {
+      resources: {
+        string: [
+          { $: { name: "app_name" }, _: PRODUCT },
+          { $: { name: "x" }, _: "y" },
+        ],
+      },
+    };
+    return config.mods.android.strings({ modRequest: {}, modResults: strings }).then((done: any) =>
+      NodeAssert.deepEqual(done.modResults.resources.string, [
+        { $: { name: "app_name" }, _: DISPLAY_NAME },
+        { $: { name: "x" }, _: "y" },
+      ]),
+    );
+  },
+);
+
+NodeTest.test("the share sheet names the app as its home screen does", withExpo, async () => {
+  const folder = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "inv-share-"));
+  try {
+    const plist = NodePath.join(folder, "expo-sharing-extension", "Info.plist");
+    NodeFS.mkdirSync(NodePath.dirname(plist));
+    NodeFS.writeFileSync(plist, `<key>CFBundleDisplayName</key>\n<string>${PRODUCT}</string>`);
+    const config = require("./share-name.cjs")({ name: PRODUCT });
+    NodeAssert.equal(config.name, PRODUCT);
+    await config.mods.ios.dangerous({ modRequest: { platformProjectRoot: folder } });
+    NodeAssert.equal(
+      NodeFS.readFileSync(plist, "utf8"),
+      `<key>CFBundleDisplayName</key>\n<string>${DISPLAY_NAME}</string>`,
+    );
+  } finally {
+    NodeFS.rmSync(folder, { recursive: true });
+  }
+});
+
+NodeTest.test(
+  "the header's brand title is read out as the name it shows, wherever upstream names it",
+  () => {
+    for (const [file, said] of [
+      [
+        "apps/mobile/src/features/layout/workspace/WorkspaceRootScreen.tsx",
+        `\${{ product: "${DISPLAY_NAME}" }}, \${{ title: tabTitle }}\``,
+      ],
+      [
+        "apps/mobile/src/features/threads/ThreadNavigationSidebar.tsx",
+        `\${{ appName: "${DISPLAY_NAME}" }}, Threads\``,
+      ],
+    ] as const) {
+      const at = NodePath.join(ROOT, file);
+      NodeAssert.ok(phoneWords(NodeFS.readFileSync(at, "utf8"), at).includes(said), file);
+    }
+    // A sentence that names the app says the fork's word.
+    NodeAssert.equal(
+      phoneWords('gt`Install ${{ product: "T3 Code" }} ${{ version: v }}.`'),
+      'gt`Install ${{ product: "Invincible" }} ${{ version: v }}.`',
+    );
+  },
+);
 
 NodeTest.test("a build's number is the UTC minute, above the last SwiftUI build", () => {
   NodeAssert.equal(buildNumber(undefined), "1");

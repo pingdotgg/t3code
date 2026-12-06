@@ -11,7 +11,7 @@ import { T3Wordmark } from "./T3Wordmark";
 import { IPAD_HOME_TITLE_OFFSET } from "../../../apps/mobile/src/lib/layoutMetrics";
 import { resolveMobileStageLabel } from "../../../apps/mobile/src/lib/mobileBranding";
 import { useAndroidControlSizing } from "../../../apps/mobile/src/components/ui/useAndroidControlSizing";
-import { PRODUCT } from "../../ids.ts";
+import { DISPLAY_NAME } from "../../ids.ts";
 
 const BRAND_MAX_FONT_SCALE = 1.4;
 
@@ -44,7 +44,7 @@ export function CompactBrandTitle(
         props.fit && showStage ? (event) => setFullWidth(event.nativeEvent.layout.width) : undefined
       }
       aria-level={1}
-      accessibilityLabel={props.accessibilityLabel ?? gt`${{ product: PRODUCT }}, Threads`}
+      accessibilityLabel={props.accessibilityLabel ?? gt`${{ product: DISPLAY_NAME }}, Threads`}
       accessible
       role="heading"
       className="flex-row items-center gap-1.5"
@@ -62,7 +62,7 @@ export function CompactBrandTitle(
         className="font-t3-medium text-foreground-muted"
         style={{ fontSize: 21 * scale, letterSpacing: -0.5 * scale }}
       >
-        {PRODUCT}
+        {DISPLAY_NAME}
       </Text>
       {showStage ? (
         <View

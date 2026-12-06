@@ -1,10 +1,30 @@
-// The last word on the generated iOS project (first in the plugins list: Expo runs the first one's changes last).
+// The last word on the generated native projects (first in the plugins list: Expo runs the first one's changes last).
 const fs = require("node:fs");
 const path = require("node:path");
 // (Expo's own CLI finds it from here; the script Xcode runs for the app's manifest doesn't.)
-const { withDangerousMod, withEntitlementsPlist, withInfoPlist } = require(
-  require.resolve("expo/config-plugins", { paths: [path.resolve(__dirname, "../../apps/mobile")] }),
+const {
+  AndroidConfig,
+  withDangerousMod,
+  withEntitlementsPlist,
+  withInfoPlist,
+  withStringsXml,
+} = require(
+  require.resolve("expo/config-plugins", {
+    paths: [path.resolve(__dirname, "../../apps/mobile")],
+  }),
 );
+const { DISPLAY_NAME } = require("../ids.ts");
+
+/** Android's launcher shows `app_name`, which Expo takes from `name`: the shown name (fork/ids.ts), `name` the project's. */
+function withLauncherName(config) {
+  return withStringsXml(config, (cfg) => {
+    cfg.modResults = AndroidConfig.Strings.setStringItem(
+      [AndroidConfig.Resources.buildResourceItem({ name: "app_name", value: DISPLAY_NAME })],
+      cfg.modResults,
+    );
+    return cfg;
+  });
+}
 
 /** What only a developer's build talks to, and the app's own schemes as its links. */
 function withoutDeveloperKeys(config) {
@@ -63,6 +83,6 @@ function withWidgetMark(config) {
 }
 
 module.exports = (config) => {
-  const own = withProductionPush(withoutDeveloperKeys(config));
+  const own = withLauncherName(withProductionPush(withoutDeveloperKeys(config)));
   return own.extra?.noGroup ? own : withWidgetMark(withOneShareScheme(own));
 };

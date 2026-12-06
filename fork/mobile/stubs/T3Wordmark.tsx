@@ -4,7 +4,7 @@ import type { ColorValue } from "react-native";
 import Svg, { Path } from "react-native-svg";
 import { withUniwind } from "uniwind";
 
-import { PRODUCT } from "../../ids.ts";
+import { DISPLAY_NAME } from "../../ids.ts";
 
 const ThemedPath = withUniwind(Path);
 
@@ -18,7 +18,7 @@ export function T3Wordmark(props: {
   const aspectRatio = 56 / 72;
   return (
     <Svg
-      accessibilityLabel={PRODUCT}
+      accessibilityLabel={DISPLAY_NAME}
       height={props.height}
       width={props.height * aspectRatio}
       viewBox="22 14 56 72"
