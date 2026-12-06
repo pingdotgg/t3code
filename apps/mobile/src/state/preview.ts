@@ -76,6 +76,8 @@ const threadPreviewTabsAtom = Atom.family((threadKey: string) => {
   });
   const eventsAtom = previewEnvironment.events({ environmentId: ref.environmentId, input: {} });
   return Atom.make((get) => {
+    let disposed = false;
+    let sawLiveList = false;
     let state = EMPTY_TABS;
     // Lists can land after events they predate; replay newer events on each list.
     let list: PreviewListResult | null = null;
@@ -93,8 +95,12 @@ const threadPreviewTabsAtom = Atom.family((threadKey: string) => {
       );
       return events.reduce<ThreadPreviewTabs>(applyEvent, { ...result, listed: true });
     };
+    get.addFinalizer(() => {
+      disposed = true;
+    });
     get.subscribe(listAtom, (result) => {
       if (!AsyncResult.isSuccess(result)) return;
+      sawLiveList = true;
       const next = applyList(result.value);
       if (next) publish(next);
     });
@@ -114,6 +120,13 @@ const threadPreviewTabsAtom = Atom.family((threadKey: string) => {
     get.mount(eventsAtom);
     const cached = get.once(listAtom);
     if (AsyncResult.isSuccess(cached)) state = applyList(cached.value) ?? state;
+    if (!sawLiveList && !AsyncResult.isInitial(cached) && !cached.waiting) {
+      queueMicrotask(() => {
+        if (disposed || sawLiveList) return;
+        const current = get.once(listAtom);
+        if (!AsyncResult.isInitial(current) && !current.waiting) get.refresh(listAtom);
+      });
+    }
     return state;
   }).pipe(
     Atom.setIdleTTL(PREVIEW_TABS_IDLE_TTL_MS),
@@ -133,14 +146,14 @@ const sameServerBrowserTabs = (previous: ServerBrowserTabs, next: ServerBrowserT
 
 // A list or event that leaves the thread's server tabs as they were notifies no one, so the
 // thread screen does not re-render each time it reads the list again.
-const serverBrowserTabsAtom = Atom.family((threadKey: string) =>
+export const serverBrowserTabsAtom = Atom.family((threadKey: string) =>
   Atom.make((get): ServerBrowserTabs => {
     const tabs = get(threadPreviewTabsAtom(threadKey));
     return {
       tabs: tabs.sessions.filter((session) => session.runtime === "server"),
       loaded: tabs.listed,
     };
-  }).pipe(Atom.withEquality(sameServerBrowserTabs), Atom.setIdleTTL(PREVIEW_TABS_IDLE_TTL_MS)),
+  }).pipe(Atom.withEquality(sameServerBrowserTabs), Atom.setIdleTTL(1_000)),
 );
 const emptyServerBrowserTabsAtom = Atom.make<ServerBrowserTabs>({ tabs: [], loaded: false });
 const serverBrowserTabCountAtom = Atom.family((threadKey: string) =>

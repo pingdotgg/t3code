@@ -8,6 +8,7 @@ import {
 } from "@t3tools/client-runtime/connection";
 import type { EnvironmentCatalogState } from "@t3tools/client-runtime/state/connections";
 import { presentThreadShell } from "@t3tools/client-runtime/state/models";
+import { resolveThreadListStatus } from "@t3tools/client-runtime/state/thread-status";
 import {
   EMPTY_ENVIRONMENT_THREAD_STATE,
   type EnvironmentThreadState,
@@ -29,7 +30,6 @@ import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { describe, expect, it } from "vite-plus/test";
 
 import { resolveBackgroundThreadRequest } from "../components/backgroundThreadAnnouncement";
-import { resolveSidebarThreadStatus } from "../components/Sidebar.logic";
 import { desktopLocalConnectionId } from "../connection/desktopLocal";
 import { makeThreadProjectionFixture } from "../test-fixtures";
 import {
@@ -405,7 +405,7 @@ describe("createRunningThreadKeepAliveAtom", () => {
     // Background approvals and user-input requests on hidden remote threads still arrive via the shell stream.
     const approvalThread = presentThreadShell(REMOTE, remoteApprovalShell);
     expect(approvalThread.hasPendingApprovals).toBe(true);
-    expect(resolveSidebarThreadStatus(approvalThread)).toBe("approval");
+    expect(resolveThreadListStatus(approvalThread)).toBe("approval");
     expect(resolveBackgroundThreadRequest(approvalThread)).toEqual({
       request: "approval",
       requestId: "req-approval",
@@ -413,7 +413,7 @@ describe("createRunningThreadKeepAliveAtom", () => {
 
     const inputThread = presentThreadShell(RELAY, remoteInputShell);
     expect(inputThread.hasPendingUserInput).toBe(true);
-    expect(resolveSidebarThreadStatus(inputThread)).toBe("input");
+    expect(resolveThreadListStatus(inputThread)).toBe("input");
     expect(resolveBackgroundThreadRequest(inputThread)).toEqual({
       request: "input",
       requestId: "req-input",

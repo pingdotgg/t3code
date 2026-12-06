@@ -49,7 +49,8 @@ export function createPreviewEnvironmentAtoms<R, E>(
     list: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:preview:list",
       tag: WS_METHODS.previewList,
-      // `previewSessionSyncAtom` keeps this mounted while live preview events keep state current.
+      // Web's `previewSessionSyncAtom` and mobile/Nitro's `threadPreviewTabsAtom` keep this mounted
+      // while live preview events keep state current.
       idleTtlMs: 0,
       staleTimeMs: 5 * 60_000,
     }),

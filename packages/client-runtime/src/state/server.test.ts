@@ -11,6 +11,7 @@ import {
   WS_METHODS,
 } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
+import { vi } from "vite-plus/test";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
@@ -34,6 +35,7 @@ import {
   AVAILABLE_CONNECTION_STATE,
   PrimaryConnectionTarget,
   type PreparedConnection,
+  type SupervisorConnectionState,
 } from "../connection/model.ts";
 import * as EnvironmentRegistry from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
@@ -60,6 +62,7 @@ import {
   waitForDesktopUpdateTarget,
 } from "./server.ts";
 import { errorDisplayMessage, errorI18nMessage } from "../errors/translatable.ts";
+import { bumpMcpGatewayRevision } from "./mcpGatewayRevision.ts";
 import { runAtomCommand } from "./runtime.ts";
 
 const CONFIG = {
@@ -1390,5 +1393,160 @@ describe("live host resources", () => {
         vi.useRealTimers();
       }
     }),
+  );
+});
+
+describe("MCP gateway and icon query inputs", () => {
+  it.effect(
+    "preserves mcpGatewayServers and mcpServerIcons triggers alongside the shared lifecycle stream",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          let lifecycleCalls = 0;
+          let gatewayCalls = 0;
+          let iconCalls = 0;
+          const client = {
+            [WS_METHODS.subscribeServerConfig]: () => Stream.never,
+            [WS_METHODS.subscribeServerLifecycle]: () => {
+              lifecycleCalls += 1;
+              return Stream.never;
+            },
+            [WS_METHODS.mcpGatewayServers]: () =>
+              Effect.sync(() => {
+                gatewayCalls += 1;
+                return { enabled: true, servers: [] };
+              }),
+            [WS_METHODS.mcpServerIcons]: () =>
+              Effect.sync(() => {
+                iconCalls += 1;
+                return { icons: {} };
+              }),
+            [WS_METHODS.mcpGatewaySignInComplete]: () => Effect.succeed({ signedIn: true }),
+          } as unknown as WsRpcProtocolClient;
+          const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
+            target: TARGET,
+            state: yield* SubscriptionRef.make<SupervisorConnectionState>({
+              ...AVAILABLE_CONNECTION_STATE,
+              phase: "connected",
+            }),
+            session: yield* SubscriptionRef.make(Option.some(session(client))),
+            prepared: yield* SubscriptionRef.make(Option.none<PreparedConnection>()),
+            connect: Effect.void,
+            disconnect: Effect.void,
+            retryNow: Effect.void,
+          });
+          const run: EnvironmentRegistry.EnvironmentRegistry["Service"]["run"] = (_id, effect) =>
+            Effect.provideService(effect, EnvironmentSupervisor.EnvironmentSupervisor, supervisor);
+          const runStream: EnvironmentRegistry.EnvironmentRegistry["Service"]["runStream"] = (
+            _id,
+            stream,
+          ) =>
+            Stream.provideService(stream, EnvironmentSupervisor.EnvironmentSupervisor, supervisor);
+          const environments = EnvironmentRegistry.EnvironmentRegistry.of({
+            run,
+            runStream,
+            followStream: runStream,
+            stateChanges: () => Stream.never,
+            retryNow: () => Effect.void,
+          } as unknown as EnvironmentRegistry.EnvironmentRegistry["Service"]);
+          const runtime = Atom.runtime(
+            Layer.mergeAll(
+              Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, environments),
+              Layer.succeed(RpcPermissionGuard, { authorize: () => Effect.void }),
+              Layer.succeed(Persistence.EnvironmentCacheStore, {
+                loadServerConfig: () => Effect.succeedNone,
+              } as unknown as Persistence.EnvironmentCacheStore["Service"]),
+            ),
+          );
+          const baseConfig = {
+            ...CONFIG,
+            settings: {
+              defaultAutoPull: false,
+              mcpGatewayEnabled: true,
+              mcpServers: {
+                linear: {
+                  enabled: true,
+                  transport: { type: "http", url: "https://mcp.linear.app/v1" },
+                },
+              },
+            },
+          } as unknown as ServerConfig;
+          const configAtom = Atom.make<ServerConfig | null>(baseConfig).pipe(Atom.keepAlive);
+          const atoms = createServerEnvironmentAtoms(runtime, {
+            initialConfigValueAtom: () => configAtom,
+          });
+          const registry = yield* Effect.acquireRelease(Effect.sync(AtomRegistry.make), (value) =>
+            Effect.sync(() => value.dispose()),
+          );
+
+          const gatewayAtom = atoms.mcpGatewayServers({
+            environmentId: TARGET.environmentId,
+            input: {},
+          });
+          const iconsAtom = atoms.mcpServerIcons({
+            environmentId: TARGET.environmentId,
+            input: {},
+          });
+          const unmounts = [
+            registry.mount(atoms.welcome({ environmentId: TARGET.environmentId, input: {} })),
+            registry.mount(atoms.updateOutcome({ environmentId: TARGET.environmentId, input: {} })),
+            registry.mount(
+              atoms.legacyThreadMigration({ environmentId: TARGET.environmentId, input: {} }),
+            ),
+            registry.mount(gatewayAtom),
+            registry.mount(iconsAtom),
+          ];
+          yield* Effect.addFinalizer(() => Effect.sync(() => unmounts.forEach((u) => u())));
+
+          yield* AtomRegistry.getResult(registry, gatewayAtom, { suspendOnWaiting: true });
+          yield* AtomRegistry.getResult(registry, iconsAtom, { suspendOnWaiting: true });
+          expect(lifecycleCalls).toBe(1);
+          expect(gatewayCalls).toBe(1);
+          expect(iconCalls).toBe(1);
+
+          // Changing an MCP HTTP server URL refreshes both gateway servers and server icons.
+          registry.set(configAtom, {
+            ...baseConfig,
+            settings: {
+              ...baseConfig.settings,
+              mcpServers: {
+                linear: {
+                  enabled: true,
+                  transport: { type: "http", url: "https://mcp.linear.app/v2" },
+                },
+              },
+            },
+          } as unknown as ServerConfig);
+          yield* AtomRegistry.getResult(registry, gatewayAtom, { suspendOnWaiting: true });
+          yield* AtomRegistry.getResult(registry, iconsAtom, { suspendOnWaiting: true });
+          expect(gatewayCalls).toBe(2);
+          expect(iconCalls).toBe(2);
+
+          // Unrelated settings changes leave mcpServerIcons untouched.
+          registry.set(configAtom, {
+            ...baseConfig,
+            settings: {
+              ...baseConfig.settings,
+              defaultAutoPull: true,
+              mcpServers: {
+                linear: {
+                  enabled: true,
+                  transport: { type: "http", url: "https://mcp.linear.app/v2" },
+                },
+              },
+            },
+          } as unknown as ServerConfig);
+          yield* AtomRegistry.getResult(registry, gatewayAtom, { suspendOnWaiting: true });
+          expect(iconCalls).toBe(2);
+
+          // Bumping mcpGatewayRevision (as sign-in completion / sign-out does) refreshes both queries.
+          bumpMcpGatewayRevision(registry, TARGET.environmentId);
+          yield* AtomRegistry.getResult(registry, gatewayAtom, { suspendOnWaiting: true });
+          yield* AtomRegistry.getResult(registry, iconsAtom, { suspendOnWaiting: true });
+          expect(gatewayCalls).toBe(4);
+          expect(iconCalls).toBe(3);
+          expect(lifecycleCalls).toBe(1);
+        }),
+      ),
   );
 });
