@@ -8,7 +8,7 @@ import {
 
 describe("thread details items", () => {
   it.each([
-    { legacy: true, items: { usage: false }, usage: false, context: true },
+    { legacy: true, items: { usage: false, repositories: false }, usage: false, context: true },
     { legacy: false, items: { usage: true, retired: false }, usage: true, context: false },
   ])("resolves Usage and Context from overrides and the retired Labs flag: %o", (row) => {
     const visibility = resolveThreadDetailsVisibility({
@@ -18,6 +18,8 @@ describe("thread details items", () => {
     expect(visibility.usage).toBe(row.usage);
     expect(visibility.context).toBe(row.context);
     expect(visibility.servers).toBe(true);
+    expect(visibility.gitActions).toBe(true);
+    expect(visibility.repositories).toBe(!("repositories" in row.items));
   });
 
   it("orders blocks from the saved list, keeping unknown ids out and missing ones near their default neighbor", () => {
