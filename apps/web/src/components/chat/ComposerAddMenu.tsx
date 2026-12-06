@@ -1,7 +1,7 @@
 import type { EnvironmentId, ServerProviderPlugin } from "@t3tools/contracts";
 import { T, useGT, useMessages } from "gt-react";
 import { FolderIcon, PaperclipIcon, PlusIcon, PuzzleIcon } from "lucide-react";
-import { useRef, useState } from "react";
+import { type RefObject, useRef, useState } from "react";
 
 import { useComposerPathSearch } from "~/state/queries";
 import { Button } from "../ui/button";
@@ -21,6 +21,7 @@ import {
 import { useComposerMenuProps } from "./composerEventScope";
 
 export function ComposerAddMenu(props: {
+  readonly composerAnchor: RefObject<HTMLDivElement | null> | undefined;
   readonly environmentId: EnvironmentId;
   readonly cwd: string | null;
   readonly plugins: ReadonlyArray<ServerProviderPlugin>;
@@ -66,7 +67,14 @@ export function ComposerAddMenu(props: {
         <MenuTrigger render={<Button variant="ghost" size="icon-sm" aria-label={gt("Add")} />}>
           <PlusIcon />
         </MenuTrigger>
-        <MenuPopup {...floatingLayer} side="top" align="start" className="w-72">
+        <MenuPopup
+          {...floatingLayer}
+          anchor={props.composerAnchor}
+          side="top"
+          align="start"
+          collisionAvoidance={props.composerAnchor ? { side: "none", align: "none" } : undefined}
+          className={props.composerAnchor ? "w-(--anchor-width) min-w-0 max-w-none" : "w-72"}
+        >
           <MenuGroup>
             <MenuGroupLabel>
               <T>Files and folders</T>

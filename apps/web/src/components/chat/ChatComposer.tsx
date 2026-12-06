@@ -3577,6 +3577,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const composerAddMenu =
     showComposerAttachAction || folderSearchCwd || composerPlugins.length ? (
       <ComposerAddMenu
+        composerAnchor={isMobileViewport ? undefined : composerMainSurfaceRef}
         environmentId={environmentId}
         cwd={folderSearchCwd}
         plugins={composerPlugins}
