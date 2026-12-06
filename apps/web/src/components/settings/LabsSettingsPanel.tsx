@@ -339,7 +339,7 @@ function SenderContextRow() {
       serverScoped
       {...searchableSetting("sender-context-beta")}
       settingKeys={["senderContextEnabled"]}
-      description={gt`Tell agents which device and connection sent each message so links work where you are, and show the sender in each message’s right-click menu.`}
+      description={gt`Tell agents which device and connection you use so they can share links that work for you. Select the info icon beside a message to see its sender details.`}
       control={
         <ScopedSwitch
           settingKeys={["senderContextEnabled"]}

@@ -1572,7 +1572,7 @@ export const ServerSettings = Schema.Struct({
   promptSuggestionsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   /** Beta: agents reach HTTP MCP servers T3 signed in to through T3, which adds the sign-in. */
   mcpGatewayEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
-  /** Beta: tell agents which device and connection sent each user message, and show it in the message context menu. */
+  /** Beta: tell agents which device and connection sent each user message, and show sender details beside the message. */
   senderContextEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   sidebarAutoSettleKeepPullRequests: Schema.Boolean.pipe(
     Schema.withDecodingDefault(Effect.succeed(false)),

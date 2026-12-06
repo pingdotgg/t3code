@@ -46,6 +46,7 @@ import {
   type OrchestrationV2ProjectedTurnItem,
   type RunId,
   type ScopedThreadRef,
+  summarizeSentFrom,
   type ThreadGuestMessage,
 } from "@t3tools/contracts";
 import {
@@ -77,7 +78,7 @@ import { fileIconName, Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { imageLoaderFor } from "../../ui/RemoteImage.tsx";
 import { type Theme, useTheme } from "../../ui/theme.ts";
-import { alert, prompt } from "../../ui/uikit.ts";
+import { alert, copyText, prompt, showAlert } from "../../ui/uikit.ts";
 import { openAttachment } from "../files/openAttachment.ts";
 import { AgentRequestCard, isAgentRequestActivityGroup } from "./AgentRequestCards.tsx";
 import {
@@ -360,6 +361,39 @@ export const CopyButton = memo(function CopyButton(props: {
   );
 });
 
+const UserMessageSentFromButton = memo(function UserMessageSentFromButton(props: {
+  readonly sentFrom: string;
+}) {
+  const theme = useTheme();
+  const m = useMessages();
+  const { reach } = summarizeSentFrom(props.sentFrom);
+  const reachLabel =
+    reach === "local"
+      ? m(msg({ context: "connection reachability, user is at this machine" })`Local`)
+      : reach === "remote"
+        ? m(msg({ context: "connection reachability, user is on another device" })`Remote`)
+        : undefined;
+  const title =
+    reachLabel === undefined
+      ? m(msg("Sender details"))
+      : m(msg`Sender details · ${{ reach: reachLabel }}`);
+  return (
+    <Pressable
+      onPress={() => {
+        void showAlert(title, props.sentFrom.trim(), [
+          { title: m(msg("Close")), style: "cancel" },
+          { title: m(msg("Copy sender details")) },
+        ]).then((index) => {
+          if (index === 1) copyText(props.sentFrom);
+        });
+      }}
+      layout={COPY_LAYOUT_28}
+    >
+      <Icon name="info.circle" size={13} color={theme.iconSubtle} />
+    </Pressable>
+  );
+});
+
 function attachmentResource(attachment: ChatAttachment) {
   return {
     _tag: "attachment",
@@ -562,6 +596,9 @@ const UserMessage = memo(function UserMessage(props: {
           <Text fontSize={12} fontWeight="medium" color={theme.secondary}>
             {formatMessageTime(message.createdAt)}
           </Text>
+          {message.sentFrom !== undefined ? (
+            <UserMessageSentFromButton sentFrom={message.sentFrom} />
+          ) : null}
           {text.length > 0 ? <CopyButton text={shown} /> : null}
         </View>
       </View>

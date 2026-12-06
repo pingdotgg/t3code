@@ -503,43 +503,35 @@ function UserMessageSentFromButton(props: {
   readonly tintColor: ColorValue;
 }) {
   const gt = useGT();
-  const { summary, reach } = summarizeSentFrom(props.sentFrom);
+  const { reach } = summarizeSentFrom(props.sentFrom);
   const reachLabel =
     reach === "local"
       ? gt({ context: "connection reachability, user is at this machine" })`Local`
       : reach === "remote"
         ? gt({ context: "connection reachability, user is on another device" })`Remote`
         : undefined;
+  const title =
+    reachLabel === undefined ? gt`Sender details` : gt`Sender details · ${{ reach: reachLabel }}`;
   return (
-    <Menu
-      actions={[
-        {
-          id: "sent-from",
-          title: gt`Sent from ${{ origin: summary }}`,
-          ...(reachLabel === undefined ? {} : { subtitle: reachLabel }),
-          attributes: { disabled: true },
-        },
-        {
-          id: "copy-sent-from",
-          title: gt`Copy sender details`,
-          image: Platform.select({ ios: "doc.on.doc" }),
-        },
-      ]}
-      onPressAction={({ nativeEvent }) => {
-        if (nativeEvent.event === "copy-sent-from") {
-          void tryCopyTextWithHaptic(props.sentFrom, { target: "sender details" });
-        }
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={gt`Sender details`}
+      hitSlop={8}
+      className="size-7 items-center justify-center"
+      onPress={() => {
+        Dialog.alert(title, props.sentFrom.trim(), [
+          { text: gt`Close`, style: "cancel" },
+          {
+            text: gt`Copy sender details`,
+            onPress: () => {
+              void tryCopyTextWithHaptic(props.sentFrom, { target: "sender details" });
+            },
+          },
+        ]);
       }}
     >
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={gt`Message sender details`}
-        hitSlop={8}
-        className="size-7 items-center justify-center"
-      >
-        <SymbolView name="info.circle" size={14} tintColor={props.tintColor} />
-      </Pressable>
-    </Menu>
+      <SymbolView name="info.circle" size={14} tintColor={props.tintColor} />
+    </Pressable>
   );
 }
 

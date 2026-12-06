@@ -22768,9 +22768,9 @@
   "f105ebba00bd4f07": "Não foi possível iniciar um guia de revisão",
   "c2debd923c524455": "Local",
   "39b9bfb370c09c5b": "Remoto",
-  "f51f6ffa2b270167": ["Enviado de ", ["origin"]],
   "657c81c416af9af0": "Copiar detalhes do remetente",
-  "8f3ce2c81a8f1367": "Informa aos agentes de qual dispositivo e conexão cada mensagem foi enviada para que os links funcionem onde você está e mostra a origem no menu de contexto de cada mensagem.",
   "88d7330e38e21263": "Compartilhar contexto do remetente com agentes",
-  "ba746e34175a062b": "beta enviado de dispositivo cliente remoto tailnet localhost origem clique direito menu de contexto"
+  "70244c61bb69ac00": "Detalhes do remetente",
+  "f0faf24d91f06e15": "Informe aos agentes qual dispositivo e conexão você usa para que compartilhem links que funcionem onde você está. Selecione o ícone de informações ao lado de uma mensagem para ver os detalhes do remetente.",
+  "dae1eaaa86ea4207": "beta enviado de detalhes do remetente dispositivo cliente conexão local remoto tailnet localhost origem info"
 }

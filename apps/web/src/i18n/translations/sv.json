@@ -22605,9 +22605,9 @@
   "f105ebba00bd4f07": "Kunde inte starta en granskningsguide",
   "c2debd923c524455": "Lokalt",
   "39b9bfb370c09c5b": "Fjärr",
-  "f51f6ffa2b270167": ["Skickat från ", ["origin"]],
   "657c81c416af9af0": "Kopiera avsändardetaljer",
-  "8f3ce2c81a8f1367": "Talar om för agenter vilken enhet och anslutning som skickade varje meddelande så att länkar fungerar där du är, och visar avsändaren i varje meddelandes högerklicksmeny.",
   "88d7330e38e21263": "Dela avsändarkontext med agenter",
-  "ba746e34175a062b": "beta skickat från enhet klient fjärr tailnet localhost ursprung högerklick kontextmeny"
+  "70244c61bb69ac00": "Avsändarinformation",
+  "f0faf24d91f06e15": "Berätta för agenter vilken enhet och anslutning du använder så att de kan dela länkar som fungerar där du är. Välj informationsikonen bredvid ett meddelande för att se avsändarinformation.",
+  "dae1eaaa86ea4207": "beta skickat från avsändarinformation enhet klient anslutning lokal fjärr tailnet localhost ursprung info"
 }

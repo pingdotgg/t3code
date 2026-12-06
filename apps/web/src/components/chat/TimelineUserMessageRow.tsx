@@ -5,7 +5,6 @@ import type { MarkdownExtensions } from "~/markdown/wordsHast";
 import { T, useGT, useMessages, Var } from "gt-react";
 import { findRevealRef } from "./markdownFindContext";
 import {
-  type ContextMenuItem,
   type EnvironmentId,
   isThreadMoveMessage,
   type MessageId,
@@ -42,6 +41,7 @@ import {
   ChevronDownIcon,
   DownloadIcon,
   EyeIcon,
+  InfoIcon,
   type LucideIcon,
   MessagesSquareIcon,
   MonitorUpIcon,
@@ -102,10 +102,8 @@ import {
   resolvePreviewAnnotationImage,
   userMessageFileLabel,
 } from "./TimelineUserMessageRow.logic";
+import { Popover, PopoverPopup, PopoverTitle, PopoverTrigger } from "../ui/popover";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
-import { contextMenuSourceOf, openContextMenuFromKeyboard } from "../../contextMenuSource";
-import { readLocalApi } from "../../localApi";
-import { writeTextToClipboard } from "../../hooks/useCopyToClipboard";
 
 // Drawn inside the media so dark screenshots keep an edge on the dark background.
 const MEDIA_EDGE_CLASS_NAME =
@@ -909,71 +907,12 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
   // bubble, so both keep the actions on their own line.
   const floatActions = row.groupedWithNext === true && !coarsePointer;
   const sentFrom = row.message.sentFrom;
-  const onBubbleContextMenu = (event: React.MouseEvent<HTMLDivElement>) => {
-    if (sentFrom === undefined || event.defaultPrevented) return;
-    const selection = window.getSelection();
-    if (selection && !selection.isCollapsed && selection.toString().trim().length > 0) return;
-    const api = readLocalApi();
-    if (!api) return;
-    event.preventDefault();
-    const { summary, reach } = summarizeSentFrom(sentFrom);
-    const reachLabel =
-      reach === "local"
-        ? gt({ context: "connection reachability, user is at this machine" })`Local`
-        : reach === "remote"
-          ? gt({ context: "connection reachability, user is on another device" })`Remote`
-          : undefined;
-    const items: ContextMenuItem<
-      "copy-message" | "copy-prompt-link" | "sent-from" | "copy-sent-from"
-    >[] = [];
-    if (copyText) {
-      items.push({ id: "copy-message", label: gt`Copy message`, icon: "copy" });
-    }
-    if (promptLink !== null) {
-      items.push({ id: "copy-prompt-link", label: gt`Copy prompt link`, icon: "copy" });
-    }
-    items.push({
-      id: "sent-from",
-      label: gt`Sent from ${{ origin: summary }}`,
-      ...(reachLabel === undefined ? {} : { detail: reachLabel }),
-      disabled: true,
-      separatorBefore: items.length > 0,
-    });
-    items.push({
-      id: "copy-sent-from",
-      label: gt`Copy sender details`,
-      icon: "copy",
-    });
-    void api.contextMenu
-      .show(items, { x: event.clientX, y: event.clientY }, contextMenuSourceOf(event))
-      .then((action) => {
-        if (action === "copy-message" && copyText) {
-          void writeTextToClipboard(
-            contextClipboardFragment ? copyText : plainText,
-            undefined,
-            contextClipboardFragment
-              ? { [COMPOSER_CONTEXT_CLIPBOARD_MIME]: contextClipboardFragment }
-              : undefined,
-          ).catch(() => {});
-        } else if (action === "copy-prompt-link" && promptLink !== null) {
-          void writeTextToClipboard(promptLink).catch(() => {});
-        } else if (action === "copy-sent-from") {
-          void writeTextToClipboard(sentFrom).catch(() => {});
-        }
-      });
-  };
-  const onBubbleKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
-    if (sentFrom === undefined || event.defaultPrevented) return;
-    openContextMenuFromKeyboard(event);
-  };
   const messageActions = (
     <div
       className={cn(
         "flex items-center justify-end gap-x-2 gap-y-0.5",
         floatActions ? "flex-wrap" : "shrink-0",
       )}
-      onContextMenu={onBubbleContextMenu}
-      onKeyDown={onBubbleKeyDown}
     >
       {folded && senderRef && canOpenSender ? (
         <InlineButton
@@ -999,6 +938,7 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
         {typeof revertTurnCount === "number" && (
           <RevertUserMessageButton turnCount={revertTurnCount} messageId={row.message.id} />
         )}
+        {sentFrom !== undefined ? <UserMessageSentFromButton sentFrom={sentFrom} /> : null}
         {copyText && (
           <MessageCopyButton
             text={contextClipboardFragment ? copyText : plainText}
@@ -1072,8 +1012,6 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
           folded && expanded && "w-full",
         )}
         data-user-message-bubble=""
-        onContextMenu={onBubbleContextMenu}
-        onKeyDown={onBubbleKeyDown}
       >
         {/* Outside the fold so a collapsed message still has a heading to navigate to. */}
         {mediaAboveText ? null : (
@@ -1261,7 +1199,65 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
 }
 
 const ACTIONS_REVEAL_CLASS_NAME =
-  "items-center text-xs tabular-nums opacity-0 transition-opacity duration-200 pointer-coarse:opacity-100 focus-within:opacity-100 group-hover:opacity-100";
+  "items-center text-xs tabular-nums opacity-0 transition-opacity duration-200 pointer-coarse:opacity-100 focus-within:opacity-100 group-hover:opacity-100 has-[[data-popup-open]]:opacity-100";
+
+function UserMessageSentFromButton({ sentFrom }: { readonly sentFrom: string }) {
+  const gt = useGT();
+  const [open, setOpen] = useState(false);
+  const { summary, reach } = summarizeSentFrom(sentFrom);
+  const rawNote = sentFrom.trim();
+  const reachLabel =
+    reach === "local"
+      ? gt({ context: "connection reachability, user is at this machine" })`Local`
+      : reach === "remote"
+        ? gt({ context: "connection reachability, user is on another device" })`Remote`
+        : undefined;
+  const label = gt`Sender details`;
+
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <SharedTooltipTrigger
+        disabled={open}
+        label={<p>{label}</p>}
+        render={
+          <PopoverTrigger
+            render={
+              <Button type="button" variant="ghost-muted" size="icon-xs" aria-label={label} />
+            }
+          />
+        }
+      >
+        <InfoIcon aria-hidden="true" className="size-3" />
+      </SharedTooltipTrigger>
+      <PopoverPopup width="md" padding="compact" side="top" align="end" touchBackdrop>
+        <div className="flex flex-col gap-1.5">
+          <div className="flex items-center justify-between gap-2">
+            <PopoverTitle>{label}</PopoverTitle>
+            <div className="flex shrink-0 items-center gap-1">
+              {reachLabel !== undefined ? (
+                <span className="text-xs text-muted-foreground">{reachLabel}</span>
+              ) : null}
+              <MessageCopyButton
+                text={sentFrom}
+                label={gt`Copy sender details`}
+                variant="ghost"
+                size="icon-xs"
+              />
+            </div>
+          </div>
+          {summary !== rawNote ? (
+            <p className="min-w-0 select-text whitespace-pre-wrap text-xs text-foreground [overflow-wrap:anywhere]">
+              {summary}
+            </p>
+          ) : null}
+          <p className="min-w-0 select-text whitespace-pre-wrap text-xs text-muted-foreground [overflow-wrap:anywhere]">
+            {rawNote}
+          </p>
+        </div>
+      </PopoverPopup>
+    </Popover>
+  );
+}
 
 function UserMessageIntentMarker({
   intent,

@@ -22460,9 +22460,9 @@
   "f105ebba00bd4f07": "Could not start a review guide",
   "c2debd923c524455": "Local",
   "39b9bfb370c09c5b": "Remote",
-  "f51f6ffa2b270167": ["Sent from ", ["origin"]],
   "657c81c416af9af0": "Copy sender details",
-  "8f3ce2c81a8f1367": "Tell agents which device and connection sent each message so links work where you are, and show the sender in each message’s right-click menu.",
   "88d7330e38e21263": "Share sender context with agents",
-  "ba746e34175a062b": "beta sent from device client remote tailnet localhost origin right click context menu"
+  "70244c61bb69ac00": "Sender details",
+  "f0faf24d91f06e15": "Tell agents which device and connection you use so they can share links that work for you. Select the info icon beside a message to see its sender details.",
+  "dae1eaaa86ea4207": "beta sent from sender details device client connection local remote tailnet localhost origin info"
 }

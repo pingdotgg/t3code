@@ -641,7 +641,9 @@ const SETTINGS_SEARCH_ITEMS = [
     to: "/settings/labs",
     scope: "environment",
     searchTerms: [
-      msg("beta sent from device client remote tailnet localhost origin right click context menu"),
+      msg(
+        "beta sent from sender details device client connection local remote tailnet localhost origin info",
+      ),
     ],
   },
   {

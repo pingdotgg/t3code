@@ -13579,12 +13579,13 @@
   "c8e72948aaef7156": "Gesichert",
   "d7607321ec3bd1a8": "Sichern",
   "88d7330e38e21263": "Absenderkontext mit Agents teilen",
-  "784f26ed40474b28": "Teilt Agents mit, über welches Gerät und welche Verbindung jede Nachricht gesendet wurde, damit Links dort funktionieren, wo du bist, und zeigt den Absender im Menü jeder Nachricht an.",
   "4c54620c65f7fffc": "Absenderkontext",
   "2c1d83527b7a33e1": "gesendet von",
   "c2debd923c524455": "Lokal",
   "39b9bfb370c09c5b": "Remote",
-  "f51f6ffa2b270167": ["Gesendet von ", ["origin"]],
   "657c81c416af9af0": "Absenderdetails kopieren",
-  "119e474c580389ec": "Nachrichten-Absenderdetails"
+  "70244c61bb69ac00": "Absenderdetails",
+  "f0faf24d91f06e15": "Teile Agenten mit, welches Gerät und welche Verbindung du nutzt, damit Links bei dir funktionieren. Wähle das Info-Symbol neben einer Nachricht, um die Absenderdetails anzuzeigen.",
+  "c54f663d67f9d6a2": "Absenderdetails",
+  "53480b0c62e8ed08": ["Absenderdetails · ", ["reach"]]
 }

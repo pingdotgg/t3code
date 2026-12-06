@@ -65,7 +65,7 @@ export function SettingsLabsRouteScreen() {
           title={gt`Share sender context with agents`}
           icon="laptopcomputer"
           setting="senderContextEnabled"
-          description={gt`Tell agents which device and connection sent each message so links work where you are, and show the sender in each message’s menu.`}
+          description={gt`Tell agents which device and connection you use so they can share links that work for you. Select the info icon beside a message to see its sender details.`}
         />
         <AgentFeedbackSection />
       </ScrollView>

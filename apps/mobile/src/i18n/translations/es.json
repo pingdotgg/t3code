@@ -13541,12 +13541,13 @@
   "c8e72948aaef7156": "Guardado",
   "d7607321ec3bd1a8": "Guardar",
   "88d7330e38e21263": "Compartir el contexto del remitente con los agentes",
-  "784f26ed40474b28": "Indica a los agentes desde qué dispositivo y conexión se envió cada mensaje para que los enlaces funcionen donde estás y muestra el origen en el menú de cada mensaje.",
   "4c54620c65f7fffc": "contexto del remitente",
   "2c1d83527b7a33e1": "enviado desde",
   "c2debd923c524455": "Local",
   "39b9bfb370c09c5b": "Remoto",
-  "f51f6ffa2b270167": ["Enviado desde ", ["origin"]],
   "657c81c416af9af0": "Copiar detalles del remitente",
-  "119e474c580389ec": "Detalles del remitente del mensaje"
+  "70244c61bb69ac00": "Detalles del remitente",
+  "f0faf24d91f06e15": "Indica a los agentes qué dispositivo y conexión usas para que compartan enlaces que funcionen donde estás. Selecciona el icono de información junto a un mensaje para ver los detalles del remitente.",
+  "c54f663d67f9d6a2": "detalles del remitente",
+  "53480b0c62e8ed08": ["Detalles del remitente · ", ["reach"]]
 }

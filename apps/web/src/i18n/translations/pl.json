@@ -24389,9 +24389,9 @@
   "f105ebba00bd4f07": "Nie udało się rozpocząć przewodnika przeglądu",
   "c2debd923c524455": "Lokalnie",
   "39b9bfb370c09c5b": "Zdalnie",
-  "f51f6ffa2b270167": ["Wysłano z ", ["origin"]],
   "657c81c416af9af0": "Kopiuj szczegóły nadawcy",
-  "8f3ce2c81a8f1367": "Informuje agentów, z jakiego urządzenia i połączenia wysłano każdą wiadomość, aby linki działały tam, gdzie jesteś, i pokazuje nadawcę w menu kontekstowym wiadomości.",
   "88d7330e38e21263": "Udostępniaj agentom kontekst nadawcy",
-  "ba746e34175a062b": "beta wysłano z urządzenie klient zdalny tailnet localhost źródło prawy przycisk menu kontekstowe"
+  "70244c61bb69ac00": "Szczegóły nadawcy",
+  "f0faf24d91f06e15": "Informuj agentów, z jakiego urządzenia i połączenia korzystasz, aby udostępniali działające u Ciebie linki. Wybierz ikonę informacji obok wiadomości, aby zobaczyć szczegóły nadawcy.",
+  "dae1eaaa86ea4207": "beta wysłano z szczegóły nadawcy urządzenie klient połączenie lokalne zdalne tailnet localhost pochodzenie info"
 }

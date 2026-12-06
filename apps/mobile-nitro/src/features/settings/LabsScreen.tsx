@@ -23,7 +23,10 @@ interface LabsEnvironment {
   readonly config: EnvironmentServerConfig;
 }
 
-type MachineBetaSetting = "linkedEnvironmentsEnabled" | "fastWorktreeCheckout";
+type MachineBetaSetting =
+  | "linkedEnvironmentsEnabled"
+  | "fastWorktreeCheckout"
+  | "senderContextEnabled";
 
 const AGENT_FEEDBACK_CHOICES: ReadonlyArray<{
   readonly mode: AgentFeedbackMode;
@@ -116,6 +119,25 @@ export function LabsScreen() {
           ))}
         </GroupedSection>
       )}
+      {environments.length === 0 ? null : (
+        <GroupedSection
+          key="sender-context"
+          title={m(msg`Beta: ${{ feature: m(msg("Share sender context with agents")) }}`)}
+          footer={m(
+            msg(
+              "Tell agents which device and connection you use so they can share links that work for you. Select the info icon beside a message to see its sender details.",
+            ),
+          )}
+        >
+          {environments.map((entry) => (
+            <MachineBetaRow
+              key={entry.environmentId}
+              environment={entry}
+              setting="senderContextEnabled"
+            />
+          ))}
+        </GroupedSection>
+      )}
       {feedback.map((entry) => (
         <AgentFeedbackSection
           key={`feedback:${entry.environmentId}`}
@@ -132,7 +154,7 @@ export function LabsScreen() {
           )}
         </Note>
       )}
-      {peerLinks.length + fastCheckout.length + feedback.length === 0 ? (
+      {environments.length === 0 ? (
         <Note key="empty">{m(msg("Connect an environment to try its betas."))}</Note>
       ) : null}
     </SettingsPage>
@@ -163,7 +185,9 @@ function MachineBetaRow(props: {
           environment.environmentId,
           setting === "linkedEnvironmentsEnabled"
             ? { linkedEnvironmentsEnabled: value }
-            : { fastWorktreeCheckout: value },
+            : setting === "fastWorktreeCheckout"
+              ? { fastWorktreeCheckout: value }
+              : { senderContextEnabled: value },
         )
       }
     />

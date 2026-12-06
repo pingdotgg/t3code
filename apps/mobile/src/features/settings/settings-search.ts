@@ -183,6 +183,7 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`clone cache`,
     msg({ context: "settings search keyword" })`sender context`,
     msg({ context: "settings search keyword" })`sent from`,
+    msg({ context: "settings search keyword" })`sender details`,
     msg({ context: "settings search keyword" })`agent feedback`,
   ],
   SettingsEnvironmentMaintenance: [

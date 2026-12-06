@@ -749,7 +749,7 @@ export function withMessageSenderNote(
   return text === "" ? note : `${note}\n\n${text}`;
 }
 
-/** Shortens a server-stamped `sentFrom` prompt note for display in message menus. */
+/** Shortens a server-stamped `sentFrom` prompt note for display in sender details UI. */
 export function summarizeSentFrom(sentFrom: string): {
   readonly summary: string;
   readonly reach: "local" | "remote" | undefined;
