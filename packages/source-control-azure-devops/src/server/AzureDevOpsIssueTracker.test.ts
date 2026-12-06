@@ -219,6 +219,20 @@ describe("AzureDevOpsIssueTracker", () => {
           `dev.azure.com/${canonicalRepositoryPath(link?.repository ?? "")}`,
         ),
       ).toBe("dev.azure.com/acme/web%20app/_git/web");
+      // A legacy organization is its hostname, so the path below it starts at the project.
+      const legacy = yield* api.getIssue({
+        cwd: "/w",
+        host: "acme.visualstudio.com",
+        scope: "Web App",
+        key: "7",
+      });
+      const [legacyLink] = legacy.linkedPullRequests;
+      expect(legacyLink?.repository).toBe("Web App/_git/web");
+      expect(
+        definition.canonicalRepositoryKey?.(
+          `acme.visualstudio.com/${canonicalRepositoryPath(legacyLink?.repository ?? "")}`,
+        ),
+      ).toBe("dev.azure.com/acme/web%20app/_git/web");
     }),
   );
 
