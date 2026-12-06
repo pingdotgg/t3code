@@ -27,9 +27,7 @@ export function workspaceUsesColumns(
   nativeColumns = true,
   splitView = true,
 ) {
-  return settingsOpen
-    ? nativeColumns || splitView
-    : (!nativeColumns && splitView) || (tab !== "usage" && tab !== "workflows");
+  return settingsOpen || (!nativeColumns && splitView) || (tab !== "usage" && tab !== "workflows");
 }
 
 /** Whether the iPad sidebar column hosts the tab dock instead of the content window. */

@@ -298,6 +298,8 @@ function AdaptiveWorkspaceLayoutContent(
   // Settings and Usage occupy the workspace rather than a list/detail pair.
   const androidSettingsOpen = useAndroidWorkspaceRoot()?.settingsOpen ?? false;
   const safeAreaInsets = useSafeAreaInsets();
+  const workspacePage =
+    Platform.OS === "android" && (androidSettingsOpen || selectedTabUsesColumns === false);
   const navigation = useNavigation();
   const [primarySidebarPreferredVisible, setPrimarySidebarPreferredVisible] = useState(true);
   const [fileInspectorPreferredVisible, setFileInspectorPreferredVisible] = useState(true);
@@ -320,14 +322,6 @@ function AdaptiveWorkspaceLayoutContent(
     () => deriveLayout({ width: viewportWidth, height, nativeMetrics, nativeWorkspace }),
     [height, viewportWidth, nativeMetrics, nativeWorkspace],
   );
-  // Android keeps full-width pages; pre-iOS-26 iPad splits keep the sidebar hosting the tabs.
-  const workspacePage =
-    (Platform.OS === "android" && (androidSettingsOpen || selectedTabUsesColumns === false)) ||
-    (Platform.OS === "ios" &&
-      !nativeWorkspace &&
-      !baseLayout.usesSplitView &&
-      workspace !== null &&
-      (workspace.settingsOpen || selectedTabUsesColumns === false));
   // The overlay sidebar closes when a page opens from it, and stays open on a list or on the
   // page a tab switch opened (`keepOpenFor`, set by that switch).
   const [overlaySidebar, setOverlaySidebar] = useState({
