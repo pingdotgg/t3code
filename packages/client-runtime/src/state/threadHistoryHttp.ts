@@ -8,10 +8,28 @@ import type { PreparedConnection } from "../connection/model.ts";
 import * as ManagedRelay from "../relay/managedRelay.ts";
 import {
   executeAuthenticatedEnvironmentHttpRequest,
+  executeConnectedEnvironmentHttpRequest,
   withOrchestrationProtocolHeader,
 } from "./environmentHttpAuth.ts";
 
 const DEFAULT_THREAD_HISTORY_TIMEOUT_MS = 6_000;
+
+export const fetchEnvironmentThreadPromptHistory = Effect.fn(
+  "clientRuntime.state.fetchEnvironmentThreadPromptHistory",
+)(function* (input: { readonly threadId: ThreadId; readonly cursor: string }) {
+  const endpoint = {
+    params: { threadId: input.threadId },
+    query: { prompts: "1" as const, cursor: input.cursor, compactIds: "1", deferWork: "1" },
+  };
+  return yield* executeConnectedEnvironmentHttpRequest({
+    group: "orchestration",
+    method: "GET",
+    url: (urls) => urls.threadHistoryPage(endpoint),
+    timeoutMs: DEFAULT_THREAD_HISTORY_TIMEOUT_MS,
+    request: ({ client, headers }) =>
+      client.threadHistoryPage({ ...endpoint, headers: withOrchestrationProtocolHeader(headers) }),
+  });
+});
 
 export const fetchEnvironmentThreadHistoryPage = Effect.fn(
   "clientRuntime.state.fetchEnvironmentThreadHistoryPage",
