@@ -235,8 +235,25 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
         sidebarOverride(in: measureWorkspace().layout) ?? savedSidebarMode ?? wideSidebarMode
     }
 
+    // The list cannot see keyboard changes in the adjacent conversation.
+    func updateListInset() {
+        let list: UIViewController = inbox ?? sidebar
+        var overlap: CGFloat = 0
+        if !isCollapsed, let chatView = chat?.viewIfLoaded, chatView.window != nil {
+            let keyboard = chatView.keyboardLayoutGuide.layoutFrame
+            if !keyboard.isEmpty {
+                let top = chatView.convert(keyboard, to: view).minY
+                overlap = max(0, view.bounds.maxY - top - view.safeAreaInsets.bottom)
+            }
+        }
+        if list.additionalSafeAreaInsets.bottom != overlap {
+            list.additionalSafeAreaInsets.bottom = overlap
+        }
+    }
+
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
+        updateListInset()
         // UIKit can hide the sidebar before the first narrow layout. Remember
         // the user's choice while the wide layout is still on screen.
         if !isCollapsed, geometry?.overlay == false, geometry?.pinsSidebar == false,

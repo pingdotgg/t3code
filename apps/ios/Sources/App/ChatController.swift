@@ -262,10 +262,12 @@ final class ChatController: UIViewController {
         }
     }
 
-    #if canImport(UIKit, _version: 9127.0.85)
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
-        guard #available(iOS 27.1, *), view.window != nil else { return }
+        guard view.window != nil else { return }
+        workspace?.updateListInset()
+        #if canImport(UIKit, _version: 9127.0.85)
+        guard #available(iOS 27.1, *) else { return }
         // Use the measured stack and keyboard guide. Reading the current stack
         // origin here would undo a correction on the very next layout pass.
         var safe = view.safeAreaInsets
@@ -287,8 +289,8 @@ final class ChatController: UIViewController {
         }
         let inset = safe.bottom + extra.bottom
         if bottomClearance.constant != -inset { bottomClearance.constant = -inset }
+        #endif
     }
-    #endif
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
