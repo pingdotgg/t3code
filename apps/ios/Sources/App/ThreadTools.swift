@@ -97,7 +97,7 @@ final class ThreadTools: WorkspaceColumn, UINavigationControllerDelegate {
               close.accessibilityIdentifier == "tools.close" else { return }
         // Keep Close in the filename menu when Back already takes a slot.
         // In a pair the other pane also has a named return button.
-        let narrow = window.traitCollection.horizontalSizeClass == .compact || parent is PairedToolPage
+        let narrow = view.bounds.width < 560 || window.traitCollection.horizontalSizeClass == .compact || parent is PairedToolPage
         let compact = narrow && viewControllers.count > 1 && file.navigationItem.titleMenuProvider != nil
         if close.isHidden != compact { close.isHidden = compact }
     }
