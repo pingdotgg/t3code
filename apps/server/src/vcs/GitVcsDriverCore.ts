@@ -1233,6 +1233,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   const statusFetchProcesses = yield* Semaphore.make(4);
   const remoteHeadRefreshedAt = new Map<string, number>();
   const fetchedObjectsRepackNotBefore = new Map<string, number>();
+  const fetchedObjectsRepackInFlight = new Set<string>();
   const fetchedObjectsRepacks = yield* Semaphore.make(1);
 
   // Git runs these around a push: `pre-push`, and `reference-transaction` as it records the
@@ -2059,14 +2060,20 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     );
   });
 
-  // Runs apart from the fetch, which a pull waits for. A repack that fails would fail again on
-  // every poll and can leave its unfinished pack behind each time, so it waits a day.
-  const repackFetchedObjectsWhenDue = Effect.fn("GitVcsDriver.repackFetchedObjectsWhenDue")(
+  // A repack that fails would fail again on every poll and can leave its unfinished pack behind
+  // each time, so it waits a day.
+  const scheduleFetchedObjectsRepack = Effect.fn("GitVcsDriver.scheduleFetchedObjectsRepack")(
     function* (gitCommonDir: string) {
-      const notBefore = fetchedObjectsRepackNotBefore.get(gitCommonDir) ?? 0;
-      if ((yield* Clock.currentTimeMillis) < notBefore) return;
+      const now = yield* Clock.currentTimeMillis;
+      if (
+        fetchedObjectsRepackInFlight.has(gitCommonDir) ||
+        now < (fetchedObjectsRepackNotBefore.get(gitCommonDir) ?? 0)
+      ) {
+        return;
+      }
+      fetchedObjectsRepackInFlight.add(gitCommonDir);
       yield* deferFetchedObjectsRepack(gitCommonDir, FETCHED_OBJECTS_REPACK_INTERVAL);
-      const repack = yield* repackFetchedObjects(gitCommonDir).pipe(
+      yield* repackFetchedObjects(gitCommonDir).pipe(
         fetchedObjectsRepacks.withPermits(1),
         Effect.catch((error) =>
           deferFetchedObjectsRepack(gitCommonDir, FETCHED_OBJECTS_REPACK_FAILURE_COOLDOWN).pipe(
@@ -2075,10 +2082,15 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             ),
           ),
         ),
-        Effect.forkIn(serviceScope),
+        Effect.ensuring(
+          Effect.sync(() => {
+            fetchedObjectsRepackInFlight.delete(gitCommonDir);
+          }),
+        ),
+        Effect.forkIn(serviceScope, { startImmediately: false, uninterruptible: false }),
       );
-      yield* Fiber.await(repack);
     },
+    Effect.uninterruptible,
   );
 
   const statusFetchSshEnv = Effect.fn("GitVcsDriver.statusFetchSshEnv")(function* (
@@ -2363,9 +2375,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       );
       return;
     }
-    yield* repackFetchedObjectsWhenDue(gitCommonDir).pipe(
-      Effect.timeoutOption(STATUS_UPSTREAM_REFRESH_TIMEOUT),
-    );
+    yield* scheduleFetchedObjectsRepack(gitCommonDir);
   });
 
   const resolveGitCommonDirOutput = Effect.fn("resolveGitCommonDirOutput")(function* (
