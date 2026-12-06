@@ -39,6 +39,7 @@ import * as ServerEnvironment from "../../environment/ServerEnvironment.ts";
 import * as ProjectService from "../../project/ProjectService.ts";
 import * as RepositoryIdentityResolver from "../../project/RepositoryIdentityResolver.ts";
 import { forkParked } from "../../serverActivation.ts";
+import * as TaskFolders from "../../workspace/TaskFolders.ts";
 import * as PeerForwarding from "../PeerForwarding.ts";
 import * as PeerLinks from "../PeerLinks.ts";
 import * as HandoffGit from "./HandoffGit.ts";
@@ -125,6 +126,7 @@ const make = Effect.gen(function* () {
   const forwarding = yield* PeerForwarding.PeerForwarding;
   const links = yield* PeerLinks.PeerLinks;
   const git = yield* HandoffGit.HandoffGit;
+  const taskFolders = yield* TaskFolders.TaskFolders;
   const httpClient = yield* HttpClient.HttpClient;
   const fileSystem = yield* FileSystem.FileSystem;
   const random = yield* SecureRandom.SecureRandom;
@@ -384,6 +386,18 @@ const make = Effect.gen(function* () {
         Effect.orElseSucceed(() => undefined),
       );
       const cwd = thread.worktreePath ?? project?.workspaceRoot;
+      // The other repositories the thread works in: its task folder's worktrees, or the
+      // project's tracked folders when it runs in the project folder itself.
+      const taskFolder =
+        thread.worktreePath === null
+          ? null
+          : yield* taskFolders.find(thread.worktreePath).pipe(Effect.orElseSucceed(() => null));
+      const trackedFolders =
+        taskFolder !== null
+          ? taskFolder.repositories.map(({ worktreePath, name }) => ({ path: worktreePath, name }))
+          : cwd === project?.workspaceRoot
+            ? (project?.trackedFolders ?? [])
+            : [];
       const tempDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-handoff-" }).pipe(
         Effect.mapError(
           () =>
@@ -401,7 +415,7 @@ const make = Effect.gen(function* () {
                 cwd,
                 handoffId: handoff.handoffId,
                 outDir: tempDir,
-                trackedFolders: project?.trackedFolders ?? [],
+                trackedFolders,
               })
               .pipe(
                 // A folder outside git is refused too: moving only the conversation leaves its files behind.
