@@ -56,17 +56,20 @@ interface ThreadFindTimeline {
   readonly navigate: () => void;
 }
 
-let attachedTimeline: ThreadFindTimeline | null = null;
+// One per mounted timeline, as a side chat shows its own beside the thread's.
+const attachedTimelines = new Set<ThreadFindTimeline>();
 
 function timelineFor(threadKey: string): ThreadFindTimeline | null {
-  return attachedTimeline?.threadKey === threadKey ? attachedTimeline : null;
+  let found: ThreadFindTimeline | null = null;
+  for (const timeline of attachedTimelines) if (timeline.threadKey === threadKey) found = timeline;
+  return found;
 }
 
 /** Attaches the timeline showing a thread; returns the detach. */
 export function attachThreadFindTimeline(timeline: ThreadFindTimeline): () => void {
-  attachedTimeline = timeline;
+  attachedTimelines.add(timeline);
   return () => {
-    if (attachedTimeline === timeline) attachedTimeline = null;
+    attachedTimelines.delete(timeline);
   };
 }
 
