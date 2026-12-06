@@ -7,7 +7,7 @@ on:
   # out the pull request's code, so the PR's content cannot change what it does.
   # labeled/unlabeled: the fork-kit:hold label takes effect at once.
   pull_request_target:
-    branches: [placement-profiles]
+    branches: [main]
     types: [opened, synchronize, reopened, labeled, unlabeled]
 
 permissions: {}
