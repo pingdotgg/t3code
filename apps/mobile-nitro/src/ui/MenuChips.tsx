@@ -82,18 +82,21 @@ function MenuChip(props: { readonly group: FilterGroup }) {
   );
 }
 
-/** A chip that opens a screen of its own (a searchable picker) instead of a menu. */
+/** A chip that opens a screen of its own (a searchable picker) or toggles an action. */
 export interface ChipButton {
   readonly id: string;
   readonly label: string;
   readonly onPress: () => void;
   /** Filled like an active FilterMenuChip. */
   readonly active?: boolean;
+  /** Optional leading SF Symbol; hides the trailing chevron when set without `showChevron`. */
+  readonly icon?: string;
 }
 
 export function ButtonChip(props: { readonly chip: ChipButton }) {
   const theme = useTheme();
   const active = props.chip.active === true;
+  const hasLeadingIcon = props.chip.icon !== undefined;
   return (
     <Pressable
       onPress={props.chip.onPress}
@@ -102,11 +105,18 @@ export function ButtonChip(props: { readonly chip: ChipButton }) {
         alignItems: "center",
         gap: 5,
         height: 34,
-        paddingLeft: 14,
-        paddingRight: 12,
+        paddingLeft: hasLeadingIcon ? 12 : 14,
+        paddingRight: hasLeadingIcon ? 14 : 12,
       }}
       style={{ background: active ? theme.primary : theme.groupedCard, cornerRadius: 17 }}
     >
+      {props.chip.icon ? (
+        <Icon
+          name={props.chip.icon}
+          size={14}
+          color={active ? theme.primaryForeground : theme.secondary}
+        />
+      ) : null}
       <Text
         fontSize={15}
         color={active ? theme.primaryForeground : theme.foreground}
@@ -114,11 +124,13 @@ export function ButtonChip(props: { readonly chip: ChipButton }) {
       >
         {props.chip.label}
       </Text>
-      <Icon
-        name="chevron.down"
-        size={11}
-        color={active ? theme.primaryForeground : theme.secondary}
-      />
+      {hasLeadingIcon ? null : (
+        <Icon
+          name="chevron.down"
+          size={11}
+          color={active ? theme.primaryForeground : theme.secondary}
+        />
+      )}
     </Pressable>
   );
 }

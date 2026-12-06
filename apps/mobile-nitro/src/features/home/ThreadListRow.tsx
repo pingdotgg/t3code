@@ -149,6 +149,22 @@ const SEARCH_FLUSH_LAYOUT = { marginTop: 4, paddingLeft: 0 } as const;
 const HISTORY_ICON_LAYOUT = { marginRight: -4 } as const;
 const PROVIDER_NAME_LAYOUT = { marginLeft: 6, maxWidth: 140 } as const;
 const DIVIDER_LAYOUT = { height: 1, marginLeft: 20 } as const;
+const SELECTION_WRAP_LAYOUT = {
+  flexDirection: "row" as const,
+  alignItems: "flex-start" as const,
+  gap: 12,
+};
+const SELECTION_CHECKBOX_WRAP_LAYOUT = {
+  height: TITLE_LINE_HEIGHT,
+  justifyContent: "center" as const,
+};
+const SELECTION_CHECKBOX_LAYOUT = {
+  width: 22,
+  height: 22,
+  borderWidth: 2,
+  alignItems: "center" as const,
+  justifyContent: "center" as const,
+};
 const OPACITY_FULL_STYLE = { opacity: 1 } as const;
 const OPACITY_DIM_STYLE = { opacity: 0.55 } as const;
 const RECEDE_OPACITY = 0.55;
@@ -197,6 +213,10 @@ export interface ThreadRowContext {
   readonly searchQuery: string;
   readonly rowLayout: SidebarRowLayout;
   readonly selected: boolean;
+  readonly selectionMode: boolean;
+  readonly multiSelected: boolean;
+  readonly onStartMultiSelect: (thread: EnvironmentThreadShell) => void;
+  readonly onToggleMultiSelect: (thread: EnvironmentThreadShell) => void;
 }
 
 function threadRowContextsEqual(left: ThreadRowContext, right: ThreadRowContext) {
@@ -215,7 +235,7 @@ export const ENVIRONMENT_MACHINE_SYMBOLS: Record<EnvironmentMachineKind, string>
   "mac-studio": "macstudio",
 };
 
-const TRIAGE_ACTION_IDS = new Set(["settle", "snooze", "unsettle", "unsnooze"]);
+const TRIAGE_ACTION_IDS = new Set(["select", "settle", "snooze", "unsettle", "unsnooze"]);
 
 const defaultSnoozePresets: ReadonlyArray<SnoozePresetSetting> = [];
 const snoozePresetsBySettings = new WeakMap<
@@ -470,6 +490,9 @@ function ThreadListRowView(props: ThreadRowData) {
 
   const handleAction = (id: string): void | Promise<boolean> => {
     switch (id) {
+      case "select":
+        context.onStartMultiSelect(thread);
+        return;
       case "new-thread-on-branch":
         beginNewChat();
         updateNewChat({
@@ -655,6 +678,21 @@ function ThreadListRowView(props: ThreadRowData) {
     ];
   };
 
+  const selectionMode = context.selectionMode;
+  const multiSelected = selectionMode && context.multiSelected;
+  const selectionCheckbox = selectionMode ? (
+    <View
+      layout={SELECTION_CHECKBOX_LAYOUT}
+      style={{
+        cornerRadius: 11,
+        background: multiSelected ? theme.primary : undefined,
+        borderColor: multiSelected ? theme.primary : theme.muted,
+      }}
+    >
+      {multiSelected ? <Icon name="checkmark" size={12} color={theme.primaryForeground} /> : null}
+    </View>
+  ) : null;
+
   const hostPressure = useThreadHostPressureNote(thread.environmentId, thread.id);
   const projectTitle = project?.title ?? "";
   const recedeOpacity = recede ? RECEDE_OPACITY : 1;
@@ -663,7 +701,7 @@ function ThreadListRowView(props: ThreadRowData) {
     variant === "card" &&
     !isDefaultSidebarRowLayout(context.rowLayout, MOBILE_DEFAULT_STORED_LAYOUT);
   const openPr =
-    pr === null
+    pr === null || selectionMode
       ? undefined
       : () => {
           if (pr.opensList) {
@@ -685,9 +723,9 @@ function ThreadListRowView(props: ThreadRowData) {
   const customStatusNode =
     showsWoke || statusEntry !== undefined ? (
       <Pressable
-        isUserInteractionEnabled={showsWoke}
+        isUserInteractionEnabled={showsWoke && !selectionMode}
         onPress={() => {
-          if (showsWoke) Actions.acknowledgeWoke(thread, item.item.wokeAt ?? "");
+          if (showsWoke && !selectionMode) Actions.acknowledgeWoke(thread, item.item.wokeAt ?? "");
         }}
         layout={ROW_CENTER_LAYOUT}
       >
@@ -728,94 +766,92 @@ function ThreadListRowView(props: ThreadRowData) {
     ) : undefined;
   const body =
     variant === "card" && usesCustomLayout ? (
-      <View layout={CARD_CONTAINER_LAYOUT}>
-        <ThreadRowLines
-          layout={context.rowLayout}
-          content={{
-            environmentId: thread.environmentId,
-            title: thread.title,
-            titleDimmed: regenerating,
-            recede,
-            project:
-              project === null
-                ? null
-                : {
-                    title: projectTitle,
-                    workspaceRoot: project.workspaceRoot,
-                    faviconPath: project.faviconPath,
-                    projectIcon: project.projectIcon,
-                  },
-            branch: thread.branch,
-            issues: thread.issues,
-            pr:
-              pr === null
-                ? null
-                : {
-                    icon: pr.icon,
-                    label: pr.label,
-                    color: prColor(theme, pr),
-                    ...(openPr ? { onPress: openPr } : {}),
-                  },
-            environmentLabel: context.environmentLabel,
-            environmentMachine: context.machine,
-            agents:
-              providerInstance === null
-                ? null
-                : {
-                    instance: providerInstance,
-                    historyDrivers: resolveThreadListV2ProviderDrivers(
-                      thread,
-                      context.providers,
-                    ).slice(0, -1),
-                    iconUrl: providerIconUrl,
-                    nameLabel: providerNameLabel,
-                  },
-            subagents: thread.pendingBackgroundTasks.filter((task) => task.kind === "subagent")
-              .length,
-            timeLabel: item.timeLabel,
-          }}
-          status={customStatusNode}
-          topTrailing={
-            item.hasQueuedMessages || item.item.pinned ? (
-              <>
-                {item.hasQueuedMessages ? (
-                  <Icon
-                    name="tray.and.arrow.up"
-                    size={12}
-                    color={theme.muted}
-                    opacity={recedeOpacity}
-                  />
-                ) : null}
-                {item.item.pinned ? (
-                  <Icon name="pin" size={11} color={theme.muted} opacity={recedeOpacity} />
-                ) : null}
-              </>
-            ) : undefined
-          }
-          error={
-            (rawStatus === "failed" || rawStatus === "limited") && thread.runtime?.lastError
-              ? {
-                  text: thread.runtime.lastError,
-                  color: status === "limited" ? theme.warningForeground : theme.danger,
-                }
-              : null
-          }
-          belowTitle={
-            context.searchMatch === undefined ? undefined : (
-              <View layout={project === null ? SEARCH_FLUSH_LAYOUT : SEARCH_INSET_LAYOUT}>
-                <SearchMatchExcerpt
-                  match={context.searchMatch}
-                  query={context.searchQuery}
-                  fontSize={13}
-                  style={recedeStyle}
+      <ThreadRowLines
+        layout={context.rowLayout}
+        content={{
+          environmentId: thread.environmentId,
+          title: thread.title,
+          titleDimmed: regenerating,
+          recede,
+          project:
+            project === null
+              ? null
+              : {
+                  title: projectTitle,
+                  workspaceRoot: project.workspaceRoot,
+                  faviconPath: project.faviconPath,
+                  projectIcon: project.projectIcon,
+                },
+          branch: thread.branch,
+          issues: thread.issues,
+          pr:
+            pr === null
+              ? null
+              : {
+                  icon: pr.icon,
+                  label: pr.label,
+                  color: prColor(theme, pr),
+                  ...(openPr ? { onPress: openPr } : {}),
+                },
+          environmentLabel: context.environmentLabel,
+          environmentMachine: context.machine,
+          agents:
+            providerInstance === null
+              ? null
+              : {
+                  instance: providerInstance,
+                  historyDrivers: resolveThreadListV2ProviderDrivers(
+                    thread,
+                    context.providers,
+                  ).slice(0, -1),
+                  iconUrl: providerIconUrl,
+                  nameLabel: providerNameLabel,
+                },
+          subagents: thread.pendingBackgroundTasks.filter((task) => task.kind === "subagent")
+            .length,
+          timeLabel: item.timeLabel,
+        }}
+        status={customStatusNode}
+        topTrailing={
+          item.hasQueuedMessages || item.item.pinned ? (
+            <>
+              {item.hasQueuedMessages ? (
+                <Icon
+                  name="tray.and.arrow.up"
+                  size={12}
+                  color={theme.muted}
+                  opacity={recedeOpacity}
                 />
-              </View>
-            )
-          }
-        />
-      </View>
+              ) : null}
+              {item.item.pinned ? (
+                <Icon name="pin" size={11} color={theme.muted} opacity={recedeOpacity} />
+              ) : null}
+            </>
+          ) : undefined
+        }
+        error={
+          (rawStatus === "failed" || rawStatus === "limited") && thread.runtime?.lastError
+            ? {
+                text: thread.runtime.lastError,
+                color: status === "limited" ? theme.warningForeground : theme.danger,
+              }
+            : null
+        }
+        belowTitle={
+          context.searchMatch === undefined ? undefined : (
+            <View layout={project === null ? SEARCH_FLUSH_LAYOUT : SEARCH_INSET_LAYOUT}>
+              <SearchMatchExcerpt
+                match={context.searchMatch}
+                query={context.searchQuery}
+                fontSize={13}
+                style={recedeStyle}
+              />
+            </View>
+          )
+        }
+      />
     ) : variant === "card" ? (
-      <View layout={CARD_CONTAINER_LAYOUT}>
+      <>
         <View layout={TOP_ROW_LAYOUT}>
           {project === null ? null : (
             <View layout={PROJECT_ICON_WRAP_LAYOUT}>
@@ -857,9 +893,10 @@ function ThreadListRowView(props: ThreadRowData) {
               <ThreadHostPressureIcon note={hostPressure} opacity={recedeOpacity} />
             )}
             <Pressable
-              isUserInteractionEnabled={showsWoke}
+              isUserInteractionEnabled={showsWoke && !selectionMode}
               onPress={() => {
-                if (showsWoke) Actions.acknowledgeWoke(thread, item.item.wokeAt ?? "");
+                if (showsWoke && !selectionMode)
+                  Actions.acknowledgeWoke(thread, item.item.wokeAt ?? "");
               }}
               layout={ROW_CENTER_LAYOUT}
             >
@@ -958,9 +995,9 @@ function ThreadListRowView(props: ThreadRowData) {
             <View layout={FLEX_ONE_LAYOUT} />
           )}
           <Pressable
-            isUserInteractionEnabled={pr !== null}
+            isUserInteractionEnabled={pr !== null && !selectionMode}
             onPress={() => {
-              if (pr === null) return;
+              if (pr === null || selectionMode) return;
               if (pr.opensList) {
                 navigation.push("ThreadPullRequests", {
                   environmentId: thread.environmentId,
@@ -1031,9 +1068,10 @@ function ThreadListRowView(props: ThreadRowData) {
             </View>
           )}
         </View>
-      </View>
+      </>
     ) : (
       <View layout={SLIM_CONTAINER_LAYOUT}>
+        {selectionCheckbox}
         {project === null ? null : (
           <ProjectFavicon
             environmentId={thread.environmentId}
@@ -1074,9 +1112,27 @@ function ThreadListRowView(props: ThreadRowData) {
       </View>
     );
 
+  const bodyWithSelection =
+    selectionMode && variant === "card" ? (
+      <View layout={CARD_CONTAINER_LAYOUT}>
+        <View layout={SELECTION_WRAP_LAYOUT}>
+          <View layout={SELECTION_CHECKBOX_WRAP_LAYOUT}>{selectionCheckbox}</View>
+          <View layout={FLEX_ONE_LAYOUT}>{body}</View>
+        </View>
+      </View>
+    ) : variant === "card" ? (
+      <View layout={CARD_CONTAINER_LAYOUT}>{body}</View>
+    ) : (
+      body
+    );
+
   const row = (
     <Pressable
       onPress={() => {
+        if (selectionMode) {
+          context.onToggleMultiSelect(thread);
+          return;
+        }
         const release = warmThread({ environmentId: thread.environmentId, threadId: thread.id });
         selectSplitDetail<DetailRoutes, "Thread">(navigation, splitRole, "Thread", {
           environmentId: thread.environmentId,
@@ -1087,14 +1143,16 @@ function ThreadListRowView(props: ThreadRowData) {
         // The thread screen's readers hold the subscription by then.
         setTimeout(release, 1000);
       }}
-      style={context.selected ? rowStyles.selectedBg : rowStyles.screenBg}
+      style={context.selected || multiSelected ? rowStyles.selectedBg : rowStyles.screenBg}
     >
-      {body}
+      {bodyWithSelection}
       {variant === "card" && item.showTrailingDivider ? (
         <View layout={DIVIDER_LAYOUT} style={rowStyles.dividerBg} />
       ) : null}
     </Pressable>
   );
+
+  if (selectionMode) return row;
 
   const withMenu = (
     <ContextMenu items={menuItems} onSelect={(id) => void handleAction(id)}>
@@ -1176,6 +1234,11 @@ function threadRowMenu(input: {
     image: "archivebox",
   };
   const direct: RowMenuAction[] = [
+    {
+      id: "select",
+      title: m(msg({ context: "verb, enters multi-select mode for threads" })`Select`),
+      image: "checkmark.circle",
+    },
     ...(thread.branch
       ? [
           {

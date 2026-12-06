@@ -12,6 +12,11 @@ import type {
   EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/shell";
 import { threadSearchMatchKey } from "@t3tools/client-runtime/state/thread-search";
+import {
+  exitThreadSelection,
+  IDLE_THREAD_SELECTION,
+  type ThreadSelectionState,
+} from "@t3tools/client-runtime/state/thread-selection";
 import type { OpenThread } from "../home/HostPressurePill";
 import type { LegendListRef } from "@legendapp/list/react-native";
 import { AnimatedLegendList } from "@legendapp/list/reanimated";
@@ -98,6 +103,7 @@ import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspace
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
 import { useThreadSearchHistory } from "../home/useThreadSearchHistory";
 import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-context";
+import { useThreadListSelection } from "./ThreadListSelectionBar";
 
 type SidebarListItem =
   | ThreadListV2ListItem
@@ -164,6 +170,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
   const { savedConnectionsById } = useSavedRemoteConnections();
   const openSwipeableRef = useRef<SwipeableMethods | null>(null);
   const sidebarScrollGesture = useNativeGesture();
+  const threadListActions = useThreadListActions();
   const {
     archiveThread,
     confirmDeleteThread,
@@ -177,7 +184,8 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     moveThread,
     renameThread,
     regenerateThreadTitle,
-  } = useThreadListActions();
+  } = threadListActions;
+  const [selection, setSelection] = useState<ThreadSelectionState>(IDLE_THREAD_SELECTION);
   const pendingTasks = usePendingNewTasks();
   const launchingThreads = useLaunchingThreads(threads);
   const activeNewTask = useActiveNewTask();
@@ -280,6 +288,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
   if (lastSettledResetKey !== settledResetKey) {
     setLastSettledResetKey(settledResetKey);
     setSettledVisibleCount(THREAD_LIST_V2_SETTLED_INITIAL_COUNT);
+    if (selection.active) setSelection(exitThreadSelection());
   }
   const showMoreSettled = () =>
     setSettledVisibleCount((count) => count + THREAD_LIST_V2_SETTLED_PAGE_COUNT);
@@ -343,6 +352,23 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     settledShelfExpanded,
     selectedThreadKey,
   });
+  const visibleThreads = threadListV2Items.flatMap((item) =>
+    item.type === "v2-thread" ? [item.item.thread] : [],
+  );
+  const { selectionMode, selectedThreadKeys, startSelection, toggleSelection, selectionBar } =
+    useThreadListSelection({
+      selection,
+      onSelectionChange: setSelection,
+      visibleThreads,
+      active: props.visible,
+      now,
+      listEnvironments,
+      rowPermissionsByEnvironmentId,
+      resolvedSnoozePresets,
+      queuedThreadKeys,
+      actions: threadListActions,
+      onBeforeEnterSelection: () => openSwipeableRef.current?.close(),
+    });
   const baseListItems: readonly Exclude<SidebarListItem, ThreadListV2ShelfSpacerItem>[] =
     settledShelfExpanded && threadListV2Layout.hiddenSettledCount > 0
       ? [
@@ -425,6 +451,8 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     snoozeMenuLocale,
     activeNewTask,
     selectedThreadKey: selectedThreadKey ?? "",
+    selectionMode,
+    selectedThreadKeys,
     projectByKey,
     projectIconFallbacksByKey,
     projectTitleByProjectKey,
@@ -489,12 +517,17 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
       }
       case "v2-thread": {
         const thread = item.item.thread;
+        const threadKey = scopedThreadKey(thread.environmentId, thread.id);
         const scopeKey = scopedProjectKey(thread.environmentId, thread.projectId);
         const rowPermissions =
           rowPermissionsByEnvironmentId.get(thread.environmentId) ?? DEFAULT_THREAD_ROW_PERMISSIONS;
         return (
           <ThreadListV2Row
             rowLayout={rowLayout}
+            selectionMode={selectionMode}
+            multiSelected={selectedThreadKeys.has(threadKey)}
+            onStartMultiSelect={startSelection}
+            onToggleMultiSelect={toggleSelection}
             onNewThreadOnBranch={props.onNewThreadOnBranch}
             thread={thread}
             variant={item.item.variant}
@@ -639,6 +672,9 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
             selectedProjectKey,
             onEnvironmentChange: setSelectedEnvironmentId,
             onProjectChange: setSelectedProjectKey,
+            ...(visibleThreads.length > 0 && !selectionMode
+              ? { onSelectThreads: () => startSelection() }
+              : {}),
           },
           messages,
         ),
@@ -739,6 +775,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
             visible={props.visible}
             onOpenThread={props.onOpenThread}
             onClearanceChange={setNoticeClearance}
+            selectionBar={selectionBar}
           />
         </View>
       </>
@@ -802,6 +839,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
         visible={props.visible}
         onOpenThread={props.onOpenThread}
         onClearanceChange={setNoticeClearance}
+        selectionBar={selectionBar}
       />
     </View>
   );

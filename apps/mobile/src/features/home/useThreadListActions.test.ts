@@ -168,6 +168,7 @@ vi.mock("../../state/threads", () => ({
         "reorderActive",
         "updateMetadata",
         "regenerateTitle",
+        "markUnread",
       ].map((action) => [
         action,
         async (request: {
@@ -474,5 +475,116 @@ describe("thread archive guard", () => {
     state.shells = [thread];
     expect(await useThreadListActions().archiveThread(makeThread())).toBe(false);
     expect(state.requests).toEqual([]);
+  });
+});
+
+describe("bulk thread actions", () => {
+  it("settles multiple threads with one bulk undo notice and only undoes still-current threads", async () => {
+    const actions = useThreadListActions();
+    const first = makeThread({
+      id: ThreadId.make("t-1"),
+      title: "First",
+      pinnedAt: "2026-09-02T00:00:00.000Z",
+      pinOrderKey: "a",
+    });
+    const second = makeThread({
+      id: ThreadId.make("t-2"),
+      title: "Second",
+      snoozedUntil: "2099-01-01T09:00:00.000Z",
+    });
+
+    expect(await actions.settleThreads([first, second])).toBe(2);
+    const notice = readThreadUndoNotice();
+    expect(notice).toMatchObject({ action: "Settled", count: 2 });
+
+    // Invalidating the first thread via another settle/unsettle prevents bulk undo from reverting it.
+    await actions.unsettleThread(first);
+    state.requests = [];
+    await notice!.undo();
+
+    expect(state.requests.map(({ action, input }) => `${action}:${input.threadId}`)).toEqual([
+      "unsettle:t-2",
+      "snooze:t-2",
+    ]);
+    expect(readThreadUndoNotice()).toBeNull();
+  });
+
+  it("snoozes and unpins multiple threads with bulk undo, skipping unauthorized environments", async () => {
+    const actions = useThreadListActions();
+    const allowedA = makeThread({
+      id: ThreadId.make("a"),
+      pinnedAt: "2026-09-02T00:00:00.000Z",
+      pinOrderKey: "m",
+    });
+    const allowedB = makeThread({
+      id: ThreadId.make("b"),
+      pinnedAt: "2026-09-02T00:00:00.000Z",
+      pinOrderKey: "n",
+    });
+    const denied = makeThread({
+      id: ThreadId.make("denied"),
+      environmentId: otherEnvironmentId,
+    });
+
+    expect(
+      await actions.snoozeThreads([allowedA, allowedB, denied], "2099-01-01T09:00:00.000Z"),
+    ).toBe(2);
+    expect(readThreadUndoNotice()).toMatchObject({ action: "Snoozed", count: 2 });
+    expect(state.alerts).toHaveLength(1);
+    await readThreadUndoNotice()!.undo();
+    expect(
+      state.requests
+        .filter(({ action }) => action === "unsnooze")
+        .map(({ input }) => input.threadId)
+        .toSorted(),
+    ).toEqual(["a", "b"]);
+
+    state.requests = [];
+    expect(await actions.unpinThreads([allowedA, allowedB])).toBe(2);
+    expect(readThreadUndoNotice()).toMatchObject({ action: "Unpinned", count: 2 });
+    await readThreadUndoNotice()!.undo();
+    expect(
+      state.requests
+        .filter(({ action }) => action === "pin")
+        .map(({ input }) => `${input.threadId}:${input.orderKey}`)
+        .toSorted(),
+    ).toEqual(["a:m", "b:n"]);
+  });
+
+  it("confirms bulk delete, rechecks permissions, clears drafts, and reports deleted keys", async () => {
+    const actions = useThreadListActions();
+    const first = makeThread({ id: ThreadId.make("d-1"), title: "One" });
+    const second = makeThread({ id: ThreadId.make("d-2"), title: "Two" });
+    const draft = { text: "unsent", attachments: [] };
+    appAtomRegistry.set(composerDraftsAtom, {
+      "primary:d-1": draft,
+      "primary:d-2": draft,
+      "primary:keep": draft,
+    });
+
+    let resolveDeleted: ((keys: ReadonlySet<string>) => void) | undefined;
+    const deleted = new Promise<ReadonlySet<string>>((resolve) => {
+      resolveDeleted = resolve;
+    });
+    actions.confirmDeleteThreads([first, second], (keys) => resolveDeleted?.(keys));
+    const confirm = state.dialogs.at(-1)?.onConfirm;
+    expect(confirm).toBeTypeOf("function");
+
+    state.scopes.get(primaryEnvironmentId)!.clear();
+    confirm!();
+    await Promise.resolve();
+    expect(state.requests).toEqual([]);
+
+    state.scopes.get(primaryEnvironmentId)!.add(AuthOrchestrationOperateScope);
+    confirm!();
+    const deletedKeys = await deleted;
+    expect(
+      state.requests
+        .filter(({ action }) => action === "delete")
+        .map(({ input }) => input.threadId)
+        .toSorted(),
+    ).toEqual(["d-1", "d-2"]);
+    expect(Object.keys(appAtomRegistry.get(composerDraftsAtom))).toEqual(["primary:keep"]);
+    expect([...deletedKeys].toSorted()).toEqual(["primary:d-1", "primary:d-2"]);
   });
 });

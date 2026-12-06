@@ -15,6 +15,7 @@ import {
 } from "@t3tools/client-runtime/state/shell";
 import { pickableProjectGroups } from "@t3tools/client-runtime/state/project-grouping";
 import { threadSearchMatchKey } from "@t3tools/client-runtime/state/thread-search";
+import type { ThreadSelectionState } from "@t3tools/client-runtime/state/thread-selection";
 import { type EnvironmentId, type SidebarProjectGroupingMode } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import {
@@ -118,12 +119,22 @@ import {
 } from "../layout/workspace/WorkspaceTabsContext";
 import { ThreadListFilters } from "./ThreadListFilters";
 import { deriveHomeEmptyState } from "./home-empty-state";
+import type { OpenThread } from "./HostPressurePill";
+import { ThreadUndoNotice } from "./ThreadUndoNotice";
+import {
+  useThreadListSelection,
+  type BulkThreadListHandlers,
+} from "../threads/ThreadListSelectionBar";
 
 interface HomeScreenProps {
   /** Whether this list is the one on screen; see `useHomeRouteVisible`. */
   readonly visible: boolean;
-  /** How far above the bottom the list must end to stay clear of the notice pill. */
-  readonly noticeClearance: number;
+  readonly selection: ThreadSelectionState;
+  readonly onSelectionChange: (
+    next: ThreadSelectionState | ((current: ThreadSelectionState) => ThreadSelectionState),
+  ) => void;
+  readonly bulkActions: BulkThreadListHandlers;
+  readonly onOpenThread: OpenThread;
   readonly projects: ReadonlyArray<EnvironmentProject>;
   readonly threads: ReadonlyArray<EnvironmentThreadShell>;
   readonly pendingTasks: ReadonlyArray<PendingNewTask>;
@@ -413,6 +424,7 @@ export function HomeScreen(props: HomeScreenProps) {
   const handleRenameThread = props.onRenameThread;
   const handleDeleteThread = props.onDeleteThread;
   const handleUnsettleThread = props.onUnsettleThread;
+  const [noticeClearance, setNoticeClearance] = useState(0);
   const [settledVisibleCount, setSettledVisibleCount] = useState(
     THREAD_LIST_V2_SETTLED_INITIAL_COUNT,
   );
@@ -499,13 +511,36 @@ export function HomeScreen(props: HomeScreenProps) {
     }
     onSelectThread(thread);
   };
+  const visibleThreads = threadListV2Items.flatMap((item) =>
+    item.type === "v2-thread" ? [item.item.thread] : [],
+  );
+  const {
+    selectionMode,
+    selectedThreadKeys,
+    startSelection,
+    toggleSelection,
+    cancelSelection,
+    selectionBar,
+  } = useThreadListSelection({
+    selection: props.selection,
+    onSelectionChange: props.onSelectionChange,
+    visibleThreads,
+    active: props.visible,
+    now,
+    listEnvironments,
+    rowPermissionsByEnvironmentId,
+    resolvedSnoozePresets,
+    queuedThreadKeys,
+    actions: props.bulkActions,
+    onBeforeEnterSelection: () => openSwipeableRef.current?.close(),
+  });
   const homeListItems = insertThreadListShelfSpacer(threadListV2Items);
   const hasAnyThreads =
     props.threads.some((thread) => thread.archivedAt === null) ||
     props.pendingTasks.length > 0 ||
     threadListV2Layout.settledCount > 0;
   const listPaddingBottom = Math.max(
-    props.noticeClearance,
+    noticeClearance,
     Platform.OS === "ios"
       ? iosBottomClearance
       : floatingTabsEnabled && workspace
@@ -610,13 +645,18 @@ export function HomeScreen(props: HomeScreenProps) {
       );
     }
     const thread = item.item.thread;
+    const threadKey = scopedThreadKey(thread.environmentId, thread.id);
     const rowPermissions =
       rowPermissionsByEnvironmentId.get(thread.environmentId) ?? DEFAULT_THREAD_ROW_PERMISSIONS;
     return (
       <ThreadListV2Row
         rowLayout={rowLayout}
         pane={sidebarSurface ? "sidebar" : "screen"}
-        selected={scopedThreadKey(thread.environmentId, thread.id) === selectedThreadKey}
+        selected={threadKey === selectedThreadKey}
+        selectionMode={selectionMode}
+        multiSelected={selectedThreadKeys.has(threadKey)}
+        onStartMultiSelect={startSelection}
+        onToggleMultiSelect={toggleSelection}
         fullSwipeWidth={fullSwipeWidth}
         onNewThreadOnBranch={props.onNewThreadOnBranch}
         thread={thread}
@@ -709,6 +749,8 @@ export function HomeScreen(props: HomeScreenProps) {
     savedConnectionsById: props.savedConnectionsById,
     searchQuery: props.searchQuery,
     selectedThreadKey,
+    selectionMode,
+    selectedThreadKeys,
     threadSearchMatchByKey,
     workingShelfEnabled,
     rowLayout,
@@ -726,6 +768,14 @@ export function HomeScreen(props: HomeScreenProps) {
       : (props.savedConnectionsById[props.selectedEnvironmentId]?.environmentLabel ??
         "this environment");
   const emptyState = deriveHomeEmptyState(props.catalogState, props.projects.length, m);
+  const bottomNotice = (
+    <ThreadUndoNotice
+      visible={props.visible}
+      onOpenThread={props.onOpenThread}
+      onClearanceChange={setNoticeClearance}
+      selectionBar={selectionBar}
+    />
+  );
 
   if (!hasAnyThreads) {
     return (
@@ -771,6 +821,7 @@ export function HomeScreen(props: HomeScreenProps) {
             </View>
           </View>
         </ScreenContent>
+        {bottomNotice}
       </View>
     );
   }
@@ -799,6 +850,12 @@ export function HomeScreen(props: HomeScreenProps) {
           selectedProjectKey={props.selectedProjectKey}
           onEnvironmentChange={props.onEnvironmentChange}
           onProjectChange={props.onProjectChange}
+          selectionActive={selectionMode}
+          onToggleSelectionMode={
+            visibleThreads.length > 0 || selectionMode
+              ? () => (selectionMode ? cancelSelection() : startSelection())
+              : undefined
+          }
         />
       ) : null}
     </>
@@ -845,14 +902,17 @@ export function HomeScreen(props: HomeScreenProps) {
 
   if (Platform.OS === "android" && threadListV2Items.length === 0) {
     return (
-      <ScreenContent surface="screen">
-        <View
-          className="flex-1 items-center justify-center px-4"
-          style={{ paddingBottom: insets.bottom }}
-        >
-          {v2ListEmpty}
-        </View>
-      </ScreenContent>
+      <View className={containerClassName}>
+        <ScreenContent surface="screen">
+          <View
+            className="flex-1 items-center justify-center px-4"
+            style={{ paddingBottom: insets.bottom }}
+          >
+            {v2ListEmpty}
+          </View>
+        </ScreenContent>
+        {bottomNotice}
+      </View>
     );
   }
 
@@ -928,6 +988,7 @@ export function HomeScreen(props: HomeScreenProps) {
           </SwipeableScrollGateProvider>
         </View>
       </ScreenContent>
+      {bottomNotice}
     </View>
   );
 }

@@ -1,9 +1,15 @@
 import * as ThreadUndo from "@t3tools/client-runtime/state/thread-undo";
 import { useSyncExternalStore } from "react";
 
+export interface ThreadUndoClaim {
+  readonly isCurrent: () => boolean;
+  readonly finish: () => void;
+}
+
 type UndoNotice = {
   readonly action: "Settled" | "Snoozed" | "Unpinned";
-  readonly claim: ReturnType<typeof ThreadUndo.begin>;
+  readonly count?: number;
+  readonly claim: ThreadUndoClaim;
   readonly undo: () => Promise<void>;
 };
 

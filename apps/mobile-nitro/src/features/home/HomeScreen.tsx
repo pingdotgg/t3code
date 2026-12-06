@@ -12,6 +12,19 @@ import {
 } from "@t3tools/client-runtime/state/thread-list";
 import { computeThreadMoveAvailability } from "@t3tools/client-runtime/state/thread-order";
 import {
+  areAllVisibleThreadsSelected,
+  enterThreadSelection,
+  exitThreadSelection,
+  IDLE_THREAD_SELECTION,
+  pruneThreadSelection,
+  removeSelectedThreadKeys,
+  resolveBulkThreadActions,
+  threadSelectionKey,
+  toggleSelectAllThreads,
+  toggleThreadSelection,
+  type ThreadSelectionState,
+} from "@t3tools/client-runtime/state/thread-selection";
+import {
   groupProjectIdsByEnvironment,
   nextShownOrder,
   threadSearchMatchKey,
@@ -82,7 +95,7 @@ import {
 } from "../../state/threadOutbox.ts";
 import { pendingThreadOrderAtom } from "../../state/threadOrder.ts";
 import { environmentProjects, environmentThreadShells } from "../../state/threads.ts";
-import { MenuChips } from "../../ui/MenuChips.tsx";
+import { type ChipButton, MenuChips } from "../../ui/MenuChips.tsx";
 import {
   type FilterGroup,
   filterGroup,
@@ -90,8 +103,10 @@ import {
   NavigationBar,
 } from "../../ui/NavigationBar.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { isListScrolling, waitForScrollIdle } from "../../ui/uikit.ts";
+import { impactHaptic, isListScrolling, waitForScrollIdle } from "../../ui/uikit.ts";
 import { HostPressurePill } from "./HostPressurePill.tsx";
+import * as Actions from "./threadListActions.ts";
+import { ThreadListSelectionBar } from "./ThreadListSelectionBar.tsx";
 import { openAppLink, useSelectedSplitDetail } from "../../navigation/rootNavigation.ts";
 import { selectSplitDetail, useIsSplitExpanded, useSplitRole } from "../../navigation/splitView.ts";
 import {
@@ -114,7 +129,7 @@ type ShelfKind = "working" | "snoozed" | "settled";
 // Card and slim rows are different view trees; separate cell types let UIKit reuse a cell that
 // already holds the right one, so React updates it instead of rebuilding it mid-scroll.
 type Rows = {
-  chips: { readonly groups: ReadonlyArray<FilterGroup> };
+  chips: { readonly groups: ReadonlyArray<FilterGroup | ChipButton> };
   thread: ThreadRowData;
   threadSlim: ThreadRowData;
   pending: {
@@ -428,11 +443,13 @@ function ChatsContent() {
   const [settledVisibleCount, setSettledVisibleCount] = useState(
     THREAD_LIST_V2_SETTLED_INITIAL_COUNT,
   );
+  const [selection, setSelection] = useState<ThreadSelectionState>(IDLE_THREAD_SELECTION);
   const settledResetKey = `${environmentFilter}:${projectFilter}:${searchQuery}`;
   const [lastSettledResetKey, setLastSettledResetKey] = useState(settledResetKey);
   if (lastSettledResetKey !== settledResetKey) {
     setLastSettledResetKey(settledResetKey);
     setSettledVisibleCount(THREAD_LIST_V2_SETTLED_INITIAL_COUNT);
+    if (selection.active) setSelection(exitThreadSelection());
   }
 
   const now = useThreadListNow(threads);
@@ -574,6 +591,97 @@ function ChatsContent() {
     ],
   );
 
+  const visibleThreads = useMemo(
+    () => items.flatMap((item) => (item.type === "v2-thread" ? [item.item.thread] : [])),
+    [items],
+  );
+  const visibleKeys = useMemo(() => visibleThreads.map(threadSelectionKey), [visibleThreads]);
+  const effectiveSelection = useMemo(
+    () => pruneThreadSelection(selection, new Set(visibleKeys)),
+    [selection, visibleKeys],
+  );
+  const selectionMode = effectiveSelection.active;
+  const selectedThreadKeys = effectiveSelection.active ? effectiveSelection.selectedKeys : null;
+  const selectedThreads = useMemo(
+    () =>
+      selectedThreadKeys === null
+        ? []
+        : visibleThreads.filter((thread) => selectedThreadKeys.has(threadSelectionKey(thread))),
+    [selectedThreadKeys, visibleThreads],
+  );
+  const allVisibleSelected = areAllVisibleThreadsSelected(effectiveSelection, visibleKeys);
+  const bulkPlan = useMemo(
+    () =>
+      resolveBulkThreadActions({
+        threads: selectedThreads,
+        now,
+        settlementEnvironmentIds,
+        snoozeEnvironmentIds,
+        pinningEnvironmentIds: listEnvironments.pinningEnvironmentIds,
+        titleRegenerationEnvironmentIds: listEnvironments.titleRegenerationEnvironmentIds,
+        canOperateEnvironment: (environmentId) =>
+          operateScopes.get(environmentId)?.canOperate ?? false,
+        isTriageAllowed: (environmentId) => {
+          const scope = operateScopes.get(environmentId);
+          return scope === undefined ? true : !scope.denied;
+        },
+      }),
+    [
+      selectedThreads,
+      now,
+      settlementEnvironmentIds,
+      snoozeEnvironmentIds,
+      listEnvironments.pinningEnvironmentIds,
+      listEnvironments.titleRegenerationEnvironmentIds,
+      operateScopes,
+    ],
+  );
+  const startMultiSelect = useCallback((thread?: EnvironmentThreadShell) => {
+    impactHaptic();
+    setSelection(
+      enterThreadSelection(thread === undefined ? undefined : threadSelectionKey(thread)),
+    );
+  }, []);
+  const toggleMultiSelect = useCallback((thread: EnvironmentThreadShell) => {
+    impactHaptic();
+    setSelection((current) => toggleThreadSelection(current, threadSelectionKey(thread)));
+  }, []);
+  const cancelSelection = useCallback(() => {
+    setSelection(exitThreadSelection());
+  }, []);
+  const toggleSelectAll = useCallback(() => {
+    impactHaptic();
+    setSelection((current) => toggleSelectAllThreads(current, visibleKeys));
+  }, [visibleKeys]);
+
+  const hasVisibleThreads = visibleThreads.length > 0;
+  const { rowChips, rowChipsKey } = useMemo(() => {
+    const groups: ReadonlyArray<FilterGroup | ChipButton> = hasVisibleThreads
+      ? [
+          ...chipGroups,
+          {
+            id: "select-threads",
+            label: m(msg({ context: "verb, enters multi-select mode for threads" })`Select`),
+            icon: "checkmark.circle",
+            active: selectionMode,
+            onPress: selectionMode ? cancelSelection : () => startMultiSelect(),
+          },
+        ]
+      : chipGroups;
+    return {
+      rowChips: groups,
+      rowChipsKey: `${chipsKey}:select=${hasVisibleThreads ? (selectionMode ? "on" : "off") : "none"}`,
+    };
+  }, [
+    chipGroups,
+    chipsKey,
+    hasVisibleThreads,
+    m,
+    selectionMode,
+    cancelSelection,
+    startMultiSelect,
+  ]);
+
   const labelByEnvironmentId = useMemo(
     () => new Map(environments.map((entry) => [entry.environmentId, entry.environmentLabel])),
     [environments],
@@ -632,6 +740,10 @@ function ChatsContent() {
         searchQuery: rowSearchQuery,
         rowLayout: threadRowLayout,
         selected: selectedThreadKey === `${environmentId}:${thread.id}`,
+        selectionMode,
+        multiSelected: selectedThreadKeys?.has(`${environmentId}:${thread.id}`) ?? false,
+        onStartMultiSelect: startMultiSelect,
+        onToggleMultiSelect: toggleMultiSelect,
       };
     },
     [
@@ -651,6 +763,10 @@ function ChatsContent() {
       rowSearchQuery,
       threadRowLayout,
       selectedThreadKey,
+      selectionMode,
+      selectedThreadKeys,
+      startMultiSelect,
+      toggleMultiSelect,
     ],
   );
   const toggleShelf = useCallback((kind: ShelfKind) => {
@@ -739,7 +855,7 @@ function ChatsContent() {
     // Android keeps Environment/Project filters in the header's funnel menu like apps/mobile.
     const chips =
       Platform.OS !== "android" && environmentCount > 0
-        ? [{ type: "chips" as const, key: `chips:${chipsKey}`, data: { groups: chipGroups } }]
+        ? [{ type: "chips" as const, key: `chips:${rowChipsKey}`, data: { groups: rowChips } }]
         : [];
     const listRows: ListItem<Rows>[] = [];
     let includesThread = false;
@@ -822,8 +938,8 @@ function ChatsContent() {
     focused,
     hasAnyThreads,
     environmentCount,
-    chipsKey,
-    chipGroups,
+    rowChipsKey,
+    rowChips,
     items,
     contextFor,
     labelByEnvironmentId,
@@ -872,6 +988,71 @@ function ChatsContent() {
     return true;
   });
 
+  useHardwareKeyboardCommand("back", () => {
+    if (!selectionMode) return false;
+    cancelSelection();
+    return true;
+  });
+
+  const snoozeEnvironmentId = bulkPlan.snooze[0]?.environmentId;
+  const snoozePresetSettings =
+    snoozeEnvironmentId === undefined
+      ? undefined
+      : listEnvironments.snoozePresetsByEnvironmentId.get(snoozeEnvironmentId);
+
+  const handleBulkSettle = () => {
+    if (bulkPlan.settle.length === 0) return;
+    cancelSelection();
+    void Actions.settleThreads(bulkPlan.settle);
+  };
+  const handleBulkUnsettle = () => {
+    if (bulkPlan.unsettle.length === 0) return;
+    cancelSelection();
+    void Actions.unsettleThreads(bulkPlan.unsettle);
+  };
+  const handleBulkSnooze = (snoozedUntil: string) => {
+    if (bulkPlan.snooze.length === 0) return;
+    cancelSelection();
+    void Actions.snoozeThreads(bulkPlan.snooze, snoozedUntil);
+  };
+  const handleBulkUnsnooze = () => {
+    if (bulkPlan.unsnooze.length === 0) return;
+    cancelSelection();
+    void Actions.unsnoozeThreads(bulkPlan.unsnooze);
+  };
+  const handleBulkPin = () => {
+    if (bulkPlan.pin.length === 0) return;
+    cancelSelection();
+    void Actions.pinThreads(bulkPlan.pin);
+  };
+  const handleBulkUnpin = () => {
+    if (bulkPlan.unpin.length === 0) return;
+    cancelSelection();
+    void Actions.unpinThreads(bulkPlan.unpin);
+  };
+  const handleBulkRegenerateTitles = () => {
+    if (bulkPlan.regenerateTitle.length === 0) return;
+    cancelSelection();
+    void Actions.regenerateThreadTitles(bulkPlan.regenerateTitle);
+  };
+  const handleBulkMarkUnread = () => {
+    if (bulkPlan.markUnread.length === 0) return;
+    cancelSelection();
+    void Actions.markThreadsUnread(bulkPlan.markUnread);
+  };
+  const handleBulkArchive = () => {
+    if (bulkPlan.archive.length === 0) return;
+    cancelSelection();
+    void Actions.archiveThreads(bulkPlan.archive);
+  };
+  const handleBulkDelete = () => {
+    if (bulkPlan.delete.length === 0) return;
+    void Actions.confirmDeleteThreads(bulkPlan.delete).then((deletedKeys) => {
+      if (deletedKeys.size === 0) return;
+      setSelection((current) => removeSelectedThreadKeys(current, deletedKeys));
+    });
+  };
+
   return (
     <View layout={{ flex: 1 }} style={{ background: inSidebar ? theme.drawer : theme.screen }}>
       <NavigationBar
@@ -895,6 +1076,22 @@ function ChatsContent() {
         {...(Platform.OS === "android" && environmentCount > 0
           ? { filters: filterMenu(chipGroups) }
           : {})}
+        {...(Platform.OS === "android" && hasVisibleThreads && !selectionMode
+          ? {
+              actions: {
+                items: [
+                  {
+                    id: "select-threads",
+                    title: m(msg("Select threads")),
+                    systemImage: "checkmark.circle",
+                  },
+                ],
+                onSelect: (id: string) => {
+                  if (id === "select-threads") startMultiSelect();
+                },
+              },
+            }
+          : {})}
         railCompose
       />
       {hasAnyThreads ? (
@@ -909,17 +1106,41 @@ function ChatsContent() {
             : {})}
         />
       )}
-      <HostPressurePill
-        onClearanceChange={setNoticeClearance}
-        onOpenThread={(target) =>
-          selectSplitDetail<DetailRoutes, "Thread">(stackNavigation, splitRole, "Thread", {
-            environmentId: target.environmentId,
-            threadId: target.threadId,
-            title: target.title ?? "",
-            subtitle: "",
-          })
-        }
-      />
+      {selectionMode ? (
+        <ThreadListSelectionBar
+          plan={bulkPlan}
+          selectedCount={selectedThreads.length}
+          visibleCount={visibleThreads.length}
+          allVisibleSelected={allVisibleSelected}
+          now={now}
+          snoozePresetSettings={snoozePresetSettings}
+          onCancel={cancelSelection}
+          onToggleSelectAll={toggleSelectAll}
+          onSettle={handleBulkSettle}
+          onUnsettle={handleBulkUnsettle}
+          onSnooze={handleBulkSnooze}
+          onUnsnooze={handleBulkUnsnooze}
+          onPin={handleBulkPin}
+          onUnpin={handleBulkUnpin}
+          onRegenerateTitles={handleBulkRegenerateTitles}
+          onMarkUnread={handleBulkMarkUnread}
+          onArchive={handleBulkArchive}
+          onDelete={handleBulkDelete}
+          onClearanceChange={setNoticeClearance}
+        />
+      ) : (
+        <HostPressurePill
+          onClearanceChange={setNoticeClearance}
+          onOpenThread={(target) =>
+            selectSplitDetail<DetailRoutes, "Thread">(stackNavigation, splitRole, "Thread", {
+              environmentId: target.environmentId,
+              threadId: target.threadId,
+              title: target.title ?? "",
+              subtitle: "",
+            })
+          }
+        />
+      )}
     </View>
   );
 }
