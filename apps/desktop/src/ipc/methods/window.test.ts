@@ -30,6 +30,7 @@ import * as DesktopShellEnvironment from "../../shell/DesktopShellEnvironment.ts
 import * as DesktopManagedPolicy from "../../app/DesktopManagedPolicy.ts";
 import * as DesktopWslEnvironment from "../../wsl/DesktopWslEnvironment.ts";
 import * as ElectronDialog from "../../electron/ElectronDialog.ts";
+import * as ElectronMenu from "../../electron/ElectronMenu.ts";
 import * as ElectronWindow from "../../electron/ElectronWindow.ts";
 import * as IpcChannels from "../channels.ts";
 import * as DesktopIpc from "../DesktopIpc.ts";
@@ -39,6 +40,7 @@ import {
   pickFolder,
   probeRemoteEditors,
   readMedia,
+  showPasswordAutofillMenu,
   syncHtmlFullscreen,
   toLocalBackendPath,
 } from "./window.ts";
@@ -339,6 +341,62 @@ describe("installRelayTelemetryEnabled", () => {
       assert.isFalse(
         yield* after({}, new ManagedPolicyFileError({ path: "/test", reason: "bad JSON" })),
       );
+    }),
+  );
+});
+
+describe("showPasswordAutofillMenu", () => {
+  it.effect("anchors the macOS menu to the calling app frame, not an embedded page", () =>
+    Effect.gen(function* () {
+      const frame = {};
+      const embeddedFrame = {};
+      let focused = true;
+      const contents = {
+        id: 1,
+        mainFrame: frame,
+        focusedFrame: frame,
+        isDestroyed: () => false,
+        isFocused: () => focused,
+      };
+      const main = {
+        webContents: contents,
+        isDestroyed: () => false,
+      } as unknown as Electron.BrowserWindow;
+      const popup = vi.fn();
+      const position = { x: 20, y: 45 };
+      const open = (platform: NodeJS.Platform, senderId: number, senderFrame: object) =>
+        showPasswordAutofillMenu.handler(position, { sender: { id: senderId }, senderFrame }).pipe(
+          Effect.provideService(HostProcess.Platform, platform),
+          Effect.provide(
+            Layer.merge(
+              Layer.mock(ElectronWindow.ElectronWindow)({ main: Effect.succeedSome(main) }),
+              Layer.mock(ElectronMenu.ElectronMenu)({
+                popupTemplate: (input) => Effect.sync(() => popup(input)),
+              }),
+            ),
+          ),
+        );
+
+      yield* open("linux", 1, frame);
+      yield* open("darwin", 2, frame);
+      yield* open("darwin", 1, embeddedFrame);
+      contents.focusedFrame = embeddedFrame;
+      yield* open("darwin", 1, frame);
+      contents.focusedFrame = frame;
+      focused = false;
+      yield* open("darwin", 1, frame);
+      assert.strictEqual(popup.mock.calls.length, 0);
+
+      focused = true;
+      yield* open("darwin", 1, frame);
+      assert.strictEqual(popup.mock.calls.length, 1);
+      assert.deepEqual(popup.mock.calls[0]?.[0], {
+        window: main,
+        frame,
+        position,
+        template: [{ role: "paste", label: "Paste" }],
+        source: Option.none(),
+      });
     }),
   );
 });
