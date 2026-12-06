@@ -1205,6 +1205,8 @@ export interface AcpAdapterV2Options {
     readonly beforeOutcomeRetry?: () => Effect.Effect<void>;
     readonly onAwaitWakeReplay?: () => Effect.Effect<void>;
     readonly onInterruptBeforeAmbiguousDrain?: () => Effect.Effect<void>;
+    readonly beforeCommitHiddenOutcomeFailure?: () => Effect.Effect<void>;
+    readonly beforePermissionAdmissionPermit?: () => Effect.Effect<void>;
     readonly onNativeResponseLifecycle?: (event: {
       readonly generation?: number;
       readonly requestId?: string;
@@ -3797,6 +3799,49 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         // Tool states seeded across interrupted continuation replay when remaining chunks/updates
         // still reference a tool call already replayed on the interrupted continuation.
         const pendingContinuationToolSeeds = new Map<string, Map<string, AcpToolCallState>>();
+        // Pending/in-progress wake tools whose wake buffer was discarded by an ordinary user turn;
+        // retained for ownership so delayed updates/chunks stay off the user turn and its watchdog.
+        const pendingWakeTools = new Map<string, Map<string, AcpToolCallState>>();
+        const applyToolContentChunkToState = (
+          stored: AcpToolCallState,
+          update: Extract<
+            EffectAcpSchema.SessionUpdate,
+            { sessionUpdate: "tool_call_content_chunk" }
+          >,
+        ): AcpToolCallState => {
+          const text =
+            update.content.type === "content"
+              ? acpContentBlockDisplayText(update.content.content)
+              : update.content.type === "diff"
+                ? "changes" in update.content
+                  ? update.content.patch?.text
+                  : update.content.newText
+                : undefined;
+          const chunkPaths = acpChangedPathsOfToolCall({ content: [update.content] });
+          const namesPaths = chunkPaths === "unknown" || chunkPaths.length > 0;
+          if (text === undefined && !namesPaths) return stored;
+          const previous = namesPaths
+            ? {
+                ...stored,
+                changedPaths: mergeAcpChangedPaths(stored.changedPaths, chunkPaths),
+              }
+            : stored;
+          if (text === undefined) return previous;
+          return update.content.type === "content" && previous.data.rawOutput === undefined
+            ? {
+                ...previous,
+                data: {
+                  ...previous.data,
+                  content: appendToolContentText(previous.data.content, text),
+                },
+              }
+            : previous.data.rawOutput === undefined
+              ? setToolOutputText(
+                  previous,
+                  `${textFromUnknown(previous.data.content) ?? ""}${text}`,
+                )
+              : appendToolOutputText(previous, text);
+        };
         const bufferedWakeCount = Effect.gen(function* () {
           return (
             (yield* Ref.get(wakeBuffer)).length +
@@ -3881,6 +3926,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           Effect.andThen(
             Effect.sync(() => {
               pendingContinuationToolSeeds.clear();
+              pendingWakeTools.clear();
             }),
           ),
           Effect.andThen(retirePendingPostSettleOutcomeChecks),
@@ -7929,21 +7975,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             postSettleContinuationEnabled &&
             (yield* Ref.get(activeSessionId)) === sessionId &&
             (yield* Ref.get(runningBackgroundTaskIds)).size === 0 &&
-            ((yield* Ref.get(wakeBuffer)).some(
-              (notification) =>
-                notification.sessionId === sessionId &&
-                (acpPostSettleContinuationOfferEvidence(notification, flavor) ||
-                  notification.update.sessionUpdate === "tool_call_content_chunk"),
-            ) ||
-              (yield* Ref.get(pendingContinuationLiveEvents)).some(
-                (item) =>
-                  item.sessionId === sessionId &&
-                  (item.event._tag === "requestResumed" ||
-                    (item.event._tag === "notification" &&
-                      (acpPostSettleContinuationOfferEvidence(item.event.notification, flavor) ||
-                        item.event.notification.update.sessionUpdate ===
-                          "tool_call_content_chunk"))),
-              ))
+            (yield* hasBufferedContinuationOffer(sessionId))
           ) {
             yield* offerContinuationRun(sessionId);
           }
@@ -8039,9 +8071,26 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
 
         const bufferedNotificationOffersContinuation = (
           notification: EffectAcpSchema.SessionNotification,
-        ): boolean =>
-          notificationOffersContinuation(notification) ||
-          notification.update.sessionUpdate === "tool_call_content_chunk";
+        ): boolean => {
+          if (
+            notificationOffersContinuation(notification) ||
+            notification.update.sessionUpdate === "tool_call_content_chunk"
+          ) {
+            return true;
+          }
+          const update = notification.update;
+          if (update.sessionUpdate !== "tool_call_update") return false;
+          const seed = pendingContinuationToolSeeds
+            .get(notification.sessionId)
+            ?.get(update.toolCallId);
+          if (seed === undefined) return false;
+          return parseSessionUpdateEvent(notification).events.some((event) => {
+            if (event._tag !== "ToolCallUpdated") return false;
+            const merged = mergeToolCallState(seed, event.toolCall);
+            const toolCall = flavor.normalizeToolCall?.(merged) ?? merged;
+            return toolCall.status === "completed" || toolCall.status === "failed";
+          });
+        };
 
         const hasBufferedContinuationOffer = Effect.fnUntraced(function* (sessionId: string) {
           if (
@@ -8066,7 +8115,10 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           sessionId: string,
           toolCallId: string,
         ) {
-          if (pendingContinuationToolSeeds.get(sessionId)?.has(toolCallId) === true) {
+          if (
+            pendingContinuationToolSeeds.get(sessionId)?.has(toolCallId) === true ||
+            pendingWakeTools.get(sessionId)?.has(toolCallId) === true
+          ) {
             return true;
           }
           const matches = (bufferedNotification: EffectAcpSchema.SessionNotification) =>
@@ -8147,18 +8199,34 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           if (!acpPostSettleWakeEvidence(notification, flavor)) {
             if (
               !projectedDetachedUnawaitedTool &&
-              notification.update.sessionUpdate === "tool_call_content_chunk" &&
-              (yield* wakeBufferOwnsToolCall(
-                notification.sessionId,
-                notification.update.toolCallId,
-              ))
+              notification.update.sessionUpdate === "tool_call_content_chunk"
             ) {
-              yield* appendWakeNotification(notification);
-              return {
-                buffered: true,
-                offerContinuation: false,
-                stopProcessing: true,
-              };
+              const sessionPending = pendingWakeTools.get(notification.sessionId);
+              const pendingTool = sessionPending?.get(notification.update.toolCallId);
+              if (pendingTool !== undefined) {
+                sessionPending!.set(
+                  notification.update.toolCallId,
+                  applyToolContentChunkToState(pendingTool, notification.update),
+                );
+                return {
+                  buffered: false,
+                  offerContinuation: false,
+                  stopProcessing: true,
+                };
+              }
+              if (
+                yield* wakeBufferOwnsToolCall(
+                  notification.sessionId,
+                  notification.update.toolCallId,
+                )
+              ) {
+                yield* appendWakeNotification(notification);
+                return {
+                  buffered: true,
+                  offerContinuation: false,
+                  stopProcessing: true,
+                };
+              }
             }
             return {
               buffered: false,
@@ -8194,6 +8262,35 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 }
               }
             }
+            const sessionPending = pendingWakeTools.get(notification.sessionId);
+            const pendingTool = sessionPending?.get(update.toolCallId);
+            if (pendingTool !== undefined && !projectedDetachedUnawaitedTool) {
+              let mergedPending = pendingTool;
+              for (const event of parseSessionUpdateEvent(notification).events) {
+                if (event._tag !== "ToolCallUpdated") continue;
+                const merged = mergeToolCallState(mergedPending, event.toolCall);
+                mergedPending = flavor.normalizeToolCall?.(merged) ?? merged;
+              }
+              const becameTerminal =
+                mergedPending.status === "completed" || mergedPending.status === "failed";
+              if (!becameTerminal) {
+                sessionPending!.set(update.toolCallId, mergedPending);
+                return {
+                  buffered: false,
+                  offerContinuation: false,
+                  stopProcessing: true,
+                };
+              }
+              sessionPending!.delete(update.toolCallId);
+              if (sessionPending!.size === 0) {
+                pendingWakeTools.delete(notification.sessionId);
+              }
+              if (!alreadyHandledToolUpdate) {
+                const seeds = pendingContinuationToolSeeds.get(notification.sessionId) ?? new Map();
+                seeds.set(update.toolCallId, { ...pendingTool });
+                pendingContinuationToolSeeds.set(notification.sessionId, seeds);
+              }
+            }
           }
           const backgroundWorkRunning = (yield* Ref.get(runningBackgroundTaskIds)).size > 0;
           const handledInTurnCount = (yield* Ref.get(handledBackgroundTaskIdsInActiveTurn)).size;
@@ -8214,7 +8311,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             yield* appendWakeNotification(notification);
             buffered = true;
           }
-          if (!acpPostSettleContinuationOfferEvidence(notification, flavor)) {
+          if (!bufferedNotificationOffersContinuation(notification)) {
             return {
               buffered,
               offerContinuation: false,
@@ -8230,9 +8327,13 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           }
           if (alreadyHandledToolUpdate) {
             if (!(yield* Ref.get(continuationRequested))) {
+              const keptPendingWakeTools = new Map(pendingWakeTools);
               yield* Ref.set(wakeBuffer, []);
               yield* Ref.set(inferredWakeClosed, null);
               yield* resetBufferedWakeState;
+              for (const [sid, tools] of keptPendingWakeTools) {
+                pendingWakeTools.set(sid, tools);
+              }
             }
             return {
               buffered,
@@ -8429,13 +8530,17 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               !(postSettleContinuationEnabled && flavor.wakeOnDetachedRequest)
                 ? effect
                 : Effect.acquireUseRelease(
-                    runRuntimeCallbackAtGeneration(
-                      generation,
-                      Effect.sync(() => {
-                        const token = {};
-                        agentRequests.add(token);
-                        return token;
-                      }),
+                    (options.testHooks?.beforePermissionAdmissionPermit?.() ?? Effect.void).pipe(
+                      Effect.andThen(
+                        runRuntimeCallbackAtGeneration(
+                          generation,
+                          Effect.sync(() => {
+                            const token = {};
+                            agentRequests.add(token);
+                            return token;
+                          }),
+                        ),
+                      ),
                     ),
                     (token) => (Option.isNone(token) ? Effect.never : effect),
                     (token) =>
@@ -10123,48 +10228,16 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               break;
             }
             case "tool_call_content_chunk": {
-              const text =
-                update.content.type === "content"
-                  ? acpContentBlockDisplayText(update.content.content)
-                  : update.content.type === "diff"
-                    ? "changes" in update.content
-                      ? update.content.patch?.text
-                      : update.content.newText
-                    : undefined;
-              // A diff chunk names files the call changes; the tracked call keeps them for policy.
-              const chunkPaths = acpChangedPathsOfToolCall({ content: [update.content] });
-              const namesPaths = chunkPaths === "unknown" || chunkPaths.length > 0;
-              if (text !== undefined || namesPaths) {
-                const stored: AcpToolCallState = context.tools.get(update.toolCallId) ?? {
-                  toolCallId: update.toolCallId,
-                  status: "inProgress" as const,
-                  data: { toolCallId: update.toolCallId },
-                };
-                const previous = namesPaths
-                  ? {
-                      ...stored,
-                      changedPaths: mergeAcpChangedPaths(stored.changedPaths, chunkPaths),
-                    }
-                  : stored;
-                // Text chunks extend the content list so a later content replacement still shows.
+              const stored: AcpToolCallState = context.tools.get(update.toolCallId) ?? {
+                toolCallId: update.toolCallId,
+                status: "inProgress" as const,
+                data: { toolCallId: update.toolCallId },
+              };
+              const updated = applyToolContentChunkToState(stored, update);
+              if (updated !== stored) {
                 yield* emitTool(
                   context,
-                  text === undefined
-                    ? previous
-                    : update.content.type === "content" && previous.data.rawOutput === undefined
-                      ? {
-                          ...previous,
-                          data: {
-                            ...previous.data,
-                            content: appendToolContentText(previous.data.content, text),
-                          },
-                        }
-                      : previous.data.rawOutput === undefined
-                        ? setToolOutputText(
-                            previous,
-                            `${textFromUnknown(previous.data.content) ?? ""}${text}`,
-                          )
-                        : appendToolOutputText(previous, text),
+                  updated,
                   undefined,
                   undefined,
                   updateOptions?.remainingBudget === undefined
@@ -14363,6 +14436,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     : undefined))
                 : undefined;
             if (finalHiddenFailure !== undefined) {
+              yield* options.testHooks?.beforeCommitHiddenOutcomeFailure?.() ?? Effect.void;
               return yield* settleHiddenOutcomeFailure(
                 context,
                 finalHiddenFailure,
@@ -15559,12 +15633,64 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                       !isAppOwnedWakeTurn &&
                       !preserveBufferedContinuation
                     ) {
+                      const discardedWake = yield* Ref.get(wakeBuffer);
+                      const discardedLive = yield* Ref.get(pendingContinuationLiveEvents);
+                      // Preserve ownership of any pending wake tools so delayed updates/chunks
+                      // stay off this user turn even when the wake never offered a continuation.
+                      const preservedPendingTools = new Map<string, AcpToolCallState>(
+                        pendingWakeTools.get(requestedSessionId) ?? [],
+                      );
+                      const existingSeeds = pendingContinuationToolSeeds.get(requestedSessionId);
+                      if (existingSeeds !== undefined) {
+                        for (const [toolCallId, seed] of existingSeeds) {
+                          preservedPendingTools.set(toolCallId, { ...seed });
+                        }
+                      }
+                      const recordDiscardedWakeTool = (
+                        notification: EffectAcpSchema.SessionNotification,
+                      ) => {
+                        if (notification.sessionId !== requestedSessionId) return;
+                        const update = notification.update;
+                        if (
+                          update.sessionUpdate === "tool_call" ||
+                          update.sessionUpdate === "tool_call_update"
+                        ) {
+                          for (const event of parseSessionUpdateEvent(notification).events) {
+                            if (event._tag !== "ToolCallUpdated") continue;
+                            const merged = mergeToolCallState(
+                              preservedPendingTools.get(event.toolCall.toolCallId),
+                              event.toolCall,
+                            );
+                            const normalized = flavor.normalizeToolCall?.(merged) ?? merged;
+                            preservedPendingTools.set(normalized.toolCallId, normalized);
+                          }
+                        } else if (update.sessionUpdate === "tool_call_content_chunk") {
+                          const existingTool = preservedPendingTools.get(update.toolCallId);
+                          if (existingTool !== undefined) {
+                            preservedPendingTools.set(
+                              update.toolCallId,
+                              applyToolContentChunkToState(existingTool, update),
+                            );
+                          }
+                        }
+                      };
+                      for (const notification of discardedWake) {
+                        recordDiscardedWakeTool(notification);
+                      }
+                      for (const item of discardedLive) {
+                        if (item.event._tag === "notification") {
+                          recordDiscardedWakeTool(item.event.notification);
+                        }
+                      }
                       hadDiscardedWake =
                         bufferedLength > 0 || pendingPostSettleOutcomeChecks.size > 0;
                       yield* Ref.set(wakeBuffer, []);
                       yield* Ref.set(inferredWakeClosed, null);
                       yield* Ref.set(wakeReports, noWakeReports);
                       yield* resetBufferedWakeState;
+                      if (preservedPendingTools.size > 0) {
+                        pendingWakeTools.set(requestedSessionId, preservedPendingTools);
+                      }
                     }
                     if (preserveBufferedContinuation) {
                       return {
@@ -16885,6 +17011,26 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                                 }),
                               ),
                             ];
+                            // Publish queued live metadata in arrival order before releasing the
+                            // permit so newer detached metadata arriving before retry never rolls back.
+                            for (const queued of unprocessedLiveEvents) {
+                              if (
+                                queued.event._tag === "notification" &&
+                                !queued.publishedMetadata
+                              ) {
+                                const notification = queued.event.notification;
+                                const update = notification.update;
+                                if (
+                                  update.sessionUpdate === "state_update" ||
+                                  update.sessionUpdate === "usage_update" ||
+                                  update.sessionUpdate === "session_info_update"
+                                ) {
+                                  yield* applyDetachedMetadataNotification(notification);
+                                } else {
+                                  yield* projectExtractedContextUsage(notification, true);
+                                }
+                              }
+                            }
                             if (!tookWakeBuffer) {
                               if (unprocessedLiveEvents.length > 0) {
                                 yield* Ref.update(pendingContinuationLiveEvents, (current) => [
@@ -16892,7 +17038,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                                   ...unprocessedLiveEvents.map((queued) => ({
                                     sessionId: requestedSessionId,
                                     event: queued.event,
-                                    publishedMetadata: queued.publishedMetadata,
+                                    publishedMetadata: true,
                                   })),
                                 ]);
                               }
@@ -16926,7 +17072,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                                   ...unprocessedLiveEvents.map((queued) => ({
                                     sessionId: requestedSessionId,
                                     event: queued.event,
-                                    publishedMetadata: queued.publishedMetadata,
+                                    publishedMetadata: true,
                                   })),
                                   ...current,
                                 ]);
