@@ -91,7 +91,9 @@ const cursorSdkMock = vi.hoisted(() => {
 
   const sqliteOpen = vi.fn<() => Promise<unknown>>(async () => undefined);
   const prewarmRelease = vi.fn(async () => {});
-  const prewarmLocalWorkspace = vi.fn(async () => prewarmRelease);
+  const prewarmLocalWorkspace = vi.fn(
+    async (_options: { readonly local?: { readonly sandboxOptions?: unknown } }) => prewarmRelease,
+  );
   const createAgentPlatform = vi.fn(async () => ({ prewarmLocalWorkspace }));
 
   return {
@@ -520,62 +522,76 @@ describe("CursorAgentSdkRunner", () => {
       }).pipe(Effect.provide(layerTest)),
   );
 
-  it("syncs CURSOR_SDK_LOCAL_MODEL_CATALOG_JSON when catalog matches requested model and respects external overrides", () => {
+  it("feeds the model catalog env only for known models of a single account", () => {
     const envKey = "CURSOR_SDK_LOCAL_MODEL_CATALOG_JSON";
     const prev = process.env[envKey];
     delete process.env[envKey];
     try {
-      const catalog = [{ id: "gemini-4-neon", displayName: "Gemini 4 Neon", aliases: ["neon"] }];
-      CursorAgentSdk.syncLocalModelCatalogEnv(catalog, { id: "gemini-4-neon" });
-      assert.equal(process.env[envKey], JSON.stringify(catalog));
+      const catalog = [{ id: "gpt-5", displayName: "GPT-5", aliases: ["gpt5"] }];
+      const catalogJson = JSON.stringify(catalog);
 
-      // Alias match also reuses cached catalog.
-      CursorAgentSdk.syncLocalModelCatalogEnv(catalog, { id: "neon" });
-      assert.equal(process.env[envKey], JSON.stringify(catalog));
-
-      // Unknown model clears managed env so @cursor/sdk falls back to live GET /v1/models.
-      CursorAgentSdk.syncLocalModelCatalogEnv(catalog, { id: "brand-new-model" });
+      const sync = CursorAgentSdk.makeLocalModelCatalogEnvSync();
+      sync(catalog, { apiKey: "key-a", model: { id: "gpt5" } });
+      assert.equal(process.env[envKey], catalogJson);
+      // An unknown model must reach the SDK's live GET /v1/models check.
+      sync(catalog, { apiKey: "key-a", model: { id: "brand-new-model" } });
+      assert.equal(process.env[envKey], undefined);
+      sync(catalog, { apiKey: "key-a", model: { id: "gpt-5" } });
+      assert.equal(process.env[envKey], catalogJson);
+      // The worker is shared, so a second account must never validate against the first's catalog.
+      sync(catalog, { apiKey: "key-b", model: { id: "gpt-5" } });
+      assert.equal(process.env[envKey], undefined);
+      sync(catalog, { apiKey: "key-a", model: { id: "gpt-5" } });
       assert.equal(process.env[envKey], undefined);
 
-      // User-supplied override is never overwritten.
-      process.env[envKey] = JSON.stringify([{ id: "custom-only", displayName: "Custom" }]);
-      CursorAgentSdk.syncLocalModelCatalogEnv(catalog, { id: "gemini-4-neon" });
-      assert.equal(
-        process.env[envKey],
-        JSON.stringify([{ id: "custom-only", displayName: "Custom" }]),
-      );
+      const userCatalog = JSON.stringify([{ id: "custom-only", displayName: "Custom" }]);
+      process.env[envKey] = userCatalog;
+      CursorAgentSdk.makeLocalModelCatalogEnvSync()(catalog, {
+        apiKey: "key-a",
+        model: { id: "gpt-5" },
+      });
+      assert.equal(process.env[envKey], userCatalog);
     } finally {
       if (prev === undefined) delete process.env[envKey];
       else process.env[envKey] = prev;
     }
   });
 
-  it.effect("prewarmWorkspace holds the SDK workspace lease until its scope closes", () =>
-    Effect.gen(function* () {
-      cursorSdkMock.createAgentPlatform.mockClear();
-      cursorSdkMock.prewarmLocalWorkspace.mockClear();
-      cursorSdkMock.prewarmRelease.mockClear();
+  it.effect(
+    "prewarmWorkspace primes sandbox support and holds the lease until its scope closes",
+    () =>
+      Effect.gen(function* () {
+        cursorSdkMock.createAgentPlatform.mockClear();
+        cursorSdkMock.prewarmLocalWorkspace.mockClear();
+        cursorSdkMock.prewarmRelease.mockClear();
 
-      const runner = yield* CursorAgentSdk.CursorAgentSdkRunner;
-      assert.isDefined(runner.prewarmWorkspace);
+        const runner = yield* CursorAgentSdk.CursorAgentSdkRunner;
+        assert.isDefined(runner.prewarmWorkspace);
 
-      const scope = yield* Scope.make();
-      yield* Scope.provide(
-        runner.prewarmWorkspace!({
-          options: {
-            apiKey: "test-key",
-            local: { cwd: "/workspace/prewarm-test", settingSources: ["user", "team", "mdm"] },
-          },
-        }),
-        scope,
-      );
+        const scope = yield* Scope.make();
+        yield* Scope.provide(
+          runner.prewarmWorkspace!({
+            options: {
+              apiKey: "test-key",
+              local: {
+                cwd: "/workspace/prewarm-test",
+                settingSources: ["user", "team", "mdm"],
+                sandboxOptions: { enabled: false },
+              },
+            },
+          }),
+          scope,
+        );
 
-      assert.equal(cursorSdkMock.createAgentPlatform.mock.calls.length, 1);
-      assert.equal(cursorSdkMock.prewarmLocalWorkspace.mock.calls.length, 1);
-      assert.equal(cursorSdkMock.prewarmRelease.mock.calls.length, 0);
+        // A Full access prewarm must not be the first executor: the SDK caches sandbox support per process.
+        const prewarmCalls = cursorSdkMock.prewarmLocalWorkspace.mock.calls;
+        assert.equal(prewarmCalls.length, 2);
+        assert.deepEqual(prewarmCalls[0]?.[0]?.local?.sandboxOptions, { enabled: true });
+        assert.deepEqual(prewarmCalls[1]?.[0]?.local?.sandboxOptions, { enabled: false });
+        assert.equal(cursorSdkMock.prewarmRelease.mock.calls.length, 1);
 
-      yield* Scope.close(scope, Exit.void);
-      assert.equal(cursorSdkMock.prewarmRelease.mock.calls.length, 1);
-    }).pipe(Effect.provide(layerTest)),
+        yield* Scope.close(scope, Exit.void);
+        assert.equal(cursorSdkMock.prewarmRelease.mock.calls.length, 2);
+      }).pipe(Effect.provide(layerTest)),
   );
 });

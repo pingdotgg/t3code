@@ -576,65 +576,49 @@ function listenForBackgroundShells(
 }
 
 const LOCAL_MODEL_CATALOG_ENV = "CURSOR_SDK_LOCAL_MODEL_CATALOG_JSON";
-let managedLocalModelCatalogEnv = false;
-
-function requestedCursorModelId(model: AgentOptions["model"]): string | undefined {
-  const value: unknown = model;
-  if (typeof value === "string") return value.trim() || undefined;
-  if (
-    value !== null &&
-    typeof value === "object" &&
-    "id" in value &&
-    typeof value.id === "string"
-  ) {
-    return value.id.trim() || undefined;
-  }
-  return undefined;
-}
-
-function catalogContainsCursorModel(catalog: ReadonlyArray<SDKModel>, modelId: string): boolean {
-  return catalog.some(
-    (entry) =>
-      entry.id === modelId || (Array.isArray(entry.aliases) && entry.aliases.includes(modelId)),
-  );
-}
 
 /**
- * Feeds T3's already-fetched model catalog into `@cursor/sdk` so `Agent.create()`
- * skips its synchronous `GET /v1/models` validation round-trip without clobbering
- * any user-supplied `CURSOR_SDK_LOCAL_MODEL_CATALOG_JSON` override.
+ * Feeds T3's model catalog to `@cursor/sdk` through its process-wide catalog env so
+ * `Agent.create()` skips the blocking `GET /v1/models` check. One worker serves every Cursor
+ * instance, so the shortcut turns off for good once a second API key opens an agent here, and a
+ * catalog the user set themselves is never touched.
  */
-export function syncLocalModelCatalogEnv(
-  catalog: ReadonlyArray<SDKModel> | undefined,
-  requestedModel: AgentOptions["model"],
-): void {
-  const externalOverride =
-    !managedLocalModelCatalogEnv &&
-    typeof process.env[LOCAL_MODEL_CATALOG_ENV] === "string" &&
-    process.env[LOCAL_MODEL_CATALOG_ENV].trim().length > 0;
-  if (externalOverride) return;
+export function makeLocalModelCatalogEnvSync() {
+  let managed = false;
+  let catalogApiKey: string | undefined;
+  let sharedByAccounts = false;
+  return (
+    catalog: ReadonlyArray<SDKModel> | undefined,
+    options: Pick<AgentOptions, "apiKey" | "model">,
+  ): void => {
+    if (!managed && (process.env[LOCAL_MODEL_CATALOG_ENV]?.trim() ?? "") !== "") return;
+    if (catalogApiKey === undefined) catalogApiKey = options.apiKey;
+    else if (options.apiKey !== catalogApiKey) sharedByAccounts = true;
 
-  const modelId = requestedCursorModelId(requestedModel);
-  if (
-    catalog !== undefined &&
-    catalog.length > 0 &&
-    (modelId === undefined || catalogContainsCursorModel(catalog, modelId))
-  ) {
-    process.env[LOCAL_MODEL_CATALOG_ENV] = JSON.stringify(catalog);
-    managedLocalModelCatalogEnv = true;
-    return;
-  }
-
-  if (managedLocalModelCatalogEnv) {
-    delete process.env[LOCAL_MODEL_CATALOG_ENV];
-    managedLocalModelCatalogEnv = false;
-  }
+    const modelId = options.model?.id;
+    if (
+      !sharedByAccounts &&
+      catalog !== undefined &&
+      catalog.length > 0 &&
+      (modelId === undefined ||
+        catalog.some((entry) => entry.id === modelId || entry.aliases?.includes(modelId)))
+    ) {
+      process.env[LOCAL_MODEL_CATALOG_ENV] = JSON.stringify(catalog);
+      managed = true;
+      return;
+    }
+    if (managed) {
+      delete process.env[LOCAL_MODEL_CATALOG_ENV];
+      managed = false;
+    }
+  };
 }
 
 export const makeCursorAgentSdkRunner = Effect.fn("makeCursorAgentSdkRunner")(function* (
   protocolLoggerFor: (input: CursorAgentSdkOpenInput) => CursorAgentSdkProtocolLogger | undefined,
 ) {
   const sdk = yield* CursorSdk.CursorSdk;
+  const syncLocalModelCatalogEnv = makeLocalModelCatalogEnvSync();
 
   // Prime with cursorsandbox before any Full access run; the SDK caches sandbox support per process.
   const sandboxSupportPrimeStarted = yield* Ref.make(false);
@@ -722,7 +706,7 @@ export const makeCursorAgentSdkRunner = Effect.fn("makeCursorAgentSdkRunner")(fu
         try: sdk.load,
         catch: (cause) => runnerError(cause, `agent.${input.operation}`),
       });
-      syncLocalModelCatalogEnv(input.localModelCatalog, input.options.model);
+      syncLocalModelCatalogEnv(input.localModelCatalog, input.options);
       if (input.options.local?.sandboxOptions?.enabled === false) {
         yield* primeCursorSandboxSupport(input.options);
       }
@@ -1208,6 +1192,9 @@ export const makeCursorAgentSdkRunner = Effect.fn("makeCursorAgentSdkRunner")(fu
       } satisfies CursorAgentSdkSession;
     }),
     prewarmWorkspace: Effect.fn("CursorAgentSdkRunner.prewarmWorkspace")(function* (input) {
+      if (input.options.local?.sandboxOptions?.enabled === false) {
+        yield* primeCursorSandboxSupport(input.options);
+      }
       let release: (() => Promise<void>) | undefined;
       let closed = false;
       yield* Effect.addFinalizer(() =>
