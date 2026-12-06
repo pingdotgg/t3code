@@ -2701,32 +2701,32 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
     }
   });
 
-  const verifyReadAccess = (started: AcpStartedState, promptError: EffectAcpErrors.AcpError) =>
-    sessionLoadSemaphore.withPermits(1)(
-      Effect.gen(function* () {
-        const { sessionId, initializeResult } = started;
-        const capabilities = initializeResult.agentCapabilities;
-        const resume = capabilities?.sessionCapabilities?.resume != null;
-        if (!resume && !capabilities?.loadSession) return yield* promptError;
-        const payload = {
-          sessionId,
-          cwd: options.cwd,
-          ...sessionSetupFields(initializeResult),
-          mcpServers: sessionMcpServers(initializeResult),
-        };
-        const method = resume ? "session/resume" : "session/load";
-        const read = resume ? acp.agent.resumeSession(payload) : acp.agent.loadSession(payload);
-        verifyingReadAccess = sessionId;
-        const result = yield* Effect.result(
-          runLoggedRequest(method, payload, withStartupTimeout(method, read)),
-        );
-        if (result._tag === "Success" || result.failure._tag === "AcpRequestError")
-          verifyingReadAccess = null;
-        if (result._tag === "Failure" && isAcpAuthenticationRequired(result.failure))
-          return yield* result.failure;
-        return yield* promptError;
-      }),
+  const verifyReadAccess = Effect.fn("AcpSessionRuntime.verifyReadAccess")(function* (
+    started: AcpStartedState,
+    promptError: EffectAcpErrors.AcpError,
+  ) {
+    const { sessionId, initializeResult } = started;
+    const capabilities = initializeResult.agentCapabilities;
+    const resume = capabilities?.sessionCapabilities?.resume != null;
+    if (!resume && !capabilities?.loadSession) return yield* promptError;
+    const payload = {
+      sessionId,
+      cwd: options.cwd,
+      ...sessionSetupFields(initializeResult),
+      mcpServers: sessionMcpServers(initializeResult),
+    };
+    const method = resume ? "session/resume" : "session/load";
+    const read = resume ? acp.agent.resumeSession(payload) : acp.agent.loadSession(payload);
+    verifyingReadAccess = sessionId;
+    const result = yield* Effect.result(
+      runLoggedRequest(method, payload, withStartupTimeout(method, read)),
     );
+    if (result._tag === "Success" || result.failure._tag === "AcpRequestError")
+      verifyingReadAccess = null;
+    if (result._tag === "Failure" && isAcpAuthenticationRequired(result.failure))
+      return yield* result.failure;
+    return yield* promptError;
+  }, sessionLoadSemaphore.withPermits(1));
 
   return {
     handleRequestPermission: acp.handleRequestPermission,
