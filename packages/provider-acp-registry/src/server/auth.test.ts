@@ -65,6 +65,7 @@ const makeHarness = (
   providerInstanceId = instanceId,
   authenticateError?: AcpRequestError,
   recoverySessionId?: string,
+  canList = true,
 ) =>
   Effect.gen(function* () {
     const verify = yield* Deferred.make<void>();
@@ -107,7 +108,7 @@ const makeHarness = (
             agentCapabilities: recoverySessionId
               ? {
                   loadSession: method !== terminalMethod || terminalSpawn !== undefined,
-                  sessionCapabilities: { list: {} },
+                  sessionCapabilities: canList ? { list: {} } : {},
                 }
               : method === browserMethod && !failVerification
                 ? { sessionCapabilities: { list: {} } }
@@ -138,7 +139,7 @@ const makeHarness = (
                 : Effect.fail(
                     new AcpRequestError({
                       method: "session/load",
-                      code: nativeId === "restricted" ? -32000 : -32602,
+                      code: nativeId === "restricted" ? -32000 : -32002,
                       errorMessage: nativeId === "restricted" ? "Read denied" : "Missing session",
                     }),
                   ),
@@ -420,26 +421,39 @@ it.effect("does not report authentication when post-login verification fails", (
   }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 
-it.effect("does not expose agent diagnostics when reopening a conversation after sign-in", () =>
-  Effect.gen(function* () {
-    const h = yield* makeHarness(
-      terminalMethod,
-      true,
-      undefined,
-      instanceId,
-      undefined,
-      "original",
-    );
-    yield* h.controller.start("owner");
-    yield* h.phase("waiting");
-    h.exit(0);
-    yield* h.phase("verifying");
-    yield* Deferred.succeed(h.verify, undefined);
-    assert.equal(
-      (yield* h.phase("failed")).message,
-      "The provider could not reopen the conversation after sign-in.",
-    );
-  }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+it.effect.each([false, true])(
+  "checks workspace sign-in independently of denied conversations (listing: %s)",
+  (canList) =>
+    Effect.gen(function* () {
+      const h = yield* makeHarness(
+        terminalMethod,
+        true,
+        undefined,
+        instanceId,
+        undefined,
+        "original",
+        canList,
+      );
+      const verified: string[] = [];
+      yield* h.controller.start("owner", Effect.void, undefined, undefined, undefined, (id) =>
+        Effect.sync(() => {
+          verified.push(id);
+        }),
+      );
+      yield* h.phase("waiting");
+      h.exit(0);
+      yield* h.phase("verifying");
+      yield* Deferred.succeed(h.verify, undefined);
+      if (canList) {
+        yield* h.phase("succeeded");
+        assert.deepEqual(h.changed, [true]);
+      } else
+        assert.equal(
+          (yield* h.phase("failed")).message,
+          "The provider could not reopen the conversation after sign-in.",
+        );
+      assert.deepEqual(verified, []);
+    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 
 it.effect("surfaces what the login command printed when it exits non-zero", () =>
