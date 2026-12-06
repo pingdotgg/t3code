@@ -84,7 +84,7 @@ export function BotInspectorSessions({
 
   const startNew = async () => {
     setStarting(true);
-    await startSession(environmentId, bot.id);
+    await startSession(environmentId, bot.id, { botName: bot.name });
     setStarting(false);
   };
 

@@ -105,6 +105,9 @@ import { cn } from "~/lib/utils";
 import { type TimestampFormat } from "@t3tools/contracts/settings";
 import { type HandoffTimelineRun } from "./V2LifecycleRow";
 import { TimelineSystemDivider } from "./TimelineSystemDivider";
+// BEGIN LILBOT-HOOK: bot-session-divider
+import { BotSessionEmptyState, BotSessionTimelineHeader } from "../bots/BotSessionDivider";
+// END LILBOT-HOOK
 
 import { forwardWheelToTimeline } from "./timelineMinimapWheel";
 import { TimelineMinimap } from "./TimelineMinimap";
@@ -1279,6 +1282,14 @@ const ConversationTimeline = memo(function ConversationTimeline({
       {parentThreadLink === null ? listHeaderLeadingContent : null}
       {historyControls ? <TimelineHistoryControl {...historyControls} /> : null}
       {parentThreadLink !== null ? listHeaderLeadingContent : null}
+      {/* BEGIN LILBOT-HOOK: bot-session-divider */}
+      {citationThreadRef !== null ? (
+        <BotSessionTimelineHeader
+          environmentId={citationThreadRef.environmentId}
+          threadId={citationThreadRef.threadId}
+        />
+      ) : null}
+      {/* END LILBOT-HOOK */}
     </>
   );
 
@@ -1473,9 +1484,23 @@ const ConversationTimeline = memo(function ConversationTimeline({
           className="flex h-full items-center justify-center ps-(--chat-lane-inset-start) pe-(--chat-lane-inset-end)"
           style={{ paddingBottom: emptyPlaceholderInset }}
         >
-          <p className="text-sm text-muted-foreground">
-            <T>Send a message to start the conversation.</T>
-          </p>
+          {/* BEGIN LILBOT-HOOK: bot-session-divider */}
+          {citationThreadRef !== null ? (
+            <BotSessionEmptyState
+              environmentId={citationThreadRef.environmentId}
+              threadId={citationThreadRef.threadId}
+              fallback={
+                <p className="text-sm text-muted-foreground">
+                  <T>Send a message to start the conversation.</T>
+                </p>
+              }
+            />
+          ) : (
+            <p className="text-sm text-muted-foreground">
+              <T>Send a message to start the conversation.</T>
+            </p>
+          )}
+          {/* END LILBOT-HOOK */}
         </div>
       </>
     );

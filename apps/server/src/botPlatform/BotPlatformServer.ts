@@ -2,9 +2,13 @@
 import {
   BotPlatformError,
   CommandId,
+  isProviderAvailable,
   ProjectId,
+  ProviderInstanceId,
   type BotPlatformPushEvent,
   type BotPlatformRpcSchemas,
+  type ModelSelection,
+  type ServerProvider,
 } from "@t3tools/contracts";
 import {
   BotPlatformEventBus,
@@ -25,12 +29,91 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import type * as Stream from "effect/Stream";
 
 import * as ProjectService from "../project/ProjectService.ts";
+import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
 import * as ServerConfig from "../config.ts";
 import { makeBotT3AppBridge, type BotT3AppBridge } from "./BotT3AppBridge.ts";
 import type { BotSystemMcpRuntime } from "@t3tools/bot-core/mcp/system";
+
+const BOT_SESSION_ALLOWED_DRIVERS: ReadonlySet<string> = new Set([
+  "claudeAgent",
+  "antigravity",
+  "pi",
+]);
+
+const BOT_SESSION_DRIVER_RANK: Readonly<Record<string, number>> = {
+  claudeAgent: 0,
+  antigravity: 1,
+  pi: 2,
+};
+
+const FALLBACK_BOT_MODEL_SELECTION: ModelSelection = {
+  instanceId: ProviderInstanceId.make("claudeAgent"),
+  model: "claude-haiku-5-5",
+};
+
+/**
+ * Resolves the model selection for a new bot session. Uses the bot's explicit choice unless that
+ * provider instance is disabled; otherwise selects the highest-ranked enabled bot engine
+ * (Claude Code -> Antigravity -> Pi, never Codex).
+ */
+export const resolveBotSessionModelSelection = (
+  preferred: ModelSelection | null,
+  snapshots: ReadonlyArray<ServerProvider>,
+):
+  | { readonly ok: true; readonly modelSelection: ModelSelection }
+  | { readonly ok: false; readonly detail: string } => {
+  if (preferred !== null) {
+    const match = snapshots.find((snapshot) => snapshot.instanceId === preferred.instanceId);
+    if (match !== undefined && match.enabled !== true) {
+      const label = match.displayName ?? preferred.instanceId;
+      return {
+        ok: false,
+        detail: `Engine "${label}" is disabled in Settings. Enable it in Settings or switch this bot's engine in Bot details.`,
+      };
+    }
+    return { ok: true, modelSelection: preferred };
+  }
+
+  const enabledCandidates = snapshots
+    .filter(
+      (snapshot) =>
+        BOT_SESSION_ALLOWED_DRIVERS.has(snapshot.driver) &&
+        snapshot.enabled === true &&
+        isProviderAvailable(snapshot),
+    )
+    .toSorted(
+      (left, right) =>
+        (BOT_SESSION_DRIVER_RANK[left.driver] ?? 99) -
+        (BOT_SESSION_DRIVER_RANK[right.driver] ?? 99),
+    );
+
+  for (const snapshot of enabledCandidates) {
+    const model =
+      snapshot.models.find((entry) => entry.isLegacy !== true && entry.slug.trim().length > 0) ??
+      snapshot.models.find((entry) => entry.slug.trim().length > 0);
+    if (model !== undefined) {
+      return {
+        ok: true,
+        modelSelection: {
+          instanceId: snapshot.instanceId,
+          model: model.slug,
+        },
+      };
+    }
+  }
+
+  if (snapshots.length > 0) {
+    return {
+      ok: false,
+      detail:
+        "No bot engine (Claude Code, Antigravity, or Pi) is enabled in Settings. Enable one to start a session.",
+    };
+  }
+  return { ok: true, modelSelection: FALLBACK_BOT_MODEL_SELECTION };
+};
 
 const isBotPlatformError = Schema.is(BotPlatformError);
 
@@ -205,6 +288,9 @@ export const layer = Layer.effect(
     const connections = yield* BotMcpConnectionsServiceModule.BotMcpConnectionsService;
     const events = yield* BotPlatformEventBus;
     const projectsOption = yield* Effect.serviceOption(ProjectService.ProjectService);
+    const providerRegistryOption = yield* Effect.serviceOption(
+      ProviderInstanceRegistry.ProviderInstanceRegistry,
+    );
     const launchThreadOption = yield* Effect.serviceOption(ThreadLaunchService.ThreadLaunchService);
     const threadProjectionsOption = yield* Effect.serviceOption(ProjectionStore.ProjectionStoreV2);
     const mcpSessionsOption = yield* Effect.serviceOption(McpSessionRegistry.McpSessionRegistry);
@@ -282,52 +368,70 @@ export const layer = Layer.effect(
         mapRpcError(
           Effect.gen(function* () {
             const bot = yield* registry.getBot(input.botId);
-            const bindings = yield* registry.listProjectBindings({ botId: input.botId });
-            let projectId = bindings.bindings[0]?.projectId as ProjectId | undefined;
-            let usesDedicatedBotProject = false;
-            if (projectId === undefined) {
-              if (projectsOption._tag !== "Some") {
-                return yield* new BotPlatformError({ detail: "Project service is unavailable." });
-              }
-              const bootstrapped = yield* projectsOption.value.bootstrap({
-                commandId: CommandId.make(`bot-project:${yield* random.uuidV4()}`),
-                projectId: ProjectId.make(`project:bot:${bot.id}`),
-                title: `Bot: ${bot.name}`,
-                workspaceRoot: bot.workspacePath,
-                createWorkspaceRootIfMissing: true,
-                defaultModelSelection: bot.modelSelection,
-                scripts: [],
-                trackedFolders: [],
-              });
-              projectId = bootstrapped.project.id;
-              usesDedicatedBotProject = true;
-              yield* registry.setProjectBindings({
-                botId: bot.id,
-                projectIds: [projectId],
-              });
+            if (projectsOption._tag !== "Some") {
+              return yield* new BotPlatformError({ detail: "Project service is unavailable." });
             }
             if (launchThreadOption._tag !== "Some") {
               return yield* new BotPlatformError({
                 detail: "Thread launch service is unavailable.",
               });
             }
-            const launched = yield* launchThreadOption.value.launch({
-              commandId: CommandId.make(`bot-session:${yield* random.uuidV4()}`),
-              projectId,
-              title: `${bot.name} session`,
-              modelSelection: bot.modelSelection ?? {
-                instanceId: "claudeAgent" as never,
-                model: "claude-haiku-5-5",
-              },
-              runtimeMode: "full-access",
-              interactionMode: "default",
-              workspaceStrategy: usesDedicatedBotProject
-                ? { type: "root" }
-                : { type: "existing_worktree", worktreePath: bot.workspacePath },
-              createdBy: "system",
-              creationSource: "server",
-              generateTitle: false,
+            const snapshots: ReadonlyArray<ServerProvider> =
+              providerRegistryOption._tag === "Some"
+                ? yield* providerRegistryOption.value.listInstances.pipe(
+                    Effect.flatMap((instances) =>
+                      Effect.forEach(instances, (instance) =>
+                        instance.snapshot.getSnapshot.pipe(Effect.option),
+                      ),
+                    ),
+                    Effect.map((items) =>
+                      items.flatMap((item) => (item._tag === "Some" ? [item.value] : [])),
+                    ),
+                    Effect.orElseSucceed(() => [] as ReadonlyArray<ServerProvider>),
+                  )
+                : [];
+            const resolvedModel = resolveBotSessionModelSelection(bot.modelSelection, snapshots);
+            if (!resolvedModel.ok) {
+              return yield* new BotPlatformError({ detail: resolvedModel.detail });
+            }
+            // Main bot sessions always live in the bot's own dedicated `project:bot:<id>` project,
+            // never inside a user project bound for work context.
+            const dedicatedProjectId = ProjectId.make(`project:bot:${bot.id}`);
+            const bootstrapped = yield* projectsOption.value.bootstrap({
+              commandId: CommandId.make(`bot-project:${yield* random.uuidV4()}`),
+              projectId: dedicatedProjectId,
+              title: `Bot: ${bot.name}`,
+              workspaceRoot: bot.workspacePath,
+              createWorkspaceRootIfMissing: true,
+              defaultModelSelection: resolvedModel.modelSelection,
+              scripts: [],
+              trackedFolders: [],
             });
+            const launched = yield* launchThreadOption.value
+              .launch({
+                commandId: CommandId.make(`bot-session:${yield* random.uuidV4()}`),
+                projectId: bootstrapped.project.id,
+                title: `${bot.name} session`,
+                modelSelection: resolvedModel.modelSelection,
+                runtimeMode: "full-access",
+                interactionMode: "default",
+                workspaceStrategy: { type: "root" },
+                createdBy: "system",
+                creationSource: "server",
+                generateTitle: false,
+              })
+              .pipe(
+                Effect.mapError((error) =>
+                  typeof error === "object" &&
+                  error !== null &&
+                  "_tag" in error &&
+                  error._tag === "ThreadManagementProviderInstanceDisabledError"
+                    ? new BotPlatformError({
+                        detail: `Engine "${resolvedModel.modelSelection.instanceId}" is disabled in Settings. Enable it in Settings or switch this bot's engine in Bot details.`,
+                      })
+                    : error,
+                ),
+              );
             const result = yield* sessions.startNewSession({
               botId: input.botId,
               threadId: launched.threadId,

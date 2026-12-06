@@ -1,4 +1,6 @@
 // @effect-diagnostics globalFetchInEffect:off globalJsonInEffect:off anyUnknownInErrorContext:off -- the bridge is a loopback JSON-RPC client for this server's own `/mcp` listener, and its dependency slices keep upstream error types opaque.
+import * as NodeOS from "node:os";
+
 import {
   normalizeBotAppAccess,
   ProviderInstanceId,
@@ -24,6 +26,7 @@ const MCP_PROTOCOL_VERSION = "2025-06-18";
 const REQUEST_TIMEOUT = "20 seconds";
 const DEFAULT_SEARCH_LIMIT = 30;
 const MAX_PROJECTS = 30;
+const MAX_REPOS_PER_PROJECT = 25;
 const MAX_ACTIVE_WORK = 20;
 const PENDING_COUNT_CONCURRENCY = 8;
 const BOT_PROJECT_PREFIX = "project:bot:";
@@ -115,10 +118,16 @@ export const capabilitiesForBotAppAccess = (access: BotAppAccess): ReadonlySet<M
   return capabilities;
 };
 
+export interface BotWorkContextRepository {
+  readonly name: string;
+  readonly path: string;
+}
+
 export interface BotWorkContextProject {
   readonly projectId: ProjectId;
   readonly title: string;
   readonly workspaceRoot: string;
+  readonly repositories?: ReadonlyArray<BotWorkContextRepository>;
   readonly runningCount: number;
   readonly waitingCount: number;
   readonly failedCount: number;
@@ -138,6 +147,7 @@ export interface BotWorkContextThread {
 }
 
 export interface BotWorkContext {
+  readonly hostname: string;
   readonly access: BotAppAccess;
   readonly boundProjects: ReadonlyArray<{
     readonly projectId: ProjectId;
@@ -173,6 +183,13 @@ export interface BotT3AppBridgeProjects {
       readonly id: ProjectId;
       readonly title: string;
       readonly workspaceRoot: string;
+      readonly trackedFolders?:
+        | ReadonlyArray<{
+            readonly name: string;
+            readonly path: string;
+            readonly discovered?: boolean | undefined;
+          }>
+        | undefined;
       readonly updatedAt: string;
     }>,
     unknown
@@ -476,12 +493,12 @@ export const makeBotT3AppBridge = (options: BotT3AppBridgeOptions): BotT3AppBrid
    * Runs `use` with a short-lived `/mcp` token scoped to the bot's access, always revoked after.
    * `undefined` means this environment cannot mint one, so the caller reports nothing to the bot.
    */
-  const withScopedSession = <A>(
-    botId: BotId,
-    access: BotAppAccess,
-    use: (authorization: string) => Effect.Effect<A>,
-  ): Effect.Effect<A | undefined> =>
-    Effect.fn("BotT3AppBridge.withScopedSession")(function* () {
+  const withScopedSession = Effect.fn("BotT3AppBridge.withScopedSession")(
+    function* <A>(
+      botId: BotId,
+      access: BotAppAccess,
+      use: (authorization: string) => Effect.Effect<A>,
+    ) {
       if (mcpSessions === undefined) return undefined;
       const threadId = yield* resolveCallerThreadId(botId);
       const credential = yield* mcpSessions.issue({
@@ -497,7 +514,9 @@ export const makeBotT3AppBridge = (options: BotT3AppBridgeOptions): BotT3AppBrid
             .pipe(Effect.ignore),
         ),
       );
-    })().pipe(Effect.orElseSucceed(() => undefined));
+    },
+    (effect) => effect.pipe(Effect.orElseSucceed(() => undefined)),
+  );
 
   const workContext: BotT3AppBridge["workContext"] = Effect.fn("BotT3AppBridge.workContext")(
     function* (input: { readonly botId: BotId }) {
@@ -506,8 +525,10 @@ export const makeBotT3AppBridge = (options: BotT3AppBridgeOptions): BotT3AppBrid
       const bindings = yield* registry
         .listProjectBindings({ botId: input.botId })
         .pipe(Effect.orElseSucceed(() => ({ bindings: [] as const })));
+      const hostname = NodeOS.hostname();
       if (access.level === "off") {
         return {
+          hostname,
           access,
           boundProjects: [],
           projects: [],
@@ -555,10 +576,15 @@ export const makeBotT3AppBridge = (options: BotT3AppBridgeOptions): BotT3AppBrid
       const projectWork = visibleProjects
         .map((project) => {
           const projectThreads = threadsByProject.get(project.id) ?? [];
+          const repositories = (project.trackedFolders ?? [])
+            .map((folder) => ({ name: folder.name, path: folder.path }))
+            .toSorted((left, right) => left.name.localeCompare(right.name))
+            .slice(0, MAX_REPOS_PER_PROJECT);
           return {
             projectId: project.id,
             title: project.title,
             workspaceRoot: project.workspaceRoot,
+            ...(repositories.length > 0 ? { repositories } : {}),
             runningCount: projectThreads.filter((thread) => classifyThread(thread) === "running")
               .length,
             waitingCount: projectThreads.filter((thread) => classifyThread(thread) === "waiting")
@@ -575,6 +601,7 @@ export const makeBotT3AppBridge = (options: BotT3AppBridgeOptions): BotT3AppBrid
           projectId: project.projectId,
           title: project.title,
           workspaceRoot: project.workspaceRoot,
+          ...(project.repositories !== undefined ? { repositories: project.repositories } : {}),
           runningCount: project.runningCount,
           waitingCount: project.waitingCount,
           failedCount: project.failedCount,
@@ -610,6 +637,7 @@ export const makeBotT3AppBridge = (options: BotT3AppBridgeOptions): BotT3AppBrid
       const countClass = (workClass: WorkClass) =>
         visibleThreads.filter((thread) => classifyThread(thread) === workClass).length;
       return {
+        hostname,
         access,
         boundProjects,
         projects: projectWork,

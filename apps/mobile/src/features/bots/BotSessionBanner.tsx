@@ -72,6 +72,10 @@ export function BotFeedPlaceholder(props: {
   const context = useBotThread(props.environmentId, props.threadId);
   if (context === null) return null;
   const { insets } = props;
+  const sessionIndex = context.mainSessions.findIndex(
+    (session) => session.id === context.session.id,
+  );
+  const hasPreviousSession = context.session.kind === "main" && sessionIndex > 0;
   return (
     <View
       pointerEvents="box-none"
@@ -92,12 +96,23 @@ export function BotFeedPlaceholder(props: {
         <View className="w-full">
           <BotSessionBanner environmentId={props.environmentId} threadId={props.threadId} />
         </View>
-        <Text className="text-center font-t3-bold text-lg text-foreground">
-          {gt("Chat with {name}", { name: context.bot.name })}
-        </Text>
-        <Text className="text-center text-sm leading-normal text-foreground-secondary">
-          {context.bot.description.trim() || gt("Send a message to get started.")}
-        </Text>
+        {hasPreviousSession ? (
+          <Text className="text-center text-xs leading-normal text-foreground-muted">
+            {gt(
+              "{name} starts fresh from here. Memory and searchable history from earlier sessions stay available.",
+              { name: context.bot.name },
+            )}
+          </Text>
+        ) : (
+          <>
+            <Text className="text-center font-t3-bold text-lg text-foreground">
+              {gt("Chat with {name}", { name: context.bot.name })}
+            </Text>
+            <Text className="text-center text-sm leading-normal text-foreground-secondary">
+              {context.bot.description.trim() || gt("Send a message to get started.")}
+            </Text>
+          </>
+        )}
       </View>
     </View>
   );

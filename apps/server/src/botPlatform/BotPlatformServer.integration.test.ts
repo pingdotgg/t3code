@@ -7,7 +7,10 @@ import {
   AuthProvidersManageScope,
   BOT_PLATFORM_WS_METHODS,
   CLIENT_GUARDED_RPC_SCOPES,
+  ProviderDriverKind,
+  ProviderInstanceId,
   ThreadId,
+  type ServerProvider,
 } from "@t3tools/contracts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as DateTime from "effect/DateTime";
@@ -28,6 +31,7 @@ import {
   makeBotSystemMcpRuntime,
 } from "@t3tools/bot-core/server/BotPlatformShared";
 import { requiredScopeForRpcMethod } from "../auth/RpcAuthorization.ts";
+import { resolveBotSessionModelSelection } from "./BotPlatformServer.ts";
 
 const servicesLayer = (rootDir: string) => {
   const platform = Layer.mergeAll(
@@ -267,5 +271,50 @@ describe("BotPlatform server integration", () => {
       requiredScopeForRpcMethod(BOT_PLATFORM_WS_METHODS.signInList),
       AuthOrchestrationReadScope,
     );
+  });
+
+  it("resolves enabled non-Codex bot session engines and explains disabled selections", () => {
+    const provider = (
+      instanceId: string,
+      driver: ServerProvider["driver"],
+      enabled: boolean,
+      modelSlug: string,
+    ): ServerProvider => ({
+      instanceId: ProviderInstanceId.make(instanceId),
+      driver,
+      displayName: instanceId === "claudeAgent" ? "Claude Code" : instanceId,
+      enabled,
+      installed: true,
+      version: "1.0.0",
+      status: "ready",
+      auth: { status: "authenticated" },
+      checkedAt: "2026-12-06T00:00:00.000Z",
+      models: [{ slug: modelSlug, name: modelSlug, isCustom: false, capabilities: null }],
+      slashCommands: [],
+      skills: [],
+    });
+
+    const snapshots = [
+      provider("codex", ProviderDriverKind.make("codex"), true, "gpt-5.4"),
+      provider("claudeAgent", ProviderDriverKind.make("claudeAgent"), false, "claude-opus-5-5"),
+      provider("pi", ProviderDriverKind.make("pi"), true, "hpc-deepseek/deepseek-v4.1-flash"),
+    ];
+
+    const autoSelected = resolveBotSessionModelSelection(null, snapshots);
+    assert.isTrue(autoSelected.ok);
+    if (autoSelected.ok) {
+      assert.strictEqual(autoSelected.modelSelection.instanceId, "pi");
+      assert.strictEqual(autoSelected.modelSelection.model, "hpc-deepseek/deepseek-v4.1-flash");
+    }
+
+    const disabledChoice = resolveBotSessionModelSelection(
+      { instanceId: ProviderInstanceId.make("claudeAgent"), model: "claude-opus-5-5" },
+      snapshots,
+    );
+    assert.isFalse(disabledChoice.ok);
+    if (!disabledChoice.ok) {
+      assert.include(disabledChoice.detail, "Claude Code");
+      assert.include(disabledChoice.detail, "disabled");
+    }
   });
 });

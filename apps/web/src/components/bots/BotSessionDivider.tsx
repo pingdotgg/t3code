@@ -1,0 +1,124 @@
+import type { BotProfile, BotSession, EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { useGT } from "gt-react";
+import { PlusIcon } from "lucide-react";
+import type { ReactNode } from "react";
+
+import { useNowMinute } from "~/hooks/useNowMinute";
+import { formatRelativeTimeLabel } from "~/timestampFormat";
+import { TimelineSystemDivider } from "../chat/TimelineSystemDivider";
+import { BotAvatar } from "./BotAvatar";
+import { useBotSessionForThread, useOpenBotConversation } from "./useBotPlatform";
+
+function BotSessionDividerBlock({
+  environmentId,
+  bot,
+  session,
+  previousSession,
+  showFreshNote,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly bot: BotProfile;
+  readonly session: BotSession;
+  readonly previousSession: BotSession;
+  readonly showFreshNote: boolean;
+}) {
+  const gt = useGT();
+  const nowMs = Date.parse(`${useNowMinute()}:00.000Z`);
+  const { openThread } = useOpenBotConversation();
+  const startedLabel = formatRelativeTimeLabel(session.startedAt, nowMs);
+
+  return (
+    <div className="flex w-full flex-col items-center gap-2 py-2" data-slot="bot-session-divider">
+      <div className="w-full">
+        <TimelineSystemDivider
+          label={gt("New session")}
+          detail={gt("{time} · Previous session", { time: startedLabel })}
+          icon={PlusIcon}
+          actionLabel={gt("Open previous session")}
+          onAction={() => void openThread(environmentId, previousSession.threadId)}
+        />
+      </div>
+      {showFreshNote ? (
+        <p className="max-w-sm text-center text-xs text-muted-foreground">
+          {gt(
+            "{name} starts fresh from here. Memory and searchable history from earlier sessions stay available.",
+            { name: bot.name },
+          )}
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
+/**
+ * Shown at the top of a bot's message list when the session started after an earlier session,
+ * marking the clean context boundary and linking back to the previous session.
+ */
+export function BotSessionTimelineHeader({
+  environmentId,
+  threadId,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+}) {
+  const match = useBotSessionForThread(environmentId, threadId);
+  if (match === null || match.session.kind !== "main" || match.previousSession === null) {
+    return null;
+  }
+  return (
+    <div className="messages-timeline-row-frame">
+      <div className="chat-content-lane pt-1 sm:pt-2">
+        <BotSessionDividerBlock
+          environmentId={environmentId}
+          bot={match.bot}
+          session={match.session}
+          previousSession={match.previousSession}
+          showFreshNote={match.session.endedAt === null}
+        />
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Empty state for a bot session thread: shows the New session divider when rotating from an
+ * earlier session, or a calm bot greeting on the first session. Non-bot threads render `fallback`.
+ */
+export function BotSessionEmptyState({
+  environmentId,
+  threadId,
+  fallback,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+  readonly fallback: ReactNode;
+}) {
+  const gt = useGT();
+  const match = useBotSessionForThread(environmentId, threadId);
+  if (match === null) return <>{fallback}</>;
+  const { bot, session, previousSession } = match;
+
+  if (previousSession !== null) {
+    return (
+      <div className="w-full max-w-xl px-4">
+        <BotSessionDividerBlock
+          environmentId={environmentId}
+          bot={bot}
+          session={session}
+          previousSession={previousSession}
+          showFreshNote
+        />
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex max-w-sm flex-col items-center gap-2 px-4 text-center">
+      <BotAvatar avatar={bot.avatar} size="md" primary={bot.isPrimary} />
+      <p className="text-sm font-medium text-foreground">{bot.name}</p>
+      <p className="text-xs text-muted-foreground">
+        {bot.description.trim() || gt("Send a message to start chatting.")}
+      </p>
+    </div>
+  );
+}

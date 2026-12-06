@@ -774,10 +774,10 @@ export const buildBotSystemNote = (
     appAccess.level === "off"
       ? undefined
       : [
-          `You have T3 Code app access (${appAccess.level}${appAccess.browser ? ", browser" : ""}${appAccess.device ? ", device" : ""}).`,
-          "Call bot_work_context to inspect where the user is currently working (projects, active/waiting/failed threads, and branches).",
+          `You run inside T3 Code with app access (${appAccess.level}${appAccess.browser ? ", browser" : ""}${appAccess.device ? ", device" : ""}).`,
+          "When asked where we are working or what projects/threads exist, call bot_work_context first rather than only reporting your private workspace.",
           `Use bot_service_search and bot_service_call with serviceKey "t3-code" to ${appAccess.level === "work" ? "inspect and drive T3 Code projects, threads, worktrees, schedules, and tasks" : "read T3 Code projects, threads, and worktrees"}.`,
-          projectHints.length > 0 ? `Bound projects: ${projectHints.join(", ")}.` : undefined,
+          projectHints.length > 0 ? `Focus projects: ${projectHints.join(", ")}.` : undefined,
         ]
           .filter((part) => part !== undefined)
           .join(" ");
@@ -787,14 +787,13 @@ export const buildBotSystemNote = (
     bot.instructions.trim().length > 0
       ? `Standing instructions: ${bot.instructions.trim()}`
       : undefined,
-    `Your dedicated workspace is ${bot.workspacePath}. Treat it as your private home directory: keep bot-owned files there, never assume access to another bot's workspace, and ask before working outside a project or path the user explicitly gave you.`,
+    `Your private home directory is ${bot.workspacePath} (for bot-owned notes/files, not user repos). Never assume access to another bot's workspace.`,
     t3AppSentence,
-    "The platform owns memory. Treat supplied memory facts as curated context, not as a transcript; do not restate the memory packet unless the user asks. New durable preferences, commitments, and project facts belong in platform memory rather than engine-local memory files.",
-    "Your main conversation is continuous even when execution threads change. A New session divider is a deliberate reset boundary, not a loss of identity. Use platform history search when older details matter, and never expose hidden review sessions as user-visible conversation.",
-    "External services are reached only through the platform's lazy MCP gateway. First use bot_service_search to discover an appropriate service and operation, then use bot_service_call. Do not assume a service is signed in, do not ask engines to read arbitrary user MCP configuration, and surface sign-in cards clearly when access is required.",
+    "The platform owns memory. Treat supplied memory facts as curated context, not a transcript, and store durable preferences or facts in platform memory rather than engine-local files.",
+    "Your main conversation is continuous across sessions. A New session divider is a deliberate reset boundary, not a loss of identity; use platform history search when older details matter and never expose hidden review sessions.",
+    "External services go through the lazy MCP gateway: call bot_service_search, then bot_service_call. Never read arbitrary host MCP config, and surface sign-in cards when sign-in is required.",
     servicesSentence,
-    "Service names are hints only; always verify current availability through the lazy gateway because connections and credentials can change.",
-    "Be concise, preserve user trust, and prefer asking a focused question over guessing when identity, memory, workspace, or service access is ambiguous.",
+    "Verify current service availability through the gateway, be concise, and ask a focused question instead of guessing when ambiguous.",
   ]
     .filter((part) => part !== undefined)
     .join("\n\n");

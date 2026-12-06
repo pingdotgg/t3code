@@ -235,6 +235,9 @@ export const layerHooks = Layer.effect(
       const enabled = new Set(
         connected.switches.filter((entry) => entry.enabled).map((entry) => entry.connectionId),
       );
+      const focusProjects = (yield* boundProjects(bot.id)).filter(
+        (projectId) => !projectId.startsWith("project:bot:"),
+      );
       return buildBotSessionIsolationConfig({
         bot,
         threadId: input.threadId,
@@ -245,6 +248,7 @@ export const layerHooks = Layer.effect(
         connectedServiceNames: connected.connections
           .filter((connection) => enabled.has(connection.id))
           .map((connection) => connection.name),
+        boundProjectHints: focusProjects,
       });
     });
 

@@ -92,7 +92,7 @@ export function BotChatBanner({
           size="xs"
           variant="ghost"
           disabled={busy}
-          onClick={() => void run(() => startSession(environmentId, bot.id))}
+          onClick={() => void run(() => startSession(environmentId, bot.id, { botName: bot.name }))}
         >
           <PlusIcon />
           <T>New session</T>

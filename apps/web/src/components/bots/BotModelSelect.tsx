@@ -39,36 +39,56 @@ export function BotModelSelect({
     );
   const labels = new Map(options.map((option) => [selectionKey(option.selection), option.label]));
   const currentKey = selectionKey(value);
+  const disabledProvider =
+    value === null
+      ? undefined
+      : providers.find(
+          (provider) => provider.instanceId === value.instanceId && provider.enabled !== true,
+        );
   const currentLabel =
     currentKey === DEFAULT_KEY
       ? defaultLabel
-      : (labels.get(currentKey) ?? (value === null ? defaultLabel : value.model));
+      : (labels.get(currentKey) ??
+        (value === null
+          ? defaultLabel
+          : disabledProvider !== undefined
+            ? gt("{model} (engine disabled)", { model: value.model })
+            : value.model));
 
   return (
-    <Select
-      value={currentKey}
-      onValueChange={(key) => {
-        if (key === DEFAULT_KEY) return onChange(null);
-        const match = options.find((option) => selectionKey(option.selection) === key);
-        if (match) onChange(match.selection);
-      }}
-    >
-      <SelectTrigger size="sm" aria-label={ariaLabel}>
-        <SelectValue>{() => currentLabel}</SelectValue>
-      </SelectTrigger>
-      <SelectPopup alignItemWithTrigger={false}>
-        <SelectItem value={DEFAULT_KEY}>{defaultLabel}</SelectItem>
-        {options.map((option) => (
-          <SelectItem key={selectionKey(option.selection)} value={selectionKey(option.selection)}>
-            {option.label}
-          </SelectItem>
-        ))}
-        {options.length === 0 ? (
-          <SelectItem value="none" disabled>
-            {gt("No Claude, Antigravity, or Pi models on this environment")}
-          </SelectItem>
-        ) : null}
-      </SelectPopup>
-    </Select>
+    <div className="flex flex-col gap-1">
+      <Select
+        value={currentKey}
+        onValueChange={(key) => {
+          if (key === DEFAULT_KEY) return onChange(null);
+          const match = options.find((option) => selectionKey(option.selection) === key);
+          if (match) onChange(match.selection);
+        }}
+      >
+        <SelectTrigger size="sm" aria-label={ariaLabel}>
+          <SelectValue>{() => currentLabel}</SelectValue>
+        </SelectTrigger>
+        <SelectPopup alignItemWithTrigger={false}>
+          <SelectItem value={DEFAULT_KEY}>{defaultLabel}</SelectItem>
+          {options.map((option) => (
+            <SelectItem key={selectionKey(option.selection)} value={selectionKey(option.selection)}>
+              {option.label}
+            </SelectItem>
+          ))}
+          {options.length === 0 ? (
+            <SelectItem value="none" disabled>
+              {gt("No Claude, Antigravity, or Pi models on this environment")}
+            </SelectItem>
+          ) : null}
+        </SelectPopup>
+      </Select>
+      {disabledProvider !== undefined ? (
+        <p className="text-xs text-destructive">
+          {gt("{engine} is disabled in Settings. Enable it or pick another engine.", {
+            engine: disabledProvider.displayName ?? disabledProvider.driver,
+          })}
+        </p>
+      ) : null}
+    </div>
   );
 }

@@ -24,9 +24,9 @@ const LEVEL_OPTIONS: ReadonlyArray<{
   readonly value: BotAppAccessLevel;
   readonly label: string;
 }> = [
-  { value: "off", label: msg("Off") },
-  { value: "read", label: msg("Read") },
   { value: "work", label: msg("Work") },
+  { value: "read", label: msg("Read") },
+  { value: "off", label: msg("Off") },
 ];
 
 export function BotAppAccessSection(props: {

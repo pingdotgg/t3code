@@ -357,6 +357,36 @@ const itEffect = (name: string, body: () => Effect.Effect<unknown, unknown>) =>
   it.effect(name, () => body().pipe(Effect.orDie));
 
 describe("workContext", () => {
+  itEffect("surfaces discovered trackedFolders repositories on projects", () =>
+    Effect.gen(function* () {
+      const bridge = makeBotT3AppBridge({
+        registry: registryFor(access("work"), []),
+        port: 1,
+        projects: {
+          listShells: () =>
+            Effect.succeed([
+              {
+                id: alphaProjectId,
+                title: "oscar",
+                workspaceRoot: "/home/oscar",
+                trackedFolders: [
+                  { name: "T3Code", path: "/home/oscar/code/T3Code", discovered: true },
+                  { name: "LilBot", path: "/home/oscar/code/LilBot", discovered: true },
+                ],
+                updatedAt: "2026-12-06T00:00:00.000Z",
+              },
+            ]),
+        },
+        threads: threadsSource([]),
+      });
+      const context = yield* bridge.workContext({ botId });
+      assert.deepEqual(context.projects[0]?.repositories, [
+        { name: "LilBot", path: "/home/oscar/code/LilBot" },
+        { name: "T3Code", path: "/home/oscar/code/T3Code" },
+      ]);
+    }),
+  );
+
   itEffect("hides projects and threads when app access is off", () =>
     Effect.gen(function* () {
       const bridge = makeBotT3AppBridge({
@@ -366,6 +396,8 @@ describe("workContext", () => {
         threads: threadsSource(workShells),
       });
       const context = yield* bridge.workContext({ botId });
+      assert.isString(context.hostname);
+      assert.isAbove(context.hostname.length, 0);
       assert.deepEqual(context.access, access("off"));
       assert.deepEqual(context.boundProjects, []);
       assert.deepEqual(context.projects, []);

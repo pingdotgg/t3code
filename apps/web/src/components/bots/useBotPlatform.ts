@@ -1,8 +1,14 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { botPlatformSupport } from "@t3tools/client-runtime/state/bot-platform";
+import {
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
 import type { BotId, EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { useRouter } from "@tanstack/react-router";
+import { useGT, useMessages } from "gt-react";
 
 import { buildThreadRouteParams } from "~/threadRoutes";
 import { botPlatformEnvironment } from "~/state/botPlatform";
@@ -10,6 +16,7 @@ import { useEnvironmentQuery } from "~/state/query";
 import { serverEnvironment } from "~/state/server";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { useAtomQueryRunner } from "~/state/use-atom-query-runner";
+import { toastManager } from "../ui/toast";
 
 // One page of sessions maps threads to bots; older sessions past it show as plain threads.
 const BOT_SESSION_LOOKUP_LIMIT = 200;
@@ -50,21 +57,31 @@ export function useBotSessions(environmentId: EnvironmentId) {
 export function useBotSessionForThread(environmentId: EnvironmentId, threadId: ThreadId) {
   const sessions = useBotSessions(environmentId);
   const bots = useBotList(environmentId);
-  const session = sessions.data?.sessions.find((candidate) => candidate.threadId === threadId);
+  const allSessions = sessions.data?.sessions ?? [];
+  const session = allSessions.find((candidate) => candidate.threadId === threadId);
   if (session === undefined) return null;
   const bot = bots.data?.bots.find((candidate) => candidate.id === session.botId);
   if (bot === undefined || bot.deletedAt !== null) return null;
-  return { bot, session };
+  const mainSessions = allSessions
+    .filter((candidate) => candidate.botId === bot.id && candidate.kind === "main")
+    .toSorted((left, right) => left.startedAt.localeCompare(right.startedAt));
+  const index = mainSessions.findIndex((candidate) => candidate.id === session.id);
+  const previousSession = index > 0 ? (mainSessions[index - 1] ?? null) : null;
+  return { bot, session, mainSessions, previousSession };
 }
 
 /** Opens a bot's current main session, starting one when it has none yet. */
 export function useOpenBotConversation() {
+  const gt = useGT();
+  const m = useMessages();
   const router = useRouter();
   const getMainConversation = useAtomQueryRunner(
     botPlatformEnvironment.sessionsGetMainConversation,
     { refresh: true },
   );
-  const startNewSession = useAtomCommand(botPlatformEnvironment.sessionsStartNewSession);
+  const startNewSession = useAtomCommand(botPlatformEnvironment.sessionsStartNewSession, {
+    reportFailure: false,
+  });
 
   const openThread = (environmentId: EnvironmentId, threadId: ThreadId) =>
     router.navigate({
@@ -72,10 +89,35 @@ export function useOpenBotConversation() {
       params: buildThreadRouteParams(scopeThreadRef(environmentId, threadId)),
     });
 
-  const startSession = async (environmentId: EnvironmentId, botId: BotId) => {
+  const startSession = async (
+    environmentId: EnvironmentId,
+    botId: BotId,
+    options?: { readonly botName?: string; readonly silent?: boolean },
+  ) => {
     const started = await startNewSession({ environmentId, input: { botId } });
-    if (started._tag !== "Success") return false;
+    if (started._tag !== "Success") {
+      if (!isAtomCommandInterrupted(started)) {
+        const detail = errorDisplayMessage(squashAtomCommandFailure(started), m);
+        toastManager.add({
+          type: "error",
+          title: gt("Couldn't start a new session"),
+          description: detail ?? gt("Try again or check this bot's engine in Bot details."),
+        });
+      }
+      return false;
+    }
     await openThread(environmentId, started.value.session.threadId);
+    if (options?.silent !== true) {
+      toastManager.add({
+        type: "success",
+        title: gt("New session started"),
+        description: options?.botName
+          ? gt("{name} starts fresh here. Memory and past session history stay available.", {
+              name: options.botName,
+            })
+          : gt("Starting fresh here. Memory and past session history stay available."),
+      });
+    }
     return true;
   };
 
@@ -85,7 +127,7 @@ export function useOpenBotConversation() {
     const active = conversation.value.sessions.find(
       (session) => session.id === conversation.value.activeSessionId,
     );
-    if (active === undefined) return startSession(environmentId, botId);
+    if (active === undefined) return startSession(environmentId, botId, { silent: true });
     await openThread(environmentId, active.threadId);
     return true;
   };

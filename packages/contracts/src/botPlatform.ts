@@ -75,13 +75,20 @@ export const BotAppAccess = Schema.Struct({
 export type BotAppAccess = typeof BotAppAccess.Type;
 
 export const DEFAULT_BOT_APP_ACCESS: BotAppAccess = {
+  level: "work",
+  browser: false,
+  device: false,
+};
+
+const ISOLATED_BOT_APP_ACCESS: BotAppAccess = {
   level: "off",
   browser: false,
   device: false,
 };
 
 export const normalizeBotAppAccess = (access: BotAppAccess | null | undefined): BotAppAccess => {
-  if (access == null || access.level === "off") return DEFAULT_BOT_APP_ACCESS;
+  if (access == null) return DEFAULT_BOT_APP_ACCESS;
+  if (access.level === "off") return ISOLATED_BOT_APP_ACCESS;
   return {
     level: access.level,
     browser: access.browser,

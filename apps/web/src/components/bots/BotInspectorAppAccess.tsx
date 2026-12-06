@@ -20,9 +20,9 @@ const LEVEL_OPTIONS: ReadonlyArray<{
   readonly value: BotAppAccessLevel;
   readonly label: string;
 }> = [
-  { value: "off", label: msg("Off") },
-  { value: "read", label: msg("Read") },
   { value: "work", label: msg("Work") },
+  { value: "read", label: msg("Read") },
+  { value: "off", label: msg("Off") },
 ];
 
 export function BotInspectorAppAccess({
@@ -126,8 +126,11 @@ export function BotInspectorAppAccess({
 
       <div className="flex flex-col gap-1.5">
         <span className="text-xs font-medium text-muted-foreground">
-          <T>Bound projects</T>
+          <T>Focus projects</T>
         </span>
+        <p className="text-xs text-muted-foreground">
+          {gt("All projects on this machine are visible. Pin projects to prioritize them.")}
+        </p>
         {projects.length === 0 ? (
           <p className="text-xs text-muted-foreground">
             {gt("No projects on this environment yet.")}
