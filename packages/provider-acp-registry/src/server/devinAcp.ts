@@ -1,15 +1,12 @@
-import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
-import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import type * as AcpSchema from "effect-acp/compat";
 import * as EffectAcpErrors from "effect-acp/errors";
-import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
 import type { AcpToolCallState } from "@t3tools/provider-acp/server/runtimeModel";
 import type {
-  AcpAdapterV2ExtensionContext,
+  AcpAdapterV2Flavor,
   AcpAdapterV2SubagentUpdate,
 } from "@t3tools/provider-acp/server/adapter";
 import { SKILL_MENTION_PATTERN } from "@t3tools/shared/composerInlineTokens";
@@ -81,87 +78,34 @@ export function devinAnswerablePermissionOptions(
   return request.options.filter((option) => option.optionId.trim() !== "plan_bypass");
 }
 
-const DEVIN_COMPACTION_METHOD = "_cognition.ai/compaction";
 const DevinCompactionNotice = Schema.Struct({ sessionId: Schema.String, status: Schema.String });
-// Devin 3000.14 reports `started` within milliseconds of answering `/compact`, and nothing at all
-// when there is nothing to compact. Without a notice the turn settles as it did before.
-const DEVIN_COMPACTION_START_WAIT: Duration.Input = "2 seconds";
-// Nothing ends the wait if Devin's process dies after `started`, so the turn fails here instead.
-const DEVIN_COMPACTION_LIMIT: Duration.Input = "10 minutes";
-// The status comes from the agent, so error data keeps only known values.
-const DEVIN_COMPACTION_FAILURES: ReadonlySet<string> = new Set([
-  "failed",
-  "timeout",
-  "cancelled",
-  "refusal",
-  "max_tokens",
-  "max_turn_requests",
-  "error",
-]);
 
 /**
  * Devin answers `/compact` before it summarizes and reports the outcome through
- * `_cognition.ai/compaction`. Holding the turn until then keeps "Context compacted" honest and
- * queues the next message instead of letting it cancel the compaction.
+ * `_cognition.ai/compaction`, so the turn waits for that notice and the next message queues behind
+ * it instead of cancelling it. No notice within 2 seconds means there was nothing to compact.
  */
-export const makeDevinCompaction = Effect.gen(function* () {
-  const waiters = yield* Ref.make(new Map<string, Queue.Queue<string>>());
-  const registerExtensions = (context: AcpAdapterV2ExtensionContext) =>
-    context.runtime.handleExtNotification(
-      DEVIN_COMPACTION_METHOD,
-      DevinCompactionNotice,
-      (notice) =>
-        Ref.get(waiters).pipe(
-          Effect.flatMap((current) => {
-            const statuses = current.get(notice.sessionId);
-            return statuses === undefined ? Effect.void : Queue.offer(statuses, notice.status);
-          }),
-          Effect.asVoid,
-        ),
-    );
-  const fail = (status: string) =>
-    new EffectAcpErrors.AcpRequestError({
-      code: -32603,
-      errorMessage:
-        status === "timeout"
-          ? "Devin did not report the end of the compaction."
-          : "Devin could not compact the conversation.",
-      method: DEVIN_COMPACTION_METHOD,
-      data: { status: DEVIN_COMPACTION_FAILURES.has(status) ? status : "unknown" },
-    });
-  const compact = Effect.fn("DevinCompaction.compact")(function* (
-    runtime: AcpSessionRuntime.AcpSessionRuntime["Service"],
-    sessionId: string,
-  ) {
+export const devinCompactSession: NonNullable<AcpAdapterV2Flavor["compactSession"]> = {
+  supported: () => true,
+  compact: Effect.fn("devinCompactSession")(function* (runtime, sessionId) {
     const statuses = yield* Queue.unbounded<string>();
-    yield* Ref.update(waiters, (current) => new Map(current).set(sessionId, statuses));
-    return yield* Effect.gen(function* () {
-      const result = yield* runtime.prompt({ prompt: [{ type: "text", text: "/compact" }] });
-      if (result.stopReason !== "end_turn") return yield* fail(result.stopReason);
-      const first = yield* Queue.take(statuses).pipe(
-        Effect.timeoutOption(DEVIN_COMPACTION_START_WAIT),
-      );
-      if (Option.isNone(first)) return;
-      const terminal = yield* Effect.gen(function* () {
-        let status = first.value;
-        while (status === "started") status = yield* Queue.take(statuses);
-        return status;
-      }).pipe(Effect.timeoutOption(DEVIN_COMPACTION_LIMIT));
-      const status = Option.getOrElse(terminal, () => "timeout");
-      if (status !== "completed") return yield* fail(status);
-    }).pipe(
-      Effect.ensuring(
-        Ref.update(waiters, (current) => {
-          if (current.get(sessionId) !== statuses) return current;
-          const updated = new Map(current);
-          updated.delete(sessionId);
-          return updated;
-        }),
-      ),
+    yield* runtime.handleExtNotification("_cognition.ai/compaction", DevinCompactionNotice, (n) =>
+      n.sessionId === sessionId ? Effect.asVoid(Queue.offer(statuses, n.status)) : Effect.void,
     );
-  });
-  return {
-    registerExtensions,
-    compactSession: { supported: () => true, compact },
-  };
-});
+    const next = (wait: "2 seconds" | "10 minutes", fallback: string) =>
+      Queue.take(statuses).pipe(
+        Effect.timeoutOption(wait),
+        Effect.map(Option.getOrElse(() => fallback)),
+      );
+    const { stopReason } = yield* runtime.prompt({ prompt: [{ type: "text", text: "/compact" }] });
+    let status = stopReason === "end_turn" ? yield* next("2 seconds", "completed") : stopReason;
+    while (status === "started") status = yield* next("10 minutes", "timeout");
+    if (status !== "completed") {
+      return yield* new EffectAcpErrors.AcpRequestError({
+        code: -32603,
+        errorMessage: "Devin could not compact the conversation.",
+        method: "_cognition.ai/compaction",
+      });
+    }
+  }),
+};
