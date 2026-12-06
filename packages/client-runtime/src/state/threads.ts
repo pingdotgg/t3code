@@ -193,76 +193,39 @@ function settleTurnItems(
   return changed ? { ...projection, turnItems, visibleTurnItems } : projection;
 }
 
-function sameSnapshotIdentity(
-  left: OrchestrationV2ThreadDetailSnapshot,
-  right: OrchestrationV2ThreadDetailSnapshot,
-): boolean {
-  if (
-    left.snapshotSequence !== right.snapshotSequence ||
-    left.historyCursor !== right.historyCursor ||
-    left.hasMoreHistory !== right.hasMoreHistory ||
-    left.latestLocalTurnOrdinal !== right.latestLocalTurnOrdinal ||
-    left.projection.thread.id !== right.projection.thread.id ||
-    left.projection.thread.title !== right.projection.thread.title ||
-    !DateTime.Equivalence(left.projection.thread.createdAt, right.projection.thread.createdAt) ||
-    !DateTime.Equivalence(left.projection.thread.updatedAt, right.projection.thread.updatedAt) ||
-    !DateTime.Equivalence(left.projection.updatedAt, right.projection.updatedAt) ||
-    left.projection.runs.length !== right.projection.runs.length ||
-    left.projection.runtimeRequests.length !== right.projection.runtimeRequests.length ||
-    left.projection.messages.length !== right.projection.messages.length ||
-    left.projection.plans.length !== right.projection.plans.length ||
-    left.projection.checkpoints.length !== right.projection.checkpoints.length ||
-    left.projection.subagents.length !== right.projection.subagents.length ||
-    left.projection.turnItems.length !== right.projection.turnItems.length ||
-    left.projection.visibleTurnItems.length !== right.projection.visibleTurnItems.length
-  ) {
+function deepEqualSnapshotValue(left: unknown, right: unknown): boolean {
+  if (Object.is(left, right)) return true;
+  if (DateTime.isDateTime(left) || DateTime.isDateTime(right)) {
+    return (
+      DateTime.isDateTime(left) && DateTime.isDateTime(right) && DateTime.Equivalence(left, right)
+    );
+  }
+  if (Array.isArray(left) || Array.isArray(right)) {
+    if (!Array.isArray(left) || !Array.isArray(right) || left.length !== right.length) {
+      return false;
+    }
+    for (let i = 0; i < left.length; i += 1) {
+      if (!deepEqualSnapshotValue(left[i], right[i])) return false;
+    }
+    return true;
+  }
+  if (typeof left !== "object" || left === null || typeof right !== "object" || right === null) {
     return false;
   }
-  for (let i = 0; i < left.projection.runs.length; i += 1) {
-    const a = left.projection.runs[i]!;
-    const b = right.projection.runs[i]!;
-    if (a.id !== b.id || a.status !== b.status) return false;
-  }
-  for (let i = 0; i < left.projection.runtimeRequests.length; i += 1) {
-    if (left.projection.runtimeRequests[i]!.id !== right.projection.runtimeRequests[i]!.id) {
-      return false;
-    }
-  }
-  for (let i = 0; i < left.projection.turnItems.length; i += 1) {
-    if (left.projection.turnItems[i]!.id !== right.projection.turnItems[i]!.id) {
-      return false;
-    }
-  }
-  for (let i = 0; i < left.projection.visibleTurnItems.length; i += 1) {
-    const a = left.projection.visibleTurnItems[i]!;
-    const b = right.projection.visibleTurnItems[i]!;
-    if (a.sourceThreadId !== b.sourceThreadId || a.sourceItemId !== b.sourceItemId) {
-      return false;
-    }
+  const leftRecord = left as Record<string, unknown>;
+  const rightRecord = right as Record<string, unknown>;
+  const keys = new Set([...Object.keys(leftRecord), ...Object.keys(rightRecord)]);
+  for (const key of keys) {
+    if (!deepEqualSnapshotValue(leftRecord[key], rightRecord[key])) return false;
   }
   return true;
 }
 
-function sameCachedSnapshot(
+function sameFullSnapshot(
   left: OrchestrationV2ThreadDetailSnapshot,
   right: OrchestrationV2ThreadDetailSnapshot,
 ): boolean {
-  if (!sameSnapshotIdentity(left, right)) return false;
-  for (let i = 0; i < left.projection.turnItems.length; i += 1) {
-    const a = left.projection.turnItems[i]!;
-    const b = right.projection.turnItems[i]!;
-    if (a.status !== b.status || !DateTime.Equivalence(a.updatedAt, b.updatedAt)) {
-      return false;
-    }
-  }
-  for (let i = 0; i < left.projection.visibleTurnItems.length; i += 1) {
-    const a = left.projection.visibleTurnItems[i]!.item;
-    const b = right.projection.visibleTurnItems[i]!.item;
-    if (a.status !== b.status || !DateTime.Equivalence(a.updatedAt, b.updatedAt)) {
-      return false;
-    }
-  }
-  return true;
+  return deepEqualSnapshotValue(left, right);
 }
 
 function collectTerminalItems(
@@ -275,24 +238,24 @@ function collectTerminalItems(
   return terminal;
 }
 
-function isObsoleteDiskRecord(
+function supersedesDifferentIncarnation(
   disk: OrchestrationV2ThreadDetailSnapshot,
   candidate: OrchestrationV2ThreadDetailSnapshot,
+  authoritativeReplacement: boolean,
   invalidatedDisk: OrchestrationV2ThreadDetailSnapshot | undefined,
 ): boolean {
+  const diskCreatedAt = disk.projection.thread.createdAt;
+  const candidateCreatedAt = candidate.projection.thread.createdAt;
+  if (DateTime.isGreaterThan(candidateCreatedAt, diskCreatedAt)) return true;
   if (
-    !DateTime.Equivalence(disk.projection.thread.createdAt, candidate.projection.thread.createdAt)
+    authoritativeReplacement &&
+    invalidatedDisk !== undefined &&
+    DateTime.Equivalence(diskCreatedAt, invalidatedDisk.projection.thread.createdAt)
   ) {
     return true;
   }
-  if (invalidatedDisk === undefined) return false;
-  if (
-    sameCachedSnapshot(disk, invalidatedDisk) &&
-    !sameCachedSnapshot(candidate, invalidatedDisk)
-  ) {
-    return true;
-  }
-  return sameSnapshotIdentity(disk, invalidatedDisk) && !sameSnapshotIdentity(disk, candidate);
+  if (DateTime.isGreaterThan(diskCreatedAt, candidateCreatedAt)) return false;
+  return authoritativeReplacement && candidate.snapshotSequence > disk.snapshotSequence;
 }
 
 function mergeThreadSnapshotForDisk(
@@ -300,13 +263,35 @@ function mergeThreadSnapshotForDisk(
   disk: Option.Option<OrchestrationV2ThreadDetailSnapshot>,
   candidate: OrchestrationV2ThreadDetailSnapshot,
   settledItems: ReadonlyMap<string, OrchestrationV2TurnItem>,
+  authoritativeReplacement: boolean,
   invalidatedDisk: OrchestrationV2ThreadDetailSnapshot | undefined,
 ): Option.Option<OrchestrationV2ThreadDetailSnapshot> {
-  const usableDisk =
-    Option.isSome(disk) && !isObsoleteDiskRecord(disk.value, candidate, invalidatedDisk)
-      ? disk.value
-      : undefined;
-  if (usableDisk === undefined) {
+  if (Option.isNone(disk)) {
+    const projection =
+      settledItems.size === 0
+        ? candidate.projection
+        : settleTurnItems(threadId, candidate.projection, settledItems);
+    return Option.some(
+      projection === candidate.projection ? candidate : { ...candidate, projection },
+    );
+  }
+  const existing = disk.value;
+  if (
+    !DateTime.Equivalence(
+      existing.projection.thread.createdAt,
+      candidate.projection.thread.createdAt,
+    )
+  ) {
+    if (
+      !supersedesDifferentIncarnation(
+        existing,
+        candidate,
+        authoritativeReplacement,
+        invalidatedDisk,
+      )
+    ) {
+      return Option.none();
+    }
     const projection =
       settledItems.size === 0
         ? candidate.projection
@@ -316,11 +301,14 @@ function mergeThreadSnapshotForDisk(
     );
   }
   if (
-    candidate.snapshotSequence > usableDisk.snapshotSequence ||
-    (usableDisk.snapshotSequence === candidate.snapshotSequence &&
-      !sameSnapshotIdentity(usableDisk, candidate))
+    candidate.snapshotSequence > existing.snapshotSequence ||
+    (authoritativeReplacement &&
+      invalidatedDisk !== undefined &&
+      existing.snapshotSequence === invalidatedDisk.snapshotSequence &&
+      sameFullSnapshot(existing, invalidatedDisk) &&
+      !sameFullSnapshot(candidate, invalidatedDisk))
   ) {
-    const combined = new Map(collectTerminalItems(usableDisk.projection));
+    const combined = new Map(collectTerminalItems(existing.projection));
     for (const [id, item] of settledItems) combined.set(id, item);
     const projection =
       combined.size === 0
@@ -330,14 +318,31 @@ function mergeThreadSnapshotForDisk(
       projection === candidate.projection ? candidate : { ...candidate, projection },
     );
   }
-  const combined =
-    usableDisk.snapshotSequence === candidate.snapshotSequence
-      ? new Map([...collectTerminalItems(candidate.projection), ...settledItems])
-      : settledItems;
-  if (combined.size === 0) return Option.none();
-  const mergedProjection = settleTurnItems(threadId, usableDisk.projection, combined);
-  if (mergedProjection === usableDisk.projection) return Option.none();
-  return Option.some({ ...usableDisk, projection: mergedProjection });
+  if (existing.snapshotSequence === candidate.snapshotSequence) {
+    if (authoritativeReplacement) {
+      const combined = new Map(collectTerminalItems(existing.projection));
+      for (const [id, item] of collectTerminalItems(candidate.projection)) combined.set(id, item);
+      for (const [id, item] of settledItems) combined.set(id, item);
+      const projection =
+        combined.size === 0
+          ? candidate.projection
+          : settleTurnItems(threadId, candidate.projection, combined);
+      const next = projection === candidate.projection ? candidate : { ...candidate, projection };
+      return sameFullSnapshot(existing, next) ? Option.none() : Option.some(next);
+    }
+    const combined = new Map(collectTerminalItems(candidate.projection));
+    for (const [id, item] of settledItems) combined.set(id, item);
+    if (combined.size === 0) return Option.none();
+    const mergedProjection = settleTurnItems(threadId, existing.projection, combined);
+    return mergedProjection === existing.projection
+      ? Option.none()
+      : Option.some({ ...existing, projection: mergedProjection });
+  }
+  if (settledItems.size === 0) return Option.none();
+  const mergedProjection = settleTurnItems(threadId, existing.projection, settledItems);
+  return mergedProjection === existing.projection
+    ? Option.none()
+    : Option.some({ ...existing, projection: mergedProjection });
 }
 
 interface PendingStopRepair {
@@ -366,6 +371,7 @@ interface ThreadResumeSnapshot {
   readonly repairBaseline?: OrchestrationV2ThreadDetailSnapshot;
   readonly lastKnownDisk?: OrchestrationV2ThreadDetailSnapshot;
   readonly invalidatedDisk?: OrchestrationV2ThreadDetailSnapshot;
+  readonly authoritativeReplacement?: boolean;
   readonly unpersistedSettledItems?: ReadonlyMap<string, OrchestrationV2TurnItem>;
 }
 
@@ -505,6 +511,9 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         ? (retained.pendingRepair.persistedSnapshot ?? retained.pendingRepair.snapshot)
         : (retained?.lastKnownDisk ?? Option.getOrUndefined(cached));
   const initialInvalidatedDisk = inheritedSaveCompleted ? undefined : retained?.invalidatedDisk;
+  const initialAuthoritativeReplacement = inheritedSaveCompleted
+    ? false
+    : retained?.authoritativeReplacement === true;
   const initialRepairBaselineSnapshot =
     inheritedRepair !== undefined
       ? undefined
@@ -517,9 +526,21 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       initialUnpersistedSettledItems.set(id, item);
     }
   }
+  if (inheritedRepair !== undefined) {
+    for (const [id, item] of inheritedRepair.settledItems) {
+      initialUnpersistedSettledItems.set(id, item);
+    }
+  }
   if (inheritedFinalizerSave !== undefined) {
     for (const [id, item] of inheritedFinalizerSave.settledItems) {
       initialUnpersistedSettledItems.set(id, item);
+    }
+  }
+  if (retained?.pendingRepair?.saved === true) {
+    for (const [id, item] of retained.pendingRepair.settledItems) {
+      if (initialUnpersistedSettledItems.get(id) === item) {
+        initialUnpersistedSettledItems.delete(id);
+      }
     }
   }
   if (retained?.pendingFinalizerSave?.saved === true) {
@@ -543,6 +564,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       : { repairBaseline: initialRepairBaselineSnapshot }),
     ...(initialLastKnownDisk === undefined ? {} : { lastKnownDisk: initialLastKnownDisk }),
     ...(initialInvalidatedDisk === undefined ? {} : { invalidatedDisk: initialInvalidatedDisk }),
+    ...(initialAuthoritativeReplacement ? { authoritativeReplacement: true } : {}),
     ...(initialUnpersistedSettledItems.size === 0
       ? {}
       : { unpersistedSettledItems: new Map(initialUnpersistedSettledItems) }),
@@ -568,6 +590,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     if (!syncedInheritedRepairSave && inheritedRepair?.saved === true) {
       syncedInheritedRepairSave = true;
       invalidatedDisk = undefined;
+      authoritativeReplacement = false;
       lastKnownDisk = inheritedRepair.persistedSnapshot ?? inheritedRepair.snapshot;
       removePersistedSettlements(inheritedRepair.settledItems);
     }
@@ -582,6 +605,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         syncedInheritedFinalizerSave = true;
       }
       invalidatedDisk = undefined;
+      authoritativeReplacement = false;
       lastKnownDisk = completedFinalizerSave.persistedSnapshot ?? completedFinalizerSave.snapshot;
       removePersistedSettlements(completedFinalizerSave.settledItems);
       if (pendingFinalizerSave === completedFinalizerSave) {
@@ -649,6 +673,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       ...(retainedRepairBaseline === undefined ? {} : { repairBaseline: retainedRepairBaseline }),
       ...(lastKnownDisk === undefined ? {} : { lastKnownDisk }),
       ...(invalidatedDisk === undefined ? {} : { invalidatedDisk }),
+      ...(authoritativeReplacement ? { authoritativeReplacement: true } : {}),
       ...(unpersistedSettledItems.size === 0
         ? {}
         : { unpersistedSettledItems: new Map(unpersistedSettledItems) }),
@@ -701,6 +726,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
   let persistGeneration = 0;
   let lastKnownDisk: OrchestrationV2ThreadDetailSnapshot | undefined = initialLastKnownDisk;
   let invalidatedDisk: OrchestrationV2ThreadDetailSnapshot | undefined = initialInvalidatedDisk;
+  let authoritativeReplacement = initialAuthoritativeReplacement;
   let pendingFinalizerSave: PendingFinalizerSave | undefined = inheritedFinalizerSave;
   let inheritedInFlight: Deferred.Deferred<boolean> | undefined =
     inheritedRepair?.inFlight ?? inheritedFinalizerSave?.inFlight;
@@ -734,29 +760,50 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     );
     if (disk === undefined) return fallback;
     if (fallback === undefined) {
-      return invalidatedDisk !== undefined && sameSnapshotIdentity(disk, invalidatedDisk)
+      return invalidatedDisk !== undefined && sameFullSnapshot(disk, invalidatedDisk)
         ? undefined
         : disk;
     }
-    if (isObsoleteDiskRecord(disk, fallback, invalidatedDisk)) return fallback;
-    if (fallback.snapshotSequence > disk.snapshotSequence) return fallback;
     if (
-      fallback.snapshotSequence === disk.snapshotSequence &&
-      !sameSnapshotIdentity(disk, fallback)
+      !DateTime.Equivalence(disk.projection.thread.createdAt, fallback.projection.thread.createdAt)
+    ) {
+      return supersedesDifferentIncarnation(
+        disk,
+        fallback,
+        authoritativeReplacement,
+        invalidatedDisk,
+      )
+        ? fallback
+        : undefined;
+    }
+    if (fallback.snapshotSequence > disk.snapshotSequence) return fallback;
+    if (fallback.snapshotSequence === disk.snapshotSequence && authoritativeReplacement) {
+      return fallback;
+    }
+    if (
+      authoritativeReplacement &&
+      invalidatedDisk !== undefined &&
+      disk.snapshotSequence === invalidatedDisk.snapshotSequence &&
+      sameFullSnapshot(disk, invalidatedDisk) &&
+      !sameFullSnapshot(fallback, invalidatedDisk)
     ) {
       return fallback;
     }
     return disk;
   });
-  const invalidatePendingPersistence = Effect.sync(() => {
-    persistGeneration += 1;
-    if (lastKnownDisk !== undefined) invalidatedDisk = lastKnownDisk;
-    pendingFinalizerSave = undefined;
-    queuedPersist = undefined;
-    repairBaseline = undefined;
-    savedSnapshot = undefined;
-    unpersistedSettledItems.clear();
-  }).pipe(Effect.andThen(Queue.clear(persistence)), Effect.asVoid);
+  const invalidatePendingPersistence = (options?: {
+    readonly authoritativeReplacement?: boolean;
+  }) =>
+    Effect.sync(() => {
+      persistGeneration += 1;
+      if (lastKnownDisk !== undefined) invalidatedDisk = lastKnownDisk;
+      authoritativeReplacement = options?.authoritativeReplacement === true;
+      pendingFinalizerSave = undefined;
+      queuedPersist = undefined;
+      repairBaseline = undefined;
+      savedSnapshot = undefined;
+      unpersistedSettledItems.clear();
+    }).pipe(Effect.andThen(Queue.clear(persistence)), Effect.asVoid);
   const queuePersist = (
     snapshot: OrchestrationV2ThreadDetailSnapshot,
     generation = persistGeneration,
@@ -830,6 +877,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       syncInheritedSaveState();
       if (
         committed.persisted &&
+        !authoritativeReplacement &&
         includedSettlements.size === 0 &&
         matchesThreadSnapshot(
           committed,
@@ -842,6 +890,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         return;
       }
       const invalidatedForWrite = invalidatedDisk;
+      const authoritativeForWrite = authoritativeReplacement;
       let observedDisk: OrchestrationV2ThreadDetailSnapshot | undefined;
       let skippedAsAlreadyCurrent = false;
       const writeEffect: Effect.Effect<
@@ -855,6 +904,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
               disk,
               snapshot,
               includedSettlements,
+              authoritativeForWrite,
               invalidatedForWrite,
             );
             skippedAsAlreadyCurrent = Option.isNone(next);
@@ -875,6 +925,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
               disk,
               snapshot,
               includedSettlements,
+              authoritativeForWrite,
               invalidatedForWrite,
             );
             if (Option.isNone(next)) {
@@ -913,6 +964,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
               if (generation !== persistGeneration) return;
               if (resumeCache !== undefined && resumeCache.owner !== owner) return;
               invalidatedDisk = undefined;
+              authoritativeReplacement = false;
               if (persistedSnapshot !== undefined) lastKnownDisk = persistedSnapshot;
               removePersistedSettlements(includedSettlements);
               const effectiveSnapshot = persistedSnapshot ?? snapshot;
@@ -1001,6 +1053,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         queuedPersist = undefined;
         if (
           committed.persisted &&
+          !authoritativeReplacement &&
           pendingSettlements.size === 0 &&
           matchesThreadSnapshot(
             committed,
@@ -1383,7 +1436,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       sequence: yield* SubscriptionRef.get(lastSequence),
     });
     deletionGeneration += 1;
-    yield* invalidatePendingPersistence;
+    yield* invalidatePendingPersistence();
     yield* remember;
     if (resumeCache !== undefined && resumeCache.owner !== owner) return;
     yield* cache.removeThread(environmentId, threadId).pipe(
@@ -1391,6 +1444,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         Effect.sync(() => {
           lastKnownDisk = undefined;
           invalidatedDisk = undefined;
+          authoritativeReplacement = false;
         }),
       ),
       Effect.catch((error) =>
@@ -1604,7 +1658,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       allowSocketRecheck = false;
       httpMisses = 0;
       yield* Ref.set(forceSnapshot, false);
-      yield* invalidatePendingPersistence;
+      yield* invalidatePendingPersistence({ authoritativeReplacement: true });
       yield* SubscriptionRef.set(lastSequence, item.snapshotSequence);
       const hasProgressiveHistory =
         item.historyCursor !== undefined ||
@@ -1922,9 +1976,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
           if (latest.status === "deleted" || Option.isNone(latest.data)) return;
           const thread = settleTurnItems(threadId, latest.data.value, settled);
           if (thread !== latest.data.value) {
-            if (shouldPersistThread(thread, latest.history)) {
-              for (const [id, item] of settled) unpersistedSettledItems.set(id, item);
-            }
+            for (const [id, item] of settled) unpersistedSettledItems.set(id, item);
             yield* setThread(thread);
             yield* remember;
           }
@@ -1941,6 +1993,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
             }
           }
           if (latestItems.size === 0) return;
+          for (const [id, item] of latestItems) unpersistedSettledItems.set(id, item);
           const repairGeneration = persistGeneration;
           const activeRepair =
             queuedPersist?.generation === repairGeneration &&
@@ -2222,7 +2275,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
                   parkedDeleted = false;
                   setWatchingShellAppearance(false);
                   consumedShellAppearanceVersion = shellAppearanceVersion;
-                  yield* invalidatePendingPersistence;
+                  yield* invalidatePendingPersistence({ authoritativeReplacement: true });
                   yield* SubscriptionRef.set(lastSequence, httpResult.snapshot.snapshotSequence);
                   const history: ThreadHistoryMeta =
                     httpResult.history !== undefined
@@ -2352,7 +2405,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
                 };
                 if (resumeCache?.owner === owner) resumeCache.snapshot = undefined;
                 deletionGeneration += 1;
-                yield* invalidatePendingPersistence;
+                yield* invalidatePendingPersistence();
                 // Keep shared disk state and skip the empty request announcement so a concurrent
                 // restore and any unsent question answer in another tab stay intact.
                 yield* cache.invalidateThreadWrites?.(environmentId, threadId) ?? Effect.void;

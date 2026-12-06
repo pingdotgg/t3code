@@ -501,6 +501,46 @@ describe("IndexedDB connection recovery", () => {
           expect(finalSnapshot.projection.turnItems.find((i) => i.id === cmdBId)?.status).toBe(
             "completed",
           );
+
+          // A malformed non-string IndexedDB object (structured-cloned on every read) must be
+          // replaced in a single CAS attempt rather than retrying indefinitely.
+          const corruptThreadId = ThreadId.make("thread-cas-corrupt");
+          const corruptKey = `${environmentId}:${corruptThreadId}`;
+          rows.set(corruptKey, { corrupted: true });
+          const originalGet = rows.get.bind(rows);
+          vi.spyOn(rows, "get").mockImplementation((key) => {
+            const value = originalGet(key);
+            return typeof value === "object" && value !== null ? structuredClone(value) : value;
+          });
+          let corruptAttempts = 0;
+          const corruptSnapshot: OrchestrationV2ThreadDetailSnapshot = {
+            ...initialSnapshot,
+            projection: {
+              ...initialSnapshot.projection,
+              thread: {
+                ...initialSnapshot.projection.thread,
+                id: corruptThreadId,
+                lineage: {
+                  rootThreadId: corruptThreadId,
+                  parentThreadId: null,
+                  relationshipToParent: null,
+                },
+              },
+              turnItems: [],
+              visibleTurnItems: [],
+            },
+          };
+          const replaced = yield* tabB.updateThread!(environmentId, corruptThreadId, (current) => {
+            corruptAttempts += 1;
+            expect(Option.isNone(current)).toBe(true);
+            return Option.some(corruptSnapshot);
+          });
+          expect(corruptAttempts).toBe(1);
+          expect(Option.isSome(replaced)).toBe(true);
+          expect(
+            Option.getOrThrow(yield* tabB.loadThread(environmentId, corruptThreadId))
+              .snapshotSequence,
+          ).toBe(7);
         }),
       );
     }),

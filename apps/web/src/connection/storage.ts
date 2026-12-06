@@ -365,11 +365,12 @@ function compareAndSwapDatabaseValueOnConnection(
       const getRequest = store.get(key);
       getRequest.addEventListener("success", () => {
         if (shouldProceed !== undefined && !shouldProceed()) return;
-        if (!Object.is(getRequest.result, expectedRaw)) return;
+        const existing = typeof getRequest.result === "string" ? getRequest.result : undefined;
+        if (!Object.is(existing, expectedRaw)) return;
         committed = true;
         if (Option.isNone(nextValue)) {
-          if (expectedRaw !== undefined) store.delete(key);
-        } else if (!Object.is(nextValue.value, expectedRaw)) {
+          if (getRequest.result !== undefined) store.delete(key);
+        } else if (!Object.is(nextValue.value, getRequest.result)) {
           store.put(nextValue.value, key);
         }
       });
@@ -1122,10 +1123,11 @@ export const layer = Layer.effectContext(
             if (!isLatest()) return Option.none();
             const raw = yield* readDatabaseValue(database, THREAD_STORE_NAME, key);
             if (!isLatest()) return Option.none();
+            const expectedRaw = typeof raw === "string" ? raw : undefined;
             const current =
-              typeof raw !== "string"
+              expectedRaw === undefined
                 ? Option.none<OrchestrationV2ThreadDetailSnapshot>()
-                : yield* decodeStoredThreadSnapshot(raw).pipe(
+                : yield* decodeStoredThreadSnapshot(expectedRaw).pipe(
                     Effect.map((stored) =>
                       stored.environmentId === environmentId && stored.threadId === threadId
                         ? Option.some(stored.snapshot)
@@ -1146,7 +1148,7 @@ export const layer = Layer.effectContext(
               database,
               THREAD_STORE_NAME,
               key,
-              raw,
+              expectedRaw,
               encoded,
               isLatest,
             );
