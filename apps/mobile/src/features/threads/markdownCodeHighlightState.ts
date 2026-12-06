@@ -11,11 +11,9 @@ export function useMarkdownCodeHighlight(input: {
 }): HighlightedLines | null {
   const { code, enabled, theme } = input;
   const language = input.language?.trim();
-  return useMemo(
-    () =>
-      enabled && language
-        ? highlightCode(code, resolveHighlightLanguage({ language }), theme)
-        : null,
-    [code, enabled, language, theme],
-  );
+  return useMemo(() => {
+    if (!enabled || !language) return null;
+    const resolved = resolveHighlightLanguage({ language });
+    return resolved === "text" ? null : highlightCode(code, resolved, theme);
+  }, [code, enabled, language, theme]);
 }

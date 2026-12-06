@@ -1,11 +1,26 @@
+import type { MobileSurfaceStyleTokens } from "@t3tools/shared/mobileSurfaceStyle";
 import type { ReactNode } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 
 import { SymbolView, type AppSymbolName } from "../components/ui/AppSymbol";
 import { SurfaceFrame } from "../components/ui/SurfaceFrame";
 import { useAppearancePreferences } from "../features/settings/appearance/AppearancePreferencesProvider";
-import { themeColorWithAlpha } from "../lib/mobileTheme";
+import { themeColorWithAlpha, type MobileThemeVariables } from "../lib/mobileTheme";
 import type { NativeMarkdownTextStyle } from "./SelectableMarkdownText.types";
+
+export function isUserBubbleMarkdownStyle(
+  textStyle: NativeMarkdownTextStyle,
+  themeVariables: MobileThemeVariables,
+  surfaceTokens: MobileSurfaceStyleTokens,
+): boolean {
+  return (
+    textStyle.codeBlockBackgroundColor === themeVariables["--color-md-user-fence-bg"] ||
+    textStyle.codeBackgroundColor === themeVariables["--color-md-user-code-bg"] ||
+    (textStyle.codeBlockBackgroundColor === surfaceTokens.bubbleWellSurface.backgroundColor &&
+      textStyle.codeBlockBackgroundColor !== surfaceTokens.codeBlockSurface.backgroundColor &&
+      textStyle.codeBlockBackgroundColor !== themeVariables["--color-md-code-bg"])
+  );
+}
 
 /**
  * The native code block's border and header, for a fence drawn in React once it closes.
@@ -18,13 +33,19 @@ export function CodeBlockFrame(props: {
   readonly children: ReactNode;
 }) {
   const { textStyle } = props;
-  const { codeBlockSurface } = useAppearancePreferences().surfaceTokens;
+  const { surfaceTokens, themeVariables } = useAppearancePreferences();
+  const surface = isUserBubbleMarkdownStyle(textStyle, themeVariables, surfaceTokens)
+    ? surfaceTokens.bubbleWellSurface
+    : surfaceTokens.codeBlockSurface;
   return (
-    <SurfaceFrame tokens={codeBlockSurface} borderRadius={10}>
+    <SurfaceFrame tokens={surface} borderRadius={10}>
       <View
         style={[
           styles.header,
-          { borderBottomColor: themeColorWithAlpha(textStyle.codeColor, 0.14) },
+          {
+            backgroundColor: surfaceTokens.codeBlockHeaderOverlay,
+            borderBottomColor: surfaceTokens.codeBlockHeaderDivider,
+          },
         ]}
       >
         <Text

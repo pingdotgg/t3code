@@ -28,14 +28,15 @@ import {
   type SelectionCopyEvent,
   type TextSelectionMenuConfig,
 } from "react-native-enriched-markdown";
+import { isUserBubbleMarkdownStyle } from "./CodeBlockFrame";
 import { codeFenceRenderer } from "./codeBlockMarkdown";
 import { HighlightedCodeBlock } from "./HighlightedCodeBlock";
+import { MarkdownTableView } from "./MarkdownTableView";
 import { MermaidCodeBlock } from "./MermaidCodeBlock";
 import type { SelectableMarkdownTextProps } from "./SelectableMarkdownText.types";
 
 import { useAppearancePreferences } from "../features/settings/appearance/AppearancePreferencesProvider";
 import { Menu } from "../components/ui/Menu";
-import { SurfaceFrame } from "../components/ui/SurfaceFrame";
 import { useEnrichedLinkVariants } from "./useEnrichedLinkVariants";
 import { useRetryingImageSource } from "./useRetryingImageSource";
 import * as Dialog from "../components/ui/Dialog";
@@ -56,9 +57,13 @@ function enrichedStyle(
   dark: boolean,
   fontScale: number,
   surfaceTokens: ReturnType<typeof useAppearancePreferences>["surfaceTokens"],
+  themeVariables: ReturnType<typeof useAppearancePreferences>["themeVariables"],
   mediumFontFamily: string,
 ): MarkdownStyle {
-  const { table, codeBlockSurface } = surfaceTokens;
+  const { table } = surfaceTokens;
+  const codeBlockSurface = isUserBubbleMarkdownStyle(style, themeVariables, surfaceTokens)
+    ? surfaceTokens.bubbleWellSurface
+    : surfaceTokens.codeBlockSurface;
   const monospace = style.monoFontFamily;
   // The system family bolds only by weight, and Android bolds fallback glyphs only at a bold weight (app.config.ts).
   const boldFontWeight = "bold";
@@ -176,6 +181,7 @@ function enrichedStyle(
       ...body,
       ...block,
       ...MOBILE_TABLE_LAYOUT,
+      borderWidth: StyleSheet.hairlineWidth,
       fontSize: Math.max(12, Math.round(style.fontSize * 0.93)),
       lineHeight: Math.round(style.lineHeight * 0.93),
       borderColor: table.hairline,
@@ -195,8 +201,8 @@ function enrichedStyle(
 }
 
 /**
- * Diagram and math fences, as web draws them, and code enriched-markdown cannot colour.
- * Diagrams and math stay native until the library reports them complete; fallback code keeps one block throughout.
+ * Diagram, math, and styled code fences drawn in React.
+ * Diagrams and math stay native until complete; code blocks keep one styled frame throughout.
  */
 function codeBlockElement(
   block: MarkdownCodeBlock,
@@ -249,9 +255,9 @@ function codeBlockElement(
 export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
   const { renderImage, resolveImageSource, fileEmbedLabel } = props;
   const gt = useGT();
-  const { themeAppearance, mathRenderingEnabled, fontFamilies, surfaceTokens } =
+  const { themeAppearance, mathRenderingEnabled, fontFamilies, surfaceTokens, themeVariables } =
     useAppearancePreferences();
-  const { table, tableSurface } = surfaceTokens;
+  const { table } = surfaceTokens;
   const mediumFontFamily = fontFamilies?.medium ?? props.textStyle.fontFamily;
   // The library fills in {n}, {content} and {speech} itself when VoiceOver or TalkBack speaks.
   const accessibilityLabels = useMemo<AccessibilityLabels>(
@@ -415,6 +421,7 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
       themeAppearance === "dark",
       fontScale,
       surfaceTokens,
+      themeVariables,
       mediumFontFamily,
     );
     return {
@@ -429,6 +436,7 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
     themeAppearance,
     fontScale,
     surfaceTokens,
+    themeVariables,
     mediumFontFamily,
   ]);
   // Link variants change as a message streams. The code renderer reads only the base style, so
@@ -437,8 +445,7 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
     () => ({ ...baseMarkdownStyle, linkVariants }),
     [baseMarkdownStyle, linkVariants],
   );
-  // Top-level tables sit inside SurfaceFrame (gradient rim + vertical fill + shadow), so the inner
-  // native grid drops its own outer margins, corner outline, and opaque row fill.
+  // Fallback native table style when a top-level table cannot be parsed into MarkdownTableView.
   const framedTableMarkdownStyle = useMemo(
     () => ({
       ...markdownStyle,
@@ -454,28 +461,39 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
     }),
     [markdownStyle, table.headerOverlay],
   );
-  const renderers = {
-    image: renderImage
-      ? (block: MarkdownImageBlock) => {
-          const element = renderImage({
-            href: block.url,
-            alt: block.altText || null,
-            title: block.title || null,
-          });
-          return isValidElement(element) ? element : undefined;
-        }
-      : undefined,
-    code: (block: MarkdownCodeBlock) =>
-      codeBlockElement(
-        block,
-        props.textStyle,
-        baseMarkdownStyle,
-        mathRenderingEnabled,
-        themeAppearance,
-        accessibilityLabels,
-        selectionMenuConfig,
-      ),
-  };
+  const renderers = useMemo(
+    () => ({
+      image: renderImage
+        ? (block: MarkdownImageBlock) => {
+            const element = renderImage({
+              href: block.url,
+              alt: block.altText || null,
+              title: block.title || null,
+            });
+            return isValidElement(element) ? element : undefined;
+          }
+        : undefined,
+      code: (block: MarkdownCodeBlock) =>
+        codeBlockElement(
+          block,
+          props.textStyle,
+          baseMarkdownStyle,
+          mathRenderingEnabled,
+          themeAppearance,
+          accessibilityLabels,
+          selectionMenuConfig,
+        ),
+    }),
+    [
+      renderImage,
+      props.textStyle,
+      baseMarkdownStyle,
+      mathRenderingEnabled,
+      themeAppearance,
+      accessibilityLabels,
+      selectionMenuConfig,
+    ],
+  );
   const resolveNativeImageSource = useRetryingImageSource(resolveImageSource);
   const renderMarkdown = (openAndroidMenu?: () => void) => {
     const onLinkLongPress =
@@ -566,14 +584,13 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
           ? renderText(markdown, 0, markdownStyle)
           : markdownSegments.map((segment) =>
               segment.kind === "table" ? (
-                <SurfaceFrame
+                <MarkdownTableView
                   key={`table:${segment.line}`}
-                  tokens={tableSurface}
-                  borderRadius={MOBILE_TABLE_LAYOUT.borderRadius}
-                  style={{ marginTop: 4, marginBottom: 12 }}
-                >
-                  {renderText(segment.text, segment.line, framedTableMarkdownStyle)}
-                </SurfaceFrame>
+                  markdown={segment.text}
+                  textStyle={props.textStyle}
+                  onLinkPress={props.onLinkPress || props.onImagePress ? onLinkPress : undefined}
+                  fallback={() => renderText(segment.text, segment.line, framedTableMarkdownStyle)}
+                />
               ) : (
                 <View key={`md:${segment.line}`} style={{ flexShrink: 1, minWidth: 0 }}>
                   {renderText(segment.text, segment.line, markdownStyle)}
