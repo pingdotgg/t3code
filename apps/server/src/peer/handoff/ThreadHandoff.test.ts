@@ -782,7 +782,9 @@ it.live("a worktree thread is held to its own task folder's repositories", () =>
         "departed",
       );
 
-      yield* git(taskLib, ["checkout", "--quiet", "--", "lib.ts"]);
+      // A stash is saved work, not a change left in the working tree.
+      yield* git(taskLib, ["config", "status.showStash", "true"]);
+      yield* git(taskLib, ["stash", "push", "--quiet"]);
       yield* move;
       const departed = yield* until(
         a.orchestrator,

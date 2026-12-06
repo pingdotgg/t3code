@@ -885,6 +885,9 @@ const make = Effect.gen(function* () {
         folder.path,
         [
           "--no-optional-locks",
+          "-c",
+          // A stash header is not a change in the working tree.
+          "status.showStash=false",
           "status",
           "--porcelain=v2",
           "-z",
