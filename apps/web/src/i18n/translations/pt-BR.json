@@ -22831,6 +22831,10 @@
   "f505b62311ba6476": "Outros ambientes",
   "36fe056f9e13d36f": ["Desafixar ", ["label"]],
   "b71568956ab7ff02": ["Fixar ", ["label"]],
+  "8c117b4e86e97e74": "Painel direito: aba anterior",
+  "f18fde431c3ec93c": "Painel direito: próxima aba",
+  "e58f8a1923ae96e3": "Painel direito: ir para a última aba",
+  "be5d33cb5c9b7c49": ["Painel direito: ir para a aba ", ["n"]],
   "34bb5bc6948a02bf": [
     "Não foi possível carregar a atividade ",
     [

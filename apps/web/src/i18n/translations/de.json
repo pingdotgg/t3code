@@ -22883,6 +22883,10 @@
   "f505b62311ba6476": "Andere Umgebungen",
   "36fe056f9e13d36f": [["label"], " loslösen"],
   "b71568956ab7ff02": [["label"], " anheften"],
+  "8c117b4e86e97e74": "Rechter Bereich: Vorheriger Tab",
+  "f18fde431c3ec93c": "Rechter Bereich: Nächster Tab",
+  "e58f8a1923ae96e3": "Rechter Bereich: Zum letzten Tab springen",
+  "be5d33cb5c9b7c49": ["Rechter Bereich: Zu Tab ", ["n"], " springen"],
   "34bb5bc6948a02bf": [
     "Aktivität für ",
     [

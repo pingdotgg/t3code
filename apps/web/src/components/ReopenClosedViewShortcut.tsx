@@ -8,6 +8,7 @@ import {
 } from "@t3tools/client-runtime/environment";
 import {
   EnvironmentId,
+  RIGHT_PANEL_JUMP_KEYBINDING_COMMANDS,
   type OrchestrationV2ThreadFamily,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
@@ -24,7 +25,7 @@ import { environmentCatalog } from "../connection/catalog";
 import { effectiveShortcutsForCommand, resolveShortcutCommand } from "../keybindings";
 import { isEditableFocused } from "../lib/editableFocus";
 import { onNavigationBlocked } from "../lib/navigationBlockers";
-import { isPreviewFocused } from "../lib/previewFocus";
+import { isPreviewFocused, isRightPanelFocused } from "../lib/previewFocus";
 import { isTerminalFocused } from "../lib/terminalFocus";
 import { isModelPickerOpen } from "../modelPickerVisibility";
 import {
@@ -75,6 +76,9 @@ const PREVIEW_FORWARDED_COMMANDS = [
   "rightPanel.toggleMaximized",
   "rightPanel.new",
   "rightPanel.close",
+  "rightPanel.previous",
+  "rightPanel.next",
+  ...RIGHT_PANEL_JUMP_KEYBINDING_COMMANDS,
   "preview.focusUrl",
   "preview.zoomIn",
   "preview.zoomOut",
@@ -385,6 +389,7 @@ export function ReopenClosedViewShortcut() {
           terminalFocus: isTerminalFocused(),
           terminalOpen,
           previewFocus: isPreviewFocused(),
+          rightPanelFocus: isRightPanelFocused(),
           previewOpen,
           rightPanelOpen,
           editableFocus: isEditableFocused(event.target),

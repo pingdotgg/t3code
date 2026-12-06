@@ -111,6 +111,31 @@ it.layer(NodeServices.layer)("keybindings", (it) => {
     }),
   );
 
+  it.effect("keeps compiled default whenAst expressions expanded for older clients", () =>
+    Effect.sync(() => {
+      assert.deepEqual(
+        SharedKeybindings.DEFAULT_RESOLVED_KEYBINDINGS.find(
+          (rule) => rule.command === "thread.jump.1",
+        )?.whenAst,
+        SharedKeybindings.parseKeybindingWhenExpression("!modelPickerOpen && isDesktop"),
+      );
+      assert.deepEqual(
+        SharedKeybindings.DEFAULT_RESOLVED_KEYBINDINGS.find(
+          (rule) => rule.command === "modelPicker.jump.1",
+        )?.whenAst,
+        SharedKeybindings.parseKeybindingWhenExpression("modelPickerOpen && isDesktop"),
+      );
+      assert.deepEqual(
+        SharedKeybindings.DEFAULT_RESOLVED_KEYBINDINGS.find(
+          (rule) => rule.command === "rightPanel.jump.1",
+        )?.whenAst,
+        SharedKeybindings.parseKeybindingWhenExpression(
+          "rightPanelFocus && !terminalFocus && !modelPickerOpen && isDesktop",
+        ),
+      );
+    }),
+  );
+
   it.effect("bootstraps default keybindings when config file is missing", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
@@ -513,5 +538,53 @@ it.layer(NodeServices.layer)("keybindings", (it) => {
       const persistedRaw = yield* fs.readFileString(keybindingsConfigPath);
       assert.equal(persistedRaw, "{ not-json");
     }).pipe(Effect.provide(layerKeybindings())),
+  );
+
+  it.effect(
+    "places backfilled context-specific defaults after earlier untouched defaults while keeping custom overrides last",
+    () =>
+      Effect.gen(function* () {
+        const { keybindingsConfigPath } = yield* ServerConfig.ServerConfig;
+        const customJump = {
+          key: "mod+3",
+          command: "script.custom-jump.run" as const,
+        };
+        yield* writeKeybindingsConfig(keybindingsConfigPath, [
+          { key: "mod+shift+[", command: "thread.previous" },
+          { key: "mod+shift+]", command: "thread.next" },
+          { key: "mod+1", command: "thread.jump.1", when: "!modelPickerOpen && isDesktop" },
+          { key: "mod+1", command: "sidebar.toggle" },
+          { key: "mod+1", command: "modelPicker.jump.1", when: "modelPickerOpen && isDesktop" },
+          { key: "mod+2", command: "thread.jump.2", when: "!modelPickerOpen && isDesktop" },
+          { key: "mod+3", command: "thread.jump.3", when: "!modelPickerOpen && isDesktop" },
+          customJump,
+          { key: "mod+3", command: "modelPicker.jump.3", when: "modelPickerOpen && isDesktop" },
+        ]);
+
+        const keybindings = yield* Keybindings.Keybindings;
+        yield* keybindings.syncDefaultKeybindingsOnStartup;
+
+        const persisted = yield* readKeybindingsConfig(keybindingsConfigPath);
+        const indexOf = (command: string, key?: string) =>
+          persisted.findIndex(
+            (entry) => entry.command === command && (key === undefined || entry.key === key),
+          );
+
+        assert.isAbove(
+          indexOf("rightPanel.previous", "cmd+shift+["),
+          indexOf("thread.previous", "mod+shift+["),
+        );
+        assert.isAbove(
+          indexOf("rightPanel.next", "cmd+shift+]"),
+          indexOf("thread.next", "mod+shift+]"),
+        );
+        assert.isAbove(indexOf("rightPanel.jump.1", "mod+1"), indexOf("thread.jump.1", "mod+1"));
+        assert.isAbove(indexOf("sidebar.toggle", "mod+1"), indexOf("rightPanel.jump.1", "mod+1"));
+        assert.isAbove(indexOf("rightPanel.jump.2", "mod+2"), indexOf("thread.jump.2", "mod+2"));
+        assert.isAbove(
+          indexOf("script.custom-jump.run", "mod+3"),
+          indexOf("rightPanel.jump.3", "mod+3"),
+        );
+      }).pipe(Effect.provide(layerKeybindings())),
   );
 });

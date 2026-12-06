@@ -109,3 +109,54 @@ it("re-enables Save when a When editor closes on an expression it could not pars
   await expect.element(expression).toHaveValue("terminalFocus");
   await expect.element(screen.getByRole("button", { name: "Save" })).toBeEnabled();
 });
+
+it("edits individual right-panel when conditions in the visual editor and saves them", async () => {
+  const mutate = vi.fn(async () => ({ _tag: "Success", value: [] }));
+  await vi.mocked(atomCommands.useAtomCommand).withImplementation(
+    () => mutate as never,
+    async () => {
+      await using screen = await render(
+        <RegistryProvider>
+          <KeybindingsSettingsPanel />
+        </RegistryProvider>,
+      );
+
+      const whenTrigger = screen.getByRole("button", {
+        name: "Edit when clause for Right Panel: Jump to Tab 1",
+      });
+      await expect
+        .element(whenTrigger)
+        .toHaveTextContent("rightPanelFocus && !terminalFocus && !modelPickerOpen && isDesktop");
+      await whenTrigger.click();
+
+      const expression = screen.getByRole("textbox", { name: "When expression" });
+      await expect
+        .element(expression)
+        .toHaveValue("rightPanelFocus && !terminalFocus && !modelPickerOpen && isDesktop");
+
+      const removeButtons = screen.getByRole("button", { name: "Remove condition" });
+      await expect.element(removeButtons.nth(3)).toBeVisible();
+      await removeButtons.nth(3).click();
+      await expect
+        .element(expression)
+        .toHaveValue("rightPanelFocus && !terminalFocus && !modelPickerOpen");
+
+      await userEvent.keyboard("{Escape}");
+      await screen.getByRole("button", { name: "Save" }).click();
+
+      expect(mutate).toHaveBeenLastCalledWith({
+        environmentId: "env",
+        input: {
+          command: "rightPanel.jump.1",
+          key: "mod+1",
+          when: "rightPanelFocus && !terminalFocus && !modelPickerOpen",
+          replace: {
+            command: "rightPanel.jump.1",
+            key: "mod+1",
+            when: "rightPanelFocus && !terminalFocus && !modelPickerOpen && isDesktop",
+          },
+        },
+      });
+    },
+  );
+});

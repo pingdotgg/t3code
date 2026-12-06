@@ -73,6 +73,7 @@ const CORE_WHEN_VARIABLES = [
   "terminalFocus",
   "terminalOpen",
   "previewOpen",
+  "rightPanelFocus",
   "composerEmpty",
   "isWeb",
   "isDesktop",
@@ -106,18 +107,22 @@ export function shortcutToKeybindingInput(shortcut: KeybindingShortcut): string 
   return shortcutToKeybindingParts(shortcut).join("+");
 }
 
-export function whenAstToExpression(node: KeybindingWhenNode | undefined): string {
-  if (!node) return "";
+function formatWhenNode(node: KeybindingWhenNode): string {
   switch (node.type) {
     case "identifier":
       return node.name;
     case "not":
       return `!${wrapWhenExpression(node.node)}`;
     case "and":
-      return `${wrapWhenExpression(node.left)} && ${wrapWhenExpression(node.right)}`;
+      return `${wrapWhenExpression(node.left, "and")} && ${wrapWhenExpression(node.right)}`;
     case "or":
-      return `${wrapWhenExpression(node.left)} || ${wrapWhenExpression(node.right)}`;
+      return `${wrapWhenExpression(node.left, "or")} || ${wrapWhenExpression(node.right)}`;
   }
+}
+
+export function whenAstToExpression(node: KeybindingWhenNode | undefined): string {
+  if (!node) return "";
+  return formatWhenNode(node);
 }
 
 export function whenNodeRemoveLabel(
@@ -132,9 +137,15 @@ export function whenNodeRemoveLabel(
   return resolve(msg("Remove group and its conditions"));
 }
 
-function wrapWhenExpression(node: KeybindingWhenNode): string {
-  if (node.type === "identifier" || node.type === "not") return whenAstToExpression(node);
-  return `(${whenAstToExpression(node)})`;
+// `parseKeybindingWhenExpression` is left-associative, so keep parens on right-hand compound nodes to preserve AST identity.
+function wrapWhenExpression(
+  node: KeybindingWhenNode,
+  leftAssociativeParent?: "and" | "or",
+): string {
+  if (node.type === "identifier" || node.type === "not" || node.type === leftAssociativeParent) {
+    return formatWhenNode(node);
+  }
+  return `(${formatWhenNode(node)})`;
 }
 
 export function parseWhenExpressionDraft(
@@ -511,6 +522,8 @@ const COMMAND_LABELS: Partial<Record<KeybindingCommand, string>> = {
   "threadPanel.toggle": msg("Thread Panel: Toggle"),
   "rightPanel.toggleMaximized": msg("Right Panel: Toggle Maximized"),
   "rightPanel.close": msg("Right Panel: Close"),
+  "rightPanel.previous": msg("Right Panel: Previous Tab"),
+  "rightPanel.next": msg("Right Panel: Next Tab"),
   "pullRequest.copyNumber": msg("Pull Request: Copy Number"),
   "diff.toggle": msg("Diff: Toggle"),
   "preview.toggle": msg("Preview: Toggle"),
@@ -585,6 +598,12 @@ export function commandLabel(command: KeybindingCommand, resolve: MessageResolve
   }
   if (raw.startsWith("modelPicker.jump.")) {
     return resolve(msg`Model Picker: Jump: ${{ n: raw.slice("modelPicker.jump.".length) }}`);
+  }
+  if (raw === "rightPanel.jump.9") {
+    return resolve(msg("Right Panel: Jump to Last Tab"));
+  }
+  if (raw.startsWith("rightPanel.jump.")) {
+    return resolve(msg`Right Panel: Jump to Tab ${{ n: raw.slice("rightPanel.jump.".length) }}`);
   }
   if (raw.startsWith("script.") && raw.endsWith(".run")) {
     return resolve(

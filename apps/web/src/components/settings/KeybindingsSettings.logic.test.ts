@@ -2,6 +2,7 @@ import { assert, describe, expect, it } from "vite-plus/test";
 import { type ResolvedKeybindingsConfig } from "@t3tools/contracts";
 import {
   compileResolvedKeybindingsConfig,
+  DEFAULT_RESOLVED_KEYBINDINGS,
   parseKeybindingShortcut,
 } from "@t3tools/shared/keybindings";
 import { resolveShortcutCommand } from "../../keybindings";
@@ -176,6 +177,19 @@ describe("KeybindingsSettings.logic", () => {
       }),
     ).toBe("editorFocus && !terminalFocus");
 
+    for (const expression of [
+      "composerFocus && (isDesktop && !terminalFocus)",
+      "composerFocus || (isDesktop || !terminalFocus)",
+      "composerFocus && isDesktop && !terminalFocus",
+      "!(terminalFocus || modelPickerOpen)",
+    ]) {
+      const parsed = parseWhenExpressionDraft(expression);
+      assert(parsed.ok);
+      const serialized = whenAstToExpression(parsed.value);
+      expect(serialized).toBe(expression);
+      expect(parseWhenExpressionDraft(serialized)).toEqual(parsed);
+    }
+
     expect(parseWhenExpressionDraft("editorFocus && (!terminalFocus || modelPickerOpen)")).toEqual({
       ok: true,
       value: {
@@ -267,5 +281,29 @@ describe("KeybindingsSettings.logic", () => {
         when: "",
       }),
     ).toEqual(["Chat: New Local"]);
+  });
+
+  it("recognizes rightPanelFocus and formats default right-panel and jump when expressions", () => {
+    const options = buildWhenVariableOptions();
+    expect(options).toContain("rightPanelFocus");
+
+    const defaultRows = buildKeybindingRows(DEFAULT_RESOLVED_KEYBINDINGS, "MacIntel");
+    expect(
+      defaultRows.find((row) => row.command === "thread.jump.1" && row.key === "mod+1")?.when,
+    ).toBe("!modelPickerOpen && isDesktop");
+    expect(
+      defaultRows.find((row) => row.command === "rightPanel.next" && row.key === "ctrl+tab")?.when,
+    ).toBe("rightPanelFocus && !terminalFocus");
+    expect(
+      defaultRows.find((row) => row.command === "rightPanel.next" && row.key === "meta+shift+]")
+        ?.when,
+    ).toBe("rightPanelFocus && !terminalFocus && isMac");
+    expect(
+      defaultRows.find((row) => row.command === "rightPanel.jump.1" && row.key === "mod+1")?.when,
+    ).toBe("rightPanelFocus && !terminalFocus && !modelPickerOpen && isDesktop");
+
+    const draft = parseWhenExpressionDraft("rightPanelFocus && !terminalFocus");
+    assert(draft.ok);
+    expect(unknownWhenVariables(draft.value)).toEqual([]);
   });
 });

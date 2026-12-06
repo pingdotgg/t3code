@@ -1,6 +1,6 @@
 import { EnvironmentId } from "@t3tools/contracts";
 import type { ResolvedKeybindingsConfig, ScopedThreadRef } from "@t3tools/contracts";
-import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
+import { DEFAULT_RESOLVED_KEYBINDINGS, parseKeybindingShortcut } from "@t3tools/shared/keybindings";
 import {
   createMemoryHistory,
   createRootRoute,
@@ -161,9 +161,9 @@ function setup() {
   });
 }
 
-async function renderShortcut() {
+async function renderShortcut(platform = "Linux x86_64") {
   await using stack = new AsyncDisposableStack();
-  stack.use(vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64"));
+  stack.use(vi.spyOn(navigator, "platform", "get").mockReturnValue(platform));
   window.desktopBridge = {
     preview: { setForwardedShortcuts: state.setShortcuts },
     onMenuAction: () => () => {},
@@ -283,5 +283,28 @@ describe("root reopen shortcut", () => {
       selectedHost: "github.com",
       selectedEnvironmentId: "remote",
     });
+  });
+
+  it("forwards right-panel tab switching and jump shortcuts from focused desktop browser pages", async () => {
+    setup();
+    await using _shortcut = await renderShortcut("MacIntel");
+    expect(state.setShortcuts).toHaveBeenLastCalledWith(
+      expect.arrayContaining(
+        [
+          ["rightPanel.previous", "ctrl+shift+tab"],
+          ["rightPanel.previous", "ctrl+pageup"],
+          ["rightPanel.previous", "cmd+shift+["],
+          ["rightPanel.previous", "cmd+alt+arrowleft"],
+          ["rightPanel.next", "ctrl+tab"],
+          ["rightPanel.next", "ctrl+pagedown"],
+          ["rightPanel.next", "cmd+shift+]"],
+          ["rightPanel.next", "cmd+alt+arrowright"],
+          ...Array.from({ length: 9 }, (_, index) => [
+            `rightPanel.jump.${index + 1}`,
+            `mod+${index + 1}`,
+          ]),
+        ].map(([command, key]) => ({ command, shortcut: parseKeybindingShortcut(key!) })),
+      ),
+    );
   });
 });

@@ -22668,6 +22668,10 @@
   "f505b62311ba6476": "Andra miljöer",
   "36fe056f9e13d36f": ["Lossa ", ["label"]],
   "b71568956ab7ff02": ["Fäst ", ["label"]],
+  "8c117b4e86e97e74": "Högerpanel: föregående flik",
+  "f18fde431c3ec93c": "Högerpanel: nästa flik",
+  "e58f8a1923ae96e3": "Högerpanel: hoppa till sista fliken",
+  "be5d33cb5c9b7c49": ["Högerpanel: hoppa till flik ", ["n"]],
   "34bb5bc6948a02bf": [
     "Kunde inte läsa in aktivitet för ",
     [

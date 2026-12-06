@@ -138,6 +138,75 @@ function hasSameShortcutContext(left: KeybindingRule, right: KeybindingRule): bo
   return leftContext === rightContext;
 }
 
+function sharesResolvedShortcut(left: KeybindingRule, right: KeybindingRule): boolean {
+  const leftShortcut = parseKeybindingShortcut(left.key);
+  const rightShortcut = parseKeybindingShortcut(right.key);
+  if (!leftShortcut || !rightShortcut || leftShortcut.key !== rightShortcut.key) return false;
+  if (
+    leftShortcut.shiftKey !== rightShortcut.shiftKey ||
+    leftShortcut.altKey !== rightShortcut.altKey
+  ) {
+    return false;
+  }
+  return [true, false].some(
+    (useMetaForMod) =>
+      (leftShortcut.metaKey || (leftShortcut.modKey && useMetaForMod)) ===
+        (rightShortcut.metaKey || (rightShortcut.modKey && useMetaForMod)) &&
+      (leftShortcut.ctrlKey || (leftShortcut.modKey && !useMetaForMod)) ===
+        (rightShortcut.ctrlKey || (rightShortcut.modKey && !useMetaForMod)),
+  );
+}
+
+/**
+ * Keeps custom shortcuts last so user overrides win, while placing backfilled defaults
+ * after earlier untouched defaults that share the same chord so narrower defaults stay reachable.
+ */
+function mergeBackfilledDefaults(
+  defaultsToAppend: ReadonlyArray<KeybindingRule>,
+  customConfig: ReadonlyArray<KeybindingRule>,
+): Array<KeybindingRule> {
+  const defaultIndexByIdentity = new Map<string, number>();
+  for (const [index, rule] of DEFAULT_KEYBINDINGS.entries()) {
+    defaultIndexByIdentity.set(keybindingRuleIdentity(rule), index);
+  }
+  const prepended: KeybindingRule[] = [];
+  const merged = [...customConfig];
+  for (const rule of defaultsToAppend) {
+    const defaultIndex = defaultIndexByIdentity.get(keybindingRuleIdentity(rule));
+    const firstCustomIndex = merged.findIndex(
+      (existing) =>
+        !defaultIndexByIdentity.has(keybindingRuleIdentity(existing)) &&
+        sharesResolvedShortcut(existing, rule),
+    );
+    let insertAfter = -1;
+    if (defaultIndex !== undefined) {
+      for (
+        let index = (firstCustomIndex === -1 ? merged.length : firstCustomIndex) - 1;
+        index >= 0;
+        index -= 1
+      ) {
+        const existing = merged[index];
+        if (!existing) continue;
+        const existingDefaultIndex = defaultIndexByIdentity.get(keybindingRuleIdentity(existing));
+        if (
+          existingDefaultIndex !== undefined &&
+          existingDefaultIndex < defaultIndex &&
+          sharesResolvedShortcut(existing, rule)
+        ) {
+          insertAfter = index;
+          break;
+        }
+      }
+    }
+    if (insertAfter >= 0) {
+      merged.splice(insertAfter + 1, 0, rule);
+    } else {
+      prepended.push(rule);
+    }
+  }
+  return [...prepended, ...merged];
+}
+
 function keybindingRuleFromInput(input: ServerRemoveKeybindingInput): KeybindingRule {
   return input.when === undefined
     ? { key: input.key, command: input.command }
@@ -584,7 +653,7 @@ const make = Effect.gen(function* () {
         });
       }
       if (defaultsToAppend.length > 0) {
-        yield* writeConfigAtomically([...defaultsToAppend, ...customConfig]);
+        yield* writeConfigAtomically(mergeBackfilledDefaults(defaultsToAppend, customConfig));
       }
       const settledLateDefaults = pendingLateDefaults.filter(
         (late) => !skippedDefaults.includes(late.rule),

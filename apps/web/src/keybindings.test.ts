@@ -24,6 +24,7 @@ import {
   terminalNavigationShortcutData,
   type ShortcutEventLike,
 } from "./keybindings";
+import { resolveRightPanelTabTarget } from "./shortcuts/rightPanelShortcuts";
 
 function event(overrides: Partial<ShortcutEventLike> = {}): ShortcutEventLike {
   return {
@@ -640,5 +641,256 @@ describe("composer and pull request shortcuts", () => {
         "composer.effort",
       );
     }
+  });
+});
+
+describe("right panel tab switching shortcuts", () => {
+  it("matches normal browser tab shortcuts while previewFocus is active", () => {
+    for (const platform of ["MacIntel", "Win32", "Linux"]) {
+      const mac = platform === "MacIntel";
+      const previewCtx = {
+        previewFocus: true,
+        terminalFocus: false,
+        isDesktop: true,
+        isWeb: false,
+      };
+
+      assert.strictEqual(
+        resolveShortcutCommand(
+          event({ key: "Tab", code: "Tab", ctrlKey: true }),
+          DEFAULT_RESOLVED_KEYBINDINGS,
+          { platform, context: previewCtx },
+        ),
+        "rightPanel.next",
+      );
+      assert.strictEqual(
+        resolveShortcutCommand(
+          event({ key: "Tab", code: "Tab", ctrlKey: true, shiftKey: true }),
+          DEFAULT_RESOLVED_KEYBINDINGS,
+          { platform, context: previewCtx },
+        ),
+        "rightPanel.previous",
+      );
+      assert.strictEqual(
+        resolveShortcutCommand(
+          event({ key: "PageDown", code: "PageDown", ctrlKey: true }),
+          DEFAULT_RESOLVED_KEYBINDINGS,
+          { platform, context: previewCtx },
+        ),
+        "rightPanel.next",
+      );
+      assert.strictEqual(
+        resolveShortcutCommand(
+          event({ key: "PageUp", code: "PageUp", ctrlKey: true }),
+          DEFAULT_RESOLVED_KEYBINDINGS,
+          { platform, context: previewCtx },
+        ),
+        "rightPanel.previous",
+      );
+      assert.isNull(
+        resolveShortcutCommand(
+          event({ key: "Tab", code: "Tab", ctrlKey: true }),
+          DEFAULT_RESOLVED_KEYBINDINGS,
+          { platform, context: { ...previewCtx, previewFocus: false } },
+        ),
+      );
+      assert.isNull(
+        resolveShortcutCommand(
+          event({ key: "Tab", code: "Tab", ctrlKey: true }),
+          DEFAULT_RESOLVED_KEYBINDINGS,
+          { platform, context: { ...previewCtx, terminalFocus: true } },
+        ),
+      );
+
+      const jump2 = event({ key: "2", code: "Digit2", metaKey: mac, ctrlKey: !mac });
+      assert.strictEqual(
+        resolveShortcutCommand(jump2, DEFAULT_RESOLVED_KEYBINDINGS, {
+          platform,
+          context: previewCtx,
+        }),
+        "rightPanel.jump.2",
+      );
+      assert.strictEqual(
+        resolveShortcutCommand(jump2, DEFAULT_RESOLVED_KEYBINDINGS, {
+          platform,
+          context: { ...previewCtx, previewFocus: false },
+        }),
+        "thread.jump.2",
+      );
+      assert.strictEqual(
+        resolveShortcutCommand(jump2, DEFAULT_RESOLVED_KEYBINDINGS, {
+          platform,
+          context: { ...previewCtx, modelPickerOpen: true },
+        }),
+        "modelPicker.jump.2",
+      );
+      assert.isNull(
+        resolveShortcutCommand(jump2, DEFAULT_RESOLVED_KEYBINDINGS, {
+          platform,
+          context: { ...previewCtx, isDesktop: false, isWeb: true },
+        }),
+      );
+    }
+
+    const macPreview = { previewFocus: true, terminalFocus: false, isDesktop: true, isWeb: false };
+    assert.strictEqual(
+      resolveShortcutCommand(
+        event({ key: "}", code: "BracketRight", metaKey: true, shiftKey: true }),
+        DEFAULT_RESOLVED_KEYBINDINGS,
+        { platform: "MacIntel", context: macPreview },
+      ),
+      "rightPanel.next",
+    );
+    assert.strictEqual(
+      resolveShortcutCommand(
+        event({ key: "{", code: "BracketLeft", metaKey: true, shiftKey: true }),
+        DEFAULT_RESOLVED_KEYBINDINGS,
+        { platform: "MacIntel", context: macPreview },
+      ),
+      "rightPanel.previous",
+    );
+    assert.strictEqual(
+      resolveShortcutCommand(
+        event({ key: "ArrowRight", code: "ArrowRight", metaKey: true, altKey: true }),
+        DEFAULT_RESOLVED_KEYBINDINGS,
+        { platform: "MacIntel", context: macPreview },
+      ),
+      "rightPanel.next",
+    );
+    assert.strictEqual(
+      resolveShortcutCommand(
+        event({ key: "ArrowLeft", code: "ArrowLeft", metaKey: true, altKey: true }),
+        DEFAULT_RESOLVED_KEYBINDINGS,
+        { platform: "MacIntel", context: macPreview },
+      ),
+      "rightPanel.previous",
+    );
+    assert.strictEqual(
+      resolveShortcutCommand(
+        event({ key: "}", code: "BracketRight", metaKey: true, shiftKey: true }),
+        DEFAULT_RESOLVED_KEYBINDINGS,
+        { platform: "MacIntel", context: { ...macPreview, terminalFocus: true } },
+      ),
+      "terminal.next",
+    );
+    assert.strictEqual(
+      resolveShortcutCommand(
+        event({ key: "}", code: "BracketRight", metaKey: true, shiftKey: true }),
+        DEFAULT_RESOLVED_KEYBINDINGS,
+        { platform: "MacIntel", context: { ...macPreview, previewFocus: false } },
+      ),
+      "thread.next",
+    );
+  });
+
+  it("keeps panel tab shortcuts active in side chats while preserving terminal exclusion", () => {
+    for (const platform of ["MacIntel", "Win32", "Linux"]) {
+      const mac = platform === "MacIntel";
+      const sideChatInPanel = {
+        previewFocus: false,
+        rightPanelFocus: true,
+        terminalFocus: false,
+        isDesktop: true,
+        isWeb: false,
+      };
+      assert.strictEqual(
+        resolveShortcutCommand(
+          event({ key: "Tab", code: "Tab", ctrlKey: true }),
+          DEFAULT_RESOLVED_KEYBINDINGS,
+          { platform, context: sideChatInPanel },
+        ),
+        "rightPanel.next",
+      );
+      assert.strictEqual(
+        resolveShortcutCommand(
+          event({ key: "Tab", code: "Tab", ctrlKey: true, shiftKey: true }),
+          DEFAULT_RESOLVED_KEYBINDINGS,
+          { platform, context: sideChatInPanel },
+        ),
+        "rightPanel.previous",
+      );
+      assert.strictEqual(
+        resolveShortcutCommand(
+          event({ key: "2", code: "Digit2", metaKey: mac, ctrlKey: !mac }),
+          DEFAULT_RESOLVED_KEYBINDINGS,
+          { platform, context: sideChatInPanel },
+        ),
+        "rightPanel.jump.2",
+      );
+      assert.strictEqual(
+        resolveShortcutCommand(
+          event({ key: "f", code: "KeyF", metaKey: mac, ctrlKey: !mac }),
+          DEFAULT_RESOLVED_KEYBINDINGS,
+          { platform, context: sideChatInPanel },
+        ),
+        "chat.find",
+      );
+      assert.isNull(
+        resolveShortcutCommand(
+          event({ key: "Tab", code: "Tab", ctrlKey: true }),
+          DEFAULT_RESOLVED_KEYBINDINGS,
+          { platform, context: { ...sideChatInPanel, terminalFocus: true } },
+        ),
+      );
+    }
+
+    const macSideChat = {
+      previewFocus: false,
+      rightPanelFocus: true,
+      terminalFocus: false,
+      isDesktop: true,
+      isWeb: false,
+    };
+    assert.strictEqual(
+      resolveShortcutCommand(
+        event({ key: "}", code: "BracketRight", metaKey: true, shiftKey: true }),
+        DEFAULT_RESOLVED_KEYBINDINGS,
+        { platform: "MacIntel", context: macSideChat },
+      ),
+      "rightPanel.next",
+    );
+    assert.strictEqual(
+      resolveShortcutCommand(
+        event({ key: "{", code: "BracketLeft", metaKey: true, shiftKey: true }),
+        DEFAULT_RESOLVED_KEYBINDINGS,
+        { platform: "MacIntel", context: macSideChat },
+      ),
+      "rightPanel.previous",
+    );
+    assert.strictEqual(
+      resolveShortcutCommand(
+        event({ key: "}", code: "BracketRight", metaKey: true, shiftKey: true }),
+        DEFAULT_RESOLVED_KEYBINDINGS,
+        { platform: "MacIntel", context: { ...macSideChat, terminalFocus: true } },
+      ),
+      "terminal.next",
+    );
+  });
+
+  it("cycles with wraparound and jumps 1-8 or 9 for last tab", () => {
+    const tabs = [{ id: "browser:a" }, { id: "browser:b" }, { id: "browser:c" }];
+    assert.strictEqual(
+      resolveRightPanelTabTarget(tabs, "browser:a", "rightPanel.next")?.id,
+      "browser:b",
+    );
+    assert.strictEqual(
+      resolveRightPanelTabTarget(tabs, "browser:c", "rightPanel.next")?.id,
+      "browser:a",
+    );
+    assert.strictEqual(
+      resolveRightPanelTabTarget(tabs, "browser:a", "rightPanel.previous")?.id,
+      "browser:c",
+    );
+    assert.strictEqual(
+      resolveRightPanelTabTarget(tabs, "browser:a", "rightPanel.jump.2")?.id,
+      "browser:b",
+    );
+    assert.strictEqual(
+      resolveRightPanelTabTarget(tabs, "browser:a", "rightPanel.jump.9")?.id,
+      "browser:c",
+    );
+    assert.isNull(resolveRightPanelTabTarget(tabs, "browser:a", "rightPanel.jump.1"));
+    assert.isNull(resolveRightPanelTabTarget(tabs, "browser:a", "rightPanel.jump.5"));
+    assert.isNull(resolveRightPanelTabTarget([tabs[0]!], "browser:a", "rightPanel.next"));
   });
 });

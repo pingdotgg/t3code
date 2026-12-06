@@ -22524,6 +22524,10 @@
   "f505b62311ba6476": "Other environments",
   "36fe056f9e13d36f": ["Unpin ", ["label"]],
   "b71568956ab7ff02": ["Pin ", ["label"]],
+  "8c117b4e86e97e74": "Right Panel: Previous Tab",
+  "f18fde431c3ec93c": "Right Panel: Next Tab",
+  "e58f8a1923ae96e3": "Right Panel: Jump to Last Tab",
+  "be5d33cb5c9b7c49": ["Right Panel: Jump to Tab ", ["n"]],
   "34bb5bc6948a02bf": [
     "Could not load ",
     [

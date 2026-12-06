@@ -10,6 +10,7 @@ import { AppRoot } from "~/AppRoot";
 import "~/components/ChatView";
 import { useComposerDraftStore } from "~/composerDraftStore";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
+import { startWorkspaceFocus } from "~/lib/workspaceFocus";
 import { useRightPanelStore } from "~/rightPanelStore";
 import { getRouter } from "~/router";
 import {
@@ -18,7 +19,7 @@ import {
   threadWithHistory,
   type FakeDriver,
 } from "../../test/fakeEnvironment";
-import { render } from "../../test/render";
+import { act, render } from "../../test/render";
 
 // A 1x1 PNG: screenshots go through image intake, which decodes them.
 const PNG_BYTES = Uint8Array.from(
@@ -92,6 +93,25 @@ vi.mock(import("~/previewStateStore"), async (original) => {
           audible: false,
           controller: "none",
         },
+        "tab-failed": {
+          hasWebContents: true,
+          navStatus: {
+            _tag: "LoadFailed",
+            url: "http://127.0.0.1:1/",
+            title: "",
+            code: -102,
+            description: "ERR_CONNECTION_REFUSED",
+          },
+          canGoBack: false,
+          canGoForward: false,
+          loading: false,
+          zoomFactor: 1,
+          pictureInPicture: false,
+          colorScheme: "system",
+          audioMuted: false,
+          audible: false,
+          controller: "none",
+        },
       },
       sessions: {
         "tab-1": {
@@ -103,6 +123,30 @@ vi.mock(import("~/previewStateStore"), async (original) => {
           canGoForward: false,
           updatedAt: "2026-07-13T00:00:00.000Z",
         },
+        "tab-failed": {
+          threadId: ref.threadId,
+          tabId: "tab-failed",
+          runtime: "desktop",
+          navStatus: {
+            _tag: "LoadFailed",
+            url: "http://127.0.0.1:1/",
+            title: "",
+            code: -102,
+            description: "ERR_CONNECTION_REFUSED",
+          },
+          canGoBack: false,
+          canGoForward: false,
+          updatedAt: "2026-07-13T00:00:00.000Z",
+        },
+        "tab-stream": {
+          threadId: ref.threadId,
+          tabId: "tab-stream",
+          runtime: "server",
+          navStatus: { _tag: "Success", url: "http://example.com/stream", title: "Streamed" },
+          canGoBack: false,
+          canGoForward: false,
+          updatedAt: "2026-07-13T00:00:00.000Z",
+        },
       },
     })) as never,
   };
@@ -110,6 +154,14 @@ vi.mock(import("~/previewStateStore"), async (original) => {
 vi.mock(import("~/components/preview/usePreviewSession"), async (original) => ({
   ...(await original()),
   usePreviewSession: () => {},
+}));
+vi.mock(import("~/browser/ServerBrowserSurface"), async (original) => ({
+  ...(await original()),
+  ServerBrowserSurface: ((props: { readonly tabId: string }) => (
+    <div data-server-browser-surface={props.tabId}>
+      <textarea aria-label="Browser page" className="sr-only top-0 left-0 text-base" />
+    </div>
+  )) as never,
 }));
 vi.mock(import("~/lib/imageCompression"), async (original) => {
   const actual = await original();
@@ -165,6 +217,119 @@ async function openThreadWithBrowser(threadIds: ReadonlyArray<string>) {
   // Unmounts the app, then the fake environment, as the tests' own bindings did.
   return { app: stack.move(), router, threads };
 }
+
+it("returns keyboard focus to the browser when cycling its only panel tab", async () => {
+  setup();
+  const { app, router } = await openThreadWithBrowser(["thread-single-browser"]);
+  await using _app = app;
+  using _focus = { [Symbol.dispose]: startWorkspaceFocus(router) };
+  await expect.element(page.getByRole("button", { name: "Capture screenshot" })).toBeVisible();
+  const slot = document.querySelector<HTMLElement>("[data-browser-surface-slot]")!;
+  const viewport = document.createElement("div");
+  viewport.dataset.previewViewport = slot.dataset.browserSurfaceSlot;
+  const webview = document.createElement("webview");
+  webview.tabIndex = 0;
+  webview.textContent = "Browser guest";
+  viewport.append(webview);
+  document.body.append(viewport);
+  using _viewport = { [Symbol.dispose]: () => viewport.remove() };
+  const panel = document.querySelector<HTMLElement>("[data-preview-panel-mode]")!;
+  const before = useRightPanelStore.getState();
+
+  for (const shiftKey of [false, true]) {
+    await act(() => {
+      // Electron releases guest focus to the host before forwarding the command.
+      panel.focus();
+      panel.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "Tab",
+          ctrlKey: true,
+          shiftKey,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    });
+    await vi.waitFor(() => expect(document.activeElement).toBe(webview));
+    expect(useRightPanelStore.getState()).toBe(before);
+  }
+});
+
+it("focuses the streamed browser surface when cycling to a server browser tab", async () => {
+  setup();
+  const { app, router, threads } = await openThreadWithBrowser(["thread-streamed-browser"]);
+  await using _app = app;
+  using _focus = { [Symbol.dispose]: startWorkspaceFocus(router) };
+  const threadRef = scopeThreadRef(ENVIRONMENT_ID, threads[0]!.id);
+  useRightPanelStore.getState().openBrowser(threadRef, "tab-stream");
+  useRightPanelStore.getState().openBrowser(threadRef, "tab-1");
+  await expect.element(page.getByRole("button", { name: "Capture screenshot" })).toBeVisible();
+
+  const panel = document.querySelector<HTMLElement>("[data-preview-panel-mode]")!;
+  await act(() => {
+    panel.focus();
+    panel.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "Tab",
+        ctrlKey: true,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+  });
+
+  await vi.waitFor(() => {
+    const streamInput = document.querySelector<HTMLTextAreaElement>(
+      '[data-server-browser-surface="tab-stream"] textarea',
+    );
+    expect(streamInput).not.toBeNull();
+    expect(document.activeElement).toBe(streamInput);
+  });
+});
+
+it("keeps focus on the panel instead of focusing a hidden webview on a LoadFailed desktop tab", async () => {
+  setup();
+  const { app, router, threads } = await openThreadWithBrowser(["thread-failed-browser"]);
+  await using _app = app;
+  using _focus = { [Symbol.dispose]: startWorkspaceFocus(router) };
+  const threadRef = scopeThreadRef(ENVIRONMENT_ID, threads[0]!.id);
+  useRightPanelStore.getState().openBrowser(threadRef, "tab-failed");
+  useRightPanelStore.getState().openBrowser(threadRef, "tab-1");
+  await expect.element(page.getByRole("button", { name: "Capture screenshot" })).toBeVisible();
+
+  const slot = document.querySelector<HTMLElement>("[data-browser-surface-slot]")!;
+  const failedViewport = document.createElement("div");
+  failedViewport.dataset.previewViewport = slot.dataset.browserSurfaceSlot!.replace(
+    "tab-1",
+    "tab-failed",
+  );
+  const failedWebview = document.createElement("webview");
+  failedWebview.tabIndex = 0;
+  failedWebview.textContent = "Hidden failed guest";
+  failedViewport.append(failedWebview);
+  document.body.append(failedViewport);
+  using _viewport = { [Symbol.dispose]: () => failedViewport.remove() };
+
+  const panel = document.querySelector<HTMLElement>("[data-preview-panel-mode]")!;
+  await act(() => {
+    panel.focus();
+    panel.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "Tab",
+        ctrlKey: true,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+  });
+
+  await expect.element(page.getByRole("button", { name: "Reload" })).toBeVisible();
+  await vi.waitFor(() => {
+    expect(panel.contains(document.activeElement)).toBe(true);
+    expect(document.activeElement).not.toBe(panel);
+  });
+  expect(document.activeElement).not.toBe(failedWebview);
+});
 
 const draftOf = (threadId: string) =>
   useComposerDraftStore

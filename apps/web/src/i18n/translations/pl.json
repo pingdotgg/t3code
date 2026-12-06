@@ -24452,6 +24452,10 @@
   "f505b62311ba6476": "Pozostałe środowiska",
   "36fe056f9e13d36f": ["Odepnij ", ["label"]],
   "b71568956ab7ff02": ["Przypnij ", ["label"]],
+  "8c117b4e86e97e74": "Prawy panel: Poprzednia karta",
+  "f18fde431c3ec93c": "Prawy panel: Następna karta",
+  "e58f8a1923ae96e3": "Prawy panel: Przejdź do ostatniej karty",
+  "be5d33cb5c9b7c49": ["Prawy panel: Przejdź do karty ", ["n"]],
   "34bb5bc6948a02bf": [
     "Nie udało się wczytać aktywności ",
     [
