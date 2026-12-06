@@ -835,7 +835,8 @@ export const WsServerRefreshProvidersRpc = Rpc.make(WS_METHODS.serverRefreshProv
     limitsOnly: Schema.optional(Schema.Boolean),
     /**
      * Provider update check: invalidate cached latest versions and probe providers without
-     * session-based model discovery or usage-limit refreshes. The config stream carries the result.
+     * session-based model discovery or explicit usage-limit source refreshes. Ignored when
+     * `modelCatalogOnly` or `limitsOnly` is set; the config stream carries the result.
      */
     updatesOnly: Schema.optional(Schema.Boolean),
     /** Read secret references again; unlocking a vault can prompt on the host, so only explicit user refreshes ask. */

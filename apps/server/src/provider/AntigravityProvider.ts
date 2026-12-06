@@ -488,10 +488,13 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       const initialMetadata = yield* SubscriptionRef.get(metadata);
       let advisoryReady = false;
       const publishing = Semaphore.makeUnsafe(1);
-      const publishDraft = (draft: ServerProviderDraft) =>
-        publishing.withPermit(options.stampIdentity(draft).pipe(Effect.flatMap(publishSnapshot)));
       const publishCurrent = () =>
-        SubscriptionRef.get(metadata).pipe(Effect.flatMap((state) => publishDraft(state.draft)));
+        publishing.withPermit(
+          SubscriptionRef.get(metadata).pipe(
+            Effect.flatMap((state) => options.stampIdentity(state.draft)),
+            Effect.flatMap(publishSnapshot),
+          ),
+        );
       yield* Effect.all(
         [
           (options.refreshAdvisory ?? Effect.void).pipe(
@@ -512,10 +515,8 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
             SubscriptionRef.changes(metadata).pipe(
               Stream.filter((state) => advisoryReady || state !== initialMetadata),
             ),
-            Stream.mapEffect(options.snapshotInputChanges ?? Stream.empty, () =>
-              SubscriptionRef.get(metadata),
-            ).pipe(Stream.filter(() => advisoryReady)),
-          ).pipe(Stream.runForEach((state) => publishDraft(state.draft))),
+            (options.snapshotInputChanges ?? Stream.empty).pipe(Stream.filter(() => advisoryReady)),
+          ).pipe(Stream.runForEach(() => publishCurrent())),
         ],
         { concurrency: "unbounded", discard: true },
       );

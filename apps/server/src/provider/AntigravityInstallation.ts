@@ -1439,6 +1439,7 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
 
   let nextUpdateCheckAt: number | undefined;
   let lastCheckedManifestUpdatedAt: string | undefined;
+  let updateCheckGeneration = 0;
   const currentEligibleReleaseVersion = Effect.gen(function* () {
     const asset = releaseAsset;
     return asset !== null && !(yield* isWithdrawn(asset.version)) ? asset.version : null;
@@ -1473,6 +1474,7 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
           const current = yield* SubscriptionRef.get(manifestVersion);
           return { eligibleVersion: current, channelVersion: current };
         }
+        const generation = updateCheckGeneration;
         const musl =
           platform === "linux" &&
           (yield* fs.exists(
@@ -1487,14 +1489,20 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
           Effect.orElseSucceed(() => null),
         );
         const checkedAt = yield* Clock.currentTimeMillis;
-        lastCheckedManifestUpdatedAt = manifestUpdatedAt;
+        const cacheUnchanged = updateCheckGeneration === generation;
         if (latest === null) {
-          nextUpdateCheckAt = checkedAt + FAILED_UPDATE_CHECK_INTERVAL;
+          if (cacheUnchanged) {
+            lastCheckedManifestUpdatedAt = manifestUpdatedAt;
+            nextUpdateCheckAt = checkedAt + FAILED_UPDATE_CHECK_INTERVAL;
+          }
           const eligibleVersion = yield* currentEligibleReleaseVersion;
           yield* SubscriptionRef.set(manifestVersion, eligibleVersion);
           return { eligibleVersion, channelVersion: null };
         }
-        nextUpdateCheckAt = checkedAt + UPDATE_CHECK_INTERVAL;
+        if (cacheUnchanged) {
+          lastCheckedManifestUpdatedAt = manifestUpdatedAt;
+          nextUpdateCheckAt = checkedAt + UPDATE_CHECK_INTERVAL;
+        }
         if (yield* isWithdrawn(latest.version)) {
           releaseAsset = null;
           yield* SubscriptionRef.set(manifestVersion, null);
@@ -1841,6 +1849,7 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
     checkForUpdate: refreshRelease().pipe(Effect.asVoid, Effect.ignore),
     fetchChannelVersion,
     invalidateUpdateCheck: Effect.sync(() => {
+      updateCheckGeneration += 1;
       nextUpdateCheckAt = undefined;
       lastCheckedManifestUpdatedAt = undefined;
       localProbeCache.clear();
