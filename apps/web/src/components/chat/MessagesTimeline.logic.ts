@@ -3833,10 +3833,19 @@ export type WorkingWindowItem =
       readonly row: Extract<MessagesTimelineRow, { kind: "event" }>;
     };
 
+export interface WorkingWindowWarning {
+  readonly id: string;
+  readonly title: string | null;
+  readonly message: string;
+  readonly repeatCount?: number;
+}
+
 export interface WorkingWindow {
   /** Changes with each prompt or steer, which closes an open history. */
   readonly key: string;
   readonly items: ReadonlyArray<WorkingWindowItem>;
+  /** Non-fatal setup, branch-rename, and runtime warnings shown on the Working header. */
+  readonly warnings: ReadonlyArray<WorkingWindowWarning>;
   readonly diff: DiffLineStat | null;
   /** The latest test command failed; the count comes from the runner summary. */
   readonly failedTests: { readonly count: number | null } | null;
@@ -3869,6 +3878,23 @@ function sameDiffLineStat(a: DiffLineStat | null, b: DiffLineStat | null): boole
   return a === b || (a?.additions === b?.additions && a?.deletions === b?.deletions);
 }
 
+function sameWorkingWindowWarnings(
+  a: ReadonlyArray<WorkingWindowWarning>,
+  b: ReadonlyArray<WorkingWindowWarning>,
+): boolean {
+  return (
+    a === b ||
+    (a.length === b.length &&
+      a.every(
+        (warning, index) =>
+          warning.id === b[index]!.id &&
+          warning.title === b[index]!.title &&
+          warning.message === b[index]!.message &&
+          warning.repeatCount === b[index]!.repeatCount,
+      ))
+  );
+}
+
 function sameWorkingWindow(a: WorkingWindow | undefined, b: WorkingWindow | undefined): boolean {
   if (a === b) return true;
   if (a === undefined || b === undefined) return false;
@@ -3882,6 +3908,7 @@ function sameWorkingWindow(a: WorkingWindow | undefined, b: WorkingWindow | unde
     a.failedTests?.count === b.failedTests?.count &&
     (a.failedTests === null) === (b.failedTests === null) &&
     sameDiffLineStat(a.diff, b.diff) &&
+    sameWorkingWindowWarnings(a.warnings, b.warnings) &&
     a.items.length === b.items.length &&
     a.items.every((item, index) => sameWorkingWindowItem(item, b.items[index]!))
   );
@@ -3956,11 +3983,32 @@ function rowIsReplacedByWindow(row: MessagesTimelineRow, ids: ReadonlySet<string
   }
 }
 
+function isWorkingWindowWarning(entry: Extract<TimelineEntry, { kind: "work" }>): boolean {
+  if (entry.entry.itemType !== "system_notice" || isActionableSystemNotice(entry)) return false;
+  const item = entry.entry.projectedItem?.item ?? entry.entry.structuredPayload;
+  return item?.type !== "system_notice" || item.level !== "info";
+}
+
+function toWorkingWindowWarning(
+  entry: Extract<TimelineEntry, { kind: "work" }>,
+): WorkingWindowWarning {
+  const item = entry.entry.projectedItem?.item ?? entry.entry.structuredPayload;
+  const message = formatSystemNoticeDisplayText(entry.entry.label, undefined);
+  const rawTitle = item?.type === "system_notice" ? item.title?.trim() : null;
+  const title = rawTitle && rawTitle !== message.trim() ? rawTitle : null;
+  return {
+    id: entry.id,
+    title,
+    message,
+    ...(entry.entry.repeatCount !== undefined && entry.entry.repeatCount > 1
+      ? { repeatCount: entry.entry.repeatCount }
+      : {}),
+  };
+}
+
 /**
- * Moves the running turn's tool calls, commentary and subagents under the working
- * bar. Trailing text stays below it as the answer. The bar sits after the latest
- * steer; steers and their replies stay above it in timeline order.
- * Everything else (plans, resource cards, notices) keeps its row.
+ * Moves the running turn's work under the working bar and non-fatal warnings onto
+ * its header; trailing text, plans, resource cards, MCP sign-ins, and fatal errors stay inline.
  */
 export function applyWorkingWindow(
   rows: ReadonlyArray<MessagesTimelineRow>,
@@ -4004,6 +4052,7 @@ export function applyWorkingWindow(
   const replyIds = steerReplyEntryIds(entries.slice(Math.max(boundaryIndex, 0)));
   let key = entries[boundaryIndex]?.id ?? "working";
   const items: WorkingWindowItem[] = [];
+  const warnings: WorkingWindowWarning[] = [];
   // A standalone `/compact` row already shows its run's compaction.
   const compactCommandRunIds = new Set(
     rows.flatMap((row) =>
@@ -4041,6 +4090,11 @@ export function applyWorkingWindow(
       if (entry.entry.itemType === "notification") {
         midTurnNotificationIds.add(entry.id);
         itemsBeforeLatestPrompt = items.length;
+        continue;
+      }
+      if (isWorkingWindowWarning(entry)) {
+        warnings.push(toWorkingWindowWarning(entry));
+        skippedWorkIds.add(entry.id);
         continue;
       }
       const item = entry.entry.projectedItem?.item;
@@ -4149,6 +4203,7 @@ export function applyWorkingWindow(
   const window: WorkingWindow = {
     key,
     items,
+    warnings,
     compactCommand: compactCommandRunIds.has(unsettledRunId),
     diff: sumFileChangeLineStat([
       ...supersededWork,

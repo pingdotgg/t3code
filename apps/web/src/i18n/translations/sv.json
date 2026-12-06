@@ -9595,8 +9595,6 @@
   "5f1018e6ac1d0b37": "Filer…",
   "5170ee5a3814cc69": "Mapp…",
   "7f8baa751c911108": "Detaljer om meddelandet",
-  "40a8b4e2270637a2": ["Visa hela titeln: ", ["title"]],
-  "2deeb2e7526036bb": "Visa titeldetaljer",
   "366e6c777b0ab795": ["Visa detaljer: ", ["title"]],
   "270f946b0b1a240b": "Visa detaljer om meddelandet",
   "6088a58ddd9117da": "Stäng varning",
@@ -23895,5 +23893,29 @@
   "1b308e4857934eaf": "Misslyckades",
   "e7e4a4d89b62114b": "Avbruten",
   "5a6dccf26aa79b2b": "Avbruten",
-  "785964287bb2bb17": ["Upprepad ", ["count"], " gånger"]
+  "785964287bb2bb17": ["Upprepad ", ["count"], " gånger"],
+  "1ca13c28e1b22eec": ["Varning ×", ["count"]],
+  "5e7ec250242695cc": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " varning"],
+        "other": [["count"], " varningar"]
+      }
+    ]
+  ],
+  "e91fd20bac8e7f58": ["Visa varning: ", ["label"]],
+  "13a6fe4140021380": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Visa ", ["count"], " varning"],
+        "other": ["Visa ", ["count"], " varningar"]
+      }
+    ]
+  ],
+  "884a2ee471fb6ae6": "Varning",
+  "f9e27dc70d3744a4": "Varningar"
 }

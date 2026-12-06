@@ -14584,5 +14584,34 @@
       }
     ]
   ],
-  "74a8b74b9b313558": "Wybierz dostawcę transkrypcji w Ustawienia → Głos, aby dyktować na tym urządzeniu."
+  "74a8b74b9b313558": "Wybierz dostawcę transkrypcji w Ustawienia → Głos, aby dyktować na tym urządzeniu.",
+  "a5ac44b4401b2128": "Ostrzeżenie",
+  "388098f78c6ed7ea": "Ostrzeżenia",
+  "1ca13c28e1b22eec": ["Ostrzeżenie ×", ["count"]],
+  "7f9082282b6178fe": "Ostrzeżenie",
+  "5e7ec250242695cc": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " ostrzeżenie"],
+        "few": [["count"], " ostrzeżenia"],
+        "many": [["count"], " ostrzeżeń"],
+        "other": [["count"], " ostrzeżenia"]
+      }
+    ]
+  ],
+  "e91fd20bac8e7f58": ["Pokaż ostrzeżenie: ", ["label"]],
+  "13a6fe4140021380": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Pokaż ", ["count"], " ostrzeżenie"],
+        "few": ["Pokaż ", ["count"], " ostrzeżenia"],
+        "many": ["Pokaż ", ["count"], " ostrzeżeń"],
+        "other": ["Pokaż ", ["count"], " ostrzeżenia"]
+      }
+    ]
+  ]
 }

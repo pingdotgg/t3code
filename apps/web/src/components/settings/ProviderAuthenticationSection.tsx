@@ -786,7 +786,7 @@ export function ProviderAuthenticationSection({
                   : gt`Sign in on ${{ environment: environmentLabel }}.`
               }
             />
-            <WizardPanel className="min-h-0 overflow-y-auto">{flowBody}</WizardPanel>
+            <WizardPanel>{flowBody}</WizardPanel>
             <WizardFooter
               leading={
                 active && auth?.flowId ? (

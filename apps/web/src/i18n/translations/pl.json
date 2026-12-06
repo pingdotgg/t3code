@@ -10592,8 +10592,6 @@
   "5f1018e6ac1d0b37": "Pliki…",
   "5170ee5a3814cc69": "Folder…",
   "7f8baa751c911108": "Szczegóły informacji",
-  "40a8b4e2270637a2": ["Pokaż pełny tytuł: ", ["title"]],
-  "2deeb2e7526036bb": "Pokaż szczegóły tytułu",
   "366e6c777b0ab795": ["Pokaż szczegóły: ", ["title"]],
   "270f946b0b1a240b": "Pokaż szczegóły informacji",
   "6088a58ddd9117da": "Zamknij ostrzeżenie",
@@ -25723,5 +25721,33 @@
   "1b308e4857934eaf": "Niepowodzenie",
   "e7e4a4d89b62114b": "Przerwano",
   "5a6dccf26aa79b2b": "Anulowano",
-  "785964287bb2bb17": ["Powtórzono ", ["count"], " razy"]
+  "785964287bb2bb17": ["Powtórzono ", ["count"], " razy"],
+  "1ca13c28e1b22eec": ["Ostrzeżenie ×", ["count"]],
+  "5e7ec250242695cc": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " ostrzeżenie"],
+        "few": [["count"], " ostrzeżenia"],
+        "many": [["count"], " ostrzeżeń"],
+        "other": [["count"], " ostrzeżenia"]
+      }
+    ]
+  ],
+  "e91fd20bac8e7f58": ["Pokaż ostrzeżenie: ", ["label"]],
+  "13a6fe4140021380": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Pokaż ", ["count"], " ostrzeżenie"],
+        "few": ["Pokaż ", ["count"], " ostrzeżenia"],
+        "many": ["Pokaż ", ["count"], " ostrzeżeń"],
+        "other": ["Pokaż ", ["count"], " ostrzeżenia"]
+      }
+    ]
+  ],
+  "884a2ee471fb6ae6": "Ostrzeżenie",
+  "f9e27dc70d3744a4": "Ostrzeżenia"
 }

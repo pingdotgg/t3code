@@ -13356,5 +13356,30 @@
       }
     ]
   ],
-  "74a8b74b9b313558": "Choose a transcription provider in Settings → Voice to dictate on this device."
+  "74a8b74b9b313558": "Choose a transcription provider in Settings → Voice to dictate on this device.",
+  "a5ac44b4401b2128": "Warning",
+  "388098f78c6ed7ea": "Warnings",
+  "1ca13c28e1b22eec": ["Warning ×", ["count"]],
+  "7f9082282b6178fe": "Warning",
+  "5e7ec250242695cc": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " warning"],
+        "other": [["count"], " warnings"]
+      }
+    ]
+  ],
+  "e91fd20bac8e7f58": ["Show warning: ", ["label"]],
+  "13a6fe4140021380": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Show ", ["count"], " warning"],
+        "other": ["Show ", ["count"], " warnings"]
+      }
+    ]
+  ]
 }

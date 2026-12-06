@@ -108,6 +108,76 @@ it("folds non-actionable system notices, deduplicates repeats, and keeps MCP sig
   expect(expandedNotices[0]?.repeatCount).toBe(2);
 });
 
+it("moves non-fatal warnings onto the live Working run-fold header while keeping actionable MCP sign-in and fatal errors inline", () => {
+  const branchWarning = {
+    ...base("branch-warn", "2026-08-29T00:00:01.000Z", 1),
+    type: "system_notice" as const,
+    title: "Branch not renamed",
+    message: "Could not rename the worktree branch, so it stays t3/tmp.",
+  };
+  const signIn = {
+    ...base("signin-live", "2026-08-29T00:00:02.000Z", 2),
+    type: "system_notice" as const,
+    providerThreadId: ProviderThreadId.make("provider-thread-1"),
+    message: 'MCP server "plugin:figma:figma" requires authentication.',
+    mcpSignIn: { server: "plugin:figma:figma" },
+  };
+  const fatalError = {
+    ...base("fatal-live", "2026-08-29T00:00:03.000Z", 3),
+    runId,
+    type: "error" as const,
+    status: "failed" as const,
+    failure: {
+      class: "provider_error" as const,
+      message: "The provider process exited unexpectedly.",
+      code: null,
+      retryable: false,
+    },
+  };
+  const feed = buildThreadFeed([
+    projected(userMessage(), 0),
+    projected(branchWarning, 1),
+    projected(signIn, 2),
+    projected(fatalError, 3),
+  ]);
+
+  const live = deriveThreadFeedPresentation(
+    feed,
+    {
+      runId,
+      status: "running",
+      startedAt: "2026-08-29T00:00:00.000Z",
+      completedAt: null,
+    },
+    new Set(),
+    new Set(),
+    "2026-08-29T00:00:00.000Z",
+  );
+
+  const liveFold = live.find((entry) => entry.type === "run-fold");
+  expect(liveFold?.type === "run-fold" ? liveFold.warnings : []).toEqual([
+    {
+      id: "local:thread-1:branch-warn",
+      title: "Branch not renamed",
+      message: "Could not rename the worktree branch, so it stays t3/tmp.",
+    },
+  ]);
+  const inlineNotices = live.flatMap((entry) =>
+    entry.type === "activity-group"
+      ? entry.activities.filter((activity) => activity.projectedItem.item.type === "system_notice")
+      : [],
+  );
+  expect(inlineNotices).toHaveLength(1);
+  expect(inlineNotices[0]?.id).toBe("local:thread-1:signin-live");
+  const inlineErrors = live.flatMap((entry) =>
+    entry.type === "activity-group"
+      ? entry.activities.filter((activity) => activity.projectedItem.item.type === "error")
+      : [],
+  );
+  expect(inlineErrors).toHaveLength(1);
+  expect(inlineErrors[0]?.id).toBe("local:thread-1:fatal-live");
+});
+
 it("shows a captured MCP app for a failed deferred write", () => {
   const mcpApp = {
     attachmentId: "deferred-app-html",

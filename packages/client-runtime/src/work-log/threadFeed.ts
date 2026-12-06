@@ -233,6 +233,13 @@ export function feedEntryHistoryEndOrdinal(entry: ThreadFeedEntry): number | und
   return entry.historyEndOrdinal;
 }
 
+export interface ThreadFeedWorkingWarning {
+  readonly id: string;
+  readonly title: string | null;
+  readonly message: string;
+  readonly repeatCount?: number;
+}
+
 type ThreadFeedEntryContent =
   | Extract<RawThreadFeedEntry, { type: "message" | "html-render" | "sent-message" | "mcp-app" }>
   | {
@@ -275,6 +282,8 @@ type ThreadFeedEntryContent =
       readonly deferredWorkItemIds?: ReadonlyArray<string>;
       /** Set while the run works: the row shows a live timer and does not toggle. */
       readonly workingSince?: string;
+      /** Non-fatal warnings surfaced on the live Working fold header. */
+      readonly warnings?: ReadonlyArray<ThreadFeedWorkingWarning>;
       readonly id: string;
       readonly createdAt: string;
       readonly runId: RunId;
@@ -2100,14 +2109,37 @@ export function deriveThreadFeedPresentation(
       : undefined;
   const liveRunId =
     activeRunId ?? (runlessPrompt ? RunId.make(`runless:${runlessPrompt.id}`) : null);
-  const liveFold =
+  const hasLiveFold =
     !zen &&
     isWorking &&
     activeWorkStartedAt !== null &&
     liveRunId !== null &&
-    !compactionCommandRunIds.has(liveRunId)
-      ? liveRunFoldRow(liveRunId, activeWorkStartedAt, resolve)
-      : null;
+    !compactionCommandRunIds.has(liveRunId);
+  const liveWarnings: ThreadFeedWorkingWarning[] = [];
+  const liveWarningEntryIds = new Set<string>();
+  if (hasLiveFold) {
+    let seenLivePrompt =
+      activeRunId !== null &&
+      !sourceFeed.some(
+        (entry) => isUserMessageEntry(entry) && feedEntryRunId(entry) === activeRunId,
+      );
+    for (const entry of sourceFeed) {
+      if (feedEntryRunId(entry) !== activeRunId) continue;
+      if (isUserMessageEntry(entry)) {
+        seenLivePrompt = activeRunId !== null || entry === runlessPrompt;
+        continue;
+      }
+      if (!seenLivePrompt) continue;
+      const entryWarnings = feedEntryWorkingWarnings(entry);
+      if (entryWarnings.length > 0) {
+        liveWarnings.push(...entryWarnings);
+        liveWarningEntryIds.add(entry.id);
+      }
+    }
+  }
+  const liveFold = hasLiveFold
+    ? liveRunFoldRow(liveRunId, activeWorkStartedAt, liveWarnings, resolve)
+    : null;
   let liveFoldPlaced = false;
   // Earlier turns can hold the run's own items (a subagent it continued), so wait for its prompt.
   let liveFoldReady =
@@ -2170,6 +2202,7 @@ export function deriveThreadFeedPresentation(
       result.push(row);
     }
     if (
+      liveWarningEntryIds.has(entry.id) ||
       (entry.type === "message" &&
         entry.message.runId !== null &&
         compactionItemRunIds.has(entry.message.runId) &&
@@ -2346,14 +2379,71 @@ function runningSubagentsAtRunTail(feed: ReadonlyArray<ThreadFeedEntry>, runId: 
   return running;
 }
 
+function isNonActionableSystemWarningItem(item: OrchestrationV2TurnItem): boolean {
+  return item.type === "system_notice" && item.mcpSignIn === undefined && item.level !== "info";
+}
+
+function feedEntryWorkingWarnings(
+  entry: PresentableFeedEntry,
+): ReadonlyArray<ThreadFeedWorkingWarning> {
+  if (entry.type !== "activity-group" || entry.activities.length === 0) return [];
+  if (
+    !entry.activities.every((activity) =>
+      isNonActionableSystemWarningItem(activity.projectedItem.item),
+    )
+  ) {
+    return [];
+  }
+  return entry.activities.map((activity) => {
+    const item = activity.projectedItem.item;
+    const message = formatSystemNoticeDisplayText(
+      item.type === "system_notice" ? item.message : activity.summary,
+      undefined,
+    );
+    const rawTitle = item.type === "system_notice" ? item.title?.trim() : null;
+    const title = rawTitle && rawTitle !== message.trim() ? rawTitle : null;
+    return {
+      id: activity.id,
+      title,
+      message,
+      ...(activity.repeatCount !== undefined && activity.repeatCount > 1
+        ? { repeatCount: activity.repeatCount }
+        : {}),
+    };
+  });
+}
+
+function sameWorkingWarnings(
+  left: ReadonlyArray<ThreadFeedWorkingWarning> | undefined,
+  right: ReadonlyArray<ThreadFeedWorkingWarning>,
+): boolean {
+  const previous = left ?? [];
+  return (
+    previous.length === right.length &&
+    previous.every(
+      (warning, index) =>
+        warning.id === right[index]!.id &&
+        warning.title === right[index]!.title &&
+        warning.message === right[index]!.message &&
+        warning.repeatCount === right[index]!.repeatCount,
+    )
+  );
+}
+
 let cachedLiveRunFoldRow: Extract<ThreadFeedEntry, { readonly type: "run-fold" }> | null = null;
 
-function liveRunFoldRow(runId: RunId, startedAt: string, resolve: M) {
+function liveRunFoldRow(
+  runId: RunId,
+  startedAt: string,
+  warnings: ReadonlyArray<ThreadFeedWorkingWarning>,
+  resolve: M,
+) {
   const label = resolve(msg("Working"));
   if (
     cachedLiveRunFoldRow?.runId !== runId ||
     cachedLiveRunFoldRow.workingSince !== startedAt ||
-    cachedLiveRunFoldRow.label !== label
+    cachedLiveRunFoldRow.label !== label ||
+    !sameWorkingWarnings(cachedLiveRunFoldRow.warnings, warnings)
   ) {
     cachedLiveRunFoldRow = {
       type: "run-fold",
@@ -2363,6 +2453,7 @@ function liveRunFoldRow(runId: RunId, startedAt: string, resolve: M) {
       label,
       expanded: false,
       workingSince: startedAt,
+      ...(warnings.length > 0 ? { warnings } : {}),
     };
   }
   return cachedLiveRunFoldRow;

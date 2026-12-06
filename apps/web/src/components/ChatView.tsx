@@ -4272,6 +4272,13 @@ export default function ChatView(props: ChatViewProps) {
                   : "pointer-events-none absolute inset-x-0 bottom-0 z-20 pt-1.5 sm:pt-2"
               }
             >
+              {isDraftHeroState ? null : (
+                <div
+                  aria-hidden
+                  data-chat-composer-backdrop="true"
+                  className="chat-composer-backdrop pointer-events-none absolute inset-x-0 top-0 bottom-0 z-0"
+                />
+              )}
               {isDraftHeroState ? (
                 // A short split pane has no room above the composer.
                 <div className="chat-composer-lane flex min-h-0 w-full flex-1 items-center overflow-hidden py-4 [@container_draft-hero_(max-height:440px)]:hidden">
@@ -4291,7 +4298,10 @@ export default function ChatView(props: ChatViewProps) {
                   </div>
                 </div>
               ) : null}
-              <div ref={draftHeroTransitionGroupRef} className="chat-composer-lane w-full">
+              <div
+                ref={draftHeroTransitionGroupRef}
+                className="chat-composer-lane relative z-10 w-full"
+              >
                 <div
                   data-chat-composer-stack="true"
                   data-sidebar-slide-track="center"

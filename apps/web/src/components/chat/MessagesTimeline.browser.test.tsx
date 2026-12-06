@@ -3229,4 +3229,81 @@ describe("MessagesTimeline work rows", () => {
     );
     expect(screen.container.querySelector(".wrap-anywhere")).toBeNull();
   });
+
+  it("surfaces non-fatal working warnings on the Working header popover without cluttering the live work log", async () => {
+    using _fold = withTurnWorkFold();
+    using _permission = vi
+      .spyOn(threadEnvironment.mcpSignInStart, "permissionAtom")
+      .mockReturnValue(Atom.make(true) as never);
+    const runId = RunId.make("run-working-warnings");
+    const at = DateTime.makeUnsafe("2026-06-01T00:00:00.000Z");
+    const branchWarning = v2Item("system_notice", {
+      id: "branch-rename-warn",
+      runId,
+      title: "Branch not renamed",
+      message: "Could not rename the worktree branch, so it stays t3/tmp.",
+      status: "completed",
+      startedAt: at,
+      completedAt: at,
+      updatedAt: at,
+    });
+    const signInItem = v2Item("system_notice", {
+      id: "mcp-signin-keep",
+      runId,
+      providerThreadId: ProviderThreadId.make("provider-thread-1"),
+      message: 'MCP server "plugin:figma:figma" requires authentication.',
+      mcpSignIn: { server: "plugin:figma:figma" },
+      status: "completed",
+      startedAt: at,
+      completedAt: at,
+      updatedAt: at,
+    });
+    const entries = deriveTimelineEntriesFromVisibleTurnItems({
+      visibleTurnItems: [
+        v2Item("user_message", {
+          id: "u1",
+          messageId: MessageId.make("u1"),
+          runId,
+          text: "Ship the polish fixes",
+          attachments: [],
+          status: "completed",
+          startedAt: at,
+          completedAt: at,
+          updatedAt: at,
+        }),
+        branchWarning,
+        signInItem,
+      ],
+      optimisticMessages: [],
+    });
+
+    await using screen = await renderTimeline(entries, {
+      isWorking: true,
+      activeTurnStartedAt: "2026-06-01T00:00:00.000Z",
+      latestRun: {
+        runId,
+        status: "running",
+        startedAt: "2026-06-01T00:00:00.000Z",
+        completedAt: null,
+      },
+    });
+    await vi.waitFor(() =>
+      expect(screen.container.querySelector('[data-working-bar-warnings="1"]')).not.toBeNull(),
+    );
+    expect(screen.text()).not.toContain(
+      "Could not rename the worktree branch, so it stays t3/tmp.",
+    );
+    expect(screen.text()).toContain('MCP server "figma" requires authentication.');
+
+    const trigger = screen.container.querySelector<HTMLButtonElement>(
+      '[data-working-bar-warnings="1"]',
+    )!;
+    expect(trigger.textContent).toContain("Branch not renamed");
+    await click(trigger);
+    await vi.waitFor(() =>
+      expect(document.body.textContent).toContain(
+        "Could not rename the worktree branch, so it stays t3/tmp.",
+      ),
+    );
+  });
 });

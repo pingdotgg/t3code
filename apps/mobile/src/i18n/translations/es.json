@@ -13571,5 +13571,30 @@
       }
     ]
   ],
-  "74a8b74b9b313558": "Elige un proveedor de transcripción en Ajustes → Voz para dictar en este dispositivo."
+  "74a8b74b9b313558": "Elige un proveedor de transcripción en Ajustes → Voz para dictar en este dispositivo.",
+  "a5ac44b4401b2128": "Advertencia",
+  "388098f78c6ed7ea": "Advertencias",
+  "1ca13c28e1b22eec": ["Advertencia ×", ["count"]],
+  "7f9082282b6178fe": "Advertencia",
+  "5e7ec250242695cc": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " advertencia"],
+        "other": [["count"], " advertencias"]
+      }
+    ]
+  ],
+  "e91fd20bac8e7f58": ["Mostrar advertencia: ", ["label"]],
+  "13a6fe4140021380": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Mostrar ", ["count"], " advertencia"],
+        "other": ["Mostrar ", ["count"], " advertencias"]
+      }
+    ]
+  ]
 }

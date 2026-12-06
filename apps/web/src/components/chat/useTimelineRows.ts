@@ -139,7 +139,8 @@ export function useStableRows(
     windowed.some(
       (row) =>
         row.kind === "working" &&
-        row.window?.items.some((item) => item.id === input.activeFindEntryId),
+        (row.window?.items.some((item) => item.id === input.activeFindEntryId) ||
+          row.window?.warnings.some((warning) => warning.id === input.activeFindEntryId)),
     )
       ? rows
       : windowed;

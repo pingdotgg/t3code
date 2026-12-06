@@ -13429,5 +13429,30 @@
       }
     ]
   ],
-  "74a8b74b9b313558": "Välj en transkriberingsleverantör under Inställningar → Röst för att diktera på den här enheten."
+  "74a8b74b9b313558": "Välj en transkriberingsleverantör under Inställningar → Röst för att diktera på den här enheten.",
+  "a5ac44b4401b2128": "Varning",
+  "388098f78c6ed7ea": "Varningar",
+  "1ca13c28e1b22eec": ["Varning ×", ["count"]],
+  "7f9082282b6178fe": "Varning",
+  "5e7ec250242695cc": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " varning"],
+        "other": [["count"], " varningar"]
+      }
+    ]
+  ],
+  "e91fd20bac8e7f58": ["Visa varning: ", ["label"]],
+  "13a6fe4140021380": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Visa ", ["count"], " varning"],
+        "other": ["Visa ", ["count"], " varningar"]
+      }
+    ]
+  ]
 }

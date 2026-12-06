@@ -13559,5 +13559,30 @@
       }
     ]
   ],
-  "74a8b74b9b313558": "Escolha um provedor de transcrição em Configurações → Voz para ditar neste dispositivo."
+  "74a8b74b9b313558": "Escolha um provedor de transcrição em Configurações → Voz para ditar neste dispositivo.",
+  "a5ac44b4401b2128": "Aviso",
+  "388098f78c6ed7ea": "Avisos",
+  "1ca13c28e1b22eec": ["Aviso ×", ["count"]],
+  "7f9082282b6178fe": "Aviso",
+  "5e7ec250242695cc": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " aviso"],
+        "other": [["count"], " avisos"]
+      }
+    ]
+  ],
+  "e91fd20bac8e7f58": ["Mostrar aviso: ", ["label"]],
+  "13a6fe4140021380": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Mostrar ", ["count"], " aviso"],
+        "other": ["Mostrar ", ["count"], " avisos"]
+      }
+    ]
+  ]
 }

@@ -5092,15 +5092,99 @@ it.each([
   const { input, original } = wakeWithLiveItem(condition);
   expect(applyBackgroundActivityGroups(original, input)).toBe(original);
   if (condition === "system-notice") {
-    expect(original).toContainEqual(
-      expect.objectContaining({
-        kind: "work",
-        groupedEntries: expect.arrayContaining([
-          expect.objectContaining({ itemType: "system_notice" }),
-        ]),
-      }),
-    );
+    const working = original.find((row) => row.kind === "working");
+    expect(working?.kind === "working" ? working.window?.warnings : []).toEqual([
+      expect.objectContaining({ message: "Usage limit reached. Resets at 3pm." }),
+    ]);
+    expect(
+      original.some(
+        (row) => row.kind === "work" && row.groupedEntries[0]?.itemType === "system_notice",
+      ),
+    ).toBe(false);
   }
+});
+
+it("moves non-fatal warnings onto the live Working header while keeping actionable MCP sign-in and fatal errors visible", () => {
+  const fixture = makeStreamingTimelineFixture();
+  const branchWarning: OrchestrationV2ProjectedTurnItem = {
+    ...fixture.visibleTurnItems[0]!,
+    sourceItemId: TurnItemId.make("branch-rename-warning"),
+    item: {
+      id: TurnItemId.make("branch-rename-warning"),
+      threadId: fixture.threadId,
+      runId: fixture.runId,
+      nodeId: null,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal: 2,
+      startedAt: DateTime.makeUnsafe(fixture.time(2)),
+      completedAt: DateTime.makeUnsafe(fixture.time(2)),
+      updatedAt: DateTime.makeUnsafe(fixture.time(2)),
+      type: "system_notice",
+      title: "Branch not renamed",
+      message: "Could not rename the worktree branch, so it stays t3/tmp.",
+      status: "completed",
+    },
+  };
+  const signInNotice: OrchestrationV2ProjectedTurnItem = {
+    ...fixture.visibleTurnItems[0]!,
+    sourceItemId: TurnItemId.make("mcp-signin-live"),
+    item: {
+      id: TurnItemId.make("mcp-signin-live"),
+      threadId: fixture.threadId,
+      runId: fixture.runId,
+      nodeId: null,
+      providerThreadId: ProviderThreadId.make("provider-thread-1"),
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal: 3,
+      startedAt: DateTime.makeUnsafe(fixture.time(3)),
+      completedAt: DateTime.makeUnsafe(fixture.time(3)),
+      updatedAt: DateTime.makeUnsafe(fixture.time(3)),
+      type: "system_notice",
+      title: "MCP server linear needs a sign-in",
+      message: "The linear MCP server needs a sign-in.",
+      mcpSignIn: { server: "linear" },
+      status: "completed",
+    },
+  };
+  const entries = deriveTimelineEntriesFromVisibleTurnItems({
+    visibleTurnItems: [fixture.visibleTurnItems[0]!, branchWarning, signInNotice],
+    optimisticMessages: [],
+  });
+  const input = {
+    timelineEntries: entries,
+    isWorking: true,
+    activeTurnStartedAt: fixture.time(1),
+    latestRun: {
+      runId: fixture.runId,
+      status: "running" as const,
+      startedAt: fixture.time(1),
+      completedAt: null,
+    },
+    turnWorkFold: true,
+    turnDiffSummaries: [],
+    supportsConversationRollback: false,
+  };
+  const rows = applyWorkingWindow(deriveMessagesTimelineRows(input), input);
+  const working = rows.find((row) => row.kind === "working");
+  expect(working?.kind === "working" ? working.window?.warnings : []).toEqual([
+    {
+      id: expect.stringContaining("branch-rename-warning"),
+      title: "Branch not renamed",
+      message: "Could not rename the worktree branch, so it stays t3/tmp.",
+    },
+  ]);
+  const workSystemNotices = rows.filter(
+    (row) => row.kind === "work" && row.groupedEntries[0]?.itemType === "system_notice",
+  );
+  expect(workSystemNotices).toHaveLength(1);
+  expect(
+    workSystemNotices[0]?.kind === "work" ? workSystemNotices[0].groupedEntries[0]?.id : null,
+  ).toContain("mcp-signin-live");
 });
 
 describe("scheduled runs in the wake-ups fold", () => {

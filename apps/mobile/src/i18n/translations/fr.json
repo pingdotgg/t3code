@@ -13616,5 +13616,30 @@
       }
     ]
   ],
-  "74a8b74b9b313558": "Choisissez un fournisseur de transcription dans Paramètres → Voix pour dicter sur cet appareil."
+  "74a8b74b9b313558": "Choisissez un fournisseur de transcription dans Paramètres → Voix pour dicter sur cet appareil.",
+  "a5ac44b4401b2128": "Avertissement",
+  "388098f78c6ed7ea": "Avertissements",
+  "1ca13c28e1b22eec": ["Avertissement ×", ["count"]],
+  "7f9082282b6178fe": "Avertissement",
+  "5e7ec250242695cc": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " avertissement"],
+        "other": [["count"], " avertissements"]
+      }
+    ]
+  ],
+  "e91fd20bac8e7f58": ["Afficher l’avertissement : ", ["label"]],
+  "13a6fe4140021380": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Afficher ", ["count"], " avertissement"],
+        "other": ["Afficher ", ["count"], " avertissements"]
+      }
+    ]
+  ]
 }

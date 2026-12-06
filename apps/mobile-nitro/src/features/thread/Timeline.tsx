@@ -1,4 +1,4 @@
-import { useAtomValue } from "@effect/atom-react";
+import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
   isAtomCommandInterrupted,
@@ -23,6 +23,7 @@ import {
   isContextHandoffActivityGroup,
   type ThreadFeedActivity,
   type ThreadFeedEntry,
+  type ThreadFeedWorkingWarning,
   workEntryRowLabel,
 } from "@t3tools/client-runtime/work-log/thread-feed";
 import {
@@ -50,13 +51,14 @@ import { formatModelSlugName } from "@t3tools/shared/model";
 import { deriveSubagentElapsedMs } from "@t3tools/shared/orchestrationTiming";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { proposedPlanTitle, stripDisplayedPlanMarkdown } from "@t3tools/shared/proposedPlanText";
+import { T3UIKit } from "app-t3uikit";
 import * as DateTime from "effect/DateTime";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import { createContext, memo, useContext, useRef, useState } from "react";
 import { useSecondClock } from "../../lib/useSecondClock.ts";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
-import { Image, Text, View } from "nitro-ui-renderer";
+import { Image, renderRoot, Text, View, ViewController } from "nitro-ui-renderer";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { t3Platform } from "../../platform/native.ts";
@@ -72,6 +74,7 @@ import { Button } from "../../ui/Button.tsx";
 import { fileIconName, Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { imageLoaderFor } from "../../ui/RemoteImage.tsx";
+import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { type Theme, useTheme } from "../../ui/theme.ts";
 import { alert, prompt } from "../../ui/uikit.ts";
 import { openAttachment } from "../files/openAttachment.ts";
@@ -687,6 +690,145 @@ function Chevron(props: {
   );
 }
 
+const workingWarningsAtom = Atom.make<{
+  readonly session: number;
+  readonly warnings: ReadonlyArray<ThreadFeedWorkingWarning>;
+} | null>(null).pipe(Atom.keepAlive);
+let workingWarningsSheet: ViewController | undefined;
+let workingWarningsNative: T3UIKit | undefined;
+let workingWarningsSessions = 0;
+
+function openWorkingWarningsSheet(warnings: ReadonlyArray<ThreadFeedWorkingWarning>) {
+  const session = ++workingWarningsSessions;
+  appAtomRegistry.set(workingWarningsAtom, { session, warnings });
+  if (workingWarningsSheet === undefined) {
+    workingWarningsSheet = new ViewController();
+    renderRoot(
+      <RegistryContext.Provider value={appAtomRegistry}>
+        <WorkingWarningsSheetHost />
+      </RegistryContext.Provider>,
+      workingWarningsSheet,
+    );
+  }
+  const title =
+    warnings.length === 1
+      ? mNow(msg({ context: "heading of working warnings sheet" })`Warning`)
+      : mNow(msg({ context: "heading of working warnings sheet" })`Warnings`);
+  (workingWarningsNative ??= new T3UIKit()).presentSheet(
+    workingWarningsSheet,
+    title,
+    "",
+    () => {},
+    () => {
+      if (appAtomRegistry.get(workingWarningsAtom)?.session === session) {
+        appAtomRegistry.set(workingWarningsAtom, null);
+      }
+    },
+  );
+}
+
+function WorkingWarningsSheetHost() {
+  const state = useAtomValue(workingWarningsAtom);
+  const theme = useTheme();
+  if (state === null) return null;
+  return (
+    <ScrollPage
+      gap={0}
+      paddingTop={12}
+      paddingBottom={24}
+      paddingHorizontal={20}
+      background={theme.sheet}
+    >
+      {state.warnings.map((warning, index) => (
+        <View key={warning.id}>
+          {index > 0 ? (
+            <View layout={{ height: 1 }} style={{ background: theme.borderSubtle }} />
+          ) : null}
+          <View
+            layout={{
+              flexDirection: "row",
+              alignItems: "flex-start",
+              gap: 10,
+              paddingTop: 10,
+              paddingBottom: 10,
+            }}
+          >
+            <View layout={{ paddingTop: 2 }}>
+              <Icon name="exclamationmark.circle" size={14} color={theme.warningForeground} />
+            </View>
+            <View layout={{ flex: 1, gap: 2 }}>
+              {warning.title ? (
+                <Text fontSize={14} fontWeight="medium" color={theme.warningForeground}>
+                  {warning.title}
+                </Text>
+              ) : null}
+              <Text fontSize={14} lineHeight={20} color={theme.foreground}>
+                {warning.message}
+              </Text>
+            </View>
+            {warning.repeatCount !== undefined && warning.repeatCount > 1 ? (
+              <Text fontSize={11} color={theme.muted}>
+                {`×${warning.repeatCount}`}
+              </Text>
+            ) : null}
+          </View>
+        </View>
+      ))}
+    </ScrollPage>
+  );
+}
+
+function WorkingFoldWarningsChip(props: {
+  readonly warnings: ReadonlyArray<ThreadFeedWorkingWarning>;
+}) {
+  const theme = useTheme();
+  const m = useMessages();
+  const first = props.warnings[0];
+  if (!first) return null;
+  const label =
+    props.warnings.length === 1
+      ? (first.title ??
+        (first.repeatCount !== undefined && first.repeatCount > 1
+          ? m(msg`Warning ×${{ count: first.repeatCount }}`)
+          : m(msg("Warning"))))
+      : m(
+          msg`${plural(
+            { count: props.warnings.length },
+            {
+              one: part`${{ count: props.warnings.length }} warning`,
+              other: part`${{ count: props.warnings.length }} warnings`,
+            },
+          )}`,
+        );
+  return (
+    <Pressable
+      onPress={() => openWorkingWarningsSheet(props.warnings)}
+      layout={{
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 4,
+        marginLeft: 8,
+        paddingLeft: 8,
+        paddingRight: 8,
+        paddingTop: 4,
+        paddingBottom: 4,
+        borderWidth: 1,
+        flexShrink: 1,
+      }}
+      style={{
+        background: theme.warningBackground,
+        borderColor: theme.warningBorder,
+        cornerRadius: 999,
+      }}
+    >
+      <Icon name="exclamationmark.circle" size={12} color={theme.warningForeground} />
+      <Text fontSize={11} color={theme.warningForeground} numberOfLines={1} layout={FLEX_SHRINK}>
+        {label}
+      </Text>
+    </Pressable>
+  );
+}
+
 const RunFold = memo(function RunFold(props: {
   readonly entry: Extract<ThreadFeedEntry, { type: "run-fold" }>;
   readonly worktreeSetupFold?: WorktreeSetupCardProps | null;
@@ -724,6 +866,10 @@ const RunFold = memo(function RunFold(props: {
           </Text>
           {working ? null : <Chevron expanded={entry.expanded} collapsed="right" size={13} />}
         </Pressable>
+        <View layout={FLEX_ONE} />
+        {entry.warnings && entry.warnings.length > 0 ? (
+          <WorkingFoldWarningsChip warnings={entry.warnings} />
+        ) : null}
         {props.worktreeSetupFold ? <WorktreeSetupFoldChip {...props.worktreeSetupFold} /> : null}
       </View>
       <View layout={RUN_FOLD_DIVIDER} style={styles.divider} />

@@ -13609,5 +13609,30 @@
       }
     ]
   ],
-  "74a8b74b9b313558": "Wähle in Einstellungen → Spracheingabe einen Transkriptionsanbieter, um auf diesem Gerät zu diktieren."
+  "74a8b74b9b313558": "Wähle in Einstellungen → Spracheingabe einen Transkriptionsanbieter, um auf diesem Gerät zu diktieren.",
+  "a5ac44b4401b2128": "Warnung",
+  "388098f78c6ed7ea": "Warnungen",
+  "1ca13c28e1b22eec": ["Warnung ×", ["count"]],
+  "7f9082282b6178fe": "Warnung",
+  "5e7ec250242695cc": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Warnung"],
+        "other": [["count"], " Warnungen"]
+      }
+    ]
+  ],
+  "e91fd20bac8e7f58": ["Warnung anzeigen: ", ["label"]],
+  "13a6fe4140021380": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Warnung anzeigen"],
+        "other": [["count"], " Warnungen anzeigen"]
+      }
+    ]
+  ]
 }

@@ -9731,8 +9731,6 @@
   "5f1018e6ac1d0b37": "Dateien…",
   "5170ee5a3814cc69": "Ordner…",
   "7f8baa751c911108": "Hinweisdetails",
-  "40a8b4e2270637a2": ["Vollständigen Titel anzeigen: ", ["title"]],
-  "2deeb2e7526036bb": "Titeldetails anzeigen",
   "366e6c777b0ab795": ["Details anzeigen: ", ["title"]],
   "270f946b0b1a240b": "Hinweisdetails anzeigen",
   "6088a58ddd9117da": "Warnung schließen",
@@ -24111,5 +24109,29 @@
   "1b308e4857934eaf": "Fehlgeschlagen",
   "e7e4a4d89b62114b": "Unterbrochen",
   "5a6dccf26aa79b2b": "Abgebrochen",
-  "785964287bb2bb17": [["count"], " Mal wiederholt"]
+  "785964287bb2bb17": [["count"], " Mal wiederholt"],
+  "1ca13c28e1b22eec": ["Warnung ×", ["count"]],
+  "5e7ec250242695cc": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Warnung"],
+        "other": [["count"], " Warnungen"]
+      }
+    ]
+  ],
+  "e91fd20bac8e7f58": ["Warnung anzeigen: ", ["label"]],
+  "13a6fe4140021380": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Warnung anzeigen"],
+        "other": [["count"], " Warnungen anzeigen"]
+      }
+    ]
+  ],
+  "884a2ee471fb6ae6": "Warnung",
+  "f9e27dc70d3744a4": "Warnungen"
 }

@@ -165,7 +165,7 @@ export function ProviderWizardAntigravitySetupStep({
   if (!provider || provider.setup === undefined) {
     return (
       <>
-        <WizardPanel className="min-h-0 overflow-y-auto">
+        <WizardPanel>
           <div className="rounded-card surface-card p-4">
             <div role="status" className="flex items-center gap-3">
               <Spinner size="sm" tone="muted" />
@@ -353,7 +353,7 @@ function ProviderSetupActions({
     const ready = installed && signedIn;
     return (
       <>
-        <WizardPanel className="min-h-0 overflow-y-auto">
+        <WizardPanel>
           <div className="space-y-3">
             <p className="sr-only" role="status">
               {pendingLabel ? `${pendingLabel}.` : null}

@@ -280,6 +280,7 @@ import {
   ThreadThinkingRow,
   ThreadWorkLog,
   WORK_GROUP_TOGGLE_HEIGHT,
+  WorkingFoldWarningsChip,
 } from "./thread-work-log";
 import {
   appendGuestPendingMessages,
@@ -2140,6 +2141,9 @@ function renderFeedEntry(
             iconColor={iconSubtleColor}
           />
         )}
+        {entry.warnings && entry.warnings.length > 0 ? (
+          <WorkingFoldWarningsChip warnings={entry.warnings} />
+        ) : null}
         {props.worktreeSetup && entry.id === props.setupFoldRowId ? (
           <WorktreeSetupFoldChip
             {...props.worktreeSetup}
