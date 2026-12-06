@@ -499,6 +499,7 @@ export const ThreadListV2PendingRow = memo(function ThreadListV2PendingRow(props
   readonly environmentLabel: string | null;
   readonly environmentMachine?: EnvironmentMachineKind;
   readonly pane?: "screen" | "sidebar";
+  readonly phoneDrawer?: boolean;
   readonly showPendingDivider: boolean;
   readonly showTrailingDivider?: boolean;
   readonly onSelectPendingTask: (pendingTask: PendingNewTask) => void;
@@ -596,7 +597,8 @@ export const ThreadListV2PendingRow = memo(function ThreadListV2PendingRow(props
         ) : null}
         <Text
           className={cn(
-            "flex-1 text-base font-t3-medium",
+            "flex-1 font-t3-medium",
+            props.phoneDrawer ? "text-lg" : "text-base",
             selected
               ? selectedThreadRowColors.foregroundClassName
               : rowAppearance.foregroundClassName,
@@ -748,11 +750,17 @@ export const ThreadListV2PendingRow = memo(function ThreadListV2PendingRow(props
           >
             <RowPressable
               accessibilityHint={
-                isDraft
-                  ? gt("Opens the draft in the new task composer. Swipe left to discard.")
-                  : gt(
-                      "Sends when the environment reconnects. Opens the task for editing. Swipe left to delete.",
-                    )
+                props.phoneDrawer
+                  ? isDraft
+                    ? gt("Opens the draft in the new task composer. Touch and hold for more.")
+                    : gt(
+                        "Sends when the environment reconnects. Opens the task for editing. Touch and hold for more.",
+                      )
+                  : isDraft
+                    ? gt("Opens the draft in the new task composer. Swipe left to discard.")
+                    : gt(
+                        "Sends when the environment reconnects. Opens the task for editing. Swipe left to delete.",
+                      )
               }
               accessibilityLabel={pendingTask.title}
               accessibilityRole="button"
@@ -1421,13 +1429,16 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
         : null,
     [gt, handleMenuAction, snoozePresetActions, swipeActions.secondary, thread.title],
   );
+  const phoneDrawer = props.phoneDrawer === true;
   const canSwipe =
     canOperateThread || (triageOnly && TRIAGE_MENU_ACTION_IDS.has(swipeActions.primary));
   const swipeAccessibilityHint = !canSwipe
     ? gt("Opens the thread")
-    : secondaryAction === null
-      ? primaryAction.swipeHint
-      : primaryAction.swipeSnoozeHint;
+    : phoneDrawer
+      ? gt("Opens the thread. Touch and hold for more.")
+      : secondaryAction === null
+        ? primaryAction.swipeHint
+        : primaryAction.swipeSnoozeHint;
 
   const titleTextInset = props.project ? projectIconSize + 8 : 0;
   const cardContent = (
@@ -1447,7 +1458,8 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
         ) : null}
         <Text
           className={cn(
-            "flex-1 text-base",
+            "flex-1",
+            phoneDrawer ? "text-lg" : "text-base",
             !recede && "font-t3-medium",
             selected
               ? selectedThreadRowColors.foregroundClassName
@@ -1697,7 +1709,6 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     cardContent
   );
 
-  const phoneDrawer = props.phoneDrawer === true;
   const compactContent = props.compact ? (
     <View
       className={cn(
@@ -1845,7 +1856,8 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
         <View
           className={cn(
             THREAD_LIST_V2_ROW_CONTENT_CLASS_NAME,
-            "min-h-[44px] flex-row items-center gap-2 py-2",
+            phoneDrawer ? "min-h-[52px]" : "min-h-[44px]",
+            "flex-row items-center gap-2 py-2",
             sidebarPane && "px-3",
           )}
         >
@@ -1864,7 +1876,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
           <View className="min-w-0 flex-1">
             <Text
               className={cn(
-                "text-base",
+                phoneDrawer ? "text-lg" : "text-base",
                 selected
                   ? selectedThreadRowColors.foregroundClassName
                   : rowAppearance.mutedForegroundClassName,

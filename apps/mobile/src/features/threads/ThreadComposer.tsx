@@ -809,6 +809,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     );
     return {
       id: preset.id,
+      isDefault: preset.isDefault === true,
       selectionKey: presetSelectionKey(preset.selection),
       matchesCurrent:
         presetSelectionKey(preset.selection, option ?? currentPresetOption) === modelSelectionKey,
@@ -830,7 +831,9 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
         canApplyPreset && option !== null && modelSupportsPresetRuntime(option, runtimeMode),
     };
   });
-  const currentPresetId = stops.find((stop) => stop.matchesCurrent)?.id;
+  const currentPresetId =
+    stops.find((stop) => stop.matchesCurrent && stop.isDefault)?.id ??
+    stops.find((stop) => stop.matchesCurrent)?.id;
   const applyModelPreset = (choice: ModelPresetChoice) => {
     const preset = presets.find(
       (candidate) =>

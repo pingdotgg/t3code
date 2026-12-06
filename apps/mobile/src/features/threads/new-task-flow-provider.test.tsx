@@ -545,3 +545,65 @@ it("prefers project override over mobile default, and mobile default or sticky o
   await screen.render(true);
   expect(screen.current.selectedModel).toEqual(projectOverride);
 });
+
+it("skips a mobile default preset whose provider does not support the project runtime mode", async () => {
+  using screen = setup();
+  const claude = ProviderInstanceId.make("claudeAgent");
+  const restricted = ProviderInstanceId.make("restricted");
+  const mobileDefault: ModelSelection = { instanceId: restricted, model: "restricted-model" };
+  const sticky: ModelSelection = { instanceId: claude, model: "sonnet" };
+  mocks.serverConfig.mockReturnValue({
+    providers: [
+      {
+        instanceId: claude,
+        driver: ProviderDriverKind.make("claudeAgent"),
+        displayName: "Claude",
+        enabled: true,
+        installed: true,
+        auth: { status: "authenticated" },
+        models: [{ slug: "sonnet", name: "Sonnet", isCustom: false, capabilities: null }],
+      },
+      {
+        instanceId: restricted,
+        driver: ProviderDriverKind.make("codex"),
+        displayName: "Restricted",
+        enabled: true,
+        installed: true,
+        auth: { status: "authenticated" },
+        supportedRuntimeModes: ["approval-required"],
+        models: [
+          { slug: "restricted-model", name: "Restricted", isCustom: false, capabilities: null },
+        ],
+      },
+    ],
+    settings: {
+      ...DEFAULT_SERVER_SETTINGS,
+      defaultRuntimeMode: "auto",
+      providerInstances: {
+        [claude]: { driver: ProviderDriverKind.make("claudeAgent"), enabled: true },
+        [restricted]: { driver: ProviderDriverKind.make("codex"), enabled: true },
+      },
+    },
+  });
+  mocks.stickyModel.mockReturnValue(sticky);
+  const preferencesAtom = mobilePreferencesAtom as unknown as Atom.Writable<
+    AsyncResult.AsyncResult<{ readonly modelPresets?: readonly unknown[] }>,
+    AsyncResult.AsyncResult<{ readonly modelPresets?: readonly unknown[] }>
+  >;
+  mocks.registry().set(
+    preferencesAtom,
+    AsyncResult.success({
+      modelPresets: [
+        {
+          id: "preset-restricted",
+          environmentId: EnvironmentId.make("one"),
+          selection: mobileDefault,
+          isDefault: true,
+        },
+      ],
+    }),
+  );
+
+  await screen.render(true);
+  expect(screen.current.selectedModel).toEqual(sticky);
+});

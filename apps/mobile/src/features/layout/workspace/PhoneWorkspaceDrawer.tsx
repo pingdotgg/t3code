@@ -162,8 +162,12 @@ export function PhoneWorkspaceDrawer(props: {
         Math.max(0, Math.min(1, dragStartProgress.get() + event.translationX / drawerWidth)),
       );
     })
-    .onEnd((event) => {
+    .onEnd((event, success) => {
       openDragging.set(false);
+      if (!success) {
+        settleDrawer(false);
+        return;
+      }
       const next = Math.max(
         0,
         Math.min(1, dragStartProgress.get() + event.translationX / drawerWidth),
@@ -198,8 +202,12 @@ export function PhoneWorkspaceDrawer(props: {
         Math.max(0, Math.min(1, dragStartProgress.get() + event.translationX / drawerWidth)),
       );
     })
-    .onEnd((event) => {
+    .onEnd((event, success) => {
       closeDragging.set(false);
+      if (!success) {
+        settleDrawer(true);
+        return;
+      }
       const next = Math.max(
         0,
         Math.min(1, dragStartProgress.get() + event.translationX / drawerWidth),

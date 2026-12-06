@@ -96,6 +96,7 @@ import {
   resolveNewTaskLocalWorkspaceSelection,
 } from "./new-task-context-presentation";
 import { isSameRepository, resolveEnvironmentProjectMatch } from "./new-task-project-selection";
+import { modelSupportsPresetRuntime } from "./model-preset-switcher";
 import { useNewTaskProjectDefaults } from "./use-new-task-project-defaults";
 import { resolveNewThreadRuntimeMode } from "./thread-settings-options";
 import { resolveProjectThreadCreationBranch } from "./projectThreadCreationValidation";
@@ -500,8 +501,13 @@ export function NewTaskFlowProvider(
           (preset) => preset.environmentId === activeEnvironmentId && preset.isDefault,
         ) ?? null)
       : null;
+  const resolvedMobileDefaultOption = mobileDefaultPreset
+    ? resolveModelPreset(mobileDefaultPreset, modelOptions)
+    : null;
   const mobileDefaultModelSelection =
-    mobileDefaultPreset && resolveModelPreset(mobileDefaultPreset, modelOptions) !== null
+    mobileDefaultPreset &&
+    resolvedMobileDefaultOption !== null &&
+    modelSupportsPresetRuntime(resolvedMobileDefaultOption, runtimeMode)
       ? mobileDefaultPreset.selection
       : null;
 
