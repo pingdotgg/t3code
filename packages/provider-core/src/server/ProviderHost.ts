@@ -1,6 +1,8 @@
 import type {
   BackgroundScope,
   ChatAttachment,
+  McpServerName,
+  McpServerTransport,
   ServerSettings,
   ServerSettingsError,
 } from "@t3tools/contracts";
@@ -28,6 +30,34 @@ export interface ProviderCredentials {
   readonly get: Effect.Effect<Option.Option<Uint8Array>, ProviderCredentialError>;
   readonly set: (credentials: Uint8Array) => Effect.Effect<void, ProviderCredentialError>;
   readonly remove: Effect.Effect<void, ProviderCredentialError>;
+}
+
+/**
+ * What a provider's MCP server came to: written, already as offered, or left as the user changed
+ * or removed it.
+ */
+export type ProviderMcpServerResult =
+  | "added"
+  | "updated"
+  | "removed"
+  | "unchanged"
+  | "userChanged"
+  | "userRemoved";
+
+/**
+ * An environment MCP server a provider offers to every agent session. The host changes only the
+ * entry the provider wrote last: once the user edits or removes it, it stays as the user left it.
+ */
+export interface ProviderMcpServer {
+  /** Adds the server with `transport`, or updates the provider's entry, keeping its on/off switch. */
+  readonly keep: (
+    transport: McpServerTransport,
+  ) => Effect.Effect<ProviderMcpServerResult, ServerSettingsError>;
+  /**
+   * Removes the provider's entry, for when the provider stops offering it. A user's removal is
+   * forgotten too, so a later `keep` adds the server again.
+   */
+  readonly release: Effect.Effect<ProviderMcpServerResult, ServerSettingsError>;
 }
 
 export class ProviderHost extends Context.Service<
@@ -61,5 +91,7 @@ export class ProviderHost extends Context.Service<
     ) => Effect.Effect<ProviderCredentials>;
     /** A driver declares its minimum version in the policy and asks here, not in a constant. */
     readonly compatibility: ProviderCompatibilityLookup;
+    /** The environment MCP server named `name` that this provider offers to other agents. */
+    readonly mcpServer?: (name: McpServerName) => ProviderMcpServer;
   }
 >()("@t3tools/provider-core/server/ProviderHost") {}
