@@ -667,7 +667,7 @@ const NO_DIRECTORY_NAMES: ReadonlySet<string> = new Set();
 
 // A listing only speaks for names Windows matches by ASCII case folding. It omits 8.3 aliases
 // (`~`), Windows trims a trailing dot or space, and other characters fold differently than in JS.
-const LISTED_NAME_PATTERN = /^[\w.+ -]*[\w+-]$/;
+const LISTED_NAME_PATTERN = /^[\w.+ ()-]*[\w+()-]$/;
 
 function isAbsentFromListing(names: ReadonlySet<string> | undefined, candidate: string): boolean {
   return (

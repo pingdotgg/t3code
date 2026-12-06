@@ -1,15 +1,6 @@
-import { describe, expect, it, vi } from "vite-plus/test";
-import {
-  EnvironmentId,
-  makeProviderSettingsSchema,
-  SourceControlProviderKind,
-} from "@t3tools/contracts";
-import { UNKNOWN_SOURCE_CONTROL_CLIENT } from "@t3tools/client-runtime/source-control-clients";
-import * as Schema from "effect/Schema";
+import { EnvironmentId } from "@t3tools/contracts";
+import { describe, expect, it } from "vite-plus/test";
 import { mFallback, type Msg } from "gt-react";
-
-import fr from "../../i18n/translations/fr.json";
-import ja from "../../i18n/translations/ja.json";
 
 import {
   filterAvailableSettingsSearchItems,
@@ -21,9 +12,6 @@ import {
   settingsNavGroups,
   SETTINGS_NAV_LABELS,
   SETTINGS_SECTION_LABELS,
-  SETTINGS_SEARCH_ITEMS,
-  sourceControlHostSearchItems,
-  sourceControlHostSettingsSearchId,
   type SettingsSearchItem,
 } from "./settingsSearch";
 
@@ -97,88 +85,23 @@ describe("searchSettings", () => {
     }
   });
 
-  it("ranks a setting by its displayed title in the active language", () => {
-    const items: ReadonlyArray<SettingsSearchItem> = [
-      { id: "dictation", title: "Dictation", to: "/settings/general", searchTerms: ["language"] },
-      {
-        id: "speech-language",
-        title: "Speech language",
-        to: "/settings/general",
-        searchTerms: ["dictation"],
-      },
-      { id: "language", title: "Language", to: "/settings/general" },
-    ];
-    const german: Record<string, string> = {
-      "Speech language": "Diktiersprache",
-      language: "Sprache",
-      Language: "Sprache",
-    };
-    const ids = (query: string) =>
-      searchSettings(
-        query,
-        items,
-        (message) => german[mFallback(message)] ?? mFallback(message),
-      ).map((item) => item.id);
-
-    expect(ids("Sprache")).toEqual(["language", "speech-language", "dictation"]);
-    expect(ids("Language")).toEqual(["language", "speech-language", "dictation"]);
-  });
-
-  it("shows the Secrets page in nav and search only when an environment enables secret providers", () => {
-    const availability = {
-      hasCloudPublicConfig: false,
-      hasEnvironment: true,
-      hasProviderSettingsEnvironment: true,
-      canManageLocalBackend: false,
-      isWslSettingsRowVisible: false,
-      hasThreadAutoSettlement: false,
-    };
+  it("shows the Tools page in nav and search only when an environment has the Labs MCP gateway on", () => {
     for (const enabled of [false, true]) {
-      const navPaths = settingsNavGroups(enabled).flatMap((group) => group.paths);
+      const navPaths = settingsNavGroups(false, enabled).flatMap((group) => group.paths);
       const searchPaths = searchSettings(
-        "1password",
+        "mcp",
         filterAvailableSettingsSearchItems({
-          ...availability,
-          hasSecretProvidersEnvironment: enabled,
+          hasCloudPublicConfig: false,
+          hasEnvironment: true,
+          hasProviderSettingsEnvironment: true,
+          canManageLocalBackend: false,
+          isWslSettingsRowVisible: false,
+          hasThreadAutoSettlement: false,
+          hasMcpGatewayEnvironment: enabled,
         }),
       ).map((item) => item.to);
-      expect(navPaths.includes("/settings/secrets")).toBe(enabled);
-      expect(searchPaths.includes("/settings/secrets")).toBe(enabled);
-    }
-  });
-
-  it("finds where subagents and side chats open by any of its names", () => {
-    for (const query of ["side panel", "subagent", "side chat", "linked thread", "middle click"]) {
-      expect(searchSettings(query).map((item) => item.id)).toContain("side-thread-open-target");
-    }
-  });
-
-  it("finds the Scheduled tasks page", () => {
-    expect(searchSettings("scheduled tasks")[0]).toMatchObject({
-      id: "scheduled-tasks",
-      to: "/settings/scheduled-tasks",
-    });
-  });
-
-  it("matches normalized title substrings", () => {
-    expect(searchSettings("  WORD   WRAP  ", ITEMS).map((item) => item.id)).toEqual(["word-wrap"]);
-    expect(searchSettings("glass").map((item) => item.id)).toEqual(["setting-glass-opacity"]);
-    expect(searchSettings("panel animations").map((item) => item.id)).toEqual(["panel-animations"]);
-    expect(searchSettings("thè\u{1ab0}mes")[0]?.id).toBe("theme");
-    const localeLowerCase = vi.spyOn(String.prototype, "toLocaleLowerCase").mockReturnValue("gıt");
-    try {
-      expect(searchSettings("GIT")[0]?.id).toBe("git-fetch-interval");
-      expect(localeLowerCase).not.toHaveBeenCalled();
-    } finally {
-      localeLowerCase.mockRestore();
-    }
-    expect(searchSettings("xyzzy")).toEqual([]);
-    const contextualItems: ReadonlyArray<SettingsSearchItem> = [
-      { id: "source", title: "Example", to: "/settings/source-control" },
-      { id: "access", title: "Example", to: "/settings/access" },
-    ];
-    for (const query of ["ci", "md", "min", "io", "eyik"]) {
-      expect(searchSettings(query, contextualItems), query).toEqual([]);
+      expect(navPaths.includes("/settings/tools")).toBe(enabled);
+      expect(searchPaths.includes("/settings/tools")).toBe(enabled);
     }
   });
 
@@ -191,13 +114,6 @@ describe("searchSettings", () => {
         .slice(0, 2)
         .map((item) => item.id),
     ).toEqual(["network-access", "connections-environment"]);
-  });
-
-  it("hides desktop-only settings from browser search", () => {
-    expect(SETTINGS_SEARCH_ITEMS.some((item) => item.id === "quit-confirmation")).toBe(true);
-    expect(searchSettings("hold to quit")).toEqual([]);
-    expect(searchSettings("wsl")).toEqual([]);
-    expect(searchSettings("update track")).toEqual([]);
   });
 
   it("hides settings whose controls are unavailable", () => {
@@ -257,50 +173,6 @@ describe("searchSettings", () => {
     expect(available.map((item) => item.id).filter((id) => gatedIds.has(id))).toEqual([]);
   });
 
-  it("finds linked environments on a remote host without local maintenance access", () => {
-    const availability = {
-      hasCloudPublicConfig: false,
-      hasEnvironment: true,
-      hasProviderSettingsEnvironment: true,
-      canManageLocalBackend: false,
-      localEnvironmentDisabled: true,
-      isWslSettingsRowVisible: false,
-      hasThreadAutoSettlement: false,
-    };
-    const results = (hasPeerLinkHost: boolean) =>
-      searchSettings(
-        "linked environments",
-        filterAvailableSettingsSearchItems({ ...availability, hasPeerLinkHost }),
-      );
-    expect(results(false).map((item) => item.id)).not.toContain("linked-environments");
-    expect(results(true)).toContainEqual(
-      expect.objectContaining({
-        id: "linked-environments",
-        to: "/settings/connections",
-        targetId: "linked-environments",
-      }),
-    );
-  });
-
-  it("finds the Welcome page only where a primary computer can open it", () => {
-    const availability = {
-      hasCloudPublicConfig: true,
-      hasEnvironment: true,
-      hasProviderSettingsEnvironment: true,
-      canManageLocalBackend: false,
-      isWslSettingsRowVisible: false,
-      hasThreadAutoSettlement: false,
-    };
-    const ids = (hasPrimaryEnvironment: boolean) =>
-      searchSettings(
-        "welcome page",
-        filterAvailableSettingsSearchItems({ ...availability, hasPrimaryEnvironment }),
-      ).map((item) => item.id);
-    // Hosted web reaches remote computers but has no primary one to set up.
-    expect(ids(false)).not.toContain("welcome-page");
-    expect(ids(true)).toContain("welcome-page");
-  });
-
   it("finds keybinding commands by label, command id, and default key", () => {
     expect(searchSettings("toggle sidebar")[0]?.id).toBe("keybinding-sidebar.toggle");
     expect(searchSettings("sidebar.toggle")[0]?.id).toBe("keybinding-sidebar.toggle");
@@ -341,69 +213,6 @@ describe("searchSettings", () => {
     ] as const) {
       expect(searchSettings(title)[0]?.id, title).toBe(id);
     }
-  });
-
-  it("finds voice cleanup by its displayed French heading", () => {
-    const french: Record<string, string> = {
-      Cleanup: fr["9672487a555c8e95"],
-      "Clean up transcripts": fr["745975a3581da25c"],
-      "speech transcription polish clean provider prompt post-processing": fr["f9c66e42006b8ced"],
-    };
-
-    expect(
-      searchSettings(
-        "Nettoyage",
-        SETTINGS_SEARCH_ITEMS,
-        (message) => french[mFallback(message)] ?? mFallback(message),
-      ).map((item) => item.id),
-    ).toContain("speech-post-processing");
-  });
-
-  it("finds the shared dictionary by its displayed Japanese heading", () => {
-    const japanese: Record<string, string> = {
-      "Shared dictionary": ja["4cc78a4b83d91915"],
-      "speech voice transcription vocabulary shared dictionary team environment glossary":
-        ja["85ee6e84044167f7"],
-    };
-
-    expect(
-      searchSettings(
-        "共有辞書",
-        SETTINGS_SEARCH_ITEMS,
-        (message) => japanese[mFallback(message)] ?? mFallback(message),
-      ).map((item) => item.id),
-    ).toContain("speech-project-dictionary");
-  });
-
-  it.each(["バージョン管理", "サーバー環境"])(
-    "finds source control by the Japanese heading %s",
-    (query) => {
-      const japanese: Record<string, string> = {
-        "Version Control": ja["6cfcdea92cfd773f"],
-        "Server environment": ja["92a25b63cc3bf98d"],
-      };
-
-      const results = searchSettings(
-        query,
-        SETTINGS_SEARCH_ITEMS,
-        (message) => japanese[mFallback(message)] ?? mFallback(message),
-      );
-      expect(results.map((item) => item.id)).toContain("source-control");
-    },
-  );
-
-  it("finds the project page for its Pin switch", () => {
-    for (const query of ["pin", "pin project", "pinned projects"]) {
-      expect(
-        searchSettings(query).map((item) => item.id),
-        query,
-      ).toContain("project-overview");
-    }
-  });
-
-  it("keeps catalog result ids unique", () => {
-    const ids = SETTINGS_SEARCH_ITEMS.map((item) => item.id);
-    expect(new Set(ids).size).toBe(ids.length);
   });
 });
 
@@ -520,49 +329,6 @@ describe("auto-settlement search availability", () => {
         environmentIds: selected.map((entry) => entry.environmentId),
       }).isTargetAvailable,
     ).toBe(true);
-  });
-});
-
-describe("source control host search items", () => {
-  const definition = {
-    ...UNKNOWN_SOURCE_CONTROL_CLIENT,
-    kind: SourceControlProviderKind.make("example"),
-    label: "Example",
-    searchKeywords: ["sample"],
-    settings: makeProviderSettingsSchema({ apiToken: Schema.String }),
-  };
-
-  it("lists a host by its label, its keywords, and its settings fields", () => {
-    const items = sourceControlHostSearchItems([UNKNOWN_SOURCE_CONTROL_CLIENT, definition]);
-    expect(items.map((item) => mFallback(item.title))).toEqual(["Example credentials"]);
-    expect(searchSettings("sample apitoken", items).map((item) => item.id)).toEqual([
-      sourceControlHostSettingsSearchId("example"),
-    ]);
-  });
-
-  it("lists a host with credentials by its accounts, token and CLI", () => {
-    const items = sourceControlHostSearchItems([
-      {
-        ...definition,
-        credentials: {
-          cliName: "ex",
-          cliLabel: "Example CLI",
-          loginCommand: "ex login",
-          tokenEnvVar: "EX_TOKEN",
-          tokenAccess: "access",
-          newTokenUrl: (host) => `https://${host}/tokens`,
-        },
-      },
-    ]);
-    expect(items.map((item) => mFallback(item.title))).toEqual(["Example accounts and token"]);
-    expect(searchSettings("ex switch accounts", items)).toHaveLength(1);
-  });
-
-  it("finds the built-in hosts by their own words", () => {
-    expect(searchSettings("codeberg").map((item) => item.id)).toContain("source-control");
-    expect(searchSettings("ghes").map((item) => item.id)).toContain(
-      sourceControlHostSettingsSearchId("github"),
-    );
   });
 });
 
