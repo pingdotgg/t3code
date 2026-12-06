@@ -13637,5 +13637,7 @@
   "3f48a92617b7e6ce": "Épinglés",
   "f505b62311ba6476": "Autres environnements",
   "3b4b7b3a42fdd919": ["Désépingler ", ["title"]],
-  "d026e4c5624bd14c": ["Épingler ", ["title"]]
+  "d026e4c5624bd14c": ["Épingler ", ["title"]],
+  "56b3ec0ed2a93d48": "Affiche les fils des dossiers sur deux lignes : le titre, puis la branche, la pull request et l’agent.",
+  "6601877529f4e924": "Lignes de dossier sur deux lignes"
 }
