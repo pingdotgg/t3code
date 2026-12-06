@@ -22730,5 +22730,13 @@
       }
     ]
   ],
-  "4ffc7bec32e0b867": ["Elementos de navegación: ", ["enabled"], " de ", ["total"], " activados"]
+  "4ffc7bec32e0b867": ["Elementos de navegación: ", ["enabled"], " de ", ["total"], " activados"],
+  "bc3081622d754cb0": "Espera a que termine o detenlo primero",
+  "c2dfef76d41696fa": "Mover al nivel superior",
+  "822c9bd1468ccea8": "No se pudo mover el hilo",
+  "ea5212bf93f90549": "Movido",
+  "fa2776f385c68f3f": "Hilo padre anterior",
+  "f043b62d904321fd": "No se pudo mover el hilo",
+  "0445ef25c6ee2234": ["Mover ", ["threadTitle"], " al nivel superior"],
+  "10c414d7137575ec": "Mover al nivel superior. Espera a que termine o detenlo primero."
 }
