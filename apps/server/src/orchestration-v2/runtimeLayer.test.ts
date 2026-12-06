@@ -1028,6 +1028,84 @@ it.layer(layerProjectDeletionTest)("project deletion during thread commands", (i
     }),
   );
 
+  it.effect("promotes a side chat in place and preserves it when its parent is deleted", () =>
+    Effect.gen(function* () {
+      const projects = yield* ProjectService.ProjectService;
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const projectId = ProjectId.make("runtime-side-chat-promote");
+      const parentId = ThreadId.make("runtime-side-chat-promote-parent");
+      const sideChatId = ThreadId.make("runtime-side-chat-promote-child");
+      yield* projects.create({
+        commandId: CommandId.make("runtime-side-chat-promote-project"),
+        projectId,
+        title: "Side chat promotion",
+        workspaceRoot: "/work/side-chat-promotion",
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("runtime-side-chat-promote-create"),
+        createdBy: "user",
+        creationSource: "web",
+        threadId: parentId,
+        projectId,
+        title: "Parent",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.fork",
+        commandId: CommandId.make("runtime-side-chat-promote-fork"),
+        sourceThreadId: parentId,
+        targetThreadId: sideChatId,
+        sourcePoint: { type: "latest_stable" },
+        sideChat: true,
+        createdBy: "user",
+        creationSource: "web",
+      });
+
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("side-chat-message"),
+        createdBy: "user",
+        creationSource: "web",
+        threadId: sideChatId,
+        messageId: MessageId.make("side-chat-message"),
+        text: "Keep this conversation as a thread.",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+      });
+      const before = yield* orchestrator.getThreadProjection(sideChatId);
+      assert.isNotEmpty(before.messages);
+      assert.isTrue(before.thread.lineage.sideChat);
+      yield* orchestrator.dispatch({
+        type: "thread.metadata.update",
+        commandId: CommandId.make("promote-side-chat"),
+        threadId: sideChatId,
+        promoteSideChat: true,
+      });
+      const after = yield* orchestrator.getThreadProjection(sideChatId);
+      assert.isFalse(after.thread.lineage.sideChat);
+      const shell = (yield* orchestrator.getShellSnapshot()).threads.find(
+        (thread) => thread.id === sideChatId,
+      );
+      assert.isFalse(shell?.lineage.sideChat);
+      assert.deepEqual(after.messages, before.messages);
+      assert.deepEqual(after.providerSessions, before.providerSessions);
+      assert.deepEqual(after.providerThreads, before.providerThreads);
+      assert.equal(after.thread.lineage.parentThreadId, parentId);
+      assert.equal(after.thread.lineage.relationshipToParent, "fork");
+      yield* orchestrator.dispatch({
+        type: "thread.delete",
+        commandId: CommandId.make("delete-promoted-parent"),
+        threadId: parentId,
+      });
+      assert.isNull((yield* orchestrator.getThreadProjection(sideChatId)).thread.deletedAt);
+    }),
+  );
+
   it.effect("deleted sources keep the html_render pages any live fork shows", () =>
     Effect.gen(function* () {
       const projects = yield* ProjectService.ProjectService;

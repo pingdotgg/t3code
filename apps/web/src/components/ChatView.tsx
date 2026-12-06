@@ -3500,6 +3500,26 @@ export default function ChatView(props: ChatViewProps) {
                     )
                   ? gt`Available once the thread's worktree is set up.`
                   : null;
+  const promoteSideChatStable = useStableCallback(async (sideThreadId: ThreadId) => {
+    if (!activeThreadRef) return;
+    const parentRef = activeThreadRef;
+    const result = await updateThreadMetadata({
+      environmentId: parentRef.environmentId,
+      input: { threadId: sideThreadId, promoteSideChat: true },
+    });
+    if (result._tag === "Failure") {
+      if (!isAtomCommandInterrupted(result)) {
+        setThreadError(parentRef.threadId, gt`Could not promote the side chat.`);
+      }
+      return;
+    }
+    useRightPanelStore.getState().closeSurface(parentRef, `thread:${sideThreadId}`);
+    if (currentRouteThreadKeyRef.current !== scopedThreadKey(parentRef)) return;
+    void navigate({
+      to: "/$environmentId/$threadId",
+      params: buildThreadRouteParams(scopeThreadRef(parentRef.environmentId, sideThreadId)),
+    });
+  });
   const openSideChatStable = useStableCallback(() => void sideChat.open());
   // The citation goes to the side chat's own draft, unsent; this thread's draft stays as it is.
   const askInSideChatStable = useStableCallback((citation: AssistantCitation) =>
@@ -4836,6 +4856,11 @@ export default function ChatView(props: ChatViewProps) {
           activeSurfaceId={renderedRightPanelSurface?.id ?? null}
           pendingSurfaceIds={pendingFileSurfaceIds}
           terminalLabelsById={activeTerminalLabelsById}
+          onPromoteSideChat={
+            canOperateThread && serverConfig?.environment.capabilities.promoteSideChats === true
+              ? promoteSideChatStable
+              : undefined
+          }
           onActivate={activateRightPanelSurfaceStable}
           onKeepFile={keepFileSurfaceStable}
           onCloseSurface={closeRightPanelSurfaceStable}

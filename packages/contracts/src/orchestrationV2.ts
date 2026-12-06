@@ -3729,6 +3729,7 @@ export const OrchestrationV2Command = Schema.Union([
   }),
   Schema.Struct({
     type: Schema.Literal("thread.metadata.update"),
+    promoteSideChat: Schema.optional(Schema.Literal(true)),
     commandId: CommandId,
     threadId: ThreadId,
     /** Move the thread to another project in this environment. Resets its checkout by default. */

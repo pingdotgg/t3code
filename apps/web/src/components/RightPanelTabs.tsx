@@ -13,7 +13,7 @@ import {
   type EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/shell";
 import { Atom } from "effect/reactivity";
-import { useProjects, useServerConfigs } from "~/state/entities";
+import { readThreadShell, useProjects, useServerConfigs } from "~/state/entities";
 import { environmentThreadShells } from "~/state/threads";
 import type {
   ContextMenuItem,
@@ -162,6 +162,7 @@ export interface RightPanelTabsProps {
   onActivate: (surface: RightPanelSurface) => void;
   onKeepFile?: (relativePath: string) => void;
   onRenameDevice?: (surfaceId: string, title: string) => void;
+  onPromoteSideChat?: ((threadId: ThreadId) => void) | undefined;
   onCloseSurface: (surface: RightPanelSurface) => void;
   onCloseSelectedSurfaces: (surfaces: readonly RightPanelSurface[]) => void;
   /** Moves a subagent, side chat or linked thread tab to the main screen. */
@@ -259,6 +260,7 @@ const SURFACE_UNAVAILABLE_HINTS = {
 type TabContextMenuAction =
   | "open-in-main-view"
   | "keep-open"
+  | "promote-side-chat"
   | "rename"
   | "copy-path"
   | "duplicate"
@@ -1519,6 +1521,8 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
     }
     if (isPreviewFileSurface(surface) && props.onKeepFile) {
       items.push({ id: "keep-open", label: gt`Keep open` });
+    if (surface.kind === "side-chat" && props.onPromoteSideChat) {
+      items.push({ id: "promote-side-chat", label: "Promote to thread" });
     }
     if (surface.kind === "device" && props.onRenameDevice)
       items.push({ id: "rename", label: gt`Rename` });
@@ -1581,6 +1585,8 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
         if (isPreviewFileSurface(surface)) {
           props.onKeepFile?.(surface.relativePath);
         }
+      case "promote-side-chat":
+        if (surface.kind === "side-chat") props.onPromoteSideChat?.(surface.threadId);
         break;
       case "rename":
         setRenamingDevice(surface.id);
