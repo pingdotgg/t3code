@@ -278,13 +278,34 @@ function threadLinkHref({ environmentId, threadId }: ThreadLink): string {
     : `${V2_PREFIX}${environmentId}/${threadId}`;
 }
 
-// Escapes brackets and stray backslashes so the label shows as written; a written label's escapes stay.
-const LABEL_ESCAPE = new RegExp(String.raw`(${ESCAPED_CHARACTER})|[[\]\\]`, "g");
+// A label is plain text, such as a thread's title: escaped, its brackets, backslashes and inline
+// markup show as written. A label already written as Markdown is read with `threadLinkLabelText`.
 const linkLabel = (label: string | undefined) =>
   label
     ?.replace(/\s+/g, " ")
     .trim()
-    .replace(LABEL_ESCAPE, (character, escaped?: string) => escaped ?? `\\${character}`);
+    .replace(/[[\]\\*_`~<&]/g, "\\$&");
+
+const LABEL_SYNTAX = /[\\&*_`~<[]/;
+const plainText = (node: Nodes): string =>
+  node.type === "break"
+    ? " "
+    : "value" in node
+      ? node.value
+      : "children" in node
+        ? node.children.map(plainText).join("")
+        : "alt" in node
+          ? (node.alt ?? "")
+          : "";
+
+/** A written label as the text a Markdown renderer shows: escapes, entities and emphasis resolved. */
+export function threadLinkLabelText(label: string): string {
+  if (!LABEL_SYNTAX.test(label)) return label;
+  // Parsed as link text, as the renderer reads it, so a label starting `#` or `-` stays inline.
+  const link = markdownParser.parse(`[${label}](x)`).children[0];
+  const text = link?.type === "paragraph" ? link.children[0] : undefined;
+  return text?.type === "link" ? plainText(text) : label;
+}
 
 /** Without a label, an autolink: clients show the thread's current title. */
 export function formatThreadLink(ref: ThreadLink, label?: string): string {

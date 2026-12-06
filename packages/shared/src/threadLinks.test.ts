@@ -193,6 +193,37 @@ describe("thread links", () => {
     );
   });
 
+  it("keeps a title's backslashes and markup characters as written", () => {
+    const title = String.raw`C:\*draft [x] snake\_case *em*`;
+    const link = String.raw`[C:\\\*draft \[x\] snake\\\_case \*em\*](t3-thread://v2/there/t1)`;
+    expect(formatThreadLink(ref("there", "t1"), title)).toBe(link);
+    expect(threadLinkRefs(link, local)).toEqual([ref("there", "t1")]);
+    expect(relabelThreadLinks("<t3-thread://v2/there/t1>", local, () => title)).toBe(link);
+    expect(relabelThreadLinks(link, local, () => title)).toBe(link);
+  });
+
+  it("escapes a written label once when it stands in for the title", () => {
+    const written = String.raw`[\*draft\* \[Data\] C:\\](t3-thread://v2/there/t1)`;
+    expect(relabelThreadLinks(written, local, (_ref, label) => label)).toBe(written);
+    expect(relabelThreadLinks(written, local, () => "")).toBe(written);
+  });
+
+  it("reads a written label as the text it shows when it stands in for the title", () => {
+    const title = (_ref: ScopedThreadRef, label: string | undefined) => label;
+    expect(
+      relabelThreadLinks("[R&amp;D *notes* `v2`](t3-thread://v2/there/t1)", local, title),
+    ).toBe("[R\\&D notes v2](t3-thread://v2/there/t1)");
+    expect(relabelThreadLinks("[# Plan](t3-thread://v2/there/t1)", local, title)).toBe(
+      "[# Plan](t3-thread://v2/there/t1)",
+    );
+    expect(relabelThreadLinks("[first\\\nsecond](t3-thread://v2/there/t1)", local, title)).toBe(
+      "[first second](t3-thread://v2/there/t1)",
+    );
+    expect(relabelThreadLinks("[![Logo](logo.png)](t3-thread://v2/there/t1)", local, title)).toBe(
+      "[Logo](t3-thread://v2/there/t1)",
+    );
+  });
+
   it("writes a titleless autolink that opens that exact thread", () => {
     const link = formatThreadLink(ref("env-1", "thread:delegated-task:mcp%3A1"));
     expect(link).toBe("<t3-thread://v2/env-1/thread:delegated-task:mcp%3A1>");
