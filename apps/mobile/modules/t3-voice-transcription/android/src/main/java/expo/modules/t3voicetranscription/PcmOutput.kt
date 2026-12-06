@@ -175,9 +175,9 @@ private suspend fun FlowCollector<SpeechRecognizerResponse>.emitLivePcmResponses
   } finally {
     sender.cancel()
     try {
-      output.finish()
-    } finally {
       withContext(NonCancellable) { sender.join() }
+    } finally {
+      output.finish()
     }
   }
 }

@@ -245,11 +245,15 @@ class LivePcmCaptureTest {
       capture.start(this, 300.0) { callbacks.add(it) }
       assertTrue(enteredRead.await(5, TimeUnit.SECONDS))
       val result = runCatching {
-        collectGoogleVoiceTranscript(
-          livePcmResponses(capture, output) {
-            flow { emit(SpeechRecognizerResponse.ErrorResponse(recognizerError)) }
-          }
-        )
+        try {
+          collectGoogleVoiceTranscript(
+            livePcmResponses(capture, output) {
+              flow { emit(SpeechRecognizerResponse.ErrorResponse(recognizerError)) }
+            }
+          )
+        } finally {
+          capture.cancel()
+        }
       }
       assertEquals(recognizerError, result.exceptionOrNull())
       assertEquals(emptyList<Throwable?>(), callbacks)
