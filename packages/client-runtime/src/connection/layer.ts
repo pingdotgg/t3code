@@ -81,22 +81,28 @@ export const adoptDiscoveredEnvironments = Effect.fn("connection.adoptDiscovered
   function* () {
     const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
     const discovery = yield* RelayEnvironmentDiscovery.RelayEnvironmentDiscovery;
-    let listingGeneration = yield* registry.relayGeneration;
-    // Discovery lists only on request, and nothing else asks before a settings page opens.
-    yield* discovery.refresh.pipe(Effect.forkScoped);
+    // Unset until a listing starts here: a list discovery already holds may predate a sign-out.
+    let listingGeneration: number | undefined;
+    let asked = false;
     yield* SubscriptionRef.changes(discovery.state).pipe(
       // Stamped ahead of the buffer, so a listing that waits behind a slow save keeps the
       // generation it started in and a sign-out cleanup in between still rejects it.
       Stream.mapEffect(
         Effect.fnUntraced(function* (current) {
           if (!current.listed) listingGeneration = yield* registry.relayGeneration;
+          // Discovery lists only on request, and nothing else asks before a settings page opens.
+          // Asked once this subscription is live, so the start of that listing is seen here.
+          if (!asked) {
+            asked = true;
+            yield* discovery.refresh.pipe(Effect.forkScoped);
+          }
           return { current, generation: listingGeneration };
         }),
       ),
       Stream.buffer({ capacity: "unbounded" }),
       Stream.runForEach(
         Effect.fnUntraced(function* ({ current, generation }) {
-          if (!current.listed) return;
+          if (!current.listed || generation === undefined) return;
           const saved = yield* SubscriptionRef.get(registry.entries);
           for (const { environment, availability, status } of current.environments.values()) {
             const environmentId = environment.environmentId;

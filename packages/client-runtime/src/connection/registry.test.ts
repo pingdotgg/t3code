@@ -819,16 +819,18 @@ describe("EnvironmentRegistry", () => {
             SubscriptionRef.get(registry.entries).pipe(
               Effect.map((entries) => entries.get(environmentId)),
             );
+          const subscribed = yield* Deferred.make<void>();
           yield* adoptDiscoveredEnvironments().pipe(
             Effect.provideService(
               RelayEnvironmentDiscovery.RelayEnvironmentDiscovery,
               RelayEnvironmentDiscovery.RelayEnvironmentDiscovery.of({
                 state,
-                refresh: Effect.void,
+                refresh: Deferred.succeed(subscribed, undefined),
               }),
             ),
             Effect.forkScoped,
           );
+          yield* Deferred.await(subscribed);
 
           yield* list(
             discovered(BEARER_TARGET.environmentId),
