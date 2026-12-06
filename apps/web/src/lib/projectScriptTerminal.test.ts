@@ -45,6 +45,22 @@ describe("findReusableProjectScriptTerminal", () => {
       closingTerminalIds: ["term-1"],
       expected: null,
     },
+    {
+      name: "leaves a finished worktree setup shell alone: reopening it restarts the shell and clears its output",
+      drawerTerminalIds: ["setup-prepare-demo"],
+      activeTerminalId: "setup-prepare-demo",
+      panelTerminalIds: [],
+      runningTerminalIds: [],
+      expected: null,
+    },
+    {
+      name: "prefers an idle drawer terminal over an active setup shell",
+      drawerTerminalIds: ["setup-prepare-demo", "term-1"],
+      activeTerminalId: "setup-prepare-demo",
+      panelTerminalIds: [],
+      runningTerminalIds: [],
+      expected: "term-1",
+    },
   ])("$name", ({ panelTerminalIds, closingTerminalIds = [], expected, ...input }) => {
     expect(
       findReusableProjectScriptTerminal({
