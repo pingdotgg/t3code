@@ -11,7 +11,9 @@ import {
   ProjectId,
   type ProjectTrackedFolder,
   ProviderInstanceId,
+  ServerSettingsError,
 } from "@t3tools/contracts";
+import { resolveProjectScripts } from "@t3tools/shared/projectScripts";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -210,6 +212,64 @@ const layerProjectServiceDependencies = Layer.mergeAll(
   Layer.provideMerge(ServerSettings.layerTest()),
   Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "project-service-race-" })),
   Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+);
+
+it.effect("a retry finishes saving project actions after a settings write failure", () =>
+  Effect.gen(function* () {
+    const settings = yield* ServerSettings.ServerSettingsService;
+    let failWrite = true;
+    const service = yield* ProjectService.make.pipe(
+      Effect.provideService(ServerSettings.ServerSettingsService, {
+        ...settings,
+        updateSettings: (patch) =>
+          Effect.suspend(() => {
+            if (failWrite) {
+              failWrite = false;
+              return Effect.fail(
+                new ServerSettingsError({
+                  settingsPath: "/synthetic/settings.json",
+                  operation: "write-file",
+                  cause: new Error("Temporary settings write failure"),
+                }),
+              );
+            }
+            return settings.updateSettings(patch);
+          }),
+      }),
+    );
+    const projectId = ProjectId.make("project:settings-retry");
+    yield* service.create({
+      commandId: CommandId.make("command:settings-retry:create"),
+      projectId,
+      title: "Settings retry",
+      workspaceRoot: "/work/settings-retry",
+    });
+    const scripts = [
+      {
+        id: "setup",
+        name: "Setup",
+        command: "pnpm install",
+        icon: "configure" as const,
+        runOnWorktreeCreate: true,
+      },
+    ];
+    const input = {
+      commandId: CommandId.make("command:settings-retry:update"),
+      projectId,
+      scripts,
+    };
+    const error = yield* service.update(input).pipe(Effect.flip);
+    assert.equal(error._tag, "ProjectOperationError");
+    const retried = yield* service.update(input);
+    assert.deepEqual(resolveProjectScripts(yield* settings.getSettings, retried), scripts);
+  }).pipe(
+    Effect.provide(
+      Layer.merge(
+        layerProjectServiceDependencies,
+        ServerSettings.layerTest({ projectSettingsFolded: true }),
+      ),
+    ),
+  ),
 );
 
 const waitForProject = Effect.fn("ProjectServiceTest.waitForProject")(function* (
