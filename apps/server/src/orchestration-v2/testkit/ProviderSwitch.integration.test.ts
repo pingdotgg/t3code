@@ -775,116 +775,130 @@ describe("orchestration v2 provider switching", () => {
       );
     }),
   );
-  it.live("holds a queued fresh session when the active conversation loses read access", () =>
-    Effect.gen(function* () {
-      const started = yield* Deferred.make<void>();
-      const release = yield* Deferred.make<void>();
-      const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
-      let denied = false;
-      const registry = ProviderAdapterRegistry.layerFromAdapters([
-        {
-          ...makeTestAdapter({
-            instanceId: CLAUDE_MODEL_SELECTION.instanceId,
-            modelSelection: CLAUDE_MODEL_SELECTION,
-            driver: CLAUDE_DRIVER,
-            capabilities: ClaudeProviderCapabilitiesV2,
-            capturedTurns: turns,
-            holdFirstTurn: started,
-            releaseFirstTurn: release,
-            responseByRunOrdinal: {},
-          }),
-          canSendToSession: (id) => id !== "original" || !denied,
-        },
-      ]);
-      yield* Effect.gen(function* () {
-        const orchestrator = yield* Orchestrator.OrchestratorV2;
-        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
-        yield* orchestrator.dispatch({
-          type: "thread.create",
-          commandId: CommandId.make("create"),
-          threadId,
-          projectId,
-          createdBy: "user",
-          creationSource: "web",
-          title: "Queue",
-          importedNativeThread: {
-            ref: { driver: CLAUDE_DRIVER, nativeId: "original", strength: "strong" },
+  it.live.each([false, true])(
+    "holds a queued reply when read access is lost (fresh context: %s)",
+    (fresh) =>
+      Effect.gen(function* () {
+        const started = yield* Deferred.make<void>();
+        const release = yield* Deferred.make<void>();
+        const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+        let denied = false;
+        const registry = ProviderAdapterRegistry.layerFromAdapters([
+          {
+            ...makeTestAdapter({
+              instanceId: CLAUDE_MODEL_SELECTION.instanceId,
+              modelSelection: CLAUDE_MODEL_SELECTION,
+              driver: CLAUDE_DRIVER,
+              capabilities: ClaudeProviderCapabilitiesV2,
+              capturedTurns: turns,
+              holdFirstTurn: started,
+              releaseFirstTurn: release,
+              responseByRunOrdinal: {},
+            }),
+            canSendToSession: (id) => id !== "original" || !denied,
           },
-          modelSelection: CLAUDE_MODEL_SELECTION,
-          runtimeMode: "full-access",
-          interactionMode: "default",
-          branch: null,
-          worktreePath: null,
-        });
-        const send = (text: string, freshContext: boolean) =>
-          orchestrator.dispatch({
-            type: "message.dispatch",
-            commandId: CommandId.make(text),
-            messageId: MessageId.make(text),
+        ]);
+        yield* Effect.gen(function* () {
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+          yield* orchestrator.dispatch({
+            type: "thread.create",
+            commandId: CommandId.make("create"),
             threadId,
+            projectId,
             createdBy: "user",
             creationSource: "web",
-            text,
-            attachments: [],
-            freshContext,
-            dispatchMode: { type: freshContext ? "queue_after_active" : "start_immediately" },
+            title: "Queue",
+            importedNativeThread: {
+              ref: { driver: CLAUDE_DRIVER, nativeId: "original", strength: "strong" },
+            },
+            modelSelection: CLAUDE_MODEL_SELECTION,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: null,
           });
-        yield* send("First", false);
-        yield* Deferred.await(started);
-        yield* send("Queued", true);
-        const queuedId = (yield* orchestrator.getThreadProjection(threadId)).runs[1]!.id;
-        denied = true;
-        const record = yield* ProviderAuthService.makeRecordSessionRead;
-        yield* record(CLAUDE_MODEL_SELECTION.instanceId, "original", Effect.succeed(true));
-        yield* Deferred.succeed(release, undefined);
-        yield* orchestrator.streamStoredEvents.pipe(
-          Stream.filter(
-            ({ event }) =>
-              event.type === "run.updated" &&
-              event.runId === queuedId &&
-              (event.payload.queueHeld === true || event.payload.status === "completed"),
-          ),
-          Stream.runHead,
-        );
-        yield* worker.drain();
-        const queued = (yield* orchestrator.getThreadProjection(threadId)).runs[1]!;
-        assert.isTrue(queued.queueHeld);
-        assert.equal(
-          (yield* orchestrator.getThreadShell(threadId))?.lastErrorCode,
-          PROVIDER_SESSION_ACCESS_DENIED_CODE,
-        );
-        assert.isFalse(
-          yield* Effect.isSuccess(
+          const send = (text: string, queue: boolean) =>
             orchestrator.dispatch({
-              type: "queued-run.start",
+              type: "message.dispatch",
+              commandId: CommandId.make(text),
+              messageId: MessageId.make(text),
               threadId,
-              runId: queued.id,
-              commandId: CommandId.make("start"),
-            }),
-          ),
-        );
-        assert.isFalse(
-          yield* Effect.isSuccess(
-            orchestrator.dispatch({
-              type: "queue.resume",
+              createdBy: "user",
+              creationSource: "web",
+              text,
+              attachments: [],
+              freshContext: queue && fresh,
+              dispatchMode: { type: queue ? "queue_after_active" : "start_immediately" },
+            });
+          yield* send("First", false);
+          yield* Deferred.await(started);
+          yield* send("Queued", true);
+          const queuedId = (yield* orchestrator.getThreadProjection(threadId)).runs[1]!.id;
+          denied = true;
+          const record = yield* ProviderAuthService.makeRecordSessionRead;
+          yield* record(CLAUDE_MODEL_SELECTION.instanceId, "original", Effect.succeed(true));
+          const before = (yield* orchestrator.getThreadProjection(threadId)).runs;
+          const promotion = yield* orchestrator
+            .dispatch({
+              type: "queued-message.promote-to-steer",
+              commandId: CommandId.make("promote"),
               threadId,
-              commandId: CommandId.make("resume"),
-            }),
-          ),
-        );
-        assert.lengthOf(yield* Ref.get(turns), 1);
-      }).pipe(
-        Effect.provide(
-          Layer.mergeAll(
-            ProviderReplayHarness.layerWithRegistry({ name: "denied-queue" }, registry),
-            IdAllocator.layer,
-            ProjectionStore.layer.pipe(
-              Layer.provide(Layer.merge(SqlitePersistence.layerMemory, NodeCrypto.layer)),
+              queuedRunId: queuedId,
+              targetRunId: before[0]!.id,
+            })
+            .pipe(Effect.flip);
+          assert.include(String(promotion.cause), "Disconnected");
+          assert.deepEqual((yield* orchestrator.getThreadProjection(threadId)).runs, before);
+          yield* Deferred.succeed(release, undefined);
+          yield* orchestrator.streamStoredEvents.pipe(
+            Stream.filter(
+              ({ event }) =>
+                event.type === "run.updated" &&
+                event.runId === queuedId &&
+                (event.payload.queueHeld === true || event.payload.status === "completed"),
+            ),
+            Stream.runHead,
+          );
+          yield* worker.drain();
+          const queued = (yield* orchestrator.getThreadProjection(threadId)).runs[1]!;
+          assert.isTrue(queued.queueHeld);
+          assert.equal(
+            (yield* orchestrator.getThreadShell(threadId))?.lastErrorCode,
+            PROVIDER_SESSION_ACCESS_DENIED_CODE,
+          );
+          assert.isFalse(
+            yield* Effect.isSuccess(
+              orchestrator.dispatch({
+                type: "queued-run.start",
+                threadId,
+                runId: queued.id,
+                commandId: CommandId.make("start"),
+              }),
+            ),
+          );
+          assert.isFalse(
+            yield* Effect.isSuccess(
+              orchestrator.dispatch({
+                type: "queue.resume",
+                threadId,
+                commandId: CommandId.make("resume"),
+              }),
+            ),
+          );
+          assert.lengthOf(yield* Ref.get(turns), 1);
+        }).pipe(
+          Effect.provide(
+            Layer.mergeAll(
+              ProviderReplayHarness.layerWithRegistry({ name: "denied-queue" }, registry),
+              IdAllocator.layer,
+              ProjectionStore.layer.pipe(
+                Layer.provide(Layer.merge(SqlitePersistence.layerMemory, NodeCrypto.layer)),
+              ),
             ),
           ),
-        ),
-      );
-    }),
+        );
+      }),
   );
   it.live.each([
     "compact-native",

@@ -12938,6 +12938,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         cause: `Thread ${command.threadId} is not active.`,
       });
     }
+    const sendError = yield* sessionSendError(
+      projection.providerThreads.find(
+        (binding) => binding.id === projection.thread.activeProviderThreadId,
+      ),
+      projection.thread,
+      projection.runs,
+    );
+    if (sendError)
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: sendError,
+      });
     const queuedRun = projection.runs.find((candidate) => candidate.id === command.queuedRunId);
     if (queuedRun === undefined || queuedRun.status !== "queued") {
       return yield* new OrchestratorDispatchError({
