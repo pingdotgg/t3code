@@ -13522,7 +13522,8 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               isClaudeProviderContinuationTurn(context.input) &&
               isClaudeEmptyTaskNotificationSuccess(message) &&
               liveQuery.usageLimitResetAt !== null &&
-              Date.parse(liveQuery.usageLimitResetAt) > DateTime.toEpochMillis(completedAt)
+              Date.parse(liveQuery.usageLimitResetAt) >
+                DateTime.toEpochMillis(bufferedResultArrivals.get(message) ?? completedAt)
                 ? liveQuery.usageLimitResetAt
                 : null;
             const resultFailure = interrupted
@@ -15520,11 +15521,13 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 }
                 if (lastResult !== undefined && !emptyTurnBeforeNextTurn) {
                   yield* handleSdkMessage({ query: querySession.query, message: lastResult });
-                  // Results replay last, so an allowed frame that arrived after this one still wins.
+                  // Results replay last, so the rate-limit frame that arrived after this one still wins.
+                  const laterRateLimit = drained
+                    .slice(drained.indexOf(lastResult) + 1)
+                    .findLast((entry) => entry.type === "rate_limit_event");
                   if (
-                    drained
-                      .slice(drained.indexOf(lastResult) + 1)
-                      .some(isClaudeRateLimitAllowedEvent)
+                    laterRateLimit !== undefined &&
+                    isClaudeRateLimitAllowedEvent(laterRateLimit)
                   ) {
                     querySession.usageLimitResetAt = null;
                   }

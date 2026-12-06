@@ -14177,11 +14177,12 @@ describe("ClaudeAdapterV2 background wake turns", () => {
   );
 
   it.effect.each([
-    { standaloneEvent: true, allowedBeforeReplay: false },
-    { standaloneEvent: true, allowedBeforeReplay: true },
-  ])(
-    "carries a rejected wake rate limit into the continuation failure (event=$standaloneEvent, allowed before replay=$allowedBeforeReplay)",
-    ({ standaloneEvent, allowedBeforeReplay }) =>
+    { standaloneEvent: true, beforeReplay: "nothing" },
+    { standaloneEvent: true, beforeReplay: "allowed" },
+    { standaloneEvent: true, beforeReplay: "allowed then rejected" },
+  ] as const)(
+    "carries a rejected wake rate limit into the continuation failure (event=$standaloneEvent, before replay: $beforeReplay)",
+    ({ standaloneEvent, beforeReplay }) =>
       Effect.gen(function* () {
         const harness = yield* makeWakeHarness;
         const now = yield* DateTime.now;
@@ -14266,13 +14267,28 @@ describe("ClaudeAdapterV2 background wake turns", () => {
             terminalReason: null,
           }),
         );
-        if (allowedBeforeReplay) {
-          // Replay handles the failure result after this later frame; the limit must stay lifted.
+        if (beforeReplay !== "nothing") {
+          // Replay handles the failure result after these later frames; the last one decides.
           yield* harness.offerAndWait(
             claudeSdkFrame({
               type: "rate_limit_event",
               rate_limit_info: { status: "allowed", rateLimitType: "five_hour" },
               uuid: "00000000-0000-4000-8000-000000000638",
+              session_id: WAKE_NATIVE_SESSION,
+            }),
+          );
+        }
+        if (beforeReplay === "allowed then rejected") {
+          yield* harness.offerAndWait(
+            claudeSdkFrame({
+              type: "rate_limit_event",
+              rate_limit_info: {
+                status: "rejected",
+                rateLimitType: "five_hour",
+                resetsAt,
+                overageStatus: "rejected",
+              },
+              uuid: "00000000-0000-4000-8000-000000000639",
               session_id: WAKE_NATIVE_SESSION,
             }),
           );
@@ -14295,7 +14311,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         assert.equal(terminal?.status, "failed");
         if (terminal === undefined || terminal.status !== "failed") return;
         assert.equal(terminal.failure.class, "usage_limit");
-        if (!allowedBeforeReplay) {
+        if (beforeReplay !== "allowed") {
           assert.equal(terminal.failure.resetAt, "2026-09-25T01:10:00.000Z");
         }
         if (standaloneEvent) {
@@ -14328,6 +14344,8 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           }),
         );
         yield* harness.awaitContinuation(2);
+        // The wake arrived before the reset, so starting its run after the reset must not complete it.
+        yield* TestClock.setTime(Date.parse("2026-09-25T01:20:00.000Z"));
         yield* harness.runtime.startTurn(
           makeClaudeTestTurnInput({
             threadId: harness.threadId,
@@ -14342,7 +14360,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           }),
         );
         const limitedWake = yield* Queue.take(harness.terminalReceipts);
-        if (allowedBeforeReplay) {
+        if (beforeReplay === "allowed") {
           assert.equal(limitedWake?.status, "completed");
           return;
         }
