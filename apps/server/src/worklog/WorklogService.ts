@@ -734,26 +734,28 @@ export const make = Effect.fn("WorklogService.make")(function* (config?: Worklog
       }
 
       const extraPeerEntries = includePeers ? (params.peerEntries ?? []) : [];
-      const allRaw = [...localEntries, ...fetchedPeerEntries, ...extraPeerEntries].filter((entry) =>
-        matchesWorklogFilter(entry, params.filter),
-      );
-
-      const byCompositeId = new Map<string, AgentWorklogEntry>();
-      for (const entry of allRaw) {
-        const key = `${entry.environmentId}:${entry.source}:${entry.runId ?? entry.id}`;
-        const existing = byCompositeId.get(key);
-        if (!existing || entry.endedAt >= existing.endedAt) {
-          byCompositeId.set(key, entry);
+      // Store provenance is independent of the environment label accepted by backfill.
+      const groups = [
+        { origin: "local" as const, entries: localEntries },
+        { origin: "peer" as const, entries: [...fetchedPeerEntries, ...extraPeerEntries] },
+      ].map(({ origin, entries }) => {
+        const byCompositeId = new Map<string, AgentWorklogEntry>();
+        for (const entry of entries) {
+          if (!matchesWorklogFilter(entry, params.filter)) continue;
+          const key = `${entry.environmentId}:${entry.source}:${entry.runId ?? entry.id}`;
+          const existing = byCompositeId.get(key);
+          if (!existing || entry.endedAt >= existing.endedAt) byCompositeId.set(key, entry);
         }
-      }
-
-      const dedupedCore = deduplicateWorklogEntries([...byCompositeId.values()].map(toCoreEntry), {
-        overlapToleranceMs: params.overlapToleranceMs,
+        return {
+          origin,
+          entries: deduplicateWorklogEntries([...byCompositeId.values()].map(toCoreEntry), {
+            overlapToleranceMs: params.overlapToleranceMs,
+          }).entries,
+        };
       });
-
       return {
-        entries: dedupedCore.entries.map(coreEntryToContract),
-        localEnvironmentIds: [...new Set(localEntries.map((entry) => String(entry.environmentId)))],
+        entries: groups.flatMap((group) => group.entries.map(coreEntryToContract)),
+        groups,
       };
     },
   );
@@ -894,15 +896,17 @@ export const make = Effect.fn("WorklogService.make")(function* (config?: Worklog
       });
     }
 
-    const { entries, localEnvironmentIds } = yield* collectCombinedEntries({
+    const { groups } = yield* collectCombinedEntries({
       filter: feed.filter,
     });
 
-    const coreBlocks = groupWorklogEntries(entries.map(toCoreEntry), {
-      mode: feed.gapToleranceMinutes === 0 ? "raw" : "merged",
-      gapToleranceMinutes: feed.gapToleranceMinutes,
-      deduplicateImported: false,
-    });
+    const coreBlocks = groups.flatMap(({ origin, entries }) =>
+      groupWorklogEntries(entries, {
+        mode: feed.gapToleranceMinutes === 0 ? "raw" : "merged",
+        gapToleranceMinutes: feed.gapToleranceMinutes,
+        deduplicateImported: false,
+      }).map((block) => ({ ...block, origin })),
+    );
 
     let latestTimestampIso = feed.updatedAt;
     for (const block of coreBlocks) {
@@ -915,6 +919,7 @@ export const make = Effect.fn("WorklogService.make")(function* (config?: Worklog
       coreBlocks.map((block) => ({
         id: getWorklogBlockCalendarId(block),
         environmentId: block.environmentId,
+        uidOwnership: block.origin === "local" ? "legacy" : "scoped",
         provider: block.provider,
         title: block.title,
         startedAt: block.startedAt,
@@ -931,7 +936,6 @@ export const make = Effect.fn("WorklogService.make")(function* (config?: Worklog
       })),
       {
         calendarName: feed.name,
-        localEnvironmentIds,
         timeZone: feed.timeZone,
         generatedAt: latestTimestampIso,
         includeStatsInDescription: feed.includeStatsInDescription,

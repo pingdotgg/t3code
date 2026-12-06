@@ -151,7 +151,13 @@ describe("WorklogRuntimeWiring", () => {
     ),
   );
 
-  it.effect.each(["query", "subscription", "subscription with local"] as const)(
+  it.effect.each([
+    "query",
+    "subscription",
+    "subscription with local",
+    "subscription with backfilled peer environment",
+    "merged subscription with backfilled peer environment",
+  ] as const)(
     "merges linked environments' entries for %s, skipping a peer that does not answer",
     (operation) => {
       let linuxUnavailable = false;
@@ -180,12 +186,15 @@ describe("WorklogRuntimeWiring", () => {
         const service = yield* WorklogService;
 
         if (operation !== "query") {
-          const hasLocal = operation === "subscription with local";
+          const hasLocal = operation !== "subscription";
           if (hasLocal) {
             const store = yield* WorklogStore;
             yield* store.upsertEntries([
               {
                 ...peerEntry("shared-1", "2026-11-22T09:00:00.000Z", "2026-11-22T10:00:00.000Z"),
+                environmentId: EnvironmentId.make(
+                  operation.includes("backfilled peer environment") ? "env-linux" : "env-local",
+                ),
                 sourceKey: "local",
                 title: "Local run",
               },
@@ -194,7 +203,7 @@ describe("WorklogRuntimeWiring", () => {
           yield* service.createIcalFeed({
             name: "Peers",
             rawToken: "peers",
-            gapToleranceMinutes: 0,
+            gapToleranceMinutes: operation.startsWith("merged") ? 5 : 0,
             filter: {
               environmentIds: [
                 EnvironmentId.make("env-local"),

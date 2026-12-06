@@ -45,7 +45,12 @@ describe("icalGenerator.core", () => {
     };
     for (const rows of [winningEvents, winningEvents.toReversed()]) {
       for (const localEnvironmentIds of [["a"]]) {
-        const feed = generateWorklogIcalFeed(rows, { localEnvironmentIds }).replace(/\r\n /g, "");
+        const feed = generateWorklogIcalFeed(
+          rows.map((event) => ({
+            ...event,
+            uidOwnership: localEnvironmentIds.includes(event.environmentId) ? "legacy" : "scoped",
+          })),
+        ).replace(/\r\n /g, "");
         const identities = Object.fromEntries(
           feed
             .split("BEGIN:VEVENT\r\n")
@@ -74,7 +79,12 @@ describe("icalGenerator.core", () => {
       { ...event, id: "unique", environmentId: "env-b" },
     ];
     const uids = (rows: typeof events, localEnvironmentIds: string[] = []) =>
-      generateWorklogIcalFeed(rows, { localEnvironmentIds })
+      generateWorklogIcalFeed(
+        rows.map((event) => ({
+          ...event,
+          uidOwnership: localEnvironmentIds.includes(event.environmentId) ? "legacy" : "scoped",
+        })),
+      )
         .replace(/\r\n /g, "")
         .match(/^UID:.*$/gm)!;
     const initial = uids(events);

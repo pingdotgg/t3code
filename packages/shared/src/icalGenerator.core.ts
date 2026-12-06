@@ -17,6 +17,7 @@ const ICAL_CRLF = "\r\n";
 export interface IcalWorklogEventInput {
   readonly id: string;
   readonly environmentId?: string | undefined;
+  readonly uidOwnership?: "legacy" | "scoped" | undefined;
   readonly provider: string;
   readonly title: string;
   readonly startedAt: string | number;
@@ -34,8 +35,6 @@ export interface IcalWorklogEventInput {
 }
 
 export interface IcalFeedGenerationOptions {
-  // Only environments owned by the caller may retain legacy UIDs.
-  readonly localEnvironmentIds?: ReadonlyArray<string> | undefined;
   readonly calendarName?: string | undefined;
   readonly prodId?: string | undefined;
   readonly timeZone?: string | undefined;
@@ -196,15 +195,13 @@ function encodeUidComponent(value: string): string {
 // Peer availability must never change UID ownership. Only local events compete for legacy IDs.
 function resolveUids(
   events: ReadonlyArray<IcalWorklogEventInput>,
-  localEnvironmentIds: ReadonlyArray<string>,
   uidDomain: string,
 ): ReadonlyArray<string> {
   const ids = events.map((event) => event.id.replace(/[^a-zA-Z0-9._:-]/g, "-"));
   const uids = ids.map((id) => `${id}@${uidDomain}`);
-  const local = new Set(localEnvironmentIds);
   const groups = new Map<string, Array<number>>();
   for (const [index, event] of events.entries()) {
-    if (event.environmentId !== undefined && !local.has(event.environmentId)) {
+    if (event.environmentId !== undefined && event.uidOwnership !== "legacy") {
       uids[index] =
         encodeUidComponent(event.id) +
         ":env:" +
@@ -248,7 +245,7 @@ export function generateWorklogIcalFeed(
   const calendarName = options?.calendarName ?? "T3 Code Agent Worklog";
   const uidDomain = options?.uidDomain ?? "t3.codes";
   const dtStamp = formatIcalUtcDateTime(options?.generatedAt ?? "2026-01-01T00:00:00.000Z");
-  const uids = resolveUids(events, options?.localEnvironmentIds ?? [], uidDomain);
+  const uids = resolveUids(events, uidDomain);
 
   const rawLines: Array<string> = [
     "BEGIN:VCALENDAR",

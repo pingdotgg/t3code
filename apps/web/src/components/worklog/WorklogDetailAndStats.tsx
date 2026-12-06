@@ -1,10 +1,6 @@
 import { type EnvironmentId, type IcalFeedId } from "@t3tools/contracts";
+import { formatWorklogDurationLabel } from "@t3tools/shared/icalGenerator.core";
 import {
-  formatWorklogDurationLabel,
-  generateWorklogIcalFeed,
-} from "@t3tools/shared/icalGenerator.core";
-import {
-  getWorklogBlockCalendarId,
   type MergedWorklogCoreBlock,
   type WorklogDaySlice,
 } from "@t3tools/shared/worklogGrouping.core";
@@ -49,6 +45,8 @@ import {
   type EnvironmentWorklogStatus,
   useWorklogIcalFeeds,
 } from "~/state/worklog";
+
+import { generateWorklogDownload } from "./worklogDownload.core";
 
 function formatLocalTimestamp(isoOrMs: string | number, timeZone: string, locale: string): string {
   const date = typeof isoOrMs === "number" ? new Date(isoOrMs) : new Date(Date.parse(isoOrMs));
@@ -420,30 +418,11 @@ export function WorklogIcalDialog(props: WorklogIcalDialogProps) {
   const [copiedUrl, setCopiedUrl] = useState(false);
 
   const handleDownloadIcs = () => {
-    const ics = generateWorklogIcalFeed(
-      props.blocks.map((block) => ({
-        id: getWorklogBlockCalendarId(block),
-        environmentId: block.environmentId,
-        provider: block.provider,
-        title: block.title,
-        startedAt: block.startedAt,
-        endedAt: block.endedAt,
-        durationMs: block.durationMs,
-        turnCount: block.turnCount,
-        status: block.status,
-        source: block.source,
-        threadRole: block.threadRole,
-        ...(block.projectTitle !== undefined ? { projectTitle: block.projectTitle } : {}),
-        ...(block.summary !== undefined ? { summary: block.summary } : {}),
-        stats: block.stats,
-        ...(block.threadUrl !== undefined ? { threadUrl: block.threadUrl } : {}),
-      })),
-      {
-        calendarName: "T3 Code Agent Worklog",
-        timeZone: props.timeZone,
-        generatedAt: props.nowMs,
-      },
-    );
+    const ics = generateWorklogDownload(props.blocks, {
+      timeZone: props.timeZone,
+      generatedAt: props.nowMs,
+      localEnvironmentId: props.defaultEnvironmentId,
+    });
     triggerIcsDownload("t3-agent-worklog.ics", ics);
   };
 
