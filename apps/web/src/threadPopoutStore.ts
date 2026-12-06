@@ -152,8 +152,11 @@ export async function openThreadPopout(threadRef: ScopedThreadRef): Promise<void
     const child = window.open("about:blank", name, "popup");
     if (child === null) return;
     const stopMirroringStyles = mirrorDocumentStyles(child.document);
-    await stylesLoaded(child.document);
-    if (child.closed) {
+    // A window closed while its styles load never reports them as loaded.
+    const closed = new Promise<"closed">((resolve) => {
+      child.addEventListener("pagehide", () => resolve("closed"), { once: true });
+    });
+    if ((await Promise.race([stylesLoaded(child.document), closed])) === "closed") {
       stopMirroringStyles();
       return;
     }
