@@ -14,6 +14,18 @@ function setup(items: ReadonlyArray<SettingsSearchItem> = [THEME_ITEM]) {
   settingsSearch.items = items;
 }
 
+vi.mock("./useExtensionSettingsPages", () => ({
+  useExtensionSettingsPages: () => ({
+    pages: [
+      {
+        entry: { manifest: { id: "test.extension", name: "Test extension" } },
+        page: { id: "settings", title: "Test extension" },
+      },
+    ],
+  }),
+  extensionSettingsPath: (id: string, page: string) => `/settings/extension/${id}/${page}`,
+}));
+
 vi.mock("./useAvailableSettingsSearchItems", () => ({
   useAvailableSettingsSearchItems: () => settingsSearch.items,
   useHasSecretProvidersEnvironment: () => false,
@@ -51,5 +63,26 @@ it("ignores composing keys in the search", async () => {
   await userEvent.keyboard("{Enter}");
   await vi.waitFor(() =>
     expect(screen.router?.state.location.pathname).toBe("/settings/appearance"),
+  );
+});
+
+it("opens the last extension page using the settings keyboard navigation", async () => {
+  await page.viewport(1280, 800);
+  await using screen = await render(
+    <SidebarProvider defaultOpen>
+      <SettingsSidebarNav pathname="/settings/general" />
+    </SidebarProvider>,
+    { router: "/settings/general" },
+  );
+  await userEvent.click(page.getByRole("button", { name: "General", exact: true }));
+  await userEvent.keyboard("{End}");
+  await expect
+    .element(page.getByRole("button", { name: "Test extension", exact: true }))
+    .toHaveFocus();
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() =>
+    expect(screen.router?.state.location.pathname).toBe(
+      "/settings/extension/test.extension/settings",
+    ),
   );
 });
