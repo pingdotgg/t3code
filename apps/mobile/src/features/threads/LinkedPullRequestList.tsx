@@ -61,6 +61,7 @@ export function useLinkedPullRequestLines(
   const repository = options?.repository;
   const sort = options?.sort;
   const openFirst = options?.openFirst ?? true;
+  const getStatus = options?.getStatus;
   return useMemo(() => {
     const chains = resolveThreadPullRequestChains(pullRequests);
     return filterAndSortPullRequestListLines(chains, {
@@ -69,8 +70,9 @@ export function useLinkedPullRequestLines(
       repository: repository ?? null,
       sort: sort ?? "updated",
       openFirst,
+      getStatus,
     });
-  }, [pullRequests, query, state, repository, sort, openFirst]);
+  }, [pullRequests, query, state, repository, sort, openFirst, getStatus]);
 }
 
 export function linkedPullRequestKey(line: PullRequestListLine) {

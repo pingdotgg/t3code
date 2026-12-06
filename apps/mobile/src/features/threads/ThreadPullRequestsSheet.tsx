@@ -2,7 +2,8 @@ import { useNavigation, type StaticScreenProps } from "@react-navigation/native"
 import { LegendList } from "@legendapp/list/react-native";
 import {
   linkedPullRequestRepositories,
-  visibleThreadPullRequests,
+  pullRequestListLines,
+  resolveThreadPullRequestChains,
   type LinkedPullRequestSort,
   type LinkedPullRequestStateFilter,
 } from "@t3tools/client-runtime/thread-pull-requests";
@@ -69,7 +70,10 @@ export function ThreadPullRequestsSheet(
   const { selectedThread, selectedThreadProject, selectedEnvironmentRuntime } =
     useThreadSelection();
   const rawLinks = useLinkedPullRequests(selectedThread, selectedEnvironmentRuntime);
-  const allLinks = useMemo(() => visibleThreadPullRequests(rawLinks), [rawLinks]);
+  const allLinks = useMemo(
+    () => pullRequestListLines(resolveThreadPullRequestChains(rawLinks)).map((line) => line.link),
+    [rawLinks],
+  );
   const repositories = useMemo(() => linkedPullRequestRepositories(rawLinks), [rawLinks]);
   const lines = useLinkedPullRequestLines(selectedThread, selectedEnvironmentRuntime, {
     query,

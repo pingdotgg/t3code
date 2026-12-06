@@ -254,6 +254,49 @@ it.effect.skipIf(windowsHost)(
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
+// xdg-mime falls back to `xprop -root` on desktops it does not recognize, which makes a
+// compositor with on-demand Xwayland start an X server whenever a client connects.
+it.effect.skipIf(windowsHost)(
+  "the Linux file-manager probe gives xdg-mime no X display to connect to",
+  () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const binDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-editors-" });
+      for (const name of ["xdg-open", "xdg-mime"]) {
+        const filePath = path.join(binDir, name);
+        yield* fileSystem.writeFileString(filePath, "#!/bin/sh\n");
+        yield* fileSystem.chmod(filePath, 0o755);
+      }
+      const env = { PATH: binDir, DISPLAY: ":0", XDG_CURRENT_DESKTOP: "umbriel" };
+
+      const spawned: ChildProcess.StandardCommand[] = [];
+      yield* Effect.gen(function* () {
+        const launcher = yield* ExternalLauncher.ExternalLauncher;
+        yield* launcher.resolveAvailableEditors();
+      }).pipe(
+        Effect.provide(
+          layerTest({
+            platform: "linux",
+            env,
+            onSpawn: (command) => spawned.push(command),
+            spawnResult: (command) =>
+              command.command === "xdg-mime"
+                ? { stdout: "org.gnome.Nautilus.desktop\n" }
+                : undefined,
+          }),
+        ),
+        Effect.provideService(HostProcess.Environment, env),
+      );
+
+      for (const command of spawned.filter(({ command }) => command === "xdg-mime")) {
+        const inheritsHostEnv = command.options.extendEnv !== false;
+        const display = inheritsHostEnv ? env.DISPLAY : command.options.env?.DISPLAY;
+        assert.isUndefined(display, "xdg-mime would reach the X server through DISPLAY");
+      }
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
 // A project opened from T3 must not replace the editor's last active window.
 it.effect.skipIf(windowsHost)(
   "opens a project folder in a new VS Code window and a file in the existing one",

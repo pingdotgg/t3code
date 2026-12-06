@@ -7,13 +7,22 @@ import {
   threadCanStartHandoff,
   threadHandoffClosesComposer,
 } from "@t3tools/client-runtime/state/peerLinks";
-import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { resolveProjectDisplayTitle } from "@t3tools/client-runtime/state/project-grouping";
+import {
+  isAtomCommandInterrupted,
+  runAtomCommand,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
+import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import {
   deriveProviderSubagentStatus,
   deriveRunlessWorkStartedAt,
   deriveThreadActivityRun,
+  deriveThreadRuntime,
   deriveThreadStructureRuntime,
   formatModelSelectionEffort,
+  threadRuntimeHasInterruptibleRun,
 } from "@t3tools/client-runtime/state/thread-execution";
 import { threadErrorText } from "@t3tools/client-runtime/state/threads";
 import { workspacePreparationRetryRunIds } from "@t3tools/client-runtime/state/turn-item-presentation";
@@ -36,7 +45,7 @@ import {
 import { formatModelSlugName } from "@t3tools/shared/model";
 import * as DateTime from "effect/DateTime";
 import { msg, part, plural } from "gt-i18n";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Platform } from "nitro-ui-core";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import {
@@ -63,13 +72,19 @@ import { useServerBrowserEnabled, useThreadServerBrowserTabCount } from "../../s
 import { appAtomRegistry } from "../../state/registry.ts";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import { preferencesAtom, readPreferences, savePreferences } from "../../state/preferences.ts";
-import { serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
+import {
+  readEnvironmentScope,
+  serverEnvironment,
+  useEnvironmentScope,
+} from "../../state/server.ts";
+import { shellEnvironment } from "../../state/shell.ts";
 import { resumeThreadRun, stopThread, useThreadRunControls } from "../../state/threadRun.ts";
 import {
   composerSettingsAtom,
   environmentProjects,
   environmentThreadDetails,
   environmentThreadShells,
+  projectAtomOrNone,
   threadEnvironment,
   visitThread,
 } from "../../state/threads.ts";
@@ -78,7 +93,7 @@ import { KeyboardInset } from "../../ui/KeyboardInset.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { useSafeArea } from "../../ui/safeArea.ts";
 import { useTheme } from "../../ui/theme.ts";
-import { isListScrolling, waitForScrollIdle } from "../../ui/uikit.ts";
+import { confirm, isListScrolling, showAlert, waitForScrollIdle } from "../../ui/uikit.ts";
 import { BrowserPreviewScreen, useOpenBrowserPreview } from "../browser/BrowserPreviewScreen.tsx";
 import { LocalPreviewScreen } from "../browser/LocalPreviewScreen.tsx";
 import { ThreadBrowserFloat } from "../browser/ThreadBrowserFloat.tsx";
@@ -330,9 +345,26 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     }),
   );
 
-  const stop = () => {
-    if (runControls.interruptibleRunId !== null)
-      void stopThread(threadRef, runControls.interruptibleRunId);
+  // This screen shows one thread of one environment for its lifetime, so the run names the target.
+  const confirmedStopRunIds = useRef(new Set<RunId>());
+  const stop = async () => {
+    const runId = runControls.interruptibleRunId;
+    if (runId === null) return;
+    if (!confirmedStopRunIds.current.has(runId)) {
+      const confirmed = await confirm({
+        title: m(msg("Stop agent?")),
+        message: m(msg`Stop ${{ label: shell?.title ?? params.title }}?`),
+        confirmText: m(msg({ context: "verb, confirm button" })`Stop`),
+        destructive: true,
+      });
+      if (!confirmed) return;
+      // The run can end, or another start, while the alert is up.
+      const current = appAtomRegistry.get(environmentThreadDetails.threadAtom(threadRef));
+      const runtime = current === null ? null : deriveThreadRuntime(current.projection);
+      if (!threadRuntimeHasInterruptibleRun(runtime) || runtime?.activeRunId !== runId) return;
+      confirmedStopRunIds.current.add(runId);
+    }
+    void stopThread(threadRef, runId);
   };
   const missingWorkspace = useMissingWorkspace(shell);
   const resume = async () => {
@@ -345,6 +377,22 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
 
   const toolCallVisibility = useAtomValue(preferencesAtom, (p) => p.toolCallVisibility);
   const projectId = shell?.projectId ?? thread?.projection.thread.projectId ?? null;
+  const project = useAtomValue(projectAtomOrNone(environmentId, projectId));
+  const projectGroupingMode = useAtomValue(preferencesAtom, (p) => p.projectGroupingMode);
+  // A stable selector runs once per change to the project list, not once per render.
+  const selectProjectTitle = useCallback(
+    (projects: ReadonlyArray<EnvironmentProject>) =>
+      project === null
+        ? null
+        : resolveProjectDisplayTitle(project, projects, {
+            sidebarProjectGroupingMode: projectGroupingMode,
+            sidebarProjectGroupingOverrides: {},
+          }),
+    [project, projectGroupingMode],
+  );
+  // The route's subtitle stands in until the project reaches this client.
+  const projectTitle =
+    useAtomValue(environmentProjects.projectsAtom, selectProjectTitle) ?? params.subtitle;
 
   useEffect(() => {
     void visitThread(threadRef);
@@ -483,6 +531,37 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   const canShareWithGuest = useCanShareWithGuest(environmentId);
   const linkedPullRequests = shell?.pullRequests?.length ?? 0;
   const m = useMessages();
+  const hasDevin = useAtomValue(
+    serverEnvironment.configValueAtom(environmentId),
+    (config) => config?.availableEditors.includes("devin") === true,
+  );
+  const worktreePath = useAtomValue(environmentThreadDetails.worktreePathAtom(threadRef));
+  // A thread bound for a worktree opens there or not at all, never in the project's own checkout.
+  const requiresWorktreePath = useMemo(
+    () =>
+      projection === null ||
+      projection.runs.findLast((run) => run.workspacePreparation !== undefined)
+        ?.workspacePreparation?.type === "worktree",
+    [projection],
+  );
+  const editorCwd = requiresWorktreePath ? (worktreePath ?? shell?.worktreePath ?? null) : cwd;
+  const openInDevin = async () => {
+    if (editorCwd === null || !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)) {
+      return;
+    }
+    const result = await runAtomCommand(
+      appAtomRegistry,
+      shellEnvironment.openInEditor,
+      { environmentId, input: { cwd: editorCwd, editor: "devin" } },
+      { reportFailure: false },
+    );
+    if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return;
+    const error = squashAtomCommandFailure(result);
+    void showAlert(
+      m(msg`Open in ${{ editor: "Devin" }}`),
+      errorDisplayMessage(error, m) ?? String(error),
+    );
+  };
   const locale = useLocale();
   const embedWidth = useTimelineEmbedWidth();
 
@@ -495,6 +574,18 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
 
   // apps/mobile reaches these from its command palette and the thread row; Nitro has no palette.
   const threadMenuItems = [
+    ...(hasDevin && editorCwd !== null
+      ? [
+          {
+            id: "thread-open-in-devin",
+            title: m(msg`Open in ${{ editor: "Devin" }}`),
+            icon: "desktopcomputer",
+            ...(environmentLabel === undefined ? {} : { subtitle: environmentLabel }),
+            disabled: !canOperate,
+            onPress: () => void openInDevin(),
+          },
+        ]
+      : []),
     ...(linkedPullRequests > 0
       ? [
           {
@@ -1189,8 +1280,8 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
               subtitle:
                 gitMenu.busy ??
                 (environmentLabel !== undefined
-                  ? `${params.subtitle} · ${environmentLabel}`
-                  : params.subtitle),
+                  ? `${projectTitle} · ${environmentLabel}`
+                  : projectTitle),
             }}
             {...(inspectorPreview !== undefined
               ? {}

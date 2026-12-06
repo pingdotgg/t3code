@@ -18,12 +18,12 @@ import {
 import {
   filterAndSortPullRequestListLines,
   linkedPullRequestRepositories,
+  pullRequestListLines,
   type LinkedPullRequestSort,
   type LinkedPullRequestStateFilter,
   type PullRequestListLine,
   resolveThreadPullRequestChains,
   threadPullRequestKeyOf,
-  visibleThreadPullRequests,
 } from "@t3tools/client-runtime/thread-pull-requests";
 import {
   AuthOrchestrationOperateScope,
@@ -31,13 +31,14 @@ import {
   type ThreadPullRequestLink,
 } from "@t3tools/contracts";
 import { msg, select, type Msg } from "gt-i18n";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { openUrl } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
+import { useReconciledThreadPullRequests } from "../../state/pullRequestObservations.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { useEnvironmentScope } from "../../state/server.ts";
 import { environmentServerConfigsAtom } from "../../state/threadList.ts";
@@ -185,10 +186,14 @@ export function ThreadPullRequestsScreen() {
   const terminology = sourceControlClients.get(project?.repositoryIdentity?.provider).changeRequest;
   const term = changeRequestTermKind(terminology.singular);
 
-  const rawLinks = capabilities === undefined ? [] : (thread?.pullRequests ?? []);
-  const allLinks = visibleThreadPullRequests(rawLinks);
+  const pullRequests = useReconciledThreadPullRequests(
+    threadRef.environmentId,
+    thread?.pullRequests,
+  );
+  const rawLinks = capabilities === undefined ? [] : pullRequests;
   const repositories = linkedPullRequestRepositories(rawLinks);
   const chains = resolveThreadPullRequestChains(rawLinks);
+  const allLinks = pullRequestListLines(chains).map((line) => line.link);
   const lines = filterAndSortPullRequestListLines(chains, {
     query,
     state: stateFilter,
@@ -198,6 +203,10 @@ export function ThreadPullRequestsScreen() {
   });
   const totalCount = allLinks.length;
   const openCount = allLinks.filter(isOpenLink).length;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- The uncontrolled native search field is removed when the last link disappears.
+  useEffect(() => {
+    if (totalCount === 0) setQuery("");
+  }, [totalCount]);
   const hasActiveFilter =
     query.trim().length > 0 || stateFilter !== "all" || repositoryFilter !== null;
   const hasFilterOrSort = stateFilter !== "all" || repositoryFilter !== null || sort !== "updated";
