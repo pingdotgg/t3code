@@ -106,7 +106,7 @@ final class ImageGalleryController: UIViewController, UIScrollViewDelegate {
         }
         for (number, page) in pages { page.isCurrent = number == index }
         let count = items.count > 1 ? String(localized: "\(index + 1) of \(items.count)") : nil
-        navigationItem.setPreviewTitle(items[index].name, machine: machine, count: count)
+        navigationItem.setTitle(items[index].name, machine: machine, count: count)
         updateControls()
     }
 

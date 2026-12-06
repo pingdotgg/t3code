@@ -2,18 +2,6 @@ import AVKit
 import QuickLook
 import UniformTypeIdentifiers
 
-extension UINavigationItem {
-    func setPreviewTitle(_ filename: String, machine: String, count: String? = nil) {
-        let owner = count.map { machine + " · " + $0 } ?? machine
-        if #available(iOS 26, *) {
-            title = filename
-            subtitle = owner
-        } else {
-            title = owner + " · " + filename
-        }
-    }
-}
-
 enum AttachmentPreview {
     @MainActor private static let caches = NSMapTable<RPCClient, NSCache<NSData, UIImage>>(
         keyOptions: [.weakMemory, .objectPointerPersonality], valueOptions: .strongMemory
@@ -278,7 +266,7 @@ final class AssetViewer: UIViewController, QLPreviewControllerDataSource, ChatOu
 
     func open(from source: UIViewController, machine: String?) {
         self.machine = machine
-        if let machine, let title { navigationItem.setPreviewTitle(title, machine: machine) }
+        if let machine, let title { navigationItem.setTitle(title, machine: machine) }
         if let chat = source as? ChatController, chat.showInPane(self) { return }
         navigationItem.leftBarButtonItem = UIBarButtonItem(
             systemItem: .close,

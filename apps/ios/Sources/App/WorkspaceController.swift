@@ -198,7 +198,9 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
             var target = destination(pane)
             if #available(iOS 26, *) {
                 let subtitle = page.headingSubtitle(machine: target.machine, status: target.status)
-                if output.navigationItem.subtitle != subtitle { output.navigationItem.subtitle = subtitle }
+                if output.navigationItem.subtitle != subtitle {
+                    output.navigationItem.setMachineSubtitle(target.machine, in: subtitle)
+                }
             }
             target.title = output.title ?? target.title
             button?.show(target)

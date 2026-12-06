@@ -70,7 +70,7 @@ final class ChatController: UIViewController {
     private var keyboardBottom: NSLayoutConstraint!
     private weak var otherPaneInput: UIView?
     private var finding = false
-    private lazy var controls = UIStackView(arrangedSubviews: [banner, guest, agents, queue, goal, prompts, start, fileRecovery, composer.view])
+    private lazy var controls = UIStackView(arrangedSubviews: [banner, guest, agents, queue, goal, start, fileRecovery, composer.view])
     private var controlsCenter: NSLayoutConstraint!
     private var controlsWidth: NSLayoutConstraint!
     private var preferredWidth: NSLayoutConstraint!
@@ -159,6 +159,9 @@ final class ChatController: UIViewController {
         controls.axis = .vertical
         controls.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(controls)
+        prompts.host = self
+        prompts.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(prompts)
         composer.didMove(toParent: self)
         let safe = view.safeAreaLayoutGuide
         controlsCenter = controls.centerXAnchor.constraint(equalTo: safe.centerXAnchor)
@@ -175,8 +178,9 @@ final class ChatController: UIViewController {
             center.addObserver(self, selector: #selector(editingBegan(_:)), name: name, object: nil)
         }
         bottomClearance = controls.bottomAnchor.constraint(lessThanOrEqualTo: view.bottomAnchor)
-        let chatBottom = timeline.view.bottomAnchor.constraint(equalTo: controls.topAnchor)
-        let findBottom = timeline.view.bottomAnchor.constraint(equalTo: controls.bottomAnchor)
+        // A request can arrive while Find has replaced the composer.
+        let chatBottom = prompts.bottomAnchor.constraint(equalTo: controls.topAnchor)
+        let findBottom = prompts.bottomAnchor.constraint(equalTo: controls.bottomAnchor)
         timeline.onFindVisibility = { [weak self] searching in
             self?.finding = searching
             self?.updateKeyboardAnchor()
@@ -189,6 +193,9 @@ final class ChatController: UIViewController {
         NSLayoutConstraint.activate([
             timeline.view.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             timeline.view.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            timeline.view.bottomAnchor.constraint(equalTo: prompts.topAnchor),
+            prompts.leadingAnchor.constraint(equalTo: controls.leadingAnchor),
+            prompts.trailingAnchor.constraint(equalTo: controls.trailingAnchor),
             chatBottom,
             empty.centerYAnchor.constraint(equalTo: timeline.view.safeAreaLayoutGuide.centerYAnchor),
             empty.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: 20),
@@ -313,7 +320,7 @@ final class ChatController: UIViewController {
         composer.shortViewport = keyboard.height > safe.bottom && keyboard.minY < 520
         let divisions = view.reservedRegions(kind: .division).map { $0.frame }
         let occlusions = view.reservedRegions(kind: .occlusion).map { $0.frame }
-        let height: CGFloat = finding ? 0 : controls.bounds.height
+        let height = prompts.bounds.height + (finding ? 0 : controls.bounds.height)
         let keyboardTop: CGFloat? = keyboardBottom.isActive && !keyboard.isEmpty ? keyboard.minY : nil
         let extra = WorkspaceGeometry.composerInsets(bounds: view.bounds, safe: safe, divisions: divisions,
             occlusions: occlusions, controlsHeight: height, keyboardTop: keyboardTop)
@@ -686,6 +693,8 @@ final class ChatController: UIViewController {
         let status: String?
         if let bannerMessage {
             status = finding ? bannerMessage : nil
+        } else if !prompts.isHidden {
+            status = String(localized: "Needs attention")
         } else {
             status = thread?.isRunning == true ? String(localized: "Working") : nil
         }
@@ -695,7 +704,7 @@ final class ChatController: UIViewController {
         // when the Duo moves the buttons between the side and the top.
         if #available(iOS 26, *) {
             navigationItem.title = title
-            navigationItem.subtitle = subtitle
+            navigationItem.setMachineSubtitle(host, in: subtitle)
             if navigationItem.titleMenuProvider == nil {
                 navigationItem.titleMenuProvider = { [weak self] _ in
                     guard let self else { return nil }

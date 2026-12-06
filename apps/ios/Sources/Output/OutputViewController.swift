@@ -19,7 +19,7 @@ extension RichToolOutput {
             name: name, attachmentID: id, rpc: rpc, environment: environment,
             file: attachment, conversation: conversation
         )
-        page.navigationItem.setPreviewTitle(name, machine: machine)
+        page.navigationItem.setTitle(name, machine: machine)
         (source.presentedViewController ?? source).present(
             UINavigationController(rootViewController: page), animated: true)
     }

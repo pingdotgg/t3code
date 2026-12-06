@@ -2,6 +2,7 @@ import UIKit
 
 final class PromptSheet: UIViewController, UITextViewDelegate {
     let prompt: ThreadPrompt
+    private let machine: String
     let draft: PromptDraft
     let enabled: Bool
     let allowsFiles: Bool
@@ -17,9 +18,10 @@ final class PromptSheet: UIViewController, UITextViewDelegate {
     private var renderedWidth: CGFloat = 0
     private var planRender: Task<Void, Never>?
 
-    init(prompt: ThreadPrompt, draft: PromptDraft, enabled: Bool, allowsFiles: Bool,
+    init(prompt: ThreadPrompt, machine: String, draft: PromptDraft, enabled: Bool, allowsFiles: Bool,
          submit: @escaping (ThreadPrompt.Response) async throws -> Void) {
         self.prompt = prompt
+        self.machine = machine
         self.draft = draft
         self.enabled = enabled && prompt.actionable
         self.allowsFiles = allowsFiles
@@ -31,7 +33,7 @@ final class PromptSheet: UIViewController, UITextViewDelegate {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        title = prompt.title
+        defer { navigationItem.setTitle(title ?? prompt.title, machine: machine) }
         view.backgroundColor = .black
         navigationItem.leftBarButtonItem = UIBarButtonItem(systemItem: .close, primaryAction: UIAction {
             [weak self] _ in self?.dismiss(animated: true)

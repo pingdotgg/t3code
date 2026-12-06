@@ -14,6 +14,7 @@ final class PromptDraft {
 }
 
 final class PromptBar: UIView {
+    weak var host: ChatController?
     var commands: ChatCommands?
     var workspace: WorkspaceData? {
         didSet { if workspace !== oldValue { observeRelated() } }
@@ -98,7 +99,10 @@ final class PromptBar: UIView {
         guard changed else { return }
         drafts = drafts.filter { key, _ in next.contains { $0.key == key } }
         if let sheet, !isCurrent(sheet.prompt) { closeSheet() }
-        isHidden = next.isEmpty
+        if isHidden != next.isEmpty {
+            isHidden = next.isEmpty
+            host?.updateHeading()
+        }
         invalidateIntrinsicContentSize()
         guard let first = next.first else {
             button.menu = nil
@@ -163,12 +167,6 @@ final class PromptBar: UIView {
         sheet = nil
     }
 
-    private var host: UIViewController? {
-        var responder: UIResponder? = self
-        while let current = responder, !(current is UIViewController) { responder = current.next }
-        return responder as? UIViewController
-    }
-
     // A redirect belongs to this thread. A child approval shown here must never consume its parent's message.
     private var pendingApprovals: [ThreadPrompt] {
         guard let detail, !prompts.contains(where: { $0.kind == .questions }) else { return [] }
@@ -194,7 +192,7 @@ final class PromptBar: UIView {
         }
         let title = feedback ? String(localized: "Decline with this feedback?")
             : String(localized: "Decline pending approvals and send this message?")
-        let summary = declining.compactMap(\.summary).joined(separator: "\n\n")
+        let summary = ([host.machineName] + declining.compactMap(\.summary)).joined(separator: "\n\n")
         let alert = UIAlertController(title: title, message: summary, preferredStyle: .alert)
         let confirmed = await withCheckedContinuation { continuation in
             alert.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel) { _ in continuation.resume(returning: false) })
@@ -219,7 +217,7 @@ final class PromptBar: UIView {
         let draft = drafts[prompt.key] ?? PromptDraft()
         if prompt.kind == .questions || prompt.kind == .approval { drafts[prompt.key] = draft }
         let enabled = canOperate && detail?.isCached == false && (prompt.kind == .plan ? onImplementPlan != nil : commands != nil)
-        let content = PromptSheet(prompt: prompt, draft: draft, enabled: enabled, allowsFiles: upload != nil) {
+        let content = PromptSheet(prompt: prompt, machine: host.machineName, draft: draft, enabled: enabled, allowsFiles: upload != nil) {
             [weak self] response in
             guard let self else { throw CancellationError() }
             try await self.submit(response, for: prompt, draft: draft)
