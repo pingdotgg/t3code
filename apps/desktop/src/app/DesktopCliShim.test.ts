@@ -67,6 +67,17 @@ const fakeAppImage = (canMount = true, app = REPORTER) => {
   return { root, image, appImage, shim };
 };
 
+const isAlive = (pid: number) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+const hasSetsid = NodeChildProcess.spawnSync("setsid", ["true"]).status === 0;
+
 describe("renderCliShim", () => {
   // The server skips its compile cache only under APPIMAGE; each mount path is new.
   it("tells the CLI it runs from the mounted AppImage", () => {
@@ -76,6 +87,78 @@ describe("renderCliShim", () => {
     expect(result.stdout).toContain(`appimage=${appImage}`);
     const closedStdin = NodeChildProcess.spawnSync("sh", ["-c", '"$0" --version <&-', shim]);
     expect(closedStdin.status).toBe(3);
+  });
+
+  // Wrappers like AppImageLauncher's binfmt-bypass fork the AppImage runtime as a child inside
+  // the mounter session, and callers with SIGHUP ignored (daemons, nohup, desktop subprocesses)
+  // prevent SIGHUP from terminating the runtime (which already inherits SIGTERM=SIG_IGN).
+  it.each([
+    {
+      name: "child process in the mounter session when wrapper exits on SIGHUP",
+      wrapperScript: (root: string, runtime: string) =>
+        [
+          "#!/bin/sh",
+          '[ "$1" = --appimage-mount ] || exit 9',
+          `exec '${process.execPath}' -e 'const fs = require("node:fs"), cp = require("node:child_process"); fs.writeFileSync(process.argv[1], String(process.pid)); const c = cp.spawn(process.argv[2], [], { stdio: "inherit" }); process.on("SIGHUP", () => process.exit(0)); c.on("exit", () => process.exit(0));' '${root}/wrapper.pid' '${runtime}'`,
+          "",
+        ].join("\n"),
+      runtimeScript: (root: string, image: string) =>
+        [
+          "#!/bin/sh",
+          `exec '${process.execPath}' -e 'const fs = require("node:fs"); fs.writeFileSync(process.argv[1], String(process.pid)); process.on("SIGHUP", () => process.exit(0)); console.log(process.argv[2]); setInterval(() => {}, 1000);' '${root}/runtime.pid' '${image}'`,
+          "",
+        ].join("\n"),
+    },
+    {
+      name: "binfmt-bypass-style wrapper and child ignoring SIGHUP and SIGTERM",
+      wrapperScript: (root: string, runtime: string) =>
+        [
+          "#!/bin/sh",
+          '[ "$1" = --appimage-mount ] || exit 9',
+          `echo $$ >'${root}/wrapper.pid'`,
+          `'${runtime}' &`,
+          "child=$!",
+          `trap 'kill -HUP "$child" 2>/dev/null' HUP`,
+          'while kill -0 "$child" 2>/dev/null; do wait "$child" 2>/dev/null; done',
+          "",
+        ].join("\n"),
+      runtimeScript: (root: string, image: string) =>
+        [
+          "#!/bin/sh",
+          "trap '' HUP TERM",
+          `echo $$ >'${root}/runtime.pid'`,
+          `echo '${image}'`,
+          "while :; do sleep 60; done",
+          "",
+        ].join("\n"),
+    },
+  ])("tears down $name on exit", ({ wrapperScript, runtimeScript }) => {
+    if (!hasSetsid) return;
+    const root = tempRoot();
+    const image = NodePath.join(root, "image");
+    writeExecutable(NodePath.join(image, "t3code"), REPORTER);
+    const runtime = NodePath.join(root, "runtime");
+    writeExecutable(runtime, runtimeScript(root, image));
+    const appImage = NodePath.join(root, "T3 Code.AppImage");
+    writeExecutable(appImage, wrapperScript(root, runtime));
+    const shim = writeShim(root, { kind: "appimage", appImage, executableName: "t3code" });
+    let wrapperPid: number | undefined;
+    let runtimePid: number | undefined;
+    try {
+      const result = run(shim, ["--version"]);
+      expect(result.status).toBe(3);
+      wrapperPid = Number(NodeFS.readFileSync(NodePath.join(root, "wrapper.pid"), "utf8").trim());
+      runtimePid = Number(NodeFS.readFileSync(NodePath.join(root, "runtime.pid"), "utf8").trim());
+      expect(isAlive(wrapperPid)).toBe(false);
+      expect(isAlive(runtimePid)).toBe(false);
+    } finally {
+      for (const pid of [wrapperPid ? -wrapperPid : undefined, wrapperPid, runtimePid]) {
+        if (pid === undefined) continue;
+        try {
+          process.kill(pid, "SIGKILL");
+        } catch {}
+      }
+    }
   });
 
   it("keeps the install's T3 home under sudo, unless one is set", () => {

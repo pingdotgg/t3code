@@ -97,11 +97,34 @@ export const renderCliShim = (input: {
     "trap '' TERM",
     'setsid "$app" --appimage-mount >"$work/mount" 2>/dev/null &',
     "mounter=$!",
-    // It unmounts itself on TERM, which it now ignores, so the trap unmounts it. Lazily, like the
-    // runtime: the server's own children may still be exiting.
-    `trap '[ -z "$mount" ] || fusermount3 -uz "$mount" 2>/dev/null || fusermount -uz "$mount" 2>/dev/null; kill -HUP "$mounter" 2>/dev/null; rm -rf "$work"' EXIT`,
-    "trap 'exit 130' INT TERM HUP",
     "mount=",
+    // It unmounts itself on TERM, which it now ignores, so the trap unmounts it. Lazily, like the
+    // runtime: the server's own children may still be exiting. Signal the whole mounter process
+    // group (wrappers like AppImageLauncher's binfmt-bypass fork the runtime as a child inside the
+    // session) and fall back to SIGKILL when SIGHUP is ignored (e.g. callers with SIGHUP=SIG_IGN).
+    "cleanup() {",
+    "  trap '' INT TERM HUP",
+    '  if [ -n "$mounter" ]; then',
+    '    [ -z "$mount" ] || fusermount3 -uz "$mount" 2>/dev/null || fusermount -uz "$mount" 2>/dev/null',
+    '    kill -HUP -"$mounter" 2>/dev/null || kill -HUP "$mounter" 2>/dev/null',
+    "    i=0",
+    '    while [ "$i" -lt 6 ] && { kill -0 -"$mounter" 2>/dev/null || kill -0 "$mounter" 2>/dev/null; }; do',
+    "      LC_ALL=C sleep 0.05 2>/dev/null || sleep 1",
+    "      i=$((i + 1))",
+    "    done",
+    '    if [ "$i" -ge 6 ]; then',
+    '      kill -KILL -"$mounter" 2>/dev/null || kill -KILL "$mounter" 2>/dev/null',
+    '      wait "$mounter" 2>/dev/null',
+    '      while [ "$i" -lt 26 ] && kill -0 -"$mounter" 2>/dev/null; do',
+    "        LC_ALL=C sleep 0.05 2>/dev/null || sleep 1",
+    "        i=$((i + 1))",
+    "      done",
+    "    fi",
+    "  fi",
+    '  rm -rf "$work"',
+    "}",
+    "trap cleanup EXIT",
+    "trap 'exit 130' INT TERM HUP",
     'while kill -0 "$mounter" 2>/dev/null; do',
     '  mount=$(head -n 1 "$work/mount")',
     '  [ -d "$mount" ] && break',
@@ -110,6 +133,8 @@ export const renderCliShim = (input: {
     "done",
     // Without FUSE the runtime cannot mount (it prints why and exits); extracting the image still works.
     'if [ -z "$mount" ]; then',
+    '  wait "$mounter" 2>/dev/null',
+    "  mounter=",
     '  (cd "$work" && "$app" --appimage-extract >/dev/null) || { echo "Could not open $app." >&2; exit 1; }',
     '  mount="$work/squashfs-root"',
     "fi",
