@@ -28,6 +28,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 // Modes were removed from ACP v2, so the v1 wire schema is the source of truth.
 const isSessionModeState = Schema.is(EffectAcpSchemaV1.SessionModeState);
+const isJsonRecord = Schema.is(Schema.Record(Schema.String, Schema.Json));
 
 export interface AcpSessionMode {
   readonly id: string;
@@ -1179,11 +1180,11 @@ function unwrapT3ToolCallProxy(
   };
 }
 
-/** ACP lacks typed MCP calls; recognize provider metadata and terminal fallback commands. */
-export function extractMcpToolCallIdentity(
+function extractMcpToolCallIdentityInternal(
   toolCall: AcpToolCallState,
-  options?: {
+  options: {
     readonly embeddedTerminalCommands?: ReadonlyArray<string>;
+    readonly includeShellFallbacks: boolean;
   },
 ): AcpMcpToolCallIdentity | undefined {
   const rawInput = isRecord(toolCall.data.rawInput) ? toolCall.data.rawInput : undefined;
@@ -1268,13 +1269,18 @@ export function extractMcpToolCallIdentity(
       return { server: "t3-code", tool: deviceTool, ...(input === undefined ? {} : { input }) };
     }
   }
-  // Agents may expose MCP tools as shell commands named after the tool (`mcp__t3_code_<tool> args`);
-  // checked before titles so a `__` inside an argument cannot pass for a foreign server name.
-  const commandCall = T3_MCP_COMMAND_CALL.exec(toolCall.command ?? "")?.groups;
-  if (commandCall?.program !== undefined && !/^\s*(?:--help|-h)\s*$/.test(commandCall.args ?? "")) {
-    const commandTool = T3_MCP_TITLE_CALL.exec(commandCall.program)?.groups?.tool;
-    if (commandTool !== undefined && T3_MCP_TOOL_NAMES.has(commandTool)) {
-      return { server: "t3-code", tool: commandTool };
+  if (options.includeShellFallbacks) {
+    // Agents may expose MCP tools as shell commands named after the tool (`mcp__t3_code_<tool> args`);
+    // checked before titles so a `__` inside an argument cannot pass for a foreign server name.
+    const commandCall = T3_MCP_COMMAND_CALL.exec(toolCall.command ?? "")?.groups;
+    if (
+      commandCall?.program !== undefined &&
+      !/^\s*(?:--help|-h)\s*$/.test(commandCall.args ?? "")
+    ) {
+      const commandTool = T3_MCP_TITLE_CALL.exec(commandCall.program)?.groups?.tool;
+      if (commandTool !== undefined && T3_MCP_TOOL_NAMES.has(commandTool)) {
+        return { server: "t3-code", tool: commandTool };
+      }
     }
   }
   const candidates = [
@@ -1308,11 +1314,14 @@ export function extractMcpToolCallIdentity(
       return { server: "t3-code", tool: candidateTool };
     }
   }
+  if (!options.includeShellFallbacks) {
+    return undefined;
+  }
   const commands = [
     ...(toolCall.command === undefined ? [] : [toolCall.command]),
     // pi-acp reports the exec command line only as the verbatim title.
     ...(typeof toolCall.data.title === "string" ? [toolCall.data.title] : []),
-    ...(options?.embeddedTerminalCommands ?? []),
+    ...(options.embeddedTerminalCommands ?? []),
   ];
   for (const command of commands) {
     const match = ACP_MCP_FALLBACK_CALL.exec(command);
@@ -1325,6 +1334,21 @@ export function extractMcpToolCallIdentity(
     }
   }
   return undefined;
+}
+
+/** ACP lacks typed MCP calls; recognize provider metadata and terminal fallback commands. */
+export function extractMcpToolCallIdentity(
+  toolCall: AcpToolCallState,
+  options?: {
+    readonly embeddedTerminalCommands?: ReadonlyArray<string>;
+  },
+): AcpMcpToolCallIdentity | undefined {
+  return extractMcpToolCallIdentityInternal(toolCall, {
+    ...(options?.embeddedTerminalCommands === undefined
+      ? {}
+      : { embeddedTerminalCommands: options.embeddedTerminalCommands }),
+    includeShellFallbacks: true,
+  });
 }
 
 /** Capture IDs before resolveEmbeddedTerminalContent replaces them with text, to recover commands later. */
@@ -1347,7 +1371,12 @@ export function withTrackedPermissionToolCall(
   tracked: AcpToolCallState | undefined,
 ): EffectAcpSchema.RequestPermissionRequest {
   if (tracked === undefined) return params;
-  const { title, kind, rawInput } = params.toolCall;
+  const { title, kind, rawInput, _meta } = params.toolCall;
+  const hasEmptyRawInput =
+    isRecord(rawInput) &&
+    Object.keys(rawInput).length === 0 &&
+    isRecord(tracked.data.rawInput) &&
+    Object.keys(tracked.data.rawInput).length > 0;
   return {
     ...params,
     toolCall: {
@@ -1357,8 +1386,11 @@ export function withTrackedPermissionToolCall(
         : {}),
       // Unrecognised kinds map to command approvals, so only a tracked execute kind may grant execution.
       ...(kind === undefined && tracked.kind === "execute" ? { kind: "execute" as const } : {}),
-      ...(rawInput === undefined && tracked.data.rawInput !== undefined
+      ...((rawInput === undefined || hasEmptyRawInput) && tracked.data.rawInput !== undefined
         ? { rawInput: tracked.data.rawInput }
+        : {}),
+      ...(_meta === undefined && isJsonRecord(tracked.data.meta)
+        ? { _meta: tracked.data.meta }
         : {}),
     },
   };
@@ -1462,6 +1494,97 @@ export function withUnknownChangedPaths(
   return { ...(tracked ?? { toolCallId, data: {} }), changedPaths: "unknown" };
 }
 
+const MAX_MCP_APPROVAL_ARGS_CHARS = 4_000;
+
+function serializeMcpApprovalArguments(
+  input: Record<string, unknown> | undefined,
+): string | undefined {
+  if (input === undefined || Object.keys(input).length === 0) return undefined;
+  try {
+    const serialized = JSON.stringify(input);
+    if (serialized === undefined) return undefined;
+    if (serialized.length <= MAX_MCP_APPROVAL_ARGS_CHARS) return serialized;
+    const head = serialized
+      .slice(0, MAX_MCP_APPROVAL_ARGS_CHARS - 1)
+      .replace(/[\uD800-\uDBFF]$/u, "");
+    return `${head}…`;
+  } catch {
+    return undefined;
+  }
+}
+
+function mcpApprovalArguments(
+  toolCall: AcpToolCallState,
+  identity: AcpMcpToolCallIdentity,
+): Record<string, unknown> | undefined {
+  if (identity.input !== undefined) return identity.input;
+  const rawInput = isRecord(toolCall.data.rawInput) ? toolCall.data.rawInput : undefined;
+  if (rawInput === undefined) return undefined;
+  const meta = isRecord(toolCall.data.meta) ? toolCall.data.meta : undefined;
+  const isEnvelope =
+    (meta?.is_mcp_tool_call === true &&
+      typeof rawInput.server === "string" &&
+      typeof rawInput.tool === "string") ||
+    (typeof rawInput.ServerName === "string" && typeof rawInput.ToolName === "string") ||
+    (isRecord(meta?.kiro) && typeof rawInput.tool_id === "string");
+  if (isEnvelope) {
+    if (isRecord(rawInput.arguments)) return rawInput.arguments;
+    if (isRecord(rawInput.Arguments)) return rawInput.Arguments;
+    return undefined;
+  }
+  return rawInput;
+}
+
+function hasStructuredMcpSource(toolCall: AcpToolCallState): boolean {
+  const rawInput = isRecord(toolCall.data.rawInput) ? toolCall.data.rawInput : undefined;
+  const meta = isRecord(toolCall.data.meta) ? toolCall.data.meta : undefined;
+  return (
+    meta?.is_mcp_tool_call === true ||
+    (typeof rawInput?.ServerName === "string" && typeof rawInput?.ToolName === "string") ||
+    isRecord(meta?.kiro) ||
+    typeof meta?.serverId === "string" ||
+    typeof meta?.toolName === "string" ||
+    isRecord(meta?.claudeCode) ||
+    isRecord(meta?.goose) ||
+    (typeof rawInput?.path === "string" && rawInput.path.startsWith("xd://"))
+  );
+}
+
+function formatMcpApprovalDetail(
+  toolCall: AcpToolCallState,
+  sentTitle: string | undefined,
+): string | undefined {
+  const rawInput = isRecord(toolCall.data.rawInput) ? toolCall.data.rawInput : undefined;
+  if (
+    typeof rawInput?.CommandLine === "string" ||
+    typeof rawInput?.commandLine === "string" ||
+    typeof rawInput?.command_line === "string"
+  ) {
+    return undefined;
+  }
+  // Structured MCP calls only: shell fallback lines keep their full command or title.
+  const identity = extractMcpToolCallIdentityInternal(toolCall, {
+    includeShellFallbacks: false,
+  });
+  if (identity === undefined) return undefined;
+  const structuredSource = hasStructuredMcpSource(toolCall);
+  if (!structuredSource && (/\s/u.test(identity.server) || /\s/u.test(identity.tool))) {
+    return undefined;
+  }
+  const args = mcpApprovalArguments(toolCall, identity);
+  const serializedArgs = serializeMcpApprovalArguments(args);
+  if (serializedArgs === undefined && sentTitle !== undefined) {
+    if (/:\s*\{/u.test(sentTitle)) {
+      return sentTitle;
+    }
+    if (!structuredSource && (sentTitle.includes(":") || sentTitle !== sentTitle.trim())) {
+      return sentTitle;
+    }
+  }
+  const qualifiedTool = `${identity.server}.${identity.tool}`;
+  return serializedArgs === undefined ? qualifiedTool : `${qualifiedTool} ${serializedArgs}`;
+}
+
 export function parsePermissionRequest(
   params: EffectAcpSchema.RequestPermissionRequest,
 ): AcpPermissionRequest {
@@ -1475,6 +1598,7 @@ export function parsePermissionRequest(
       rawOutput: params.toolCall.rawOutput,
       content: params.toolCall.content,
       locations: params.toolCall.locations,
+      _meta: params.toolCall._meta,
     },
     { fallbackStatus: "pending" },
   );
@@ -1487,6 +1611,7 @@ export function parsePermissionRequest(
       ? undefined
       : (extractToolCallCommand(params.toolCall.rawInput, sentTitle, toolCall.kind, true) ??
         toolCall.command)) ??
+    (toolCall === undefined ? undefined : formatMcpApprovalDetail(toolCall, sentTitle)) ??
     (toolCall?.title !== undefined && toolCall.title === sentTitle?.trim()
       ? sentTitle
       : toolCall?.title) ??

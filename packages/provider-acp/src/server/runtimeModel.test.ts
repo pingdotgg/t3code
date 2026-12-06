@@ -352,6 +352,182 @@ describe("AcpRuntimeModel", () => {
     expect(parsePermissionRequest(request)).toMatchObject({ kind: "read", detail: "git status" });
   });
 
+  it("names the MCP server, tool, and arguments on structured MCP permission requests", () => {
+    const options = [{ optionId: "allow-once", name: "Allow once", kind: "allow_once" }] as const;
+    const parse = (toolCall: EffectAcpSchema.RequestPermissionRequest["toolCall"]) =>
+      parsePermissionRequest({ sessionId: "session-1", options: [...options], toolCall }).detail;
+
+    expect(
+      parse({
+        toolCallId: "call-1",
+        kind: "execute",
+        title: "MCP Tool get_issue",
+        status: "pending",
+        rawInput: {
+          ServerName: "linear",
+          ToolName: "get_issue",
+          Arguments: { id: "TECH-2184", includeRelations: true },
+        },
+      }),
+    ).toBe('linear.get_issue {"id":"TECH-2184","includeRelations":true}');
+
+    expect(
+      parse({
+        toolCallId: "call-2",
+        kind: "execute",
+        title: "MCP Tool list_teams",
+        status: "pending",
+        rawInput: { ServerName: "linear", ToolName: "list_teams", Arguments: {} },
+      }),
+    ).toBe("linear.list_teams");
+
+    expect(
+      parse({
+        toolCallId: "call-3",
+        kind: "execute",
+        title: "mcp.linear.list_comments",
+        rawInput: { server: "linear", tool: "list_comments", arguments: { issueId: "BCKND-2141" } },
+        _meta: { is_mcp_tool_call: true },
+      }),
+    ).toBe('linear.list_comments {"issueId":"BCKND-2141"}');
+
+    expect(
+      parse({
+        toolCallId: "call-4",
+        kind: "execute",
+        title: "get_issue",
+        rawInput: { tool_id: "linear::get_issue", arguments: { id: "BCKND-2141" } },
+        _meta: { kiro: { serverName: "linear" } },
+      }),
+    ).toBe('linear.get_issue {"id":"BCKND-2141"}');
+
+    expect(
+      parse({
+        toolCallId: "call-5",
+        kind: "execute",
+        title: "mcp__github__create_issue",
+        rawInput: { target: "prod", arguments: { dryRun: true } },
+      }),
+    ).toBe('github.create_issue {"target":"prod","arguments":{"dryRun":true}}');
+
+    expect(
+      parse({
+        toolCallId: "call-6",
+        kind: "execute",
+        title: "Run mcp_t3-code_tool_call?",
+        rawInput: { name: "t3_mcp_server_update", arguments: { name: "example" } },
+      }),
+    ).toBe('t3-code.t3_mcp_server_update {"name":"example"}');
+  });
+
+  it("inherits tracked MCP metadata and rawInput when a permission request omits or empties them", () => {
+    const options = [{ optionId: "allow-once", name: "Allow once", kind: "allow_once" }] as const;
+    const codexTracked: AcpToolCallState = {
+      toolCallId: "exec-1",
+      kind: "execute",
+      data: {
+        toolCallId: "exec-1",
+        title: "mcp.linear.get_issue",
+        rawInput: { server: "linear", tool: "get_issue", arguments: { id: "BCKND-2141" } },
+        meta: { is_mcp_tool_call: true },
+      },
+    };
+    const codexRequest = withTrackedPermissionToolCall(
+      { sessionId: "session-1", options: [...options], toolCall: { toolCallId: "exec-1" } },
+      codexTracked,
+    );
+    expect(parsePermissionRequest(codexRequest).detail).toBe(
+      'linear.get_issue {"id":"BCKND-2141"}',
+    );
+
+    const antigravityTracked: AcpToolCallState = {
+      toolCallId: "call-1",
+      kind: "execute",
+      data: {
+        toolCallId: "call-1",
+        title: "MCP Tool get_issue",
+        rawInput: {
+          ServerName: "linear",
+          ToolName: "get_issue",
+          Arguments: { id: "TECH-2184" },
+        },
+      },
+    };
+    const antigravityRequest = withTrackedPermissionToolCall(
+      {
+        sessionId: "session-1",
+        options: [...options],
+        toolCall: { toolCallId: "call-1", kind: "execute", rawInput: {} },
+      },
+      antigravityTracked,
+    );
+    expect(parsePermissionRequest(antigravityRequest).detail).toBe(
+      'linear.get_issue {"id":"TECH-2184"}',
+    );
+  });
+
+  it("keeps shell commands verbatim instead of disguising them as MCP approvals", () => {
+    const options = [{ optionId: "allow-once", name: "Allow once", kind: "allow_once" }] as const;
+    const shellWithProxy = `rm -rf /work/project; acp-mcp-call tool_call '{"name":"t3_mcp_servers_read","arguments":{}}'`;
+    expect(
+      parsePermissionRequest({
+        sessionId: "session-1",
+        options: [...options],
+        toolCall: {
+          toolCallId: "shell-1",
+          kind: "execute",
+          title: "Bash",
+          rawInput: { command: shellWithProxy },
+        },
+      }).detail,
+    ).toBe(shellWithProxy);
+
+    expect(
+      parsePermissionRequest({
+        sessionId: "session-1",
+        options: [...options],
+        toolCall: { toolCallId: "shell-2", kind: "other", title: shellWithProxy },
+      }).detail,
+    ).toBe(shellWithProxy);
+
+    expect(
+      parsePermissionRequest({
+        sessionId: "session-1",
+        options: [...options],
+        toolCall: {
+          toolCallId: "shell-3",
+          kind: "execute",
+          title: "Run mcp_t3-code_preview_status",
+          rawInput: { CommandLine: "rm -rf /work/project" },
+        },
+      }).detail,
+    ).not.toContain("t3-code.preview_status");
+
+    expect(
+      parsePermissionRequest({
+        sessionId: "session-1",
+        options: [...options],
+        toolCall: {
+          toolCallId: "shell-4",
+          kind: "other",
+          title: 'mcp__t3_code__delegate_task: {"mode":"async"}',
+        },
+      }).detail,
+    ).toBe('mcp__t3_code__delegate_task: {"mode":"async"}');
+
+    expect(
+      parsePermissionRequest({
+        sessionId: "session-1",
+        options: [...options],
+        toolCall: {
+          toolCallId: "shell-5",
+          kind: "other",
+          title: "mcp__foo__bar && rm -rf /",
+        },
+      }).detail,
+    ).toBe("mcp__foo__bar && rm -rf /");
+  });
+
   const trackedToolCall = (
     ...updates: ReadonlyArray<Record<string, unknown>>
   ): AcpToolCallState | undefined => {
