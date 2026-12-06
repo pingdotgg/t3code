@@ -234,4 +234,48 @@ describe("runFoldExpansion", () => {
     expect(requested).toEqual(["anchor-a", "anchor-b", "anchor-a", "anchor-a"]);
     controller.dispose();
   });
+
+  it("reactivates after dispose while ignoring stale pre-dispose promises", async () => {
+    const runId = RunId.make("run-reactivate");
+    const idleRunId = RunId.make("run-idle");
+    const collapsedRunId = RunId.make("run-collapsed");
+    const pending: Array<{ resolve: (ok: boolean) => void; reject: (err: Error) => void }> = [];
+    const requested: string[] = [];
+    const controller = createRunFoldExpansionController({
+      loadAnchor: (workAnchorId) => {
+        requested.push(workAnchorId);
+        return new Promise<boolean>((resolve, reject) => {
+          pending.push({ resolve, reject });
+        });
+      },
+      onStateChange: () => {},
+    });
+
+    controller.toggle(runId, ["anchor-1"]);
+    controller.toggle(idleRunId, ["anchor-idle"]);
+    const stale = pending.splice(0);
+
+    controller.dispose();
+    controller.activate();
+
+    const fold = makeFoldEntry(runId, { expanded: true, deferredWorkItemIds: ["anchor-1"] });
+    controller.syncPresentedFolds([fold]);
+    controller.toggle(collapsedRunId, ["anchor-2"]);
+    expect(controller.getState().expandedRuns.has(collapsedRunId)).toBe(true);
+    expect(requested).toEqual(["anchor-1", "anchor-idle", "anchor-1", "anchor-2"]);
+
+    const stateBeforeStale = controller.getState();
+    stale[0]!.reject(new Error("stale"));
+    stale[1]!.resolve(false);
+    await drainPromises();
+    expect(controller.getState()).toBe(stateBeforeStale);
+    expect(controller.getState().failedAnchorsByRun.size).toBe(0);
+
+    pending[0]!.resolve(false);
+    pending[1]!.resolve(true);
+    await drainPromises();
+    expect(isRunFoldLoadFailed(fold, controller.getState().failedAnchorsByRun)).toBe(true);
+    expect(controller.getState().failedAnchorsByRun.size).toBe(1);
+    controller.dispose();
+  });
 });
