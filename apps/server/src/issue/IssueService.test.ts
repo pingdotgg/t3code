@@ -325,6 +325,24 @@ describe("IssueService", () => {
     }),
   );
 
+  it.effect("does not attribute an issue URL to an unrelated project on the same host", () =>
+    Effect.gen(function* () {
+      // `web` tracks acme/web; `group` is a plain folder with no repository identity of its own.
+      const service = yield* makeService({
+        projects: [project({ id: "web", repository: "acme/web" }), project({ id: "group" })],
+        trackers: [fakeTracker()],
+      });
+      const resolved = yield* service
+        .resolveUrl("https://github.com/acme/api/issues/5", "group" as ProjectId)
+        .pipe(Effect.result);
+      // Either the preferred project serves it, or resolution fails; never `web`, which neither
+      // owns acme/api nor was asked for.
+      if (resolved._tag === "Success") {
+        expect(resolved.success.projectId).toBe("group");
+      }
+    }),
+  );
+
   it.effect("shares one tracker read of an issue until a write or an explicit refresh", () =>
     Effect.gen(function* () {
       let reads = 0;
