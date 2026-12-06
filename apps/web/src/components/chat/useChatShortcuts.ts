@@ -233,28 +233,32 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
       ? pane
       : window;
     if (!target) return;
+    // A thread pop-out's pane is in its own window, which gets its own keys and focus events.
+    const paneWindow = pane?.ownerDocument.defaultView ?? window;
+    const hasPaneInWindow = () =>
+      [...embeddedPanes].some((other) => other.ownerDocument.defaultView === paneWindow);
     if (pane) {
-      if (embeddedPanes.size === 0) {
-        window.addEventListener("focusin", onPopupOwnerEvent, true);
-        window.addEventListener("pointerdown", onPopupOwnerEvent, true);
+      if (!hasPaneInWindow()) {
+        paneWindow.addEventListener("focusin", onPopupOwnerEvent, true);
+        paneWindow.addEventListener("pointerdown", onPopupOwnerEvent, true);
       }
       embeddedPanes.add(pane);
-      trackPopupOwner(document.activeElement);
+      trackPopupOwner(paneWindow.document.activeElement);
     }
     const onKeyDownCapture = (event: KeyboardEvent) =>
       pane ? handleSideChatShortcut(event, pane) : handleShortcut(event);
     const onKeyDown = (event: KeyboardEvent) => dismissFind(event);
-    window.addEventListener("keydown", onKeyDownCapture, true);
+    paneWindow.addEventListener("keydown", onKeyDownCapture, true);
     target.addEventListener("keydown", onKeyDown);
     return () => {
-      window.removeEventListener("keydown", onKeyDownCapture, true);
+      paneWindow.removeEventListener("keydown", onKeyDownCapture, true);
       target.removeEventListener("keydown", onKeyDown);
       if (pane) {
         embeddedPanes.delete(pane);
         if (popupOwner === pane) popupOwner = null;
-        if (embeddedPanes.size === 0) {
-          window.removeEventListener("focusin", onPopupOwnerEvent, true);
-          window.removeEventListener("pointerdown", onPopupOwnerEvent, true);
+        if (!hasPaneInWindow()) {
+          paneWindow.removeEventListener("focusin", onPopupOwnerEvent, true);
+          paneWindow.removeEventListener("pointerdown", onPopupOwnerEvent, true);
         }
       }
     };

@@ -44,7 +44,7 @@ import {
   type ThreadNotificationKind,
   type ThreadNotificationObservation,
 } from "./ThreadNotificationCoordinator.logic";
-import { isThreadPopoutFocused } from "../threadPopoutStore";
+import { isThreadPoppedOut, isThreadPopoutFocused, revealThreadPopout } from "../threadPopoutStore";
 import { toastManager } from "./ui/toast";
 
 interface NotificationState extends ThreadNotificationObservation {
@@ -165,13 +165,17 @@ export function startThreadNotifications(
         hasNotificationSound(getClientSettings().notificationMode),
       );
     }
+    const threadRef = { environmentId, threadId: thread.id };
     // A thread watched in its own focused window needs no toast or OS notification.
-    if (isThreadPopoutFocused({ environmentId, threadId: thread.id })) return;
+    if (isThreadPopoutFocused(threadRef)) return;
     if (
       inAppNotificationsEnabled &&
       document.visibilityState === "visible" &&
       document.hasFocus() &&
-      (active.environmentId !== environmentId || active.threadId !== thread.id)
+      // The main window has only a placeholder for a popped-out thread.
+      (active.environmentId !== environmentId ||
+        active.threadId !== thread.id ||
+        isThreadPoppedOut(threadRef))
     ) {
       const toastKey = threadKey({ environmentId, threadId: thread.id });
       const toastId: ToastId = toastManager.add({
@@ -198,6 +202,7 @@ export function startThreadNotifications(
           children: m(msg("Open thread")),
           onClick: () => {
             toastManager.close(toastId);
+            if (revealThreadPopout(threadRef)) return;
             void router.navigate({
               to: "/$environmentId/$threadId",
               params: { environmentId, threadId: thread.id },
@@ -226,6 +231,7 @@ export function startThreadNotifications(
       trackNotification(environmentId, thread.id, notification);
       notification.addEventListener("click", () => {
         notification.close();
+        if (revealThreadPopout(threadRef)) return;
         window.focus();
         void window.desktopBridge?.revealWindow().catch(() => undefined);
         void router.navigate({

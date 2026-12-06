@@ -35,7 +35,9 @@ import {
 } from "../../threadRoutes";
 import { useOpenThreadFamily } from "../ThreadRouteView";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { useThreadPopout } from "../../threadPopoutStore";
 import ChatView from "../ChatView";
+import { PoppedOutThreadState } from "../ThreadPopoutHost";
 import { Button } from "../ui/button";
 import { toastManager } from "../ui/toast";
 import { BackgroundThreadContext } from "./backgroundThread";
@@ -71,6 +73,7 @@ export default function SideThreadPane(props: {
     };
   }, [parentRef, threadId]);
   const shell = useQuietThreadShell(threadRef);
+  const poppedOut = useThreadPopout(threadRef) !== undefined;
   const bootstrapComplete = isThreadRouteSnapshotAuthoritative(
     useEnvironmentShellStatus(parentRef.environmentId),
   );
@@ -207,7 +210,9 @@ export default function SideThreadPane(props: {
             <T>This thread is no longer available.</T>
           )}
         </p>
-      ) : renderState === "loading" && thread === null ? null : (
+      ) : renderState === "loading" && thread === null ? null : poppedOut ? (
+        <PoppedOutThreadState threadRef={threadRef} />
+      ) : (
         <BackgroundThreadContext value>
           <ComposerHandleContext value={null}>
             <ChatView

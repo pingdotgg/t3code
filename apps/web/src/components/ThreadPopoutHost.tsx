@@ -10,8 +10,13 @@ import { ComposerHandleContext } from "../composerHandleContext";
 import type { SideChatParentPanel } from "../lib/sideChatPane";
 import { OwnerWindowContext } from "../lib/ownerWindow";
 import { useQuietThreadShell } from "../state/entities";
-import { environmentThreadShells } from "../state/threads";
-import { buildThreadRouteParams } from "../threadRoutes";
+import { useEnvironmentShellStatus } from "../state/shell";
+import { environmentThreadShells, useEnvironmentThread } from "../state/threads";
+import {
+  buildThreadRouteParams,
+  isThreadRouteSnapshotAuthoritative,
+  resolveThreadRouteRenderState,
+} from "../threadRoutes";
 import {
   closeThreadPopout,
   revealThreadPopout,
@@ -29,11 +34,25 @@ function ThreadPopoutWindow({ popout }: { readonly popout: ThreadPopout }) {
   const navigate = useNavigate();
   const { threadRef } = popout;
   const shell = useQuietThreadShell(threadRef);
-  // The thread route leaves a thread for the same reasons.
+  const shellStatus = useEnvironmentShellStatus(threadRef.environmentId);
+  // An archived or deleted thread leaves the shell, so its own detail says which it was.
+  const unlistedDetail = useEnvironmentThread(
+    shell === null ? threadRef.environmentId : null,
+    shell === null ? threadRef.threadId : null,
+  );
   const hidden = useAtomValue(environmentThreadShells.hiddenThreadKeysAtom).has(
     threadKey(threadRef),
   );
-  const gone = hidden || shell?.deletedAt != null || shell?.archivedAt != null;
+  // The thread route leaves a thread for the same reasons.
+  const gone =
+    hidden ||
+    resolveThreadRouteRenderState({
+      bootstrapComplete: isThreadRouteSnapshotAuthoritative(shellStatus),
+      serverThreadExists: shell !== null,
+      serverThreadDeleted: shell?.deletedAt != null,
+      unlistedThreadDetail: unlistedDetail,
+      draftThreadExists: false,
+    }) === "missing";
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- closes the native window once its thread is deleted, archived or hidden by a tag filter
   useEffect(() => {
     if (gone) closeThreadPopout(threadRef);

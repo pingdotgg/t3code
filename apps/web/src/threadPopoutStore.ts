@@ -53,10 +53,14 @@ export function isThreadPopoutFocused(threadRef: ScopedThreadRef): boolean {
   return findThreadPopout(threadRef)?.window.document.hasFocus() ?? false;
 }
 
-/** Raises the thread's window. A page cannot raise an Electron window by itself. */
-export function revealThreadPopout(threadRef: ScopedThreadRef): void {
+/**
+ * Raises the thread's window, and says whether it has one. A page cannot raise an Electron window
+ * by itself.
+ */
+export function revealThreadPopout(threadRef: ScopedThreadRef): boolean {
   const popout = findThreadPopout(threadRef);
   if (popout) void window.desktopBridge?.revealThreadPopout(popout.name);
+  return popout !== undefined;
 }
 
 /** Copies this page's styles and root attributes into `child`, and keeps them current. */
