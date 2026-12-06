@@ -8,10 +8,12 @@ import { formatFilePathForClipboard } from "@t3tools/client-runtime/media-action
 import { resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import {
+  type DeviceServiceState,
   type KeybindingCommand,
   type PreviewSessionSnapshot,
   type RightPanelJumpKeybindingCommand,
   type ScopedThreadRef,
+  type ServerSettings,
 } from "@t3tools/contracts";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { sideThreadComposer, sideThreadKindOf } from "@t3tools/client-runtime/side-thread";
@@ -52,7 +54,7 @@ import {
 } from "../preview/agentOpenedPreviews";
 import { getClientSettings } from "../../hooks/useSettings";
 import type { threadPullRequestPanelTarget } from "../pullRequest/pullRequestDetail.logic";
-import type { useDeviceState } from "../../state/device";
+import { readLoadedDeviceState } from "../../state/device";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { openDeviceSetupDialog } from "./ChatOverlayHosts";
 import { previewEnvironment } from "../../state/preview";
@@ -64,8 +66,7 @@ interface RightPanelActionsInput {
   readonly renderedRightPanelSurfaces: readonly RightPanelSurface[];
   readonly activeRightPanelSurface: RightPanelSurface | null;
   readonly activePreviewState: ThreadPreviewState;
-  readonly deviceState: ReturnType<typeof useDeviceState>["state"];
-  readonly deviceStateLoaded: boolean;
+  readonly serverSettings: ServerSettings | null;
   readonly pullRequestPanelTarget: ReturnType<typeof threadPullRequestPanelTarget> | null;
   readonly threadPanelPresentation: ThreadPanelPresentation;
   readonly isServerThread: boolean;
@@ -87,6 +88,15 @@ interface RightPanelActionsInput {
   readonly onDiffPanelOpen: (() => void) | undefined;
 }
 
+export function needsDeviceSetup(
+  loadedState: Pick<DeviceServiceState, "onboardingCompleted" | "hostStatus"> | null,
+  serverSettings: Pick<ServerSettings, "enableDeviceSupport" | "deviceOnboardingCompleted"> | null,
+): boolean {
+  return loadedState !== null
+    ? !loadedState.onboardingCompleted || loadedState.hostStatus === "disabled"
+    : !serverSettings?.enableDeviceSupport || !serverSettings.deviceOnboardingCompleted;
+}
+
 /**
  * Opening, closing, and arranging the right panel's surfaces: browser, diff, files, pull
  * requests, device, and terminal tabs.
@@ -98,8 +108,7 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     renderedRightPanelSurfaces,
     activeRightPanelSurface,
     activePreviewState,
-    deviceState,
-    deviceStateLoaded,
+    serverSettings,
     pullRequestPanelTarget,
     threadPanelPresentation,
     isServerThread,
@@ -180,7 +189,7 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
   const addPullRequestsSurfaceStable = useStableCallback(addPullRequestsSurface);
   const addDeviceSurface = () => {
     if (!activeThreadRef) return;
-    if (!deviceState.onboardingCompleted || deviceState.hostStatus === "disabled") {
+    if (needsDeviceSetup(readLoadedDeviceState(activeThreadRef.environmentId), serverSettings)) {
       openDeviceSetupDialog(scopedThreadKey(activeThreadRef));
       return;
     }
@@ -199,7 +208,8 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
         floatPanelSurfaceOnClose(activeThreadRef, source, {
           autoShowFloatingPreview: getClientSettings().browserAutoShowFloatingPreview,
           previewState: activePreviewState,
-          deviceState: deviceStateLoaded ? deviceState : null,
+          deviceState:
+            source.kind === "device" ? readLoadedDeviceState(activeThreadRef.environmentId) : null,
         });
       }
       useRightPanelStore.getState().setMaximized(activeThreadRef, false);
