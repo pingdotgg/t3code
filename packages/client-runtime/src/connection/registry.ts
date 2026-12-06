@@ -1256,7 +1256,7 @@ export const make = Effect.gen(function* () {
           nextEntries.set(environmentId, next);
           return nextEntries;
         });
-      }),
+      }).pipe(Effect.uninterruptible),
     );
   });
 

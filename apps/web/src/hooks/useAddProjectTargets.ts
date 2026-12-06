@@ -40,6 +40,6 @@ export function useAddProjectTargets(
     }))
     .toSorted((a, b) => {
       if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
-      return a.label.localeCompare(b.label);
+      return a.label.localeCompare(b.label) || a.environmentId.localeCompare(b.environmentId);
     });
 }

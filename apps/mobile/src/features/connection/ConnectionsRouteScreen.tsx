@@ -58,8 +58,8 @@ export function ConnectionsRouteScreen() {
           paddingTop: 16,
         }}
       >
-        {pinnedEnvironments.length > 0 ? (
-          <View collapsable={false} className="gap-5">
+        <View collapsable={false} className="gap-5">
+          {pinnedEnvironments.length > 0 ? (
             <View collapsable={false} className="gap-3">
               <View className="px-1">
                 <Text className="text-sm font-t3-bold uppercase text-foreground-muted">
@@ -77,38 +77,32 @@ export function ConnectionsRouteScreen() {
                 onUpdate={onUpdateEnvironment}
               />
             </View>
-            {unpinnedEnvironments.length > 0 ? (
-              <View collapsable={false} className="gap-3">
+          ) : null}
+          {unpinnedEnvironments.length > 0 || pinnedEnvironments.length === 0 ? (
+            <View
+              collapsable={false}
+              className={pinnedEnvironments.length > 0 ? "gap-3" : undefined}
+            >
+              {pinnedEnvironments.length > 0 ? (
                 <View className="px-1">
                   <Text className="text-sm font-t3-bold uppercase text-foreground-muted">
                     <T context="section heading for unpinned environments">Other environments</T>
                   </Text>
                 </View>
-                <LocalEnvironmentList
-                  environments={unpinnedEnvironments}
-                  expandedId={expandedId}
-                  onToggle={handleToggle}
-                  onReconnect={onReconnectEnvironment}
-                  onRemove={onRemoveEnvironmentPress}
-                  onSetEnabled={onSetEnvironmentEnabled}
-                  onSetPinned={onSetEnvironmentPinned}
-                  onUpdate={onUpdateEnvironment}
-                />
-              </View>
-            ) : null}
-          </View>
-        ) : (
-          <LocalEnvironmentList
-            environments={connectedEnvironments}
-            expandedId={expandedId}
-            onToggle={handleToggle}
-            onReconnect={onReconnectEnvironment}
-            onRemove={onRemoveEnvironmentPress}
-            onSetEnabled={onSetEnvironmentEnabled}
-            onSetPinned={onSetEnvironmentPinned}
-            onUpdate={onUpdateEnvironment}
-          />
-        )}
+              ) : null}
+              <LocalEnvironmentList
+                environments={unpinnedEnvironments}
+                expandedId={expandedId}
+                onToggle={handleToggle}
+                onReconnect={onReconnectEnvironment}
+                onRemove={onRemoveEnvironmentPress}
+                onSetEnabled={onSetEnvironmentEnabled}
+                onSetPinned={onSetEnvironmentPinned}
+                onUpdate={onUpdateEnvironment}
+              />
+            </View>
+          ) : null}
+        </View>
         {connectedEnvironments
           .filter((environment) => environment.connectionState === "connected")
           .map((environment) => (
