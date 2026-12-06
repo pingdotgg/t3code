@@ -129,12 +129,20 @@ final class InlineSourceTextView: AccessibleTextView, FindText {
     // mix the search highlight into syntax updates, copied text and Undo.
     private func positionMatch() {
         var used = 0
-        defer { for marker in markers.dropFirst(used) { marker.isHidden = true } }
+        var fullyVisible = false
+        defer {
+            for marker in markers.dropFirst(used) { marker.isHidden = true }
+            searchBar?.matchVisibilityChanged(fullyVisible && used > 0)
+        }
         guard let match, let visibleCharacters else { return }
         let part = NSIntersectionRange(match, visibleCharacters)
         guard part.length > 0, let from = position(from: beginningOfDocument, offset: part.location),
               let to = position(from: from, offset: part.length), let range = textRange(from: from, to: to) else { return }
-        for piece in selectionRects(for: range) where piece.rect.intersects(bounds) && !piece.rect.isEmpty {
+        let page = bounds.inset(by: adjustedContentInset)
+        fullyVisible = part == match
+        for piece in selectionRects(for: range) where !piece.rect.isEmpty {
+            if !page.contains(piece.rect) { fullyVisible = false }
+            guard piece.rect.intersects(bounds) else { continue }
             if used == markers.count {
                 let marker = UIView()
                 marker.isUserInteractionEnabled = false
@@ -310,7 +318,12 @@ final class InlineSourceTextView: AccessibleTextView, FindText {
         highlight = nil
         reading = nil
         match = nil
-        searchBar?.search(keepingPosition: true)
+        // UIKit restores the selection after this notification on Undo.
+        let range = textStorage.editedRange
+        if let searchBar, !searchBar.isHidden {
+            let start = undoManager?.isRedoing == true ? NSMaxRange(range) : range.location
+            searchBar.search(keepingPosition: true, from: start)
+        }
         guard hasLineNumbers else { return }
         guard isEditable, textStorage.length <= WorkspaceDocument.formattingLimit else {
             lineStarts = []
@@ -318,7 +331,6 @@ final class InlineSourceTextView: AccessibleTextView, FindText {
             setNeedsLayout()
             return
         }
-        let range = textStorage.editedRange
         let delta = textStorage.changeInLength
         // Include one character on each side so splitting or joining CRLF counts correctly.
         let start = max(0, range.location - 1), end = NSMaxRange(range)

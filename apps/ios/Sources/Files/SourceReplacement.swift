@@ -30,7 +30,7 @@ final class SourceReplacement: UIStackView {
     init(replace: @escaping (Bool) -> Void) {
         self.replace = replace
         super.init(frame: .zero)
-        spacing = 12
+        spacing = 8
         field.placeholder = String(localized: "Replacement")
         field.accessibilityLabel = field.placeholder
         field.borderStyle = .roundedRect
@@ -50,10 +50,13 @@ final class SourceReplacement: UIStackView {
         all.showsMenuAsPrimaryAction = true
         addArrangedSubview(all)
         for button in [single, all] {
-            button.titleLabel?.adjustsFontSizeToFitWidth = true
+            button.titleLabel?.numberOfLines = 2
+            button.titleLabel?.lineBreakMode = .byWordWrapping
+            button.titleLabel?.textAlignment = .center
             button.widthAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
         }
-        field.widthAnchor.constraint(greaterThanOrEqualTo: widthAnchor, multiplier: 0.4).isActive = true
+        single.widthAnchor.constraint(equalTo: all.widthAnchor).isActive = true
+        field.widthAnchor.constraint(greaterThanOrEqualTo: widthAnchor, multiplier: 1 / 3).isActive = true
     }
 
     required init(coder: NSCoder) { fatalError() }

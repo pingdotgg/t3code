@@ -56,6 +56,8 @@ final class ToolFindBar: UIView, UITextFieldDelegate {
     private var current = 0
     private(set) var searching: Task<Void, Never>?
     private var revealResult = true
+    private var matchVisible = false
+    private var needsReveal: Bool { !revealResult && !matchVisible }
     private let field = UISearchTextField()
     private let count = UILabel()
     private let controls = UIStackView()
@@ -224,9 +226,16 @@ final class ToolFindBar: UIView, UITextFieldDelegate {
     @objc private func queryChanged() { search(keepingPosition: false) }
 
     func beganReading() {
-        guard revealResult, !isHidden else { return }
+        guard !isHidden else { return }
         revealResult = false
-        updateEditing()
+        matchVisible = false
+        updateButtons()
+    }
+
+    func matchVisibilityChanged(_ visible: Bool) {
+        guard matchVisible != visible else { return }
+        matchVisible = visible
+        updateButtons()
     }
 
     func search(keepingPosition: Bool, from offset: Int? = nil) {
@@ -236,7 +245,11 @@ final class ToolFindBar: UIView, UITextFieldDelegate {
         matches = nil
         let start = offset ?? text.searchOffset
         text.clearHighlight(keepPosition: false)
-        revealResult = !keepingPosition
+        let undoing = keepingPosition && revealResult && text.undoManager?.isUndoing == true
+        revealResult = !keepingPosition || undoing
+        matchVisible = false
+        replacingAll?.cancel()
+        replacingAll = nil
         guard field.markedTextRange == nil, text.markedTextRange == nil,
               let value = field.text, !value.isEmpty else { updateResults(); return }
         let query = TimelineQuery(text: value, options: matchCase ? [] : .caseInsensitive,
@@ -248,6 +261,9 @@ final class ToolFindBar: UIView, UITextFieldDelegate {
             searching = nil
             matches = results
             current = index
+            // Only follow Undo when UIKit selected the restored match. Ordinary
+            // typing and Replace All must keep their insertion point.
+            if undoing, results.count > 0, results[index] != text.selectedRange { revealResult = false }
             updateResults()
         }
         updateResults()
@@ -268,18 +284,23 @@ final class ToolFindBar: UIView, UITextFieldDelegate {
     @objc func updateEditing() {
         replacingAll?.cancel()
         replacingAll = nil
+        updateButtons()
+    }
+
+    private func updateButtons() {
+        guard let replacement, replacingAll == nil else { return }
         let editable = text.isEditable && field.markedTextRange == nil && text.markedTextRange == nil
-        replacement?.enable(editable ? matches?.count ?? 0 : 0, showFirst: !revealResult)
+        replacement.enable(editable ? matches?.count ?? 0 : 0, showFirst: needsReveal)
     }
 
     private func replace(all: Bool) {
-        guard let replacement, !replacement.isHidden, replacement.field.markedTextRange == nil,
+        guard replacingAll == nil, let replacement, !replacement.isHidden, replacement.field.markedTextRange == nil,
               let matches, matches.count > 0, text.isEditable else { return }
         let value = replacement.field.text ?? ""
         let selected = matches[current]
         if !all {
             // A scroll or Undo can leave the current match outside the pane.
-            guard revealResult else {
+            if needsReveal {
                 revealResult = true
                 updateResults()
                 return
@@ -296,7 +317,8 @@ final class ToolFindBar: UIView, UITextFieldDelegate {
         replacingAll = Task { [weak self] in
             let result = await matches.query.replacingAll(in: matches.source, with: value, current: selected)
             guard let self, !Task.isCancelled else { return }
-            updateEditing()
+            replacingAll = nil
+            updateButtons()
             guard let result else {
                 onReplacementError?(String(localized: "This file would exceed the 1 MiB limit."))
                 return
@@ -313,7 +335,7 @@ final class ToolFindBar: UIView, UITextFieldDelegate {
     }
 
     private func updateResults() {
-        updateEditing()
+        updateButtons()
         let total = matches?.count ?? 0
         previous.isEnabled = total > 0
         nextButton.isEnabled = total > 0

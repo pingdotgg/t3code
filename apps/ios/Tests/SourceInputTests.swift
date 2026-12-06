@@ -123,7 +123,7 @@ final class SourceInputTests: XCTestCase {
         try await editor.show(in: self)
         let draft = Draft()
         editor.delegate = draft
-        let original = "// 🗺️\r\nlet map = load(map)"
+        let original = "// 🗺️\r\nlet map = load(map) ?? map"
         editor.text = original
         editor.selectedRange = NSRange(location: 0, length: 0)
         let find = ToolFindBar(text: editor)
@@ -135,6 +135,7 @@ final class SourceInputTests: XCTestCase {
         query.sendActions(for: .editingChanged)
         await find.searching?.value
         find.forward()
+        let target = editor.selectedRange
         let row = try XCTUnwrap(find.subviews.compactMap { $0 as? SourceReplacement }.first)
         XCTAssertTrue(row.field.becomeFirstResponder())
         row.field.text = "savedMap"
@@ -145,11 +146,12 @@ final class SourceInputTests: XCTestCase {
         XCTAssertEqual(editor.text, original)
         replace.sendActions(for: .touchUpInside)
         await find.searching?.value
-        XCTAssertEqual(draft.text, "// 🗺️\r\nlet map = load(savedMap)")
+        XCTAssertEqual(draft.text, "// 🗺️\r\nlet map = load(savedMap) ?? map")
         let undo = try XCTUnwrap(editor.undoManager)
         undo.undo()
         await find.searching?.value
         XCTAssertEqual(draft.text, original)
+        XCTAssertEqual(editor.searchOffset, target.location)
 
         let before = editor.selectedRange.location
         let replaced = original.replacingOccurrences(of: "map", with: "savedMap")
