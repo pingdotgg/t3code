@@ -3343,8 +3343,9 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
           });
         },
         setPrompt: (threadRef, prompt) => {
-          const threadKey = resolveComposerDraftKey(get(), threadRef) ?? "";
-          if (threadKey.length === 0) {
+          const current = get();
+          const threadKey = resolveComposerDraftKey(current, threadRef);
+          if (!threadKey || (current.draftsByThreadKey[threadKey]?.prompt ?? "") === prompt) {
             return;
           }
           set((state) => {
