@@ -1727,6 +1727,43 @@ describe("DesktopUpdates under a managed policy", () => {
           assert.equal(parsedHandoff.pid, process.pid);
           assert.equal(parsedHandoff.port, 3773);
           assert.equal(parsedHandoff.targetVersion, "1.2.4");
+          assert.equal(parsedHandoff.desktopBootstrapSecret, "test-bootstrap-secret");
+          assert.equal(parsedHandoff.desktopBootstrapToken, "test-bootstrap-token");
+        }),
+      ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+    },
+  );
+
+  it.effect(
+    "installQuiet in ui-only mode defers if primary backend bootstrap credentials are unavailable",
+    () => {
+      const harness = makeHarness({
+        liveHomeOwner: { pid: process.pid, port: 3773, serverVersion: "1.2.3" },
+        primaryCurrentConfig: Option.none(),
+      });
+
+      return Effect.scoped(
+        Effect.gen(function* () {
+          const updates = yield* DesktopUpdates.DesktopUpdates;
+          yield* updates.configure;
+
+          harness.emit("update-available", { version: "1.2.4" });
+          harness.emit("update-downloaded", { version: "1.2.4" });
+          yield* flushCallbacks;
+
+          const result = yield* updates.installQuiet({
+            mode: "ui-only",
+            expectedVersion: "1.2.4",
+            serverVersion: "1.2.3",
+            serverProtocolVersion: 2,
+          });
+          assert.isFalse(result.accepted);
+          assert.isFalse(result.failed);
+          assert.equal(harness.quitAndInstalls(), 0);
+          assert.deepEqual(harness.installSteps, []);
+          assert.equal(harness.detachRequests.length, 0);
+          assert.isUndefined(harness.detachedBackendHandoff());
+          assert.isUndefined(harness.quietRelaunchMarker());
         }),
       ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
     },

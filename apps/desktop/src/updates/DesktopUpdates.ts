@@ -1138,6 +1138,24 @@ export const make = Effect.gen(function* () {
               Effect.provideContext(markerServices),
             );
             if (Option.isSome(liveOwner) && downloadedVersion !== null) {
+              const primaryConfig = yield* pool.primary.pipe(
+                Effect.flatMap((primary) => primary.currentConfig),
+              );
+              const existingHandoff = yield* Ref.get(desktopState.detachedBackendHandoff);
+              const desktopBootstrapSecret = Option.isSome(primaryConfig)
+                ? primaryConfig.value.bootstrap.desktopBootstrapSecret
+                : Option.getOrUndefined(existingHandoff)?.desktopBootstrapSecret;
+              const desktopBootstrapToken = Option.isSome(primaryConfig)
+                ? primaryConfig.value.bootstrap.desktopBootstrapToken
+                : Option.getOrUndefined(existingHandoff)?.desktopBootstrapToken;
+              if (!desktopBootstrapSecret && !desktopBootstrapToken) {
+                yield* logUpdaterWarning(
+                  "Local backend bootstrap credentials are unavailable; deferring the UI-only swap.",
+                  { pid: liveOwner.value.pid },
+                );
+                yield* resetInstallAction;
+                return { accepted: false, completed: false, failed: false };
+              }
               const handoffWritten = yield* writeDetachedBackendHandoff(environment.baseDir, {
                 pid: liveOwner.value.pid,
                 port: liveOwner.value.port,
@@ -1149,6 +1167,8 @@ export const make = Effect.gen(function* () {
                 protocolVersion:
                   quietOptions.serverProtocolVersion ?? ORCHESTRATION_PROTOCOL_VERSION,
                 targetVersion: downloadedVersion,
+                ...(desktopBootstrapSecret ? { desktopBootstrapSecret } : {}),
+                ...(desktopBootstrapToken ? { desktopBootstrapToken } : {}),
               }).pipe(
                 Effect.provideContext(markerServices),
                 Effect.as(true),

@@ -28,6 +28,8 @@ export const DetachedBackendHandoffSchema = Schema.Struct({
   serverVersion: Schema.String,
   protocolVersion: Schema.Int,
   targetVersion: Schema.String,
+  desktopBootstrapSecret: Schema.optionalKey(Schema.String),
+  desktopBootstrapToken: Schema.optionalKey(Schema.String),
 });
 export type DetachedBackendHandoff = typeof DetachedBackendHandoffSchema.Type;
 
@@ -67,13 +69,14 @@ export function isFreshWindowMarker(
 const writeAtomically = Effect.fn("desktop.updates.writeAtomically")(function* (
   filePath: string,
   contents: string,
+  options?: { readonly mode?: number },
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const tempPath = `${filePath}.tmp`;
   yield* fs.makeDirectory(path.dirname(filePath), { recursive: true });
   yield* fs
-    .writeFileString(tempPath, contents)
+    .writeFileString(tempPath, contents, options)
     .pipe(
       Effect.andThen(fs.rename(tempPath, filePath)),
       Effect.ensuring(fs.remove(tempPath, { force: true }).pipe(Effect.ignore)),
@@ -171,7 +174,7 @@ export const writeDetachedBackendHandoff = Effect.fn("desktop.updates.writeDetac
       createdAt: now,
       expiresAt: now + DESKTOP_DETACHED_BACKEND_HANDOFF_TTL_MS,
     });
-    yield* writeAtomically(filePath, contents);
+    yield* writeAtomically(filePath, contents, { mode: 0o600 });
   },
 );
 

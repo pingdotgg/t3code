@@ -262,7 +262,14 @@ const startLocalBackend = Effect.gen(function* () {
     yield* SubscriptionRef.set(state.primaryBackendStartup, { _tag: "Ready" });
     yield* Effect.forkScoped(
       (yield* DesktopLocalEnvironmentAuth.DesktopLocalEnvironmentAuth).getBearerToken.pipe(
-        Effect.ignore,
+        Effect.catch((error) =>
+          logBootstrapWarning("failed to fetch bearer token for detached backend handoff", {
+            pid: detachedHandoff.value.pid,
+            port: detachedHandoff.value.port,
+            errorTag: error._tag,
+            error: error.message,
+          }),
+        ),
       ),
     );
     return true;

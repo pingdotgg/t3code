@@ -68,6 +68,8 @@ describe("quietRelaunchMarker", () => {
           serverVersion: "1.41.0",
           protocolVersion: 1,
           targetVersion: "1.42.0",
+          desktopBootstrapSecret: "handoff-secret",
+          desktopBootstrapToken: "handoff-token",
         });
 
         const handoff = yield* consumeDetachedBackendHandoff(baseDir);
@@ -76,6 +78,8 @@ describe("quietRelaunchMarker", () => {
           assert.equal(handoff.value.pid, 4242);
           assert.equal(handoff.value.port, 3773);
           assert.equal(handoff.value.serverVersion, "1.41.0");
+          assert.equal(handoff.value.desktopBootstrapSecret, "handoff-secret");
+          assert.equal(handoff.value.desktopBootstrapToken, "handoff-token");
         }
       }),
     ).pipe(Effect.provide(NodeServices.layer)),

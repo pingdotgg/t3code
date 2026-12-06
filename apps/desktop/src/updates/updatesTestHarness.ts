@@ -16,6 +16,7 @@ import * as PlatformError from "effect/PlatformError";
 import * as PubSub from "effect/PubSub";
 import * as Stream from "effect/Stream";
 
+import * as DesktopBackendManager from "../backend/DesktopBackendManager.ts";
 import * as DesktopBackendPool from "../backend/DesktopBackendPool.ts";
 import * as DesktopConfig from "../app/DesktopConfig.ts";
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
@@ -65,6 +66,7 @@ export interface UpdatesHarnessOptions {
     readonly port: number;
     readonly serverVersion?: string;
   };
+  readonly primaryCurrentConfig?: Option.Option<DesktopBackendManager.DesktopBackendStartConfig>;
   /** Controls how the test backend answers `quietRestartDetach` requests (default: "ack"). */
   readonly detachHandshake?: "ack" | "refuse" | "timeout";
 }
@@ -231,6 +233,33 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
   });
 
   let backendDesiredRunning = options.backendDesiredRunning ?? true;
+  const defaultPrimaryCurrentConfig =
+    options.primaryCurrentConfig ??
+    (options.liveHomeOwner === undefined
+      ? Option.none()
+      : Option.some<DesktopBackendManager.DesktopBackendStartConfig>({
+          executablePath: "/electron",
+          args: ["/server/bin.mjs", "--bootstrap-fd", "3"],
+          entryPath: "/server/bin.mjs",
+          cwd: "/server",
+          env: {},
+          extendEnv: true,
+          bootstrap: {
+            mode: "desktop",
+            noBrowser: true,
+            port: options.liveHomeOwner.port,
+            t3Home: "/tmp/t3",
+            host: "127.0.0.1",
+            desktopBootstrapToken: "test-bootstrap-token",
+            desktopBootstrapSecret: "test-bootstrap-secret",
+            tailscaleServeEnabled: false,
+            tailscaleServePort: 443,
+          },
+          bootstrapDelivery: "fd3",
+          httpBaseUrl: new URL(`http://127.0.0.1:${options.liveHomeOwner.port}`),
+          captureOutput: true,
+          preflightFailure: Option.none(),
+        }));
   const stubBackendInstance: DesktopBackendPool.DesktopBackendInstance = {
     id: DesktopBackendPool.PRIMARY_INSTANCE_ID,
     label: Effect.succeed("Windows"),
@@ -242,7 +271,7 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
       Effect.sync(() => {
         backendDesiredRunning = false;
       }).pipe(Effect.andThen(options.stopBackend ?? Effect.void)),
-    currentConfig: Effect.succeedNone,
+    currentConfig: Effect.succeed(defaultPrimaryCurrentConfig),
     snapshot: Effect.sync(() => ({
       desiredRunning: backendDesiredRunning,
       ready: false,
