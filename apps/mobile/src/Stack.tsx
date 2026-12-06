@@ -445,12 +445,12 @@ const SETTINGS_SCREENS = {
   SettingsAuth: createNativeStackScreen({
     screen: SettingsAuthRouteScreen,
     linking: "settings/auth",
-    options: sheetRoute({ detent: 0.72, maxDetent: 0.92, header: "none", androidFit: true }),
+    options: { headerShown: false, presentation: "modal" },
   }),
   SettingsWaitlist: createNativeStackScreen({
     screen: SettingsAuthRouteScreen,
     linking: "settings/waitlist",
-    options: sheetRoute({ detent: 0.72, maxDetent: 0.92, header: "none", androidFit: true }),
+    options: { headerShown: false, presentation: "modal" },
   }),
 };
 
