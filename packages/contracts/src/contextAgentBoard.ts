@@ -231,6 +231,83 @@ export const ContextAgentGoalBoard = Schema.Struct({
 });
 export type ContextAgentGoalBoard = typeof ContextAgentGoalBoard.Type;
 
+/** What a card's decision asks a person about, by the engine's kinds. */
+export const ContextAgentDecisionKind = Schema.Literals([
+  "IntegrationConflict",
+  "ImpactUnclear",
+  "RetryExhausted",
+  "ProtectedBranchMerge",
+  "MergeConflict",
+  "FileOverlap",
+]);
+export type ContextAgentDecisionKind = typeof ContextAgentDecisionKind.Type;
+
+/** What a card's decision asks, with the facts the engine saw. File lists are cut short. */
+export const ContextAgentDecisionQuestion = Schema.TaggedUnion({
+  /** Taking the card into the Goal branch kept conflicting in these files. */
+  IntegrationConflict: { files: Schema.Array(Schema.String) },
+  /** The planner could not tell how a change of the Goal affects the card. */
+  ImpactUnclear: { fromGoalVersion: Schema.Int, toGoalVersion: Schema.Int },
+  /** Every attempt of the card failed. */
+  RetryExhausted: { attempts: NonNegativeInt },
+  /** The Goal would merge into a protected branch, which it never does by itself. */
+  ProtectedBranchMerge: { targetBranch: Schema.String, pullRequestAvailable: Schema.Boolean },
+  /** Merging the target branch into the Goal branch conflicted in these files. */
+  MergeConflict: { targetBranch: Schema.String, files: Schema.Array(Schema.String) },
+  /** The card's files overlap a card of another Goal that has not merged yet. */
+  FileOverlap: { otherCardId: Schema.String, files: Schema.Array(Schema.String) },
+});
+export type ContextAgentDecisionQuestion = typeof ContextAgentDecisionQuestion.Type;
+
+/** An answer to a card's decision; which ones a question takes is on the decision. */
+export const ContextAgentDecisionChoice = Schema.Literals([
+  "resolved",
+  "rework",
+  "stop",
+  "continue",
+  "replace",
+  "requeue",
+  "create_pr",
+  "manual_merge",
+  "wait",
+  "proceed",
+]);
+export type ContextAgentDecisionChoice = typeof ContextAgentDecisionChoice.Type;
+
+/** A card waiting for a person's decision. */
+export const ContextAgentDecision = Schema.Struct({
+  requestId: Schema.String,
+  goalInstanceId: Schema.String,
+  cardId: Schema.String,
+  /** Which facts the question shows; an answer names them, and newer facts refuse it. */
+  factsSeq: NonNegativeInt,
+  /** The facts changed after the request first asked. */
+  factsChanged: Schema.Boolean,
+  question: ContextAgentDecisionQuestion,
+  /** The answers it takes, in the order to offer them. */
+  choices: Schema.Array(ContextAgentDecisionChoice),
+  askedAt: IsoDateTime,
+});
+export type ContextAgentDecision = typeof ContextAgentDecision.Type;
+
+/**
+ * A tool call of one of the Goal's agents waiting for a person: the permission review was unsure
+ * of it (`review`), or the tool asks on every call (`every_call`).
+ */
+export const ContextAgentToolApproval = Schema.Struct({
+  id: Schema.String,
+  /** The board agent asking, as the snapshot's agents carry it. */
+  subagentId: Schema.String,
+  toolName: Schema.String,
+  /** What the call would do, cut short: its command, path or address, or else its arguments. */
+  detail: Schema.String,
+  /** Why it asks, in the review's words; cut short. */
+  reason: Schema.String,
+  askedBy: Schema.Literals(["review", "every_call"]),
+  askedAt: IsoDateTime,
+});
+export type ContextAgentToolApproval = typeof ContextAgentToolApproval.Type;
+
 export const ContextAgentBoardSnapshot = Schema.Struct({
   /** The engine conversation the thread runs as. */
   sessionId: Schema.String,
@@ -246,6 +323,13 @@ export const ContextAgentBoardSnapshot = Schema.Struct({
    * until the board was first read, and by servers older than it.
    */
   board: Schema.optionalKey(Schema.NullOr(ContextAgentGoalBoard)),
+  /** The cards' open decisions, oldest first. Left out until read, and by older servers. */
+  decisions: Schema.optionalKey(ForwardCompatibleArray(ContextAgentDecision)),
+  /**
+   * The Goal's agents' tool calls waiting for a person, oldest first. Left out until read, and by
+   * older servers.
+   */
+  approvals: Schema.optionalKey(ForwardCompatibleArray(ContextAgentToolApproval)),
 });
 export type ContextAgentBoardSnapshot = typeof ContextAgentBoardSnapshot.Type;
 
@@ -334,8 +418,7 @@ export class ContextAgentReadError extends Schema.TaggedError<ContextAgentReadEr
 
 /**
  * What a client asks of a thread's context-agent board. One RPC carries them all, so each later
- * one (answering a decision or an approval, approving or cancelling a card) is a new case, not a
- * new method to register and authorize.
+ * one is a new case, not a new method to register and authorize.
  */
 export const ContextAgentCommand = Schema.TaggedUnion({
   /**
@@ -344,6 +427,23 @@ export const ContextAgentCommand = Schema.TaggedUnion({
    * planner when its card cannot reopen.
    */
   SendCardAgentMessage: { subagentId: Schema.String, text: Schema.String },
+  /** Answers a card's decision for the facts the person saw, as the decision names them. */
+  AnswerDecision: {
+    requestId: Schema.String,
+    goalInstanceId: Schema.String,
+    cardId: Schema.String,
+    factsSeq: NonNegativeInt,
+    kind: ContextAgentDecisionKind,
+    choice: ContextAgentDecisionChoice,
+  },
+  /** Lets a card the planner added while the board ran start. */
+  ApproveCard: { cardId: Schema.String },
+  /** Takes a card off the Plan; refusing a card that waits for approval is cancelling it. */
+  CancelCard: { cardId: Schema.String },
+  /** Answers a board agent's tool call that waits for a person. */
+  AnswerApproval: { approvalId: Schema.String, approved: Schema.Boolean },
+  /** Runs the board's loop again after it stopped on repeated errors. */
+  RestartLoop: {},
 });
 export type ContextAgentCommand = typeof ContextAgentCommand.Type;
 
@@ -367,14 +467,19 @@ export type ContextAgentCardAgentMessageDelivery = typeof ContextAgentCardAgentM
 /** One case per command, so a client reads what its command did. */
 export const ContextAgentCommandResult = Schema.TaggedUnion({
   CardAgentMessageSent: { delivery: ContextAgentCardAgentMessageDelivery },
+  DecisionAnswered: {},
+  CardApproved: {},
+  /** `requested`: the card was running, so its cancel waits for the Goal's planner. */
+  CardCancelled: { requested: Schema.Boolean },
+  ApprovalAnswered: {},
+  LoopRestarted: {},
 });
 export type ContextAgentCommandResult = typeof ContextAgentCommandResult.Type;
 
 /**
  * Why a command did nothing. `unknown_thread`: the thread does not run on context-agent, or not
- * yet. `unreachable`: the app did not answer. `agent_not_found`, `agent_finished` (a check or merge
- * that ended, which a message does not wake) and `empty_message` are the app's refusals; `refused`
- * is any other.
+ * yet. `unreachable`: the app did not answer. The rest are the app's refusals; `refused` is any
+ * other.
  */
 export class ContextAgentCommandError extends Schema.TaggedError<ContextAgentCommandError>()(
   "ContextAgentCommandError",
@@ -383,8 +488,15 @@ export class ContextAgentCommandError extends Schema.TaggedError<ContextAgentCom
       "unknown_thread",
       "unreachable",
       "agent_not_found",
+      // A check or merge that ended, which a message does not wake.
       "agent_finished",
       "empty_message",
+      // The decision has newer facts, which the board has read again; the person answers again.
+      "facts_changed",
+      // Another answer was recorded first.
+      "answer_conflict",
+      // The decision, card or tool call no longer waits for a person.
+      "not_waiting",
       "refused",
     ]),
     message: Schema.String,

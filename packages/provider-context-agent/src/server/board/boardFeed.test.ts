@@ -129,6 +129,9 @@ const makeEngine = Effect.gen(function* () {
     } as object,
     kanban: { active: true, goalInstanceId: "goal-1", cards: [] } as object,
     session: { workflow: { phase: "running", goal: goalArtifact("Ship the parser") } } as object,
+    /** Left out, the app answers as one older than decisions and approvals on the board. */
+    decisions: undefined as ReadonlyArray<object> | undefined,
+    approvals: undefined as ReadonlyArray<object> | undefined,
   };
   const reads = yield* Ref.make<Record<string, number>>({});
   const streams = yield* Queue.unbounded<EventStream>();
@@ -169,6 +172,14 @@ const makeEngine = Effect.gen(function* () {
           return answer(state.kanban);
         case "board":
           return answer(state.board);
+        case "decisions":
+          return state.decisions === undefined
+            ? answer({ error: "not_found" }, 404)
+            : answer(state.decisions);
+        case "approvals":
+          return state.approvals === undefined
+            ? answer({ error: "not_found" }, 404)
+            : answer(state.approvals);
         case "subagents/card-c1-g1":
           return answer({
             subagent: state.agents[0],
@@ -252,6 +263,8 @@ describe("context-agent board feed", () => {
         kanban: 2,
         board: 2,
         session: 2,
+        decisions: 2,
+        approvals: 2,
       });
       yield* Scope.close(scope, Exit.void);
     }),
@@ -282,6 +295,8 @@ describe("context-agent board feed", () => {
         kanban: 2,
         board: 2,
         session: 2,
+        decisions: 2,
+        approvals: 2,
       });
 
       // One viewer leaving keeps the stream for the other.
@@ -346,7 +361,90 @@ describe("context-agent board feed", () => {
         kanban: 1,
         board: 2,
         session: 1,
+        decisions: 1,
+        approvals: 1,
         "subagents/card-c1-g1": 2,
+      });
+      yield* Scope.close(scope, Exit.void);
+    }),
+  );
+
+  it.effect("shows the cards' decisions and the Goal's agents' calls, each read on its topic", () =>
+    Effect.gen(function* () {
+      const engine = yield* makeEngine;
+      const decision = (factsSeq: number) => ({
+        requestId: "r1",
+        sessionId: SESSION,
+        goalInstanceId: "goal-1",
+        cardId: "c1",
+        kind: { _tag: "IntegrationConflict", files: ["src/parser.ts"] },
+        factsSeq,
+        factsChanged: factsSeq > 1,
+        createdAt: Date.UTC(2026, 11, 6, 12),
+        state: { _tag: "Pending" },
+      });
+      const call = (id: string, subagentId: string) => ({
+        id,
+        requester: { _tag: "subagent", subagentId, name: subagentId },
+        toolName: "run_command",
+        argumentsJson: JSON.stringify({ command: "rm -rf dist" }),
+        reason: "Deletes files.",
+        askedBy: "review",
+        createdAt: Date.UTC(2026, 11, 6, 12),
+      });
+      engine.state.decisions = [decision(1)];
+      // The helper is a chat's subagent: the prompt that runs it asks for its calls.
+      engine.state.approvals = [call("a1", "card-c1-g1"), call("a2", "helper")];
+      const feeds = yield* makeContextAgentBoardFeeds(engine.client, options);
+      // Nobody views the board yet: there is nothing to read again.
+      yield* feeds.refreshDecisions(target);
+      assert.deepEqual(yield* Ref.get(engine.reads), {});
+
+      const scope = yield* Scope.make();
+      const seen = yield* watch(feeds.subscribe(target), scope);
+      const stream = yield* Queue.take(engine.streams);
+      stream.send(ready);
+      const opened = yield* Queue.take(seen);
+      assert.deepEqual(opened?.decisions, [
+        {
+          requestId: "r1",
+          goalInstanceId: "goal-1",
+          cardId: "c1",
+          factsSeq: 1,
+          factsChanged: false,
+          question: { _tag: "IntegrationConflict", files: ["src/parser.ts"] },
+          choices: ["resolved", "rework", "stop"],
+          askedAt: "2026-12-06T12:00:00.000Z",
+        },
+      ]);
+      assert.deepEqual(opened?.approvals, [
+        {
+          id: "a1",
+          subagentId: "card-c1-g1",
+          toolName: "run_command",
+          detail: "rm -rf dist",
+          reason: "Deletes files.",
+          askedBy: "review",
+          askedAt: "2026-12-06T12:00:00.000Z",
+        },
+      ]);
+
+      engine.state.approvals = [];
+      stream.send(changed("relayed-approvals"));
+      assert.deepEqual((yield* Queue.take(seen))?.approvals, []);
+
+      // An answer refused for older facts reads the decisions again, outside any change.
+      engine.state.decisions = [decision(2)];
+      yield* feeds.refreshDecisions(target);
+      assert.strictEqual((yield* Queue.take(seen))?.decisions?.[0]?.factsSeq, 2);
+      assert.deepEqual(yield* Ref.get(engine.reads), {
+        events: 1,
+        subagents: 1,
+        kanban: 1,
+        board: 1,
+        session: 1,
+        decisions: 2,
+        approvals: 2,
       });
       yield* Scope.close(scope, Exit.void);
     }),
