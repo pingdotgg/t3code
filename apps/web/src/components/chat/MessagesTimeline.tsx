@@ -87,9 +87,7 @@ import { preserveReadingPosition } from "~/lib/preserveReadingPosition";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { resolveChatListAnchoredEndSpace } from "@t3tools/shared/chatList";
 import {
-  lazy,
   memo,
-  Suspense,
   use,
   useContext,
   useEffect,
@@ -106,14 +104,7 @@ import {
   type MaintainScrollAtEndOptions,
 } from "@legendapp/list/react";
 import { type PendingApproval, type TimelineEntry } from "../../session-logic";
-import { timelineGapRecorderEnabled } from "./timelineGapRecorderEnabled";
 import { type CodexArtifactTemplate } from "@t3tools/shared/codexArtifactTemplates";
-
-const TimelineGapRecorder = timelineGapRecorderEnabled
-  ? lazy(() =>
-      import("./TimelineGapRecorder").then((module) => ({ default: module.TimelineGapRecorder })),
-    )
-  : null;
 
 const EMPTY_PENDING_APPROVALS: ReadonlyArray<PendingApproval> = [];
 const EMPTY_PENDING_APPROVAL_REQUEST_IDS: ReadonlySet<RuntimeRequestId> = new Set();
@@ -1948,18 +1939,6 @@ const ConversationTimeline = memo(function ConversationTimeline({
   return (
     <TooltipProvider>
       {activityAnnouncer}
-      {TimelineGapRecorder ? (
-        <Suspense fallback={null}>
-          <TimelineGapRecorder
-            listRef={listRef}
-            threadKey={listIdentityKey}
-            dataLength={rows.length}
-            latestRunId={latestRun?.runId ?? null}
-            runStatus={latestRun?.status ?? null}
-            foldCollapsing={workingHistoryCollapsing}
-          />
-        </Suspense>
-      ) : null}
       <MarkdownFindContext value={findActive}>
         <TimelineWakeUpsRailInteractionCtx value={wakeUpsRailInteraction}>
           <TimelineRowActivityCtx value={activityState}>
