@@ -405,6 +405,7 @@ export interface ThreadListV2Layout {
 export interface ThreadListV2ThreadListItem {
   readonly type: "v2-thread";
   readonly key: string;
+  readonly folderRow?: "single-line" | "two-line";
   readonly item: ThreadListV2Item;
   readonly snoozeWakeLabelText: string | undefined;
   readonly timeLabel: string;
@@ -493,6 +494,7 @@ export function threadListV2ListItemsAreEqual(
         previous.snoozePresetMinute === item.snoozePresetMinute &&
         previous.showTrailingDivider === item.showTrailingDivider &&
         previous.hasQueuedMessages === item.hasQueuedMessages &&
+        previous.folderRow === item.folderRow &&
         previous.reorderSupported === item.reorderSupported &&
         previous.canMoveUp === item.canMoveUp &&
         previous.canMoveDown === item.canMoveDown
@@ -555,10 +557,33 @@ function resolveThreadListV2ItemTimeLabel(
   );
 }
 
+/**
+ * A folder's threads sit between its header and its "show more" row. Two-line folder rows show
+ * the branch and pull request under the title.
+ */
+function tagTwoLineFolderRows(items: ReadonlyArray<ThreadListV2ListItem>): ThreadListV2ListItem[] {
+  let insideFolder = false;
+  return items.map((entry) => {
+    if (entry.type === "v2-project-folder") {
+      insideFolder = !entry.collapsed;
+      return entry;
+    }
+    if (entry.type === "v2-project-folder-more") {
+      insideFolder = false;
+      return entry;
+    }
+    if (insideFolder && entry.type === "v2-thread") {
+      return { ...entry, folderRow: "two-line" };
+    }
+    return entry;
+  });
+}
+
 export function buildThreadListV2ListItems(input: {
   readonly items: ReadonlyArray<ThreadListV2Item>;
   readonly pendingTasks: ReadonlyArray<PendingNewTask>;
   readonly projectFolders?: ThreadListV2Layout["projectFolders"];
+  readonly projectFoldersMultiline?: boolean;
   readonly workingCount?: number;
   readonly workingShelfExpanded?: boolean;
   readonly workingShelfHeaderIndex?: number | null;
@@ -671,9 +696,10 @@ export function buildThreadListV2ListItems(input: {
     });
     result.push(...threadItems.slice(settledShelfHeaderIndex));
   }
-  return result.map((entry, index) => {
+  const folderRows = input.projectFoldersMultiline === true ? tagTwoLineFolderRows(result) : result;
+  return folderRows.map((entry, index) => {
     if (entry.type !== "v2-thread" && entry.type !== "v2-pending") return entry;
-    const next = result[index + 1];
+    const next = folderRows[index + 1];
     const showTrailingDivider =
       next?.type === "v2-thread" || (next?.type === "v2-pending" && !next.showPendingDivider);
     return showTrailingDivider === entry.showTrailingDivider

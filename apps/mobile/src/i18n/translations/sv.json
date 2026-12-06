@@ -13450,5 +13450,7 @@
   "3f48a92617b7e6ce": "Fästa",
   "f505b62311ba6476": "Andra miljöer",
   "3b4b7b3a42fdd919": ["Lossa ", ["title"]],
-  "d026e4c5624bd14c": ["Fäst ", ["title"]]
+  "d026e4c5624bd14c": ["Fäst ", ["title"]],
+  "56b3ec0ed2a93d48": "Visa trådar i mappar på två rader: titeln, sedan gren, pull request och agent.",
+  "6601877529f4e924": "Mapprader på två rader"
 }

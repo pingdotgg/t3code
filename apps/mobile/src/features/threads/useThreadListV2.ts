@@ -393,6 +393,7 @@ export function useThreadListV2(input: {
     input.activeReorderEnvironmentIds,
     activeReorderDisabled,
   );
+  const projectFoldersMultiline = input.projectFolders?.multiline === true;
   const items = useMemo(() => {
     const visibleReorderEnvironmentIds = visibleReorderEnvironmentIdsForMask(
       layout.items,
@@ -402,6 +403,7 @@ export function useThreadListV2(input: {
       items: layout.items,
       pendingTasks,
       projectFolders: layout.projectFolders,
+      projectFoldersMultiline,
       workingCount: layout.workingCount,
       workingShelfExpanded: input.workingShelfExpanded,
       workingShelfHeaderIndex: layout.workingShelfHeaderIndex,
@@ -424,6 +426,7 @@ export function useThreadListV2(input: {
   }, [
     layout,
     pendingTasks,
+    projectFoldersMultiline,
     input.workingShelfExpanded,
     input.snoozedShelfExpanded,
     input.settledShelfExpanded,
@@ -448,8 +451,17 @@ export function useThreadListProjectFolders(input: {
   readonly filterScope: HomeProjectScope | null;
   readonly collapsedKeys: ReadonlySet<string>;
   readonly selectedThreadKey: string | null;
+  readonly multiline?: boolean;
 }) {
-  const { enabled, projectScopes, threads, filterScope, collapsedKeys, selectedThreadKey } = input;
+  const {
+    enabled,
+    multiline,
+    projectScopes,
+    threads,
+    filterScope,
+    collapsedKeys,
+    selectedThreadKey,
+  } = input;
   const [showAllKeys, setShowAllKeys] = useState<ReadonlySet<string>>(() => new Set());
   const scopeByKey = useMemo(() => {
     if (!enabled) return EMPTY_PROJECT_SCOPES;
@@ -463,8 +475,9 @@ export function useThreadListProjectFolders(input: {
       groups: toProjectFolderGroups(scopes, filterScope !== null),
       collapsedKeys,
       showAllKeys,
+      multiline: multiline === true,
     };
-  }, [enabled, projectScopes, threads, filterScope, collapsedKeys, showAllKeys]);
+  }, [enabled, multiline, projectScopes, threads, filterScope, collapsedKeys, showAllKeys]);
   const selectedThread =
     selectedThreadKey === null
       ? undefined

@@ -13377,5 +13377,7 @@
   "3f48a92617b7e6ce": "Pinned",
   "f505b62311ba6476": "Other environments",
   "3b4b7b3a42fdd919": ["Unpin ", ["title"]],
-  "d026e4c5624bd14c": ["Pin ", ["title"]]
+  "d026e4c5624bd14c": ["Pin ", ["title"]],
+  "56b3ec0ed2a93d48": "Show folder threads on two lines: the title, then the branch, pull request, and agent.",
+  "6601877529f4e924": "Two-line folder rows"
 }

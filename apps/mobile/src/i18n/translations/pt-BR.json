@@ -13580,5 +13580,7 @@
   "3f48a92617b7e6ce": "Fixados",
   "f505b62311ba6476": "Outros ambientes",
   "3b4b7b3a42fdd919": ["Desafixar ", ["title"]],
-  "d026e4c5624bd14c": ["Fixar ", ["title"]]
+  "d026e4c5624bd14c": ["Fixar ", ["title"]],
+  "56b3ec0ed2a93d48": "Mostra as threads das pastas em duas linhas: o título e, abaixo, o branch, o pull request e o agente.",
+  "6601877529f4e924": "Linhas de pasta em duas linhas"
 }
