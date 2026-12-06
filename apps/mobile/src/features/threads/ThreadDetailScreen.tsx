@@ -1473,6 +1473,7 @@ function ThreadDetailBody(
       return messageId;
     }
     responseStartJump.current?.abort();
+    finishThreadMessageJump(targetThreadKey);
 
     clearUsageLimitsFor(targetThreadKey);
 
