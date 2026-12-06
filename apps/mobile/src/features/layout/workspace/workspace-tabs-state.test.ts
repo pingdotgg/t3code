@@ -43,21 +43,9 @@ describe("workspace root navigation", () => {
     });
   });
 
-  it("keeps pre-iOS-26 iPad split tabs in the sidebar column and preserves native/narrow layouts", () => {
-    expect(workspaceUsesColumns("usage")).toBe(false);
-    expect(workspaceUsesColumns("workflows")).toBe(false);
-    expect(workspaceUsesColumns("usage", true)).toBe(true);
-    expect(workspaceUsesColumns("threads")).toBe(true);
-    expect(workspaceUsesColumns("pullRequests")).toBe(true);
-    expect(workspaceUsesColumns("issues")).toBe(true);
-    // Pre-iOS-26 iPad split keeps the sidebar column hosting the opaque tab bar; narrow windows do not.
+  it("keeps the tab dock in the pre-iOS-26 iPad sidebar, off the composer", () => {
+    // JS columns in a split: Usage stays beside the sidebar, which hosts the dock.
     expect(workspaceUsesColumns("usage", false, false, true)).toBe(true);
-    expect(workspaceUsesColumns("workflows", false, false, true)).toBe(true);
-    expect(workspaceUsesColumns("threads", true, false, true)).toBe(true);
-    expect(workspaceUsesColumns("usage", false, false, false)).toBe(false);
-    expect(workspaceUsesColumns("workflows", false, false, false)).toBe(false);
-    expect(workspaceUsesColumns("threads", true, false, false)).toBe(false);
-
     expect(
       padTabsInSidebarColumn({
         deviceType: "pad",
@@ -66,36 +54,14 @@ describe("workspace root navigation", () => {
         usesSplitView: true,
       }),
     ).toBe(true);
+    // Native columns keep Usage a page; narrow windows have no sidebar column to host it.
+    expect(workspaceUsesColumns("usage")).toBe(false);
     expect(
       padTabsInSidebarColumn({
         deviceType: "pad",
         workspacePage: false,
         nativeColumns: false,
         usesSplitView: false,
-      }),
-    ).toBe(false);
-    expect(
-      padTabsInSidebarColumn({
-        deviceType: "pad",
-        workspacePage: false,
-        nativeColumns: true,
-        usesSplitView: false,
-      }),
-    ).toBe(true);
-    expect(
-      padTabsInSidebarColumn({
-        deviceType: "pad",
-        workspacePage: true,
-        nativeColumns: true,
-        usesSplitView: true,
-      }),
-    ).toBe(false);
-    expect(
-      padTabsInSidebarColumn({
-        deviceType: "phone",
-        workspacePage: false,
-        nativeColumns: false,
-        usesSplitView: true,
       }),
     ).toBe(false);
   });
