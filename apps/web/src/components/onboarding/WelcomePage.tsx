@@ -205,7 +205,8 @@ export function WelcomePage({
     enableBeforeUnload: false,
   });
   const finishingPromiseRef = useRef<Promise<boolean> | null>(null);
-  // Starting before the project list loads keeps saved picks, such as an import a quit cut short.
+  // Starting before the project list loads, or while it is hidden, keeps saved picks, such as an
+  // import a quit cut short.
   const keepChoicesRef = useRef(false);
   const completionErrorToastIdRef = useRef<ReturnType<typeof toastManager.add> | null>(null);
   const finish = (
@@ -286,7 +287,9 @@ export function WelcomePage({
   const selected = projectImport.canWrite && projectsOpen ? projectImport.selected : [];
   const newCount = selected.filter(projectImport.isNew).length;
   const start = () => {
-    keepChoicesRef.current = scans.some((scan) => scan.data === null);
+    keepChoicesRef.current =
+      scans.some((scan) => scan.data === null) ||
+      (!projectsOpen && projectImport.selected.length > 0);
     if (selected.length === 0) {
       projectImport.finishAfterImport();
       return;
@@ -624,10 +627,22 @@ function AgentsSection({
     return true;
   };
 
+  // Closes the setup terminal only when it belongs to this agent.
+  const closeTerminalFor = (instanceId: ProviderInstanceId) => {
+    if (terminalSession?.providerInstanceId !== instanceId) return;
+    setTerminalSession(null);
+    void refreshProviders({ environmentId, input: {} });
+  };
+
   const setup = useWelcomeSetup({
     environmentId,
     setupModeLocked,
     turnOn: (provider) => turnOn(provider, true),
+    finished: (instanceId) =>
+      firstClass.some(
+        (provider) => provider.instanceId === instanceId && stepOf(provider) === "done",
+      ),
+    onCancel: closeTerminalFor,
   });
   const canSetUp = canManageProviders && serverConfig !== null;
   const toSetUp = firstClass.filter((provider) => stepOf(provider) !== "done");
@@ -843,10 +858,7 @@ function AgentsSection({
                   input: { instanceId: terminalSession.providerInstanceId },
                 })
               }
-              onClose={() => {
-                setTerminalSession(null);
-                void refreshProviders({ environmentId, input: {} });
-              }}
+              onClose={() => closeTerminalFor(terminalSession.providerInstanceId)}
             />
           ) : null}
           {addingProvider ? (

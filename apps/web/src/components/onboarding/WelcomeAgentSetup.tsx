@@ -56,6 +56,21 @@ type Platform = "darwin" | "linux" | "windows" | "unknown";
 const QUIET = { reportFailure: false, reportDefect: false } as const;
 // How long Set up waits for the agent's status to show a finished step before it stops.
 const STEP_SETTLE_TIMEOUT_MS = 45_000;
+// The abort reason Cancel gives, which leaving the page does not.
+const SETUP_CANCELLED = Symbol("setup cancelled");
+
+/**
+ * Stops what a stopped start began, unless the agent's current start holds the same id: the
+ * server gives a running install or sign-in to a second start too.
+ */
+async function stopUnlessHeld(
+  held: Promise<string | null> | undefined,
+  id: string,
+  stop: () => unknown,
+) {
+  if (held !== undefined && (await held) === id) return;
+  stop();
+}
 
 // Rows share one icon column, so names, checkboxes, and steps line up down the page.
 export function RowIcon({ children }: { readonly children: ReactNode }) {
@@ -128,10 +143,15 @@ export function useWelcomeSetup({
   environmentId,
   setupModeLocked,
   turnOn,
+  finished,
+  onCancel,
 }: {
   readonly environmentId: EnvironmentId;
   readonly setupModeLocked: (provider: ServerProvider) => boolean;
   readonly turnOn: (provider: ServerProvider) => Promise<boolean>;
+  // Whether the agent's setup is done, which drops it from the queue.
+  readonly finished: (instanceId: ProviderInstanceId) => boolean;
+  readonly onCancel: (instanceId: ProviderInstanceId) => void;
 }) {
   const gt = useGT();
   const startInstall = useAtomCommand(serverEnvironment.startProviderInstall, QUIET);
@@ -140,6 +160,8 @@ export function useWelcomeSetup({
   const cancelAuth = useAtomCommand(serverEnvironment.cancelProviderAuth, QUIET);
   const refreshProviders = useAtomCommand(serverEnvironment.refreshProviders, QUIET);
   const [queue, setQueue] = useState<ReadonlyArray<ProviderInstanceId>>([]);
+  // A finished agent leaves the queue, so a later status change offers Set up instead of reopening it.
+  if (queue.some(finished)) setQueue(queue.filter((id) => !finished(id)));
   const [preparing, setPreparing] = useState<ReadonlySet<ProviderInstanceId>>(() => new Set());
   const [startingSignIn, setStartingSignIn] = useState<ReadonlySet<ProviderInstanceId>>(
     () => new Set(),
@@ -153,12 +175,19 @@ export function useWelcomeSetup({
   const signInBegunRef = useRef(new Set<ProviderInstanceId>());
   // Counts each agent's stopped sign-ins, so work that resumes after one stops does not go on.
   const attemptsRef = useRef(new Map<ProviderInstanceId, number>());
+  // The flow and operation ids each agent's current sign-in and install starts return.
+  const heldFlowsRef = useRef(new Map<ProviderInstanceId, Promise<string | null>>());
+  const heldInstallsRef = useRef(new Map<ProviderInstanceId, Promise<string | null>>());
+  // Set once the page unmounts, so no sign-in starts on its behalf afterwards.
+  const closedRef = useRef(false);
   // The sign-in method the user picked under Other ways to sign in.
   const [methods, setMethods] = useState<ReadonlyMap<ProviderInstanceId, string>>(() => new Map());
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- ends the waits on server state when the page unmounts
   useEffect(() => {
     const controllers = controllersRef.current;
+    closedRef.current = false;
     return () => {
+      closedRef.current = true;
       for (const controller of controllers.values()) controller.abort();
     };
   }, []);
@@ -229,7 +258,21 @@ export function useWelcomeSetup({
 
   const install = async (provider: ServerProvider, signal: AbortSignal) => {
     const instanceId = provider.instanceId;
-    const result = await startInstall({ environmentId, input: { instanceId } });
+    const request = startInstall({ environmentId, input: { instanceId } });
+    const runningId = (result: Awaited<typeof request>) =>
+      result._tag === "Success" && isInstallRunning(result.value) ? result.value.operationId : null;
+    heldInstallsRef.current.set(instanceId, request.then(runningId));
+    const result = await request;
+    if (signal.reason === SETUP_CANCELLED) {
+      // Cancel could not see this install while it was starting, so stop it now.
+      const operationId = runningId(result);
+      if (operationId !== null) {
+        void stopUnlessHeld(heldInstallsRef.current.get(instanceId), operationId, () =>
+          cancelInstall({ environmentId, input: { instanceId, operationId } }),
+        );
+      }
+      return false;
+    }
     if (result._tag !== "Success") {
       const message = commandFailureMessage(result);
       if (!isAtomCommandInterrupted(result)) {
@@ -309,7 +352,7 @@ export function useWelcomeSetup({
       return next;
     });
     const attempt = attemptOf(instanceId);
-    const result = await startAuth({
+    const request = startAuth({
       environmentId,
       input: {
         instanceId,
@@ -317,12 +360,18 @@ export function useWelcomeSetup({
         ...(methodId ? { methodId } : {}),
       },
     });
+    const runningId = (result: Awaited<typeof request>) =>
+      result._tag === "Success" && isAuthRunning(result.value) ? result.value.flowId : null;
+    heldFlowsRef.current.set(instanceId, request.then(runningId));
+    const result = await request;
     setStartingSignIn((current) => withId(current, instanceId, false));
     if (attemptOf(instanceId) !== attempt) {
       // The stop could not see this flow while it was starting, so stop it now.
-      const started = result._tag === "Success" ? result.value : null;
-      if (started !== null && isAuthRunning(started) && started.flowId) {
-        void cancelAuth({ environmentId, input: { instanceId, flowId: started.flowId } });
+      const flowId = runningId(result);
+      if (flowId !== null) {
+        void stopUnlessHeld(heldFlowsRef.current.get(instanceId), flowId, () =>
+          cancelAuth({ environmentId, input: { instanceId, flowId } }),
+        );
       }
       return;
     }
@@ -342,6 +391,7 @@ export function useWelcomeSetup({
 
   const cancelRunningSignIn = async (instanceId: ProviderInstanceId) => {
     attemptsRef.current.set(instanceId, attemptOf(instanceId) + 1);
+    heldFlowsRef.current.delete(instanceId);
     const state = readAuth(instanceId);
     if (state !== null && isAuthRunning(state) && state.flowId) {
       await cancelAuth({ environmentId, input: { instanceId, flowId: state.flowId } });
@@ -354,15 +404,16 @@ export function useWelcomeSetup({
     const stopping = cancelRunningSignIn(provider.instanceId);
     const attempt = attemptOf(provider.instanceId);
     await stopping;
-    // Cancel can close the agent while the old sign-in stops.
-    if (attempt !== attemptOf(provider.instanceId)) return;
+    // Cancel or leaving the page can close the agent while the old sign-in stops.
+    if (closedRef.current || attempt !== attemptOf(provider.instanceId)) return;
     await startSignIn(provider, methodId);
   };
 
   /** Stops the agent's install or sign-in and closes it, which opens the next queued agent. */
   const cancel = (instanceId: ProviderInstanceId) => {
-    controllersRef.current.get(instanceId)?.abort();
+    controllersRef.current.get(instanceId)?.abort(SETUP_CANCELLED);
     controllersRef.current.delete(instanceId);
+    heldInstallsRef.current.delete(instanceId);
     setPreparing((current) => withId(current, instanceId, false));
     setQueue((current) => current.filter((id) => id !== instanceId));
     const running = readInstall(instanceId);
@@ -373,6 +424,7 @@ export function useWelcomeSetup({
       });
     }
     void cancelRunningSignIn(instanceId);
+    onCancel(instanceId);
   };
 
   /** Hands the sign-in to a terminal: stops the one in the app first. */
@@ -522,6 +574,9 @@ export function SetupAgentRow({
       phase={phase}
       install={install}
       auth={auth}
+      // Only a sign-in state that never loaded blocks the step; a later failure keeps its last state.
+      authError={auth === null ? authQuery.error : null}
+      onRetryAuth={authQuery.refresh}
       canSetUp={canSetUp}
       terminalAvailable={terminalAvailable}
       platform={platform}
@@ -544,6 +599,8 @@ function OpenAgentSetup({
   phase,
   install,
   auth,
+  authError,
+  onRetryAuth,
   canSetUp,
   terminalAvailable,
   platform,
@@ -555,6 +612,8 @@ function OpenAgentSetup({
   readonly phase: WelcomeSetupStep;
   readonly install: ProviderInstallState | null;
   readonly auth: ProviderAuthState | null;
+  readonly authError: string | null;
+  readonly onRetryAuth: () => void;
   readonly canSetUp: boolean;
   readonly terminalAvailable: boolean;
   readonly platform: Platform;
@@ -621,6 +680,8 @@ function OpenAgentSetup({
               provider={provider}
               install={install}
               auth={auth}
+              authError={authError}
+              onRetryAuth={onRetryAuth}
               marks={marks}
               onMark={(mark) => setMarks((currentMarks) => ({ ...currentMarks, [mark]: true }))}
               canSetUp={canSetUp}
@@ -692,6 +753,8 @@ function StepBody({
   provider,
   install,
   auth,
+  authError,
+  onRetryAuth,
   marks,
   onMark,
   canSetUp,
@@ -706,6 +769,9 @@ function StepBody({
   readonly provider: ServerProvider;
   readonly install: ProviderInstallState | null;
   readonly auth: ProviderAuthState | null;
+  // Why the sign-in state could not load; the sign-in waits for it.
+  readonly authError: string | null;
+  readonly onRetryAuth: () => void;
   readonly marks: AgentSetupMarks;
   readonly onMark: (mark: keyof AgentSetupMarks) => void;
   readonly canSetUp: boolean;
@@ -720,6 +786,9 @@ function StepBody({
   const respond = useAtomCommand(serverEnvironment.respondProviderAuth, QUIET);
   const complete = useAtomCommand(serverEnvironment.completeProviderAuth, QUIET);
   const [error, setError] = useState<string | null>(null);
+  // A sign-in page the shell could not open, which the user can copy instead.
+  const [unopenedUrl, setUnopenedUrl] = useState<string | null>(null);
+  const { copyToClipboard, isCopied } = useCopyToClipboard();
   const [pending, setPending] = useState(false);
   const [showCommand, setShowCommand] = useState(false);
   const done = status === "done";
@@ -739,12 +808,17 @@ function StepBody({
     return false;
   };
 
-  // Opens the page in the click itself, then records it; a consent the server asks for follows.
+  // Opens the page in the click itself and moves on once it opened; a consent the server asks for follows.
   const openPage = (url: string) => {
-    openSignInPage(url).catch(() =>
-      setError(gt`Could not open the sign-in page. Copy the link and open it in your browser.`),
+    setError(null);
+    setUnopenedUrl(null);
+    openSignInPage(url).then(
+      () => onMark("opened"),
+      () => {
+        setError(gt`Could not open the sign-in page. Copy the link and open it in your browser.`);
+        setUnopenedUrl(url);
+      },
     );
-    onMark("opened");
     const interaction = auth?.interaction;
     if (interaction?.type === "browser" && interaction.requiresConsent && flowId) {
       void send(() =>
@@ -779,6 +853,13 @@ function StepBody({
       {error}
     </p>
   ) : null;
+  const copyLink =
+    unopenedUrl !== null ? (
+      <Button size="xs" variant="outline" onClick={() => copyToClipboard(unopenedUrl, undefined)}>
+        {isCopied ? <CheckIcon /> : <CopyIcon />}
+        <T>Copy link</T>
+      </Button>
+    ) : null;
 
   switch (step.kind) {
     case "install":
@@ -887,6 +968,22 @@ function StepBody({
       const failed = startError !== null || step.status === "failed";
       // An idle sign-in is about to start by itself; only a failed or cancelled one needs a click.
       const canRestart = !starting && (failed || step.status === "stopped");
+      if (authError !== null) {
+        return (
+          <>
+            {title}
+            <p role="alert" className="mt-0.5 text-destructive">
+              {authError}
+            </p>
+            <StepActions>
+              <Button size="xs" onClick={onRetryAuth}>
+                {gt`Retry`}
+              </Button>
+              {otherWays}
+            </StepActions>
+          </>
+        );
+      }
       return (
         <>
           {title}
@@ -949,6 +1046,7 @@ function StepBody({
                 {gt`Open ${{ host }}`}
               </Button>
             )}
+            {copyLink}
             {otherWays}
           </StepActions>
           {errorLine}
@@ -1049,6 +1147,7 @@ function StepBody({
                 {gt`Open ${{ host }}`}
               </Button>
             )}
+            {copyLink}
             {otherWays}
           </StepActions>
           {errorLine}

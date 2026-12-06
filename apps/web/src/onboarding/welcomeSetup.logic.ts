@@ -28,7 +28,8 @@ export const isAuthRunning = (state: ProviderAuthState | null | undefined) =>
 /**
  * The next thing Set up does for an agent. Install and sign-in run in the app when the agent
  * reports it can, and fall back to a terminal on servers that cannot. `wait` means the agent's
- * status is still being checked.
+ * status is still being checked; `done` means Welcome has nothing left to do, and Settings
+ * handles anything that remains.
  */
 export type WelcomeSetupStep =
   | "wait"
@@ -50,7 +51,12 @@ export function welcomeSetupStep(
   }
   if (state === "checking") return "wait";
   if (isBrokenVersion(provider)) return "done";
-  if (state === "install") return provider.setup?.canInstall ? "install" : "terminalInstall";
+  if (state === "install") {
+    // An older server sends no `setup`. One that cannot install this instance, such as one with a
+    // custom binary path, leaves it to Settings: the terminal would install the default CLI.
+    if (provider.setup === undefined) return "terminalInstall";
+    return provider.setup.canInstall ? "install" : "done";
+  }
   // An installed agent whose check failed can still be fixed by signing in.
   const needsSignIn =
     state === "signIn" ||

@@ -512,6 +512,76 @@ it("stops a sign-in that was still starting when setup is cancelled", async () =
   );
 });
 
+it("keeps the sign-in a second Set up was given when the cancelled start answers late", async () => {
+  setup([agent("claudeAgent", "Claude Code", signedOut), agent("codex", "Codex")]);
+  const first = Promise.withResolvers<unknown>();
+  const second = Promise.withResolvers<unknown>();
+  state.startProviderAuth.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+  await using _screen = await mountWelcome();
+
+  await click("Set up Claude Code");
+  await vi.waitFor(() => expect(state.startProviderAuth).toHaveBeenCalledOnce());
+  await click("Cancel setup: Claude Code");
+  await click("Set up Claude Code");
+  await vi.waitFor(() => expect(state.startProviderAuth).toHaveBeenCalledTimes(2));
+  // The server gives the running flow to both starts.
+  const flow = AsyncResult.success(signIn("claudeAgent", {}));
+  await act(async () => first.resolve(flow));
+  await act(async () => second.resolve(flow));
+  expect(state.cancelProviderAuth).not.toHaveBeenCalled();
+});
+
+it("stops an install that was still starting when setup is cancelled", async () => {
+  setup([agent("claudeAgent", "Claude Code", notInstalled), agent("codex", "Codex")]);
+  const started = Promise.withResolvers<unknown>();
+  state.startProviderInstall.mockReturnValueOnce(started.promise);
+  await using _screen = await mountWelcome();
+
+  await click("Set up Claude Code");
+  await vi.waitFor(() => expect(state.startProviderInstall).toHaveBeenCalledOnce());
+  await click("Cancel setup: Claude Code");
+  expect(state.cancelProviderInstall).not.toHaveBeenCalled();
+  await act(async () =>
+    started.resolve(AsyncResult.success(install({ operationId: "claudeAgent-install" }))),
+  );
+  await vi.waitFor(() =>
+    expect(state.cancelProviderInstall).toHaveBeenCalledWith({
+      environmentId: primaryId,
+      input: { instanceId: "claudeAgent", operationId: "claudeAgent-install" },
+    }),
+  );
+});
+
+it("offers Set up again for a finished agent whose status changes, keeping the open one", async () => {
+  setup([
+    agent("claudeAgent", "Claude Code", signedOut),
+    agent("codex", "Codex", signedOut),
+    agent("antigravity", "Antigravity"),
+  ]);
+  signInsStartWith({ claudeAgent: claudeBrowser(true), codex: codexDeviceCode });
+  await using _screen = await mountWelcome();
+
+  await click("Set up all");
+  await vi.waitFor(() => expect(pageText()).toContain("Sign in at claude.ai"));
+  await act(async () =>
+    setProviders([
+      agent("claudeAgent", "Claude Code"),
+      agent("codex", "Codex", signedOut),
+      agent("antigravity", "Antigravity"),
+    ]),
+  );
+  await vi.waitFor(() => expect(pageText()).toContain("K7QF-2MXD"));
+  await act(async () =>
+    setProviders([
+      agent("claudeAgent", "Claude Code", signedOut),
+      agent("codex", "Codex", signedOut),
+      agent("antigravity", "Antigravity"),
+    ]),
+  );
+  expect(pageText()).toContain("K7QF-2MXD");
+  button("Set up Claude Code");
+});
+
 it("does not restart a sign-in with another method once setup is cancelled", async () => {
   setup([agent("claudeAgent", "Claude Code", signedOut), agent("codex", "Codex")]);
   signInsStartWith({ claudeAgent: claudeBrowser(true) });

@@ -94,6 +94,10 @@ describe("welcomeSetupStep", () => {
     // An older server does not report the capabilities.
     expect(step(notInstalled)).toBe("terminalInstall");
     expect(step(signedOut)).toBe("terminalSignIn");
+    // A custom binary path the server cannot install is fixed in Settings, not by the default CLI.
+    expect(step({ ...notInstalled, setup: { canInstall: false, canAuthenticate: true } })).toBe(
+      "done",
+    );
     // A check that timed out on an installed CLI still gets a sign-in.
     expect(step({ status: "error", auth: { status: "unknown" }, setup: CAN_SET_UP })).toBe(
       "signIn",

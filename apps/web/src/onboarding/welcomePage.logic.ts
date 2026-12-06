@@ -53,7 +53,7 @@ export const isFirstClassAgentDriver = (driver: string): driver is FirstClassAge
 const firstClassAgents = (allowed: ReadonlyArray<ServerProvider>) =>
   FIRST_CLASS_AGENT_DRIVERS.flatMap((driver) => {
     const pick =
-      allowed.find((provider) => provider.instanceId === driver) ??
+      allowed.find((provider) => provider.instanceId === driver && provider.driver === driver) ??
       allowed.find((provider) => provider.driver === driver);
     return pick === undefined ? [] : [pick];
   });
