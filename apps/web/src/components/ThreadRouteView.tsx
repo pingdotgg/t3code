@@ -24,6 +24,7 @@ import {
   buildThreadRouteParams,
   isThreadRouteSnapshotAuthoritative,
   resolveThreadRouteRenderState,
+  type ThreadRouteRenderState,
   type ThreadRouteTarget,
 } from "../threadRoutes";
 
@@ -43,6 +44,29 @@ export function useOpenThreadFamily(threadRef: ScopedThreadRef | null, missing: 
     if (ref === null) return;
     return threadFamilies.mount(appAtomRegistry, ref.environmentId, ref.threadId);
   }, [mountedKey]);
+}
+
+/**
+ * The load error of an unloaded thread, or null. Each retry clears the error while it runs, so
+ * the failure stays until a retry succeeds or the thread changes.
+ */
+export function useThreadLoadFailure(
+  threadRef: ScopedThreadRef | null,
+  renderState: ThreadRouteRenderState,
+  error: Option.Option<string>,
+): string | null {
+  const key = threadRef === null ? null : scopedThreadKey(threadRef);
+  const [last, setLast] = useState<{ key: string; error: string } | null>(null);
+  const next =
+    renderState === "failed" && key !== null && Option.isSome(error)
+      ? last?.key === key && last.error === error.value
+        ? last
+        : { key, error: error.value }
+      : renderState === "loading" && last?.key === key
+        ? last
+        : null;
+  if (next !== last) setLast(next);
+  return next?.error ?? null;
 }
 
 /**
@@ -140,23 +164,11 @@ export function ThreadRouteView({
     draftThreadExists: draftThread !== null,
     environmentUnreachable,
   });
-  // Each retry clears the error while it runs, so the failure stays on screen until one succeeds.
-  const unlistedKey = unlistedThreadRef === null ? null : scopedThreadKey(unlistedThreadRef);
-  const [lastFailure, setLastFailure] = useState<{ key: string; error: string | null } | null>(
-    null,
+  const loadFailure = useThreadLoadFailure(
+    unlistedThreadRef,
+    renderState,
+    unlistedThreadDetail.error,
   );
-  const nextFailure =
-    renderState === "failed" && unlistedKey !== null
-      ? { key: unlistedKey, error: Option.getOrNull(unlistedThreadDetail.error) }
-      : renderState === "loading" && lastFailure?.key === unlistedKey
-        ? lastFailure
-        : null;
-  if (
-    nextFailure?.key !== lastFailure?.key ||
-    (nextFailure !== null && nextFailure.error !== lastFailure?.error)
-  ) {
-    setLastFailure(nextFailure);
-  }
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears pending file drops and navigates the router home once a server thread is confirmed missing
   useEffect(() => {
@@ -231,11 +243,11 @@ export function ThreadRouteView({
     view = <UnreachableEnvironmentState />;
   } else if (hiddenByTagFilter) {
     redirect = <Navigate to="/" replace />;
+  } else if (loadFailure !== null) {
+    view = <ThreadLoadFailedState error={loadFailure} />;
   } else if (offShellBlocked) {
     // Before the shell bootstraps, a listed visible thread can still look off-shell.
     if (bootstrapComplete && unlistedThread !== null) redirect = <Navigate to="/" replace />;
-  } else if (nextFailure !== null) {
-    view = <ThreadLoadFailedState error={nextFailure.error} />;
   } else if (renderState === "ready" || (renderState === "loading" && serverThreadShell !== null)) {
     view = (
       <ChatView
@@ -260,7 +272,7 @@ export function ThreadRouteView({
   );
 }
 
-function ThreadLoadFailedState({ error }: { error: string | null }) {
+function ThreadLoadFailedState({ error }: { error: string }) {
   const messages = useMessages();
   return (
     <Empty className="flex-1">
@@ -268,9 +280,7 @@ function ThreadLoadFailedState({ error }: { error: string | null }) {
         <EmptyTitle>
           <T>Could not load this thread</T>
         </EmptyTitle>
-        {error === null ? null : (
-          <EmptyDescription>{threadErrorText(error, messages)}</EmptyDescription>
-        )}
+        <EmptyDescription>{threadErrorText(error, messages)}</EmptyDescription>
       </EmptyHeader>
     </Empty>
   );
