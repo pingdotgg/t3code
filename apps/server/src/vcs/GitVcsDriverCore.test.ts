@@ -3577,6 +3577,38 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       }),
     );
 
+    it.effect("keeps the real index's shared index when it saves an index refresh", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        yield* initRepoWithCommit(cwd);
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        yield* writeTextFile(cwd, "tracked.txt", "same content\n");
+        yield* git(cwd, ["add", "tracked.txt"]);
+        yield* git(cwd, ["commit", "-m", "add tracked file"]);
+        yield* git(cwd, ["config", "core.splitIndex", "true"]);
+        yield* git(cwd, ["config", "splitIndex.sharedIndexExpire", "now"]);
+        // Zero writes a new shared index on every index write, which then expires the old one.
+        yield* git(cwd, ["config", "splitIndex.maxPercentChange", "0"]);
+        yield* git(cwd, ["update-index", "--split-index"]);
+        const sharedIndexes = Effect.map(
+          fileSystem.readDirectory(path.join(cwd, ".git")),
+          (names) => names.filter((name) => name.startsWith("sharedindex.")),
+        );
+        const before = yield* sharedIndexes;
+        for (const name of ["README.md", "tracked.txt"]) {
+          yield* fileSystem.utimes(path.join(cwd, name), 1_000_000_000, 1_000_000_000);
+        }
+
+        yield* driver.statusDetailsLocal(cwd, { includeBranchChanges: true });
+
+        // The real index may not be swapped, so the shared index it names has to outlive the refresh.
+        const after = yield* sharedIndexes;
+        for (const name of before) assert.include(after, name);
+      }),
+    );
+
     it.effect("keeps the untracked cache when it saves an index refresh", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();
