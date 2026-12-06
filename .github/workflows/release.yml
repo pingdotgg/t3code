@@ -26,10 +26,19 @@ jobs:
       version: ${{ steps.release.outputs.version }}
       commit: ${{ steps.release.outputs.commit }}
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        with:
-          fetch-tags: true
-          persist-credentials: false
+      - name: Checkout
+        # Fetch the public repo without the action's submodule credential cleanup.
+        run: |
+          git init --quiet
+          git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"
+          git sparse-checkout set --no-cone '/*' '!/.repos/'
+          git fetch --depth=1 --filter=blob:none --tags origin "$GITHUB_SHA"
+          git checkout --detach "$GITHUB_SHA"
+          if [[ "$GITHUB_REF_TYPE" == tag ]] &&
+             [[ "$(git rev-parse --verify "$GITHUB_REF^{commit}")" != "$(git rev-parse HEAD)" ]]; then
+            echo "::error::Release tag $GITHUB_REF_NAME no longer points to the triggering commit."
+            exit 1
+          fi
       - name: Resolve release version and source
         id: release
         env:
