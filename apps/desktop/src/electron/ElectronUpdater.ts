@@ -6,7 +6,9 @@ import * as Scope from "effect/Scope";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { app } from "electron";
 
-import { AppImageUpdater, NsisUpdater, autoUpdater } from "electron-updater";
+import { AppImageUpdater, MacUpdater, NsisUpdater, autoUpdater } from "electron-updater";
+
+import { macAppBundlePath, needsBundleSwap, stageBundleSwap } from "./macBundleUpdate.ts";
 
 type AutoUpdater = typeof autoUpdater;
 type SpawnLog = (cmd: string, args?: Array<string>, ...rest: Array<unknown>) => Promise<boolean>;
@@ -225,15 +227,24 @@ export const make = ElectronUpdater.of({
       if (autoUpdater instanceof NsisUpdater) {
         relaunchWithWindowsEnvironment(autoUpdater, executable, environment);
       }
+      const toError = (cause: unknown) =>
+        new ElectronUpdaterQuitAndInstallError({ channel, isSilent, isForceRunAfter, cause });
+      const bundlePath = autoUpdater instanceof MacUpdater ? macAppBundlePath(executable) : null;
+      if (bundlePath !== null && needsBundleSwap(bundlePath)) {
+        const zipPath = (
+          autoUpdater as unknown as { downloadedUpdateHelper: { file: string | null } | null }
+        ).downloadedUpdateHelper?.file;
+        return Effect.tryPromise({
+          try: () => {
+            if (!zipPath) throw new Error("No downloaded update to install.");
+            return stageBundleSwap({ zipPath, bundlePath, relaunch: isForceRunAfter });
+          },
+          catch: toError,
+        }).pipe(Effect.andThen(Effect.sync(() => app.quit())));
+      }
       return Effect.try({
         try: () => autoUpdater.quitAndInstall(isSilent, isForceRunAfter),
-        catch: (cause) =>
-          new ElectronUpdaterQuitAndInstallError({
-            channel,
-            isSilent,
-            isForceRunAfter,
-            cause,
-          }),
+        catch: toError,
       });
     });
   }),

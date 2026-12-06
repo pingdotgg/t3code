@@ -82,6 +82,13 @@ while publishing Windows-only releases.
 archive, so hosted Web can deploy from it. Intel Mac and Linux desktop clients find no
 update in it.
 
+Unsigned macOS builds are signed ad hoc, which Squirrel.Mac refuses to install over. The
+desktop updater detects that at install time, extracts the downloaded ZIP beside the
+installed bundle, and swaps it in after the app quits
+([macBundleUpdate.ts](../../apps/desktop/src/electron/macBundleUpdate.ts)). User data
+lives outside the bundle and carries over, but macOS asks once per update for Keychain
+access to the app's Safe Storage item; users should choose Always Allow.
+
 ### Versions and channels
 
 The fork has its own version sequence, starting at `1.0.0`, independent of upstream's
