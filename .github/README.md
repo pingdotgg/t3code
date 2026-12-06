@@ -1,4 +1,4 @@
-# Invincible
+# Invincible Wrangler
 
 An unofficial build of [T3 Code](https://github.com/pingdotgg/t3code), the open-source app for running coding agents
 on your own machines, kept as a thin layer on top of upstream so it takes upstream's fixes as they land.
@@ -8,8 +8,8 @@ T3 Tools, Inc. All credit for the app itself goes to its authors; please report 
 
 ## What is different
 
-- Its own name, icons, app ids, ports, home folder (`~/.invincible-app`) and command (`invapp`), so it never shares
-  state with a T3 Code on the same machine.
+- Its own name (Invincible Wrangler, where the app shows it), icons, app ids, ports, home folder (`~/.invincible-app`)
+  and command (`invapp`), so it never shares state with a T3 Code on the same machine.
 - T3's hosted services, telemetry, store links and self-update are off; nothing built here reaches T3's servers.
 - Deployment and release tooling for the owner's own machines (`fork/`).
 
