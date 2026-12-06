@@ -710,7 +710,12 @@ describe("orchestration v2 provider switching", () => {
         assert.equal(blocked.messages.length, denied.messages.length);
         accessDenied = false;
         const recordRead = yield* makeRecordSessionRead;
-        yield* recordRead(modelSelection.instanceId, "existing");
+        const syncAccess = recordRead(
+          modelSelection.instanceId,
+          "existing",
+          Effect.sync(() => accessDenied),
+        );
+        yield* syncAccess;
         const shell = yield* orchestrator.getThreadShell(threadId);
         assert.isNull(shell?.lastErrorCode);
         assert.equal(shell?.latestRunId, denied.runs.at(-1)?.id);
@@ -718,11 +723,14 @@ describe("orchestration v2 provider switching", () => {
         const restored = yield* waitForIdle(threadId);
         assert.equal(restored.runs.at(-1)?.status, "completed");
         yield* recordRead(modelSelection.instanceId, "existing", Effect.succeed(true));
+        accessDenied = true;
+        yield* syncAccess;
         assert.equal(
           (yield* orchestrator.getThreadShell(threadId))?.lastErrorCode,
           PROVIDER_SESSION_ACCESS_DENIED_CODE,
         );
-        yield* recordRead(modelSelection.instanceId, "existing");
+        accessDenied = false;
+        yield* syncAccess;
         assert.isNull((yield* orchestrator.getThreadShell(threadId))?.lastErrorCode);
         const turns = yield* Ref.get(capturedTurns);
         assert.deepEqual(

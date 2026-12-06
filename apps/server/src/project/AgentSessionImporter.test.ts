@@ -703,7 +703,11 @@ it.effect(
       const readVerified = yield* makeRecordSessionRead.pipe(
         Effect.provide(ThreadCommandExecutor.layer),
       );
-      yield* readVerified(CODEX_MODEL_SELECTION.instanceId, source.source.providerSessionId);
+      yield* readVerified(
+        CODEX_MODEL_SELECTION.instanceId,
+        source.source.providerSessionId,
+        Effect.sync(() => accessDenied),
+      );
       expect((yield* projections.getThreadShell(threadId))?.lastErrorCode).toBeNull();
       failRead = false;
       expect(yield* importHistory).toBe(3);

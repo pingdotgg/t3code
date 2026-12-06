@@ -90,7 +90,7 @@ export const makeRecordSessionRead = Effect.gen(function* () {
   return Effect.fn("ProviderAuthService.recordSessionRead")(function* (
     instanceId: ProviderInstanceId,
     nativeId: string,
-    isDenied?: Effect.Effect<boolean>,
+    currentDenial: Effect.Effect<boolean | undefined>,
   ) {
     for (const { threadId, bindingId } of yield* projections.findNativeSessionBindings(
       instanceId,
@@ -103,10 +103,12 @@ export const makeRecordSessionRead = Effect.gen(function* () {
           if (!thread || thread.deletedAt || thread.activeProviderThreadId !== bindingId) return;
           const shell = yield* projections.getThreadShell(threadId);
           if (!shell) return;
-          if (isDenied) {
-            if (!(yield* isDenied) || shell.lastErrorCode === PROVIDER_SESSION_ACCESS_DENIED_CODE)
-              return;
-          } else if (shell.lastErrorCode !== PROVIDER_SESSION_ACCESS_DENIED_CODE) return;
+          const isDenied = yield* currentDenial;
+          if (
+            isDenied === undefined ||
+            isDenied === (shell.lastErrorCode === PROVIDER_SESSION_ACCESS_DENIED_CODE)
+          )
+            return;
           const {
             deniedNativeHistoryBinding: _denial,
             deniedNativeHistoryRun: _run,
@@ -145,6 +147,17 @@ export const makeRecordSessionRead = Effect.gen(function* () {
   });
 });
 
+const currentDenial = (
+  registry: ProviderInstanceRegistry.ProviderInstanceRegistry["Service"],
+  instanceId: ProviderInstanceId,
+  nativeId: string,
+) =>
+  registry
+    .getInstance(instanceId)
+    .pipe(
+      Effect.map((instance) => instance?.orchestrationAdapter.isSessionAccessDenied?.(nativeId)),
+    );
+
 export const layerReadDenials = Layer.effectDiscard(
   Effect.gen(function* () {
     const coordinator = yield* AcpCoordinator.AcpRegistryRuntimeCoordinator;
@@ -152,18 +165,7 @@ export const layerReadDenials = Layer.effectDiscard(
     const record = yield* makeRecordSessionRead;
     yield* (yield* coordinator.readDenials).pipe(
       Stream.runForEach(({ instanceId, nativeId }) =>
-        record(
-          instanceId,
-          nativeId,
-          registry
-            .getInstance(instanceId)
-            .pipe(
-              Effect.map(
-                (instance) =>
-                  instance?.orchestrationAdapter.isSessionAccessDenied?.(nativeId) === true,
-              ),
-            ),
-        ).pipe(
+        record(instanceId, nativeId, currentDenial(registry, instanceId, nativeId)).pipe(
           Effect.catch((cause) =>
             Effect.logError("Could not update disconnected conversation", cause),
           ),
@@ -179,7 +181,7 @@ export const makeProviderAuthService = Effect.gen(function* () {
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const recordRead = yield* makeRecordSessionRead;
   const recordSessionRead = (instanceId: ProviderInstanceId, nativeId: string) =>
-    recordRead(instanceId, nativeId).pipe(
+    recordRead(instanceId, nativeId, currentDenial(registry, instanceId, nativeId)).pipe(
       Effect.mapError(
         (cause) =>
           new ProviderSetupError({
