@@ -1,7 +1,7 @@
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import * as Dialog from "../components/ui/Dialog";
-import type { MediaActionsSource } from "../lib/mediaActionsSource";
+import type { AttachPreviewFile, MediaActionsSource } from "../lib/mediaActionsSource";
 import { useNavigation } from "@react-navigation/native";
 import { msg, useGT } from "gt-react-native";
 import { m } from "../i18n/messages";
@@ -19,7 +19,7 @@ import { normalizeNativeMarkdownUrl } from "../lib/markdownLinks";
 import { AsyncResult } from "effect/reactivity";
 import * as Haptics from "expo-haptics";
 import { useEffect, useRef, useState } from "react";
-import { Platform, ToastAndroid } from "react-native";
+import { AccessibilityInfo, Platform, ToastAndroid } from "react-native";
 
 import { useRefreshAssetUrl } from "./assets";
 import { appAtomRegistry } from "./atom-registry";
@@ -34,6 +34,10 @@ import { copyTextWithHaptic } from "../lib/copyTextWithHaptic";
 import { loadLocalAttachmentPreview } from "../lib/localAttachmentPreview";
 import { mediaLibraryKind, saveToMediaLibrary } from "../lib/saveToMediaLibrary";
 
+type MediaMenuActionId = MediaActionId | "add-to-chat";
+
+const SAVED_CONFIRMATION_MS = 2_000;
+
 function allowsHostMedia(session: SessionGrantInput | null) {
   return session === null || sessionGrantsScope(session, AuthFilesystemReadScope);
 }
@@ -47,7 +51,10 @@ function canReadHostMedia(environmentId: EnvironmentId | null): boolean {
 export function useMediaActions(
   source: MediaActionsSource | undefined,
   onOpenFile?: () => void,
-  options?: { readonly getSaveImageSignal: () => AbortSignal },
+  options?: {
+    readonly getSaveImageSignal?: () => AbortSignal;
+    readonly onAttachFile?: AttachPreviewFile | undefined;
+  },
 ) {
   const navigation = useNavigation();
   const gt = useGT();
@@ -69,12 +76,20 @@ export function useMediaActions(
   );
   const libraryKind = source ? mediaLibraryKind(source.mimeType) : null;
   const controller = useRef<AbortController | null>(null);
-  const [busy, setBusy] = useState<"share" | "save-to-library" | null>(null);
+  const savedTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [busy, setBusy] = useState<"share" | "save-to-library" | "attach-file" | null>(null);
+  const [saved, setSaved] = useState(false);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels page-owned work and stops updating busy state on unmount
-  useEffect(() => () => controller.current?.abort(), []);
+  useEffect(
+    () => () => {
+      controller.current?.abort();
+      if (savedTimer.current !== null) clearTimeout(savedTimer.current);
+    },
+    [],
+  );
 
   const run = (
-    kind: "share" | "save-to-library",
+    kind: NonNullable<typeof busy>,
     task: (source: MediaActionsSource, signal: AbortSignal) => Promise<void>,
   ) => {
     if (!source || controller.current || !canReadHostMedia(hostEnvironmentId)) return;
@@ -82,16 +97,22 @@ export function useMediaActions(
     controller.current = request;
     setBusy(kind);
     const signal =
-      kind === "save-to-library" && options ? options.getSaveImageSignal() : request.signal;
+      kind === "save-to-library" && options?.getSaveImageSignal
+        ? options.getSaveImageSignal()
+        : request.signal;
     return task(source, signal)
       .catch((error: unknown) => {
         if (!signal.aborted) {
           Dialog.alert(
             kind === "share"
               ? m(msg("Could not share file"))
-              : libraryKind === "video"
-                ? m(msg("Could not save video"))
-                : m(msg("Could not save image")),
+              : kind === "attach-file"
+                ? /^(image|video)\//.test(source?.mimeType ?? "")
+                  ? m(msg("Could not attach photo or video"))
+                  : m(msg("Could not attach file"))
+                : libraryKind === "video"
+                  ? m(msg("Could not save video"))
+                  : m(msg("Could not save image")),
             errorDisplayMessage(error, m) ?? m(msg("Try again.")),
           );
         }
@@ -134,7 +155,11 @@ export function useMediaActions(
       else await downloadAndShareAttachment({ ...input, url: uri });
     });
 
-  const localMediaFile = async (source: MediaActionsSource, signal: AbortSignal) => {
+  const localMediaFile = async (
+    source: MediaActionsSource,
+    signal: AbortSignal,
+    allowInlineImage = false,
+  ) => {
     if ("attachment" in source) return loadLocalAttachmentPreview(source.attachment, signal);
     const uri = await hostUri(source, signal);
     if (uri === null) return null;
@@ -143,33 +168,65 @@ export function useMediaActions(
       url: uri,
       attachment: { name: source.name, mimeType: source.mimeType },
       signal,
+      allowInlineImage,
     });
   };
 
   const saveToLibrary = () =>
     run("save-to-library", async (source, signal) => {
+      if (savedTimer.current !== null) {
+        clearTimeout(savedTimer.current);
+        savedTimer.current = null;
+      }
+      setSaved(false);
       const file = await localMediaFile(source, signal);
       if (!file) return;
-      const saved = signal.aborted
+      const result = signal.aborted
         ? null
         : await settlePromise(() => saveToMediaLibrary(file.uri, source.mimeType, source.name));
       file.dispose();
-      if (saved === null) return;
-      if (AsyncResult.isFailure(saved)) throw squashAtomCommandFailure(saved);
+      if (result === null) return;
+      if (AsyncResult.isFailure(result)) throw squashAtomCommandFailure(result);
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+      if (!signal.aborted) {
+        setSaved(true);
+        savedTimer.current = setTimeout(() => {
+          savedTimer.current = null;
+          setSaved(false);
+        }, SAVED_CONFIRMATION_MS);
+      }
       // The menu or viewer stays as it was, so Android says where the file went.
       if (Platform.OS === "android") {
         const folder = libraryKind === "video" ? "Movies/T3 Code" : "Pictures/T3 Code";
         ToastAndroid.show(gt`Saved to ${{ folder }}`, ToastAndroid.SHORT);
+      } else if (Platform.OS === "ios") {
+        AccessibilityInfo.announceForAccessibility(m(msg("Saved to Photos")));
       }
     });
 
   const reference = source?.reference;
+  const onAttachFile = options?.onAttachFile;
   const relativePath = reference?.kind === "file" ? reference.relativePath : undefined;
   const threadId = source && "threadId" in source ? source.threadId : undefined;
-  const actions: { id: MediaActionId; title: string; run: () => void; disabled?: boolean }[] =
+  const actions: { id: MediaMenuActionId; title: string; run: () => void; disabled?: boolean }[] =
     source
       ? [
+          ...(onAttachFile
+            ? [
+                {
+                  id: "add-to-chat" as const,
+                  title: gt`Add to chat`,
+                  disabled: busy !== null || !canReadMedia,
+                  run: () =>
+                    run("attach-file", (source) =>
+                      onAttachFile(async (signal) => {
+                        const file = await localMediaFile(source, signal, true);
+                        return file && { ...file, name: source.name, mimeType: source.mimeType };
+                      }),
+                    ),
+                },
+              ]
+            : []),
           ...(reference?.kind === "file"
             ? [
                 {
@@ -250,6 +307,9 @@ export function useMediaActions(
     title: reference?.kind === "file" ? reference.path : reference?.url,
     actions,
     sharing: busy === "share",
+    saving: busy === "save-to-library",
+    saved,
     share,
+    saveToLibrary,
   };
 }
