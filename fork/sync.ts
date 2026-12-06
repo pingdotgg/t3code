@@ -60,6 +60,41 @@ function env(name: string): string {
   return value;
 }
 
+/**
+ * "open", "closed", "merged <sha>" or "closed by <PR url> (merged)" for an upstream issue or PR
+ * URL, or null when gh cannot read it.
+ */
+export function upstreamState(url: string): string | null {
+  const match = /\/(issues|pull)\/(\d+)$/.exec(url);
+  if (!match) return null;
+  try {
+    if (match[1] === "pull") {
+      const pr = JSON.parse(
+        NodeChildProcess.execFileSync(
+          "gh",
+          ["pr", "view", match[2], "--repo", UPSTREAM_REPO, "--json", "state,mergeCommit"],
+          { encoding: "utf8" },
+        ),
+      ) as { state: string; mergeCommit: { oid: string } | null };
+      return pr.state === "MERGED" ? `merged ${pr.mergeCommit?.oid ?? ""}`.trim() : pr.state.toLowerCase();
+    }
+    const issue = JSON.parse(
+      NodeChildProcess.execFileSync(
+        "gh",
+        ["issue", "view", match[2], "--repo", UPSTREAM_REPO, "--json", "state,closedByPullRequestsReferences"],
+        { encoding: "utf8" },
+      ),
+    ) as { state: string; closedByPullRequestsReferences: { url: string }[] };
+    const fixes = issue.closedByPullRequestsReferences.map((pr) => pr.url);
+    return issue.state === "CLOSED" && fixes.length > 0
+      ? `closed by ${fixes.join(", ")}`
+      : issue.state.toLowerCase();
+  } catch (error) {
+    console.error(`fork sync: cannot read ${url}: ${String(error).split("\n")[0]}`);
+    return null;
+  }
+}
+
 function readJson<T>(path: string, fallback: T): T {
   try {
     return JSON.parse(NodeFS.readFileSync(path, "utf8")) as T;
@@ -180,10 +215,11 @@ function main(): void {
   }
 
   // Overlap watch: new upstream PRs and issues matching a change's words.
-  const changes = readJson<{ changes: { id: string; terms: string[] }[] }>(
+  const changes = readJson<{ changes: { id: string; terms: string[]; upstream?: string[] }[] }>(
     NodePath.join(repo, "fork/changes.json"),
     { changes: [] },
   ).changes;
+  const linkedChanges = changes.map((change) => ({ id: change.id, upstream: change.upstream ?? [] }));
   const overlapPath = NodePath.join(stateDir, "overlap-reported.json");
   const reported = readJson<Record<string, string[]>>(overlapPath, {});
   for (const change of changes) {
@@ -208,6 +244,26 @@ function main(): void {
     if (found.length > 0) report.push(`Upstream overlap for ${change.id}: ${found.join(" | ")}`);
   }
   if (!dryRun) writeJson(overlapPath, reported);
+
+  // Linked upstream items: an issue closed by a merged PR, or a linked PR merged, means
+  // upstream main has the change and our commit should give way to theirs.
+  const statesPath = NodePath.join(stateDir, "upstream-states.json");
+  const states = readJson<Record<string, string>>(statesPath, {});
+  for (const change of linkedChanges) {
+    for (const url of change.upstream) {
+      const state = upstreamState(url);
+      if (state === null) {
+        report.push(`Could not read upstream ${url} for ${change.id}; see the sync's log.`);
+        continue;
+      }
+      if (states[url] === state) continue;
+      if (states[url] !== undefined || state !== "open") {
+        report.push(`Upstream ${state} for ${change.id}: ${url}`);
+      }
+      states[url] = state;
+    }
+  }
+  if (!dryRun) writeJson(statesPath, states);
 
   if (report.length > 0) {
     const message = `fork sync: ${report.join("\n")}`;
