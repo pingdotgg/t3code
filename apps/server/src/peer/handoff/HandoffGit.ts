@@ -944,7 +944,11 @@ const make = Effect.gen(function* () {
       env: packNoHooksEnv,
     });
     const bundlePath = path.join(input.outDir, `${input.handoffId}.bundle`);
-    const baseRemote = yield* readBaseRemote(topLevel, branch);
+    // `origin` first: the peer most likely has it. The branch's own remote covers a clone without one.
+    const baseRemote = yield* readFirstRemote(topLevel, [
+      "origin",
+      yield* readConfiguredRemote(topLevel, branch),
+    ]);
     // Only what the base remote lacks: the peer fetches the rest from it.
     yield* git(topLevel, [
       "bundle",
@@ -1009,12 +1013,11 @@ const make = Effect.gen(function* () {
     return name === "" ? null : name;
   });
 
-  /** The branch's upstream remote, else `origin`. */
-  const readBaseRemote = Effect.fn("HandoffGit.readBaseRemote")(function* (
+  const readFirstRemote = Effect.fn("HandoffGit.readFirstRemote")(function* (
     repoRoot: string,
-    branch: string | null,
+    names: ReadonlyArray<string | null>,
   ) {
-    for (const name of [yield* readConfiguredRemote(repoRoot, branch), "origin"]) {
+    for (const name of names) {
       if (name === null) continue;
       const url = yield* readRemoteUrl(repoRoot, name);
       if (url !== null) return { name, url };
@@ -1022,8 +1025,17 @@ const make = Effect.gen(function* () {
     return null;
   });
 
-  const readBaseRemoteUrl = (repoRoot: string, branch: string | null) =>
-    readBaseRemote(repoRoot, branch).pipe(Effect.map((remote) => remote?.url ?? null));
+  /** The branch's upstream remote, else `origin`. */
+  const readBaseRemoteUrl = Effect.fn("HandoffGit.readBaseRemoteUrl")(function* (
+    repoRoot: string,
+    branch: string | null,
+  ) {
+    const remote = yield* readFirstRemote(repoRoot, [
+      yield* readConfiguredRemote(repoRoot, branch),
+      "origin",
+    ]);
+    return remote?.url ?? null;
+  });
 
   const resolveDestinationSubmoduleMode = Effect.fn("HandoffGit.resolveDestinationSubmoduleMode")(
     function* (repoRoot: string, savedSetting: WorktreeSubmodules | null | undefined) {

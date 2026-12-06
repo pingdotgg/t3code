@@ -1505,6 +1505,41 @@ it.layer(layer)("handing a thread's git work to another checkout", (it) => {
     ),
   );
 
+  it.effect("keeps commits only a fork remote has when the branch tracks it beside origin", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const handoff = yield* HandoffGit.HandoffGit;
+        const { laptop, box, outDir, root, origin } = yield* repos;
+        const fork = path.join(root, "fork.git");
+        yield* sh(root, ["clone", "--quiet", "--bare", origin, fork]);
+        yield* sh(laptop, ["remote", "add", "me", fork]);
+        yield* sh(laptop, ["checkout", "--quiet", "-b", "feat"]);
+        yield* fileSystem.writeFileString(path.join(laptop, "forked.ts"), "export const f = 1;\n");
+        yield* sh(laptop, ["add", "."]);
+        yield* sh(laptop, ["commit", "--quiet", "-m", "on the fork"]);
+        yield* sh(laptop, ["push", "--quiet", "-u", "me", "feat"]);
+
+        const packed = yield* handoff.pack({ cwd: laptop, handoffId: "fork", outDir });
+        assert.equal(packed.baseRemoteUrl, origin);
+
+        // The box cloned upstream only and cannot fetch from the fork.
+        const applied = yield* handoff.apply({
+          repoRoot: box,
+          worktreePath: path.join(root, "box-worktree"),
+          handoffId: "fork",
+          bundlePath: packed.bundlePath,
+          branch: packed.branch,
+          tip: packed.tip,
+          snapshot: packed.snapshot,
+        });
+        assert.equal(applied.branch, "feat");
+        assert.isTrue(yield* fileSystem.exists(path.join(root, "box-worktree", "forked.ts")));
+      }),
+    ),
+  );
+
   it.effect("carries deleting every tracked file in a SHA-256 repository", () =>
     Effect.scoped(
       Effect.gen(function* () {
