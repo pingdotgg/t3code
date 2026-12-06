@@ -3,10 +3,11 @@ import { threadKey } from "@t3tools/client-runtime/state/entities";
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import { T } from "gt-react";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 
 import { ComposerHandleContext } from "../composerHandleContext";
+import { useStableCallback } from "../hooks/useStableCallback";
 import type { SideChatParentPanel } from "../lib/sideChatPane";
 import { useRightPanelStore } from "../rightPanelStore";
 import { useDiffPanelStore } from "../diffPanelStore";
@@ -60,19 +61,30 @@ function ThreadPopoutWindow({ popout }: { readonly popout: ThreadPopout }) {
     if (gone) closeThreadPopout(threadRef);
   }, [gone, threadRef]);
 
-  if (gone) return null;
-  // The diff panel and the terminal drawer belong to the full thread view in the main window.
-  const returnToMainWindow = () => {
+  // The right panel and the terminal drawer belong to the full thread view in the main window.
+  const returnToMainWindow = useStableCallback(() => {
     closeThreadPopout(threadRef);
     void window.desktopBridge?.revealWindow();
     void navigate({ to: "/$environmentId/$threadId", params: buildThreadRouteParams(threadRef) });
-  };
+  });
+  // A file, pull request, preview or diff opened from the pop-out lands in this thread's right
+  // panel, which only the main window draws.
+  const panelOpen = useRightPanelStore((state) => state.byThreadKey[popout.key]?.isOpen === true);
+  const panelActions = useRightPanelStore(
+    (state) => state.userActionRevisionByThreadKey[popout.key] ?? 0,
+  );
+  const [panelActionsAtOpen] = useState(panelActions);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- returns the thread to the main window when the pop-out opens something in the right panel
+  useEffect(() => {
+    if (panelOpen && panelActions !== panelActionsAtOpen) returnToMainWindow();
+  }, [panelActions, panelActionsAtOpen, panelOpen, returnToMainWindow]);
+
+  if (gone) return null;
   const panel: SideChatParentPanel = {
     hostRef: threadRef,
     openToolDiff: (target) => {
       useDiffPanelStore.getState().selectToolCall(threadRef, target);
       useRightPanelStore.getState().open(threadRef, "diff");
-      returnToMainWindow();
     },
     runShellCommand: returnToMainWindow,
   };
