@@ -50,6 +50,7 @@ import {
   reviewCommentSectionText,
 } from "~/lib/composerContextRecords";
 import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
+import { isUserAuthoredReviewComment } from "@t3tools/shared/reviewCommentFormat";
 import { ContextChip, ContextChipLabel, type ContextChipKind } from "../ContextChip";
 import { createContextPresentationRegistry } from "../contextPresentationRegistry";
 import type { ChatMarkdownContextReference } from "../ChatMarkdown";
@@ -619,9 +620,7 @@ function UserMessageReviewCommentCard({ comment }: { comment: ReviewCommentConte
             skills={ctx.skills}
             parseRawHtml={false}
             lineBreaks
-            extensions={
-              comment.sectionId.startsWith("pull-request:") ? undefined : USER_MESSAGE_MARKDOWN
-            }
+            extensions={isUserAuthoredReviewComment(comment) ? USER_MESSAGE_MARKDOWN : undefined}
           />
         </div>
       )}

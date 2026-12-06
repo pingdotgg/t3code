@@ -1,6 +1,7 @@
 import ChatMarkdown from "./ChatMarkdown";
 import type { MarkdownExtensions } from "~/markdown/wordsHast";
 import { isSvgAttachment } from "@t3tools/shared/image";
+import { isUserAuthoredReviewComment } from "@t3tools/shared/reviewCommentFormat";
 import { ReadOnlySourcePreview } from "./files/AttachmentFilePreview";
 import type {
   ChatAttachment,
@@ -449,9 +450,7 @@ function ComposerReviewCommentDetails({ comment }: { comment: ReviewCommentConte
           cwd={undefined}
           parseRawHtml={false}
           lineBreaks
-          extensions={
-            comment.sectionId.startsWith("pull-request:") ? undefined : USER_MESSAGE_MARKDOWN
-          }
+          extensions={isUserAuthoredReviewComment(comment) ? USER_MESSAGE_MARKDOWN : undefined}
         />
       ) : null}
       {comment.diff.trim() ? (
