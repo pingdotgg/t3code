@@ -7,6 +7,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
+import type * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
@@ -43,7 +44,7 @@ export function guardSessionAccess(
     id: string,
     cwd?: string,
     track?: boolean,
-  ) => (readable: boolean) => Effect.Effect<unknown>,
+  ) => Effect.Effect<(readable: boolean) => Effect.Effect<unknown>, never, Scope.Scope>,
 ) {
   return <A, R>(
     id: string | undefined,
@@ -51,26 +52,26 @@ export function guardSessionAccess(
     cwd?: string,
     track?: boolean,
   ) =>
-    Effect.suspend(() => {
-      if (id === undefined) return operation;
-      if (denied.has(id))
-        return Effect.fail(
-          new AcpRequestError({
+    Effect.scoped(
+      Effect.gen(function* () {
+        if (id === undefined) return yield* operation;
+        if (denied.has(id))
+          return yield* new AcpRequestError({
             method: "session/load",
             code: -32000,
             errorMessage: "Session access denied.",
-          }),
+          });
+        const record = startCheck ? yield* startCheck(id, cwd, track) : undefined;
+        return yield* operation.pipe(
+          Effect.tap(() => record?.(true) ?? Effect.void),
+          Effect.tapError((cause) =>
+            !isAcpSessionAccessDenied(cause)
+              ? Effect.void
+              : (record?.(false) ?? Effect.sync(() => denied.add(id))),
+          ),
         );
-      const record = startCheck?.(id, cwd, track);
-      return operation.pipe(
-        Effect.tap(() => record?.(true) ?? Effect.void),
-        Effect.tapError((cause) =>
-          !isAcpSessionAccessDenied(cause)
-            ? Effect.void
-            : (record?.(false) ?? Effect.sync(() => denied.add(id))),
-        ),
-      );
-    });
+      }),
+    );
 }
 
 export const makeAcpRegistryAuthenticationState = Effect.fn("makeAcpRegistryAuthenticationState")(
@@ -116,8 +117,10 @@ export const makeAcpRegistryAuthenticationState = Effect.fn("makeAcpRegistryAuth
     ]);
     const confirmed = yield* Ref.make(saved?.binding === binding && saved.authenticated);
     const denied = new Set(saved?.binding === binding ? saved.deniedSessions : []);
-    const revisions = new Map<string, { revision: number; readable: boolean }>();
-    let nextRevision = 0;
+    const revisions = new Map<
+      string,
+      { active: number; next: number; revision: number; readable: boolean }
+    >();
     const directories = new Map(
       Object.entries(saved?.agent === agent ? (saved.sessionDirectories ?? {}) : {}),
     );
@@ -152,51 +155,69 @@ export const makeAcpRegistryAuthenticationState = Effect.fn("makeAcpRegistryAuth
         Effect.ignore,
       );
     if (saved && saved.binding !== binding) yield* persist(false);
-    const beginVerification = (id: string, cwd?: string, track = true) => {
-      const revision = ++nextRevision;
-      return (readable: boolean | "missing") =>
-        lock.withPermit(
-          Effect.gen(function* () {
-            const previous = revisions.get(id);
-            if (previous && previous.revision > revision) return previous.readable;
-            revisions.set(id, { revision, readable: readable === true });
-            if (
-              readable === true &&
-              !recovering.has(id) &&
-              (!track ||
-                (recoveredSessionId === id && (cwd === undefined || cwd === directories.get(id))))
-            )
-              return true;
-            if (cwd !== undefined) directories.set(id, cwd);
-            if (readable === "missing") {
-              const wasRecovering = recovering.delete(id);
-              if (recoveredSessionId === id) {
-                recoveredSessionId = undefined;
-                removedDiscoverySession = true;
-              }
-              if (!recoveredSessionId && wasRecovering) removedDiscoverySession = true;
-              denied.delete(id);
-              directories.delete(id);
-            } else if (readable) {
-              denied.delete(id);
-              recovering.delete(id);
-              recoveredSessionId = id;
-              removedDiscoverySession = false;
-            } else {
-              denied.add(id);
-              recovering.add(id);
-            }
-            yield* persist(yield* Ref.get(confirmed));
-            return readable === true;
+    const beginVerification = Effect.fn("AcpRegistryAuthenticationState.beginVerification")(
+      function* (id: string, cwd?: string, track = true) {
+        const state = yield* Effect.acquireRelease(
+          Effect.sync(() => {
+            const state = revisions.get(id) ?? { active: 0, next: 0, revision: 0, readable: false };
+            state.active++;
+            revisions.set(id, state);
+            return state;
           }),
+          (state) =>
+            Effect.sync(() => {
+              if (--state.active === 0) revisions.delete(id);
+            }),
         );
-    };
+        const revision = ++state.next;
+        return (readable: boolean | "missing") =>
+          lock.withPermit(
+            Effect.gen(function* () {
+              if (state.revision > revision) return state.readable;
+              state.revision = revision;
+              state.readable = readable === true;
+              if (
+                readable === true &&
+                !recovering.has(id) &&
+                (!track ||
+                  (recoveredSessionId === id && (cwd === undefined || cwd === directories.get(id))))
+              )
+                return true;
+              if (cwd !== undefined) directories.set(id, cwd);
+              if (readable === "missing") {
+                const wasRecovering = recovering.delete(id);
+                if (recoveredSessionId === id) {
+                  recoveredSessionId = undefined;
+                  removedDiscoverySession = true;
+                }
+                if (!recoveredSessionId && wasRecovering) removedDiscoverySession = true;
+                denied.delete(id);
+                directories.delete(id);
+              } else if (readable) {
+                denied.delete(id);
+                recovering.delete(id);
+                recoveredSessionId = id;
+                removedDiscoverySession = false;
+              } else {
+                denied.add(id);
+                recovering.add(id);
+              }
+              yield* persist(yield* Ref.get(confirmed));
+              return readable === true;
+            }),
+          );
+      },
+    );
     return {
       get: Ref.get(confirmed),
       recoverySessionIds: Effect.sync(() => [...recovering]),
       sessionDirectory: (id: string, current?: string) => current ?? directories.get(id),
       recoveredSession: Effect.sync(() => recoveredSessionId),
-      forgetSession: (id: string) => beginVerification(id)("missing"),
+      forgetSession: (id: string) =>
+        beginVerification(id).pipe(
+          Effect.flatMap((record) => record("missing")),
+          Effect.scoped,
+        ),
       beginVerification,
       usePassiveStatusCheck: Effect.sync(() => {
         const passive = recovering.size > 0 || replacedRecoveringAgent || removedDiscoverySession;

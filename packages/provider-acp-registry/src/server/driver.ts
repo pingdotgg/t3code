@@ -688,7 +688,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
       directory?: string,
     ) {
       const cwd = confirmedAuthentication.sessionDirectory(id, directory) ?? host.paths.cwd;
-      const record = confirmedAuthentication.beginVerification(id, cwd);
+      const record = yield* confirmedAuthentication.beginVerification(id, cwd);
       return yield* makeAcpRegistryManagementRuntime({
         ...identity,
         settings: effectiveConfig,
@@ -714,7 +714,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
               ),
         ),
       );
-    });
+    }, Effect.scoped);
     const orchestrationAdapter = yield* AcpRegistryAdapterV2Driver.create({
       instanceId,
       displayName,
@@ -867,6 +867,17 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
         modelsFromModelSelect: boolean,
       ) => Effect.Effect<void>,
     ) {
+      const viewed = yield* host.viewedNativeSessions?.(instanceId) ?? Effect.succeed([]);
+      for (const session of viewed.slice(1)) {
+        if ((yield* confirmedAuthentication.recoverySessionIds).length > 0) break;
+        yield* verifySessionRead(session.nativeId, session.cwd).pipe(Effect.ignore);
+        if (
+          confirmedAuthentication.isSessionAccessDenied(session.nativeId) &&
+          Option.isSome(runtimeCoordinator)
+        ) {
+          yield* runtimeCoordinator.value.publishSessionAccessChange(instanceId, session.nativeId);
+        }
+      }
       if (yield* confirmedAuthentication.usePassiveStatusCheck) {
         const initialized = yield* makeAcpRegistryManagementRuntime({
           ...readinessInput,
@@ -905,14 +916,16 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
         };
       }
       const modelsFromSelectRef = yield* Ref.make(false);
-      const existingSessionId = yield* confirmedAuthentication.recoveredSession;
+      const existingSessionId =
+        viewed[0]?.nativeId ?? (yield* confirmedAuthentication.recoveredSession);
       const recordProbeRead = existingSessionId
-        ? confirmedAuthentication.beginVerification(existingSessionId)
+        ? yield* confirmedAuthentication.beginVerification(existingSessionId)
         : undefined;
       const provider = yield* checkAcpRegistryProviderStatus(
         {
           ...readinessInput,
           cwd:
+            viewed[0]?.cwd ??
             (existingSessionId && confirmedAuthentication.sessionDirectory(existingSessionId)) ??
             host.paths.cwd,
           modelDiscovery: {
@@ -978,7 +991,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
         Effect.provideService(SecureRandom.SecureRandom, random),
       );
       return { provider, modelsFromModelSelect: yield* Ref.get(modelsFromSelectRef) };
-    });
+    }, Effect.scoped);
     const hasRegistryAgent =
       effectiveConfig.enabled &&
       effectiveConfig.source !== "local" &&

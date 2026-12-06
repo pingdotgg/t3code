@@ -718,6 +718,8 @@ it.effect(
         CODEX_MODEL_SELECTION.instanceId,
         CODEX_MODEL_SELECTION.instanceId,
         CODEX_MODEL_SELECTION.instanceId,
+        CODEX_MODEL_SELECTION.instanceId,
+        CODEX_MODEL_SELECTION.instanceId,
       ]);
       expect(opened[1]).toMatchObject({
         threadId,

@@ -10,6 +10,7 @@ import {
   type ProviderSessionId,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
+import { latestRootProviderFailure } from "@t3tools/shared/orchestrationV2ThreadError";
 import * as AcpCoordinator from "@t3tools/provider-acp-registry/server/AcpRegistryRuntimeCoordinator";
 import * as DateTime from "effect/DateTime";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
@@ -114,6 +115,19 @@ export const makeRecordSessionRead = Effect.gen(function* () {
             deniedNativeHistoryRun: _run,
             ...metadata
           } = thread;
+          let recoveredRun = !isDenied && !!shell.latestRunId && !!shell.latestRunCompletedAt;
+          if (recoveredRun && _denial && shell.latestRunId) {
+            const records = yield* projections.getThreadRecords(threadId, ["runs", "turnItems"], {
+              runIds: [shell.latestRunId],
+              turnItemRunId: shell.latestRunId,
+              turnItemTypes: ["error"],
+            });
+            const run = records.runs[0];
+            recoveredRun =
+              run?.providerThreadId === bindingId &&
+              latestRootProviderFailure(run, records.turnItems)?.code ===
+                PROVIDER_SESSION_ACCESS_DENIED_CODE;
+          }
           yield* sink.write({
             events: [
               {
@@ -129,7 +143,7 @@ export const makeRecordSessionRead = Effect.gen(function* () {
                         deniedNativeHistoryBinding: bindingId,
                         ...(shell.latestRunId ? { deniedNativeHistoryRun: shell.latestRunId } : {}),
                       }
-                    : !_denial && shell.latestRunId && shell.latestRunCompletedAt
+                    : recoveredRun && shell.latestRunId && shell.latestRunCompletedAt
                       ? {
                           reconnectedRun: {
                             id: shell.latestRunId,

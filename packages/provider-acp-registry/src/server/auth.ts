@@ -102,7 +102,7 @@ export const makeAcpRegistryAuth = Effect.fn("makeAcpRegistryAuth")(function* (o
   readonly sessionDirectory?: (id: string) => string | undefined;
   readonly beginVerification?: (
     id: string,
-  ) => (readable: boolean | "missing") => Effect.Effect<boolean>;
+  ) => Effect.Effect<(readable: boolean | "missing") => Effect.Effect<boolean>, never, Scope.Scope>;
   readonly makeRuntime?: (
     spawn: AcpSessionRuntime.AcpSpawnInput,
   ) => Effect.Effect<Runtime, ProviderSetupError, Scope.Scope>;
@@ -373,7 +373,9 @@ export const makeAcpRegistryAuth = Effect.fn("makeAcpRegistryAuth")(function* (o
             let verified = false;
             let missing = 0;
             for (const id of ids) {
-              const record = options.beginVerification?.(id);
+              const record = options.beginVerification
+                ? yield* options.beginVerification(id)
+                : undefined;
               const read = yield* Effect.result(
                 session.verifyReadAccess(id, options.sessionDirectory?.(id)),
               );

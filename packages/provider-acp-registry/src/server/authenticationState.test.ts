@@ -113,7 +113,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ACP sign-in conf
           processEnvironment: { ACCESS_KEY: credential, OTHER_TOKEN: ambient },
         });
       const first = yield* restart("revoked", "before");
-      const stale = first.beginVerification("original");
+      const stale = yield* first.beginVerification("original");
       yield* first.guardSessionAccess("original", Effect.void, "/worktrees/original", true);
       assert.equal(yield* first.recoveredSession, "original");
       assert.isTrue(yield* stale(false));
@@ -144,19 +144,17 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ACP sign-in conf
       yield* changed
         .guardSessionAccess(
           "restricted",
-          changed
-            .beginVerification("original")(true)
-            .pipe(
-              Effect.andThen(
-                Effect.fail(
-                  new AcpRequestError({
-                    method: "session/load",
-                    code: -32000,
-                    errorMessage: "Access denied",
-                  }),
-                ),
+          (yield* changed.beginVerification("original"))(true).pipe(
+            Effect.andThen(
+              Effect.fail(
+                new AcpRequestError({
+                  method: "session/load",
+                  code: -32000,
+                  errorMessage: "Access denied",
+                }),
               ),
             ),
+          ),
         )
         .pipe(Effect.ignore);
       yield* changed.set(true);
@@ -164,12 +162,12 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ACP sign-in conf
       assert.deepEqual(yield* signedIn.recoverySessionIds, ["restricted"]);
       assert.isTrue(signedIn.isSessionAccessDenied("restricted"));
       assert.isFalse(signedIn.isSessionAccessDenied("original"));
-      const earlier = signedIn.beginVerification("original");
-      const later = signedIn.beginVerification("original");
+      const earlier = yield* signedIn.beginVerification("original");
+      const later = yield* signedIn.beginVerification("original");
       assert.isTrue(yield* later(true));
       assert.isTrue(yield* earlier(false));
       assert.isFalse((yield* restart("replacement", "after")).isSessionAccessDenied("original"));
-      const beforeDenial = signedIn.beginVerification("original");
+      const beforeDenial = yield* signedIn.beginVerification("original");
       yield* signedIn
         .guardSessionAccess(
           "original",
@@ -189,7 +187,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ACP sign-in conf
       const other = yield* restart("replacement", "after", "agent-b.js");
       assert.isTrue(yield* other.usePassiveStatusCheck);
       assert.isFalse(yield* other.usePassiveStatusCheck);
-      const staleDenial = signedIn.beginVerification("restricted");
+      const staleDenial = yield* signedIn.beginVerification("restricted");
       yield* signedIn.forgetSession("restricted");
       assert.isFalse(yield* staleDenial(true));
       const afterDeletion = yield* restart("replacement", "after");

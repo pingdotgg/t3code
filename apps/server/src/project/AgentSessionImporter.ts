@@ -519,6 +519,10 @@ const make = Effect.gen(function* () {
     );
     const nativeThreadId = providerThread?.nativeThreadRef?.nativeId;
     if (providerThread === undefined || nativeThreadId == null) return 0;
+    const currentDenial = registry.get(providerThread.providerInstanceId).pipe(
+      Effect.map((adapter) => adapter.isSessionAccessDenied?.(nativeThreadId)),
+      Effect.orElseSucceed(() => undefined),
+    );
     // Thread commands write whole thread rows, so hold their lock from the
     // re-read through the write to keep both this marker and their changes.
     const commit = (messages: ReadonlyArray<ImportedHistory.ImportedHistoryMessage>) =>
@@ -532,10 +536,7 @@ const make = Effect.gen(function* () {
           )
             return 0;
           const { deniedNativeHistoryBinding: _denial, ...thread } = current.thread;
-          const denied = yield* registry.get(providerThread.providerInstanceId).pipe(
-            Effect.map((adapter) => adapter.isSessionAccessDenied?.(nativeThreadId)),
-            Effect.orElseSucceed(() => undefined),
-          );
+          const denied = yield* currentDenial;
           yield* eventSink.write({
             events: [
               ...messages.flatMap((message, index) =>
@@ -592,7 +593,7 @@ const make = Effect.gen(function* () {
           threadCommands.withLock(
             input.threadId,
             Effect.gen(function* () {
-              if (!adapter.isSessionAccessDenied?.(nativeThreadId)) return;
+              if (!(yield* currentDenial)) return;
               const current = yield* pendingThread;
               if (
                 !current ||

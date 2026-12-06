@@ -5,6 +5,8 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as SqlClient from "effect/sql/SqlClient";
+import * as ThreadViewers from "../orchestration-v2/ThreadViewers.ts";
 
 import { resolveAttachmentPath } from "../attachmentStore.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
@@ -34,11 +36,34 @@ export const layer = Layer.effect(
     const portDiscovery = yield* Effect.serviceOption(PortScanner.PortDiscovery);
     // Optional like the services above; without it the bundled policy still applies.
     const manifest = yield* Effect.serviceOption(ModelManifest.ModelManifest);
+    const viewers = yield* Effect.serviceOption(ThreadViewers.ThreadViewers);
+    const database = yield* Effect.serviceOption(SqlClient.SqlClient);
     const currentManifest = Option.match(manifest, {
       onNone: () => Effect.succeed(ModelManifest.BUNDLED_MODEL_MANIFEST),
       onSome: (service) => service.current,
     });
     return ProviderHost.ProviderHost.of({
+      ...(Option.isSome(viewers) && Option.isSome(database)
+        ? {
+            viewedNativeSessions: Effect.fn("ProviderHost.viewedNativeSessions")(
+              function* (instanceId) {
+                const ids = viewers.value.viewedThreadIds();
+                if (!ids.length) return [];
+                const sql = database.value;
+                return yield* sql<{ readonly nativeId: string; readonly cwd: string }>`
+          SELECT json_extract(binding.payload_json,'$.nativeThreadRef.nativeId') AS nativeId,
+            coalesce(json_extract(thread.payload_json,'$.worktreePath'), project.workspace_root) AS cwd
+          FROM orchestration_v2_projection_threads AS thread
+          JOIN orchestration_v2_projection_provider_threads AS binding ON binding.provider_thread_id = thread.active_provider_thread_id
+          JOIN projection_projects AS project ON project.project_id = thread.project_id
+          WHERE thread.thread_id IN ${sql.in(ids)} AND thread.deleted_at IS NULL
+            AND binding.provider_instance_id = ${instanceId} AND nativeId IS NOT NULL
+            AND json_extract(thread.payload_json,'$.historyOrigin') = 'v1_import'
+        `.pipe(Effect.orElseSucceed(() => []));
+              },
+            ),
+          }
+        : {}),
       compatibility: Effect.fn("ProviderHost.compatibility")(function* (driver, version) {
         return ModelManifest.providerCompatibility(yield* currentManifest, driver, version);
       }),

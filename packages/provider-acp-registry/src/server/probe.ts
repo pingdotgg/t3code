@@ -667,6 +667,7 @@ export const probeAcpRegistryConfiguration = Effect.fn("AcpRegistryProbe.probeCo
         const read =
           startResult.failure._tag === "AcpRequestError" &&
           startResult.failure.code === -32000 &&
+          !input.existingSessionId &&
           initialized?.agentCapabilities?.sessionCapabilities?.list != null
             ? yield* Effect.result(runtime.listSessions())
             : undefined;
