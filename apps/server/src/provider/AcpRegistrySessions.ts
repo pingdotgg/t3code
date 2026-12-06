@@ -299,7 +299,6 @@ const make = Effect.gen(function* () {
               new AcpRegistryOperationError({
                 reason: "session_import_failed",
                 message: "Could not update the reconnected conversation.",
-                threadId,
                 cause,
               }),
           ),
@@ -379,7 +378,6 @@ const make = Effect.gen(function* () {
           new AcpRegistryOperationError({
             reason: "session_import_failed",
             message: "Could not inspect the imported ACP conversation.",
-            threadId,
             cause,
           }),
       ),

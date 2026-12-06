@@ -27,6 +27,7 @@ import {
   MessageId,
   mcpClientScopes,
   ProjectId,
+  ProviderSetupError,
   ThreadId,
   TurnItemId,
   ProviderDriverKind,
@@ -2587,6 +2588,9 @@ it.effect("ACP session RPCs list a thread missing its history and repair it on i
     let ownerRoot = "/workspace/acp";
     let verified = false;
     let failCopy = true;
+    let failReconnect = true;
+    let failAfterCopy = false;
+    let copied = false;
     const projections = yield* ProjectionStore.ProjectionStoreV2;
     const sql = yield* SqlClient.SqlClient;
     const pending = yield* seedAcpThread("pending", { imported: false, ran: false });
@@ -2683,14 +2687,23 @@ it.effect("ACP session RPCs list a thread missing its history and repair it on i
       }),
       Layer.mock(ThreadManagement.ThreadManagementService)({
         getThreadShell: (threadId) =>
-          projections.getThreadShell(threadId).pipe(
-            Effect.map((thread) =>
-              verified && thread?.id === crossProject ? { ...thread, lastErrorCode: null } : thread,
-            ),
-            Effect.mapError(
-              (cause) => new Orchestrator.OrchestratorProjectionError({ threadId, cause }),
-            ),
-          ),
+          failAfterCopy && threadId === crossProject && copied
+            ? Effect.fail(
+                new Orchestrator.OrchestratorProjectionError({
+                  threadId,
+                  cause: "Inspection failed",
+                }),
+              )
+            : projections.getThreadShell(threadId).pipe(
+                Effect.map((thread) =>
+                  verified && thread?.id === crossProject
+                    ? { ...thread, lastErrorCode: null }
+                    : thread,
+                ),
+                Effect.mapError(
+                  (cause) => new Orchestrator.OrchestratorProjectionError({ threadId, cause }),
+                ),
+              ),
       }),
       // Repairing an existing thread must not launch another one.
       Layer.mock(ThreadLaunchService.ThreadLaunchService)({}),
@@ -2705,15 +2718,24 @@ it.effect("ACP session RPCs list a thread missing its history and repair it on i
                 cause: "History temporarily unavailable",
               });
             }
+            if (threadId === crossProject) copied = true;
             return 1;
           }),
       }),
       Layer.succeed(SqlClient.SqlClient, sql),
       Layer.mock(ProviderAuthService.ProviderAuthService)({
         recordSessionRead: () =>
-          Effect.sync(() => {
-            verified = true;
-          }),
+          failReconnect
+            ? Effect.fail(
+                new ProviderSetupError({
+                  instanceId: acpInstanceId,
+                  operation: "recordSessionRead",
+                  detail: "Update failed",
+                }),
+              )
+            : Effect.sync(() => {
+                verified = true;
+              }),
       }),
     );
     const services = AcpRegistrySessions.layer.pipe(Layer.provideMerge(dependencies));
@@ -2802,16 +2824,32 @@ it.effect("ACP session RPCs list a thread missing its history and repair it on i
       projectId: otherProjectId,
       sessionId: "cross-project",
     });
+    const reconnectFailure = yield* Effect.flip(repair);
+    assert.isTrue(
+      reconnectFailure._tag === "AcpRegistryOperationError" &&
+        reconnectFailure.threadId === undefined,
+    );
+    failReconnect = false;
     const copyFailure = yield* Effect.flip(repair);
     assert.isTrue(
-      copyFailure._tag === "AcpRegistryOperationError" && copyFailure.disconnected === false,
+      copyFailure._tag === "AcpRegistryOperationError" &&
+        copyFailure.disconnected === false &&
+        copyFailure.threadId === crossProject,
     );
     assert.isTrue(verified);
+    failAfterCopy = true;
+    const inspectionFailure = yield* Effect.flip(repair);
+    assert.isTrue(
+      inspectionFailure._tag === "AcpRegistryOperationError" &&
+        inspectionFailure.threadId === undefined,
+    );
+    failAfterCopy = false;
     const retried = yield* repair;
     assert.strictEqual(retried.imported, true);
     assert.strictEqual(retried.threadId, crossProject);
     assert.deepEqual(repaired, [
       { threadId: pending, workspaceRoot: "/workspace/acp" },
+      { threadId: crossProject, workspaceRoot: "/workspace/moved" },
       { threadId: crossProject, workspaceRoot: "/workspace/moved" },
       { threadId: crossProject, workspaceRoot: "/workspace/moved" },
     ]);
