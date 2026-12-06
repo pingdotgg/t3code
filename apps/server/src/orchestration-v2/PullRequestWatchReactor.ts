@@ -729,7 +729,7 @@ export const make = Effect.gen(function* () {
       : Option.none<PullRequestActivity>();
 
     // Never advance the remark watermark past comments an incomplete read could have missed.
-    let remarks = Option.isSome(activity)
+    const remarks = Option.isSome(activity)
       ? yield* readRemarks(
           group.key,
           reference,
@@ -745,7 +745,6 @@ export const make = Effect.gen(function* () {
       ? yield* settingsService.getTrustedSettings.pipe(Effect.orElseSucceed(() => null))
       : null;
     const settingsUnavailable = needsSettings && settings === null;
-    if (settingsUnavailable) remarks = null;
     const since = settings?.pullRequestWatchOwnPostsSince;
     const ownPostsSince = {
       ...(settings?.pullRequestWatchOwnPostsInOwnedRepos && since?.ownedRepos !== undefined
@@ -774,7 +773,15 @@ export const make = Effect.gen(function* () {
       remarks: fingerprint?.remarks ?? null,
     });
     yield* eachTarget(group, (target) => {
-      const report = evaluatePullRequestWatch(target.watch, detail, remarks, now, ownPostsSince);
+      const deferred =
+        settingsUnavailable && requiresOwnPostsSettings(target.watch, detail, remarks);
+      const report = evaluatePullRequestWatch(
+        target.watch,
+        detail,
+        deferred ? null : remarks,
+        now,
+        ownPostsSince,
+      );
       if (report.changes.length > 0) {
         const wake = {
           ...pullRequestWatchMessage({

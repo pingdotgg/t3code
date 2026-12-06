@@ -7,6 +7,14 @@ import type {
 
 export type OwnPostsSince = NonNullable<ServerSettings["pullRequestWatchOwnPostsSince"]>;
 
+export const ownPostLogin = (detail: Pick<PullRequestDetail, "viewer" | "author">) =>
+  (detail.viewer ?? detail.author?.login)?.toLowerCase();
+
+export const remarkActiveAt = (remark: PullRequestComment) => remark.editedAt ?? remark.createdAt;
+
+export const initialOwnRemarksThrough = (watch: ThreadPullRequestWatch) =>
+  Math.floor(Date.parse(watch.startedAt) / 1000) * 1000;
+
 export function ownPostsCutoff(
   detail: Pick<PullRequestDetail, "provider" | "viewer" | "baseRepositoryUserOwnerLogin">,
   since: OwnPostsSince,
@@ -29,7 +37,7 @@ export function requiresOwnPostsSettings(
     detail.provider === "github" &&
     detail.viewer !== undefined &&
     unseenPullRequestRemarks(watch, detail, remarks).some(
-      (remark) => remark.author?.login.toLowerCase() === detail.viewer?.toLowerCase(),
+      (remark) => remark.author?.login.toLowerCase() === ownPostLogin(detail),
     )
   );
 }
@@ -39,16 +47,15 @@ export function unseenPullRequestRemarks(
   detail: Pick<PullRequestDetail, "viewer" | "author">,
   remarks: readonly PullRequestComment[] | null,
 ): readonly PullRequestComment[] {
-  const own = (detail.viewer ?? detail.author?.login)?.toLowerCase();
+  const own = ownPostLogin(detail);
   const through = Date.parse(watch.remarksThrough);
-  const activeAt = (remark: PullRequestComment) => remark.editedAt ?? remark.createdAt;
   const suppressedById = new Map(
     (watch.suppressedRemarks ?? []).map((remark) => [remark.id, remark.at]),
   );
-  const initialOwnThrough = Math.floor(Date.parse(watch.startedAt) / 1000) * 1000;
+  const initialOwnThrough = initialOwnRemarksThrough(watch);
   return (remarks ?? []).filter((remark) => {
-    const at = Date.parse(activeAt(remark));
-    if (suppressedById.get(remark.id) === activeAt(remark)) return false;
+    const at = Date.parse(remarkActiveAt(remark));
+    if (suppressedById.get(remark.id) === remarkActiveAt(remark)) return false;
     return (
       at > through ||
       (at === through && !watch.remarkIds.includes(remark.id)) ||

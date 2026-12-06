@@ -7503,24 +7503,47 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           comments.push({
             ...own,
             id: "other",
+            body: "Third-party feedback",
             author: { ...own.author!, login: "reviewer" },
-            createdAt: DateTime.formatIso(DateTime.makeUnsafe(Date.parse(at) + 2000)),
+            createdAt: DateTime.formatIso(DateTime.makeUnsafe(Date.parse(at) + 4000)),
           });
+          yield* TestClock.adjust("2 seconds");
+          const later = yield* createWatchedThread(
+            "own-post-later-watch",
+            false,
+            ProjectId.make(`${threadId}-project`),
+          );
+          const reactor = yield* makeReactor;
           const valid = yield* fs.readFileString(config.settingsPath);
           yield* fs.writeFileString(config.settingsPath, "{malformed");
           yield* Effect.exit(settings.updateSettings({}));
-          yield* (yield* makeReactor).sweep;
+          yield* reactor.sweep;
+          yield* worker.drain();
           assert.equal(
             (yield* orchestrator.getThreadShell(threadId))?.pullRequests?.[0]?.watch
               ?.remarksThrough,
             watch.remarksThrough,
           );
+          assert.deepEqual(
+            (yield* orchestrator.getThreadRecords(threadId, ["messages"])).messages,
+            [],
+          );
+          const laterMessages = (yield* orchestrator.getThreadRecords(later.threadId, ["messages"]))
+            .messages;
+          assert.lengthOf(laterMessages, 1);
+          assert.notInclude(laterMessages[0]!.text, "Own post");
+          assert.include(laterMessages[0]!.text, "reviewer");
           yield* fs.writeFileString(config.settingsPath, valid);
           yield* settings.updateSettings({});
-          yield* (yield* makeReactor).sweep;
+          yield* reactor.sweep;
           yield* worker.drain();
           const { messages } = yield* orchestrator.getThreadRecords(threadId, ["messages"]);
+          assert.lengthOf(messages, 1);
           assert.include(messages.at(-1)?.text ?? "", "Own post");
+          assert.deepEqual(
+            (yield* orchestrator.getThreadRecords(later.threadId, ["messages"])).messages,
+            laterMessages,
+          );
           return;
         }
         yield* (yield* makeReactor).sweep;
@@ -7555,7 +7578,11 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       }),
   );
 
-  const createWatchedThread = Effect.fnUntraced(function* (name: string, reopened = false) {
+  const createWatchedThread = Effect.fnUntraced(function* (
+    name: string,
+    reopened = false,
+    projectId = ProjectId.make(`pr-wake-${name}-project`),
+  ) {
     const orchestrator = yield* Orchestrator.OrchestratorV2;
     const threadId = ThreadId.make(`pr-wake-${name}`);
     yield* orchestrator.dispatch({
@@ -7564,7 +7591,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       creationSource: "web",
       commandId: CommandId.make(`${threadId}-create`),
       threadId,
-      projectId: ProjectId.make(`${threadId}-project`),
+      projectId,
       title: "Watch wake",
       modelSelection,
       runtimeMode: "full-access",

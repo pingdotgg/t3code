@@ -8,6 +8,9 @@ import type {
 import * as DateTime from "effect/DateTime";
 import {
   ownPostsCutoff,
+  ownPostLogin,
+  remarkActiveAt,
+  initialOwnRemarksThrough,
   unseenPullRequestRemarks,
   type OwnPostsSince,
 } from "./pullRequestWatch.core.ts";
@@ -216,29 +219,28 @@ export function evaluatePullRequestWatch(
     checksPending = true;
   }
 
-  const own = (detail.viewer ?? detail.author?.login)?.toLowerCase();
+  const own = ownPostLogin(detail);
   const ownCutoff = Math.floor(ownPostsCutoff(detail, ownPostsSince) / 1000) * 1000;
   const through = Date.parse(watch.remarksThrough);
-  const activeAt = (remark: PullRequestComment) => remark.editedAt ?? remark.createdAt;
   const suppressed = watch.suppressedRemarks ?? [];
-  const initialOwnThrough = Math.floor(Date.parse(watch.startedAt) / 1000) * 1000;
+  const initialOwnThrough = initialOwnRemarksThrough(watch);
   const unseen = unseenPullRequestRemarks(watch, detail, remarks);
   const fresh = unseen.filter(
     (remark) =>
-      remark.author?.login.toLowerCase() !== own || Date.parse(activeAt(remark)) >= ownCutoff,
+      remark.author?.login.toLowerCase() !== own || Date.parse(remarkActiveAt(remark)) >= ownCutoff,
   );
   if (fresh.length > 0) changes.push({ kind: "remarks", remarks: fresh });
-  const latest = Math.max(through, ...fresh.map((remark) => Date.parse(activeAt(remark))));
-  const atLatest = fresh.filter((remark) => Date.parse(activeAt(remark)) === latest);
-  const remarksThrough = latest === through ? watch.remarksThrough : activeAt(atLatest[0]!);
+  const latest = Math.max(through, ...fresh.map((remark) => Date.parse(remarkActiveAt(remark))));
+  const atLatest = fresh.filter((remark) => Date.parse(remarkActiveAt(remark)) === latest);
+  const remarksThrough = latest === through ? watch.remarksThrough : remarkActiveAt(atLatest[0]!);
   const remarkIds = [
     ...(latest === through ? watch.remarkIds : []),
     ...fresh
       .filter(
         (remark) =>
-          Date.parse(activeAt(remark)) === latest ||
+          Date.parse(remarkActiveAt(remark)) === latest ||
           (latest === Date.parse(watch.startedAt) &&
-            Date.parse(activeAt(remark)) >= initialOwnThrough),
+            Date.parse(remarkActiveAt(remark)) >= initialOwnThrough),
       )
       .map((remark) => remark.id),
   ];
@@ -247,7 +249,7 @@ export function evaluatePullRequestWatch(
     ...suppressed,
     ...unseen
       .filter((remark) => !freshIds.has(remark.id))
-      .map((remark) => ({ id: remark.id, at: activeAt(remark) })),
+      .map((remark) => ({ id: remark.id, at: remarkActiveAt(remark) })),
   ].filter(
     (remark) =>
       Date.parse(remark.at) >=
