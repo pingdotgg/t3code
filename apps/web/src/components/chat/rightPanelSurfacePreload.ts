@@ -1,3 +1,4 @@
+import { preloadChunk } from "../../lib/chunkReloadGuard";
 import type { RightPanelSurface } from "../../rightPanelStore";
 
 export const loadPullRequestDetailPanel = () =>
@@ -16,15 +17,15 @@ export const loadThreadPullRequestsPanel = () =>
   }));
 
 export function preloadPullRequestDetailPanel(): void {
-  void loadPullRequestDetailPanel().catch(() => {});
+  preloadChunk(loadPullRequestDetailPanel);
 }
 
 export function preloadIssueDetailPanel(): void {
-  void loadIssueDetailPanel().catch(() => {});
+  preloadChunk(loadIssueDetailPanel);
 }
 
 export function preloadThreadPullRequestsPanel(): void {
-  void loadThreadPullRequestsPanel().catch(() => {});
+  preloadChunk(loadThreadPullRequestsPanel);
 }
 
 export function preloadRightPanelSurface(kind: RightPanelSurface["kind"]): void {
