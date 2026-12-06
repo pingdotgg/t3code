@@ -3601,20 +3601,22 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
                   detail: "Grok Build steer requires non-empty text.",
                 });
               }
+              const steer = context.run.steer;
+              const onSubmitted = turnInput.onSubmitted;
               const outcome =
-                context.run.steer === undefined
+                steer === undefined
                   ? "revert_to_followup"
-                  : turnInput.onSubmitted === undefined
-                    ? yield* context.run.steer(text)
+                  : onSubmitted === undefined
+                    ? yield* steer(text)
                     : yield* Effect.scoped(
                         Effect.gen(function* () {
                           // `Run.steer` stays open through `confirm_steering` until the turn reads
                           // it after an active tool returns; release waiters once the RPC is in flight.
                           yield* Effect.sleep("500 millis").pipe(
-                            Effect.andThen(turnInput.onSubmitted!),
+                            Effect.andThen(onSubmitted),
                             Effect.forkScoped,
                           );
-                          return yield* context.run.steer!(text);
+                          return yield* steer(text);
                         }),
                       );
               if (outcome === "complete_delivered") {

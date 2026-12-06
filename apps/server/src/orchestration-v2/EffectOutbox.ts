@@ -610,21 +610,25 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
         if (effectIds.length > 0) yield* notifyAvailable(effectIds.length);
       }),
       awaitCancellation: (effectId) => Deferred.await(cancellationSignal(effectId)),
-      clearCancellation: (effectId) =>
-        Effect.sync(() => {
-          cancellationSignals.delete(effectId);
-        }),
-      signalSubmitted: (effectId) =>
-        Effect.suspend(() => {
-          const existing = submittedSignals.get(effectId);
-          if (existing !== undefined) {
-            return Deferred.succeed(existing, undefined).pipe(Effect.asVoid);
-          }
-          if (!cancellationSignals.has(effectId)) return Effect.void;
-          const signal = Deferred.makeUnsafe<void>();
-          submittedSignals.set(effectId, signal);
-          return Deferred.succeed(signal, undefined).pipe(Effect.asVoid);
-        }),
+      clearCancellation: Effect.fn("EffectOutbox.clearCancellation")(function* (effectId) {
+        cancellationSignals.delete(effectId);
+        const submitted = submittedSignals.get(effectId);
+        if (submitted !== undefined && (yield* Deferred.isDone(submitted))) {
+          submittedSignals.delete(effectId);
+        }
+      }),
+      signalSubmitted: Effect.fn("EffectOutbox.signalSubmitted")(function* (effectId) {
+        const existing = submittedSignals.get(effectId);
+        if (existing !== undefined) {
+          yield* Deferred.succeed(existing, undefined);
+          return;
+        }
+        const cancel = cancellationSignals.get(effectId);
+        if (cancel === undefined || (yield* Deferred.isDone(cancel))) return;
+        const signal = Deferred.makeUnsafe<void>();
+        submittedSignals.set(effectId, signal);
+        yield* Deferred.succeed(signal, undefined);
+      }),
       awaitSubmitted: Effect.fn("EffectOutbox.awaitSubmitted")(function* (effectId) {
         // Registered before the read, so a submit or settle right after it still resolves.
         const signal = submittedSignals.get(effectId) ?? Deferred.makeUnsafe<void>();
