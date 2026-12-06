@@ -8,6 +8,7 @@ import {
   connectionRoutes,
 } from "@t3tools/client-runtime/connection";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { resolveProviderInstanceDisplayName } from "@t3tools/client-runtime/state/provider-instance-display";
 import {
   runAtomCommand,
   squashAtomCommandFailure,
@@ -398,7 +399,7 @@ export function ProvidersSection(props: { readonly environmentId: EnvironmentId 
       {config.providers
         .filter((provider) => provider.enabled)
         .map((provider) => {
-          const name = provider.displayName ?? provider.driver;
+          const name = resolveProviderInstanceDisplayName(provider);
           const installed = provider.installed
             ? (provider.version ?? m(msg("Version unknown")))
             : m(msg("Not installed"));
