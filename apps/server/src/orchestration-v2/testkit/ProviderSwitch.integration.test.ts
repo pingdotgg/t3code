@@ -15,6 +15,7 @@ import {
   type OrchestrationV2ProviderTurnTokenUsage,
   type OrchestrationV2ThreadProjection,
   ProjectId,
+  PROVIDER_SESSION_ACCESS_DENIED_CODE,
   ProviderInstanceId,
   ProviderSessionId,
   ProviderThreadId,
@@ -716,6 +717,13 @@ describe("orchestration v2 provider switching", () => {
         yield* send("Continue", []);
         const restored = yield* waitForIdle(threadId);
         assert.equal(restored.runs.at(-1)?.status, "completed");
+        yield* recordRead(modelSelection.instanceId, "existing", Effect.succeed(true));
+        assert.equal(
+          (yield* orchestrator.getThreadShell(threadId))?.lastErrorCode,
+          PROVIDER_SESSION_ACCESS_DENIED_CODE,
+        );
+        yield* recordRead(modelSelection.instanceId, "existing");
+        assert.isNull((yield* orchestrator.getThreadShell(threadId))?.lastErrorCode);
         const turns = yield* Ref.get(capturedTurns);
         assert.deepEqual(
           turns.map(({ nativeThreadId, text, attachments }) => ({

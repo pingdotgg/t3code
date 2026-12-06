@@ -12,6 +12,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
 import * as Ref from "effect/Ref";
+import type * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
@@ -59,6 +60,18 @@ interface PendingUrlAuthAction {
 export class AcpRegistryRuntimeCoordinator extends Context.Service<
   AcpRegistryRuntimeCoordinator,
   {
+    readonly publishReadDenial: (
+      instanceId: ProviderInstanceId,
+      nativeId: string,
+    ) => Effect.Effect<void>;
+    readonly readDenials: Effect.Effect<
+      Stream.Stream<{
+        readonly instanceId: ProviderInstanceId;
+        readonly nativeId: string;
+      }>,
+      never,
+      Scope.Scope
+    >;
     readonly withForegroundStartup: <A, E, R>(
       agentId: string,
       effect: Effect.Effect<A, E, R>,
@@ -124,6 +137,10 @@ export class AcpRegistryRuntimeCoordinator extends Context.Service<
 
 const make = Effect.gen(function* () {
   const foregroundStarts = yield* PubSub.unbounded<string>();
+  const readDenials = yield* PubSub.unbounded<{
+    readonly instanceId: ProviderInstanceId;
+    readonly nativeId: string;
+  }>();
   const activeForegroundCounts = yield* Ref.make(new Map<string, number>());
   const availableCommandsUpdates = yield* PubSub.unbounded<AvailableCommandsUpdate>();
   const availableCommandsByInstance = yield* Ref.make(
@@ -400,6 +417,13 @@ const make = Effect.gen(function* () {
     );
 
   return AcpRegistryRuntimeCoordinator.of({
+    publishReadDenial: Effect.fn("AcpRegistryRuntimeCoordinator.publishReadDenial")(
+      (instanceId, nativeId) =>
+        PubSub.publish(readDenials, { instanceId, nativeId }).pipe(Effect.asVoid),
+    ),
+    readDenials: PubSub.subscribe(readDenials).pipe(
+      Effect.map((subscription) => Stream.fromSubscription(subscription)),
+    ),
     withForegroundStartup,
     runBackgroundProbe,
     withSessionMutation,

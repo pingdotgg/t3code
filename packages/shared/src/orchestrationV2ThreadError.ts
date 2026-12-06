@@ -13,29 +13,31 @@ export const disconnectedSessionMessage =
 export function nativeSessionAccessSummary(
   thread: Pick<
     OrchestrationV2AppThread,
-    "deniedNativeHistoryBinding" | "activeProviderThreadId" | "reconnectedRun"
+    | "deniedNativeHistoryBinding"
+    | "deniedNativeHistoryRun"
+    | "activeProviderThreadId"
+    | "reconnectedRun"
   >,
   runId: OrchestrationV2Run["id"] | null,
   completedAt: DateTime.Utc | null,
 ) {
+  if (
+    runId === (thread.deniedNativeHistoryRun ?? null) &&
+    thread.deniedNativeHistoryBinding &&
+    thread.deniedNativeHistoryBinding === thread.activeProviderThreadId
+  )
+    return {
+      status: "failed" as const,
+      lastError: disconnectedSessionMessage,
+      lastErrorCode: PROVIDER_SESSION_ACCESS_DENIED_CODE,
+      lastErrorClass: "provider_error" as const,
+    };
   if (
     thread.reconnectedRun?.id === runId &&
     completedAt &&
     thread.reconnectedRun.completedAtMs === DateTime.toEpochMillis(completedAt)
   )
     return { lastError: null, lastErrorCode: null, lastErrorClass: null };
-  if (
-    runId !== null ||
-    !thread.deniedNativeHistoryBinding ||
-    thread.deniedNativeHistoryBinding !== thread.activeProviderThreadId
-  )
-    return undefined;
-  return {
-    status: "failed" as const,
-    lastError: disconnectedSessionMessage,
-    lastErrorCode: PROVIDER_SESSION_ACCESS_DENIED_CODE,
-    lastErrorClass: "provider_error" as const,
-  };
 }
 
 type ErrorTurnItem = Extract<OrchestrationV2TurnItem, { type: "error" }>;

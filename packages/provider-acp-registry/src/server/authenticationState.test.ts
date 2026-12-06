@@ -165,6 +165,23 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ACP sign-in conf
       assert.isTrue(yield* later(true));
       assert.isTrue(yield* earlier(false));
       assert.isFalse((yield* restart("replacement", "after")).isSessionAccessDenied("original"));
+      const beforeDenial = signedIn.beginVerification("original");
+      yield* signedIn
+        .guardSessionAccess(
+          "original",
+          Effect.fail(
+            new AcpRequestError({
+              method: "session/load",
+              code: -32000,
+              errorMessage: "Access revoked",
+            }),
+          ),
+        )
+        .pipe(Effect.ignore);
+      assert.isFalse(yield* beforeDenial(true));
+      assert.isTrue((yield* restart("replacement", "after")).isSessionAccessDenied("original"));
+      yield* signedIn.forgetSession("original");
+      assert.isUndefined(yield* (yield* restart("replacement", "after")).recoveredSession);
       const other = yield* restart("replacement", "after", "agent-b.js");
       assert.isTrue(yield* other.usePassiveStatusCheck);
       assert.isFalse(yield* other.usePassiveStatusCheck);

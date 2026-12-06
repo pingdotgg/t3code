@@ -906,6 +906,9 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
       }
       const modelsFromSelectRef = yield* Ref.make(false);
       const existingSessionId = yield* confirmedAuthentication.recoveredSession;
+      const recordProbeRead = existingSessionId
+        ? confirmedAuthentication.beginVerification(existingSessionId)
+        : undefined;
       const provider = yield* checkAcpRegistryProviderStatus(
         {
           ...readinessInput,
@@ -935,7 +938,26 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
         (input) =>
           probeAcpRegistryConfiguration({
             ...input,
-            ...(existingSessionId ? { existingSessionId } : {}),
+            ...(existingSessionId && recordProbeRead
+              ? {
+                  existingSessionId,
+                  onSessionReadError: Effect.fnUntraced(function* (error) {
+                    if (isAcpSessionAccessDenied(error)) {
+                      if (!(yield* recordProbeRead(false)) && Option.isSome(runtimeCoordinator))
+                        yield* runtimeCoordinator.value.publishReadDenial(
+                          instanceId,
+                          existingSessionId,
+                        );
+                    } else if (
+                      error._tag === "AcpRequestError" &&
+                      error.code === -32002 &&
+                      (error.method === "session/load" || error.method === "session/resume")
+                    ) {
+                      yield* confirmedAuthentication.forgetSession(existingSessionId);
+                    }
+                  }),
+                }
+              : {}),
           }).pipe(
             Effect.tap((result) =>
               Ref.set(modelsFromSelectRef, result.modelsFromModelSelect === true),
@@ -1383,7 +1405,10 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
               environment: processEnvironment,
               sessionId,
             }),
-          ).pipe(Effect.tap(() => sessionPages.forgetSession(sessionId))),
+          ).pipe(
+            Effect.tap(() => sessionPages.forgetSession(sessionId)),
+            Effect.tap(() => confirmedAuthentication.forgetSession(sessionId)),
+          ),
         listProviders: (cwd) =>
           provideAcpManagementServices(
             listAcpRegistryProviders({

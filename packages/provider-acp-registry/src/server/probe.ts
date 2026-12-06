@@ -423,6 +423,7 @@ export interface AcpRegistryModelDiscovery {
 
 export interface AcpRegistryConfigurationProbeInput {
   readonly existingSessionId?: string;
+  readonly onSessionReadError?: (error: EffectAcpErrors.AcpError) => Effect.Effect<void>;
   readonly instanceId: ProviderInstanceId;
   readonly settings: AcpRegistrySettings;
   readonly cwd: string;
@@ -659,6 +660,8 @@ export const probeAcpRegistryConfiguration = Effect.fn("AcpRegistryProbe.probeCo
       });
       const startResult = yield* Effect.result(runtime.start());
       if (Result.isFailure(startResult)) {
+        if (input.existingSessionId && input.onSessionReadError)
+          yield* input.onSessionReadError(startResult.failure);
         const initialized = yield* Ref.get(initialization);
         const read =
           startResult.failure._tag === "AcpRequestError" &&

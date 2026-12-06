@@ -10,6 +10,7 @@ import {
   type ProviderSessionId,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
+import * as AcpCoordinator from "@t3tools/provider-acp-registry/server/AcpRegistryRuntimeCoordinator";
 import * as DateTime from "effect/DateTime";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
@@ -89,6 +90,7 @@ export const makeRecordSessionRead = Effect.gen(function* () {
   return Effect.fn("ProviderAuthService.recordSessionRead")(function* (
     instanceId: ProviderInstanceId,
     nativeId: string,
+    isDenied?: Effect.Effect<boolean>,
   ) {
     for (const { threadId, bindingId } of yield* projections.findNativeSessionBindings(
       instanceId,
@@ -100,8 +102,16 @@ export const makeRecordSessionRead = Effect.gen(function* () {
           const thread = yield* projections.findThread(threadId);
           if (!thread || thread.deletedAt || thread.activeProviderThreadId !== bindingId) return;
           const shell = yield* projections.getThreadShell(threadId);
-          if (shell?.lastErrorCode !== PROVIDER_SESSION_ACCESS_DENIED_CODE) return;
-          const { deniedNativeHistoryBinding: _denial, ...metadata } = thread;
+          if (!shell) return;
+          if (isDenied) {
+            if (!(yield* isDenied) || shell.lastErrorCode === PROVIDER_SESSION_ACCESS_DENIED_CODE)
+              return;
+          } else if (shell.lastErrorCode !== PROVIDER_SESSION_ACCESS_DENIED_CODE) return;
+          const {
+            deniedNativeHistoryBinding: _denial,
+            deniedNativeHistoryRun: _run,
+            ...metadata
+          } = thread;
           yield* sink.write({
             events: [
               {
@@ -112,14 +122,19 @@ export const makeRecordSessionRead = Effect.gen(function* () {
                 occurredAt: yield* DateTime.now,
                 payload: {
                   ...metadata,
-                  ...(shell.latestRunId && shell.latestRunCompletedAt
+                  ...(isDenied
                     ? {
-                        reconnectedRun: {
-                          id: shell.latestRunId,
-                          completedAtMs: DateTime.toEpochMillis(shell.latestRunCompletedAt),
-                        },
+                        deniedNativeHistoryBinding: bindingId,
+                        ...(shell.latestRunId ? { deniedNativeHistoryRun: shell.latestRunId } : {}),
                       }
-                    : {}),
+                    : !_denial && shell.latestRunId && shell.latestRunCompletedAt
+                      ? {
+                          reconnectedRun: {
+                            id: shell.latestRunId,
+                            completedAtMs: DateTime.toEpochMillis(shell.latestRunCompletedAt),
+                          },
+                        }
+                      : {}),
                 },
               },
             ],
@@ -129,6 +144,35 @@ export const makeRecordSessionRead = Effect.gen(function* () {
     }
   });
 });
+
+export const layerReadDenials = Layer.effectDiscard(
+  Effect.gen(function* () {
+    const coordinator = yield* AcpCoordinator.AcpRegistryRuntimeCoordinator;
+    const registry = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
+    const record = yield* makeRecordSessionRead;
+    yield* (yield* coordinator.readDenials).pipe(
+      Stream.runForEach(({ instanceId, nativeId }) =>
+        record(
+          instanceId,
+          nativeId,
+          registry
+            .getInstance(instanceId)
+            .pipe(
+              Effect.map(
+                (instance) =>
+                  instance?.orchestrationAdapter.isSessionAccessDenied?.(nativeId) === true,
+              ),
+            ),
+        ).pipe(
+          Effect.catch((cause) =>
+            Effect.logError("Could not update disconnected conversation", cause),
+          ),
+        ),
+      ),
+      Effect.forkScoped,
+    );
+  }),
+);
 
 export const makeProviderAuthService = Effect.gen(function* () {
   const registry = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
