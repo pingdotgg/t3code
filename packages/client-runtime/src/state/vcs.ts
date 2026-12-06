@@ -347,12 +347,17 @@ export function createVcsEnvironmentAtoms<R, E>(
     ) => (Exit.isSuccess(exit) ? Effect.void : invalidateRefs(target, registry)),
   };
 
-  type StatusMode = "local:slim" | "full:slim" | "local:files" | "full:files";
-  const encodeStatusMode = (includeRemote: boolean, includeFiles: boolean): StatusMode =>
-    `${includeRemote ? "full" : "local"}:${includeFiles ? "files" : "slim"}`;
+  type StatusMode = `${"local" | "branch" | "full"}:${"slim" | "files"}`;
+  const encodeStatusMode = (
+    includeRemote: boolean,
+    includeFiles: boolean,
+    includeBranchChanges: boolean,
+  ): StatusMode =>
+    `${includeRemote ? "full" : includeBranchChanges ? "branch" : "local"}:${includeFiles ? "files" : "slim"}`;
   const decodeStatusMode = (mode: StatusMode) => ({
     includeRemote: mode.startsWith("full:"),
     includeFiles: mode.endsWith(":files"),
+    includeBranchChanges: mode.startsWith("branch:"),
   });
   const statusKey = (environmentId: EnvironmentId, cwd: string) =>
     JSON.stringify([environmentId, cwd]);
@@ -360,6 +365,7 @@ export function createVcsEnvironmentAtoms<R, E>(
     readers: number;
     remote: number;
     files: number;
+    branchChanges: number;
     reconcileScheduled: boolean;
     readonly desiredMode: SubscriptionRef.SubscriptionRef<StatusMode>;
   };
@@ -376,6 +382,7 @@ export function createVcsEnvironmentAtoms<R, E>(
         readers: 0,
         remote: 0,
         files: 0,
+        branchChanges: 0,
         reconcileScheduled: false,
         desiredMode: Effect.runSync(SubscriptionRef.make<StatusMode>("local:slim")),
       };
@@ -387,7 +394,10 @@ export function createVcsEnvironmentAtoms<R, E>(
     // Keep the idle stream's current mode once all readers unmount so idle TTL never opens a new stream.
     if (state.readers === 0) return;
     Effect.runSync(
-      SubscriptionRef.set(state.desiredMode, encodeStatusMode(state.remote > 0, state.files > 0)),
+      SubscriptionRef.set(
+        state.desiredMode,
+        encodeStatusMode(state.remote > 0, state.files > 0, state.branchChanges > 0),
+      ),
     );
   };
   const adjustStatusReader = (
@@ -397,18 +407,20 @@ export function createVcsEnvironmentAtoms<R, E>(
     delta: 1 | -1,
   ) => {
     const state = statusModeFor(registry, key);
-    const { includeRemote, includeFiles } = decodeStatusMode(mode);
+    const { includeRemote, includeFiles, includeBranchChanges } = decodeStatusMode(mode);
     state.readers = Math.max(0, state.readers + delta);
     if (includeRemote) state.remote = Math.max(0, state.remote + delta);
     if (includeFiles) state.files = Math.max(0, state.files + delta);
+    if (includeBranchChanges) state.branchChanges = Math.max(0, state.branchChanges + delta);
     if (delta === 1) {
       const currentMode = Effect.runSync(SubscriptionRef.get(state.desiredMode));
       const current = decodeStatusMode(currentMode);
       const upgraded = encodeStatusMode(
         current.includeRemote || state.remote > 0,
         current.includeFiles || state.files > 0,
+        current.includeBranchChanges || state.branchChanges > 0,
       );
-      const exact = encodeStatusMode(state.remote > 0, state.files > 0);
+      const exact = encodeStatusMode(state.remote > 0, state.files > 0, state.branchChanges > 0);
       if (upgraded !== currentMode) {
         Effect.runSync(SubscriptionRef.set(state.desiredMode, upgraded));
       }
@@ -436,11 +448,12 @@ export function createVcsEnvironmentAtoms<R, E>(
           return SubscriptionRef.changes(state.desiredMode).pipe(
             Stream.changes,
             Stream.switchMap((mode) => {
-              const { includeRemote, includeFiles } = decodeStatusMode(mode);
+              const { includeRemote, includeFiles, includeBranchChanges } = decodeStatusMode(mode);
               return subscribe(WS_METHODS.subscribeVcsStatus, {
                 cwd,
                 ...(includeRemote ? {} : { includeRemote: false }),
                 omitWorkingTreeFiles: !includeFiles,
+                ...(includeBranchChanges ? { includeBranchChanges: true } : {}),
               });
             }),
             Stream.mapAccum(
@@ -513,6 +526,7 @@ export function createVcsEnvironmentAtoms<R, E>(
       const mode = encodeStatusMode(
         target.input.includeRemote !== false,
         target.input.omitWorkingTreeFiles === false,
+        target.input.includeBranchChanges === true,
       );
       return statusReader(JSON.stringify([mode, key]));
     },
