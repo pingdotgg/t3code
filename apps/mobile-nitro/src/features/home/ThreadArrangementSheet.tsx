@@ -3,8 +3,8 @@ import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell
 import { sortInboxThreadsByReturn } from "@t3tools/client-runtime/state/thread-inbox";
 import {
   getThreadListV2OrderedSection,
-  THREAD_LIST_V2_SETTLED_INITIAL_COUNT,
-  THREAD_LIST_V2_SETTLED_PAGE_COUNT,
+  THREAD_LIST_SETTLED_INITIAL_COUNT,
+  THREAD_LIST_SETTLED_PAGE_COUNT,
   threadListInboxReturns,
 } from "@t3tools/client-runtime/state/thread-list";
 import {
@@ -202,9 +202,7 @@ export function ThreadArrangementSheet() {
   const workingShelfEnabled = useAtomValue(preferencesAtom, (prefs) => prefs.workingShelfEnabled);
   const now = useThreadListNow(threads);
   const [expanded, setExpanded] = useState({ snoozed: false, settled: false });
-  const [settledVisibleCount, setSettledVisibleCount] = useState(
-    THREAD_LIST_V2_SETTLED_INITIAL_COUNT,
-  );
+  const [settledVisibleCount, setSettledVisibleCount] = useState(THREAD_LIST_SETTLED_INITIAL_COUNT);
 
   const sections = useMemo(() => {
     const shared = {
@@ -552,7 +550,7 @@ export function ThreadArrangementSheet() {
                   ) : item.more ? (
                     <Pressable
                       onPress={() =>
-                        setSettledVisibleCount((count) => count + THREAD_LIST_V2_SETTLED_PAGE_COUNT)
+                        setSettledVisibleCount((count) => count + THREAD_LIST_SETTLED_PAGE_COUNT)
                       }
                       layout={{ flex: 1, height: item.height, justifyContent: "center" }}
                     >

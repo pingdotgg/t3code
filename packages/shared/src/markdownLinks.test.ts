@@ -167,6 +167,18 @@ describe("resolveMarkdownFileLinkTarget", () => {
     expect(resolveMarkdownFileLinkTarget(href, "C:\\repo")).toBe(target);
   });
 
+  it("collapses ../ in a relative link against the markdown file's folder", () => {
+    expect(
+      resolveMarkdownFileLinkTarget("../operations/a.md:12", "/repo", "/repo/docs/internals"),
+    ).toBe("/repo/docs/operations/a.md:12");
+  });
+
+  it("keeps an absolute link's ../ for the filesystem to resolve", () => {
+    expect(
+      resolveMarkdownFileLinkTarget("/tmp/artifacts/link/../only.txt", "/repo", "/repo/docs"),
+    ).toBe("/tmp/artifacts/link/../only.txt");
+  });
+
   it("does not treat filename line references as external schemes", () => {
     expect(resolveMarkdownFileLinkTarget("script.ts:10", "/Users/julius/project")).toBe(
       "/Users/julius/project/script.ts:10",
