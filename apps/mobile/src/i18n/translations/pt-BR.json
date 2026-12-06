@@ -5808,10 +5808,10 @@
   "fc064ca26ee7531b": "Adicione um comentário opcional…",
   "a96c8598ac960564": "Descartar alterações",
   "2d72c0064c464437": "Ir para a mensagem",
-  "c2632f2dc071de2e": "Copied quote",
+  "c2632f2dc071de2e": "Citação copiada",
   "2c9688a7e941d0c6": "Copiar citação",
   "67f96a9db7400aa3": "Remover do rascunho",
-  "6e26e8bd1fbf26cc": "This comment makes the message too long to send. Shorten it or discard your changes.",
+  "6e26e8bd1fbf26cc": "Este comentário deixa a mensagem longa demais para enviar. Encurte-o ou descarte suas alterações.",
   "72204cfcf2944f48": "Controle móvel dos seus ambientes de programação ativos",
   "ed052a9db03205a9": [["appName"], ", Threads"],
   "fef8fba3d31d6e90": ["Tentar enviar ", ["name"], " novamente"],
@@ -6860,7 +6860,7 @@
   "da15b6249d6f5e8c": ["Desarquivar ", ["title"]],
   "10cef7320fb0d0e9": "Desarquivar",
   "dda0b75fc5854fda": "Excluir",
-  "ab440d1ecad65b1e": "Tap or swipe left to unarchive or delete.",
+  "ab440d1ecad65b1e": "Toque ou deslize para a esquerda para desarquivar ou excluir.",
   "a71dbfe78544267d": ["Excluir ", ["title"]],
   "51be347f869ce7c8": "Tente outra pesquisa ou outro ambiente.",
   "4763a31cc2958f08": "As threads que você arquivar aparecerão aqui.",
@@ -7153,7 +7153,7 @@
     ", em Configurações → Compartilhamento e acesso ou com `t3 auth pairing create`, e insira-o aqui."
   ],
   "db241d2806290873": "Para máquinas na sua rede local ou tailnet. A máquina mantém as próprias credenciais dos provedores.",
-  "d6b45c63115f6518": "Connecting…",
+  "d6b45c63115f6518": "Conectando…",
   "54696ff0d5fe1b8e": "Conectar",
   "7faad0b047fe4aa9": "Escanear QR code",
   "fe7ed9a799b19956": [
@@ -8675,7 +8675,7 @@
       "v": "v"
     }
   ],
-  "f470a2bb46b04038": "Tap a current line to move your draft comment there.",
+  "f470a2bb46b04038": "Toque em uma linha atual para mover seu rascunho de comentário para lá.",
   "8731a3896978fa9f": "O branch mudou. Recarregue antes de adicionar comentários de linha.",
   "099f09dc56979b98": "Carregando mais arquivos…",
   "33bc2aeaf6694cf8": "Pilha",
@@ -9314,7 +9314,7 @@
     ]
   ],
   "875071cd22e01c61": "Não foi possível colar a imagem",
-  "e1f6aee0226e58a2": "Could not attach image",
+  "e1f6aee0226e58a2": "Não foi possível anexar a imagem",
   "3b7c21201052446a": "Adicionar comentário",
   "360ead52d7163dcc": "Adicionar imagem",
   "e0148ba13fb4142d": "Comentar",
@@ -9331,7 +9331,7 @@
   "7a5d1c9379d91c1d": "Último turno",
   "7e1351b99dc87a64": "Turno",
   "5278f972c1aa05e9": "Repositório",
-  "fc09b2c29743bc12": "Clear line selection",
+  "fc09b2c29743bc12": "Limpar seleção de linhas",
   "2d6b4e67d9dec4b0": "Nenhum diff para revisão",
   "7d35634b7d263808": "Esta thread não tem diffs de turno prontos e o diff do worktree está vazio.",
   "5e23ec9df03ed48a": "Nenhuma alteração",
@@ -10909,7 +10909,7 @@
   "08ace06c89b1257e": "Concluir login",
   "8aecbd38f1facf71": "Aprove o acesso no navegador. Depois ele abre uma página que pode não carregar: copie o endereço dessa página e cole aqui.",
   "31b2ff2fd55d999b": "Selecionar",
-  "bb3ade6805acf556": "Done",
+  "bb3ade6805acf556": "Concluído",
   "84b2622c626d0b01": "Trabalho de subagentes",
   "91d4bb5c268624f3": "Atualizar",
   "4740c38b2edd194d": "Somente leitura. Estes subagentes não aceitam mensagens.",
@@ -11030,26 +11030,26 @@
   "f2114d3e53c54952": "Iniciar uma tarefa sem projeto",
   "7299e21472c048ce": "Nenhum projeto correspondente",
   "d99c1065f27bc4be": "Tente outro nome de projeto ou caminho de workspace.",
-  "c9abb1f1d73b02f5": "Command approval",
-  "869abeccaab20e89": "File read approval",
-  "477d148a74f0ac47": "File change approval",
-  "334620386eadc76c": "Server request",
-  "77dfbefcf82a7a2e": "Permission request",
+  "c9abb1f1d73b02f5": "Aprovação de comando",
+  "869abeccaab20e89": "Aprovação de leitura de arquivo",
+  "477d148a74f0ac47": "Aprovação de alteração de arquivo",
+  "334620386eadc76c": "Solicitação do servidor",
+  "77dfbefcf82a7a2e": "Solicitação de permissão",
   "47e42d183b693f86": "Permitir uma vez",
   "24f078c46b1fd531": "Permitir na sessão",
   "92c2bd8b839ab9ac": "Recusar",
-  "b2424d8fe2043ade": ["Expand approval request: ", ["title"]],
-  "bfa51b0eb089d7b1": "Collapse approval request",
-  "9cb16c022a17e5d2": [
+  "b2424d8fe2043ade": ["Expandir solicitação de aprovação: ", ["title"]],
+  "bfa51b0eb089d7b1": "Recolher solicitação de aprovação",
+  "f1a84eb2e1519fa6": [
     [
       "count",
       "plural",
       {
-        "one": ["… ", ["hidden"], " character in the middle is not shown."],
-        "other": ["… ", ["hidden"], " characters in the middle is not shown."]
+        "one": ["… ", ["hidden"], " caractere do meio não é exibido."],
+        "other": ["… ", ["hidden"], " caracteres do meio não são exibidos."]
       }
     ],
-    " The text ends with:"
+    " O texto termina com:"
   ],
   "3554fbab5a8480ce": "Aprovação necessária",
   "a5060e6a344b5097": "O processo do provedor desta solicitação não está mais disponível. Interrompa ou reinicie a execução para continuar.",
@@ -11205,7 +11205,7 @@
   "3b22f02b2bbd49c2": "Executar após o turno atual",
   "6522a7e905640488": "Interromper o que o agente está fazendo",
   "80169c716c793021": "Recomeçar o turno com esta mensagem",
-  "4c155861173ca082": "Long press to choose how to send",
+  "4c155861173ca082": "Mantenha pressionado para escolher como enviar",
   "fe3bfcfb45f5b2b3": "Escolha como enviar esta mensagem",
   "67fcf7c0cfe9aba4": "Limites de uso indisponíveis",
   "0d005f86cce397b6": "Este provedor não informa limites no momento.",
@@ -11216,10 +11216,10 @@
   "efecdbff3e0124d7": "Compacta primeiro",
   "7ad36fe589384935": "Mantém o histórico completo",
   "13f7bdd4cffdd47c": "Modelo indisponível. Abra as configurações de modelo.",
-  "57f367d82e573981": "Retry upload",
+  "57f367d82e573981": "Tentar enviar novamente",
   "7761fa9716fb211b": "O texto colado é grande demais para esta mensagem",
   "9b670a4e1fb62e4a": "Remova parte do texto ou um anexo e cole novamente.",
-  "83b817e6883b1091": ["Show all ", ["count"], " attachments"],
+  "83b817e6883b1091": ["Mostrar todos os ", ["count"], " anexos"],
   "3731005840e1f431": "Parar agente",
   "80391d61ed9e0839": "Retomar thread",
   "c19358bac32e58e8": "Esta conexão não pode controlar esta tarefa. Você ainda pode editar seu rascunho.",
@@ -11478,7 +11478,7 @@
   "86fd51626c947328": "Pausar áudio",
   "8f9d7e25b9257659": "Tentar o áudio novamente",
   "7304ce075cc49112": "Reproduzir áudio",
-  "0c17fe04d2e3830c": "Audio progress",
+  "0c17fe04d2e3830c": "Progresso do áudio",
   "470e06009bb38fb8": "Indisponível · toque em reproduzir para tentar novamente",
   "b3aaece85b792759": "Imagem Markdown",
   "9fe86c1eda93d28b": ["Imagem indisponível. ", ["detail"]],
@@ -11494,12 +11494,12 @@
   "518bcedca1107e81": "Fixar projeto",
   "eab198fd6e2ab551": [
     ["project"],
-    ", pinned, ",
+    ", fixado, ",
     [
       "count",
       "plural",
       {
-        "=0": "no chats",
+        "=0": "nenhum chat",
         "one": [["count"], " chat"],
         "other": [["count"], " chats"]
       }
@@ -11512,7 +11512,7 @@
       "count",
       "plural",
       {
-        "=0": "no chats",
+        "=0": "nenhum chat",
         "one": [["count"], " chat"],
         "other": [["count"], " chats"]
       }
@@ -11520,7 +11520,7 @@
   ],
   "f51f213d5e54330d": "Mostra os chats deste projeto. Toque e segure para mais opções.",
   "3294fb42cc7adf03": ["Novo chat em ", ["project"]],
-  "e2e94c7ac24d6da6": "No chats yet",
+  "e2e94c7ac24d6da6": "Ainda não há chats",
   "97979066245a093e": ["Mostrar mais ", ["count"]],
   "5576fbfe6ee82d77": "Carregando threads…",
   "234faf7d865dd9e7": "Não foi possível pesquisar nas mensagens das threads",
@@ -11740,7 +11740,7 @@
       }
     ]
   ],
-  "b8dc9dc33f639564": "Scroll to latest activity",
+  "b8dc9dc33f639564": "Rolar para a atividade mais recente",
   "17b875b68b15c9d7": "Rolar até o fim",
   "0670e7f30dbecd48": "Aguardando aprovação do dispositivo",
   "20973d6691a119af": "Tentando conectar novamente…",
@@ -11865,8 +11865,8 @@
   "70989c70aca57392": "Não enviadas",
   "6ca37631ec036fbf": "Abre o rascunho no editor de nova tarefa. Deslize para a esquerda para descartar.",
   "2e185af8a72e4ed3": "Envia quando o ambiente se reconectar. Abre a tarefa para edição. Deslize para a esquerda para excluir.",
-  "ab5f392a477e78d2": "Discard draft",
-  "80c02abde398761b": "Delete queued task",
+  "ab5f392a477e78d2": "Descartar rascunho",
+  "80c02abde398761b": "Excluir tarefa na fila",
   "acc03b4574ee55a1": "Pendente",
   "8006e6f0f5eca085": ["Abrir issue ", ["key"]],
   "aa39617918698ec0": [
@@ -11933,7 +11933,7 @@
   "1879b8ed43369156": "Limite de uso atingido.",
   "63023e9894d35df8": [["summary"], ": ", ["message"]],
   "7d74a624fd65f8a2": "Mantenha pressionado para copiar.",
-  "8aaa4a65ac8ecb40": "Copy error",
+  "8aaa4a65ac8ecb40": "Copiar erro",
   "8657b4fbc05cc08e": "Verificar conta Google",
   "5bc8a1e94c73fec7": [["preview"], ", a chamada de ferramenta falhou"],
   "8c619cae0c6c6a08": [["preview"], ", conectado"],
@@ -11941,7 +11941,7 @@
   "ab6c733017464571": "Abre o login. Mantenha pressionado para copiar.",
   "27846e85774afe71": "Toque duas vezes para ocultar os detalhes completos. Mantenha pressionado para copiar.",
   "cb17ac36a6e97019": "Toque duas vezes para mostrar os detalhes completos. Mantenha pressionado para copiar.",
-  "659daa565f6092db": "Copy output",
+  "659daa565f6092db": "Copiar saída",
   "848faa2340ca7e2e": "Toque duas vezes para ocultar o processo de pensamento.",
   "4481d9dbcdcd466f": "Toque duas vezes para mostrar o processo de pensamento.",
   "6d105eb6d0655ea7": [
@@ -12309,13 +12309,13 @@
   "ce252445ae0cc578": "Uso atualizado",
   "a271445be61b4592": "Filtrar ambientes do uso",
   "85cec19205032d9a": "Uso",
-  "3fc28640c9516d41": "Loading usage",
-  "4b827ffba959c157": "Scanning provider transcripts…",
-  "20c4328b8a2ecc7e": "No environment selected",
+  "3fc28640c9516d41": "Carregando uso",
+  "4b827ffba959c157": "Verificando as transcrições dos provedores…",
+  "20c4328b8a2ecc7e": "Nenhum ambiente selecionado",
   "7c77c69eb7aa0d05": "Conecte um ambiente para ver o uso.",
   "9f69134e21a5865e": "Selecione um ambiente para ver o uso.",
-  "5d43b696c498ec9b": "Show all environments",
-  "a4f7fe786d6bc60d": "Usage unavailable",
+  "5d43b696c498ec9b": "Mostrar todos os ambientes",
+  "a4f7fe786d6bc60d": "Uso indisponível",
   "f1c45cccbcfd7a51": "Custo por hora",
   "68fe54fc4a6d82fb": "Tokens processados por hora",
   "49d64133cd934a93": "Custo por dia",

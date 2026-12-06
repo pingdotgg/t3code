@@ -10855,13 +10855,13 @@
   "92c2bd8b839ab9ac": "Decline",
   "b2424d8fe2043ade": ["Expand approval request: ", ["title"]],
   "bfa51b0eb089d7b1": "Collapse approval request",
-  "9cb16c022a17e5d2": [
+  "f1a84eb2e1519fa6": [
     [
       "count",
       "plural",
       {
         "one": ["… ", ["hidden"], " character in the middle is not shown."],
-        "other": ["… ", ["hidden"], " characters in the middle is not shown."]
+        "other": ["… ", ["hidden"], " characters in the middle are not shown."]
       }
     ],
     " The text ends with:"

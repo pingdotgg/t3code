@@ -457,7 +457,9 @@ export function ArchivedThreadsScreen(props: {
     );
   }, [gt, isFiltered, isInitialLoad]);
 
-  const scrollGateHandlers = useSwipeableScrollGate();
+  const { swipeEnabled, scrollGateHandlers } = useSwipeableScrollGate({
+    onScrollBeginDrag: () => openSwipeableRef.current?.close(),
+  });
 
   return (
     // Without this native container, formSheet resizing mistakes the background for a header and collapses the list.
@@ -474,7 +476,7 @@ export function ArchivedThreadsScreen(props: {
       />
 
       <SettingsScreenContent>
-        <SwipeableScrollGateProvider enabled>
+        <SwipeableScrollGateProvider enabled={swipeEnabled}>
           <GestureDetector gesture={archiveScrollGesture}>
             <LegendList
               renderScrollComponent={NativeScrollView}
@@ -497,7 +499,6 @@ export function ArchivedThreadsScreen(props: {
                   <ArchiveError message={props.error} onRetry={props.onRefresh} />
                 ) : null
               }
-              onScrollBeginDrag={() => openSwipeableRef.current?.close()}
               {...scrollGateHandlers}
               refreshControl={
                 <RefreshControl

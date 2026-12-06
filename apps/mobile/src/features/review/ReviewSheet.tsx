@@ -365,7 +365,12 @@ interface ReviewFileNavigatorProps {
   readonly ref?: Ref<ReviewFileNavigatorHandle>;
 }
 
-function ReviewFileNavigator({ files, sectionId, onSelectFile, ref }: ReviewFileNavigatorProps) {
+function ReviewFileNavigatorList({
+  files,
+  sectionId,
+  onSelectFile,
+  ref,
+}: ReviewFileNavigatorProps) {
   const [fileSelection, setFileSelection] = useState<{
     readonly sectionId: string | null;
     readonly fileId: string | null;
@@ -399,7 +404,6 @@ function ReviewFileNavigator({ files, sectionId, onSelectFile, ref }: ReviewFile
     setFileSelection({ sectionId, fileId });
     onSelectFile(fileId);
   };
-  const gt = useGT();
 
   const renderFile = ({ item }: { readonly item: ReviewNavigatorFile }) => (
     <ReviewFileNavigatorRow
@@ -408,6 +412,25 @@ function ReviewFileNavigator({ files, sectionId, onSelectFile, ref }: ReviewFile
       onSelectFile={handleSelectFile}
     />
   );
+
+  return (
+    <LegendList
+      renderScrollComponent={NativeScrollView}
+      data={files}
+      // Rows keep their callback until extraData changes; it reads collapsed files.
+      extraData={[selectedFileId, handleSelectFile]}
+      keyExtractor={(file) => file.id}
+      estimatedItemSize={64}
+      recycleItems
+      contentInsetAdjustmentBehavior="automatic"
+      contentContainerStyle={{ paddingHorizontal: 8, paddingVertical: 8 }}
+      renderItem={renderFile}
+    />
+  );
+}
+
+function ReviewFileNavigator({ files, sectionId, onSelectFile, ref }: ReviewFileNavigatorProps) {
+  const gt = useGT();
 
   return (
     <SheetPane>
@@ -423,17 +446,11 @@ function ReviewFileNavigator({ files, sectionId, onSelectFile, ref }: ReviewFile
         hideBottomBorder
       />
       <ScreenContent insetHorizontal>
-        <LegendList
-          renderScrollComponent={NativeScrollView}
-          data={files}
-          // Rows keep their callback until extraData changes; it reads collapsed files.
-          extraData={[selectedFileId, handleSelectFile]}
-          keyExtractor={(file) => file.id}
-          estimatedItemSize={64}
-          recycleItems
-          contentInsetAdjustmentBehavior="automatic"
-          contentContainerStyle={{ paddingHorizontal: 8, paddingVertical: 8 }}
-          renderItem={renderFile}
+        <ReviewFileNavigatorList
+          ref={ref}
+          files={files}
+          sectionId={sectionId}
+          onSelectFile={onSelectFile}
         />
       </ScreenContent>
     </SheetPane>
@@ -1058,7 +1075,7 @@ export function ReviewSheet(props: ReviewSheetProps) {
       </ScreenContent>
       {filesSheetOpen && !panes.supportsAuxiliaryPane && showChangedFilesPane ? (
         <Sheet title={gt`Changed files`} onClose={() => setFilesSheetOpen(false)}>
-          <ReviewFileNavigator
+          <ReviewFileNavigatorList
             files={nativeReviewDiffData.files}
             sectionId={selectedSection?.id ?? null}
             onSelectFile={(fileId) => {

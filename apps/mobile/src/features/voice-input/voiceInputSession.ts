@@ -126,7 +126,10 @@ export class VoiceInputSession {
     if (ownerKey !== null && this.ownerKey === ownerKey) this.controller.cancel();
   }
 
-  retry(): Promise<void> {
+  retry(target?: VoiceInputTarget): Promise<void> {
+    if (target) {
+      return this.ownerKey === target.ownerKey ? this.start(target) : Promise.resolve();
+    }
     return this.target ? this.start(this.target) : Promise.resolve();
   }
 

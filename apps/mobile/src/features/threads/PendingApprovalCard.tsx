@@ -153,7 +153,7 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
                   { count: detail.hiddenLength },
                   {
                     one: gtPart`… ${{ hidden: detail.hiddenLength.toLocaleString() }} character in the middle is not shown.`,
-                    other: gtPart`… ${{ hidden: detail.hiddenLength.toLocaleString() }} characters in the middle is not shown.`,
+                    other: gtPart`… ${{ hidden: detail.hiddenLength.toLocaleString() }} characters in the middle are not shown.`,
                   },
                 )} The text ends with:`}
               </Text>

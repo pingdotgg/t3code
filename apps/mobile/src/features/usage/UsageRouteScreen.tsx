@@ -57,6 +57,7 @@ import { useFormattingLocale } from "../../i18n/formattingLocale";
 import type { MessageResolver } from "../../i18n/messages";
 import { SettingsScreen } from "../settings/components/SettingsScreen";
 import { openSettings } from "../settings/settings-navigation";
+import { useRetryEnvironment } from "../connection/useRetryEnvironment";
 import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-context";
 import { useUsage, type EnvironmentUsageStatus } from "../../state/usage";
 import { SettingsSection } from "../settings/components/SettingsSection";
@@ -176,6 +177,7 @@ function UsageScreen(props: {
   );
   const isFocused = useIsFocused();
   const navigation = useNavigation();
+  const retryEnvironment = useRetryEnvironment();
   const limits = useRefreshLimits(
     selectedEnvironmentIds,
     isFocused && view === "limits" && !headerOnly,
@@ -187,6 +189,9 @@ function UsageScreen(props: {
   const canReadDiagnostics = selectedEnvironments.some(
     (environment) => environment.canReadDiagnostics,
   );
+  const disconnectedEnvironmentIds = selectedEnvironments
+    .filter((environment) => !environment.isConnected)
+    .map((environment) => environment.environmentId);
   const accessPrompts: UsageAccessPrompt[] = selectedEnvironments.flatMap((environment) =>
     environment.accessRequests.map((request) => ({
       ...request,
@@ -301,7 +306,7 @@ function UsageScreen(props: {
           contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 18) + 18 }}
           onLayout={(event) => setWidth(event.nativeEvent.layout.width)}
           refreshControl={
-            showingLimits || selectedEnvironments.length > 0 ? (
+            showingLimits || canReadDiagnostics ? (
               <RefreshControl
                 refreshing={showingLimits ? limits.refreshing : refreshingUsage}
                 onRefresh={showingLimits ? () => void limits.refresh() : refreshWindow}
@@ -415,8 +420,20 @@ function UsageScreen(props: {
                         )
                         .filter(Boolean)
                         .join("\n")}
-                      actionLabel={gt`Retry`}
-                      onAction={refreshWindow}
+                      actionLabel={
+                        disconnectedEnvironmentIds.length > 0
+                          ? gt`Reconnect`
+                          : gt`Manage environments`
+                      }
+                      onAction={
+                        disconnectedEnvironmentIds.length > 0
+                          ? () => {
+                              for (const environmentId of disconnectedEnvironmentIds) {
+                                retryEnvironment(environmentId);
+                              }
+                            }
+                          : () => openSettings(navigation, "SettingsEnvironments")
+                      }
                     />
                   ) : (
                     <>

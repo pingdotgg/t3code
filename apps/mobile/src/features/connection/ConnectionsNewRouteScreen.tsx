@@ -108,7 +108,8 @@ function PairingForm({
       mountedRef.current = false;
     };
   }, []);
-  const [scannerLocked, setScannerLocked] = useState(false);
+  const inFlightRef = useRef(false);
+  const scannerLockedRef = useRef(false);
   // A good scan parks the camera so it can't re-read the code over later edits.
   const [scanComplete, setScanComplete] = useState(false);
 
@@ -155,13 +156,17 @@ function PairingForm({
   };
 
   const submitPairing = async (pairingUrl: string) => {
+    if (inFlightRef.current) return;
+    inFlightRef.current = true;
     setOwnAttempt(true);
     setSubmitError(null);
     setIsSubmitting(true);
     onChangeConnectionPairingUrl(pairingUrl);
-    const outcome = await onConnectPress(pairingUrl, routeFor);
+    const outcome = await onConnectPress(pairingUrl, routeFor).finally(() => {
+      inFlightRef.current = false;
+      if (mountedRef.current) setIsSubmitting(false);
+    });
     if (!mountedRef.current) return;
-    setIsSubmitting(false);
     setSubmitError(outcome.error);
     if (!navigation.isFocused()) return;
     void Haptics.notificationAsync(
@@ -181,11 +186,11 @@ function PairingForm({
   };
 
   const handleQrScan = ({ data }: { readonly data: string }) => {
-    if (scannerLocked) {
+    if (scannerLockedRef.current || inFlightRef.current) {
       return;
     }
 
-    setScannerLocked(true);
+    scannerLockedRef.current = true;
 
     let scanned: { readonly pairingUrl: string; readonly host: string; readonly code: string };
     try {
@@ -201,7 +206,7 @@ function PairingForm({
           : gt`Scanned QR code was not recognized.`,
       );
       setTimeout(() => {
-        setScannerLocked(false);
+        if (mountedRef.current) scannerLockedRef.current = false;
       }, 600);
       return;
     }
@@ -210,9 +215,9 @@ function PairingForm({
     setCodeInput(scanned.code);
     onChangeConnectionPairingUrl(scanned.pairingUrl);
     setScanComplete(true);
-    setScannerLocked(false);
+    scannerLockedRef.current = false;
     void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-    if (scanned.host.trim().length > 0 && scanned.code.trim().length > 0 && !isSubmitting) {
+    if (scanned.host.trim().length > 0 && scanned.code.trim().length > 0) {
       void submitPairing(scanned.pairingUrl);
     }
   };
@@ -255,7 +260,9 @@ function PairingForm({
       >
         <View collapsable={false} className="gap-6.5">
           <PairingScanCard
-            cameraActive={cameraPermission?.granted === true && screenFocused && !scanComplete}
+            cameraActive={
+              cameraPermission?.granted === true && screenFocused && !scanComplete && !connecting
+            }
             connecting={connecting}
             onScan={handleQrScan}
             onScanPress={() => {

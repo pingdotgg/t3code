@@ -199,11 +199,17 @@ function InlineAudio(
   const playing = playbackRequested || status.playing;
   const busy = loading || (playbackRequested && status.isBuffering);
   const [barWidth, setBarWidth] = useState(0);
-  const seekToOffset = (locationX: number) => {
-    if (!status.isLoaded || status.duration <= 0 || barWidth <= 0) return;
-    const ratio = Math.min(1, Math.max(0, locationX / barWidth));
-    void player.seekTo(ratio * status.duration);
+  const seekToSeconds = (seconds: number) => {
+    if (!status.isLoaded || status.duration <= 0) return;
+    const clamped = Math.min(status.duration, Math.max(0, seconds));
+    void player.seekTo(clamped);
   };
+  const seekToOffset = (locationX: number) => {
+    if (barWidth <= 0) return;
+    const ratio = Math.min(1, Math.max(0, locationX / barWidth));
+    seekToSeconds(ratio * status.duration);
+  };
+  const seekStepSeconds = status.duration > 0 ? Math.max(5, Math.round(status.duration * 0.1)) : 5;
   return (
     <>
       <FileCardHeader
@@ -235,6 +241,14 @@ function InlineAudio(
             accessibilityRole="adjustable"
             accessibilityLabel={gt`Audio progress`}
             accessibilityValue={{ min: 0, max: status.duration || 0, now: status.currentTime }}
+            accessibilityActions={[{ name: "increment" }, { name: "decrement" }]}
+            onAccessibilityAction={(event) => {
+              if (event.nativeEvent.actionName === "increment") {
+                seekToSeconds(status.currentTime + seekStepSeconds);
+              } else if (event.nativeEvent.actionName === "decrement") {
+                seekToSeconds(status.currentTime - seekStepSeconds);
+              }
+            }}
             disabled={!status.isLoaded || status.duration <= 0}
             hitSlop={{ top: 14, bottom: 14, left: 4, right: 4 }}
             onLayout={(event) => setBarWidth(event.nativeEvent.layout.width)}

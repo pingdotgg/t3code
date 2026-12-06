@@ -11,7 +11,11 @@ import {
 } from "./work-log-layout";
 import { QuestionAnswerHistory } from "./QuestionAnswerHistory";
 import { McpSignInSheet, type McpSignInTarget } from "./McpSignInSheet";
-import { ThreadCommandOutput, useCommandOutputStreaming } from "./thread-command-output";
+import {
+  ThreadCommandOutput,
+  useCommandOutputStreaming,
+  useStreamedCommandOutput,
+} from "./thread-command-output";
 import { LiveActivityDots, LiveActivityLabel } from "./live-activity-dots";
 import {
   getQuestionAnswerPreview,
@@ -969,6 +973,15 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
   const streamsOutput =
     useCommandOutputStreaming(props.environmentId) &&
     row.projectedItem.item.type === "command_execution";
+  const streamedCommandOutput = useStreamedCommandOutput(
+    expanded && streamsOutput
+      ? {
+          environmentId: props.environmentId,
+          threadId: row.projectedItem.sourceThreadId,
+          itemId: row.projectedItem.sourceItemId,
+        }
+      : null,
+  );
   const fetchedDetail = useTurnItemDetail(
     expanded && row.fetchesDetail && !streamsOutput
       ? { environmentId: props.environmentId, row: row.projectedItem }
@@ -1178,15 +1191,17 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
   const failed = row.status === "failure";
   const toolIcon = row.workEntry.toolIcon ?? row.workEntry.toolSource?.icon;
   const icon = reasoning ? "ellipsis" : (toolPresentation?.icon ?? workRowSymbolName(row.icon));
+  const streamedText = streamsOutput ? (streamedCommandOutput.data?.output.text ?? "") : null;
   const copyableText = () => {
     const detailed = formatItemFullDetail(row.projectedItem, shownItem);
-    const fetchedOutput = turnItemOutputText(shownItem);
+    const fetchedOutput = streamsOutput ? streamedText : turnItemOutputText(shownItem);
     const parts = [detailed, fetchedOutput].filter(
       (part): part is string => typeof part === "string" && part.trim().length > 0,
     );
     if (parts.length > 0) return parts.join("\n\n");
     return row.getCopyText();
   };
+  const copyDisabled = streamsOutput && (streamedText?.trim().length ?? 0) === 0;
 
   return (
     <Animated.View
@@ -1492,9 +1507,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
           {streamsOutput ? (
             <>
               <ThreadCommandOutput
-                environmentId={props.environmentId}
-                threadId={row.projectedItem.sourceThreadId}
-                itemId={row.projectedItem.sourceItemId}
+                output={streamedCommandOutput}
                 themeAppearance={props.themeAppearance}
               />
               {exitLine}
@@ -1504,9 +1517,14 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
             <Pressable
               accessibilityRole="button"
               accessibilityLabel={props.copied ? gt`Copied` : gt`Copy output`}
+              accessibilityState={{ disabled: copyDisabled }}
+              disabled={copyDisabled}
               hitSlop={8}
               onPress={() => props.onCopyRow(row.id, copyableText())}
-              className="flex-row items-center gap-1 rounded-md px-2 py-1 active:bg-subtle"
+              className={cn(
+                "flex-row items-center gap-1 rounded-md px-2 py-1 active:bg-subtle",
+                copyDisabled && "opacity-40",
+              )}
             >
               <SymbolView
                 name={props.copied ? "checkmark" : "doc.on.doc"}

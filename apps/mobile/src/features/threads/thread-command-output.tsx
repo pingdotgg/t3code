@@ -18,20 +18,30 @@ export function useCommandOutputStreaming(environmentId: EnvironmentId): boolean
   );
 }
 
-/** Mount only while useCommandOutputStreaming holds; unmount to stop subscriptions for collapsed rows or other threads. */
+export function useStreamedCommandOutput(
+  target: {
+    readonly environmentId: EnvironmentId;
+    readonly threadId: ThreadId;
+    readonly itemId: TurnItemId;
+  } | null,
+) {
+  return useEnvironmentQuery(
+    target
+      ? orchestrationEnvironment.v2.commandOutput({
+          environmentId: target.environmentId,
+          input: { threadId: target.threadId, itemId: target.itemId },
+        })
+      : null,
+  );
+}
+
+/** Renders already-subscribed command output so the parent row can share the streamed text. */
 export function ThreadCommandOutput(props: {
-  readonly environmentId: EnvironmentId;
-  readonly threadId: ThreadId;
-  readonly itemId: TurnItemId;
+  readonly output: ReturnType<typeof useStreamedCommandOutput>;
   readonly themeAppearance: "light" | "dark";
 }) {
   const gt = useGT();
-  const { data, error } = useEnvironmentQuery(
-    orchestrationEnvironment.v2.commandOutput({
-      environmentId: props.environmentId,
-      input: { threadId: props.threadId, itemId: props.itemId },
-    }),
-  );
+  const { data, error } = props.output;
   const scrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
   const followRef = useRef(true);
   const text = data?.output.text ?? "";
