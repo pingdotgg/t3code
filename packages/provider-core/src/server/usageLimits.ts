@@ -30,8 +30,13 @@ function sortWindows(
 export function makeUsageLimits(input: {
   readonly checkedAt: string;
   readonly windows: Iterable<ServerProviderUsageWindow>;
+  readonly credentialFingerprint?: string;
 }): ServerProviderUsageLimits {
-  return { checkedAt: input.checkedAt, windows: sortWindows(input.windows) };
+  return {
+    checkedAt: input.checkedAt,
+    windows: sortWindows(input.windows),
+    ...(input.credentialFingerprint ? { credentialFingerprint: input.credentialFingerprint } : {}),
+  };
 }
 
 export function makeUnavailableUsageLimits(input: {
@@ -87,6 +92,9 @@ export function applyUsageLimitsUpdate(input: {
     ...makeUsageLimits({ checkedAt: input.checkedAt, windows: merged.values() }),
     ...(previous?.resetCredits !== undefined ? { resetCredits: previous.resetCredits } : {}),
     ...(previous?.zeroSpendCap ? { zeroSpendCap: true } : {}),
+    ...(previous?.credentialFingerprint
+      ? { credentialFingerprint: previous.credentialFingerprint }
+      : {}),
     ...(unavailable !== undefined ? { unavailable } : {}),
   };
 }

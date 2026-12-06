@@ -12,11 +12,17 @@ import { COMPACT_SLASH_COMMAND } from "@t3tools/provider-core/server/snapshotPro
 import { checkMuseProviderStatus } from "./status.ts";
 
 const settings = Schema.decodeSync(MuseSettings);
-const makeHost = (catalog: Record<string, unknown>) => {
+const olderHostAccount = () => Promise.reject(new Error("Method not found: account/read"));
+const makeHost = (
+  catalog: Record<string, unknown>,
+  readAccount: () => Promise<Record<string, unknown>> = olderHostAccount,
+) => {
   const host: MuseSdkHost = {
     initializeResult: { grantedCapabilities: [] },
     connection: {
-      request: vi.fn(async () => catalog),
+      request: vi.fn(async (method: string) =>
+        method === "account/read" ? readAccount() : catalog,
+      ),
       command: vi.fn(async () => ({})),
       mintCommandId: () => "test-command",
       onNotification: () => {},
@@ -61,7 +67,7 @@ it.layer(NodeServices.layer)("Muse status", (it) => {
         'process.stderr.write("secret-test-value");process.exit(2);',
       );
       const createHost = vi.fn(async () => makeHost(metaCatalog));
-      const snapshot = yield* checkMuseProviderStatus(
+      const { provider: snapshot } = yield* checkMuseProviderStatus(
         settings({ enabled: true, binaryPath }),
         undefined,
         undefined,
@@ -78,7 +84,7 @@ it.layer(NodeServices.layer)("Muse status", (it) => {
     Effect.gen(function* () {
       const binaryPath = yield* fakeCli();
       const host = makeHost(metaCatalog);
-      const snapshot = yield* checkMuseProviderStatus(
+      const { provider: snapshot } = yield* checkMuseProviderStatus(
         settings({ enabled: true, binaryPath, customModels: ["muse-custom"] }),
         undefined,
         undefined,
@@ -105,5 +111,91 @@ it.layer(NodeServices.layer)("Muse status", (it) => {
       expect(host.connection.command).not.toHaveBeenCalled();
       expect(host.close).toHaveBeenCalledOnce();
     }),
+  );
+
+  it.effect.each([
+    {
+      name: "an email login",
+      account: { state: "accountLogin", label: " Alice@Meta.com " },
+      auth: { status: "authenticated", type: "accountLogin", email: "Alice@Meta.com" },
+    },
+    {
+      name: "a login labelled without an email",
+      account: { state: "accountLogin", label: "Team @ Meta" },
+      auth: { status: "authenticated", type: "accountLogin", label: "Team @ Meta" },
+    },
+    {
+      name: "a saved API key",
+      account: { state: "apiKey" },
+      auth: { status: "authenticated", type: "apiKey", label: "API key" },
+    },
+    {
+      name: "a host that needs no credential",
+      account: { state: "loggedOut", credentialRequired: false },
+      auth: { status: "unknown" },
+    },
+  ])("reports $name as ready with its account", ({ account, auth }) =>
+    Effect.gen(function* () {
+      const binaryPath = yield* fakeCli();
+      const host = makeHost(metaCatalog, async () => account);
+      const createHost = vi.fn(async () => host);
+
+      const { provider: snapshot } = yield* checkMuseProviderStatus(
+        settings({ enabled: true, binaryPath }),
+        undefined,
+        undefined,
+        createHost,
+      );
+
+      expect(createHost).toHaveBeenCalledWith(
+        expect.objectContaining({ readOnly: true, experimentalApi: true }),
+      );
+      expect(host.connection.request).toHaveBeenCalledWith("account/read", {});
+      expect(snapshot.status).toBe("ready");
+      expect(snapshot.auth).toEqual(auth);
+    }),
+  );
+
+  it.effect.each([
+    { name: "a credential is required", account: { state: "loggedOut", credentialRequired: true } },
+  ])("asks the user to sign in when logged out and $name", ({ account }) =>
+    Effect.gen(function* () {
+      const binaryPath = yield* fakeCli();
+      const host = makeHost(metaCatalog, async () => account);
+
+      const { provider: snapshot } = yield* checkMuseProviderStatus(
+        settings({ enabled: true, binaryPath }),
+        undefined,
+        undefined,
+        async () => host,
+      );
+
+      expect(snapshot.status).toBe("error");
+      expect(snapshot.auth).toEqual({ status: "unauthenticated" });
+      expect(snapshot.message).toBe(
+        "Muse Code is not signed in. Run `muse login` on this T3 server host.",
+      );
+      expect(snapshot.models.map((model) => model.slug)).toEqual(["muse-wonder-1.0"]);
+    }),
+  );
+
+  it.effect.each([{ name: "rejects the request", readAccount: olderHostAccount }])(
+    "keeps the account unknown and the models when account/read $name",
+    ({ readAccount }) =>
+      Effect.gen(function* () {
+        const binaryPath = yield* fakeCli();
+        const host = makeHost(metaCatalog, readAccount);
+
+        const { provider: snapshot } = yield* checkMuseProviderStatus(
+          settings({ enabled: true, binaryPath }),
+          undefined,
+          undefined,
+          async () => host,
+        );
+
+        expect(snapshot.status).toBe("ready");
+        expect(snapshot.auth).toEqual({ status: "unknown" });
+        expect(snapshot.models.map((model) => model.slug)).toEqual(["muse-wonder-1.0"]);
+      }),
   );
 });
