@@ -148,6 +148,24 @@ function parsePasted(text: string): URL | undefined {
 const sameIdentifier = (left: string, right: string) =>
   left.replace(/\/$/, "") === right.replace(/\/$/, "");
 
+/**
+ * A resource identifier covers the endpoint when it names it or a path above it on the same
+ * origin: servers such as Slack name their origin from the root metadata document.
+ */
+const resourceCovers = (named: string, url: string) => {
+  if (sameIdentifier(named, url)) return true;
+  if (!URL.canParse(named)) return false;
+  const resource = new URL(named);
+  const endpoint = new URL(url);
+  const base = resource.pathname.replace(/\/$/, "");
+  return (
+    resource.origin === endpoint.origin &&
+    resource.search === "" &&
+    resource.hash === "" &&
+    (endpoint.pathname === base || endpoint.pathname.startsWith(`${base}/`))
+  );
+};
+
 const configuredOAuth = (server: ResolvedMcpServer) =>
   server.transport.type === "http" ? server.transport.oauth : undefined;
 const configuredSecret = (server: ResolvedMcpServer) =>
@@ -358,7 +376,7 @@ const make = Effect.gen(function* () {
       (yield* challengedMetadata(resource));
     // A resource document naming another resource describes some other server (RFC 9728 §3.3).
     const named = stringOf(protectedResource?.resource);
-    if (named !== undefined && !sameIdentifier(named, url)) {
+    if (named !== undefined && !resourceCovers(named, url)) {
       discovered.set(url, { at: now, value: null });
       return null;
     }
