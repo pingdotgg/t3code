@@ -51,6 +51,8 @@ const LIVE_LINES = 64;
 
 const MAX_PENDING_ESCAPE = 64;
 
+const TAB_WIDTH = 8;
+
 const ESC = "\u001b";
 
 function sgr(pen: string): string {
@@ -536,8 +538,17 @@ class Terminal {
 
   write(text: string): void {
     let line = this.lines[this.row]!;
-    const length = lineWidth(line);
+    let length = lineWidth(line);
     const width = textWidth(text);
+    if (this.col > length && this.owned.has(line)) {
+      // Pad in place so text after a tab stays on the append path instead of rebuilding the line.
+      const units = lineLength(line);
+      const padding = this.col - length;
+      pushRun(line as Array<Run>, { pen: "", text: " ".repeat(padding) });
+      lineWidths.set(line, this.col);
+      lineLengths.set(line, units + padding);
+      length = this.col;
+    }
     if (this.col === length && this.owned.has(line)) {
       const units = lineLength(line);
       pushRun(line as Array<Run>, { pen: this.pen, text });
@@ -694,6 +705,8 @@ class Terminal {
     if (code === 0x0a) this.newline();
     else if (code === 0x0d) this.col = 0;
     else if (code === 0x08) this.col = Math.max(0, this.col - 1);
+    // Like xterm, a tab moves to the next stop; later writes pad the skipped cells.
+    else if (code === 0x09) this.moveTo(this.row, this.col + TAB_WIDTH - (this.col % TAB_WIDTH));
     else return code === 0x07 || code === 0x00; // BEL and NUL padding have no screen effect.
     return true;
   }
@@ -706,7 +719,7 @@ class Terminal {
     };
     for (let index = 0; index < input.length; index += 1) {
       const code = input.charCodeAt(index);
-      if (code === 0x09 || (code >= 0x20 && code !== 0x7f && (code < 0x80 || code > 0x9f))) {
+      if (code >= 0x20 && code !== 0x7f && (code < 0x80 || code > 0x9f)) {
         continue;
       }
       flush(index);
@@ -1211,7 +1224,6 @@ export function terminalOutputCollapseRedraws(text: string): string {
 const SAVED_CSI = /(?:\u001b\0*\[|\u009b)([0-?\0]*)([ -/][ -/\0]*)?([@-~])/uy;
 const SAVED_STRING_END = /\u001b(?:\0*\\)?|\u009c|[\u0018\u001a]/gu;
 const SAVED_OSC_END = /\u001b(?:\0*\\)?|\u009c|[\u0007\u0018\u001a]/gu;
-const SAVED_TAB_WIDTH = 8;
 
 /** Replays saved horizontal edits in original columns, without a terminal scrollback limit.
  * Undefined when erases would revisit too many columns, so hostile input stays linear. */
@@ -1221,7 +1233,7 @@ export function terminalOutputReplayLineEdits(line: string): string | undefined 
 
 function replaySavedLine(line: string, mode: "edits" | "redraw"): string | undefined {
   const replayEdits = mode === "edits";
-  const columnLimit = line.length + (line.split("\t").length - 1) * (SAVED_TAB_WIDTH - 1);
+  const columnLimit = line.length + (line.split("\t").length - 1) * (TAB_WIDTH - 1);
   // Zero is blank, one continues a wide glyph, and other values encode code points.
   let columns = new Uint32Array(0);
   const prefixes = new Map<number, string>();
@@ -1374,7 +1386,7 @@ function replaySavedLine(line: string, mode: "edits" | "redraw"): string | undef
     }
     index += point > 0xffff ? 2 : 1;
     if (point === 0x09) {
-      moveTo(col + SAVED_TAB_WIDTH - (col % SAVED_TAB_WIDTH));
+      moveTo(col + TAB_WIDTH - (col % TAB_WIDTH));
       continue;
     }
     if (point < 0x20) {
