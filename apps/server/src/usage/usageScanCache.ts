@@ -224,33 +224,34 @@ export function decodeScanCache(
     provider: UsageProviderKind,
   ): UsageRecord[] | null => {
     const records: UsageRecord[] = [];
-    for (const row of rows) {
-      if (!isRecordArray(row) || row.length < 11) return null;
-      const [
-        timestampMs,
-        modelIndex,
-        sessionIndex,
-        uncached,
-        cached,
-        cacheCreation,
-        output,
-        reasoning,
-        dedupeKey,
-        reportedCostUsd,
-        speedIndex,
-        rateModelIndex,
-        unresolvedServiceTierTurnId,
-        cacheCreation1h = 0,
-        savedModelCalls = 1,
-        savedSupersedesDedupeKey,
-      ] = row as SerializedRecord;
+    const isClaude = provider === "claude";
+    const isLegacyGrok = provider === "grok" && version < 17;
+    const supportsUnresolvedTier = version >= 7;
+    for (let i = 0; i < rows.length; i++) {
+      const row = rows[i];
+      if (!Array.isArray(row) || row.length < 11) return null;
+      const timestampMs = row[0];
+      const modelIndex = row[1];
+      const sessionIndex = row[2];
+      const uncached = row[3];
+      const cached = row[4];
+      const cacheCreation = row[5];
+      const output = row[6];
+      const reasoning = row[7];
+      const dedupeKey = row[8];
+      const reportedCostUsd = row[9];
+      const speedIndex = row[10];
+      const rateModelIndex = row[11];
+      const unresolvedServiceTierTurnId = row[12];
+      const cacheCreation1h = row.length > 13 && row[13] !== undefined ? row[13] : 0;
+      const savedModelCalls = row.length > 14 && row[14] !== undefined ? row[14] : 1;
+      const savedSupersedesDedupeKey = row.length > 15 ? row[15] : undefined;
       // Earlier fallback builds wrote v18 Claude replacement keys in the modelCalls slot.
-      const legacyReplacement =
-        version === 18 && provider === "claude" && typeof savedModelCalls === "string";
+      const legacyReplacement = version === 18 && isClaude && typeof savedModelCalls === "string";
       const modelCalls = legacyReplacement ? 1 : savedModelCalls;
       const supersedesDedupeKey = legacyReplacement ? savedModelCalls : savedSupersedesDedupeKey;
-      const speed = typeof speedIndex === "number" ? SPEEDS[speedIndex] : undefined;
 
+      const speed = typeof speedIndex === "number" ? SPEEDS[speedIndex] : undefined;
       const model = typeof modelIndex === "number" ? models[modelIndex] : undefined;
       const rateModel = typeof rateModelIndex === "number" ? models[rateModelIndex] : undefined;
       if (
@@ -258,16 +259,22 @@ export function decodeScanCache(
         !Number.isFinite(timestampMs) ||
         model === undefined ||
         (unresolvedServiceTierTurnId != null && typeof unresolvedServiceTierTurnId !== "string") ||
+        typeof cacheCreation1h !== "number" ||
         !Number.isFinite(cacheCreation1h) ||
         (supersedesDedupeKey !== undefined && typeof supersedesDedupeKey !== "string") ||
         typeof modelCalls !== "number" ||
         !Number.isFinite(modelCalls) ||
         modelCalls < 0 ||
         (rateModelIndex != null && rateModel === undefined) ||
+        typeof uncached !== "number" ||
         !Number.isFinite(uncached) ||
+        typeof cached !== "number" ||
         !Number.isFinite(cached) ||
+        typeof cacheCreation !== "number" ||
         !Number.isFinite(cacheCreation) ||
+        typeof output !== "number" ||
         !Number.isFinite(output) ||
+        typeof reasoning !== "number" ||
         !Number.isFinite(reasoning) ||
         speed === undefined
       ) {
@@ -276,14 +283,33 @@ export function decodeScanCache(
 
       // Unchanged and deleted transcripts may only exist in the cache, so the
       // parser cannot remove their previously saved local placeholders.
-      if (provider === "claude" && model === CLAUDE_SYNTHETIC_MODEL) continue;
+      if (isClaude && model === CLAUDE_SYNTHETIC_MODEL) continue;
 
       const calls = Math.trunc(modelCalls);
-      records.push({
+      const record: {
+        provider: UsageProviderKind;
+        timestampMs: number;
+        model: string;
+        rateModel?: string;
+        sessionId: string;
+        totals: {
+          uncachedInputTokens: number;
+          cachedInputTokens: number;
+          cacheCreationTokens: number;
+          outputTokens: number;
+          reasoningTokens: number;
+        };
+        cacheCreation1hTokens?: number;
+        reportedCostUsd: number | null;
+        speed: UsageSpeed;
+        modelCalls?: number;
+        unresolvedServiceTierTurnId?: string;
+        supersedesDedupeKey?: string;
+        dedupeKey: string | null;
+      } = {
         provider,
         timestampMs,
         model,
-        ...(rateModel === undefined ? {} : { rateModel }),
         sessionId: (typeof sessionIndex === "number" ? sessions[sessionIndex] : undefined) ?? "",
         totals: {
           uncachedInputTokens: uncached,
@@ -292,25 +318,26 @@ export function decodeScanCache(
           outputTokens: output,
           reasoningTokens: reasoning,
         },
-        ...(cacheCreation1h > 0 ? { cacheCreation1hTokens: cacheCreation1h } : {}),
         reportedCostUsd: typeof reportedCostUsd === "number" ? reportedCostUsd : null,
         speed,
-        ...(calls > 1 ? { modelCalls: calls } : {}),
-        ...(version >= 7 && unresolvedServiceTierTurnId != null
-          ? { unresolvedServiceTierTurnId }
-          : {}),
-        ...(supersedesDedupeKey === undefined ? {} : { supersedesDedupeKey }),
         dedupeKey:
           typeof dedupeKey !== "string"
             ? null
             : // Saved copies of moved transcripts must still match the re-parsed v17 key.
-              provider === "grok" &&
-                version < 17 &&
+              isLegacyGrok &&
                 dedupeKey.endsWith(`:${model}`) &&
                 !dedupeKey.endsWith(`:${timestampMs}:${model}`)
               ? `${dedupeKey.slice(0, -model.length)}${timestampMs}:${model}`
               : dedupeKey,
-      });
+      };
+      if (rateModel !== undefined) record.rateModel = rateModel;
+      if (cacheCreation1h > 0) record.cacheCreation1hTokens = cacheCreation1h;
+      if (calls > 1) record.modelCalls = calls;
+      if (supportsUnresolvedTier && unresolvedServiceTierTurnId != null) {
+        record.unresolvedServiceTierTurnId = unresolvedServiceTierTurnId;
+      }
+      if (supersedesDedupeKey !== undefined) record.supersedesDedupeKey = supersedesDedupeKey;
+      records.push(record);
     }
     return records;
   };
@@ -409,17 +436,6 @@ function makeStateValidators(
       ] as const;
     }),
   );
-}
-
-export function pruneScanCache(cache: ScanCache, retentionCutoffMs: number): number {
-  let removed = 0;
-  for (const [path, entry] of cache) {
-    if (entry.mtimeMs < retentionCutoffMs) {
-      cache.delete(path);
-      removed += 1;
-    }
-  }
-  return removed;
 }
 
 /** Pass only newline-terminated records: an unterminated tail can still change, so the aggregator merges it per scan. */
