@@ -607,3 +607,30 @@ it("/side sends the draft's attachments and context, and keeps them when it does
     ]),
   );
 });
+
+it("leaves a deleted thread's link when the environment has no other threads", async () => {
+  const deleted = { ...threadWithHistory("thread-deleted", 1), deleted: true as const };
+  using _environment = installFakeEnvironment([deleted]);
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  await page.viewport(1400, 900);
+  const deletedPath = `/${ENVIRONMENT_ID}/${deleted.id}`;
+  const router = getRouter(createMemoryHistory({ initialEntries: [deletedPath] }));
+  await router.load();
+  const leftDeletedThread = new Promise<string>((resolve) => {
+    const unsubscribe = router.history.subscribe(() => {
+      if (router.history.location.pathname === deletedPath) return;
+      unsubscribe();
+      resolve(router.history.location.pathname);
+    });
+  });
+  await using _app = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+
+  // On main nothing navigates, so this never settles and the test times out on the blank page.
+  expect(await leftDeletedThread).toBe("/");
+});
