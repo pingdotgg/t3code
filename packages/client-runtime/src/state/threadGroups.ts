@@ -46,6 +46,7 @@ type InboxMember = Grouped &
     | "interactionMode"
     | "latestRun"
     | "pendingSubagentRequest"
+    | "runtime"
   > & {
     readonly pendingGuestMessageCount?: number | undefined;
     readonly lastVisitedAt?: string | null | undefined;
@@ -58,6 +59,9 @@ function needsAttention(thread: InboxMember) {
     thread.pendingSubagentRequest != null ||
     (thread.pendingGuestMessageCount ?? 0) > 0 ||
     hasUnseenRunFailure(thread) ||
+    // A usage limit, or a failure with no failed run to date it, stays until the user acts.
+    (thread.runtime?.status === "failed" &&
+      (thread.runtime.lastErrorClass === "usage_limit" || thread.latestRun?.status !== "failed")) ||
     (thread.interactionMode === "plan" && thread.hasActionableProposedPlan)
   );
 }
