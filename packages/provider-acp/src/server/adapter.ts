@@ -512,6 +512,14 @@ const preferUsableOutcomeCheck = (
 
 // Keeps the first usable turn-start watcher (replacing an unavailable initial one) while
 // preserving any historical wake floor so later steers still exclude prior-turn evidence.
+const sameOutcomeCheckIdentity = (
+  left: AcpPromptOutcomeCheck | undefined,
+  right: AcpPromptOutcomeCheck | undefined,
+): boolean =>
+  left !== undefined &&
+  right !== undefined &&
+  (left === right || (left.baseCheck ?? left) === (right.baseCheck ?? right));
+
 const turnStartOutcomeCheck = (
   current: AcpPromptOutcomeCheck | undefined,
   candidate: AcpPromptOutcomeCheck | undefined,
@@ -2434,10 +2442,18 @@ interface ActiveAcpTurn {
   lateWakeErrorBoundary: number | undefined;
   /** Highest SQLite step index of any pre-attach wake step observed after baseline capture. */
   lateWakeTurnEvidenceBoundary: number | undefined;
+  /** Ambiguous root notifications held until SQLite USER_INPUT or turn settlement decides ownership. */
+  readonly pendingAmbiguousPreAttachWake: Array<EffectAcpSchema.SessionNotification>;
+  ambiguousPreAttachWakeRecheckFiber: Fiber.Fiber<void, never> | undefined;
   /** True on a continuation turn until buffered wake output + inferred closure finish replaying. */
   awaitingWakeReplay: boolean;
-  /** Live root notifications queued while a continuation turn finishes replaying buffered wakes. */
-  readonly queuedContinuationNotifications: Array<EffectAcpSchema.SessionNotification>;
+  /** Resolved once continuation replay completes (or immediately on non-continuation / finalized turns). */
+  readonly wakeReplayCompleted: Deferred.Deferred<void, never>;
+  /** Live root notifications and resumed-request markers queued while continuation replay runs. */
+  readonly queuedContinuationEvents: Array<
+    | { readonly _tag: "notification"; readonly notification: EffectAcpSchema.SessionNotification }
+    | { readonly _tag: "requestResumed" }
+  >;
 }
 
 const PROMPT_OUTCOME_CHECK_TIMEOUT = Duration.seconds(5);
@@ -8087,6 +8103,12 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 }
                 const current = yield* Ref.get(activeTurn);
                 if (current !== null && !current.finalized) {
+                  if (current.awaitingWakeReplay) {
+                    return {
+                      _tag: "awaitWakeReplay" as const,
+                      completed: current.wakeReplayCompleted,
+                    };
+                  }
                   return { _tag: "ready" as const };
                 }
                 if (current !== null) {
@@ -8100,6 +8122,10 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             if (Option.isNone(waiting)) return yield* Effect.never;
             if (waiting.value._tag === "cancel") return false;
             if (waiting.value._tag === "ready") return true;
+            if (waiting.value._tag === "awaitWakeReplay") {
+              yield* Deferred.await(waiting.value.completed);
+              continue;
+            }
             if (waiting.value._tag === "awaitFinalize") {
               yield* Deferred.await(waiting.value.completed);
               continue;
@@ -8133,10 +8159,15 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                           const context = yield* Ref.get(activeTurn);
                           if (context !== null) yield* settleIdleWork(context);
                           if (context !== null && flavor.wakeOnDetachedRequest) {
-                            // The agent goes on with its reply once the request is answered.
-                            if (flavor.replyEndsWithUsageUpdate === true) context.replyOpen = true;
-                            context.steerBoundary?.onReplyResumed?.();
-                            yield* rearmDeferredFinalize(context);
+                            if (context.awaitingWakeReplay) {
+                              context.queuedContinuationEvents.push({ _tag: "requestResumed" });
+                            } else {
+                              // The agent goes on with its reply once the request is answered.
+                              if (flavor.replyEndsWithUsageUpdate === true)
+                                context.replyOpen = true;
+                              context.steerBoundary?.onReplyResumed?.();
+                              yield* rearmDeferredFinalize(context);
+                            }
                           }
                         }),
                       ).pipe(Effect.asVoid),
@@ -8271,7 +8302,10 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               return runRuntimeCallbackAtGeneration(
                 checkGeneration,
                 Effect.gen(function* () {
-                  if (context.finalized || context.latestOutcomeCheck !== checkOutcome) {
+                  if (
+                    context.finalized ||
+                    !sameOutcomeCheckIdentity(context.latestOutcomeCheck, checkOutcome)
+                  ) {
                     return;
                   }
                   if (outcome !== "completed") {
@@ -8699,15 +8733,145 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           notification.sessionId === liveContext.nativeThreadId &&
           !notificationTargetsCarriedOverSubagent(liveContext, notification);
 
-        const handleSessionUpdate = Effect.fnUntraced(function* (
+        const acpNotificationCanClosePreAttachWake = (
+          notification: EffectAcpSchema.SessionNotification,
+        ): boolean => {
+          const update = notification.update;
+          if (update.sessionUpdate === "user_message") {
+            return true;
+          }
+          if (update.sessionUpdate === "user_message_chunk") {
+            const text = acpContentBlockDisplayText(update.content);
+            if (text === undefined || acpIsMonitorChatter(text)) return false;
+            if (
+              update.content.type === "text" &&
+              ((flavor.extractBackgroundToolMutation?.(text)?.length ?? 0) > 0 ||
+                flavor.extractSubagentEndNotice?.(text) !== undefined)
+            ) {
+              return false;
+            }
+            return true;
+          }
+          return acpRootSessionUpdateIngestsOutput(notification);
+        };
+
+        const checkPreAttachWakeUserInput = Effect.fnUntraced(function* (
+          context: ActiveAcpTurn,
+          timeout: Duration.Input = Duration.millis(250),
+        ) {
+          const hasUserInput = context.turnOutcomeCheck?.hasUserInputSinceBaseline;
+          if (hasUserInput === undefined) return false;
+          return yield* Effect.interruptible(hasUserInput().pipe(Effect.timeout(timeout))).pipe(
+            Effect.catchCause(() => Effect.succeed(false)),
+          );
+        });
+
+        let handleSessionUpdate: (
           notification: EffectAcpSchema.SessionNotification,
           updateOptions?: {
             readonly arrivedBeforeActiveTurn?: boolean;
             readonly replayingBufferedWake?: boolean;
+            readonly resolvingAmbiguousWake?: "wake" | "turn";
+          },
+        ) => Effect.Effect<void, IdAllocator.IdAllocatorV2AllocationError> = () => Effect.void;
+
+        const flushPendingAmbiguousPreAttachWake = Effect.fnUntraced(function* (
+          context: ActiveAcpTurn,
+          resolution: "wake" | "turn",
+        ) {
+          const pending = context.pendingAmbiguousPreAttachWake.splice(0);
+          if (pending.length === 0) return;
+          for (const queued of pending) {
+            yield* handleSessionUpdate(queued, { resolvingAmbiguousWake: resolution }).pipe(
+              Effect.catchCause((cause) =>
+                Effect.logError("failed to replay ambiguous ACP session update", {
+                  driver,
+                  cause,
+                }),
+              ),
+            );
+          }
+        });
+
+        const resolvePendingAmbiguousPreAttachWake = Effect.fnUntraced(function* (
+          context: ActiveAcpTurn,
+          timeout: Duration.Input = Duration.millis(250),
+        ) {
+          if (context.pendingAmbiguousPreAttachWake.length === 0) return;
+          const userInputStarted = yield* checkPreAttachWakeUserInput(context, timeout);
+          if (context.pendingAmbiguousPreAttachWake.length === 0) return;
+          if (context.finalized) {
+            if (!userInputStarted) {
+              yield* flushPendingAmbiguousPreAttachWake(context, "wake");
+            } else {
+              context.pendingAmbiguousPreAttachWake.length = 0;
+            }
+            return;
+          }
+          yield* flushPendingAmbiguousPreAttachWake(context, userInputStarted ? "turn" : "wake");
+        });
+
+        const scheduleAmbiguousPreAttachWakeRecheck = Effect.fnUntraced(function* (
+          context: ActiveAcpTurn,
+          generation: number,
+        ) {
+          if (context.ambiguousPreAttachWakeRecheckFiber !== undefined) return;
+          let recheckFiber: Fiber.Fiber<void, never> | undefined = undefined;
+          recheckFiber = yield* Effect.gen(function* () {
+            for (const delay of ["50 millis", "100 millis", "200 millis"] as const) {
+              yield* Effect.sleep(delay);
+              const done = yield* runRuntimeCallbackAtGeneration(
+                generation,
+                Effect.gen(function* () {
+                  if (
+                    context.finalized ||
+                    (yield* Ref.get(activeTurn)) !== context ||
+                    context.pendingAmbiguousPreAttachWake.length === 0
+                  ) {
+                    return true;
+                  }
+                  const userInputStarted = yield* checkPreAttachWakeUserInput(context);
+                  if (
+                    context.finalized ||
+                    (yield* Ref.get(activeTurn)) !== context ||
+                    context.pendingAmbiguousPreAttachWake.length === 0
+                  ) {
+                    return true;
+                  }
+                  if (!userInputStarted) return false;
+                  yield* flushPendingAmbiguousPreAttachWake(context, "turn");
+                  return true;
+                }),
+              );
+              if (Option.isNone(done) || done.value) return;
+            }
+          }).pipe(
+            Effect.ensuring(
+              Effect.sync(() => {
+                if (
+                  recheckFiber !== undefined &&
+                  context.ambiguousPreAttachWakeRecheckFiber === recheckFiber
+                ) {
+                  context.ambiguousPreAttachWakeRecheckFiber = undefined;
+                }
+              }),
+            ),
+            Effect.forkIn(sessionScope),
+          );
+          context.ambiguousPreAttachWakeRecheckFiber = recheckFiber;
+        });
+
+        handleSessionUpdate = Effect.fnUntraced(function* (
+          notification: EffectAcpSchema.SessionNotification,
+          updateOptions?: {
+            readonly arrivedBeforeActiveTurn?: boolean;
+            readonly replayingBufferedWake?: boolean;
+            readonly resolvingAmbiguousWake?: "wake" | "turn";
           },
         ) {
           const liveContext = yield* Ref.get(activeTurn);
           const update = notification.update;
+          const resolvingAmbiguousWake = updateOptions?.resolvingAmbiguousWake;
           if (
             followsAgentWorkState &&
             flavor.extractSubagentSessionEvent !== undefined &&
@@ -8720,41 +8884,116 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             notification,
             updateOptions,
           );
-          if (updateOptions?.replayingBufferedWake !== true && !queueForContinuationReplay) {
+          if (
+            updateOptions?.replayingBufferedWake !== true &&
+            resolvingAmbiguousWake === undefined &&
+            !queueForContinuationReplay
+          ) {
             yield* projectExtractedContextUsage(notification, true);
           }
-          if (yield* projectAgentTerminalUpdate(notification, liveContext)) return;
-          if (yield* projectDetachedBackgroundCommand(notification, liveContext)) return;
-          if (
-            liveContext !== null &&
-            (yield* projectDetachedUnawaitedTool(notification, liveContext))
-          ) {
-            // Mid-finalize, bufferPostSettleWake cannot see this completion; offer its wake here.
+          if (resolvingAmbiguousWake === undefined) {
+            if (yield* projectAgentTerminalUpdate(notification, liveContext)) return;
+            if (yield* projectDetachedBackgroundCommand(notification, liveContext)) return;
             if (
-              liveContext.finalized &&
-              liveContext.finalizedStatus === "completed" &&
-              postSettleContinuationEnabled &&
-              (yield* Ref.get(runningBackgroundTaskIds)).size === 0 &&
-              acpPostSettleContinuationOfferEvidence(notification, flavor)
+              liveContext !== null &&
+              (yield* projectDetachedUnawaitedTool(notification, liveContext))
             ) {
-              yield* offerContinuationRun(notification.sessionId);
+              // Mid-finalize, bufferPostSettleWake cannot see this completion; offer its wake here.
+              if (
+                liveContext.finalized &&
+                liveContext.finalizedStatus === "completed" &&
+                postSettleContinuationEnabled &&
+                (yield* Ref.get(runningBackgroundTaskIds)).size === 0 &&
+                acpPostSettleContinuationOfferEvidence(notification, flavor)
+              ) {
+                yield* offerContinuationRun(notification.sessionId);
+              }
+              return;
             }
-            return;
           }
           if (queueForContinuationReplay && liveContext !== null) {
-            liveContext.queuedContinuationNotifications.push(notification);
+            liveContext.queuedContinuationEvents.push({ _tag: "notification", notification });
             return;
+          }
+          const canClosePreAttachWake = acpNotificationCanClosePreAttachWake(notification);
+          if (
+            resolvingAmbiguousWake === undefined &&
+            liveContext !== null &&
+            !liveContext.finalized &&
+            !liveContext.isContinuationTurn &&
+            liveContext.pendingAmbiguousPreAttachWake.length > 0 &&
+            notification.sessionId === liveContext.nativeThreadId &&
+            !notificationTargetsCarriedOverSubagent(liveContext, notification)
+          ) {
+            if (!canClosePreAttachWake && update.sessionUpdate !== "usage_update") {
+              // Session metadata/config updates do not resolve ambiguous pre-attach wake chunks.
+            } else if (
+              updateOptions?.arrivedBeforeActiveTurn === true ||
+              flavor.isProviderWakeNotification?.(notification) === true ||
+              matchesKnownPreAttachWakeMessageId(liveContext, notification)
+            ) {
+              const userInputStarted = yield* checkPreAttachWakeUserInput(liveContext);
+              if (!userInputStarted && !liveContext.finalized) {
+                yield* flushPendingAmbiguousPreAttachWake(liveContext, "wake");
+              }
+            } else if (update.sessionUpdate === "usage_update") {
+              const userInputStarted = yield* checkPreAttachWakeUserInput(liveContext);
+              if (liveContext.finalized) {
+                if (!userInputStarted) {
+                  yield* flushPendingAmbiguousPreAttachWake(liveContext, "wake");
+                }
+              } else {
+                yield* flushPendingAmbiguousPreAttachWake(
+                  liveContext,
+                  userInputStarted ? "turn" : "wake",
+                );
+              }
+            } else if (isPreAttachWakeBoundary(liveContext, notification)) {
+              const isUserEcho =
+                update.sessionUpdate === "user_message" ||
+                update.sessionUpdate === "user_message_chunk";
+              const userInputStarted = isUserEcho
+                ? false
+                : yield* checkPreAttachWakeUserInput(liveContext);
+              if (!liveContext.finalized) {
+                yield* flushPendingAmbiguousPreAttachWake(
+                  liveContext,
+                  userInputStarted ? "turn" : "wake",
+                );
+              } else if (!userInputStarted) {
+                yield* flushPendingAmbiguousPreAttachWake(liveContext, "wake");
+              }
+            } else {
+              const userInputStarted = yield* checkPreAttachWakeUserInput(liveContext);
+              if (liveContext.finalized) {
+                if (!userInputStarted) {
+                  yield* flushPendingAmbiguousPreAttachWake(liveContext, "wake");
+                }
+              } else if (userInputStarted) {
+                yield* flushPendingAmbiguousPreAttachWake(liveContext, "turn");
+              } else {
+                liveContext.pendingAmbiguousPreAttachWake.push(notification);
+                yield* scheduleAmbiguousPreAttachWakeRecheck(
+                  liveContext,
+                  yield* Ref.get(runtimeCallbackGeneration),
+                );
+                return;
+              }
+            }
           }
           // Preserve arrival ownership across turn attach: root wakes queued before a new
           // non-continuation user turn attached stay in wakeBuffer instead of leaking into it,
           // while child-session output and carried-over subagent tool/end notices still route to their owner.
-          let preAttachWake = isPreAttachWakeForActiveUserTurn(
-            liveContext,
-            notification,
-            updateOptions,
-          );
+          let preAttachWake =
+            resolvingAmbiguousWake === "wake"
+              ? true
+              : resolvingAmbiguousWake === "turn"
+                ? false
+                : isPreAttachWakeForActiveUserTurn(liveContext, notification, updateOptions);
           if (
+            resolvingAmbiguousWake === undefined &&
             preAttachWake &&
+            canClosePreAttachWake &&
             liveContext !== null &&
             liveContext.promptAcceptingOutput &&
             liveContext.preAttachWakeReplyOpen &&
@@ -8763,16 +9002,23 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             !matchesKnownPreAttachWakeMessageId(liveContext, notification) &&
             liveContext.turnOutcomeCheck?.hasUserInputSinceBaseline !== undefined
           ) {
-            const userInputStarted = yield* Effect.interruptible(
-              liveContext.turnOutcomeCheck
-                .hasUserInputSinceBaseline()
-                .pipe(Effect.timeout(Duration.millis(250))),
-            ).pipe(Effect.catchCause(() => Effect.succeed(false)));
+            const userInputStarted = yield* checkPreAttachWakeUserInput(liveContext);
             if (userInputStarted) {
               preAttachWake = false;
+            } else if (!liveContext.finalized) {
+              liveContext.pendingAmbiguousPreAttachWake.push(notification);
+              yield* scheduleAmbiguousPreAttachWakeRecheck(
+                liveContext,
+                yield* Ref.get(runtimeCallbackGeneration),
+              );
+              return;
             }
           }
-          if (preAttachWake && liveContext !== null) {
+          if (
+            preAttachWake &&
+            liveContext !== null &&
+            (canClosePreAttachWake || update.sessionUpdate === "usage_update")
+          ) {
             liveContext.hadPreAttachWake = true;
           }
           let inferredPreAttachWakeClosed = false;
@@ -8804,6 +9050,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               }
             } else if (
               liveContext.preAttachWakeReplyOpen &&
+              canClosePreAttachWake &&
               notification.sessionId === liveContext.nativeThreadId &&
               !notificationTargetsCarriedOverSubagent(liveContext, notification)
             ) {
@@ -12065,6 +12312,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           checkOutcome: AcpPromptOutcomeCheck,
           outcome: AcpPromptOutcomeFailure | "completed" | "inconclusive" | undefined,
           checkOptions: {
+            readonly retired?: boolean;
             readonly reportProgress?: boolean;
             readonly result?: EffectAcpSchema.PromptResponse;
           },
@@ -12263,6 +12511,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           context: ActiveAcpTurn,
           checkOutcome: AcpPromptOutcomeCheck,
           checkOptions: {
+            readonly retired?: boolean;
             readonly reportProgress?: boolean;
             readonly result?: EffectAcpSchema.PromptResponse;
             readonly timeout?: Duration.Input;
@@ -12391,7 +12640,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               const threadDisposition = options?.threadDisposition ?? "reusable";
               context.finalizedStatus = settledStatus;
               context.finalized = true;
-              const wakeCountAtFinalizeStart = (yield* Ref.get(wakeBuffer)).length;
+              yield* Deferred.succeed(context.wakeReplayCompleted, undefined);
               if (threadDisposition === "broken") {
                 yield* requireRuntimeRestart;
               }
@@ -12404,6 +12653,14 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               context.outcomeRetryFiber = undefined;
               if (retryFiber !== undefined) {
                 yield* Fiber.interrupt(retryFiber).pipe(Effect.forkDetach, Effect.asVoid);
+              }
+              const ambiguousWakeRecheckFiber = context.ambiguousPreAttachWakeRecheckFiber;
+              context.ambiguousPreAttachWakeRecheckFiber = undefined;
+              if (ambiguousWakeRecheckFiber !== undefined) {
+                yield* Fiber.interrupt(ambiguousWakeRecheckFiber).pipe(
+                  Effect.forkDetach,
+                  Effect.asVoid,
+                );
               }
               const directStopQuarantine = yield* Ref.get(stoppedRunQuarantine);
               const runtimeWillRestartAtStart = yield* Ref.get(runtimeRestartRequired);
@@ -12429,11 +12686,31 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 const remainingMs = finalizeDeadline - (yield* Clock.currentTimeMillis);
                 return remainingMs > 0 ? Duration.millis(remainingMs) : undefined;
               });
+              if (context.pendingAmbiguousPreAttachWake.length > 0) {
+                if (directStopQuarantine || runtimeWillRestartAtStart || sessionClosingAtStart) {
+                  context.pendingAmbiguousPreAttachWake.length = 0;
+                } else {
+                  const budget = yield* remainingSoftInterruptBudget;
+                  const boundedTimeout =
+                    budget === undefined
+                      ? undefined
+                      : Duration.millis(Math.min(250, Duration.toMillis(budget)));
+                  if (boundedTimeout !== undefined) {
+                    yield* resolvePendingAmbiguousPreAttachWake(context, boundedTimeout);
+                  } else {
+                    yield* flushPendingAmbiguousPreAttachWake(context, "wake");
+                  }
+                }
+              }
+              const wakeCountAtFinalizeStart = (yield* Ref.get(wakeBuffer)).length;
               // Capture the soft-interrupt baseline before executedModel and other async finalize
               // work so wakes arriving during finalize fall after nextPostSettleOutcomeCheck.
               const knownTurnFailure =
                 context.lastCheckedOutcomeFailure !== undefined &&
-                context.lastCheckedOutcomeFailure.check === context.latestOutcomeCheck
+                sameOutcomeCheckIdentity(
+                  context.lastCheckedOutcomeFailure.check,
+                  context.latestOutcomeCheck,
+                )
                   ? context.lastCheckedOutcomeFailure.failure
                   : context.capturedWakeFailure !== undefined &&
                       !context.capturedWakeFailureTentative
@@ -12743,6 +13020,19 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 context.input.providerThread.goal != null ||
                 (yield* Ref.get(providerThreadByNativeSessionId)).get(context.nativeThreadId)
                   ?.goal != null;
+              // Refresh session-level usage/metadata written while async finalize reads ran.
+              const latestContextUsage = (yield* Ref.get(contextUsageBySessionId)).get(
+                context.nativeThreadId,
+              );
+              if (latestContextUsage !== undefined) {
+                context.contextUsage = latestContextUsage;
+              }
+              const latestNativeMetadata = (yield* Ref.get(nativeMetadataBySessionId)).get(
+                context.nativeThreadId,
+              );
+              if (latestNativeMetadata !== undefined) {
+                context.nativeMetadata = latestNativeMetadata;
+              }
               const updatedProviderThread: OrchestrationV2ProviderThread = {
                 ...context.input.providerThread,
                 providerSessionId: input.providerSessionId,
@@ -12942,6 +13232,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         });
 
         const failHeldTurnOnRuntimeExit = Effect.fnUntraced(function* (context: ActiveAcpTurn) {
+          yield* resolvePendingAmbiguousPreAttachWake(context);
           for (const tool of context.tools.values()) {
             const status = toolStatus(tool.status);
             if (status === "pending" || status === "running" || status === "waiting") {
@@ -13365,7 +13656,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               concreteHiddenFailure !== undefined &&
               checkOutcome !== undefined &&
               !context.finalized &&
-              context.latestOutcomeCheck === checkOutcome
+              sameOutcomeCheckIdentity(context.latestOutcomeCheck, checkOutcome)
             ) {
               context.lastCheckedOutcomeFailure = {
                 check: checkOutcome,
@@ -13597,18 +13888,32 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               yield* cancelPendingRuntimeRequests();
               yield* terminalizeOpenForegroundTools(context, "failed");
               // Bounded: it runs under the transition permit that Stop and the next turn wait on.
+              const retireDeadline =
+                (yield* Clock.currentTimeMillis) + Duration.toMillis(PROMPT_OUTCOME_CHECK_TIMEOUT);
+              const remainingRetireBudget = Effect.map(Clock.currentTimeMillis, (current) => {
+                const remaining = retireDeadline - current;
+                return remaining > 0 ? Duration.millis(remaining) : undefined;
+              });
+              if (context.pendingAmbiguousPreAttachWake.length > 0) {
+                const resolveBudget = yield* remainingRetireBudget;
+                if (resolveBudget !== undefined) {
+                  yield* resolvePendingAmbiguousPreAttachWake(
+                    context,
+                    Duration.millis(Math.min(250, Duration.toMillis(resolveBudget))),
+                  );
+                }
+              }
               const checkPromptOutcome = context.inactivityOutcomeCheck;
+              const initialRetireBudget =
+                checkPromptOutcome === undefined ? undefined : yield* remainingRetireBudget;
               const recorded =
-                checkPromptOutcome === undefined
+                checkPromptOutcome === undefined || initialRetireBudget === undefined
                   ? undefined
-                  : yield* checkPromptOutcome({ stopReason: "end_turn" }, { retired: true }).pipe(
-                      Effect.timeout(PROMPT_OUTCOME_CHECK_TIMEOUT),
-                      Effect.catchCause((cause) =>
-                        Effect.logError("failed to check a silent ACP prompt's outcome", {
-                          driver,
-                          cause,
-                        }).pipe(Effect.as(undefined)),
-                      ),
+                  : yield* checkTurnOutcomeFiltered(
+                      context,
+                      checkPromptOutcome,
+                      { retired: true, timeout: initialRetireBudget },
+                      remainingRetireBudget,
                     );
               if (recorded === "completed") {
                 yield* finalizeTurn(context, "completed");
@@ -14018,6 +14323,16 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     const remaining = settleDeadline - now;
                     return remaining > 0 ? Duration.millis(remaining) : undefined;
                   });
+                  if (context.pendingAmbiguousPreAttachWake.length > 0) {
+                    const resolveBudget = yield* remainingSettleBudget;
+                    if (resolveBudget !== undefined) {
+                      yield* resolvePendingAmbiguousPreAttachWake(
+                        context,
+                        Duration.millis(Math.min(250, Duration.toMillis(resolveBudget))),
+                      );
+                    }
+                    if (context.finalized || superseded()) return;
+                  }
                   // ACP v2 reports a failed prompt through its idle stop reason, not an RPC error.
                   const initialOutcomeBudget =
                     settle.checkPromptOutcome === undefined ||
@@ -14048,7 +14363,10 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   if (hiddenFailure !== undefined) {
                     if (
                       settle.checkPromptOutcome !== undefined &&
-                      context.latestOutcomeCheck === settle.checkPromptOutcome
+                      sameOutcomeCheckIdentity(
+                        context.latestOutcomeCheck,
+                        settle.checkPromptOutcome,
+                      )
                     ) {
                       context.lastCheckedOutcomeFailure = {
                         check: settle.checkPromptOutcome,
@@ -14172,7 +14490,12 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                         ? undefined
                         : postProbeOutcome;
                     if (postProbeFailure !== undefined) {
-                      if (context.latestOutcomeCheck === settle.checkPromptOutcome) {
+                      if (
+                        sameOutcomeCheckIdentity(
+                          context.latestOutcomeCheck,
+                          settle.checkPromptOutcome,
+                        )
+                      ) {
                         context.lastCheckedOutcomeFailure = {
                           check: settle.checkPromptOutcome,
                           failure: postProbeFailure,
@@ -14268,6 +14591,10 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                         yield* clearFailedPreSteerPrompt(context);
                       }
                       if (context.finalized || superseded()) return;
+                      if (context.pendingAmbiguousPreAttachWake.length > 0) {
+                        yield* resolvePendingAmbiguousPreAttachWake(context);
+                        if (context.finalized || superseded()) return;
+                      }
                       const error = Cause.findError(cause);
                       // Native close rejects prompts cancelled before insertion with -32800.
                       const interrupted =
@@ -14459,6 +14786,10 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             const promptWireSettled = yield* Deferred.make<void, never>();
             const promptDispatched = yield* Deferred.make<void, never>();
             const promptStarted = yield* Deferred.make<void, never>();
+            const wakeReplayCompleted = yield* Deferred.make<void, never>();
+            if (!isContinuationTurn) {
+              yield* Deferred.succeed(wakeReplayCompleted, undefined);
+            }
             const rememberedContextUsage = (yield* Ref.get(contextUsageBySessionId)).get(
               requestedSessionId,
             );
@@ -14574,8 +14905,11 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               hadPreAttachWake: false,
               lateWakeErrorBoundary: undefined,
               lateWakeTurnEvidenceBoundary: undefined,
+              pendingAmbiguousPreAttachWake: [],
+              ambiguousPreAttachWakeRecheckFiber: undefined,
               awaitingWakeReplay: isContinuationTurn,
-              queuedContinuationNotifications: [],
+              wakeReplayCompleted,
+              queuedContinuationEvents: [],
             };
             const previousOutcomeCheck = yield* Ref.get(postSettleOutcomeCheck);
             let checkPromptOutcome: AcpPromptOutcomeCheck | undefined = undefined;
@@ -14907,7 +15241,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   }
                   for (const entry of Array.from(pendingPostSettleOutcomeChecks)) {
                     if (
-                      entry.check === context.latestOutcomeCheck ||
+                      sameOutcomeCheckIdentity(entry.check, context.latestOutcomeCheck) ||
                       (entry.preserveForContinuation && entry.sessionId === requestedSessionId)
                     ) {
                       const polled = yield* Deferred.poll(entry.outcome);
@@ -15358,15 +15692,26 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     );
                     agentWork = liveWork;
                     context.awaitingWakeReplay = false;
-                    const queuedLive = context.queuedContinuationNotifications.splice(0);
+                    const queuedLive = context.queuedContinuationEvents.splice(0);
                     yield* Effect.forEach(
                       queuedLive,
-                      (notification) => handleSessionUpdate(notification),
+                      (event) =>
+                        event._tag === "notification"
+                          ? handleSessionUpdate(event.notification)
+                          : Effect.gen(function* () {
+                              if (context.finalized) return;
+                              if (flavor.replyEndsWithUsageUpdate === true) {
+                                context.replyOpen = true;
+                              }
+                              context.steerBoundary?.onReplyResumed?.();
+                              yield* rearmDeferredFinalize(context);
+                            }),
                       {
                         concurrency: 1,
                         discard: true,
                       },
                     );
+                    yield* Deferred.succeed(context.wakeReplayCompleted, undefined);
                     context.workAccepted = true;
                     yield* settleIdleWork(context);
                   }),
@@ -15407,15 +15752,26 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     },
                   );
                   context.awaitingWakeReplay = false;
-                  const queuedLive = context.queuedContinuationNotifications.splice(0);
+                  const queuedLive = context.queuedContinuationEvents.splice(0);
                   yield* Effect.forEach(
                     queuedLive,
-                    (notification) => handleSessionUpdate(notification),
+                    (event) =>
+                      event._tag === "notification"
+                        ? handleSessionUpdate(event.notification)
+                        : Effect.gen(function* () {
+                            if (context.finalized) return;
+                            if (flavor.replyEndsWithUsageUpdate === true) {
+                              context.replyOpen = true;
+                            }
+                            context.steerBoundary?.onReplyResumed?.();
+                            yield* rearmDeferredFinalize(context);
+                          }),
                     {
                       concurrency: 1,
                       discard: true,
                     },
                   );
+                  yield* Deferred.succeed(context.wakeReplayCompleted, undefined);
                   return beforeClose.length + afterClose.length + queuedLive.length;
                 }),
               );
@@ -15655,8 +16011,11 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                       : priorCheck === undefined && context.capturedWakeFailure !== undefined
                         ? context.capturedWakeFailure
                         : priorCheck !== undefined &&
-                            context.lastCheckedOutcomeFailure?.check === priorCheck
-                          ? context.lastCheckedOutcomeFailure.failure
+                            sameOutcomeCheckIdentity(
+                              context.lastCheckedOutcomeFailure?.check,
+                              priorCheck,
+                            )
+                          ? context.lastCheckedOutcomeFailure!.failure
                           : undefined;
                   const alreadyFailed =
                     steerOptions?.priorFailed === true || alreadyFailedFailure !== undefined;
@@ -15664,7 +16023,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     ? [...context.pendingUsageOutcomeChecks].filter(
                         (entry) =>
                           entry.source === "usage" &&
-                          ((priorCheck !== undefined && entry.check === priorCheck) ||
+                          (sameOutcomeCheckIdentity(entry.check, priorCheck) ||
                             (entry.preserveForContinuation === true &&
                               entry.attachedPromptSequence === context.promptSequence)) &&
                           !awaitedPendingEntries.has(entry),
@@ -15697,7 +16056,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 tentativeClearedByProgress = false;
               } else if (
                 lastPreparedSequence !== null &&
-                lastPreparedPriorCheck !== prepSnapshot.priorCheck
+                !sameOutcomeCheckIdentity(lastPreparedPriorCheck, prepSnapshot.priorCheck)
               ) {
                 lastCheckedPriorCheck = undefined;
                 priorHiddenFailure = undefined;
@@ -15732,11 +16091,11 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 !prepSnapshot.alreadyFailed &&
                 priorHiddenFailure === undefined &&
                 prepSnapshot.priorCheck !== undefined &&
-                lastCheckedPriorCheck !== prepSnapshot.priorCheck
+                !sameOutcomeCheckIdentity(lastCheckedPriorCheck, prepSnapshot.priorCheck)
               ) {
                 const priorBudget = yield* remainingPreWatchSteerBudget;
                 if (priorBudget !== undefined) {
-                  const priorLiveOutcome = yield* checkTurnOutcomeResult(
+                  const priorLiveOutcome = yield* checkTurnOutcomeFiltered(
                     context,
                     prepSnapshot.priorCheck,
                     {
@@ -15745,11 +16104,15 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                         ? { reportProgress: true }
                         : {}),
                     },
+                    remainingPreWatchSteerBudget,
                   );
                   lastCheckedPriorCheck = prepSnapshot.priorCheck;
                   if (priorLiveOutcome === "completed") {
                     tentativeClearedByProgress = true;
-                  } else if (priorLiveOutcome !== undefined) {
+                  } else if (
+                    priorLiveOutcome !== undefined &&
+                    priorLiveOutcome !== "inconclusive"
+                  ) {
                     priorHiddenFailure = priorLiveOutcome;
                   }
                 }
@@ -15759,7 +16122,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 if (watchBudget !== undefined) {
                   const candidate = yield* watchPromptOutcomeBounded(
                     context.nativeThreadId,
-                    prepSnapshot.turnOutcomeCheck,
+                    context.turnOutcomeCheck ?? prepSnapshot.turnOutcomeCheck,
                     watchBudget,
                   );
                   checkPromptOutcome = preferUsableOutcomeCheck(checkPromptOutcome, candidate);
@@ -15786,7 +16149,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               ) {
                 const reconcileBudget = yield* remainingSteerBudget;
                 if (reconcileBudget !== undefined) {
-                  const reconcileOutcome = yield* checkTurnOutcomeRaw(
+                  const reconcileOutcome = yield* checkTurnOutcomeFiltered(
                     context,
                     prepSnapshot.priorCheck,
                     {
@@ -15795,6 +16158,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                         ? { reportProgress: true }
                         : {}),
                     },
+                    remainingSteerBudget,
                   );
                   if (reconcileOutcome === "completed") {
                     reconciledAfterBaseline = true;
@@ -15808,7 +16172,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     if (refreshBudget !== undefined) {
                       const refreshed = yield* watchPromptOutcomeBounded(
                         context.nativeThreadId,
-                        prepSnapshot.turnOutcomeCheck,
+                        context.turnOutcomeCheck ?? prepSnapshot.turnOutcomeCheck,
                         refreshBudget,
                       );
                       checkPromptOutcome = preferUsableOutcomeCheck(checkPromptOutcome, refreshed);
@@ -15833,7 +16197,24 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 (yield* remainingSteerBudget) !== undefined;
               // Wait for any in-flight callback to finish before taking runtimeTransitionPermit so
               // Stop is not blocked behind steer admission if a callback holds runtimeCallbackPermit.
-              yield* runtimeCallbackPermit.withPermit(Effect.void);
+              yield* runtimeCallbackPermit.withPermit(
+                Effect.gen(function* () {
+                  if (
+                    context.finalized ||
+                    context.interrupted ||
+                    context.pendingAmbiguousPreAttachWake.length === 0
+                  ) {
+                    return;
+                  }
+                  const resolveBudget = yield* remainingSteerBudget;
+                  if (resolveBudget !== undefined) {
+                    yield* resolvePendingAmbiguousPreAttachWake(
+                      context,
+                      Duration.millis(Math.min(250, Duration.toMillis(resolveBudget))),
+                    );
+                  }
+                }),
+              );
               if (context.finalized || context.interrupted) return "ended" as const;
               const commitAttempt = yield* runtimeTransitionPermit.withPermit(
                 runRuntimeCallbackAtGeneration(
@@ -15863,8 +16244,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     if (trackSteer) {
                       for (const entry of context.pendingUsageOutcomeChecks) {
                         const belongsToPriorPrompt =
-                          (context.latestOutcomeCheck !== undefined &&
-                            entry.check === context.latestOutcomeCheck) ||
+                          sameOutcomeCheckIdentity(entry.check, context.latestOutcomeCheck) ||
                           (entry.preserveForContinuation === true &&
                             entry.attachedPromptSequence === context.promptSequence);
                         if (!belongsToPriorPrompt) continue;
@@ -15894,14 +16274,16 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                       (context.capturedWakeFailure !== undefined &&
                         !context.capturedWakeFailureTentative) ||
                       (context.lastCheckedOutcomeFailure !== undefined &&
-                        context.lastCheckedOutcomeFailure.check === context.latestOutcomeCheck);
+                        sameOutcomeCheckIdentity(
+                          context.lastCheckedOutcomeFailure.check,
+                          context.latestOutcomeCheck,
+                        ));
                     const hasNewUnawaitedUsageChecks =
                       trackSteer &&
                       [...context.pendingUsageOutcomeChecks].some(
                         (entry) =>
                           entry.source === "usage" &&
-                          ((context.latestOutcomeCheck !== undefined &&
-                            entry.check === context.latestOutcomeCheck) ||
+                          (sameOutcomeCheckIdentity(entry.check, context.latestOutcomeCheck) ||
                             (entry.preserveForContinuation === true &&
                               entry.attachedPromptSequence === context.promptSequence)) &&
                           !awaitedPendingEntries.has(entry),
@@ -15983,7 +16365,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                       previousOutcomeCheck !== undefined &&
                       previousOutcomeCheck.baselineUnavailable !== true &&
                       context.promptSequence === prepSnapshot.promptSequence &&
-                      previousOutcomeCheck === prepSnapshot.priorCheck
+                      sameOutcomeCheckIdentity(previousOutcomeCheck, prepSnapshot.priorCheck)
                     ) {
                       if (trackSteer) {
                         if (!priorFailed) {
@@ -16002,7 +16384,10 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                               ? [context.capturedWakeFailure]
                               : []),
                             ...(context.lastCheckedOutcomeFailure !== undefined &&
-                            context.lastCheckedOutcomeFailure.check === previousOutcomeCheck
+                            sameOutcomeCheckIdentity(
+                              context.lastCheckedOutcomeFailure.check,
+                              previousOutcomeCheck,
+                            )
                               ? [context.lastCheckedOutcomeFailure.failure]
                               : []),
                           ];
@@ -16028,7 +16413,10 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                             ? [context.capturedWakeFailure.evidenceId]
                             : []),
                           ...(context.lastCheckedOutcomeFailure !== undefined &&
-                          context.lastCheckedOutcomeFailure.check === previousOutcomeCheck &&
+                          sameOutcomeCheckIdentity(
+                            context.lastCheckedOutcomeFailure.check,
+                            previousOutcomeCheck,
+                          ) &&
                           context.lastCheckedOutcomeFailure.failure.evidenceId !== undefined
                             ? [context.lastCheckedOutcomeFailure.failure.evidenceId]
                             : []),
@@ -17096,7 +17484,12 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                           context.outcomeRetryPendingSequence === context.promptSequence) &&
                         !context.finalized
                       ) {
-                        yield* finalizeTurn(context, "interrupted");
+                        if (!hardRestart && context.pendingAmbiguousPreAttachWake.length > 0) {
+                          yield* resolvePendingAmbiguousPreAttachWake(context);
+                        }
+                        if (!context.finalized) {
+                          yield* finalizeTurn(context, "interrupted");
+                        }
                       }
                       if (hardRestart) {
                         if (runtime.terminateProcessGroup === undefined) {

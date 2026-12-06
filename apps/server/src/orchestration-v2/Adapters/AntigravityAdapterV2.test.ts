@@ -4191,10 +4191,18 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
       }).pipe(Effect.provide(layerSession)),
   );
 
-  it.effect.each(["direct", "after intervening user turn", "after soft interrupt"] as const)(
+  it.effect.each([
+    "direct",
+    "after intervening user turn",
+    "after intervening user turn before SQLite USER_INPUT",
+    "after soft interrupt",
+  ] as const)(
     "fails a continuation run when a post-finalize daemon wake ends in an upstream error (%s)",
     (mode) =>
       Effect.gen(function* () {
+        const isInterveningUserTurn =
+          mode === "after intervening user turn" ||
+          mode === "after intervening user turn before SQLite USER_INPUT";
         const { profileDirectory, appendSteps } = yield* makeSessionStepAppender(
           "t3-agy-continuation-error-",
         );
@@ -4219,18 +4227,34 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
           undefined,
           {
             profileDirectory,
-            ...(mode === "after intervening user turn"
+            ...(isInterveningUserTurn
               ? {
                   onSteerPrompt: ({ send: sendUpdate }) =>
                     Effect.gen(function* () {
-                      appendSteps([
-                        [14, Buffer.from("user follow-up")],
-                        [15, Buffer.from("User reply ok.")],
-                      ]);
-                      yield* sendUpdate({
-                        sessionUpdate: "agent_message_chunk",
-                        content: { type: "text", text: "User reply ok." },
-                      });
+                      if (mode === "after intervening user turn before SQLite USER_INPUT") {
+                        // First unnamed chunk arrives before SQLite commits USER_INPUT.
+                        yield* sendUpdate({
+                          sessionUpdate: "agent_message_chunk",
+                          content: { type: "text", text: "User reply " },
+                        });
+                        appendSteps([
+                          [14, Buffer.from("user follow-up")],
+                          [15, Buffer.from("User reply ok.")],
+                        ]);
+                        yield* sendUpdate({
+                          sessionUpdate: "agent_message_chunk",
+                          content: { type: "text", text: "ok." },
+                        });
+                      } else {
+                        appendSteps([
+                          [14, Buffer.from("user follow-up")],
+                          [15, Buffer.from("User reply ok.")],
+                        ]);
+                        yield* sendUpdate({
+                          sessionUpdate: "agent_message_chunk",
+                          content: { type: "text", text: "User reply ok." },
+                        });
+                      }
                       yield* sendUpdate({
                         sessionUpdate: "usage_update",
                         size: 100,
@@ -4287,7 +4311,7 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
           sessionUpdate: "agent_message_chunk",
           content: { type: "text", text: "502 Bad Gateway" },
         });
-        if (mode === "after intervening user turn") {
+        if (isInterveningUserTurn) {
           yield* startTurn(2, false);
           const userEvents = yield* throughTerminal;
           const userTerminal = userEvents.at(-1);
@@ -4307,8 +4331,8 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
           assert.notInclude(userAssistant, "502 Bad Gateway");
         }
         assert.isTrue(Option.isSome(yield* offers[0]!.dispatchIfCurrent!(Effect.void)));
-        yield* startTurn(mode === "after intervening user turn" ? 3 : 2, true);
-        yield* TestClock.adjust(mode === "after intervening user turn" ? "3 seconds" : "2 minutes");
+        yield* startTurn(isInterveningUserTurn ? 3 : 2, true);
+        yield* TestClock.adjust(isInterveningUserTurn ? "3 seconds" : "2 minutes");
 
         const continuedEvents = yield* throughTerminal;
         const continuedTerminal = continuedEvents.at(-1);
@@ -4317,7 +4341,7 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
         }
         assert.equal(continuedTerminal.status, "failed");
         assert.equal(continuedTerminal.failure?.message, "Bad Gateway");
-        if (mode === "after intervening user turn") {
+        if (isInterveningUserTurn) {
           const continuedAssistant = continuedEvents
             .filter(
               (event): event is Extract<typeof event, { type: "message.updated" }> =>
@@ -4326,7 +4350,7 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
             .map((event) => event.message.text)
             .join("\n");
           assert.include(continuedAssistant, "502 Bad Gateway");
-          assert.notInclude(continuedAssistant, "User reply ok.");
+          assert.notInclude(continuedAssistant, "User reply");
         }
       }).pipe(Effect.provide(layerSession)),
   );
