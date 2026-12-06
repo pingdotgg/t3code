@@ -288,10 +288,11 @@ export function parseElicitationForm(
     if (folded.has(id)) continue;
     const field = fields.get(id);
     const kind = field?.kind;
+    const header = text(property.title) ?? `Question ${questions.length + 1}`;
     questions.push({
       id,
-      header: text(property.title) ?? `Question ${questions.length + 1}`,
-      question: text(property.description) ?? message,
+      header,
+      question: text(property.description) ?? text(message) ?? header,
       options,
       ...(kind === "text" ||
       kind === "number" ||
