@@ -104,6 +104,15 @@ vi.mock(import("~/previewStateStore"), async (original) => {
           canGoForward: false,
           updatedAt: "2026-07-13T00:00:00.000Z",
         },
+        "tab-stream": {
+          threadId: ref.threadId,
+          tabId: "tab-stream",
+          runtime: "server",
+          navStatus: { _tag: "Success", url: "http://example.com/stream", title: "Streamed" },
+          canGoBack: false,
+          canGoForward: false,
+          updatedAt: "2026-07-13T00:00:00.000Z",
+        },
       },
     })) as never,
   };
@@ -111,6 +120,14 @@ vi.mock(import("~/previewStateStore"), async (original) => {
 vi.mock(import("~/components/preview/usePreviewSession"), async (original) => ({
   ...(await original()),
   usePreviewSession: () => {},
+}));
+vi.mock(import("~/browser/ServerBrowserSurface"), async (original) => ({
+  ...(await original()),
+  ServerBrowserSurface: ((props: { readonly tabId: string }) => (
+    <div data-server-browser-surface={props.tabId}>
+      <textarea aria-label="Browser page" className="sr-only top-0 left-0 text-base" />
+    </div>
+  )) as never,
 }));
 vi.mock(import("~/lib/imageCompression"), async (original) => {
   const actual = await original();
@@ -202,6 +219,38 @@ it("returns keyboard focus to the browser when cycling its only panel tab", asyn
     await vi.waitFor(() => expect(document.activeElement).toBe(webview));
     expect(useRightPanelStore.getState()).toBe(before);
   }
+});
+
+it("focuses the streamed browser surface when cycling to a server browser tab", async () => {
+  setup();
+  const { app, router, threads } = await openThreadWithBrowser(["thread-streamed-browser"]);
+  await using _app = app;
+  using _focus = { [Symbol.dispose]: startWorkspaceFocus(router) };
+  const threadRef = scopeThreadRef(ENVIRONMENT_ID, threads[0]!.id);
+  useRightPanelStore.getState().openBrowser(threadRef, "tab-stream");
+  useRightPanelStore.getState().openBrowser(threadRef, "tab-1");
+  await expect.element(page.getByRole("button", { name: "Capture screenshot" })).toBeVisible();
+
+  const panel = document.querySelector<HTMLElement>("[data-preview-panel-mode]")!;
+  await act(() => {
+    panel.focus();
+    panel.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "Tab",
+        ctrlKey: true,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+  });
+
+  await vi.waitFor(() => {
+    const streamInput = document.querySelector<HTMLTextAreaElement>(
+      '[data-server-browser-surface="tab-stream"] textarea',
+    );
+    expect(streamInput).not.toBeNull();
+    expect(document.activeElement).toBe(streamInput);
+  });
 });
 
 const draftOf = (threadId: string) =>

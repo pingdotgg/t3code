@@ -2,7 +2,7 @@ import type { KeybindingCommand, ResolvedKeybindingsConfig } from "@t3tools/cont
 
 import { resolveShortcutCommand, type ShortcutMatchContext } from "../keybindings";
 import { isEditableFocused } from "../lib/editableFocus";
-import { isPreviewFocused } from "../lib/previewFocus";
+import { isPreviewFocused, isRightPanelFocused } from "../lib/previewFocus";
 import { isTerminalFocused } from "../lib/terminalFocus";
 import { isModelPickerOpen } from "../modelPickerVisibility";
 import { appAtomRegistry } from "../rpc/atomRegistry";
@@ -48,6 +48,7 @@ function readFocusContext(event: KeyboardEvent): Partial<ShortcutMatchContext> {
   return {
     terminalFocus: isTerminalFocused(),
     previewFocus: isPreviewFocused(),
+    rightPanelFocus: isRightPanelFocused(),
     editableFocus: isEditableFocused(event.target),
     modelPickerOpen: isModelPickerOpen(),
   };

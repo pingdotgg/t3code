@@ -110,7 +110,7 @@ import {
   isRightPanelShortcutBlockedByContextMenu,
   resolveRightPanelTabTarget,
 } from "~/shortcuts/rightPanelShortcuts";
-import { isPreviewFocused } from "~/lib/previewFocus";
+import { isPreviewFocused, isRightPanelFocused } from "~/lib/previewFocus";
 import { isTerminalFocused } from "~/lib/terminalFocus";
 import { PanelLayoutControls, RightPanelMaximizeControl } from "../chat/PanelLayoutControls";
 import { Button } from "../ui/button";
@@ -158,6 +158,7 @@ function getShortcutContext() {
     terminalFocus: isTerminalFocused(),
     terminalOpen: false,
     previewFocus: isPreviewFocused(),
+    rightPanelFocus: isRightPanelFocused(),
     previewOpen: false,
     modelPickerOpen: false,
     isWeb: !isElectron,

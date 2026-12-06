@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vite-plus/test";
+import { fakeTimers } from "../../test/render";
 import { createWorkspaceFocusController } from "./workspaceFocus";
 
 function setup() {
@@ -172,5 +173,33 @@ describe("workspace area focus", () => {
     fixture.controller.request({ area: "pull-requests" });
     const list = fixture.area("pull-requests", 1);
     await vi.waitFor(() => expect(document.activeElement).toBe(list.button));
+  });
+
+  it("retries a panel selector request once a disabled streamed browser input becomes enabled", async () => {
+    using _timers = fakeTimers();
+    using fixture = setup();
+    const panel = fixture.area("panel", 4);
+    const surface = document.createElement("div");
+    surface.setAttribute("data-right-panel-surface-content", "");
+    const stream = document.createElement("div");
+    stream.setAttribute("data-server-browser-surface", "tab-stream");
+    const input = document.createElement("textarea");
+    input.className = "sr-only";
+    input.disabled = true;
+    stream.append(input);
+    surface.append(stream);
+    panel.element.append(surface);
+
+    fixture.controller.request({
+      area: "panel",
+      selector: '[data-server-browser-surface="tab-stream"] textarea',
+    });
+    vi.advanceTimersToNextFrame();
+    expect(document.activeElement).not.toBe(input);
+
+    input.disabled = false;
+    await Promise.resolve();
+    vi.advanceTimersToNextFrame();
+    expect(document.activeElement).toBe(input);
   });
 });

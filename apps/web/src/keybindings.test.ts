@@ -783,6 +783,90 @@ describe("right panel tab switching shortcuts", () => {
     );
   });
 
+  it("keeps panel tab shortcuts active in side chats while preserving terminal exclusion", () => {
+    for (const platform of ["MacIntel", "Win32", "Linux"]) {
+      const mac = platform === "MacIntel";
+      const sideChatInPanel = {
+        previewFocus: false,
+        rightPanelFocus: true,
+        terminalFocus: false,
+        isDesktop: true,
+        isWeb: false,
+      };
+      assert.strictEqual(
+        resolveShortcutCommand(
+          event({ key: "Tab", code: "Tab", ctrlKey: true }),
+          DEFAULT_RESOLVED_KEYBINDINGS,
+          { platform, context: sideChatInPanel },
+        ),
+        "rightPanel.next",
+      );
+      assert.strictEqual(
+        resolveShortcutCommand(
+          event({ key: "Tab", code: "Tab", ctrlKey: true, shiftKey: true }),
+          DEFAULT_RESOLVED_KEYBINDINGS,
+          { platform, context: sideChatInPanel },
+        ),
+        "rightPanel.previous",
+      );
+      assert.strictEqual(
+        resolveShortcutCommand(
+          event({ key: "2", code: "Digit2", metaKey: mac, ctrlKey: !mac }),
+          DEFAULT_RESOLVED_KEYBINDINGS,
+          { platform, context: sideChatInPanel },
+        ),
+        "rightPanel.jump.2",
+      );
+      assert.strictEqual(
+        resolveShortcutCommand(
+          event({ key: "f", code: "KeyF", metaKey: mac, ctrlKey: !mac }),
+          DEFAULT_RESOLVED_KEYBINDINGS,
+          { platform, context: sideChatInPanel },
+        ),
+        "chat.find",
+      );
+      assert.isNull(
+        resolveShortcutCommand(
+          event({ key: "Tab", code: "Tab", ctrlKey: true }),
+          DEFAULT_RESOLVED_KEYBINDINGS,
+          { platform, context: { ...sideChatInPanel, terminalFocus: true } },
+        ),
+      );
+    }
+
+    const macSideChat = {
+      previewFocus: false,
+      rightPanelFocus: true,
+      terminalFocus: false,
+      isDesktop: true,
+      isWeb: false,
+    };
+    assert.strictEqual(
+      resolveShortcutCommand(
+        event({ key: "}", code: "BracketRight", metaKey: true, shiftKey: true }),
+        DEFAULT_RESOLVED_KEYBINDINGS,
+        { platform: "MacIntel", context: macSideChat },
+      ),
+      "rightPanel.next",
+    );
+    assert.strictEqual(
+      resolveShortcutCommand(
+        event({ key: "{", code: "BracketLeft", metaKey: true, shiftKey: true }),
+        DEFAULT_RESOLVED_KEYBINDINGS,
+        { platform: "MacIntel", context: macSideChat },
+      ),
+      "rightPanel.previous",
+    );
+    assert.strictEqual(
+      resolveShortcutCommand(
+        event({ key: "}", code: "BracketRight", metaKey: true, shiftKey: true }),
+        DEFAULT_RESOLVED_KEYBINDINGS,
+        { platform: "MacIntel", context: { ...macSideChat, terminalFocus: true } },
+      ),
+      "terminal.next",
+    );
+  });
+
   it("cycles with wraparound and jumps 1-8 or 9 for last tab", () => {
     const tabs = [{ id: "browser:a" }, { id: "browser:b" }, { id: "browser:c" }];
     assert.strictEqual(

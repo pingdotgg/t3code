@@ -25,7 +25,7 @@ import { environmentCatalog } from "../connection/catalog";
 import { effectiveShortcutsForCommand, resolveShortcutCommand } from "../keybindings";
 import { isEditableFocused } from "../lib/editableFocus";
 import { onNavigationBlocked } from "../lib/navigationBlockers";
-import { isPreviewFocused } from "../lib/previewFocus";
+import { isPreviewFocused, isRightPanelFocused } from "../lib/previewFocus";
 import { isTerminalFocused } from "../lib/terminalFocus";
 import { isModelPickerOpen } from "../modelPickerVisibility";
 import {
@@ -389,6 +389,7 @@ export function ReopenClosedViewShortcut() {
           terminalFocus: isTerminalFocused(),
           terminalOpen,
           previewFocus: isPreviewFocused(),
+          rightPanelFocus: isRightPanelFocused(),
           previewOpen,
           rightPanelOpen,
           editableFocus: isEditableFocused(event.target),

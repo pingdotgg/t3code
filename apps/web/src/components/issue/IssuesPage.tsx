@@ -102,7 +102,7 @@ import {
   resolveShortcutCommand,
   shortcutLabelForCommand,
 } from "~/keybindings";
-import { isPreviewFocused } from "~/lib/previewFocus";
+import { isPreviewFocused, isRightPanelFocused } from "~/lib/previewFocus";
 import {
   focusRightPanelShell,
   isRightPanelShortcutBlockedByContextMenu,
@@ -171,6 +171,7 @@ function getShortcutContext() {
     terminalFocus: isTerminalFocused(),
     terminalOpen: false,
     previewFocus: isPreviewFocused(),
+    rightPanelFocus: isRightPanelFocused(),
     previewOpen: false,
     modelPickerOpen: false,
     isWeb: !isElectron,

@@ -32,8 +32,11 @@ import {
 } from "../../rightPanelStore";
 import { requestWorkspaceContentFocus, requestWorkspaceFocus } from "../../lib/workspaceFocus";
 import { previewNavStatus, setActivePreviewTab } from "../../previewStateStore";
+import { rendersServerTabNatively } from "../../browser/previewRuntime";
 import { previewRuntimeTabId } from "../../browser/previewRuntimeTabId";
 import { isBrowserSettingsReadError } from "../../browser/openFileInPreview";
+import { appAtomRegistry } from "../../rpc/atomRegistry";
+import { primaryEnvironmentIdAtom } from "../../state/primaryEnvironment";
 import { addBrowserSurface } from "../preview/addBrowserSurface";
 import { previewBridge } from "../preview/previewBridge";
 import { focusActivePanelTerminal, focusTerminal } from "../../lib/terminalFocus";
@@ -221,10 +224,28 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
   };
   const togglePreviewPanelStable = useStableCallback(togglePreviewPanel);
   const focusBrowserSurfaceFromShortcut = (surface: RightPanelSurface) => {
-    if (!activeThreadRef || !previewBridge || surface.kind !== "preview" || !surface.resourceId) {
+    if (!activeThreadRef || surface.kind !== "preview" || !surface.resourceId) {
       return;
     }
     const snapshot = activePreviewState.sessions[surface.resourceId] ?? null;
+    const isServerTab =
+      snapshot?.runtime === "server" &&
+      !rendersServerTabNatively(
+        activeThreadRef.environmentId,
+        appAtomRegistry.get(primaryEnvironmentIdAtom),
+        snapshot,
+      );
+    if (isServerTab) {
+      const navStatus = previewNavStatus(snapshot, null);
+      if (navStatus._tag !== "Idle" && navStatus._tag !== "LoadFailed") {
+        requestWorkspaceFocus({
+          area: "panel",
+          selector: `[data-server-browser-surface="${CSS.escape(surface.resourceId)}"] textarea`,
+        });
+      }
+      return;
+    }
+    if (!previewBridge) return;
     const desktopOverlay = activePreviewState.desktopByTabId[surface.resourceId] ?? null;
     if (
       desktopOverlay?.hasWebContents &&

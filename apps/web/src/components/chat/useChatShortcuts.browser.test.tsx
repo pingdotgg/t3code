@@ -3,8 +3,11 @@ import { useEffect, useState } from "react";
 import { expect, it } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
-import { compileResolvedKeybindingsConfig } from "@t3tools/shared/keybindings";
-import { isPreviewFocused } from "~/lib/previewFocus";
+import {
+  compileResolvedKeybindingsConfig,
+  DEFAULT_RESOLVED_KEYBINDINGS,
+} from "@t3tools/shared/keybindings";
+import { isPreviewFocused, isRightPanelFocused } from "~/lib/previewFocus";
 import { surfaceShortcutKey } from "~/lib/surfaceShortcutKey";
 import { render } from "../../../test/render";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
@@ -298,4 +301,47 @@ it("runs right panel commands from inside a side chat pane, but not thread comma
   await userEvent.keyboard("q");
 
   expect(ran).toEqual(["toggle", "close", "toggle"]);
+});
+
+it("cycles right panel tabs from a side chat composer without stealing side chat find", async () => {
+  const ran: string[] = [];
+  const finds: string[] = [];
+  function PanelWithSideChat() {
+    useChatShortcuts({
+      enabled: true,
+      keybindings: DEFAULT_RESOLVED_KEYBINDINGS,
+      scriptKeybindings: [],
+      getShortcutContext: () => ({
+        ...shortcutContext,
+        previewFocus: isPreviewFocused(),
+        rightPanelFocus: isRightPanelFocused(),
+        isDesktop: true,
+        isWeb: false,
+      }),
+      threadFindActive: false,
+      composerRef: { current: null },
+      branchToolbarRef: { current: null },
+      closeThreadFind: () => {},
+      commands: {
+        "rightPanel.next": () => void ran.push("next"),
+        "rightPanel.previous": () => void ran.push("previous"),
+        "rightPanel.jump.2": () => void ran.push("jump.2"),
+      },
+      fallback: () => undefined,
+    });
+    return <SideChat toggles={[]} stops={[]} finds={finds} />;
+  }
+
+  await using screen = await render(<PanelWithSideChat />, options);
+  const composer = screen.getByLabelText("Side chat composer");
+  await userEvent.click(composer);
+  expect(isPreviewFocused()).toBe(false);
+  expect(isRightPanelFocused()).toBe(true);
+
+  await userEvent.keyboard("{Control>}{Tab}{/Control}");
+  await userEvent.keyboard("{Control>}{Shift>}{Tab}{/Shift}{/Control}");
+  await userEvent.keyboard("{Control>}f{/Control}");
+
+  expect(ran).toEqual(["next", "previous"]);
+  expect(finds).toEqual(["side"]);
 });

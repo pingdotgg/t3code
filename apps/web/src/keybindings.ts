@@ -54,6 +54,7 @@ export interface ShortcutMatchContext {
   terminalOpen: boolean;
   previewFocus: boolean;
   previewOpen: boolean;
+  rightPanelFocus?: boolean;
   isWeb: boolean;
   isDesktop: boolean;
   editableFocus?: boolean;
@@ -91,10 +92,12 @@ function resolveContext(options: ShortcutMatchOptions | undefined): ShortcutMatc
     isMac: isMacPlatform(resolvePlatform(options)),
     ...options?.context,
   };
+  const rightPanelFocus = options?.context?.rightPanelFocus ?? context.previewFocus;
   // Defaults share these predicates instead of repeating their full ASTs in every config snapshot.
-  const previewTabFocus = context.previewFocus && !context.terminalFocus;
+  const previewTabFocus = rightPanelFocus && !context.terminalFocus;
   return {
     ...context,
+    rightPanelFocus,
     previewTabFocus,
     macPreviewTabFocus: previewTabFocus && context.isMac,
     desktopTabFocus: previewTabFocus && context.isDesktop && !options?.context?.modelPickerOpen,

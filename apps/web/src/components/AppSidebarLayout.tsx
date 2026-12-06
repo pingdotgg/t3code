@@ -26,7 +26,7 @@ import {
   shortcutLabelForCommand,
 } from "../keybindings";
 import { isEditableFocused } from "../lib/editableFocus";
-import { isPreviewFocused } from "../lib/previewFocus";
+import { isPreviewFocused, isRightPanelFocused } from "../lib/previewFocus";
 import { isTerminalFocused } from "../lib/terminalFocus";
 import { isModelPickerOpen } from "../modelPickerVisibility";
 import { isRightPanelOpen, selectActiveRightPanel, useRightPanelStore } from "../rightPanelStore";
@@ -261,6 +261,7 @@ function registerThreadUndoCommands(
             context: {
               terminalFocus: isTerminalFocused(),
               previewFocus: isPreviewFocused(),
+              rightPanelFocus: isRightPanelFocused(),
               ...readRoutePanelsOpen(router),
               // A collapsed sidebar hides the notice, so text fields keep their own undo.
               editableFocus:
@@ -356,6 +357,7 @@ function SidebarControl({ showSidebar }: { readonly showSidebar: boolean }) {
           context: {
             terminalFocus: isTerminalFocused(),
             previewFocus: isPreviewFocused(),
+            rightPanelFocus: isRightPanelFocused(),
             ...readRoutePanelsOpen(router),
             usagePageOpen,
           },

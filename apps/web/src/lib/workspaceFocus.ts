@@ -413,7 +413,7 @@ export function createWorkspaceFocusController(doc: Document) {
       childList: true,
       subtree: true,
       attributes: true,
-      attributeFilter: ["inert", "aria-hidden", "data-workspace-unavailable"],
+      attributeFilter: ["inert", "aria-hidden", "data-workspace-unavailable", "disabled"],
     });
     deadline = window.setTimeout(cancelRequest, 2000);
     schedule();
