@@ -1,19 +1,16 @@
 # The T3 Code fork
 
-Two branches matter here:
-
-- **`main`** is the fork: upstream T3 Code nightlies plus the
-  patches listed in `.fork-kit.toml` (account fallback and placement profiles).
-  Feature work lands here through pull requests.
-- **`prism-nightly`** is the default branch. It holds the workflows that build
-  releases (`fork-nightly.yml`, `prism-android-nightly.yml`), and the
-  `.fork-kit.toml` the central fork-kit sync reads.
+**`main`** is the fork and the default branch: upstream T3 Code nightlies plus
+the patches listed in `.fork-kit.toml` (account fallback, placement profiles and
+the Prism Android app), and the workflows that sync and release it. Feature
+work lands here through pull requests.
 
 ## Keeping up with upstream
 
-[fork-kit](https://github.com/BierDav/fork-kit), run by BierDav/fork-kit's central `sync-forks.yml`,
-merges the newest upstream nightly tag every two hours into the branch
-`fork-kit/sync` and keeps one pull request into `main` open for it.
+[fork-kit](https://github.com/BierDav/fork-kit), run by BierDav/fork-kit's central `sync-forks.yml`
+every two hours and by `fork-kit.yml` here when Prism sees a new upstream nightly,
+merges the newest upstream nightly tag into the branch `fork-kit/sync` and keeps
+one pull request into `main` open for it.
 
 - **Clean merge and `Typecheck and test` green:** the PR merges itself.
 - **Conflicts:** the PR is labelled `fork-kit:conflict` and lists the
@@ -26,23 +23,30 @@ merges the newest upstream nightly tag every two hours into the branch
   auto-merge back on for a sync PR. It holds that PR only, not releases.
 
 Upstream changes `.github/` in most nightlies, so this fork sets
-`workflow_changes = "push"`: those changes are pushed without a human review.
-That is acceptable here because the repository has no repository secrets, and
-its one environment (`prism-android-signing`) deploys only from `prism-nightly`.
+`workflow_changes = "push"`: those changes are pushed without a human review and
+run on `main`. The repository has no repository secrets; the keys live in the
+`fork-kit` and `prism-android-signing` environments, which deploy only from
+`main` and which a workflow reaches only by naming them. Read upstream
+workflow changes that name an environment before they merge.
 
 ## Releases
 
-`fork-nightly.yml` (on `prism-nightly`, every 30 minutes) builds
-`main` as it is and publishes the prerelease `fork-v<version>`,
-where `<version>` is the newest upstream nightly merged into it. The fleet's
-`bump-t3-nightly.sh` moves to a release once its three assets are up.
+- **Server and desktop:** a successful `Fork check` after a push to `main` starts
+  `fork-nightly.yml`, which builds `main` and publishes the prerelease
+  `fork-v<version>`, where `<version>` is the newest upstream nightly merged into
+  it. The fleet's `bump-t3-nightly.sh` moves to a release once its three assets
+  are up.
+- **Android:** `prism-android-nightly.yml` builds `main` daily as the Prism app
+  (`at.quickme.t3chat`), signs it in `prism-android-signing` and publishes
+  `prism-android-<run>` as the latest release. The run number is the version
+  code, so the workflow keeps its file name.
 
 ## Repository settings this relies on
 
 - **The GitHub App** (fork-kit-bierdav) is installed on all repositories. Its
-  key exists only in BierDav/fork-kit's `fork-kit` environment, where the
-  central sync runs; this repository holds no key. `.github/workflows/fork-kit.yml`
-  on `main` is only the guard, which runs on `GITHUB_TOKEN`.
+  key is in BierDav/fork-kit's `fork-kit` environment for the central sync, and
+  in this repository's `fork-kit` environment for the sync Prism dispatches.
+  The guard in `fork-kit.yml` runs on `GITHUB_TOKEN`.
 - **A ruleset on `main`:** a pull request and the checks
   `Typecheck and test` and `fork-kit/hold`; no force pushes or deletion.
   Repository admins may bypass it. Add `fork-kit/hold` once the guard runs.

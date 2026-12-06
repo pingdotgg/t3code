@@ -1,11 +1,9 @@
 # fork-kit (https://github.com/BierDav/fork-kit) keeps this fork merged with
 # upstream through one sync pull request. See docs/custom-fork.md.
 #
-# The same file is on prism-nightly (the default branch, where the central sync
-# reads it) and on main; keep them equal.
-# The sync runs centrally (BierDav/fork-kit, sync-forks.yml); this repository
-# holds no App key and runs only the guard (.github/workflows/fork-kit.yml on
-# main).
+# main is the fork branch and the default branch, where the central sync
+# (BierDav/fork-kit, sync-forks.yml) and Prism read this file. Between central
+# runs, Prism dispatches .github/workflows/fork-kit.yml here.
 
 [upstream]
 url = "https://github.com/pingdotgg/t3code.git"
@@ -14,9 +12,9 @@ track = 'tag:v\d+\.\d+\.\d+-nightly\.\d{8}\.\d+'
 
 [fork]
 branch = "main"
-# Upstream edits .github/ in most nightlies. Its pull_request workflows run on
-# the sync PR anyway, and this repository keeps no repository secrets: the one
-# environment (prism-android-signing) only deploys from prism-nightly.
+# Upstream edits .github/ in most nightlies, and its pull_request workflows run
+# on the sync PR anyway. Secrets live only in the fork-kit and
+# prism-android-signing environments, which a job reaches only by naming them.
 workflow_changes = "push"
 
 [ledger]
@@ -69,3 +67,16 @@ paths = [
   "apps/web/src/components/chat/ThreadDetailsUsage.logic.ts",
 ]
 tests = ["apps/server/src/usage/cliproxyApi.test.ts", "packages/shared/src/usageLimits.test.ts"]
+
+[[patch]]
+id = "prism-android"
+summary = "Build the Prism Android app: its own package, the Netbird CA and pairing links from device policy"
+paths = [
+  "apps/mobile/app.config.ts",
+  "apps/mobile/plugins/prism-netbird-ca.crt",
+  "apps/mobile/plugins/withAndroidNetworkSecurityConfig.cjs",
+  "apps/mobile/modules/t3-native-controls/android/**",
+  "apps/mobile/src/App.tsx",
+  "apps/mobile/src/features/connection/prismPairing.ts",
+]
+tests = []
