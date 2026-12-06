@@ -377,6 +377,40 @@ describe("HostResources pressure on Linux", () => {
   );
 });
 
+// No agents slice: agents run in the server's cgroup, which is `/` inside a container.
+describe("HostResources pressure in a container without the agents slice", () => {
+  const calm = "some avg10=0.00 avg60=0.00\nfull avg10=0.00 avg60=0.00\n";
+  it.effect.each([
+    {
+      case: "stays calm while only another tenant on the host stalls",
+      hostPsi: "some avg10=12.00 avg60=11.00\nfull avg10=11.00 avg60=10.00\n",
+      containerPsi: calm,
+      memory: "none",
+    },
+    {
+      case: "warns while the container's own memory stalls",
+      hostPsi: calm,
+      containerPsi: "some avg10=40.00\nfull avg10=12.00\n",
+      memory: "severe",
+    },
+  ])("$case", ({ hostPsi, containerPsi, memory }) =>
+    Effect.gen(function* () {
+      setup();
+      expect((yield* (yield* HostResources.HostResources).readPressure).memory).toBe(memory);
+    }).pipe(
+      Effect.provide(
+        linuxHost({
+          "/proc/self/cgroup": ["0::/\n"],
+          "/proc/pressure/memory": [hostPsi],
+          "/proc/pressure/cpu": [calm],
+          "/proc/pressure/io": [calm],
+          "/sys/fs/cgroup/memory.pressure": [containerPsi],
+        }),
+      ),
+    ),
+  );
+});
+
 const answersOnce = (level: number) => {
   let answered = false;
   return Effect.sync(() => {
