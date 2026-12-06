@@ -59,4 +59,34 @@ describe("turnFoldReplies", () => {
       ).toEqual(["answer"]);
     });
   });
+
+  describe("a cleanup note after a background-task kill", () => {
+    const answer = {
+      kind: "assistant",
+      id: "answer",
+      text: `## Mail router is live\n\n${"Routing verified against the live worker. ".repeat(60)}`,
+    } as const;
+    const kill = { kind: "work", toolName: "Run manage_task" } as const;
+    const note = (text: string): TurnFoldReplyEntry => ({ kind: "assistant", id: "final", text });
+    const cleanup = `I stopped the leftover verification task. ${"It had finished its check. ".repeat(20)}`;
+
+    it("keeps the answer when a plain note follows a display-titled task kill", () => {
+      const reasoning = { kind: "reasoning" } as const;
+      expect([
+        ...selectRetainedTurnFoldAssistantIds([answer, kill, reasoning, note(cleanup)]),
+      ]).toEqual(["answer"]);
+      expect([
+        ...selectRetainedTurnFoldAssistantIds([answer, kill, note("Stopped the leftover task.")]),
+      ]).toEqual(["answer"]);
+    });
+
+    it("does not treat a longer note as a sign-off without cleanup before it", () => {
+      expect([
+        ...selectRetainedTurnFoldAssistantIds([answer, { kind: "reasoning" }, note(cleanup)]),
+      ]).toEqual([]);
+      expect([
+        ...selectRetainedTurnFoldAssistantIds([answer, kill, note(`## Receipt\n\n${cleanup}`)]),
+      ]).toEqual([]);
+    });
+  });
 });
