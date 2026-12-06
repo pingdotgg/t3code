@@ -4,6 +4,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
 import type { CheckpointStoreError } from "./Errors.ts";
+import type { VcsCheckpointRecoveryFidelity } from "../vcs/checkpointRecoveryFidelity.ts";
 import type { VcsCheckpointOps, VcsCheckpointRange } from "../vcs/VcsDriver.ts";
 import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
 
@@ -24,6 +25,10 @@ export interface CaptureCheckpointInput {
   readonly indexCheckpointRef?: CheckpointRef;
   /** Called only when the original index tree was captured cleanly across root and populated submodules. */
   readonly onConfirmedIndexCaptured?: () => void;
+  /** Optional fidelity store to capture raw `.git/index` bytes, worktree bytes, and POSIX modes across root and submodules. */
+  readonly recoveryFidelity?: VcsCheckpointRecoveryFidelity;
+  /** Called only when full fidelity snapshots were captured across root and populated submodules. */
+  readonly onConfirmedFidelityCaptured?: () => void;
 }
 
 export type CheckpointRange = VcsCheckpointRange;
@@ -60,6 +65,10 @@ export interface RestoreCheckpointInput {
   readonly onConfirmedIgnoredFilesPreserved?: () => void;
   /** Called only when `indexCheckpointRef` was restored across root and populated submodules. */
   readonly onConfirmedIndexRestored?: () => void;
+  /** Optional fidelity store captured before forward restore; applied and verified during compensation. */
+  readonly recoveryFidelity?: VcsCheckpointRecoveryFidelity;
+  /** Called only when raw index, worktree bytes, POSIX modes, symlinks, and HEAD were verified identical across root and submodules. */
+  readonly onConfirmedFidelityRestored?: () => void;
 }
 
 export interface DiffCheckpointsInput {

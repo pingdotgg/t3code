@@ -41,7 +41,11 @@ import {
   REIMPORTED_HISTORY_ROLLBACK_MESSAGE,
   type VerifiedImportedCreation,
 } from "./importedThreadHistory.ts";
-import { CheckpointRestoreError, CheckpointServiceV2 } from "./CheckpointService.ts";
+import {
+  CheckpointRestoreError,
+  CheckpointServiceV2,
+  type PreparedCheckpointRestore,
+} from "./CheckpointService.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import { EventSinkV2 } from "./EventSink.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
@@ -427,6 +431,7 @@ export const layer: Layer.Layer<
       readonly unrestorableLabels: ReadonlyArray<string>;
       readonly restoreTargets: Parameters<CheckpointServiceV2["Service"]["restore"]>[0]["targets"];
       readonly scopes: Parameters<CheckpointServiceV2["Service"]["restore"]>[0]["scopes"];
+      readonly prepared?: PreparedCheckpointRestore;
     }) {
       yield* persistProgress(params.input, {
         stage: "mutating-files",
@@ -447,30 +452,58 @@ export const layer: Layer.Layer<
         ),
       );
 
-      yield* checkpoints.restore({ targets: params.restoreTargets, scopes: params.scopes }).pipe(
-        Effect.catchCauseIf(
-          (cause) => !Cause.hasInterruptsOnly(cause),
-          (cause) =>
-            Effect.gen(function* () {
-              const error =
-                Option.getOrUndefined(Cause.findErrorOption(cause)) ?? Cause.squash(cause);
-              const retryableUnchanged = isRetryableUnchangedRestoreFailure(error);
-              if (params.providerRewound) {
-                // Retry only the file restore when the restore layer confirms no workspace changes remain.
-                if (retryableUnchanged) {
-                  const saved = yield* persistProgress(params.input, {
-                    stage: "provider-rewound",
-                    verifiedCreation: params.verifiedCreation,
-                    snapshotProviderThread: params.snapshotProviderThread,
-                    unrestorableLabels: params.unrestorableLabels,
-                  }).pipe(Effect.orElseSucceed(() => false));
+      yield* checkpoints
+        .restore({
+          targets: params.restoreTargets,
+          scopes: params.scopes,
+          ...(params.prepared === undefined ? {} : { prepared: params.prepared }),
+        })
+        .pipe(
+          Effect.catchCauseIf(
+            (cause) => !Cause.hasInterruptsOnly(cause),
+            (cause) =>
+              Effect.gen(function* () {
+                const error =
+                  Option.getOrUndefined(Cause.findErrorOption(cause)) ?? Cause.squash(cause);
+                const retryableUnchanged = isRetryableUnchangedRestoreFailure(error);
+                if (params.providerRewound) {
+                  // Retry only the file restore when the restore layer confirms no workspace changes remain.
+                  if (retryableUnchanged) {
+                    const saved = yield* persistProgress(params.input, {
+                      stage: "provider-rewound",
+                      verifiedCreation: params.verifiedCreation,
+                      snapshotProviderThread: params.snapshotProviderThread,
+                      unrestorableLabels: params.unrestorableLabels,
+                    }).pipe(Effect.orElseSucceed(() => false));
+                    return yield* new CheckpointRollbackExecutionError({
+                      reason: saved ? "rollback-commit-failed" : "rollback-partially-applied",
+                      threadId: params.input.threadId,
+                      providerThreadId: params.input.providerThreadId,
+                      checkpointId: params.input.checkpointId,
+                      cause: error,
+                    });
+                  }
+                  yield* persistProgress(params.input, { stage: "aborted-after-mutation" }).pipe(
+                    Effect.ignore,
+                  );
                   return yield* new CheckpointRollbackExecutionError({
-                    reason: saved ? "rollback-commit-failed" : "rollback-partially-applied",
+                    reason: "rollback-partially-applied",
                     threadId: params.input.threadId,
                     providerThreadId: params.input.providerThreadId,
                     checkpointId: params.input.checkpointId,
                     cause: error,
                   });
+                }
+                if (retryableUnchanged) {
+                  const hasDurableKey = progressKey(params.input) !== undefined;
+                  const resetOk =
+                    !hasDurableKey ||
+                    (yield* persistProgress(params.input, { stage: "pending" }).pipe(
+                      Effect.orElseSucceed(() => false),
+                    ));
+                  if (resetOk) {
+                    return yield* Effect.failCause(cause);
+                  }
                 }
                 yield* persistProgress(params.input, { stage: "aborted-after-mutation" }).pipe(
                   Effect.ignore,
@@ -482,31 +515,9 @@ export const layer: Layer.Layer<
                   checkpointId: params.input.checkpointId,
                   cause: error,
                 });
-              }
-              if (retryableUnchanged) {
-                const hasDurableKey = progressKey(params.input) !== undefined;
-                const resetOk =
-                  !hasDurableKey ||
-                  (yield* persistProgress(params.input, { stage: "pending" }).pipe(
-                    Effect.orElseSucceed(() => false),
-                  ));
-                if (resetOk) {
-                  return yield* Effect.failCause(cause);
-                }
-              }
-              yield* persistProgress(params.input, { stage: "aborted-after-mutation" }).pipe(
-                Effect.ignore,
-              );
-              return yield* new CheckpointRollbackExecutionError({
-                reason: "rollback-partially-applied",
-                threadId: params.input.threadId,
-                providerThreadId: params.input.providerThreadId,
-                checkpointId: params.input.checkpointId,
-                cause: error,
-              });
-            }),
-        ),
-      );
+              }),
+          ),
+        );
     });
 
     // Runs inside execute's span; also resumes commit-only retries without re-rewinding provider or files.
@@ -1080,10 +1091,15 @@ export const layer: Layer.Layer<
         targetOrdinal,
         hasTaskFolder: taskFolder !== null,
       });
+      let preparedRestore: PreparedCheckpointRestore | undefined;
+      yield* Effect.addFinalizer(() =>
+        preparedRestore === undefined ? Effect.void : preparedRestore.cleanup,
+      );
       if (restoreFiles) {
         if (restoreTargets.length === 0) return yield* invalidTarget();
-        // Preflight-check all target refs (root + populated submodules + ignored-file safety) before mutating provider history.
-        yield* checkpoints.validateRestoreTargets({
+        // Preflight-check targets and capture complete recovery snapshots (root + recursive
+        // submodules + fidelity metadata) before opening or rewinding provider history.
+        preparedRestore = yield* checkpoints.prepareRestore({
           targets: restoreTargets,
           scopes: [scope, ...repositories],
         });
@@ -1203,6 +1219,7 @@ export const layer: Layer.Layer<
           unrestorableLabels,
           restoreTargets,
           scopes: [scope, ...repositories],
+          ...(preparedRestore === undefined ? {} : { prepared: preparedRestore }),
         });
       }
       const mutatedExternalState = shouldRollbackProvider || restoreFiles;

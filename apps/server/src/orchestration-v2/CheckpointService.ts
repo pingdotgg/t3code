@@ -32,6 +32,10 @@ import * as Schema from "effect/Schema";
 import { isGitImport, parseTurnDiffFilesFromNumstat } from "../checkpointing/Diffs.ts";
 import type { CheckpointStoreError } from "../checkpointing/Errors.ts";
 import * as CheckpointStore from "../checkpointing/CheckpointStore.ts";
+import {
+  createCheckpointRecoveryFidelity,
+  type VcsCheckpointRecoveryFidelity,
+} from "../vcs/checkpointRecoveryFidelity.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
 
@@ -169,6 +173,11 @@ export const nestedScopePaths = Effect.fn("CheckpointService.nestedScopePaths")(
   return nested as NestedScopePaths;
 });
 
+export interface PreparedCheckpointRestore {
+  /** Deletes unused prepared recovery refs and temporary fidelity storage if restore never runs. */
+  readonly cleanup: Effect.Effect<void>;
+}
+
 export interface CheckpointServiceV2Shape {
   readonly prepareRootRunScope: (input: {
     readonly threadId: ThreadId;
@@ -263,6 +272,17 @@ export interface CheckpointServiceV2Shape {
     readonly scopes?: ReadonlyArray<Pick<OrchestrationV2CheckpointScope, "id" | "cwd">>;
   }) => Effect.Effect<void, CheckpointServiceV2Error>;
   /**
+   * Preflight-validates target checkpoints and captures complete pre-rewind recovery snapshots
+   * (worktree, index, raw fidelity metadata, and recursive submodules) before any external mutation.
+   */
+  readonly prepareRestore: (input: {
+    readonly targets: ReadonlyArray<{
+      readonly scope: Pick<OrchestrationV2CheckpointScope, "id" | "cwd">;
+      readonly checkpoint: Pick<OrchestrationV2Checkpoint, "ordinalWithinScope" | "ref" | "status">;
+    }>;
+    readonly scopes: ReadonlyArray<Pick<OrchestrationV2CheckpointScope, "id" | "cwd">>;
+  }) => Effect.Effect<PreparedCheckpointRestore, CheckpointServiceV2Error>;
+  /**
    * Restores a thread's folders together. Every snapshot is checked before a folder changes and
    * each folder is snapshotted first, so a restore that fails puts back the ones already
    * restored: a rewind changes all of them or none.
@@ -274,6 +294,8 @@ export interface CheckpointServiceV2Shape {
     }>;
     /** Every folder of the thread with checkpoints of its own; a restore leaves the others' alone. */
     readonly scopes: ReadonlyArray<Pick<OrchestrationV2CheckpointScope, "id" | "cwd">>;
+    /** Pre-captured recovery snapshots from `prepareRestore` when prepared prior to provider rewind. */
+    readonly prepared?: PreparedCheckpointRestore;
   }) => Effect.Effect<void, CheckpointServiceV2Error>;
   readonly deleteStaleRefs: (input: {
     readonly scope: OrchestrationV2CheckpointScope;
@@ -936,92 +958,66 @@ export const layer: Layer.Layer<
       }
     });
 
-    const restore: CheckpointServiceV2Shape["restore"] = Effect.fn("CheckpointService.restore")(
-      function* (input) {
+    interface PreparedRestoreEntry {
+      readonly target: RestoreTarget;
+      readonly snapshot: Pick<
+        CheckpointStore.RestoreCheckpointInput,
+        "cwd" | "checkpointRef" | "excludePaths" | "submoduleContextRefs"
+      >;
+      readonly indexCheckpointRef: CheckpointRef;
+      readonly indexCaptured: boolean;
+      readonly fidelityCaptured: boolean;
+      forwardIgnoredFilesPreserved: boolean;
+      modified: boolean;
+      // A snapshot that could not be put back is the only copy of this attempt's pre-rewind state.
+      unrecovered: boolean;
+    }
+
+    interface PreparedRestoreState {
+      readonly snapshots: Array<PreparedRestoreEntry>;
+      readonly recoveryFidelity: VcsCheckpointRecoveryFidelity;
+      handedOff: boolean;
+    }
+
+    const preparedRestoreStates = new WeakMap<PreparedCheckpointRestore, PreparedRestoreState>();
+
+    const cleanupPreparedState = (state: PreparedRestoreState) =>
+      Effect.suspend(() =>
+        Effect.forEach(
+          state.snapshots.filter((entry) => !entry.unrecovered),
+          (entry) =>
+            checkpointStore
+              .deleteCheckpointRefs({
+                cwd: entry.snapshot.cwd,
+                checkpointRefs: [entry.snapshot.checkpointRef, entry.indexCheckpointRef],
+                ...(entry.snapshot.submoduleContextRefs === undefined
+                  ? {}
+                  : { submoduleContextRefs: entry.snapshot.submoduleContextRefs }),
+              })
+              .pipe(Effect.ignore),
+          { discard: true },
+        ).pipe(Effect.ensuring(state.recoveryFidelity.cleanup)),
+      );
+
+    const capturePreparedRestoreState = Effect.fn("CheckpointService.capturePreparedRestoreState")(
+      function* (input: {
+        readonly targets: ReadonlyArray<RestoreTarget>;
+        readonly scopes: ReadonlyArray<Pick<OrchestrationV2CheckpointScope, "id" | "cwd">>;
+      }) {
         yield* validateRestoreTargets({ targets: input.targets, scopes: input.scopes });
         const attemptId = yield* random.uuidV4();
         const nested = yield* resolveNestedScopePaths(input.scopes);
-        const snapshots: Array<{
-          readonly target: RestoreTarget;
-          readonly snapshot: Pick<
-            CheckpointStore.RestoreCheckpointInput,
-            "cwd" | "checkpointRef" | "excludePaths" | "submoduleContextRefs"
-          >;
-          readonly indexCheckpointRef: CheckpointRef;
-          readonly indexCaptured: boolean;
-          forwardIgnoredFilesPreserved: boolean;
-          modified: boolean;
-          // A snapshot that could not be put back is the only copy of this attempt's pre-rewind state.
-          unrecovered: boolean;
-        }> = [];
-        const compensate = Effect.gen(function* () {
-          let compensatedCleanly = true;
-          for (const entry of snapshots.toReversed()) {
-            if (!entry.modified) continue;
-            let compensationIgnoredFilesPreserved = false;
-            let compensationIndexRestored = false;
-            const restored = yield* withWorkspaceLock(
-              entry.snapshot.cwd,
-              checkpointStore.restoreCheckpoint({
-                ...entry.snapshot,
-                ...(entry.indexCaptured ? { indexCheckpointRef: entry.indexCheckpointRef } : {}),
-                fallbackToHead: false,
-                strictSubmodules: true,
-                preserveIgnoredFiles: true,
-                onConfirmedIgnoredFilesPreserved: () => {
-                  compensationIgnoredFilesPreserved = true;
-                },
-                onConfirmedIndexRestored: () => {
-                  compensationIndexRestored = true;
-                },
-              }),
-            ).pipe(
-              Effect.catchCause((cause) => {
-                entry.unrecovered = true;
-                compensatedCleanly = false;
-                return Effect.logWarning("A failed rewind left a folder partly restored", {
-                  cwd: entry.snapshot.cwd,
-                  preRewindRef: entry.snapshot.checkpointRef,
-                  preRewindIndexRef: entry.indexCheckpointRef,
-                  cause,
-                }).pipe(Effect.as(false));
-              }),
-            );
-            const fullyRecovered =
-              restored &&
-              entry.indexCaptured &&
-              entry.forwardIgnoredFilesPreserved &&
-              compensationIgnoredFilesPreserved &&
-              compensationIndexRestored;
-            if (!fullyRecovered) {
-              entry.unrecovered = true;
-              compensatedCleanly = false;
-            }
-          }
-          return compensatedCleanly;
-        });
-        const cleanupSnapshots = Effect.suspend(() =>
-          Effect.forEach(
-            snapshots.filter((entry) => !entry.unrecovered),
-            (entry) =>
-              checkpointStore
-                .deleteCheckpointRefs({
-                  cwd: entry.snapshot.cwd,
-                  checkpointRefs: [entry.snapshot.checkpointRef, entry.indexCheckpointRef],
-                  ...(entry.snapshot.submoduleContextRefs === undefined
-                    ? {}
-                    : { submoduleContextRefs: entry.snapshot.submoduleContextRefs }),
-                })
-                .pipe(Effect.ignore),
-            { discard: true },
-          ),
-        );
+        const state: PreparedRestoreState = {
+          snapshots: [],
+          recoveryFidelity: createCheckpointRecoveryFidelity(),
+          handedOff: false,
+        };
         yield* Effect.uninterruptibleMask((restoreInterruptibility) =>
           Effect.gen(function* () {
             const exit = yield* Effect.exit(
               restoreInterruptibility(
                 Effect.gen(function* () {
-                  // Phase 1: capture complete worktree + index recovery snapshots across all targets before mutating any folder.
+                  // Phase 1: capture complete worktree + index + fidelity recovery snapshots across all targets before mutating anything.
                   for (const target of input.targets) {
                     yield* withWorkspaceLock(
                       target.scope.cwd,
@@ -1041,17 +1037,22 @@ export const layer: Layer.Layer<
                           `pre-rewind-index-attempts/${attemptId}`,
                         ).pipe(Effect.provideService(Digest.Digest, crypto));
                         let indexCaptured = false;
+                        let fidelityCaptured = false;
                         yield* checkpointStore.captureCheckpoint({
                           ...folder,
                           checkpointRef: preRewindRef,
                           indexCheckpointRef: preRewindIndexRef,
+                          recoveryFidelity: state.recoveryFidelity,
                           strictSubmodules: true,
                           requireCompleteSnapshot: true,
                           onConfirmedIndexCaptured: () => {
                             indexCaptured = true;
                           },
+                          onConfirmedFidelityCaptured: () => {
+                            fidelityCaptured = true;
+                          },
                         });
-                        if (!indexCaptured) {
+                        if (!indexCaptured || !fidelityCaptured) {
                           yield* checkpointStore
                             .deleteCheckpointRefs({
                               cwd: target.scope.cwd,
@@ -1060,14 +1061,15 @@ export const layer: Layer.Layer<
                             })
                             .pipe(Effect.ignore);
                           return yield* Effect.fail(
-                            "Could not capture a complete index recovery snapshot.",
+                            "Could not capture a complete recovery snapshot.",
                           );
                         }
-                        snapshots.push({
+                        state.snapshots.push({
                           target,
                           snapshot: { ...folder, checkpointRef: preRewindRef },
                           indexCheckpointRef: preRewindIndexRef,
                           indexCaptured,
+                          fidelityCaptured,
                           forwardIgnoredFilesPreserved: false,
                           modified: false,
                           unrecovered: false,
@@ -1077,7 +1079,101 @@ export const layer: Layer.Layer<
                       Effect.catch((cause) => Effect.flip(restoreFailed(target, cause, true))),
                     );
                   }
+                }),
+              ),
+            );
+            if (Exit.isFailure(exit)) {
+              yield* cleanupPreparedState(state);
+              return yield* Effect.failCause(exit.cause);
+            }
+          }),
+        );
+        return state;
+      },
+    );
 
+    const prepareRestore: CheckpointServiceV2Shape["prepareRestore"] = Effect.fn(
+      "CheckpointService.prepareRestore",
+    )(function* (input) {
+      const state = yield* capturePreparedRestoreState(input);
+      const handle: PreparedCheckpointRestore = {
+        cleanup: Effect.suspend(() =>
+          state.handedOff ? Effect.void : cleanupPreparedState(state),
+        ),
+      };
+      preparedRestoreStates.set(handle, state);
+      return handle;
+    });
+
+    const restore: CheckpointServiceV2Shape["restore"] = Effect.fn("CheckpointService.restore")(
+      function* (input) {
+        const preparedState =
+          input.prepared === undefined ? undefined : preparedRestoreStates.get(input.prepared);
+        const state =
+          preparedState !== undefined && !preparedState.handedOff
+            ? preparedState
+            : yield* capturePreparedRestoreState({ targets: input.targets, scopes: input.scopes });
+        const { snapshots, recoveryFidelity } = state;
+        const compensate = Effect.gen(function* () {
+          let compensatedCleanly = true;
+          for (const entry of snapshots.toReversed()) {
+            if (!entry.modified) continue;
+            let compensationIgnoredFilesPreserved = false;
+            let compensationIndexRestored = false;
+            let compensationFidelityRestored = false;
+            const restored = yield* withWorkspaceLock(
+              entry.snapshot.cwd,
+              checkpointStore.restoreCheckpoint({
+                ...entry.snapshot,
+                ...(entry.indexCaptured ? { indexCheckpointRef: entry.indexCheckpointRef } : {}),
+                recoveryFidelity,
+                fallbackToHead: false,
+                strictSubmodules: true,
+                preserveIgnoredFiles: true,
+                onConfirmedIgnoredFilesPreserved: () => {
+                  compensationIgnoredFilesPreserved = true;
+                },
+                onConfirmedIndexRestored: () => {
+                  compensationIndexRestored = true;
+                },
+                onConfirmedFidelityRestored: () => {
+                  compensationFidelityRestored = true;
+                },
+              }),
+            ).pipe(
+              Effect.catchCause((cause) => {
+                entry.unrecovered = true;
+                compensatedCleanly = false;
+                return Effect.logWarning("A failed rewind left a folder partly restored", {
+                  cwd: entry.snapshot.cwd,
+                  preRewindRef: entry.snapshot.checkpointRef,
+                  preRewindIndexRef: entry.indexCheckpointRef,
+                  cause,
+                }).pipe(Effect.as(false));
+              }),
+            );
+            const fullyRecovered =
+              restored &&
+              entry.indexCaptured &&
+              entry.fidelityCaptured &&
+              entry.forwardIgnoredFilesPreserved &&
+              compensationIgnoredFilesPreserved &&
+              compensationIndexRestored &&
+              compensationFidelityRestored;
+            if (!fullyRecovered) {
+              entry.unrecovered = true;
+              compensatedCleanly = false;
+            }
+          }
+          return compensatedCleanly;
+        });
+        const cleanupSnapshots = cleanupPreparedState(state);
+        yield* Effect.uninterruptibleMask((restoreInterruptibility) =>
+          Effect.gen(function* () {
+            state.handedOff = true;
+            const exit = yield* Effect.exit(
+              restoreInterruptibility(
+                Effect.gen(function* () {
                   // Phase 2: apply target restores now that every target has a complete recovery snapshot.
                   for (const entry of snapshots) {
                     yield* withWorkspaceLock(
@@ -1436,6 +1532,7 @@ export const layer: Layer.Layer<
       capturesSoFar: (cwd: string) => Effect.sync(() => capturesSoFar(cwd)),
       captureRepository,
       validateRestoreTargets,
+      prepareRestore,
       restore,
       deleteStaleRefs,
       discardRepositorySnapshots,

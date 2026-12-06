@@ -549,7 +549,11 @@ it.effect(
       });
 
       const runScenario = (
-        mode: "early-lock" | "late-lock-uncompensated" | "late-lock-compensated",
+        mode:
+          | "early-lock"
+          | "late-lock-uncompensated"
+          | "late-lock-compensated"
+          | "late-lock-fidelity-lost",
       ) =>
         Effect.gen(function* () {
           const restoreCalls: string[] = [];
@@ -566,6 +570,9 @@ it.effect(
                     Effect.sync(() => {
                       if (input.indexCheckpointRef !== undefined) {
                         input.onConfirmedIndexCaptured?.();
+                      }
+                      if (input.recoveryFidelity !== undefined) {
+                        input.onConfirmedFidelityCaptured?.();
                       }
                       return null;
                     }),
@@ -587,6 +594,12 @@ it.effect(
                     }
                     if (input.indexCheckpointRef !== undefined) {
                       input.onConfirmedIndexRestored?.();
+                    }
+                    if (
+                      input.recoveryFidelity !== undefined &&
+                      mode !== "late-lock-fidelity-lost"
+                    ) {
+                      input.onConfirmedFidelityRestored?.();
                     }
                     return Effect.succeed(true);
                   },
@@ -624,6 +637,15 @@ it.effect(
       assert.equal(uncompensated.restoreCalls.length, 2);
       // Pre-rewind refs must be retained when compensation fails.
       assert.deepEqual(uncompensated.deletedRefs, []);
+
+      const fidelityLost = yield* runScenario("late-lock-fidelity-lost");
+      assert.equal(fidelityLost.error._tag, "CheckpointRestoreError");
+      if (fidelityLost.error._tag === "CheckpointRestoreError") {
+        assert.isFalse(fidelityLost.error.workspaceUnchanged);
+      }
+      assert.equal(fidelityLost.restoreCalls.length, 2);
+      // Pre-rewind refs must be retained when fidelity verification cannot be confirmed.
+      assert.deepEqual(fidelityLost.deletedRefs, []);
 
       const compensated = yield* runScenario("late-lock-compensated");
       assert.equal(compensated.error._tag, "CheckpointRestoreError");
@@ -1701,6 +1723,227 @@ it.live(
         assert.lengthOf(yield* listRefs(subCwd, "/pre-rewind-attempts/"), 1);
         assert.lengthOf(yield* listRefs(subCwd, "/pre-rewind-index-attempts/"), 1);
       }).pipe(Effect.provide(armedLayer));
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Layer.mergeAll(
+          NodeServices.layer,
+          NodeCrypto.layer,
+          VcsProcess.layer.pipe(
+            Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+          ),
+        ),
+      ),
+    ),
+);
+
+it.live(
+  "preserves CRLF bytes, 0600 permissions on force-added ignored files, and git add -N intent-to-add entries during compensation, and refuses workspaceUnchanged when fidelity verification fails",
+  () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const realVcsProcess = yield* VcsProcess.VcsProcess;
+      const git = (cwd: string, args: ReadonlyArray<string>) =>
+        realVcsProcess.run({ operation: "test.git", command: "git", cwd, args });
+      const initRepo = Effect.fn("initFidelityRepo")(function* (prefix: string) {
+        const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix });
+        yield* git(cwd, ["init", "-b", "main"]);
+        yield* git(cwd, ["config", "user.email", "test@example.com"]);
+        yield* git(cwd, ["config", "user.name", "Test"]);
+        // Enable CRLF normalization so naive Git capture/restore would mangle CRLF to LF.
+        yield* git(cwd, ["config", "core.autocrlf", "input"]);
+        yield* fileSystem.writeFileString(path.join(cwd, ".gitignore"), "*.log\n");
+        yield* fileSystem.writeFileString(path.join(cwd, "tracked.txt"), "base\n");
+        yield* git(cwd, ["add", "."]);
+        yield* git(cwd, ["commit", "-m", "initial"]);
+        return cwd;
+      });
+
+      const subSrc = yield* initRepo("t3-fid-sub-src-");
+      const repoA = yield* initRepo("t3-fid-repo-a-");
+      const repoB = yield* initRepo("t3-fid-repo-b-");
+      yield* git(repoA, ["-c", "protocol.file.allow=always", "submodule", "add", subSrc, "sub"]);
+      yield* git(repoA, ["commit", "-m", "add submodule"]);
+      const subCwd = path.join(repoA, "sub");
+
+      const listRefs = (cwd: string, needle: string) =>
+        git(cwd, ["for-each-ref", "--format=%(refname)", "refs/t3/orchestration-v2/"]).pipe(
+          Effect.map((result) => result.stdout.split("\n").filter((line) => line.includes(needle))),
+        );
+
+      let tamperBeforeVerify = false;
+      let compensationRestoreSeen = false;
+      const customVcsProcess = Layer.succeed(VcsProcess.VcsProcess, {
+        run: (input) =>
+          Effect.gen(function* () {
+            if (
+              tamperBeforeVerify &&
+              input.cwd === repoA &&
+              input.args.includes("restore") &&
+              input.args.some((arg) => arg.includes("core.autocrlf=false"))
+            ) {
+              compensationRestoreSeen = true;
+            }
+            if (
+              tamperBeforeVerify &&
+              compensationRestoreSeen &&
+              input.cwd === repoA &&
+              input.args.includes("ls-files") &&
+              input.args.includes("--others") &&
+              input.args.includes("--exclude-standard")
+            ) {
+              // Simulate external permission/content drift right before fidelity verification.
+              yield* fileSystem.chmod(path.join(repoA, "forced.log"), 0o644).pipe(Effect.ignore);
+            }
+            return yield* realVcsProcess.run(input);
+          }),
+      });
+
+      const layerService = makeRealCheckpointServiceLayer(
+        customVcsProcess,
+        repoA,
+        "t3-fid-recovery-",
+      );
+
+      yield* Effect.gen(function* () {
+        const store = yield* CheckpointStore.CheckpointStore;
+        const checkpoints = yield* CheckpointService.CheckpointServiceV2;
+        const now = DateTime.makeUnsafe("2026-07-28T00:00:00.000Z");
+        const scopeA: OrchestrationV2CheckpointScope = {
+          id: CheckpointScopeId.make("checkpoint-scope:fid-a"),
+          threadId: ThreadId.make("thread:fid"),
+          runId: RunId.make("run:fid:1"),
+          nodeId: NodeId.make("node:fid:1"),
+          parentScopeId: null,
+          providerThreadId: ProviderThreadId.make("provider-thread:fid"),
+          kind: "root_run",
+          ordinalWithinParent: 0,
+          advancesAppRunCount: true,
+          cwd: repoA,
+          createdAt: now,
+        };
+        const scopeB: OrchestrationV2CheckpointScope = {
+          ...scopeA,
+          id: CheckpointScopeId.make("checkpoint-scope:fid-b"),
+          kind: "manual",
+          cwd: repoB,
+        };
+        const targetRefA = CheckpointRef.make("refs/t3/checkpoints/fid-a/0");
+        const targetRefB = CheckpointRef.make("refs/t3/checkpoints/fid-b/0");
+        yield* store.captureCheckpoint({
+          cwd: repoA,
+          checkpointRef: targetRefA,
+          strictSubmodules: true,
+        });
+        yield* store.captureCheckpoint({
+          cwd: repoB,
+          checkpointRef: targetRefB,
+          strictSubmodules: true,
+        });
+        const checkpointA: OrchestrationV2Checkpoint = {
+          id: CheckpointId.make("checkpoint:fid-a:0"),
+          threadId: scopeA.threadId,
+          scopeId: scopeA.id,
+          runId: null,
+          nodeId: scopeA.nodeId,
+          parentCheckpointId: null,
+          ordinalWithinScope: 0,
+          appRunOrdinal: null,
+          ref: targetRefA,
+          status: "ready",
+          files: [],
+          capturedAt: now,
+        };
+        const checkpointB: OrchestrationV2Checkpoint = {
+          ...checkpointA,
+          id: CheckpointId.make("checkpoint:fid-b:0"),
+          scopeId: scopeB.id,
+          ref: targetRefB,
+        };
+
+        // Setup CRLF + 0600 force-added ignored file AND `git add -N` intent-to-add entry in both root and submodule.
+        const forcedPath = path.join(repoA, "forced.log");
+        const itaPath = path.join(repoA, "ita.txt");
+        const subForcedPath = path.join(subCwd, "sub-forced.log");
+        const subItaPath = path.join(subCwd, "sub-ita.txt");
+
+        yield* fileSystem.writeFileString(forcedPath, "STAGED=1\r\n");
+        yield* fileSystem.chmod(forcedPath, 0o600);
+        yield* git(repoA, ["add", "-f", "forced.log"]);
+        yield* fileSystem.writeFileString(forcedPath, "LINE1\r\nLINE2\r\n");
+        yield* fileSystem.chmod(forcedPath, 0o600);
+
+        yield* fileSystem.writeFileString(itaPath, "ITA_BODY\r\n");
+        yield* fileSystem.chmod(itaPath, 0o600);
+        yield* git(repoA, ["add", "-N", "ita.txt"]);
+
+        yield* fileSystem.writeFileString(subForcedPath, "SUB_CRLF\r\n");
+        yield* fileSystem.chmod(subForcedPath, 0o600);
+        yield* git(subCwd, ["add", "-f", "sub-forced.log"]);
+        yield* fileSystem.writeFileString(subItaPath, "SUB_ITA\r\n");
+        yield* fileSystem.chmod(subItaPath, 0o600);
+        yield* git(subCwd, ["add", "-N", "sub-ita.txt"]);
+
+        // 1. Repo B is locked -> compensation restores exact CRLF bytes, 0600 mode, and `git add -N` state.
+        const repoBLock = path.join(repoB, ".git", "index.lock");
+        yield* fileSystem.writeFileString(repoBLock, "");
+        const compErr = yield* checkpoints
+          .restore({
+            targets: [
+              { scope: scopeA, checkpoint: checkpointA },
+              { scope: scopeB, checkpoint: checkpointB },
+            ],
+            scopes: [scopeA, scopeB],
+          })
+          .pipe(Effect.flip);
+
+        assert.equal(compErr._tag, "CheckpointRestoreError");
+        if (compErr._tag === "CheckpointRestoreError") {
+          assert.isTrue(compErr.workspaceUnchanged);
+        }
+        assert.equal(yield* fileSystem.readFileString(forcedPath), "LINE1\r\nLINE2\r\n");
+        assert.equal((yield* fileSystem.stat(forcedPath)).mode & 0o7777, 0o600);
+        assert.equal(yield* fileSystem.readFileString(itaPath), "ITA_BODY\r\n");
+        assert.equal((yield* fileSystem.stat(itaPath)).mode & 0o7777, 0o600);
+        const rootPorcelain = (yield* git(repoA, ["status", "--porcelain=v1", "-uall"])).stdout;
+        assert.include(rootPorcelain, " A ita.txt\n");
+        assert.notInclude(rootPorcelain, "?? ita.txt");
+
+        assert.equal(yield* fileSystem.readFileString(subForcedPath), "SUB_CRLF\r\n");
+        assert.equal((yield* fileSystem.stat(subForcedPath)).mode & 0o7777, 0o600);
+        const subPorcelain = (yield* git(subCwd, ["status", "--porcelain=v1", "-uall"])).stdout;
+        assert.include(subPorcelain, " A sub-ita.txt\n");
+        assert.notInclude(subPorcelain, "?? sub-ita.txt");
+        assert.deepEqual(yield* listRefs(repoA, "/pre-rewind-attempts/"), []);
+        assert.deepEqual(yield* listRefs(subCwd, "/pre-rewind-attempts/"), []);
+
+        // 2. When fidelity verification detects drift (0600 widened to 0644 before verify),
+        //    compensation MUST report workspaceUnchanged: false and preserve recovery refs.
+        tamperBeforeVerify = true;
+        compensationRestoreSeen = false;
+        const tamperedErr = yield* checkpoints
+          .restore({
+            targets: [
+              { scope: scopeA, checkpoint: checkpointA },
+              { scope: scopeB, checkpoint: checkpointB },
+            ],
+            scopes: [scopeA, scopeB],
+          })
+          .pipe(Effect.flip);
+        tamperBeforeVerify = false;
+        yield* fileSystem.remove(repoBLock);
+
+        assert.isTrue(compensationRestoreSeen);
+        assert.equal(tamperedErr._tag, "CheckpointRestoreError");
+        if (tamperedErr._tag === "CheckpointRestoreError") {
+          assert.isFalse(tamperedErr.workspaceUnchanged);
+        }
+        assert.lengthOf(yield* listRefs(repoA, "/pre-rewind-attempts/"), 1);
+        assert.lengthOf(yield* listRefs(repoA, "/pre-rewind-index-attempts/"), 1);
+        assert.lengthOf(yield* listRefs(subCwd, "/pre-rewind-attempts/"), 1);
+        assert.lengthOf(yield* listRefs(subCwd, "/pre-rewind-index-attempts/"), 1);
+      }).pipe(Effect.provide(layerService));
     }).pipe(
       Effect.scoped,
       Effect.provide(

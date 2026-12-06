@@ -9,6 +9,7 @@ import type {
   VcsRepositoryIdentity,
 } from "@t3tools/contracts";
 import { CheckpointRef } from "@t3tools/contracts";
+import type { VcsCheckpointRecoveryFidelity } from "./checkpointRecoveryFidelity.ts";
 import * as VcsProcess from "./VcsProcess.ts";
 
 export interface VcsCaptureCheckpointInput {
@@ -28,6 +29,10 @@ export interface VcsCaptureCheckpointInput {
   readonly indexCheckpointRef?: CheckpointRef;
   /** Called only when the original index tree was captured cleanly across root and populated submodules. */
   readonly onConfirmedIndexCaptured?: () => void;
+  /** Optional fidelity store to capture raw `.git/index` bytes, worktree bytes, and POSIX modes across root and submodules. */
+  readonly recoveryFidelity?: VcsCheckpointRecoveryFidelity;
+  /** Called only when full fidelity snapshots were captured across root and populated submodules. */
+  readonly onConfirmedFidelityCaptured?: () => void;
 }
 
 /**
@@ -80,6 +85,10 @@ export interface VcsRestoreCheckpointInput {
   readonly onConfirmedIgnoredFilesPreserved?: () => void;
   /** Called only when `indexCheckpointRef` was restored across root and populated submodules. */
   readonly onConfirmedIndexRestored?: () => void;
+  /** Optional fidelity store captured before forward restore; applied and verified during compensation. */
+  readonly recoveryFidelity?: VcsCheckpointRecoveryFidelity;
+  /** Called only when raw index, worktree bytes, POSIX modes, symlinks, and HEAD were verified identical across root and submodules. */
+  readonly onConfirmedFidelityRestored?: () => void;
 }
 
 export const CHECKPOINT_DIFF_MAX_OUTPUT_BYTES = 10_000_000;

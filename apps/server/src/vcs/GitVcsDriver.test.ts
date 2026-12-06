@@ -2270,7 +2270,11 @@ it.live(
       const driver = yield* GitVcsDriver.makeVcsDriverShape().pipe(
         Effect.provideService(VcsProcess.VcsProcess, {
           run: (input) => {
-            if (failSubmoduleForeach && input.args.includes("submodule")) {
+            if (
+              failSubmoduleForeach &&
+              (input.operation === "GitVcsDriver.checkpoints.listSubmodules" ||
+                input.args.includes("submodule"))
+            ) {
               return Effect.fail(
                 new VcsProcessExitError({
                   operation: input.operation,
@@ -2610,6 +2614,338 @@ it.effect(
           checkpointRef: headRef,
           strictSubmodules: true,
         }),
+      );
+    }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
+);
+
+it.live(
+  "fails closed on escaping .gitmodules paths, symlink escapes, and submodule cycles without touching external worktrees",
+  () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const driver = yield* GitVcsDriver.makeVcsDriverShape();
+      const git = (cwd: string, args: ReadonlyArray<string>) =>
+        driver.execute({ operation: "test.git", cwd, args });
+
+      const parentDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-sub-escape-" });
+      const repo = path.join(parentDir, "repo");
+      const sibling = path.join(parentDir, "sibling");
+      yield* fileSystem.makeDirectory(repo, { recursive: true });
+      yield* git(repo, ["init", "-b", "main"]);
+      yield* git(repo, ["config", "user.email", "test@example.com"]);
+      yield* git(repo, ["config", "user.name", "Test"]);
+      yield* fileSystem.writeFileString(path.join(repo, "file.txt"), "v0\n");
+      yield* git(repo, ["add", "."]);
+      yield* git(repo, ["commit", "-m", "initial"]);
+
+      // Create a linked sibling worktree with unsaved edits and untracked files.
+      yield* git(repo, ["worktree", "add", "-b", "sibling-branch", sibling, "HEAD"]);
+      yield* fileSystem.writeFileString(path.join(sibling, "file.txt"), "sibling-unsaved-edit\n");
+      yield* fileSystem.writeFileString(
+        path.join(sibling, "untracked-sibling.txt"),
+        "sibling-untracked-secret\n",
+      );
+
+      const targetRef = CheckpointRef.make("refs/t3/checkpoints/escape/0");
+      yield* driver.checkpoints.captureCheckpoint({
+        cwd: repo,
+        checkpointRef: targetRef,
+        strictSubmodules: true,
+      });
+      yield* fileSystem.writeFileString(path.join(repo, "file.txt"), "repo-edited\n");
+
+      const assertSiblingUntouched = Effect.gen(function* () {
+        assert.strictEqual(
+          yield* fileSystem.readFileString(path.join(sibling, "file.txt")),
+          "sibling-unsaved-edit\n",
+        );
+        assert.strictEqual(
+          yield* fileSystem.readFileString(path.join(sibling, "untracked-sibling.txt")),
+          "sibling-untracked-secret\n",
+        );
+        assert.strictEqual(
+          yield* fileSystem.readFileString(path.join(repo, "file.txt")),
+          "repo-edited\n",
+        );
+      });
+
+      const assertRejectedPreflightAndRestore = Effect.gen(function* () {
+        const preflightErr = yield* driver.checkpoints
+          .hasCheckpointRef({
+            cwd: repo,
+            checkpointRef: targetRef,
+            strictSubmodules: true,
+            preserveIgnoredFiles: true,
+          })
+          .pipe(Effect.flip);
+        assert.strictEqual(preflightErr._tag, "VcsProcessExitError");
+
+        let unchanged = false;
+        const restoreErr = yield* driver.checkpoints
+          .restoreCheckpoint({
+            cwd: repo,
+            checkpointRef: targetRef,
+            fallbackToHead: false,
+            strictSubmodules: true,
+            preserveIgnoredFiles: true,
+            onConfirmedWorkspaceUnchanged: () => {
+              unchanged = true;
+            },
+          })
+          .pipe(Effect.flip);
+        assert.strictEqual(restoreErr._tag, "VcsProcessExitError");
+        assert.isTrue(unchanged);
+        yield* assertSiblingUntouched;
+      });
+
+      // 1. Parent traversal in `.gitmodules` (`path = ../sibling`) fails closed.
+      yield* fileSystem.writeFileString(
+        path.join(repo, ".gitmodules"),
+        '[submodule "escape"]\n\tpath = ../sibling\n\turl = https://example.com/escape.git\n',
+      );
+      yield* assertRejectedPreflightAndRestore;
+
+      // 2. Absolute, Windows drive/UNC, `.`, and empty paths in `.gitmodules` fail closed.
+      for (const badPath of [sibling, "/etc/passwd", "C:\\sibling", "\\\\server\\share", ".", ""]) {
+        yield* fileSystem.writeFileString(
+          path.join(repo, ".gitmodules"),
+          `[submodule "bad"]\n\tpath = ${badPath}\n\turl = https://example.com/bad.git\n`,
+        );
+        yield* assertRejectedPreflightAndRestore;
+      }
+
+      // 3. Symlink escape (both direct symlink and uncreated descendant beneath escaping symlink) fails closed.
+      const escapeLink = path.join(repo, "escaped-link");
+      yield* fileSystem.symlink(sibling, escapeLink);
+      yield* fileSystem.writeFileString(
+        path.join(repo, ".gitmodules"),
+        '[submodule "symlink"]\n\tpath = escaped-link\n\turl = https://example.com/symlink.git\n',
+      );
+      yield* assertRejectedPreflightAndRestore;
+
+      yield* fileSystem.writeFileString(
+        path.join(repo, ".gitmodules"),
+        '[submodule "symlink-nested"]\n\tpath = escaped-link/uncreated-nested\n\turl = https://example.com/symlink.git\n',
+      );
+      yield* assertRejectedPreflightAndRestore;
+      yield* fileSystem.remove(escapeLink);
+
+      // 4. Symlink cycle pointing back to workspace root fails closed.
+      const cycleLink = path.join(repo, "loop");
+      yield* fileSystem.symlink(repo, cycleLink);
+      yield* fileSystem.writeFileString(
+        path.join(repo, ".gitmodules"),
+        '[submodule "loop"]\n\tpath = loop\n\turl = https://example.com/loop.git\n',
+      );
+      yield* assertRejectedPreflightAndRestore;
+      yield* fileSystem.remove(cycleLink);
+      yield* fileSystem.remove(path.join(repo, ".gitmodules"));
+
+      // 5. Nested submodule symlink cycle (`sub/back -> ..` pointing back to `repo`) fails closed.
+      const subSrc = path.join(parentDir, "sub-src");
+      yield* fileSystem.makeDirectory(subSrc, { recursive: true });
+      yield* git(subSrc, ["init", "-b", "main"]);
+      yield* git(subSrc, ["config", "user.email", "test@example.com"]);
+      yield* git(subSrc, ["config", "user.name", "Test"]);
+      yield* fileSystem.writeFileString(path.join(subSrc, "sub.txt"), "sub-v0\n");
+      yield* git(subSrc, ["add", "."]);
+      yield* git(subSrc, ["commit", "-m", "sub initial"]);
+      yield* git(repo, ["-c", "protocol.file.allow=always", "submodule", "add", subSrc, "sub"]);
+      yield* git(repo, ["commit", "-m", "add valid submodule"]);
+      const nestedTargetRef = CheckpointRef.make("refs/t3/checkpoints/escape/with-sub");
+      yield* driver.checkpoints.captureCheckpoint({
+        cwd: repo,
+        checkpointRef: nestedTargetRef,
+        strictSubmodules: true,
+      });
+      const subDir = path.join(repo, "sub");
+      const nestedBackLink = path.join(subDir, "back");
+      yield* fileSystem.symlink(repo, nestedBackLink);
+      yield* fileSystem.writeFileString(
+        path.join(subDir, ".gitmodules"),
+        '[submodule "back"]\n\tpath = back\n\turl = https://example.com/back.git\n',
+      );
+      const nestedCyclePreflight = yield* driver.checkpoints
+        .hasCheckpointRef({
+          cwd: repo,
+          checkpointRef: nestedTargetRef,
+          strictSubmodules: true,
+          preserveIgnoredFiles: true,
+        })
+        .pipe(Effect.flip);
+      assert.strictEqual(nestedCyclePreflight._tag, "VcsProcessExitError");
+      let nestedUnchanged = false;
+      const nestedCycleRestore = yield* driver.checkpoints
+        .restoreCheckpoint({
+          cwd: repo,
+          checkpointRef: nestedTargetRef,
+          fallbackToHead: false,
+          strictSubmodules: true,
+          preserveIgnoredFiles: true,
+          onConfirmedWorkspaceUnchanged: () => {
+            nestedUnchanged = true;
+          },
+        })
+        .pipe(Effect.flip);
+      assert.strictEqual(nestedCycleRestore._tag, "VcsProcessExitError");
+      assert.isTrue(nestedUnchanged);
+      yield* assertSiblingUntouched;
+      yield* fileSystem.remove(nestedBackLink);
+      yield* fileSystem.remove(path.join(subDir, ".gitmodules"));
+    }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
+);
+
+it.live(
+  "restores non-colliding sibling tracked files alongside ignored files while still rejecting true collisions via streaming enumeration",
+  () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const realVcsProcess = yield* VcsProcess.VcsProcess;
+      let sawStreamingIgnoredLsFiles = false;
+      const driver = yield* GitVcsDriver.makeVcsDriverShape().pipe(
+        Effect.provideService(VcsProcess.VcsProcess, {
+          run: (input) => {
+            if (
+              input.args.includes("ls-files") &&
+              input.args.includes("--ignored") &&
+              input.onStdoutChunk !== undefined
+            ) {
+              sawStreamingIgnoredLsFiles = true;
+              assert.isFalse(input.args.includes("--directory"));
+            }
+            return realVcsProcess.run(input);
+          },
+        }),
+      );
+      const git = (cwd: string, args: ReadonlyArray<string>) =>
+        driver.execute({ operation: "test.git", cwd, args });
+
+      const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-ignored-sibling-" });
+      yield* git(cwd, ["init", "-b", "main"]);
+      yield* git(cwd, ["config", "user.email", "test@example.com"]);
+      yield* git(cwd, ["config", "user.name", "Test"]);
+      yield* fileSystem.makeDirectory(path.join(cwd, "config"), { recursive: true });
+      yield* fileSystem.writeFileString(path.join(cwd, ".gitignore"), "*.log\n");
+      yield* fileSystem.writeFileString(path.join(cwd, "config", "sample.txt"), "sample-v0\n");
+      yield* git(cwd, ["add", "."]);
+      yield* git(cwd, ["commit", "-m", "initial"]);
+
+      const targetRef = CheckpointRef.make("refs/t3/checkpoints/ignored-sibling/0");
+      yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef: targetRef });
+
+      // Delete tracked `config/sample.txt` (leaving `config/` with no tracked files), ignore `*.env`,
+      // and place ignored `config/prod.env` + untracked `config/extra.txt`.
+      yield* git(cwd, ["rm", "config/sample.txt"]);
+      yield* fileSystem.makeDirectory(path.join(cwd, "config"), { recursive: true });
+      yield* fileSystem.writeFileString(path.join(cwd, ".gitignore"), "*.log\n*.env\n");
+      yield* fileSystem.writeFileString(path.join(cwd, "config", "prod.env"), "PROD_SECRET=1\n");
+      yield* fileSystem.writeFileString(path.join(cwd, "config", "extra.txt"), "remove-me\n");
+      yield* git(cwd, ["add", ".gitignore"]);
+      yield* git(cwd, ["commit", "-m", "remove sample and ignore env"]);
+
+      // 1. Preflight & restore succeed: `config/prod.env` does NOT block restoring `config/sample.txt`
+      //    and `config/prod.env` is preserved even though the restored `.gitignore` no longer ignores `*.env`.
+      assert.isTrue(
+        yield* driver.checkpoints.hasCheckpointRef({
+          cwd,
+          checkpointRef: targetRef,
+          preserveIgnoredFiles: true,
+        }),
+      );
+      assert.isTrue(sawStreamingIgnoredLsFiles);
+      assert.isTrue(
+        yield* driver.checkpoints.restoreCheckpoint({
+          cwd,
+          checkpointRef: targetRef,
+          fallbackToHead: false,
+          preserveIgnoredFiles: true,
+        }),
+      );
+      assert.strictEqual(
+        yield* fileSystem.readFileString(path.join(cwd, "config", "sample.txt")),
+        "sample-v0\n",
+      );
+      assert.strictEqual(
+        yield* fileSystem.readFileString(path.join(cwd, "config", "prod.env")),
+        "PROD_SECRET=1\n",
+      );
+      assert.isFalse(yield* fileSystem.exists(path.join(cwd, "config", "extra.txt")));
+
+      // 2. True file-vs-directory collisions are still refused before mutating:
+      //    (a) target file `config` replacing directory holding `config/prod.env`
+      yield* fileSystem.remove(path.join(cwd, "config"), { recursive: true, force: true });
+      yield* fileSystem.writeFileString(path.join(cwd, "config"), "config-as-file\n");
+      yield* git(cwd, ["add", "config"]);
+      yield* git(cwd, ["commit", "-m", "config as file"]);
+      const fileReplacingDirRef = CheckpointRef.make(
+        "refs/t3/checkpoints/ignored-sibling/file-dir",
+      );
+      yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef: fileReplacingDirRef });
+
+      yield* git(cwd, ["rm", "config"]);
+      yield* fileSystem.makeDirectory(path.join(cwd, "config"), { recursive: true });
+      yield* fileSystem.writeFileString(path.join(cwd, ".gitignore"), "*.env\n");
+      yield* fileSystem.writeFileString(path.join(cwd, "config", "prod.env"), "KEEP_PROD=2\n");
+      yield* git(cwd, ["add", ".gitignore"]);
+      yield* git(cwd, ["commit", "-m", "dir with ignored env"]);
+
+      let unchanged = false;
+      const collisionErr = yield* driver.checkpoints
+        .restoreCheckpoint({
+          cwd,
+          checkpointRef: fileReplacingDirRef,
+          fallbackToHead: false,
+          preserveIgnoredFiles: true,
+          onConfirmedWorkspaceUnchanged: () => {
+            unchanged = true;
+          },
+        })
+        .pipe(Effect.flip);
+      assert.strictEqual(collisionErr._tag, "VcsProcessExitError");
+      assert.isTrue(unchanged);
+      assert.strictEqual(
+        yield* fileSystem.readFileString(path.join(cwd, "config", "prod.env")),
+        "KEEP_PROD=2\n",
+      );
+
+      //    (b) target file `config/prod.env/nested.txt` replacing ignored file `config/prod.env`
+      yield* fileSystem.remove(path.join(cwd, "config", "prod.env"));
+      yield* fileSystem.makeDirectory(path.join(cwd, "config", "prod.env"), { recursive: true });
+      yield* fileSystem.writeFileString(
+        path.join(cwd, "config", "prod.env", "nested.txt"),
+        "nested\n",
+      );
+      yield* git(cwd, ["add", "-f", "config/prod.env/nested.txt"]);
+      yield* git(cwd, ["commit", "-m", "nested under prod.env"]);
+      const dirReplacingFileRef = CheckpointRef.make(
+        "refs/t3/checkpoints/ignored-sibling/dir-file",
+      );
+      yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef: dirReplacingFileRef });
+
+      yield* git(cwd, ["rm", "-rf", "config/prod.env"]);
+      yield* fileSystem.makeDirectory(path.join(cwd, "config"), { recursive: true });
+      yield* fileSystem.writeFileString(path.join(cwd, "config", "prod.env"), "KEEP_PROD=3\n");
+      yield* git(cwd, ["commit", "-m", "remove nested"]);
+
+      unchanged = false;
+      const dirCollisionErr = yield* driver.checkpoints
+        .restoreCheckpoint({
+          cwd,
+          checkpointRef: dirReplacingFileRef,
+          fallbackToHead: false,
+          preserveIgnoredFiles: true,
+          onConfirmedWorkspaceUnchanged: () => {
+            unchanged = true;
+          },
+        })
+        .pipe(Effect.flip);
+      assert.strictEqual(dirCollisionErr._tag, "VcsProcessExitError");
+      assert.isTrue(unchanged);
+      assert.strictEqual(
+        yield* fileSystem.readFileString(path.join(cwd, "config", "prod.env")),
+        "KEEP_PROD=3\n",
       );
     }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );

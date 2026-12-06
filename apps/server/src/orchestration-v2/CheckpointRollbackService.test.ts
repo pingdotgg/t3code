@@ -48,7 +48,11 @@ import {
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventSink from "./EventSink.ts";
+import * as CheckpointStore from "../checkpointing/CheckpointStore.ts";
+import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
+import * as VcsProcess from "../vcs/VcsProcess.ts";
 import { GIT_INDEX_LOCKED_DETAIL } from "../vcs/VcsProcess.ts";
+import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProjectionMaintenance from "./ProjectionMaintenance.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
@@ -119,6 +123,7 @@ it.effect.each(["waiting"])(
           layerNoopEffectOutbox,
           Layer.mock(CheckpointService.CheckpointServiceV2)({
             validateRestoreTargets: () => Effect.void,
+            prepareRestore: () => Effect.succeed({ cleanup: Effect.void }),
             restore,
             discardRepositorySnapshots: () => Effect.void,
           }),
@@ -301,6 +306,7 @@ it.effect.each([
           Layer.mock(CheckpointService.CheckpointServiceV2)({
             discardRepositorySnapshots: () => Effect.void,
             validateRestoreTargets: () => Effect.void,
+            prepareRestore: () => Effect.succeed({ cleanup: Effect.void }),
             restore: () =>
               Effect.gen(function* () {
                 assert.isTrue(
@@ -539,6 +545,7 @@ it.effect.each([{ restoreFiles: true, status: "ready" }])(
             Layer.mock(CheckpointService.CheckpointServiceV2)({
               discardRepositorySnapshots: () => Effect.void,
               validateRestoreTargets: () => Effect.void,
+              prepareRestore: () => Effect.succeed({ cleanup: Effect.void }),
               restore: () =>
                 Deferred.succeed(restoreEntered, undefined).pipe(
                   Effect.andThen(Deferred.await(releaseRestore)),
@@ -877,6 +884,7 @@ const seedRollbackHistory = Effect.gen(function* () {
         IdAllocator.layer,
         Layer.mock(CheckpointService.CheckpointServiceV2)({
           validateRestoreTargets: () => Effect.void,
+          prepareRestore: () => Effect.succeed({ cleanup: Effect.void }),
           restore: ({ targets }) =>
             Effect.sync(() => {
               restored.push(
@@ -1561,6 +1569,7 @@ it.layer(layerProjections)("rollback history reads", (it) => {
             }),
             Layer.mock(CheckpointService.CheckpointServiceV2)({
               validateRestoreTargets: () => Effect.void,
+              prepareRestore: () => Effect.succeed({ cleanup: Effect.void }),
               restore: () =>
                 Effect.gen(function* () {
                   restores += 1;
@@ -2591,3 +2600,513 @@ it.layer(layerProjections)("rollback history reads", (it) => {
       }),
   );
 });
+
+it.live(
+  "captures complete recovery snapshots before provider rewind (failing closed on 0o000 files and escaping .gitmodules with 0 provider calls) and cleans up prepared recovery refs on provider failure",
+  () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const vcsProcess = yield* VcsProcess.VcsProcess;
+      const git = (cwd: string, args: ReadonlyArray<string>) =>
+        vcsProcess.run({ operation: "test.git", command: "git", cwd, args });
+
+      const parentDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-rb-precap-" });
+      const repo = path.join(parentDir, "repo");
+      const sibling = path.join(parentDir, "sibling");
+      yield* fileSystem.makeDirectory(repo, { recursive: true });
+      yield* git(repo, ["init", "-b", "main"]);
+      yield* git(repo, ["config", "user.email", "test@example.com"]);
+      yield* git(repo, ["config", "user.name", "Test"]);
+      yield* fileSystem.writeFileString(path.join(repo, "file.txt"), "v0\n");
+      yield* git(repo, ["add", "."]);
+      yield* git(repo, ["commit", "-m", "initial"]);
+
+      // Sibling worktree with unsaved edits and untracked files to confirm containment.
+      yield* git(repo, ["worktree", "add", "-b", "sibling-branch", sibling, "HEAD"]);
+      yield* fileSystem.writeFileString(path.join(sibling, "file.txt"), "sibling-unsaved\n");
+      yield* fileSystem.writeFileString(path.join(sibling, "extra.txt"), "sibling-untracked\n");
+
+      const listRecoveryRefs = () =>
+        git(repo, ["for-each-ref", "--format=%(refname)", "refs/t3/orchestration-v2/"]).pipe(
+          Effect.map((result) =>
+            result.stdout
+              .split("\n")
+              .filter(
+                (line) =>
+                  line.includes("/pre-rewind-attempts/") ||
+                  line.includes("/pre-rewind-index-attempts/"),
+              ),
+          ),
+        );
+
+      const sqliteLayer = SqlitePersistence.layerMemory.pipe(
+        Layer.provideMerge(NodeServices.layer),
+      );
+      const projectionStoreLayer = ProjectionStore.layer.pipe(
+        Layer.provide(Layer.mergeAll(sqliteLayer, NodeCrypto.layerDigest)),
+        Layer.provideMerge(NodeServices.layer),
+      );
+      const outboxLayer = EffectOutbox.layer.pipe(Layer.provide(sqliteLayer));
+      const eventSinkLayer = Layer.unwrap(
+        Effect.gen(function* () {
+          const store = yield* ProjectionStore.ProjectionStoreV2;
+          return Layer.mock(EventSink.EventSinkV2)({
+            write: ({ events }) =>
+              Effect.forEach(events, (event) => store.apply(event)).pipe(
+                Effect.orDie,
+                Effect.as(
+                  events.map((event, index) => ({
+                    sequence: index + 1,
+                    commandId: null,
+                    event,
+                  })),
+                ),
+              ),
+          });
+        }),
+      ).pipe(Layer.provide(projectionStoreLayer));
+      const checkpointStoreLayer = CheckpointStore.layer.pipe(
+        Layer.provide(
+          VcsDriverRegistry.layer.pipe(
+            Layer.provide(
+              Layer.mergeAll(
+                Layer.succeed(VcsProcess.VcsProcess, vcsProcess),
+                ServerConfig.ServerConfig.layerTest(repo, { prefix: "t3-rb-precap-cfg-" }),
+              ).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+            ),
+          ),
+        ),
+      );
+      const realCheckpointServiceLayer = CheckpointService.layer.pipe(
+        Layer.provideMerge(
+          Layer.mergeAll(
+            checkpointStoreLayer,
+            IdAllocator.layer,
+            Layer.mock(WorkspaceFolders.WorkspaceFolders)({
+              forThread: () => Effect.succeed({ folders: [], extraRoots: [] }),
+              submodules: () => Effect.succeed([]),
+            }),
+            NodeServices.layer,
+            NodeCrypto.layer,
+          ),
+        ),
+      );
+
+      let providerRollbackCalls = 0;
+      let failProviderRollback = false;
+      const driver = ProviderDriverKind.make("codex");
+      const providerInstanceId = ProviderInstanceId.make("codex");
+      const threadId = ThreadId.make("thread:real-precap");
+      const providerThreadId = ProviderThreadId.make("pt:real-precap");
+      const providerSessionId = ProviderSessionId.make("ps:real-precap");
+      const projectId = ProjectId.make("project:real-precap");
+      const scopeId = CheckpointScopeId.make("scope:real-precap");
+      const checkpoint0Id = CheckpointId.make("cp:real-precap:0");
+      const checkpoint1Id = CheckpointId.make("cp:real-precap:1");
+      const run1Id = RunId.make("run:real-precap:1");
+      const node1Id = NodeId.make("node:real-precap:1");
+      const attempt1Id = RunAttemptId.make("attempt:real-precap:1");
+      const providerTurn1Id = ProviderTurnId.make("turn:real-precap:1");
+      const targetRef = CheckpointRef.make("refs/t3/checkpoints/real-precap/0");
+      const now = DateTime.makeUnsafe("2026-07-28T00:00:00.000Z");
+
+      const serviceLayer = CheckpointRollbackService.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            NodeServices.layer,
+            NodeCrypto.layer,
+            ThreadCommandExecutor.layer,
+            sqliteLayer,
+            projectionStoreLayer,
+            outboxLayer,
+            eventSinkLayer,
+            realCheckpointServiceLayer,
+            IdAllocator.layer,
+            layerNoTaskFolders,
+            Layer.mock(ServerConfig.ServerConfig)({ worktreesDir: parentDir } as never),
+            ServerSettings.layerTest(),
+            Layer.mock(GitWorkflow.GitWorkflowService)({}),
+            Layer.mock(ProjectStore.ProjectStoreV2)({
+              get: () => Effect.succeedSome({ workspaceRoot: repo } as never),
+            }),
+            Layer.mock(RuntimePolicy.RuntimePolicyV2)({
+              resolve: () => Effect.succeed({} as never),
+            }),
+            Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({
+              open: () =>
+                Effect.succeed({
+                  rollbackThread: (
+                    rollbackInput: Parameters<
+                      ProviderAdapter.ProviderAdapterV2SessionRuntime["rollbackThread"]
+                    >[0],
+                  ) => {
+                    providerRollbackCalls += 1;
+                    if (failProviderRollback) {
+                      return Effect.fail(
+                        new ProviderAdapter.ProviderAdapterProtocolError({
+                          driver,
+                          detail: "simulated provider rollback failure",
+                        }),
+                      );
+                    }
+                    return Effect.succeed({
+                      providerThread: {
+                        ...rollbackInput.providerThread,
+                        nativeThreadRef: {
+                          driver,
+                          nativeId: `rewound:real-precap:${providerRollbackCalls}`,
+                          strength: "strong" as const,
+                        },
+                      },
+                    });
+                  },
+                } as unknown as ProviderAdapter.ProviderAdapterV2SessionRuntime),
+            }),
+          ),
+        ),
+      );
+
+      yield* Effect.gen(function* () {
+        const store = yield* ProjectionStore.ProjectionStoreV2;
+        const checkpointStore = yield* CheckpointStore.CheckpointStore;
+        const rollbackService = yield* CheckpointRollbackService.CheckpointRollbackServiceV2;
+
+        // Capture real Git baseline checkpoint 0.
+        yield* checkpointStore.captureCheckpoint({
+          cwd: repo,
+          checkpointRef: targetRef,
+          strictSubmodules: true,
+        });
+        yield* fileSystem.writeFileString(path.join(repo, "file.txt"), "edited-v1\n");
+
+        const seedEvents: ReadonlyArray<OrchestrationV2DomainEvent> = [
+          {
+            id: EventId.make("evt:real-precap:thread"),
+            type: "thread.created",
+            threadId,
+            providerInstanceId,
+            occurredAt: now,
+            payload: {
+              id: threadId,
+              createdBy: "user",
+              creationSource: "web",
+              projectId,
+              title: "Real pre-capture test",
+              providerInstanceId,
+              modelSelection: { instanceId: providerInstanceId, model: "gpt-5" },
+              runtimeMode: "full-access",
+              interactionMode: "default",
+              branch: "main",
+              worktreePath: repo,
+              activeProviderThreadId: providerThreadId,
+              lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
+              forkedFrom: null,
+              createdAt: now,
+              updatedAt: now,
+              archivedAt: null,
+              settledOverride: null,
+              settledAt: null,
+              lastVisitedAt: null,
+              deletedAt: null,
+            },
+          },
+          {
+            id: EventId.make("evt:real-precap:pt"),
+            type: "provider-thread.updated",
+            threadId,
+            driver,
+            providerInstanceId,
+            occurredAt: now,
+            payload: {
+              id: providerThreadId,
+              driver,
+              providerInstanceId,
+              providerSessionId,
+              appThreadId: threadId,
+              ownerNodeId: null,
+              nativeThreadRef: { driver, nativeId: "native:real-precap", strength: "strong" },
+              nativeConversationHeadRef: null,
+              status: "idle",
+              firstRunOrdinal: 1,
+              lastRunOrdinal: 1,
+              handoffIds: [],
+              forkedFrom: null,
+              createdAt: now,
+              updatedAt: now,
+            },
+          },
+          {
+            id: EventId.make("evt:real-precap:run"),
+            type: "run.created",
+            threadId,
+            runId: run1Id,
+            providerInstanceId,
+            occurredAt: now,
+            payload: {
+              id: run1Id,
+              threadId,
+              ordinal: 1,
+              providerInstanceId,
+              modelSelection: { instanceId: providerInstanceId, model: "gpt-5" },
+              providerThreadId,
+              userMessageId: MessageId.make("msg:real-precap:1"),
+              rootNodeId: node1Id,
+              activeAttemptId: attempt1Id,
+              status: "completed",
+              requestedAt: now,
+              startedAt: now,
+              completedAt: now,
+              checkpointId: checkpoint1Id,
+              contextHandoffId: null,
+            },
+          },
+          {
+            id: EventId.make("evt:real-precap:node"),
+            type: "node.updated",
+            threadId,
+            runId: run1Id,
+            nodeId: node1Id,
+            providerInstanceId,
+            occurredAt: now,
+            payload: {
+              id: node1Id,
+              threadId,
+              runId: run1Id,
+              parentNodeId: null,
+              rootNodeId: node1Id,
+              kind: "root_turn",
+              status: "completed",
+              countsForRun: true,
+              providerThreadId,
+              providerTurnId: providerTurn1Id,
+              nativeItemRef: null,
+              runtimeRequestId: null,
+              checkpointScopeId: scopeId,
+              startedAt: now,
+              completedAt: now,
+            },
+          },
+          {
+            id: EventId.make("evt:real-precap:attempt"),
+            type: "run-attempt.created",
+            threadId,
+            runId: run1Id,
+            nodeId: node1Id,
+            providerInstanceId,
+            occurredAt: now,
+            payload: {
+              id: attempt1Id,
+              runId: run1Id,
+              attemptOrdinal: 1,
+              rootNodeId: node1Id,
+              providerInstanceId,
+              providerThreadId,
+              providerTurnId: providerTurn1Id,
+              reason: "initial",
+              status: "completed",
+              startedAt: now,
+              completedAt: now,
+            },
+          },
+          {
+            id: EventId.make("evt:real-precap:turn"),
+            type: "provider-turn.updated",
+            threadId,
+            runId: run1Id,
+            nodeId: node1Id,
+            providerInstanceId,
+            occurredAt: now,
+            payload: {
+              id: providerTurn1Id,
+              providerThreadId,
+              nodeId: node1Id,
+              runAttemptId: attempt1Id,
+              nativeTurnRef: { driver, nativeId: "native-turn:1", strength: "strong" },
+              ordinal: 1,
+              status: "completed",
+              startedAt: now,
+              completedAt: now,
+            },
+          },
+          {
+            id: EventId.make("evt:real-precap:scope"),
+            type: "checkpoint-scope.created",
+            threadId,
+            runId: run1Id,
+            nodeId: node1Id,
+            providerInstanceId,
+            occurredAt: now,
+            payload: {
+              id: scopeId,
+              threadId,
+              runId: run1Id,
+              nodeId: node1Id,
+              parentScopeId: null,
+              providerThreadId,
+              kind: "root_run",
+              ordinalWithinParent: 0,
+              advancesAppRunCount: true,
+              cwd: repo,
+              createdAt: now,
+            },
+          },
+          {
+            id: EventId.make("evt:real-precap:cp0"),
+            type: "checkpoint.captured",
+            threadId,
+            nodeId: node1Id,
+            providerInstanceId,
+            occurredAt: now,
+            payload: {
+              id: checkpoint0Id,
+              threadId,
+              scopeId,
+              runId: null,
+              nodeId: node1Id,
+              parentCheckpointId: null,
+              ordinalWithinScope: 0,
+              appRunOrdinal: null,
+              ref: targetRef,
+              status: "ready",
+              files: [],
+              capturedAt: now,
+            },
+          },
+          {
+            id: EventId.make("evt:real-precap:cp1"),
+            type: "checkpoint.captured",
+            threadId,
+            runId: run1Id,
+            nodeId: node1Id,
+            providerInstanceId,
+            occurredAt: now,
+            payload: {
+              id: checkpoint1Id,
+              threadId,
+              scopeId,
+              runId: run1Id,
+              nodeId: node1Id,
+              parentCheckpointId: checkpoint0Id,
+              ordinalWithinScope: 1,
+              appRunOrdinal: 1,
+              ref: CheckpointRef.make("refs/t3/checkpoints/real-precap/1"),
+              status: "ready",
+              files: [],
+              capturedAt: now,
+            },
+          },
+        ];
+        for (const event of seedEvents) {
+          yield* store.apply(event);
+        }
+
+        // 1. Unreadable `0o000` untracked file fails rollback BEFORE invoking provider rollback
+        //    (0 provider rollback calls, no `rollback-partially-applied`, no dangling recovery refs).
+        const unreadablePath = path.join(repo, "unreadable-secret.txt");
+        yield* fileSystem.writeFileString(unreadablePath, "keep-me\n");
+        yield* fileSystem.chmod(unreadablePath, 0o000);
+        const unreadableErr = yield* rollbackService
+          .execute({
+            threadId,
+            providerThreadId,
+            checkpointId: checkpoint0Id,
+            scopeId,
+            restoreFiles: true,
+            requestId: CommandId.make("cmd:real-precap:unreadable"),
+          })
+          .pipe(
+            Effect.flip,
+            Effect.ensuring(fileSystem.chmod(unreadablePath, 0o644).pipe(Effect.ignore)),
+          );
+        assert.equal(unreadableErr.reason, "unexpected-failure");
+        assert.notEqual(unreadableErr.reason, "rollback-partially-applied");
+        assert.equal(providerRollbackCalls, 0);
+        assert.equal(yield* fileSystem.readFileString(unreadablePath), "keep-me\n");
+        assert.equal(yield* fileSystem.readFileString(path.join(repo, "file.txt")), "edited-v1\n");
+        assert.deepEqual(yield* listRecoveryRefs(), []);
+        yield* fileSystem.remove(unreadablePath);
+
+        // 2. Escaping `.gitmodules` (`path = ../sibling`) fails BEFORE invoking provider rollback
+        //    and leaves the sibling worktree completely untouched.
+        const gitmodulesPath = path.join(repo, ".gitmodules");
+        yield* fileSystem.writeFileString(
+          gitmodulesPath,
+          '[submodule "escape"]\n\tpath = ../sibling\n\turl = https://example.com/escape.git\n',
+        );
+        const escapeErr = yield* rollbackService
+          .execute({
+            threadId,
+            providerThreadId,
+            checkpointId: checkpoint0Id,
+            scopeId,
+            restoreFiles: true,
+            requestId: CommandId.make("cmd:real-precap:escape"),
+          })
+          .pipe(Effect.flip);
+        assert.equal(escapeErr.reason, "unexpected-failure");
+        assert.equal(providerRollbackCalls, 0);
+        assert.equal(
+          yield* fileSystem.readFileString(path.join(sibling, "file.txt")),
+          "sibling-unsaved\n",
+        );
+        assert.equal(
+          yield* fileSystem.readFileString(path.join(sibling, "extra.txt")),
+          "sibling-untracked\n",
+        );
+        assert.deepEqual(yield* listRecoveryRefs(), []);
+        yield* fileSystem.remove(gitmodulesPath);
+
+        // 3. When provider rollback fails after recovery snapshots are prepared, unused prepared
+        //    recovery refs are cleaned up cleanly.
+        failProviderRollback = true;
+        const providerErr = yield* rollbackService
+          .execute({
+            threadId,
+            providerThreadId,
+            checkpointId: checkpoint0Id,
+            scopeId,
+            restoreFiles: true,
+            requestId: CommandId.make("cmd:real-precap:provider-fail"),
+          })
+          .pipe(Effect.flip);
+        failProviderRollback = false;
+        assert.equal(providerErr.reason, "rollback-partially-applied");
+        assert.equal(providerRollbackCalls, 1);
+        assert.deepEqual(yield* listRecoveryRefs(), []);
+
+        // 4. Clean rollback succeeds using the prepared recovery snapshots and deletes recovery refs.
+        yield* rollbackService.execute({
+          threadId,
+          providerThreadId,
+          checkpointId: checkpoint0Id,
+          scopeId,
+          restoreFiles: true,
+          requestId: CommandId.make("cmd:real-precap:success"),
+        });
+        assert.equal(providerRollbackCalls, 2);
+        assert.equal(yield* fileSystem.readFileString(path.join(repo, "file.txt")), "v0\n");
+        assert.deepEqual(yield* listRecoveryRefs(), []);
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            serviceLayer,
+            projectionStoreLayer,
+            checkpointStoreLayer,
+            NodeServices.layer,
+          ),
+        ),
+      );
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Layer.mergeAll(
+          NodeServices.layer,
+          NodeCrypto.layer,
+          VcsProcess.layer.pipe(
+            Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+          ),
+        ),
+      ),
+    ),
+);
