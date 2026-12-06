@@ -11,10 +11,11 @@ import {
   TurnItemId,
 } from "@t3tools/contracts";
 import {
-  appendTerminalOutput,
-  EMPTY_TERMINAL_OUTPUT,
+  appendTerminalOutputScreen,
+  EMPTY_TERMINAL_OUTPUT_SCREEN,
+  formatTerminalOutput,
   normalizeTerminalOutput,
-  type TerminalOutputState,
+  type TerminalOutputScreenState,
   TERMINAL_OUTPUT_TAIL_CHARS,
   terminalOutputResumeText,
 } from "@t3tools/shared/terminalOutput";
@@ -129,8 +130,8 @@ function setBounded<V>(
 export const make = Effect.gen(function* () {
   const eventSink = yield* EventSink.EventSinkV2;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
-  const tails = new Map<string, TerminalOutputState>();
-  const finished = new Map<string, TerminalOutputState>();
+  const tails = new Map<string, TerminalOutputScreenState>();
+  const finished = new Map<string, TerminalOutputScreenState>();
   const subscribers = new Map<string, Set<Subscriber>>();
   const progressSubscribers = new Map<ThreadId, Set<Queue.Queue<void>>>();
 
@@ -154,7 +155,7 @@ export const make = Effect.gen(function* () {
       if (!key.startsWith(prefix)) continue;
       const itemId = TurnItemId.make(key.slice(prefix.length));
       if (rolledBackItems.has(itemId)) continue;
-      const progress = commandOutputProgress(tail.text);
+      const progress = commandOutputProgress(formatTerminalOutput(tail).text);
       if (progress) {
         items.set(itemId, { itemId, ...progress });
       }
@@ -184,7 +185,10 @@ export const make = Effect.gen(function* () {
     Effect.suspend(() => {
       if (chunk.length === 0) return Effect.void;
       const key = commandKey(target);
-      const tail = appendTerminalOutput(tails.get(key) ?? EMPTY_TERMINAL_OUTPUT, chunk);
+      const tail = appendTerminalOutputScreen(
+        tails.get(key) ?? EMPTY_TERMINAL_OUTPUT_SCREEN,
+        chunk,
+      );
       let evictedThreadId: ThreadId | undefined;
       setBounded(tails, key, tail, MAX_LIVE_COMMANDS, (oldest) => {
         evictedThreadId = commandKeyThreadId(oldest);
@@ -431,10 +435,11 @@ export const make = Effect.gen(function* () {
           const tail = tails.get(key) ?? finished.get(key);
           if (settled !== undefined) {
             if (settled.output === undefined && tail !== undefined) {
+              const formatted = formatTerminalOutput(tail);
               return {
                 kind: "replace",
-                text: tail.text,
-                truncated: tail.truncated,
+                text: formatted.text,
+                truncated: formatted.truncated,
                 running: false,
               };
             }

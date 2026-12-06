@@ -457,6 +457,31 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   );
 }
 
+/* Read aloud keeps the text's own colour, so it stays legible under find matches on either theme.
+   The tokens carry the theme because a highlight selector cannot take the dark variant. */
+::highlight(t3-read-aloud-block) {
+  background-color: var(--read-aloud-block);
+}
+
+::highlight(t3-read-aloud-word) {
+  background-color: var(--read-aloud-word);
+}
+
+/* Formulas take the read-aloud tint whole; a text highlight through their SVG hides glyphs. */
+[data-read-aloud="block"] {
+  background-color: var(--read-aloud-block);
+}
+[data-read-aloud="word"] {
+  background-color: var(--read-aloud-word);
+}
+
+/* The word a click reads from while a reply is read aloud. */
+::highlight(t3-read-aloud-hover) {
+  text-decoration-line: underline;
+  text-decoration-thickness: 2px;
+  text-decoration-color: var(--read-aloud-word);
+}
+
 @utility dialog-glass {
   background: color-mix(in srgb, var(--background) var(--glass-opacity), transparent);
   -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturation));
@@ -1213,6 +1238,9 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --destructive-foreground: var(--error-foreground);
   --info: var(--color-blue-500);
   --info-foreground: var(--color-blue-700);
+  /* Read aloud: a soft wash on the block being read and a strong one on the spoken word. */
+  --read-aloud-block: color-mix(in srgb, var(--info) 9%, transparent);
+  --read-aloud-word: color-mix(in srgb, var(--info) 32%, transparent);
   /* Messages from a guest link, and the sidebar Request status. */
   --guest: var(--color-fuchsia-500);
   --guest-foreground: var(--color-fuchsia-600);
@@ -1270,6 +1298,8 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
     --border: --alpha(var(--color-white) / 8%);
     --input: --alpha(var(--color-white) / 11%);
     --info-foreground: var(--color-blue-400);
+    --read-aloud-block: color-mix(in srgb, var(--info) 22%, transparent);
+    --read-aloud-word: color-mix(in srgb, var(--info) 55%, transparent);
     --guest-foreground: var(--color-fuchsia-300);
     --success-foreground: var(--color-emerald-400);
     --warning-foreground: var(--color-amber-400);
@@ -2038,8 +2068,24 @@ code {
   font-variant-numeric: tabular-nums;
 }
 
-/* The composer shows the marker the source has, `3)` or a nested `7.`, not the
-   browser counter. Browsers without ::marker content fall back to `start`. */
+/* The composer shows the marker the source has, `3)` or a nested `a.`, not the
+   browser counter. Browsers without ::marker content fall back to `type` and `start`. */
+.composer-tiptap ol[type="a"] {
+  list-style-type: lower-alpha;
+}
+
+.composer-tiptap ol[type="A"] {
+  list-style-type: upper-alpha;
+}
+
+.composer-tiptap ol[type="i"] {
+  list-style-type: lower-roman;
+}
+
+.composer-tiptap ol[type="I"] {
+  list-style-type: upper-roman;
+}
+
 .composer-tiptap ol > li[data-marker]::marker {
   content: attr(data-marker) " ";
 }
@@ -2091,6 +2137,18 @@ code {
 }
 
 :is(.chat-markdown, .composer-tiptap) ul ul ul {
+  list-style-type: square;
+}
+
+:is(.chat-markdown, .composer-tiptap) ul ul ul ul {
+  list-style-type: disc;
+}
+
+:is(.chat-markdown, .composer-tiptap) ul ul ul ul ul {
+  list-style-type: circle;
+}
+
+:is(.chat-markdown, .composer-tiptap) ul ul ul ul ul ul {
   list-style-type: square;
 }
 

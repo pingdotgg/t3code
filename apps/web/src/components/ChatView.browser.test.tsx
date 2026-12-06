@@ -13,7 +13,7 @@ import stylesheet from "~/index.css?inline";
 // The route loads ChatView lazily, and its first transform (React Compiler over ~4k lines)
 // takes 6-11s; importing it here keeps that out of the test's timeout.
 import "~/components/ChatView";
-import { DraftId, useComposerDraftStore } from "~/composerDraftStore";
+import { DraftId, readComposerDraftPrompt, useComposerDraftStore } from "~/composerDraftStore";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { getRouter } from "~/router";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
@@ -31,7 +31,7 @@ import {
   threadWithHistory,
   type FakeDriver,
 } from "../../test/fakeEnvironment";
-import { act, render } from "../../test/render";
+import { act, render, stubGlobal } from "../../test/render";
 
 const PNG = Uint8Array.from(
   atob(
@@ -397,6 +397,75 @@ it("keeps thread navigation available while editing and locates inline attachmen
   expect(editor.element().textContent).toContain("Look here");
 });
 
+it("auto-indents lettered lists in normal and expanded views and switches numbering on Tab", async () => {
+  const thread = threadWithHistory("expanded-lists", 1);
+  using _environment = installFakeEnvironment([thread]);
+  await page.viewport(1280, 800);
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, { router: false });
+
+  await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
+  const editor = page.getByTestId("composer-editor");
+  await userEvent.click(editor);
+  await userEvent.keyboard("a. First{Shift>}{Enter}{/Shift}Second");
+  await vi.waitFor(() => {
+    const items = Array.from(editor.element().querySelectorAll<HTMLLIElement>("ol[type='a'] > li"));
+    expect(items.map((item) => item.dataset.marker)).toEqual(["a.", "b."]);
+    expect(items.map((item) => item.textContent)).toEqual(["First", "Second"]);
+  });
+
+  await page.getByRole("button", { name: "Edit prompt in full screen" }).click();
+  const panel = page.getByRole("dialog", { name: "Edit prompt" });
+  await expect.element(panel).toBeVisible();
+  await expect.element(editor).toHaveFocus();
+
+  await userEvent.keyboard("{Enter}{Enter}{Enter}A) Alpha{Enter}Beta{Tab}");
+  await vi.waitFor(() => {
+    const nested = editor
+      .element()
+      .querySelector<HTMLLIElement>("ol[type='A'] > li > ol > li[data-marker='1)']");
+    expect(nested?.textContent).toBe("Beta");
+  });
+
+  await userEvent.keyboard("{Enter}{Enter}{Enter}1. One{Enter}{Tab}Sub{Enter}{Tab}Detail");
+  await expect.element(editor).toHaveFocus();
+  await vi.waitFor(() => {
+    const root = editor.element();
+    expect(
+      root.querySelector("ol > li[data-marker='1.'] > ol[type='a'] > li[data-marker='a.']"),
+    ).not.toBeNull();
+    const leaf = root.querySelector<HTMLLIElement>(
+      "ol > li[data-marker='1.'] > ol[type='a'] > li[data-marker='a.'] > ol[type='i'] > li[data-marker='i.']",
+    );
+    expect(leaf?.textContent).toBe("Detail");
+  });
+
+  await userEvent.keyboard("{Shift>}{Tab}{/Shift}");
+  await expect.element(editor).toHaveFocus();
+  await vi.waitFor(() => {
+    const outdented = editor
+      .element()
+      .querySelector<HTMLLIElement>(
+        "ol > li[data-marker='1.'] > ol[type='a'] > li[data-marker='b.']",
+      );
+    expect(outdented?.textContent).toBe("Detail");
+  });
+
+  await userEvent.keyboard("{Enter}{Enter}{Enter}- Bullet{Enter}{Tab}Nested");
+  await expect.element(editor).toHaveFocus();
+  await vi.waitFor(() => {
+    const nestedBullet = editor.element().querySelector<HTMLLIElement>("ul > li > ul > li");
+    expect(nestedBullet?.textContent).toBe("Nested");
+  });
+});
+
 it("a file picked after the phone composer collapses still attaches", async () => {
   const thread = threadWithHistory("thread-40993", 1);
   using _environment = installFakeEnvironment([thread]);
@@ -723,4 +792,177 @@ it("/side sends the draft's attachments and context, and keeps them when it does
       "/side what is this?",
     ]),
   );
+});
+
+it("pastes oversized local files as path chips in full access and keeps the limit error otherwise", async () => {
+  const thread = threadWithHistory("oversized-local-paste", 1);
+  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+  await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
+  const editor = page.getByRole("textbox", { name: `Message ${thread.title}`, exact: true });
+  await userEvent.click(editor);
+  await insertText("extract this OLD please");
+  await userEvent.keyboard(
+    "{ArrowLeft}{ArrowLeft}{ArrowLeft}{ArrowLeft}{ArrowLeft}{ArrowLeft}{ArrowLeft}{Shift>}{ArrowLeft}{ArrowLeft}{ArrowLeft}{/Shift}",
+  );
+
+  const archive = new File(["x"], "Fight Night Round 3 (USA).7z", {
+    type: "application/x-7z-compressed",
+  });
+  Object.defineProperty(archive, "size", { value: 51 * 1024 * 1024 });
+  const dispatchFilePaste = (files: File[]) => {
+    const event = new ClipboardEvent("paste", { bubbles: true, cancelable: true });
+    Object.defineProperty(event, "clipboardData", {
+      value: {
+        types: ["Files", "text/plain"],
+        files,
+        items: files.map((file) => ({
+          kind: "file",
+          type: file.type,
+          getAsFile: () => file,
+          webkitGetAsEntry: () => ({ isDirectory: false }),
+        })),
+        getData: (format: string) =>
+          format === "text/plain" ? files.map((file) => file.name).join("\n") : "",
+      },
+    });
+    editor.element().dispatchEvent(event);
+  };
+
+  {
+    using _bridge = stubGlobal("desktopBridge", {
+      getLocalEnvironmentEnabled: () => true,
+      getLocalEnvironmentBootstraps: () => [],
+      getPathForFile: (file: File) => `/tmp/${file.name}`,
+      getWindowZoomFactor: () => 1,
+    });
+    await act(() => {
+      dispatchFilePaste([archive]);
+    });
+  }
+
+  await expect
+    .element(page.getByRole("button", { name: "Preview /tmp/Fight Night Round 3 (USA).7z" }))
+    .toBeVisible();
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() =>
+    expect(dispatchedCommands()).toContainEqual(
+      expect.objectContaining({
+        type: "message.dispatch",
+        text: "extract this [Fight Night Round 3 (USA).7z](/tmp/Fight%20Night%20Round%203%20%28USA%29.7z) please",
+      }),
+    ),
+  );
+
+  // Mixed ordinary-file + oversized local paste mid-prompt keeps both chips together at the caret.
+  const threadRef = scopeThreadRef(ENVIRONMENT_ID, thread.id);
+  await userEvent.click(editor);
+  await insertText("check this please");
+  await userEvent.keyboard("{ArrowLeft}{ArrowLeft}{ArrowLeft}{ArrowLeft}{ArrowLeft}{ArrowLeft}");
+  const note = new File(["hello"], "note.txt", { type: "text/plain" });
+  {
+    using _bridge = stubGlobal("desktopBridge", {
+      getLocalEnvironmentEnabled: () => true,
+      getLocalEnvironmentBootstraps: () => [],
+      getPathForFile: (file: File) => `/tmp/${file.name}`,
+      getWindowZoomFactor: () => 1,
+    });
+    await act(() => {
+      dispatchFilePaste([note, archive]);
+    });
+  }
+  await vi.waitFor(() =>
+    expect(readComposerDraftPrompt(threadRef)).toMatch(
+      /^check this \[note\.txt\]\(t3-context:\/\/v1\/file\/[^)]+\) \[Fight Night Round 3 \(USA\)\.7z\]\(\/tmp\/Fight%20Night%20Round%203%20%28USA%29\.7z\) please$/,
+    ),
+  );
+  await act(() => {
+    useComposerDraftStore.getState().clearComposerContent(threadRef);
+  });
+
+  // On a WSL local backend, Windows paths convert before insertion.
+  {
+    const toLocalBackendPath = vi.fn(async (_backendId: string, windowsPath: string) =>
+      windowsPath.replace(/^C:\\Users\\test\\/, "/mnt/c/Users/test/").replaceAll("\\", "/"),
+    );
+    using _bridge = stubGlobal("desktopBridge", {
+      getLocalEnvironmentEnabled: () => true,
+      getLocalEnvironmentBootstraps: () => [{ id: "primary", runningDistro: "Ubuntu" }],
+      getPathForFile: (file: File) => `C:\\Users\\test\\${file.name}`,
+      toLocalBackendPath,
+      getWindowZoomFactor: () => 1,
+    });
+    await act(() => {
+      dispatchFilePaste([archive]);
+    });
+    expect(toLocalBackendPath).toHaveBeenCalledWith(
+      "primary",
+      "C:\\Users\\test\\Fight Night Round 3 (USA).7z",
+    );
+    await expect
+      .element(
+        page.getByRole("button", {
+          name: "Preview /mnt/c/Users/test/Fight Night Round 3 (USA).7z",
+        }),
+      )
+      .toBeVisible();
+  }
+
+  // Outside full access, the same local file still hits the attachment size limit error.
+  await act(() => {
+    useComposerDraftStore.getState().clearComposerContent(threadRef);
+    useComposerDraftStore.getState().setRuntimeMode(threadRef, "approval-required");
+  });
+  {
+    using _bridge = stubGlobal("desktopBridge", {
+      getLocalEnvironmentEnabled: () => true,
+      getLocalEnvironmentBootstraps: () => [],
+      getPathForFile: (file: File) => `/tmp/${file.name}`,
+      getWindowZoomFactor: () => 1,
+    });
+    await act(() => {
+      dispatchFilePaste([archive]);
+    });
+  }
+  await expect.element(page.getByText(/exceeds the .* attachment limit\./)).toBeVisible();
+  await expect
+    .element(page.getByRole("button", { name: "Preview /tmp/Fight Night Round 3 (USA).7z" }))
+    .not.toBeInTheDocument();
+});
+
+it("leaves a deleted thread's link when the environment has no other threads", async () => {
+  const deleted = { ...threadWithHistory("thread-deleted", 1), deleted: true as const };
+  using _environment = installFakeEnvironment([deleted]);
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  await page.viewport(1400, 900);
+  const deletedPath = `/${ENVIRONMENT_ID}/${deleted.id}`;
+  const router = getRouter(createMemoryHistory({ initialEntries: [deletedPath] }));
+  await router.load();
+  const leftDeletedThread = new Promise<string>((resolve) => {
+    const unsubscribe = router.history.subscribe(() => {
+      if (router.history.location.pathname === deletedPath) return;
+      unsubscribe();
+      resolve(router.history.location.pathname);
+    });
+  });
+  await using _app = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+
+  expect(await leftDeletedThread).toBe("/");
 });

@@ -102,6 +102,8 @@ describe("composer list normalization", () => {
   it.each([
     ["- a\nb\n- c", "- "],
     ["1. a\nb", "2. "],
+    ["a. one\nb", "b. "],
+    ["h. eight\nb", "i. "],
   ])("joins the converted line into the neighbouring list in %j", (value, marker) => {
     const editor = createEditor(value);
     let paragraph = 0;
@@ -113,23 +115,42 @@ describe("composer list normalization", () => {
     expectViewMatchesMarkdown(editor);
   });
 
-  it.each(["- ", "4. ", "- [ ] "])("converts %j inserted in front of existing text", (marker) => {
-    const editor = createEditor("existing text");
-    editor.view.dispatch(editor.state.tr.insertText(marker, 1));
-    const list = editor.state.doc.firstChild!;
-    expect(list.type.name).toBe(
-      marker.includes("[") ? "taskList" : /^\d/.test(marker) ? "orderedList" : "bulletList",
+  it("keeps a lettered line apart from a numbered list", () => {
+    const editor = createEditor("1. a\nb");
+    editor.view.dispatch(
+      editor.state.tr.insertText("a. ", editor.state.doc.firstChild!.nodeSize + 1),
     );
-    expect(list.firstChild?.textContent).toBe("existing text");
-    expect(serializeEditorDoc(editor.state.doc).value).toBe(`${marker}existing text`);
+    expect(editor.state.doc.childCount).toBe(2);
+    expectViewMatchesMarkdown(editor);
   });
 
-  it.each(["a - b", "-x"])("leaves %j as a paragraph", (text) => {
-    const editor = createEditor("");
-    editor.view.dispatch(editor.state.tr.insertText(text));
-    expect(editor.state.doc.firstChild?.type.name).toBe("paragraph");
-    expect(editor.state.doc.textContent).toBe(text);
-  });
+  it.each(["- ", "4. ", "a. ", "b) ", "A. ", "i. ", "ii. ", "- [ ] "])(
+    "converts %j inserted in front of existing text",
+    (marker) => {
+      const editor = createEditor("existing text");
+      editor.view.dispatch(editor.state.tr.insertText(marker, 1));
+      const list = editor.state.doc.firstChild!;
+      expect(list.type.name).toBe(
+        marker.includes("[")
+          ? "taskList"
+          : /^[\da-zA-Z]/.test(marker)
+            ? "orderedList"
+            : "bulletList",
+      );
+      expect(list.firstChild?.textContent).toBe("existing text");
+      expect(serializeEditorDoc(editor.state.doc).value).toBe(`${marker}existing text`);
+    },
+  );
+
+  it.each(["a - b", "-x", "Mr. Smith", "No. thanks", "a.text"])(
+    "leaves %j as a paragraph",
+    (text) => {
+      const editor = createEditor("");
+      editor.view.dispatch(editor.state.tr.insertText(text));
+      expect(editor.state.doc.firstChild?.type.name).toBe("paragraph");
+      expect(editor.state.doc.textContent).toBe(text);
+    },
+  );
 
   it("keeps the dash gesture available until a task marker is complete", () => {
     const editor = createEditor("");

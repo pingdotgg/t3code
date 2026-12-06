@@ -8,15 +8,25 @@ export interface ComposerListEdit {
   cursorAfter: number;
 }
 
+export type OrderedMarkerStyle =
+  | "decimal"
+  | "lower-alpha"
+  | "upper-alpha"
+  | "lower-roman"
+  | "upper-roman";
+
+type OrderedListMarker = {
+  kind: "ordered";
+  indent: string;
+  numberText: string;
+  delimiter: "." | ")";
+  style: OrderedMarkerStyle;
+  space: string;
+  task: boolean;
+};
+
 type ListMarker =
-  | {
-      kind: "ordered";
-      indent: string;
-      numberText: string;
-      delimiter: "." | ")";
-      space: string;
-      task: boolean;
-    }
+  | OrderedListMarker
   | { kind: "task"; indent: string; bullet: string; space: string }
   | { kind: "bullet"; indent: string; bullet: string; space: string };
 
@@ -27,12 +37,188 @@ interface ParsedListMarker {
   contentColumn: number;
 }
 
+interface PositionedListMarker extends ParsedListMarker {
+  lineStart: number;
+  lineEnd: number;
+}
+
 const TASK_CHECKBOX = /^\[[ xX]\]((?:[ \t]+)|\s*$)/;
+
+// CommonMark ordered markers allow at most nine digits; Roman markers stop at 39 so
+// ordinary words like `mi.`, `di.`, `id.`, or `cm.` never trigger lists.
+const MAX_ORDERED_MARKER = 999_999_999;
+const MAX_ALPHA_MARKER = 26;
+const MAX_ROMAN_MARKER = 39;
+
+const ROMAN_TENS = ["", "x", "xx", "xxx"] as const;
+const ROMAN_ONES = ["", "i", "ii", "iii", "iv", "v", "vi", "vii", "viii", "ix"] as const;
+
+function formatRoman(value: number, upper: boolean): string {
+  const clamped = Math.max(1, Math.min(MAX_ROMAN_MARKER, value));
+  const text = `${ROMAN_TENS[Math.floor(clamped / 10)]!}${ROMAN_ONES[clamped % 10]!}`;
+  return upper ? text.toUpperCase() : text;
+}
+
+const ROMAN_VALUES = new Map<string, number>(
+  Array.from({ length: MAX_ROMAN_MARKER }, (_, index) => [
+    formatRoman(index + 1, false),
+    index + 1,
+  ]),
+);
+
+const AMBIGUOUS_ROMAN_BODIES = new Set(["i", "v", "x", "I", "V", "X"]);
+
+const LOWER_MULTI_ROMAN =
+  "x{2,3}(?:ix|iv|v?i{0,3})?|x(?:ix|iv|vi{0,3}|i{1,3})|ix|iv|vi{1,3}|i{2,3}";
+const UPPER_MULTI_ROMAN = LOWER_MULTI_ROMAN.toUpperCase();
+const ORDERED_MARKER_BODY = `(?:\\d+|${LOWER_MULTI_ROMAN}|${UPPER_MULTI_ROMAN}|[a-zA-Z])`;
+
+export const ORDERED_LIST_INPUT_RULE_REGEX = new RegExp(
+  `^(?<marker>${ORDERED_MARKER_BODY}[.)])(?<space>\\s)$`,
+);
+
+export const ORDERED_LINE_PREFIX_REGEX = new RegExp(
+  `^([ \\t]*)(${ORDERED_MARKER_BODY}[.)])((?:[ \\t]+)|$)`,
+);
+
+const ORDERED_MARKER_REST_REGEX = new RegExp(`^(${ORDERED_MARKER_BODY})([.)])((?:[ \\t]+)|\\s*$)`);
+
+const ORDERED_MARKER_EXACT_REGEX = new RegExp(`^(${ORDERED_MARKER_BODY})([.)])$`);
+
+const NESTED_ORDERED_STYLE: Record<OrderedMarkerStyle, OrderedMarkerStyle> = {
+  "upper-roman": "upper-alpha",
+  "upper-alpha": "decimal",
+  decimal: "lower-alpha",
+  "lower-alpha": "lower-roman",
+  "lower-roman": "decimal",
+};
+
+const HTML_LIST_TYPE: Record<OrderedMarkerStyle, string | null> = {
+  decimal: null,
+  "lower-alpha": "a",
+  "upper-alpha": "A",
+  "lower-roman": "i",
+  "upper-roman": "I",
+};
+
+export function isOrderedMarkerText(marker: string): boolean {
+  return ORDERED_MARKER_EXACT_REGEX.test(marker);
+}
+
+export function defaultOrderedMarkerStyle(body: string): OrderedMarkerStyle {
+  if (/^\d+$/.test(body)) return "decimal";
+  if (body.length > 1) return body === body.toUpperCase() ? "upper-roman" : "lower-roman";
+  if (body === "i") return "lower-roman";
+  if (body === "I") return "upper-roman";
+  return body === body.toUpperCase() ? "upper-alpha" : "lower-alpha";
+}
+
+export function orderedMarkerMatchesStyle(body: string, style: OrderedMarkerStyle): boolean {
+  switch (style) {
+    case "decimal":
+      return /^\d+$/.test(body);
+    case "lower-alpha":
+      return /^[a-z]$/.test(body);
+    case "upper-alpha":
+      return /^[A-Z]$/.test(body);
+    case "lower-roman":
+      return body === body.toLowerCase() && ROMAN_VALUES.has(body);
+    case "upper-roman":
+      return body === body.toUpperCase() && ROMAN_VALUES.has(body.toLowerCase());
+  }
+}
+
+export function orderedStyleFromHtmlType(type: unknown): OrderedMarkerStyle {
+  switch (type) {
+    case "a":
+      return "lower-alpha";
+    case "A":
+      return "upper-alpha";
+    case "i":
+      return "lower-roman";
+    case "I":
+      return "upper-roman";
+    default:
+      return "decimal";
+  }
+}
+
+export function htmlListTypeForOrderedStyle(style: OrderedMarkerStyle): string | null {
+  return HTML_LIST_TYPE[style];
+}
+
+export function orderedMarkerValue(body: string, style: OrderedMarkerStyle): number {
+  switch (style) {
+    case "decimal":
+      return Number.parseInt(body, 10);
+    case "lower-alpha":
+      return body.charCodeAt(0) - 96;
+    case "upper-alpha":
+      return body.charCodeAt(0) - 64;
+    case "lower-roman":
+    case "upper-roman":
+      return ROMAN_VALUES.get(body.toLowerCase()) ?? 1;
+  }
+}
+
+function maxOrderedValue(style: OrderedMarkerStyle): number {
+  switch (style) {
+    case "decimal":
+      return MAX_ORDERED_MARKER;
+    case "lower-alpha":
+    case "upper-alpha":
+      return MAX_ALPHA_MARKER;
+    case "lower-roman":
+    case "upper-roman":
+      return MAX_ROMAN_MARKER;
+  }
+}
+
+function formatOrderedMarkerBody(
+  value: number,
+  style: OrderedMarkerStyle,
+  templateBody?: string,
+): string {
+  switch (style) {
+    case "decimal": {
+      const text = String(value);
+      return templateBody?.startsWith("0") ? text.padStart(templateBody.length, "0") : text;
+    }
+    case "lower-alpha":
+      return String.fromCharCode(96 + Math.max(1, Math.min(MAX_ALPHA_MARKER, value)));
+    case "upper-alpha":
+      return String.fromCharCode(64 + Math.max(1, Math.min(MAX_ALPHA_MARKER, value)));
+    case "lower-roman":
+      return formatRoman(value, false);
+    case "upper-roman":
+      return formatRoman(value, true);
+  }
+}
+
+function firstOrderedMarkerBody(style: OrderedMarkerStyle): string {
+  return formatOrderedMarkerBody(1, style);
+}
+
+export function inferOrderedStyleFromNextBody(
+  body: string,
+  nextBody: string | undefined,
+): OrderedMarkerStyle | null {
+  if (!nextBody) return null;
+  if (body === "i" && nextBody === "j") return "lower-alpha";
+  if (body === "I" && nextBody === "J") return "upper-alpha";
+  if ((body === "v" && nextBody === "vi") || (body === "x" && nextBody === "xi")) {
+    return "lower-roman";
+  }
+  if ((body === "V" && nextBody === "VI") || (body === "X" && nextBody === "XI")) {
+    return "upper-roman";
+  }
+  return null;
+}
 
 function parseListMarker(line: string): ParsedListMarker | null {
   const indent = line.match(/^[ \t]*/)?.[0] ?? "";
   const rest = line.slice(indent.length);
-  const ordered = rest.match(/^(\d+)([.)])((?:[ \t]+)|\s*$)/);
+  const ordered = rest.match(ORDERED_MARKER_REST_REGEX);
   if (ordered && ordered[1] !== undefined && ordered[2] !== undefined) {
     const space = ordered[3] ?? "";
     const checkbox = space === "" ? null : rest.slice(ordered[0].length).match(TASK_CHECKBOX);
@@ -42,6 +228,7 @@ function parseListMarker(line: string): ParsedListMarker | null {
         indent,
         numberText: ordered[1],
         delimiter: ordered[2] === ")" ? ")" : ".",
+        style: defaultOrderedMarkerStyle(ordered[1]),
         space: checkbox ? (checkbox[1] ?? "") : space,
         task: checkbox !== null,
       },
@@ -78,19 +265,22 @@ function contentColumn(indent: string, markerWidth: number, padding: string): nu
   return markerEnd + (space >= 1 && space <= 4 ? space : 1);
 }
 
-// CommonMark ordered markers allow at most nine digits.
-const MAX_ORDERED_MARKER = 999_999_999;
-
-export function nextOrderedMarkerText(marker: string): string {
+export function nextOrderedMarkerText(marker: string, style?: OrderedMarkerStyle): string {
   const numberText = marker.slice(0, -1);
   const delimiter = marker.slice(-1);
-  const next = String(Number.parseInt(numberText, 10) + 1).padStart(numberText.length, "0");
-  return `${next.length <= 9 ? next : numberText}${delimiter}`;
+  const resolvedStyle = style ?? defaultOrderedMarkerStyle(numberText);
+  if (resolvedStyle === "decimal") {
+    const next = String(Number.parseInt(numberText, 10) + 1).padStart(numberText.length, "0");
+    return `${next.length <= 9 ? next : numberText}${delimiter}`;
+  }
+  const value = orderedMarkerValue(numberText, resolvedStyle);
+  const nextValue = value < maxOrderedValue(resolvedStyle) ? value + 1 : value;
+  return `${formatOrderedMarkerBody(nextValue, resolvedStyle)}${delimiter}`;
 }
 
 function nextMarkerText(marker: ListMarker): string {
   if (marker.kind === "ordered") {
-    const next = nextOrderedMarkerText(`${marker.numberText}${marker.delimiter}`);
+    const next = nextOrderedMarkerText(`${marker.numberText}${marker.delimiter}`, marker.style);
     return `${marker.indent}${next} ${marker.task ? "[ ] " : ""}`;
   }
   if (marker.kind === "task") {
@@ -110,20 +300,95 @@ function indentWidth(line: string, fromColumn = 0): number {
   return column - fromColumn;
 }
 
+function resolveOrderedStyleAtLine(
+  value: string,
+  lineStart: number,
+  lineEnd: number,
+  marker: OrderedListMarker,
+  tokens: ReturnType<typeof inlineTokenRanges>,
+): OrderedMarkerStyle {
+  if (!AMBIGUOUS_ROMAN_BODIES.has(marker.numberText)) return marker.style;
+  const width = indentWidth(marker.indent);
+  const isUpper = marker.numberText === marker.numberText.toUpperCase();
+  const matchingRoman: OrderedMarkerStyle = isUpper ? "upper-roman" : "lower-roman";
+  let sawMatchingRomanStart = false;
+
+  for (const above of listMarkersAbove(value, lineStart, tokens)) {
+    const aboveWidth = indentWidth(above.marker.indent);
+    if (aboveWidth < width) break;
+    if (aboveWidth > width) continue;
+    if (above.marker.kind !== "ordered" || above.marker.delimiter !== marker.delimiter) break;
+    if (!AMBIGUOUS_ROMAN_BODIES.has(above.marker.numberText)) {
+      if (orderedMarkerMatchesStyle(marker.numberText, above.marker.style)) {
+        return above.marker.style;
+      }
+      break;
+    }
+    if (above.marker.numberText === (isUpper ? "I" : "i")) {
+      sawMatchingRomanStart = true;
+    }
+  }
+  if (sawMatchingRomanStart) return matchingRoman;
+
+  let position = lineEnd;
+  let tokenIndex = 0;
+  while (position < value.length) {
+    const nextLineStart = position + 1;
+    const nextBreak = value.indexOf("\n", nextLineStart);
+    const nextLineEnd = nextBreak === -1 ? value.length : nextBreak;
+    position = nextLineEnd;
+    let token = tokens[tokenIndex];
+    while (token && token.end <= nextLineStart) {
+      tokenIndex += 1;
+      token = tokens[tokenIndex];
+    }
+    if (token && token.start < nextLineStart) continue;
+
+    const nextLine = value.slice(nextLineStart, nextLineEnd);
+    const nextWidth = indentWidth(nextLine);
+    if (nextLine.trim() === "" || nextWidth < width) break;
+    if (nextWidth > width) continue;
+    const nextParsed = parseListMarker(nextLine);
+    if (nextParsed?.marker.kind === "ordered" && nextParsed.marker.delimiter === marker.delimiter) {
+      const inferred = inferOrderedStyleFromNextBody(
+        marker.numberText,
+        nextParsed.marker.numberText,
+      );
+      if (inferred) return inferred;
+    }
+    break;
+  }
+
+  return marker.style;
+}
+
+function resolveMarkerAtLine(
+  value: string,
+  lineStart: number,
+  lineEnd: number,
+  marker: ListMarker,
+  tokens: ReturnType<typeof inlineTokenRanges>,
+): ListMarker {
+  if (marker.kind !== "ordered") return marker;
+  const style = resolveOrderedStyleAtLine(value, lineStart, lineEnd, marker, tokens);
+  return style === marker.style ? marker : { ...marker, style };
+}
+
 function renumberFollowingItems(
   value: string,
   afterLineEnd: number,
-  marker: Extract<ListMarker, { kind: "ordered" }>,
+  marker: OrderedListMarker,
   tokens: ReturnType<typeof inlineTokenRanges>,
-  startExpected = Number.parseInt(marker.numberText, 10) + 2,
+  startExpected = orderedMarkerValue(marker.numberText, marker.style) + 2,
 ): { end: number; text: string } | null {
   const baseWidth = indentWidth(marker.indent);
+  const max = maxOrderedValue(marker.style);
   const parts: string[] = [];
   let expected = startExpected;
   let position = afterLineEnd;
   let copiedUntil = afterLineEnd;
   let tokenIndex = 0;
-  while (position < value.length && expected <= MAX_ORDERED_MARKER) {
+  while (position < value.length && expected <= max) {
     const lineStart = position + 1;
     const nextBreak = value.indexOf("\n", lineStart);
     const lineEnd = nextBreak === -1 ? value.length : nextBreak;
@@ -141,14 +406,18 @@ function renumberFollowingItems(
     if (line.trim() === "" || width < baseWidth) break;
     if (width > baseWidth) continue;
     const parsed = parseListMarker(line);
-    if (parsed?.marker.kind !== "ordered" || parsed.marker.delimiter !== marker.delimiter) break;
+    if (
+      parsed?.marker.kind !== "ordered" ||
+      parsed.marker.delimiter !== marker.delimiter ||
+      !orderedMarkerMatchesStyle(parsed.marker.numberText, marker.style)
+    ) {
+      break;
+    }
 
     const current = parsed.marker;
     const numberStart = lineStart + current.indent.length;
     const numberEnd = numberStart + current.numberText.length;
-    const replacement = current.numberText.startsWith("0")
-      ? String(expected).padStart(current.numberText.length, "0")
-      : String(expected);
+    const replacement = formatOrderedMarkerBody(expected, marker.style, current.numberText);
     if (replacement !== current.numberText) {
       parts.push(value.slice(copiedUntil, numberStart), replacement);
       copiedUntil = numberEnd;
@@ -187,7 +456,7 @@ function* listMarkersAbove(
   value: string,
   lineStart: number,
   tokens: ReturnType<typeof inlineTokenRanges>,
-): Generator<ParsedListMarker> {
+): Generator<PositionedListMarker> {
   let tokenIndex = tokens.length - 1;
   while (lineStart > 0) {
     const lineEnd = lineStart - 1;
@@ -200,7 +469,7 @@ function* listMarkersAbove(
     }
     const parsed = parseListMarker(value.slice(lineStart, lineEnd));
     if (!parsed) return;
-    yield parsed;
+    yield { ...parsed, lineStart, lineEnd };
   }
 }
 
@@ -212,7 +481,9 @@ function parentMarker(
 ): ListMarker | null {
   const width = indentWidth(marker.indent);
   for (const above of listMarkersAbove(value, lineStart, tokens)) {
-    if (indentWidth(above.marker.indent) < width) return above.marker;
+    if (indentWidth(above.marker.indent) < width) {
+      return resolveMarkerAtLine(value, above.lineStart, above.lineEnd, above.marker, tokens);
+    }
   }
   return null;
 }
@@ -220,15 +491,24 @@ function parentMarker(
 function nestedNumber(
   marker: ListMarker,
   previousChild: ListMarker | undefined,
+  parent?: ListMarker,
 ): { replacedLength: number; text: string } {
   if (marker.kind !== "ordered") return { replacedLength: 0, text: "" };
   const continues =
     previousChild?.kind === "ordered" && previousChild.delimiter === marker.delimiter;
+  if (continues) {
+    return {
+      replacedLength: marker.numberText.length,
+      text: nextOrderedMarkerText(
+        `${previousChild.numberText}${marker.delimiter}`,
+        previousChild.style,
+      ).slice(0, -1),
+    };
+  }
+  const childStyle = parent?.kind === "ordered" ? NESTED_ORDERED_STYLE[parent.style] : marker.style;
   return {
     replacedLength: marker.numberText.length,
-    text: continues
-      ? nextOrderedMarkerText(`${previousChild.numberText}${marker.delimiter}`).slice(0, -1)
-      : "1",
+    text: firstOrderedMarkerBody(childStyle),
   };
 }
 
@@ -241,8 +521,9 @@ export function listContinuationForEnter(value: string, cursor: number): Compose
   if (cursor < markerEnd) return null;
   const tokens = inlineTokenRanges(value);
   if (isInsideInlineToken(tokens, cursor)) return null;
+  const marker = resolveMarkerAtLine(value, line.start, line.end, parsed.marker, tokens);
   if (value.slice(markerEnd, line.end).trim() === "") {
-    const parent = parentMarker(value, line.start, parsed.marker, tokens);
+    const parent = parentMarker(value, line.start, marker, tokens);
     const replacement = parent ? nextMarkerText(parent) : "";
     const cursorAfter = line.start + replacement.length;
     const end = Math.max(cursor, markerEnd);
@@ -258,9 +539,8 @@ export function listContinuationForEnter(value: string, cursor: number): Compose
     }
     return { start: line.start, end, replacement, cursorAfter };
   }
-  const insertion = `\n${nextMarkerText(parsed.marker)}`;
+  const insertion = `\n${nextMarkerText(marker)}`;
   const cursorAfter = cursor + insertion.length;
-  const { marker } = parsed;
   if (marker.kind === "ordered") {
     const renumbered = renumberFollowingItems(value, line.end, marker, tokens);
     if (renumbered) {
@@ -286,21 +566,31 @@ export function listIndentForTab(
   if (!parsed) return null;
   const tokens = inlineTokenRanges(value);
   if (isInsideInlineToken(tokens, start)) return null;
-  const { marker } = parsed;
+  const marker = resolveMarkerAtLine(value, line.start, line.end, parsed.marker, tokens);
   const width = indentWidth(marker.indent);
-  let previousChild: ListMarker | undefined;
+  let previousChild: PositionedListMarker | undefined;
   for (const above of listMarkersAbove(value, line.start, tokens)) {
     const aboveWidth = indentWidth(above.marker.indent);
     if (aboveWidth < width) break;
     if (aboveWidth > width) {
-      if (!previousChild || aboveWidth < indentWidth(previousChild.indent)) {
-        previousChild = above.marker;
+      if (!previousChild || aboveWidth < indentWidth(previousChild.marker.indent)) {
+        previousChild = above;
       }
       continue;
     }
+    const parent = resolveMarkerAtLine(value, above.lineStart, above.lineEnd, above.marker, tokens);
+    const resolvedPreviousChild = previousChild
+      ? resolveMarkerAtLine(
+          value,
+          previousChild.lineStart,
+          previousChild.lineEnd,
+          previousChild.marker,
+          tokens,
+        )
+      : undefined;
     const indent =
-      previousChild?.indent ?? above.marker.indent + " ".repeat(above.contentColumn - aboveWidth);
-    const number = nestedNumber(marker, previousChild);
+      resolvedPreviousChild?.indent ?? parent.indent + " ".repeat(above.contentColumn - aboveWidth);
+    const number = nestedNumber(marker, resolvedPreviousChild, parent);
     const replacedEnd = line.start + marker.indent.length + number.replacedLength;
     const replacement = indent + number.text;
     const cursorAfter =
@@ -314,7 +604,7 @@ export function listIndentForTab(
             line.end,
             marker,
             tokens,
-            Number.parseInt(marker.numberText, 10),
+            orderedMarkerValue(marker.numberText, marker.style),
           )
         : null;
     if (renumbered) {
@@ -341,7 +631,7 @@ export function listOutdentForTab(
   if (!parsed?.marker.indent) return null;
   const tokens = inlineTokenRanges(value);
   if (isInsideInlineToken(tokens, start)) return null;
-  const { marker } = parsed;
+  const marker = resolveMarkerAtLine(value, line.start, line.end, parsed.marker, tokens);
   const parent = parentMarker(value, line.start, marker, tokens);
   // With no parent above, undo one step of Tab's two-space fallback.
   const indent = parent?.indent ?? marker.indent.replace(/^(?:\t| {1,2})/, "");

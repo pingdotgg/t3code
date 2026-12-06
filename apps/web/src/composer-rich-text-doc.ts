@@ -44,7 +44,18 @@ import {
 import { ReplaceStep } from "@tiptap/pm/transform";
 
 import { splitPromptIntoComposerSegments } from "~/composer-editor-mentions";
-import { nextOrderedMarkerText } from "~/composer-list-continuation";
+import {
+  defaultOrderedMarkerStyle,
+  htmlListTypeForOrderedStyle,
+  inferOrderedStyleFromNextBody,
+  isOrderedMarkerText,
+  nextOrderedMarkerText,
+  ORDERED_LINE_PREFIX_REGEX,
+  orderedMarkerMatchesStyle,
+  orderedMarkerValue,
+  orderedStyleFromHtmlType,
+  type OrderedMarkerStyle,
+} from "~/composer-list-continuation";
 import {
   MARKDOWN_SOURCE_MARK,
   parseInlineMarkdown,
@@ -648,7 +659,7 @@ type ListLinePrefix =
 function parseListPrefix(line: string): { prefix: ListLinePrefix; markerLength: number } | null {
   const task = parseTaskPrefix(line);
   if (task) return { prefix: { kind: "task", ...task.prefix }, markerLength: task.markerLength };
-  const ordered = /^([ \t]*)(\d+[.)])((?:[ \t]+)|$)/.exec(line);
+  const ordered = ORDERED_LINE_PREFIX_REGEX.exec(line);
   if (ordered) {
     return {
       prefix: { kind: "ordered", indent: ordered[1]!, marker: ordered[2]!, space: ordered[3]! },
@@ -663,6 +674,30 @@ function parseListPrefix(line: string): { prefix: ListLinePrefix; markerLength: 
     };
   }
   return null;
+}
+
+export function orderedListAttrsForMarker(
+  marker: string,
+  adjacentLists: ReadonlyArray<ProseMirrorNode | null | undefined>,
+): { start: number; type: string | null } {
+  const body = marker.slice(0, -1);
+  const delimiter = marker.slice(-1);
+  let style: OrderedMarkerStyle | null = null;
+  for (const neighbor of adjacentLists) {
+    if (neighbor?.type.name !== "orderedList") continue;
+    const neighborDelimiter = String(neighbor.firstChild?.attrs.marker ?? "").slice(-1);
+    if (neighborDelimiter !== delimiter) continue;
+    const neighborStyle = orderedStyleFromHtmlType(neighbor.attrs.type);
+    if (orderedMarkerMatchesStyle(body, neighborStyle)) {
+      style = neighborStyle;
+      break;
+    }
+  }
+  const resolved = style ?? defaultOrderedMarkerStyle(body);
+  return {
+    start: orderedMarkerValue(body, resolved) || 1,
+    type: htmlListTypeForOrderedStyle(resolved),
+  };
 }
 
 /** Only changed top-level paragraphs can acquire a literal list prefix outside an input rule. */
@@ -754,7 +789,12 @@ function listNormalizationPlugin(isComposing: () => boolean) {
           ];
         if (!listType) continue;
         const attrs =
-          prefix.kind === "ordered" ? { start: Number.parseInt(prefix.marker, 10) || 1 } : {};
+          prefix.kind === "ordered"
+            ? orderedListAttrsForMarker(prefix.marker, [
+                tr.doc.resolve(pos).nodeBefore,
+                tr.doc.resolve(pos + node.nodeSize).nodeAfter,
+              ])
+            : {};
         const $from = tr.doc.resolve(pos + 1);
         const range = $from.blockRange();
         const wrapping = range && findWrapping(range, listType, attrs);
@@ -798,15 +838,20 @@ function joinCompatibleLists(tr: Transaction, pos: number): void {
     after &&
     before.type === after.type &&
     delimiter(before) === delimiter(after) &&
+    (before.type.name !== "orderedList" ||
+      orderedStyleFromHtmlType(before.attrs.type) === orderedStyleFromHtmlType(after.attrs.type)) &&
     canJoin(tr.doc, pos)
   ) {
     tr.join(pos);
   }
 }
 
-function listKey(prefix: ListLinePrefix): string {
+function listKey(prefix: ListLinePrefix, orderedStyle?: OrderedMarkerStyle): string {
   if (prefix.kind === "task") return "task";
-  if (prefix.kind === "ordered") return `ordered:${prefix.marker.slice(-1)}`;
+  if (prefix.kind === "ordered") {
+    const style = orderedStyle ?? defaultOrderedMarkerStyle(prefix.marker.slice(0, -1));
+    return `ordered:${style}:${prefix.marker.slice(-1)}`;
+  }
   return `bullet:${prefix.marker}`;
 }
 
@@ -873,6 +918,7 @@ interface PendingItem {
 
 interface PendingList {
   key: string;
+  orderedStyle?: OrderedMarkerStyle | undefined;
   items: PendingItem[];
 }
 
@@ -903,9 +949,15 @@ function listJson(list: PendingList): InlineJson {
   });
   if (first.kind === "task") return { type: "taskList", content: items };
   if (first.kind === "ordered") {
+    const body = first.marker.slice(0, -1);
+    const style = list.orderedStyle ?? defaultOrderedMarkerStyle(body);
+    const type = htmlListTypeForOrderedStyle(style);
     return {
       type: "orderedList",
-      attrs: { start: Number.parseInt(first.marker, 10) || 1 },
+      attrs: {
+        start: orderedMarkerValue(body, style) || 1,
+        ...(type ? { type } : {}),
+      },
       content: items,
     };
   }
@@ -1082,8 +1134,12 @@ export function buildTiptapContent(
     rootLists = [];
     stack = [];
   };
-  const openList = (container: PendingList[], key: string): PendingList => {
-    const list = { key, items: [] };
+  const openList = (
+    container: PendingList[],
+    key: string,
+    orderedStyle?: OrderedMarkerStyle,
+  ): PendingList => {
+    const list: PendingList = { key, orderedStyle, items: [] };
     container.push(list);
     return list;
   };
@@ -1151,16 +1207,51 @@ export function buildTiptapContent(
       continue;
     }
     const item: PendingItem = { prefix: line.list, content: line.inline, children: [] };
-    const key = listKey(line.list);
     const indent = line.list.indent;
+    const resolveStyleFor = (existing?: PendingList): OrderedMarkerStyle | undefined => {
+      if (line.list?.kind !== "ordered") return undefined;
+      const body = line.list.marker.slice(0, -1);
+      const delimiter = line.list.marker.slice(-1);
+      if (existing?.orderedStyle) {
+        const first = existing.items[0]?.prefix;
+        if (
+          first?.kind === "ordered" &&
+          first.marker.slice(-1) === delimiter &&
+          orderedMarkerMatchesStyle(body, existing.orderedStyle)
+        ) {
+          return existing.orderedStyle;
+        }
+      }
+      let nextBody: string | undefined;
+      for (let lookahead = entryIndex + 1; lookahead < entries.length; lookahead += 1) {
+        const candidate = entries[lookahead]!;
+        if (!("line" in candidate) || !candidate.line.list) break;
+        const nextList = candidate.line.list;
+        if (nextList.indent === indent) {
+          if (nextList.kind === "ordered" && nextList.marker.slice(-1) === delimiter) {
+            nextBody = nextList.marker.slice(0, -1);
+          }
+          break;
+        }
+        if (indent !== "" && !nextList.indent.startsWith(indent)) break;
+      }
+      return inferOrderedStyleFromNextBody(body, nextBody) ?? defaultOrderedMarkerStyle(body);
+    };
     for (;;) {
       const top = stack[stack.length - 1];
       if (!top) {
-        stack.push({ indent, list: openList(rootLists, key), container: rootLists });
+        const style = resolveStyleFor();
+        stack.push({
+          indent,
+          list: openList(rootLists, listKey(line.list, style), style),
+          container: rootLists,
+        });
         continue;
       }
       if (top.indent === indent) {
-        if (top.list.key !== key) top.list = openList(top.container, key);
+        const style = resolveStyleFor(top.list);
+        const key = listKey(line.list, style);
+        if (top.list.key !== key) top.list = openList(top.container, key, style);
         top.list.items.push(item);
         break;
       }
@@ -1170,7 +1261,9 @@ export function buildTiptapContent(
           continue;
         }
         top.indent = indent;
-        if (top.list.key !== key) top.list = openList(top.container, key);
+        const style = resolveStyleFor(top.list);
+        const key = listKey(line.list, style);
+        if (top.list.key !== key) top.list = openList(top.container, key, style);
         top.list.items.push(item);
         break;
       }
@@ -1179,7 +1272,8 @@ export function buildTiptapContent(
         top.list.items.push(item);
         break;
       }
-      const list = openList(parent.children, key);
+      const style = resolveStyleFor();
+      const list = openList(parent.children, listKey(line.list, style), style);
       stack.push({ indent, list, container: parent.children });
       list.items.push(item);
       break;
@@ -1479,15 +1573,20 @@ function alignListItemWithSiblings(tr: Transaction, itemType: string): void {
     index > 0 ? list.child(index - 1) : index + 1 < list.childCount ? list.child(index + 1) : null;
   if (!sibling) return;
   const attrs: Record<string, unknown> = { ...item.attrs, indent: sibling.attrs.indent };
+  const orderedStyle =
+    list.type.name === "orderedList" ? orderedStyleFromHtmlType(list.attrs.type) : null;
   if (item.type.name === "taskItem") {
     attrs.markerSpace = sibling.attrs.markerSpace;
   } else {
     const marker = typeof sibling.attrs.marker === "string" ? sibling.attrs.marker : "-";
-    attrs.marker = index > 0 && /^\d+[.)]$/.test(marker) ? nextOrderedMarkerText(marker) : marker;
+    attrs.marker =
+      index > 0 && orderedStyle && isOrderedMarkerText(marker)
+        ? nextOrderedMarkerText(marker, orderedStyle)
+        : marker;
   }
   tr.setNodeMarkup($pos.before(-1), undefined, attrs);
-  if (typeof attrs.marker === "string" && /^\d+[.)]$/.test(attrs.marker)) {
-    renumberFollowingItems(tr, $pos.before(-2), index, attrs.marker);
+  if (orderedStyle && typeof attrs.marker === "string" && isOrderedMarkerText(attrs.marker)) {
+    renumberFollowingItems(tr, $pos.before(-2), index, attrs.marker, orderedStyle);
   }
 }
 
@@ -1496,6 +1595,7 @@ function renumberFollowingItems(
   listPos: number,
   index: number,
   marker: string,
+  orderedStyle: OrderedMarkerStyle,
 ): void {
   const list = tr.doc.nodeAt(listPos);
   if (!list) return;
@@ -1503,7 +1603,7 @@ function renumberFollowingItems(
   let previous = marker;
   list.forEach((child, _, childIndex) => {
     if (childIndex > index) {
-      previous = nextOrderedMarkerText(previous);
+      previous = nextOrderedMarkerText(previous, orderedStyle);
       if (child.attrs.marker !== previous) {
         tr.setNodeMarkup(pos, undefined, { ...child.attrs, marker: previous });
       }

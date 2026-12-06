@@ -54,6 +54,7 @@ function Fixture() {
   const env = {
     environmentId,
     label: "Machine",
+    pinned: false,
     isConnected: true,
     isPending: false,
     canReadDiagnostics: true,
