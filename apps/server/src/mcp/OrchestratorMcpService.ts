@@ -2923,8 +2923,8 @@ const make = Effect.gen(function* () {
         (_, exit) => (Exit.isSuccess(exit) && Option.isSome(exit.value) ? Effect.void : closeCard),
       );
       if (Option.isSome(answered) && answered.value.kind === "cancelled_in_run") {
-        // Wait for in-flight steers to be submitted so the agent reads the redirect with the
-        // cancelled result; adapters that hold `steerTurn` open signal submission separately.
+        // Best-effort wait for in-flight steers to submit before returning cancelled; if an
+        // earlier steer holds the serial outbox lane open, the redirect arrives right after.
         yield* threadManagement
           .awaitActiveSteerDelivery(threadId)
           .pipe(Effect.timeoutOption(Duration.millis(SECRET_REQUEST_STEER_DELIVERY_WAIT_MS)));

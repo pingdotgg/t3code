@@ -342,23 +342,20 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
     const submittedSignals = new Map<string, Deferred.Deferred<void>>();
     const settledSignals = new Map<string, Deferred.Deferred<void>>();
     const signalSettled = (effectIds: ReadonlyArray<string>) =>
-      Effect.forEach(
-        effectIds,
-        (effectId) =>
-          Effect.gen(function* () {
-            const submitted = submittedSignals.get(effectId);
-            if (submitted !== undefined) {
-              submittedSignals.delete(effectId);
-              yield* Deferred.succeed(submitted, undefined);
-            }
-            const signal = settledSignals.get(effectId);
-            if (signal !== undefined) {
-              settledSignals.delete(effectId);
-              yield* Deferred.succeed(signal, undefined);
-            }
-          }),
-        { discard: true },
-      );
+      Effect.sync(() => {
+        for (const effectId of effectIds) {
+          const submitted = submittedSignals.get(effectId);
+          if (submitted !== undefined) {
+            submittedSignals.delete(effectId);
+            Deferred.doneUnsafe(submitted, Effect.void);
+          }
+          const signal = settledSignals.get(effectId);
+          if (signal !== undefined) {
+            settledSignals.delete(effectId);
+            Deferred.doneUnsafe(signal, Effect.void);
+          }
+        }
+      });
     const notifyAvailable = (count = 1) =>
       Queue.offerAll(
         available,
@@ -610,30 +607,32 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
         if (effectIds.length > 0) yield* notifyAvailable(effectIds.length);
       }),
       awaitCancellation: (effectId) => Deferred.await(cancellationSignal(effectId)),
-      clearCancellation: Effect.fn("EffectOutbox.clearCancellation")(function* (effectId) {
-        cancellationSignals.delete(effectId);
-        const submitted = submittedSignals.get(effectId);
-        if (submitted !== undefined && (yield* Deferred.isDone(submitted))) {
-          submittedSignals.delete(effectId);
-        }
-      }),
-      signalSubmitted: Effect.fn("EffectOutbox.signalSubmitted")(function* (effectId) {
-        const existing = submittedSignals.get(effectId);
-        if (existing !== undefined) {
-          yield* Deferred.succeed(existing, undefined);
-          return;
-        }
-        const cancel = cancellationSignals.get(effectId);
-        if (cancel === undefined || (yield* Deferred.isDone(cancel))) return;
-        const signal = Deferred.makeUnsafe<void>();
-        submittedSignals.set(effectId, signal);
-        yield* Deferred.succeed(signal, undefined);
-      }),
+      clearCancellation: (effectId) =>
+        Effect.sync(() => {
+          cancellationSignals.delete(effectId);
+          const submitted = submittedSignals.get(effectId);
+          if (submitted !== undefined && Deferred.isDoneUnsafe(submitted)) {
+            submittedSignals.delete(effectId);
+          }
+        }),
+      signalSubmitted: (effectId) =>
+        Effect.sync(() => {
+          const existing = submittedSignals.get(effectId);
+          if (existing !== undefined) {
+            Deferred.doneUnsafe(existing, Effect.void);
+            return;
+          }
+          const cancel = cancellationSignals.get(effectId);
+          if (cancel === undefined || Deferred.isDoneUnsafe(cancel)) return;
+          const signal = Deferred.makeUnsafe<void>();
+          Deferred.doneUnsafe(signal, Effect.void);
+          submittedSignals.set(effectId, signal);
+        }),
       awaitSubmitted: Effect.fn("EffectOutbox.awaitSubmitted")(function* (effectId) {
         // Registered before the read, so a submit or settle right after it still resolves.
         const signal = submittedSignals.get(effectId) ?? Deferred.makeUnsafe<void>();
         submittedSignals.set(effectId, signal);
-        if (yield* Deferred.isDone(signal)) return;
+        if (Deferred.isDoneUnsafe(signal)) return;
         const effect = yield* service.get(effectId);
         if (Option.exists(effect, ({ status }) => status === "pending" || status === "running")) {
           return yield* Deferred.await(signal);
@@ -816,7 +815,7 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
           if (rows.length === 1) {
             cancellationSignals.delete(effectId);
             const submitted = submittedSignals.get(effectId);
-            if (submitted !== undefined && (yield* Deferred.isDone(submitted))) {
+            if (submitted !== undefined && Deferred.isDoneUnsafe(submitted)) {
               submittedSignals.delete(effectId);
             }
             yield* notifyAvailable();
