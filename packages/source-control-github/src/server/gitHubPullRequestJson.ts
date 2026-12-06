@@ -395,6 +395,10 @@ export interface GitHubWorkflowRunApproval {
   readonly url: string | null;
 }
 
+export interface GitHubUnfinishedWorkflowRun extends GitHubWorkflowRunApproval {
+  readonly queued: boolean;
+}
+
 export interface GitHubPullRequestHead {
   readonly number: number;
   readonly headSha: string;
@@ -1199,7 +1203,7 @@ const UNFINISHED_WORKFLOW_RUN_STATUSES = new Set([
 /** Workflow runs GitHub has not finished, which may have no check runs on the head yet. */
 export function decodeUnfinishedWorkflowRunsJson(
   raw: string,
-): Result.Result<ReadonlyArray<GitHubWorkflowRunApproval>, DecodeFailure> {
+): Result.Result<ReadonlyArray<GitHubUnfinishedWorkflowRun>, DecodeFailure> {
   const decoded = decodeWorkflowRuns(raw);
   if (!Result.isSuccess(decoded)) return Result.fail(decoded.failure);
   return Result.succeed(
@@ -1208,6 +1212,7 @@ export function decodeUnfinishedWorkflowRunsJson(
       .map((run) => ({
         pullRequestNumbers: run.pull_requests?.map((pr) => pr.number) ?? [],
         id: run.id,
+        queued: run.status === "queued",
         name: trimmed(run.name) ?? `Workflow run ${run.id}`,
         url: trimmed(run.html_url),
       })),

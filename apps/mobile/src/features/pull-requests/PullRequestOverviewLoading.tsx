@@ -46,7 +46,7 @@ export function PullRequestOverviewLoading({
               : summary.checksState === "failing"
                 ? gt`Checks failing`
                 : summary.checksState === "pending"
-                  ? gt`Checks running`
+                  ? gt`Checks pending`
                   : gt({ context: "CI checks row" })`Checks`
           }
           icon={

@@ -78,6 +78,18 @@ describe("mobile overview review status", () => {
 });
 
 describe("mobile overview check status", () => {
+  it("shows queued checks separately in the overview count", () => {
+    const queued = { ...check("pending"), queued: true };
+    expect(pullRequestChecksSummary({ checks: [queued] })).toMatchObject({
+      title: "Checks queued",
+      count: "1 queued",
+    });
+    expect(pullRequestChecksSummary({ checks: [queued, check("pending")] })).toMatchObject({
+      title: "Checks pending",
+      count: "1 queued · 1 running",
+    });
+  });
+
   it("prioritizes failed checks while others are running", () => {
     expect(
       pullRequestChecksSummary({ checks: [check("success"), check("pending"), check("failure")] }),

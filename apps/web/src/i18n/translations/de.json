@@ -23101,8 +23101,8 @@
   "466fedece1f482ae": "Modell",
   "b04d07a7e53f477b": "Das OpenRouter-Modell, das dein Diktat transkribiert.",
   "e7099a2abf7a2773": "tts text to speech sprachausgabe vorlesen sprechen stimme wiedergabe Grok OpenRouter ElevenLabs",
-  "017bc5badf1cf28e": [["queued"], " von ", ["total"], " warten"],
+  "017bc5badf1cf28e": [["queued"], " von ", ["total"], " in der Warteschlange"],
   "a6e002475b3f291c": "In Warteschlange",
-  "8a868a425257955f": [["queued"], " warten · ", ["running"], " aktiv"],
-  "52139c135ff3c4ea": [["queued"], " warten"]
+  "8a868a425257955f": [["queued"], " in der Warteschlange · ", ["running"], " aktiv"],
+  "52139c135ff3c4ea": [["queued"], " in der Warteschlange"]
 }

@@ -13688,5 +13688,9 @@
     ]
   ],
   "172bd168010e1783": "Nenhum modelo de voz corresponde.",
-  "15cf1e5f6faf65ee": "Nenhuma voz corresponde."
+  "15cf1e5f6faf65ee": "Nenhuma voz corresponde.",
+  "15ef136b211cf917": "Na fila",
+  "8a868a425257955f": [["queued"], " na fila · ", ["running"], " em execução"],
+  "52139c135ff3c4ea": [["queued"], " na fila"],
+  "1a546fffa5482545": "Verificações na fila"
 }

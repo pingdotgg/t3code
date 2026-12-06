@@ -1,3 +1,4 @@
+import { countQueuedAndRunningChecks } from "@t3tools/client-runtime/pull-request-checks";
 import type {
   PullRequestAction,
   PullRequestActivity,
@@ -90,7 +91,9 @@ export function checkStatus(check: PullRequestCheck, resolve: MessageResolver) {
       } as const;
     case "pending":
       return {
-        label: resolve(msg({ context: "CI check status" })`Pending`),
+        label: check.queued
+          ? resolve(msg({ context: "CI check status" })`Queued`)
+          : resolve(msg({ context: "CI check status" })`Pending`),
         icon: "clock",
         tone: "warning",
       } as const;
@@ -136,7 +139,7 @@ export function pullRequestChecksSummary(
 ) {
   const failed = checks.filter(isFailingCheck).length;
   const required = checks.filter((c) => c.status === "action-required").length;
-  const pending = checks.filter((c) => c.status === "pending").length;
+  const { queued, running: pending } = countQueuedAndRunningChecks(checks);
   const passed = checks.filter((c) => c.status === "success").length;
   const total = checks.length;
   const count = total ? resolve(msg`${{ passed }} of ${{ total }}`) : undefined;
@@ -158,6 +161,18 @@ export function pullRequestChecksSummary(
       icon: "exclamationmark.circle",
       tone: "warning",
     } as const;
+  if (queued > 0) {
+    const label =
+      pending > 0
+        ? resolve(msg`${{ queued }} queued · ${{ running: pending }} running`)
+        : resolve(msg`${{ queued }} queued`);
+    return {
+      title: resolve(pending > 0 ? msg("Checks pending") : msg("Checks queued")),
+      count: label,
+      icon: "clock",
+      tone: "warning",
+    } as const;
+  }
   if (pending)
     return {
       title: resolve(msg("Checks running")),

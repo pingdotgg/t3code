@@ -13745,5 +13745,9 @@
     ]
   ],
   "172bd168010e1783": "Aucun modèle vocal ne correspond.",
-  "15cf1e5f6faf65ee": "Aucune voix ne correspond."
+  "15cf1e5f6faf65ee": "Aucune voix ne correspond.",
+  "15ef136b211cf917": "En file d’attente",
+  "8a868a425257955f": [["queued"], " en attente · ", ["running"], " en cours"],
+  "52139c135ff3c4ea": [["queued"], " en attente"],
+  "1a546fffa5482545": "Vérifications en file d’attente"
 }

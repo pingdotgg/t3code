@@ -13700,5 +13700,9 @@
     ]
   ],
   "172bd168010e1783": "Ningún modelo de voz coincide.",
-  "15cf1e5f6faf65ee": "Ninguna voz coincide."
+  "15cf1e5f6faf65ee": "Ninguna voz coincide.",
+  "15ef136b211cf917": "En cola",
+  "8a868a425257955f": [["queued"], " en cola · ", ["running"], " en ejecución"],
+  "52139c135ff3c4ea": [["queued"], " en cola"],
+  "1a546fffa5482545": "Comprobaciones en cola"
 }
