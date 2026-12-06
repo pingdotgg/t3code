@@ -3,7 +3,6 @@ package expo.modules.t3voicetranscription
 import java.io.File
 import kotlin.math.abs
 import kotlin.math.log10
-import kotlin.time.TimeSource
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -11,10 +10,9 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
@@ -27,17 +25,21 @@ internal interface PcmCaptureSource {
   fun release()
 }
 
+internal data class CaptureProgress(val bytes: Long = 0L, val finished: Boolean = false)
+
 internal class LivePcmCapture(
   private val source: PcmCaptureSource,
-  val file: File,
-  private val output: PcmOutput,
-  private val clock: TimeSource = TimeSource.Monotonic
+  val file: File
 ) {
   @Volatile private var worker: Job? = null
   private val completion = CompletableDeferred<Result<Unit>>()
   private val microphoneStopped = CompletableDeferred<Result<Unit>>()
+  private val _progress = MutableStateFlow(CaptureProgress())
+  val progress: StateFlow<CaptureProgress> = _progress
 
   @Volatile private var stopping = false
+
+  @Volatile private var aborted = false
   private var sourceStopped = false
   private var sourceReleased = false
 
@@ -47,9 +49,6 @@ internal class LivePcmCapture(
   @Volatile var metering = -160.0
     private set
   val isFinished get() = completion.isCompleted
-
-  @Volatile var inputExhausted = false
-    private set
   val hasStarted get() = worker != null
   val isRecording get() = hasStarted && !microphoneStopped.isCompleted
 
@@ -57,63 +56,36 @@ internal class LivePcmCapture(
     check(worker == null && !sourceReleased) { "The microphone is not prepared." }
     worker = scope.launch {
       var result = runCatching {
-        source.start()
-        writeCapture(seconds, onFinished)
+        startSource()
+        captureChunks(seconds)
         requireCompleteAudio(bytes > 0 && file.length() == bytes) {
           "The microphone did not finish its captured audio."
         }
       }
       result = finishSource(result)
-      inputExhausted = result.isSuccess
-      result = runCatching { output.finish() }.fold(
-        onSuccess = { result },
-        onFailure = { failure -> mergeFailure(result, failure) }
-      )
-      if (microphoneStopped.complete(result)) onFinished(result.exceptionOrNull())
+      if (aborted && result.exceptionOrNull() !is CancellationException) {
+        result = Result.failure(CancellationException("Capture was cancelled."))
+      }
+      val notified = microphoneStopped.complete(result)
       completion.complete(result)
+      _progress.value = CaptureProgress(bytes, finished = true)
+      if (notified && !aborted && result.exceptionOrNull() !is CancellationException) {
+        onFinished(result.exceptionOrNull())
+      }
     }.also { job ->
       job.invokeOnCompletion { error ->
         if (!completion.isCompleted) {
           val result =
             finishSource(Result.failure(error ?: CancellationException("Capture stopped.")))
-          completion.complete(result)
           microphoneStopped.complete(result)
-          runCatching { output.finish() }
+          completion.complete(result)
+          _progress.value = CaptureProgress(bytes, finished = true)
         }
       }
     }
   }
 
-  private suspend fun writeCapture(
-    seconds: Double,
-    onFinished: (Throwable?) -> Unit
-  ) = coroutineScope {
-    val started = clock.markNow()
-    val chunks = Channel<ByteArray>(100)
-    var sent = 0L
-    val sender = launch {
-      var deadline = 0L
-      for (chunk in chunks) {
-        deadline = maxOf(
-          deadline + (chunk.size * 1000L + 31999) / 32000,
-          started.elapsedNow().inWholeMilliseconds
-        )
-        delay((deadline - started.elapsedNow().inWholeMilliseconds).coerceAtLeast(0))
-        output.write(chunk, chunk.size)
-        deadline = started.elapsedNow().inWholeMilliseconds
-        sent += chunk.size
-      }
-    }
-    val result = finishSource(runCatching { captureChunks(seconds, chunks) })
-    microphoneStopped.complete(result)
-    if (result.exceptionOrNull() !is CancellationException) onFinished(result.exceptionOrNull())
-    chunks.close()
-    result.getOrThrow()
-    sender.join()
-    requireCompleteAudio(sent == bytes) { "Speech recognition did not receive all captured audio." }
-  }
-
-  private suspend fun captureChunks(seconds: Double, chunks: Channel<ByteArray>) {
+  private suspend fun captureChunks(seconds: Double) {
     val buffer = ByteArray(3200)
     var drained = 0
     file.outputStream().use { stream ->
@@ -121,11 +93,14 @@ internal class LivePcmCapture(
         currentCoroutineContext().ensureActive()
         val draining = stopping || bytes >= seconds * 32000
         val count = source.read(buffer, !draining)
+        // A blocking AudioRecord.read interrupted by abort()/stop() returns 0; check cancellation first.
+        currentCoroutineContext().ensureActive()
+        if (aborted) throw CancellationException("Capture was cancelled.")
         requireCompleteAudio(count in 0..buffer.size && count % 2 == 0) {
           "The microphone returned incomplete audio."
         }
         if (count == 0) {
-          requireCompleteAudio(draining) { "The microphone stopped supplying audio." }
+          requireCompleteAudio(draining || stopping) { "The microphone stopped supplying audio." }
           break
         }
         if (draining) {
@@ -135,14 +110,8 @@ internal class LivePcmCapture(
           }
         }
         stream.write(buffer, 0, count)
-        // Keep draining the microphone while inference starts or applies backpressure.
-        if (!chunks.trySend(buffer.copyOf(count)).isSuccess) {
-          throw VoiceTranscriptionException(
-            "audio-overflow",
-            "Speech recognition fell behind capture."
-          )
-        }
         bytes += count
+        _progress.value = CaptureProgress(bytes, finished = false)
         var peak = 0
         for (i in 0 until count step 2) {
           val sample = ((buffer[i].toInt() and 255) or (buffer[i + 1].toInt() shl 8)).toShort()
@@ -156,8 +125,22 @@ internal class LivePcmCapture(
   suspend fun stop() {
     stopping = true
     if (worker == null) {
-      finishSource(Result.success(Unit)).getOrThrow()
-      output.finish()
+      val outcome = finishSource(Result.success(Unit))
+      val result: Result<Unit> = outcome.fold(
+        onSuccess = {
+          Result.failure(
+            VoiceTranscriptionException(
+              "incomplete-audio",
+              "The microphone did not finish its captured audio."
+            )
+          )
+        },
+        onFailure = { Result.failure(it) }
+      )
+      microphoneStopped.complete(outcome)
+      completion.complete(result)
+      _progress.value = CaptureProgress(bytes, finished = true)
+      outcome.getOrThrow()
       return
     }
     try {
@@ -171,14 +154,15 @@ internal class LivePcmCapture(
   suspend fun awaitFinished() = completion.await().getOrThrow()
 
   fun abort() {
+    aborted = true
     stopping = true
     worker?.cancel()
     runCatching { stopSource() }
-    runCatching { output.finish() }
     if (worker == null) {
       val result = finishSource(Result.failure(CancellationException("Capture was cancelled.")))
-      completion.complete(result)
       microphoneStopped.complete(result)
+      completion.complete(result)
+      _progress.value = CaptureProgress(bytes, finished = true)
     }
   }
 
@@ -186,6 +170,13 @@ internal class LivePcmCapture(
     abort()
     worker?.join()
     finishSource(Result.success(Unit))
+  }
+
+  @Synchronized private fun startSource() {
+    if (aborted || sourceStopped || sourceReleased) {
+      throw CancellationException("Capture was cancelled.")
+    }
+    source.start()
   }
 
   @Synchronized private fun stopSource() {

@@ -2,7 +2,6 @@ package expo.modules.t3voicetranscription
 
 import android.content.Context
 import android.media.AudioRecord
-import android.os.ParcelFileDescriptor
 import com.facebook.react.bridge.BridgeReactContext
 import expo.modules.kotlin.AppContext
 import expo.modules.kotlin.ModulesProvider
@@ -13,8 +12,8 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -58,39 +57,36 @@ class LiveVoiceRecorderTest {
     }
   }
 
-  @Test fun stoppingBeforeInferencePreservesQueuedAudioAndClosesUnusedPipes() = runTest {
+  @Test fun stoppingBeforeInferencePreservesCapturedAudioForLateTranscription() = runTest {
     withAppContext { context, appContext ->
       for (phase in listOf("prepared", "recording", "draining", "prepared-failure")) {
         val started = phase == "recording" || phase == "draining"
         val source = Source(phase == "prepared-failure")
-        val pipe = PcmPipe.open()
-        val reader = ReflectionHelpers.getField<ParcelFileDescriptor.AutoCloseInputStream>(
-          pipe,
-          "reader"
-        )
         val file = File.createTempFile("recorder-stop-test-", ".pcm")
-        val capture = LivePcmCapture(source, file, pipe, testScheduler.timeSource)
+        val capture = LivePcmCapture(source, file)
         val recorder = LiveVoiceRecorder(context, appContext, this) {}
         ReflectionHelpers.setField(recorder, "capture", capture)
-        ReflectionHelpers.setField(recorder, "pipe", pipe)
         try {
-          assertTrue(reader.fd.valid())
           if (started) {
+            val first = ByteArray(3200) { (it % 251).toByte() }
+            val tail = byteArrayOf(1, 2)
             capture.start(this, 300.0) {}
             source.reading.receive()
-            source.chunks.send(ByteArray(3200))
+            source.chunks.send(first)
             source.reading.receive()
             val stopped = async(start = CoroutineStart.UNDISPATCHED) {
               if (phase == "draining") capture.stop() else recorder.stop()
             }
-            source.chunks.send(byteArrayOf(1, 2))
+            source.chunks.send(tail)
             stopped.await()
             if (phase == "draining") recorder.stop()
-            assertFalse(capture.isFinished)
+            assertTrue(capture.isFinished)
+            assertArrayEquals(first + tail, file.readBytes())
           } else {
             assertEquals(phase == "prepared-failure", runCatching { recorder.stop() }.isFailure)
+            assertTrue(capture.isFinished)
+            assertTrue(runCatching { capture.awaitFinished() }.isFailure)
           }
-          assertEquals(started, reader.fd.valid())
         } finally {
           capture.cancel()
           recorder.sharedObjectDidRelease()
