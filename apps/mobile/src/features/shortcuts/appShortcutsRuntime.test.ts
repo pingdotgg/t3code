@@ -202,7 +202,13 @@ describe("installAppShortcuts", () => {
       for (const listener of quickActionsState.listeners) listener(action);
     };
 
-    // Newer shortcut before root navigation is ready skips initial consumption entirely.
+    let intentPending = true;
+    quickActionsState.consumeLaunchIntent.mockImplementation(async () => {
+      if (!intentPending) return false;
+      intentPending = false;
+      return true;
+    });
+
     const disposeBeforeReady = installAppShortcuts(navigate);
     emitShortcut({
       id: "thread:/threads/env/newer-before-ready",
@@ -210,10 +216,18 @@ describe("installAppShortcuts", () => {
       params: { href: "/threads/env/newer-before-ready" },
     });
     await flushReady();
-    expect(quickActionsState.consumeLaunchIntent).not.toHaveBeenCalled();
+    expect(quickActionsState.consumeLaunchIntent).toHaveBeenCalledTimes(1);
+    expect(intentPending).toBe(false);
     expect(navigate).toHaveBeenCalledTimes(1);
     expect(navigate).toHaveBeenLastCalledWith("/threads/env/newer-before-ready");
     disposeBeforeReady();
+
+    const disposeReload = installAppShortcuts(navigate);
+    await flushReady();
+    expect(quickActionsState.consumeLaunchIntent).toHaveBeenCalledTimes(2);
+    expect(navigate).toHaveBeenCalledTimes(1);
+    expect(navigate).toHaveBeenLastCalledWith("/threads/env/newer-before-ready");
+    disposeReload();
 
     // Newer shortcut while consumeAndroidLaunchIntent is in flight supersedes both resolve and reject paths.
     navigate.mockClear();

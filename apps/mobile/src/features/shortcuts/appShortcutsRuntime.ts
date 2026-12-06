@@ -157,7 +157,7 @@ export function installAppShortcuts(navigate: (href: string) => void): () => voi
   if (initialHref !== null) {
     // Wait for root navigation readiness so Android's ReactContext has an attached currentActivity.
     whenRootNavigationReady(() => {
-      if (disposed || initialNavigationSuperseded) return;
+      if (disposed) return;
       void consumeAndroidLaunchIntent("shortcut")
         .then((shouldNavigate) => {
           if (!disposed && !initialNavigationSuperseded && shouldNavigate) {
