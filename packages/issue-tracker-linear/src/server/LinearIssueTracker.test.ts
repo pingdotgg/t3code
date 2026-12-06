@@ -365,7 +365,6 @@ describe("LinearIssueTracker", () => {
     }),
   );
 
-
   it.effect("reads an issue with its comments, reactions, history and linked pull requests", () =>
     Effect.gen(function* () {
       const { tracker } = fakeLinear({
