@@ -129,7 +129,8 @@ export function parsePullRequestAnchor(url: string | null | undefined): PullRequ
   }
   const fallback = pullRequestPathTab(parsed.pathname) ?? azureDevOpsQueryTab(parsed);
   const anchor = pullRequestUrlHash(url);
-  const gitLab = /\/-\/merge_requests\/\d+(?:\/|$)/i.test(parsed.pathname)
+  const isGitLabMergeRequest = /\/-\/merge_requests\/\d+(?:\/|$)/i.test(parsed.pathname);
+  const gitLab = isGitLabMergeRequest
     ? gitLabDiffAnchor(
         anchor,
         /\/-\/merge_requests\/\d+\/diffs\/?$/i.test(parsed.pathname)
@@ -139,8 +140,12 @@ export function parsePullRequestAnchor(url: string | null | undefined): PullRequ
     : null;
   if (gitLab) return gitLab;
   if (!anchor) return fallback;
-  // GitHub line ranges may cross diff sides; file digests were MD5 before SHA-256.
-  const diff = /^diff-([a-f0-9]+)(?:([LR])(\d+)(?:-([LR])(\d+))?)?$/i.exec(anchor);
+  // GitHub line ranges may cross diff sides; file digests were MD5 before SHA-256. Only digest
+  // lengths `pullRequestDiffPathMatches` can match name a file; `#diff-a` is a heading.
+  const diff =
+    /^diff-([a-f0-9]{9}|[a-f0-9]{32}|[a-f0-9]{40}|[a-f0-9]{64})(?:([LR])(\d+)(?:-([LR])(\d+))?)?$/i.exec(
+      anchor,
+    );
   if (diff) {
     const start = Number(diff[3]);
     const end = Number(diff[5] ?? diff[3]);
@@ -163,7 +168,8 @@ export function parsePullRequestAnchor(url: string | null | undefined): PullRequ
     };
   }
   if (
-    /^(?:(?:issuecomment-|pullrequestreview-|discussion_r|r|commitcomment-|event-|note_|comment-)\d+|discussion-diff-\d+(?:[LR]\d+(?:-[LR]\d+)?)?)$/i.test(
+    (isGitLabMergeRequest && /^note_\d+$/i.test(anchor)) ||
+    /^(?:(?:issuecomment-|pullrequestreview-|discussion_r|r|commitcomment-|event-|comment-)\d+|discussion-diff-\d+(?:[LR]\d+(?:-[LR]\d+)?)?)$/i.test(
       anchor,
     )
   ) {

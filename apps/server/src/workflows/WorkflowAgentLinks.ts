@@ -46,7 +46,11 @@ const isFinal = (error: OrchestratorMcpFailure) =>
   error.code === "invalid_request";
 
 // The other machine asleep or a dropped route is worth a few more tries before the run pauses.
-const retried = { schedule: Schedule.exponential("2 seconds"), times: 5 };
+const retried = {
+  schedule: Schedule.exponential("2 seconds"),
+  times: 5,
+  while: (error: OrchestratorMcpFailure) => !isFinal(error),
+};
 
 type Service = WorkflowAgents["Service"];
 
@@ -54,29 +58,35 @@ export const make = Effect.gen(function* () {
   const peers = yield* PeerMcpClient.PeerMcpClient;
   const links = yield* PeerLinks.PeerLinks;
 
+  const callPeer = <S extends Schema.Decoder<unknown>>(
+    environment: string,
+    tool: string,
+    success: S,
+    args: Record<string, unknown>,
+  ) =>
+    peers.call({
+      environmentId: environment as EnvironmentId,
+      tool,
+      arguments: args,
+      limits: LIMITS,
+      success,
+    });
+
+  const refused = (environment: string, tool: string, error: OrchestratorMcpFailure) =>
+    `Environment ${environment} refused ${tool}: ${error.message}`;
+
   const call = <S extends Schema.Decoder<unknown>>(
     environment: string,
     tool: string,
     success: S,
     args: Record<string, unknown>,
   ) =>
-    peers
-      .call({
-        environmentId: environment as EnvironmentId,
-        tool,
-        arguments: args,
-        limits: LIMITS,
-        success,
-      })
-      .pipe(
-        Effect.retry({ ...retried, while: (error) => !isFinal(error) }),
-        Effect.mapError(
-          (error) =>
-            new WorkflowAgentError({
-              reason: `Environment ${environment} refused ${tool}: ${error.message}`,
-            }),
-        ),
-      );
+    callPeer(environment, tool, success, args).pipe(
+      Effect.retry(retried),
+      Effect.mapError(
+        (error) => new WorkflowAgentError({ reason: refused(environment, tool, error) }),
+      ),
+    );
 
   const listed = Effect.fn("WorkflowAgentLinks.listed")(function* (
     environment: string,
@@ -326,16 +336,34 @@ export const make = Effect.gen(function* () {
     }
   });
 
-  const interrupt = (threadId: string, environment: string, runId?: string) =>
-    Effect.map(
-      call(environment, "t3_thread_interrupt", OrchestratorMcpThreadInterruptResult, {
-        threadId,
-        ...(runId === undefined ? {} : { runId }),
-        reason: "Its workflow run was cancelled",
-      }),
-      (stopped): "stopped" | "ended" =>
+  const interrupt = (
+    threadId: string,
+    environment: string,
+    runId?: string,
+    options?: Parameters<Service["interrupt"]>[1],
+  ) => {
+    const tool = "t3_thread_interrupt";
+    const request = callPeer(environment, tool, OrchestratorMcpThreadInterruptResult, {
+      threadId,
+      ...(runId === undefined ? {} : { runId }),
+      reason: "Its workflow run was cancelled",
+    });
+    return (options?.once ? request : request.pipe(Effect.retry(retried))).pipe(
+      Effect.map((stopped): "stopped" | "ended" =>
         stopped.status === "interrupt_requested" ? "stopped" : "ended",
+      ),
+      Effect.catch((error) =>
+        error.code === "thread_not_found" || error.code === "run_not_found"
+          ? Effect.succeed("ended" as const)
+          : Effect.fail(
+              new WorkflowAgentError({
+                reason: refused(environment, tool, error),
+                final: isFinal(error),
+              }),
+            ),
+      ),
     );
+  };
 
   return { start, result, interrupt };
 });

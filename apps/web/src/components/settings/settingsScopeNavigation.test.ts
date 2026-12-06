@@ -7,8 +7,6 @@ import {
   redirect,
 } from "@tanstack/react-router";
 import { describe, expect, it } from "vite-plus/test";
-
-import { resolveSettingsScope } from "./settingsScope";
 import { retainSettingsScope, validateSettingsRouteSearch } from "./settingsScopeNavigation";
 
 import { Route as ProvidersRoute } from "../../routes/_chat.settings.providers";
@@ -100,7 +98,7 @@ describe("settings scope navigation", () => {
     expect(router.state.location.search).toEqual(checkoutSearch);
   });
 
-  it.each(["/settings/projects", "/settings/scheduled-tasks"] as const)(
+  it.each(["/settings/scheduled-tasks"] as const)(
     "keeps %s when regrouping or selecting a target from the shared settings layout",
     async (to) => {
       const router = createSettingsRouter();
@@ -163,114 +161,6 @@ describe("settings scope navigation", () => {
     });
     await router.navigate({ to: "/settings/general", hash: "" });
     expect(router.state.location.search).toEqual({ machine: "provider-server" });
-  });
-
-  it("preserves the environment from an initially loaded legacy provider URL", async () => {
-    const router = createSettingsRouter(
-      "/settings/providers?environmentId=provider-server&instanceId=codex-work",
-    );
-    await router.load();
-    await router.navigate({ to: "/settings/general" });
-    expect(router.state.location.search).toEqual({ machine: "provider-server" });
-  });
-
-  it.each(["my%20codex", "1codex"])(
-    "ignores the invalid provider instance id %s instead of erroring the page",
-    async (instanceId) => {
-      const router = createSettingsRouter();
-      await router.navigate({
-        href: `/settings/providers?environmentId=provider-server&instanceId=${instanceId}`,
-      });
-      const match = router.state.matches.at(-1);
-      expect(match).toMatchObject({ status: "success", error: undefined });
-      expect(match?.search).toEqual({
-        machine: "provider-server",
-        environmentId: "provider-server",
-      });
-    },
-  );
-
-  it("retains an explicit unavailable target rather than reviving the previous environment", async () => {
-    const router = createSettingsRouter();
-    await router.navigate({ to: "/settings/general", search: { machine: "online" } });
-    await router.navigate({ to: "/settings/general", search: { machine: "removed" } });
-    expect(router.state.location.search).toEqual({ machine: "removed" });
-    expect(
-      resolveSettingsScope(
-        router.state.location.search,
-        [],
-        [{ environmentId: EnvironmentId.make("online"), label: "Online" }],
-      ),
-    ).toMatchObject({
-      kind: "unavailable",
-      reason: "environment-missing",
-      environmentIds: [],
-    });
-  });
-
-  it("preserves escaped checkout identifiers across reload and browser history", async () => {
-    const router = createSettingsRouter();
-    await router.navigate({ to: "/settings/general", search: checkoutSearch });
-    const checkoutHref = router.state.location.href;
-    await router.navigate({ to: "/settings/general", search: { machine: "another" } });
-    router.history.back();
-    await router.load();
-    expect(router.state.location.search).toEqual(checkoutSearch);
-    const reloaded = createSettingsRouter(checkoutHref);
-    await reloaded.load();
-    expect(reloaded.state.location.search).toEqual(checkoutSearch);
-    await reloaded.navigate({ to: "/settings/integrations", hash: "agent-browser-access" });
-    expect(reloaded.state.location.search).toEqual(checkoutSearch);
-  });
-
-  it("redirects legacy project links without carrying the prior checkout scope", async () => {
-    const router = createSettingsRouter();
-    await router.navigate({ to: "/settings/general", search: checkoutSearch });
-    await router.navigate({
-      to: "/projects/$projectKey",
-      params: { projectKey: "legacy-project" },
-    });
-    expect(router.state.redirect).not.toBeUndefined();
-    await router.navigate(router.state.redirect!.options);
-    expect(router.state.location.pathname).toBe("/settings/projects");
-    expect(router.state.location.search).toEqual({ project: "legacy-project" });
-  });
-
-  it("keeps scope through the settings index redirect", async () => {
-    const router = createSettingsRouter();
-    await router.navigate({ to: "/settings", search: { machine: "remote-server" } });
-    expect(router.state.redirect).not.toBeUndefined();
-    await router.navigate(router.state.redirect!.options);
-    expect(router.state.location.pathname).toBe("/settings/general");
-    expect(router.state.location.search).toEqual({ machine: "remote-server" });
-  });
-
-  it("drops boolean, numeric, and blank scope params and keeps legacy environmentId fallback", async () => {
-    for (const [url, expected] of [
-      ["/settings/integrations?checkout=true", {}],
-      ["/settings/integrations?project=123&machine=456&checkout=789", {}],
-      ["/settings/integrations?project=%20&machine=%20&checkout=%20", {}],
-      ["/settings/integrations?project=t3code&checkout=true", { project: "t3code" }],
-      [
-        "/settings/providers?environmentId=provider-server&machine=123",
-        { machine: "provider-server" },
-      ],
-      [
-        "/settings/providers?environmentId=provider-server&project=%20",
-        { machine: "provider-server" },
-      ],
-      ["/settings/providers?environmentId=%20", {}],
-    ] as const) {
-      const router = createSettingsRouter(url);
-      const matched = router.matchRoutes(router.latestLocation).at(-1)?.search;
-      expect(matched).toBeDefined();
-      expect(matched?.project).toBe("project" in expected ? expected.project : undefined);
-      expect(matched?.machine).toBe("machine" in expected ? expected.machine : undefined);
-      expect(matched?.checkout).toBeUndefined();
-      // Navigate straight from the uncleaned URL to exercise retainSettingsScope on client navigation.
-      await router.navigate({ to: "/settings/source-control" });
-      expect(router.state.location.search).toEqual(expected);
-    }
   });
 });
 

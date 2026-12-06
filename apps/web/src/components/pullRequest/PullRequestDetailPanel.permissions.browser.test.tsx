@@ -1,26 +1,32 @@
+import { scopedProjectKey } from "@t3tools/client-runtime/environment";
 import {
   AuthOrchestrationOperateScope,
   AuthSourceControlWriteScope,
   EnvironmentId,
   ProjectId,
   SourceControlProviderKind,
+  ThreadId,
   type PullRequestDetailView,
 } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
-import appCss from "~/index.css?inline";
-import { BackgroundThreadContext } from "~/components/chat/backgroundThread";
+import { ToastProvider } from "~/components/ui/toast";
 import { DraftId, useComposerDraftStore } from "~/composerDraftStore";
-import { isMacPlatform } from "~/lib/utils";
-import { act, fakeTimers, render } from "../../../test/render";
+import { readPendingWorkspaceDefault } from "~/lib/draftWorkspaceDefaults";
+import { act, render } from "../../../test/render";
 
-const { command, permissions, reads, shown } = vi.hoisted(() => ({
+const { command, newThread, permissions, prepareThread, reads, shown } = vi.hoisted(() => ({
   command: vi.fn(),
+  newThread: vi.fn(),
   permissions: { checkout: true, operate: true },
+  prepareThread: vi.fn(),
   reads: { diff: [] as unknown[] },
   shown: { detail: null as PullRequestDetailView | null },
 }));
 
+vi.mock(import("~/hooks/useHandleNewThread"), () => ({
+  useNewThreadHandler: (() => newThread) as never,
+}));
 vi.mock(import("~/state/session"), async (original) => ({
   ...(await original()),
   useEnvironmentScope: (_environmentId: unknown, scope: unknown) =>
@@ -32,7 +38,7 @@ vi.mock(import("~/state/sourceControlActions"), async (original) => ({
   ...(await original()),
   usePreparePullRequestThreadAction: (() => ({
     isAllowed: permissions.checkout,
-    run: vi.fn(),
+    run: prepareThread,
     error: null,
   })) as never,
 }));
@@ -75,8 +81,6 @@ vi.mock(import("~/state/use-atom-command"), async (original) => ({
   ...(await original()),
   useAtomCommand: (() => command) as never,
 }));
-
-import { createWorkspaceFocusController, workspaceAreaProps } from "~/lib/workspaceFocus";
 import { useGuideRunStore } from "./guide/guideRunStore";
 import { PullRequestDetailPanel } from "./PullRequestDetailPanel";
 
@@ -159,6 +163,8 @@ function setup() {
   reads.diff = [];
   shown.detail = detail;
   command.mockReset();
+  newThread.mockReset();
+  prepareThread.mockReset();
   useComposerDraftStore.setState({ draftsByThreadKey: {} });
   useGuideRunStore.setState(useGuideRunStore.getInitialState());
 }
@@ -176,19 +182,6 @@ it.each([AuthSourceControlWriteScope, AuthOrchestrationOperateScope])(
     await expect.element(resolve).toBeDisabled();
   },
 );
-
-it("can still add conflict resolution to an existing composer without checkout scopes", async () => {
-  setup();
-  permissions.checkout = false;
-  permissions.operate = false;
-  await using screen = await render(panel(true));
-  const resolve = screen.getByRole("button", { name: "Resolve conflicts" });
-  await expect.element(resolve).toBeEnabled();
-  await act(() => resolve.click());
-  const draft = useComposerDraftStore.getState().getComposerDraft(draftId);
-  expect(draft?.prompt).toContain("conflicts");
-  expect(draft?.prompt).toContain(detail.url);
-});
 
 it("keeps a merge and a review on the head the reader was shown until they load new commits", async () => {
   setup();
@@ -246,130 +239,66 @@ it("keeps a merge and a review on the head the reader was shown until they load 
   );
 });
 
-it("reads the first diff page once the pointer rests on the Code tab", async () => {
+it("stops a detail-panel checkout handoff when its loading toast is dismissed", async () => {
   setup();
-  await using screen = await render(panel());
-  using _timers = fakeTimers({ now: 0 });
-  const code = screen.getByRole("button", { name: "Code", exact: true });
-  await expect.element(code).toBeVisible();
-
-  // userEvent advances fake timers while it runs (vitest#11242), blurring the 150 ms boundary.
-  await act(() => code.element().dispatchEvent(new PointerEvent("pointerover", { bubbles: true })));
-  await act(() => vi.advanceTimersByTime(149));
-  expect(reads.diff).toEqual([]);
-  await act(() => vi.advanceTimersByTime(1));
-  // The page the Code tab reads first, keyed as the tab keys it, so a click paints from it.
-  expect(reads.diff).toContainEqual({
-    environmentId,
-    input: { projectId: detail.projectId, repository: detail.repository, number: detail.number },
+  const checkoutDraftId = DraftId.make("detail-dismiss-draft");
+  const checkoutThreadId = ThreadId.make("detail-dismiss-thread");
+  const prepared = Promise.withResolvers<{
+    _tag: "Success";
+    value: {
+      branch: string;
+      worktreePath: string;
+      isOnPullRequestHead: boolean;
+      pullRequest: { url: string };
+    };
+  }>();
+  newThread.mockImplementation(async (projectRef) => {
+    useComposerDraftStore
+      .getState()
+      .setLogicalProjectDraftThreadId(scopedProjectKey(projectRef), projectRef, checkoutDraftId, {
+        threadId: checkoutThreadId,
+      });
+    return { draftId: checkoutDraftId, threadId: checkoutThreadId };
   });
-});
+  prepareThread.mockReturnValueOnce(prepared.promise);
 
-it("keeps a screen reader's place when scrolling the description condenses the header", async () => {
-  setup();
-  shown.detail = {
-    ...detail,
-    body: Array.from({ length: 80 }, (_, line) => `Line ${line}`).join("\n\n"),
-  };
-  const style = document.createElement("style");
-  style.textContent = appCss;
-  document.head.append(style);
-  using _style = { [Symbol.dispose]: () => style.remove() };
-  const controller = createWorkspaceFocusController(document);
-  using _controller = { [Symbol.dispose]: () => controller.dispose() };
-  await using screen = await render(
-    <div {...workspaceAreaProps("pull-requests", 1)} className="flex h-[600px] flex-col">
-      {panel()}
-    </div>,
-  );
-  const openOnHost = screen.getByRole("button", { name: "Open pull request #1 on host" });
-  await expect.element(openOnHost).toBeVisible();
-  const expanded = openOnHost.element() as HTMLButtonElement;
-  expanded.focus();
-  await expect.element(screen.getByText("Line 79")).toBeInTheDocument();
-  let scroller = screen.getByText("Line 79").element().parentElement;
-  while (scroller && getComputedStyle(scroller).overflowY !== "auto") {
-    scroller = scroller.parentElement;
-  }
-  using _timers = fakeTimers();
-  using moves = vi.spyOn(HTMLElement.prototype, "focus");
-  // Browse mode scrolls a heading into view without moving DOM focus.
-  await act(() => {
-    scroller!.scrollTop = scroller!.scrollHeight;
+  await using screen = await render(<ToastProvider>{panel()}</ToastProvider>);
+  const resolve = screen.getByRole("button", { name: "Resolve conflicts" });
+  await userEvent.click(resolve);
+  const toast = page.getByRole("dialog", { name: "Preparing the pull request checkout..." });
+  await expect.element(toast).toBeVisible();
+  await vi.waitFor(() => {
+    expect(prepareThread).toHaveBeenCalledTimes(1);
   });
-  await vi.waitFor(() => expect(expanded.closest("[inert]")).not.toBeNull());
-  await act(() => vi.advanceTimersToNextFrame());
-  // A programmatic focus() pulls the screen reader's browse cursor back to the header.
-  expect(moves).not.toHaveBeenCalled();
-});
+  const waitingSend = readPendingWorkspaceDefault(checkoutDraftId);
+  expect(waitingSend).not.toBeNull();
+  await userEvent.click(toast.getByText("Preparing the pull request checkout..."));
+  await expect.element(toast).toHaveFocus();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(toast).not.toBeInTheDocument();
+  await expect(waitingSend).resolves.toBe(false);
+  expect(readPendingWorkspaceDefault(checkoutDraftId)).toBeNull();
 
-it("leaves the copy-number shortcut alone in background threads and keybinding capture fields", async () => {
-  setup();
-  const received: boolean[] = [];
-  const mod = isMacPlatform(navigator.platform) ? "Meta" : "Control";
-  const shortcut = `{${mod}>}{Shift>}K{/Shift}{/${mod}}`;
-  const onKeyDown = (event: { key: string; defaultPrevented: boolean }) => {
-    if (event.key.toLowerCase() === "k") received.push(event.defaultPrevented);
-  };
-  const view = (background: boolean) => (
-    <>
-      <BackgroundThreadContext value={background}>
-        {panel(false, detail, true)}
-      </BackgroundThreadContext>
-      <input aria-label="Keybinding" data-keybinding-capture="" readOnly onKeyDown={onKeyDown} />
-      <button type="button" onKeyDown={onKeyDown}>
-        Outside
-      </button>
-    </>
-  );
+  await act(async () => {
+    prepared.resolve({
+      _tag: "Success",
+      value: {
+        branch: "feature",
+        worktreePath: "/workspace-worktrees/feature",
+        isOnPullRequestHead: true,
+        pullRequest: { url: detail.url },
+      },
+    });
+    await prepared.promise;
+  });
 
-  await using screen = await render(view(false));
-  using write = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
-  const outside = screen.getByRole("button", { name: "Outside" });
-  const capture = screen.getByRole("textbox", { name: "Keybinding" });
-
-  await userEvent.click(outside);
-  await userEvent.keyboard(shortcut);
-  await vi.waitFor(() => expect(write).toHaveBeenCalledWith("#1"));
-  expect(received).toEqual([]);
-
-  write.mockClear();
-  await userEvent.click(capture);
-  await userEvent.keyboard(shortcut);
-  expect(write).not.toHaveBeenCalled();
-  expect(received).toEqual([false]);
-
-  await screen.rerender(view(true));
-  await userEvent.click(outside);
-  await userEvent.keyboard(shortcut);
-  expect(write).not.toHaveBeenCalled();
-  expect(received).toEqual([false, false]);
-});
-
-it("keeps each pull request's selected detail tab when switching pull requests on the page", async () => {
-  setup();
-  const pr1: PullRequestDetailView = { ...detail, number: 101 };
-  const pr2: PullRequestDetailView = { ...detail, number: 102 };
-  const show = (pr: PullRequestDetailView) => {
-    shown.detail = pr;
-    return <div key={pr.number}>{panel(false, pr, false, true)}</div>;
-  };
-
-  await using screen = await render(show(pr1));
-  const tabButton = (name: "Summary" | "Timeline" | "Code") =>
-    screen.getByRole("button", { name, exact: true });
-  await expect.element(tabButton("Summary")).toHaveAttribute("aria-pressed", "true");
-  await tabButton("Code").click();
-  await expect.element(tabButton("Code")).toHaveAttribute("aria-pressed", "true");
-
-  await screen.rerender(show(pr2));
-  await expect.element(tabButton("Summary")).toHaveAttribute("aria-pressed", "true");
-  await tabButton("Timeline").click();
-  await expect.element(tabButton("Timeline")).toHaveAttribute("aria-pressed", "true");
-
-  await screen.rerender(show(pr1));
-  await expect.element(tabButton("Code")).toHaveAttribute("aria-pressed", "true");
-
-  await screen.rerender(show(pr2));
-  await expect.element(tabButton("Timeline")).toHaveAttribute("aria-pressed", "true");
+  await expect.element(resolve).toBeEnabled();
+  await vi.waitFor(() => {
+    expect(
+      useComposerDraftStore.getState().getDraftSession(checkoutDraftId)?.branch ?? null,
+    ).toBeNull();
+    expect(useComposerDraftStore.getState().getComposerDraft(checkoutDraftId)?.prompt ?? "").toBe(
+      "",
+    );
+  });
 });

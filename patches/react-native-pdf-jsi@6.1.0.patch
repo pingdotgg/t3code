@@ -1,5 +1,44 @@
+diff --git a/android/src/main/java/org/wonday/pdf/viewer/LruByteCache.kt b/android/src/main/java/org/wonday/pdf/viewer/LruByteCache.kt
+index c85bc1347643a681086461cdb61772aa3aace39e..5884311ec5d7b5655bd6c00e9f4b48b43f081733 100644
+--- a/android/src/main/java/org/wonday/pdf/viewer/LruByteCache.kt
++++ b/android/src/main/java/org/wonday/pdf/viewer/LruByteCache.kt
+@@ -23,6 +23,12 @@ class LruByteCache<K, V>(
+ 
+     val count: Int get() = map.size
+ 
++    /**
++     * Keys that [put] never evicts to stay under [maxBytes]. The viewer pins what its last frame
++     * drew or requested; evicting those makes the next frame request them again, endlessly.
++     */
++    var pinned: Set<K> = emptySet()
++
+     operator fun get(key: K): V? = map[key]
+ 
+     fun containsKey(key: K): Boolean = map.containsKey(key)
+@@ -34,7 +40,7 @@ class LruByteCache<K, V>(
+             size -= sizeOf(previous)
+             if (previous !== value) onEvict(key, previous)
+         }
+-        trimTo(maxBytes)
++        trimTo(maxBytes, pinned)
+     }
+ 
+     fun remove(key: K): V? {
+@@ -61,10 +67,11 @@ class LruByteCache<K, V>(
+ 
+     fun keys(): Set<K> = LinkedHashSet(map.keys)
+ 
+-    fun trimTo(limit: Long) {
++    fun trimTo(limit: Long, keep: Set<K> = emptySet()) {
+         val iterator = map.entries.iterator()
+         while (size > limit && iterator.hasNext()) {
+             val (key, value) = iterator.next()
++            if (key in keep) continue
+             iterator.remove()
+             size -= sizeOf(value)
+             onEvict(key, value)
 diff --git a/android/src/main/java/org/wonday/pdf/viewer/PdfViewerView.kt b/android/src/main/java/org/wonday/pdf/viewer/PdfViewerView.kt
-index c51515507544fb7a56f029fff8ea2b1ee35cbe9d..2de8b3ecfa0b75d55f0868c700a0a56b83c17053 100644
+index c51515507544fb7a56f029fff8ea2b1ee35cbe9d..0734562c2dc1b00f1b764613e3f3c5b44811b1fe 100644
 --- a/android/src/main/java/org/wonday/pdf/viewer/PdfViewerView.kt
 +++ b/android/src/main/java/org/wonday/pdf/viewer/PdfViewerView.kt
 @@ -21,6 +21,7 @@ import org.json.JSONArray
@@ -35,7 +74,15 @@ index c51515507544fb7a56f029fff8ea2b1ee35cbe9d..2de8b3ecfa0b75d55f0868c700a0a56b
  
          override fun onScroll(e1: MotionEvent?, e2: MotionEvent, dx: Float, dy: Float): Boolean {
              if (!scrollEnabled || scaling) return false
-@@ -694,6 +698,7 @@ class PdfViewerView(context: Context) : View(context) {
+@@ -538,6 +542,7 @@ class PdfViewerView(context: Context) : View(context) {
+             drawHighlights(canvas, index, rect)
+         }
+         queue.retain(wanted)
++        cache.pinned = wanted
+         drawIndicators(canvas, current)
+ 
+         if (scroller.computeScrollOffset()) {
+@@ -694,6 +699,7 @@ class PdfViewerView(context: Context) : View(context) {
          when (event.actionMasked) {
              MotionEvent.ACTION_DOWN -> {
                  touching = true
@@ -43,7 +90,7 @@ index c51515507544fb7a56f029fff8ea2b1ee35cbe9d..2de8b3ecfa0b75d55f0868c700a0a56b
                  if (scrollEnabled) parent?.requestDisallowInterceptTouchEvent(true)
              }
              MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> touching = false
-@@ -804,7 +809,11 @@ class PdfViewerView(context: Context) : View(context) {
+@@ -804,7 +810,11 @@ class PdfViewerView(context: Context) : View(context) {
              val pointX = (x - rect.left) / scale
              val pointY = (y - rect.top) / scale
              val docPage = pageBase + index
@@ -56,7 +103,7 @@ index c51515507544fb7a56f029fff8ea2b1ee35cbe9d..2de8b3ecfa0b75d55f0868c700a0a56b
              when {
                  hit?.uri != null -> emit(JSONObject().put("type", "link").put("url", hit.uri))
                  hit != null && hit.page >= 0 -> goToPage(hit.page, true)
-@@ -818,7 +827,11 @@ class PdfViewerView(context: Context) : View(context) {
+@@ -818,7 +828,11 @@ class PdfViewerView(context: Context) : View(context) {
      }
  
      private class PageLinkHit(val x: Float, val y: Float, val width: Float, val height: Float, val page: Int, val uri: String?) {

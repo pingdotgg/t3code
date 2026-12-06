@@ -36,15 +36,17 @@ export const NO_TURN_DETAIL: TurnDetail = { activity: null, messages: [], tailId
 const ACTIVITY_MAX_LENGTH = 120;
 // Parsing is synchronous, and nobody listens to a longer message through a live region.
 const MESSAGE_MAX_LENGTH = 2_000;
+const announcementGraphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
-/** Up to `maxLength` code points of `text` without splitting combining marks, or null when it fits. */
+/** Up to `maxLength` code points of `text` without splitting a grapheme, or null when it fits. */
 function cutText(text: string, maxLength: number): string | null {
   if (text.length <= maxLength) return null;
-  const characters = Array.from(text);
-  if (characters.length <= maxLength) return null;
-  let end = maxLength;
-  while (end > 0 && /\p{M}/u.test(characters[end] ?? "")) end -= 1;
-  return characters.slice(0, end).join("");
+  let length = 0;
+  for (const { segment, index } of announcementGraphemes.segment(text)) {
+    length += [...segment].length;
+    if (length > maxLength) return text.slice(0, index);
+  }
+  return null;
 }
 
 // The app builds these labels as a whole "Searched ..." sentence: a web search from its search
@@ -64,14 +66,14 @@ function appLabelledSearch(work: WorkLogEntry): boolean {
 
 // On screen these labels are a path or a query beside an icon.
 function withVerb(work: WorkLogEntry, label: string) {
-  if (work.itemType === "file_change") return m(msg("Editing {label}", { label }));
+  if (work.itemType === "file_change") return m(msg`Editing ${{ label }}`);
   if (work.itemType !== "file_search" && work.itemType !== "web_search") return label;
   if (appLabelledSearch(work)) return label;
   // Labels that did not come from the search parts are provider text, which stays English.
   if (/^search(?:ed|ing)?\s/i.test(label)) return label;
   return work.itemType === "web_search"
-    ? m(msg("Searching the web for {label}", { label }))
-    : m(msg("Searching for {label}", { label }));
+    ? m(msg`Searching the web for ${{ label }}`)
+    : m(msg`Searching for ${{ label }}`);
 }
 
 type MessageEntry = Extract<TimelineEntry, { kind: "message" }>;
@@ -226,7 +228,7 @@ export function nextTurnDetailAnnouncement(
         const cut = cutText(message.text, MESSAGE_MAX_LENGTH);
         return cut === null
           ? markdownPlainText(message.text)
-          : m(msg("{text} More in the thread.", { text: markdownPlainText(cut) }));
+          : m(msg`${{ text: markdownPlainText(cut) }} More in the thread.`);
       })
       .filter((text) => text !== "")
       .map((text) => `${MESSAGE_AUTHOR}: ${text}`),
