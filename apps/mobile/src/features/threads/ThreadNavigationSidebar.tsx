@@ -308,6 +308,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     toggleWorkingShelf,
   } = useThreadListV2ShelfPreferences();
   const now = useThreadListNow(threads);
+  const listEnvironments = useAtomValue(threadListEnvironmentsAtom);
   const {
     providersByEnvironmentId,
     machineByEnvironmentId,
@@ -319,7 +320,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     pinReorderEnvironmentIds,
     activeReorderEnvironmentIds,
     titleRegenerationEnvironmentIds,
-  } = useAtomValue(threadListEnvironmentsAtom);
+  } = listEnvironments;
   const rowPermissionsByEnvironmentId = useAtomValue(threadRowPermissionsAtom);
   const { locale: snoozeMenuLocale, presetsByEnvironment: resolvedSnoozePresets } =
     useThreadListV2SnoozePresets(snoozePresetsByEnvironmentId, now);
