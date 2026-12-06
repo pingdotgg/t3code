@@ -192,7 +192,6 @@ it("uses the same decision options as the timeline without submitting the compos
         />
         <div role="group" aria-label="Timeline approval">
           <ComposerPendingApprovalActions
-            presentation="inline"
             requestId={command.requestId}
             isResponding={state.respondingRequestIds.includes(command.requestId)}
             canRespond={pending}

@@ -1,10 +1,11 @@
+import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NodeOS from "node:os";
 import * as NodeUtil from "node:util";
 import { AgentScope } from "@t3tools/shared/AgentScope";
 import { getModelSelectionStringOptionValue } from "@t3tools/shared/model";
 import { readToolOutputImage } from "@t3tools/shared/toolOutput";
-import { isWorkspaceImagePreviewPath } from "@t3tools/shared/filePreview";
+import { viewedImagePreviewPath } from "@t3tools/shared/mediaPreview";
 import * as Predicate from "effect/Predicate";
 import {
   ProviderDriverKind,
@@ -554,7 +555,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
   const host = yield* ProviderHost.ProviderHost;
   const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
   const { continuationRequests, family = "pi" } = options;
-  const { driver } = PI_FAMILY[family];
+  const { driver, label } = PI_FAMILY[family];
   const providerRef = (
     nativeId: string,
     strength: "strong" | "weak" = "strong",
@@ -585,6 +586,8 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
     openSession: Effect.fn("PiAdapterV2.openSession")(function* (
       input: ProviderAdapter.ProviderAdapterV2OpenSessionInput,
     ) {
+      if (input.runtimePolicy.interactionMode === "plan")
+        return yield* protocolError(`${label} does not support dedicated Plan mode`);
       const scope = yield* Effect.scope;
       const cwd = input.runtimePolicy.cwd ?? host.paths.cwd;
       const auto = family === "codey" && input.runtimePolicy.runtimeMode === "auto";
@@ -1881,13 +1884,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
                 ?.replace(/^@/, "")
                 .trim()
             : undefined;
-        const viewedImagePath =
-          readPath &&
-          readPath.length <= 4096 &&
-          !/[\r\n]/.test(readPath) &&
-          isWorkspaceImagePreviewPath(readPath)
-            ? readPath
-            : undefined;
+        const viewedImagePath = viewedImagePreviewPath(readPath);
         yield* emit({
           type: "turn_item.updated",
           driver,
@@ -4187,7 +4184,7 @@ Trust lets Codey load this worktree's project settings, extensions, skills, prom
             images.push({
               type: "image",
               data: Buffer.from(bytes).toString("base64"),
-              mimeType: attachment.mimeType,
+              mimeType: imageMimeTypeFromBytes(bytes) ?? attachment.mimeType,
             });
           }
         }
@@ -4201,6 +4198,7 @@ Trust lets Codey load this worktree's project settings, extensions, skills, prom
         get providerSession() {
           return sessionEntity;
         },
+        canResumeAfterRestart: true,
         events: Stream.fromQueue(events),
         backgroundTasksEndWithProcess: true,
         // An async pi-subagents run dies with the Pi process, so the session stays loaded for it.
@@ -4267,6 +4265,8 @@ Trust lets Codey load this worktree's project settings, extensions, skills, prom
             if (family === "codey" && (turnInput.runtimePolicy.runtimeMode === "auto") !== auto) {
               return yield* protocolError(codeyAutoResumeMessage);
             }
+            if (turnInput.runtimePolicy.interactionMode === "plan")
+              return yield* protocolError(`${label} does not support dedicated Plan mode`);
             if (registrationInProgress)
               return yield* protocolError("Cannot start a Pi turn during registration");
             if (rollbackBarrier !== null)

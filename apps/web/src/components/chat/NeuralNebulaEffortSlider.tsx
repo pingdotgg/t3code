@@ -530,7 +530,7 @@ export function NeuralNebulaEffortSlider({
             const selected = option.id === value;
             const text =
               linear.length >= 6 && option.label === "Medium"
-                ? gt("Med", { $context: "abbreviated medium effort level" })
+                ? gt({ context: "abbreviated medium effort level" })`Med`
                 : linear.length >= 5 && option.label === "Extra High"
                   ? "XHigh"
                   : linear.length >= 6 && option.label === "Minimal"
@@ -543,7 +543,7 @@ export function NeuralNebulaEffortSlider({
                 aria-label={option.label}
                 aria-description={
                   option.isDefault
-                    ? gt("Default", { $context: "marks the default option" })
+                    ? gt({ context: "marks the default option" })`Default`
                     : undefined
                 }
                 aria-checked={selected}
@@ -598,7 +598,7 @@ export function NeuralNebulaEffortSlider({
             }}
             onKeyDown={(event) => moveTick(event, linear.length, choices.length)}
           >
-            {gt("Auto", { $context: "automatic reasoning effort" })}
+            {gt({ context: "automatic reasoning effort" })`Auto`}
           </button>
         ) : null}
       </div>

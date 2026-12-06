@@ -22,7 +22,6 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as References from "effect/References";
-import * as Schema from "effect/Schema";
 import { Command, Flag, GlobalFlag, Prompt } from "effect/cli";
 import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 
@@ -63,8 +62,6 @@ const jsonFlag = Flag.Boolean("json").pipe(
   Flag.withDescription("Emit JSON instead of human-readable output."),
   Flag.withDefault(false),
 );
-
-const isCloudCliTokenManagerError = Schema.is(CliTokenManager.CloudCliTokenManagerError);
 
 export const headlessFlag = Flag.Boolean("headless").pipe(
   Flag.withDescription(
@@ -128,7 +125,7 @@ const authorizeCli = Effect.fn("cloud.cli.authorize")(function* (options: {
     showDeviceAuthorizationPrompt,
   ).pipe(
     Effect.mapError((cause) =>
-      isCloudCliTokenManagerError(cause)
+      CliTokenManager.isCloudCliTokenManagerError(cause)
         ? cause
         : new CliTokenManager.CloudCliAuthorizationError({ cause }),
     ),

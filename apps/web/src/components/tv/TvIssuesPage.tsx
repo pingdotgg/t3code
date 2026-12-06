@@ -62,7 +62,7 @@ function TvIssueMarkdown({ text }: { text: string }) {
 }
 
 const FILTERS = [
-  { id: "open", label: msg("Open issues", { $context: "TV issue status filter" }) },
+  { id: "open", label: msg({ context: "TV issue status filter" })`Open issues` },
   { id: "active", label: msg("In progress") },
   { id: "closed", label: msg("Closed issues") },
 ] as const;
@@ -155,8 +155,8 @@ export function TvIssuesPage({
   return (
     <TvPage
       path="/tv/issues"
-      title={gt("Issues and agent dispatch")}
-      description={gt("Triage issues and hand work off to an agent.")}
+      title={gt`Issues and agent dispatch`}
+      description={gt`Triage issues and hand work off to an agent.`}
       actions={
         <TvButton disabled={!targets.length} onClick={list.refresh}>
           <RefreshCwIcon className="size-5" aria-hidden="true" />
@@ -169,7 +169,7 @@ export function TvIssuesPage({
       ) : (
         <div className="grid min-h-0 flex-1 gap-3 lg:grid-cols-[minmax(17rem,0.82fr)_minmax(0,2fr)] lg:grid-rows-[minmax(0,1fr)]">
           <TvCard className="flex min-h-0 flex-col gap-3">
-            <div className="flex flex-wrap gap-2" role="group" aria-label={gt("Filter issues")}>
+            <div className="flex flex-wrap gap-2" role="group" aria-label={gt`Filter issues`}>
               {FILTERS.map((entry) => (
                 <TvButton
                   key={entry.id}
@@ -190,8 +190,8 @@ export function TvIssuesPage({
               className={TV_FIELD}
               maxLength={200}
               value={search}
-              placeholder={gt("Search issues", { $context: "TV issue explorer" })}
-              aria-label={gt("Search issues", { $context: "TV issue explorer" })}
+              placeholder={gt({ context: "TV issue explorer" })`Search issues`}
+              aria-label={gt({ context: "TV issue explorer" })`Search issues`}
               onChange={(event) => {
                 setSearch(event.currentTarget.value);
                 setFollowLink(false);
@@ -269,7 +269,7 @@ export function TvIssuesPage({
             />
           ) : target ? (
             <TvEmpty pending={linked.isPending} retry={linked.refresh}>
-              {linked.error ?? gt("Issue details are unavailable.")}
+              {linked.error ?? gt`Issue details are unavailable.`}
             </TvEmpty>
           ) : (
             <TvEmpty>
@@ -351,7 +351,7 @@ function TvIssueDetail({
       : "";
     options.push({
       value: selectedProject,
-      label: name ? gt("{name} (unavailable)", { name }) : gt("Selected project unavailable"),
+      label: name ? gt`${{ name }} (unavailable)` : gt`Selected project unavailable`,
     });
   }
   const hostSelector = (
@@ -363,7 +363,7 @@ function TvIssueDetail({
         id={hostSelectId}
         labelledBy={`${hostSelectId}-label`}
         value={selectedProject ?? (project ? projectKey(project) : null)}
-        placeholder={gt("No connected project for this issue")}
+        placeholder={gt`No connected project for this issue`}
         disabled={connected.length === 0}
         options={options}
         onValueChange={onSelectProject}
@@ -429,11 +429,11 @@ function TvIssueDetail({
           </h3>
           {detail.data ? (
             <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
-              <TvIssueMarkdown text={detail.data.body || gt("No description was provided.")} />
+              <TvIssueMarkdown text={detail.data.body || gt`No description was provided.`} />
             </div>
           ) : (
             <TvEmpty pending={detail.isPending} retry={detail.refresh}>
-              {detail.error ?? gt("Issue details are unavailable.")}
+              {detail.error ?? gt`Issue details are unavailable.`}
             </TvEmpty>
           )}
         </div>
@@ -507,11 +507,9 @@ function TvIssueDispatch({
   const created = pending?.phase === "linking" || pending?.phase === "link-failed";
   const error =
     pending?.phase === "start-failed"
-      ? gt("The host could not start this issue. Check the project, model and connection.")
+      ? gt`The host could not start this issue. Check the project, model and connection.`
       : pending?.phase === "link-failed"
-        ? gt(
-            "The thread was created, but the issue was not linked. You can retry without starting another thread.",
-          )
+        ? gt`The thread was created, but the issue was not linked. You can retry without starting another thread.`
         : approvalError;
   const checkout = useEnvironmentQuery(
     vcsEnvironment.status({ environmentId, input: { cwd: project.workspaceRoot } }),
@@ -665,7 +663,7 @@ function TvIssueDispatch({
           <span className="truncate">
             {[provider?.displayName ?? provider?.driver, option?.name, effort]
               .filter(Boolean)
-              .join(" · ") || gt("Choose model and effort")}
+              .join(" · ") || gt`Choose model and effort`}
           </span>
         </TvButton>
       </div>
@@ -691,8 +689,8 @@ function TvIssueDispatch({
           maxLength={4000}
           disabled={busy || !!pending}
           className={`${TV_FIELD} flex-1 min-h-10 py-1`}
-          aria-label={gt("Additional instructions (optional)")}
-          placeholder={gt("Additional instructions (optional)")}
+          aria-label={gt`Additional instructions (optional)`}
+          placeholder={gt`Additional instructions (optional)`}
           onChange={(event) => setInstruction(event.currentTarget.value)}
         />
         <TvButton silk compact type="submit" disabled={busy || !canDispatch}>

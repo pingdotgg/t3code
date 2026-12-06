@@ -111,9 +111,7 @@ export function TvQuotaMeter({
       remainingPercent={remaining}
       paceRemainingPercent={pace}
       ariaLabel={label}
-      ariaDescription={
-        pace === null ? undefined : gt("{timeLeft}% of the window left", { timeLeft: pace })
-      }
+      ariaDescription={pace === null ? undefined : gt`${{ timeLeft: pace }}% of the window left`}
     />
   );
 }

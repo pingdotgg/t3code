@@ -1,3 +1,4 @@
+import { trimUnescapedCliArgEdges } from "@t3tools/contracts";
 import { tokenizeCliArgs } from "@t3tools/shared/cliArgs";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -73,6 +74,7 @@ const PI_ARGUMENTS_WITHOUT_VALUES = new Set([
   "-nc",
   "--no-extensions",
   "-ne",
+  "--no-mcp",
   "--no-prompt-templates",
   "-np",
   "--no-skills",
@@ -122,7 +124,9 @@ export function resolvePiLaunchArgs(
 ): PiLaunchArgsResolution {
   const { label } = PI_FAMILY[family];
   // Pi treats equals-form tokens as extension flags; split only known built-ins.
-  const args = normalizePiBuiltInEqualsArguments(tokenizeCliArgs(launchArgs));
+  const args = normalizePiBuiltInEqualsArguments(
+    tokenizeCliArgs(trimUnescapedCliArgEdges(launchArgs)),
+  );
   // The Codey wrapper scans the entire argv for this flag before Pi parses values.
   if (
     family === "codey" &&

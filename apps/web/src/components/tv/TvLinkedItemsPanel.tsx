@@ -92,7 +92,7 @@ export function TvLinkedItemsPanel({
         </p>
       ) : null}
       {lines.length > 0 ? (
-        <section className="space-y-2" aria-label={gt("Pull requests")}>
+        <section className="space-y-2" aria-label={gt`Pull requests`}>
           <h3 className="font-semibold">
             <T>Pull requests</T>
           </h3>
@@ -191,7 +191,7 @@ export function TvLinkedItemsPanel({
         </section>
       ) : null}
       {issues.length > 0 ? (
-        <section className="space-y-2" aria-label={gt("Linked issues")}>
+        <section className="space-y-2" aria-label={gt`Linked issues`}>
           <h3 className="font-semibold">
             <T>Linked issues</T>
           </h3>
@@ -309,14 +309,14 @@ function TvLinkPullRequest({
       setBusy(false);
       setError(
         thrownErrorMessage(squashAtomCommandFailure(result), m) ??
-          gt("Could not link the pull request."),
+          gt`Could not link the pull request.`,
       );
     }
   }
 
   return (
     <TvModal
-      title={gt("Link pull request")}
+      title={gt`Link pull request`}
       open
       onOpenChange={(open) => {
         if (!open && !busy) onClose();
@@ -330,8 +330,8 @@ function TvLinkPullRequest({
         }}
       >
         <TvSelect
-          label={gt("Choose an open pull request")}
-          placeholder={gt("Choose an open pull request")}
+          label={gt`Choose an open pull request`}
+          placeholder={gt`Choose an open pull request`}
           options={entries.map((entry) => ({
             value: entry.url,
             label: `#${entry.number} · ${entry.title}`,
@@ -345,8 +345,8 @@ function TvLinkPullRequest({
           type="text"
           inputMode="url"
           className={TV_FIELD}
-          aria-label={gt("Pull request URL or #42")}
-          placeholder={gt("Pull request URL or #42")}
+          aria-label={gt`Pull request URL or #42`}
+          placeholder={gt`Pull request URL or #42`}
           value={reference}
           readOnly={busy}
           maxLength={4096}

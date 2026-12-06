@@ -22,7 +22,7 @@ import { useDebouncedValue } from "~/state/queries";
 import { cn } from "~/lib/utils";
 import { tvWorkbenchEntries } from "~/state/projects";
 import { formatEnvironmentQueryError, useEnvironmentQuery } from "~/state/query";
-import { revisionedQuery } from "~/state/revisionedQuery";
+import { revisionedQuery } from "@t3tools/client-runtime/state/revisionedQuery";
 import { TV_FIELD, TV_GLASS, TV_MUTED, TvButton } from "./TvControls";
 
 export type TvCheckoutTarget = { environmentId: EnvironmentId; cwd: string };
@@ -133,7 +133,7 @@ export function TvWorkbenchExplorer({
   return (
     <aside
       className={`${TV_GLASS} flex min-h-0 min-w-0 flex-1 flex-col gap-2 p-2`}
-      aria-label={gt("File explorer")}
+      aria-label={gt`File explorer`}
     >
       <h2 className="flex items-center gap-2 px-1 text-tv-small font-semibold text-(--silk-violet)">
         <FolderOpenIcon className="size-4" aria-hidden="true" /> <T>File explorer</T>
@@ -149,16 +149,16 @@ export function TvWorkbenchExplorer({
           value={search}
           onChange={(event) => setSearch(event.currentTarget.value)}
           maxLength={256}
-          placeholder={gt("Search files")}
-          aria-label={gt("Search files")}
+          placeholder={gt`Search files`}
+          aria-label={gt`Search files`}
         />
       </label>
-      <div className="flex flex-wrap gap-1" role="group" aria-label={gt("Explorer view")}>
+      <div className="flex flex-wrap gap-1" role="group" aria-label={gt`Explorer view`}>
         <TvButton compact aria-pressed={filter === "tree"} onClick={() => setFilter("tree")}>
           <T>File tree</T>
         </TvButton>
         <TvButton compact aria-pressed={filter === "changes"} onClick={() => setFilter("changes")}>
-          {gt("Changes ({count})", { count: changes.length })}
+          {gt`Changes (${{ count: changes.length }})`}
         </TvButton>
       </div>
       <div className="min-h-0 flex-1 overflow-auto p-1">
@@ -287,7 +287,7 @@ function TvWorkbenchTree({
                     {tvFileName(entry.path)}
                   </span>
                   {children?.pending && !children.data ? (
-                    <span role="status" className={TV_MUTED} aria-label={gt("Loading…")}>
+                    <span role="status" className={TV_MUTED} aria-label={gt`Loading…`}>
                       <LoaderCircleIcon className="size-3" aria-hidden="true" />
                     </span>
                   ) : null}
@@ -358,13 +358,13 @@ function TvWorkbenchEntryPager({
     <div ref={pageStart} tabIndex={-1} className="grid gap-1">
       {previous ? (
         <TvButton compact onClick={() => turnPage(previous)}>
-          {gt("Show previous {count} entries", { count: ENTRY_PAGE_SIZE })}
+          {gt`Show previous ${{ count: ENTRY_PAGE_SIZE }} entries`}
         </TvButton>
       ) : null}
       <ul className="grid gap-1">{children}</ul>
       {next ? (
         <TvButton compact onClick={() => turnPage(next)}>
-          {gt("Show {count} more entries", { count: ENTRY_PAGE_SIZE })}
+          {gt`Show ${{ count: ENTRY_PAGE_SIZE }} more entries`}
         </TvButton>
       ) : null}
     </div>

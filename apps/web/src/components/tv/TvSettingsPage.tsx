@@ -77,12 +77,12 @@ export function TvSettingsPage() {
   return (
     <TvPage
       path="/tv/settings"
-      title={gt("TV settings")}
-      description={gt("Manage the living-room screen and its host connections.")}
+      title={gt`TV settings`}
+      description={gt`Manage the living-room screen and its host connections.`}
     >
       <div className="grid min-h-0 flex-1 items-start gap-3 lg:grid-cols-[minmax(15rem,0.75fr)_minmax(0,2fr)] lg:grid-rows-[minmax(0,1fr)]">
         <TvCard className="space-y-3">
-          <nav className="grid gap-2" aria-label={gt("TV settings categories")}>
+          <nav className="grid gap-2" aria-label={gt`TV settings categories`}>
             {CATEGORIES.map(({ id, label, icon: Icon }) => (
               <TvButton
                 compact
@@ -232,12 +232,12 @@ function TvHostRow({
           : await remove(id);
     setBusy(false);
     setConfirm(false);
-    if (result._tag === "Failure") setNotice(gt("The host action failed. Try again."));
+    if (result._tag === "Failure") setNotice(gt`The host action failed. Try again.`);
     else if (action === "test")
       setNotice(
         connected
-          ? gt("Host replied in {ms} ms.", { ms: Math.round(performance.now() - startedAt) })
-          : gt("Connection retry requested."),
+          ? gt`Host replied in ${{ ms: Math.round(performance.now() - startedAt) }} ms.`
+          : gt`Connection retry requested.`,
       );
   }
 
@@ -314,11 +314,11 @@ function TvHostLatency({ environment }: { environment: EnvironmentPresentation }
   if (environment.connection.phase !== "connected") return null;
   return (
     <span
-      aria-label={gt("Last host round-trip time")}
+      aria-label={gt`Last host round-trip time`}
       className="font-mono"
       ref={tickTextContent(() => {
         const latency = lastServerRoundTripMs(environment.environmentId);
-        return latency === null ? "–" : gt("{ms} ms", { ms: Math.round(latency) });
+        return latency === null ? "–" : gt`${{ ms: Math.round(latency) }} ms`;
       }, true)}
     />
   );
@@ -366,7 +366,7 @@ function TvHostAccess({ environment }: { environment: EnvironmentPresentation })
     const result = await mint({ environmentId: id, input: { scopes } });
     setBusy(false);
     if (result._tag === "Success") setCreated(result.value);
-    else setNotice(gt("Could not create a pairing URL."));
+    else setNotice(gt`Could not create a pairing URL.`);
   }
 
   function retryAccess() {
@@ -441,8 +441,8 @@ function TvHostAccess({ environment }: { environment: EnvironmentPresentation })
                     setConfirm(null);
                     setNotice(
                       result._tag === "Success"
-                        ? gt("Client access revoked.")
-                        : gt("Could not revoke client access."),
+                        ? gt`Client access revoked.`
+                        : gt`Could not revoke client access.`,
                     );
                   }}
                 >
@@ -469,7 +469,7 @@ function TvLanguageSettings() {
   const gt = useGT();
   const language = useClientSettings((settings) => settings.language);
   const selected = SUPPORTED_LOCALES.includes(language) ? language : SYSTEM_LANGUAGE;
-  const title = gt("Language");
+  const title = gt`Language`;
   return (
     <TvCard className="space-y-2">
       <h3 className="font-semibold">{title}</h3>
@@ -484,7 +484,7 @@ function TvLanguageSettings() {
               if (locale !== selected) void updateClientSettings({ language: locale });
             }}
           >
-            {locale === SYSTEM_LANGUAGE ? gt("System default") : nativeLanguageName(locale)}
+            {locale === SYSTEM_LANGUAGE ? gt`System default` : nativeLanguageName(locale)}
           </TvButton>
         ))}
       </div>
@@ -553,10 +553,10 @@ function TvDisplaySettings() {
                 value: minutes,
                 label:
                   minutes === 0
-                    ? gt("Off", { $context: "TV automatic standby" })
+                    ? gt({ context: "TV automatic standby" })`Off`
                     : minutes < 1
-                      ? gt("{seconds} sec", { seconds: minutes * 60 })
-                      : gt("{minutes} min", { minutes }),
+                      ? gt`${{ seconds: minutes * 60 }} sec`
+                      : gt`${{ minutes }} min`,
               }))}
               onValueChange={(minutes) =>
                 setPreferences((previous) => ({ ...previous, screensaverIdleMinutes: minutes }))
@@ -573,7 +573,7 @@ function TvDisplaySettings() {
               value={preferences.screensaverIntervalSeconds}
               options={TV_CAROUSEL_SECONDS.map((seconds) => ({
                 value: seconds,
-                label: gt("{seconds} sec", { seconds }),
+                label: gt`${{ seconds }} sec`,
               }))}
               onValueChange={(seconds) =>
                 setPreferences((previous) => ({ ...previous, screensaverIntervalSeconds: seconds }))
@@ -586,7 +586,7 @@ function TvDisplaySettings() {
         <h3 className="font-semibold">
           <T>TV zoom</T>
         </h3>
-        <div role="group" aria-label={gt("TV zoom")} className="flex flex-wrap gap-2">
+        <div role="group" aria-label={gt`TV zoom`} className="flex flex-wrap gap-2">
           {([100, 115, 130] as const).map((tvScale) => (
             <TvButton
               key={tvScale}
@@ -619,7 +619,7 @@ function TvDisplaySettings() {
       </TvCard>
       <TvCard>
         <label className="grid gap-2">
-          {gt("Night dimming: {percent}%", { percent: preferences.nightDimming })}
+          {gt`Night dimming: ${{ percent: preferences.nightDimming }}%`}
           <input
             className="min-h-12 accent-(--silk-violet)"
             type="range"
@@ -652,8 +652,8 @@ function TvVoiceSettings() {
         </h3>
         <p>
           {destination.label
-            ? gt("Transcription destination: {destination}", { destination: destination.label })
-            : gt("No transcription destination is configured.")}
+            ? gt`Transcription destination: ${{ destination: destination.label }}`
+            : gt`No transcription destination is configured.`}
         </p>
         <p className={TV_MUTED}>
           <T>If voice input is unavailable, use dictation on your TV keyboard.</T>
@@ -675,7 +675,7 @@ function TvVoiceSettings() {
           {quickReplies?.map((reply) => (
             <TvButton
               key={reply}
-              aria-label={gt("Remove quick reply: {reply}", { reply })}
+              aria-label={gt`Remove quick reply: ${{ reply }}`}
               onClick={() =>
                 setPreferences((previous) => ({
                   ...previous,
@@ -704,8 +704,8 @@ function TvVoiceSettings() {
             className={`${TV_FIELD} flex-1`}
             value={draft}
             maxLength={200}
-            aria-label={gt("New quick reply")}
-            placeholder={gt("New quick reply")}
+            aria-label={gt`New quick reply`}
+            placeholder={gt`New quick reply`}
             onChange={(event) => setDraft(event.currentTarget.value)}
           />
           <TvButton
@@ -790,8 +790,8 @@ function TvTaskRow({ environmentId, task }: { environmentId: EnvironmentId; task
         ? await toggle({ environmentId, input: { id: task.id, enabled: !task.enabled } })
         : await run({ environmentId, input: { id: task.id } });
     setBusy(false);
-    if (result._tag === "Failure") setNotice(gt("Could not update scheduled task."));
-    else if (action === "run") setNotice(gt("Run requested."));
+    if (result._tag === "Failure") setNotice(gt`Could not update scheduled task.`);
+    else if (action === "run") setNotice(gt`Run requested.`);
   }
   return (
     <TvCard className="space-y-2">

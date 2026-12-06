@@ -107,7 +107,7 @@ export function WorkflowStepSheet({ route }: StaticScreenProps<WorkflowStepParam
             </Card>
           ) : beat === undefined ? (
             <Text className="pt-6 text-center text-sm text-foreground-muted">
-              {detail.error ?? live.error ?? gt("Loading the step…")}
+              {detail.error ?? live.error ?? gt`Loading the step…`}
             </Text>
           ) : (
             <BeatCard

@@ -84,7 +84,7 @@ export function AmbientIdleWall({
   return (
     <section
       data-tv-ambient-view="idle"
-      aria-label={gt("Standby data wall")}
+      aria-label={gt`Standby data wall`}
       data-tv-ambient-motion="enter"
       className="grid min-h-0 min-w-0 grid-rows-[minmax(0,1.05fr)_minmax(0,1fr)] gap-3 2xl:gap-5"
     >
@@ -143,7 +143,7 @@ function TrendChart({ points, total }: { points: readonly Point[]; total: number
   }, "");
   return (
     <figure
-      aria-label={gt("Token usage trend")}
+      aria-label={gt`Token usage trend`}
       className={`${chartPanel} grid-rows-[auto_auto_minmax(0,1fr)_auto]`}
     >
       <ChartHeader
@@ -161,7 +161,7 @@ function TrendChart({ points, total }: { points: readonly Point[]; total: number
       </div>
       <svg
         role="img"
-        aria-label={gt("Daily total tokens")}
+        aria-label={gt`Daily total tokens`}
         className="block size-full min-h-0"
         viewBox="0 0 600 106"
         preserveAspectRatio="none"
@@ -247,7 +247,7 @@ function ModelChart({ usage }: { usage: MergedUsage | undefined }) {
   if (models.length > 4)
     shown.push({
       key: "others",
-      name: gt("Other models"),
+      name: gt`Other models`,
       share: models.slice(3).reduce((sum, model) => sum + model.tokenShare, 0),
     });
   const arcs = shown.map((segment, index) => ({
@@ -257,7 +257,7 @@ function ModelChart({ usage }: { usage: MergedUsage | undefined }) {
   }));
   return (
     <section
-      aria-label={gt("Model usage distribution")}
+      aria-label={gt`Model usage distribution`}
       className={`${chartPanel} grid-rows-[auto_minmax(0,1fr)] bg-(image:--tv-ambient-model-bg)`}
     >
       <ChartHeader
@@ -271,7 +271,7 @@ function ModelChart({ usage }: { usage: MergedUsage | undefined }) {
             className="absolute inset-0 size-full"
             viewBox="0 0 188 176"
             role="img"
-            aria-label={gt("Token share by model")}
+            aria-label={gt`Token share by model`}
           >
             <circle
               cx="94"
@@ -366,7 +366,7 @@ function ActivityChart({
   const max = Math.max(1, ...points.map(({ value }) => value));
   return (
     <figure
-      aria-label={gt("Daily coding activity")}
+      aria-label={gt`Daily coding activity`}
       className={`${chartPanel} grid-rows-[auto_auto_minmax(0,1fr)_auto]`}
     >
       <ChartHeader
@@ -381,7 +381,7 @@ function ActivityChart({
         <T>Updated agent threads</T>
       </p>
       <div
-        aria-label={gt("Daily updated agent threads")}
+        aria-label={gt`Daily updated agent threads`}
         role="img"
         className="grid min-h-0 grid-cols-[repeat(14,minmax(0,1fr))] items-stretch gap-1.5 2xl:gap-2.5"
       >
@@ -420,10 +420,7 @@ function ActivityChart({
             <span
               key={key}
               className="inline-flex min-w-0 items-center gap-1.5 rounded-full border border-(--silk-soft-edge) bg-(--silk-surface-glass) px-2 py-1 text-xs 2xl:text-sm"
-              aria-label={gt("{project}: {count} updated threads", {
-                project: project.title,
-                count,
-              })}
+              aria-label={gt`${{ project: project.title }}: ${{ count }} updated threads`}
             >
               <ProjectFavicon project={project} className="size-4" />
               <span className="truncate">{project.title}</span>

@@ -59,7 +59,7 @@ export function ComposerCommandApproval({
             {approval.detail ? (
               <ApprovalText
                 text={approval.detail}
-                label={m(msg("Command", { $context: "noun, shell command awaiting approval" }))}
+                label={m(msg({ context: "noun, shell command awaiting approval" })`Command`)}
               />
             ) : null}
             {approval.reason ? (
@@ -70,7 +70,6 @@ export function ComposerCommandApproval({
           </ComposerBanner.Content>
           <ComposerBanner.Actions>
             <ComposerPendingApprovalActions
-              presentation="inline"
               requestId={approval.requestId}
               disabled={!canOperateThread}
               isResponding={respondingRequestIds.includes(approval.requestId)}

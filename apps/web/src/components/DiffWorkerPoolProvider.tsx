@@ -7,10 +7,11 @@ import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react
 import { getRenderedAppearance, subscribeRenderedAppearance } from "../hooks/useTheme";
 import { resolveDiffThemeName } from "../lib/diffRendering";
 import { PREFERRED_HIGHLIGHTER } from "../lib/syntaxHighlighting";
+import { subscribeToThemeSyntax } from "../themePalette";
 
 export class DiffWorkerError extends Schema.TaggedError<DiffWorkerError>()("DiffWorkerError", {
   operation: Schema.Literals(["create-worker", "get-render-options", "set-render-options"]),
-  themeName: Schema.Literals(["pierre-dark", "t3-light"]),
+  themeName: Schema.String,
   cause: Schema.Defect(),
 }) {
   override get message(): string {
@@ -33,8 +34,8 @@ type SharedPoolEntry = {
 };
 const sharedWorkerPools = new Map<DiffPoolMode, SharedPoolEntry>();
 
-function applyDiffWorkerTheme(pool: WorkerPoolManager) {
-  const themeName = resolveDiffThemeName(getRenderedAppearance());
+function applyDiffWorkerTheme(pool: WorkerPoolManager, mode: DiffPoolMode) {
+  const themeName = resolveDiffThemeName(mode === "dark" ? "dark" : getRenderedAppearance());
   let operation: DiffWorkerError["operation"] = "get-render-options";
   void (async () => {
     try {
@@ -71,11 +72,18 @@ function createDiffWorkerPool(poolSize: number, mode: DiffPoolMode): SharedPoolE
       useTokenTransformer: true,
     },
   );
+  // A dark pool keeps its appearance but still follows syntax theme changes.
+  const unsubscribeAppearance =
+    mode === "appearance"
+      ? subscribeRenderedAppearance(() => applyDiffWorkerTheme(pool, mode))
+      : () => {};
+  const unsubscribeSyntax = subscribeToThemeSyntax(() => applyDiffWorkerTheme(pool, mode));
   return {
     pool,
-    ...(mode === "appearance"
-      ? { unsubscribeTheme: subscribeRenderedAppearance(() => applyDiffWorkerTheme(pool)) }
-      : {}),
+    unsubscribeTheme: () => {
+      unsubscribeAppearance();
+      unsubscribeSyntax();
+    },
     consumers: 0,
     idleTimer: undefined,
   };

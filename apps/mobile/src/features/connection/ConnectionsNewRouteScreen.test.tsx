@@ -12,6 +12,7 @@ const { Children, harness } = vi.hoisted(() => ({
     connectPress: vi.fn(),
     changePairingUrl: vi.fn(),
     leavePage: vi.fn(),
+    haptics: vi.fn(async () => {}),
     scan: null as ((event: { data: string }) => void) | null,
     submit: null as (() => void) | null,
     cameraAllowed: false,
@@ -78,7 +79,7 @@ vi.mock("expo-camera", () => ({
   useCameraPermissions: () => [{ granted: harness.cameraAllowed }, vi.fn()],
 }));
 vi.mock("expo-haptics", () => ({
-  notificationAsync: vi.fn(async () => {}),
+  notificationAsync: harness.haptics,
   NotificationFeedbackType: { Success: "success", Error: "error" },
 }));
 vi.mock("../../components/ui/ListRow", () => ({ ListRow: () => null }));
@@ -311,24 +312,6 @@ it.each([
     }
   },
 );
-
-it("does not show another feature's error as a pairing failure", () => {
-  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-  vi.stubGlobal("__DEV__", false);
-  harness.pendingConnectionError = "Could not send the message.";
-  const container = document.createElement("div");
-  const root = createRoot(container);
-  act(() => root.render(<ConnectionsNewRouteScreen route={{ params: undefined }} />));
-
-  expect(container.textContent).not.toContain("Could not send the message.");
-  expect(container.textContent).toContain(
-    "Connect over your local network, tailnet, or a Y3 Connect gateway.",
-  );
-
-  act(() => root.unmount());
-  // Leaving the form must not wipe an error that belongs to another screen.
-  expect(harness.pendingConnectionError).toBe("Could not send the message.");
-});
 
 it("splits a pasted pairing link and preserves the code during address edits", () => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;

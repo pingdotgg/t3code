@@ -15,7 +15,7 @@ export function GenerationSpeedBadge({ thread, runId }: { thread: ScopedThreadRe
   });
   return (
     <AppText
-      accessibilityLabel={`${gt("Estimated output tokens per second")}: ${value}`}
+      accessibilityLabel={`${gt`Estimated output tokens per second`}: ${value}`}
       numberOfLines={1}
       className="self-end pt-1 pe-2 font-mono text-xs tabular-nums text-foreground-muted"
     >

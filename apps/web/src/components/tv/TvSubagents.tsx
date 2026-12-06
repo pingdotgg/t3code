@@ -9,7 +9,7 @@ import {
 } from "@t3tools/contracts";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as DateTime from "effect/DateTime";
-import { msg, useGT, useMessages } from "gt-react";
+import { msg, useGT, useMessages, plural, part } from "gt-react";
 import { CheckIcon, CircleIcon, CircleXIcon, OctagonPauseIcon } from "lucide-react";
 import { cn } from "~/lib/utils";
 import { useEnvironmentProviders } from "~/state/environments";
@@ -19,37 +19,37 @@ import { isAwaitingInput, isOwnRunActive } from "./tvMissionActivity";
 
 const STATUS = {
   running: {
-    label: msg("Running", { $context: "TV subagent status" }),
+    label: msg({ context: "TV subagent status" })`Running`,
     icon: CircleIcon,
     tone: "border-(--silk-cyan)/45 bg-(--silk-cyan)/12 text-(--silk-cyan)",
     indicator: "fill-current drop-shadow-[0_0_5px_currentColor]",
   },
   input: {
-    label: msg("Needs input", { $context: "TV subagent status" }),
+    label: msg({ context: "TV subagent status" })`Needs input`,
     icon: CircleIcon,
     tone: "border-(--silk-amber)/45 bg-(--silk-amber)/12 text-(--silk-amber)",
     indicator: "fill-current drop-shadow-[0_0_5px_currentColor]",
   },
   done: {
-    label: msg("Done", { $context: "TV subagent status" }),
+    label: msg({ context: "TV subagent status" })`Done`,
     icon: CheckIcon,
     tone: "border-(--silk-green)/30 bg-(--silk-green)/8 text-(--silk-green)",
     indicator: "",
   },
   failed: {
-    label: msg("Failed", { $context: "TV subagent status" }),
+    label: msg({ context: "TV subagent status" })`Failed`,
     icon: CircleXIcon,
     tone: "border-(--silk-rose)/30 bg-(--silk-rose)/10 text-(--silk-rose)",
     indicator: "",
   },
   stopped: {
-    label: msg("Stopped", { $context: "TV subagent status" }),
+    label: msg({ context: "TV subagent status" })`Stopped`,
     icon: OctagonPauseIcon,
     tone: "border-(--silk-rose)/30 bg-(--silk-rose)/10 text-(--silk-rose)",
     indicator: "",
   },
   idle: {
-    label: msg("Idle", { $context: "thread status" }),
+    label: msg({ context: "thread status" })`Idle`,
     icon: CircleIcon,
     tone: "border-(--silk-soft-edge) text-tv-muted",
     indicator: "",
@@ -190,12 +190,16 @@ export function TvSubagents({
       <summary className="min-h-12 cursor-pointer py-2.5">
         {running > 0 ? (
           <span className="rounded-full bg-(--silk-cyan)/12 px-2 py-0.5 font-semibold text-(--silk-cyan)">
-            {gt("{running} active · {total} total", { running, total: rows.length })}
+            {gt`${{ running }} active · ${{ total: rows.length }} total`}
           </span>
         ) : (
-          gt("{count, plural, one {{count} subagent} other {{count} subagents}}", {
-            count: rows.length,
-          })
+          gt`${plural(
+            { count: rows.length },
+            {
+              one: part`${{ count: rows.length }} subagent`,
+              other: part`${{ count: rows.length }} subagents`,
+            },
+          )}`
         )}
       </summary>
       <div className="grid gap-2">

@@ -172,11 +172,11 @@ export function TvWorkspace({ selected }: { selected?: ScopedThreadRef }) {
         <footer className="flex shrink-0 gap-1 border-t border-(--silk-soft-edge) p-2">
           <TvButton
             compact
-            aria-label={gt("Archived threads")}
+            aria-label={gt`Archived threads`}
             title={
               loadArchive && !archive.isLoading && !archive.error
-                ? gt("Archived ({count})", { count: archived.length })
-                : gt("Archived threads")
+                ? gt`Archived (${{ count: archived.length }})`
+                : gt`Archived threads`
             }
             onClick={() => {
               setLoadArchive(true);
@@ -192,11 +192,7 @@ export function TvWorkspace({ selected }: { selected?: ScopedThreadRef }) {
             onClick={() => setAutomations(true)}
           >
             <CalendarClockIcon className="size-4" />
-            {gt("Scheduled ({count})", {
-              count:
-                automationQuery.data?.tasks.filter((task) => task.threadId === ref?.threadId)
-                  .length ?? 0,
-            })}
+            {gt`Scheduled (${{ count: automationQuery.data?.tasks.filter((task) => task.threadId === ref?.threadId).length ?? 0 }})`}
           </TvButton>
         </footer>
       </aside>
@@ -218,14 +214,14 @@ export function TvWorkspace({ selected }: { selected?: ScopedThreadRef }) {
             </h1>
             <p className={TV_MUTED}>
               {ref && status !== "deleted"
-                ? gt("Waiting for the thread from its host…")
-                : gt("Select a thread or start a new one.")}
+                ? gt`Waiting for the thread from its host…`
+                : gt`Select a thread or start a new one.`}
             </p>
           </div>
         </section>
       )}
       {projectPicker ? (
-        <TvModal title={gt("Choose a project")} open onOpenChange={setProjectPicker}>
+        <TvModal title={gt`Choose a project`} open onOpenChange={setProjectPicker}>
           <div className="grid min-h-0 gap-2 overflow-auto p-4">
             {availableProjects.map((entry) => (
               <TvProjectOption
@@ -238,7 +234,7 @@ export function TvWorkspace({ selected }: { selected?: ScopedThreadRef }) {
         </TvModal>
       ) : null}
       {archiveOpen ? (
-        <TvModal title={gt("Archived threads")} open onOpenChange={setArchiveOpen}>
+        <TvModal title={gt`Archived threads`} open onOpenChange={setArchiveOpen}>
           <div className="grid min-h-0 gap-2 overflow-auto p-4">
             {archive.isLoading ? (
               <p role="status">
@@ -275,7 +271,7 @@ export function TvWorkspace({ selected }: { selected?: ScopedThreadRef }) {
         </TvModal>
       ) : null}
       {automations && ref ? (
-        <TvModal title={gt("Scheduled tasks")} open onOpenChange={setAutomations}>
+        <TvModal title={gt`Scheduled tasks`} open onOpenChange={setAutomations}>
           <div className="min-h-0 overflow-auto p-4">
             {automationQuery.data?.tasks.some((task) => task.threadId === ref.threadId) ? (
               <ThreadAutomationsPanel environmentId={ref.environmentId} threadId={ref.threadId} />
@@ -402,7 +398,7 @@ function TvStage({
   const generation = workingRunId ? { thread, runId: workingRunId } : null;
   const approval = requests?.approvals[0];
   const question = requests?.userInputs[0];
-  const modelLabel = model?.name ?? selection?.model ?? gt("Choose model");
+  const modelLabel = model?.name ?? selection?.model ?? gt`Choose model`;
 
   const voice = useEnvironmentSpeechInput({
     environmentId: thread.environmentId,
@@ -449,7 +445,7 @@ function TvStage({
       return;
     }
     if (!shell && envMode === "worktree" && checkout.data?.isRepo && !prepareWorktree) {
-      setSendError(gt("A worktree needs a checked-out base branch."));
+      setSendError(gt`A worktree needs a checked-out base branch.`);
       return;
     }
     setSendError(null);
@@ -502,7 +498,7 @@ function TvStage({
       if (!shell && input.current) await onPromoted(thread);
     } else if (result._tag === "Failure") {
       setSendError(
-        thrownErrorMessage(squashAtomCommandFailure(result)) ?? gt("Could not send the message."),
+        thrownErrorMessage(squashAtomCommandFailure(result)) ?? gt`Could not send the message.`,
       );
     }
   }
@@ -526,7 +522,7 @@ function TvStage({
     <>
       <section
         className="flex min-h-0 min-w-0 flex-1 flex-col gap-2"
-        aria-label={gt("Current thread")}
+        aria-label={gt`Current thread`}
       >
         <header className="px-1">
           <p className="flex min-w-0 items-center gap-2 text-tv-small text-(--silk-violet)">
@@ -538,7 +534,7 @@ function TvStage({
           </p>
           <div className="flex flex-wrap items-center gap-2">
             <h1 className="min-w-0 flex-1 truncate text-tv-title font-semibold">
-              {shell?.title ?? gt("New thread")}
+              {shell?.title ?? gt`New thread`}
             </h1>
             {shell ? (
               <TvButton aria-expanded={details} onClick={() => setDetails(!details)}>
@@ -591,10 +587,7 @@ function TvStage({
             ) : null}
           </div>
         ) : null}
-        <footer
-          className={`${TV_GLASS} shrink-0 space-y-2 p-2.5`}
-          aria-label={gt("Touch commands")}
-        >
+        <footer className={`${TV_GLASS} shrink-0 space-y-2 p-2.5`} aria-label={gt`Touch commands`}>
           {sendError ? (
             <p role="alert" className="text-(--silk-rose)">
               {sendError}
@@ -625,7 +618,7 @@ function TvStage({
             }}
           >
             <TvButton
-              aria-label={gt("Voice input")}
+              aria-label={gt`Voice input`}
               aria-pressed={voice.state.phase === "recording"}
               disabled={voice.preparing || sending || !canOperate}
               onClick={() => {
@@ -643,8 +636,8 @@ function TvStage({
               ref={input}
               className={cn(TV_FIELD, "flex-1 resize-none")}
               rows={1}
-              aria-label={gt("Enter a prompt")}
-              placeholder={gt("Enter a prompt")}
+              aria-label={gt`Enter a prompt`}
+              placeholder={gt`Enter a prompt`}
               value={prompt}
               readOnly={voice.freezesEditor || sending}
               onChange={(event) => setPrompt(event.currentTarget.value)}
@@ -697,9 +690,9 @@ function TvStage({
               </span>
               {(
                 quickReplies?.map((reply) => ({ label: reply, prompt: reply })) ?? [
-                  { label: gt("Continue"), prompt: QUICK_PROMPTS[0] },
-                  { label: gt("Just the conclusions"), prompt: QUICK_PROMPTS[1] },
-                  { label: gt("Run tests"), prompt: QUICK_PROMPTS[2] },
+                  { label: gt`Continue`, prompt: QUICK_PROMPTS[0] },
+                  { label: gt`Just the conclusions`, prompt: QUICK_PROMPTS[1] },
+                  { label: gt`Run tests`, prompt: QUICK_PROMPTS[2] },
                 ]
               ).map(({ label, prompt }) => (
                 <TvButton

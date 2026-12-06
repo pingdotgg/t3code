@@ -61,10 +61,10 @@ function useCallerLabel(caller: ComputerUseCaller) {
   const gt = useGT();
   if (caller.kind === "native-codey") {
     return caller.threadId
-      ? gt("Native Y3 Codey · Thread {thread}", { thread: caller.threadId })
-      : gt("Native Y3 Codey · {caller}", { caller: caller.label });
+      ? gt`Native Y3 Codey · Thread ${{ thread: caller.threadId }}`
+      : gt`Native Y3 Codey · ${{ caller: caller.label }}`;
   }
-  return gt("External MCP client · {client}", { client: caller.clientName || caller.label });
+  return gt`External MCP client · ${{ client: caller.clientName || caller.label }}`;
 }
 
 function CallerLabel({ caller }: { caller: ComputerUseCaller }) {
@@ -74,14 +74,14 @@ function CallerLabel({ caller }: { caller: ComputerUseCaller }) {
 
 function useAccessLabels(): Record<ComputerUseAccessLevel, string> {
   const gt = useGT();
-  return { view: gt("View only"), control: gt("View and control") };
+  return { view: gt`View only`, control: gt`View and control` };
 }
 
 function useWindowLabel(target: ComputerUseWindowCandidate) {
   const gt = useGT();
   return target.title
-    ? gt("{app}: {window}", { app: target.appName, window: target.title })
-    : gt("{app}: Untitled window", { app: target.appName });
+    ? gt`${{ app: target.appName }}: ${{ window: target.title }}`
+    : gt`${{ app: target.appName }}: Untitled window`;
 }
 
 function WindowLabel({ target }: { target: ComputerUseWindowCandidate }) {
@@ -118,7 +118,7 @@ export function ComputerUseSessionSummary({
     <div
       className="flex min-w-0 flex-col gap-2"
       role="region"
-      aria-label={gt("Computer Use session")}
+      aria-label={gt`Computer Use session`}
     >
       <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
         <div className="min-w-0 flex-1 text-xs">
@@ -135,8 +135,8 @@ export function ComputerUseSessionSummary({
         {grant ? (
           <Badge variant="outline">
             {grant.accessLevel === "view"
-              ? gt("View only")
-              : gt("Control", { $context: "Computer Use access level" })}
+              ? gt`View only`
+              : gt({ context: "Computer Use access level" })`Control`}
           </Badge>
         ) : null}
         <Button size="sm" variant="destructive" disabled={sending} onClick={stop}>
@@ -241,9 +241,7 @@ function ComputerUseApproval({
                 {request.reason}
               </p>
               <p className="text-muted-foreground">
-                {gt("Requested access: {access}", {
-                  access: accessLabels[request.requestedAccessLevel],
-                })}
+                {gt`Requested access: ${{ access: accessLabels[request.requestedAccessLevel] }}`}
               </p>
             </div>
             <div className="flex flex-col gap-2">
@@ -288,8 +286,8 @@ function ComputerUseApproval({
                     setAcknowledged(false);
                   }}
                 >
-                  <SelectTrigger aria-label={gt("Target window")}>
-                    <SelectValue placeholder={gt("Select a window")}>
+                  <SelectTrigger aria-label={gt`Target window`}>
+                    <SelectValue placeholder={gt`Select a window`}>
                       {target ? <WindowLabel target={target} /> : undefined}
                     </SelectValue>
                   </SelectTrigger>
@@ -314,7 +312,7 @@ function ComputerUseApproval({
                   if (level) setAccessLevel(level);
                 }}
               >
-                <SelectTrigger aria-label={gt("Granted access")}>
+                <SelectTrigger aria-label={gt`Granted access`}>
                   <SelectValue>{accessLabels[grantedLevel]}</SelectValue>
                 </SelectTrigger>
                 <SelectPopup alignItemWithTrigger={false}>

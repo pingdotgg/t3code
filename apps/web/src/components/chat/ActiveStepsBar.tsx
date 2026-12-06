@@ -69,7 +69,7 @@ export function ActiveStepsBar({
                     : "bg-muted text-xs stock-dark:bg-(--silk-surface-well) stock-dark:text-(--silk-violet)",
                 )}
               >
-                {gt("Step {current}/{total}", { current: currentNumber, total })}
+                {gt`Step ${{ current: currentNumber }}/${{ total }}`}
               </span>
               <span
                 className={cn(
@@ -184,10 +184,10 @@ export function ActiveStepsBar({
                 <span className="min-w-0">
                   <span className="sr-only">
                     {step.status === "completed"
-                      ? gt("Completed", { $context: "checklist step status" })
+                      ? gt({ context: "checklist step status" })`Completed`
                       : step.status === "running"
-                        ? gt("Running", { $context: "checklist step status" })
-                        : gt("Pending", { $context: "checklist step status" })}
+                        ? gt({ context: "checklist step status" })`Running`
+                        : gt({ context: "checklist step status" })`Pending`}
                     {": "}
                   </span>
                   {step.text}

@@ -47,7 +47,7 @@ export function TvTimeline({
         const el = event.currentTarget;
         pinned.current = el.scrollHeight - el.scrollTop - el.clientHeight < 64;
       }}
-      aria-label={gt("Conversation")}
+      aria-label={gt`Conversation`}
       className={`${TV_GLASS} min-h-20 min-w-0 flex-1 overflow-auto overscroll-contain p-3`}
     >
       {visible.length === 0 ? (
@@ -197,8 +197,8 @@ function TvFileChange({
     return (
       <p className={`${TV_MUTED} pb-3`}>
         {query.isPending
-          ? gt("Loading changes…")
-          : (query.error ?? gt("No inline patch was reported."))}
+          ? gt`Loading changes…`
+          : (query.error ?? gt`No inline patch was reported.`)}
       </p>
     );
   }

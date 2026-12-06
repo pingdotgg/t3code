@@ -20,7 +20,7 @@ const makePiFamilyFields = (name: string, binary: string) => ({
       providerSettingsForm: { placeholder: binary, clearWhenEmpty: "omit" },
     }),
   ),
-  launchArgs: TrimmedString.pipe(
+  launchArgs: Schema.String.pipe(
     Schema.withDecodingDefault(Effect.succeed("")),
     Schema.annotateKey({
       title: "Launch arguments",

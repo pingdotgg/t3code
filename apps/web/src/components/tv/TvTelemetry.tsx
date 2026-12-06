@@ -51,7 +51,7 @@ export function TvTelemetry({
   return (
     <>
       {showContext ? (
-        <TvDetail title={gt("Context window")}>
+        <TvDetail title={gt`Context window`}>
           {context?.usedTokens != null ? (
             <>
               <p className="font-mono">
@@ -60,7 +60,7 @@ export function TvTelemetry({
               </p>
               {context.usedPercentage !== null ? (
                 <TvLedContextMeter
-                  ariaLabel={gt("Context window")}
+                  ariaLabel={gt`Context window`}
                   usedPercent={context.usedPercentage}
                 />
               ) : null}
@@ -73,7 +73,7 @@ export function TvTelemetry({
         </TvDetail>
       ) : null}
       {showUsage ? (
-        <TvDetail title={gt("Usage limits")}>
+        <TvDetail title={gt`Usage limits`}>
           {windows.length === 0 ? (
             <p className={TV_MUTED}>
               <T>No quota data reported</T>
@@ -95,9 +95,7 @@ function TvQuotaWindows({ windows }: { windows: readonly ServerProviderUsageWind
       <div key={window.id} className="space-y-1.5">
         <p className="flex flex-wrap justify-between gap-1 text-tv-small">
           <span>{window.label}</span>
-          <span className="text-(--silk-cyan)">
-            {gt("{percent}% remaining", { percent: remaining })}
-          </span>
+          <span className="text-(--silk-cyan)">{gt`${{ percent: remaining }}% remaining`}</span>
         </p>
         <TvQuotaMeter
           remaining={remaining}

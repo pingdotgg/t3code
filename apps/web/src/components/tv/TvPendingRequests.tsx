@@ -32,8 +32,8 @@ export function TvApprovalCard({
   const options = request.options?.length
     ? request.options
     : [
-        { decision: "accept" as const, label: gt("Allow execution") },
-        { decision: "decline" as const, label: gt("Deny", { $context: "approval decision" }) },
+        { decision: "accept" as const, label: gt`Allow execution` },
+        { decision: "decline" as const, label: gt({ context: "approval decision" })`Deny` },
       ];
   return (
     <section
@@ -57,8 +57,8 @@ export function TvApprovalCard({
       {request.supportsFeedback && canOperate && request.responseCapability === "live" ? (
         <input
           className={`${TV_FIELD} mt-2 w-full`}
-          aria-label={gt("Optional approval feedback")}
-          placeholder={gt("Optional approval feedback")}
+          aria-label={gt`Optional approval feedback`}
+          placeholder={gt`Optional approval feedback`}
           value={feedback}
           onChange={(event) => setFeedback(event.currentTarget.value)}
         />
@@ -165,8 +165,8 @@ export function TvQuestionCard({
             {question.allowCustomAnswer !== false ? (
               <input
                 className={`${TV_FIELD} w-full`}
-                aria-label={gt("Custom answer")}
-                placeholder={gt("Custom answer")}
+                aria-label={gt`Custom answer`}
+                placeholder={gt`Custom answer`}
                 disabled={!canAnswer}
                 value={draft?.customAnswer ?? ""}
                 onChange={(event) =>

@@ -35,7 +35,7 @@ function ScopedEntryView() {
     return (
       <StandalonePage variant="silk">
         <StandalonePageHeader
-          title={gt("Could not reach this environment. Try again.")}
+          title={gt`Could not reach this environment. Try again.`}
           description={entry.baseUrl}
         />
         <div className="mt-6 flex flex-wrap gap-2">

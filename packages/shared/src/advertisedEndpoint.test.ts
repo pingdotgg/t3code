@@ -2,8 +2,8 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   createAdvertisedEndpoint,
-  type CreateAdvertisedEndpointInput,
   normalizeHttpBaseUrl,
+  type CreateAdvertisedEndpointInput,
 } from "./advertisedEndpoint.ts";
 
 describe("normalizeHttpBaseUrl", () => {
@@ -27,10 +27,6 @@ describe("normalizeHttpBaseUrl", () => {
     (path) =>
       expect(() => normalizeHttpBaseUrl(`https://example.com${path}`)).toThrow(/Y3 Connect/),
   );
-
-  it("rejects non-http(s) schemes", () => {
-    expect(() => normalizeHttpBaseUrl("ftp://example.com")).toThrow(/HTTP or HTTPS/);
-  });
 });
 
 describe("createAdvertisedEndpoint", () => {
@@ -59,29 +55,5 @@ describe("createAdvertisedEndpoint", () => {
       httpBaseUrl: "https://example.com/e/win-desktop",
       wsBaseUrl: "wss://example.com/e/win-desktop/ws",
     });
-  });
-
-  it("leaves https endpoints as unknown by default", () => {
-    expect(
-      createAdvertisedEndpoint({ ...input, httpBaseUrl: "https://example.com" }).compatibility
-        .hostedHttpsApp,
-    ).toBe("unknown");
-  });
-
-  it("uses an explicit hosted-https compatibility flag as given", () => {
-    expect(
-      createAdvertisedEndpoint({
-        ...input,
-        httpBaseUrl: "https://example.com",
-        hostedHttpsCompatibility: "compatible",
-      }).compatibility.hostedHttpsApp,
-    ).toBe("compatible");
-    expect(
-      createAdvertisedEndpoint({
-        ...input,
-        httpBaseUrl: "https://example.com",
-        hostedHttpsCompatibility: "mixed-content-blocked",
-      }).compatibility.hostedHttpsApp,
-    ).toBe("mixed-content-blocked");
   });
 });

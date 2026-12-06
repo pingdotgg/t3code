@@ -74,7 +74,7 @@ export function ScopedPairingSurface({
           else
             setError(
               thrownErrorMessage(squashAtomCommandFailure(result), messages) ??
-                gt("Authentication failed."),
+                gt`Authentication failed.`,
             );
         }}
       >
@@ -88,7 +88,7 @@ export function ScopedPairingSurface({
             autoComplete="one-time-code"
             disabled={pending}
             onChange={(event) => setCredential(event.currentTarget.value)}
-            placeholder={gt("Paste a one-time token or pairing secret")}
+            placeholder={gt`Paste a one-time token or pairing secret`}
             spellCheck={false}
             value={credential}
           />
@@ -100,7 +100,7 @@ export function ScopedPairingSurface({
         )}
         <div className="flex flex-wrap gap-2">
           <Button size="sm" variant="silk" disabled={pending || !credential.trim()} type="submit">
-            {pending ? gt("Pairing...") : gt("Continue")}
+            {pending ? gt`Pairing...` : gt`Continue`}
           </Button>
           <Button size="sm" variant="outline" render={<Link to="/" replace />}>
             <T>Cancel</T>

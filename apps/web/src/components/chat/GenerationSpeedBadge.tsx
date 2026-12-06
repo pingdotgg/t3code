@@ -26,7 +26,7 @@ export function GenerationSpeedBadge({
     value === undefined ? null : JSON.stringify([thread.environmentId, thread.threadId, runId]);
   const liveRegion = useRef<HTMLSpanElement>(null);
   const readAnnouncement = useEffectEvent(() =>
-    value === undefined ? "" : `${gt("Estimated output tokens per second")}: ${value}`,
+    value === undefined ? "" : `${gt`Estimated output tokens per second`}: ${value}`,
   );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- writes sampled readings to the persistent live region without announcing each visual update
   useEffect(() => {

@@ -14,7 +14,7 @@ import { GitCommitHorizontalIcon, GitForkIcon } from "lucide-react";
 import { useState } from "react";
 import { cn, randomUUID } from "~/lib/utils";
 import { useEnvironmentQuery, type EnvironmentQueryView } from "~/state/query";
-import { revisionedQuery } from "~/state/revisionedQuery";
+import { revisionedQuery } from "@t3tools/client-runtime/state/revisionedQuery";
 import { useEnvironmentScope } from "~/state/session";
 import {
   useGitStackedAction,
@@ -108,7 +108,7 @@ export function TvWorkbenchGit({
     } else if (result._tag === "Failure") {
       setFeedback({
         text:
-          thrownErrorMessage(squashAtomCommandFailure(result)) ?? gt("Could not switch branches."),
+          thrownErrorMessage(squashAtomCommandFailure(result)) ?? gt`Could not switch branches.`,
         error: true,
       });
     }
@@ -138,10 +138,10 @@ export function TvWorkbenchGit({
       if (pulled._tag !== "Success" || action === "pull" || !data?.aheadCount) {
         if (pulled._tag === "Failure")
           setFeedback({
-            text: thrownErrorMessage(squashAtomCommandFailure(pulled)) ?? gt("Git action failed."),
+            text: thrownErrorMessage(squashAtomCommandFailure(pulled)) ?? gt`Git action failed.`,
             error: true,
           });
-        if (pulled._tag === "Success") setFeedback({ text: gt("Pull completed."), error: false });
+        if (pulled._tag === "Success") setFeedback({ text: gt`Pull completed.`, error: false });
         setBusy(false);
         onChanged();
         return;
@@ -159,10 +159,10 @@ export function TvWorkbenchGit({
       if (commit && result.value.commit.status === "created") setMessage("");
       const url = tvExternalUrl(result.value.pr.url);
       if (url) setCreatedPr({ branch: currentRef, url });
-      setFeedback({ text: gt("Git action completed."), error: false });
+      setFeedback({ text: gt`Git action completed.`, error: false });
     } else if (result._tag === "Failure") {
       setFeedback({
-        text: thrownErrorMessage(squashAtomCommandFailure(result)) ?? gt("Git action failed."),
+        text: thrownErrorMessage(squashAtomCommandFailure(result)) ?? gt`Git action failed.`,
         error: true,
       });
     }
@@ -178,13 +178,13 @@ export function TvWorkbenchGit({
         "flex min-h-0 min-w-0 flex-col gap-2 p-2",
         layout === "wide-split" && "col-span-2",
       )}
-      aria-label={gt("Git actions")}
+      aria-label={gt`Git actions`}
     >
       <h2 className="flex shrink-0 items-center gap-2 px-1 text-tv-small font-semibold text-(--silk-violet)">
         <GitForkIcon className="size-4" aria-hidden="true" /> <T>Git actions</T>
         {isRepo ? (
           <span
-            aria-label={gt("Commits ahead and behind upstream")}
+            aria-label={gt`Commits ahead and behind upstream`}
             className="font-mono text-tv-muted"
           >
             ↑{data.aheadCount} ↓{data.behindCount}
@@ -195,8 +195,8 @@ export function TvWorkbenchGit({
         <p className={`p-2 text-tv-small ${TV_MUTED}`} role={status.error ? "alert" : "status"}>
           {status.error ??
             (status.isPending
-              ? gt("Loading Git status…")
-              : gt("This checkout is not a Git repository."))}
+              ? gt`Loading Git status…`
+              : gt`This checkout is not a Git repository.`)}
         </p>
       ) : (
         <div
@@ -210,10 +210,10 @@ export function TvWorkbenchGit({
           <section className="grid min-w-0 content-start gap-1.5">
             <TvSelect
               className="min-h-9 w-full text-tv-small"
-              label={gt("Switch branch")}
+              label={gt`Switch branch`}
               value={currentRef}
               options={options}
-              placeholder={currentRef ?? gt("No branch")}
+              placeholder={currentRef ?? gt`No branch`}
               disabled={!canSwitch || disabled || options.length === 0}
               onValueChange={(branch) => void checkout(branch)}
             />
@@ -265,8 +265,8 @@ export function TvWorkbenchGit({
                 "min-h-10 w-full resize-none text-tv-small",
                 layout === "wide-split" && "h-10",
               )}
-              aria-label={gt("Commit message")}
-              placeholder={gt("Commit message")}
+              aria-label={gt`Commit message`}
+              placeholder={gt`Commit message`}
               maxLength={10_000}
               disabled={disabled || !git.isAllowed}
               value={message}
@@ -330,14 +330,14 @@ export function TvWorkbenchGit({
       )}
       {confirm !== null ? (
         <TvModal
-          title={gt("Push to the default branch?")}
+          title={gt`Push to the default branch?`}
           open
           onOpenChange={(open) => {
             if (!open) setConfirm(null);
           }}
         >
           <div className="grid gap-3 p-4">
-            <p>{gt("This will push directly to {branch}.", { branch: currentRef ?? "HEAD" })}</p>
+            <p>{gt`This will push directly to ${{ branch: currentRef ?? "HEAD" }}.`}</p>
             <div className="flex justify-end gap-2">
               <TvButton onClick={() => setConfirm(null)}>
                 <T>Cancel</T>
@@ -361,11 +361,9 @@ function TvWorkbenchGitChanges({
   onOpen: (path: string) => void;
 }) {
   const files = data.workingTree.files;
+  const gt = useGT();
   return (
-    <section
-      className="grid min-w-0 content-start gap-1"
-      aria-label={useGT()("Working tree changes")}
-    >
+    <section className="grid min-w-0 content-start gap-1" aria-label={gt`Working tree changes`}>
       <h3 className="text-tv-small font-semibold text-(--silk-violet)">
         <T>Working tree changes</T> <span className="font-mono">{files.length}</span>
       </h3>

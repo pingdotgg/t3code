@@ -17,7 +17,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { AsyncResult } from "effect/reactivity";
 import * as Cause from "effect/Cause";
 import { pairingHostDescriptor } from "../../connection/onboarding";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Linking, Pressable, StyleSheet, View } from "react-native";
 import Svg, { Defs, RadialGradient, Rect, Stop } from "react-native-svg";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -112,7 +112,7 @@ function PairingForm({
     try {
       return { ...parsePairingUrl(input), error: null };
     } catch {
-      return { host: input, code: "", error: gt("Invalid pairing link.") };
+      return { host: input, code: "", error: gt`Invalid pairing link.` };
     }
   });
   const [hostInput, setHostInput] = useState(linked?.host ?? initialPairing.host);
@@ -126,7 +126,7 @@ function PairingForm({
   const confirmedHost = AsyncResult.isSuccess(descriptorResult) ? descriptorResult.value : null;
   const descriptorError = AsyncResult.isFailure(descriptorResult)
     ? (errorDisplayMessage(Cause.squash(descriptorResult.cause), m) ??
-      gt("Failed to pair with the environment."))
+      gt`Failed to pair with the environment.`)
     : null;
   // The user's own edit or submit dismisses the dev auto-connect report.
   const [ownAttempt, setOwnAttempt] = useState(false);
@@ -139,6 +139,14 @@ function PairingForm({
   const pairingConnectionError = submitError ?? autoConnect.error ?? descriptorError;
   const [cameraPermission, requestCameraPermission] = useCameraPermissions();
   const screenFocused = useIsFocused();
+  const mountedRef = useRef(true);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- records unmount so a pairing that settles after this form is gone does not update or navigate
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
   const [scannerLocked, setScannerLocked] = useState(false);
   // A good scan parks the camera so it can't re-read the code over later edits.
   const [scanComplete, setScanComplete] = useState(false);
@@ -171,7 +179,7 @@ function PairingForm({
         return;
       }
     } catch {
-      setSubmitError(gt("Invalid pairing link."));
+      setSubmitError(gt`Invalid pairing link.`);
     }
     setHostInput(value);
     if (reviewHost !== null) setCodeInput("");
@@ -192,11 +200,11 @@ function PairingForm({
     }
     if (permission.canAskAgain) return;
     Dialog.alert(
-      gt("Camera access needed"),
-      gt("Camera access was denied for this app. Open Settings to enable it."),
+      gt`Camera access needed`,
+      gt`Camera access was denied for this app. Open Settings to enable it.`,
       [
-        { text: gt("Cancel"), style: "cancel" },
-        { text: gt("Open Settings"), onPress: () => void Linking.openSettings() },
+        { text: gt`Cancel`, style: "cancel" },
+        { text: gt`Open Settings`, onPress: () => void Linking.openSettings() },
       ],
     );
   };
@@ -220,10 +228,10 @@ function PairingForm({
     } catch (error) {
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
       Dialog.alert(
-        gt("Invalid QR code"),
+        gt`Invalid QR code`,
         error instanceof Error
           ? (errorDisplayMessage(error, m) ?? error.message)
-          : gt("Scanned QR code was not recognized."),
+          : gt`Scanned QR code was not recognized.`,
       );
       setTimeout(() => {
         setScannerLocked(false);
@@ -246,7 +254,7 @@ function PairingForm({
         parsePairingUrl(hostInput);
         pairingUrl = buildPairingUrl(hostInput, codeInput);
       } catch {
-        setSubmitError(gt("Invalid pairing link."));
+        setSubmitError(gt`Invalid pairing link.`);
         return;
       }
     }
@@ -256,9 +264,10 @@ function PairingForm({
     const outcome = confirmedHost
       ? await onConnectPress(pairingUrl, routeFor, confirmedHost.environmentId)
       : await onConnectPress(pairingUrl, routeFor);
-    if (!isCurrentConfirmation()) return;
+    if (!mountedRef.current || !isCurrentConfirmation()) return;
     setIsSubmitting(false);
     setSubmitError(outcome.error);
+    if (!navigation.isFocused()) return;
     void Haptics.notificationAsync(
       outcome.ok
         ? Haptics.NotificationFeedbackType.Success
@@ -277,16 +286,12 @@ function PairingForm({
 
   return (
     <SettingsScreen
-      title={
-        linked
-          ? gt("Connect to {environment}", { environment: linked.label })
-          : gt("Add environment")
-      }
+      title={linked ? gt`Connect to ${{ environment: linked.label }}` : gt`Add environment`}
       actions={[
         {
           accessibilityLabel: connecting
-            ? gt("Connecting", { $context: "connection status" })
-            : gt("Add environment"),
+            ? gt({ context: "connection status" })`Connecting`
+            : gt`Add environment`,
           loading: connecting,
           icon: "checkmark",
           tintColor: headerIconColor,
@@ -300,6 +305,7 @@ function PairingForm({
       <ScrollView
         nestedScrollEnabled
         contentInsetAdjustmentBehavior="automatic"
+        automaticallyAdjustKeyboardInsets
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
         className="flex-1"
@@ -318,22 +324,20 @@ function PairingForm({
                     {confirmedHost.label}
                   </Text>
                 )}
-                <Text className="text-sm font-t3-medium text-foreground-muted">
-                  {gt("Address")}
-                </Text>
+                <Text className="text-sm font-t3-medium text-foreground-muted">{gt`Address`}</Text>
                 <Text selectable className="text-base text-foreground">
                   {confirmation.host}
                 </Text>
                 {!confirmedHost && !descriptorError && (
                   <Text accessibilityLiveRegion="polite" className="text-sm text-foreground-muted">
-                    {gt("Checking…")}
+                    {gt`Checking…`}
                   </Text>
                 )}
               </>
             )}
             {(!confirmation || pairingConnectionError) && (
               <Text accessibilityLiveRegion="polite" className="text-sm text-danger-foreground">
-                {pairingConnectionError ?? gt("Invalid pairing link.")}
+                {pairingConnectionError ?? gt`Invalid pairing link.`}
               </Text>
             )}
           </View>
@@ -359,7 +363,7 @@ function PairingForm({
                 )}
               >
                 <PairingInputRow
-                  label={gt("Address")}
+                  label={gt`Address`}
                   keyboardType="url"
                   placeholder="192.168.1.100:3773"
                   value={hostInput}
@@ -367,8 +371,8 @@ function PairingForm({
                 />
                 <View className="ml-4 border-t border-border-subtle" />
                 <PairingInputRow
-                  label={gt("Code", { $context: "pairing code field" })}
-                  placeholder={gt("Pairing code")}
+                  label={gt({ context: "pairing code field" })`Code`}
+                  placeholder={gt`Pairing code`}
                   returnKeyType="go"
                   value={codeInput}
                   onChangeText={handleCodeChange}
@@ -386,15 +390,10 @@ function PairingForm({
               >
                 {pairingConnectionError ??
                   (reviewHost !== null
-                    ? (confirmedHost?.label ?? gt("Checking…"))
+                    ? (confirmedHost?.label ?? gt`Checking…`)
                     : linked
-                      ? gt(
-                          "Create a pairing code on {environment}, in its Settings → Sharing & access or with `t3 auth pairing create`, and enter it here.",
-                          { environment: linked.label },
-                        )
-                      : gt(
-                          "Connect over your local network, tailnet, or a Y3 Connect gateway. The machine keeps its own provider credentials.",
-                        ))}
+                      ? gt`Create a pairing code on ${{ environment: linked.label }}, in its Settings → Sharing & access or with \`t3 auth pairing create\`, and enter it here.`
+                      : gt`Connect over your local network, tailnet, or a Y3 Connect gateway. The machine keeps its own provider credentials.`)}
               </Text>
             </View>
 
@@ -421,7 +420,7 @@ function PairingScanCard(props: {
   return (
     <Pressable
       accessibilityRole={props.cameraActive ? undefined : "button"}
-      accessibilityLabel={props.cameraActive ? undefined : gt("Scan QR code")}
+      accessibilityLabel={props.cameraActive ? undefined : gt`Scan QR code`}
       disabled={props.cameraActive}
       onPress={props.onScanPress}
       className={cn(
@@ -492,9 +491,7 @@ function PairingScanCard(props: {
           )}
         </View>
         <Text className={cn("text-center text-sm", light ? "text-black/70" : "text-white/80")}>
-          {gt("Scan the code from {command} or desktop Connections settings", {
-            command: "t3 pair",
-          })}
+          {gt`Scan the code from ${{ command: "t3 pair" }} or desktop Connections settings`}
         </Text>
       </View>
     </Pressable>
@@ -526,8 +523,8 @@ function T3ConnectSection() {
         />
       ) : (
         <ListRow
-          label={gt("Sign in to {product}", { product: "T3 Connect" })}
-          description={gt("Reach your machines from anywhere, no network setup.")}
+          label={gt`Sign in to ${{ product: "T3 Connect" }}`}
+          description={gt`Reach your machines from anywhere, no network setup.`}
           disabled={!isLoaded}
           onPress={() => navigation.navigate("SettingsAuth")}
         />
@@ -556,6 +553,7 @@ function PairingInputRow({
         accessibilityLabel={label}
         autoCapitalize="none"
         autoCorrect={false}
+        lineBreakModeIOS="middle"
         textAlignVertical="center"
         className="min-h-[48px] flex-1 self-stretch rounded-none border-0 bg-transparent p-0 text-base leading-[23px]"
       />

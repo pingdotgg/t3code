@@ -15,7 +15,7 @@ import {
   paceRemainingPercent,
 } from "@t3tools/shared/usageLimits";
 import { formatDuration } from "@t3tools/shared/usageLimitsCopy";
-import { msg, T, useGT, useLocale, useMessages } from "gt-react";
+import { msg, T, useGT, useLocale, useMessages, plural, part } from "gt-react";
 import { ActivityIcon, LayersIcon, MessageSquareIcon, RefreshCwIcon, BotIcon } from "lucide-react";
 import { useId, useState } from "react";
 import { providerClients } from "~/components/settings/providerDriverMeta";
@@ -31,7 +31,7 @@ import { TvCard, TvEmpty, TvNoHost, TvPage } from "./TvPage";
 import { useConnectedTvProviderPresentations } from "./tvUsageData";
 
 const RANGES = [
-  { days: 1, label: msg("Today", { $context: "usage date range" }) },
+  { days: 1, label: msg({ context: "usage date range" })`Today` },
   { days: 7, label: msg("Last 7 days") },
   { days: 30, label: msg("Last 30 days") },
 ] as const;
@@ -122,11 +122,11 @@ export function TvUsagePage() {
   return (
     <TvPage
       path="/tv/usage"
-      title={gt("Model usage and live quotas")}
-      description={gt("Usage history and quota windows reported by your hosts.")}
+      title={gt`Model usage and live quotas`}
+      description={gt`Usage history and quota windows reported by your hosts.`}
       actions={
         <div className="flex flex-wrap gap-2">
-          <div role="group" aria-label={gt("Usage date range")} className="flex flex-wrap gap-2">
+          <div role="group" aria-label={gt`Usage date range`} className="flex flex-wrap gap-2">
             {RANGES.map((range) => (
               <TvButton
                 key={range.days}
@@ -169,48 +169,42 @@ export function TvUsagePage() {
           ) : null}
           <div className="grid shrink-0 grid-cols-2 gap-3 xl:grid-cols-4">
             <TvUsageKpi
-              label={gt("Total tokens")}
+              label={gt`Total tokens`}
               value={answered ? formatTokens(answered.totalTokens) : "–"}
               icon={LayersIcon}
               note={
                 answered
-                  ? gt("{input} input · {output} output", {
-                      input: formatTokens(
-                        answered.uncachedInputTokens +
-                          answered.cachedInputTokens +
-                          answered.cacheCreationTokens,
-                      ),
-                      output: formatTokens(answered.outputTokens),
-                    })
+                  ? gt`${{ input: formatTokens(answered.uncachedInputTokens + answered.cachedInputTokens + answered.cacheCreationTokens) }} input · ${{ output: formatTokens(answered.outputTokens) }} output`
                   : undefined
               }
             />
             <TvUsageKpi
-              label={gt("Recorded sessions")}
+              label={gt`Recorded sessions`}
               value={answered ? answered.sessions.toLocaleString(locale) : "–"}
               icon={MessageSquareIcon}
             />
             <TvUsageKpi
-              label={gt("Top model by tokens")}
+              label={gt`Top model by tokens`}
               value={top?.model ?? "–"}
               icon={BotIcon}
               compactValue
               note={
-                top
-                  ? gt("{percent}% of tokens", { percent: Math.round(top.tokenShare * 100) })
-                  : undefined
+                top ? gt`${{ percent: Math.round(top.tokenShare * 100) }}% of tokens` : undefined
               }
             />
             <TvUsageKpi
-              label={gt("Lowest remaining quota")}
+              label={gt`Lowest remaining quota`}
               value={quotaMinimum === null ? "–" : `${quotaMinimum}%`}
               icon={ActivityIcon}
               note={
                 pools.length
-                  ? gt(
-                      "{count, plural, one {{count} provider reporting} other {{count} providers reporting}}",
+                  ? gt`${plural(
                       { count: pools.length },
-                    )
+                      {
+                        one: part`${{ count: pools.length }} provider reporting`,
+                        other: part`${{ count: pools.length }} providers reporting`,
+                      },
+                    )}`
                   : undefined
               }
             />
@@ -265,9 +259,7 @@ export function TvUsagePage() {
                         <div className="space-y-1.5" key={entry.id}>
                           <div className="flex flex-wrap items-center justify-between gap-x-2 text-tv-small">
                             <span>{entry.label}</span>
-                            <strong>
-                              {gt("{remaining}% left", { remaining: entry.remainingPercent })}
-                            </strong>
+                            <strong>{gt`${{ remaining: entry.remainingPercent }}% left`}</strong>
                           </div>
                           <TvQuotaMeter
                             remaining={entry.remainingPercent}
@@ -276,9 +268,7 @@ export function TvUsagePage() {
                           />
                           {reset ? (
                             <p className="text-tv-small text-tv-muted">
-                              {gt("Next reset in {duration}", {
-                                duration: formatDuration(reset.at - now, m),
-                              })}
+                              {gt`Next reset in ${{ duration: formatDuration(reset.at - now, m) }}`}
                             </p>
                           ) : null}
                         </div>
@@ -349,10 +339,7 @@ function TvUsageTrend({ points }: { points: readonly { name: string; value: numb
   );
   const line = coordinates.map(([x, y]) => `${x},${y}`).join(" ");
   const last = coordinates.at(-1);
-  const summary = gt("Peak: {tokens} tokens · {period}", {
-    tokens: formatTokens(peak === 1 && !points.some((point) => point.value) ? 0 : peak),
-    period: points.find((point) => point.value === peak)?.name ?? points[0]?.name ?? "",
-  });
+  const summary = gt`Peak: ${{ tokens: formatTokens(peak === 1 && !points.some((point) => point.value) ? 0 : peak) }} tokens · ${{ period: points.find((point) => point.value === peak)?.name ?? points[0]?.name ?? "" }}`;
   return (
     <figure className="space-y-1">
       <svg
@@ -455,7 +442,13 @@ function TvProjectActivity({
                 />
               </div>
               <span className="text-tv-small tabular-nums">
-                {gt("{count, plural, one {{count} thread} other {{count} threads}}", { count })}
+                {gt`${plural(
+                  { count: count },
+                  {
+                    one: part`${{ count: count }} thread`,
+                    other: part`${{ count: count }} threads`,
+                  },
+                )}`}
               </span>
             </div>
           ))}

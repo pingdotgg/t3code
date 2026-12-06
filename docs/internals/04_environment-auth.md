@@ -27,10 +27,11 @@ model.
   them off. On a scoped Y3 Connect route, DPoP proofs and MCP OAuth URLs include the public
   route path. The server reconstructs it only from a signed claim from its connector, not a
   client-supplied forwarding header. Browser cookie auth is reserved for the legacy root.
-- **WebSocket tickets and per-RPC authorization.** Bearer and DPoP clients mint short-lived tickets
-  over authenticated HTTP so long-lived tokens never appear in socket URLs. DPoP RPC tickets stay
-  proof-key bound at upgrade. A successful handshake grants no extra authority: every RPC declares
-  and checks its required scope in [`RpcAuthorization.ts`](../../apps/server/src/auth/RpcAuthorization.ts).
+- **WebSocket tickets and per-RPC authorization.** Browser bearer clients and DPoP clients mint
+  short-lived tickets over authenticated HTTP so long-lived tokens never appear in socket URLs.
+  Native clients can send bearer credentials in the upgrade header. DPoP RPC tickets stay proof-key
+  bound at upgrade. A successful handshake grants no extra authority: every RPC declares and checks
+  its required scope in [`RpcAuthorization.ts`](../../apps/server/src/auth/RpcAuthorization.ts).
 - **Secret references need `providers:manage`.** A request that names a secret for the server to
   read needs `providers:manage` on top of its method's scope, whether the reference is saved in
   settings or used once, as in a secret request answered with a reference. Typed values need only
@@ -147,9 +148,9 @@ credential never falls back to the reusable dev credential.
 ## The environment is the filesystem boundary
 
 Projects are organizational boundaries, not filesystem sandboxes. `filesystem:read` permits reading
-any file the server's OS user can read (for example, artifacts an agent writes in a temp directory);
-relative paths and writes remain constrained by
-[`WorkspaceFileSystem.ts`](../../apps/server/src/workspace/WorkspaceFileSystem.ts).
+any file the server's OS user can read (for example, artifacts an agent writes in a temp directory,
+or a folder a worktree links in from outside it). Writes stay inside the workspace root, symlinks
+included; see [`WorkspaceFileSystem.ts`](../../apps/server/src/workspace/WorkspaceFileSystem.ts).
 
 Signed asset URLs are bearer credentials for a single canonical file, rechecked by device/inode
 identity on serve ([`AssetAccess.ts`](../../apps/server/src/assets/AssetAccess.ts)). They never

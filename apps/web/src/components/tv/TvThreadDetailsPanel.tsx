@@ -95,7 +95,7 @@ export function TvThreadDetailsPanel({
 
   return (
     <aside
-      aria-label={gt("Thread details")}
+      aria-label={gt`Thread details`}
       className={`${TV_GLASS} silk-hairline-top flex w-[clamp(14rem,22vw,36rem)] shrink-0 flex-col overflow-hidden`}
     >
       <header className="flex shrink-0 items-center justify-between gap-2 border-b border-(--silk-soft-edge) p-3">
@@ -122,7 +122,7 @@ export function TvThreadDetailsPanel({
               />
               <Popover.Positioner align="end" sideOffset={8} className="z-50">
                 <Popover.Popup
-                  aria-label={gt("Display items")}
+                  aria-label={gt`Display items`}
                   data-slot="popover-popup"
                   className="max-h-[min(75dvh,var(--available-height))] min-w-60 overflow-auto rounded-2xl p-2 text-lg"
                 >
@@ -151,7 +151,7 @@ export function TvThreadDetailsPanel({
       </header>
       <Tabs.Root value={tab} onValueChange={setTab} className="flex min-h-0 flex-1 flex-col">
         <Tabs.List
-          aria-label={gt("Thread details")}
+          aria-label={gt`Thread details`}
           className="grid shrink-0 grid-cols-2 gap-1 border-b border-(--silk-soft-edge) p-2"
         >
           <Tabs.Tab value="details" render={<TvButton compact aria-pressed={tab === "details"} />}>
@@ -172,7 +172,7 @@ export function TvThreadDetailsPanel({
         <Tabs.Panel value="details" className="flex min-h-0 flex-1 flex-col">
           <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-3">
             {visible.environment ? (
-              <TvDetail title={gt("Environment and worktree")}>
+              <TvDetail title={gt`Environment and worktree`}>
                 <p className="font-semibold">{environment?.label ?? thread.environmentId}</p>
                 <p className={`${TV_MUTED} font-mono text-tv-small break-all`}>{path}</p>
               </TvDetail>
@@ -181,7 +181,7 @@ export function TvThreadDetailsPanel({
               <TvScripts thread={thread} scripts={project.scripts} path={path} />
             ) : null}
             {visible.branch ? (
-              <TvDetail title={gt("Branch and pull request")}>
+              <TvDetail title={gt`Branch and pull request`}>
                 <p className="flex items-center gap-2 font-mono text-tv-small break-all">
                   <GitBranchIcon className="size-4 shrink-0 text-(--silk-violet)" />
                   {shell.branch ?? <T>No branch</T>}
@@ -197,7 +197,7 @@ export function TvThreadDetailsPanel({
                     className={TV_ACTION}
                   >
                     <PullRequestGlyph.pullRequest className="size-4" />
-                    {gt("PR #{number}", { number: linkedPr.number })}
+                    {gt`PR #${{ number: linkedPr.number }}`}
                   </Link>
                 ) : null}
               </TvDetail>
@@ -213,7 +213,7 @@ export function TvThreadDetailsPanel({
             ) : null}
             {visible.servers ? <TvRunningServers thread={thread} /> : null}
             {visible.automations ? (
-              <TvDetail title={gt("Automations")}>
+              <TvDetail title={gt`Automations`}>
                 <ThreadAutomationsPanel
                   environmentId={thread.environmentId}
                   threadId={thread.threadId}
@@ -221,7 +221,7 @@ export function TvThreadDetailsPanel({
               </TvDetail>
             ) : null}
             {visible.lineage ? (
-              <TvDetail title={gt("Thread lineage")}>
+              <TvDetail title={gt`Thread lineage`}>
                 <TvSubagents thread={thread} shells={subagents} tasks={subagentTasks} />
                 {shell.lineage.parentThreadId ? (
                   <Link
@@ -313,7 +313,7 @@ function TvScripts({
     setRunning(null);
   }
   return (
-    <TvDetail title={gt("Project scripts")}>
+    <TvDetail title={gt`Project scripts`}>
       {scriptsToShow.length ? (
         <div className="flex flex-wrap gap-2">
           {scriptsToShow.map((script) => (
@@ -333,7 +333,7 @@ function TvScripts({
       )}
       {started ? (
         <p className={TV_MUTED} role="status">
-          {gt("Started {script}", { script: started })}
+          {gt`Started ${{ script: started }}`}
         </p>
       ) : null}
     </TvDetail>
@@ -359,7 +359,7 @@ function TvGit({
     vcsEnvironment.status({ environmentId: thread.environmentId, input: { cwd: path } }),
   );
   return (
-    <TvDetail title={gt("Git actions")}>
+    <TvDetail title={gt`Git actions`}>
       <Link
         to="/tv/files"
         search={{
@@ -385,7 +385,7 @@ function TvGit({
         </div>
       ) : null}
       {changes && status?.isRepo ? (
-        <TvModal title={gt("Workspace changes")} open onOpenChange={setChanges}>
+        <TvModal title={gt`Workspace changes`} open onOpenChange={setChanges}>
           <ul className="min-h-0 space-y-1 overflow-auto p-4 font-mono">
             {status.workingTree.files.map((file) => (
               <li key={file.path} className="flex justify-between gap-3 break-all">
@@ -406,7 +406,7 @@ function TvRunningServers({ thread }: { thread: ScopedThreadRef }) {
   const gt = useGT();
   const [open, setOpen] = useState(false);
   return (
-    <TvDetail title={gt("Running servers and previews")}>
+    <TvDetail title={gt`Running servers and previews`}>
       <TvButton aria-expanded={open} onClick={() => setOpen(!open)}>
         {open ? <T>Hide servers</T> : <T>Show servers</T>}
       </TvButton>
@@ -475,7 +475,7 @@ function TvSideChats({
   const [creating, setCreating] = useState(false);
   return (
     <TvModal
-      title={gt("Side chats")}
+      title={gt`Side chats`}
       open
       onOpenChange={(open) => {
         if (!open) onClose();
@@ -503,7 +503,7 @@ function TvSideChats({
               input: {
                 sourceThreadId: thread.threadId,
                 targetThreadId: newThreadId(),
-                title: gt("Side chat"),
+                title: gt`Side chat`,
               },
             });
             setCreating(false);

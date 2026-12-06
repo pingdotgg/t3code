@@ -19,7 +19,7 @@ import type {
 import { formatTokens } from "@t3tools/shared/usageFormat";
 import { paceRemainingPercent, remainingPercent } from "@t3tools/shared/usageLimits";
 import * as DateTime from "effect/DateTime";
-import { T, useGT } from "gt-react";
+import { T, useGT, plural, part } from "gt-react";
 import {
   ActivityIcon,
   CheckIcon,
@@ -169,7 +169,7 @@ export function AmbientSession({
     return (
       <section
         data-tv-ambient-view="session"
-        aria-label={gt("Live session stream")}
+        aria-label={gt`Live session stream`}
         data-tv-ambient-motion="enter"
         className="grid min-h-0 min-w-0 grid-cols-[minmax(0,1.65fr)_minmax(0,1fr)] gap-3 2xl:gap-5"
       >
@@ -238,7 +238,7 @@ export function AmbientSession({
                 <p className="truncate font-mono text-xs 2xl:text-sm">{contextTokens}</p>
                 {context?.usedPercentage != null ? (
                   <TvLedContextMeter
-                    ariaLabel={gt("Context window")}
+                    ariaLabel={gt`Context window`}
                     usedPercent={context.usedPercentage}
                   />
                 ) : null}
@@ -254,7 +254,7 @@ export function AmbientSession({
   return (
     <section
       data-tv-ambient-view="overview"
-      aria-label={gt("Active mission overview")}
+      aria-label={gt`Active mission overview`}
       data-tv-ambient-motion="enter"
       className="grid min-h-0 min-w-0 grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)] gap-3 2xl:gap-5"
     >
@@ -440,13 +440,13 @@ function AmbientSubagents({
   if (!childrenThreads.length) return null;
   return (
     <section
-      aria-label={gt("Running subagents")}
+      aria-label={gt`Running subagents`}
       className="grid min-w-0 gap-1.5 rounded-xl border border-(--silk-soft-edge) bg-(--silk-surface-deep) px-2.5 py-2"
     >
       <h3 className="flex min-w-0 items-center justify-between gap-2 text-xs font-medium text-(--silk-violet) 2xl:text-sm">
         <T>Running subagents</T>
         {childrenThreads.length > limit
-          ? gt("+{count} more", { count: childrenThreads.length - limit })
+          ? gt`+${{ count: childrenThreads.length - limit }} more`
           : null}
       </h3>
       <ul className="grid min-w-0 gap-1">
@@ -495,7 +495,7 @@ function AmbientSubagentProgress({ mission }: { mission: AmbientMission }) {
   const finished = rows
     .filter((row) => !isLiveSubagent(row))
     .sort((a, b) => subagentFinishedAt(b).localeCompare(subagentFinishedAt(a)));
-  const title = gt("Subagent progress");
+  const title = gt`Subagent progress`;
   return (
     <section
       aria-label={title}
@@ -541,8 +541,7 @@ function AmbientSubagentProgressCard({
     row.task?.progress ||
     row.shell?.runtime?.lastError ||
     row.task?.result;
-  const stepLabel =
-    steps && gt("Step {current}/{total}", { current: steps.currentNumber, total: steps.total });
+  const stepLabel = steps && gt`Step ${{ current: steps.currentNumber }}/${{ total: steps.total }}`;
   const segments = steps ? Math.min(steps.total, 12) : 0;
   return (
     <li
@@ -640,9 +639,13 @@ function MissionStatus({
       <AmbientStatusDot className={delegatedCount > 0 ? "text-(--silk-violet)" : undefined} />
       <span className="truncate">
         {delegatedCount > 0 ? (
-          gt("Delegating · {count, plural, one {{count} subagent} other {{count} subagents}}", {
-            count: delegatedCount,
-          })
+          gt`Delegating · ${plural(
+            { count: delegatedCount },
+            {
+              one: part`${{ count: delegatedCount }} subagent`,
+              other: part`${{ count: delegatedCount }} subagents`,
+            },
+          )}`
         ) : pending ? (
           <T>Awaiting input</T>
         ) : (
@@ -718,8 +721,8 @@ function AmbientDial({ steps }: { steps: Steps }) {
       <div className="z-10 grid justify-items-center gap-1 text-center">
         <p className={`${AMBIENT_MUTED} text-xs font-semibold 2xl:text-base`}>
           {steps
-            ? gt("Step {current}/{total}", { current: steps.currentNumber, total: steps.total })
-            : gt("Live progress")}
+            ? gt`Step ${{ current: steps.currentNumber }}/${{ total: steps.total }}`
+            : gt`Live progress`}
         </p>
         <p className="text-5xl 2xl:text-7xl leading-none font-light tracking-tighter tabular-nums">
           {steps ? `${percent}%` : "–"}

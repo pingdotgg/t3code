@@ -105,26 +105,21 @@ export function ActiveTaskSteps({ progress }: { readonly progress: ActiveTaskPro
     ? "rgba(148, 138, 188, 0.16)"
     : themeColorWithAlpha(colors["--color-foreground-muted"], 0.21);
   const statusLabels = {
-    completed: gt("Completed"),
-    running: gt("Running"),
-    pending: gt("Pending"),
-    failed: gt("Failed", { $context: "checklist step status" }),
-    skipped: gt("Skipped", { $context: "checklist step status" }),
+    completed: gt`Completed`,
+    running: gt`Running`,
+    pending: gt`Pending`,
+    failed: gt({ context: "checklist step status" })`Failed`,
+    skipped: gt({ context: "checklist step status" })`Skipped`,
   };
   const position = failed
-    ? gt("Failed {current}/{total}", { current, total })
+    ? gt`Failed ${{ current }}/${{ total }}`
     : complete
-      ? gt("Completed {current}/{total}", { current, total })
-      : gt("Step {current}/{total}", { current, total });
+      ? gt`Completed ${{ current }}/${{ total }}`
+      : gt`Step ${{ current }}/${{ total }}`;
   const accessibilityLabel =
     failed || complete
-      ? gt("Step {current} of {total}: {step} ({status})", {
-          current,
-          total,
-          step: title,
-          status: statusLabels[failed ? "failed" : "completed"],
-        })
-      : gt("Step {current} of {total}: {step}", { current, total, step: title });
+      ? gt`Step ${{ current }} of ${{ total }}: ${{ step: title }} (${{ status: statusLabels[failed ? "failed" : "completed"] }})`
+      : gt`Step ${{ current }} of ${{ total }}: ${{ step: title }}`;
 
   return (
     <View
@@ -270,10 +265,7 @@ export function ActiveTaskSteps({ progress }: { readonly progress: ActiveTaskPro
                   )}
                 </View>
                 <Text
-                  accessibilityLabel={gt("{step} ({status})", {
-                    step: text,
-                    status: statusLabels[status],
-                  })}
+                  accessibilityLabel={gt`${{ step: text }} (${{ status: statusLabels[status] }})`}
                   className={
                     status === "running"
                       ? "min-w-0 flex-1 text-sm font-semibold"

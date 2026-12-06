@@ -310,7 +310,7 @@ export const make = Effect.gen(function* () {
             ? Effect.succeed(existing)
             : readSource(id as UsageLimitSourceId, config);
         },
-        { concurrency: 4 },
+        { concurrency: "unbounded" },
       );
       yield* publish(keepLastGoodReadings(previous, snapshots));
     },

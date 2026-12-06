@@ -49,15 +49,15 @@ declare global {
 }
 
 const NAVIGATION = [
-  { to: "/tv", label: msg("Threads", { $context: "tv navigation" }), icon: MessageSquareTextIcon },
+  { to: "/tv", label: msg({ context: "tv navigation" })`Threads`, icon: MessageSquareTextIcon },
   {
     to: "/tv/pull-requests",
-    label: msg("PRs", { $context: "tv navigation" }),
+    label: msg({ context: "tv navigation" })`PRs`,
     icon: PullRequestGlyph.pullRequest,
   },
-  { to: "/tv/issues", label: msg("Issues", { $context: "tv navigation" }), icon: CircleAlertIcon },
-  { to: "/tv/usage", label: msg("Usage", { $context: "tv navigation" }), icon: ActivityIcon },
-  { to: "/tv/settings", label: msg("Settings", { $context: "tv navigation" }), icon: SettingsIcon },
+  { to: "/tv/issues", label: msg({ context: "tv navigation" })`Issues`, icon: CircleAlertIcon },
+  { to: "/tv/usage", label: msg({ context: "tv navigation" })`Usage`, icon: ActivityIcon },
+  { to: "/tv/settings", label: msg({ context: "tv navigation" })`Settings`, icon: SettingsIcon },
 ] as const;
 
 export function TvShell({ children, paired = true }: { children: ReactNode; paired?: boolean }) {
@@ -294,7 +294,7 @@ function TvNavigation({ onStandby }: { onStandby: () => void }) {
         /tv
       </span>
       <nav
-        aria-label={gt("TV navigation")}
+        aria-label={gt`TV navigation`}
         className="flex w-full flex-1 flex-col items-center gap-2 overflow-y-auto scrollbar-gutter-both px-0.5 py-1"
       >
         {NAVIGATION.map(({ to, label, icon: Icon }) => {
@@ -378,11 +378,11 @@ function TvConnection({
       </span>
       {connected && environmentId !== null ? (
         <span
-          aria-label={gt("Last host round-trip time")}
+          aria-label={gt`Last host round-trip time`}
           className="font-mono"
           ref={tickTextContent(() => {
             const latency = lastServerRoundTripMs(environmentId);
-            return latency === null ? "" : gt("{ms} ms", { ms: Math.round(latency) });
+            return latency === null ? "" : gt`${{ ms: Math.round(latency) }} ms`;
           }, true)}
         />
       ) : null}

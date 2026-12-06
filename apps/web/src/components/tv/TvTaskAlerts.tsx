@@ -173,7 +173,7 @@ function TvTaskAlertBanner({
       <TvButton
         compact
         className="shrink-0"
-        aria-label={gt("Dismiss notification")}
+        aria-label={gt`Dismiss notification`}
         onClick={() => dismiss(alert)}
       >
         <XIcon className="size-4" aria-hidden="true" />

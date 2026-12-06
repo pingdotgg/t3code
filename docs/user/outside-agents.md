@@ -8,7 +8,7 @@ On the Y3 Code desktop host, enable [Y3 Connect](../../infra/y3-connect/README.m
 
 - Cloud assistants (like ChatGPT or Claude) need a public HTTPS address. The wizard uses the verified Y3 Connect address.
 - To also reach other machines through the same connection, enable **Settings → Labs → Linked environments** and [link them](./remote-access.md#link-another-environment).
-- Copy the raw MCP endpoint (`https://<environment-address>/mcp`) from the wizard. If setting up a client manually, OAuth requires `https://` or `localhost` (plain `http://` LAN/Tailscale addresses cannot complete OAuth).
+- Copy the raw MCP endpoint (`https://<environment-address>/mcp`) from the wizard. For a saved remote environment, use **Settings → Environments → Copy MCP URL**. If setting up a client manually, OAuth requires `https://` or `localhost` (plain `http://` LAN/Tailscale addresses cannot complete OAuth).
 
 ### If you already use T3 Connect
 

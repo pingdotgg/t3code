@@ -22,7 +22,7 @@ import {
   type ScopedThreadRef,
   type ServerProvider,
 } from "@t3tools/contracts";
-import { msg, T, useGT, useMessages } from "gt-react";
+import { msg, T, useGT, useMessages, plural, part } from "gt-react";
 import {
   CheckIcon,
   ChevronDownIcon,
@@ -45,7 +45,7 @@ import { useEnvironmentIdentities, useEnvironmentProviders } from "~/state/envir
 import { useOlderSettledShelf, useOlderSettledShelfGrowth } from "~/state/olderSettledShelf";
 import { useEnvironmentScope } from "~/state/session";
 import { formatRelativeTime } from "~/timestampFormat";
-import { searchSidebarThreads } from "../Sidebar.logic";
+import { searchThreadList } from "@t3tools/client-runtime/state/thread-list";
 import { ProjectFavicon } from "../ProjectFavicon";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
@@ -161,7 +161,7 @@ export function TvThreadList({
   const scopedActive = active.filter(matchesProject);
   const scopedSettled = settled.filter(matchesProject);
   const searchMatches = term
-    ? new Set(searchSidebarThreads([...scopedActive, ...scopedSettled], term).titleMatches)
+    ? new Set(searchThreadList([...scopedActive, ...scopedSettled], term).titleMatches)
     : null;
   const activeRows = searchMatches
     ? scopedActive.filter((thread) => searchMatches.has(thread))
@@ -183,7 +183,7 @@ export function TvThreadList({
     if (result._tag === "Failure") {
       toastManager.add({
         type: "error",
-        title: settled ? gt("Failed to un-settle thread") : gt("Failed to settle thread"),
+        title: settled ? gt`Failed to un-settle thread` : gt`Failed to settle thread`,
       });
     }
   }
@@ -193,8 +193,8 @@ export function TvThreadList({
       <header className="flex shrink-0 items-center gap-1.5 border-b border-(--silk-soft-edge) p-2">
         <input
           type="search"
-          aria-label={gt("Search threads")}
-          placeholder={gt("Search", { $context: "search field placeholder" })}
+          aria-label={gt`Search threads`}
+          placeholder={gt({ context: "search field placeholder" })`Search`}
           className={`${TV_FIELD} min-h-10 w-full px-2 py-1 text-tv-small`}
           value={search}
           onChange={(event) => {
@@ -213,16 +213,16 @@ export function TvThreadList({
           silk
           compact
           className="min-h-10 shrink-0 gap-1 px-2 whitespace-nowrap"
-          aria-label={gt("New thread")}
+          aria-label={gt`New thread`}
           disabled={!onNew}
           onClick={onNew}
         >
           <PlusIcon className="size-4" aria-hidden="true" />
-          {gt("New", { $context: "new thread toolbar button" })}
+          {gt({ context: "new thread toolbar button" })`New`}
         </TvButton>
       </header>
       <nav
-        aria-label={gt("Project threads")}
+        aria-label={gt`Project threads`}
         className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain p-2"
       >
         {draftProject ? (
@@ -269,7 +269,7 @@ export function TvThreadList({
                 className={cn("size-4", !expanded && "-rotate-90")}
                 aria-hidden="true"
               />
-              {gt("Settled", { $context: "sidebar section" })}
+              {gt({ context: "sidebar section" })`Settled`}
               <span className="text-tv-muted tabular-nums">({count})</span>
             </TvButton>
             <div id={settledId} hidden={!expanded}>
@@ -299,13 +299,16 @@ export function TvThreadList({
                       }}
                     >
                       {shelf.loading
-                        ? gt("Loading…")
+                        ? gt`Loading…`
                         : shelf.failed
-                          ? gt("Retry")
-                          : gt(
-                              "{count, plural, one {Show {count} more} other {Show {count} more}}",
+                          ? gt`Retry`
+                          : gt`${plural(
                               { count: Math.min(SETTLED_STEP, count - limit) },
-                            )}
+                              {
+                                one: part`Show ${{ count: Math.min(SETTLED_STEP, count - limit) }} more`,
+                                other: part`Show ${{ count: Math.min(SETTLED_STEP, count - limit) }} more`,
+                              },
+                            )}`}
                     </TvButton>
                   ) : null}
                 </div>
@@ -374,7 +377,7 @@ function TvProjectFilter({
     >
       <Popover.Trigger
         render={<TvButton compact className="relative size-10 shrink-0 p-0" />}
-        aria-label={gt("Filter by project")}
+        aria-label={gt`Filter by project`}
       >
         <ListFilterIcon className="size-5" aria-hidden="true" />
         {filter.kind !== "all" ? (
@@ -400,20 +403,20 @@ function TvProjectFilter({
             style={{ "--tv-font": tvFontSize(tvScale) } as React.CSSProperties}
           >
             <Popover.Title id={titleId} className="sr-only">
-              {gt("Filter by project")}
+              {gt`Filter by project`}
             </Popover.Title>
             <input
               type="search"
               className={`${TV_FIELD} min-h-10 w-full py-1 text-tv-small`}
-              aria-label={gt("Search projects")}
-              placeholder={gt("Search projects...")}
+              aria-label={gt`Search projects`}
+              placeholder={gt`Search projects...`}
               value={query}
               onChange={(event) => setQuery(event.currentTarget.value)}
             />
             <div
               className="flex min-h-0 flex-col gap-1 overflow-y-auto overscroll-contain"
               role="group"
-              aria-label={gt("Project")}
+              aria-label={gt`Project`}
             >
               {onAdd ? (
                 <TvButton
@@ -434,7 +437,7 @@ function TvProjectFilter({
                 onPick={() => pick(ALL_PROJECTS)}
               >
                 <FolderOpenIcon className="size-5 shrink-0 text-tv-muted" aria-hidden="true" />
-                <span className="min-w-0 flex-1 truncate">{gt("All projects")}</span>
+                <span className="min-w-0 flex-1 truncate">{gt`All projects`}</span>
               </TvFilterOption>
               {shown.map((project) => (
                 <TvFilterOption
@@ -456,7 +459,7 @@ function TvProjectFilter({
                 onPick={() => pick({ kind: "none" })}
               >
                 <FolderIcon className="size-5 shrink-0 text-tv-muted" aria-hidden="true" />
-                <span className="min-w-0 flex-1 truncate">{gt("No project")}</span>
+                <span className="min-w-0 flex-1 truncate">{gt`No project`}</span>
               </TvFilterOption>
             </div>
           </Popover.Popup>
@@ -537,7 +540,7 @@ export function TvThreadCard({
       childNeedsInput={childNeedsInput}
     />
   );
-  const action = settled ? gt("Un-settle thread") : gt("Settle thread");
+  const action = settled ? gt`Un-settle thread` : gt`Settle thread`;
   const ActionIcon = settled ? Undo2Icon : CheckIcon;
   const timestamp = settled
     ? resolveSettledThreadTimestamp(thread)
@@ -596,11 +599,11 @@ export function TvThreadCard({
               {thread.pinnedAt ? (
                 <PinIcon
                   className="size-3.5 shrink-0 text-(--silk-violet)"
-                  aria-label={gt("Pinned", { $context: "sidebar section" })}
+                  aria-label={gt({ context: "sidebar section" })`Pinned`}
                 />
               ) : null}
               <span className="min-w-0 flex-1 truncate" dir="auto">
-                {project?.title ?? gt("No project")}
+                {project?.title ?? gt`No project`}
               </span>
               <TvThreadTime timestamp={timestamp} />
             </span>
@@ -660,8 +663,8 @@ function TvThreadActivityIndicator({
   if (childNeedsInput || activeChildren > 0) {
     const waiting = pendingInput || childNeedsInput;
     const label = childNeedsInput
-      ? gt("Subagent needs input")
-      : gt("Subagents {count}", { count: activeChildren });
+      ? gt`Subagent needs input`
+      : gt`Subagents ${{ count: activeChildren }}`;
     return (
       <span
         role="img"
@@ -669,11 +672,14 @@ function TvThreadActivityIndicator({
           childNeedsInput
             ? label
             : pendingInput
-              ? gt("Subagents {count} · Awaiting input", { count: activeChildren })
-              : gt(
-                  "{count, plural, one {{count} active subagent} other {{count} active subagents}}",
+              ? gt`Subagents ${{ count: activeChildren }} · Awaiting input`
+              : gt`${plural(
                   { count: activeChildren },
-                )
+                  {
+                    one: part`${{ count: activeChildren }} active subagent`,
+                    other: part`${{ count: activeChildren }} active subagents`,
+                  },
+                )}`
         }
         className={cn(
           "inline-flex min-w-0 items-center gap-1 rounded-full border border-current/30 bg-current/5 px-1.5 font-semibold tabular-nums",
@@ -697,7 +703,7 @@ function TvThreadActivityIndicator({
       <LoaderCircleIcon
         className="size-3.5 shrink-0 text-(--silk-violet) motion-safe:animate-spin"
         role="img"
-        aria-label={gt("Running", { $context: "checklist step status" })}
+        aria-label={gt({ context: "checklist step status" })`Running`}
       />
     );
   return (
@@ -715,12 +721,12 @@ function TvThreadActivityIndicator({
       role="img"
       aria-label={
         pendingInput
-          ? gt("Awaiting input")
+          ? gt`Awaiting input`
           : failed
-            ? gt("Failed", { $context: "thread status" })
+            ? gt({ context: "thread status" })`Failed`
             : completed
-              ? gt("Completed", { $context: "checklist step status" })
-              : gt("Idle", { $context: "thread status" })
+              ? gt({ context: "checklist step status" })`Completed`
+              : gt({ context: "thread status" })`Idle`
       }
     />
   );
@@ -765,7 +771,7 @@ function TvThreadTime({ timestamp }: { timestamp: string | null }) {
   const parts = formatRelativeTime(timestamp, Date.parse(`${now}:00.000Z`), m);
   return parts ? (
     <time dateTime={timestamp} className="shrink-0 whitespace-nowrap tabular-nums">
-      {parts.suffix === null ? m(msg("now", { $context: "relative time" })) : parts.value}
+      {parts.suffix === null ? m(msg({ context: "relative time" })`now`) : parts.value}
     </time>
   ) : null;
 }
@@ -783,7 +789,7 @@ function TvThreadLinks({ thread }: { thread: EnvironmentThreadShell }) {
           <PullRequestGlyph.pullRequest
             className="size-3.5 text-(--silk-violet)"
             role="img"
-            aria-label={gt("Pull requests")}
+            aria-label={gt`Pull requests`}
           />
           {prs}
         </span>
@@ -793,7 +799,7 @@ function TvThreadLinks({ thread }: { thread: EnvironmentThreadShell }) {
           <CircleDotIcon
             className="size-3.5 text-(--silk-cyan)"
             role="img"
-            aria-label={gt("Issues")}
+            aria-label={gt`Issues`}
           />
           {issues}
         </span>

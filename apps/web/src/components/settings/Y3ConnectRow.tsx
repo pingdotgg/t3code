@@ -56,7 +56,7 @@ const errors = {
   policy: msg("Your organization's policy does not allow remote connections."),
   "disable-first": msg("Turn off Y3 Connect before changing servers."),
   "not-bound": msg("Bind this host to your Y3 Connect gateway first."),
-} satisfies Record<Y3ConnectProblem, ReturnType<typeof msg>>;
+} satisfies Record<Y3ConnectProblem, string>;
 
 export function Y3ConnectRow({
   environmentId,
@@ -116,9 +116,9 @@ export function Y3ConnectRow({
   const problem = actionProblem ?? (result._tag === "Failure" ? "ipc" : null) ?? state?.problem;
   const message =
     problem === "ipc"
-      ? gt("Could not read or update Y3 Connect.")
+      ? gt`Could not read or update Y3 Connect.`
       : problem === "tunnel" && enabled
-        ? gt("The tunnel is offline. Y3 Code will try to reconnect.")
+        ? gt`The tunnel is offline. Y3 Code will try to reconnect.`
         : problem
           ? m(errors[problem])
           : null;
@@ -127,7 +127,7 @@ export function Y3ConnectRow({
     <SettingsRow
       id={setting.id}
       title={setting.title}
-      description={gt("Reach this environment through a Y3 Connect gateway you host.")}
+      description={gt`Reach this environment through a Y3 Connect gateway you host.`}
       managed={state?.enabled ? undefined : managed}
       control={
         <Switch
@@ -138,7 +138,7 @@ export function Y3ConnectRow({
             else if (address === null || !isBoundHere) openSetup();
             else void change({ action: "enable" });
           }}
-          aria-label={gt("Enable Y3 Connect")}
+          aria-label={gt`Enable Y3 Connect`}
         />
       }
     >
@@ -165,7 +165,7 @@ export function Y3ConnectRow({
             <T>Public URL</T>: {publicAddress}
           </span>
           <Button size="xs" variant="outline" onClick={() => copyToClipboard(publicAddress)}>
-            {isCopied ? gt("Copied") : gt("Copy address")}
+            {isCopied ? gt`Copied` : gt`Copy address`}
           </Button>
         </div>
       )}
@@ -259,7 +259,7 @@ export function Y3ConnectRow({
               <T>Cancel</T>
             </Button>
             <Button type="submit" form={setupFormId} disabled={saving}>
-              {saving ? gt("Connecting…") : gt("Bind and enable")}
+              {saving ? gt`Connecting…` : gt`Bind and enable`}
             </Button>
           </DialogFooter>
         </DialogPopup>
@@ -284,7 +284,7 @@ function DeviceSummary({ sessions }: { readonly sessions: readonly ServerClientS
   return (
     <div className="space-y-1.5">
       <p className="text-xs text-muted-foreground">
-        {gt("Paired: {paired} · Online: {online}", { paired, online })}
+        {gt`Paired: ${{ paired }} · Online: ${{ online }}`}
       </p>
       {paired > 0 ? (
         <div aria-hidden className="flex max-w-56 flex-wrap gap-0.5">
@@ -361,7 +361,7 @@ function PairingQr({
       </div>
       {failed ? (
         <p role="alert" className="text-xs text-destructive">
-          {gt("Could not create a pairing URL.")}
+          {gt`Could not create a pairing URL.`}
         </p>
       ) : null}
       {pairing && <PairingCode {...pairing} />}
@@ -390,14 +390,12 @@ function PairingCode({
     <div className="space-y-2">
       <p className="text-xs text-muted-foreground">
         {lan
-          ? gt(
-              "On a trusted local network, open the saved environment in the mobile app, choose Add route, then scan this code.",
-            )
-          : gt("Scan this one-time code in the mobile app.")}
+          ? gt`On a trusted local network, open the saved environment in the mobile app, choose Add route, then scan this code.`
+          : gt`Scan this one-time code in the mobile app.`}
       </p>
       <QRCodeSvg
         value={resolveDesktopPairingUrl(address, credential.credential)}
-        title={lan ? gt("LAN pairing QR code") : gt("Y3 Connect pairing QR code")}
+        title={lan ? gt`LAN pairing QR code` : gt`Y3 Connect pairing QR code`}
         size={160}
         marginSize={4}
       />

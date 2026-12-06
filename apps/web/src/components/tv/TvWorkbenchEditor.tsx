@@ -19,7 +19,7 @@ import { cn } from "~/lib/utils";
 import { projectEnvironment } from "~/state/projects";
 import { useEnvironmentQuery } from "~/state/query";
 import { reviewEnvironment } from "~/state/review";
-import { revisionedQuery } from "~/state/revisionedQuery";
+import { revisionedQuery } from "@t3tools/client-runtime/state/revisionedQuery";
 import { useEnvironmentScope } from "~/state/session";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { StyledDiffCodeView } from "../diffs/StyledDiffCodeView";
@@ -28,9 +28,9 @@ import { tvFileName, tvWorkbenchKey, type TvCheckoutTarget } from "./TvWorkbench
 import { tvWorkbenchDrafts } from "./tvWorkbenchDrafts";
 
 const MODES = [
-  { id: "code", label: msg("Code", { $context: "TV workbench view" }) },
-  { id: "unified", label: msg("Diff", { $context: "TV workbench view" }) },
-  { id: "split", label: msg("Split Diff", { $context: "TV workbench view" }) },
+  { id: "code", label: msg({ context: "TV workbench view" })`Code` },
+  { id: "unified", label: msg({ context: "TV workbench view" })`Diff` },
+  { id: "split", label: msg({ context: "TV workbench view" })`Split Diff` },
   { id: "edit", label: msg("Quick edit") },
 ] as const;
 export type TvEditorMode = (typeof MODES)[number]["id"];
@@ -237,7 +237,7 @@ export function TvWorkbenchEditor({
         setDrafts((current) => ({ ...current, [active]: draft }));
         setFailure({
           path: active,
-          message: thrownErrorMessage(cause) ?? gt("Could not save the file."),
+          message: thrownErrorMessage(cause) ?? gt`Could not save the file.`,
         });
       }
     }
@@ -266,11 +266,11 @@ export function TvWorkbenchEditor({
     <section
       data-workbench-editor
       className={`${TV_GLASS} flex min-h-0 min-w-0 flex-col gap-1.5 p-2`}
-      aria-label={gt("Code editor")}
+      aria-label={gt`Code editor`}
     >
       <div
         role="group"
-        aria-label={gt("Open files")}
+        aria-label={gt`Open files`}
         className="flex shrink-0 gap-1.5 overflow-x-auto p-1"
       >
         {tabs.length ? (
@@ -280,7 +280,7 @@ export function TvWorkbenchEditor({
                 compact
                 className="max-w-40"
                 title={path}
-                aria-description={Object.hasOwn(drafts, path) ? gt("Unsaved changes") : undefined}
+                aria-description={Object.hasOwn(drafts, path) ? gt`Unsaved changes` : undefined}
                 aria-pressed={path === active}
                 onClick={() => onActivate(path)}
               >
@@ -292,7 +292,7 @@ export function TvWorkbenchEditor({
               <TvButton
                 compact
                 disabled={Object.hasOwn(drafts, path) && drafts[path]?.status === "saving"}
-                aria-label={gt("Close {file}", { file: tvFileName(path) })}
+                aria-label={gt`Close ${{ file: tvFileName(path) }}`}
                 onClick={() => close(path)}
               >
                 <XIcon className="size-4" aria-hidden="true" />
@@ -313,7 +313,7 @@ export function TvWorkbenchEditor({
           <div
             className="flex shrink-0 flex-wrap items-center gap-1 p-0.5"
             role="group"
-            aria-label={gt("Editor view")}
+            aria-label={gt`Editor view`}
           >
             {MODES.map(({ id, label }) => (
               <TvButton
@@ -388,7 +388,7 @@ export function TvWorkbenchEditor({
               TV_FIELD,
               "min-h-0 flex-1 resize-none rounded-none border-0 bg-(--code-background) font-mono text-tv-small",
             )}
-            aria-label={gt("Edit file contents")}
+            aria-label={gt`Edit file contents`}
             readOnly={saving || conflict || !file?.sha256}
             spellCheck={false}
             value={draft?.text ?? file?.contents ?? ""}
@@ -429,12 +429,12 @@ export function TvWorkbenchEditor({
         ) : !error ? (
           <p role="status" className={`m-auto p-4 text-center text-tv-small ${TV_MUTED}`}>
             {active === null
-              ? gt("Open a file to see its code or changes.")
+              ? gt`Open a file to see its code or changes.`
               : pending
-                ? gt("Loading file…")
+                ? gt`Loading file…`
                 : isDiff
-                  ? gt("No patch available for this file.")
-                  : gt("File contents are unavailable.")}
+                  ? gt`No patch available for this file.`
+                  : gt`File contents are unavailable.`}
           </p>
         ) : null}
       </div>
@@ -455,7 +455,7 @@ export function TvWorkbenchEditor({
       ) : null}
       {closePending !== null ? (
         <TvModal
-          title={gt("Discard unsaved file edits?")}
+          title={gt`Discard unsaved file edits?`}
           open
           onOpenChange={(open) => {
             if (!open) setClosePending(null);

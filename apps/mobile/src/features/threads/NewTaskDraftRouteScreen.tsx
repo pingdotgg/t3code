@@ -205,7 +205,7 @@ export function NewTaskDraftRouteScreen({ route }: StaticScreenProps<NewTaskDraf
   return (
     <>
       {preparingBranch ? (
-        <ThreadScreenFallback header={<AppBar title={gt("New thread")} onBack={goBack} />}>
+        <ThreadScreenFallback header={<AppBar title={gt`New thread`} onBack={goBack} />}>
           <View
             className={
               hasAmbient

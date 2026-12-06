@@ -175,6 +175,7 @@ function makePiFamilyDriver<Config extends CodeySettings>(
         initialSnapshot: (settings) =>
           buildInitialPiProviderSnapshot(settings.provider, family).pipe(Effect.map(stampIdentity)),
         checkProvider,
+        awaitEnrichmentOnRefresh: true,
         enrichSnapshot: ({ settings, snapshot: currentSnapshot, publishSnapshot }) =>
           resolveMaintenance().pipe(
             Effect.flatMap((maintenanceCapabilities) =>

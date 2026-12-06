@@ -20,7 +20,7 @@ import { cn, randomUUID } from "~/lib/utils";
 import { useProject, useQuietThreadShell, useThreadStatus } from "~/state/entities";
 import { useEnvironmentQuery, type EnvironmentQueryView } from "~/state/query";
 import { reviewEnvironment } from "~/state/review";
-import { revisionedQuery } from "~/state/revisionedQuery";
+import { revisionedQuery } from "@t3tools/client-runtime/state/revisionedQuery";
 import { useEnvironmentScope } from "~/state/session";
 import { vcsEnvironment } from "~/state/vcs";
 import { TV_ACTION, TV_GLASS, TV_MUTED, TvButton } from "./TvControls";
@@ -89,7 +89,7 @@ export function TvFilesWorkbench({
             </p>
           ) : null}
         </div>
-        <div role="group" aria-label={gt("Workbench layout")} className="flex flex-wrap gap-1.5">
+        <div role="group" aria-label={gt`Workbench layout`} className="flex flex-wrap gap-1.5">
           {LAYOUTS.map(({ id, label }) => (
             <TvButton
               compact
@@ -118,10 +118,10 @@ export function TvFilesWorkbench({
           {!thread ||
           threadStatus === "deleted" ||
           (shell && projectId && shell.projectId !== projectId)
-            ? gt("Open the workbench from a conversation with a project.")
+            ? gt`Open the workbench from a conversation with a project.`
             : !shell || !project
-              ? gt("Waiting for the thread from its host…")
-              : gt("This connection cannot browse workspace files.")}
+              ? gt`Waiting for the thread from its host…`
+              : gt`This connection cannot browse workspace files.`}
         </p>
       )}
     </section>
@@ -256,9 +256,9 @@ function TvWorkbenchPanes({
         <div className={`${TV_GLASS} flex min-w-0 items-center gap-2 px-2 py-1`}>
           <GitBranchIcon className="size-4 shrink-0 text-(--silk-violet)" aria-hidden="true" />
           <span className="min-w-0 flex-1 truncate font-mono text-tv-small">
-            {status.data?.refName ?? gt("No branch")}
+            {status.data?.refName ?? gt`No branch`}
           </span>
-          <TvButton compact aria-label={gt("Refresh workbench")} onClick={refresh}>
+          <TvButton compact aria-label={gt`Refresh workbench`} onClick={refresh}>
             <RefreshCwIcon className="size-4" aria-hidden="true" />
           </TvButton>
         </div>

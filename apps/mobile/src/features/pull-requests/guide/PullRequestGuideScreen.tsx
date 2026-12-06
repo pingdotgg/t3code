@@ -10,6 +10,7 @@ import { AppBar } from "../../../components/ui/AppBar";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import {
   letterStopNotes,
+  reviewGuideState,
   stepTourPosition,
   stopFilePaths,
 } from "@t3tools/client-runtime/review-guide-tour";
@@ -22,7 +23,6 @@ import { PullRequestCardGroup, PullRequestCardRow } from "../PullRequestControls
 import { PullRequestMarkdown, PullRequestMarkdownRepository } from "../PullRequestMarkdown";
 import { usePullRequestDiff, type PullRequestParams } from "../usePullRequestDiff";
 import { ReviewGuideExcerpt } from "./ReviewGuideExcerpt";
-import { reviewGuideState } from "./reviewGuideState";
 import { GuideNotice } from "./GuideNotice";
 import Animated from "react-native-reanimated";
 import { PR_ROW_ENTER, PR_ROW_EXIT, PR_ROW_LAYOUT } from "../pullRequestAnimations";
@@ -136,19 +136,16 @@ export function PullRequestGuideStopScreen({ route }: StaticScreenProps<GuideSto
   return (
     <View className={hasAmbient ? "flex-1" : "flex-1 bg-screen"}>
       <AppBar
-        title={gt("Stop {position} of {total}", {
-          position: route.params.position + 1,
-          total: guide?.stops.length ?? "…",
-        })}
+        title={gt`Stop ${{ position: route.params.position + 1 }} of ${{ total: guide?.stops.length ?? "…" }}`}
         onBack={() => navigation.goBack()}
         menus={[
           {
-            title: gt("Guide options"),
+            title: gt`Guide options`,
             icon: "ellipsis",
             items: [
               {
                 id: "word-wrap",
-                title: gt("Word wrap"),
+                title: gt`Word wrap`,
                 icon: "text.alignleft",
                 selected: appearance.codeWordBreak,
                 onPress: () => setCodeWordBreak(!appearance.codeWordBreak),
@@ -172,7 +169,7 @@ export function PullRequestGuideStopScreen({ route }: StaticScreenProps<GuideSto
                 <T>This guide was rewritten. Go back to start the new tour.</T>
               </Text>
             ) : !stop ? (
-              <Text>{state.error ?? gt("Loading stop…")}</Text>
+              <Text>{state.error ?? gt`Loading stop…`}</Text>
             ) : (
               <>
                 <GuideNotice state={state} />
@@ -267,10 +264,10 @@ export function PullRequestGuideStopScreen({ route }: StaticScreenProps<GuideSto
                   accessibilityRole="button"
                   accessibilityLabel={
                     guide && position < guide.stops.length - 1
-                      ? gt("Next stop")
+                      ? gt`Next stop`
                       : canReview
-                        ? gt("Finish review")
-                        : gt("Finish tour")
+                        ? gt`Finish review`
+                        : gt`Finish tour`
                   }
                   className="mt-2 flex-row items-center gap-4 border-t border-border-subtle pt-5 pb-2 active:opacity-60"
                   onPress={() =>
@@ -293,18 +290,15 @@ export function PullRequestGuideStopScreen({ route }: StaticScreenProps<GuideSto
                   <View className="min-w-0 flex-1 gap-1">
                     <Text className="text-xs text-foreground-muted">
                       {guide && position < guide.stops.length - 1
-                        ? gt("Next · {position} of {total}", {
-                            position: position + 2,
-                            total: guide.stops.length,
-                          })
-                        : gt("End of guide")}
+                        ? gt`Next · ${{ position: position + 2 }} of ${{ total: guide.stops.length }}`
+                        : gt`End of guide`}
                     </Text>
                     <Text className="text-base font-t3-semibold">
                       {guide && position < guide.stops.length - 1
                         ? guide.stops[position + 1]?.title
                         : canReview
-                          ? gt("Finish review")
-                          : gt("Finish tour")}
+                          ? gt`Finish review`
+                          : gt`Finish tour`}
                     </Text>
                   </View>
                   <View className="h-11 w-11 items-center justify-center rounded-full bg-foreground">

@@ -64,7 +64,7 @@ export function AmbientQuotaPool({ wall = false }: { wall?: boolean }) {
   const capacity = wall ? 6 : 2;
   return (
     <section
-      aria-label={gt("Live model quota pool")}
+      aria-label={gt`Live model quota pool`}
       data-tv-ambient-quota
       className={`${AMBIENT_PANEL} flex flex-col gap-2 bg-(image:--tv-ambient-quota-bg) p-3.5 2xl:gap-3 2xl:p-5`}
     >
@@ -75,7 +75,7 @@ export function AmbientQuotaPool({ wall = false }: { wall?: boolean }) {
         </h2>
         {pools.length > capacity ? (
           <span className={`${AMBIENT_MUTED} shrink-0 text-xs`}>
-            {gt("+{count} more", { count: pools.length - capacity })}
+            {gt`+${{ count: pools.length - capacity }} more`}
           </span>
         ) : null}
       </header>
@@ -163,7 +163,7 @@ export function AmbientQuotaReading({
         <p className={`${AMBIENT_MUTED} truncate text-xs`}>
           {reset === undefined
             ? label
-            : gt("Next reset in {duration}", { duration: formatDuration(reset - now, m) })}
+            : gt`Next reset in ${{ duration: formatDuration(reset - now, m) }}`}
         </p>
       ) : null}
     </div>

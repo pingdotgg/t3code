@@ -59,7 +59,7 @@ const FILTERS = [
   { id: "draft", label: msg("Drafts"), input: { state: "open", filters: { draft: "only" } } },
 ] as const satisfies readonly {
   id: string;
-  label: ReturnType<typeof msg>;
+  label: string;
   input: PullRequestListInput;
 }[];
 
@@ -159,8 +159,8 @@ export function TvPullRequestsPage({
   return (
     <TvPage
       path="/tv/pull-requests"
-      title={gt("Pull requests and branches")}
-      description={gt("Review changes and manage the host checkout.")}
+      title={gt`Pull requests and branches`}
+      description={gt`Review changes and manage the host checkout.`}
       actions={
         <TvButton onClick={() => list.refresh()} disabled={targets.length === 0}>
           <RefreshCwIcon className="size-5" aria-hidden="true" />
@@ -182,7 +182,7 @@ export function TvPullRequestsPage({
                 labelledBy={`${projectSelectId}-label`}
                 value={activeProject ? projectIdFor(activeProject) : ""}
                 options={[
-                  { value: "", label: gt("All projects") },
+                  { value: "", label: gt`All projects` },
                   ...projects.map((project) => ({
                     value: projectIdFor(project),
                     label: `${project.title} · ${hosts.find((host) => host.environmentId === project.environmentId)?.label ?? ""}`,
@@ -207,7 +207,7 @@ export function TvPullRequestsPage({
             <TvCard className="flex min-h-0 flex-col gap-3">
               <div
                 role="group"
-                aria-label={gt("Filter pull requests")}
+                aria-label={gt`Filter pull requests`}
                 className="flex flex-wrap gap-2"
               >
                 {FILTERS.map((entry) => (
@@ -358,19 +358,19 @@ function TvBranchControls({
     setBusy(false);
     if (result._tag === "Success") {
       setPicker(false);
-      setNotice(gt("Git action completed."));
+      setNotice(gt`Git action completed.`);
     } else if (result._tag === "Failure")
-      setNotice(gt("Git action failed. Check the host and checkout, then retry."));
+      setNotice(gt`Git action failed. Check the host and checkout, then retry.`);
   }
 
   return (
     <>
       <span className={`text-tv-small ${TV_MUTED}`}>
-        {gt("Git checkout: {project} · {host}", { project: project.title, host: hostLabel })}
+        {gt`Git checkout: ${{ project: project.title }} · ${{ host: hostLabel }}`}
       </span>
       <span className="flex items-center gap-2 font-mono text-tv-small text-(--silk-violet)">
         <GitBranchIcon aria-hidden="true" className="size-5" />
-        {status.data?.refName ?? gt("No branch")}
+        {status.data?.refName ?? gt`No branch`}
       </span>
       <TvButton
         compact
@@ -397,7 +397,7 @@ function TvBranchControls({
       ) : null}
       {picker ? (
         <TvModal
-          title={gt("Switch branch")}
+          title={gt`Switch branch`}
           open
           onOpenChange={(open) => {
             if (!busy) setPicker(open);
@@ -405,9 +405,9 @@ function TvBranchControls({
         >
           <div className="grid gap-3 p-5">
             <TvSelect
-              label={gt("Branch")}
+              label={gt`Branch`}
               value={branch || null}
-              placeholder={gt("Choose a branch")}
+              placeholder={gt`Choose a branch`}
               options={
                 branches.data?.refs
                   .filter((ref) => ref.name !== status.data?.refName)
@@ -525,7 +525,7 @@ function TvPullRequestDetail({
     } else {
       setDraftError(
         errorDisplayMessage(squashAtomCommandFailure(result), m) ??
-          gt("The host could not update this pull request."),
+          gt`The host could not update this pull request.`,
       );
     }
   }
@@ -581,9 +581,9 @@ function TvPullRequestDetail({
       setModal(null);
       detailQuery.refresh();
       activityQuery.refresh();
-      setNotice(gt("Pull request updated."));
+      setNotice(gt`Pull request updated.`);
     } else if (result._tag === "Failure")
-      setNotice(gt("The host could not update this pull request."));
+      setNotice(gt`The host could not update this pull request.`);
   }
 
   const checks = detail?.checks.filter((check) => !check.placeholder) ?? [];
@@ -594,8 +594,7 @@ function TvPullRequestDetail({
   const failedUrl = tvExternalUrl(failedCheck?.url);
   const unresolved = detail?.reviewThreads.filter((thread) => !thread.isResolved).length ?? 0;
   const prUrl = tvExternalUrl(detail?.url ?? row?.url ?? url);
-  const title =
-    detail?.title ?? row?.title ?? gt("Pull request #{number}", { number: reference.number });
+  const title = detail?.title ?? row?.title ?? gt`Pull request #${{ number: reference.number }}`;
   const headBranch = detail?.headBranch ?? row?.headBranch;
   const baseBranch = detail?.baseBranch ?? row?.baseBranch;
   const author = detail?.author ?? row?.author;
@@ -653,10 +652,7 @@ function TvPullRequestDetail({
                   <T>CI checks</T>
                 </h3>
                 <p className="text-tv-small text-tv-muted">
-                  {gt("{passed} of {total} passed", {
-                    passed: checks.filter((check) => check.status === "success").length,
-                    total: checks.length,
-                  })}
+                  {gt`${{ passed: checks.filter((check) => check.status === "success").length }} of ${{ total: checks.length }} passed`}
                 </p>
                 <ul className="flex max-h-16 flex-wrap content-start gap-1 overflow-y-auto overscroll-contain">
                   {checks.slice(0, 8).map((check) => {
@@ -691,10 +687,7 @@ function TvPullRequestDetail({
                   <T>Review and threads</T>
                 </h3>
                 <p className="text-tv-small text-tv-muted">
-                  {gt("{reviews} reviewers · {threads} unresolved", {
-                    reviews: detail.reviewers.length,
-                    threads: unresolved,
-                  })}
+                  {gt`${{ reviews: detail.reviewers.length }} reviewers · ${{ threads: unresolved }} unresolved`}
                 </p>
                 <div className="flex max-h-16 flex-wrap items-start gap-1 overflow-y-auto overscroll-contain text-xs">
                   <span className="rounded-full bg-(--silk-surface-well) px-2 py-0.5">
@@ -723,7 +716,7 @@ function TvPullRequestDetail({
           </>
         ) : (
           <TvEmpty pending={detailQuery.isPending} retry={detailQuery.refresh}>
-            {detailQuery.error ?? gt("Pull request details are unavailable.")}
+            {detailQuery.error ?? gt`Pull request details are unavailable.`}
           </TvEmpty>
         )}
       </div>
@@ -783,10 +776,10 @@ function TvPullRequestDetail({
           open
           title={
             modal === "merge"
-              ? gt("Merge PR")
+              ? gt`Merge PR`
               : modal === "approve"
-                ? gt("Approve PR")
-                : gt("Submit comment")
+                ? gt`Approve PR`
+                : gt`Submit comment`
           }
           onOpenChange={(open) => {
             if (!open && !busy) setModal(null);
@@ -801,7 +794,7 @@ function TvPullRequestDetail({
                 className={TV_FIELD}
                 rows={4}
                 maxLength={65536}
-                aria-label={gt("Comment")}
+                aria-label={gt`Comment`}
                 value={body}
                 onChange={(event) => setBody(event.currentTarget.value)}
               />
@@ -859,7 +852,7 @@ function TvPullRequestDiff({
         </h3>
         {files.length > 0 ? (
           <TvSelect
-            label={gt("Diff file")}
+            label={gt`Diff file`}
             className="text-tv-small"
             value={file ? files.indexOf(file) : null}
             options={files.map((entry, index) => ({
@@ -881,7 +874,7 @@ function TvPullRequestDiff({
         <pre className="max-h-[42vh] overflow-auto whitespace-pre">{patch.text}</pre>
       ) : (
         <TvEmpty pending={diff.isPending} retry={diff.error ? diff.refresh : undefined}>
-          {diff.error ?? gt("No text diff is available.")}
+          {diff.error ?? gt`No text diff is available.`}
         </TvEmpty>
       )}
       {diff.data?.truncated ? (

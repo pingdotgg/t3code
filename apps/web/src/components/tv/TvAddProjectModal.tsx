@@ -35,6 +35,7 @@ export function useTvProjectTargets() {
       value: host.environmentId,
       label: host.label,
       primary: host.entry.target._tag === "PrimaryConnectionTarget",
+      platform: host.serverConfig?.environment.platform.os ?? "unknown",
     }));
 }
 
@@ -64,7 +65,11 @@ export function TvAddProjectModal({
   const [error, setError] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
   const environmentId = targets.some(({ value }) => value === hostId) ? hostId : null;
-  const workspaceRoot = resolveProjectPathForDispatch(path);
+  const workspaceRoot = resolveProjectPathForDispatch(
+    path,
+    null,
+    targets.find(({ value }) => value === hostId)?.platform ?? "unknown",
+  );
   const name = title.trim();
   // Registering a folder and creating a new repository both require orchestration:operate.
   const allowed = useAtomValue(projectEnvironment.createNew.permissionAtom(environmentId));
@@ -74,7 +79,7 @@ export function TvAddProjectModal({
   async function submit() {
     if (environmentId === null || !name || !allowed || creating) return;
     if (workspaceRoot && !isHostPath(workspaceRoot)) {
-      setError(gt("Enter an absolute path or a path starting with ~/ on the host."));
+      setError(gt`Enter an absolute path or a path starting with ~/ on the host.`);
       return;
     }
     setCreating(true);
@@ -88,8 +93,7 @@ export function TvAddProjectModal({
     setCreating(false);
     if (result._tag === "Failure") {
       setError(
-        thrownErrorMessage(squashAtomCommandFailure(result), m) ??
-          gt("Could not create the project"),
+        thrownErrorMessage(squashAtomCommandFailure(result), m) ?? gt`Could not create the project`,
       );
       return;
     }
@@ -99,7 +103,7 @@ export function TvAddProjectModal({
 
   return (
     <TvModal
-      title={gt("Add project")}
+      title={gt`Add project`}
       open
       onOpenChange={(open) => {
         if (!open && !creating) onClose();
@@ -125,7 +129,7 @@ export function TvAddProjectModal({
             labelledBy={`${id}-host-label`}
             options={targets}
             value={environmentId}
-            placeholder={gt("No host available")}
+            placeholder={gt`No host available`}
             onValueChange={(next) => {
               setHostId(next);
               setError(null);

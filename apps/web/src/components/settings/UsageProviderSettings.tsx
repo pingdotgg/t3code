@@ -94,7 +94,7 @@ export function UsageProviderSettings({
         }
       >
         {entries.length === 0 ? (
-          <SettingsRow title={gt("No usage sources configured.")} />
+          <SettingsRow title={gt`No usage sources configured.`} />
         ) : (
           entries.map(([id, source]) => {
             const cli =
@@ -102,11 +102,9 @@ export function UsageProviderSettings({
                 ? CLI_SOURCES[source.kind]
                 : undefined;
             const kindLabel = cli
-              ? gt(
-                  "Uses the account signed in to the CLI on this host, not the Y3 Code provider sign-in.",
-                )
+              ? gt`Uses the account signed in to the CLI on this host, not the Y3 Code provider sign-in.`
               : source.kind === "http"
-                ? gt("HTTP quota source")
+                ? gt`HTTP quota source`
                 : CLI_PROXY_NAME;
             const label = source.label?.trim() || cli?.label || source.url;
             return (
@@ -115,7 +113,7 @@ export function UsageProviderSettings({
                 title={label}
                 description={
                   <span className="break-all">
-                    {source.enabled ? kindLabel : gt("{name} · Disabled", { name: kindLabel })}
+                    {source.enabled ? kindLabel : gt`${{ name: kindLabel }} · Disabled`}
                     {!cli && label !== source.url ? ` · ${source.url}` : ""}
                   </span>
                 }

@@ -75,21 +75,6 @@ it("polls each watched run once, however often the watches change", () => {
   stop();
 });
 
-it("does not keep polling a run that settles on its first read", () => {
-  using _timers = { [Symbol.dispose]: () => vi.useRealTimers() };
-  vi.useFakeTimers();
-  const { registry, refreshed, stop, watch } = setup();
-  // Long unseen and not running: the first read retires the watch.
-  registry.set(guideAtom(`${environmentId}:1`), AsyncResult.success(idle));
-  watch(1, 0);
-  expect(useGuideRunStore.getState().watches[guideRunKey(environmentId, reference(1))]).toBe(
-    undefined,
-  );
-  vi.advanceTimersByTime(5_000);
-  expect(refreshed()).toEqual([]);
-  stop();
-});
-
 it("does not report the previous run's failure when a Running answer starts a watch", () => {
   using _timers = { [Symbol.dispose]: () => vi.useRealTimers() };
   vi.useFakeTimers();

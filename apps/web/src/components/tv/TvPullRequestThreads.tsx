@@ -156,7 +156,7 @@ export function TvPullRequestThreads({
     if (result._tag === "Failure") {
       setError(
         errorDisplayMessage(squashAtomCommandFailure(result), m) ??
-          gt("Could not update the pull request link."),
+          gt`Could not update the pull request link.`,
       );
       return;
     }
@@ -208,10 +208,10 @@ export function TvPullRequestThreads({
         <ul className="grid max-h-24 gap-1 overflow-y-auto overscroll-contain">
           {linked.map((thread) => {
             const state = thread.archivedAt
-              ? gt("Archived")
+              ? gt`Archived`
               : thread.settled
-                ? gt("Settled")
-                : gt("Active");
+                ? gt`Settled`
+                : gt`Active`;
             return (
               <li key={thread.id} className="flex min-w-0 items-center gap-1.5">
                 <Link
@@ -232,7 +232,7 @@ export function TvPullRequestThreads({
                     )}
                   />
                   <span className="min-w-0 flex-1 truncate text-start">
-                    {thread.title || gt("Open linked thread")}
+                    {thread.title || gt`Open linked thread`}
                   </span>
                   <span className={TV_MUTED}>{state}</span>
                 </Link>
@@ -265,7 +265,7 @@ export function TvPullRequestThreads({
       {modal === "link" ? (
         <TvModal
           open
-          title={gt("Link existing thread")}
+          title={gt`Link existing thread`}
           onOpenChange={(open) => {
             if (!open && !pendingLink) setModal(null);
           }}
@@ -274,8 +274,8 @@ export function TvPullRequestThreads({
             <input
               className={TV_FIELD}
               type="search"
-              aria-label={gt("Search threads")}
-              placeholder={gt("Search threads")}
+              aria-label={gt`Search threads`}
+              placeholder={gt`Search threads`}
               value={search}
               onChange={(event) => setSearch(event.currentTarget.value)}
             />
@@ -293,7 +293,7 @@ export function TvPullRequestThreads({
                       <span className="min-w-0 truncate">{thread.title}</span>
                       <span className="shrink-0 text-tv-muted">
                         {pendingLink === thread.id
-                          ? gt("Updating link…")
+                          ? gt`Updating link…`
                           : projectNames.get(thread.projectId)}
                       </span>
                     </TvButton>
@@ -434,14 +434,14 @@ function TvPullRequestStartThread({
         if (checkout._tag === "Failure") {
           fail(
             squashAtomCommandFailure(checkout),
-            gt("Could not prepare the pull request checkout."),
+            gt`Could not prepare the pull request checkout.`,
           );
           return;
         }
         if (!checkout.value.isOnPullRequestHead) {
           fail(
             null,
-            gt("The worktree is not on the pull request head. Check for local changes and retry."),
+            gt`The worktree is not on the pull request head. Check for local changes and retry.`,
           );
           return;
         }
@@ -459,7 +459,7 @@ function TvPullRequestStartThread({
         },
       });
       if (created._tag === "Failure") {
-        fail(squashAtomCommandFailure(created), gt("Could not open a thread"));
+        fail(squashAtomCommandFailure(created), gt`Could not open a thread`);
         return;
       }
       setStage("created");
@@ -467,7 +467,7 @@ function TvPullRequestStartThread({
     if (stage !== "linked") {
       const linked = await settlePromise(() => linkThread(threadId));
       if (linked._tag === "Failure") {
-        fail(squashAtomCommandFailure(linked), gt("Could not update the pull request link."));
+        fail(squashAtomCommandFailure(linked), gt`Could not update the pull request link.`);
         return;
       }
       setStage("linked");
@@ -488,7 +488,7 @@ function TvPullRequestStartThread({
       if (started._tag === "Failure") {
         fail(
           squashAtomCommandFailure(started),
-          gt("The thread was linked, but the agent could not start."),
+          gt`The thread was linked, but the agent could not start.`,
         );
         return;
       }
@@ -500,15 +500,15 @@ function TvPullRequestStartThread({
   return (
     <TvModal
       open
-      title={gt("Start a thread for this PR")}
+      title={gt`Start a thread for this PR`}
       onOpenChange={(open) => {
         if (!open && !busy) onClose();
       }}
     >
       <div className="grid min-h-0 gap-3 overflow-y-auto overscroll-contain p-5">
         <TvSelect
-          label={gt("Project")}
-          placeholder={gt("Choose a project")}
+          label={gt`Project`}
+          placeholder={gt`Choose a project`}
           value={projectId}
           disabled={busy || stage !== "new"}
           options={projects.map((entry) => ({ value: entry.id, label: entry.title }))}
@@ -519,7 +519,7 @@ function TvPullRequestStartThread({
             <T>This thread will link to the PR without checking out its branch.</T>
           </p>
         ) : null}
-        <div role="group" aria-label={gt("Agent task")} className="flex flex-wrap gap-1.5">
+        <div role="group" aria-label={gt`Agent task`} className="flex flex-wrap gap-1.5">
           {INTENTS.map((entry) => (
             <TvButton
               key={entry.id}
@@ -536,8 +536,8 @@ function TvPullRequestStartThread({
           className={TV_FIELD}
           rows={3}
           maxLength={12000}
-          aria-label={gt("Additional instructions (optional)")}
-          placeholder={gt("Additional instructions (optional)")}
+          aria-label={gt`Additional instructions (optional)`}
+          placeholder={gt`Additional instructions (optional)`}
           value={instruction}
           disabled={busy}
           onChange={(event) => setInstruction(event.currentTarget.value)}

@@ -33,9 +33,7 @@ export function ProjectPinButton(props: {
   readonly shortcutLabel?: string | null;
 }) {
   const gt = useGT();
-  const action = props.pinned
-    ? gt("Unpin {name}", { name: props.name })
-    : gt("Pin {name}", { name: props.name });
+  const action = props.pinned ? gt`Unpin ${{ name: props.name }}` : gt`Pin ${{ name: props.name }}`;
   return (
     <span
       className={cn(
@@ -49,9 +47,7 @@ export function ProjectPinButton(props: {
         tabIndex={-1}
         aria-hidden="true"
         title={
-          props.shortcutLabel
-            ? gt("{action} ({shortcut})", { action, shortcut: props.shortcutLabel })
-            : action
+          props.shortcutLabel ? gt`${{ action }} (${{ shortcut: props.shortcutLabel }})` : action
         }
         onPointerDown={(event) => event.stopPropagation()}
         onMouseDown={(event) => event.preventDefault()}

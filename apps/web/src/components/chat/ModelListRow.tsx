@@ -107,9 +107,9 @@ export const ModelListRow = memo(function ModelListRow(props: {
               props.docked &&
                 "stock-dark:border-(--silk-selection-edge) stock-dark:bg-(image:--silk-cta-bg) stock-dark:text-(--silk-cta-foreground)",
             )}
-            aria-label={gt("New model")}
+            aria-label={gt`New model`}
           >
-            {gt("New", { $context: "badge on a newly added model" })}
+            {gt({ context: "badge on a newly added model" })`New`}
           </span>
         ) : null}
         {props.unavailable ? (
@@ -133,7 +133,7 @@ export const ModelListRow = memo(function ModelListRow(props: {
                 event.stopPropagation();
               }}
               disabled={Boolean(props.disabledReason)}
-              aria-label={props.isFavorite ? gt("Remove from favorites") : gt("Add to favorites")}
+              aria-label={props.isFavorite ? gt`Remove from favorites` : gt`Add to favorites`}
             >
               <StarIcon
                 className={cn(
@@ -145,7 +145,7 @@ export const ModelListRow = memo(function ModelListRow(props: {
               />
             </Button>
           }
-          label={props.isFavorite ? gt("Remove from favorites") : gt("Add to favorites")}
+          label={props.isFavorite ? gt`Remove from favorites` : gt`Add to favorites`}
           align="center"
         />
         {props.jumpLabel ? <Kbd>{props.jumpLabel}</Kbd> : null}

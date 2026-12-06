@@ -50,11 +50,11 @@ function TvProviderLogo({ provider, className }: { provider: ServerProvider; cla
 function optionLabel(label: string, gt: ReturnType<typeof useGT>) {
   switch (label) {
     case "Reasoning":
-      return gt("Reasoning");
+      return gt`Reasoning`;
     case "Service Tier":
-      return gt("Service Tier");
+      return gt`Service Tier`;
     case "Cyber Access":
-      return gt("Cyber Access");
+      return gt`Cyber Access`;
     default:
       return label;
   }
@@ -122,7 +122,7 @@ export function TvModelPickerModal({
 
   return (
     <TvModal
-      title={gt("Choose an agent model and effort")}
+      title={gt`Choose an agent model and effort`}
       wide
       open
       onOpenChange={(open) => {
@@ -154,7 +154,7 @@ export function TvModelPickerModal({
                 <span
                   role="img"
                   aria-label={
-                    tvProviderReady(entry) ? gt("Provider ready") : gt("Provider unavailable")
+                    tvProviderReady(entry) ? gt`Provider ready` : gt`Provider unavailable`
                   }
                   className={cn(
                     "size-2.5 shrink-0 rounded-full",
@@ -176,8 +176,8 @@ export function TvModelPickerModal({
           <input
             className={TV_FIELD}
             type="search"
-            aria-label={gt("Search models")}
-            placeholder={gt("Search models")}
+            aria-label={gt`Search models`}
+            placeholder={gt`Search models`}
             value={query}
             onChange={(event) => setQuery(event.currentTarget.value)}
           />

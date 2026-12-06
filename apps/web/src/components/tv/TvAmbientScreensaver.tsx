@@ -111,7 +111,7 @@ export default function TvAmbientScreensaver({
   return (
     <dialog
       ref={dialog}
-      aria-label={gt("Ambient screensaver")}
+      aria-label={gt`Ambient screensaver`}
       data-tv-ambient
       className={cn(
         "inset-0 m-0 size-full max-h-none max-w-none overflow-hidden border-0 bg-(--silk-frame-bg) text-sm 2xl:text-lg text-tv-ink backdrop:bg-transparent",
@@ -282,7 +282,7 @@ function AmbientCarousel({
           </div>
           <div
             role="group"
-            aria-label={gt("Standby slides")}
+            aria-label={gt`Standby slides`}
             className="flex min-w-0 gap-2 overflow-x-auto overscroll-contain [scrollbar-width:none]"
           >
             <TvButton
@@ -298,7 +298,7 @@ function AmbientCarousel({
                 compact
                 key={mission.key}
                 className="shrink-0 rounded-full px-3"
-                aria-label={gt("Live session: {title}", { title: mission.shell.title })}
+                aria-label={gt`Live session: ${{ title: mission.shell.title }}`}
                 aria-pressed={current === mission.key}
                 onClick={() => select(mission.key)}
               >
