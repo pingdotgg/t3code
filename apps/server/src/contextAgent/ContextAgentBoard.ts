@@ -1,18 +1,25 @@
-import type {
-  ContextAgentBoardUpdate,
-  OrchestrationV2ProviderThread,
-  ServerSettings,
-  ThreadId,
+import {
+  type ContextAgentBoardUpdate,
+  type ContextAgentCardAgentUpdate,
+  ContextAgentCommandError,
+  type ContextAgentCommandInput,
+  ContextAgentCommandResult,
+  type ContextAgentSubscribeCardAgentInput,
+  type OrchestrationV2ProviderThread,
+  type ServerSettings,
+  type ThreadId,
 } from "@t3tools/contracts";
 import {
   ContextAgentDriver,
   ContextAgentSettings,
   makeContextAgentBoardFeeds,
+  sendAgentMessage,
   type ContextAgentBoardTarget,
 } from "@t3tools/provider-context-agent/server";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Match from "effect/Match";
 import * as Option from "effect/Option";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
@@ -30,6 +37,14 @@ export class ContextAgentBoard extends Context.Service<
   ContextAgentBoard,
   {
     readonly subscribe: (threadId: ThreadId) => Stream.Stream<ContextAgentBoardUpdate>;
+    /** One board agent's newest `limit` messages, now and as it works. */
+    readonly subscribeAgent: (
+      input: ContextAgentSubscribeCardAgentInput,
+    ) => Stream.Stream<ContextAgentCardAgentUpdate>;
+    /** Carries out a client's command on the thread's board, in the engine. */
+    readonly command: (
+      input: ContextAgentCommandInput,
+    ) => Effect.Effect<ContextAgentCommandResult, ContextAgentCommandError>;
   }
 >()("t3/contextAgent/ContextAgentBoard") {}
 
@@ -75,7 +90,8 @@ const sameTarget = (
 const make = Effect.gen(function* () {
   const orchestrator = yield* Orchestrator.OrchestratorV2;
   const serverSettings = yield* ServerSettingsService.ServerSettingsService;
-  const feeds = yield* makeContextAgentBoardFeeds(yield* HttpClient.HttpClient);
+  const httpClient = yield* HttpClient.HttpClient;
+  const feeds = yield* makeContextAgentBoardFeeds(httpClient);
 
   const lookup = Effect.fn("ContextAgentBoard.lookup")(function* (threadId: ThreadId) {
     const records = yield* orchestrator.getThreadRecords(threadId, ["providerThreads"]);
@@ -83,27 +99,56 @@ const make = Effect.gen(function* () {
     return contextAgentBoardTarget(records.providerThreads, settings.providerInstances);
   });
 
-  return ContextAgentBoard.of({
-    // A new thread has no session until its first turn, so it is looked up until it has one.
-    subscribe: (threadId) =>
-      Stream.fromEffect(
-        lookup(threadId).pipe(
-          Effect.tapCause((cause) =>
-            Effect.logDebug("Context-agent board lookup failed", { threadId, cause }),
-          ),
-          Effect.orElseSucceed(Option.none<ContextAgentBoardTarget>),
-        ),
-      ).pipe(
-        Stream.repeat(Schedule.spaced(LOOKUP_INTERVAL)),
-        Stream.takeUntil(Option.isSome),
-        Stream.changesWith(sameTarget),
-        Stream.switchMap(
-          Option.match({
-            onNone: () => Stream.succeed(null),
-            onSome: feeds.subscribe,
-          }),
-        ),
+  const target = (threadId: ThreadId) =>
+    lookup(threadId).pipe(
+      Effect.tapCause((cause) =>
+        Effect.logDebug("Context-agent board lookup failed", { threadId, cause }),
       ),
+      Effect.orElseSucceed(Option.none<ContextAgentBoardTarget>),
+    );
+
+  /** A new thread has no session until its first turn, so it is looked up until it has one. */
+  const follow = <A>(
+    threadId: ThreadId,
+    view: (found: ContextAgentBoardTarget) => Stream.Stream<A>,
+  ): Stream.Stream<A | null> =>
+    Stream.fromEffect(target(threadId)).pipe(
+      Stream.repeat(Schedule.spaced(LOOKUP_INTERVAL)),
+      Stream.takeUntil(Option.isSome),
+      Stream.changesWith(sameTarget),
+      Stream.switchMap(
+        Option.match({
+          onNone: () => Stream.succeed(null),
+          onSome: view,
+        }),
+      ),
+    );
+
+  const command = Effect.fn("ContextAgentBoard.command")(function* ({
+    threadId,
+    command,
+  }: ContextAgentCommandInput) {
+    const found = yield* target(threadId);
+    if (Option.isNone(found)) {
+      return yield* new ContextAgentCommandError({
+        reason: "unknown_thread",
+        message: "This thread does not run on context-agent yet.",
+      });
+    }
+    const { appUrl, sessionId } = found.value;
+    return yield* Match.valueTags(command, {
+      SendCardAgentMessage: (message) =>
+        Effect.map(sendAgentMessage(httpClient, appUrl, sessionId, message), (delivery) =>
+          ContextAgentCommandResult.cases.CardAgentMessageSent.make({ delivery }),
+        ),
+    });
+  });
+
+  return ContextAgentBoard.of({
+    subscribe: (threadId) => follow(threadId, feeds.subscribe),
+    subscribeAgent: ({ threadId, subagentId, limit }) =>
+      follow(threadId, (found) => feeds.subscribeAgent({ ...found, subagentId, limit })),
+    command,
   });
 });
 

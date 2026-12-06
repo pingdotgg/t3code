@@ -518,7 +518,12 @@ import { Project, ProjectMutation, ProjectMutationError } from "./project.ts";
 import {
   CONTEXT_AGENT_WS_METHODS,
   ContextAgentBoardUpdate,
+  ContextAgentCardAgentUpdate,
+  ContextAgentCommandError,
+  ContextAgentCommandInput,
+  ContextAgentCommandResult,
   ContextAgentSubscribeBoardInput,
+  ContextAgentSubscribeCardAgentInput,
 } from "./contextAgentBoard.ts";
 
 export const WS_METHODS = {
@@ -2489,6 +2494,19 @@ const WsContextAgentSubscribeBoardRpc = Rpc.make(CONTEXT_AGENT_WS_METHODS.subscr
   stream: true,
 });
 
+const WsContextAgentSubscribeCardAgentRpc = Rpc.make(CONTEXT_AGENT_WS_METHODS.subscribeCardAgent, {
+  payload: ContextAgentSubscribeCardAgentInput,
+  success: ContextAgentCardAgentUpdate,
+  error: EnvironmentAuthorizationError,
+  stream: true,
+});
+
+const WsContextAgentCommandRpc = Rpc.make(CONTEXT_AGENT_WS_METHODS.command, {
+  payload: ContextAgentCommandInput,
+  success: ContextAgentCommandResult,
+  error: Schema.Union([ContextAgentCommandError, EnvironmentAuthorizationError]),
+});
+
 const WsSubscribeTerminalMetadataRpc = Rpc.make(WS_METHODS.subscribeTerminalMetadata, {
   payload: Schema.Struct({}),
   success: TerminalMetadataStreamEvent,
@@ -2975,4 +2993,6 @@ export const WsRpcGroup = RpcGroup.make(
   WsOrchestrationV2SubscribeCommandOutputRpc,
   WsOrchestrationV2SubscribePromptSuggestionRpc,
   WsContextAgentSubscribeBoardRpc,
+  WsContextAgentSubscribeCardAgentRpc,
+  WsContextAgentCommandRpc,
 ).middleware(RpcScopeAuthorization);

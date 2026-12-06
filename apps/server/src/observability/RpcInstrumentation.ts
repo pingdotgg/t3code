@@ -41,6 +41,8 @@ const RPC_AGGREGATES = {
   [ORCHESTRATION_V2_WS_METHODS.subscribeCommandOutput]: "orchestrationV2",
   [ORCHESTRATION_V2_WS_METHODS.subscribePromptSuggestion]: "orchestrationV2",
   [CONTEXT_AGENT_WS_METHODS.subscribeBoard]: "contextAgent",
+  [CONTEXT_AGENT_WS_METHODS.subscribeCardAgent]: "contextAgent",
+  [CONTEXT_AGENT_WS_METHODS.command]: "contextAgent",
   [WS_METHODS.projectsMutate]: "orchestration",
   [WS_METHODS.serverProbe]: "server",
   [WS_METHODS.serverGetConfig]: "server",
