@@ -154,14 +154,15 @@ export function useDictationShortcut(input: ShortcutInput) {
       const { keybindings, terminalOpen, modelPickerOpen, disabled } = current.current;
       const previewFocus = current.current.previewFocus ?? false;
       const command = resolveShortcutCommand(event, keybindings, {
-        context: {
+        matchCommand: (candidate) => candidate === "composer.dictation",
+        readContext: () => ({
           terminalFocus: getTerminalFocusOwner() !== null,
           terminalOpen,
           modelPickerOpen,
           previewFocus,
           previewOpen: previewFocus,
           ...(previewFocus ? { editableFocus: true } : {}),
-        },
+        }),
       });
       if (command !== "composer.dictation") return;
       const canStart = speech.state.phase === "idle" || speech.state.phase === "error";
