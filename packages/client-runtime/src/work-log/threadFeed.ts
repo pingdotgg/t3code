@@ -1397,20 +1397,38 @@ function deriveThreadFeedRunFolds(
     ) {
       continue;
     }
-    const terminalAssistantId = group.entries.findLast((entry) => entry.type === "message")?.id;
+    const terminalEntryIndex = group.entries.findLastIndex((entry) => entry.type === "message");
+    const terminalEntry =
+      terminalEntryIndex >= 0 ? (group.entries[terminalEntryIndex] ?? null) : null;
+    const effectiveTerminalEntryIndex =
+      terminalEntry !== null ? terminalEntryIndex : group.entries.length;
     // Folded dividers lose their place in the turn, so only the latest stays visible.
     const visibleCompactionId = group.entries.findLast(
       (entry) => entry.type === "activity-group" && isContextCompactionActivityGroup(entry),
     )?.id;
     const hiddenEntryIds = new Set(
       group.entries
-        .filter(
-          (entry) =>
-            entry.id !== terminalAssistantId &&
+        .filter((entry, index) => {
+          if (entry === terminalEntry) return false;
+          const isCompaction =
+            entry.type === "activity-group" && isContextCompactionActivityGroup(entry);
+          const isFoldableTrailingActivity =
+            entry.type === "activity-group" &&
+            entry.activities.every(
+              (activity) =>
+                activity.projectedItem.item.type !== "subagent" &&
+                activity.lifecycleStatus !== "inProgress" &&
+                !workEntryDisplayIndicatesToolFailure(activity.workEntry),
+            );
+          if (!isCompaction && index > effectiveTerminalEntryIndex && !isFoldableTrailingActivity) {
+            return false;
+          }
+          return (
             !(entry.type === "message" && retainedAnswerIds.has(entry.message.id)) &&
             entry.id !== visibleCompactionId &&
-            !staysOutOfFold(entry),
-        )
+            !staysOutOfFold(entry)
+          );
+        })
         .map((entry) => entry.id),
     );
     const firstEntry = group.entries[0];
@@ -1423,9 +1441,6 @@ function deriveThreadFeedRunFolds(
           !(entry.type === "activity-group" && isContextCompactionActivityGroup(entry)),
       );
     if (!hidesNonCompactionWork(group.entries)) continue;
-    const terminalEntry = terminalAssistantId
-      ? group.entries.find((entry) => entry.id === terminalAssistantId)
-      : null;
     const latestRunMatches = latestRun?.runId === runId;
     const lastEntryEnd =
       lastEntry.type === "message" ? lastEntry.message.updatedAt : lastEntry.createdAt;
@@ -2232,11 +2247,17 @@ function appendPresentedFeedEntry(
     result.push(entry);
     return;
   }
+  const singleActivity = entry.activities.length === 1 ? entry.activities[0] : undefined;
   if (
     isContextCompactionActivityGroup(entry) ||
     isContextHandoffActivityGroup(entry) ||
     isUserInputActivityGroup(entry) ||
-    entry.activities[0]?.projectedItem.item.type === "subagent"
+    entry.activities[0]?.projectedItem.item.type === "subagent" ||
+    (singleActivity !== undefined &&
+      (singleActivity.prominent ||
+        (singleActivity.projectedItem.item.type === "error" &&
+          singleActivity.projectedItem.item.status === "failed") ||
+        singleActivity.projectedItem.item.type === "notification"))
   ) {
     result.push(entry);
     return;
