@@ -17,7 +17,7 @@ import { Pressable } from "../../ui/Pressable.tsx";
 import { imageLoaderFor } from "../../ui/RemoteImage.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { shareUrl } from "../../ui/uikit.ts";
-import { shareMediaUrl } from "../files/FilePreviews.tsx";
+import { MediaMenu, shareMediaUrl } from "../files/FilePreviews.tsx";
 import { openAttachment } from "../files/openAttachment.ts";
 import { VideoFilePreview } from "../files/VideoFilePreview.tsx";
 import { cachedImageDimensions, displaySize, rememberImageDimensions } from "./ViewedImages.tsx";
@@ -126,21 +126,23 @@ export function AttachmentImage(props: {
     );
   }
   return (
-    <Pressable onPress={() => open(attachment, props.gallery, views)}>
-      <Image
-        ref={(view: NativeView | null) => {
-          if (view === null) return;
-          views.set(attachment.id, view);
-          return () => {
-            if (views.get(attachment.id) === view) views.delete(attachment.id);
-          };
-        }}
-        image={imageLoaderFor(url)}
-        resizeMode="cover"
-        layout={{ ...layout, overflow: "hidden" }}
-        style={style}
-      />
-    </Pressable>
+    <MediaMenu url={url} media={{ name: attachment.name, mimeType: attachment.mimeType }}>
+      <Pressable onPress={() => open(attachment, props.gallery, views)}>
+        <Image
+          ref={(view: NativeView | null) => {
+            if (view === null) return;
+            views.set(attachment.id, view);
+            return () => {
+              if (views.get(attachment.id) === view) views.delete(attachment.id);
+            };
+          }}
+          image={imageLoaderFor(url)}
+          resizeMode="cover"
+          layout={{ ...layout, overflow: "hidden" }}
+          style={style}
+        />
+      </Pressable>
+    </MediaMenu>
   );
 }
 

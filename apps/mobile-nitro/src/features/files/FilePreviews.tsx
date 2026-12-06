@@ -2,7 +2,7 @@ import type { AssetResource, EnvironmentId } from "@t3tools/contracts";
 import { imageMimeType } from "@t3tools/shared/image";
 import { videoMimeType } from "@t3tools/shared/video";
 import { msg } from "gt-i18n";
-import { useCallback, useEffect, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useState } from "react";
 import { Platform } from "nitro-ui-core";
 import { useRoute } from "nitro-ui-navigation";
 import { View } from "nitro-ui-renderer";
@@ -13,6 +13,7 @@ import { openUrl } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { useAssetUrl } from "../../state/assets.ts";
 import { Button } from "../../ui/Button.tsx";
+import { ContextMenu } from "../../ui/ContextMenu.tsx";
 import { ImageGalleryView } from "../../ui/ImageGalleryView.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { useSafeArea } from "../../ui/safeArea.ts";
@@ -379,6 +380,34 @@ function inferredImageMimeType(title: string, url: string | null): string {
     (url
       ? (imageMimeType({ name: url.split("?", 1)[0] ?? "", mimeType: "" }) ?? "image/png")
       : "image/png")
+  );
+}
+
+/** Long press offers `urlMenuItems` for media in a feed, which shows no buttons of its own. */
+export function MediaMenu(props: {
+  readonly url: string;
+  readonly media: UrlMediaInfo;
+  readonly children: ReactNode;
+}) {
+  const m = useMessages();
+  const actions = () => urlMenuItems(props.url, m, props.media);
+  return (
+    <ContextMenu
+      items={() =>
+        actions().map((action) => ({
+          id: action.id,
+          title: action.title,
+          systemImage: action.icon,
+        }))
+      }
+      onSelect={(id) =>
+        actions()
+          .find((action) => action.id === id)
+          ?.onPress()
+      }
+    >
+      {props.children}
+    </ContextMenu>
   );
 }
 

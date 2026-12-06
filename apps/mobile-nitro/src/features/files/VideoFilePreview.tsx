@@ -1,5 +1,5 @@
 import { msg } from "gt-i18n";
-import { useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { Image, Text, View } from "nitro-ui-renderer";
 import { ImageLoader } from "nitro-ui-renderer/hybrids";
 
@@ -14,6 +14,7 @@ import { mediaLibraryKind, videoPoster } from "../../ui/uikit.ts";
 import { VideoPlayerView } from "../../ui/VideoPlayerView.tsx";
 import {
   inferMediaMimeType,
+  MediaMenu,
   saveMediaUrlToLibrary,
   shareMediaUrl,
   type UrlMediaInfo,
@@ -257,6 +258,20 @@ function VideoActionBar(props: {
   );
 }
 
+function MaybeMediaMenu(props: {
+  readonly url: string;
+  readonly media: UrlMediaInfo | undefined;
+  readonly children: ReactNode;
+}) {
+  return props.media === undefined ? (
+    props.children
+  ) : (
+    <MediaMenu url={props.url} media={props.media}>
+      {props.children}
+    </MediaMenu>
+  );
+}
+
 /** Native video player for workspace files, attachments, and inline markdown/forge videos. */
 export function VideoFilePreview(props: {
   readonly url: string | null;
@@ -319,35 +334,36 @@ export function VideoFilePreview(props: {
             />
           </View>
         ) : (
-          <View
-            layout={{ width: "100%", height, overflow: "hidden" }}
-            style={{ background: "#000000", cornerRadius: radius }}
-          >
-            {playing ? (
-              <VideoPlayerView
-                key={`${props.url}:${attempt}`}
-                url={props.url}
-                autoplay
-                showsControls
-                layout={{ flex: 1 }}
-                onReady={(width, heightPx) => {
-                  if (width > 0 && heightPx > 0) setAspect(width / heightPx);
-                }}
-                onError={(message) =>
-                  setError(message || m(msg("Open it in Safari or share it to another app.")))
-                }
-              />
-            ) : (
-              <VideoPoster
-                url={props.url}
-                name={props.media?.name}
-                onAspect={setAspect}
-                onPlay={() => setPlaying(true)}
-              />
-            )}
-          </View>
+          <MaybeMediaMenu url={props.url} media={props.media}>
+            <View
+              layout={{ width: "100%", height, overflow: "hidden" }}
+              style={{ background: "#000000", cornerRadius: radius }}
+            >
+              {playing ? (
+                <VideoPlayerView
+                  key={`${props.url}:${attempt}`}
+                  url={props.url}
+                  autoplay
+                  showsControls
+                  layout={{ flex: 1 }}
+                  onReady={(width, heightPx) => {
+                    if (width > 0 && heightPx > 0) setAspect(width / heightPx);
+                  }}
+                  onError={(message) =>
+                    setError(message || m(msg("Open it in Safari or share it to another app.")))
+                  }
+                />
+              ) : (
+                <VideoPoster
+                  url={props.url}
+                  name={props.media?.name}
+                  onAspect={setAspect}
+                  onPlay={() => setPlaying(true)}
+                />
+              )}
+            </View>
+          </MaybeMediaMenu>
         )}
-        {props.media ? <VideoActionBar url={props.url} media={props.media} /> : null}
       </View>
     );
   }
