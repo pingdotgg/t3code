@@ -317,7 +317,7 @@ export function SidebarModeSwitch({ onBackdrop = false }: { readonly onBackdrop?
             data-sidebar-mode-switch=""
             aria-label={onWorkflows ? gt`Workspace: Workflows` : gt`Workspace: Threads`}
             className={cn(
-              "group/brand relative z-10 ml-1 flex h-7 max-w-full min-w-0 shrink cursor-pointer items-center gap-1 rounded-md px-1 outline-hidden ring-ring transition-colors [-webkit-app-region:no-drag] focus-visible:ring-2 focus-visible:ring-inset md:ml-[calc(var(--workspace-titlebar-content-left)-4px)]",
+              "group/brand relative z-10 ml-1 flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-md px-1 outline-hidden ring-ring transition-colors [-webkit-app-region:no-drag] focus-visible:ring-2 focus-visible:ring-inset md:ml-[calc(var(--workspace-titlebar-content-left)-4px)]",
               onBackdrop
                 ? "text-white hover:bg-white/10 data-popup-open:bg-white/10"
                 : "text-foreground hover:bg-sidebar-row-hover data-popup-open:bg-sidebar-row-hover",
