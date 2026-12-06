@@ -58,9 +58,25 @@ export function getCommandPaletteOpener(): HTMLElement | null {
 // The palette is only mounted on app-shell routes (not /pair, sign-in or
 // landings), so its shortcuts must stay inert elsewhere.
 let mountedPalettes = 0;
+let mountedPalettePopups = 0;
 
 export function isCommandPaletteMounted(): boolean {
   return mountedPalettes > 0;
+}
+
+export function isCommandPalettePopupMounted(): boolean {
+  return mountedPalettePopups > 0;
+}
+
+export function registerCommandPalettePopup(node: Element | null): (() => void) | undefined {
+  if (node === null) return undefined;
+  mountedPalettePopups += 1;
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    mountedPalettePopups = Math.max(0, mountedPalettePopups - 1);
+  };
 }
 
 /**

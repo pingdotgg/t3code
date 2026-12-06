@@ -641,4 +641,59 @@ describe("composer and pull request shortcuts", () => {
       );
     }
   });
+
+  it("defers lazy context getters until a relevant binding matches modifiers and key", () => {
+    let reads = 0;
+    const context = () => {
+      reads += 1;
+      return {
+        composerFocus: true,
+        editableFocus: true,
+        composerRequiresModifier: true,
+        terminalFocus: true,
+      };
+    };
+
+    for (const nonMatch of [
+      event({ key: "a" }),
+      event({ key: "A", shiftKey: true }),
+      event({ key: "q", metaKey: true, altKey: true }),
+    ]) {
+      assert.isNull(
+        resolveShortcutCommand(nonMatch, DEFAULT_RESOLVED_KEYBINDINGS, {
+          platform: "MacIntel",
+          context,
+        }),
+      );
+      assert.isFalse(
+        isSidebarToggleShortcut(nonMatch, DEFAULT_RESOLVED_KEYBINDINGS, {
+          platform: "MacIntel",
+          context,
+        }),
+      );
+    }
+    assert.isFalse(
+      isSidebarToggleShortcut(event({ key: "c" }), DEFAULT_RESOLVED_KEYBINDINGS, {
+        platform: "MacIntel",
+        context,
+      }),
+    );
+    assert.strictEqual(reads, 0);
+
+    assert.strictEqual(
+      resolveShortcutCommand(
+        event({ key: "Enter", metaKey: true, shiftKey: true }),
+        DEFAULT_RESOLVED_KEYBINDINGS,
+        { platform: "MacIntel", context },
+      ),
+      "composer.sendAndNextThread",
+    );
+    assert.isFalse(
+      isSidebarToggleShortcut(event({ key: "b", ctrlKey: true }), DEFAULT_RESOLVED_KEYBINDINGS, {
+        platform: "Win32",
+        context,
+      }),
+    );
+    assert.strictEqual(reads, 2);
+  });
 });

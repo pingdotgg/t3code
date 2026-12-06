@@ -180,6 +180,7 @@ import { resolvePastedPath } from "@t3tools/shared/path";
 import {
   dispatchCommandPalette,
   getCommandPaletteReturnFocus,
+  registerCommandPalettePopup,
   useCommandPaletteMount,
   useCommandPaletteStore,
 } from "../commandPaletteStore";
@@ -436,6 +437,7 @@ function CommandPaletteDialog(props: {
           initialContext={props.initialContext}
         />
       )}
+      <span aria-hidden="true" hidden ref={registerCommandPalettePopup} />
     </CommandDialogPopup>
   );
 }

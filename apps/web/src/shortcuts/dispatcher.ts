@@ -36,6 +36,7 @@ export interface CommandScopeOptions {
 
 interface CommandScope {
   readonly commands: CommandHandlers;
+  readonly hasCommands: boolean;
   readonly options: CommandScopeOptions;
 }
 
@@ -68,22 +69,43 @@ export function isInsideKeybindingCapture(target: EventTarget | null): boolean {
   return target instanceof Element && target.closest("[data-keybinding-capture]") !== null;
 }
 
-function scopeCommandHandler(scope: CommandScope, event: KeyboardEvent) {
-  if (event.isComposing || event.keyCode === 229) return undefined;
+interface DispatchMemo {
+  readonly platform: string;
+  readonly getPrimaryKeybindings: () => ResolvedKeybindingsConfig;
+  readonly getFocusContext: () => Partial<ShortcutMatchContext>;
+}
+
+function makeDispatchMemo(event: KeyboardEvent): DispatchMemo {
+  let cachedFocusContext: Partial<ShortcutMatchContext> | undefined;
+  let cachedPrimaryKeybindings: ResolvedKeybindingsConfig | undefined;
+  return {
+    platform: navigator.platform,
+    getPrimaryKeybindings: () =>
+      (cachedPrimaryKeybindings ??= appAtomRegistry.get(primaryServerKeybindingsAtom)),
+    getFocusContext: () => (cachedFocusContext ??= readFocusContext(event)),
+  };
+}
+
+function scopeCommandHandler(scope: CommandScope, event: KeyboardEvent, memo: DispatchMemo) {
+  if (!scope.hasCommands || event.isComposing || event.keyCode === 229) return undefined;
   const { commands, options } = scope;
   const command = resolveShortcutCommand(
     event,
-    options.keybindings?.() ?? appAtomRegistry.get(primaryServerKeybindingsAtom),
-    { context: { ...readFocusContext(event), ...options.context?.() } },
+    options.keybindings?.() ?? memo.getPrimaryKeybindings(),
+    {
+      platform: memo.platform,
+      matchCommand: (candidate) => commands[candidate] !== undefined,
+      context: () => ({ ...memo.getFocusContext(), ...options.context?.() }),
+    },
   );
   return command === null ? undefined : commands[command];
 }
 
-function runScope(scope: CommandScope, event: KeyboardEvent): boolean {
+function runScope(scope: CommandScope, event: KeyboardEvent, memo: DispatchMemo): boolean {
   const { options } = scope;
   if (options.when && !options.when(event)) return false;
   if (options.onKeyDown && options.onKeyDown(event) !== false) return true;
-  const handler = scopeCommandHandler(scope, event);
+  const handler = scopeCommandHandler(scope, event, memo);
   if (handler === undefined) return false;
   if (blockConfirmationShortcut(event)) return true;
   return handler(event) !== false;
@@ -94,18 +116,20 @@ function runScope(scope: CommandScope, event: KeyboardEvent): boolean {
  * consume it. Capture scopes have already run (and declined) by the time a widget sees it.
  */
 export function hasCommandForKeyDown(event: KeyboardEvent): boolean {
+  const memo = makeDispatchMemo(event);
   return globalScopes.some(
     (scope) =>
       (!scope.options.when || scope.options.when(event)) &&
-      scopeCommandHandler(scope, event) !== undefined,
+      scopeCommandHandler(scope, event, memo) !== undefined,
   );
 }
 
 function runScopes(scopes: readonly CommandScope[], event: KeyboardEvent): boolean {
+  const memo = makeDispatchMemo(event);
   for (let index = scopes.length - 1; index >= 0; index -= 1) {
     if (event.defaultPrevented) return true;
     const scope = scopes[index];
-    if (scope && runScope(scope, event)) return true;
+    if (scope && runScope(scope, event, memo)) return true;
   }
   return false;
 }
@@ -143,7 +167,11 @@ export function registerCommands(
   options: CommandScopeOptions = {},
 ): () => void {
   const scopes = options.observe ? observerScopes : options.capture ? captureScopes : globalScopes;
-  return pushScope(scopes, { commands, options });
+  return pushScope(scopes, {
+    commands,
+    hasCommands: Object.keys(commands).length > 0,
+    options,
+  });
 }
 
 type MenuActionHandler = () => void;
