@@ -148,8 +148,8 @@ const LONG_TURN_WORK_PAGE_BUDGET = {
 
 const SOCKET_BUDGETS = {
   // One ordinary turn replays in 11 KB. With its tool bodies it is over 900 KB.
-  shortTurnResume: { decodedBytes: 13_000, messages: 2 },
-  longTurnColdOpen: { decodedBytes: LONG_TURN_FINISHED_BUDGET.decodedBytes, messages: 2 },
+  shortTurnResume: { decodedBytes: 13_000, messages: 1 },
+  longTurnColdOpen: { decodedBytes: LONG_TURN_FINISHED_BUDGET.decodedBytes, messages: 1 },
   // These three send no rows. A snapshot in their place is 393 KB for the thread, 42 KB for the shell.
   idleThreadResume: { decodedBytes: 200, messages: 1 },
   // A subscribe that does not name the snapshot's project identities gets the project again: 851 B.
