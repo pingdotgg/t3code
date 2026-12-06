@@ -161,11 +161,11 @@ export class WorkspaceFileSystem extends Context.Service<
 const UTF8_BOM = "\uFEFF";
 const bom = Buffer.from(UTF8_BOM);
 
-async function readBytes(handle: NodeFSP.FileHandle, length: number) {
+async function readBytes(handle: NodeFSP.FileHandle, length: number, start = 0) {
   const bytes = Buffer.alloc(length);
   let offset = 0;
   while (offset < length) {
-    const { bytesRead } = await handle.read(bytes, offset, length - offset, offset);
+    const { bytesRead } = await handle.read(bytes, offset, length - offset, start + offset);
     if (!bytesRead) break;
     offset += bytesRead;
   }
@@ -246,22 +246,38 @@ async function writeExisting(
     throw new RangeError("Saved text must be valid UTF-8 without NUL and fit the read limit.");
   }
   const next = Buffer.from(output);
+  const stillMatches = async (expected: Uint8Array, start = 0, fileSize = expected.length) => {
+    const current = await handle.stat({ bigint: true });
+    if (current.size !== BigInt(fileSize)) return false;
+    if (!(await readBytes(handle, expected.length, start)).equals(expected)) return false;
+    return await stillNamesFile(requestedPath, filePath, current);
+  };
+
   if (!(await stillNamesFile(requestedPath, filePath, stat))) return false;
   let offset = 0;
+  let length = next.length;
   while (offset < next.length) {
-    const { bytesWritten } = await handle.write(next, offset, next.length - offset, offset);
+    if (offset > 0) {
+      const original = bytes.subarray(offset, offset + length);
+      if (!(await stillMatches(original, offset, Math.max(size, offset)))) return false;
+    }
+    const { bytesWritten } = await handle.write(next, offset, length, offset);
     if (!bytesWritten) throw new Error("File write made no progress.");
     offset += bytesWritten;
+    // Check only the next overwrite. Doubling lets writes grow again while
+    // keeping the total bytes rechecked linear even after many short writes.
+    length = Math.min(next.length - offset, 2 * bytesWritten);
   }
-  await handle.truncate(next.length);
+  if (next.length < size) {
+    // Truncating before checking would hide an outside edit to the old tail.
+    next.copy(bytes);
+    if (!(await stillMatches(bytes))) return false;
+    await handle.truncate(next.length);
+  }
   await handle.sync();
 
-  // The phone clears its draft on success. Another editor can replace the
-  // path or write through a different handle while this one stays open.
-  const saved = await handle.stat({ bigint: true });
-  if (saved.size !== BigInt(next.length)) return false;
-  if (!(await readBytes(handle, next.length)).equals(next)) return false;
-  return await stillNamesFile(requestedPath, filePath, saved);
+  // The phone can clear its draft on success. Check the bytes and path again.
+  return await stillMatches(next);
 }
 
 async function startsWithUtf8Bom(filePath: string): Promise<boolean> {

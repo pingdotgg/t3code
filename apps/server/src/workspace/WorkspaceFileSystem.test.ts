@@ -34,9 +34,9 @@ const interceptFile = Effect.fn("interceptFile")(function* (
   target: string | readonly string[],
   options: {
     maxLength?: number;
-    interruptAfter?: number;
+    maxWriteLength?: number;
     onEnd?: () => Promise<void>;
-    afterTruncate?: () => Promise<void>;
+    afterFirstWrite?: () => Promise<void>;
   },
 ) {
   const native = yield* Effect.promise(() => vi.importActual<typeof NodeFSP>("node:fs/promises"));
@@ -44,20 +44,15 @@ const interceptFile = Effect.fn("interceptFile")(function* (
   const open = vi.mocked(NodeFSP.open).mockImplementation(async (path, flags, mode) => {
     const handle = await native.open(path, flags, mode);
     if (typeof path === "string" && paths.includes(path)) {
-      if (options.interruptAfter !== undefined) {
+      if (options.maxWriteLength !== undefined || options.afterFirstWrite) {
         const write = handle.write.bind(handle);
         Object.defineProperty(handle, "write", {
-          value: async (buffer: Uint8Array) => {
-            await write(buffer, 0, options.interruptAfter, 0);
-            throw new Error("Interrupted write");
+          value: async (buffer: Uint8Array, offset: number, length: number, position: number) => {
+            const count = Math.min(length, options.maxWriteLength ?? length);
+            const result = await write(buffer, offset, count, position);
+            if (position === 0) await options.afterFirstWrite?.();
+            return result;
           },
-        });
-      }
-      if (options.afterTruncate) {
-        const truncate = handle.truncate.bind(handle);
-        vi.spyOn(handle, "truncate").mockImplementation(async (length) => {
-          await truncate(length);
-          await options.afterTruncate?.();
         });
       }
       const read = handle.read.bind(handle);
@@ -789,7 +784,12 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
           yield* writeTextFile(cwd, "file", "\uFEFForiginal");
           const target = yield* fs.realPath(`${cwd}/file`);
           yield* fs.link(target, `${cwd}/alias`);
-          const interrupt = interceptFile(target, { interruptAfter: 4 });
+          const interrupt = interceptFile(target, {
+            maxWriteLength: 4,
+            afterFirstWrite: async () => {
+              throw new Error("Interrupted write");
+            },
+          });
           const first = yield* Effect.scoped(
             interrupt.pipe(
               Effect.andThen(files.writeFile({ cwd, ...conditionalSave, contents: "€" })),
@@ -831,6 +831,7 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
           expect((yield* repair(original).pipe(Effect.flip))._tag).toBe(
             "WorkspaceFileChangedError",
           );
+          yield* interceptFile(target, { maxWriteLength: 1 });
           yield* repair(yield* readDamaged);
           expect(Buffer.from(yield* fs.readFile(`${cwd}/alias`))).toEqual(Buffer.from("\uFEFFπ"));
           expect(yield* files.readFile({ ...file, includeInvalidUtf8: true })).toEqual({
@@ -912,9 +913,20 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
       }),
     );
 
-    it.effect.each(["edited", "replaced"])(
-      "reports a conflict if another editor %s the file during the write",
-      (change) =>
+    it.effect.each([
+      { change: "edits", contents: "replacement", outside: "other bytes" },
+      { change: "replaces", contents: "replacement", outside: "replacement" },
+      { change: "extends", contents: "replacement", outside: "replacement!" },
+      { change: "edits the tail of", contents: "new", outside: "new-host" },
+      {
+        change: "edits the unwritten part of",
+        contents: "replacement",
+        outside: "rEWginal",
+        maxWriteLength: 1,
+      },
+    ])(
+      "reports a conflict if another editor $change the file during the write",
+      ({ change, contents, outside, maxWriteLength = Buffer.byteLength(contents) }) =>
         Effect.gen(function* () {
           const files = yield* WorkspaceFileSystem.WorkspaceFileSystem;
           const fs = yield* FileSystem.FileSystem;
@@ -922,14 +934,17 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
           const target = `${cwd}/file`;
           yield* writeTextFile(cwd, "file", "original");
           yield* interceptFile(yield* fs.realPath(target), {
-            afterTruncate: async () => {
-              if (change === "replaced") await NodeFSP.rename(target, `${cwd}/moved`);
-              await NodeFSP.writeFile(target, "other bytes");
+            maxWriteLength,
+            afterFirstWrite: async () => {
+              if (change === "replaces") await NodeFSP.rename(target, `${cwd}/moved`);
+              await NodeFSP.writeFile(target, outside);
             },
           });
-          const error = yield* files.writeFile({ cwd, ...conditionalSave }).pipe(Effect.flip);
+          const error = yield* files
+            .writeFile({ cwd, ...conditionalSave, contents })
+            .pipe(Effect.flip);
           expect(error._tag).toBe("WorkspaceFileChangedError");
-          expect(yield* fs.readFileString(target)).toBe("other bytes");
+          expect(yield* fs.readFileString(target)).toBe(outside);
         }),
     );
 
@@ -1005,7 +1020,7 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
         const root = yield* fs.realPath(cwd);
         let writes = 0;
         yield* interceptFile([path.join(root, "file"), path.join(root, "hardlink")], {
-          afterTruncate: async () => {
+          afterFirstWrite: async () => {
             writes++;
           },
         });
