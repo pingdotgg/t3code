@@ -1,3 +1,5 @@
+import "~/index.css";
+
 import { EnvironmentId } from "@t3tools/contracts";
 import type {
   PreviewStreamControl,
