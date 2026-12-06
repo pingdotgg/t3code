@@ -1463,22 +1463,12 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     get: Effect.fn("Workflows.get")(function* (runId) {
       const row = yield* requireRun(runId);
       const steps = yield* store.steps(runId);
-      const children = yield* store.children(runId, "all");
+      const children = yield* store.children(runId, "all", "preview");
       return {
         run: toRun(row),
         references: yield* store.references(runId),
         questions: yield* questionsOf(yield* store.requestsOf([runId])),
-        ...(children.length === 0
-          ? {}
-          : {
-              children: children.map((child) =>
-                toRun({
-                  ...child,
-                  result_json:
-                    WorkflowStore.resultPreviewJson(child.result_json) ?? child.result_json,
-                }),
-              ),
-            }),
+        ...(children.length === 0 ? {} : { children: children.map(toRun) }),
         steps: steps.map((step) => ({
           name: step.name,
           kind: step.kind,

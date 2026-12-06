@@ -143,11 +143,10 @@ describe("threadRoutes", () => {
         ...route,
         unlistedThreadDetail: {
           ...EMPTY_ENVIRONMENT_THREAD_STATE,
-          status: "synchronizing",
           error: Option.some("Connection interrupted"),
         },
       }),
-    ).toBe("loading");
+    ).toBe("failed");
     expect(
       resolveThreadRouteRenderState({
         ...route,
