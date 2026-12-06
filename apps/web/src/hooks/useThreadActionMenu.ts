@@ -56,6 +56,7 @@ import { useCopyToClipboard } from "./useCopyToClipboard";
 import { useNewThreadHandler } from "./useHandleNewThread";
 import { useClientSettings } from "./useSettings";
 import { canTurnThreadIntoProject, useThreadActions } from "./useThreadActions";
+import { goalStopDeleteNotice, stopsGoal } from "../components/contextAgent/goalStopNotice";
 
 function failureToast(title: string, error: unknown) {
   toastManager.add(
@@ -326,7 +327,8 @@ export function useThreadActionMenu(input: {
           copyThreadIdToClipboard(thread.id, { threadId: thread.id });
           return;
         case "archive": {
-          if (confirmThreadArchive) {
+          // The Goal notice asks the same question when the archive stops the thread's Goal.
+          if (confirmThreadArchive && !stopsGoal(thread)) {
             const confirmed = await settlePromise(() =>
               api.dialogs.confirm(m(msg('Archive thread "{title}"?', { title: thread.title }))),
             );
@@ -355,6 +357,7 @@ export function useThreadActionMenu(input: {
                 [
                   m(msg('Delete thread "{title}"?', { title: thread.title })),
                   m(msg("This permanently clears conversation history for this thread.")),
+                  ...goalStopDeleteNotice([thread]),
                 ].join("\n"),
                 { variant: "destructive" },
               ),

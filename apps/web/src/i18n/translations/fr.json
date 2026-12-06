@@ -13449,5 +13449,10 @@
   "41146b9712704bd3": "Décision requise",
   "98e7d1b5764adf4b": "Goal terminé",
   "e55c503ce7d6bd57": "Goal échoué",
-  "d42038a10c0263cb": "Ouvrir le tableau"
+  "d42038a10c0263cb": "Ouvrir le tableau",
+  "5fd14c718ccd0396": "Cela arrête aussi son objectif.",
+  "1b69f8d4066d6eca": "Cela arrête aussi les objectifs en cours dans ces fils.",
+  "c0a749001a10a448": "Cela arrête aussi son objectif. Si vous désarchivez le fil plus tard, le fil revient, mais pas son objectif.",
+  "4161c01076d4b39d": "Clore le fil « {title} » ?",
+  "87148dc0311799c7": "Cela arrête aussi son objectif. Si vous rouvrez le fil plus tard, le fil revient, mais pas son objectif."
 }

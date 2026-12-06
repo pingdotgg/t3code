@@ -13457,5 +13457,10 @@
   "41146b9712704bd3": "Wymagana decyzja",
   "98e7d1b5764adf4b": "Goal ukończony",
   "e55c503ce7d6bd57": "Goal nieudany",
-  "d42038a10c0263cb": "Otwórz tablicę"
+  "d42038a10c0263cb": "Otwórz tablicę",
+  "5fd14c718ccd0396": "To zatrzyma również jego cel.",
+  "1b69f8d4066d6eca": "To zatrzyma również cele działające w tych wątkach.",
+  "c0a749001a10a448": "To zatrzyma również jego cel. Późniejsze przywrócenie wątku z archiwum przywróci wątek, ale nie jego cel.",
+  "4161c01076d4b39d": "Dokończyć wątek „{title}”?",
+  "87148dc0311799c7": "To zatrzyma również jego cel. Późniejsze cofnięcie dokończenia przywróci wątek, ale nie jego cel."
 }

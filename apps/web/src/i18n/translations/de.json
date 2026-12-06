@@ -13449,5 +13449,10 @@
   "41146b9712704bd3": "Entscheidung erforderlich",
   "98e7d1b5764adf4b": "Goal abgeschlossen",
   "e55c503ce7d6bd57": "Goal fehlgeschlagen",
-  "d42038a10c0263cb": "Board öffnen"
+  "d42038a10c0263cb": "Board öffnen",
+  "5fd14c718ccd0396": "Dadurch wird auch sein Ziel gestoppt.",
+  "1b69f8d4066d6eca": "Dadurch werden auch die Ziele gestoppt, die in diesen Threads laufen.",
+  "c0a749001a10a448": "Dadurch wird auch sein Ziel gestoppt. Wenn du den Thread später aus dem Archiv holst, kommt der Thread zurück, aber nicht sein Ziel.",
+  "4161c01076d4b39d": "Thread „{title}“ erledigen?",
+  "87148dc0311799c7": "Dadurch wird auch sein Ziel gestoppt. Wenn du „Erledigt“ später aufhebst, kommt der Thread zurück, aber nicht sein Ziel."
 }

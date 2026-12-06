@@ -13444,5 +13444,10 @@
   "41146b9712704bd3": "Se necesita una decisión",
   "98e7d1b5764adf4b": "Goal completado",
   "e55c503ce7d6bd57": "Goal fallido",
-  "d42038a10c0263cb": "Abrir tablero"
+  "d42038a10c0263cb": "Abrir tablero",
+  "5fd14c718ccd0396": "Esto también detiene su objetivo.",
+  "1b69f8d4066d6eca": "Esto también detiene los objetivos que se ejecutan en estos hilos.",
+  "c0a749001a10a448": "Esto también detiene su objetivo. Si desarchivas el hilo más tarde, el hilo vuelve, pero su objetivo no.",
+  "4161c01076d4b39d": "¿Resolver el hilo \"{title}\"?",
+  "87148dc0311799c7": "Esto también detiene su objetivo. Si más tarde quitas el hilo de resueltos, el hilo vuelve, pero su objetivo no."
 }

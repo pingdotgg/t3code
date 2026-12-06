@@ -13456,5 +13456,10 @@
   "41146b9712704bd3": "Beslut behövs",
   "98e7d1b5764adf4b": "Goal klart",
   "e55c503ce7d6bd57": "Goal misslyckades",
-  "d42038a10c0263cb": "Öppna tavlan"
+  "d42038a10c0263cb": "Öppna tavlan",
+  "5fd14c718ccd0396": "Det här stoppar också dess mål.",
+  "1b69f8d4066d6eca": "Det här stoppar också de mål som körs i de här trådarna.",
+  "c0a749001a10a448": "Det här stoppar också dess mål. Om du avarkiverar tråden senare kommer tråden tillbaka, men inte dess mål.",
+  "4161c01076d4b39d": "Markera tråden ”{title}” som klar?",
+  "87148dc0311799c7": "Det här stoppar också dess mål. Om du markerar tråden som ej klar senare kommer tråden tillbaka, men inte dess mål."
 }
