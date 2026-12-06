@@ -17,8 +17,8 @@ import {
   type ThreadId,
   type ThreadPullRequestLink,
   TrimmedNonEmptyString,
-} from "@t3tools/contracts";
-import { PullRequestProviderError } from "@t3tools/source-control-core/server/PullRequestProvider";
+} from "@l3tools/contracts";
+import { PullRequestProviderError } from "@l3tools/source-control-core/server/PullRequestProvider";
 import * as Cause from "effect/Cause";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
@@ -302,7 +302,7 @@ const isPullRequestNotOpened = Schema.is(GitManager.GitPullRequestNotOpenedError
 const PUSH_HOOKS_DECLINED =
   "The person declined to run this repository's push hooks. Nothing was pushed and no PR was opened.";
 const PUSH_HOOKS_UNCONFIRMED =
-  "T3 Code has no approval from the person for this repository's push hooks. Nothing was pushed and no PR was opened. Call again to ask.";
+  "L3 Code has no approval from the person for this repository's push hooks. Nothing was pushed and no PR was opened. Call again to ask.";
 const PUSH_HOOKS_KEPT_CHANGING =
   "This repository's push hooks kept changing while approval was asked. Nothing was pushed.";
 const LABELS_NOT_ADDED =

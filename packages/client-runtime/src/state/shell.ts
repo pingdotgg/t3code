@@ -10,7 +10,7 @@ import {
   type ServerConfig,
   type ThreadId,
   type ThreadPullRequestLink,
-} from "@t3tools/contracts";
+} from "@l3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
@@ -685,7 +685,6 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
   const canPipelineDirectSocket = (prepared: PreparedConnection | null) =>
     supervisor.openingSession !== undefined &&
     prepared !== null &&
-    prepared.target._tag !== "RelayConnectionTarget" &&
     descriptorShellIdentity(prepared.descriptor) !== null;
   const earlyLoad = yield* SynchronizedRef.make<EarlyShellLoad | null>(null);
   const useEarlyLoad = (prepared: PreparedConnection | null, claim?: RpcSession) =>

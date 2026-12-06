@@ -1,17 +1,17 @@
 import { RegistryContext } from "@effect/atom-react";
-import type { EnvironmentThreadState } from "@t3tools/client-runtime/state/threads";
+import type { EnvironmentThreadState } from "@l3tools/client-runtime/state/threads";
 import {
   CommandId,
   EnvironmentId,
   MessageId,
   OrchestrationV2DispatchCommandError,
   ThreadId,
-} from "@t3tools/contracts";
-import { serializeAssistantCitation } from "@t3tools/shared/assistantCitations";
+} from "@l3tools/contracts";
+import { serializeAssistantCitation } from "@l3tools/shared/assistantCitations";
 import {
   formatComposerContextReference,
   toComposerContextId,
-} from "@t3tools/shared/composerContextReferences";
+} from "@l3tools/shared/composerContextReferences";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
@@ -27,7 +27,7 @@ const state = vi.hoisted(() => ({
   commandCalls: 0,
 }));
 
-vi.mock(import("@t3tools/client-runtime/state/thread-workflows"), async (importOriginal) => ({
+vi.mock(import("@l3tools/client-runtime/state/thread-workflows"), async (importOriginal) => ({
   ...(await importOriginal()),
   deriveThreadQueueWorkflowState: (() => state.workflow) as never,
 }));
@@ -57,7 +57,7 @@ vi.mock(import("../../state/query"), async (importOriginal) => ({
 // The thread detail atoms are real, fed by one state atom the test writes.
 vi.mock(import("../../state/threads"), async (importOriginal) => {
   const { createEnvironmentThreadDetailAtoms, EMPTY_ENVIRONMENT_THREAD_STATE } =
-    await import("@t3tools/client-runtime/state/threads");
+    await import("@l3tools/client-runtime/state/threads");
   const { AsyncResult, Atom } = await import("effect/reactivity");
   const Option = await import("effect/Option");
   const { makeThreadProjectionFixture } = await import("../../test-fixtures");
@@ -88,7 +88,7 @@ vi.mock(import("../../assets/assetUrls"), async (importOriginal) => ({
 }));
 
 import "~/index.css";
-import { EMPTY_ENVIRONMENT_THREAD_STATE } from "@t3tools/client-runtime/state/threads";
+import { EMPTY_ENVIRONMENT_THREAD_STATE } from "@l3tools/client-runtime/state/threads";
 
 import { act, fakeTimers, render as renderUi } from "../../../test/render";
 import { makeStreamingTimelineFixture, makeThreadProjectionFixture } from "../../test-fixtures";
@@ -353,7 +353,7 @@ it("shows who sent a queued message and folds automation and agent prompts", asy
   await page.getByRole("button", { name: "Open thread" }).nth(1).click({ force: true });
   expect(onOpenThread).toHaveBeenLastCalledWith("thread:linked-lead", "environment:linked");
 
-  await expect.element(page.getByText("Sent by T3 Code")).toBeVisible();
+  await expect.element(page.getByText("Sent by L3 Code")).toBeVisible();
   await expect.element(page.getByText("Continue where you left off.")).toBeVisible();
 });
 

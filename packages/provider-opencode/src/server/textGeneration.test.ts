@@ -1,4 +1,4 @@
-import { ProviderInstanceId, settingsSecretLiteral, TextGenerationError } from "@t3tools/contracts";
+import { ProviderInstanceId, settingsSecretLiteral, TextGenerationError } from "@l3tools/contracts";
 import { OpenCodeSettings } from "../settings.ts";
 import type { OpencodeClient } from "@opencode-ai/sdk/v2";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -12,16 +12,16 @@ import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
-import * as NetService from "@t3tools/shared/Net";
+import * as NetService from "@l3tools/shared/Net";
 import { beforeEach, expect } from "vite-plus/test";
 
-import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
-import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
+import * as ProviderHost from "@l3tools/provider-core/server/ProviderHost";
+import * as TestProviderHost from "@l3tools/provider-testing/TestProviderHost";
 import * as OpenCodeRuntime from "./OpenCodeRuntime.ts";
 import * as OpenCodeServerOwner from "./OpenCodeServerOwner.ts";
 import * as OpenCodeTextGeneration from "./textGeneration.ts";
-import type { ProviderTextGeneration } from "@t3tools/provider-core/server/textGeneration";
-import { DEFAULT_VARIANT_CHOICE_ID } from "@t3tools/shared/model";
+import type { ProviderTextGeneration } from "@l3tools/provider-core/server/textGeneration";
+import { DEFAULT_VARIANT_CHOICE_ID } from "@l3tools/shared/model";
 
 const runtimeMock = {
   state: {

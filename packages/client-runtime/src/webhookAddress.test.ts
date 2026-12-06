@@ -19,11 +19,10 @@ describe("webhookAddress", () => {
     expect(result.note).toBeNull();
   });
 
-  it("is not copyable and points at T3 Connect when no base URL exists", () => {
+  it("shows a relative path and disables copying when no base URL exists", () => {
     const result = webhookAddress(endpoint, null);
     expect(result.address).toBe("/hooks/abc");
     expect(result.copyable).toBe(false);
-    expect(result.note).toContain("T3 Connect");
   });
 
   it("warns that loopback addresses only work on this computer", () => {

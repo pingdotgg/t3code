@@ -23,8 +23,8 @@ vi.mock("../state/use-thread-pr", () => ({
   withKnownPullRequestSummary: (params: unknown) => params,
 }));
 vi.mock("../lib/openExternalUrl", () => ({ tryOpenWebLink: vi.fn() }));
-vi.mock("@t3tools/client-runtime/state/runtime", () => ({ isAtomCommandInterrupted: () => false }));
-vi.mock("@t3tools/client-runtime/issue-links", () => ({
+vi.mock("@l3tools/client-runtime/state/runtime", () => ({ isAtomCommandInterrupted: () => false }));
+vi.mock("@l3tools/client-runtime/issue-links", () => ({
   isStandaloneIssueLink: () => false,
   resolveIssueLinkTarget: () => ({ ref: { projectId: "project" } }),
 }));

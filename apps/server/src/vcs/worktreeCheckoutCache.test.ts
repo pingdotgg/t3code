@@ -5,9 +5,9 @@ import * as NodePath from "node:path";
 
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as HostProcess from "@l3tools/shared/HostProcess";
 import { assert, describe, it } from "@effect/vitest";
-import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
+import { symlinksSupported } from "@l3tools/shared/testing/symlinks";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -20,7 +20,7 @@ import { makeWorktreeCheckoutCache } from "./worktreeCheckoutCache.ts";
 
 // Tests close their own scope first, so background cache builds finish before the temp folder goes.
 const layerTest = ServerConfig.layerTest(process.cwd(), {
-  prefix: "t3-worktree-checkout-cache-test-",
+  prefix: "l3-worktree-checkout-cache-test-",
 }).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
 
 // macOS clones for real; elsewhere `cp -a` stands in, keeping mtimes like a clone does.
@@ -284,12 +284,12 @@ describe.skipIf(!symlinksSupported)("worktree checkout cache", () => {
       ]);
       const allowFile = ["-c", "protocol.file.allow=always"];
       sh(fixture.repo, [...allowFile, "submodule", "add", "-q", library, "lib"]);
-      // T3's own submodule step can't clone a local path, so the test checks it out like a setup script.
+      // L3's own submodule step can't clone a local path, so the test checks it out like a setup script.
       NodeFS.writeFileSync(
-        NodePath.join(fixture.repo, "t3.json"),
+        NodePath.join(fixture.repo, "l3.json"),
         JSON.stringify({ worktreeSubmodules: "none" }),
       );
-      sh(fixture.repo, ["add", "t3.json"]);
+      sh(fixture.repo, ["add", "l3.json"]);
       sh(fixture.repo, ["commit", "-qm", "add submodule"]);
       // Set in the repository rather than globally, because the fixture ignores global config.
       sh(fixture.repo, ["config", "submodule.recurse", "true"]);

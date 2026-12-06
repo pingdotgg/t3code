@@ -1,4 +1,4 @@
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@l3tools/contracts";
 import { expect, it } from "vite-plus/test";
 
 import { findAppBarMenuItem } from "../../components/ui/menuActionItems";
@@ -14,7 +14,6 @@ function environment(
     environmentId: environmentId as EnvironmentId,
     environmentLabel,
     displayUrl: "",
-    isRelayManaged: false,
     isEnabled,
     connectionState: isEnabled ? "connected" : "available",
     connectionError: null,

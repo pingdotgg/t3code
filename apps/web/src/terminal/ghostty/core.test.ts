@@ -7,7 +7,7 @@ import {
   readTerminalOutputUpdate,
   terminalOutputText,
   type TerminalBufferState,
-} from "@t3tools/client-runtime/state/terminal";
+} from "@l3tools/client-runtime/state/terminal";
 
 import {
   terminalPromptNavigationData,
@@ -391,7 +391,7 @@ describe("GhosttyTerminalCore snapshots", () => {
       "\u0301界🙂",
       "\x1b[0",
       "m\r\n",
-      "\x1b]8;;https://t3.codes\x1b",
+      "\x1b]8;;https://test.dev\x1b",
       "\\link",
       "\x1b]8;;\x1b",
       "\\\x1b[?1049h",

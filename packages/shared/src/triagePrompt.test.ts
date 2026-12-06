@@ -6,8 +6,8 @@ import { isTriagePrompt, replaceTriagePlaybookLink } from "./triagePrompt.ts";
 const appPrompt = (playbookPath: string) =>
   `Read ${serializeComposerFileLink(playbookPath)} and follow it. `;
 
-const MACHINE_A = "/Users/a/.t3/triage/1/triage-playbook.md";
-const MACHINE_B = "/home/b/.t3/triage/2/triage-playbook.md";
+const MACHINE_A = "/Users/a/.l3/triage/1/triage-playbook.md";
+const MACHINE_B = "/home/b/.l3/triage/2/triage-playbook.md";
 
 describe("replaceTriagePlaybookLink", () => {
   it("replaces only the playbook link and keeps the text the user typed", () => {
@@ -21,9 +21,9 @@ describe("replaceTriagePlaybookLink", () => {
 
   it.each([
     ["spaces", "/Users/a b/My Data/triage-playbook.md"],
-    ["parentheses", "/Users/a/t3 (dev)/triage-playbook.md"],
+    ["parentheses", "/Users/a/l3 (dev)/triage-playbook.md"],
     ["hash and question mark", "/Users/a/#1/what?/triage-playbook.md"],
-    ["a Windows path", "C:\\Users\\a b\\t3 (dev)\\triage-playbook.md"],
+    ["a Windows path", "C:\\Users\\a b\\l3 (dev)\\triage-playbook.md"],
   ])("replaces a link whose path has %s", (_name, path) => {
     expect(replaceTriagePlaybookLink(`${appPrompt(path)}It is slow.`, appPrompt(MACHINE_B))).toBe(
       `${appPrompt(MACHINE_B)}It is slow.`,

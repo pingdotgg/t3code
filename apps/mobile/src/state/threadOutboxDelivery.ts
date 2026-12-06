@@ -1,20 +1,20 @@
-import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
+import { sourceControlClients } from "@l3tools/client-runtime/source-control-clients";
 import { changeRequestTermKind } from "../lib/changeRequestTerm";
-import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { errorDisplayMessage } from "@l3tools/client-runtime/errors";
 import * as Dialog from "../components/ui/Dialog";
 import {
   type EnvironmentProject,
   type EnvironmentThreadShell,
-} from "@t3tools/client-runtime/state/shell";
+} from "@l3tools/client-runtime/state/shell";
 import {
   type AtomCommand,
   type AtomCommandResult,
   awaitAtomResult,
   reportAtomCommandResult,
-} from "@t3tools/client-runtime/state/runtime";
-import { threadFamilyRead, type ThreadFamilyRead } from "@t3tools/client-runtime/state/threads";
-import { deriveThreadTitleSeed } from "@t3tools/client-runtime/operations";
-import { managedRuntimeModeDenial } from "@t3tools/client-runtime/contract-labels";
+} from "@l3tools/client-runtime/state/runtime";
+import { threadFamilyRead, type ThreadFamilyRead } from "@l3tools/client-runtime/state/threads";
+import { deriveThreadTitleSeed } from "@l3tools/client-runtime/operations";
+import { managedRuntimeModeDenial } from "@l3tools/client-runtime/contract-labels";
 import {
   AuthOrchestrationOperateScope,
   CommandId,
@@ -23,8 +23,8 @@ import {
   MessageId,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   type EnvironmentId,
-} from "@t3tools/contracts";
-import { buildTemporaryWorktreeBranchName } from "@t3tools/shared/git";
+} from "@l3tools/contracts";
+import { buildTemporaryWorktreeBranchName } from "@l3tools/shared/git";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
@@ -93,7 +93,6 @@ import {
   getComposerDraftSnapshot,
   mergeComposerDraftContent,
   replaceComposerDraftAttachments,
-  removeDeliveredCloudQueuedMessage,
   undoComposerDraftMerge,
   updateComposerDraftSettings,
   waitForComposerDraftsLoaded,
@@ -227,7 +226,6 @@ class ThreadOutboxStorageError extends Schema.TaggedError<ThreadOutboxStorageErr
   "ThreadOutboxStorageError",
   {
     operation: Schema.Literals([
-      "forget-sign-out-snapshot",
       "remove-delivered",
       "remove-acknowledged",
       "remove-unsendable",
@@ -322,18 +320,6 @@ function isQueuedMessagePayloadCurrent(
   );
 }
 
-const forgetCloudQueuedMessage = (queuedMessage: QueuedThreadMessage) =>
-  storage("forget-sign-out-snapshot", queuedMessage.messageId, () =>
-    removeDeliveredCloudQueuedMessage(queuedMessage),
-  ).pipe(
-    Effect.catch((error) =>
-      Effect.logWarning("[thread-outbox] could not update sign-out snapshot after delivery", {
-        messageId: queuedMessage.messageId,
-        error: error.cause,
-      }),
-    ),
-  );
-
 export const completeQueuedMessageDelivery = Effect.fn("ThreadOutbox.completeDelivery")(function* (
   queuedMessage: QueuedThreadMessage,
   deliveryRevision: number,
@@ -343,7 +329,6 @@ export const completeQueuedMessageDelivery = Effect.fn("ThreadOutbox.completeDel
     scopedThreadKey(queuedMessage.environmentId, queuedMessage.threadId),
     queuedMessage.messageId,
   );
-  yield* forgetCloudQueuedMessage(queuedMessage);
   // Editors can acquire entries during startTurn without bumping revisions; CAS alone would lose unsaved edits.
   if (isEditingQueuedMessage(queuedMessage.messageId)) return "edited" as const;
   retainAcknowledgedThreadMessage(
@@ -394,7 +379,6 @@ export const queuedMessageThreadExists = Effect.fn("ThreadOutbox.threadExists")(
 export const removeAcknowledgedExistingThreadMessage = Effect.fn(
   "ThreadOutbox.removeAcknowledgedMessage",
 )(function* (queuedMessage: QueuedThreadMessage, acknowledgedMessageIds: Set<MessageId>) {
-  yield* forgetCloudQueuedMessage(queuedMessage);
   const removed = yield* storage("remove-acknowledged", queuedMessage.messageId, () =>
     removeThreadOutboxMessage(queuedMessage),
   ).pipe(

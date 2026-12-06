@@ -3,9 +3,9 @@ import {
   MessageId,
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
   ThreadId,
-} from "@t3tools/contracts";
-import { serializeAssistantCitation } from "@t3tools/shared/assistantCitations";
-import { parseMarkdownWithMath } from "@t3tools/shared/markdownMath";
+} from "@l3tools/contracts";
+import { serializeAssistantCitation } from "@l3tools/shared/assistantCitations";
+import { parseMarkdownWithMath } from "@l3tools/shared/markdownMath";
 import { describe, expect, it } from "vite-plus/test";
 
 import { buildPromptImprovementPrompt, normalizeImprovedPrompt } from "./PromptImprovement.ts";
@@ -72,7 +72,7 @@ describe("normalizeImprovedPrompt", () => {
     expect(normalizeImprovedPrompt("fix it", reply)).toEqual({ prompt: value.trim() });
   });
 
-  const chip = "[a.ts](t3-context://v1/file/file_abc)";
+  const chip = "[a.ts](l3-context://v1/file/file_abc)";
   const quote = serializeAssistantCitation({
     version: 1,
     environmentId: EnvironmentId.make("env"),

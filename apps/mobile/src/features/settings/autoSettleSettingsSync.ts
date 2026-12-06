@@ -1,4 +1,4 @@
-import type { EnvironmentId, ProjectId, ServerSettings } from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId, ServerSettings } from "@l3tools/contracts";
 
 export type AutoSettleSettings = Pick<
   ServerSettings,

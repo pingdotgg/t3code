@@ -1,5 +1,5 @@
 import { createMemoryHistory } from "@tanstack/react-router";
-import { DEFAULT_CLIENT_SETTINGS, MAX_INTERFACE_FONT_SIZE } from "@t3tools/contracts/settings";
+import { DEFAULT_CLIENT_SETTINGS, MAX_INTERFACE_FONT_SIZE } from "@l3tools/contracts/settings";
 import type * as Context from "effect/Context";
 import { expect, it, onTestFinished, vi } from "vite-plus/test";
 import { commands, page, userEvent } from "vite-plus/test/browser";

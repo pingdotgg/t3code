@@ -1,5 +1,6 @@
-import { AgentFeedbackKind, AgentFeedbackTrace } from "@t3tools/contracts";
-import { resolveT3McpToolId } from "@t3tools/shared/t3McpToolPresentation";
+import { AgentFeedbackKind, AgentFeedbackTrace } from "@l3tools/contracts";
+import { fromLegacyToolName, LEGACY_DATA_COMMANDS } from "@l3tools/shared/legacyT3";
+import { resolveL3McpToolId } from "@l3tools/shared/l3McpToolPresentation";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Struct from "effect/Struct";
@@ -12,7 +13,7 @@ export const FEEDBACK_TRACE_TURNS = 5;
 
 const reportFields = {
   kind: AgentFeedbackKind,
-  subject: Schema.String.annotate({ description: "T3 tool name, `t3` command, or `general`." }),
+  subject: Schema.String.annotate({ description: "L3 tool name, `l3` command, or `general`." }),
   expected: FeedbackText,
   actual: FeedbackText,
   workaround: FeedbackText.annotate({ description: "What you did instead, or empty." }),
@@ -48,7 +49,7 @@ export const FeedbackReport = Schema.Struct({
   trace: Schema.NullOr(FeedbackTrace),
 });
 
-/** What `t3_feedback` answers: the report, with only the size of what its trace attached. */
+/** What `l3_feedback` answers: the report, with only the size of what its trace attached. */
 export const FeedbackSubmitResult = Schema.Struct({
   ...reportFields,
   ...storedFields,
@@ -58,7 +59,7 @@ export const FeedbackSubmitResult = Schema.Struct({
 export const FEEDBACK_AWAITING_APPROVAL_NOTE =
   "The user sees this report in a card and chooses there whether to send it and whether to include the conversation. Nothing is sent until they do, and you will not learn their choice. Do not wait for it or send it another way. Call again only if the user asks to change it; that shows a new card.";
 
-/** What `t3_feedback` answers for a requested report: shown to the user, not yet sent. */
+/** What `l3_feedback` answers for a requested report: shown to the user, not yet sent. */
 export const FeedbackAwaitingApproval = Schema.Struct({
   status: Schema.Literal("awaiting_approval"),
   note: Schema.String,
@@ -66,7 +67,7 @@ export const FeedbackAwaitingApproval = Schema.Struct({
 export type FeedbackAwaitingApproval = typeof FeedbackAwaitingApproval.Type;
 
 export const FEEDBACK_OFF_MESSAGE =
-  "Agent feedback is off. Turn it on in T3 Code under Settings > Labs, then try again.";
+  "Agent feedback is off. Turn it on in L3 Code under Settings > Labs, then try again.";
 
 export class FeedbackOffError extends Schema.TaggedError<FeedbackOffError>()(
   "FeedbackOffError",
@@ -81,7 +82,7 @@ export type FeedbackSource = "mcp" | "cli";
 
 // Requested reports count when their card is shown, unprompted ones when stored.
 export const MAX_REPORTS_PER_TURN = 3;
-// Reports from no turn, such as `t3 feedback`, have no turn to count in.
+// Reports from no turn, such as `l3 feedback`, have no turn to count in.
 export const MAX_REPORTS_OUTSIDE_TURNS_PER_HOUR = 10;
 
 // One machine sends a problem (a subject and the failed call it follows) once in this long, so a
@@ -124,118 +125,113 @@ export class FeedbackStorageError extends Schema.TaggedError<FeedbackStorageErro
   }
 }
 
-/** The MCP client label `t3 feedback` signs in with, so its reports count as `cli`. */
-export const FEEDBACK_CLI_CLIENT_LABEL = "t3 feedback cli";
+/** The MCP client label `l3 feedback` signs in with, so its reports count as `cli`. */
+export const FEEDBACK_CLI_CLIENT_LABEL = "l3 feedback cli";
 
-/** Listed `t3` command paths a report may name. A CLI test keeps this in step with binCli. */
-export const T3_CLI_COMMANDS: ReadonlyArray<string> = [
-  "t3",
-  "t3 help",
-  "t3 serve",
-  "t3 app",
-  "t3 pair",
-  "t3 auth",
-  "t3 auth connect-device",
-  "t3 auth connect-device approve",
-  "t3 auth connect-device list",
-  "t3 auth connect-device revoke",
-  "t3 auth pairing",
-  "t3 auth pairing create",
-  "t3 auth pairing list",
-  "t3 auth pairing revoke",
-  "t3 auth session",
-  "t3 auth session issue",
-  "t3 auth session list",
-  "t3 auth session revoke",
-  "t3 environment",
-  "t3 environment link",
-  "t3 environment list",
-  "t3 environment unlink",
-  "t3 browser",
-  "t3 browser setup",
-  "t3 project",
-  "t3 project add",
-  "t3 project remove",
-  "t3 project rename",
-  "t3 thread",
-  "t3 thread list",
-  "t3 thread start",
-  "t3 thread send",
-  "t3 thread show",
-  "t3 feedback",
-  "t3 feedback list",
-  "t3 workflow",
-  "t3 workflow start",
-  "t3 workflow list",
-  "t3 workflow show",
-  "t3 workflow resume",
-  "t3 workflow cancel",
-  "t3 workflow signal",
-  "t3 workflow withdraw",
-  "t3 workflow questions",
-  "t3 workflow hooks",
-  "t3 workflow store",
-  "t3 workflow store list",
-  "t3 workflow store set",
-  "t3 workflow store delete",
-  "t3 up",
-  "t3 status",
-  "t3 service",
-  "t3 service install",
-  "t3 service restart",
-  "t3 service uninstall",
-  "t3 service status",
-  "t3 service protect",
-  "t3 update",
-  "t3 install",
-  "t3 uninstall",
-  "t3 theme",
-  "t3 theme set",
-  "t3 theme clear",
-  "t3 theme show",
-  "t3 trace",
-  "t3 trace summary",
-  "t3 doctor",
-  "t3 policy",
-  "t3 policy show",
-  "t3 policy check",
-  "t3 policy templates",
-  "t3 policy settings",
-  "t3 triage",
-  "t3 connect",
-  "t3 connect link",
-  "t3 connect login",
-  "t3 connect logout",
-  "t3 connect publish",
-  "t3 connect status",
-  "t3 connect unlink",
+/** Listed `l3` command paths a report may name. A CLI test keeps this in step with binCli. */
+export const L3_CLI_COMMANDS: ReadonlyArray<string> = [
+  "l3",
+  "l3 help",
+  "l3 serve",
+  "l3 app",
+  "l3 pair",
+  "l3 auth",
+  "l3 auth pairing",
+  "l3 auth pairing create",
+  "l3 auth pairing list",
+  "l3 auth pairing revoke",
+  "l3 auth session",
+  "l3 auth session issue",
+  "l3 auth session list",
+  "l3 auth session revoke",
+  "l3 environment",
+  "l3 environment link",
+  "l3 environment list",
+  "l3 environment unlink",
+  "l3 browser",
+  "l3 browser setup",
+  "l3 project",
+  "l3 project add",
+  "l3 project remove",
+  "l3 project rename",
+  "l3 thread",
+  "l3 thread list",
+  "l3 thread start",
+  "l3 thread send",
+  "l3 thread show",
+  "l3 feedback",
+  "l3 feedback list",
+  "l3 data",
+  "l3 data status",
+  `l3 data ${LEGACY_DATA_COMMANDS.useInPlace}`,
+  `l3 data ${LEGACY_DATA_COMMANDS.copy}`,
+  "l3 data fresh",
+  "l3 workflow",
+  "l3 workflow start",
+  "l3 workflow list",
+  "l3 workflow show",
+  "l3 workflow resume",
+  "l3 workflow cancel",
+  "l3 workflow signal",
+  "l3 workflow withdraw",
+  "l3 workflow questions",
+  "l3 workflow hooks",
+  "l3 workflow store",
+  "l3 workflow store list",
+  "l3 workflow store set",
+  "l3 workflow store delete",
+  "l3 up",
+  "l3 status",
+  "l3 service",
+  "l3 service install",
+  "l3 service restart",
+  "l3 service uninstall",
+  "l3 service status",
+  "l3 service protect",
+  "l3 install",
+  "l3 uninstall",
+  "l3 theme",
+  "l3 theme set",
+  "l3 theme clear",
+  "l3 theme show",
+  "l3 trace",
+  "l3 trace summary",
+  "l3 doctor",
+  "l3 policy",
+  "l3 policy show",
+  "l3 policy check",
+  "l3 policy templates",
+  "l3 policy settings",
+  "l3 triage",
 ];
 
 export type FeedbackInput = typeof FeedbackInput.Type;
 export type FeedbackReport = typeof FeedbackReport.Type;
 
 // The shared resolver knows the presented tools; the prefix covers the rest, such as these.
-// Codex also registers `t3-code-direct` for T3 tools it keeps out of Code Mode.
-const T3_PREFIX = /^(?:mcp__t3[-_]?code(?:[-_]direct)?__|t3[-_]?code(?:[-_]direct)?[.:/])/iu;
+// Codex also registers `l3-code-direct` for L3 tools it keeps out of Code Mode.
+const L3_PREFIX = /^(?:mcp__l3[-_]?code(?:[-_]direct)?__|l3[-_]?code(?:[-_]direct)?[.:/])/iu;
 
-/** The bare name of a registered T3 tool however a provider prefixed it, else undefined. */
-export const resolveT3ToolName = (name: string, toolNames: ReadonlyArray<string>) => {
-  const tool = resolveT3McpToolId(name) ?? name.replace(T3_PREFIX, "");
+/** The bare name of a registered L3 tool however a provider prefixed it, else undefined. */
+export const resolveL3ToolName = (storedName: string, toolNames: ReadonlyArray<string>) => {
+  // Stored tool calls keep the names they had before the rename.
+  const name = fromLegacyToolName(storedName);
+  const tool = resolveL3McpToolId(name) ?? name.replace(L3_PREFIX, "");
   if (toolNames.includes(tool)) return tool;
-  // OpenCode 2 prefixes tools with `t3-code-<thread>_`, underscores and all: the longest name wins.
-  if (!/^t3-code-/iu.test(name)) return undefined;
+  // OpenCode 2 prefixes tools with `l3-code-<thread>_`, underscores and all: the longest name wins.
+  if (!/^l3-code-/iu.test(name)) return undefined;
   return toolNames
     .filter((candidate) => name.endsWith(`_${candidate}`))
     .toSorted((a, b) => b.length - a.length)[0];
 };
 
 /**
- * The stored subject: a T3 tool, a `t3` command, or `general` for anything else. An agent names
+ * The stored subject: a L3 tool, a `l3` command, or `general` for anything else. An agent names
  * what it had trouble with, such as a bundled CLI; refusing that loses the report, and storing it
  * would send its free text.
  */
 export const resolveFeedbackSubject = (value: string, toolNames: ReadonlyArray<string>) => {
   const subject = value.trim();
-  if (T3_CLI_COMMANDS.includes(subject)) return subject;
-  return resolveT3ToolName(subject, toolNames) ?? "general";
+  if (L3_CLI_COMMANDS.includes(subject)) return subject;
+  return resolveL3ToolName(subject, toolNames) ?? "general";
 };

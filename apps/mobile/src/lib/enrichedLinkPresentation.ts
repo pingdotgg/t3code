@@ -1,4 +1,4 @@
-import type { ComposerContextRecord, EnvironmentId, ThreadId } from "@t3tools/contracts";
+import type { ComposerContextRecord, EnvironmentId, ThreadId } from "@l3tools/contracts";
 import {
   composerChipSizeSuffix,
   contextChipIcon,
@@ -8,7 +8,7 @@ import {
   UNAVAILABLE_CONTEXT_CHIP_PRESENTATION,
 } from "./composerChipPresentation";
 import type { MessageResolver } from "../i18n/messages";
-import { formatComposerModelMention } from "@t3tools/client-runtime/composer-model-mentions";
+import { formatComposerModelMention } from "@l3tools/client-runtime/composer-model-mentions";
 import type {
   SelectableMarkdownModel,
   SelectableMarkdownSkill,
@@ -16,9 +16,9 @@ import type {
 import {
   formatComposerContextHref,
   parseComposerContextHref,
-} from "@t3tools/shared/composerContextReferences";
-import { hasThreadLinks, parseThreadLinkHref } from "@t3tools/shared/threadLinks";
-import { EXTENSIONLESS_FILE_NAMES } from "@t3tools/shared/markdownLinks";
+} from "@l3tools/shared/composerContextReferences";
+import { hasThreadLinks, parseThreadLinkHref } from "@l3tools/shared/threadLinks";
+import { EXTENSIONLESS_FILE_NAMES } from "@l3tools/shared/markdownLinks";
 
 export function enrichedContextLinkPresentation(
   href: string,
@@ -66,7 +66,10 @@ export function threadChipTargets(
 ): ReadonlyArray<ThreadChipTarget> {
   const targets = new Map<string, ThreadChipTarget>();
   if (hasThreadLinks(markdown)) {
-    for (const [, href = ""] of markdown.matchAll(/\]\(<?(t3-thread:\/\/v[12]\/[^\s>)]+)>?\)/g)) {
+    // [tl]3: also reads links stored before the rename.
+    for (const [, href = ""] of markdown.matchAll(
+      /\]\(<?([tl]3-thread:\/\/v[12]\/[^\s>)]+)>?\)/g,
+    )) {
       const link = parseThreadLinkHref(href);
       if (link) {
         targets.set(href, {

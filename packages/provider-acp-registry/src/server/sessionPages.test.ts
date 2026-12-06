@@ -1,6 +1,6 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
-import type { AcpRegistryListSessionsResult } from "@t3tools/contracts";
+import type { AcpRegistryListSessionsResult } from "@l3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as TestClock from "effect/testing/TestClock";
 
@@ -62,15 +62,15 @@ it.effect("passes agent pages and their cursors through exactly, even ones shape
   Effect.gen(function* () {
     const pages = yield* makeAcpRegistrySessionPages;
     const agent = makeAgent({
-      "": agentPage(range(1, 257), "t3-sessions-native-page-2"),
-      "t3-sessions-native-page-2": agentPage(["native-258"], null),
+      "": agentPage(range(1, 257), "l3-sessions-native-page-2"),
+      "l3-sessions-native-page-2": agentPage(["native-258"], null),
     });
     assert.deepStrictEqual(yield* listAll(pages, agent.fetch), [
       range(1, 256),
       ["native-257"],
       ["native-258"],
     ]);
-    assert.deepStrictEqual(agent.requested, [undefined, "t3-sessions-native-page-2"]);
+    assert.deepStrictEqual(agent.requested, [undefined, "l3-sessions-native-page-2"]);
   }).pipe(Effect.provide(NodeCrypto.layer)),
 );
 

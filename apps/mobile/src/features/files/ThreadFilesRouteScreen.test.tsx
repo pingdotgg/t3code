@@ -25,7 +25,7 @@ vi.mock("@react-navigation/native", () => ({
   usePreventRemove: () => {},
 }));
 vi.mock("@effect/atom-react", () => ({ useAtomValue: () => ({ _tag: "Initial" }) }));
-vi.mock("@t3tools/client-runtime/state/filesystem", () => ({
+vi.mock("@l3tools/client-runtime/state/filesystem", () => ({
   resolveFilesystemReadAccess: () => ({ canReadFiles: true, isPending: false, error: null }),
 }));
 vi.mock("../../state/session", () => ({

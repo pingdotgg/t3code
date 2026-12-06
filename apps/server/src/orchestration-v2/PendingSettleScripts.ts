@@ -1,4 +1,4 @@
-import { ThreadId } from "@t3tools/contracts";
+import { ThreadId } from "@l3tools/contracts";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -28,7 +28,7 @@ export class PendingSettleScripts extends Context.Service<
     /** Clears the queued script once it started or has nothing left to run. */
     readonly settle: (threadId: ThreadId, settledAt: DateTime.Utc) => Effect.Effect<void>;
   }
->()("t3/orchestration-v2/PendingSettleScripts") {}
+>()("l3/orchestration-v2/PendingSettleScripts") {}
 
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;

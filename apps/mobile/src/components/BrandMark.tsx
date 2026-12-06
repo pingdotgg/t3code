@@ -4,7 +4,10 @@ import { msg, T, useMessages } from "gt-react-native";
 import { View } from "react-native";
 
 import { AppText as Text } from "./ui/AppText";
-import { T3_CODE_BRAND_MARK_SOURCE } from "./brandAssets";
+import { L3_CODE_BRAND_MARK_SOURCE } from "./brandAssets";
+import { L3Wordmark } from "./L3Wordmark";
+
+const COMPACT_MARK = require("../../../../assets/prod/l3-black-web-favicon-32x32.png");
 
 const appVariant = Constants.expoConfig?.extra?.appVariant;
 const DEFAULT_STAGE_LABEL =
@@ -23,19 +26,18 @@ export function BrandMark(props: { readonly compact?: boolean; readonly stageLab
   return (
     <View className="flex-row items-center gap-3">
       <Image
-        source={T3_CODE_BRAND_MARK_SOURCE}
+        source={compact ? COMPACT_MARK : L3_CODE_BRAND_MARK_SOURCE}
         accessibilityIgnoresInvertColors
         style={{
           width: iconSize,
           height: iconSize,
-          borderRadius: compact ? 10 : 14,
         }}
       />
       <View className="gap-1">
         <View className="flex-row items-center gap-2">
-          <Text className="text-lg font-t3-bold tracking-[-0.4px] text-foreground">T3 Code</Text>
+          <L3Wordmark full height={15} />
           <View className="rounded-full bg-subtle px-2 py-1">
-            <Text className="text-3xs font-t3-bold tracking-[1.1px] uppercase text-foreground-muted">
+            <Text className="text-3xs font-l3-bold tracking-[1.1px] uppercase text-foreground-muted">
               {stageLabel}
             </Text>
           </View>

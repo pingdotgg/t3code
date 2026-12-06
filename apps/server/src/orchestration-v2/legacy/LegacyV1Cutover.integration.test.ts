@@ -13,8 +13,8 @@ import {
   type OrchestrationV2ProviderSession,
   type OrchestrationV2ProviderThread,
   type OrchestrationV2ThreadProjection,
-} from "@t3tools/contracts";
-import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+} from "@l3tools/contracts";
+import * as NodeSqliteClient from "@l3tools/shared/nodeSqliteClient";
 import * as Digest from "effect/crypto/Digest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -48,8 +48,8 @@ import * as ProjectionReplay from "../testkit/ProjectionReplay.ts";
 import * as ProjectionStore from "../ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "../ProviderAdapterRegistry.ts";
 import * as ProviderReplayHarness from "../testkit/ProviderReplayHarness.ts";
-import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
-import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import { checkpointWorkspace } from "@l3tools/provider-testing/replayWorkspace";
+import * as ProviderAdapter from "@l3tools/provider-core/server/ProviderAdapter";
 
 const PROJECT_ID = "project:cutover";
 const ACTIVE_THREAD = "thread:cutover:active";
@@ -739,7 +739,7 @@ describe("orchestration v2 legacy v1 cutover", () => {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
         const workspace = yield* checkpointWorkspace("legacy-v1-cutover");
-        const stateDir = yield* fs.makeTempDirectory({ prefix: "t3-v1-cutover-state-" });
+        const stateDir = yield* fs.makeTempDirectory({ prefix: "l3-v1-cutover-state-" });
         const fixturePath = path.join(stateDir, "v1-source.sqlite");
         const copyPath = path.join(stateDir, "userdata", "state.sqlite");
         yield* fs.makeDirectory(path.join(stateDir, "userdata"), { recursive: true });

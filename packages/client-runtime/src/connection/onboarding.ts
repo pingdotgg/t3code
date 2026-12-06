@@ -1,8 +1,7 @@
 import { msg } from "gt-i18n";
 import { detailFromError, translatableDetail } from "../errors/translatable.ts";
-import type { DesktopSshEnvironmentTarget, EnvironmentId } from "@t3tools/contracts";
-import { resolveRemotePairingTarget } from "@t3tools/shared/remote";
-import * as Clock from "effect/Clock";
+import type { DesktopSshEnvironmentTarget, EnvironmentId } from "@l3tools/contracts";
+import { resolveRemotePairingTarget } from "@l3tools/shared/remote";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -12,30 +11,21 @@ import * as Schema from "effect/Schema";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as HttpClient from "effect/http/HttpClient";
 
-import {
-  bootstrapRemoteBearerSession,
-  exchangeRemoteDpopAccessToken,
-} from "../authorization/remote.ts";
-import {
-  deriveWsBaseUrl,
-  environmentEndpointUrl,
-  normalizeHttpBaseUrl,
-} from "../environment/endpoint.ts";
+import { bootstrapRemoteBearerSession } from "../authorization/remote.ts";
+import { deriveWsBaseUrl, normalizeHttpBaseUrl } from "../environment/endpoint.ts";
 import { fetchRemoteEnvironmentDescriptor } from "../environment/descriptor.ts";
 import * as ClientCapabilities from "../platform/capabilities.ts";
-import * as ManagedRelay from "../relay/managedRelay.ts";
 import {
   BearerConnectionCredential,
   BearerConnectionProfile,
   BearerConnectionRegistration,
   type ConnectionCatalogEntry,
   type ConnectionCredential,
-  DpopConnectionCredential,
   SshConnectionProfile,
   SshConnectionRegistration,
 } from "./catalog.ts";
 import * as ConnectionCredentialStore from "./credentialStore.ts";
-import { mapRemoteDpopEnvironmentError, mapRemoteEnvironmentError } from "./errors.ts";
+import { mapRemoteEnvironmentError } from "./errors.ts";
 import {
   BearerConnectionTarget,
   ConnectionBlockedError,
@@ -90,7 +80,7 @@ export class ConnectionOnboarding extends Context.Service<
       readonly environmentId: EnvironmentId;
     }) => Effect.Effect<boolean>;
   }
->()("@t3tools/client-runtime/connection/onboarding/ConnectionOnboarding") {}
+>()("@l3tools/client-runtime/connection/onboarding/ConnectionOnboarding") {}
 
 const resolvePairingTarget = Effect.fn("clientRuntime.connection.onboarding.resolvePairingTarget")(
   function* (input: PairingConnectionInput) {
@@ -162,38 +152,6 @@ export const preparePairingRegistration = Effect.fn(
   }
   // A key-bound session renews itself, but only on a host that can renew it. The proof is made
   // before the one-time code is sent, so a device that cannot sign keeps the code for bearer.
-  const signer = yield* Effect.serviceOption(ManagedRelay.ManagedRelayDpopSigner);
-  const dpopProof =
-    descriptor.capabilities.accessTokenRenewal === true && Option.isSome(signer)
-      ? yield* signer.value
-          .createProof({
-            method: "POST",
-            url: environmentEndpointUrl(target.httpBaseUrl, "/oauth/token"),
-          })
-          .pipe(Effect.option)
-      : Option.none<string>();
-  if (Option.isSome(dpopProof)) {
-    const access = yield* exchangeRemoteDpopAccessToken({
-      httpBaseUrl: target.httpBaseUrl,
-      credential: target.credential,
-      clientMetadata: presentation.metadata,
-      dpopProof: dpopProof.value,
-    }).pipe(
-      // A rejected pairing code carries no DPoP reason; only a reported DPoP failure gets its hint.
-      Effect.mapError((error) =>
-        error._tag === "EnvironmentAuthInvalidError" && error.dpopFailureReason !== undefined
-          ? mapRemoteDpopEnvironmentError(error, "direct")
-          : mapRemoteEnvironmentError(error),
-      ),
-    );
-    return new BearerConnectionRegistration({
-      ...route,
-      credential: new DpopConnectionCredential({
-        accessToken: access.access_token,
-        expiresAtEpochMs: (yield* Clock.currentTimeMillis) + access.expires_in * 1_000,
-      }),
-    });
-  }
   const access = yield* bootstrapRemoteBearerSession({
     httpBaseUrl: target.httpBaseUrl,
     credential: target.credential,

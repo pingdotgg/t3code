@@ -4,7 +4,6 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
-import type { DesktopUpdateChannel } from "@t3tools/contracts";
 import * as Electron from "electron";
 import { msg } from "gt-i18n";
 
@@ -35,7 +34,7 @@ export class DesktopApplicationMenu extends Context.Service<
   {
     readonly configure: Effect.Effect<void>;
   }
->()("@t3tools/desktop/window/DesktopApplicationMenu") {}
+>()("@l3tools/desktop/window/DesktopApplicationMenu") {}
 
 type DesktopApplicationMenuRuntimeServices =
   | DesktopUpdates.DesktopUpdates
@@ -69,11 +68,6 @@ const runMainContentsCommand = Effect.fn("desktop.menu.runMainContentsCommand")(
   yield* desktopWindow.runMainContentsCommand(command);
 });
 
-const trackLabel = (channel: DesktopUpdateChannel) =>
-  channel === "nightly"
-    ? m(msg({ context: "release track" })`Nightly`)
-    : m(msg({ context: "release track" })`Stable`);
-
 const checkForUpdatesFromMenu = Effect.gen(function* () {
   const updates = yield* DesktopUpdates.DesktopUpdates;
   const electronDialog = yield* ElectronDialog.ElectronDialog;
@@ -85,7 +79,7 @@ const checkForUpdatesFromMenu = Effect.gen(function* () {
       type: "info",
       title: m(msg("You're up to date!")),
       message: m(
-        msg`T3 Code ${{ version: updateState.currentVersion }} is currently the newest version available.`,
+        msg`L3 Code ${{ version: updateState.currentVersion }} is currently the newest version available.`,
       ),
       buttons: [m(msg("OK"))],
     });
@@ -95,9 +89,9 @@ const checkForUpdatesFromMenu = Effect.gen(function* () {
       title: m(msg("Update available")),
       message:
         updateState.availableVersion === null
-          ? m(msg("A new version of T3 Code is available."))
-          : m(msg`T3 Code ${{ version: updateState.availableVersion }} is available.`),
-      detail: m(msg`You're running T3 Code ${{ version: updateState.currentVersion }}.`),
+          ? m(msg("A new version of L3 Code is available."))
+          : m(msg`L3 Code ${{ version: updateState.availableVersion }} is available.`),
+      detail: m(msg`You're running L3 Code ${{ version: updateState.currentVersion }}.`),
       buttons: [m(msg({ context: "button, downloads an app update" })`Download`), m(msg("Later"))],
       defaultId: 0,
       cancelId: 1,
@@ -109,8 +103,8 @@ const checkForUpdatesFromMenu = Effect.gen(function* () {
       title: m(msg("Update downloading")),
       message:
         updateState.availableVersion === null
-          ? m(msg("A new version of T3 Code is already downloading."))
-          : m(msg`T3 Code ${{ version: updateState.availableVersion }} is already downloading.`),
+          ? m(msg("A new version of L3 Code is already downloading."))
+          : m(msg`L3 Code ${{ version: updateState.availableVersion }} is already downloading.`),
       buttons: [m(msg("OK"))],
     });
   } else if (updateState.status === "downloaded") {
@@ -120,9 +114,9 @@ const checkForUpdatesFromMenu = Effect.gen(function* () {
       title: m(msg("Update ready")),
       message:
         version === null
-          ? m(msg("A new version of T3 Code is ready to install."))
-          : m(msg`T3 Code ${{ version }} is ready to install.`),
-      detail: m(msg("T3 Code will restart to install it. Any running tasks will be interrupted.")),
+          ? m(msg("A new version of L3 Code is ready to install."))
+          : m(msg`L3 Code ${{ version }} is ready to install.`),
+      detail: m(msg("L3 Code will restart to install it. Any running tasks will be interrupted.")),
       buttons: [m(msg({ context: "button, restarts the app" })`Restart`), m(msg("Later"))],
       defaultId: 0,
       cancelId: 1,
@@ -133,12 +127,7 @@ const checkForUpdatesFromMenu = Effect.gen(function* () {
       type: "warning",
       title: m(msg("Update check failed")),
       message: m(msg("Could not check for updates.")),
-      detail:
-        updateState.trackMismatch !== undefined
-          ? m(
-              msg`This ${{ build: trackLabel(updateState.trackMismatch.buildChannel) }} build can't update from the ${{ saved: trackLabel(updateState.channel) }} track on its own. Switch the update track back to ${{ build: trackLabel(updateState.trackMismatch.buildChannel) }}, or use Review beside Update track to retry the switch to ${{ saved: trackLabel(updateState.channel) }}.`,
-            )
-          : (updateState.message ?? m(msg("An unknown error occurred. Please try again later."))),
+      detail: updateState.message ?? m(msg("An unknown error occurred. Please try again later.")),
       buttons: [m(msg("OK"))],
     });
   }

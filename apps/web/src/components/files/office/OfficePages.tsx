@@ -38,7 +38,7 @@ export function OfficePages(props: {
   const [width, setWidth] = useState(0);
   const [settledWidth, setSettledWidth] = useState(0);
   const [mounted, setMounted] = useState(6);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Measure the scroll container before paint and observe its width, debouncing raster resizing and releasing the observer and timer on unmount.
+  // oxlint-disable-next-line l3code/no-unreasoned-state-sync -- Measure the scroll container before paint and observe its width, debouncing raster resizing and releasing the observer and timer on unmount.
   useLayoutEffect(() => {
     const root = scroller.current;
     if (!root) return;
@@ -57,7 +57,7 @@ export function OfficePages(props: {
       unobserve();
     };
   }, []);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Yield between page mounting batches with a timer so large documents do not block the browser.
+  // oxlint-disable-next-line l3code/no-unreasoned-state-sync -- Yield between page mounting batches with a timer so large documents do not block the browser.
   useEffect(() => {
     if (mounted >= props.pages.length) return;
     const timer = setTimeout(() => setMounted((n) => Math.min(props.pages.length, n + 50)), 0);
@@ -67,7 +67,7 @@ export function OfficePages(props: {
   const pendingScroll = useRef<{ index: number; y: number; top: number }>(undefined);
   // The caller already chose the page for a jump; its scroll event must not re-derive one, since a jump clamped at the bottom would read as the last page.
   const programmaticScrollTop = useRef<number>(undefined);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Drop a scroll request for a page the new page list does not have, so a later document never takes it.
+  // oxlint-disable-next-line l3code/no-unreasoned-state-sync -- Drop a scroll request for a page the new page list does not have, so a later document never takes it.
   useEffect(() => {
     if ((pendingScroll.current?.index ?? 0) >= props.pages.length)
       pendingScroll.current = undefined;
@@ -176,7 +176,7 @@ function OfficePage(props: {
   const canvas = useRef<HTMLCanvasElement>(null);
   const [near, setNear] = useState(false);
   const [ratio, setRatio] = useState(window.devicePixelRatio || 1);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Observe the page's viewport proximity to limit painting and text layers to nearby pages.
+  // oxlint-disable-next-line l3code/no-unreasoned-state-sync -- Observe the page's viewport proximity to limit painting and text layers to nearby pages.
   useEffect(() => {
     if (!row.current) return;
     const observer = new IntersectionObserver(
@@ -186,14 +186,14 @@ function OfficePage(props: {
     observer.observe(row.current);
     return () => observer.disconnect();
   }, [root]);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Subscribe to display density changes so canvas rasters match the current screen.
+  // oxlint-disable-next-line l3code/no-unreasoned-state-sync -- Subscribe to display density changes so canvas rasters match the current screen.
   useEffect(() => {
     const query = matchMedia(`(resolution: ${ratio}dppx)`);
     const change = () => setRatio(window.devicePixelRatio || 1);
     query.addEventListener("change", change);
     return () => query.removeEventListener("change", change);
   }, [ratio]);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Paint the visible page canvas at the current raster scale and cancel obsolete paint requests.
+  // oxlint-disable-next-line l3code/no-unreasoned-state-sync -- Paint the visible page canvas at the current raster scale and cancel obsolete paint requests.
   useEffect(() => {
     const target = canvas.current;
     if (!target || !page || !near || ratio <= 0 || rasterScale <= 0) return;
@@ -203,7 +203,7 @@ function OfficePage(props: {
     });
     return () => controller.abort();
   }, [near, index, page, paint, rasterScale, onError, ratio]);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Release the canvas backing store when its page moves away from the viewport.
+  // oxlint-disable-next-line l3code/no-unreasoned-state-sync -- Release the canvas backing store when its page moves away from the viewport.
   useEffect(() => {
     const target = canvas.current;
     if (!near && target) {

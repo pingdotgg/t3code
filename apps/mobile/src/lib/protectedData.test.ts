@@ -41,20 +41,8 @@ vi.mock("../persistence/layer", async () => {
   const Layer = await import("effect/Layer");
   return { layer: Layer.effectDiscard(Effect.promise(mocks.readStorage)) };
 });
-vi.mock("../features/cloud/dpop", async () => ({
-  layer: (await import("effect/Layer")).empty,
-}));
-vi.mock("../features/cloud/managedRelayLayer", async () => {
-  const Layer = await import("effect/Layer");
-  return { layer: () => Layer.empty };
-});
-vi.mock("../features/cloud/publicConfig", () => ({
-  resolveCloudPublicConfig: () => ({ relay: { url: null } }),
-}));
-vi.mock("../features/observability/tracing", async () => ({
-  layer: (await import("effect/Layer")).empty,
-}));
-vi.mock("@t3tools/client-runtime/rpc", async () => {
+vi.mock("expo-crypto", () => ({ getRandomBytes: (size: number) => new Uint8Array(size) }));
+vi.mock("@l3tools/client-runtime/rpc", async () => {
   const Layer = await import("effect/Layer");
   return { layerRemoteHttpClient: () => Layer.empty };
 });

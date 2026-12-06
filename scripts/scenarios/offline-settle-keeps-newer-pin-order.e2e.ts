@@ -1,22 +1,22 @@
 /// <reference lib="dom" />
-import { CommandId, ThreadId } from "@t3tools/contracts";
+import { CommandId, ThreadId } from "@l3tools/contracts";
 import { expect } from "e2e";
 import * as Effect from "effect/Effect";
 
-import { T3_HOME } from "../e2e.config.ts";
-import { rpcClient, runPromise, test, WEB } from "./t3.ts";
+import { L3_HOME } from "../e2e.config.ts";
+import { rpcClient, runPromise, test, WEB } from "./l3.ts";
 
 test(
   "An offline settle leaves a newer pin reorder in place",
   WEB,
-  async ({ t3, app, browser, screen }) => {
-    const project = await t3.project("demo");
-    const moved = await t3.thread({ project, title: "First pinned thread", messages: ["Start"] });
-    const other = await t3.thread({ project, title: "Second pinned thread", messages: ["Start"] });
+  async ({ l3, app, browser, screen }) => {
+    const project = await l3.project("demo");
+    const moved = await l3.thread({ project, title: "First pinned thread", messages: ["Start"] });
+    const other = await l3.thread({ project, title: "Second pinned thread", messages: ["Start"] });
 
     const withClient = <A, E>(
       use: (client: Effect.Success<ReturnType<typeof rpcClient>>) => Effect.Effect<A, E>,
-    ) => runPromise(rpcClient(T3_HOME, app.baseUrl ?? "").pipe(Effect.flatMap(use), Effect.scoped));
+    ) => runPromise(rpcClient(L3_HOME, app.baseUrl ?? "").pipe(Effect.flatMap(use), Effect.scoped));
 
     await withClient((client) =>
       Effect.gen(function* () {
@@ -35,7 +35,7 @@ test(
     );
 
     await browser.addInitScript(() => {
-      localStorage.setItem("t3code:sidebar:settled-expanded", "true");
+      localStorage.setItem("l3code:sidebar:settled-expanded", "true");
       const sockets = new Set<WebSocket>();
       let offline = false;
       Object.defineProperty(navigator, "onLine", { get: () => !offline });
@@ -60,7 +60,7 @@ test(
       });
     });
 
-    await t3.open(other);
+    await l3.open(other);
     const row = browser.locator(`li[data-thread-item$=":${moved.threadId}"]`);
     await row.getByRole("button", "Unpin thread", { exact: true }).waitFor();
     await browser.evaluate(() => {

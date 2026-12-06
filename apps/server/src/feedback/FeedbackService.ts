@@ -1,6 +1,6 @@
 import * as NodeOS from "node:os";
 
-import type { ThreadId } from "@t3tools/contracts";
+import type { ThreadId } from "@l3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -14,7 +14,6 @@ import * as Threads from "../orchestration-v2/ThreadManagementService.ts";
 import * as Projects from "../project/ProjectService.ts";
 import * as Providers from "../provider/ProviderRegistry.ts";
 import * as Settings from "../serverSettings.ts";
-import { providerDimensions } from "../telemetry/ProviderDimensions.ts";
 import {
   FEEDBACK_AWAITING_APPROVAL_NOTE,
   type FeedbackAwaitingApproval,
@@ -69,7 +68,7 @@ export class FeedbackService extends Context.Service<
       | FeedbackStorageError
     >;
   }
->()("t3/feedback/FeedbackService") {}
+>()("l3/feedback/FeedbackService") {}
 
 const storageError = (cause: unknown) => new FeedbackStorageError({ cause });
 
@@ -148,10 +147,6 @@ const make = Effect.fn("FeedbackService.make")(function* (
           caller.threadId === undefined
             ? undefined
             : failures.latest(caller.threadId, subject, yield* Clock.currentTimeMillis),
-        dimensions:
-          caller.source === "mcp" && thread !== undefined
-            ? providerDimensions(providerList, thread.modelSelection)
-            : {},
       });
     }
 
@@ -190,7 +185,7 @@ const make = Effect.fn("FeedbackService.make")(function* (
           turns: input.turns,
           withText,
           sensitive,
-          t3Tools: mcpToolNames(),
+          l3Tools: mcpToolNames(),
           driverOf: (candidate) =>
             providerList.find((provider) => provider.instanceId === candidate.providerInstanceId)
               ?.driver,

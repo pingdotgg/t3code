@@ -14,10 +14,10 @@ import {
   type GuestShareView,
   type OrchestrationV2Run,
   type OrchestrationV2TurnItem,
-} from "@t3tools/contracts";
+} from "@l3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
-import { MAX_AUTO_CONTINUE_HISTORY_PAGES } from "@t3tools/client-runtime/state/thread-history-merge";
+import { MAX_AUTO_CONTINUE_HISTORY_PAGES } from "@l3tools/client-runtime/state/thread-history-merge";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
@@ -105,7 +105,7 @@ const items: ReadonlyArray<OrchestrationV2TurnItem> = [
   {
     ...itemBase("visual", 2),
     type: "dynamic_tool",
-    toolName: "mcp__t3-code__html_render",
+    toolName: "mcp__l3-code__html_render",
     input: null,
     output: { htmlRender: { attachmentId: "thread-a-1", title: "Chart", height: 200 } },
   },

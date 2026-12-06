@@ -1,4 +1,4 @@
-import type { PullRequestInvolvement, PullRequestListState } from "@t3tools/contracts";
+import type { PullRequestInvolvement, PullRequestListState } from "@l3tools/contracts";
 import {
   CalendarArrowDownIcon,
   CalendarArrowUpIcon,

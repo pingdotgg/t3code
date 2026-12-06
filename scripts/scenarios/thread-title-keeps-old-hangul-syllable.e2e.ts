@@ -1,13 +1,13 @@
 import { expect } from "e2e";
 
-import { test, WEB } from "./t3.ts";
+import { test, WEB } from "./l3.ts";
 
 test(
   "An automatic thread title keeps an Old Hangul syllable intact",
   WEB,
-  async ({ t3, app, screen }) => {
-    await t3.project("demo");
-    await t3.open();
+  async ({ l3, app, screen }) => {
+    await l3.project("demo");
+    await l3.open();
     const prefix = "a".repeat(48);
     const composer = screen.getByRole("textbox");
     await composer.waitFor({ timeout: 120_000 });

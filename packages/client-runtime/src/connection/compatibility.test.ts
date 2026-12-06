@@ -2,7 +2,7 @@ import {
   EnvironmentId,
   ORCHESTRATION_PROTOCOL_VERSION,
   type ExecutionEnvironmentDescriptor,
-} from "@t3tools/contracts";
+} from "@l3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -26,7 +26,7 @@ describe("orchestration protocol compatibility", () => {
     ).toBeNull();
 
     const socketUrl = new URL(
-      appendOrchestrationProtocol("wss://host.test/ws?wsTicket=secret&connectionMethod=relay"),
+      appendOrchestrationProtocol("wss://host.test/ws?wsTicket=secret&connectionMethod=direct"),
     );
     expect(socketUrl.searchParams.get("orchestrationProtocol")).toBe(
       String(ORCHESTRATION_PROTOCOL_VERSION),
@@ -35,7 +35,7 @@ describe("orchestration protocol compatibility", () => {
       "settingsSecretReferences,httpUsageLimitSources",
     );
     expect(socketUrl.searchParams.get("wsTicket")).toBe("secret");
-    expect(socketUrl.searchParams.get("connectionMethod")).toBe("relay");
+    expect(socketUrl.searchParams.get("connectionMethod")).toBe("direct");
   });
 
   it("treats missing metadata as protocol 1", () => {

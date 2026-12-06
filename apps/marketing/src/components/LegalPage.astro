@@ -6,31 +6,19 @@ interface Props {
   readonly description: string;
   readonly heading: string;
   readonly lede: string;
-  readonly effectiveDate: string;
-  readonly lastUpdated: string;
   readonly sections: ReadonlyArray<readonly [id: string, label: string]>;
 }
 
-const { title, description, heading, lede, effectiveDate, lastUpdated, sections } = Astro.props;
+const { title, description, heading, lede, sections } = Astro.props;
 ---
 
 <Layout title={title} description={description} pageClass="legal-document-page">
   <div class="legal-page">
     <a class="legal-index-link" href="/legal"><span aria-hidden="true">&#8592;</span> All legal documents</a>
     <header class="legal-hero">
-      <p class="eyebrow">T3 Tools, Inc. / Legal</p>
+      <p class="eyebrow">L3 Code</p>
       <h1>{heading}</h1>
       <p class="legal-lede">{lede}</p>
-      <dl class="legal-dates" aria-label="Document dates">
-        <div>
-          <dt>Effective Date</dt>
-          <dd>{effectiveDate}</dd>
-        </div>
-        <div>
-          <dt>Last Updated</dt>
-          <dd>{lastUpdated}</dd>
-        </div>
-      </dl>
     </header>
 
     <div class="legal-rule" aria-hidden="true"></div>
@@ -139,35 +127,6 @@ const { title, description, heading, lede, effectiveDate, lastUpdated, sections 
     font-size: clamp(1.05rem, 1.8vw, 1.3rem);
     line-height: 1.65;
     letter-spacing: -0.012em;
-  }
-
-  .legal-dates {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 36px;
-    margin-top: 38px;
-  }
-
-  .legal-dates div {
-    display: grid;
-    gap: 4px;
-  }
-
-  .legal-dates dt,
-  .legal-nav-label,
-  .section-number {
-    color: var(--fg-dim);
-    font-family: var(--font-mono);
-    font-size: 0.68rem;
-    font-weight: 500;
-    letter-spacing: 0.12em;
-    text-transform: uppercase;
-  }
-
-  .legal-dates dd {
-    color: var(--fg);
-    font-family: var(--font-mono);
-    font-size: 0.8rem;
   }
 
   .legal-rule {
@@ -399,10 +358,6 @@ const { title, description, heading, lede, effectiveDate, lastUpdated, sections 
     .legal-lede {
       margin-top: 26px;
       font-size: 1rem;
-    }
-
-    .legal-dates {
-      gap: 24px;
     }
 
     .legal-copy p,

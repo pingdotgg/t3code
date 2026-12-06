@@ -1,24 +1,24 @@
 import { expect } from "e2e";
 
-import { MOBILE, MOBILE_T3_HOME } from "../e2e.config.ts";
-import { makeState, runPromise } from "./t3.ts";
-import { IOS, test } from "./t3-mobile.ts";
+import { MOBILE, MOBILE_L3_HOME } from "../e2e.config.ts";
+import { makeState, runPromise } from "./l3.ts";
+import { IOS, test } from "./l3-mobile.ts";
 
 test(
   "Opening a thread on iOS soon after its checkout failed shows the worktree setup failure",
   IOS,
-  async ({ t3, app, screen }) => {
-    const project = await t3.project("failed-checkout", {
-      "t3.json": JSON.stringify({ worktreeSparsePatternsPath: "missing-patterns.txt" }),
+  async ({ l3, app, screen }) => {
+    const project = await l3.project("failed-checkout", {
+      "l3.json": JSON.stringify({ worktreeSparsePatternsPath: "missing-patterns.txt" }),
     });
     // A local simulator keeps the last run's pairing.
     await app.clearState().catch(() => {});
     // Load the app before the checkout fails: the server keeps a failed setup for 30 seconds.
-    await t3.open();
+    await l3.open();
     await screen.getByText("failed-checkout", { exact: false }).first().waitFor({
       timeout: 240_000,
     });
-    const primary = makeState(MOBILE_T3_HOME, { T3CODE_PORT: String(MOBILE.serverPort) });
+    const primary = makeState(MOBILE_L3_HOME, { L3CODE_PORT: String(MOBILE.serverPort) });
     await runPromise(
       primary.cli(
         [

@@ -1,4 +1,4 @@
-import { AcpRegistryOperationError, type AcpRegistryListSessionsResult } from "@t3tools/contracts";
+import { AcpRegistryOperationError, type AcpRegistryListSessionsResult } from "@l3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
@@ -7,7 +7,7 @@ import * as Ref from "effect/Ref";
 const MAX_LISTED_SESSIONS = 256;
 const MAX_CONTINUATIONS = 16;
 const CONTINUATION_TTL_MS = 10 * 60_000;
-const CONTINUATION_PREFIX = "t3-sessions-";
+const CONTINUATION_PREFIX = "l3-sessions-";
 
 interface Continuation {
   readonly cwd: string;

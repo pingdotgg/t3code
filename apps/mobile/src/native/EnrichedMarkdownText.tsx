@@ -1,4 +1,4 @@
-import { decodeComposerContextFragment } from "@t3tools/shared/composerContextClipboard";
+import { decodeComposerContextFragment } from "@l3tools/shared/composerContextClipboard";
 import {
   markdownForNativeRendering,
   markdownWithFileEmbeds,

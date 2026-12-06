@@ -3,9 +3,9 @@ import type { MarkdownExtensions } from "~/markdown/wordsHast";
 import {
   resolveWorkEntryToolPresentation,
   toolGroupAction,
-} from "@t3tools/client-runtime/work-log/presentation";
-import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
-import { isJavaScriptReplTool } from "@t3tools/shared/toolActivity";
+} from "@l3tools/client-runtime/work-log/presentation";
+import { splitsSurrogatePair } from "@l3tools/shared/assistantCitations";
+import { isJavaScriptReplTool } from "@l3tools/shared/toolActivity";
 import { formatWorkspaceRelativePath } from "../../filePathDisplay";
 import { m, type MessageResolver } from "../../i18n/messages";
 import { type TimelineWorkEntry, type TimelineRow } from "./timelineRowContext";
@@ -29,7 +29,7 @@ export function toolGroupSummaryIconName(
     case "command":
       return "terminal";
     case "thread-create":
-      return "t3-code";
+      return "l3-code";
     case "browser":
       return "browser";
     case "device":
@@ -170,7 +170,7 @@ export function workEntryIconName(workEntry: TimelineWorkEntry): WorkEntryIconNa
       case "background_task":
         return "zap";
       case "system":
-        return "t3-code";
+        return "l3-code";
       default:
         source satisfies never;
         return "zap";

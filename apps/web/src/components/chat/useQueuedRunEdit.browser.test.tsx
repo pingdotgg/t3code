@@ -1,5 +1,5 @@
-import type { ThreadStructure } from "@t3tools/client-runtime/state/shell";
-import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import type { ThreadStructure } from "@l3tools/client-runtime/state/shell";
+import { scopedThreadKey } from "@l3tools/client-runtime/environment";
 import {
   EnvironmentId,
   ChatAttachmentId,
@@ -10,13 +10,13 @@ import {
   ThreadId,
   TurnItemId,
   type ScopedThreadRef,
-} from "@t3tools/contracts";
+} from "@l3tools/contracts";
 import { useImperativeHandle, useLayoutEffect, useRef, type RefObject } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import {
   ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
   threadContextRecord,
-} from "@t3tools/shared/composerContextReferences";
+} from "@l3tools/shared/composerContextReferences";
 import { toastManager } from "../ui/toast";
 
 import { act, render } from "../../../test/render";

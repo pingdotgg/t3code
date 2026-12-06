@@ -7,7 +7,7 @@ import {
   type OrchestrationV2DomainEvent,
   type OrchestrationV2ThreadShell,
   type OrchestrationV2ServerCommand,
-} from "@t3tools/contracts";
+} from "@l3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
@@ -32,7 +32,7 @@ import * as ServerActivation from "../serverActivation.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
-import { EventId } from "@t3tools/contracts";
+import { EventId } from "@l3tools/contracts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ThreadPullRequestService from "./ThreadPullRequestService.ts";
 
@@ -259,10 +259,10 @@ describe("ThreadPullRequestServiceV2 reads", () => {
 
   it.effect("looks up a finished turn's branch once for all its turn-end events", () =>
     Effect.gen(function* () {
-      const thread = { ...threadShell("turn-end-thread"), branch: "t3/turn-end" };
+      const thread = { ...threadShell("turn-end-thread"), branch: "l3/turn-end" };
       const otherThread = {
         ...threadShell("other-turn-end-thread"),
-        branch: "t3/other-turn-end",
+        branch: "l3/other-turn-end",
       };
       const project: OrchestrationProjectShell = {
         id: thread.projectId,
@@ -684,7 +684,7 @@ describe("ThreadPullRequestServiceV2 reads", () => {
       };
       const child: OrchestrationV2ThreadShell = {
         ...threadShell("child-thread"),
-        branch: "t3/reply-ok",
+        branch: "l3/reply-ok",
         worktreePath: "/workspace/child",
         lineage: {
           rootThreadId: parent.id,
@@ -813,7 +813,7 @@ describe("ThreadPullRequestServiceV2 reads", () => {
       // Every start repeats the backfill, so it reads only the most recently updated threads.
       const older = Array.from({ length: 100 }, (_, index) => ({
         ...threadShell(`old-${index}`),
-        branch: `t3/old-${index}`,
+        branch: `l3/old-${index}`,
         worktreePath: `/workspace/worktrees/old-${index}`,
         settledAt: NOW,
         updatedAt: DateTime.subtract(NOW, { minutes: index + 1 }),

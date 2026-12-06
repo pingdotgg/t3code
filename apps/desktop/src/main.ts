@@ -12,6 +12,8 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 // @effect-diagnostics-next-line nodeBuiltinImport:off - Version output must flush before Electron exits, without acquiring the runtime.
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
+// @effect-diagnostics-next-line nodeBuiltinImport:off - The first-launch data choice sets userData before any runtime exists.
+import * as NodePath from "node:path";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -19,8 +21,10 @@ import * as Layer from "effect/Layer";
 
 import * as Electron from "electron";
 
-import * as NetService from "@t3tools/shared/Net";
-import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as NetService from "@l3tools/shared/Net";
+import * as HostProcess from "@l3tools/shared/HostProcess";
+import { type DataHome, settleDataHome } from "@l3tools/shared/dataHome";
+import { LEGACY_HOME_ENV } from "@l3tools/shared/legacyT3";
 
 import * as DesktopIpc from "./ipc/DesktopIpc.ts";
 import * as ElectronApp from "./electron/ElectronApp.ts";
@@ -38,7 +42,7 @@ import * as DesktopAppActivation from "./app/DesktopAppActivation.ts";
 import * as DesktopWebLinks from "./app/DesktopWebLinks.ts";
 import * as DesktopAppIdentity from "./app/DesktopAppIdentity.ts";
 import * as DesktopConnectionCatalogStore from "./app/DesktopConnectionCatalogStore.ts";
-import * as DesktopClerk from "./app/DesktopClerk.ts";
+import * as DesktopLaunch from "./app/DesktopLaunch.ts";
 import * as DesktopCliCommand from "./app/DesktopCliCommand.ts";
 import * as DesktopApplicationMenu from "./window/DesktopApplicationMenu.ts";
 import * as DesktopAssets from "./app/DesktopAssets.ts";
@@ -48,6 +52,9 @@ import * as DesktopBackendPool from "./backend/DesktopBackendPool.ts";
 import * as DesktopLocalEnvironmentAuth from "./backend/DesktopLocalEnvironmentAuth.ts";
 import * as DesktopNetworkInterfaces from "./backend/DesktopNetworkInterfaces.ts";
 import * as DesktopEnvironment from "./app/DesktopEnvironment.ts";
+import { chooseDesktopDataHome } from "./app/DesktopDataHomeChoice.ts";
+import { userDataDirectoryName } from "./app/DesktopUserData.ts";
+import { applySystemLanguage } from "./i18n/messages.ts";
 import * as DesktopManagedPolicy from "./app/DesktopManagedPolicy.ts";
 import * as DesktopLifecycle from "./app/DesktopLifecycle.ts";
 import * as DesktopLinuxUrlHandler from "./app/DesktopLinuxUrlHandler.ts";
@@ -76,7 +83,6 @@ import * as BrowserSession from "./preview/BrowserSession.ts";
 import * as DesktopBrowserHost from "./preview/DesktopBrowserHost.ts";
 import * as LoopbackTunnel from "./preview/LoopbackTunnel.ts";
 import * as PreviewManager from "./preview/Manager.ts";
-import * as PreviewPasskeys from "./preview/Passkeys.ts";
 import * as DesktopWindow from "./window/DesktopWindow.ts";
 import * as DesktopWslBackend from "./wsl/DesktopWslBackend.ts";
 import * as DesktopWslEnvironment from "./wsl/DesktopWslEnvironment.ts";
@@ -119,7 +125,7 @@ const layerDesktopSshEnvironment = Layer.unwrap(
       ),
       resolveLauncherId: yield* Effect.cached(
         DesktopSshEnvironment.readOrCreateLauncherId(
-          environment.path.join(environment.stateDir, "ssh-launcher-id"),
+          environment.path.join(environment.desktopStateDir, "ssh-launcher-id"),
         ).pipe(
           Effect.provide(
             yield* Effect.context<FileSystem.FileSystem | SecureRandom.SecureRandom>(),
@@ -175,7 +181,6 @@ const layerDesktopPreview = PreviewManager.layer.pipe(
   // IPC needs both services on the same BrowserSession.
   Layer.provideMerge(BrowserImport.layer.pipe(Layer.provide(LinuxBrowserSecret.layer))),
   Layer.provideMerge(BrowserSession.layer),
-  Layer.provideMerge(PreviewPasskeys.layer),
   Layer.provideMerge(layerDesktopFoundation),
 );
 
@@ -232,8 +237,8 @@ const layerDesktopApplication = Layer.mergeAll(
   Layer.provideMerge(layerDesktopLocalEnvironmentAuth),
 );
 
-// Clerk resolves userData before Electron is ready, so it gets the synchronous FileSystem.
-const layerDesktopClerk = DesktopClerk.layer.pipe(
+// Launch setup resolves userData before Electron is ready, so it gets the synchronous FileSystem.
+const layerDesktopLaunch = DesktopLaunch.layer.pipe(
   Layer.provide(DesktopPreReadyFileSystem.layer),
   Layer.provideMerge(ElectronShell.layer),
   Layer.provideMerge(layerDesktopEnvironment),
@@ -248,12 +253,57 @@ const layerDesktopApplicationRuntime = layerDesktopApplication.pipe(
   Layer.provideMerge(layerElectron),
 );
 
-// Pre-ready setup and Clerk must not yield before Clerk registers its scheme.
-const layerDesktopRuntime = layerDesktopClerk.pipe(
-  Layer.flatMap((clerkContext) =>
-    layerDesktopApplicationRuntime.pipe(Layer.provideMerge(Layer.succeedContext(clerkContext))),
+// Pre-ready and launch setup must not yield before userData and the instance lock are settled.
+const layerDesktopRuntime = layerDesktopLaunch.pipe(
+  Layer.flatMap((launchContext) =>
+    layerDesktopApplicationRuntime.pipe(Layer.provideMerge(Layer.succeedContext(launchContext))),
   ),
   Layer.provideMerge(DesktopPreReadyPlatform.layer),
 );
 
-DesktopApp.program.pipe(Effect.provide(layerDesktopRuntime), NodeRuntime.runMain);
+const runDesktop = () =>
+  DesktopApp.program.pipe(Effect.provide(layerDesktopRuntime), NodeRuntime.runMain);
+
+const dataHomeInput = {
+  env: { L3CODE_HOME: process.env.L3CODE_HOME, [LEGACY_HOME_ENV]: process.env[LEGACY_HOME_ENV] },
+  homeDirectory: NodeOS.homedir(),
+  development: Boolean(process.env.VITE_DEV_SERVER_URL?.trim()),
+};
+const showStartupError = (error: unknown) => {
+  Electron.dialog.showErrorBox("L3 Code", error instanceof Error ? error.message : String(error));
+  Electron.app.quit();
+};
+let dataHome: DataHome | undefined;
+try {
+  dataHome = settleDataHome(dataHomeInput);
+} catch (error) {
+  // Another process is still applying a data-home choice.
+  showStartupError(error);
+}
+
+// The upstream app's data needs a choice before any layer reads the data home. Dialogs need a
+// ready app, and ready needs our userData and instance lock first; DesktopLaunch takes both
+// again with the same values.
+const chooseDataHomeThenRun = async (dataHome: DataHome) => {
+  Electron.app.setPath(
+    "userData",
+    NodePath.join(Electron.app.getPath("appData"), userDataDirectoryName(false)),
+  );
+  if (!Electron.app.requestSingleInstanceLock()) return Electron.app.quit();
+  await Electron.app.whenReady();
+  await applySystemLanguage(Electron.app.getPreferredSystemLanguages());
+  const chosen = await chooseDesktopDataHome({
+    dataHome,
+    dataHomeInput,
+    showMessageBox: (options) => Electron.dialog.showMessageBox(options),
+    title: DesktopEnvironment.resolveDesktopAppBranding({ isDevelopment: false }).displayName,
+  });
+  if (!chosen) return Electron.app.quit();
+  runDesktop();
+};
+
+if (dataHome?.needsChoice) {
+  chooseDataHomeThenRun(dataHome).catch(showStartupError);
+} else if (dataHome !== undefined) {
+  runDesktop();
+}

@@ -1,11 +1,11 @@
 /// <reference lib="dom" />
-import { DEFAULT_TERMINAL_ID, TERMINAL_WRITE_MAX_LENGTH, ThreadId } from "@t3tools/contracts";
+import { DEFAULT_TERMINAL_ID, TERMINAL_WRITE_MAX_LENGTH, ThreadId } from "@l3tools/contracts";
 import { expect } from "e2e";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 
-import { T3_HOME } from "../e2e.config.ts";
-import { rpcClient, runPromise, test, WEB } from "./t3.ts";
+import { L3_HOME } from "../e2e.config.ts";
+import { rpcClient, runPromise, test, WEB } from "./l3.ts";
 
 const PROBE = String.raw`import { writeFileSync } from "node:fs";
 process.stdin.on("data", (chunk) => {
@@ -26,9 +26,9 @@ process.stdout.write("Continue startup? [y/n] ", () => {
 test(
   "Ctrl+C interrupts a terminal startup prompt with a long paste pending",
   WEB,
-  async ({ t3, app, browser, screen }) => {
-    const cwd = await t3.project("demo", { "startup.mjs": PROBE });
-    const thread = await t3.thread({ project: cwd, title: "Startup prompt", messages: ["hello"] });
+  async ({ l3, app, browser, screen }) => {
+    const cwd = await l3.project("demo", { "startup.mjs": PROBE });
+    const thread = await l3.thread({ project: cwd, title: "Startup prompt", messages: ["hello"] });
     const withFs = <A, E>(use: (fs: FileSystem.FileSystem) => Effect.Effect<A, E>) =>
       runPromise(Effect.flatMap(FileSystem.FileSystem, use));
     const read = (file: string) =>
@@ -43,13 +43,13 @@ test(
         .pipe(Effect.andThen(fs.chmod(shell, 0o755))),
     );
     await runPromise(
-      rpcClient(T3_HOME, app.baseUrl ?? "").pipe(
+      rpcClient(L3_HOME, app.baseUrl ?? "").pipe(
         Effect.flatMap((client) =>
           client["terminal.open"]({
             threadId: ThreadId.make(thread.threadId),
             terminalId: DEFAULT_TERMINAL_ID,
             cwd,
-            env: { T3CODE_TERMINAL_SHELL: shell },
+            env: { L3CODE_TERMINAL_SHELL: shell },
           }),
         ),
         Effect.scoped,
@@ -68,7 +68,7 @@ test(
         }
       };
     });
-    await t3.open(thread);
+    await l3.open(thread);
     await screen.getByRole("button", "Toggle terminal drawer").tap();
     const terminal = screen.getByLabel("Terminal input");
     await terminal.focus();

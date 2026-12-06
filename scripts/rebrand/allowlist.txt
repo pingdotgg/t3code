@@ -1,0 +1,47 @@
+# Upstream repo name and its PR/issue/release links: R1 rule 1 rewrites pingdotgg/t3code to the fork.
+pingdotgg/t3code
+# Upstream PR, issue and commit links and refs (pingdotgg/t3code#N), any case, also escaped in a regex.
+[Pp]ing[Dd]ot[Gg][Gg]\\?/[Tt]3[Cc]ode
+# Upstream maintainer forks the vendored tarballs were built from (provenance, not a hosted service).
+pingdotgg/(react-native-screens|enriched-markdown|pierre)
+# Test, eval and fixture data use "pingdotgg" as a sample GitHub owner; no network calls.
+^([^:]*/)?[^:/]*\.(test|browser\.test|e2e)\.tsx?:[0-9]+:.*pingdotgg
+^[^:]*/(testkit|test|fixtures)/[^:]*:[0-9]+:.*pingdotgg
+^evals/[^:]*:[0-9]+:.*pingdotgg
+^apps/web/src/components/settings/sidebarRowPreviewThreads\.ts:[0-9]+:.*pingdotgg
+# False positives: SSH runner file name matches t3\.sh, Android package id matches t3tools\.com.
+run-t3\.sh
+com\.t3tools\.
+# False positives: a palette search word in a test, and minified "clerk" text inside a vendor patch.
+^packages/shared/src/paletteSearch\.test\.ts:[0-9]+:.*"posthog"
+^patches/@cursor__sdk@
+# Expo's published GraphQL schema documents its own u.expo.dev endpoints.
+^apps/server/schema/expo\.graphql:
+# Unreferenced documentation diagram is an image asset owned outside X1.
+^docs/user/images/how-it-works\.svg:30:.*app\.t3\.codes or local
+# Required upstream attribution in the root notice, README, and translated About row.
+^(NOTICE|README\.md):[0-9]+:L3 Code is an unofficial fork based on the T3 Code source code\.
+^apps/web/src/components/settings/SettingsPanels\.tsx:[0-9]+:.*upstream: "T3 Code"
+# First-launch detection and the literal data migration commands.
+^docs/user/install\.md:[0-9]+:If L3 Code detects an existing T3 Code data directory
+^docs/user/install\.md:[0-9]+:.*`l3 data use-t3`, `l3 data copy-t3`
+# Upstream maintainer skills, kept as reference.
+^\.agents/skills/
+# The rebrand plan, decisions and codemod name the T3 spellings they replace.
+^scripts/rebrand/
+# Legal entity name, kept verbatim (LICENSE and attribution lines).
+T3 Tools,? Inc
+# T3 Chat is another product; its name, domain and the t3-chat theme ids stay.
+T3 Chat|t3\.chat|T3_CHAT|T3Chat|t3Chat|t3-chat
+# Versions of the vendored third-party fork tarballs (react-native-screens, enriched-markdown, pierre-words).
+-t3\.[0-9]+
+# Persisted-format compat: the one module that names legacy T3 spellings so old refs, events, themes, tool names, storage keys and links still read.
+^packages/shared/src/legacyT3(\.test)?\.ts:
+# Shipped migrations only get import-path rewrites; their SQL matches strings stored by T3 Code.
+^apps/server/src/persistence/Migrations/
+# Base64 data URIs (embedded images) contain "t3" by chance.
+;base64,[A-Za-z0-9+/]{64}
+# A tab escape followed by the digit 3 in test data, not the brand.
+\\t3(\\t|m)
+# Theo's GitHub and X handle, a person rather than the product.
+t3dotgg

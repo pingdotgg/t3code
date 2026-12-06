@@ -1,4 +1,4 @@
-import type { ServerEventLoopStall } from "@t3tools/contracts";
+import type { ServerEventLoopStall } from "@l3tools/contracts";
 import { mFallback, msg, plural, part } from "gt-i18n";
 import type { M } from "gt-i18n";
 
@@ -33,6 +33,6 @@ export function hostFreezeNotice(
               },
             )}).`,
           )
-        : resolve(msg`T3 Code on ${{ host: hostLabel }} was too busy to answer.`),
+        : resolve(msg`L3 Code on ${{ host: hostLabel }} was too busy to answer.`),
   };
 }

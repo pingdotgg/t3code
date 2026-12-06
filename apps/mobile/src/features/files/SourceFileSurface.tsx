@@ -1,6 +1,6 @@
 import { LegendList, type LegendListRef } from "@legendapp/list/react-native";
 import { T, useGT } from "gt-react-native";
-import { settlePromise } from "@t3tools/client-runtime/state/runtime";
+import { settlePromise } from "@l3tools/client-runtime/state/runtime";
 import { useAtomValue } from "@effect/atom-react";
 import { AsyncResult } from "effect/reactivity";
 import type { ComponentType } from "react";
@@ -37,7 +37,7 @@ import {
   NATIVE_SOURCE_CONTENT_WIDTH,
   nativeSourceRowId,
 } from "./nativeSourceFileAdapter";
-import { SourceText } from "@t3tools/mobile-source-text";
+import { SourceText } from "@l3tools/mobile-source-text";
 
 import {
   boundedSelectableSourceTokens,
@@ -181,7 +181,7 @@ function SourceHighlightStatusView(props: { readonly status: SourceHighlightStat
   if (props.status === "error") {
     return (
       <View className="border-b border-border bg-card px-4 py-2">
-        <Text className="text-2xs font-t3-medium uppercase text-foreground-muted">
+        <Text className="text-2xs font-l3-medium uppercase text-foreground-muted">
           <T>Plain text</T>
         </Text>
       </View>
@@ -283,7 +283,7 @@ function JavaScriptSourceFileSurface(props: SourceFileSurfaceProps) {
   const usesTextSelection = props.selectable === true && !usesWebSelection;
 
   // Layout effect so a pending jump is cancelled in the commit that swaps the file.
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- scrolls the list to the target line and cancels a pending jump when the file changes
+  // oxlint-disable-next-line l3code/no-unreasoned-state-sync -- scrolls the list to the target line and cancels a pending jump when the file changes
   useLayoutEffect(() => {
     if (targetIndex === null || !usesLineList) {
       return;

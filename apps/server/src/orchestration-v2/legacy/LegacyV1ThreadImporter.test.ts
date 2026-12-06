@@ -6,7 +6,7 @@ import {
   ProviderInstanceId,
   type OrchestrationMessageContext,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@l3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -502,11 +502,11 @@ it.layer(layerTest)("LegacyV1ThreadImporter", (it) => {
         INSERT INTO projection_thread_pull_requests (
           thread_id, host, repository, number, url, source, linked_at, snapshot_json
         ) VALUES
-          (${threadId}, 'github.com', 'pingdotgg/t3code', 9002,
+          (${threadId}, 'github.com', 'luinbytes/l3code', 9002,
             'https://github.com/pingdotgg/t3code/pull/9002', 'created',
             '2026-01-03T00:00:00.000Z',
             '{"state":"open","title":"Second PR","headBranch":"feature-two","baseBranch":"main","isDraft":false,"updatedAt":"2026-01-03T00:00:00.000Z","syncedAt":"2026-01-03T00:00:00.000Z"}'),
-          (${threadId}, 'github.com', 'pingdotgg/t3code', 9003,
+          (${threadId}, 'github.com', 'luinbytes/l3code', 9003,
             'https://github.com/pingdotgg/t3code/pull/9003', 'manual',
             '2026-01-04T00:00:00.000Z', NULL)
       `;
@@ -554,7 +554,7 @@ it.layer(layerTest)("LegacyV1ThreadImporter", (it) => {
       assert.deepStrictEqual(
         (yield* listLinkedPullRequestThreads({
           host: "github.com",
-          repository: "pingdotgg/t3code",
+          repository: "luinbytes/l3code",
           number: 9002,
         })).threads.map((thread) => thread.id),
         [threadId],

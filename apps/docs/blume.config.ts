@@ -30,20 +30,18 @@ function sidebarFromReadme() {
 }
 
 export default defineConfig({
-  title: "T3 Code Docs",
-  description:
-    "How to install, use, and run T3 Code, the open-source control plane for coding agents.",
-  logo: { image: "/logo.svg", text: "Code", href: "https://t3.codes" },
-  github: { owner: "pingdotgg", repo: "t3code", dir: "apps/docs" },
+  title: "L3 Code Docs",
+  description: "How to install, use, and run L3 Code.",
+  logo: { text: "L3 Code", href: "https://github.com/luinbytes/l3code" },
+  github: { owner: "luinbytes", repo: "l3code", dir: "apps/docs" },
   theme: { mode: "dark", toggle: false },
   content: { root: DOCS_ROOT },
   navigation: {
     sidebar: sidebarFromReadme(),
-    actions: [{ href: "https://t3.codes/download", label: "Download" }],
+    actions: [{ href: "https://github.com/luinbytes/l3code/releases", label: "Download" }],
   },
   feedback: false,
   // apps/marketing serves the site-wide robots.txt.
   seo: { robots: false },
-  // Served from apps/marketing's output at t3.codes/docs.
-  deployment: { site: "https://t3.codes", base: "/docs" },
+  deployment: { site: process.env.L3CODE_SITE_URL || undefined, base: "/docs" },
 });

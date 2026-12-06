@@ -1,4 +1,4 @@
-import type { ClientSettings } from "@t3tools/contracts";
+import type { ClientSettings } from "@l3tools/contracts";
 import { StrictMode } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
@@ -443,9 +443,9 @@ it("names a duplicated theme in the UI language", async () => {
     { locale: "de" },
   );
 
-  await page.getByRole("button", { name: "T3 Code duplizieren" }).click();
+  await page.getByRole("button", { name: "L3 Code duplizieren" }).click();
 
-  expect(useThemeEditorStore.getState().session?.seedName).toBe("T3 Code Kopie");
+  expect(useThemeEditorStore.getState().session?.seedName).toBe("L3 Code Kopie");
 });
 
 it.each(["failed read", "batch install"])(

@@ -1,5 +1,5 @@
 import { useIsFocused } from "@react-navigation/native";
-import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
+import { formatAttachmentSize } from "@l3tools/client-runtime/state/attachments";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { useAudioPlayerStatus } from "expo-audio";
 import { useGT, useMessages } from "gt-react-native";
@@ -46,7 +46,7 @@ function FileCardHeader(props: PreviewProps) {
         <PierreEntryIcon path={props.source.name ?? "file"} kind="file" size={26} />
       </View>
       <View className="min-w-0 flex-1 gap-1">
-        <Text className="text-sm font-t3-medium text-foreground" numberOfLines={1}>
+        <Text className="text-sm font-l3-medium text-foreground" numberOfLines={1}>
           {props.source.name}
         </Text>
         <Text className="text-xs text-foreground-muted" numberOfLines={1}>
@@ -97,7 +97,7 @@ function InlineAudio(
   };
   useMediaAudioSessionHold(status.playing);
   const fullscreenVideoOpen = useFullscreenVideoOpen();
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drops the play request on fullscreen video, finish or error, and pauses the player for fullscreen
+  // oxlint-disable-next-line l3code/no-unreasoned-state-sync -- drops the play request on fullscreen video, finish or error, and pauses the player for fullscreen
   useEffect(() => {
     if (fullscreenVideoOpen || status.didJustFinish || status.error) {
       // oxlint-disable-next-line react/set-state-in-effect -- Native completion and fullscreen takeover invalidate the pending playback request.
@@ -113,7 +113,7 @@ function InlineAudio(
     requestPlayback,
     onPlaybackActivityChange,
   ]);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to AppState to pause audio in the background and releases the audio session on cleanup
+  // oxlint-disable-next-line l3code/no-unreasoned-state-sync -- subscribes to AppState to pause audio in the background and releases the audio session on cleanup
   useEffect(() => {
     active.current = true;
     const subscription = AppState.addEventListener("change", (state) => {

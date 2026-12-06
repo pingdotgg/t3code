@@ -7,7 +7,7 @@
 import * as NodeChildProcess from "node:child_process";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
-import type { ThreadId } from "@t3tools/contracts";
+import type { ThreadId } from "@l3tools/contracts";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
 import { FetchHttpClient, HttpClient } from "effect/http";
@@ -81,7 +81,7 @@ export const startMetro = Effect.fn("session.startMetro")(function* (input: {
           CI: "1",
           // Lazily fetched chunks sometimes arrive broken on pool emulators and throw SyntaxErrors.
           EXPO_NO_METRO_LAZY: "1",
-          EXPO_PUBLIC_T3_BEHAVIOR_PROBE: "1",
+          EXPO_PUBLIC_L3_BEHAVIOR_PROBE: "1",
           REACT_NATIVE_PACKAGER_HOSTNAME: input.host,
           ...input.env,
         },
@@ -178,7 +178,7 @@ export const startSession = Effect.fn("session.start")(function* (options: Sessi
     .pipe(Effect.retry({ times: 2 }));
   for (let attempt = 0; ; attempt++) {
     const loaded = yield* device
-      .evaluate("typeof __t3Behavior")
+      .evaluate("typeof __l3Behavior")
       .pipe(Effect.orElseSucceed(() => ""));
     if (loaded === "object") break;
     // iOS asks before a URL opens another app; busy hosts can miss the first accept.
@@ -195,7 +195,7 @@ export const startSession = Effect.fn("session.start")(function* (options: Sessi
   if (options.fold) yield* device.fold(options.fold);
   const forget = (ids: ReadonlyArray<string>) =>
     device
-      .evaluate(`__t3Behavior.forgetEnvironments(${JSON.stringify(ids)})`)
+      .evaluate(`__l3Behavior.forgetEnvironments(${JSON.stringify(ids)})`)
       .pipe(Effect.andThen(Effect.sleep("3 seconds")));
   const pair = Effect.gen(function* () {
     const pairing = yield* env.pairingUrl();

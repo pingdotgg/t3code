@@ -1,12 +1,12 @@
 // @effect-diagnostics nodeBuiltinImport:off -- The scenario stages a local ACP executable.
 import * as NodePath from "node:path";
 
-import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts";
+import { ProviderDriverKind, ProviderInstanceId } from "@l3tools/contracts";
 import { expect } from "e2e";
 import * as Effect from "effect/Effect";
 
-import { T3_HOME } from "../e2e.config.ts";
-import { rpcClient, runPromise, test, WEB } from "./t3.ts";
+import { L3_HOME } from "../e2e.config.ts";
+import { rpcClient, runPromise, test, WEB } from "./l3.ts";
 
 const ACP = `
 import { createInterface } from "node:readline";
@@ -50,12 +50,12 @@ for await (const line of createInterface({ input: process.stdin })) {
 test(
   "Load more stays available when an ACP session page has an empty cursor",
   WEB,
-  async ({ t3, app, screen }) => {
-    const project = await t3.project("demo", { "session-agent.mjs": ACP });
+  async ({ l3, app, screen }) => {
+    const project = await l3.project("demo", { "session-agent.mjs": ACP });
     const instanceId = ProviderInstanceId.make("scenario-empty-session-cursor");
     await runPromise(
       Effect.gen(function* () {
-        const client = yield* rpcClient(T3_HOME, app.baseUrl ?? "");
+        const client = yield* rpcClient(L3_HOME, app.baseUrl ?? "");
         yield* client["server.updateSettings"]({
           patch: {},
           providerInstanceMutation: {
@@ -76,7 +76,7 @@ test(
       }).pipe(Effect.scoped),
     );
 
-    await t3.open(`/settings/providers?instanceId=${instanceId}`);
+    await l3.open(`/settings/providers?instanceId=${instanceId}`);
     await screen.getByRole("button", "List sessions", { exact: true }).tap({ timeout: 60_000 });
     await screen.getByText("Native conversation 1", { exact: true }).waitFor();
     const more = screen.getByRole("button", "Load more", { exact: true });

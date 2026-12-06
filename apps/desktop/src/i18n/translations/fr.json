@@ -1,6 +1,29 @@
 {
-  "eb8939d7f18bd058": "Échec du démarrage de T3 Code",
-  "eb7a98801da6a8d7": "Ce home T3 n’est pas disponible",
+  "3f1fe660127f73f7": "Échec du démarrage de L3 Code",
+  "4b8ac555cee941d3": "Ce home L3 n’est pas disponible",
+  "423134af5d2a7eb6": [
+    "Des données de ",
+    ["product"],
+    " ont été trouvées. Comment L3 Code doit-il les utiliser ?"
+  ],
+  "4f97a3b0dc421c22": [
+    "Utiliser sur place : L3 Code utilise les données de ",
+    ["legacyHome"],
+    ". Une seule des deux apps peut fonctionner à la fois.\n\nCopier : L3 Code copie les données dans ",
+    ["l3Home"],
+    ". Les fichiers de ",
+    ["product"],
+    " ne sont pas modifiés.\n\nRepartir de zéro : L3 Code démarre sans données.\n\nVous pourrez changer cela plus tard avec la commande l3 data."
+  ],
+  "43d42753da66ca12": ["Utiliser les données de ", ["product"], " sur place"],
+  "797058479d9e6abb": "Copier dans L3 Code",
+  "f414a262d92484df": "Repartir de zéro",
+  "f0a4283faf8a9b3e": "Quitter",
+  "b995bb386754807a": ["Quittez ", ["product"], ", puis cliquez sur Réessayer."],
+  "e967bfdf2e440e09": [["product"], " est en cours d’exécution et utilise ", ["legacyHome"], "."],
+  "6958c12e7c5bf16f": "Réessayer",
+  "dacf5e91681c0bf1": "Retour",
+  "37f49574df813818": "L3 Code n’a pas pu utiliser ces données.",
   "0d4569fb5cff90e0": "Recherche d’une version plus récente…",
   "be924a534cb8ecc5": [
     "La version ",
@@ -8,17 +31,17 @@
     " est disponible. Elle peut contenir un correctif."
   ],
   "72dea87608e4858d": ["Mettre à jour vers ", ["version"]],
-  "f5d6ce2d99bfd656": [
+  "9e85cdc0d1387268": [
     "Téléchargement de ",
     ["version"],
-    ". T3 Code redémarrera une fois le téléchargement terminé."
+    ". L3 Code redémarrera une fois le téléchargement terminé."
   ],
-  "0bd4046617777107": [
+  "03aa46f42121d478": [
     "Téléchargement de ",
     ["version"],
     " (",
     ["percent"],
-    " %). T3 Code redémarrera une fois le téléchargement terminé."
+    " %). L3 Code redémarrera une fois le téléchargement terminé."
   ],
   "bf2b26aeee1552f1": [
     "La version ",
@@ -28,69 +51,69 @@
   "518893f91e445430": ["Télécharger ", ["version"]],
   "60372d4553a730fd": "Obtenez une autre version depuis la page des versions.",
   "c53bda742e62e95f": "Ouvrir les versions",
-  "d9798df2bfdb7606": "La politique gérée de votre organisation a empêché T3 Code de démarrer. Envoyez les détails ci-dessous à votre administrateur informatique.",
-  "c92718b6fe31d19d": "T3 Code n’a pas pu démarrer",
+  "5c97d66c35d69155": "La politique gérée de votre organisation a empêché L3 Code de démarrer. Envoyez les détails ci-dessous à votre administrateur informatique.",
+  "28b30bc0e4cb3ccc": "L3 Code n’a pas pu démarrer",
   "2a1bb6d6e945a5e9": "Copier les détails",
   "36376190a4b2e0fa": "Quitter",
   "8ac85f6f6b935f15": "Le serveur n’a écrit aucune sortie.",
-  "c7854618856ecd2f": [
+  "1a534f50c6906b93": [
     "Version ",
     ["version"],
-    ". T3 Code réessaie en arrière-plan. Journaux : ",
+    ". L3 Code réessaie en arrière-plan. Journaux : ",
     ["logDir"]
   ],
   "4f12f349194f1c68": "Le backend WSL est toujours indisponible",
-  "1f0546c43b56fda7": "T3 Code utilisera le backend Windows pour ce lancement et réessaiera WSL au prochain démarrage de l’app.",
+  "bec0c685aae50d11": "L3 Code utilisera le backend Windows pour ce lancement et réessaiera WSL au prochain démarrage de l’app.",
   "1d2cdba7f33a334f": "Le backend WSL n’a pas pu démarrer",
-  "c3833e8fb4e7d79b": "Retour au backend Windows pour que T3 Code puisse s’ouvrir. Réactivez le backend WSL depuis Paramètres > Partage et accès une fois la distribution WSL réparée.",
-  "f2fcf18e12c0e62e": "Un autre serveur T3 Code, comme le service en arrière-plan, utilise ce répertoire de données, ou un ancien service en arrière-plan est configuré pour lui. Arrêtez ce serveur ou essayez `t3 update`. Si l’ancien lanceur ne peut pas se mettre à jour, exécutez `t3 service uninstall` puis, si besoin, réinstallez avec `t3 service install` depuis une CLI à jour. Utilisez `npx t3@latest` si `t3` est absent ou obsolète, et passez `--base-dir` avec le home T3 du service à chaque commande. Rouvrez ensuite T3 Code. Vous pouvez aussi définir un T3CODE_HOME distinct et vous appairer avec le serveur en cours d’exécution.",
-  "f8a451b31416092a": [
-    "Le service en arrière-plan de T3 Code utilise ce home T3 (PID ",
+  "3d5401143736e53a": "Retour au backend Windows pour que L3 Code puisse s’ouvrir. Réactivez le backend WSL depuis Paramètres > Partage et accès une fois la distribution WSL réparée.",
+  "37fd4511ffecf638": "Another L3 Code server, such as the background service, is using this data directory, or an older background service is set up for it. Stop that server or run `l3 service install` with a current CLI to repair the background service. Pass `--base-dir` with the service's L3 home. Then reopen L3 Code. You can also set a separate L3CODE_HOME and pair with the running server.",
+  "154e6d4d05a0874d": [
+    "Le service en arrière-plan de L3 Code utilise ce home L3 (PID ",
     ["pid"],
     ", port ",
     ["port"],
     ", version ",
     ["version"],
-    "). Arrêtez-le avec `t3 service uninstall` en passant `--base-dir` avec ce home T3, puis rouvrez T3 Code. Vous pouvez aussi définir un T3CODE_HOME distinct et vous appairer avec le serveur en cours d’exécution."
+    "). Arrêtez-le avec `l3 service uninstall` en passant `--base-dir` avec ce home L3, puis rouvrez L3 Code. Vous pouvez aussi définir un L3CODE_HOME distinct et vous appairer avec le serveur en cours d’exécution."
   ],
-  "d330689bf4d09b3c": [
-    "Le service en arrière-plan de T3 Code utilise ce home T3 (PID ",
+  "7c4b7b82de871ab0": [
+    "Le service en arrière-plan de L3 Code utilise ce home L3 (PID ",
     ["pid"],
     ", port ",
     ["port"],
-    "). Arrêtez-le avec `t3 service uninstall` en passant `--base-dir` avec ce home T3, puis rouvrez T3 Code. Vous pouvez aussi définir un T3CODE_HOME distinct et vous appairer avec le serveur en cours d’exécution."
+    "). Arrêtez-le avec `l3 service uninstall` en passant `--base-dir` avec ce home L3, puis rouvrez L3 Code. Vous pouvez aussi définir un L3CODE_HOME distinct et vous appairer avec le serveur en cours d’exécution."
   ],
-  "57a607f86f2e172e": [
-    "Un autre serveur T3 Code (par exemple `t3 serve`, ou un serveur démarré via SSH) utilise ce home T3 (PID ",
+  "1f3d8bf93cacf5c3": [
+    "Un autre serveur L3 Code (par exemple `l3 serve`, ou un serveur démarré via SSH) utilise ce home L3 (PID ",
     ["pid"],
     ", port ",
     ["port"],
     ", version ",
     ["version"],
-    "). Si une app T3 Code sur une autre machine l’a démarré via SSH, cette app le redémarre : supprimez ou déconnectez-y cet environnement SSH, ou quittez cette app. Arrêtez ensuite le serveur et rouvrez T3 Code. Vous pouvez aussi définir un T3CODE_HOME distinct et vous appairer avec le serveur en cours d’exécution."
+    "). Si une app L3 Code sur une autre machine l’a démarré via SSH, cette app le redémarre : supprimez ou déconnectez-y cet environnement SSH, ou quittez cette app. Arrêtez ensuite le serveur et rouvrez L3 Code. Vous pouvez aussi définir un L3CODE_HOME distinct et vous appairer avec le serveur en cours d’exécution."
   ],
-  "ced465c680b76749": [
-    "Un autre serveur T3 Code (par exemple `t3 serve`, ou un serveur démarré via SSH) utilise ce home T3 (PID ",
+  "0797bbf72b9b55e3": [
+    "Un autre serveur L3 Code (par exemple `l3 serve`, ou un serveur démarré via SSH) utilise ce home L3 (PID ",
     ["pid"],
     ", port ",
     ["port"],
-    "). Si une app T3 Code sur une autre machine l’a démarré via SSH, cette app le redémarre : supprimez ou déconnectez-y cet environnement SSH, ou quittez cette app. Arrêtez ensuite le serveur et rouvrez T3 Code. Vous pouvez aussi définir un T3CODE_HOME distinct et vous appairer avec le serveur en cours d’exécution."
+    "). Si une app L3 Code sur une autre machine l’a démarré via SSH, cette app le redémarre : supprimez ou déconnectez-y cet environnement SSH, ou quittez cette app. Arrêtez ensuite le serveur et rouvrez L3 Code. Vous pouvez aussi définir un L3CODE_HOME distinct et vous appairer avec le serveur en cours d’exécution."
   ],
   "90ccaf218f2b1927": "Configurer l’enregistrement de l’écran",
   "bec9cd92b8557fb9": "Configurer l’accessibilité",
   "b4083a48aa3b4572": "Configurer l’accès complet au disque",
   "399c67c8d01fcfa7": "Fermer l’assistant d’autorisations",
-  "66f4021184b218f3": "↑ Faites glisser T3 Code dans la liste ci-dessus",
-  "0ba0dfc92fae4ea6": "Faites glisser T3 Code vers Réglages Système, ou cliquez pour l’afficher dans le Finder",
+  "3c6b644533a15228": "↑ Faites glisser L3 Code dans la liste ci-dessus",
+  "7bc8b3beacb365a0": "Faites glisser L3 Code vers Réglages Système, ou cliquez pour l’afficher dans le Finder",
   "8930286b4c6e67d8": "Aucune autorité de confiance n’a émis ce certificat.",
   "fafa28a9a0c86ad8": "Ce certificat ne correspond pas à cette adresse.",
   "534feb3050ddeb82": "Ce certificat a expiré ou n’est pas encore valide.",
   "b5c3a0e2519a5be0": [["origin"], " veut utiliser votre caméra et votre micro"],
   "b1ae3d5ae4066f18": [["origin"], " veut utiliser votre micro"],
   "fae6dfa023d0a4a4": [["origin"], " veut utiliser votre caméra"],
-  "30a8ef3bc97aaaae": "macOS a empêché T3 Code d’utiliser votre caméra et votre micro",
-  "124158efd50f261b": "macOS a empêché T3 Code d’utiliser votre micro",
-  "f000bce73720651f": "macOS a empêché T3 Code d’utiliser votre caméra",
+  "1a6adf0e716fbef8": "macOS a empêché L3 Code d’utiliser votre caméra et votre micro",
+  "bdc7ec9a37b31e06": "macOS a empêché L3 Code d’utiliser votre micro",
+  "0e6877746e17afd9": "macOS a empêché L3 Code d’utiliser votre caméra",
   "c345d00924a92be1": "Ouvrir",
   "744985ab3a0d1e4e": "Annuler",
   "7fbe6d61df6b59b8": ["Ouvrir ce lien ", ["protocol"], " ?"],
@@ -103,7 +126,7 @@
   "b6885e2f5a4dda1a": ["Empreinte : ", ["fingerprint"]],
   "adb80c5e0028772a": "Faites-lui confiance uniquement si vous savez que ce certificat appartient au site. Effacer les cookies de ce profil de navigateur l’oublie.",
   "08b5d738539b7463": ["Impossible de faire confiance au certificat de ", ["host"]],
-  "ee00a5e4bf95c9bf": "T3 Code n’a pas pu enregistrer cette approbation, la page reste donc bloquée. Vérifiez que le disque n’est pas plein et que son dossier de données est accessible en écriture, puis réessayez.",
+  "0acd79b006a2a748": "L3 Code n’a pas pu enregistrer cette approbation, la page reste donc bloquée. Vérifiez que le disque n’est pas plein et que son dossier de données est accessible en écriture, puis réessayez.",
   "68efd8afc5acda41": "Autoriser",
   "b99b41c2bbd45a69": "Bloquer",
   "50f30c68d9047924": [["origin"], " souhaite connaître votre position"],
@@ -112,42 +135,27 @@
     " veut voir le texte et les images copiés dans le presse-papiers"
   ],
   "e65bbe9fcd576a10": "OK",
-  "3e5d36d1fd7f2bf4": "Autorisez T3 Code dans Réglages Système › Confidentialité et sécurité, puis redémarrez T3 Code.",
+  "0b674b81f24af9b2": "Autorisez L3 Code dans Réglages Système › Confidentialité et sécurité, puis redémarrez L3 Code.",
   "2605288cfd106cc8": ["Aperçu · ", ["title"]],
   "5fc83e63e028cfed": "Aperçu du navigateur",
-  "9a977b37cce7d9ea": "Clé d’accès sans nom",
-  "8cfcc2b2943aae3e": "Choisir une clé d’accès",
-  "936b24e87270b744": "Nightly",
-  "e0b83984bb26f730": "Stable",
   "401d077e95c45668": "Vous êtes à jour !",
-  "8fad8b3d58041567": ["T3 Code ", ["version"], " est actuellement la version la plus récente."],
+  "342c83f525600855": ["L3 Code ", ["version"], " est actuellement la version la plus récente."],
   "bc180ba81f137d59": "Mise à jour disponible",
-  "a26766a65f6111e3": "Une nouvelle version de T3 Code est disponible.",
-  "e63b9fa18a099b0c": ["T3 Code ", ["version"], " est disponible."],
-  "ea99dc48faea2f7d": ["Vous utilisez T3 Code ", ["version"], "."],
+  "bbb678d7721c475b": "Une nouvelle version de L3 Code est disponible.",
+  "99f204a83563a44e": ["L3 Code ", ["version"], " est disponible."],
+  "dca2368813d20d27": ["Vous utilisez L3 Code ", ["version"], "."],
   "716c7a6c7bba40ad": "Télécharger",
   "e821adbeb7085e2f": "Plus tard",
   "6b1b0f96f8c91702": "Téléchargement de la mise à jour",
-  "c9d7dc5db1cde9e3": "Une nouvelle version de T3 Code est déjà en cours de téléchargement.",
-  "5145d26d268fab9c": ["T3 Code ", ["version"], " est déjà en cours de téléchargement."],
+  "66afffa9c7b39a52": "Une nouvelle version de L3 Code est déjà en cours de téléchargement.",
+  "b939d0d23542f8c4": ["L3 Code ", ["version"], " est déjà en cours de téléchargement."],
   "e53efea34895f488": "Mise à jour prête",
-  "5565c71b971fc3dd": "Une nouvelle version de T3 Code est prête à être installée.",
-  "302750b9666e25e9": ["T3 Code ", ["version"], " est prêt à être installé."],
-  "20e91b9d22c2f46f": "T3 Code va redémarrer pour l’installer. Les tâches en cours seront interrompues.",
+  "5c5d2422cb625284": "Une nouvelle version de L3 Code est prête à être installée.",
+  "eaf8128062b56dfe": ["L3 Code ", ["version"], " est prêt à être installé."],
+  "315e7b5207ee5271": "L3 Code va redémarrer pour l’installer. Les tâches en cours seront interrompues.",
   "2a756fa33474e953": "Redémarrer",
   "ff98238d55935e08": "Échec de la recherche de mises à jour",
   "fd5639b545281ae6": "Impossible de rechercher des mises à jour.",
-  "e370358afa225f8f": [
-    "Cette version ",
-    ["build"],
-    " ne peut pas se mettre à jour seule depuis le canal ",
-    ["saved"],
-    ". Remettez le canal de mise à jour sur ",
-    ["build"],
-    ", ou utilisez Consulter à côté de Canal de mise à jour pour relancer le passage à ",
-    ["saved"],
-    "."
-  ],
   "1f5f812f6dfbddce": "Une erreur inconnue s’est produite. Veuillez réessayer plus tard.",
   "21f3082feec7a4a3": "Mises à jour indisponibles",
   "f50c240922fc42a6": "Les mises à jour automatiques ne sont pas disponibles pour le moment.",
@@ -163,7 +171,6 @@
   "3d4f5cfdfbc1ee83": "Fermer les outils de développement",
   "2fc9e196cf9b50a6": "Fermer la fenêtre",
   "e0475c1e40e72822": "Quitter",
-  "f0a4283faf8a9b3e": "Quitter",
   "77e5b4caff8b68af": "Édition",
   "cb7c384358c99ef5": "Annuler",
   "8b7c108f4c450ea9": "Rétablir",

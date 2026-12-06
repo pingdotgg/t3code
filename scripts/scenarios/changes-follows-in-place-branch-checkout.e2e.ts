@@ -3,14 +3,14 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 
 import { run, ScenarioError } from "./shell.ts";
-import { runPromise, test, WEB } from "./t3.ts";
+import { runPromise, test, WEB } from "./l3.ts";
 
 test(
   "Changes follows a branch checkout in the same folder",
   WEB,
-  async ({ t3, app, browser, screen }) => {
-    const project = await t3.project("demo");
-    await t3.open("/settings/appearance");
+  async ({ l3, app, browser, screen }) => {
+    const project = await l3.project("demo");
+    await l3.open("/settings/appearance");
     await screen.getByRole("button", /^Thread details: \d+ of \d+ on$/).tap();
     const changesSummary = screen.getByRole("menuitemcheckbox", "Changes", { exact: true });
     await changesSummary.tap();
@@ -36,9 +36,9 @@ test(
         yield* git("switch", "first-topic");
       }),
     );
-    const thread = await t3.thread({ project, title: "Switch branches", messages: ["first"] });
+    const thread = await l3.thread({ project, title: "Switch branches", messages: ["first"] });
 
-    await t3.open(thread);
+    await l3.open(thread);
     await screen.getByRole("button", "Toggle right panel", { exact: true }).tap();
     await screen.getByText("Diff", { exact: true }).tap();
     await screen.getByRole("combobox", /^Change comparison target/).tap();

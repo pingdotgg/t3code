@@ -1,24 +1,24 @@
 /// <reference lib="dom" />
 import { expect } from "e2e";
 
-import { test, WEB } from "./t3.ts";
+import { test, WEB } from "./l3.ts";
 
 const MESSAGE = "See [the docs](https://example.com/) for details.";
 
 test(
-  "Shift-click and Alt-click on a chat link stay with the browser when links open in T3 Code",
+  "Shift-click and Alt-click on a chat link stay with the browser when links open in L3 Code",
   WEB,
-  async ({ t3, app, browser, screen }) => {
+  async ({ l3, app, browser, screen }) => {
     // The setting's control is desktop-only, so seed the stored web preference.
     await browser.addInitScript(() => {
       localStorage.setItem(
-        "t3code:client-settings:v1",
+        "l3code:client-settings:v1",
         JSON.stringify({ browserLinkTarget: "app" }),
       );
     });
-    const project = await t3.project("demo");
-    const thread = await t3.thread({ project, title: "Docs", messages: [MESSAGE] });
-    await t3.open(thread);
+    const project = await l3.project("demo");
+    const thread = await l3.thread({ project, title: "Docs", messages: [MESSAGE] });
+    await l3.open(thread);
     // A message sent through the CLI shows collapsed under its sender.
     await screen.getByRole("button", /^Agent See/).tap();
     const link = browser.locator('a[href="https://example.com/"]').last();

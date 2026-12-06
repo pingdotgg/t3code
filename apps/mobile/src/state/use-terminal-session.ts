@@ -5,14 +5,14 @@ import {
   terminalOutputReplay,
   type KnownTerminalSession,
   type TerminalSessionState,
-} from "@t3tools/client-runtime/state/terminal";
+} from "@l3tools/client-runtime/state/terminal";
 import {
   AuthTerminalReadScope,
   AuthTerminalOperateScope,
   ThreadId,
   type EnvironmentId,
   type TerminalAttachInput,
-} from "@t3tools/contracts";
+} from "@l3tools/contracts";
 import { useMemo } from "react";
 
 import { useEnvironmentQuery } from "./query";

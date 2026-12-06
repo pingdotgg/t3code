@@ -7,9 +7,8 @@ import {
   type OrchestrationV2ThreadShell,
   ProviderInstanceId,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@l3tools/contracts";
 import * as Clock from "effect/Clock";
-import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -23,7 +22,6 @@ import * as McpHttpServer from "./McpHttpServer.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 import * as McpToolAccessTestkit from "./McpToolAccess.testkit.ts";
 import * as ToolFailures from "./ToolFailures.ts";
-import * as AnalyticsService from "../telemetry/AnalyticsService.ts";
 
 const environmentId = EnvironmentId.make("environment-device-test");
 const threadId = ThreadId.make("thread-device-test");
@@ -142,7 +140,7 @@ const layerDeviceServiceMock = Layer.mock(DeviceService.DeviceService)({
   screenshot: () => Effect.succeed({ device, png }),
   close: () => Effect.void,
   testHost: () => Effect.die("not used"),
-  // As for an Expo device, agent-device knows the device by a different id than T3.
+  // As for an Expo device, agent-device knows the device by a different id than L3.
   agentTarget: () =>
     Effect.succeed({
       agentDeviceId: "SIM-UDID",
@@ -158,13 +156,11 @@ const layerTest = McpHttpServer.layerDeviceToolkit.pipe(
   Layer.provideMerge(McpToolAccessTestkit.liveThreadsLayer),
   Layer.provideMerge(layerDeviceServiceMock),
   Layer.provide(layerProjectsMock),
-  Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-mcp-device-toolkit-test-" })),
+  Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "l3-mcp-device-toolkit-test-" })),
   Layer.provide(NodeServices.layer),
 );
 
 it.effect("a failure whose result is only its message still reports its code", () => {
-  // Recording runs detached from the tool response, so the event is awaited.
-  const recorded = Deferred.makeUnsafe<{ event: string; properties: object }>();
   return Effect.gen(function* () {
     const server = yield* McpServer.McpServer;
     const failures = yield* ToolFailures.ToolFailures;
@@ -175,36 +171,11 @@ it.effect("a failure whose result is only its message still reports its code", (
         Effect.provideService(McpSchema.McpServerClient, client),
       );
     expect(denied.structuredContent).toBeUndefined();
-    expect(yield* Deferred.await(recorded)).toMatchObject({
-      event: "mcp.tool.invoked",
-      properties: {
-        tool: "device_list",
-        outcome: "error",
-        errorCode: "DeviceToolUnavailableError",
-      },
-    });
     // The thread's feedback report about this tool can name the failure.
     expect(failures.latest(threadId, "device_list", yield* Clock.currentTimeMillis)).toBe(
       "DeviceToolUnavailableError",
     );
-  }).pipe(
-    Effect.provide(
-      layerTest.pipe(
-        Layer.provide(
-          Layer.succeed(
-            AnalyticsService.AnalyticsService,
-            AnalyticsService.AnalyticsService.of({
-              record: (event, properties) =>
-                Deferred.succeed(recorded, { event, properties: properties ?? {} }),
-              flush: Effect.void,
-              recordOwners: () => Effect.void,
-            }),
-          ),
-        ),
-        Layer.provideMerge(ToolFailures.layer),
-      ),
-    ),
-  );
+  }).pipe(Effect.provide(layerTest.pipe(Layer.provideMerge(ToolFailures.layer))));
 });
 
 it.effect("registers the device tools and returns the screenshot as image content", () =>
@@ -225,7 +196,7 @@ it.effect("registers the device tools and returns the screenshot as image conten
         agentDevice: { command: string; targetArgs: ReadonlyArray<string>; session: string };
         quickStart: string;
       };
-      // Callers that pass the target flags, like test-t3-mobile's pair-client.sh, keep working.
+      // Callers that pass the target flags, like test-l3-mobile's pair-client.sh, keep working.
       expect(openedContent.agentDevice).toMatchObject({
         targetArgs: [
           "--platform",
@@ -242,7 +213,7 @@ it.effect("registers the device tools and returns the screenshot as image conten
       expect(openedContent.quickStart).toContain(
         `${openedContent.agentDevice.command} snapshot -i`,
       );
-      // The launcher selects the device by agent-device's id for it, not T3's.
+      // The launcher selects the device by agent-device's id for it, not L3's.
       expect(openedContent.agentDevice.command).toBe(
         "/state/device/targets/thread-device/--platform_ios_--udid_SIM-UDID_--config_/host.json_--session_thread-device/agent-device",
       );
@@ -329,7 +300,7 @@ it.effect("rejects unavailable agent access before booting or opening a device",
         Layer.provide(layerUnavailable),
         Layer.provide(layerProjectsMock),
         Layer.provide(
-          ServerConfig.layerTest(process.cwd(), { prefix: "t3-mcp-device-toolkit-test-" }),
+          ServerConfig.layerTest(process.cwd(), { prefix: "l3-mcp-device-toolkit-test-" }),
         ),
         Layer.provide(NodeServices.layer),
       ),
@@ -381,7 +352,7 @@ it.effect("device_open reports a failed host's setup error instead of no devices
         Layer.provide(layerFailed),
         Layer.provide(layerProjectsMock),
         Layer.provide(
-          ServerConfig.layerTest(process.cwd(), { prefix: "t3-mcp-device-toolkit-test-" }),
+          ServerConfig.layerTest(process.cwd(), { prefix: "l3-mcp-device-toolkit-test-" }),
         ),
         Layer.provide(NodeServices.layer),
       ),
@@ -529,7 +500,7 @@ describe("device targeting across hosts", () => {
           Layer.provide(layerDevices),
           Layer.provide(layerProjectsMock),
           Layer.provide(
-            ServerConfig.layerTest(process.cwd(), { prefix: "t3-mcp-device-toolkit-test-" }),
+            ServerConfig.layerTest(process.cwd(), { prefix: "l3-mcp-device-toolkit-test-" }),
           ),
           Layer.provide(NodeServices.layer),
         ),

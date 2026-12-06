@@ -14,7 +14,7 @@ import {
   type PreviewAutomationRequest,
   type PreviewAutomationStreamEvent,
   SERVER_BROWSER_AUTOMATION_CLIENT_ID,
-} from "@t3tools/contracts";
+} from "@l3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Deferred from "effect/Deferred";
 import * as Fiber from "effect/Fiber";
@@ -339,7 +339,7 @@ it.effect.each([
 );
 
 it.effect.each([
-  { reason: 'No element matches ".definitely-no-such-t3-target".' },
+  { reason: 'No element matches ".definitely-no-such-l3-target".' },
   { reason: longReason, displayedReason: reasonPrefix },
 ])("preserves the reason when the server browser times out", ({ reason, displayedReason }) =>
   Effect.gen(function* () {
@@ -365,7 +365,7 @@ it.effect.each([
       .invoke<void>({
         scope,
         operation: "click",
-        input: { selector: ".definitely-no-such-t3-target", timeoutMs: 15_000 },
+        input: { selector: ".definitely-no-such-l3-target", timeoutMs: 15_000 },
       })
       .pipe(Effect.flip);
 

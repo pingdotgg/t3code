@@ -15,7 +15,7 @@ import {
   type ServerSelfUpdateOutcome,
   WS_METHODS,
   CALM_HOST_PRESSURE,
-} from "@t3tools/contracts";
+} from "@l3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import { vi } from "vite-plus/test";
 import * as Cause from "effect/Cause";

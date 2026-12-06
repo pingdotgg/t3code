@@ -1,13 +1,13 @@
-import { ThreadId } from "@t3tools/contracts";
+import { ThreadId } from "@l3tools/contracts";
 import { expect } from "e2e";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
-import { T3_HOME } from "../e2e.config.ts";
+import { L3_HOME } from "../e2e.config.ts";
 import { run } from "./shell.ts";
-import { makeState, rpcClient, runPromise, test, WEB } from "./t3.ts";
+import { makeState, rpcClient, runPromise, test, WEB } from "./l3.ts";
 
 const decodeThread = Schema.decodeUnknownSync(
   Schema.fromJsonString(Schema.Struct({ threadId: ThreadId })),
@@ -16,12 +16,12 @@ const decodeThread = Schema.decodeUnknownSync(
 test(
   "Opening a terminal before continuing a restored worktree preserves setup",
   WEB,
-  async ({ t3, app, screen }) => {
-    const project = await t3.project("demo");
-    const { cli } = makeState(T3_HOME);
+  async ({ l3, app, screen }) => {
+    const project = await l3.project("demo");
+    const { cli } = makeState(L3_HOME);
     await runPromise(
       Effect.gen(function* () {
-        const client = yield* rpcClient(T3_HOME, app.baseUrl);
+        const client = yield* rpcClient(L3_HOME, app.baseUrl);
         yield* client.subscribeServerConfig({}).pipe(
           Stream.filter((event) => {
             const providers =
@@ -59,7 +59,7 @@ test(
     const thread = decodeThread(started.stdout);
     const worktreePath = await runPromise(
       Effect.gen(function* () {
-        const client = yield* rpcClient(T3_HOME, app.baseUrl);
+        const client = yield* rpcClient(L3_HOME, app.baseUrl);
         const { thread: projection } = yield* client["orchestration.getThreadProjection"](thread);
         yield* client["server.updateSettings"]({
           patch: {
@@ -85,7 +85,7 @@ test(
     );
     await runPromise(run("git", ["worktree", "remove", worktreePath], { cwd: project }));
 
-    await t3.open(thread);
+    await l3.open(thread);
     await screen.getByRole("button", "Toggle terminal drawer").tap();
     const exists = (file: string) =>
       runPromise(

@@ -1,4 +1,4 @@
-import { enabledEnvironmentIds } from "@t3tools/client-runtime/state/connections";
+import { enabledEnvironmentIds } from "@l3tools/client-runtime/state/connections";
 import { Atom } from "effect/reactivity";
 
 import { environmentCatalog } from "../connection/catalog";

@@ -5,7 +5,7 @@ import {
   type TerminalSessionSnapshot,
   terminalSequenceEnd,
   terminalSequenceStateAfter,
-} from "@t3tools/contracts";
+} from "@l3tools/contracts";
 
 export interface TerminalOutputChunk {
   readonly startOffset: number;

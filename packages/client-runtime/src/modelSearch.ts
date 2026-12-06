@@ -1,4 +1,4 @@
-import { normalizeSearchQuery, scoreQueryMatch } from "@t3tools/shared/searchRanking";
+import { normalizeSearchQuery, scoreQueryMatch } from "@l3tools/shared/searchRanking";
 
 export type ModelPickerSearchableModel = {
   driverKind: string;

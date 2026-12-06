@@ -19,8 +19,8 @@ import {
   UsageLimitSourceId,
   type SettingsSecretValue,
   type SimlockDeviceHostConfig,
-} from "@t3tools/contracts";
-import { createModelSelection } from "@t3tools/shared/model";
+} from "@l3tools/contracts";
+import { createModelSelection } from "@l3tools/shared/model";
 import { assert, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -37,13 +37,17 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 import * as ServerSecretStore from "./auth/ServerSecretStore.ts";
 import { sourceControlHostSecretName } from "./sourceControl/sourceControlHostSecrets.ts";
+import { IN_PLACE_MODE } from "@l3tools/shared/dataHome";
 import * as ServerConfig from "./config.ts";
 import * as SqlitePersistence from "./persistence/Sqlite.ts";
-import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
+import { writeFileStringAtomically } from "@l3tools/shared/atomicWrite";
 import * as ServerSettingsModule from "./serverSettings.ts";
 import { SECRET_REDACTED } from "./settingsSecrets.ts";
 import * as ManagedPolicy from "./policy/ManagedPolicy.ts";
 import { resolveProviderInstanceTerminalEnvironment } from "./terminal/Manager.ts";
+
+const encodeModelSelection = Schema.encodeSync(ModelSelection);
+const decodeModelSelection = Schema.decodeUnknownOption(ModelSelection);
 
 const encodeServerSettings = Schema.encodeSync(ServerSettings);
 // Clients from before HTTP sources decode only "cliproxy" and reject the whole settings payload.
@@ -66,7 +70,7 @@ const layerServerSettings = (policy?: ManagedPolicyDocument) =>
     Layer.provideMerge(
       Layer.fresh(
         ServerConfig.layerTest(process.cwd(), {
-          prefix: "t3code-server-settings-test-",
+          prefix: "l3code-server-settings-test-",
         }),
       ),
     ),
@@ -80,7 +84,7 @@ const layerServerSettingsWithSecrets = () =>
     Layer.provideMerge(
       Layer.fresh(
         ServerConfig.layerTest(process.cwd(), {
-          prefix: "t3code-server-settings-test-",
+          prefix: "l3code-server-settings-test-",
         }),
       ),
     ),
@@ -398,7 +402,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const service = yield* ServerSettingsModule.ServerSettingsService;
-      const dotfiles = yield* fs.makeTempDirectoryScoped({ prefix: "t3-settings-dotfiles-" });
+      const dotfiles = yield* fs.makeTempDirectoryScoped({ prefix: "l3-settings-dotfiles-" });
       const linkedSettingsPath = path.join(dotfiles, "settings.json");
       yield* fs.writeFileString(linkedSettingsPath, `{ "responseStreamingMode": "turn" }`);
       yield* fs.remove(config.settingsPath, { force: true });
@@ -1165,6 +1169,76 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
       }).pipe(Effect.provide(layerServerSettings())),
   );
 
+  it.effect("keeps keys only the upstream app knows in its settings file when used in place", () =>
+    Effect.gen(function* () {
+      const serverConfig = yield* ServerConfig.ServerConfig;
+      const fileSystem = yield* FileSystem.FileSystem;
+      const serverSettings = yield* ServerSettingsModule.ServerSettingsService;
+      yield* fileSystem.writeFileString(
+        serverConfig.settingsPath,
+        JSON.stringify({
+          requireConnectDeviceApproval: true,
+          githubStarPromptDismissed: true,
+          observability: { otlpTracesUrl: "http://traces", upstreamSampler: "always" },
+          agentFeedback: { upstreamOnly: { depth: 2 } },
+        }),
+      );
+      yield* serverSettings.updateSettings({ enablePreviewTunnel: false });
+
+      const stored = JSON.parse(yield* fileSystem.readFileString(serverConfig.settingsPath));
+      assert.deepInclude(stored, {
+        requireConnectDeviceApproval: true,
+        githubStarPromptDismissed: true,
+        enablePreviewTunnel: false,
+        observability: { otlpTracesUrl: "http://traces", upstreamSampler: "always" },
+        agentFeedback: { upstreamOnly: { depth: 2 } },
+      });
+
+      // Clearing a known field still clears it; the upstream app's own field stays.
+      yield* serverSettings.updateSettings({ observability: { otlpTracesUrl: "" } });
+      const cleared = JSON.parse(yield* fileSystem.readFileString(serverConfig.settingsPath));
+      assert.deepEqual(cleared.observability, { upstreamSampler: "always" });
+
+      // A default-valued selection is written whole, so its upstream field keeps it decodable.
+      const selection = encodeModelSelection(DEFAULT_SERVER_SETTINGS.textGenerationModelSelection);
+      yield* fileSystem.writeFileString(
+        serverConfig.settingsPath,
+        JSON.stringify({ textGenerationModelSelection: { ...selection, upstreamFlag: true } }),
+      );
+      yield* serverSettings.updateSettings({ enablePreviewTunnel: true });
+      const withSelection = JSON.parse(yield* fileSystem.readFileString(serverConfig.settingsPath));
+      assert.deepEqual(withSelection.textGenerationModelSelection, {
+        ...selection,
+        upstreamFlag: true,
+      });
+      assert.isTrue(
+        Option.isSome(decodeModelSelection(withSelection.textGenerationModelSelection)),
+      );
+    }).pipe(
+      Effect.provide(
+        ServerSettingsModule.layer.pipe(
+          Layer.provide(ServerSecretStore.layer),
+          Layer.provide(ManagedPolicy.layerTest()),
+          Layer.provideMerge(Layer.fresh(SqlitePersistence.layerMemory)),
+          Layer.provideMerge(
+            Layer.fresh(
+              Layer.effect(
+                ServerConfig.ServerConfig,
+                ServerConfig.ServerConfig.pipe(
+                  Effect.map((config) => ({ ...config, dataMode: IN_PLACE_MODE })),
+                ),
+              ).pipe(
+                Layer.provide(
+                  ServerConfig.layerTest(process.cwd(), { prefix: "l3code-settings-in-place-" }),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+
   it.effect("keeps explicit legacy disables even when provider history shows use", () =>
     Effect.gen(function* () {
       const serverConfig = yield* ServerConfig.ServerConfig;
@@ -1323,7 +1397,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
       Layer.provideMerge(Layer.fresh(SqlitePersistence.layerMemory)),
       Layer.provideMerge(
         Layer.fresh(
-          ServerConfig.layerTest(process.cwd(), { prefix: "t3code-settings-secret-cache-test-" }),
+          ServerConfig.layerTest(process.cwd(), { prefix: "l3code-settings-secret-cache-test-" }),
         ),
       ),
     );
@@ -1372,7 +1446,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
       Layer.provideMerge(
         Layer.fresh(
           ServerConfig.layerTest(process.cwd(), {
-            prefix: "t3code-inline-secret-failure-test-",
+            prefix: "l3code-inline-secret-failure-test-",
           }),
         ),
       ),
@@ -2721,7 +2795,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
       Layer.provideMerge(Layer.fresh(SqlitePersistence.layerMemory)),
       Layer.provideMerge(
         Layer.fresh(
-          ServerConfig.layerTest(process.cwd(), { prefix: "t3code-settings-secret-race-test-" }),
+          ServerConfig.layerTest(process.cwd(), { prefix: "l3code-settings-secret-race-test-" }),
         ),
       ),
     );
@@ -2866,7 +2940,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
       Layer.provideMerge(Layer.fresh(SqlitePersistence.layerMemory)),
       Layer.provideMerge(
         Layer.fresh(
-          ServerConfig.layerTest(process.cwd(), { prefix: "t3code-server-settings-mcp-typed-" }),
+          ServerConfig.layerTest(process.cwd(), { prefix: "l3code-server-settings-mcp-typed-" }),
         ),
       ),
     );
@@ -2908,7 +2982,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
       Layer.provideMerge(
         Layer.fresh(
           ServerConfig.layerTest(process.cwd(), {
-            prefix: "t3code-server-settings-legacy-failure-test-",
+            prefix: "l3code-server-settings-legacy-failure-test-",
           }),
         ),
       ),
@@ -3167,7 +3241,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
         Layer.provideMerge(
           Layer.fresh(
             ServerConfig.layerTest(process.cwd(), {
-              prefix: "t3code-server-settings-materialization-failure-test-",
+              prefix: "l3code-server-settings-materialization-failure-test-",
             }),
           ),
         ),
@@ -3320,7 +3394,6 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
       assert.isFalse(settings.projectSettingsFolded);
       assert.isFalse(settings.continueThreadsAfterServerUpdate);
       assert.equal(settings.usageHistoryRetentionDays, "unlimited");
-      assert.isTrue(settings.requireConnectDeviceApproval);
       assert.isFalse(settings.enablePreviewTunnel);
       assert.isFalse(settings.enableAgentBrowserAccess);
       assert.equal(settings.defaultRuntimeMode, "approval-required");
@@ -3879,7 +3952,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
       const shared = ServerSecretStore.layer.pipe(
         Layer.provideMerge(Layer.fresh(SqlitePersistence.layerMemory)),
         Layer.provideMerge(
-          Layer.fresh(ServerConfig.layerTest(process.cwd(), { prefix: "t3code-hidden-secret-" })),
+          Layer.fresh(ServerConfig.layerTest(process.cwd(), { prefix: "l3code-hidden-secret-" })),
         ),
       );
       const withPolicy = <A, E>(
@@ -4063,7 +4136,7 @@ it.live("reloads a symlinked settings file after its target directory is replace
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const service = yield* ServerSettingsModule.ServerSettingsService;
-    const dotfiles = yield* fs.makeTempDirectoryScoped({ prefix: "t3-settings-dotfiles-" });
+    const dotfiles = yield* fs.makeTempDirectoryScoped({ prefix: "l3-settings-dotfiles-" });
     const active = path.join(dotfiles, "active");
     const restored = path.join(dotfiles, "restored");
     yield* fs.makeDirectory(active);
@@ -4136,7 +4209,7 @@ it.effect("starts with symlinked settings when the settings directory watch fail
       const config = yield* ServerConfig.ServerConfig;
       const service = yield* ServerSettingsModule.ServerSettingsService;
       settingsDirectory = path.dirname(config.settingsPath);
-      const dotfiles = yield* fs.makeTempDirectoryScoped({ prefix: "t3-settings-dotfiles-" });
+      const dotfiles = yield* fs.makeTempDirectoryScoped({ prefix: "l3-settings-dotfiles-" });
       const target = path.join(dotfiles, "settings.json");
       yield* fs.writeFileString(target, `{ "responseStreamingMode": "paragraph" }`);
       yield* fs.remove(config.settingsPath, { force: true });
@@ -4154,7 +4227,7 @@ it.effect("publishes edits made before the restored settings watch is registered
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const dotfiles = yield* fs.makeTempDirectoryScoped({ prefix: "t3-settings-dotfiles-" });
+    const dotfiles = yield* fs.makeTempDirectoryScoped({ prefix: "l3-settings-dotfiles-" });
     const active = path.join(dotfiles, "active");
     const restored = path.join(dotfiles, "restored");
     const target = path.join(active, "settings.json");

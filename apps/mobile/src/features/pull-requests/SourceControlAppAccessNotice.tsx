@@ -1,8 +1,8 @@
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId } from "@l3tools/contracts";
 import {
   readHostCredentialSettings,
   sourceControlClients,
-} from "@t3tools/client-runtime/source-control-clients";
+} from "@l3tools/client-runtime/source-control-clients";
 import { T, Var } from "gt-react-native";
 import { Pressable, View } from "react-native";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
@@ -56,7 +56,7 @@ export function SourceControlAppAccessNotice(props: {
         accessibilityRole="link"
         onPress={() => void tryOpenExternalUrl(appSignIn.installUrl, "provider-auth")}
       >
-        <Text className="text-sm font-t3-bold text-foreground">
+        <Text className="text-sm font-l3-bold text-foreground">
           <T>
             Install on <Var>{owner}</Var>
           </T>

@@ -3,7 +3,7 @@ import {
   applyServerProviderDeltas,
   type ServerConfig,
   type ServerConfigStreamEvent,
-} from "@t3tools/contracts";
+} from "@l3tools/contracts";
 import * as Equal from "effect/Equal";
 import * as Option from "effect/Option";
 

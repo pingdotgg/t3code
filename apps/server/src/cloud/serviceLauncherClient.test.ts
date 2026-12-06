@@ -4,7 +4,7 @@ import * as Path from "effect/Path";
 import * as Logger from "effect/Logger";
 import * as PlatformError from "effect/PlatformError";
 import { assert, expect, it } from "@effect/vitest";
-import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as HostProcess from "@l3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Deferred from "effect/Deferred";
 import * as Fiber from "effect/Fiber";
@@ -64,10 +64,10 @@ it.effect.each([3, SERVICE_LAUNCHER_PROTOCOL])(
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-trial-" });
-      const baseDir = path.join(root, ".t3");
-      const exe = (version: string) => path.join(baseDir, "runtime/versions", version, "t3");
-      const installed = path.join(root, ".local/bin/t3");
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "l3-trial-" });
+      const baseDir = path.join(root, ".l3");
+      const exe = (version: string) => path.join(baseDir, "runtime/versions", version, "l3");
+      const installed = path.join(root, ".local/bin/l3");
       for (const file of [exe("1.0.0"), exe("1.1.0")]) {
         yield* fs.makeDirectory(path.dirname(file), { recursive: true });
         yield* fs.writeFileString(file, "");
@@ -148,47 +148,6 @@ it.effect.each([3, SERVICE_LAUNCHER_PROTOCOL])(
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
-it.effect("returns the launcher-generated ID only after update acceptance", () =>
-  Effect.gen(function* () {
-    const host = new FakeLauncherProcess({
-      protocol: SERVICE_LAUNCHER_PROTOCOL,
-      childVersion: "1.0.0",
-    });
-    const client = yield* makeClient(host, "1.0.0");
-    const requested = yield* Effect.forkChild(
-      client.requestUpdate({ targetVersion: "1.1.0", dbPath: "/tmp/state.sqlite" }),
-      { startImmediately: true },
-    );
-    yield* Effect.yieldNow;
-    host.emit({
-      type: "update-accepted",
-      updateId: "launcher-id",
-    });
-    expect(yield* Fiber.join(requested)).toBe("launcher-id");
-  }),
-);
-
-it.effect("preserves a launcher rejection as a distinct error", () =>
-  Effect.gen(function* () {
-    const host = new FakeLauncherProcess({
-      protocol: SERVICE_LAUNCHER_PROTOCOL,
-      childVersion: "1.0.0",
-    });
-    const client = yield* makeClient(host, "1.0.0");
-    const requested = yield* Effect.forkChild(
-      client.requestUpdate({ targetVersion: "1.1.0", dbPath: "/tmp/state.sqlite" }),
-      { startImmediately: true },
-    );
-    yield* Effect.yieldNow;
-    host.emit({ type: "update-rejected", reason: "requires local update" });
-    expect(yield* Fiber.join(requested).pipe(Effect.flip)).toMatchObject({
-      _tag: "ServiceLauncherRejectedError",
-      targetVersion: "1.1.0",
-      reason: "requires local update",
-    });
-  }),
-);
-
 it.effect("stops the server when the launcher asks over IPC", () =>
   Effect.gen(function* () {
     const host = new FakeLauncherProcess({
@@ -232,10 +191,7 @@ it.effect("ignores launcher context inherited without an IPC channel", () =>
       false,
     );
     const client = yield* makeClient(host, "1.1.0");
-    const error = yield* client
-      .requestUpdate({ targetVersion: "1.2.0", dbPath: "/tmp/state.sqlite" })
-      .pipe(Effect.flip);
-    expect(error).toMatchObject({ _tag: "ServiceLauncherClientError", operation: "unmanaged" });
+    expect(client.managed).toBe(false);
     expect(host.sent).toEqual([]);
   }),
 );
@@ -247,11 +203,11 @@ it.layer(NodeServices.layer)("self-update launchers", (it) => {
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
-        const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-update-" });
-        const baseDir = path.join(root, ".t3");
-        const exe = (version: string) => path.join(baseDir, "runtime/versions", version, "t3");
-        const installed = path.join(root, "custom/bin/t3");
-        const onPath = path.join(root, "bin/t3");
+        const root = yield* fs.makeTempDirectoryScoped({ prefix: "l3-update-" });
+        const baseDir = path.join(root, ".l3");
+        const exe = (version: string) => path.join(baseDir, "runtime/versions", version, "l3");
+        const installed = path.join(root, "custom/bin/l3");
+        const onPath = path.join(root, "bin/l3");
         for (const file of [exe("1.0.0"), exe("1.5.0"), exe("2.0.0")]) {
           yield* fs.makeDirectory(path.dirname(file), { recursive: true });
           yield* fs.writeFileString(file, "");
@@ -264,7 +220,7 @@ it.layer(NodeServices.layer)("self-update launchers", (it) => {
         yield* ServiceLauncherClient.repointLaunchers({ baseDir, targetVersion: "2.0.0" }).pipe(
           Effect.provideService(HostProcess.Environment, {
             HOME: root,
-            T3CODE_INSTALL_BIN_DIR: path.dirname(installed),
+            L3CODE_INSTALL_BIN_DIR: path.dirname(installed),
             PATH: path.dirname(onPath),
           }),
         );
@@ -275,15 +231,15 @@ it.layer(NodeServices.layer)("self-update launchers", (it) => {
       }).pipe(Effect.provideService(HostProcess.Platform, "linux")),
   );
 
-  // regression: #45698 an update from the app left the Windows t3.cmd shim on the old runtime
-  it.effect("moves the Windows t3.cmd shim the installer wrote to the new runtime", () =>
+  // regression: #45698 an update from the app left the Windows l3.cmd shim on the old runtime
+  it.effect("moves the Windows l3.cmd shim the installer wrote to the new runtime", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-update-" });
-      const baseDir = path.join(root, ".t3");
-      const exe = (version: string) => path.join(baseDir, "runtime/versions", version, "t3.exe");
-      const shim = path.join(root, ".local/bin/t3.cmd");
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "l3-update-" });
+      const baseDir = path.join(root, ".l3");
+      const exe = (version: string) => path.join(baseDir, "runtime/versions", version, "l3.exe");
+      const shim = path.join(root, ".local/bin/l3.cmd");
       for (const file of [exe("1.0.0"), exe("2.0.0")]) {
         yield* fs.makeDirectory(path.dirname(file), { recursive: true });
         yield* fs.writeFileString(file, "");
@@ -295,7 +251,7 @@ it.layer(NodeServices.layer)("self-update launchers", (it) => {
       yield* ServiceLauncherClient.repointLaunchers({ baseDir, targetVersion: "2.0.0" }).pipe(
         Effect.provideService(HostProcess.Environment, {
           USERPROFILE: root,
-          T3CODE_INSTALL_BIN_DIR: path.dirname(shim),
+          L3CODE_INSTALL_BIN_DIR: path.dirname(shim),
           PATH: path.dirname(shim),
         }),
       );
@@ -308,11 +264,11 @@ it.layer(NodeServices.layer)("self-update launchers", (it) => {
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-update-" });
-      const baseDir = path.join(root, ".t3");
-      const exe = (version: string) => path.join(baseDir, "runtime/versions", version, "t3");
-      const installed = path.join(root, ".local/bin/t3");
-      const onPath = path.join(root, "bin/t3");
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "l3-update-" });
+      const baseDir = path.join(root, ".l3");
+      const exe = (version: string) => path.join(baseDir, "runtime/versions", version, "l3");
+      const installed = path.join(root, ".local/bin/l3");
+      const onPath = path.join(root, "bin/l3");
       for (const file of [exe("1.0.0"), exe("2.0.0")]) {
         yield* fs.makeDirectory(path.dirname(file), { recursive: true });
         yield* fs.writeFileString(file, "");
@@ -362,12 +318,12 @@ it.layer(NodeServices.layer)("self-update launchers", (it) => {
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-update-" });
-      const baseDir = path.join(root, ".t3");
-      const installed = path.join(root, ".local/bin/t3");
-      const onPath = path.join(root, "bin/t3");
-      const foreign = path.join(root, "other-home/runtime/versions/1.0.0/t3");
-      const target = path.join(baseDir, "runtime/versions/2.0.0/t3");
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "l3-update-" });
+      const baseDir = path.join(root, ".l3");
+      const installed = path.join(root, ".local/bin/l3");
+      const onPath = path.join(root, "bin/l3");
+      const foreign = path.join(root, "other-home/runtime/versions/1.0.0/l3");
+      const target = path.join(baseDir, "runtime/versions/2.0.0/l3");
       for (const file of [installed, foreign, target]) {
         yield* fs.makeDirectory(path.dirname(file), { recursive: true });
         yield* fs.writeFileString(file, "user-owned file");
@@ -388,7 +344,7 @@ it.layer(NodeServices.layer)("self-update launchers", (it) => {
   );
 
   it.effect.each([
-    // The working-directory t3 is checked by its execute bits, which Windows hosts do not set.
+    // The working-directory l3 is checked by its execute bits, which Windows hosts do not set.
     ...(HostProcess.Platform.defaultValue() === "win32"
       ? []
       : [
@@ -400,11 +356,11 @@ it.layer(NodeServices.layer)("self-update launchers", (it) => {
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-update-" });
-      const baseDir = path.join(root, ".t3");
-      const exe = (version: string) => path.join(baseDir, "runtime/versions", version, "t3");
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "l3-update-" });
+      const baseDir = path.join(root, ".l3");
+      const exe = (version: string) => path.join(baseDir, "runtime/versions", version, "l3");
       const cwd = path.join(root, "work");
-      const inCwd = path.join(cwd, "t3");
+      const inCwd = path.join(cwd, "l3");
       for (const file of [exe("1.0.0"), exe("2.0.0")]) {
         yield* fs.makeDirectory(path.dirname(file), { recursive: true });
         yield* fs.writeFileString(file, "", { mode: 0o755 });
@@ -429,21 +385,21 @@ it.layer(NodeServices.layer)("self-update launchers", (it) => {
     }).pipe(Effect.provideService(HostProcess.Platform, "linux")),
   );
 
-  it.effect("passes over a working-directory t3 the shell cannot run", () =>
+  it.effect("passes over a working-directory l3 the shell cannot run", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-update-" });
-      const baseDir = path.join(root, ".t3");
-      const exe = (version: string) => path.join(baseDir, "runtime/versions", version, "t3");
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "l3-update-" });
+      const baseDir = path.join(root, ".l3");
+      const exe = (version: string) => path.join(baseDir, "runtime/versions", version, "l3");
       const cwd = path.join(root, "work");
-      const onPath = path.join(root, "bin/t3");
+      const onPath = path.join(root, "bin/l3");
       for (const file of [exe("1.0.0"), exe("2.0.0")]) {
         yield* fs.makeDirectory(path.dirname(file), { recursive: true });
         yield* fs.writeFileString(file, "", { mode: 0o755 });
       }
-      // A directory named t3 in the working directory, which the shell skips.
-      yield* fs.makeDirectory(path.join(cwd, "t3"), { recursive: true });
+      // A directory named l3 in the working directory, which the shell skips.
+      yield* fs.makeDirectory(path.join(cwd, "l3"), { recursive: true });
       yield* fs.makeDirectory(path.dirname(onPath), { recursive: true });
       yield* fs.symlink(exe("1.0.0"), onPath);
 

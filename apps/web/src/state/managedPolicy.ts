@@ -1,4 +1,4 @@
-import type { EnvironmentId, ManagedPolicySummary, ProviderDriverKind } from "@t3tools/contracts";
+import type { EnvironmentId, ManagedPolicySummary, ProviderDriverKind } from "@l3tools/contracts";
 import { msg } from "gt-react";
 
 import { m, type MessageResolver } from "../i18n/messages";
@@ -31,16 +31,6 @@ export function firstManagedDenial(
     if (denial !== undefined) return denial;
   }
   return undefined;
-}
-
-/** What usage-data notices say when the policy turns product analytics off. */
-export function managedTelemetryOffMessage(
-  policy: ManagedPolicySummary | undefined,
-  resolve: MessageResolver = m,
-): string | undefined {
-  return policy?.limits?.telemetry === false
-    ? resolve(msg`${{ organization: policy.organization }} turned off product usage data.`)
-    : undefined;
 }
 
 export interface ManagedInstanceLocks {

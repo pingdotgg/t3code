@@ -24,7 +24,7 @@ import {
   isSecretReference,
   type SecretReference,
   withIdleCompaction,
-} from "@t3tools/contracts";
+} from "@l3tools/contracts";
 import * as Cache from "effect/Cache";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
@@ -32,7 +32,7 @@ import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Equal from "effect/Equal";
 import * as Effect from "effect/Effect";
-import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import * as NodeSqliteClient from "@l3tools/shared/nodeSqliteClient";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -42,22 +42,24 @@ import * as Predicate from "effect/Predicate";
 import * as PubSub from "effect/PubSub";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
+import * as SchemaAST from "effect/SchemaAST";
 import * as SchemaTransformation from "effect/SchemaTransformation";
 import * as Semaphore from "effect/Semaphore";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
-import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
-import { resolveSymlinkTarget } from "@t3tools/shared/symlink";
+import { writeFileStringAtomically } from "@l3tools/shared/atomicWrite";
+import { IN_PLACE_MODE } from "@l3tools/shared/dataHome";
+import { resolveSymlinkTarget } from "@l3tools/shared/symlink";
 import * as ServerConfig from "./config.ts";
-import { type DeepPartial, deepMerge } from "@t3tools/shared/Struct";
-import { fromJsonStringPretty, fromLenientJson } from "@t3tools/shared/schemaJson";
+import { type DeepPartial, deepMerge } from "@l3tools/shared/Struct";
+import { fromJsonStringPretty, fromLenientJson } from "@l3tools/shared/schemaJson";
 import {
   applyServerSettingsPatch,
   deriveLegacyProjectOverrides,
   fallbackTextGenerationModelSelection,
   isModelSelectionProviderEnabled,
-} from "@t3tools/shared/serverSettings";
+} from "@l3tools/shared/serverSettings";
 import * as ServerSecretStore from "./auth/ServerSecretStore.ts";
 import * as ManagedPolicy from "./policy/ManagedPolicy.ts";
 import { secretProviderDefinitions } from "./secrets/secretProviderDefinitions.ts";
@@ -86,7 +88,7 @@ import {
 export {
   resolveReviewGuideModelSelection,
   resolveSourceControlWriterModelSelection,
-} from "@t3tools/shared/serverSettings";
+} from "@l3tools/shared/serverSettings";
 
 const encodeServerSettings = Schema.encodeEffect(ServerSettings);
 const encodeServerSettingsJson = Schema.encodeUnknownEffect(fromJsonStringPretty(ServerSettings));
@@ -368,7 +370,7 @@ export class ServerSettingsService extends Context.Service<
     /** Subscribe before reading a snapshot to retain changes before lazy stream startup. */
     readonly subscribeChanges: Effect.Effect<Stream.Stream<ServerSettings>, never, Scope.Scope>;
   }
->()("t3/serverSettings/ServerSettingsService") {
+>()("l3/serverSettings/ServerSettingsService") {
   static readonly layerTest = (
     overrides: DeepPartial<ServerSettings> = {},
     managedPolicy?: ManagedPolicySummary,
@@ -486,18 +488,77 @@ export const readServerSettingsFromDisk = Effect.gen(function* () {
     Option.isNone(raw) ? managed.defaults : decodeSettingsFile(raw.value, managed).settings,
   );
 }).pipe(Effect.withSpan("ServerSettings.readServerSettingsFromDisk"));
-const LegacyProviderSettingsJson = fromLenientJson(
-  Schema.Struct({
-    providers: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),
-    bitbucket: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),
-    github: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),
-  }),
-);
+const LegacyProviderSettings = Schema.Struct({
+  providers: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),
+  bitbucket: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),
+  github: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),
+});
+const LegacyProviderSettingsJson = fromLenientJson(LegacyProviderSettings);
 const decodeLegacyProviderSettingsJsonExit = Schema.decodeUnknownExit(LegacyProviderSettingsJson);
+
+const OWN_SETTINGS_FIELDS = [
+  ...PersistedServerSettings.ast.propertySignatures,
+  ...LegacyProviderSettings.ast.propertySignatures,
+];
+
+const isJsonObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+/**
+ * L3's value for each field its schema knows, the stored value for each it does not, through
+ * every plain struct. A struct L3 omits stays omitted, keeping only its unknown fields; one with
+ * required fields is then written whole from `effective`, or it would no longer decode.
+ * shortcut: records, arrays and unions keep no unknown nested fields; extend if upstream adds some.
+ */
+function keepUnknownFields(
+  own: unknown,
+  stored: unknown,
+  fields: ReadonlyArray<SchemaAST.PropertySignature>,
+  effective: unknown,
+): unknown {
+  if (!isJsonObject(stored) || (own !== undefined && !isJsonObject(own))) return own;
+  const known = new Map(fields.map((field) => [field.name, field.type]));
+  const merged: Record<string, unknown> = {
+    ...Object.fromEntries(Object.entries(stored).filter(([key]) => !known.has(key))),
+    ...own,
+  };
+  for (const [key, type] of known) {
+    if (typeof key !== "string" || !SchemaAST.isObjects(type) || type.indexSignatures.length > 0) {
+      continue;
+    }
+    const value = keepUnknownFields(
+      own?.[key],
+      stored[key],
+      type.propertySignatures,
+      isJsonObject(effective) ? effective[key] : undefined,
+    );
+    if (value === undefined) delete merged[key];
+    else merged[key] = value;
+  }
+  if (own !== undefined) return merged;
+  if (Object.keys(merged).length === 0) return undefined;
+  return isJsonObject(effective) && requiresStoredFields(fields)
+    ? keepUnknownFields(effective, stored, fields, effective)
+    : merged;
+}
+
+/** Whether a stored struct with these fields needs a key to decode. */
+const requiresStoredFields = (fields: ReadonlyArray<SchemaAST.PropertySignature>) =>
+  fields.some((field) => !SchemaAST.isOptional(SchemaAST.toEncoded(field.type)));
+
+/** In place the upstream app shares this file, so fields only it knows survive L3's writes. */
+const keepUpstreamSettingsKeys = (json: string, stored: unknown, effectiveJson: string) =>
+  isJsonObject(stored)
+    ? JSON.stringify(
+        keepUnknownFields(JSON.parse(json), stored, OWN_SETTINGS_FIELDS, JSON.parse(effectiveJson)),
+        null,
+        2,
+      )
+    : json;
 
 /**
  * An MCP server written the way other agents' configs and server docs write one, as
- * `{command, args, env}` or `{url, headers, oauth}`, read as T3's shape. Its env, headers and
+ * `{command, args, env}` or `{url, headers, oauth}`, read as L3's shape. Its env, headers and
  * OAuth client secret count as secrets, so the load moves them to the secret store and rewrites
  * the entry.
  */
@@ -606,7 +667,6 @@ function decodeSettingsFile(
           ...managed.defaults,
           continueThreadsAfterServerUpdate: false,
           usageHistoryRetentionDays: "unlimited",
-          requireConnectDeviceApproval: true,
           enablePreviewTunnel: false,
           enableAgentBrowserAccess: false,
           defaultRuntimeMode: "approval-required",
@@ -896,7 +956,7 @@ function foldLegacyProjectSettings(
 }
 
 const make = Effect.gen(function* () {
-  const { settingsPath } = yield* ServerConfig.ServerConfig;
+  const { settingsPath, dataMode } = yield* ServerConfig.ServerConfig;
   const fs = yield* FileSystem.FileSystem;
   const pathService = yield* Path.Path;
   const secretStore = yield* ServerSecretStore.ServerSecretStore;
@@ -963,9 +1023,18 @@ const make = Effect.gen(function* () {
             ),
       );
 
+      const contents =
+        dataMode === IN_PLACE_MODE
+          ? keepUpstreamSettingsKeys(
+              sparseSettingsJson,
+              yield* readStoredSettings,
+              yield* encodeServerSettingsJson(settings),
+            )
+          : sparseSettingsJson;
+
       return yield* writeFileStringAtomically({
         filePath: settingsPath,
-        contents: `${sparseSettingsJson}\n`,
+        contents: `${contents}\n`,
       }).pipe(
         Effect.provideService(FileSystem.FileSystem, fs),
         Effect.provideService(Path.Path, pathService),
@@ -1010,7 +1079,7 @@ const make = Effect.gen(function* () {
           : mapSettingsSecrets(settings, (secret) =>
               moved.has(secret.secretName) ? { value: "", redacted: true } : secret,
             );
-      // MCP values written into the file stay as written: T3 Code never rewrites a value it was given.
+      // MCP values written into the file stay as written: L3 Code never rewrites a value it was given.
       // A redacted value with nothing stored (a server renamed by hand) shows as empty, so the
       // file stops claiming a secret the server can't send. A failed read counts as stored.
       const stored = new Set<string>();

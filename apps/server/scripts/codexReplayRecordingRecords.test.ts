@@ -2,7 +2,7 @@ import { describe, expect, it } from "@effect/vitest";
 
 import { codexReplayRecordingOutputRecords } from "./codexReplayRecordingRecords.ts";
 
-const machine = { home: "/home/scout", checkout: "/home/scout/t3code", hostname: "scout" };
+const machine = { home: "/home/scout", checkout: "/home/scout/l3code", hostname: "scout" };
 
 describe("codexReplayRecordingOutputRecords", () => {
   it("keeps ordinary JSON keys named like Object.prototype members", () => {

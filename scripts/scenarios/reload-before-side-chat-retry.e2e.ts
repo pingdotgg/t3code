@@ -1,7 +1,7 @@
 /// <reference lib="dom" />
 import { expect } from "e2e";
 
-import { test, WEB } from "./t3.ts";
+import { test, WEB } from "./l3.ts";
 
 declare global {
   interface Window {
@@ -13,13 +13,13 @@ declare global {
 test(
   "Reloading before retrying a side chat does not leave an extra empty side chat",
   WEB,
-  async ({ t3, app, browser, screen }) => {
-    const project = await t3.project("demo");
-    await t3.open();
+  async ({ l3, app, browser, screen }) => {
+    const project = await l3.project("demo");
+    await l3.open();
     await browser.locator("[data-chat-provider-model-picker-label]").first().tap();
     await screen.getByRole("option", /Multi turn/).waitFor();
     await browser.keyboard.press("Escape");
-    const parent = await t3.thread({ project, title: "Main work", messages: ["Start"] });
+    const parent = await l3.thread({ project, title: "Main work", messages: ["Start"] });
     await browser.addInitScript(() => {
       if (sessionStorage.getItem("side-chat-fork-fault-finished")) return;
       const forkReply = Promise.withResolvers<string>();
@@ -70,7 +70,7 @@ test(
       };
     });
 
-    await t3.open(parent);
+    await l3.open(parent);
     await screen.getByText("first fixture turn complete", { exact: false }).waitFor();
     const composer = screen.getByRole("textbox", "Message Main work");
     const prompt = "/side What should we check?";
@@ -101,7 +101,7 @@ test(
       });
     }, prompt);
     if (!restored) throw new Error("The unconfirmed prompt did not return to the composer");
-    await t3.open(parent);
+    await l3.open(parent);
     await composer.fill(prompt);
     await composer.press("Enter");
     await browser
@@ -111,7 +111,7 @@ test(
     await sidePane.getByRole("button", "Close side chat", { exact: true }).tap();
     await sidePane.waitFor({ state: "hidden" });
 
-    await t3.open(parent);
+    await l3.open(parent);
     await screen.getByRole("button", "Thread actions for Main work").waitFor();
     const sideChats = browser.locator("[data-thread-side-chats-panel]");
     if (!(await sideChats.isVisible())) {

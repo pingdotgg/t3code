@@ -1,14 +1,14 @@
 // The MCP result of a failed tool call keeps the failure's message and drops its code. So the
 // code travels beside the result: the handler leaves it in the call's cell for analytics, and the
 // latest one per thread and tool stays in memory for a feedback report to name.
-import { OrchestratorMcpFailure, type ThreadId } from "@t3tools/contracts";
+import { OrchestratorMcpFailure, type ThreadId } from "@l3tools/contracts";
 import * as Context from "effect/Context";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 
 /** One tool call's declared failure code, written by its handler. */
 export const ToolCallFailure = Context.Reference<{ code?: string } | undefined>(
-  "t3/mcp/ToolCallFailure",
+  "l3/mcp/ToolCallFailure",
   { defaultValue: () => undefined },
 );
 
@@ -18,7 +18,7 @@ const isOrchestratorFailure = Schema.is(OrchestratorMcpFailure);
  * Where an error whose tag covers several causes declares a finer closed code. The getter must
  * pick from a fixed list in the source, never build the code from a value.
  */
-export const FailureCode: unique symbol = Symbol.for("t3/mcp/FailureCode");
+export const FailureCode: unique symbol = Symbol.for("l3/mcp/FailureCode");
 
 /**
  * A declared failure's closed code: the orchestrator's `code`, else the code the error declares
@@ -59,7 +59,7 @@ const makeToolFailures = () => {
 
 /** The latest failed call of each tool in each thread; remembers nothing without `layer`. */
 export const ToolFailures = Context.Reference<ReturnType<typeof makeToolFailures>>(
-  "t3/mcp/ToolFailures",
+  "l3/mcp/ToolFailures",
   { defaultValue: () => ({ note: () => {}, latest: () => undefined }) },
 );
 

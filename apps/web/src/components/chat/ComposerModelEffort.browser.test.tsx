@@ -3,9 +3,9 @@ import {
   ProviderInstanceId,
   type ProviderOptionSelection,
   type ServerProviderModel,
-} from "@t3tools/contracts";
-import { createModelCapabilities } from "@t3tools/shared/model";
-import { compileResolvedKeybindingsConfig } from "@t3tools/shared/keybindings";
+} from "@l3tools/contracts";
+import { createModelCapabilities } from "@l3tools/shared/model";
+import { compileResolvedKeybindingsConfig } from "@l3tools/shared/keybindings";
 import { useState } from "react";
 import { expect, it } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";

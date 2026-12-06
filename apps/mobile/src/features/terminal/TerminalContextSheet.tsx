@@ -4,8 +4,8 @@ import {
   COMPOSER_CONTEXT_TERMINAL_TEXT_MAX_CHARS,
   type EnvironmentId,
   type ThreadId,
-} from "@t3tools/contracts";
-import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
+} from "@l3tools/contracts";
+import { formatComposerContextReference } from "@l3tools/shared/composerContextReferences";
 import { msg, T, useGT } from "gt-react-native";
 import { useState } from "react";
 import { Pressable, ScrollView, View } from "react-native";
@@ -39,10 +39,10 @@ export function TerminalContextSheet(props: {
       version: 1 as const,
       kind: "terminal" as const,
       contextId: ComposerContextId.make(uuidv4()),
-      // oxlint-disable-next-line t3code/no-untranslated-copy -- context label sent to the agent with the terminal text
+      // oxlint-disable-next-line l3code/no-untranslated-copy -- context label sent to the agent with the terminal text
       label: `${props.terminalLabel} · visible lines ${range.start + 1}–${range.end + 1}`,
       terminalId: props.terminalId,
-      // oxlint-disable-next-line t3code/no-untranslated-copy -- context label sent to the agent with the terminal text
+      // oxlint-disable-next-line l3code/no-untranslated-copy -- context label sent to the agent with the terminal text
       terminalLabel: `${props.terminalLabel} (visible output)`,
       lineStart: range.start + 1,
       lineEnd: range.end + 1,

@@ -1,9 +1,5 @@
-import {
-  BearerConnectionTarget,
-  RelayConnectionTarget,
-  SshConnectionTarget,
-} from "@t3tools/client-runtime/connection";
-import { EnvironmentId } from "@t3tools/contracts";
+import { BearerConnectionTarget, SshConnectionTarget } from "@l3tools/client-runtime/connection";
+import { EnvironmentId } from "@l3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import { folderDropTarget } from "./folderDrop";
@@ -72,17 +68,6 @@ describe("folderDropTarget", () => {
         connection: {
           target: new SshConnectionTarget({ ...base, connectionId: "ssh-1" }),
           httpBaseUrl: "http://127.0.0.1:41000",
-        },
-      },
-      "remote",
-    ],
-    [
-      "a relay connection",
-      {
-        ...thinClient,
-        connection: {
-          target: new RelayConnectionTarget(base),
-          httpBaseUrl: "https://relay.t3.codes",
         },
       },
       "remote",

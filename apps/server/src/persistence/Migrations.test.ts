@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
-import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import * as NodeSqliteClient from "@l3tools/shared/nodeSqliteClient";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -10,11 +10,14 @@ import * as Ref from "effect/Ref";
 import * as Logger from "effect/Logger";
 import * as Console from "effect/Console";
 import * as NodeUtil from "node:util";
-import type { DatabaseMigrationProgress as Progress } from "@t3tools/contracts";
+import type { DatabaseMigrationProgress as Progress } from "@l3tools/contracts";
 import {
   databaseMigrationProgress,
   DATABASE_MIGRATION_PROGRESS_MESSAGE,
-} from "@t3tools/shared/databaseMigrationLog";
+  DATABASE_MIGRATIONS_FAILED_MESSAGE,
+  DATABASE_MIGRATIONS_FINISHED_MESSAGE,
+  DATABASE_MIGRATIONS_STARTED_MESSAGE,
+} from "@l3tools/shared/databaseMigrationLog";
 import * as DatabaseMigrationProgress from "./DatabaseMigrationProgress.ts";
 
 import { migrationManifest, runMigrations } from "./Migrations.ts";
@@ -29,6 +32,35 @@ const history = Effect.gen(function* () {
   `;
   return rows.map((row) => [row.migration_id, row.name] as const);
 });
+
+// The fork's migration 130 table, as merge b653874176 created it.
+const createForkPushTable = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`
+    CREATE TABLE mobile_push_devices (
+      device_id TEXT PRIMARY KEY,
+      push_token TEXT NOT NULL,
+      session_id TEXT NOT NULL,
+      registered_at TEXT NOT NULL
+    )
+  `;
+});
+
+const captureLogs =
+  (lines: Array<string>) =>
+  <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+    effect.pipe(
+      Effect.provide(
+        Logger.layer(
+          [
+            Logger.make((options) => {
+              lines.push(String(options.message));
+            }),
+          ],
+          { mergeWithExisting: false },
+        ),
+      ),
+    );
 
 const v2TableCount = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
@@ -49,10 +81,14 @@ describe("runMigrations", () => {
       const before = yield* history;
 
       assert.deepStrictEqual(yield* runMigrations({ toMigrationInclusive: 54 }), []);
-      const exit = yield* Effect.exit(runMigrations());
+      const lines: Array<string> = [];
+      const exit = yield* Effect.exit(runMigrations().pipe(captureLogs(lines)));
 
       assert.isTrue(Exit.isFailure(exit));
       assert.include(String(exit), "55_OrchestrationV2 (recorded: FutureMainMigration)");
+      // The desktop stops waiting for the upgrade once it fails.
+      assert.include(lines, DATABASE_MIGRATIONS_STARTED_MESSAGE);
+      assert.include(lines, DATABASE_MIGRATIONS_FAILED_MESSAGE);
       assert.deepStrictEqual(yield* history, before);
       assert.strictEqual(yield* v2TableCount, 0);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
@@ -237,6 +273,103 @@ describe("runMigrations", () => {
         migrationManifest.filter(([id]) => id >= 70),
       );
       assert.deepStrictEqual(yield* history, migrationManifest);
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
+
+  it.effect("forgets the fork's old ledger row so upstream can take its id", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* runMigrations();
+      assert.deepStrictEqual(yield* history, migrationManifest);
+      yield* createForkPushTable;
+      yield* sql`
+        INSERT INTO mobile_push_devices (device_id, push_token, session_id, registered_at)
+        VALUES
+          ('phone', 'ExponentPushToken[phone]', 'session-1', '2026-11-01T00:00:00.000Z'),
+          ('tablet', 'ExponentPushToken[tablet]', 'session-2', '2026-11-02T00:00:00.000Z'),
+          ('broken', '', 'session-1', '2026-11-03T00:00:00.000Z')
+      `;
+      yield* sql`
+        INSERT INTO effect_sql_migrations (migration_id, name) VALUES (130, 'MobilePushDevices')
+      `;
+
+      const lines: Array<string> = [];
+      assert.deepStrictEqual(yield* runMigrations().pipe(captureLogs(lines)), []);
+      // The desktop waits for the finished line once the started line appeared.
+      assert.include(lines, DATABASE_MIGRATIONS_STARTED_MESSAGE);
+      assert.include(lines, DATABASE_MIGRATIONS_FINISHED_MESSAGE);
+      assert.deepStrictEqual(yield* history, migrationManifest);
+      assert.deepStrictEqual(
+        yield* sql`SELECT name FROM sqlite_master WHERE name = 'mobile_push_devices'`,
+        [],
+      );
+      assert.deepStrictEqual(
+        yield* sql`
+          SELECT session_id, device_id, push_token, registered_at
+          FROM l3_mobile_push_devices ORDER BY device_id
+        `,
+        [
+          {
+            session_id: "session-1",
+            device_id: "phone",
+            push_token: "ExponentPushToken[phone]",
+            registered_at: "2026-11-01T00:00:00.000Z",
+          },
+          {
+            session_id: "session-2",
+            device_id: "tablet",
+            push_token: "ExponentPushToken[tablet]",
+            registered_at: "2026-11-02T00:00:00.000Z",
+          },
+        ],
+      );
+
+      yield* sql`
+        INSERT INTO effect_sql_migrations (migration_id, name) VALUES (130, 'UpstreamMigration')
+      `;
+      assert.deepStrictEqual(yield* runMigrations(), []);
+      assert.deepStrictEqual(yield* history, [...migrationManifest, [130, "UpstreamMigration"]]);
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
+
+  it.effect("keeps a same-named ledger row whose table is not the fork's", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* runMigrations();
+      yield* sql`CREATE TABLE mobile_push_devices (device_id TEXT PRIMARY KEY, platform TEXT)`;
+      yield* sql`INSERT INTO mobile_push_devices VALUES ('phone', 'ios')`;
+      yield* sql`
+        INSERT INTO effect_sql_migrations (migration_id, name) VALUES (130, 'MobilePushDevices')
+      `;
+
+      const lines: Array<string> = [];
+      assert.deepStrictEqual(yield* runMigrations().pipe(captureLogs(lines)), []);
+      assert.notInclude(lines, DATABASE_MIGRATIONS_STARTED_MESSAGE);
+      assert.deepStrictEqual(yield* history, [...migrationManifest, [130, "MobilePushDevices"]]);
+      assert.deepStrictEqual(yield* sql`SELECT device_id, platform FROM mobile_push_devices`, [
+        { device_id: "phone", platform: "ios" },
+      ]);
+
+      // Without the table there is no evidence either.
+      yield* sql`DROP TABLE mobile_push_devices`;
+      assert.deepStrictEqual(yield* runMigrations(), []);
+
+      // Nor with a generated column the fork's table never had.
+      yield* sql`
+        CREATE TABLE mobile_push_devices (
+          device_id TEXT PRIMARY KEY,
+          push_token TEXT NOT NULL,
+          session_id TEXT NOT NULL,
+          registered_at TEXT NOT NULL,
+          token_length INTEGER GENERATED ALWAYS AS (length(push_token)) VIRTUAL
+        )
+      `;
+      assert.deepStrictEqual(yield* runMigrations(), []);
+      assert.lengthOf(
+        yield* sql`SELECT name FROM sqlite_master WHERE name = 'mobile_push_devices'`,
+        1,
+      );
+      assert.deepStrictEqual(yield* history, [...migrationManifest, [130, "MobilePushDevices"]]);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
 

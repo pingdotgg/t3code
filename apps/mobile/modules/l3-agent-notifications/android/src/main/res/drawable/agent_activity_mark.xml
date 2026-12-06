@@ -1,0 +1,9 @@
+<!-- The monochrome L3 mark scaled from its 16-unit viewBox. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp"
+    android:viewportWidth="120" android:viewportHeight="120">
+    <group android:scaleX="7.5" android:scaleY="7.5">
+        <path android:fillColor="#FFFFFFFF"
+            android:pathData="M1 1H3V9H7V11H1ZM9 1H14V2H15V5H14V7H15V10H14V11H9V9H13V7H12V5H13V3H9ZM1 13H15V15H1Z" />
+    </group>
+</vector>

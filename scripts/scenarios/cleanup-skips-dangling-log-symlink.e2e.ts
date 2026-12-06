@@ -3,8 +3,8 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Schema from "effect/Schema";
 
-import { T3_HOME } from "../e2e.config.ts";
-import { runPromise, test, WEB } from "./t3.ts";
+import { L3_HOME } from "../e2e.config.ts";
+import { runPromise, test, WEB } from "./l3.ts";
 
 const decodeSettings = Schema.decodeSync(
   Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown)),
@@ -13,10 +13,10 @@ const decodeSettings = Schema.decodeSync(
 test(
   "Cleanup removes expired rotated logs even with a dangling symlink in the log directory",
   WEB,
-  async ({ t3, app, browser, screen }) => {
-    await t3.project("rotated-log-cleanup");
-    const settingsPath = `${T3_HOME}/userdata/settings.json`;
-    const logFixture = `${T3_HOME}/userdata/logs/00-cleanup-fixture`;
+  async ({ l3, app, browser, screen }) => {
+    await l3.project("rotated-log-cleanup");
+    const settingsPath = `${L3_HOME}/userdata/settings.json`;
+    const logFixture = `${L3_HOME}/userdata/logs/00-cleanup-fixture`;
     const expiredLog = `${logFixture}/server.log.1`;
     const original = await runPromise(
       Effect.flatMap(FileSystem.FileSystem, (fs) => fs.readFileString(settingsPath)),
@@ -31,7 +31,7 @@ test(
           ),
         ),
       );
-      await t3.open("/settings/maintenance");
+      await l3.open("/settings/maintenance");
       await screen.getByLabel("Delete old rotated logs in days").waitFor();
 
       const deleteNow = screen.getByRole("button", "Delete now", { exact: true });

@@ -1,5 +1,5 @@
-import { mediaReferenceFileName } from "@t3tools/client-runtime/media-reference";
-import { splitPullRequestBody } from "@t3tools/client-runtime/pull-request-markdown";
+import { mediaReferenceFileName } from "@l3tools/client-runtime/media-reference";
+import { splitPullRequestBody } from "@l3tools/client-runtime/pull-request-markdown";
 import {
   PullRequestImageAttachment,
   PullRequestMedia,
@@ -138,7 +138,7 @@ export function PullRequestDescription(props: {
                 }
                 className="min-h-11 flex-row items-center justify-center gap-1 py-2 active:opacity-70"
               >
-                <Text className="text-xs font-t3-medium text-foreground">
+                <Text className="text-xs font-l3-medium text-foreground">
                   {expanded ? gt`Show less` : gt`Show more`}
                 </Text>
                 <SymbolView

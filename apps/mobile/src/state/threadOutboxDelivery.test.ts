@@ -12,7 +12,7 @@ import {
   ProjectId,
   ProviderInstanceId,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@l3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import { afterEach, beforeEach, vi } from "vite-plus/test";
 
@@ -241,7 +241,6 @@ beforeEach(() => {
 afterEach(() => {
   appAtomRegistry.set(harness.manager.queuedMessagesByThreadKeyAtom, {});
   appAtomRegistry.set(composerDrafts.composerDraftsAtom, {});
-  appAtomRegistry.set(composerDrafts.composerCloudDraftsAtom, { accountId: null, signedOut: {} });
   appAtomRegistry.set(editingQueuedMessageIdsAtom, {});
   appAtomRegistry.set(pendingThreadCreationOutcomesAtom, {});
   appAtomRegistry.set(threadComposerErrorsAtom, {});
@@ -287,7 +286,7 @@ describe("thread outbox attachment preparation", () => {
         queuedMessage({
           messageId: "message-reused-upload-race",
           text: "original text",
-          fileUri: "file:///documents/t3-composer-attachments/reused.pdf",
+          fileUri: "file:///documents/l3-composer-attachments/reused.pdf",
         }),
         "pending-reused-upload",
       );
@@ -326,7 +325,7 @@ describe("thread outbox attachment preparation", () => {
       const message = queuedMessage({
         messageId: "message-new-upload-revision",
         text: "upload this file",
-        fileUri: "file:///documents/t3-composer-attachments/new.pdf",
+        fileUri: "file:///documents/l3-composer-attachments/new.pdf",
       });
       const uploadedAttachments = message.attachments.map((attachment) =>
         attachment.type === "file"
@@ -464,96 +463,6 @@ describe("thread outbox drain delivery cleanup", () => {
       }),
   );
 
-  it.effect("removes an acknowledged outbox item even when the sign-out archive write fails", () =>
-    Effect.gen(function* () {
-      const message = queuedMessage({ messageId: "archive-write-failure", text: "Delivered" });
-      yield* Effect.promise(() => harness.manager.enqueue(message));
-      yield* Effect.promise(() =>
-        composerDrafts.archiveCloudComposerDrafts("account-a", new Set([message.environmentId]), [
-          message.environmentId,
-        ]),
-      );
-      harness.draftFile.setWriteError(new Error("Draft storage unavailable"));
-
-      expect(
-        yield* completeQueuedMessageDelivery(
-          message,
-          harness.manager.revisionOf(message.messageId),
-          undefined,
-        ),
-      ).toBe("removed");
-      expect(remainingMessages()).toEqual([]);
-
-      harness.draftFile.setWriteError(null);
-      yield* Effect.promise(() => composerDrafts.flushComposerDrafts());
-      appAtomRegistry.set(composerDrafts.composerCloudDraftsAtom, {
-        accountId: null,
-        signedOut: {},
-      });
-      composerDrafts.resetComposerDraftsLoadState();
-      yield* Effect.promise(() => composerDrafts.restoreCloudComposerDrafts("account-a"));
-      expect(remainingMessages()).toEqual([]);
-    }),
-  );
-
-  it.effect.each([false, true])(
-    "does not restore a message delivered after the sign-out snapshot (outbox already cleared: %s)",
-    (cleared) =>
-      Effect.gen(function* () {
-        const message = queuedMessage({
-          messageId: "delivered-during-sign-out",
-          text: "Already delivered",
-        });
-        yield* Effect.promise(() => harness.manager.enqueue(message));
-        const deliveryRevision = harness.manager.revisionOf(message.messageId);
-        yield* Effect.promise(() =>
-          composerDrafts.archiveCloudComposerDrafts("account-a", new Set([message.environmentId]), [
-            message.environmentId,
-          ]),
-        );
-        expect(
-          appAtomRegistry.get(composerDrafts.composerCloudDraftsAtom).signedOut["account-a"]
-            ?.queuedMessages,
-        ).toEqual([message]);
-
-        if (cleared) {
-          yield* Effect.promise(() => harness.manager.clearEnvironment(message.environmentId));
-        }
-        expect(yield* completeQueuedMessageDelivery(message, deliveryRevision, undefined)).toBe(
-          cleared ? "edited" : "removed",
-        );
-
-        appAtomRegistry.set(composerDrafts.composerCloudDraftsAtom, {
-          accountId: null,
-          signedOut: {},
-        });
-        composerDrafts.resetComposerDraftsLoadState();
-        yield* Effect.promise(() => composerDrafts.restoreCloudComposerDrafts("account-a"));
-        expect(remainingMessages()).toEqual([]);
-      }),
-  );
-
-  it.effect("preserves an archived edit when an older payload finishes delivery", () =>
-    Effect.gen(function* () {
-      const message = queuedMessage({ messageId: "edited-during-sign-out", text: "Original" });
-      yield* Effect.promise(() => harness.manager.enqueue(message));
-      const deliveryRevision = harness.manager.revisionOf(message.messageId);
-      const edited = { ...message, text: "Keep this edit" };
-      yield* Effect.promise(() => harness.manager.update(edited));
-      yield* Effect.promise(() =>
-        composerDrafts.archiveCloudComposerDrafts("account-a", new Set([message.environmentId]), [
-          message.environmentId,
-        ]),
-      );
-      yield* Effect.promise(() => harness.manager.clearEnvironment(message.environmentId));
-      expect(yield* completeQueuedMessageDelivery(message, deliveryRevision, undefined)).toBe(
-        "edited",
-      );
-      yield* Effect.promise(() => composerDrafts.restoreCloudComposerDrafts("account-a"));
-      expect(remainingMessages()).toEqual([edited]);
-    }),
-  );
-
   it.effect("retries only cleanup after an acknowledged send removal fails", () =>
     Effect.gen(function* () {
       const message = queuedMessage({ messageId: "message-acknowledged", text: "delivered" });
@@ -582,7 +491,7 @@ describe("thread outbox drain delivery cleanup", () => {
         const message = queuedMessage({
           messageId: "message-edited",
           text: "original",
-          fileUri: "file:///documents/t3-composer-attachments/report.pdf",
+          fileUri: "file:///documents/l3-composer-attachments/report.pdf",
         });
         yield* Effect.promise(() => harness.manager.enqueue(message));
         const deliveryRevision = harness.manager.revisionOf(message.messageId);
@@ -618,7 +527,7 @@ describe("thread outbox drain delivery cleanup", () => {
       const message = queuedMessage({
         messageId: "message-editor-removal-race",
         text: "keep editor changes",
-        fileUri: "file:///documents/t3-composer-attachments/editor-race.pdf",
+        fileUri: "file:///documents/l3-composer-attachments/editor-race.pdf",
       });
       const removeStarted = Promise.withResolvers<void>();
       const removeBarrier = Promise.withResolvers<void>();
@@ -650,7 +559,7 @@ describe("thread outbox delivered creation recovery", () => {
       const message = queuedMessage({
         messageId: "message-recovery-race",
         text: "original queued text",
-        fileUri: "file:///documents/t3-composer-attachments/report.pdf",
+        fileUri: "file:///documents/l3-composer-attachments/report.pdf",
       });
       const originalMergeComposerDraftContent = composerDrafts.mergeComposerDraftContent;
       const mergeCompleted = Promise.withResolvers<void>();
@@ -695,7 +604,7 @@ describe("thread outbox delivered creation recovery", () => {
       const message = queuedMessage({
         messageId: "message-recovery-editor",
         text: "recover this text",
-        fileUri: "file:///documents/t3-composer-attachments/editor.pdf",
+        fileUri: "file:///documents/l3-composer-attachments/editor.pdf",
       });
       const originalMergeComposerDraftContent = composerDrafts.mergeComposerDraftContent;
       const mergeCompleted = Promise.withResolvers<void>();
@@ -738,7 +647,7 @@ describe("thread outbox delivered creation recovery", () => {
       const message = queuedMessage({
         messageId: "message-recovery-removal",
         text: "recover once",
-        fileUri: "file:///documents/t3-composer-attachments/retry.pdf",
+        fileUri: "file:///documents/l3-composer-attachments/retry.pdf",
       });
       const draftKey = `${message.environmentId}:${message.threadId}`;
       const removeSpy = vi
@@ -837,7 +746,7 @@ describe("thread outbox recovery rollback", () => {
       }));
       return {
         text: records
-          .map((record) => `[Skill](t3-context://v1/skill/${record.contextId})`)
+          .map((record) => `[Skill](l3-context://v1/skill/${record.contextId})`)
           .join(" "),
         context: { version: 1 as const, records },
         attachments: [],

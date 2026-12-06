@@ -1,24 +1,24 @@
-import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts";
+import { ProviderDriverKind, ProviderInstanceId } from "@l3tools/contracts";
 import { expect } from "e2e";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 
-import { T3_HOME } from "../e2e.config.ts";
-import { rpcClient, runPromise, test, WEB } from "./t3.ts";
+import { L3_HOME } from "../e2e.config.ts";
+import { rpcClient, runPromise, test, WEB } from "./l3.ts";
 
 test(
   "Usage counts Pi history in a session directory ending in an escaped space",
   WEB,
-  async ({ t3, app, screen }) => {
-    const project = await t3.project("demo");
+  async ({ l3, app, screen }) => {
+    const project = await l3.project("demo");
     await runPromise(
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
-        const sessionDir = path.join(T3_HOME, "pi-history ");
-        const controlDir = path.join(T3_HOME, "pi-terminal-history");
+        const sessionDir = path.join(L3_HOME, "pi-history ");
+        const controlDir = path.join(L3_HOME, "pi-terminal-history");
         const timestamp = DateTime.formatIso(yield* DateTime.now);
         for (const [dir, model] of [
           [sessionDir, "claude-sonnet-4-5"],
@@ -46,7 +46,7 @@ test(
               .join("\n") + "\n",
           );
         }
-        const client = yield* rpcClient(T3_HOME, app.baseUrl ?? "");
+        const client = yield* rpcClient(L3_HOME, app.baseUrl ?? "");
         yield* client["server.updateSettings"]({
           patch: {},
           providerInstanceMutation: {
@@ -57,7 +57,7 @@ test(
               enabled: true,
               usageAccess: "allowed",
               config: {
-                binaryPath: path.join(T3_HOME, "bin", "no-model"),
+                binaryPath: path.join(L3_HOME, "bin", "no-model"),
                 launchArgs: "--session-dir " + sessionDir.replaceAll(" ", "\\ "),
               },
               environment: [
@@ -69,7 +69,7 @@ test(
       }).pipe(Effect.scoped),
     );
 
-    await t3.open("/");
+    await l3.open("/");
     await screen.getByRole("button", "Usage", { exact: true }).tap();
     const usage = screen.getByRole("dialog", "Usage");
     await usage.getByRole("button", "Tokens", { exact: true }).tap();

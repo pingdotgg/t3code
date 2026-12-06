@@ -1,0 +1,17 @@
+{
+  "name": "@l3tools/mobile-review-diff-native",
+  "version": "0.0.0",
+  "private": true,
+  "expo-module": {
+    "ios": {
+      "modules": [
+        "L3ReviewDiffModule"
+      ]
+    },
+    "android": {
+      "modules": [
+        "expo.modules.l3reviewdiff.L3ReviewDiffModule"
+      ]
+    }
+  }
+}

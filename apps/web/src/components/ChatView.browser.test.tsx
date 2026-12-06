@@ -1,5 +1,5 @@
 import { createMemoryHistory } from "@tanstack/react-router";
-import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { scopeProjectRef, scopeThreadRef } from "@l3tools/client-runtime/environment";
 import {
   EnvironmentId,
   IssueTrackerKind,
@@ -16,8 +16,8 @@ import {
   type OrchestrationV2ProviderThread,
   type ProviderUploadFeedbackInput,
   type ThreadIssueLink,
-} from "@t3tools/contracts";
-import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
+} from "@l3tools/contracts";
+import { DEFAULT_CLIENT_SETTINGS } from "@l3tools/contracts/settings";
 import type * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
@@ -177,7 +177,7 @@ it("opens a linked Linear issue from an inactive thread's sidebar badge", async 
       pullRequests: [
         {
           host: "github.com",
-          repository: "pingdotgg/t3code",
+          repository: "luinbytes/l3code",
           number: 124,
           url: "https://github.com/pingdotgg/t3code/pull/124",
           source: "manual",
@@ -245,7 +245,7 @@ it("opens a linked Linear issue from an inactive thread's sidebar badge", async 
         ? []
         : [
             {
-              repository: "pingdotgg/t3code",
+              repository: "luinbytes/l3code",
               number: 124,
               url: "https://github.com/pingdotgg/t3code/pull/124",
               title: "Fix keyboard shortcuts",
@@ -666,9 +666,9 @@ it.each([
 
     const editor = page.getByTestId("composer-editor");
     await userEvent.click(editor);
-    const url = `https://app.t3.codes/threads/${ENVIRONMENT_ID}/${linked.id}`;
+    const url = `l3-thread://v2/${ENVIRONMENT_ID}/${linked.id}`;
     const clipboardData = new DataTransfer();
-    clipboardData.setData("text/plain", `See ${url}`);
+    clipboardData.setData("text/plain", `See <${url}>`);
     clipboardData.setData(
       "text/html",
       html === "picture"
@@ -1544,7 +1544,7 @@ it("/clear after an unresolved context reference shows plain send during a runni
   await using view = await renderRunningThread("clear-dangling-reference");
   await userEvent.click(view.editor);
   const clipboardData = new DataTransfer();
-  clipboardData.setData("text/plain", "[Reply](t3-context://v1/response/response_gone) ");
+  clipboardData.setData("text/plain", "[Reply](l3-context://v1/response/response_gone) ");
   view.editor
     .element()
     .dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }));

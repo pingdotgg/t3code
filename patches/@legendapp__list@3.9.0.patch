@@ -7,7 +7,7 @@ index 785118ab1ac204e831ea6167331a6e8dbc34ed98..74ef4bfba918098ed5bac72b0e94f79f
    }
    if (contentSize > 0 && queuedInitialLayout) {
 -    const isContentLess = contentSize < scrollLength;
-+    // T3 patch: a top inset (e.g. a translucent header) shrinks the room content has to fit in.
++    // L3 patch: a top inset (e.g. a translucent header) shrinks the room content has to fit in.
 +    const isContentLess = contentSize + getContentInsetTop(ctx) < scrollLength;
      const isAtEnd = isContentLess || distanceFromEnd <= EDGE_POSITION_EPSILON;
      const deferEndExit = !isAtEnd && state.measuringContainersInLayout && (maintainingScrollAtEnd === "pending-instant" || maintainingScrollAtEnd === "pending-animated") && !state.endFollowInterrupted && peek$(ctx, "isAtEnd");
@@ -17,7 +17,7 @@ index 785118ab1ac204e831ea6167331a6e8dbc34ed98..74ef4bfba918098ed5bac72b0e94f79f
        data: state.props.data,
        dataKey: state.props.dataKey,
 -      distanceFromEnd: Math.max(0, getContentSize(ctx) - getObservedScrollOffset(ctx) - state.scrollLength),
-+      // T3 patch: computed on read; the scroll read forces a layout every getState() caller paid for.
++      // L3 patch: computed on read; the scroll read forces a layout every getState() caller paid for.
 +      get distanceFromEnd() {
 +        return Math.max(0, getContentSize(ctx) - getObservedScrollOffset(ctx) - state.scrollLength);
 +      },
@@ -33,7 +33,7 @@ index 8aae009e1fcd890150e5f216c488ef8ee1747940..65330874626f55b3acb98e40dff999d6
    }
    if (contentSize > 0 && queuedInitialLayout) {
 -    const isContentLess = contentSize < scrollLength;
-+    // T3 patch: a top inset (e.g. a translucent header) shrinks the room content has to fit in.
++    // L3 patch: a top inset (e.g. a translucent header) shrinks the room content has to fit in.
 +    const isContentLess = contentSize + getContentInsetTop(ctx) < scrollLength;
      const isAtEnd = isContentLess || distanceFromEnd <= EDGE_POSITION_EPSILON;
      const deferEndExit = !isAtEnd && state.measuringContainersInLayout && (maintainingScrollAtEnd === "pending-instant" || maintainingScrollAtEnd === "pending-animated") && !state.endFollowInterrupted && peek$(ctx, "isAtEnd");
@@ -43,7 +43,7 @@ index 8aae009e1fcd890150e5f216c488ef8ee1747940..65330874626f55b3acb98e40dff999d6
        data: state.props.data,
        dataKey: state.props.dataKey,
 -      distanceFromEnd: Math.max(0, getContentSize(ctx) - getObservedScrollOffset(ctx) - state.scrollLength),
-+      // T3 patch: computed on read; the scroll read forces a layout every getState() caller paid for.
++      // L3 patch: computed on read; the scroll read forces a layout every getState() caller paid for.
 +      get distanceFromEnd() {
 +        return Math.max(0, getContentSize(ctx) - getObservedScrollOffset(ctx) - state.scrollLength);
 +      },
@@ -59,7 +59,7 @@ index ca0217afce6086dcd0bb6d50492abd7a624cd2ae..43db6848f3303fe6628e2402ce6d7df6
        data: state.props.data,
        dataKey: state.props.dataKey,
 -      distanceFromEnd: Math.max(0, getContentSize(ctx) - getObservedScrollOffset(ctx) - state.scrollLength),
-+      // T3 patch: computed on read; the scroll read forces a layout every getState() caller paid for.
++      // L3 patch: computed on read; the scroll read forces a layout every getState() caller paid for.
 +      get distanceFromEnd() {
 +        return Math.max(0, getContentSize(ctx) - getObservedScrollOffset(ctx) - state.scrollLength);
 +      },
@@ -75,7 +75,7 @@ index 801cd3d7ab65c0abe63f7ceedac69a524d283fe8..590710611f4ceb3b77d84883d2ac196a
        data: state.props.data,
        dataKey: state.props.dataKey,
 -      distanceFromEnd: Math.max(0, getContentSize(ctx) - getObservedScrollOffset(ctx) - state.scrollLength),
-+      // T3 patch: computed on read; the scroll read forces a layout every getState() caller paid for.
++      // L3 patch: computed on read; the scroll read forces a layout every getState() caller paid for.
 +      get distanceFromEnd() {
 +        return Math.max(0, getContentSize(ctx) - getObservedScrollOffset(ctx) - state.scrollLength);
 +      },
@@ -111,7 +111,7 @@ index ca0217afce6086dcd0bb6d50492abd7a624cd2ae..05a943fa9e56cfcdfbba8e89fc37ee59
      });
 -  }, [callbacks, measureInLayoutEffect, webExternalScroll, ...deps || []]);
 +    if (!measureNowRef) return disconnectResizeObserver;
-+    // T3 patch: measure on demand through the observer's own baseline, so a
++    // L3 patch: measure on demand through the observer's own baseline, so a
 +    // forced read and a later observer delivery never disagree about the size.
 +    const measureNow = () => {
 +      const rect = element.getBoundingClientRect();
@@ -154,7 +154,7 @@ index ca0217afce6086dcd0bb6d50492abd7a624cd2ae..05a943fa9e56cfcdfbba8e89fc37ee59
    );
    const ScrollComponent = renderScrollComponent ? CustomScrollComponent : ListComponentScrollView;
    const SnapOrScroll = snapToIndices ? SnapWrapper : ScrollComponent;
-+  // T3 patch: header and footer sizes otherwise arrive from a resize observer
++  // L3 patch: header and footer sizes otherwise arrive from a resize observer
 +  // after layout, so a scroll to the end right after a commit that changed them
 +  // (a thread switch) computed its target from the previous sizes.
 +  const measureHeaderRef = React3.useRef(void 0);
@@ -204,7 +204,7 @@ index ca0217afce6086dcd0bb6d50492abd7a624cd2ae..05a943fa9e56cfcdfbba8e89fc37ee59
        data: state.props.data,
        dataKey: state.props.dataKey,
 -      distanceFromEnd: Math.max(0, getContentSize(ctx) - getObservedScrollOffset(ctx) - state.scrollLength),
-+      // T3 patch: computed on read; the scroll read forces a layout every getState() caller paid for.
++      // L3 patch: computed on read; the scroll read forces a layout every getState() caller paid for.
 +      get distanceFromEnd() {
 +        return Math.max(0, getContentSize(ctx) - getObservedScrollOffset(ctx) - state.scrollLength);
 +      },
@@ -240,7 +240,7 @@ index 801cd3d7ab65c0abe63f7ceedac69a524d283fe8..a1c3fac58ca702836252bf774e8ccc53
      });
 -  }, [callbacks, measureInLayoutEffect, webExternalScroll, ...deps || []]);
 +    if (!measureNowRef) return disconnectResizeObserver;
-+    // T3 patch: measure on demand through the observer's own baseline, so a
++    // L3 patch: measure on demand through the observer's own baseline, so a
 +    // forced read and a later observer delivery never disagree about the size.
 +    const measureNow = () => {
 +      const rect = element.getBoundingClientRect();
@@ -283,7 +283,7 @@ index 801cd3d7ab65c0abe63f7ceedac69a524d283fe8..a1c3fac58ca702836252bf774e8ccc53
    );
    const ScrollComponent = renderScrollComponent ? CustomScrollComponent : ListComponentScrollView;
    const SnapOrScroll = snapToIndices ? SnapWrapper : ScrollComponent;
-+  // T3 patch: header and footer sizes otherwise arrive from a resize observer
++  // L3 patch: header and footer sizes otherwise arrive from a resize observer
 +  // after layout, so a scroll to the end right after a commit that changed them
 +  // (a thread switch) computed its target from the previous sizes.
 +  const measureHeaderRef = useRef(void 0);
@@ -333,7 +333,7 @@ index 801cd3d7ab65c0abe63f7ceedac69a524d283fe8..a1c3fac58ca702836252bf774e8ccc53
        data: state.props.data,
        dataKey: state.props.dataKey,
 -      distanceFromEnd: Math.max(0, getContentSize(ctx) - getObservedScrollOffset(ctx) - state.scrollLength),
-+      // T3 patch: computed on read; the scroll read forces a layout every getState() caller paid for.
++      // L3 patch: computed on read; the scroll read forces a layout every getState() caller paid for.
 +      get distanceFromEnd() {
 +        return Math.max(0, getContentSize(ctx) - getObservedScrollOffset(ctx) - state.scrollLength);
 +      },

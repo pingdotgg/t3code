@@ -1,0 +1,10 @@
+{
+  "platforms": ["apple", "android"],
+  "apple": {
+    "modules": ["L3ReviewDiffModule"],
+    "podspecPath": "L3ReviewDiffNative.podspec"
+  },
+  "android": {
+    "modules": ["expo.modules.l3reviewdiff.L3ReviewDiffModule"]
+  }
+}

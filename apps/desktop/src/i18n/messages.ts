@@ -1,4 +1,4 @@
-import { resolveLocale } from "@t3tools/client-runtime/locales";
+import { resolveLocale } from "@l3tools/client-runtime/locales";
 import * as Effect from "effect/Effect";
 import { initializeGT, setLocale } from "gt-i18n";
 
@@ -35,6 +35,10 @@ void initializeGT({
   locales: SUPPORTED_LOCALES,
   loadTranslations: async (locale) => (await CATALOGS[locale]!()).default,
 });
+
+/** Before any settings exist (the first-launch data choice), follows the OS language order. */
+export const applySystemLanguage = (systemLanguages: ReadonlyArray<string>) =>
+  setLocale(resolveLocale("system", systemLanguages, SUPPORTED_LOCALES, DEFAULT_LOCALE));
 
 /** Activates the saved `language` client setting; "system" follows the OS language order. */
 export const applyLanguage = Effect.fn("desktop.i18n.applyLanguage")(function* (language: string) {

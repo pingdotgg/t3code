@@ -3,24 +3,24 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 
-import { T3_HOME } from "../e2e.config.ts";
+import { L3_HOME } from "../e2e.config.ts";
 import { run } from "./shell.ts";
-import { makeState, runPromise, test, WEB } from "./t3.ts";
+import { makeState, runPromise, test, WEB } from "./l3.ts";
 
 const AUTHOR = ["-c", "user.name=Scenario", "-c", "user.email=scenario@example.invalid"];
 
 test(
   "Worktree Repositories filter takes typing after a keyboard open",
   WEB,
-  async ({ t3, app, browser, screen }) => {
+  async ({ l3, app, browser, screen }) => {
     // A plain folder holding more repositories than the checklist shows without a filter.
     const folder = await runPromise(
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
-        yield* fs.makeDirectory(path.join(T3_HOME, "workspaces"), { recursive: true });
+        yield* fs.makeDirectory(path.join(L3_HOME, "workspaces"), { recursive: true });
         const parent = yield* fs.makeTempDirectory({
-          directory: path.join(T3_HOME, "workspaces"),
+          directory: path.join(L3_HOME, "workspaces"),
           prefix: "w-",
         });
         const folder = path.join(parent, "services");
@@ -34,18 +34,18 @@ test(
           yield* git([...AUTHOR, "commit", "--quiet", "--message", "Initial commit"]);
         }
         yield* fs.writeFileString(
-          path.join(folder, "t3.json"),
+          path.join(folder, "l3.json"),
           '{ "defaultThreadEnvMode": "worktree" }',
         );
         return folder;
       }),
     );
-    const added = await runPromise(makeState(T3_HOME).cli(["project", "add", folder]));
+    const added = await runPromise(makeState(L3_HOME).cli(["project", "add", folder]));
     const projectId = /Added project (\S+) /.exec(added.stdout)?.[1];
     if (!projectId) throw new Error("The fixture project was not added.");
-    t3.trackProject(projectId);
+    l3.trackProject(projectId);
 
-    await t3.open();
+    await l3.open();
     await screen.getByRole("button", /^Repositories in the new worktree/).focus();
     await browser.keyboard.press("Enter");
     const filter = browser.locator('[placeholder="Filter repositories"]');

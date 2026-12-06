@@ -2,12 +2,12 @@ import { expect, it } from "@effect/vitest";
 import {
   followLinkedThread,
   type LinkedThreadView as LinkedThreadState,
-} from "@t3tools/client-runtime/linked-thread";
+} from "@l3tools/client-runtime/linked-thread";
 import {
   EnvironmentId,
   TurnItemId,
   type OrchestrationV2ThreadHistoryPage,
-} from "@t3tools/contracts";
+} from "@l3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";

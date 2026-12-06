@@ -8,13 +8,13 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@l3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as Layer from "effect/Layer";
-import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import type * as ProviderAdapter from "@l3tools/provider-core/server/ProviderAdapter";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
@@ -69,7 +69,7 @@ const setup = Effect.gen(function* () {
     commandId: CommandId.make("open-guest-share"),
     threadId,
     shareId,
-    host: "env.t3.test",
+    host: "env.l3.test",
     expiresAt: DateTime.formatIso(DateTime.add(yield* DateTime.now, { hours: 24 })),
   });
   return orchestrator;
@@ -120,7 +120,7 @@ it.effect("redeems a guest link once and sends each guest message once, with its
       commandId: CommandId.make("replace-pending-share"),
       threadId,
       shareId: GuestShareId.make("share:replacement"),
-      host: "env.t3.test",
+      host: "env.l3.test",
       expiresAt: DateTime.formatIso(DateTime.add(now, { hours: 24 })),
     });
     assert.isTrue(Exit.isFailure(yield* Effect.exit(replacement)));

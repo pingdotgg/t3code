@@ -1,6 +1,6 @@
 /* oxlint-disable react/no-array-index-key -- Notebook cells and outputs retain their saved source order. */
 import { EXTENSION_TO_FILE_FORMAT } from "@pierre/diffs";
-import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
+import { formatAttachmentSize } from "@l3tools/client-runtime/state/attachments";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { T, useGT, useMessages, plural, part } from "gt-react";
 import { useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -73,7 +73,7 @@ export default function NotebookPreview(props: {
       offset: top - (cells[cell]?.getBoundingClientRect().top ?? top),
     });
   };
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Return a reopened notebook to its saved cell once the cells have laid out.
+  // oxlint-disable-next-line l3code/no-unreasoned-state-sync -- Return a reopened notebook to its saved cell once the cells have laid out.
   useLayoutEffect(() => {
     const root = scroll.current;
     const cell = saved && root ? cellsOf(root)[saved.cell] : undefined;
@@ -91,7 +91,7 @@ export default function NotebookPreview(props: {
       (count, cell) => count + cell.outputs.filter((output) => output.kind === "html").length,
       0,
     );
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Observe output visibility and measure departing outputs to bound iframe lifetimes while preserving scroll height.
+  // oxlint-disable-next-line l3code/no-unreasoned-state-sync -- Observe output visibility and measure departing outputs to bound iframe lifetimes while preserving scroll height.
   useEffect(() => {
     const root = scroll.current;
     if (!root || !outputCount) return;

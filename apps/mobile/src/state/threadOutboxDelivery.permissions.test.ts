@@ -6,8 +6,8 @@ import {
   ProjectId,
   ProviderInstanceId,
   ThreadId,
-} from "@t3tools/contracts";
-import { attachmentUploadError } from "@t3tools/client-runtime/state/attachment-uploads";
+} from "@l3tools/contracts";
+import { attachmentUploadError } from "@l3tools/client-runtime/state/attachment-uploads";
 import * as Effect from "effect/Effect";
 import * as Cause from "effect/Cause";
 import { AsyncResult, type Atom } from "effect/reactivity";
@@ -165,7 +165,6 @@ vi.mock("./use-composer-drafts", async () => {
   const { Atom } = await import("effect/reactivity");
   return {
     composerDraftsAtom: Atom.make({}),
-    removeDeliveredCloudQueuedMessage: async () => {},
     appendComposerDraftAttachments: vi.fn(),
     flushComposerDrafts: vi.fn(async () => {}),
     getComposerDraftSnapshot: vi.fn(() => ({ text: state.draftText, attachments: [] })),
@@ -277,7 +276,7 @@ describe("queued PR checkout", () => {
     });
   const preparedCheckout = {
     branch: "pr-123",
-    worktreePath: "/repo/.t3/worktrees/pr-123",
+    worktreePath: "/repo/.l3/worktrees/pr-123",
     isOnPullRequestHead: true,
   };
 
@@ -613,7 +612,7 @@ describe("queued task whose launch reply is lost", () => {
     state.checkout.mockResolvedValueOnce(
       AsyncResult.success({
         branch: "pr-123",
-        worktreePath: "/repo/.t3/worktrees/pr-123",
+        worktreePath: "/repo/.l3/worktrees/pr-123",
         isOnPullRequestHead: true,
       }),
     );
@@ -628,7 +627,7 @@ describe("queued task whose launch reply is lost", () => {
 
     expect(state.checkout).toHaveBeenCalledOnce();
     const [first, resent] = state.start.mock.calls.map(([call]) => call.input);
-    expect(resent.bootstrap.createThread.worktreePath).toBe("/repo/.t3/worktrees/pr-123");
+    expect(resent.bootstrap.createThread.worktreePath).toBe("/repo/.l3/worktrees/pr-123");
     expect(resent.bootstrap).toEqual(first.bootstrap);
     expect(remaining()).toEqual([]);
   });

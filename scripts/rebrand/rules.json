@@ -1,0 +1,61 @@
+{
+  "$comment": "Inputs for l3-codemod.ts. Rules apply in order, case-sensitively unless `flags` says otherwise, to contents and then to paths. A case-insensitive rule copies each matched letter's case onto its replacement. Every replacement keeps the match length, so protected ranges found on the original text stay valid. {B} expands to `boundary`.",
+  "boundary": "(?:(?<![A-Za-z0-9])(?<!(?<!\\\\)\\\\)|(?<=\\\\[nrtvbf])|(?<=\\\\u[0-9A-Fa-f]{4})|(?<=\\\\x[0-9A-Fa-f]{2})|(?<=\\[[0-9;]+m))",
+  "rules": [
+    { "id": 1, "pattern": "pingdotgg/t3code", "replacement": "luinbytes/l3code", "flags": "i" },
+    { "id": 2, "pattern": "@t3tools/", "replacement": "@l3tools/" },
+    { "id": 3, "pattern": "t3tools", "replacement": "l3tools" },
+    { "id": 4, "pattern": "T3CODE(?![a-z])", "replacement": "L3CODE" },
+    { "id": 5, "pattern": "T3 Code", "replacement": "L3 Code" },
+    { "id": 6, "pattern": "T3(Code|-Code|_CODE)", "replacement": "L3$1" },
+    { "id": 7, "pattern": "t3(code|-code|_code|Code)", "replacement": "l3$1" },
+    { "id": 8, "pattern": "{B}T3_(?=[A-Z])", "replacement": "L3_" },
+    { "id": 9, "pattern": "(?<![A-Z0-9])T3(?=[A-Z])", "replacement": "L3" },
+    { "id": 10, "pattern": "{B}T3(?![0-9])", "replacement": "L3" },
+    { "id": 11, "pattern": "{B}t3(?![0-9])", "replacement": "l3" }
+  ],
+  "protect": [
+    { "name": "legal entity", "pattern": "T3 Tools,? Inc\\.?" },
+    {
+      "name": "fork notice and existing-data instructions",
+      "pattern": "(?<=based on the )T3 Code(?= source code)|(?<=existing )T3 Code(?= data directory)|(?<=upstream: \")T3 Code(?=\")|(?<=l3 data (?:use|copy)-)t3"
+    },
+    {
+      "name": "T3 Chat, another product",
+      "pattern": "T3 Chat|t3\\.chat|T3_CHAT\\w*|T3Chat\\w*|t3Chat\\w*|(?<![A-Za-z0-9])t3-chat[\\w-]*"
+    },
+    { "name": "third-party fork version", "pattern": "-t3\\.\\d+" },
+    { "name": "a person's handle", "pattern": "t3dotgg" },
+    {
+      "name": "upstream issue and PR refs, also inside a regex",
+      "pattern": "[Pp]ing[Dd]ot[Gg][Gg]\\\\?/[Tt]3[Cc]ode#(?:\\d|\\\\d)"
+    }
+  ],
+  "upstreamLinkLine": "/(?:pull|pulls|issues|discussions)/\\d+|/commit/[0-9a-f]{7,}",
+  "upstreamRepo": "pingdotgg/t3code",
+  "hashRun": {
+    "$comment": "A run is hash-like when one of its /-separated segments is at least minSegment long and mixes digits and both cases; paths and identifiers do not.",
+    "pattern": "[A-Za-z0-9+/]{32,}={0,2}",
+    "minSegment": 20,
+    "minDigits": 4,
+    "minUpper": 4,
+    "minLower": 4
+  },
+  "domains": [
+    "(?<![A-Za-z0-9-])t3\\.codes(?![A-Za-z0-9-])",
+    "(?<![A-Za-z0-9-])t3coderelay\\.com(?![A-Za-z0-9-])",
+    "(?<![A-Za-z0-9-])t3tools\\.com(?![A-Za-z0-9-])",
+    "(?<![A-Za-z0-9-])t3\\.sh(?![A-Za-z0-9-])",
+    "(?<![A-Za-z0-9-])t3\\.gg(?![A-Za-z0-9-])",
+    "(?<![A-Za-z0-9-])pinglabs\\.workers\\.dev(?![A-Za-z0-9-])"
+  ],
+  "skipPaths": ["^\\.repos/", "^third-party-licenses/", "^scripts/rebrand/", "^\\.agents/skills/"],
+  "skipContents": [
+    "^pnpm-lock\\.yaml$",
+    "^LICENSE$",
+    "^patches/@cursor__sdk@",
+    "^packages/shared/src/legacyT3(\\.test)?\\.ts$"
+  ],
+  "importPathsOnly": ["^apps/server/src/persistence/Migrations/"],
+  "addedLinesOnly": ["^patches/.*\\.patch$"]
+}

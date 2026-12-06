@@ -1,4 +1,4 @@
-import type { VoiceInputPhase, VoiceInputState } from "@t3tools/client-runtime/voice-input";
+import type { VoiceInputPhase, VoiceInputState } from "@l3tools/client-runtime/voice-input";
 import { useGT } from "gt-react-native";
 import { memo, useEffect, useEffectEvent, useRef, useState, type ReactNode, type Ref } from "react";
 import {
@@ -195,7 +195,7 @@ export function ComposerDictationToolbar(props: {
   const reportHidden = useEffectEvent(() => props.onHidden?.());
   // Without the flip, report when it would have ended: sooner, TalkBack hasn't yet seen the
   // swapped controls. Callers that mount the toolbar only while dictating hide it by unmounting.
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- screen reader focus follows the toolbar's native visibility
+  // oxlint-disable-next-line l3code/no-unreasoned-state-sync -- screen reader focus follows the toolbar's native visibility
   useEffect(() => {
     if (!reducedMotion || !shown) return;
     const shownTimeout = setTimeout(reportShown, TOOLBAR_FLIP_TIMING.duration);

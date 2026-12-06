@@ -1,4 +1,4 @@
-import type { UsageSource } from "@t3tools/contracts";
+import type { UsageSource } from "@l3tools/contracts";
 import { mFallback, msg, plural, part } from "gt-i18n";
 import type { M } from "gt-i18n";
 

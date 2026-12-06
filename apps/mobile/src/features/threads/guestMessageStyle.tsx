@@ -3,13 +3,13 @@ import { View } from "react-native";
 
 import { AppText as Text } from "../../components/ui/AppText";
 
-/** The guest's name above their message, where "Sent by T3 Code" sits for server messages. */
+/** The guest's name above their message, where "Sent by L3 Code" sits for server messages. */
 export function GuestMessageName(props: { readonly name: string }) {
   const gt = useGT();
   return (
     <Text
       accessibilityLabel={gt`${{ name: props.name }} (guest)`}
-      className="mb-1 pr-1 font-t3-medium text-2xs text-adaptive-fuchsia-600-300"
+      className="mb-1 pr-1 font-l3-medium text-2xs text-adaptive-fuchsia-600-300"
       numberOfLines={1}
     >
       {props.name}

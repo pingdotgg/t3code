@@ -56,7 +56,7 @@ import {
   composerMathRanges,
   isClosingFence,
   parseOpeningFence,
-} from "@t3tools/shared/composerInlineTokens";
+} from "@l3tools/shared/composerInlineTokens";
 import { markdownMathRanges } from "~/markdown/wordsHast";
 
 export type SkillMeta = { label: string; description: string | null };

@@ -1,4 +1,4 @@
-import { isZipError } from "@t3tools/client-runtime/zip/error";
+import { isZipError } from "@l3tools/client-runtime/zip/error";
 import * as Schema from "effect/Schema";
 import type { PreviewFailureCode } from "./previewFailureMessages";
 

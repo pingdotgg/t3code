@@ -79,13 +79,13 @@ describe("a leading byte-order mark", () => {
 describe("bare URLs next to CJK text", () => {
   it.each([
     [
-      "参考链接：https://github.com/pingdotgg/t3code",
-      "参考链接：<https://github.com/pingdotgg/t3code>",
+      "参考链接：https://github.com/luinbytes/l3code",
+      "参考链接：<https://github.com/luinbytes/l3code>",
     ],
-    ["（https://github.com/pingdotgg/t3code）", "（<https://github.com/pingdotgg/t3code>）"],
+    ["（https://github.com/luinbytes/l3code）", "（<https://github.com/luinbytes/l3code>）"],
     [
-      "详见 https://github.com/pingdotgg/t3code，这里有说明",
-      "详见 <https://github.com/pingdotgg/t3code>，这里有说明",
+      "详见 https://github.com/luinbytes/l3code，这里有说明",
+      "详见 <https://github.com/luinbytes/l3code>，这里有说明",
     ],
     ["见https://example.com/a?b=1。", "见<https://example.com/a?b=1>。"],
     [
@@ -101,7 +101,7 @@ describe("bare URLs next to CJK text", () => {
   });
 
   it.each([
-    "Control: see https://github.com/pingdotgg/t3code here",
+    "Control: see https://github.com/luinbytes/l3code here",
     "中文 https://example.com 中文",
     "参考：<https://example.com>",
     "参考：[link](https://example.com)",

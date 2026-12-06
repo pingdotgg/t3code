@@ -1,4 +1,4 @@
-import { PreviewAutomationEvaluateInput } from "@t3tools/contracts";
+import { PreviewAutomationEvaluateInput } from "@l3tools/contracts";
 import * as Schema from "effect/Schema";
 import {
   chromium,
@@ -341,10 +341,10 @@ describe("server browser element refs", () => {
         ServerBrowserPage.toOperationError,
       );
 
-    const absent = await failure(".definitely-no-such-t3-target");
+    const absent = await failure(".definitely-no-such-l3-target");
     expect(absent.tag).toBe("PreviewAutomationTimeoutError");
     expect(absent.message).toBe(
-      'The click may have happened and removed its target or navigated; check the page before retrying. No element matches ".definitely-no-such-t3-target" after the timeout; take a fresh snapshot and use its locator.',
+      'The click may have happened and removed its target or navigated; check the page before retrying. No element matches ".definitely-no-such-l3-target" after the timeout; take a fresh snapshot and use its locator.',
     );
     expect(absent.cause).toMatchObject({ name: "TimeoutError" });
     const longEmoji = await failure(`text=x${"🎉".repeat(150)}`);
@@ -517,7 +517,7 @@ describe("server browser element refs", () => {
     expect(tree.match(/\/url: data:text\/plain,…$/gm)).toHaveLength(8);
     expect(tree).toContain("/url: data:,…");
     expect(tree).toContain("/url: https://example.com/data:report,2026");
-    expect(tree).toMatch(/link "data:text\/plain,label" \[ref=t3-/);
+    expect(tree).toMatch(/link "data:text\/plain,label" \[ref=l3-/);
     expect(tree).not.toMatch(/PAYLOAD|tail|charset|\u2028/);
     expect(tree).toContain('/url: "\\"data:text/plain,relative"');
   });
@@ -814,7 +814,7 @@ describe("server browser drag", () => {
       void settled.then(() => (finished = true));
       // Two macrotask turns: Node reports a rejection nobody observed after the first.
       for (let turn = 0; turn < 2; turn++) {
-        // oxlint-disable-next-line t3code/no-real-time-wait-in-tests -- Node emits unhandledRejection only between macrotasks; no promise can mark that point.
+        // oxlint-disable-next-line l3code/no-real-time-wait-in-tests -- Node emits unhandledRejection only between macrotasks; no promise can mark that point.
         await new Promise((resolve) => setImmediate(resolve));
       }
       expect(finished).toBe(false);
@@ -1151,17 +1151,17 @@ describe("server browser recording encoder", () => {
         const canvas = document.createElement("canvas");
         canvas.width = 8;
         canvas.height = 8;
-        return __t3Recorder.frame(canvas.toDataURL("image/jpeg").split(",")[1], 8);
+        return __l3Recorder.frame(canvas.toDataURL("image/jpeg").split(",")[1], 8);
       })()`);
 
       const result = await page.evaluate(async () => {
         const MiB = 1024 * 1024;
-        const { stub, __t3Recorder } = globalThis as unknown as {
+        const { stub, __l3Recorder } = globalThis as unknown as {
           stub: { ondataavailable: (event: { data: { size: number } }) => void };
-          __t3Recorder: { stop: () => Promise<unknown> };
+          __l3Recorder: { stop: () => Promise<unknown> };
         };
         for (const size of [20 * MiB, 20 * MiB, 20 * MiB]) stub.ondataavailable({ data: { size } });
-        return __t3Recorder.stop();
+        return __l3Recorder.stop();
       });
 
       expect(result).toEqual({ mimeType: "video/webm", count: 2, bytes: 40 * 1024 * 1024 });

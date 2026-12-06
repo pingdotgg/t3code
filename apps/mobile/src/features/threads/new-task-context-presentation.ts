@@ -1,7 +1,7 @@
-import { sanitizeNewRefName } from "@t3tools/shared/git";
-import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
+import { sanitizeNewRefName } from "@l3tools/shared/git";
+import { sourceControlClients } from "@l3tools/client-runtime/source-control-clients";
 import { changeRequestTermKind } from "../../lib/changeRequestTerm";
-import { resolveSendEnvMode } from "@t3tools/shared/projectSettings";
+import { resolveSendEnvMode } from "@l3tools/shared/projectSettings";
 import { msg, select, part } from "gt-react-native";
 
 import { m, type MessageResolver } from "../../i18n/messages";
@@ -149,7 +149,7 @@ export function filterNewTaskBranches<T extends { readonly name: string }>(
 /**
  * A worktree with no chosen base starts from the default branch, and a local
  * selection the user just switched to follows the current checkout until refs
- * load. Both are derived, never written back, so a late ref list or t3.json
+ * load. Both are derived, never written back, so a late ref list or l3.json
  * default still wins.
  */
 export function fillNewTaskWorkspaceBranch(input: {

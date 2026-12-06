@@ -87,7 +87,7 @@ function DocumentPreview(props: {
         gt`A compatible viewer must be installed. Check your connection and try again.`,
       );
   });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- opens the attachment in an external viewer and aborts the open on cleanup
+  // oxlint-disable-next-line l3code/no-unreasoned-state-sync -- opens the attachment in an external viewer and aborts the open on cleanup
   useEffect(() => {
     const controller = new AbortController();
     const input = {
@@ -114,7 +114,7 @@ function DocumentPreview(props: {
     <Modal transparent animationType="fade" onRequestClose={props.onRequestClose}>
       <View className="flex-1 items-center justify-center bg-backdrop p-6">
         <View className="w-full max-w-sm gap-4 rounded-2xl bg-sheet-solid p-6">
-          <Text className="font-t3-semibold text-foreground">
+          <Text className="font-l3-semibold text-foreground">
             <T>Opening document…</T>
           </Text>
           <Text className="text-foreground-muted" numberOfLines={2}>
@@ -181,7 +181,7 @@ function ImagePreview(props: ImagePreviewProps) {
     }
     return saveController.current.signal;
   };
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- saves survive a page change but stop when the gallery unmounts
+  // oxlint-disable-next-line l3code/no-unreasoned-state-sync -- saves survive a page change but stop when the gallery unmounts
   useEffect(
     () => () => {
       saveController.current?.abort();

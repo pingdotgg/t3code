@@ -2,7 +2,7 @@ import {
   terminalOutputText,
   type TerminalGrid,
   type TerminalOutputState,
-} from "@t3tools/client-runtime/state/terminal";
+} from "@l3tools/client-runtime/state/terminal";
 import { useGT } from "gt-react-native";
 import { memo, useEffect, useImperativeHandle, useMemo, useRef, useState, type Ref } from "react";
 import {
@@ -195,7 +195,7 @@ const FallbackTerminalSurface = memo(function FallbackTerminalSurface({
           })}
           onPress={() => props.onInput("\u0003")}
         >
-          <Text className="text-2xs font-t3-bold" style={{ color: theme.foreground }}>
+          <Text className="text-2xs font-l3-bold" style={{ color: theme.foreground }}>
             Ctrl-C
           </Text>
         </Pressable>
@@ -245,7 +245,7 @@ const ReadyTerminalSurface = memo(function ReadyTerminalSurface({
     },
   }));
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- creates the output writer for the native terminal view once it is ready and disposes it on cleanup
+  // oxlint-disable-next-line l3code/no-unreasoned-state-sync -- creates the output writer for the native terminal view once it is ready and disposes it on cleanup
   useEffect(() => {
     const view = nativeRef.current;
     if (!streaming || !nativeReady || view === null) return;
@@ -257,7 +257,7 @@ const ReadyTerminalSurface = memo(function ReadyTerminalSurface({
     };
   }, [nativeReady, streaming]);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- streams new terminal output into the native terminal view through its writer
+  // oxlint-disable-next-line l3code/no-unreasoned-state-sync -- streams new terminal output into the native terminal view through its writer
   useEffect(() => {
     if (!streaming || !nativeReady || props.output === null) return;
     void writerRef.current?.write(props.output).catch((error: unknown) => {

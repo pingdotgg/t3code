@@ -1,5 +1,5 @@
-import { type DesktopWslState, EnvironmentId } from "@t3tools/contracts";
-import { createAdvertisedEndpoint } from "@t3tools/shared/advertisedEndpoint";
+import { type DesktopWslState, EnvironmentId } from "@l3tools/contracts";
+import { createAdvertisedEndpoint } from "@l3tools/shared/advertisedEndpoint";
 import { describe, expect, it, vi } from "vite-plus/test";
 import {
   applyWslEnableSelection,
@@ -26,10 +26,10 @@ describe("togglePairingScopeSelection", () => {
     },
     {
       label: "drops terminal:operate when terminal:read is cleared",
-      current: ["terminal:read", "terminal:operate", "relay:read"],
+      current: ["terminal:read", "terminal:operate", "access:read"],
       scope: "terminal:read",
       checked: false,
-      expected: ["relay:read"],
+      expected: ["access:read"],
     },
     {
       label: "keeps terminal:read when terminal:operate is cleared",
@@ -89,7 +89,7 @@ describe("formatDesktopSshTarget", () => {
 
 describe("resolveCurrentOriginPairingUrl", () => {
   it.each([
-    ["t3code://app/settings/connections", null],
+    ["l3code://app/settings/connections", null],
     ["http://127.0.0.1:3774/settings", null],
     ["http://localhost:5173/", null],
     ["https://host.example.ts.net/settings", "https://host.example.ts.net/pair#token=abc"],

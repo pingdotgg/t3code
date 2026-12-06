@@ -1,4 +1,4 @@
-import type { PullRequestState } from "@t3tools/contracts";
+import type { PullRequestState } from "@l3tools/contracts";
 
 interface ObservedPullRequest {
   readonly state: PullRequestState;

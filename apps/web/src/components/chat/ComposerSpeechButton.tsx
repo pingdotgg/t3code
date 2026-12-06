@@ -1,5 +1,5 @@
-import type { VoiceInputState } from "@t3tools/client-runtime/voice-input";
-import { speechModelDownloadPercent } from "@t3tools/shared/speech";
+import type { VoiceInputState } from "@l3tools/client-runtime/voice-input";
+import { speechModelDownloadPercent } from "@l3tools/shared/speech";
 import { msg, useGT, useMessages } from "gt-react";
 import { CheckIcon, MicIcon, XIcon } from "lucide-react";
 import { useEffect, useState, type PointerEvent, type ReactElement } from "react";
@@ -68,7 +68,7 @@ function RecordingStatus(props: {
     recordingStartedAt ? Math.max(0, Math.floor((Date.now() - recordingStartedAt) / 1_000)) : 0,
   );
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- owns the timer displaying the native recording duration
+  // oxlint-disable-next-line l3code/no-unreasoned-state-sync -- owns the timer displaying the native recording duration
   useEffect(() => {
     if (preparing) return;
     const startedAt = recordingStartedAt ?? Date.now();

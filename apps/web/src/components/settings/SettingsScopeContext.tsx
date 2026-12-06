@@ -1,5 +1,5 @@
-import { type EnvironmentId, T3_PROJECT_FILE_NAME, type T3ProjectFile } from "@t3tools/contracts";
-import { parseT3ProjectFile } from "@t3tools/shared/t3ProjectFile";
+import type { EnvironmentId, L3ProjectFile } from "@l3tools/contracts";
+import { parseL3ProjectFile, PROJECT_FILE_READ_NAMES } from "@l3tools/shared/l3ProjectFile";
 import { useAtomValue } from "@effect/atom-react";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { useMessages } from "gt-react";
@@ -26,21 +26,23 @@ type ProjectFileMember = readonly [
 const memberProjectFilesAtom = Atom.family((membersKey: string) => {
   const members = JSON.parse(membersKey) as ReadonlyArray<ProjectFileMember>;
   return Atom.make((get) => {
-    const files = new Map<string, T3ProjectFile | null>();
+    const files = new Map<string, L3ProjectFile | null>();
     for (const [environmentId, workspaceRoot, physicalProjectKey] of members) {
-      const result = get(
-        getProjectFileQueryAtom(environmentId, workspaceRoot, T3_PROJECT_FILE_NAME),
-      );
-      if (result.waiting) continue;
-      const data =
-        get(optimisticFileAtom(environmentId, workspaceRoot, T3_PROJECT_FILE_NAME))?.data ??
-        AsyncResult.getOrElse(result, () => null);
-      files.set(
-        physicalProjectKey,
-        data === null || data.exists === false || data.truncated
-          ? null
-          : parseT3ProjectFile(data.contents),
-      );
+      for (const name of PROJECT_FILE_READ_NAMES) {
+        const result = get(getProjectFileQueryAtom(environmentId, workspaceRoot, name));
+        if (result.waiting) break;
+        const data =
+          get(optimisticFileAtom(environmentId, workspaceRoot, name))?.data ??
+          AsyncResult.getOrElse(result, () => null);
+        if (data?.exists === false && name === PROJECT_FILE_READ_NAMES[0]) continue;
+        files.set(
+          physicalProjectKey,
+          data === null || data.exists === false || data.truncated
+            ? null
+            : parseL3ProjectFile(data.contents),
+        );
+        break;
+      }
     }
     return files;
   }).pipe(Atom.withLabel(`web-settings-member-project-files:${membersKey}`));

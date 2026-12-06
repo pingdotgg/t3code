@@ -2,18 +2,18 @@ import { expect } from "e2e";
 
 import { SECOND_HOME, startSecondServer } from "./second-server.ts";
 import { run } from "./shell.ts";
-import { makeState, runPromise, test, WEB } from "./t3.ts";
+import { makeState, runPromise, test, WEB } from "./l3.ts";
 
 test(
   "Opening the branch picker offline keeps branches available after reload",
   WEB,
-  async ({ t3, app, browser, screen }) => {
-    await t3.project("local-demo");
+  async ({ l3, app, browser, screen }) => {
+    await l3.project("local-demo");
     const second = makeState(SECOND_HOME);
     // Read in a readwrite transaction so earlier app writes to the store have committed.
     const topicSaved = () =>
       browser.evaluate(async () => {
-        const open = indexedDB.open("t3code:connection-runtime");
+        const open = indexedDB.open("l3code:connection-runtime");
         await new Promise((resolve) => (open.onsuccess = resolve));
         const tx = open.result.transaction("vcs-refs", "readwrite");
         const all = tx.objectStore("vcs-refs").getAll();
@@ -27,7 +27,7 @@ test(
       const project = await second.state.project("remote-demo");
       await runPromise(run("git", ["branch", "topic"], { cwd: project }));
 
-      await t3.open("/settings/connections");
+      await l3.open("/settings/connections");
       await screen.getByRole("button", "Add environment").tap();
       const dialog = screen.getByRole("dialog");
       await dialog.getByPlaceholder("backend.example.com").fill(host);

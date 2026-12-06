@@ -5,15 +5,15 @@ import * as NodeURL from "node:url";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Layer from "effect/Layer";
-import { ACP_REGISTRY_SESSION_CURSOR_MAX_LENGTH, ProviderInstanceId } from "@t3tools/contracts";
-import { AcpRegistrySettings } from "@t3tools/provider-acp-registry/settings";
+import { ACP_REGISTRY_SESSION_CURSOR_MAX_LENGTH, ProviderInstanceId } from "@l3tools/contracts";
+import { AcpRegistrySettings } from "@l3tools/provider-acp-registry/settings";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Schema from "effect/Schema";
 import * as EffectAcpErrors from "effect-acp/errors";
 
-import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
+import type * as AcpSessionRuntime from "@l3tools/provider-acp/server/AcpSessionRuntime";
 import {
   acpRegistryProbeFailure,
   acpRegistryProbeResult,
@@ -23,8 +23,8 @@ import {
   normalizeAcpRegistryAuthMethods,
   normalizeAcpRegistryCommands,
   probeAcpRegistryConfiguration,
-} from "@t3tools/provider-acp-registry/testing";
-import * as AcpRegistrySupport from "@t3tools/provider-acp-registry/server/AcpRegistrySupport";
+} from "@l3tools/provider-acp-registry/testing";
+import * as AcpRegistrySupport from "@l3tools/provider-acp-registry/server/AcpRegistrySupport";
 
 const instanceId = ProviderInstanceId.make("acpRegistry_codex");
 const __dirname = NodePath.dirname(NodeURL.fileURLToPath(import.meta.url));
@@ -384,9 +384,9 @@ describe("ACP Registry probe", () => {
             args: [mockAgentPath],
             env: {
               ...process.env,
-              T3_ACP_SESSION_LIFECYCLE: "1",
-              T3_ACP_AUTH_METHOD_ID: "mock-login",
-              T3_ACP_LIST_ADDITIONAL_DIRECTORY: "/tmp/extra ",
+              L3_ACP_SESSION_LIFECYCLE: "1",
+              L3_ACP_AUTH_METHOD_ID: "mock-login",
+              L3_ACP_LIST_ADDITIONAL_DIRECTORY: "/tmp/extra ",
             },
           },
         }),
@@ -462,8 +462,8 @@ describe("ACP Registry probe", () => {
             args: [mockAgentPath],
             env: {
               ...process.env,
-              T3_ACP_SESSION_LIFECYCLE: "1",
-              T3_ACP_SESSION_LIST_NEXT_CURSOR: cursor,
+              L3_ACP_SESSION_LIFECYCLE: "1",
+              L3_ACP_SESSION_LIST_NEXT_CURSOR: cursor,
             },
           },
         }),
@@ -514,9 +514,9 @@ describe("ACP Registry probe", () => {
                 args: [mockAgentPath],
                 env: {
                   ...process.env,
-                  T3_ACP_V2_MANAGEMENT: "1",
-                  T3_ACP_REQUEST_LOG_PATH: requestLogPath,
-                  ...(deleteOutcome === "fails" ? { T3_ACP_FAIL_DELETE_SESSION: "1" } : {}),
+                  L3_ACP_V2_MANAGEMENT: "1",
+                  L3_ACP_REQUEST_LOG_PATH: requestLogPath,
+                  ...(deleteOutcome === "fails" ? { L3_ACP_FAIL_DELETE_SESSION: "1" } : {}),
                 },
               },
             }),
@@ -558,8 +558,8 @@ describe("ACP Registry probe", () => {
               args: [mockAgentPath],
               env: {
                 ...process.env,
-                T3_ACP_AVAILABLE_COMMANDS: "review,$triage",
-                T3_ACP_AVAILABLE_COMMANDS_DELAY_MS: "1500",
+                L3_ACP_AVAILABLE_COMMANDS: "review,$triage",
+                L3_ACP_AVAILABLE_COMMANDS_DELAY_MS: "1500",
               },
             },
           }),
@@ -674,11 +674,11 @@ await import(pathToFileURL(agentPath).href);
                     args: [mockAgentPath],
                     env: {
                       ...process.env,
-                      T3_ACP_SESSION_LIFECYCLE: "1",
-                      T3_ACP_V2_MANAGEMENT: "1",
-                      T3_ACP_REQUEST_LOG_PATH: requestLogPath,
-                      T3_ACP_PROMPT_RESPONSE_TEXT: '{"title":"Migrate Sessions to Postgres"}',
-                      T3_ACP_OMIT_MODEL_OPTIONS: omitModelOptions ? "1" : "0",
+                      L3_ACP_SESSION_LIFECYCLE: "1",
+                      L3_ACP_V2_MANAGEMENT: "1",
+                      L3_ACP_REQUEST_LOG_PATH: requestLogPath,
+                      L3_ACP_PROMPT_RESPONSE_TEXT: '{"title":"Migrate Sessions to Postgres"}',
+                      L3_ACP_OMIT_MODEL_OPTIONS: omitModelOptions ? "1" : "0",
                     },
                   },
                 }),

@@ -63,13 +63,13 @@ const canFocus = (el: HTMLElement | null): el is HTMLElement =>
   el.checkVisibility({ visibilityProperty: true });
 // Rendered inside the portal, so it mounts each time the palette opens.
 function CloseOpenPopups({ triggerRef }: { triggerRef: React.RefObject<HTMLElement | null> }) {
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- capture the open popup trigger before focus moves or popups close
+  // oxlint-disable-next-line l3code/no-unreasoned-state-sync -- capture the open popup trigger before focus moves or popups close
   useLayoutEffect(() => {
     const byId = (el: Element) => document.getElementById(el.getAttribute("aria-controls") ?? "");
     const open = [...document.querySelectorAll<HTMLElement>("[data-popup-open][aria-controls]")];
     triggerRef.current = open.find((el) => !el.closest(POPUP) && byId(el)?.closest(POPUP)) ?? null;
   }, [triggerRef]);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- popups opened before the palette would stay drawn above it
+  // oxlint-disable-next-line l3code/no-unreasoned-state-sync -- popups opened before the palette would stay drawn above it
   useEffect(closeOpenPopups, []);
   return null;
 }

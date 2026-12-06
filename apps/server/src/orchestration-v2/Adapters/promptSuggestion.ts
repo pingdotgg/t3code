@@ -1,4 +1,4 @@
-import type { ProviderAdapterV2TurnInput } from "@t3tools/provider-core/server/ProviderAdapter";
+import type { ProviderAdapterV2TurnInput } from "@l3tools/provider-core/server/ProviderAdapter";
 
 // Accepting a suggestion inserts only text, so repeating this prompt drops its attachments.
 export function repeatsAttachmentPrompt(

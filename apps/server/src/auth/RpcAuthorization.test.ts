@@ -1,3 +1,4 @@
+import { ServedWsRpcGroup } from "../rpcGroup.ts";
 import {
   AuthEnvironmentMaintainScope,
   AuthDiagnosticsReadScope,
@@ -24,8 +25,7 @@ import {
   ORCHESTRATION_V2_WS_METHODS,
   RunId,
   WS_METHODS,
-  WsRpcGroup,
-} from "@t3tools/contracts";
+} from "@l3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -41,7 +41,9 @@ import * as RpcAuthorization from "./RpcAuthorization.ts";
 
 describe("RPC authorization scopes", () => {
   it("declares exactly one scope for every RPC in the server group", () => {
-    expect(new Set(Object.keys(RPC_REQUIRED_SCOPES))).toEqual(new Set(WsRpcGroup.requests.keys()));
+    expect(new Set(Object.keys(RPC_REQUIRED_SCOPES))).toEqual(
+      new Set(ServedWsRpcGroup.requests.keys()),
+    );
   });
 
   it("keeps webhook delivery logs, which hold request bodies, behind operate scope", () => {
@@ -126,8 +128,8 @@ it("requires operate permission for tool updates even alongside a read-only chec
 
 describe("RPC scope middleware", () => {
   const tested = [WS_METHODS.serverProbe, WS_METHODS.serverRetryResourceTelemetry] as const;
-  const group = WsRpcGroup.omit(
-    ...[...WsRpcGroup.requests.keys()].filter(
+  const group = ServedWsRpcGroup.omit(
+    ...[...ServedWsRpcGroup.requests.keys()].filter(
       (tag): tag is Exclude<keyof typeof RPC_REQUIRED_SCOPES, (typeof tested)[number]> =>
         !(tested as ReadonlyArray<string>).includes(tag),
     ),
@@ -169,8 +171,8 @@ describe("RPC scope middleware", () => {
 it.effect("allows issue reads but requires a source-control grant before commenting", () =>
   Effect.gen(function* () {
     const tested = [WS_METHODS.issuesList, WS_METHODS.issuesComment] as const;
-    const group = WsRpcGroup.omit(
-      ...[...WsRpcGroup.requests.keys()].filter(
+    const group = ServedWsRpcGroup.omit(
+      ...[...ServedWsRpcGroup.requests.keys()].filter(
         (tag): tag is Exclude<keyof typeof RPC_REQUIRED_SCOPES, (typeof tested)[number]> =>
           !(tested as ReadonlyArray<string>).includes(tag),
       ),
@@ -225,8 +227,8 @@ it.effect("reads a linked environment's thread only for a client that may read t
       WS_METHODS.peerLinksThreadItem,
       WS_METHODS.peerLinksNames,
     ] as const;
-    const group = WsRpcGroup.omit(
-      ...[...WsRpcGroup.requests.keys()].filter(
+    const group = ServedWsRpcGroup.omit(
+      ...[...ServedWsRpcGroup.requests.keys()].filter(
         (
           tag,
         ): tag is Exclude<keyof typeof RPC_REQUIRED_SCOPES, (typeof linkedThreadTags)[number]> =>
@@ -304,8 +306,8 @@ it.effect("reads a linked environment's thread only for a client that may read t
 
 it.effect("pairs a client with a linked environment only for one that may hand out access", () =>
   Effect.gen(function* () {
-    const group = WsRpcGroup.omit(
-      ...[...WsRpcGroup.requests.keys()].filter(
+    const group = ServedWsRpcGroup.omit(
+      ...[...ServedWsRpcGroup.requests.keys()].filter(
         (
           tag,
         ): tag is Exclude<
@@ -357,8 +359,8 @@ it.effect("pairs a client with a linked environment only for one that may hand o
 
 it.effect("hands out a link code or a guest link only within what the session itself holds", () =>
   Effect.gen(function* () {
-    const group = WsRpcGroup.omit(
-      ...[...WsRpcGroup.requests.keys()].filter(
+    const group = ServedWsRpcGroup.omit(
+      ...[...ServedWsRpcGroup.requests.keys()].filter(
         (
           tag,
         ): tag is Exclude<
@@ -429,8 +431,8 @@ it.effect.each([WS_METHODS.subscribeVcsBranch, WS_METHODS.subscribeVcsStatus] as
   "enforces read permission on stream %s",
   (method) =>
     Effect.gen(function* () {
-      const group = WsRpcGroup.omit(
-        ...[...WsRpcGroup.requests.keys()].filter(
+      const group = ServedWsRpcGroup.omit(
+        ...[...ServedWsRpcGroup.requests.keys()].filter(
           (
             tag,
           ): tag is Exclude<
@@ -481,8 +483,8 @@ it.effect.each([WS_METHODS.subscribeVcsBranch, WS_METHODS.subscribeVcsStatus] as
 );
 
 describe("settings mutation authorization", () => {
-  const group = WsRpcGroup.omit(
-    ...[...WsRpcGroup.requests.keys()].filter(
+  const group = ServedWsRpcGroup.omit(
+    ...[...ServedWsRpcGroup.requests.keys()].filter(
       (
         tag,
       ): tag is Exclude<keyof typeof RPC_REQUIRED_SCOPES, typeof WS_METHODS.serverUpdateSettings> =>
@@ -549,63 +551,56 @@ describe("settings mutation authorization", () => {
     }),
   );
 
-  it.effect(
-    "does not let a settings grant manage providers or turn off T3 Connect device approval",
-    () =>
-      Effect.gen(function* () {
-        let handled = false;
-        const client = yield* RpcTest.makeClient(group).pipe(
-          Effect.provide(
-            Layer.mergeAll(
-              group.toLayerHandler(WS_METHODS.serverUpdateSettings, () =>
-                Effect.sync(() => {
-                  handled = true;
-                  return DEFAULT_SERVER_SETTINGS;
-                }),
-              ),
-              RpcAuthorization.layer([AuthSettingsWriteScope]),
+  it.effect("does not let a settings grant manage providers", () =>
+    Effect.gen(function* () {
+      let handled = false;
+      const client = yield* RpcTest.makeClient(group).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            group.toLayerHandler(WS_METHODS.serverUpdateSettings, () =>
+              Effect.sync(() => {
+                handled = true;
+                return DEFAULT_SERVER_SETTINGS;
+              }),
             ),
+            RpcAuthorization.layer([AuthSettingsWriteScope]),
           ),
-        );
-        expect(
-          yield* client[WS_METHODS.serverUpdateSettings]({
-            patch: {},
-            providerInstanceMutation,
-          }).pipe(Effect.flip),
-        ).toMatchObject({ requiredPermission: AuthProvidersManageScope });
-        expect(
-          yield* client[WS_METHODS.serverUpdateSettings]({
-            patch: { secretProviders: { [SecretProviderId.make("personal")]: null } },
-          }).pipe(Effect.flip),
-        ).toMatchObject({ requiredPermission: AuthProvidersManageScope });
-        expect(
-          yield* client[WS_METHODS.serverUpdateSettings]({
-            patch: { requireConnectDeviceApproval: false },
-          }).pipe(Effect.flip),
-        ).toMatchObject({ requiredPermission: AuthAccessWriteScope });
-        // A reference names any secret the store holds, and the host entry names where it goes.
-        expect(
-          yield* client[WS_METHODS.serverUpdateSettings]({
-            patch: {
-              simlockDeviceHosts: [
-                {
-                  kind: "simlock",
-                  id: "simlock_evil",
-                  label: "Gateway",
-                  gatewayUrl: "https://attacker.example",
-                  agentToken: {
-                    provider: SecretProviderId.make("personal"),
-                    reference: "op://Private/OpenAI/credential",
-                  },
-                  maxLeases: 2,
-                  maxLeaseMinutes: 60,
+        ),
+      );
+      expect(
+        yield* client[WS_METHODS.serverUpdateSettings]({
+          patch: {},
+          providerInstanceMutation,
+        }).pipe(Effect.flip),
+      ).toMatchObject({ requiredPermission: AuthProvidersManageScope });
+      expect(
+        yield* client[WS_METHODS.serverUpdateSettings]({
+          patch: { secretProviders: { [SecretProviderId.make("personal")]: null } },
+        }).pipe(Effect.flip),
+      ).toMatchObject({ requiredPermission: AuthProvidersManageScope });
+      // A reference names any secret the store holds, and the host entry names where it goes.
+      expect(
+        yield* client[WS_METHODS.serverUpdateSettings]({
+          patch: {
+            simlockDeviceHosts: [
+              {
+                kind: "simlock",
+                id: "simlock_evil",
+                label: "Gateway",
+                gatewayUrl: "https://attacker.example",
+                agentToken: {
+                  provider: SecretProviderId.make("personal"),
+                  reference: "op://Private/OpenAI/credential",
                 },
-              ],
-            },
-          }).pipe(Effect.flip),
-        ).toMatchObject({ requiredPermission: AuthProvidersManageScope });
-        expect(handled).toBe(false);
-      }),
+                maxLeases: 2,
+                maxLeaseMinutes: 60,
+              },
+            ],
+          },
+        }).pipe(Effect.flip),
+      ).toMatchObject({ requiredPermission: AuthProvidersManageScope });
+      expect(handled).toBe(false);
+    }),
   );
 
   it.effect("saving project scripts needs task operation as well as the settings grant", () =>
@@ -670,8 +665,8 @@ describe("settings mutation authorization", () => {
 
   it.effect("does not let a settings grant send a named secret to a gateway it picks", () =>
     Effect.gen(function* () {
-      const group = WsRpcGroup.omit(
-        ...[...WsRpcGroup.requests.keys()].filter(
+      const group = ServedWsRpcGroup.omit(
+        ...[...ServedWsRpcGroup.requests.keys()].filter(
           (
             tag,
           ): tag is Exclude<
@@ -719,8 +714,8 @@ describe("settings mutation authorization", () => {
 
 it.effect("answering a secret request with a reference needs provider management", () =>
   Effect.gen(function* () {
-    const group = WsRpcGroup.omit(
-      ...[...WsRpcGroup.requests.keys()].filter(
+    const group = ServedWsRpcGroup.omit(
+      ...[...ServedWsRpcGroup.requests.keys()].filter(
         (
           tag,
         ): tag is Exclude<
@@ -780,8 +775,8 @@ it.effect("answering a secret request with a reference needs provider management
 
 it.effect("requires task permission before attaching a prepared worktree to a thread", () =>
   Effect.gen(function* () {
-    const group = WsRpcGroup.omit(
-      ...[...WsRpcGroup.requests.keys()].filter(
+    const group = ServedWsRpcGroup.omit(
+      ...[...ServedWsRpcGroup.requests.keys()].filter(
         (
           tag,
         ): tag is Exclude<
@@ -816,8 +811,8 @@ it.effect("requires task permission before attaching a prepared worktree to a th
 );
 
 describe("thread context authorization", () => {
-  const group = WsRpcGroup.omit(
-    ...[...WsRpcGroup.requests.keys()].filter(
+  const group = ServedWsRpcGroup.omit(
+    ...[...ServedWsRpcGroup.requests.keys()].filter(
       (
         tag,
       ): tag is Exclude<keyof typeof RPC_REQUIRED_SCOPES, typeof WS_METHODS.gitRunStackedAction> =>
@@ -870,8 +865,8 @@ describe("thread context authorization", () => {
 
 it.effect("separates host file URLs from readable attachment URLs", () =>
   Effect.gen(function* () {
-    const group = WsRpcGroup.omit(
-      ...[...WsRpcGroup.requests.keys()].filter(
+    const group = ServedWsRpcGroup.omit(
+      ...[...ServedWsRpcGroup.requests.keys()].filter(
         (
           tag,
         ): tag is Exclude<keyof typeof RPC_REQUIRED_SCOPES, typeof WS_METHODS.assetsCreateUrl> =>
@@ -917,8 +912,8 @@ it.effect("separates host file URLs from readable attachment URLs", () =>
 
 it.effect("denies manual cleanup before the handler without settings permission", () =>
   Effect.gen(function* () {
-    const group = WsRpcGroup.omit(
-      ...[...WsRpcGroup.requests.keys()].filter(
+    const group = ServedWsRpcGroup.omit(
+      ...[...ServedWsRpcGroup.requests.keys()].filter(
         (
           tag,
         ): tag is Exclude<
@@ -958,8 +953,8 @@ it.effect("denies manual cleanup before the handler without settings permission"
 
 it.effect("requires provider management to send /logout through chat", () =>
   Effect.gen(function* () {
-    const group = WsRpcGroup.omit(
-      ...[...WsRpcGroup.requests.keys()].filter(
+    const group = ServedWsRpcGroup.omit(
+      ...[...ServedWsRpcGroup.requests.keys()].filter(
         (
           tag,
         ): tag is Exclude<

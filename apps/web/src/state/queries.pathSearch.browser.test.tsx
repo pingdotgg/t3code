@@ -3,7 +3,7 @@ import {
   EnvironmentId,
   type ProjectSearchContentsResult,
   type ProjectSearchEntriesResult,
-} from "@t3tools/contracts";
+} from "@l3tools/contracts";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
 

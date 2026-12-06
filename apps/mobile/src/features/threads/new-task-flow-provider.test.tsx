@@ -1,14 +1,14 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
-import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-import { EnvironmentRegistry } from "@t3tools/client-runtime/connection";
-import { createEnvironmentSubscriptionAtomFamily } from "@t3tools/client-runtime/state/runtime";
+import type { EnvironmentProject } from "@l3tools/client-runtime/state/shell";
+import { EnvironmentRegistry } from "@l3tools/client-runtime/connection";
+import { createEnvironmentSubscriptionAtomFamily } from "@l3tools/client-runtime/state/runtime";
 import {
   AuthFilesystemReadScope,
   DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
   ProjectId,
   type VcsListRefsResult,
-} from "@t3tools/contracts";
+} from "@l3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
@@ -387,6 +387,25 @@ it("does not persist a provisional workspace default after releasing inactive st
   await screen.emit("/a", "main", false);
   expect(screen.snapshot(draftKey).workspaceSelection).toBeUndefined();
   expect(mocks.writeSettings).not.toHaveBeenCalled();
+});
+
+it("uses the legacy project file mode when l3.json is missing", async () => {
+  using screen = setup();
+  mocks.projects.mockReturnValue(
+    screen.projects.map((item) => ({ ...item, defaultThreadEnvMode: null })),
+  );
+  const missing = Atom.make(AsyncResult.success({ exists: false, contents: "" }));
+  const legacy = Atom.make(
+    AsyncResult.success({ exists: true, contents: '{"defaultThreadEnvMode":"worktree"}' }),
+  );
+  mocks.readFile.mockImplementation(({ input }) =>
+    input.relativePath === "t3.json" ? legacy : missing,
+  );
+  await screen.render(true);
+  expect(screen.current.workspaceMode).toBe("worktree");
+  expect(mocks.readFile).toHaveBeenCalledWith(
+    expect.objectContaining({ input: expect.objectContaining({ relativePath: "t3.json" }) }),
+  );
 });
 
 it("re-reads tracked folders while a new worktree has no repository to offer", async () => {

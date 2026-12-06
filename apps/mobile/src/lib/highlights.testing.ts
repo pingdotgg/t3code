@@ -7,7 +7,7 @@ interface LineRecordHighlighter {
 }
 
 /**
- * Stands in for the T3Highlights hybrid object with the WebAssembly build it is
+ * Stands in for the L3Highlights hybrid object with the WebAssembly build it is
  * compiled from. Return it from a mocked `NitroModules.createHybridObject`.
  */
 export function createWasmHighlightsModule() {
