@@ -4,6 +4,7 @@ import {
   type McpServerProjectOverride,
   ModelSelection,
   PLACEMENT_INSTANCE_ID,
+  isPlacementPick,
   ProjectId,
   ProjectScript,
   PROVIDER_DISPLAY_NAMES,
@@ -782,10 +783,11 @@ function resolveTextGenerationProvider(
 ): ServerSettings {
   const selection = settings.textGenerationModelSelection;
   return isModelSelectionProviderEnabled(settings, selection) &&
-    isDriverAllowed(
-      settings.providerInstances[selection.instanceId]?.driver ??
-        ProviderDriverKind.make(selection.instanceId),
-    )
+    (isPlacementPick(selection) ||
+      isDriverAllowed(
+        settings.providerInstances[selection.instanceId]?.driver ??
+          ProviderDriverKind.make(selection.instanceId),
+      ))
     ? settings
     : fallbackTextGenerationProvider(settings, isDriverAllowed);
 }

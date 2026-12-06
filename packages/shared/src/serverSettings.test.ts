@@ -1,5 +1,6 @@
 import {
   DEFAULT_SERVER_SETTINGS,
+  PLACEMENT_INSTANCE_ID,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -14,6 +15,7 @@ import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 import { resolveServerBackgroundActivitySettings } from "./backgroundActivitySettings.ts";
 import { createModelSelection } from "./model.ts";
+import { withPlacementInstanceSetting } from "./placement.ts";
 import { resolveProjectScripts } from "./projectScripts.ts";
 import {
   applyServerSettingsPatch,
@@ -316,6 +318,39 @@ describe("serverSettings helpers", () => {
     );
     expect(resolveSpeechPostProcessingModelSelection(off, [])).toBe(
       off.textGenerationModelSelection,
+    );
+  });
+
+  it("routes text tasks to a placement profile while it exists, and falls back once removed", () => {
+    const pick = createModelSelection(PLACEMENT_INSTANCE_ID, "work");
+    const present = withPlacementInstanceSetting({
+      ...DEFAULT_SERVER_SETTINGS,
+      placementProfiles: {
+        work: { label: "Work", entries: [] },
+        other: { label: "Other", entries: [] },
+      },
+      sourceControlWriterModelSelection: pick,
+      reviewGuideModelSelection: pick,
+      speechPostProcessingModelSelection: pick,
+    });
+    expect(isModelSelectionProviderEnabled(present, pick)).toBe(true);
+    expect(resolveSourceControlWriterModelSelection(present, [], null)).toBe(pick);
+    expect(resolveReviewGuideModelSelection(present, [], null)).toBe(pick);
+    expect(resolveSpeechPostProcessingModelSelection(present, [])).toBe(pick);
+
+    const removed = withPlacementInstanceSetting({
+      ...present,
+      placementProfiles: { other: { label: "Other", entries: [] } },
+    });
+    expect(isModelSelectionProviderEnabled(removed, pick)).toBe(false);
+    expect(resolveSourceControlWriterModelSelection(removed, [], null)).toBe(
+      removed.textGenerationModelSelection,
+    );
+    expect(resolveReviewGuideModelSelection(removed, [], null)).toBe(
+      removed.textGenerationModelSelection,
+    );
+    expect(resolveSpeechPostProcessingModelSelection(removed, [])).toBe(
+      removed.textGenerationModelSelection,
     );
   });
 
