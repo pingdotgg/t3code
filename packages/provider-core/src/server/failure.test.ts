@@ -165,7 +165,7 @@ it("tells the user to sign in only when an ACP agent answers auth_required", () 
         cause: { _tag: "AcpRequestError", method: "session/load", code: -32000 },
       }),
     });
-    assert.equal(failure.code === PROVIDER_SESSION_ACCESS_DENIED_CODE, driver === "acpRegistry");
+    assert.notEqual(failure.code, PROVIDER_SESSION_ACCESS_DENIED_CODE);
   }
 });
 

@@ -110,11 +110,7 @@ export const makeRecordSessionRead = Effect.gen(function* () {
             isDenied === (shell.lastErrorCode === PROVIDER_SESSION_ACCESS_DENIED_CODE)
           )
             return;
-          const {
-            deniedNativeHistoryBinding: _denial,
-            deniedNativeHistoryRun: _run,
-            ...metadata
-          } = thread;
+          const { deniedNativeHistoryBinding: _denial, ...metadata } = thread;
           let recoveredRun = !isDenied && !!shell.latestRunId && !!shell.latestRunCompletedAt;
           if (recoveredRun && _denial && shell.latestRunId) {
             const records = yield* projections.getThreadRecords(threadId, ["runs", "turnItems"], {
@@ -141,7 +137,6 @@ export const makeRecordSessionRead = Effect.gen(function* () {
                   ...(isDenied
                     ? {
                         deniedNativeHistoryBinding: bindingId,
-                        ...(shell.latestRunId ? { deniedNativeHistoryRun: shell.latestRunId } : {}),
                       }
                     : recoveredRun && shell.latestRunId && shell.latestRunCompletedAt
                       ? {

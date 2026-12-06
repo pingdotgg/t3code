@@ -863,6 +863,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
     });
     const enrichProvider = Effect.fn("AcpRegistryDriver.enrichProvider")(function* (
       base: ServerProvider,
+      explicitRefresh: boolean,
       publishProbed: (
         provider: ServerProvider,
         modelsFromModelSelect: boolean,
@@ -871,7 +872,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
       const viewed = (yield* host.viewedNativeSessions?.(instanceId) ?? Effect.succeed([])).filter(
         (session) => !confirmedAuthentication.isSessionAccessDenied(session.nativeId),
       );
-      for (const session of viewed.slice(1)) {
+      for (const session of explicitRefresh ? viewed.slice(1) : []) {
         const needsVerification = confirmedAuthentication.needsSessionVerification(
           session.nativeId,
         );
@@ -886,7 +887,11 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
           yield* runtimeCoordinator.value.publishSessionAccessChange(instanceId, session.nativeId);
         }
       }
-      if (!viewed.length && (yield* confirmedAuthentication.usePassiveStatusCheck)) {
+      const recoveredSession = yield* confirmedAuthentication.recoveredSession;
+      if (
+        (!explicitRefresh && (viewed.length > 0 || recoveredSession)) ||
+        (!viewed.length && (yield* confirmedAuthentication.usePassiveStatusCheck))
+      ) {
         const initialized = yield* makeAcpRegistryManagementRuntime({
           ...readinessInput,
           cwd: host.paths.cwd,
@@ -924,8 +929,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
         };
       }
       const modelsFromSelectRef = yield* Ref.make(false);
-      const existingSessionId =
-        viewed[0]?.nativeId ?? (yield* confirmedAuthentication.recoveredSession);
+      const existingSessionId = viewed[0]?.nativeId ?? recoveredSession;
       const cwd =
         viewed[0]?.cwd ??
         (existingSessionId && confirmedAuthentication.sessionDirectory(existingSessionId)) ??
@@ -1026,6 +1030,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
     }));
     const enrichProviderCached = Effect.fn("AcpRegistryDriver.enrichProviderCached")(function* (
       baseSnapshot: ServerProvider,
+      explicitRefresh: boolean,
       publish: (enriched: {
         readonly provider: ServerProvider;
         readonly generation: number;
@@ -1058,6 +1063,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
       const cacheState = yield* Ref.get(enrichmentCache);
       const cached = cacheState.entry;
       if (
+        !explicitRefresh &&
         cached !== null &&
         isAcpRegistryCacheValid(
           cached,
@@ -1113,6 +1119,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
       });
       const { provider: enriched, modelsFromModelSelect } = yield* enrichProvider(
         baseSnapshot,
+        explicitRefresh,
         (provider, fromSelect) =>
           remember(provider).pipe(
             Effect.andThen(
@@ -1149,6 +1156,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
       initialSnapshot: () => buildInitialAcpRegistrySnapshot(readinessInput),
       checkProvider,
       enrichSnapshot: Effect.fn("enrichSnapshot")(function* ({
+        explicitRefresh,
         snapshot,
         getSnapshot,
         publishSnapshot,
@@ -1218,7 +1226,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
               yield* publishSnapshot(yield* withLiveRuntimeState(provider));
             }),
           );
-        const enrichment = enrichProviderCached(targetSnapshot, publishEnriched);
+        const enrichment = enrichProviderCached(targetSnapshot, explicitRefresh, publishEnriched);
         const publishEnrichment = (
           Option.isSome(runtimeCoordinator)
             ? runtimeCoordinator.value.runBackgroundProbe(

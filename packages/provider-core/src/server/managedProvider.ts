@@ -108,6 +108,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
   readonly recoverUsageOnInterval?: boolean;
   readonly invalidateUsageCache?: Effect.Effect<void>;
   readonly enrichSnapshot?: (input: {
+    readonly explicitRefresh: boolean;
     readonly settings: Settings;
     readonly snapshot: ServerProvider;
     readonly getSnapshot: Effect.Effect<ServerProvider>;
@@ -206,6 +207,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
     settings: Settings,
     snapshot: ServerProvider,
     generation: number,
+    explicitRefresh = false,
   ) {
     const barrier =
       input.enrichSnapshot && snapshot.enabled
@@ -242,6 +244,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
 
         const fiber = yield* Effect.interruptible(
           input.enrichSnapshot({
+            explicitRefresh,
             settings,
             snapshot,
             getSnapshot: Ref.get(snapshotStateRef).pipe(Effect.map((state) => state.snapshot)),
@@ -279,6 +282,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
     nextSettings: Settings,
     options?: {
       readonly forceRefresh?: boolean;
+      readonly explicitRefresh?: boolean;
       readonly deferFailure?: boolean;
       readonly deferPublish?: boolean;
     },
@@ -408,9 +412,9 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
         if (!deferPublish) {
           yield* PubSub.publish(changesPubSub, snapshot);
         }
-        yield* restore(restartSnapshotEnrichment(nextSettings, snapshot, generation)).pipe(
-          Effect.onInterrupt(() => publishPendingSnapshot(generation)),
-        );
+        yield* restore(
+          restartSnapshotEnrichment(nextSettings, snapshot, generation, options?.explicitRefresh),
+        ).pipe(Effect.onInterrupt(() => publishPendingSnapshot(generation)));
         return snapshot;
       }),
     );
@@ -418,7 +422,11 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
   });
   const applySnapshot = (
     nextSettings: Settings,
-    options?: { readonly forceRefresh?: boolean; readonly deferPublish?: boolean },
+    options?: {
+      readonly forceRefresh?: boolean;
+      readonly deferPublish?: boolean;
+      readonly explicitRefresh?: boolean;
+    },
   ) => refreshSemaphore.withPermits(1)(applySnapshotBase(nextSettings, options));
 
   // Providers call this on every token-usage tick, usually without changing the snapshot.
@@ -483,6 +491,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
     const nextSettings = yield* input.getSettings;
     const probed = yield* applySnapshot(nextSettings, {
       forceRefresh: true,
+      explicitRefresh: true,
       deferPublish: awaitEnrichmentOnRefresh,
     });
     if (!awaitEnrichmentOnRefresh) {

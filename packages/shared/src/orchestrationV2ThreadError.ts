@@ -13,16 +13,12 @@ export const disconnectedSessionMessage =
 export function nativeSessionAccessSummary(
   thread: Pick<
     OrchestrationV2AppThread,
-    | "deniedNativeHistoryBinding"
-    | "deniedNativeHistoryRun"
-    | "activeProviderThreadId"
-    | "reconnectedRun"
+    "deniedNativeHistoryBinding" | "activeProviderThreadId" | "reconnectedRun"
   >,
   runId: OrchestrationV2Run["id"] | null,
   completedAt: DateTime.Utc | null,
 ) {
   if (
-    runId === (thread.deniedNativeHistoryRun ?? null) &&
     thread.deniedNativeHistoryBinding &&
     thread.deniedNativeHistoryBinding === thread.activeProviderThreadId
   )

@@ -637,9 +637,12 @@ describe("orchestration v2 provider switching", () => {
             },
             responseByRunOrdinal: {},
             loseNativeSessionOnce: yield* Ref.make(true),
-            lostNativeSessionCause: EffectAcpErrors.AcpRequestError.fromProtocolError(
-              { code: -32000, message: "Authorization required" },
-              { method: "session/load" },
+            lostNativeSessionCause: Object.assign(
+              EffectAcpErrors.AcpRequestError.fromProtocolError(
+                { code: -32000, message: "Authorization required" },
+                { method: "session/load" },
+              ),
+              { providerFailureCode: PROVIDER_SESSION_ACCESS_DENIED_CODE },
             ),
           }),
           canSendToSession: (nativeId: string) =>
@@ -814,6 +817,8 @@ describe("orchestration v2 provider switching", () => {
         yield* send("Queued", true);
         const queuedId = (yield* orchestrator.getThreadProjection(threadId)).runs[1]!.id;
         denied = true;
+        const record = yield* makeRecordSessionRead;
+        yield* record(CLAUDE_MODEL_SELECTION.instanceId, "original", Effect.succeed(true));
         yield* Deferred.succeed(release, undefined);
         yield* orchestrator.streamStoredEvents.pipe(
           Stream.filter(
@@ -827,6 +832,10 @@ describe("orchestration v2 provider switching", () => {
         yield* worker.drain();
         const queued = (yield* orchestrator.getThreadProjection(threadId)).runs[1]!;
         assert.isTrue(queued.queueHeld);
+        assert.equal(
+          (yield* orchestrator.getThreadShell(threadId))?.lastErrorCode,
+          PROVIDER_SESSION_ACCESS_DENIED_CODE,
+        );
         assert.isFalse(
           yield* Effect.isSuccess(
             orchestrator.dispatch({
@@ -848,7 +857,15 @@ describe("orchestration v2 provider switching", () => {
         );
         assert.lengthOf(yield* Ref.get(turns), 1);
       }).pipe(
-        Effect.provide(ProviderReplayHarness.layerWithRegistry({ name: "denied-queue" }, registry)),
+        Effect.provide(
+          Layer.mergeAll(
+            ProviderReplayHarness.layerWithRegistry({ name: "denied-queue" }, registry),
+            IdAllocator.layer,
+            ProjectionStore.layer.pipe(
+              Layer.provide(Layer.merge(SqlitePersistence.layerMemory, NodeCrypto.layer)),
+            ),
+          ),
+        ),
       );
     }),
   );

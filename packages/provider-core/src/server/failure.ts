@@ -122,7 +122,6 @@ function curatedCauseMessages(cause: unknown): {
   readonly category: string | undefined;
 } {
   const seen = new Set<unknown>();
-  let registrySession = false;
   let category: (typeof PROVIDER_FAILURE_CATEGORIES)[string];
   let reason: string | undefined;
   const categoryMessage = () => {
@@ -140,8 +139,15 @@ function curatedCauseMessages(cause: unknown): {
       }
       if (typeof cause !== "object") break;
       const tag = (cause as Record<string, unknown>)._tag;
-      if (Predicate.hasProperty(cause, "driver") && cause.driver === "acpRegistry")
-        registrySession = true;
+      if (
+        Predicate.hasProperty(cause, "providerFailureCode") &&
+        cause.providerFailureCode === PROVIDER_SESSION_ACCESS_DENIED_CODE
+      )
+        return {
+          code: PROVIDER_SESSION_ACCESS_DENIED_CODE,
+          known: disconnectedSessionMessage,
+          category: categoryMessage(),
+        };
       switch (tag) {
         case "ContextHandoffBudgetError":
           return { known: new ContextHandoffBudgetError().message, category: categoryMessage() };
@@ -218,13 +224,6 @@ function curatedCauseMessages(cause: unknown): {
         // ACP reserves -32000 for auth_required; the agent's own text is not shown.
         case "AcpRequestError":
           if ((cause as Record<string, unknown>).code !== -32000) break;
-          if (registrySession && isAcpSessionAccessDenied(cause)) {
-            return {
-              code: PROVIDER_SESSION_ACCESS_DENIED_CODE,
-              known: disconnectedSessionMessage,
-              category: categoryMessage(),
-            };
-          }
           return {
             known:
               "The provider needs you to sign in. Sign in from its provider settings or with its own CLI or app, then retry the turn.",

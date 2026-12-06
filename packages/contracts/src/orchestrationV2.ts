@@ -582,7 +582,6 @@ export const OrchestrationV2AppThread = Schema.Struct({
   issues: Schema.optional(Schema.Array(ThreadIssueLink)),
   activeProviderThreadId: Schema.NullOr(ProviderThreadId),
   deniedNativeHistoryBinding: Schema.optionalKey(ProviderThreadId),
-  deniedNativeHistoryRun: Schema.optionalKey(RunId),
   reconnectedRun: Schema.optionalKey(Schema.Struct({ id: RunId, completedAtMs: Schema.Int })),
   historyOrigin: Schema.optional(OrchestrationV2ThreadHistoryOrigin),
   linkOrigin: Schema.optional(OrchestrationV2LinkOrigin),

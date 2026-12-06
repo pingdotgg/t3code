@@ -1,4 +1,5 @@
 import type { ProviderInstanceEnvironment, ProviderInstanceId } from "@t3tools/contracts";
+import { PROVIDER_SESSION_ACCESS_DENIED_CODE } from "@t3tools/contracts";
 import type { AcpRegistrySettings } from "../settings.ts";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
@@ -71,7 +72,15 @@ export function guardSessionAccess(
               : (record?.(false) ?? Effect.sync(() => denied.add(id))),
           ),
         );
-      }),
+      }).pipe(
+        Effect.mapError((error) =>
+          error._tag === "AcpRequestError" && isAcpSessionAccessDenied(error)
+            ? Object.assign(new AcpRequestError(error), {
+                providerFailureCode: PROVIDER_SESSION_ACCESS_DENIED_CODE,
+              })
+            : error,
+        ),
+      ),
     );
 }
 
