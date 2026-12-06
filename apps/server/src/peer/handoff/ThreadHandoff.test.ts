@@ -294,6 +294,7 @@ const makeLaptop = (
   holdTurn?: Effect.Effect<void>,
   lostImportReplies?: Ref.Ref<number>,
   pauseFirstPack?: Effect.Effect<void>,
+  laptopProjects: ReadonlyArray<Project> = [projectAt("project:laptop", laptopRepo)],
 ) =>
   Effect.gen(function* () {
     const linking = yield* layerLinkingEnvironment(laptop).pipe(Layer.build);
@@ -363,9 +364,7 @@ const makeLaptop = (
       Layer.provideMerge(forwarding),
       Layer.provide(handoffGit),
       Layer.provide(
-        layerProjects([projectAt("project:laptop", laptopRepo)]).pipe(
-          Layer.provideMerge(RepositoryIdentityResolver.layer),
-        ),
+        layerProjects(laptopProjects).pipe(Layer.provideMerge(RepositoryIdentityResolver.layer)),
       ),
       Layer.provide(
         Layer.succeed(ServerEnvironment.ServerEnvironment, {
@@ -639,6 +638,70 @@ it.live("a thread outside git does not arrive without its files", () =>
       const there = yield* idle(b.orchestrator, moved.threadId);
       const cwd = there.thread.worktreePath ?? boxFolder;
       expect(yield* fileSystem.exists(path.join(cwd, "notes.md"))).toBe(true);
+    }),
+  ).pipe(Effect.provide(layerTestHost)),
+);
+
+it.live("a thread does not arrive without the edits in its project's tracked repositories", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const { root, laptopRepo, boxRepo } = yield* makeRepos;
+      // A second repository the laptop's project tracks beside its root, with a clone on the box.
+      const libOrigin = path.join(root, "lib-origin.git");
+      const libSeed = path.join(root, "lib-seed");
+      const laptopLib = path.join(root, "laptop-lib");
+      const boxLib = path.join(root, "box-lib");
+      yield* fileSystem.makeDirectory(libSeed);
+      yield* git(root, ["init", "--quiet", "--bare", "--initial-branch=main", libOrigin]);
+      yield* git(libSeed, ["init", "--quiet", "--initial-branch=main"]);
+      yield* fileSystem.writeFileString(path.join(libSeed, "lib.ts"), "export const lib = 1;\n");
+      yield* git(libSeed, ["add", "."]);
+      yield* git(libSeed, ["commit", "--quiet", "-m", "start"]);
+      yield* git(libSeed, ["push", "--quiet", libOrigin, "main"]);
+      yield* git(root, ["clone", "--quiet", libOrigin, laptopLib]);
+      yield* git(root, ["clone", "--quiet", libOrigin, boxLib]);
+      const trackLib = (project: Project, lib: string): Project => ({
+        ...project,
+        trackedFolders: [{ path: lib, name: "lib" }],
+      });
+
+      const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const b = yield* serveBox(boxRepo, path.join(root, "box-state"), turns, [
+        trackLib(projectAt("project:box", boxRepo), boxLib),
+      ]);
+      const a = yield* makeLaptop(laptopRepo, turns, undefined, undefined, undefined, [
+        trackLib(projectAt("project:laptop", laptopRepo), laptopLib),
+      ]);
+      yield* linkTo(a.links, b, "full-access");
+      yield* seedThread(a, laptopRepo);
+      yield* fileSystem.writeFileString(
+        path.join(laptopLib, "lib.ts"),
+        "export const lib = 'SIBLING_EDIT';\n",
+      );
+
+      const started = yield* Effect.result(
+        a.handoff.start({
+          threadId,
+          environmentId: box.environmentId,
+          projectId: ProjectId.make("project:box"),
+        }),
+      );
+      const moved = (yield* a.orchestrator.getThreadProjection(threadId)).thread.handoff;
+      // Either the move is refused, or the sibling's edit reaches a checkout on the box.
+      if (moved?.state !== "departed") {
+        expect(started._tag).toBe("Failure");
+        return;
+      }
+      const boxFiles = yield* fileSystem.readDirectory(root, { recursive: true });
+      const carried = yield* Effect.forEach(
+        boxFiles.filter(
+          (file) => file.endsWith("lib.ts") && !file.startsWith("laptop") && !file.includes(".git"),
+        ),
+        (file) => fileSystem.readFileString(path.join(root, file)),
+      );
+      expect(carried.some((text) => text.includes("SIBLING_EDIT"))).toBe(true);
     }),
   ).pipe(Effect.provide(layerTestHost)),
 );
