@@ -3909,6 +3909,31 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
           );
         });
         assert.isAtLeast(steerCompletedIndex, 0);
+        const lastPreSteerToolId: Partial<Record<typeof kind, string>> = {
+          "tool-only-pre-steer": "call_step1_read",
+          "narration-before-tools": "call_read_2",
+          "steer-during-tool": "call_step1_cmd",
+          "steer-after-usage-with-narration": "call_only_read",
+          "steer-after-usage-without-narration": "call_only_read",
+          "permission-during-active-tool": "call_step1_cmd",
+        };
+        const expectedPreSteerToolId = lastPreSteerToolId[kind];
+        if (expectedPreSteerToolId !== undefined) {
+          const lastPreSteerToolCompletedIndex = afterSteer.findLastIndex(
+            (event) =>
+              event.type === "turn_item.updated" &&
+              event.turnItem.nativeItemRef?.nativeId === expectedPreSteerToolId &&
+              event.turnItem.status === "completed",
+          );
+          assert.isAtLeast(lastPreSteerToolCompletedIndex, 0);
+          assert.isBelow(lastPreSteerToolCompletedIndex, steerCompletedIndex);
+        } else if (kind === "narration-before-plan") {
+          const planUpdatedIndex = afterSteer.findLastIndex(
+            (event) => event.type === "plan.updated",
+          );
+          assert.isAtLeast(planUpdatedIndex, 0);
+          assert.isBelow(planUpdatedIndex, steerCompletedIndex);
+        }
         assert.isAbove(firstPostSteerIndex, steerCompletedIndex);
 
         const items = yield* replayPersistedItems({
