@@ -1,14 +1,43 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  HTML_RENDER_MAX_TITLE_LENGTH,
   htmlRenderFrameHeight,
   injectHtmlRenderBootstrap,
   readHtmlRenderImageRequest,
   readHtmlRenderLinkRequest,
+  readHtmlRenderReference,
 } from "./htmlRender.ts";
 import { htmlRenderFromToolItem } from "./toolOutput.ts";
 
 const reference = { attachmentId: "thread-abc-123.html", title: "Chart", height: 420 };
+
+describe("readHtmlRenderReference", () => {
+  it("keeps an emoji that fits and drops an emoji split by the limit", () => {
+    const fits = "a".repeat(HTML_RENDER_MAX_TITLE_LENGTH - 2);
+    const crosses = "a".repeat(HTML_RENDER_MAX_TITLE_LENGTH - 1);
+    expect(readHtmlRenderReference({ ...reference, title: `${fits}🚀 more` })?.title).toBe(
+      `${fits}🚀`,
+    );
+    expect(readHtmlRenderReference({ ...reference, title: `${crosses}🚀 more` })?.title).toBe(
+      crosses,
+    );
+  });
+
+  it("drops dangling trailing high surrogates even in short titles", () => {
+    expect(readHtmlRenderReference({ ...reference, title: " ab\uD83D\uD83D " })?.title).toBe("ab");
+    expect(readHtmlRenderReference({ ...reference, title: "\uD83D" })?.title).toBe("HTML");
+  });
+
+  it("normalizes interleaved dangling surrogates and whitespace in one read", () => {
+    const initial = readHtmlRenderReference({ ...reference, title: "Label\uD83D \uD83D" });
+    expect(initial?.title).toBe("Label");
+    expect(readHtmlRenderReference(initial)?.title).toBe("Label");
+    expect(readHtmlRenderReference({ ...reference, title: "\uD83D \t\uD83D" })?.title).toBe("HTML");
+    const prefix = "a".repeat(HTML_RENDER_MAX_TITLE_LENGTH - 2);
+    expect(readHtmlRenderReference({ ...reference, title: prefix + " 🚀" })?.title).toBe(prefix);
+  });
+});
 
 describe("htmlRenderFrameHeight", () => {
   const responsive = {
