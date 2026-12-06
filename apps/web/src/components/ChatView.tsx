@@ -17,6 +17,7 @@ import { configuredHostedAppUrl } from "../hostedPairing";
 import {
   announcedRun,
   isDetailBehindShell,
+  isProjectionBehindShell,
 } from "@t3tools/client-runtime/state/thread-activity-announcement";
 import {
   deriveAvailableRevertTurnCounts,
@@ -994,17 +995,26 @@ export default function ChatView(props: ChatViewProps) {
         );
   const serverRuntime =
     serverProjection === null ? null : deriveThreadStructureRuntime(serverProjection);
+  const projectionBehindShell =
+    isServerThread && isProjectionBehindShell(serverProjection, serverThread);
   const runlessWorkStartedAt =
-    serverProjection === null ? null : deriveRunlessWorkStartedAt(serverProjection);
+    serverProjection === null || projectionBehindShell
+      ? null
+      : deriveRunlessWorkStartedAt(serverProjection);
   const providerSubagentStatus =
     serverProjection === null ? null : deriveProviderSubagentStatus(serverProjection);
   const sideThreadKind = serverThread === null ? null : sideThreadKindOf(serverThread.source);
   const isProviderSubagent =
     sideThreadKind !== null && sideThreadComposer(sideThreadKind) === "read-only";
   const supportsProviderSwitchingViaHandoff = threadSupportsProviderHandoff(serverProjection);
-  const activeLatestRun = isServerThread ? serverLatestRun : (activeThread?.latestRun ?? null);
-  const activeActivityRun = isServerThread ? serverActivityRun : (activeThread?.latestRun ?? null);
-  const activeRuntime = isServerThread ? serverRuntime : (activeThread?.runtime ?? null);
+  const activeLatestRun =
+    isServerThread && !projectionBehindShell ? serverLatestRun : (activeThread?.latestRun ?? null);
+  const activeActivityRun =
+    isServerThread && !projectionBehindShell
+      ? serverActivityRun
+      : (activeThread?.latestRun ?? null);
+  const activeRuntime =
+    isServerThread && !projectionBehindShell ? serverRuntime : (activeThread?.runtime ?? null);
   const hasHeldQueuedRuns =
     isServerThread &&
     serverProjection?.runs.some((run) => run.status === "queued" && run.queueHeld === true) ===
@@ -2820,6 +2830,7 @@ export default function ChatView(props: ChatViewProps) {
     serverProjection,
     pendingHandoffSelectionUsable ? pendingHandoffSelection : null,
     providerStatuses,
+    activeThreadShell,
   );
   const compactThreadUnavailable =
     !canOperateThread ||

@@ -15,6 +15,7 @@ import { resolvePendingHandoff } from "@t3tools/client-runtime/handoff";
 import {
   announcedRun,
   isDetailBehindShell,
+  isProjectionBehindShell,
 } from "@t3tools/client-runtime/state/thread-activity-announcement";
 import {
   canResumeThread,
@@ -366,6 +367,7 @@ export function useThreadComposerState(input: {
       ? null
       : modelSelection,
     serverConfig?.providers ?? [],
+    selectedThreadShell,
   );
   const runtimeMode = threadDraftSettings.runtimeMode ?? selectedThread?.runtimeMode ?? null;
   // Plan mode is not offered to users; every send runs in build mode.
@@ -374,12 +376,18 @@ export function useThreadComposerState(input: {
     thread: selectedThreadShell,
     projection: selectedThreadProjection?.projection,
   });
-  const selectedThreadRuntime = selectedThreadProjection
-    ? deriveThreadRuntime(selectedThreadProjection.projection)
-    : (selectedThreadShell?.runtime ?? null);
-  const selectedThreadActivityRun = selectedThreadProjection
-    ? deriveThreadActivityRun(selectedThreadProjection.projection, serverConfig?.providers)
-    : (selectedThreadShell?.latestRun ?? null);
+  const projectionBehindShell = isProjectionBehindShell(
+    selectedThreadProjection?.projection ?? null,
+    selectedThreadShell,
+  );
+  const selectedThreadRuntime =
+    selectedThreadProjection && !projectionBehindShell
+      ? deriveThreadRuntime(selectedThreadProjection.projection)
+      : (selectedThreadShell?.runtime ?? null);
+  const selectedThreadActivityRun =
+    selectedThreadProjection && !projectionBehindShell
+      ? deriveThreadActivityRun(selectedThreadProjection.projection, serverConfig?.providers)
+      : (selectedThreadShell?.latestRun ?? null);
   const selectedThreadAnnouncedRun = announcedRun(
     selectedThreadActivityRun,
     selectedThreadProjection?.projection.runs ?? [],
@@ -448,9 +456,10 @@ export function useThreadComposerState(input: {
     ? canResumeThread(selectedThreadProjection.projection, resumableRunId, queueHeld)
     : queueHeld;
 
-  const runlessWorkStartedAt = selectedThreadProjection
-    ? deriveRunlessWorkStartedAt(selectedThreadProjection.projection)
-    : null;
+  const runlessWorkStartedAt =
+    selectedThreadProjection && !projectionBehindShell
+      ? deriveRunlessWorkStartedAt(selectedThreadProjection.projection)
+      : null;
   const activeWorkStartedAt = (() => {
     if (!selectedThreadShell) {
       return null;

@@ -7,7 +7,11 @@ import {
   shouldShowInstanceBadge,
 } from "@t3tools/client-runtime/state/provider-instance-display";
 import { summarizeSubagentStatuses } from "@t3tools/client-runtime/state/subagent-display";
-import { isActiveSubagentStatus } from "@t3tools/client-runtime/state/subagentRuntime";
+import {
+  isActiveSubagentStatus,
+  settleStaleSubagentStatus,
+} from "@t3tools/client-runtime/state/subagentRuntime";
+import { isProjectionBehindShell } from "@t3tools/client-runtime/state/thread-activity-announcement";
 import type {
   EnvironmentId,
   OrchestrationV2Subagent,
@@ -22,7 +26,7 @@ import { ProviderIcon, ProviderInstanceIcon } from "../../components/ProviderIco
 import { cn } from "../../lib/cn";
 import type { ThreadFeedActivity } from "@t3tools/client-runtime/work-log/thread-feed";
 import { serverEnvironment } from "../../state/server";
-import { environmentThreadDetails } from "../../state/threads";
+import { environmentThreadDetails, environmentThreadShells } from "../../state/threads";
 import { subagentCardElapsed } from "./subagent-card-presentation";
 import { useServerConfigs } from "../../state/entities";
 import { SubagentRow } from "./SubagentRow";
@@ -118,16 +122,26 @@ export function ThreadSubagentGroup(props: {
   const members = props.activities.flatMap(({ projectedItem }) =>
     projectedItem.item.type === "subagent" ? [projectedItem.item] : [],
   );
-  const liveAgents = useAtomValue(
-    environmentThreadDetails.threadAtom(scopeThreadRef(props.environmentId, members[0]!.threadId)),
-    (thread) => thread?.projection.subagents,
+  const threadRef = scopeThreadRef(props.environmentId, members[0]!.threadId);
+  const threadProjection = useAtomValue(
+    environmentThreadDetails.threadAtom(threadRef),
+    (thread) => thread?.projection ?? null,
   );
+  const threadShell = useAtomValue(environmentThreadShells.threadShellAtom(threadRef));
+  const detailBehindShell = isProjectionBehindShell(threadProjection, threadShell);
+  const liveAgents = threadProjection?.subagents;
   const agents = members.map((item) => {
     const live = liveAgents?.find((agent) => agent.id === item.subagentId);
+    const status = settleStaleSubagentStatus({
+      status: live?.status ?? item.status,
+      detailBehindShell,
+      shell: threadShell,
+      providerInstanceId: item.providerInstanceId,
+    });
     return {
       ...item,
       item,
-      status: live?.status ?? item.status,
+      status,
       startedAt: live?.startedAt ?? item.startedAt,
       completedAt: live?.completedAt ?? item.completedAt,
       result: live?.result ?? item.result,

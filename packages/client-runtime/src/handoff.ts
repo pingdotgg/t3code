@@ -13,7 +13,8 @@ import {
 } from "@t3tools/shared/model";
 
 import { isReasoningSelect } from "./modelTraits.ts";
-import type { ThreadStructure } from "./state/models.ts";
+import type { EnvironmentThread, ThreadStructure } from "./state/models.ts";
+import { isProjectionBehindShell } from "./state/threadActivityAnnouncement.ts";
 import { REASONING_EFFORT_OPTION_IDS } from "./state/threadExecution.ts";
 
 export type HandoffTimelineRun = Pick<
@@ -24,20 +25,35 @@ export type HandoffTimelineRun = Pick<
 export type HandoffEndpoints = ReturnType<typeof resolveHandoffEndpoints>;
 
 export function resolvePendingHandoff(
-  projection: Pick<ThreadStructure, "runs" | "visibleTurnItems"> | null | undefined,
+  projection:
+    | ThreadStructure
+    | Pick<ThreadStructure, "runs" | "visibleTurnItems">
+    | null
+    | undefined,
   selection: ModelSelection | null | undefined,
   providers: ReadonlyArray<ServerProvider>,
+  shell?: Pick<EnvironmentThread, "latestRun" | "modelSelection"> | null,
 ): HandoffEndpoints | null {
   // A thread with an empty timeline has nothing to hand off. Any loaded row
   // counts: paging can leave a window of only tool rows.
   if (!projection?.visibleTurnItems.length) return null;
+  const behindShell =
+    shell != null &&
+    "thread" in projection &&
+    isProjectionBehindShell(projection, shell);
   // The handoff row is committed before the provider starts. Use its destination
   // during startup so the footer does not duplicate the committed handoff.
-  const from = projection.runs.findLast(
-    (run) =>
-      run.status !== "rolled_back" &&
-      (run.startedAt !== null || (run.status === "starting" && run.contextHandoffId !== null)),
-  )?.modelSelection;
+  // When the cached projection lags behind the live shell, trust the shell's
+  // current model selection so an already-completed handoff is not shown as pending.
+  const from = behindShell
+    ? shell.latestRun === null
+      ? undefined
+      : shell.modelSelection
+    : projection.runs.findLast(
+        (run) =>
+          run.status !== "rolled_back" &&
+          (run.startedAt !== null || (run.status === "starting" && run.contextHandoffId !== null)),
+      )?.modelSelection;
   if (from === undefined || selection == null) return null;
   const source = providers.find((provider) => provider.instanceId === from.instanceId);
   const target = providers.find((provider) => provider.instanceId === selection.instanceId);

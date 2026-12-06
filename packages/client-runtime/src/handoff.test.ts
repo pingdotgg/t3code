@@ -49,6 +49,35 @@ describe("pending context handoff", () => {
     expect(resolvePendingHandoff(projection, { instanceId: from, model: "source" }, [])).toBeNull();
     expect(resolvePendingHandoff(projection, { instanceId: from, model: "other" }, [])).toBeNull();
   });
+
+  it("trusts the live shell's model when a cached projection lags behind the shell", () => {
+    const staleProjection = {
+      ...projection,
+      thread: { id: "thread-1" },
+      turnItems: [],
+      providerSessions: [],
+    } as unknown as OrchestrationV2ThreadProjection;
+    const shell = {
+      latestRun: {
+        runId: RunId.make("run-6"),
+        status: "completed" as const,
+        requestedAt: "2026-12-06T11:03:50Z",
+        startedAt: "2026-12-06T11:03:50Z",
+        completedAt: "2026-12-06T11:03:54Z",
+        assistantMessageId: null,
+      },
+      modelSelection: { instanceId: to, model: "first" },
+    };
+    expect(
+      resolvePendingHandoff(staleProjection, { instanceId: to, model: "first" }, [], shell),
+    ).toBeNull();
+    expect(
+      resolvePendingHandoff(staleProjection, { instanceId: from, model: "source" }, [], shell),
+    ).toEqual({
+      from: [{ instanceId: to, model: "first" }],
+      to: { instanceId: from, model: "source" },
+    });
+  });
 });
 
 describe("model switch change", () => {
