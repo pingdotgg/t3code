@@ -1,3 +1,4 @@
+import * as Cause from "effect/Cause";
 import { scopedProjectKey } from "@t3tools/client-runtime/environment";
 import {
   AuthOrchestrationOperateScope,
@@ -15,13 +16,21 @@ import { DraftId, useComposerDraftStore } from "~/composerDraftStore";
 import { readPendingWorkspaceDefault } from "~/lib/draftWorkspaceDefaults";
 import { act, render } from "../../../test/render";
 
-const { command, newThread, permissions, prepareThread, reads, shown } = vi.hoisted(() => ({
-  command: vi.fn(),
-  newThread: vi.fn(),
-  permissions: { checkout: true, operate: true },
-  prepareThread: vi.fn(),
-  reads: { diff: [] as unknown[] },
-  shown: { detail: null as PullRequestDetailView | null },
+const { command, executeQuery, newThread, permissions, prepareThread, reads, shown } = vi.hoisted(
+  () => ({
+    command: vi.fn(),
+    executeQuery: vi.fn(),
+    newThread: vi.fn(),
+    permissions: { checkout: true, operate: true },
+    prepareThread: vi.fn(),
+    reads: { diff: [] as unknown[] },
+    shown: { detail: null as PullRequestDetailView | null },
+  }),
+);
+
+vi.mock(import("@t3tools/client-runtime/state/runtime"), async (original) => ({
+  ...(await original()),
+  executeAtomQuery: ((...args: unknown[]) => executeQuery(...args)) as never,
 }));
 
 vi.mock(import("~/hooks/useHandleNewThread"), () => ({
@@ -47,7 +56,7 @@ vi.mock(import("./usePullRequestDetail"), async (original) => ({
   usePullRequestDetail: (() => ({
     canWriteSourceControl: permissions.checkout,
     detailQuery: { isPending: false, refresh: vi.fn() },
-    activityQuery: { isPending: false, refresh: vi.fn(), error: null },
+    activityQuery: { isPending: false, refresh: vi.fn(), error: null, dataUpdatedAt: 100 },
     activity: null,
     sharedSummary: shown.detail,
     coreDetail: shown.detail,
@@ -81,6 +90,7 @@ vi.mock(import("~/state/use-atom-command"), async (original) => ({
   ...(await original()),
   useAtomCommand: (() => command) as never,
 }));
+import { BackgroundThreadContext } from "../chat/backgroundThread";
 import { useGuideRunStore } from "./guide/guideRunStore";
 import { PullRequestDetailPanel } from "./PullRequestDetailPanel";
 
@@ -138,7 +148,13 @@ const detail: PullRequestDetailView = {
 
 const environmentId = EnvironmentId.make("environment");
 const draftId = DraftId.make("conflicts-draft");
-const panel = (attach = false, reference = detail, shortcutsEnabled = false, tabOnPage = false) => (
+const panel = (
+  attach = false,
+  reference = detail,
+  shortcutsEnabled = false,
+  tabOnPage = false,
+  revealUrl?: string,
+) => (
   <PullRequestDetailPanel
     environmentId={environmentId}
     reference={reference}
@@ -154,6 +170,7 @@ const panel = (attach = false, reference = detail, shortcutsEnabled = false, tab
       isDesktop: false,
     })}
     {...(attach ? { composerDraftTarget: draftId } : {})}
+    {...(revealUrl === undefined ? {} : { revealUrl })}
   />
 );
 
@@ -163,6 +180,7 @@ function setup() {
   reads.diff = [];
   shown.detail = detail;
   command.mockReset();
+  executeQuery.mockReset();
   newThread.mockReset();
   prepareThread.mockReset();
   useComposerDraftStore.setState({ draftsByThreadKey: {} });
@@ -300,5 +318,113 @@ it("stops a detail-panel checkout handoff when its loading toast is dismissed", 
     expect(useComposerDraftStore.getState().getComposerDraft(checkoutDraftId)?.prompt ?? "").toBe(
       "",
     );
+  });
+});
+
+it("does not request a host refresh for a missing reveal anchor while the thread is hidden", async () => {
+  setup();
+  command.mockResolvedValue({ _tag: "Success", value: undefined });
+  const revealUrl = `${detail.url}#issuecomment-999`;
+  const view = (background: boolean) => (
+    <BackgroundThreadContext value={background}>
+      {panel(false, detail, false, false, revealUrl)}
+    </BackgroundThreadContext>
+  );
+
+  await using screen = await render(view(true));
+  await act(async () => {
+    await Promise.resolve();
+  });
+  expect(command).not.toHaveBeenCalled();
+
+  // Becoming visible enables activity loading and checks the host once when the item is absent.
+  await screen.rerender(view(false));
+  await vi.waitFor(() => {
+    expect(command).toHaveBeenCalledTimes(1);
+  });
+});
+
+it("surfaces activity load failure on Fix findings without emitting an empty handoff and keeps it retryable", async () => {
+  setup();
+  executeQuery
+    .mockResolvedValueOnce({
+      _tag: "Failure",
+      cause: Cause.fail(new Error("Host rate limited")),
+    })
+    .mockResolvedValueOnce({
+      _tag: "Success",
+      value: {
+        comments: [],
+        commentCount: 1,
+        commentsTruncated: false,
+        reviewThreads: [
+          {
+            id: "thread-1",
+            path: "src/app.ts",
+            line: 5,
+            side: "right",
+            isResolved: false,
+            isOutdated: false,
+            comments: [
+              {
+                id: "comment-1",
+                author: { login: "reviewer", name: null, avatarUrl: null },
+                body: "fix null guard",
+                createdAt: "2026-09-01T00:00:00Z",
+                url: null,
+              },
+            ],
+          },
+        ],
+        commits: [],
+      },
+    })
+    .mockResolvedValueOnce({
+      _tag: "Success",
+      value: {
+        comments: [],
+        commentCount: 0,
+        commentsTruncated: false,
+        reviewThreads: [],
+        commits: [],
+      },
+    });
+
+  await using screen = await render(<ToastProvider>{panel(true)}</ToastProvider>);
+  const openActions = () =>
+    screen.getByRole("button", { name: "More pull request actions" }).click();
+
+  // First click: activity fetch fails -> error toast shown, no empty handoff written, action stays retryable.
+  await openActions();
+  await page.getByRole("menuitem", { name: "Fix findings in this thread" }).click();
+  await expect.element(page.getByText("Could not load pull request activity")).toBeVisible();
+  await expect.element(page.getByText("Host rate limited")).toBeVisible();
+  expect(useComposerDraftStore.getState().getComposerDraft(draftId)?.prompt ?? "").toBe("");
+
+  // Second click (retry): succeeds with a review thread -> handoff includes the loaded finding.
+  await openActions();
+  const retryItem = page.getByRole("menuitem", { name: "Fix findings in this thread" });
+  await expect.element(retryItem).toBeVisible();
+  await retryItem.click();
+  await vi.waitFor(() => {
+    const draft = useComposerDraftStore.getState().getComposerDraft(draftId);
+    expect(draft?.prompt).toContain(detail.url);
+    expect(draft?.reviewComments).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          filePath: "src/app.ts",
+          text: "reviewer: fix null guard",
+        }),
+      ]),
+    );
+  });
+
+  // Third click: successful empty activity response still builds the handoff cleanly.
+  useComposerDraftStore.setState({ draftsByThreadKey: {} });
+  await openActions();
+  await page.getByRole("menuitem", { name: "Fix findings in this thread" }).click();
+  await vi.waitFor(() => {
+    const draft = useComposerDraftStore.getState().getComposerDraft(draftId);
+    expect(draft?.prompt).toContain(detail.url);
   });
 });

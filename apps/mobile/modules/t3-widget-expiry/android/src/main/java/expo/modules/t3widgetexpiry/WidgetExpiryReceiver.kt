@@ -73,6 +73,11 @@ class WidgetExpiryReceiver : BroadcastReceiver() {
       alarms.set(AlarmManager.RTC, next, operation)
     }
 
+    fun hasInstalledWidget(context: Context, name: String): Boolean {
+      val provider = providerComponent(context, name)
+      return AppWidgetManager.getInstance(context).getAppWidgetIds(provider).isNotEmpty()
+    }
+
     // Mirrors expo-widgets' widgetProviderComponentName for the generated provider class.
     private fun providerComponent(context: Context, name: String) =
       ComponentName(context.packageName, "${context.packageName}.${name}Provider")

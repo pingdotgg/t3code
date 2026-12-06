@@ -1797,6 +1797,30 @@ export function resolveDisplayedPullRequestDetail(input: {
     : null;
 }
 
+export type PullRequestActivityTab = "summary" | "guide" | "timeline" | "code";
+
+export function pullRequestTabUsesActivity(tab: PullRequestActivityTab): boolean {
+  return tab !== "guide";
+}
+
+export function shouldLoadPullRequestActivity(input: {
+  readonly activeTab: PullRequestActivityTab;
+  readonly mountedTabs?: ReadonlySet<PullRequestActivityTab> | null;
+  readonly activityIntent?: boolean;
+  readonly backgroundThread?: boolean;
+  readonly hasTimelineReveal?: boolean;
+}): boolean {
+  if (input.backgroundThread === true) return false;
+  if (input.hasTimelineReveal === true || input.activityIntent === true) return true;
+  if (pullRequestTabUsesActivity(input.activeTab)) return true;
+  if (input.mountedTabs != null) {
+    for (const mounted of input.mountedTabs) {
+      if (pullRequestTabUsesActivity(mounted)) return true;
+    }
+  }
+  return false;
+}
+
 const OBSERVATION_STAMPS = new Set(["observedAt", "readAt"]);
 
 /**

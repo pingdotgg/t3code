@@ -990,6 +990,49 @@ export const PullRequestLabelChangeInput = Schema.Struct({
 });
 export type PullRequestLabelChangeInput = typeof PullRequestLabelChangeInput.Type;
 
+export const PullRequestRefreshReason = Schema.Literals([
+  "turn",
+  "turn-pushed",
+  "mutation",
+  "checks-rerun",
+  "invalidate",
+]);
+export type PullRequestRefreshReason = typeof PullRequestRefreshReason.Type;
+
+export const PullRequestRefreshRepository = Schema.Struct({
+  host: TrimmedNonEmptyString,
+  repository: TrimmedNonEmptyString,
+});
+export type PullRequestRefreshRepository = typeof PullRequestRefreshRepository.Type;
+
+export const PullRequestRefreshScope = Schema.Struct({
+  projectId: Schema.optional(ProjectId),
+  /** Every workspace project sharing the refreshed repository (including `projectId`). Absent when unknown. */
+  projectIds: Schema.optional(Schema.Array(ProjectId)),
+  /** Repositories covered by this refresh, so cross-project references and sibling checkouts match by repo identity. */
+  repositories: Schema.optional(Schema.Array(PullRequestRefreshRepository)),
+  reference: Schema.optional(PullRequestRef),
+});
+export type PullRequestRefreshScope = typeof PullRequestRefreshScope.Type;
+
+export const PullRequestRefreshEvent = Schema.Struct({
+  revision: NonNegativeInt,
+  /** Unique per server `PullRequestService` instance so clients detect restarts across reconnects. */
+  streamId: Schema.optional(TrimmedNonEmptyString),
+  scope: Schema.optional(PullRequestRefreshScope),
+  reason: Schema.optional(PullRequestRefreshReason),
+});
+export type PullRequestRefreshEvent = typeof PullRequestRefreshEvent.Type;
+
+/** Legacy subscribers decode bare revision integers; scoped subscribers decode full refresh events. */
+export const PullRequestRefreshSignal = Schema.Union([NonNegativeInt, PullRequestRefreshEvent]);
+export type PullRequestRefreshSignal = typeof PullRequestRefreshSignal.Type;
+
+export const PullRequestSubscribeRefreshesInput = Schema.Struct({
+  scoped: Schema.optional(Schema.Boolean),
+});
+export type PullRequestSubscribeRefreshesInput = typeof PullRequestSubscribeRefreshesInput.Type;
+
 /**
  * The names keep their `cli-` prefix for wire compatibility; for a host read with a credential
  * rather than a tool they mean "no credential" and "a refused credential".
