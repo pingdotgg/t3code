@@ -1,4 +1,4 @@
-import { EnvironmentId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ProviderInstanceId, RunId, ThreadId } from "@t3tools/contracts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import {
@@ -109,6 +109,37 @@ describe("createInboxReturnTracker", () => {
       expect(vi.getTimerCount()).toBe(0);
     },
   );
+
+  it("keeps manual placement until the next return, even above a thread moved to the top", () => {
+    const moved = {
+      ...thread("moved", false),
+      activeOrderKey: "t",
+      activeOrderAt: "2026-06-02T00:00:00Z",
+    };
+    const top = { ...moved, id: ThreadId.make("top"), activeOrderKey: "0n" };
+    const middle = thread("middle", false);
+    expect(sortInboxThreadsByReturn([moved, middle, top])).toEqual([top, middle, moved]);
+
+    const returned = {
+      ...moved,
+      latestRun: {
+        runId: RunId.make("next"),
+        status: "completed" as const,
+        assistantMessageId: null,
+        requestedAt: "2026-06-02T01:00:00Z",
+        startedAt: "2026-06-02T01:00:00Z",
+        completedAt: "2026-06-02T01:00:01Z",
+      },
+    };
+    expect(sortInboxThreadsByReturn([middle, top, returned])).toEqual([returned, top, middle]);
+
+    const tracker = createInboxReturnTracker();
+    vi.setSystemTime(Date.parse(returned.latestRun.completedAt) + 100);
+    tracker.observe([{ ...thread("moved", true), activeOrderKey: moved.activeOrderKey }]);
+    tracker.observe([returned]);
+    vi.advanceTimersByTime(2_000);
+    expect(tracker.returnedAt(returned)).toBe(Date.parse(returned.latestRun.completedAt));
+  });
 
   it("stamps only stable returns and sorts them in their actual return order", () => {
     const tracker = createInboxReturnTracker();
