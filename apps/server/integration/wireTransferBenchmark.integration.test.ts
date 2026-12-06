@@ -1488,6 +1488,7 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
               ]),
             ),
           getTailscaleServeFailure: Effect.undefined,
+          streamDirectEndpoints: Stream.empty,
           streamTailscaleServeFailure: Stream.empty,
         }),
         Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {

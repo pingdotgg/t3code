@@ -397,8 +397,8 @@ const withLateConfigDiscovery = <E, R>(
   remoteOpenTargets: Pick<RemoteOpenTargets.RemoteOpenTargets["Service"], "resolveTargets">,
   directEndpoints: Pick<
     DirectEndpoints.DirectEndpoints["Service"],
-    "resolve" | "streamTailscaleServeFailure"
-  > & { readonly refresh: DirectEndpoints.DirectEndpoints["Service"]["resolve"] },
+    "resolve" | "streamDirectEndpoints" | "streamTailscaleServeFailure"
+  >,
   environmentLabel: Effect.Effect<string>,
   options?: { readonly discoveryDeltas?: boolean },
 ) => {
@@ -451,30 +451,31 @@ const withLateConfigDiscovery = <E, R>(
     Stream.map((targets) => ({ type: "remoteOpenTargetsResolved" as const, targets })),
   );
 
-  const lateDirectEndpoints = Stream.fromEffect(directEndpoints.resolve()).pipe(
-    Stream.catchCause(() => Stream.empty),
-    Stream.map((endpoints) => ({ type: "directEndpointsResolved" as const, endpoints })),
+  const lateDirectEndpoints = Stream.merge(
+    Stream.fromEffect(directEndpoints.resolve()).pipe(
+      Stream.catchCause(() => Stream.empty),
+      Stream.map((endpoints) => ({
+        type: "directEndpointsResolved" as const,
+        source: "settled" as const,
+        endpoints,
+      })),
+    ),
+    directEndpoints.streamDirectEndpoints.pipe(
+      Stream.catchCause(() => Stream.empty),
+      Stream.map((endpoints) => ({
+        type: "directEndpointsResolved" as const,
+        source: "stream" as const,
+        endpoints,
+      })),
+    ),
   );
 
-  // Settled discovery ran while Serve was failing, so a recovery has to probe again to advertise the URL.
-  let hadServeFailure = config.tailscaleServeFailure !== undefined;
   const tailscaleServeFailureUpdates = directEndpoints.streamTailscaleServeFailure.pipe(
     Stream.catchCause(() => Stream.empty),
-    Stream.flatMap((failure) => {
-      const recovered = hadServeFailure && failure === undefined;
-      hadServeFailure = failure !== undefined;
-      const update = Stream.make({ type: "tailscaleServeFailureUpdated" as const, failure });
-      return recovered
-        ? Stream.concat(
-            update,
-            Stream.fromEffect(directEndpoints.refresh()).pipe(
-              Stream.catchCause(() => Stream.empty),
-              Stream.map((endpoints) => ({ type: "directEndpointsResolved" as const, endpoints })),
-            ),
-          )
-        : update;
-    }),
+    Stream.map((failure) => ({ type: "tailscaleServeFailureUpdated" as const, failure })),
   );
+
+  let streamUpdatedDirectEndpoints = false;
 
   return Stream.merge(
     labelledUpdates,
@@ -523,8 +524,14 @@ const withLateConfigDiscovery = <E, R>(
             ];
           }
           case "directEndpointsResolved": {
+            if (event.source === "settled" && streamUpdatedDirectEndpoints) {
+              return [current, []];
+            }
             if (JSON.stringify(current.directEndpoints ?? []) === JSON.stringify(event.endpoints)) {
               return [current, []];
+            }
+            if (event.source === "stream") {
+              streamUpdatedDirectEndpoints = true;
             }
             const next = { ...current, directEndpoints: event.endpoints };
             return [
@@ -2480,7 +2487,6 @@ export const layerWsRpc = (
           auth,
           scratchWorkspaceRoot,
           lastEventLoopStall,
-          tailscaleServeFailure,
         } = yield* Effect.all(
           {
             keybindingsConfig: options.omitKeybindings
@@ -2492,7 +2498,6 @@ export const layerWsRpc = (
             auth: serverAuth.getDescriptor(),
             scratchWorkspaceRoot: managedFolders.scratchRoot,
             lastEventLoopStall: eventLoopMonitor.latestNoticeableStall,
-            tailscaleServeFailure: directEndpoints.getTailscaleServeFailure,
           },
           { concurrency: "unbounded" },
         );
@@ -2524,6 +2529,8 @@ export const layerWsRpc = (
               ? directEndpoints.resolveAvailable()
               : directEndpoints.resolve()),
         });
+        // Read after discovery so a Serve failure cleared by endpoint verification is not returned stale.
+        const tailscaleServeFailure = yield* directEndpoints.getTailscaleServeFailure;
 
         return {
           environment,
@@ -4623,7 +4630,7 @@ export const layerWsRpc = (
                 { resolveTargets: () => remoteOpenTargets.resolveSettledTargets() },
                 {
                   resolve: () => directDiscovery.settled,
-                  refresh: () => directEndpoints.resolve(),
+                  streamDirectEndpoints: directEndpoints.streamDirectEndpoints,
                   streamTailscaleServeFailure: directEndpoints.streamTailscaleServeFailure,
                 },
                 serverEnvironment.getDescriptor.pipe(Effect.map((descriptor) => descriptor.label)),

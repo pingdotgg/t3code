@@ -15,9 +15,7 @@ export function tailscaleServeFailureMessage(
     case "permission-denied":
       return hostOs === "linux"
         ? resolve(
-            msg(
-              "Tailscale Serve failed: permission denied. Run `sudo tailscale set --operator=$USER` once on this machine.",
-            ),
+            msg`Tailscale Serve failed: permission denied. Run ${{ command: "`sudo tailscale set --operator=$USER`" }} once on this machine.`,
           )
         : resolve(
             msg(
@@ -26,9 +24,7 @@ export function tailscaleServeFailureMessage(
           );
     case "https-disabled":
       return resolve(
-        msg(
-          "Tailscale Serve failed: HTTPS certificates are disabled on your tailnet. Enable HTTPS certificates at https://login.tailscale.com/admin/dns.",
-        ),
+        msg`Tailscale Serve failed: HTTPS certificates are disabled on your tailnet. Enable HTTPS certificates at ${{ url: "https://login.tailscale.com/admin/dns" }}.`,
       );
     case "port-occupied":
       return failure.servePort !== undefined
@@ -40,9 +36,7 @@ export function tailscaleServeFailureMessage(
           );
     case "unsupported-target":
       return resolve(
-        msg(
-          "Tailscale Serve failed: this Tailscale install can only proxy to localhost. Bind --host 127.0.0.1 or 0.0.0.0 instead.",
-        ),
+        msg`Tailscale Serve failed: this Tailscale install can only proxy to localhost. Bind ${{ loopbackFlag: "--host 127.0.0.1" }} or ${{ wildcardHost: "0.0.0.0" }} instead.`,
       );
     case "not-running":
       return resolve(
@@ -52,9 +46,7 @@ export function tailscaleServeFailureMessage(
       );
     case "not-logged-in":
       return resolve(
-        msg(
-          "Tailscale Serve failed: Tailscale is not signed in. Run `tailscale up` on this machine.",
-        ),
+        msg`Tailscale Serve failed: Tailscale is not signed in. Run ${{ command: "`tailscale up`" }} on this machine.`,
       );
     case "unknown":
       return resolve(

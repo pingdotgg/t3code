@@ -131,6 +131,9 @@ export function ConnectionEnvironmentRow(props: {
     : props.expanded
       ? gt`Collapse details for ${{ environment: props.environment.environmentLabel }}`
       : gt`Expand details for ${{ environment: props.environment.environmentLabel }}`;
+  const toggleAccessibilityLabel = tailscaleServeFailure
+    ? `${toggleLabel}. ${tailscaleServeFailure}`
+    : toggleLabel;
 
   return (
     <View className="bg-grouped-card">
@@ -138,7 +141,7 @@ export function ConnectionEnvironmentRow(props: {
         <Pressable
           className="min-w-0 flex-1 gap-0.5 active:opacity-70"
           accessibilityRole="button"
-          accessibilityLabel={toggleLabel}
+          accessibilityLabel={toggleAccessibilityLabel}
           onPress={props.onToggle}
         >
           <View className="flex-row items-center gap-1.5">

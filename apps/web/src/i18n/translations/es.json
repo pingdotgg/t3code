@@ -23026,18 +23026,36 @@
   "466fedece1f482ae": "Modelo",
   "b04d07a7e53f477b": "El modelo de OpenRouter que transcribe tu dictado.",
   "e7099a2abf7a2773": "tts texto a voz hablar leer en voz alta voz reproducción Grok OpenRouter ElevenLabs",
-  "e02c08b3f7ee2d96": "Error en Tailscale Serve: permiso denegado. Ejecuta `sudo tailscale set --operator=$USER` una vez en esta máquina.",
+  "7f193e5b17db3760": [
+    "Error en Tailscale Serve: permiso denegado. Ejecuta ",
+    ["command"],
+    " una vez en esta máquina."
+  ],
   "b05e6d0bc568c501": "Error en Tailscale Serve: permiso denegado. Comprueba los permisos de Tailscale en esta máquina.",
-  "9a9f9f40b394ac01": "Error en Tailscale Serve: los certificados HTTPS están desactivados en tu tailnet. Activa los certificados HTTPS en https://login.tailscale.com/admin/dns.",
+  "59c42e20cb792ce6": [
+    "Error en Tailscale Serve: los certificados HTTPS están desactivados en tu tailnet. Activa los certificados HTTPS en ",
+    ["url"],
+    "."
+  ],
   "9daf34a49fe9bff1": [
     "Error en Tailscale Serve: el puerto HTTPS ",
     ["port"],
     " ya sirve a otro servidor o aplicación."
   ],
   "7be174c8de37d05f": "Error en Tailscale Serve: su puerto HTTPS ya sirve a otro servidor o aplicación.",
-  "d248b843419cb3d8": "Error en Tailscale Serve: esta instalación de Tailscale solo puede redirigir a localhost. Usa --host 127.0.0.1 o 0.0.0.0 en su lugar.",
+  "b59b121daff8935b": [
+    "Error en Tailscale Serve: esta instalación de Tailscale solo puede redirigir a localhost. Usa ",
+    ["loopbackFlag"],
+    " o ",
+    ["wildcardHost"],
+    " en su lugar."
+  ],
   "1a8744c7eb675632": "Error en Tailscale Serve: Tailscale no se está ejecutando en esta máquina. Inicia Tailscale y espera a que se conecte.",
-  "e3f6e442c1817acc": "Error en Tailscale Serve: Tailscale no tiene sesión iniciada. Ejecuta `tailscale up` en esta máquina.",
+  "a5894141b7154806": [
+    "Error en Tailscale Serve: Tailscale no tiene sesión iniciada. Ejecuta ",
+    ["command"],
+    " en esta máquina."
+  ],
   "c8720fc478f9ff61": "Error en Tailscale Serve. Comprueba que Tailscale esté en ejecución con MagicDNS y los certificados HTTPS activados.",
   "2c09867c37cd5402": "Cambia Tailscale Serve donde se inicia el proceso del servidor."
 }

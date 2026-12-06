@@ -24667,18 +24667,36 @@
   "466fedece1f482ae": "Model",
   "b04d07a7e53f477b": "Model OpenRouter, który transkrybuje Twoje dyktowanie.",
   "e7099a2abf7a2773": "tts text to speech synteza mowy czytanie na głos czytaj mów głos odtwarzanie Grok OpenRouter ElevenLabs",
-  "e02c08b3f7ee2d96": "Niepowodzenie Tailscale Serve: brak uprawnień. Uruchom raz `sudo tailscale set --operator=$USER` na tym urządzeniu.",
+  "7f193e5b17db3760": [
+    "Niepowodzenie Tailscale Serve: brak uprawnień. Uruchom raz ",
+    ["command"],
+    " na tym urządzeniu."
+  ],
   "b05e6d0bc568c501": "Niepowodzenie Tailscale Serve: brak uprawnień. Sprawdź uprawnienia Tailscale na tym urządzeniu.",
-  "9a9f9f40b394ac01": "Niepowodzenie Tailscale Serve: certyfikaty HTTPS są wyłączone w Twoim tailnecie. Włącz certyfikaty HTTPS na https://login.tailscale.com/admin/dns.",
+  "59c42e20cb792ce6": [
+    "Niepowodzenie Tailscale Serve: certyfikaty HTTPS są wyłączone w Twoim tailnecie. Włącz certyfikaty HTTPS na ",
+    ["url"],
+    "."
+  ],
   "9daf34a49fe9bff1": [
     "Niepowodzenie Tailscale Serve: port HTTPS ",
     ["port"],
     " obsługuje już inny serwer lub aplikację."
   ],
   "7be174c8de37d05f": "Niepowodzenie Tailscale Serve: jego port HTTPS obsługuje już inny serwer lub aplikację.",
-  "d248b843419cb3d8": "Niepowodzenie Tailscale Serve: ta instalacja Tailscale może przekazywać ruch tylko do localhost. Użyj zamiast tego --host 127.0.0.1 lub 0.0.0.0.",
+  "b59b121daff8935b": [
+    "Niepowodzenie Tailscale Serve: ta instalacja Tailscale może przekazywać ruch tylko do localhost. Użyj zamiast tego ",
+    ["loopbackFlag"],
+    " lub ",
+    ["wildcardHost"],
+    "."
+  ],
   "1a8744c7eb675632": "Niepowodzenie Tailscale Serve: Tailscale nie działa na tym urządzeniu. Uruchom Tailscale i poczekaj na połączenie.",
-  "e3f6e442c1817acc": "Niepowodzenie Tailscale Serve: Tailscale nie jest zalogowany. Uruchom `tailscale up` na tym urządzeniu.",
+  "a5894141b7154806": [
+    "Niepowodzenie Tailscale Serve: Tailscale nie jest zalogowany. Uruchom ",
+    ["command"],
+    " na tym urządzeniu."
+  ],
   "c8720fc478f9ff61": "Niepowodzenie Tailscale Serve. Sprawdź, czy Tailscale działa oraz czy MagicDNS i certyfikaty HTTPS są włączone.",
   "2c09867c37cd5402": "Zmień konfigurację Tailscale Serve tam, gdzie uruchamiany jest proces serwera."
 }

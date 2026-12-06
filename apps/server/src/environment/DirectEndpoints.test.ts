@@ -3,12 +3,13 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NetService from "@t3tools/shared/Net";
 import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId, type ServerDirectEndpoint } from "@t3tools/contracts";
 import { it as effectIt } from "@effect/vitest";
 import type * as NodeOS from "node:os";
 import * as Effect from "effect/Effect";
 import * as Deferred from "effect/Deferred";
 import * as Fiber from "effect/Fiber";
+import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Layer from "effect/Layer";
 import * as Sink from "effect/Sink";
@@ -424,6 +425,7 @@ describe("DirectEndpoints Tailscale Serve", () => {
           });
 
         let attempt = 0;
+        let serveActive = false;
         const firstDone = yield* Deferred.make<void>();
         const secondDone = yield* Deferred.make<void>();
         const recovered = yield* Deferred.make<void>();
@@ -467,6 +469,7 @@ describe("DirectEndpoints Tailscale Serve", () => {
                   });
                 }
                 // Attempt 3: succeeds after operator set.
+                serveActive = true;
                 return makeHandle({});
               }
               return makeHandle({});
@@ -481,7 +484,9 @@ describe("DirectEndpoints Tailscale Serve", () => {
           spawnerLayer,
           Layer.succeed(
             HttpClient.HttpClient,
-            HttpClient.make((request) => Effect.succeed(serveProbeResponse(request, 502))),
+            HttpClient.make((request) =>
+              Effect.succeed(serveProbeResponse(request, serveActive ? 200 : 502)),
+            ),
           ),
           Layer.mock(NetService.NetService)({
             hasListenerOnHost: () => Effect.succeed(false),
@@ -490,6 +495,13 @@ describe("DirectEndpoints Tailscale Serve", () => {
 
         const service = yield* DirectEndpoints.make.pipe(Effect.provide(baseLayer));
         const activeRef = yield* Ref.make(false);
+        const streamedEndpoints = yield* Queue.unbounded<ReadonlyArray<ServerDirectEndpoint>>();
+        yield* service.streamDirectEndpoints.pipe(
+          Stream.runForEach((endpoints) => Queue.offer(streamedEndpoints, endpoints)),
+          Effect.forkScoped,
+        );
+        // Drain the initial empty emission before recovery.
+        expect(yield* Queue.take(streamedEndpoints)).toEqual([]);
 
         const loopFiber = yield* DirectEndpoints.runTailscaleServeLoop(
           { localPort: 3773, urlHost: "127.0.0.1", localHost: "127.0.0.1", servePort: 443 },
@@ -521,10 +533,16 @@ describe("DirectEndpoints Tailscale Serve", () => {
           servePort: 443,
         });
 
-        // Second retry after 10s succeeds, marks Serve active, and clears the failure.
+        // Second retry after 10s succeeds, marks Serve active, clears the failure, and publishes the endpoint.
         yield* TestClock.adjust("10 seconds");
         yield* Deferred.await(recovered);
-        yield* TestClock.adjust("0 millis");
+        const publishedEndpoints = yield* Queue.take(streamedEndpoints);
+        expect(publishedEndpoints).toEqual([
+          { kind: "tailnet", httpBaseUrl: "https://bb-1.tail1234.ts.net/" },
+        ]);
+        expect(yield* service.resolveAvailable()).toEqual([
+          { kind: "tailnet", httpBaseUrl: "https://bb-1.tail1234.ts.net/" },
+        ]);
         expect(yield* Ref.get(activeRef)).toBe(true);
         expect(yield* service.getTailscaleServeFailure).toBeUndefined();
 
