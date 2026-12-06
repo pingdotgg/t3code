@@ -1,6 +1,7 @@
 import { assert, describe, expect, it } from "vite-plus/test";
 import { type ResolvedKeybindingsConfig } from "@t3tools/contracts";
 import {
+  compactKeybindingsForWire,
   compileResolvedKeybindingsConfig,
   DEFAULT_RESOLVED_KEYBINDINGS,
   KEYBINDING_WHEN_ALIASES,
@@ -178,6 +179,19 @@ describe("KeybindingsSettings.logic", () => {
       }),
     ).toBe("editorFocus && !terminalFocus");
 
+    for (const expression of [
+      "composerFocus && (isDesktop && !terminalFocus)",
+      "composerFocus || (isDesktop || !terminalFocus)",
+      "composerFocus && isDesktop && !terminalFocus",
+      "!(terminalFocus || modelPickerOpen)",
+    ]) {
+      const parsed = parseWhenExpressionDraft(expression);
+      assert(parsed.ok);
+      const serialized = whenAstToExpression(parsed.value);
+      expect(serialized).toBe(expression);
+      expect(parseWhenExpressionDraft(serialized)).toEqual(parsed);
+    }
+
     expect(parseWhenExpressionDraft("editorFocus && (!terminalFocus || modelPickerOpen)")).toEqual({
       ok: true,
       value: {
@@ -279,7 +293,10 @@ describe("KeybindingsSettings.logic", () => {
       expect(whenAstToExpression({ type: "identifier", name: alias })).toBe(expression);
     }
 
-    const defaultRows = buildKeybindingRows(DEFAULT_RESOLVED_KEYBINDINGS, "MacIntel");
+    const defaultRows = buildKeybindingRows(
+      compactKeybindingsForWire(DEFAULT_RESOLVED_KEYBINDINGS),
+      "MacIntel",
+    );
     for (const [alias] of KEYBINDING_WHEN_ALIASES) {
       expect(defaultRows.some((row) => row.when === alias || row.defaultWhen === alias)).toBe(
         false,

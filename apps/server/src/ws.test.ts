@@ -2513,6 +2513,10 @@ it.effect("on-demand clients get provider config without workspace snapshots", (
         return event;
       });
     const legacy = yield* snapshotWith("legacy-config", { workspaceSnapshotsOnDemand: true });
+    const compactWhen = yield* snapshotWith("compact-when-config", {
+      workspaceSnapshotsOnDemand: true,
+      compactKeybindingWhen: true,
+    });
     const slim = yield* snapshotWith("slim-config", {
       workspaceSnapshotsOnDemand: true,
       omitKeybindings: true,
@@ -2520,6 +2524,19 @@ it.effect("on-demand clients get provider config without workspace snapshots", (
     });
     assert.equal(legacy.type, "snapshot");
     assert.isAbove(legacy.config.keybindings.length, 0);
+    assert.deepEqual(
+      legacy.config.keybindings.find((rule) => rule.command === "thread.jump.1")?.whenAst,
+      {
+        type: "and",
+        left: { type: "not", node: { type: "identifier", name: "modelPickerOpen" } },
+        right: { type: "identifier", name: "isDesktop" },
+      },
+    );
+    assert.equal(compactWhen.type, "snapshot");
+    assert.deepEqual(
+      compactWhen.config.keybindings.find((rule) => rule.command === "thread.jump.1")?.whenAst,
+      { type: "identifier", name: "desktopThreadJump" },
+    );
     assert.deepEqual(
       legacy.config.providers[0]?.models.map((model) => model.capabilities),
       [0, 1, 2].map(() => ({ optionDescriptors: [effort] })),

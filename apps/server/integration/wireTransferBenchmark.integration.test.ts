@@ -295,6 +295,7 @@ const CLIENT_SERVER_CONFIG_OPT_INS = {
   providerCatalogDigests: true,
   providerStatusDeltas: true,
   modelCapabilityProfiles: true,
+  compactKeybindingWhen: true,
 } satisfies Required<typeof WsSubscribeServerConfigRpc.payloadSchema.Type>;
 
 const query = (optIns: Readonly<Record<string, string>>) => new URLSearchParams(optIns).toString();

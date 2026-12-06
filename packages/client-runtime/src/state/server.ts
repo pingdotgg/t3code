@@ -520,6 +520,7 @@ export interface ServerConfigSubscriptionOptions {
   readonly providerCatalogDigests?: boolean;
   readonly providerStatusDeltas?: boolean;
   readonly modelCapabilityProfiles?: boolean;
+  readonly compactKeybindingWhen?: boolean;
 }
 
 type ServerProviderEntry = ServerConfig["providers"][number];
@@ -720,6 +721,7 @@ export const makeEnvironmentServerConfigState = Effect.fn("EnvironmentServerConf
       ...(subscription.providerCatalogDigests === true ? { providerCatalogDigests: true } : {}),
       ...(subscription.providerStatusDeltas === true ? { providerStatusDeltas: true } : {}),
       ...(subscription.modelCapabilityProfiles === true ? { modelCapabilityProfiles: true } : {}),
+      ...(subscription.compactKeybindingWhen === true ? { compactKeybindingWhen: true } : {}),
     }).pipe(
       Stream.map((event): Update => (current) => {
         const next = applyServerConfigProjection(current, expandServerConfigStreamEvent(event));
@@ -1094,6 +1096,7 @@ export function createServerEnvironmentAtoms<R, E>(
     readonly providerCatalogDigests?: boolean;
     readonly providerStatusDeltas?: boolean;
     readonly modelCapabilityProfiles?: boolean;
+    readonly compactKeybindingWhen?: boolean;
     /** Machine refresh replies carry no providers; the config stream already delivers them. */
     readonly omitRefreshedProviders?: boolean;
   },
@@ -1128,6 +1131,7 @@ export function createServerEnvironmentAtoms<R, E>(
             ...(options.providerCatalogDigests === true ? { providerCatalogDigests: true } : {}),
             ...(options.providerStatusDeltas === true ? { providerStatusDeltas: true } : {}),
             ...(options.modelCapabilityProfiles === true ? { modelCapabilityProfiles: true } : {}),
+            ...(options.compactKeybindingWhen === true ? { compactKeybindingWhen: true } : {}),
           },
           // Scoped to the stream, which restarts with every new session.
           AtomRegistry.toStream(get.registry, fetchedMachineCatalogsAtom(environmentId)),

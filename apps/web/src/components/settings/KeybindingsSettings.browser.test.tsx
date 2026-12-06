@@ -5,7 +5,11 @@ import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
 import { render } from "../../../test/render";
-import { compileResolvedKeybindingsConfig } from "@t3tools/shared/keybindings";
+import {
+  compactKeybindingsForWire,
+  compileResolvedKeybindingsConfig,
+  DEFAULT_RESOLVED_KEYBINDINGS,
+} from "@t3tools/shared/keybindings";
 import * as atomCommands from "../../state/use-atom-command";
 
 vi.mock(import("../../state/session"), async (original) => ({
@@ -26,8 +30,13 @@ vi.mock(import("./SettingsScopeContext"), async (original) => ({
       environmentId: "env",
       label: "Build workstation",
       serverConfig: {
-        keybindings: compileResolvedKeybindingsConfig([
-          { command: "composer.sendBackground", key: "mod+alt+enter", when: "false" },
+        keybindings: compactKeybindingsForWire([
+          ...DEFAULT_RESOLVED_KEYBINDINGS.filter(
+            (rule) => rule.command !== "composer.sendBackground",
+          ),
+          ...compileResolvedKeybindingsConfig([
+            { command: "composer.sendBackground", key: "mod+alt+enter", when: "false" },
+          ]),
         ]),
         keybindingsConfigPath: null,
         availableEditors: [],
@@ -122,18 +131,24 @@ it("expands compacted when aliases in the visual editor so individual conditions
       );
 
       const whenTrigger = screen.getByRole("button", {
-        name: "Edit when clause for Thread: Jump: 1",
+        name: "Edit when clause for Right Panel: Jump to Tab 1",
       });
-      await expect.element(whenTrigger).toHaveTextContent("!modelPickerOpen && isDesktop");
+      await expect
+        .element(whenTrigger)
+        .toHaveTextContent("rightPanelFocus && !terminalFocus && !modelPickerOpen && isDesktop");
       await whenTrigger.click();
 
       const expression = screen.getByRole("textbox", { name: "When expression" });
-      await expect.element(expression).toHaveValue("!modelPickerOpen && isDesktop");
+      await expect
+        .element(expression)
+        .toHaveValue("rightPanelFocus && !terminalFocus && !modelPickerOpen && isDesktop");
 
       const removeButtons = screen.getByRole("button", { name: "Remove condition" });
-      await expect.element(removeButtons.nth(1)).toBeVisible();
-      await removeButtons.nth(1).click();
-      await expect.element(expression).toHaveValue("!modelPickerOpen");
+      await expect.element(removeButtons.nth(3)).toBeVisible();
+      await removeButtons.nth(3).click();
+      await expect
+        .element(expression)
+        .toHaveValue("rightPanelFocus && !terminalFocus && !modelPickerOpen");
 
       await userEvent.keyboard("{Escape}");
       await screen.getByRole("button", { name: "Save" }).click();
@@ -141,13 +156,13 @@ it("expands compacted when aliases in the visual editor so individual conditions
       expect(mutate).toHaveBeenLastCalledWith({
         environmentId: "env",
         input: {
-          command: "thread.jump.1",
+          command: "rightPanel.jump.1",
           key: "mod+1",
-          when: "!modelPickerOpen",
+          when: "rightPanelFocus && !terminalFocus && !modelPickerOpen",
           replace: {
-            command: "thread.jump.1",
+            command: "rightPanel.jump.1",
             key: "mod+1",
-            when: "!modelPickerOpen && isDesktop",
+            when: "rightPanelFocus && !terminalFocus && !modelPickerOpen && isDesktop",
           },
         },
       });

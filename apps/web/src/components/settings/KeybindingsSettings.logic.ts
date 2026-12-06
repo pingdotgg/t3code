@@ -113,11 +113,11 @@ function formatWhenNode(node: KeybindingWhenNode): string {
     case "identifier":
       return node.name;
     case "not":
-      return `!${wrapWhenExpression(node.node, "not")}`;
+      return `!${wrapWhenExpression(node.node)}`;
     case "and":
-      return `${wrapWhenExpression(node.left, "and")} && ${wrapWhenExpression(node.right, "and")}`;
+      return `${wrapWhenExpression(node.left, "and")} && ${wrapWhenExpression(node.right)}`;
     case "or":
-      return `${wrapWhenExpression(node.left, "or")} || ${wrapWhenExpression(node.right, "or")}`;
+      return `${wrapWhenExpression(node.left, "or")} || ${wrapWhenExpression(node.right)}`;
   }
 }
 
@@ -138,8 +138,12 @@ export function whenNodeRemoveLabel(
   return resolve(msg("Remove group and its conditions"));
 }
 
-function wrapWhenExpression(node: KeybindingWhenNode, parentType: "not" | "and" | "or"): string {
-  if (node.type === "identifier" || node.type === "not" || node.type === parentType) {
+// `parseKeybindingWhenExpression` is left-associative, so keep parens on right-hand compound nodes to preserve AST identity.
+function wrapWhenExpression(
+  node: KeybindingWhenNode,
+  leftAssociativeParent?: "and" | "or",
+): string {
+  if (node.type === "identifier" || node.type === "not" || node.type === leftAssociativeParent) {
     return formatWhenNode(node);
   }
   return `(${formatWhenNode(node)})`;

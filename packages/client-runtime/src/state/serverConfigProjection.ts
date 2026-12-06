@@ -6,6 +6,7 @@ import {
   type ServerConfig,
   type ServerConfigStreamEvent,
 } from "@t3tools/contracts";
+import { expandKeybindingsFromWire } from "@t3tools/shared/keybindings";
 import * as Equal from "effect/Equal";
 import * as Option from "effect/Option";
 
@@ -105,13 +106,34 @@ function withHeldProviderCatalogs(
   });
 }
 
-/** Puts model option descriptors a server sent once, as profiles, back on each model. */
+function expandConfigKeybindings(config: ServerConfig): ServerConfig {
+  if (!Array.isArray(config.keybindings)) return config;
+  const keybindings = expandKeybindingsFromWire(config.keybindings);
+  return keybindings === config.keybindings ? config : { ...config, keybindings };
+}
+
+/** Puts model option descriptors and aliased keybinding `whenAst` trees back on stream events. */
 export function expandServerConfigStreamEvent(
   event: ServerConfigStreamEvent,
 ): ServerConfigStreamEvent {
   switch (event.type) {
+    case "snapshot": {
+      const config = expandConfigKeybindings(event.config);
+      return config === event.config ? event : { ...event, config };
+    }
     case "compactSnapshot":
-      return { version: 1, type: "snapshot", config: expandCompactServerConfig(event.config) };
+      return {
+        version: 1,
+        type: "snapshot",
+        config: expandConfigKeybindings(expandCompactServerConfig(event.config)),
+      };
+    case "keybindingsUpdated": {
+      if (!Array.isArray(event.payload.keybindings)) return event;
+      const keybindings = expandKeybindingsFromWire(event.payload.keybindings);
+      return keybindings === event.payload.keybindings
+        ? event
+        : { ...event, payload: { ...event.payload, keybindings } };
+    }
     case "providerStatuses": {
       const { providers, modelCapabilityProfiles: profiles } = event.payload;
       return profiles === undefined

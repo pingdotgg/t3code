@@ -1,4 +1,8 @@
 import { type ServerConfig, type ServerConfigStreamEvent } from "@t3tools/contracts";
+import {
+  compactKeybindingsForWire,
+  DEFAULT_RESOLVED_KEYBINDINGS,
+} from "@t3tools/shared/keybindings";
 import * as Option from "effect/Option";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -122,6 +126,31 @@ describe("expandServerConfigStreamEvent", () => {
       version: 1,
       type: "providerStatusDeltas",
       payload: { providers: expected },
+    });
+  });
+
+  it("expands wire-compacted keybinding whenAst aliases on snapshots and updates", () => {
+    const compacted = compactKeybindingsForWire(DEFAULT_RESOLVED_KEYBINDINGS);
+    const snapshot = expandServerConfigStreamEvent({
+      version: 1,
+      type: "snapshot",
+      config: { keybindings: compacted },
+    } as unknown as ServerConfigStreamEvent);
+    expect(snapshot).toEqual({
+      version: 1,
+      type: "snapshot",
+      config: { keybindings: DEFAULT_RESOLVED_KEYBINDINGS },
+    });
+
+    const updated = expandServerConfigStreamEvent({
+      version: 1,
+      type: "keybindingsUpdated",
+      payload: { keybindings: compacted, issues: [] },
+    } as unknown as ServerConfigStreamEvent);
+    expect(updated).toEqual({
+      version: 1,
+      type: "keybindingsUpdated",
+      payload: { keybindings: DEFAULT_RESOLVED_KEYBINDINGS, issues: [] },
     });
   });
 });

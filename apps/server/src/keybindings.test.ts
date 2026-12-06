@@ -111,24 +111,30 @@ it.layer(NodeServices.layer)("keybindings", (it) => {
     }),
   );
 
-  it.effect("normalizes when alias whitespace without joining invalid tokens", () =>
+  it.effect("keeps compiled whenAst expanded by default and compacts only for wire opt-in", () =>
     Effect.sync(() => {
       for (const [alias, expression] of SharedKeybindings.KEYBINDING_WHEN_ALIASES) {
         const rule = { key: "mod+1", command: "thread.jump.1" } as const;
-        const expected = SharedKeybindings.compileResolvedKeybindingRule({
+        const compiled = SharedKeybindings.compileResolvedKeybindingRule({
           ...rule,
           when: expression,
         });
+        assert.isNotNull(compiled);
+        assert.deepEqual(
+          compiled?.whenAst,
+          SharedKeybindings.parseKeybindingWhenExpression(expression),
+        );
         for (const when of [
           expression.replace(/\s+/g, ""),
           `\t${expression.replace(/\s+/g, "\t\n")}\n`,
         ]) {
+          const parsed = SharedKeybindings.compileResolvedKeybindingRule({ ...rule, when });
+          assert.deepEqual(parsed, compiled);
           assert.deepEqual(
-            SharedKeybindings.compileResolvedKeybindingRule({ ...rule, when }),
-            expected,
+            parsed?.whenAst ? SharedKeybindings.compactKeybindingWhenNode(parsed.whenAst) : null,
+            { type: "identifier", name: alias },
           );
         }
-        assert.deepEqual(expected?.whenAst, { type: "identifier", name: alias });
         for (const when of [
           expression.replace(/([A-Za-z]{2})([A-Za-z]+)/, "$1 $2"),
           expression.replace("&&", "& &"),
@@ -143,6 +149,36 @@ it.layer(NodeServices.layer)("keybindings", (it) => {
           `DEFAULT_KEYBINDINGS should use readable when expressions, found alias ${rule.when}`,
         );
       }
+      for (const resolved of SharedKeybindings.DEFAULT_RESOLVED_KEYBINDINGS) {
+        assert.isFalse(
+          resolved.whenAst?.type === "identifier" &&
+            SharedKeybindings.KEYBINDING_WHEN_ALIASES.has(resolved.whenAst.name),
+          `compiled rule ${resolved.command} must keep expanded whenAst by default`,
+        );
+      }
+      assert.deepEqual(
+        SharedKeybindings.DEFAULT_RESOLVED_KEYBINDINGS.find(
+          (rule) => rule.command === "thread.jump.1",
+        )?.whenAst,
+        SharedKeybindings.parseKeybindingWhenExpression("!modelPickerOpen && isDesktop"),
+      );
+      assert.deepEqual(
+        SharedKeybindings.DEFAULT_RESOLVED_KEYBINDINGS.find(
+          (rule) => rule.command === "modelPicker.jump.1",
+        )?.whenAst,
+        SharedKeybindings.parseKeybindingWhenExpression("modelPickerOpen && isDesktop"),
+      );
+      const compacted = SharedKeybindings.compactKeybindingsForWire(
+        SharedKeybindings.DEFAULT_RESOLVED_KEYBINDINGS,
+      );
+      assert.deepEqual(compacted.find((rule) => rule.command === "thread.jump.1")?.whenAst, {
+        type: "identifier",
+        name: "desktopThreadJump",
+      });
+      assert.deepEqual(
+        SharedKeybindings.expandKeybindingsFromWire(compacted),
+        SharedKeybindings.DEFAULT_RESOLVED_KEYBINDINGS,
+      );
     }),
   );
 

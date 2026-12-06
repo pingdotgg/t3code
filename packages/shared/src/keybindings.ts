@@ -434,6 +434,32 @@ const KEYBINDING_WHEN_ALIAS_ASTS: ReadonlyMap<string, KeybindingWhenNode> = new 
   }),
 );
 
+function sameKeybindingWhenNode(left: KeybindingWhenNode, right: KeybindingWhenNode): boolean {
+  if (left.type !== right.type) return false;
+  switch (left.type) {
+    case "identifier":
+      return right.type === "identifier" && left.name === right.name;
+    case "not":
+      return right.type === "not" && sameKeybindingWhenNode(left.node, right.node);
+    case "and":
+    case "or":
+      return (
+        right.type === left.type &&
+        sameKeybindingWhenNode(left.left, right.left) &&
+        sameKeybindingWhenNode(left.right, right.right)
+      );
+  }
+}
+
+export function compactKeybindingWhenNode(node: KeybindingWhenNode): KeybindingWhenNode {
+  for (const [alias, aliasAst] of KEYBINDING_WHEN_ALIAS_ASTS) {
+    if (sameKeybindingWhenNode(node, aliasAst)) {
+      return { type: "identifier", name: alias };
+    }
+  }
+  return node;
+}
+
 export function expandKeybindingWhenNode(node: KeybindingWhenNode): KeybindingWhenNode {
   switch (node.type) {
     case "identifier":
@@ -451,6 +477,34 @@ export function expandKeybindingWhenNode(node: KeybindingWhenNode): KeybindingWh
   }
 }
 
+export function compactKeybindingsForWire(
+  keybindings: ResolvedKeybindingsConfig,
+): ResolvedKeybindingsConfig {
+  let changed = false;
+  const next = keybindings.map((rule) => {
+    if (!rule.whenAst) return rule;
+    const compacted = compactKeybindingWhenNode(rule.whenAst);
+    if (compacted === rule.whenAst) return rule;
+    changed = true;
+    return { ...rule, whenAst: compacted };
+  });
+  return changed ? next : keybindings;
+}
+
+export function expandKeybindingsFromWire(
+  keybindings: ResolvedKeybindingsConfig,
+): ResolvedKeybindingsConfig {
+  let changed = false;
+  const next = keybindings.map((rule) => {
+    if (!rule.whenAst) return rule;
+    const expanded = expandKeybindingWhenNode(rule.whenAst);
+    if (expanded === rule.whenAst) return rule;
+    changed = true;
+    return { ...rule, whenAst: expanded };
+  });
+  return changed ? next : keybindings;
+}
+
 export function compileResolvedKeybindingRule(rule: KeybindingRule): ResolvedKeybindingRule | null {
   const shortcut = parseKeybindingShortcut(rule.key);
   if (!shortcut) return null;
@@ -458,14 +512,10 @@ export function compileResolvedKeybindingRule(rule: KeybindingRule): ResolvedKey
   if (rule.when !== undefined) {
     const whenAst = parseKeybindingWhenExpression(rule.when);
     if (!whenAst) return null;
-    const compactWhen = rule.when.replace(/\s+/g, "");
-    const alias = [...KEYBINDING_WHEN_ALIASES].find(
-      ([, expression]) => expression.replace(/\s+/g, "") === compactWhen,
-    );
     return {
       command: rule.command,
       shortcut,
-      whenAst: alias ? { type: "identifier", name: alias[0] } : whenAst,
+      whenAst,
     };
   }
 

@@ -134,6 +134,7 @@ import * as NativeChildWorkQuery from "./orchestration-v2/NativeChildWorkQuery.t
 import * as ServerConfig from "./config.ts";
 import * as EnvironmentTheme from "./environmentTheme.ts";
 import * as Keybindings from "./keybindings.ts";
+import { compactKeybindingsForWire } from "@t3tools/shared/keybindings";
 import * as ExternalLauncher from "./process/externalLauncher.ts";
 import * as ThreadManagementService from "./orchestration-v2/ThreadManagementService.ts";
 import * as ThreadViewers from "./orchestration-v2/ThreadViewers.ts";
@@ -602,6 +603,22 @@ const onlyCheckedAtChanged = (
       JSON.stringify({ ...base, checkedAt: "" }) === JSON.stringify({ ...provider, checkedAt: "" })
     );
   });
+
+const withCompactKeybindingWhen = (event: ServerConfigStreamEvent): ServerConfigStreamEvent => {
+  if (event.type === "snapshot" || event.type === "compactSnapshot") {
+    const keybindings = compactKeybindingsForWire(event.config.keybindings);
+    return keybindings === event.config.keybindings
+      ? event
+      : { ...event, config: { ...event.config, keybindings } };
+  }
+  if (event.type === "keybindingsUpdated") {
+    const keybindings = compactKeybindingsForWire(event.payload.keybindings);
+    return keybindings === event.payload.keybindings
+      ? event
+      : { ...event, payload: { ...event.payload, keybindings } };
+  }
+  return event;
+};
 
 // Runs after provider deltas so those compare lists as the provider registry reports them.
 const withModelCapabilityProfiles = (event: ServerConfigStreamEvent): ServerConfigStreamEvent => {
@@ -4074,9 +4091,13 @@ export const layerWsRpc = (
                   ? updates.pipe(withProviderStatusDeltas(initialConfig.providers))
                   : updates,
               );
+              const withCompactedKeybindings =
+                input.compactKeybindingWhen === true
+                  ? events.pipe(Stream.map(withCompactKeybindingWhen))
+                  : events;
               return input.modelCapabilityProfiles === true
-                ? events.pipe(Stream.map(withModelCapabilityProfiles))
-                : events;
+                ? withCompactedKeybindings.pipe(Stream.map(withModelCapabilityProfiles))
+                : withCompactedKeybindings;
             }),
           ),
         [WS_METHODS.subscribeServerLifecycle]: (_input) =>
