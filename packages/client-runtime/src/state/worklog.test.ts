@@ -91,7 +91,7 @@ function makeWorklogEntry(
 
 describe("client-runtime worklog state", () => {
   it.each(["raw", "merged"] as const)(
-    "attributes local rows to the queried server before deduplication in %s mode",
+    "preserves stored labels while separating queried servers in %s mode",
     (mode) => {
       const response = () => ({
         entries: [
@@ -118,7 +118,12 @@ describe("client-runtime worklog state", () => {
         mode,
         timeZone: "UTC",
       });
-      expect(merged.entries.map((entry) => entry.environmentId)).toEqual(["server-a", "server-b"]);
+      expect(
+        merged.entries.map((entry) => [entry.queriedEnvironmentId, entry.environmentId]),
+      ).toEqual([
+        ["server-a", "env-local"],
+        ["server-b", "env-local"],
+      ]);
       expect(merged.blocks).toHaveLength(2);
       expect(new Set(merged.blocks.map((block) => block.id)).size).toBe(2);
       expect(merged.stats.totalEntriesCount).toBe(2);
@@ -129,7 +134,9 @@ describe("client-runtime worklog state", () => {
         timeZone: "UTC",
         filter: { environmentIds: [EnvironmentId.make("server-b")] },
       });
-      expect(filtered.entries.map((entry) => entry.environmentId)).toEqual(["server-b"]);
+      expect(
+        filtered.entries.map((entry) => [entry.queriedEnvironmentId, entry.environmentId]),
+      ).toEqual([["server-b", "env-local"]]);
     },
   );
 

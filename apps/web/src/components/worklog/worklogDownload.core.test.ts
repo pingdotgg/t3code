@@ -188,3 +188,77 @@ it.each([
     expect(new Set(Object.values(uids)).size).toBe(3);
   },
 );
+
+it.each(["t3_run", "imported_cli"] as const)(
+  "preserves mixed stored origins from the primary connection for %s history",
+  (source) => {
+    const rows = [
+      {
+        id: "wl-run-one",
+        environmentId: "env-local",
+        source: "t3_run",
+        start: "09:00",
+        end: "09:02",
+      },
+      {
+        id: "wl-run-two",
+        environmentId: "env-z",
+        source,
+        start: source === "t3_run" ? "09:03" : "09:01",
+        end: source === "t3_run" ? "09:05" : "09:02",
+      },
+    ].map(({ start, end, ...row }) =>
+      decodeWorklogEntry({
+        ...row,
+        projectId: null,
+        threadId: "same-thread",
+        runId: row.id,
+        threadRole: "standard",
+        provider: "codex",
+        title: row.id,
+        status: "completed",
+        startedAt: `2026-11-22T${start}:00.000Z`,
+        endedAt: `2026-11-22T${end}:00.000Z`,
+        durationMs: source === "imported_cli" && row.source === "imported_cli" ? 60_000 : 120_000,
+        turnCount: 1,
+        stats: {
+          changedFilesCount: 0,
+          commandsCount: 0,
+          inputTokens: 0,
+          outputTokens: 0,
+          cachedTokens: 0,
+          estimatedCostUsd: 0,
+        },
+      }),
+    );
+    for (const mode of ["merged", "raw"] as const) {
+      for (const entries of [rows, [...rows].reverse()]) {
+        const result = mergeEnvironmentWorklogs({
+          entriesByEnvironment: [{ environmentId: EnvironmentId.make("env-z"), entries }],
+          filter: { environmentIds: [EnvironmentId.make("env-z")] },
+          mode,
+          gapToleranceMinutes: 5,
+          timeZone: "UTC",
+        });
+        if (source === "imported_cli") {
+          expect(result.entries.map((entry) => entry.id)).toEqual(["wl-run-one", "wl-run-two"]);
+        }
+        const feed = generateWorklogDownload(result.blocks, {
+          primaryEnvironmentId: "env-z",
+          timeZone: "UTC",
+          generatedAt: 0,
+        }).replace(/\r\n /g, "");
+        expect(feed.match(/^UID:.*$/gm)).toEqual([
+          "UID:wl-run-one@t3.codes",
+          "UID:wl-run-two@t3.codes",
+        ]);
+        expect(
+          result.entries.map((entry) => [entry.queriedEnvironmentId, entry.environmentId]),
+        ).toEqual([
+          ["env-z", "env-local"],
+          ["env-z", "env-z"],
+        ]);
+      }
+    }
+  },
+);

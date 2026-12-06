@@ -1,6 +1,5 @@
 import {
   type AgentWorklogEntry,
-  DEFAULT_LOCAL_WORKLOG_ENVIRONMENT_ID,
   type EnvironmentId,
   type WorklogFilter,
   WS_METHODS,
@@ -255,11 +254,7 @@ export function mergeEnvironmentWorklogs(input: {
     for (const entry of envEntries) {
       const core: WorklogCoreEntry = {
         queriedEnvironmentId: environmentId,
-        ...agentWorklogEntryToCore(
-          entry.environmentId === DEFAULT_LOCAL_WORKLOG_ENVIRONMENT_ID
-            ? { ...entry, environmentId }
-            : entry,
-        ),
+        ...agentWorklogEntryToCore(entry),
       };
       if (!matchesClientWorklogFilter(core, input.filter)) {
         continue;
