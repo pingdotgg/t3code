@@ -1,13 +1,14 @@
 import type { ComponentProps } from "react";
-import { Platform, ScrollView } from "react-native";
+import { Platform } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { NativeScrollView } from "../../native/NativeScrollViewMarker";
 
 export function SheetScrollView(
-  props: Omit<ComponentProps<typeof ScrollView>, "contentInsetAdjustmentBehavior">,
+  props: Omit<ComponentProps<typeof NativeScrollView>, "contentInsetAdjustmentBehavior">,
 ) {
   const insets = useSafeAreaInsets();
   return (
-    <ScrollView
+    <NativeScrollView
       {...props}
       contentInsetAdjustmentBehavior={Platform.OS === "ios" ? "automatic" : "never"}
       contentContainerStyle={[
