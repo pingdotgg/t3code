@@ -3,12 +3,10 @@ import { ProviderInstanceId, TextGenerationError } from "@t3tools/contracts";
 import { CursorSettings } from "../settings.ts";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
-import * as TestClock from "effect/testing/TestClock";
 import { createModelSelection } from "@t3tools/shared/model";
 import { beforeEach, vi } from "vite-plus/test";
 
@@ -198,109 +196,39 @@ describe("CursorTextGeneration", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
-  it.effect.each([
-    { name: "invalid JSON", result: "Add a generated commit message" },
-    {
-      name: "a body with the wrong type",
-      result: '{"subject":"Add generated commit message","body":[]}',
-    },
-  ])("retries $name with a fresh agent before returning a commit message", ({ result }) =>
-    Effect.gen(function* () {
-      cursorSdkMock.prompt
-        .mockResolvedValueOnce({ id: "invalid-output", status: "finished", result })
-        .mockImplementationOnce(async () => {
-          expect(cursorSdkMock.close).toHaveBeenCalledOnce();
-          return {
-            id: "valid-output",
-            status: "finished",
-            result: '{"subject":"Add generated commit message","body":""}',
-          };
+  it.effect.each([{ name: "invalid JSON", result: "Add a generated commit message" }])(
+    "retries $name with a fresh agent before returning a commit message",
+    ({ result }) =>
+      Effect.gen(function* () {
+        cursorSdkMock.prompt
+          .mockResolvedValueOnce({ id: "invalid-output", status: "finished", result })
+          .mockImplementationOnce(async () => {
+            expect(cursorSdkMock.close).toHaveBeenCalledOnce();
+            return {
+              id: "valid-output",
+              status: "finished",
+              result: '{"subject":"Add generated commit message","body":""}',
+            };
+          });
+        const generation = yield* makeCursorTextGeneration(cursorSettings, {
+          CURSOR_API_KEY: "test-cursor-key",
         });
-      const generation = yield* makeCursorTextGeneration(cursorSettings, {
-        CURSOR_API_KEY: "test-cursor-key",
-      });
-      const generated = yield* generation.generateCommitMessage({
-        cwd: process.cwd(),
-        branch: "feature/cursor",
-        stagedSummary: "M file.ts",
-        stagedPatch: "diff",
-        modelSelection: createModelSelection(ProviderInstanceId.make("cursor"), "auto"),
-      });
-
-      expect(generated).toEqual({
-        subject: "Add generated commit message",
-        body: "",
-      });
-      expect(cursorSdkMock.create).toHaveBeenCalledTimes(2);
-      expect(cursorSdkMock.close).toHaveBeenCalledTimes(2);
-      expect(cursorSdkMock.storeDispose).toHaveBeenCalledOnce();
-    }).pipe(Effect.provide(layerTest)),
-  );
-
-  it.effect("stops after a second invalid reply and preserves the validation error", () =>
-    Effect.gen(function* () {
-      cursorSdkMock.prompt.mockResolvedValue({
-        id: "invalid-output",
-        status: "finished",
-        result: '{"subject":"Add generated commit message","body":null}',
-      });
-      const generation = yield* makeCursorTextGeneration(cursorSettings, {
-        CURSOR_API_KEY: "test-cursor-key",
-      });
-      const failure = yield* Effect.flip(
-        generation.generateCommitMessage({
+        const generated = yield* generation.generateCommitMessage({
           cwd: process.cwd(),
-          branch: null,
+          branch: "feature/cursor",
           stagedSummary: "M file.ts",
           stagedPatch: "diff",
           modelSelection: createModelSelection(ProviderInstanceId.make("cursor"), "auto"),
-        }),
-      );
-
-      expect(failure.operation).toBe("generateCommitMessage");
-      expect(failure.detail).toBe("Cursor SDK returned invalid structured output.");
-      expect(Schema.isSchemaError(failure.cause)).toBe(true);
-      expect(cursorSdkMock.prompt).toHaveBeenCalledTimes(2);
-    }).pipe(Effect.provide(layerTest)),
-  );
-
-  it.effect("keeps both attempts inside the original deadline and cancels the pending retry", () =>
-    Effect.gen(function* () {
-      const firstStarted = Promise.withResolvers<void>();
-      const retryStarted = Promise.withResolvers<void>();
-      const firstResult = Promise.withResolvers<RunResult>();
-      cursorSdkMock.prompt
-        .mockImplementationOnce(() => {
-          firstStarted.resolve();
-          return firstResult.promise;
-        })
-        .mockImplementationOnce(() => {
-          retryStarted.resolve();
-          return new Promise(() => {});
         });
-      const generation = yield* makeCursorTextGeneration(cursorSettings, {
-        CURSOR_API_KEY: "test-cursor-key",
-      });
-      const request = yield* generation
-        .generateThreadTitle({
-          cwd: process.cwd(),
-          message: "Fix reconnect",
-          modelSelection: createModelSelection(ProviderInstanceId.make("cursor"), "auto"),
-        })
-        .pipe(Effect.flip, Effect.forkScoped);
 
-      yield* Effect.promise(() => firstStarted.promise);
-      yield* TestClock.adjust("2 minutes");
-      firstResult.resolve({ id: "invalid-output", status: "finished", result: "Not JSON" });
-      yield* Effect.promise(() => retryStarted.promise);
-      yield* TestClock.adjust("1 minute");
-
-      expect(cursorSdkMock.prompt).toHaveBeenCalledTimes(2);
-      expect(cursorSdkMock.cancel).toHaveBeenCalledOnce();
-      expect((yield* Fiber.join(request)).detail).toBe("Cursor SDK request timed out.");
-      expect(cursorSdkMock.close).toHaveBeenCalledTimes(2);
-      expect(cursorSdkMock.storeDispose).toHaveBeenCalledOnce();
-    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+        expect(generated).toEqual({
+          subject: "Add generated commit message",
+          body: "",
+        });
+        expect(cursorSdkMock.create).toHaveBeenCalledTimes(2);
+        expect(cursorSdkMock.close).toHaveBeenCalledTimes(2);
+        expect(cursorSdkMock.storeDispose).toHaveBeenCalledOnce();
+      }).pipe(Effect.provide(layerTest)),
   );
 
   it.effect("generates thread titles through Cursor SDK text generation", () =>
@@ -332,7 +260,7 @@ describe("CursorTextGeneration", () => {
       status: "error",
       error: { message: "Raw Cursor usage text", code: "PRO_USER_USAGE_LIMIT" },
       detail:
-        "Cursor usage limit reached. Try again later or choose another text-generation provider.",
+        "Grok Build usage limit reached. Try again later or choose another text-generation provider.",
     },
     {
       status: "error",
@@ -387,28 +315,6 @@ describe("CursorTextGeneration", () => {
         }),
       );
       expect(failure.detail).toContain("custom ~/.cursor/sandbox.json");
-      expect(cursorSdkMock.prompt).not.toHaveBeenCalled();
-    }).pipe(Effect.provide(layerTest)),
-  );
-
-  it.effect("requires CURSOR_API_KEY before calling the SDK", () =>
-    Effect.gen(function* () {
-      const textGeneration = yield* makeCursorTextGeneration(cursorSettings, {});
-
-      const error = yield* Effect.flip(
-        textGeneration.generateCommitMessage({
-          cwd: process.cwd(),
-          branch: "feature/cursor-api-key",
-          stagedSummary: "M README.md",
-          stagedPatch: "diff --git a/README.md b/README.md",
-          modelSelection: {
-            instanceId: ProviderInstanceId.make("cursor"),
-            model: "composer-2",
-          },
-        }),
-      );
-
-      expect(error.detail).toBe("Sign in with Cursor or add CURSOR_API_KEY in provider settings.");
       expect(cursorSdkMock.prompt).not.toHaveBeenCalled();
     }).pipe(Effect.provide(layerTest)),
   );

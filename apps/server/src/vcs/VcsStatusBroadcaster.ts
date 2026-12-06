@@ -10,6 +10,7 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as PubSub from "effect/PubSub";
 import * as Ref from "effect/Ref";
@@ -51,6 +52,8 @@ const CHECKOUT_REFRESH_RETRY = Schedule.exponential(Duration.seconds(1)).pipe(
   ),
 );
 const MAX_FAILURE_DIAGNOSTIC_VALUE_LENGTH = 128;
+const GIT_INIT_PROBE_INTERVAL = Duration.millis(100);
+const GIT_INIT_PROBE_RETRY = 50;
 
 function boundedDiagnosticValue(value: string): string {
   return value.slice(0, MAX_FAILURE_DIAGNOSTIC_VALUE_LENGTH);
@@ -137,6 +140,7 @@ function remoteRefreshFailureDiagnostics(cause: Cause.Cause<unknown>) {
 
 interface VcsStatusChange {
   readonly cwd: string;
+  readonly revision: number;
   readonly event: VcsStatusStreamEvent;
 }
 
@@ -161,6 +165,7 @@ interface CachedVcsStatus {
 interface ActiveHeadWatcher {
   readonly fiber: Fiber.Fiber<void, never>;
   readonly ready: Deferred.Deferred<void>;
+  readonly watching: Deferred.Deferred<void>;
   readonly subscriberCount: number;
 }
 
@@ -268,6 +273,9 @@ export const make = Effect.gen(function* () {
     PubSub.unbounded<VcsStatusChange>(),
     (pubsub) => PubSub.shutdown(pubsub),
   );
+  let statusRevision = 0;
+  const publishChange = (cwd: string, event: VcsStatusStreamEvent) =>
+    PubSub.publish(changesPubSub, { cwd, revision: ++statusRevision, event });
   const branchChangesPubSub = yield* Effect.acquireRelease(
     PubSub.unbounded<{
       readonly cwd: string;
@@ -437,16 +445,10 @@ export const make = Effect.gen(function* () {
       });
       yield* publishBranch(cwd, local, observation);
       if (options?.publish && remoteCleared) {
-        yield* PubSub.publish(changesPubSub, {
-          cwd,
-          event: { _tag: "remoteUpdated", remote: null },
-        });
+        yield* publishChange(cwd, { _tag: "remoteUpdated", remote: null });
       }
       if (options?.publish && localChanged) {
-        yield* PubSub.publish(changesPubSub, {
-          cwd,
-          event: { _tag: "localUpdated", local },
-        });
+        yield* publishChange(cwd, { _tag: "localUpdated", local });
       }
       return local;
     },
@@ -464,10 +466,7 @@ export const make = Effect.gen(function* () {
         ] as const;
       });
       if (options?.publish && changed) {
-        yield* PubSub.publish(changesPubSub, {
-          cwd,
-          event: { _tag: "remoteUpdated", remote: value },
-        });
+        yield* publishChange(cwd, { _tag: "remoteUpdated", remote: value });
       }
       return value;
     },
@@ -492,14 +491,14 @@ export const make = Effect.gen(function* () {
         const watcher = watchers.get(cwd);
         return watcher &&
           watcher.fiber.pollUnsafe() === undefined &&
-          Deferred.isDoneUnsafe(watcher.ready)
+          Deferred.isDoneUnsafe(watcher.watching)
           ? watcher.fiber
           : undefined;
       }),
     );
 
   const getOrLoadLocalStatusUnlocked = Effect.fn("VcsStatusBroadcaster.getOrLoadLocalStatus")(
-    function* (cwd: string) {
+    function* (cwd: string, options?: { readonly reload?: boolean }) {
       const watch = yield* readyHeadWatch(cwd);
       const generation = headGenerations.get(cwd);
       const confirm = <A>(value: A) => {
@@ -509,7 +508,7 @@ export const make = Effect.gen(function* () {
         return value;
       };
       const cached = yield* getCachedStatus(cwd);
-      if (cached?.local) {
+      if (cached?.local && !options?.reload) {
         if (cached.local.includesBranchChanges || !wantsBranchChanges(cwd)) {
           if (watch !== undefined && branchConfirmedUnder.get(cwd) === watch) {
             return cached.local.value;
@@ -520,12 +519,14 @@ export const make = Effect.gen(function* () {
         yield* workflow.invalidateLocalStatus(cwd);
         return confirm(yield* loadLocalStatus(cwd, { publish: true }));
       }
+      // GitManager can still hold totals read before this caller asked for fresh ones.
+      if (options?.reload) yield* workflow.invalidateLocalStatus(cwd);
       return confirm(yield* loadLocalStatus(cwd));
     },
   );
 
-  const getOrLoadLocalStatus = (cwd: string) =>
-    localRefreshLocks.withLock(cwd, getOrLoadLocalStatusUnlocked(cwd));
+  const getOrLoadLocalStatus = (cwd: string, options?: { readonly reload?: boolean }) =>
+    localRefreshLocks.withLock(cwd, getOrLoadLocalStatusUnlocked(cwd, options));
 
   const getStatusParts = Effect.fn("VcsStatusBroadcaster.getStatusParts")(function* (cwd: string) {
     const cached = yield* getCachedStatus(cwd);
@@ -646,10 +647,18 @@ export const make = Effect.gen(function* () {
       remote?.hasUpstream && latest?.remote !== previousRemote && latest?.remote?.branch === branch
         ? yield* workflow.upstreamDivergence(cwd)
         : null;
+    // Lets open branch pickers reload once a background fetch has moved refs.
+    const refsRevision = poll?.refsGeneration ?? previousRemote?.value?.refsRevision;
     const value =
-      remote && refreshed?.refName === branch
-        ? { ...remote, aheadCount: refreshed.aheadCount, behindCount: refreshed.behindCount }
-        : remote;
+      remote === null
+        ? remote
+        : {
+            ...remote,
+            ...(refreshed?.refName === branch
+              ? { aheadCount: refreshed.aheadCount, behindCount: refreshed.behindCount }
+              : {}),
+            ...(refsRevision === undefined ? {} : { refsRevision }),
+          };
     const currentBranch = yield* workflow.currentBranch(cwd);
     const cached = yield* getCachedStatus(cwd);
     const refreshedLocal =
@@ -1153,9 +1162,64 @@ export const make = Effect.gen(function* () {
       ),
     );
 
+  // `git init` in the terminal calls no RPC, so a plain folder waits for its `.git` to appear.
+  // Git recognizes the repository only once its HEAD and refs (or reftable/) are written, and a
+  // gitfile's target can lag the gitfile, so each `.git` event retries until Git sees it.
+  // Untraced like `watchHead`: a folder that never gets a repository waits for its whole subscription.
+  const awaitInitializedHead = Effect.fnUntraced(function* (
+    cwd: string,
+    ready: Deferred.Deferred<void>,
+  ) {
+    return yield* fs.watch(cwd, { onReady: () => Deferred.doneUnsafe(ready, Exit.void) }).pipe(
+      // On Windows a watch outlives its deleted directory and reports it ~150k times a second.
+      Stream.takeUntilEffect((event) =>
+        event._tag === "Remove"
+          ? fs.exists(cwd).pipe(Effect.map((exists) => !exists))
+          : Effect.succeed(false),
+      ),
+      Stream.filter((event) => path.basename(event.path) === ".git" && event._tag !== "Remove"),
+      Stream.map(() => GIT_INIT_PROBE_RETRY),
+      // A repository created before the watch registered sent it no event, and may still be partial.
+      (events) =>
+        Stream.merge(
+          Stream.fromEffect(
+            Deferred.await(ready).pipe(
+              Effect.andThen(fs.exists(path.join(cwd, ".git"))),
+              Effect.orElseSucceed(() => false),
+              Effect.map((exists) => (exists ? GIT_INIT_PROBE_RETRY : 0)),
+            ),
+          ),
+          events,
+        ),
+      Stream.mapEffect((times) =>
+        workflow.headPath(cwd).pipe(
+          Effect.repeat({
+            schedule: Schedule.spaced(GIT_INIT_PROBE_INTERVAL),
+            times,
+            until: (headPath) => headPath !== null,
+          }),
+        ),
+      ),
+      Stream.filter((headPath) => headPath !== null),
+      Stream.runHead,
+      Effect.map(Option.getOrNull),
+      // A folder that is gone, such as a removed worktree, has nothing to watch.
+      Effect.catchIf(
+        (error) => error._tag === "PlatformError" && error.reason._tag === "NotFound",
+        () => Effect.succeed(null),
+      ),
+    );
+  });
+
   // Runs for the subscription lifetime, so tracing would leave a span open indefinitely.
-  const watchHead = Effect.fnUntraced(function* (cwd: string, ready: Deferred.Deferred<void>) {
-    const headPath = yield* workflow.headPath(cwd);
+  // `ready` releases subscribers; `watching` means HEAD itself is watched, so branches can be trusted.
+  const watchHead = Effect.fnUntraced(function* (
+    cwd: string,
+    ready: Deferred.Deferred<void>,
+    watching: Deferred.Deferred<void>,
+  ) {
+    const existingHead = yield* workflow.headPath(cwd);
+    const headPath = existingHead ?? (yield* awaitInitializedHead(cwd, ready));
     if (headPath === null) return;
     const headDirectory = path.dirname(headPath);
     const isDir = (dir: string) =>
@@ -1176,7 +1240,9 @@ export const make = Effect.gen(function* () {
     const readyDirs = new Set<string>();
     const markReady = (dir: string) => {
       readyDirs.add(dir);
-      if (readyDirs.size >= 1 + reftableDirs.length) Deferred.doneUnsafe(ready, Exit.void);
+      if (readyDirs.size < 1 + reftableDirs.length) return;
+      Deferred.doneUnsafe(watching, Exit.void);
+      Deferred.doneUnsafe(ready, Exit.void);
     };
     const watchReftable = (dir: string) =>
       fs.watch(dir, { onReady: () => markReady(dir) }).pipe(
@@ -1230,6 +1296,11 @@ export const make = Effect.gen(function* () {
             (merged, dir) => Stream.merge(merged, watchReftable(dir), { haltStrategy: "left" }),
             headEvents,
           ),
+        // A new repository may have moved HEAD before its watch was ready, so it reads once then.
+        (headEvents) =>
+          existingHead === null
+            ? Stream.merge(headEvents, Stream.fromEffect(Deferred.await(watching)))
+            : headEvents,
         // On arrival: the cache keeps the old branch until reads below land, and they can retry.
         Stream.tap(() =>
           Effect.sync(() => {
@@ -1261,7 +1332,8 @@ export const make = Effect.gen(function* () {
       // A watch that ended, say before the repository existed, restarts for everyone holding it.
       return Effect.gen(function* () {
         const ready = yield* Deferred.make<void>();
-        const fiber = yield* watchHead(cwd, ready).pipe(
+        const watching = yield* Deferred.make<void>();
+        const fiber = yield* watchHead(cwd, ready, watching).pipe(
           Effect.catchCause((cause) =>
             Effect.logWarning("VCS HEAD watch failed", {
               cwdLength: cwd.length,
@@ -1275,6 +1347,7 @@ export const make = Effect.gen(function* () {
         const nextWatchers = new Map(activeWatchers).set(cwd, {
           fiber,
           ready,
+          watching,
           subscriberCount: (existing?.subscriberCount ?? 0) + 1,
         });
         return [ready, nextWatchers] as const;
@@ -1309,10 +1382,11 @@ export const make = Effect.gen(function* () {
     Stream.unwrap(
       Effect.gen(function* () {
         const cwd = yield* withFileSystem(normalizeCwd(input.cwd));
-        yield* Effect.acquireRelease(
+        const firstSubscriber = yield* Effect.acquireRelease(
           Effect.sync(() => {
             const previous = detailedSubscribers.get(cwd) ?? 0;
             detailedSubscribers.set(cwd, previous + 1);
+            return previous === 0;
           }),
           () =>
             Effect.sync(() => {
@@ -1325,8 +1399,19 @@ export const make = Effect.gen(function* () {
         const subscription = yield* PubSub.subscribe(changesPubSub);
         // Watch before reading so a checkout in between still publishes.
         yield* Effect.acquireRelease(retainHeadWatcher(cwd), () => releaseHeadWatcher(cwd));
-        const initialLocal = yield* getOrLoadLocalStatus(cwd);
-        const cachedStatus = yield* getCachedStatus(cwd);
+        // Nothing reconciled index or worktree edits while no subscriber was open, so totals
+        // cached here or in GitManager may predate them.
+        const loadedLocal = yield* getOrLoadLocalStatus(cwd, { reload: firstSubscriber });
+        // Read the snapshot and the last published revision together: every earlier change is
+        // already in this cache, so replaying it could only roll the snapshot back.
+        const [snapshotRevision, cachedStatus] = yield* Ref.modify(cacheRef, (cache) => {
+          const cached = cache.get(cwd) ?? null;
+          return [
+            [statusRevision, cached] as const,
+            cached ? retainCachedStatus(cache, cwd, cached) : cache,
+          ] as const;
+        });
+        const initialLocal = cachedStatus?.local?.value ?? loadedLocal;
         const initialRemote = cachedStatus?.remote?.value ?? null;
         if (input.includeRemote !== false) {
           yield* retainRemotePoller(
@@ -1347,7 +1432,7 @@ export const make = Effect.gen(function* () {
             remote: initialRemote,
           }),
           Stream.fromSubscription(subscription).pipe(
-            Stream.filter((event) => event.cwd === cwd),
+            Stream.filter((event) => event.cwd === cwd && event.revision > snapshotRevision),
             Stream.map((event) => event.event),
           ),
         ).pipe(Stream.ensuring(release));

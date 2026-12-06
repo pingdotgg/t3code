@@ -787,6 +787,8 @@ export const makeDeviceTools = Effect.fn("evaluateMcpToolUse.makeDeviceTools")(f
       ),
       Layer.provideMerge(config),
       Layer.provideMerge(files),
+      // POSIX case worlds must not inherit the evaluator host's Windows path rules.
+      Layer.provideMerge(environment.platform === "win32" ? Layer.empty : Path.layer),
     ),
   );
   type Entry = Parameters<McpServer.McpServer["Service"]["addTool"]>[0];

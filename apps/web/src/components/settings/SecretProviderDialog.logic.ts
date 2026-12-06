@@ -42,6 +42,14 @@ function secretProviderIdFromName(name: string): SecretProviderId | null {
   return Option.getOrNull(decodeSecretProviderId(slug));
 }
 
+/** Names with no Latin letter or digit (Cyrillic, CJK) have no slug, so they take the first free generic id. */
+function fallbackSecretProviderId(existingIds: ReadonlySet<string>): SecretProviderId {
+  for (let n = 1; ; n += 1) {
+    const id = SecretProviderId.make(n === 1 ? "one-password" : `one-password-${n}`);
+    if (!existingIds.has(id)) return id;
+  }
+}
+
 export interface SecretProviderDraft {
   readonly name: string;
   readonly account: string;
@@ -94,11 +102,11 @@ export function secretProviderFromDraft(
   let nameIssue: string | undefined;
   if (Result.isFailure(label)) {
     nameIssue = label.failure;
+  } else if (target.mode === "edit") {
+    id = target.id;
   } else {
-    id = target.mode === "edit" ? target.id : secretProviderIdFromName(label.success);
-    if (id === null) nameIssue = resolve(msg("The name needs at least one letter or digit."));
-    else if (target.mode === "add" && existingIds.has(id))
-      nameIssue = resolve(msg("A secret provider with this name exists."));
+    id = secretProviderIdFromName(label.success) ?? fallbackSecretProviderId(existingIds);
+    if (existingIds.has(id)) nameIssue = resolve(msg("A secret provider with this name exists."));
   }
 
   if (

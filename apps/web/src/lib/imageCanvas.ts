@@ -106,19 +106,43 @@ const JPEG_ICC_SIGNATURE = "ICC_PROFILE\0";
 
 function jpegIsDisplayP3(bytes: Uint8Array, view: DataView): boolean {
   const segments: Uint8Array[] = [];
-  for (let offset = 2; offset + 4 <= bytes.length && bytes[offset] === 0xff;) {
+  let count = 0;
+  let found = 0;
+  for (let offset = 2; offset + 2 <= bytes.length && bytes[offset] === 0xff;) {
     const marker = bytes[offset + 1]!;
+    if (marker === 0xff) {
+      offset += 1;
+      continue;
+    }
     if (marker === 0xda || marker === 0xd9) break;
+    if (marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) {
+      offset += 2;
+      continue;
+    }
+    if (offset + 4 > bytes.length) break;
     const length = view.getUint16(offset + 2);
     const end = offset + 2 + length;
     if (length < 2 || end > bytes.length) break;
     const signature = String.fromCharCode(...bytes.subarray(offset + 4, offset + 16));
-    if (marker === 0xe2 && signature === JPEG_ICC_SIGNATURE) {
-      segments.push(bytes.subarray(offset + 18, end));
+    if (marker === 0xe2 && end > offset + 18 && signature === JPEG_ICC_SIGNATURE) {
+      // ICC.1 Annex B.4 allows chunks in any order; place each by its 1-based sequence number.
+      const sequence = bytes[offset + 16]!;
+      const total = bytes[offset + 17]!;
+      if (
+        sequence >= 1 &&
+        sequence <= total &&
+        (count === 0 || total === count) &&
+        !segments[sequence - 1]
+      ) {
+        count = total;
+        segments[sequence - 1] = bytes.subarray(offset + 18, end);
+        found += 1;
+        if (found === count) break;
+      }
     }
     offset = end;
   }
-  if (segments.length === 0) return false;
+  if (count === 0 || found < count) return false;
   const profile = new Uint8Array(segments.reduce((total, segment) => total + segment.length, 0));
   let offset = 0;
   for (const segment of segments) {
