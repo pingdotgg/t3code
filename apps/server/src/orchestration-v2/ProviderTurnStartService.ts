@@ -2334,6 +2334,12 @@ export const layer: Layer.Layer<
         });
         return;
       }
+      // Keep the stored continuation prompt when the provider cannot resume after a limit.
+      const usageLimitResume =
+        run.usageLimitContinuationOfRunId !== undefined &&
+        attempt.reason !== "steering_restart" &&
+        session.resumeTurn !== undefined &&
+        session.canResumeTurnAfterUsageLimit?.(run.modelSelection) !== false;
       const runningProviderThread: OrchestrationV2ProviderThread = {
         ...loadedProviderThread,
         contextUsage: handoffUsage,
@@ -2794,7 +2800,7 @@ export const layer: Layer.Layer<
               .filter((turn) => turn.providerThreadId === providerThread.id)
               .map((turn) => turn.ordinal),
           ) + 1,
-        resume: manualResume && unsentResumeMessage === undefined,
+        resume: (manualResume || usageLimitResume) && unsentResumeMessage === undefined,
         nativeThreadHasTurns:
           nativeInputRunIds.size > 0 ||
           (legacyInputRunIds.size > 0 &&
