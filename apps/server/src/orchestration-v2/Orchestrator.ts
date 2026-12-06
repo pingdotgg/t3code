@@ -13042,6 +13042,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           projection.providerThreads.find((candidate) => candidate.id === target?.providerThreadId)
             ?.goal?.status ?? null,
         );
+      const queuedRuns = queuedRunsInDeliveryOrder(projection);
+      // Delivery order interleaves completions by requestedAt, so an older unheld completion starts next.
+      const automaticCompletionAhead = queuedRuns.some(
+        (run) =>
+          run.queueHeld !== true &&
+          isAutomaticCompletionRun(projection, run) &&
+          DateTime.toEpochMillis(run.requestedAt) <= DateTime.toEpochMillis(queuedRun.requestedAt),
+      );
       const stops =
         target !== undefined &&
         isLiveRun(target) &&
@@ -13049,11 +13057,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         targetCanInterrupt &&
         !targetIsMaintenance &&
         !targetPreparingWorktree &&
-        !stopAlreadyReached;
+        !stopAlreadyReached &&
+        !automaticCompletionAhead;
       const alreadyFirst =
-        queuedRunsInDeliveryOrder(projection).find(
-          (run) => !isAutomaticCompletionRun(projection, run),
-        )?.id === queuedRun.id;
+        queuedRuns.find((run) => !isAutomaticCompletionRun(projection, run))?.id === queuedRun.id;
       if (!stops && alreadyFirst) {
         return yield* new OrchestratorDispatchError({
           commandId: command.commandId,
@@ -13068,9 +13075,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                   : "The current turn is already stopping; this message will run next."
                 : !targetCanInterrupt
                   ? "This provider can't interrupt a running turn; this message will run next."
-                  : isCommand
-                    ? "Commands can't be sent into a running turn; it will run next."
-                    : "Skills can't join a running turn; this message will run when the turn ends.",
+                  : automaticCompletionAhead
+                    ? "An automatic completion is already due; this message will run after it."
+                    : isCommand
+                      ? "Commands can't be sent into a running turn; it will run next."
+                      : "Skills can't join a running turn; this message will run when the turn ends.",
         });
       }
       return yield* stopRunForQueuedCommand({

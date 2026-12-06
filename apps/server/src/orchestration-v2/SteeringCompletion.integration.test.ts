@@ -5001,6 +5001,138 @@ it.effect("promotes a queued bare /goal without stopping the running turn", () =
   }),
 );
 
+it.effect(
+  "does not stop the running turn when promoting a command behind an older automatic completion",
+  () =>
+    Effect.gen(function* () {
+      const { started, steered, layer, startFirstTurn, send, read } = yield* goalHarness(
+        "slash-promote-behind-completion",
+      );
+      yield* Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        const threadId = yield* startFirstTurn;
+        const first = started[0]!;
+        const parentRun = (yield* orchestrator.getThreadProjection(threadId)).runs.find(
+          (run) => run.id === first.runId,
+        )!;
+        const now = yield* DateTime.now;
+        const completionMessageId = MessageId.make("message:completion");
+        const taskId = NodeId.make("task:completion");
+        yield* (yield* EventSink.EventSinkV2).write({
+          events: [
+            {
+              id: EventId.make("event:promote-completion-cohort"),
+              type: "run.updated",
+              threadId,
+              runId: first.runId,
+              occurredAt: now,
+              payload: {
+                ...parentRun,
+                delegatedCompletion: {
+                  disposition: "open",
+                  nextGeneration: 2,
+                  delivery: { generation: 1, messageId: completionMessageId, taskIds: [taskId] },
+                },
+              },
+            },
+            {
+              id: EventId.make("event:promote-completion-task"),
+              type: "subagent.updated",
+              threadId,
+              runId: first.runId,
+              nodeId: taskId,
+              occurredAt: now,
+              payload: {
+                id: taskId,
+                threadId,
+                runId: first.runId,
+                parentNodeId: first.rootNodeId,
+                origin: "app_owned",
+                createdBy: "agent",
+                driver,
+                providerInstanceId: instanceId,
+                providerThreadId: null,
+                childThreadId: null,
+                nativeTaskRef: null,
+                prompt: "Do background work",
+                title: "Background test",
+                model: null,
+                completionWake: "settled_only",
+                completionDelivery: { state: "claimed", observedByRunId: null },
+                status: "completed",
+                result: "done",
+                startedAt: now,
+                completedAt: now,
+                updatedAt: now,
+              },
+            },
+          ],
+        });
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("completion"),
+          threadId,
+          messageId: completionMessageId,
+          text: "Delegated task completed",
+          attachments: [],
+          dispatchMode: { type: "queue_after_active" },
+          delegatedCompletion: { parentRunId: first.runId, generation: 1, taskIds: [taskId] },
+          createdBy: "agent",
+          creationSource: "server",
+        });
+        yield* TestClock.adjust("1 second");
+        yield* send("queued", "queued", "queue");
+        yield* send("context", "/context", "queue");
+        yield* worker.drain();
+
+        const beforePromote = yield* orchestrator.getThreadProjection(threadId);
+        const completionText = beforePromote.messages.find(
+          (message) => message.id === completionMessageId,
+        )?.text;
+        const contextRun = beforePromote.runs.find(
+          (run) => run.userMessageId === MessageId.make("message:context"),
+        )!;
+        yield* orchestrator.dispatch({
+          type: "queued-message.promote-to-steer",
+          commandId: CommandId.make("promote-behind-queued"),
+          threadId,
+          queuedRunId: contextRun.id,
+          targetRunId: first.runId,
+        });
+        yield* worker.drain();
+
+        assert.deepEqual(steered, []);
+        assert.deepEqual(yield* read(threadId), {
+          queue: [completionText, "/context", "queued"],
+          started: ["first"],
+          stopRequested: false,
+        });
+        const afterPromote = yield* orchestrator.getThreadProjection(threadId);
+        assert.equal(afterPromote.runs.find((run) => run.id === contextRun.id)?.queuePosition, 1);
+
+        const blocked = yield* orchestrator
+          .dispatch({
+            type: "queued-message.promote-to-steer",
+            commandId: CommandId.make("promote-already-first"),
+            threadId,
+            queuedRunId: contextRun.id,
+            targetRunId: first.runId,
+          })
+          .pipe(Effect.flip);
+        yield* worker.drain();
+
+        assert.equal(blocked._tag, "OrchestratorDispatchError");
+        assert.include(String(blocked.cause), "automatic completion");
+        assert.deepEqual(yield* read(threadId), {
+          queue: [completionText, "/context", "queued"],
+          started: ["first"],
+          stopRequested: false,
+        });
+      }).pipe(Effect.provide(layer));
+    }),
+);
+
 it.effect("stops the running turn for a goal an agent steers into it", () =>
   Effect.gen(function* () {
     const { started, steered, layer, startFirstTurn, read } = yield* goalHarness("goal-raw-steer");
