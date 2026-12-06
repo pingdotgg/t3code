@@ -3197,6 +3197,24 @@ it.effect(
         },
       ];
 
+      const makeLiveTailService = (
+        events: ReadonlyArray<OrchestrationV2StoredEvent>,
+        onAfterSequence?: (afterSequence: number | undefined) => void,
+      ) =>
+        ({
+          ensureLegacyTranscript: () => Effect.void,
+          streamStoredEventsFrom: (
+            input: Parameters<
+              ThreadManagement.ThreadManagementService["Service"]["streamStoredEventsFrom"]
+            >[0],
+          ) => {
+            onAfterSequence?.(input?.afterSequence);
+            const afterSequence = input?.afterSequence ?? 0;
+            return Stream.fromIterable(events.filter((event) => event.sequence > afterSequence));
+          },
+        }) as unknown as ThreadManagement.ThreadManagementService["Service"];
+
+      let preDropTailAfterSequence: number | undefined;
       const preDropItems = yield* subscribeOrchestrationV2Thread({
         threadId,
         afterSequence: 0,
@@ -3206,11 +3224,14 @@ it.effect(
       }).pipe(
         Effect.flatMap(Stream.runCollect),
         Effect.map((items) => Array.from(items)),
-        Effect.provideService(ThreadManagement.ThreadManagementService, {
-          ensureLegacyTranscript: () => Effect.void,
-          streamStoredEventsFrom: () => Stream.fromIterable(preDropLive),
-        } as unknown as ThreadManagement.ThreadManagementService["Service"]),
+        Effect.provideService(
+          ThreadManagement.ThreadManagementService,
+          makeLiveTailService(preDropLive, (afterSequence) => {
+            preDropTailAfterSequence = afterSequence;
+          }),
+        ),
       );
+      assert.equal(preDropTailAfterSequence, initialHighWater);
 
       // Persist the two pre-drop live events plus missed mid-turn events recorded while disconnected.
       yield* persistEvent({
@@ -3281,6 +3302,7 @@ it.effect(
         },
       ];
 
+      let resumedTailAfterSequence: number | undefined;
       const resumedItems = yield* subscribeOrchestrationV2Thread({
         threadId,
         afterSequence: dropSequence,
@@ -3290,13 +3312,17 @@ it.effect(
       }).pipe(
         Effect.flatMap(Stream.runCollect),
         Effect.map((items) => Array.from(items)),
-        Effect.provideService(ThreadManagement.ThreadManagementService, {
-          ensureLegacyTranscript: () => Effect.void,
-          streamStoredEventsFrom: () => Stream.fromIterable(liveTail),
-        } as unknown as ThreadManagement.ThreadManagementService["Service"]),
+        Effect.provideService(
+          ThreadManagement.ThreadManagementService,
+          makeLiveTailService(liveTail, (afterSequence) => {
+            resumedTailAfterSequence = afterSequence;
+          }),
+        ),
       );
+      assert.equal(resumedTailAfterSequence, replayEndSequence);
 
       // Unbroken legacy non-delta stream over the exact same sequence of events.
+      let legacyTailAfterSequence: number | undefined;
       const legacyItems = yield* subscribeOrchestrationV2Thread({
         threadId,
         afterSequence: 0,
@@ -3305,11 +3331,14 @@ it.effect(
       }).pipe(
         Effect.flatMap(Stream.runCollect),
         Effect.map((items) => Array.from(items)),
-        Effect.provideService(ThreadManagement.ThreadManagementService, {
-          ensureLegacyTranscript: () => Effect.void,
-          streamStoredEventsFrom: () => Stream.fromIterable(liveTail),
-        } as unknown as ThreadManagement.ThreadManagementService["Service"]),
+        Effect.provideService(
+          ThreadManagement.ThreadManagementService,
+          makeLiveTailService(liveTail, (afterSequence) => {
+            legacyTailAfterSequence = afterSequence;
+          }),
+        ),
       );
+      assert.equal(legacyTailAfterSequence, replayEndSequence);
 
       const codec = Schema.toCodecJson(OrchestrationV2ThreadStreamItem);
       const wireRoundTrip = (items: ReadonlyArray<OrchestrationV2ThreadStreamItem>) =>

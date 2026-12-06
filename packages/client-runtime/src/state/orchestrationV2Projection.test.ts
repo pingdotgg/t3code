@@ -1048,9 +1048,17 @@ describe("applyOrchestrationV2ThreadTextDelta", () => {
         occurredAt: later,
       }),
     ).toBeNull();
-    // Mirrored item points to wrong item type (reasoning instead of assistant_message)
+    // Mirrored item points to wrong item type (reasoning instead of assistant_message) with matching offset
+    const threeCharReasoning: OrchestrationV2TurnItem = { ...streamingReasoning, text: "Thi" };
+    const wrongMirrorProjection: OrchestrationV2ThreadProjection = {
+      ...baseProjection,
+      turnItems: [streamingReply, threeCharReasoning, streamingPlanItem],
+      visibleTurnItems: baseProjection.visibleTurnItems.map((row) =>
+        row.sourceItemId === reasoningId ? { ...row, item: threeCharReasoning } : row,
+      ),
+    };
     expect(
-      applyOrchestrationV2ThreadTextDelta(baseProjection, {
+      applyOrchestrationV2ThreadTextDelta(wrongMirrorProjection, {
         kind: "text-delta",
         sequence: 4,
         target: "message",

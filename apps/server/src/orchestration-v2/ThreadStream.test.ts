@@ -850,6 +850,20 @@ describe("withLiveTextDeltas", () => {
 
         const legacyWire = wireRoundTrip(legacyItems);
         const deltaWire = wireRoundTrip(deltaItems);
+        const legacyResetIndex = legacyWire.decoded.findIndex(
+          (item) => item.kind === "snapshot" && item.snapshotSequence === 20,
+        );
+        const deltaResetIndex = deltaWire.decoded.findIndex(
+          (item) => item.kind === "snapshot" && item.snapshotSequence === 20,
+        );
+        expect(legacyResetIndex).toBeGreaterThan(0);
+        expect(deltaResetIndex).toBeGreaterThan(0);
+        // Compare before the replacement snapshot so a wrong reply or reasoning suffix cannot be masked.
+        expect(
+          applyWireStream(emptyProjection(), deltaWire.decoded.slice(0, deltaResetIndex)),
+        ).toEqual(
+          applyWireStream(emptyProjection(), legacyWire.decoded.slice(0, legacyResetIndex)),
+        );
         expect(applyWireStream(emptyProjection(), deltaWire.decoded)).toEqual(
           applyWireStream(emptyProjection(), legacyWire.decoded),
         );

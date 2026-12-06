@@ -34,7 +34,7 @@ import type { WsRpcProtocolClient } from "../rpc/protocol.ts";
 import type { RpcSession } from "../rpc/session.ts";
 import { v2Now, v2Projection, v2ThreadId } from "./orchestrationV2TestFixtures.ts";
 import * as ThreadSnapshotLoader from "./threadSnapshotHttp.ts";
-import type { EnvironmentThreadState } from "./threadState.ts";
+import { EMPTY_ENVIRONMENT_THREAD_STATE, type EnvironmentThreadState } from "./threadState.ts";
 import { applyThreadStreamItem, initialThreadStreamState } from "./threadStream.ts";
 import { makeEnvironmentThreadState } from "./threads.ts";
 
@@ -154,15 +154,20 @@ describe("makeEnvironmentThreadState text-delta resync", () => {
     ) => Stream.Stream<OrchestrationV2ThreadStreamItem>,
     options?: {
       readonly initialText?: string;
+      readonly resumeCache?: NonNullable<Parameters<typeof makeEnvironmentThreadState>[1]>;
+      readonly initialConfig?: (call: number) => Effect.Effect<ServerConfig>;
       readonly onObserved?: (value: EnvironmentThreadState) => Effect.Effect<void>;
     },
   ) =>
     Effect.gen(function* () {
       const inputs: Array<OrchestrationV2SubscribeThreadInput> = [];
       const observedStatuses: Array<EnvironmentThreadState["status"]> = [];
+      const statusesAtSubscribe: Array<EnvironmentThreadState["status"]> = [];
       const observerStarted = yield* Deferred.make<void>();
       const subscriptionCount = yield* SubscriptionRef.make(0);
       let attempt = 0;
+      let initialConfigCall = 0;
+      let stateRef: SubscriptionRef.SubscriptionRef<EnvironmentThreadState> | undefined;
 
       const makeSession = (): RpcSession => {
         const client = {
@@ -173,6 +178,17 @@ describe("makeEnvironmentThreadState text-delta resync", () => {
             const currentAttempt = ++attempt;
             return Stream.unwrap(
               Deferred.await(observerStarted).pipe(
+                Effect.andThen(
+                  stateRef === undefined
+                    ? Effect.void
+                    : SubscriptionRef.get(stateRef).pipe(
+                        Effect.tap((current) =>
+                          Effect.sync(() => {
+                            statusesAtSubscribe.push(current.status);
+                          }),
+                        ),
+                      ),
+                ),
                 Effect.andThen(SubscriptionRef.set(subscriptionCount, currentAttempt)),
                 Effect.as(streamFor(currentAttempt, input)),
               ),
@@ -181,7 +197,10 @@ describe("makeEnvironmentThreadState text-delta resync", () => {
         } as unknown as WsRpcProtocolClient;
         return {
           client,
-          initialConfig: Effect.succeed(CONFIG),
+          initialConfig: Effect.suspend(() => {
+            const call = ++initialConfigCall;
+            return options?.initialConfig?.(call) ?? Effect.succeed(CONFIG);
+          }),
           subscribeServerConfig: () => Stream.empty,
           ready: Effect.void,
           probe: Effect.void,
@@ -236,11 +255,12 @@ describe("makeEnvironmentThreadState text-delta resync", () => {
         load: () => Effect.succeed({ _tag: "unavailable" }),
       });
 
-      const threadState = yield* makeEnvironmentThreadState(v2ThreadId).pipe(
+      const threadState = yield* makeEnvironmentThreadState(v2ThreadId, options?.resumeCache).pipe(
         Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
         Effect.provideService(Persistence.EnvironmentCacheStore, cache),
         Effect.provideService(ThreadSnapshotLoader.ThreadSnapshotLoader, snapshotLoader),
       );
+      stateRef = threadState;
 
       yield* SubscriptionRef.changes(threadState).pipe(
         Stream.tap(() => Deferred.succeed(observerStarted, undefined)),
@@ -270,6 +290,7 @@ describe("makeEnvironmentThreadState text-delta resync", () => {
       return {
         inputs,
         observedStatuses,
+        statusesAtSubscribe,
         subscriptionCount,
         threadState,
         waitForState,
@@ -666,17 +687,31 @@ describe("makeEnvironmentThreadState text-delta resync", () => {
     "drops live to synchronizing when a warm resume receives a mismatched delta and synchronized in one chunk",
     () =>
       Effect.gen(function* () {
-        const firstStream = yield* Queue.unbounded<OrchestrationV2ThreadStreamItem>();
-        const thirdStream = yield* Queue.unbounded<OrchestrationV2ThreadStreamItem>();
-        const reachedLive = yield* Deferred.make<void>();
+        const secondStream = yield* Queue.unbounded<OrchestrationV2ThreadStreamItem>();
+        const repairRequested = yield* Deferred.make<void>();
+        const allowRepairSubscribe = yield* Deferred.make<void>();
         const droppedToSync = yield* Deferred.make<void>();
-        let postReplaceLiveCount = 0;
-        let replaced = false;
+        let postDropLiveCount = 0;
+        let sawSynchronizing = false;
+
+        // Seed a retained-live resume cache so attempt 1 keeps status "live" across makeSubscribeInput.
+        const resumeCache: NonNullable<Parameters<typeof makeEnvironmentThreadState>[1]> = {
+          owner: undefined,
+          snapshot: {
+            state: {
+              ...EMPTY_ENVIRONMENT_THREAD_STATE,
+              data: Option.some(streamingProjection("Hello")),
+              status: "live",
+              sequence: 11,
+            },
+            sequence: 11,
+            persisted: true,
+          },
+        };
 
         const harness = yield* makeDeltaHarness(
           (attempt) => {
-            if (attempt === 1) return Stream.fromQueue(firstStream);
-            if (attempt === 2) {
+            if (attempt === 1) {
               // Same-chunk replay + synchronized marker (batched sync framing).
               return Stream.fromArray<OrchestrationV2ThreadStreamItem>([
                 {
@@ -692,65 +727,54 @@ describe("makeEnvironmentThreadState text-delta resync", () => {
                 { kind: "synchronized" },
               ]);
             }
-            return Stream.fromQueue(thirdStream);
+            return Stream.fromQueue(secondStream);
           },
           {
+            resumeCache,
+            initialConfig: (call) =>
+              call === 1
+                ? Effect.succeed(CONFIG)
+                : Deferred.succeed(repairRequested, undefined).pipe(
+                    Effect.andThen(Deferred.await(allowRepairSubscribe)),
+                    Effect.as(CONFIG),
+                  ),
             onObserved: (value) =>
               Effect.gen(function* () {
-                if (!replaced) {
-                  if (value.sequence === 11 && value.status === "live") {
-                    yield* Deferred.succeed(reachedLive, undefined);
-                  }
-                  return;
-                }
                 if (value.status === "synchronizing") {
+                  sawSynchronizing = true;
                   yield* Deferred.succeed(droppedToSync, undefined);
-                } else if (value.status === "live" && value.sequence < 15) {
-                  postReplaceLiveCount += 1;
+                } else if (sawSynchronizing && value.status === "live" && value.sequence < 15) {
+                  postDropLiveCount += 1;
                 }
               }),
           },
         );
 
-        // Reach live at sequence 11 ("Hello").
-        yield* Queue.offerAll(firstStream, [
-          { kind: "synchronized" },
-          {
-            kind: "text-delta",
-            sequence: 11,
-            target: "message",
-            id: MESSAGE_ID,
-            mirrorItemId: ITEM_ID,
-            offset: 3,
-            chunk: "lo",
-            occurredAt: LATER,
-          },
-        ]);
-        yield* Deferred.await(reachedLive);
-
-        // Warm resume keeps status "live" until attempt 2 arrives; attempt 2 sends a mismatched
-        // delta + synchronized in one chunk and must drop to "synchronizing" and force a snapshot.
-        replaced = true;
-        yield* harness.replaceSession;
-        yield* harness.waitForSubscription(3);
-        yield* Deferred.await(droppedToSync);
-
-        expect(postReplaceLiveCount).toBe(0);
-        expect(harness.inputs[1]).toMatchObject({
-          threadId: v2ThreadId,
-          afterSequence: 11,
-          acceptTextDeltas: true,
-        });
-        expect("afterSequence" in harness.inputs[2]!).toBe(false);
-        expect(harness.inputs[2]).toMatchObject({ threadId: v2ThreadId, acceptTextDeltas: true });
-
+        // Attempt 2 pauses inside initialConfig before markSynchronizing runs, proving the
+        // mismatched batch itself transitioned retained "live" to "synchronizing".
+        yield* Deferred.await(repairRequested);
+        expect(harness.statusesAtSubscribe[0]).toBe("live");
         const beforeRepair = yield* SubscriptionRef.get(harness.threadState);
         expect(beforeRepair.status).toBe("synchronizing");
         expect(beforeRepair.sequence).toBe(11);
         expect(Option.getOrNull(beforeRepair.data)?.messages[0]?.text).toBe("Hello");
+        expect(resumeCache.snapshot?.state.status).toBe("synchronizing");
+        yield* Deferred.await(droppedToSync);
+
+        yield* Deferred.succeed(allowRepairSubscribe, undefined);
+        yield* harness.waitForSubscription(2);
+
+        expect(postDropLiveCount).toBe(0);
+        expect(harness.inputs[0]).toMatchObject({
+          threadId: v2ThreadId,
+          afterSequence: 11,
+          acceptTextDeltas: true,
+        });
+        expect("afterSequence" in harness.inputs[1]!).toBe(false);
+        expect(harness.inputs[1]).toMatchObject({ threadId: v2ThreadId, acceptTextDeltas: true });
 
         // Same-chunk snapshot + synchronized heals cleanly back to live.
-        yield* Queue.offerAll(thirdStream, [
+        yield* Queue.offerAll(secondStream, [
           {
             kind: "snapshot",
             snapshotSequence: 15,
