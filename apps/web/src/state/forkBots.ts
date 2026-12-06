@@ -8,6 +8,8 @@ import { createForkBotsEnvironmentAtoms } from "@t3tools/client-runtime/state/fo
 import {
   type EnvironmentId,
   type ForkBot,
+  type ForkBotQuestion,
+  forkBotItemDueMs,
   ForkBotsListResult,
   type ScopedThreadRef,
   ThreadId,
@@ -36,6 +38,7 @@ import { serverEnvironment } from "./server";
 import { environmentThreadShells, threadEnvironment } from "./threads";
 import { useOrchestrationCommand } from "./use-orchestration-command";
 import { forkQuestionsPrompt } from "../components/chat/ForkQuestionsButton";
+import { resolveBotsSection } from "../components/Sidebar.forkBots.logic";
 
 const botIdsKeyAtom = Atom.family((environmentId: EnvironmentId) =>
   Atom.make((get) => {
@@ -60,11 +63,25 @@ const botReportsKeyAtom = Atom.family((environmentId: EnvironmentId) =>
   ),
 );
 
+const botPickersKeyAtom = Atom.family((environmentId: EnvironmentId) =>
+  Atom.make((get) =>
+    get(environmentThreadShells.threadShellsAtom)
+      .filter(
+        (thread) =>
+          thread.environmentId === environmentId && thread.botId && thread.hasPendingUserInput,
+      )
+      .map((thread) => `${thread.id}:${thread.pendingUserInputAt ?? ""}:${thread.archivedAt ?? ""}`)
+      .toSorted()
+      .join(","),
+  ),
+);
+
 const forkBotsEnvironment = createForkBotsEnvironmentAtoms(
   connectionAtomRuntime,
   serverEnvironment.settingsValueAtom,
   botIdsKeyAtom,
   botReportsKeyAtom,
+  botPickersKeyAtom,
 );
 
 /** Every item the environment's bots report for the user, fetched while the queue is shown. */
@@ -72,6 +89,72 @@ export function useForkBotQueue(environmentId: EnvironmentId | null) {
   return useEnvironmentQuery(
     environmentId === null ? null : forkBotsEnvironment.queue({ environmentId, input: {} }),
   );
+}
+
+const botEnvironmentIdsAtom = Atom.make((get) =>
+  [
+    ...new Set(
+      get(environmentThreadShells.threadShellsAtom).flatMap((thread) =>
+        thread.botId ? [thread.environmentId] : [],
+      ),
+    ),
+  ]
+    .toSorted()
+    .join(","),
+);
+
+const botQuestionsAtom = Atom.family((environmentIds: string) =>
+  Atom.make((get) => {
+    let pending = false;
+    const questions: Array<ForkBotQuestion & { readonly environmentId: EnvironmentId }> = [];
+    const dueByBot = new Map<string, number>();
+    for (const id of environmentIds.split(",").filter(Boolean)) {
+      const environmentId = id as EnvironmentId;
+      const result = get(forkBotsEnvironment.questions({ environmentId, input: {} }));
+      pending ||= result._tag === "Initial";
+      for (const question of AsyncResult.getOrElse(result, () => null)?.questions ?? []) {
+        questions.push({ ...question, environmentId });
+      }
+      const queue = get(forkBotsEnvironment.queue({ environmentId, input: {} }));
+      for (const { botId, item } of AsyncResult.getOrElse(queue, () => null)?.entries ?? []) {
+        if (item.due === undefined) continue;
+        const key = forkBotKey(environmentId, botId);
+        const dueMs = forkBotItemDueMs(item.due);
+        if (dueMs < (dueByBot.get(key) ?? Infinity)) dueByBot.set(key, dueMs);
+      }
+    }
+    return { pending, questions, dueByBot };
+  }),
+);
+
+/** Every bot thread, keyed `environmentId\nthreadId`, in the order the sidebar lists them fully open. */
+const botSidebarOrderAtom = Atom.make((get) => {
+  const bots = get(environmentThreadShells.threadShellsAtom).filter(
+    (thread) => thread.botId && thread.archivedAt === null,
+  );
+  const environmentIds = [...new Set(bots.map((thread) => thread.environmentId))]
+    .toSorted()
+    .join(",");
+  const lookup = get(botsLookupAtom(environmentIds));
+  const grouping = (thread: EnvironmentThreadShell) =>
+    thread.botId ? (lookup.get(forkBotKey(thread.environmentId, thread.botId)) ?? null) : null;
+  const { rows } = resolveBotsSection(bots, {
+    expanded: true,
+    showAll: true,
+    routeThreadKey: null,
+    grouping,
+    expandedGroups: new Set(bots.flatMap((thread) => grouping(thread)?.group ?? [])),
+  });
+  return rows.map((row) => forkBotKey(row.thread.environmentId, row.thread.id)).join(",");
+});
+
+export const forkBotKey = (environmentId: string, id: string) => `${environmentId}\n${id}`;
+
+/** Every open picker on the bots' threads, with each bot's soonest due item and sidebar order. */
+export function useForkBotQuestions() {
+  const data = useAtomValue(botQuestionsAtom(useAtomValue(botEnvironmentIdsAtom)));
+  const sidebarOrder = useAtomValue(botSidebarOrderAtom);
+  return { ...data, sidebarOrder: sidebarOrder.split(",").filter(Boolean) };
 }
 
 const botsListAtom = (environmentId: EnvironmentId) =>

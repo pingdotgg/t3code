@@ -11,6 +11,8 @@ export function createForkBotsEnvironmentAtoms<R, E>(
   botIdsKeyAtom: (environmentId: EnvironmentId) => Atom.Atom<string>,
   /** Changes whenever a bot thread reports, is archived, or is settled, so the queue refetches. */
   botReportsKeyAtom: (environmentId: EnvironmentId) => Atom.Atom<string>,
+  /** Changes whenever a bot thread's open picker changes, so new pickers stream into the view. */
+  botPickersKeyAtom: (environmentId: EnvironmentId) => Atom.Atom<string>,
 ) {
   const refreshKeyAtom = Atom.family((environmentId: EnvironmentId) =>
     Atom.make((get) => {
@@ -28,6 +30,11 @@ export function createForkBotsEnvironmentAtoms<R, E>(
       label: "environment-data:fork-bots:queue",
       tag: WS_METHODS.forkBotQueue,
       refreshTrigger: ({ environmentId }) => botReportsKeyAtom(environmentId),
+    }),
+    questions: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:fork-bots:questions",
+      tag: WS_METHODS.forkBotQuestions,
+      refreshTrigger: ({ environmentId }) => botPickersKeyAtom(environmentId),
     }),
   };
 }

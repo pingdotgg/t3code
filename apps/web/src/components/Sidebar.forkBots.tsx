@@ -13,10 +13,11 @@ import {
   EyeOffIcon,
   HistoryIcon,
   ListTodoIcon,
+  MessageCircleQuestionIcon,
   NetworkIcon,
   ReplyIcon,
 } from "lucide-react";
-import { Link } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
 import { createElement, lazy, type ReactNode, Suspense, useState } from "react";
 
 import { useLocalStorage } from "../hooks/useLocalStorage";
@@ -168,12 +169,16 @@ export function BotsHeader(props: {
     : gt({ context: "sidebar bots section" })`Quiet bots hidden. Click to show all`;
   const mapLabel = gt({ context: "sidebar bots section" })`Open the bots map`;
   const sessionLabel = gt({ context: "sidebar bots section" })`Start /here with every bot`;
+  const questionsLabel = gt({ context: "sidebar bots section" })`Answer every bot's questions`;
   const startSessions = useStartForkBotSessions();
+  const navigate = useNavigate();
   const sessionTargets = forkBotSessionTargets(section.threads);
   const startAllSessions = async () => {
     const message = `${gt`Start /here with ${{ count: sessionTargets.length }} bots?`}\n${gt`Each bot starts a live session in its own thread.`}`;
     const confirmed = (await requestConfirmDialog(message)) ?? window.confirm(message);
-    if (confirmed) await startSessions(sessionTargets);
+    if (!confirmed) return;
+    await startSessions(sessionTargets);
+    await navigate({ to: "/bots/questions" });
   };
   const dock = section.expanded ? [] : section.needsYou;
   return (
@@ -229,6 +234,20 @@ export function BotsHeader(props: {
           <TooltipPopup side="top">{sessionLabel}</TooltipPopup>
         </Tooltip>
       ) : null}
+      <Tooltip>
+        <TooltipTrigger
+          render={
+            <Link
+              to="/bots/questions"
+              aria-label={questionsLabel}
+              className="inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-sidebar-muted-foreground hover:text-sidebar-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70"
+            />
+          }
+        >
+          <MessageCircleQuestionIcon className="size-3" />
+        </TooltipTrigger>
+        <TooltipPopup side="top">{questionsLabel}</TooltipPopup>
+      </Tooltip>
       <Tooltip>
         <TooltipTrigger
           render={
