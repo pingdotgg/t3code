@@ -22587,5 +22587,9 @@
       }
     ]
   ],
-  "4ffc7bec32e0b867": ["Navigeringsposter: ", ["enabled"], " av ", ["total"], " på"]
+  "4ffc7bec32e0b867": ["Navigeringsposter: ", ["enabled"], " av ", ["total"], " på"],
+  "08ebab2999917626": "Visa i sidofältet",
+  "1538da092812d9e6": "Dölj från sidofältet",
+  "a45012d286d9f755": "Det gick inte att uppdatera synligheten i sidofältet",
+  "3e8940b190ab44fb": "Den här miljöns server stöder inte visning av arbetsflödestrådar i sidofältet än. Uppdatera servern för att använda det."
 }

@@ -14589,5 +14589,10 @@
         "other": ["Próbowano sprawdzić serwery MCP ", ["count"], " razy"]
       }
     ]
-  ]
+  ],
+  "08ebab2999917626": "Pokaż na pasku bocznym",
+  "1538da092812d9e6": "Ukryj na pasku bocznym",
+  "8724c4ad26743551": "Nie można zaktualizować widoczności na pasku bocznym",
+  "3e8940b190ab44fb": "Serwer tego środowiska nie obsługuje jeszcze pokazywania wątków workflow na pasku bocznym. Zaktualizuj serwer, aby z tego korzystać.",
+  "f9403840f1109f6a": "Nie udało się zmienić widoczności na pasku bocznym."
 }

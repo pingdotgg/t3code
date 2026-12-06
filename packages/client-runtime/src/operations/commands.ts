@@ -661,6 +661,20 @@ export const setThreadAutoSettle = Effect.fn("EnvironmentCommands.setThreadAutoS
   });
 });
 
+export interface SetThreadWorkflowListedInput extends ThreadCommandInput {
+  readonly listed: boolean;
+}
+export const setThreadWorkflowListed = Effect.fn("EnvironmentCommands.setThreadWorkflowListed")(
+  function* (input: SetThreadWorkflowListedInput) {
+    return yield* dispatch({
+      type: "thread.workflow-listed.set",
+      commandId: yield* allocateCommandId(input),
+      threadId: input.threadId,
+      listed: input.listed,
+    });
+  },
+);
+
 export const reorderPinnedThread = Effect.fn("EnvironmentCommands.reorderPinnedThread")(function* (
   input: ReorderPinnedThreadInput,
 ) {

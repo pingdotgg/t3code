@@ -22442,5 +22442,9 @@
       }
     ]
   ],
-  "4ffc7bec32e0b867": ["Navigation entries: ", ["enabled"], " of ", ["total"], " on"]
+  "4ffc7bec32e0b867": ["Navigation entries: ", ["enabled"], " of ", ["total"], " on"],
+  "08ebab2999917626": "Show in sidebar",
+  "1538da092812d9e6": "Hide from sidebar",
+  "a45012d286d9f755": "Failed to update sidebar visibility",
+  "3e8940b190ab44fb": "This environment's server does not support showing workflow threads in the sidebar yet. Update the server to use it."
 }

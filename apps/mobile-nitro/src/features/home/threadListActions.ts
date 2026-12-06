@@ -549,6 +549,37 @@ export async function setThreadAutoSettle(input: Thread, enabled: boolean) {
   return true;
 }
 
+export async function setThreadWorkflowListed(input: Thread, listed: boolean) {
+  const thread = liveThread(input);
+  const title = m(msg("Could not update sidebar visibility"));
+  if (!checkPermission(thread, title)) return false;
+  const capabilities = appAtomRegistry.get(environmentServerConfigsAtom).get(thread.environmentId)
+    ?.environment.capabilities;
+  if (capabilities?.threadWorkflowPromotion !== true) {
+    alert(
+      title,
+      m(
+        msg(
+          "This environment's server does not support showing workflow threads in the sidebar yet. Update the server to use it.",
+        ),
+      ),
+    );
+    return false;
+  }
+  impactHaptic();
+  const result = await runAtomCommand(
+    appAtomRegistry,
+    threadEnvironment.setWorkflowListed,
+    { environmentId: thread.environmentId, input: { threadId: thread.id, listed } },
+    { reportFailure: false },
+  );
+  if (result._tag === "Failure") {
+    alert(title, failureText(result.cause, m(msg("The sidebar visibility could not be changed."))));
+    return false;
+  }
+  return true;
+}
+
 const titleRegenerationsInFlight = new Set<string>();
 
 export async function regenerateThreadTitle(input: Thread) {

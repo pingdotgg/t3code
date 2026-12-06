@@ -44,6 +44,7 @@ import {
   readDelegatedUnderParent,
   readEnvironmentServerConfigLoaded,
   readEnvironmentSupportsAutoSettleOptOut,
+  readEnvironmentSupportsWorkflowPromotion,
   readEnvironmentThreadRefs,
   readProject,
   readThreadShell,
@@ -144,6 +145,22 @@ export class ThreadAutoSettleOptOutUnsupportedError extends Schema.TaggedError<T
     return m(
       msg(
         "This environment's server does not support turning auto-settle off per thread yet. Update the server to use it.",
+      ),
+    );
+  }
+}
+
+export class ThreadWorkflowPromotionUnsupportedError extends Schema.TaggedError<ThreadWorkflowPromotionUnsupportedError>()(
+  "ThreadWorkflowPromotionUnsupportedError",
+  {
+    environmentId: EnvironmentId,
+    threadId: ThreadId,
+  },
+) {
+  override get message(): string {
+    return m(
+      msg(
+        "This environment's server does not support showing workflow threads in the sidebar yet. Update the server to use it.",
       ),
     );
   }
@@ -330,6 +347,10 @@ export function useThreadActions() {
   const setThreadAutoSettleMutation = useOrchestrationCommand(threadEnvironment.setAutoSettle, {
     reportFailure: false,
   });
+  const setThreadWorkflowListedMutation = useOrchestrationCommand(
+    threadEnvironment.setWorkflowListed,
+    { reportFailure: false },
+  );
   const reorderPinnedThreadMutation = useOrchestrationCommand(threadEnvironment.reorderPin, {
     reportFailure: false,
   });
@@ -791,6 +812,26 @@ export function useThreadActions() {
     });
   };
 
+  const setThreadWorkflowListed = async (target: ScopedThreadRef, listed: boolean) => {
+    if (!readEnvironmentSupportsWorkflowPromotion(target.environmentId)) {
+      return AsyncResult.failure(
+        Cause.fail(
+          new ThreadWorkflowPromotionUnsupportedError({
+            environmentId: target.environmentId,
+            threadId: target.threadId,
+          }),
+        ),
+      );
+    }
+    ThreadUndo.invalidate("pin", scopedThreadKey(target));
+    ThreadUndo.invalidate("settle", scopedThreadKey(target));
+    ThreadUndo.invalidate("snooze", scopedThreadKey(target));
+    return setThreadWorkflowListedMutation({
+      environmentId: target.environmentId,
+      input: { threadId: target.threadId, listed },
+    });
+  };
+
   const sendPin = async (target: ScopedThreadRef, opts: { orderKey?: string | null } = {}) => {
     if (!readEnvironmentServerConfigLoaded(target.environmentId)) {
       return AsyncResult.failure(
@@ -1087,6 +1128,7 @@ export function useThreadActions() {
     reorderActiveThread,
     markThreadUnread,
     setThreadAutoSettle,
+    setThreadWorkflowListed,
     turnThreadIntoProject: (target: ScopedThreadRef) =>
       createProjectFromThread({
         environmentId: target.environmentId,

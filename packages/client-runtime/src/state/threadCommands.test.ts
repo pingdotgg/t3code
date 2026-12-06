@@ -604,4 +604,75 @@ describe("settle and snooze while the environment is offline", () => {
       yield* nothingPending(h);
     }),
   );
+
+  it.effect(
+    "optimistically toggles workflow thread sidebar visibility and reconciles on reply",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* makeHarness({ connected: true });
+        const workflowThread = {
+          ...SNAPSHOT.threads[0]!,
+          workflowRun: {
+            environmentId: ENVIRONMENT_ID,
+            runId: "run-1",
+            workflow: "triage",
+            step: "fix",
+          },
+          lineage: { ...SNAPSHOT.threads[0]!.lineage, workflowStep: true },
+        };
+        h.registry.set(h.snapshotAtom(ENVIRONMENT_ID), {
+          ...SNAPSHOT,
+          threads: [workflowThread],
+        });
+
+        const promote = yield* Effect.forkChild(
+          h.commands.setWorkflowListed.run(h.registry, {
+            environmentId: ENVIRONMENT_ID,
+            input: { threadId: THREAD_ID, listed: true },
+          }),
+          { startImmediately: true },
+        );
+        const request = yield* Queue.take(h.requests);
+        expect(request.command).toMatchObject({
+          type: "thread.workflow-listed.set",
+          threadId: THREAD_ID,
+          listed: true,
+        });
+        expect(h.registry.get(h.visibleAtom)?.threads[0]?.lineage.workflowStep).toBeUndefined();
+
+        const { workflowStep: _workflowStep, ...listedLineage } = workflowThread.lineage;
+        h.registry.set(h.snapshotAtom(ENVIRONMENT_ID), {
+          ...SNAPSHOT,
+          snapshotSequence: 2,
+          threads: [{ ...workflowThread, lineage: listedLineage }],
+        });
+        yield* Deferred.succeed(request.reply, { sequence: 2 });
+        yield* Fiber.join(promote);
+        expect(h.registry.get(h.visibleAtom)?.threads[0]?.lineage.workflowStep).toBeUndefined();
+
+        const hide = yield* Effect.forkChild(
+          h.commands.setWorkflowListed.run(h.registry, {
+            environmentId: ENVIRONMENT_ID,
+            input: { threadId: THREAD_ID, listed: false },
+          }),
+          { startImmediately: true },
+        );
+        const hideRequest = yield* Queue.take(h.requests);
+        expect(hideRequest.command).toMatchObject({
+          type: "thread.workflow-listed.set",
+          threadId: THREAD_ID,
+          listed: false,
+        });
+        expect(h.registry.get(h.visibleAtom)?.threads[0]?.lineage.workflowStep).toBe(true);
+
+        h.registry.set(h.snapshotAtom(ENVIRONMENT_ID), {
+          ...SNAPSHOT,
+          snapshotSequence: 3,
+          threads: [workflowThread],
+        });
+        yield* Deferred.succeed(hideRequest.reply, { sequence: 3 });
+        yield* Fiber.join(hide);
+        expect(h.registry.get(h.visibleAtom)?.threads[0]?.lineage.workflowStep).toBe(true);
+      }),
+  );
 });

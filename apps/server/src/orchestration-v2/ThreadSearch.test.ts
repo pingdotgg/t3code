@@ -391,6 +391,46 @@ it.layer(layerTest)("ThreadSearch", (it) => {
           (yield* search.searchThreads({ query: "pelican" })).matches.map((m) => m.threadId),
           [listed],
         );
+
+        const workflowProjection = yield* projections.getThread(workflow);
+        const { workflowStep: _workflowStep, ...promotedLineage } = workflowProjection.lineage;
+        yield* projections.apply({
+          id: EventId.make("promote:workflow-pelican"),
+          type: "thread.metadata-updated",
+          threadId: workflow,
+          providerInstanceId,
+          occurredAt: at(10),
+          payload: { ...workflowProjection, lineage: promotedLineage, updatedAt: at(10) },
+        });
+        assert.sameMembers(
+          (yield* search.search({ query: "pelican" })).matches.map((m) => m.threadId),
+          [listed, workflow],
+        );
+        assert.sameMembers(
+          (yield* search.searchThreads({ query: "pelican" })).matches.map((m) => m.threadId),
+          [listed, workflow],
+        );
+
+        yield* projections.apply({
+          id: EventId.make("hide:workflow-pelican"),
+          type: "thread.metadata-updated",
+          threadId: workflow,
+          providerInstanceId,
+          occurredAt: at(11),
+          payload: {
+            ...workflowProjection,
+            lineage: { ...promotedLineage, workflowStep: true },
+            updatedAt: at(11),
+          },
+        });
+        assert.deepEqual(
+          (yield* search.search({ query: "pelican" })).matches.map((m) => m.threadId),
+          [listed],
+        );
+        assert.deepEqual(
+          (yield* search.searchThreads({ query: "pelican" })).matches.map((m) => m.threadId),
+          [listed],
+        );
       }),
   );
 

@@ -13583,5 +13583,10 @@
         "other": ["Tentative de vérification des serveurs MCP ", ["count"], " fois"]
       }
     ]
-  ]
+  ],
+  "08ebab2999917626": "Afficher dans la barre latérale",
+  "1538da092812d9e6": "Masquer de la barre latérale",
+  "8724c4ad26743551": "Impossible de mettre à jour la visibilité dans la barre latérale",
+  "3e8940b190ab44fb": "Le serveur de cet environnement ne permet pas encore d’afficher les fils de workflow dans la barre latérale. Mettez à jour le serveur pour l’utiliser.",
+  "f9403840f1109f6a": "Impossible de modifier la visibilité dans la barre latérale."
 }

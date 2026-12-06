@@ -62,6 +62,7 @@ import {
   WorkflowReferencePanel,
 } from "./WorkflowReferences";
 import WorkflowThreadPane from "./WorkflowThreadPane";
+import { WorkflowThreadSidebarToggle } from "./WorkflowThreadSidebarToggle";
 import {
   RelativeLabel,
   WorkflowChip,
@@ -1978,6 +1979,13 @@ function LinkedViewer({
   const full: WorkflowRunReference | null =
     reference === null ? null : { state: null, steps: [], origin: "step", ...reference };
   const openPage = full === null ? null : openReferencePage(full);
+  const threadRef =
+    "thread" in tab && runProblem === null
+      ? scopeThreadRef(
+          tab.env === undefined ? environmentId : EnvironmentId.make(tab.env),
+          ThreadId.make(tab.thread),
+        )
+      : null;
   return (
     <div ref={boxRef} className="absolute inset-0 isolate z-20 flex flex-col bg-background">
       <div className="flex h-9 shrink-0 items-center gap-1 border-b px-2">
@@ -1987,6 +1995,13 @@ function LinkedViewer({
           <Kbd>Esc</Kbd>
         </Button>
         <span className="flex-1" />
+        {threadRef === null ? null : (
+          <WorkflowThreadSidebarToggle
+            viaEnvironmentId={environmentId}
+            threadRef={threadRef}
+            variant="label"
+          />
+        )}
         {openPage === null ? null : (
           <Button
             size="icon-xs"
@@ -2015,14 +2030,11 @@ function LinkedViewer({
         aria-label={gt`Linked item`}
         className="flex min-h-0 flex-1 flex-col overflow-y-auto outline-none"
       >
-        {"thread" in tab && runProblem === null ? (
+        {threadRef !== null ? (
           <WorkflowThreadPane
-            key={tab.thread}
+            key={threadRef.threadId}
             viaEnvironmentId={environmentId}
-            threadRef={scopeThreadRef(
-              tab.env === undefined ? environmentId : EnvironmentId.make(tab.env),
-              ThreadId.make(tab.thread),
-            )}
+            threadRef={threadRef}
           />
         ) : full === null ? (
           <p className="p-4 text-xs text-muted-foreground" role="status">

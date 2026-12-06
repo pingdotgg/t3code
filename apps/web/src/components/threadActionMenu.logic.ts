@@ -9,6 +9,8 @@ export type ThreadActionMenuId =
   | "new-thread-on-branch"
   | "filter-by-project"
   | "turn-into-project"
+  | "promote-workflow-thread"
+  | "hide-workflow-thread"
   | "project-settings"
   | "pin"
   | "unpin"
@@ -132,6 +134,8 @@ export interface ThreadActionMenuState {
   readonly canMoveWorkspace?: boolean;
   /** A No project thread with its own folder, on a server that can promote it. */
   readonly canTurnIntoProject?: boolean;
+  /** Workflow-created threads can switch between hidden in their run and visible in the sidebar. */
+  readonly workflowSidebarAction?: "promote" | "hide" | null;
 }
 
 /** Local navigation, read markers, and copying remain available to read-only clients. */
@@ -187,6 +191,23 @@ export function buildThreadActionMenuItems(
           },
         ]
       : []),
+    ...(state.workflowSidebarAction === "promote"
+      ? [
+          {
+            id: "promote-workflow-thread" as const,
+            label: resolve(msg("Show in sidebar")),
+            icon: "panel-left",
+          },
+        ]
+      : state.workflowSidebarAction === "hide"
+        ? [
+            {
+              id: "hide-workflow-thread" as const,
+              label: resolve(msg("Hide from sidebar")),
+              icon: "panel-left-close",
+            },
+          ]
+        : []),
     ...(state.supports.pinning
       ? [
           state.isPinned

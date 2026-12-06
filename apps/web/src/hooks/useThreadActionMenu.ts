@@ -11,6 +11,7 @@ import {
 import { canSnooze, effectiveSnoozed } from "@t3tools/client-runtime/state/thread-settled";
 import {
   AuthOrchestrationOperateScope,
+  isWorkflowOriginThread,
   type ScopedThreadRef,
   type ThreadId,
   type ContextMenuSource,
@@ -40,6 +41,7 @@ import { readEnvironmentScope } from "../state/session";
 import {
   readEnvironmentServerConfigLoaded,
   readEnvironmentSupportsAutoSettleOptOut,
+  readEnvironmentSupportsWorkflowPromotion,
   readThreadShell,
   useProjects,
 } from "../state/entities";
@@ -94,6 +96,7 @@ export function useThreadActionMenu(input: {
     pinThread,
     confirmAndUnpinThread,
     setThreadAutoSettle,
+    setThreadWorkflowListed,
     archiveThread,
     deleteThread,
     markThreadUnread,
@@ -162,6 +165,14 @@ export function useThreadActionMenu(input: {
       canContinueElsewhere:
         threadCanStartHandoff(thread.handoff) && readCanMoveThreads(threadRef.environmentId),
       canTurnIntoProject: canTurnThreadIntoProject(threadRef),
+      workflowSidebarAction:
+        readEnvironmentSupportsWorkflowPromotion(threadRef.environmentId) &&
+        thread.archivedAt === null &&
+        isWorkflowOriginThread(thread)
+          ? thread.lineage.workflowStep === true
+            ? "promote"
+            : "hide"
+          : null,
     });
     const run = async (action: ThreadActionMenuId) => {
       const api = readLocalApi();
@@ -261,6 +272,12 @@ export function useThreadActionMenu(input: {
         case "auto-settle:disabled":
           await reportFailure(m(msg("Failed to update auto-settle")), () =>
             setThreadAutoSettle(threadRef, action === "auto-settle:enabled"),
+          );
+          return;
+        case "promote-workflow-thread":
+        case "hide-workflow-thread":
+          await reportFailure(m(msg("Failed to update sidebar visibility")), () =>
+            setThreadWorkflowListed(threadRef, action === "promote-workflow-thread"),
           );
           return;
         case "rename":

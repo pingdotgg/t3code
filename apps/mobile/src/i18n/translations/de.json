@@ -13576,5 +13576,10 @@
         "other": ["Versucht, MCP-Server ", ["count"], "-mal zu prüfen"]
       }
     ]
-  ]
+  ],
+  "08ebab2999917626": "In Seitenleiste anzeigen",
+  "1538da092812d9e6": "Aus Seitenleiste ausblenden",
+  "8724c4ad26743551": "Sichtbarkeit in der Seitenleiste konnte nicht aktualisiert werden",
+  "3e8940b190ab44fb": "Der Server dieser Umgebung unterstützt das Anzeigen von Workflow-Threads in der Seitenleiste noch nicht. Aktualisiere den Server, um es zu nutzen.",
+  "f9403840f1109f6a": "Die Sichtbarkeit in der Seitenleiste konnte nicht geändert werden."
 }

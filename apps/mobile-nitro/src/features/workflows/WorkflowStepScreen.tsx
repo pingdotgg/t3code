@@ -116,6 +116,7 @@ export function WorkflowStepScreen() {
         ) : (
           <BeatCard
             key="beat"
+            environmentId={environmentId}
             beat={beat}
             sessionId={sessionId}
             onOpenThread={

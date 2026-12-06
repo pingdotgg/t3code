@@ -13396,5 +13396,10 @@
         "other": ["Försökte kontrollera MCP-servrar ", ["count"], " gånger"]
       }
     ]
-  ]
+  ],
+  "08ebab2999917626": "Visa i sidofältet",
+  "1538da092812d9e6": "Dölj från sidofältet",
+  "8724c4ad26743551": "Det gick inte att uppdatera synligheten i sidofältet",
+  "3e8940b190ab44fb": "Den här miljöns server stöder inte visning av arbetsflödestrådar i sidofältet än. Uppdatera servern för att använda det.",
+  "f9403840f1109f6a": "Det gick inte att ändra synligheten i sidofältet."
 }

@@ -24369,5 +24369,9 @@
       }
     ]
   ],
-  "4ffc7bec32e0b867": ["Elementy nawigacji: włączone ", ["enabled"], " z ", ["total"]]
+  "4ffc7bec32e0b867": ["Elementy nawigacji: włączone ", ["enabled"], " z ", ["total"]],
+  "08ebab2999917626": "Pokaż na pasku bocznym",
+  "1538da092812d9e6": "Ukryj na pasku bocznym",
+  "a45012d286d9f755": "Nie udało się zaktualizować widoczności na pasku bocznym",
+  "3e8940b190ab44fb": "Serwer tego środowiska nie obsługuje jeszcze pokazywania wątków workflow na pasku bocznym. Zaktualizuj serwer, aby z tego korzystać."
 }

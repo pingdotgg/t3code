@@ -22750,5 +22750,9 @@
       }
     ]
   ],
-  "4ffc7bec32e0b867": ["Itens de navegação: ", ["enabled"], " de ", ["total"], " ativados"]
+  "4ffc7bec32e0b867": ["Itens de navegação: ", ["enabled"], " de ", ["total"], " ativados"],
+  "08ebab2999917626": "Mostrar na barra lateral",
+  "1538da092812d9e6": "Ocultar da barra lateral",
+  "a45012d286d9f755": "Falha ao atualizar a visibilidade na barra lateral",
+  "3e8940b190ab44fb": "O servidor deste ambiente ainda não permite mostrar threads de workflow na barra lateral. Atualize o servidor para usar este recurso."
 }

@@ -57,6 +57,15 @@ function environmentSupportsAutoSettleOptOut(
   );
 }
 
+function environmentSupportsWorkflowPromotion(
+  environmentId: EnvironmentThreadShell["environmentId"],
+) {
+  return (
+    appAtomRegistry.get(environmentServerConfigsAtom).get(environmentId)?.environment.capabilities
+      .threadWorkflowPromotion === true
+  );
+}
+
 type ThreadListAction = "archive" | "unarchive" | "delete" | "settle" | "unsettle";
 
 const ACTION_FAILURES: Record<ThreadListAction, string> = {
@@ -256,6 +265,10 @@ export function useThreadListActions(): {
     thread: EnvironmentThreadShell,
     enabled: boolean,
   ) => Promise<boolean>;
+  readonly setThreadWorkflowListed: (
+    thread: EnvironmentThreadShell,
+    listed: boolean,
+  ) => Promise<boolean>;
   readonly moveThread: (
     thread: EnvironmentThreadShell,
     direction: ThreadMoveDestination,
@@ -269,6 +282,9 @@ export function useThreadListActions(): {
   const pinMutation = useAtomCommand(threadEnvironment.pin, { reportFailure: false });
   const unpinMutation = useAtomCommand(threadEnvironment.unpin, { reportFailure: false });
   const setAutoSettleMutation = useAtomCommand(threadEnvironment.setAutoSettle, {
+    reportFailure: false,
+  });
+  const setWorkflowListedMutation = useAtomCommand(threadEnvironment.setWorkflowListed, {
     reportFailure: false,
   });
   const updateThreadMetadata = useAtomCommand(threadEnvironment.updateMetadata, {
@@ -615,6 +631,38 @@ export function useThreadListActions(): {
     }
     return true;
   };
+  const setThreadWorkflowListed = async (thread: EnvironmentThreadShell, listed: boolean) => {
+    if (!checkThreadOperationPermission(thread, m(msg("Could not update sidebar visibility")))) {
+      return false;
+    }
+    if (!environmentSupportsWorkflowPromotion(thread.environmentId)) {
+      Dialog.alert(
+        m(msg("Could not update sidebar visibility")),
+        m(
+          msg(
+            "This environment's server does not support showing workflow threads in the sidebar yet. Update the server to use it.",
+          ),
+        ),
+      );
+      return false;
+    }
+    selectionHaptic();
+    const result = await setWorkflowListedMutation({
+      environmentId: thread.environmentId,
+      input: { threadId: thread.id, listed },
+    });
+    if (result._tag === "Failure") {
+      const error = Cause.squash(result.cause);
+      Dialog.alert(
+        m(msg("Could not update sidebar visibility")),
+        error instanceof Error && errorDisplayMessage(error, m) !== null
+          ? (errorDisplayMessage(error, m) ?? error.message)
+          : m(msg("The sidebar visibility could not be changed.")),
+      );
+      return false;
+    }
+    return true;
+  };
   const regenerateThreadTitle = async (thread: EnvironmentThreadShell) => {
     if (!checkThreadOperationPermission(thread, m(msg("Could not regenerate title")))) return false;
     const key = scopedThreadKey(thread.environmentId, thread.id);
@@ -875,6 +923,9 @@ export function useThreadListActions(): {
     ),
     setThreadAutoSettle: useStableCallback((thread: EnvironmentThreadShell, enabled: boolean) =>
       setThreadAutoSettle(liveThread(thread), enabled),
+    ),
+    setThreadWorkflowListed: useStableCallback((thread: EnvironmentThreadShell, listed: boolean) =>
+      setThreadWorkflowListed(liveThread(thread), listed),
     ),
     moveThread: useStableCallback(moveThread),
     renameThread: useStableCallback((thread: EnvironmentThreadShell) =>

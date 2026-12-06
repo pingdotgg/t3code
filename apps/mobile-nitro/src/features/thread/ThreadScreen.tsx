@@ -29,6 +29,7 @@ import {
 import {
   AuthOrchestrationOperateScope,
   isProviderNativeSubagentThread,
+  isWorkflowOriginThread,
   type RunId,
   type ScopedThreadRef,
   type ThreadGuestMessage,
@@ -96,6 +97,7 @@ import { ChildThreadApprovals } from "./ChildThreadApprovals.tsx";
 import { Composer, insertComposerCitation } from "./Composer.tsx";
 import { useThreadContentInsets, useTimelineEmbedWidth } from "./embedWidth.ts";
 import { GitOverviewScreen } from "./git/GitOverviewScreen.tsx";
+import { setThreadWorkflowListed } from "../home/threadListActions.ts";
 import { useThreadGitMenu } from "./git/useThreadGitMenu.ts";
 import { LinkedThreadScreen } from "./LinkedThreadScreen.tsx";
 import { ProviderSubagentBar } from "./ProviderSubagentBar.tsx";
@@ -301,6 +303,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   const items = useAtomValue(environmentThreadDetails.timelineVisibleTurnItemsAtom(threadRef));
   const thread = useAtomValue(environmentThreadDetails.quietThreadAtom(threadRef));
   const shell = useAtomValue(environmentThreadShells.threadShellAtom(threadRef));
+  const serverConfig = useAtomValue(serverEnvironment.configValueAtom(environmentId));
   const providers = useAtomValue(serverEnvironment.providersValueAtom(environmentId)) ?? [];
   const {
     hasMoreHistory,
@@ -505,6 +508,23 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
               msg`${plural({ count: linkedPullRequests }, { other: part`${{ count: linkedPullRequests }} linked` })}`,
             ),
             onPress: () => navigation.push("ThreadPullRequests", threadRef),
+          },
+        ]
+      : []),
+    ...(canOperate &&
+    shell !== null &&
+    shell.archivedAt === null &&
+    isWorkflowOriginThread(shell) &&
+    serverConfig?.environment.capabilities.threadWorkflowPromotion === true
+      ? [
+          {
+            id: "thread-workflow-sidebar",
+            title:
+              shell.lineage.workflowStep === true
+                ? m(msg("Show in sidebar"))
+                : m(msg("Hide from sidebar")),
+            icon: "sidebar.left",
+            onPress: () => void setThreadWorkflowListed(shell, shell.lineage.workflowStep === true),
           },
         ]
       : []),

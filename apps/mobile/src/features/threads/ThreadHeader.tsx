@@ -34,6 +34,10 @@ export function ThreadHeader(props: {
   readonly cwd: string | null;
   readonly inspectorMode: ThreadInspectorMode | null;
   readonly onOpenFilesInspector: () => void;
+  readonly workflowSidebarAction?: {
+    readonly listed: boolean;
+    readonly onToggle: () => void;
+  } | null;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -77,6 +81,16 @@ export function ThreadHeader(props: {
           Dialog.alert(gt`Open in ${{ editor: "Devin" }}`, String(Cause.squash(result.cause)));
         }
       },
+    });
+  }
+  if (props.workflowSidebarAction) {
+    const action = props.workflowSidebarAction;
+    actions.push({
+      accessibilityLabel: action.listed ? gt`Hide from sidebar` : gt`Show in sidebar`,
+      icon: "sidebar.left",
+      overflowOnly: true,
+      disabled: !canOperate,
+      onPress: action.onToggle,
     });
   }
   const menus = [gitMenu, terminalMenu].filter((menu): menu is AppBarMenu => menu !== null);

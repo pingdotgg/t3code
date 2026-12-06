@@ -81,6 +81,7 @@ import {
 } from "@t3tools/client-runtime/workflows";
 import type { WorkflowPaneTab } from "./workflowPane.logic";
 import { WorkflowReferenceChip } from "./WorkflowReferences";
+import { WorkflowThreadSidebarToggle } from "./WorkflowThreadSidebarToggle";
 import { useWorkflowThreadOpen } from "./useWorkflowThreadOpen";
 
 /** An agent's thread, as a step names it: the linked environment it is in, or null for this one. */
@@ -1742,11 +1743,11 @@ function WorkflowAgentCard({
       ? environmentId
       : EnvironmentId.make(beat.thread.environmentId);
   const threadOpen = useWorkflowThreadOpen(environmentId, threadEnvironmentId);
-  const shell = useQuietThreadShell(
+  const threadRef =
     beat.thread === null
       ? null
-      : scopeThreadRef(threadEnvironmentId, ThreadId.make(beat.thread.threadId)),
-  );
+      : scopeThreadRef(threadEnvironmentId, ThreadId.make(beat.thread.threadId));
+  const shell = useQuietThreadShell(threadRef);
   const provider = useEnvironmentProviders()
     .get(threadEnvironmentId)
     ?.find((candidate) => candidate.instanceId === shell?.modelSelection.instanceId);
@@ -1800,17 +1801,26 @@ function WorkflowAgentCard({
               </T>
             </span>
           ) : (
-            <Button
-              size="compact"
-              variant={open ? "secondary" : "ghost-muted"}
-              aria-pressed={open}
-              onClick={() => beat.thread !== null && onOpenThread(beat.thread)}
-            >
-              {under
-                ? gt`Watch live`
-                : gt({ context: "button that opens an agent's thread" })`Transcript`}
-              <ArrowUpRightIcon />
-            </Button>
+            <div className="flex items-center gap-1">
+              {threadRef === null ? null : (
+                <WorkflowThreadSidebarToggle
+                  viaEnvironmentId={environmentId}
+                  threadRef={threadRef}
+                  variant="icon"
+                />
+              )}
+              <Button
+                size="compact"
+                variant={open ? "secondary" : "ghost-muted"}
+                aria-pressed={open}
+                onClick={() => beat.thread !== null && onOpenThread(beat.thread)}
+              >
+                {under
+                  ? gt`Watch live`
+                  : gt({ context: "button that opens an agent's thread" })`Transcript`}
+                <ArrowUpRightIcon />
+              </Button>
+            </div>
           )
         }
       />

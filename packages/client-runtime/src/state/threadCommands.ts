@@ -59,6 +59,7 @@ import {
   reorderPinnedThread,
   reorderActiveThread,
   setThreadAutoSettle,
+  setThreadWorkflowListed,
   settleThread,
   snoozeThread,
   startThreadTurn,
@@ -351,6 +352,12 @@ export function createThreadEnvironmentAtoms<R, E>(
       scheduler,
       concurrency,
     }),
+    setWorkflowListed: createEnvironmentCommand(runtime, {
+      label: "environment-data:commands:thread:set-workflow-listed",
+      execute: withShellReceipt(setThreadWorkflowListed),
+      scheduler,
+      concurrency,
+    }),
     reorderActive: createEnvironmentCommand(runtime, {
       label: "environment-data:commands:thread:reorder-active",
       execute: withShellReceipt(reorderActiveThread),
@@ -581,6 +588,7 @@ export function createThreadEnvironmentAtoms<R, E>(
     unsnooze: rowAction(sent.unsnooze),
     pin: rowAction(sent.pin),
     unpin: rowAction(sent.unpin),
+    setWorkflowListed: rowAction(sent.setWorkflowListed),
   };
   const triage = createThreadTriageOutbox({
     runtime,
@@ -691,6 +699,32 @@ export function createThreadEnvironmentAtoms<R, E>(
       ...thread,
       autoSettleDisabledAt: input.enabled ? null : (thread.autoSettleDisabledAt ?? now),
     })),
+    setWorkflowListed: optimistic.wrap(commands.setWorkflowListed, (thread, input, now) => {
+      if (input.listed) {
+        const { workflowStep: _workflowStep, ...lineage } = thread.lineage;
+        return {
+          ...thread,
+          lineage,
+          ...(thread.settledOverride === "settled"
+            ? {
+                settledOverride: "active" as const,
+                settledAt: null,
+                unsettledAt: now,
+              }
+            : {}),
+          snoozedUntil: null,
+          snoozedAt: null,
+          updatedAt: now,
+        };
+      }
+      return {
+        ...thread,
+        lineage: { ...thread.lineage, workflowStep: true },
+        pinnedAt: null,
+        pinOrderKey: null,
+        updatedAt: now,
+      };
+    }),
     pin: optimistic.wrap(commands.pin, (thread, input, now) => ({
       ...thread,
       pinnedAt: thread.pinnedAt ?? now,

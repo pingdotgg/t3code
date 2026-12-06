@@ -13323,5 +13323,10 @@
         "other": ["Tried to check MCP servers ", ["count"], " times"]
       }
     ]
-  ]
+  ],
+  "08ebab2999917626": "Show in sidebar",
+  "1538da092812d9e6": "Hide from sidebar",
+  "8724c4ad26743551": "Could not update sidebar visibility",
+  "3e8940b190ab44fb": "This environment's server does not support showing workflow threads in the sidebar yet. Update the server to use it.",
+  "f9403840f1109f6a": "The sidebar visibility could not be changed."
 }
