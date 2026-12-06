@@ -22,6 +22,7 @@ import { act, render } from "../../../test/render";
 import {
   COMPOSER_DRAFT_STORAGE_KEY,
   flushComposerDraftPersistence,
+  queuedRunEditDraftId,
   useComposerDraftStore,
   useComposerThreadDraft,
 } from "../../composerDraftStore";
@@ -682,6 +683,174 @@ describe("useQueuedRunEdit", () => {
     expect(requireHook(hook).draftTarget).toEqual(THREAD_A);
     expect(composer.promptRef.current).toBe("changed");
     expect(useComposerDraftStore.getState().getComposerDraft(editTarget)).toBeNull();
+  });
+
+  it("preserves an occupied destination and queued edit on focus after reload, and recovers attachments plus explicit model selection once free", async () => {
+    const { hook } = setup();
+    const composer: ComposerRefs = {
+      promptRef: { current: "" },
+      composerRef: { current: null },
+    };
+    const explicitModel = {
+      instanceId: ProviderInstanceId.make("codex"),
+      model: "gpt-5.4-explicit",
+    };
+    const editFile = {
+      type: "file" as const,
+      id: "reload-occupied-file",
+      name: "spec.txt",
+      mimeType: "text/plain",
+      sizeBytes: 4,
+      file: new File(["spec"], "spec.txt", { type: "text/plain" }),
+    };
+    const editTarget = queuedRunEditDraftId(THREAD_A, RUN);
+    using _cleanup = {
+      [Symbol.dispose]: () => {
+        useComposerDraftStore.getState().clearComposerContent(THREAD_A);
+        useComposerDraftStore.getState().clearComposerContent(editTarget);
+        flushComposerDraftPersistence();
+      },
+    };
+
+    // Simulate reload state: destination draft is occupied AND orphaned queued edit exists with file + explicit model.
+    const store = useComposerDraftStore.getState();
+    store.setPrompt(THREAD_A, "Existing thread draft");
+    store.setPrompt(editTarget, "Reloaded queued edit");
+    store.addFiles(editTarget, [editFile]);
+    store.setModelSelection(editTarget, explicitModel, { explicit: true, replaceOptions: true });
+    flushComposerDraftPersistence();
+    setRuns(THREAD_A, "running");
+
+    await using _screen = await render(view(THREAD_A, "running", hook, [], composer));
+
+    // Pending recovery must point composer at the preserved edit without discarding either draft.
+    await vi.waitFor(() => {
+      expect(requireHook(hook).draftTarget).toBe(editTarget);
+    });
+
+    // Window focus and storage events while destination is STILL occupied must NEVER silently discard!
+    await act(() => {
+      window.dispatchEvent(new Event("focus"));
+      window.dispatchEvent(new Event("storage"));
+    });
+    expect(promptOf(THREAD_A)).toBe("Existing thread draft");
+    expect(useComposerDraftStore.getState().getComposerDraft(editTarget)?.prompt).toContain(
+      "Reloaded queued edit",
+    );
+    expect(
+      useComposerDraftStore
+        .getState()
+        .getComposerDraft(editTarget)
+        ?.files.map((file) => file.id),
+    ).toEqual([editFile.id]);
+    expect(
+      useComposerDraftStore.getState().getComposerDraft(editTarget)?.modelSelectionByProvider[
+        explicitModel.instanceId
+      ],
+    ).toEqual(explicitModel);
+
+    // Once the destination draft clears, recovery moves prompt, file, and explicit model selection cleanly.
+    await act(() => {
+      useComposerDraftStore.getState().clearComposerContent(THREAD_A);
+      flushComposerDraftPersistence();
+    });
+    await vi.waitFor(() => {
+      expect(promptOf(THREAD_A)).toContain("Reloaded queued edit");
+    });
+    expect(requireHook(hook).draftTarget).toEqual(THREAD_A);
+    expect(useComposerDraftStore.getState().getComposerDraft(editTarget)).toBeNull();
+    expect(
+      useComposerDraftStore
+        .getState()
+        .getComposerDraft(THREAD_A)
+        ?.files.map((file) => file.id),
+    ).toEqual([editFile.id]);
+    expect(
+      useComposerDraftStore.getState().getComposerDraft(THREAD_A)?.modelSelectionExplicit,
+    ).toBe(true);
+    expect(
+      useComposerDraftStore.getState().getComposerDraft(THREAD_A)?.modelSelectionByProvider[
+        explicitModel.instanceId
+      ],
+    ).toEqual(explicitModel);
+  });
+
+  it("recovers a post-reload orphaned queued edit with explicit model selection when its run leaves the queue later", async () => {
+    const { hook } = setup();
+    const composer: ComposerRefs = {
+      promptRef: { current: "" },
+      composerRef: { current: null },
+    };
+    const explicitModel = {
+      instanceId: ProviderInstanceId.make("codex"),
+      model: "gpt-5.4-post-reload",
+    };
+    const editTarget = queuedRunEditDraftId(THREAD_A, RUN);
+    using _cleanup = {
+      [Symbol.dispose]: () => {
+        useComposerDraftStore.getState().clearComposerContent(THREAD_A);
+        useComposerDraftStore.getState().clearComposerContent(editTarget);
+        flushComposerDraftPersistence();
+      },
+    };
+
+    // Simulate reload while RUN is STILL queued.
+    const store = useComposerDraftStore.getState();
+    store.setPrompt(editTarget, "Post-reload edit waiting on queue");
+    store.setModelSelection(editTarget, explicitModel, { explicit: true, replaceOptions: true });
+    flushComposerDraftPersistence();
+
+    await using screen = await render(view(THREAD_A, "queued", hook, [], composer));
+    expect(promptOf(THREAD_A)).toBe("");
+    expect(useComposerDraftStore.getState().getComposerDraft(editTarget)?.prompt).toBe(
+      "Post-reload edit waiting on queue",
+    );
+
+    // Later, RUN leaves the queue without remounting or switching threads: recovery triggers automatically!
+    await act(() => setRuns(THREAD_A, "running"));
+    await screen.rerender(view(THREAD_A, "running", hook, [], composer));
+
+    await vi.waitFor(() => {
+      expect(promptOf(THREAD_A)).toBe("Post-reload edit waiting on queue");
+    });
+    expect(composer.promptRef.current).toBe("Post-reload edit waiting on queue");
+    expect(useComposerDraftStore.getState().getComposerDraft(editTarget)).toBeNull();
+    expect(
+      useComposerDraftStore.getState().getComposerDraft(THREAD_A)?.modelSelectionExplicit,
+    ).toBe(true);
+    expect(
+      useComposerDraftStore.getState().getComposerDraft(THREAD_A)?.modelSelectionByProvider[
+        explicitModel.instanceId
+      ],
+    ).toEqual(explicitModel);
+  });
+
+  it("does not move or delete a queued edit belonging to thread-a:sub when opening thread-a", async () => {
+    const { hook } = setup();
+    const subThread: ScopedThreadRef = {
+      environmentId: ENV,
+      threadId: ThreadId.make("thread-a:sub"),
+    };
+    const subEditTarget = queuedRunEditDraftId(subThread, RUN);
+    using _cleanup = {
+      [Symbol.dispose]: () => {
+        useComposerDraftStore.getState().clearComposerContent(THREAD_A);
+        useComposerDraftStore.getState().clearComposerContent(subEditTarget);
+        flushComposerDraftPersistence();
+      },
+    };
+
+    const store = useComposerDraftStore.getState();
+    store.setPrompt(subEditTarget, "Belongs strictly to thread-a:sub");
+    flushComposerDraftPersistence();
+    setRuns(THREAD_A, "running");
+
+    await using _screen = await render(view(THREAD_A, "running", hook));
+
+    expect(promptOf(THREAD_A)).toBe("");
+    expect(useComposerDraftStore.getState().getComposerDraft(subEditTarget)?.prompt).toBe(
+      "Belongs strictly to thread-a:sub",
+    );
   });
 });
 

@@ -138,25 +138,81 @@ export function recoverQueuedMessageEdit(input: {
       !composerDraftHasUserContent(store.getComposerDraft(input.threadTarget)),
   });
   if (recovery === "kept") {
-    const moveOptions =
-      draft && strippedPrompt !== undefined && strippedPrompt !== draft.prompt
+    const moveOptions = {
+      ...(draft && strippedPrompt !== undefined && strippedPrompt !== draft.prompt
         ? { promptOverride: strippedPrompt }
-        : undefined;
-    const moveResult = store.moveComposerContent(input.editTarget, input.threadTarget, moveOptions);
+        : {}),
+      ...(modelChanged ? { explicitModelSelection: modelSelection } : {}),
+    };
+    const moveResult = store.moveComposerContent(
+      input.editTarget,
+      input.threadTarget,
+      Object.keys(moveOptions).length > 0 ? moveOptions : undefined,
+    );
     if (moveResult !== "ok") {
       return moveResult;
     }
-    if (modelChanged)
-      store.setModelSelection(input.threadTarget, modelSelection, {
-        explicit: true,
-        replaceOptions: true,
-      });
     store.clearComposerContent(input.editTarget);
     store.clearDraftThread(input.editTarget);
   } else {
     discardQueuedEditDraft(input.editTarget);
   }
   return recovery;
+}
+
+/**
+ * Retries moving a preserved queued-edit draft into its thread draft without ever discarding it
+ * when the destination is occupied or storage/capacity blocks the move.
+ */
+export function retryPendingQueuedMessageEdit(input: {
+  readonly editTarget: ComposerThreadTarget;
+  readonly threadTarget: ComposerThreadTarget;
+  readonly originalModelSelection?: ModelSelection;
+  readonly preserveExplicitModelSelection?: boolean;
+  readonly existingAttachmentContextIds?: ReadonlyArray<string>;
+}): "kept" | "clean" | "occupied" | "limit" | "storage" {
+  const store = useComposerDraftStore.getState();
+  const draft = store.getComposerDraft(input.editTarget);
+  if (!draft || !composerDraftHasUserContent(draft)) {
+    discardQueuedEditDraft(input.editTarget);
+    return "clean";
+  }
+  const strippedPrompt =
+    (input.existingAttachmentContextIds?.length ?? 0) > 0
+      ? input.existingAttachmentContextIds!.reduce(
+          (prompt, contextId) => removeInlineContextReference(prompt, contextId).prompt,
+          draft.prompt,
+        )
+      : draft.prompt;
+  const recoveredDraft =
+    strippedPrompt !== draft.prompt ? { ...draft, prompt: strippedPrompt } : draft;
+  if (!composerDraftHasUserContent(recoveredDraft)) {
+    discardQueuedEditDraft(input.editTarget);
+    return "clean";
+  }
+  const modelSelection = draft.activeProvider
+    ? draft.modelSelectionByProvider[draft.activeProvider]
+    : undefined;
+  const shouldPreserveModel =
+    modelSelection !== undefined &&
+    (input.preserveExplicitModelSelection === true
+      ? draft.modelSelectionExplicit === true
+      : !Equal.equals(modelSelection, input.originalModelSelection));
+  const moveOptions = {
+    ...(strippedPrompt !== draft.prompt ? { promptOverride: strippedPrompt } : {}),
+    ...(shouldPreserveModel ? { explicitModelSelection: modelSelection } : {}),
+  };
+  const moveResult = store.moveComposerContent(
+    input.editTarget,
+    input.threadTarget,
+    Object.keys(moveOptions).length > 0 ? moveOptions : undefined,
+  );
+  if (moveResult !== "ok") {
+    return moveResult;
+  }
+  store.clearComposerContent(input.editTarget);
+  store.clearDraftThread(input.editTarget);
+  return "kept";
 }
 
 export async function prepareQueuedEditAttachments(input: {

@@ -165,6 +165,19 @@ interface PromptStashStoreState {
   peekEntry: (entryId: string) => PromptStashEntry | null;
   /** durable=false means removal was not persisted and reload would restore the entry. */
   takeEntry: (entryId: string) => { entry: PromptStashEntry | null; durable: boolean };
+  /**
+   * Near-quota fallback: temporarily removes `entryId` from durable storage in one synchronous
+   * turn, runs `restore`, and immediately restores the stash entry if `isCommitted(result)` is false.
+   */
+  tryRestoreWithFreedEntry: <T>(
+    entryId: string,
+    restore: () => T,
+    isCommitted: (result: T) => boolean,
+  ) => {
+    readonly result: T;
+    readonly taken: PromptStashEntry | null;
+    readonly durable: boolean;
+  } | null;
   /** attached=false means the entry disappeared while encoding, so images could not be saved. */
   finalizeEntryImages: (
     entryId: string,
@@ -206,6 +219,61 @@ export const usePromptStashStore = create<PromptStashStoreState>()((set, get) =>
     unpersistedFinalizedEntryIds.delete(entryId);
     set(() => ({ entries: nextEntries }));
     return { entry, durable };
+  },
+  tryRestoreWithFreedEntry: (entryId, restore, isCommitted) => {
+    if (!storageIsDurable) return null;
+    let originalRaw: string | null = null;
+    try {
+      const candidate = baseStashStorage.getItem(PROMPT_STASH_STORAGE_KEY);
+      originalRaw = typeof candidate === "string" ? candidate : null;
+    } catch {
+      return null;
+    }
+    const storedEntries = readStoredEntries();
+    if (!storedEntries) return null;
+    const entry = storedEntries.find((candidate) => candidate.id === entryId) ?? null;
+    if (!entry) return null;
+    const withoutEntry = storedEntries.filter((candidate) => candidate.id !== entryId);
+    try {
+      if (withoutEntry.length === 0) {
+        baseStashStorage.removeItem(PROMPT_STASH_STORAGE_KEY);
+      } else {
+        baseStashStorage.setItem(
+          PROMPT_STASH_STORAGE_KEY,
+          JSON.stringify({
+            version: PROMPT_STASH_STORAGE_VERSION,
+            state: { entries: withoutEntry },
+          }),
+        );
+      }
+    } catch {
+      return null;
+    }
+    const restoreOriginalStash = () => {
+      try {
+        if (typeof originalRaw === "string") {
+          baseStashStorage.setItem(PROMPT_STASH_STORAGE_KEY, originalRaw);
+        } else {
+          persistEntries(storedEntries);
+        }
+      } catch {
+        unpersistedFinalizedEntryIds.add(entryId);
+      }
+    };
+    let result: ReturnType<typeof restore>;
+    try {
+      result = restore();
+    } catch (error) {
+      restoreOriginalStash();
+      throw error;
+    }
+    if (isCommitted(result)) {
+      unpersistedFinalizedEntryIds.delete(entryId);
+      set(() => ({ entries: withoutEntry }));
+      return { result, taken: entry, durable: true };
+    }
+    restoreOriginalStash();
+    return { result, taken: null, durable: false };
   },
   finalizeEntryImages: (entryId, images) => {
     const entries = latestEntries(get().entries);

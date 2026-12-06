@@ -37,8 +37,8 @@ import { useAssetUrls } from "../../assets/assetUrls";
 import {
   composerDraftHasUserContent,
   DraftId,
+  parseQueuedRunEditDraftKey,
   queuedRunEditDraftId,
-  queuedRunEditDraftPrefix,
   useComposerDraftStore,
   type ComposerFileAttachment,
   type ComposerImageAttachment,
@@ -79,6 +79,7 @@ import {
   discardQueuedEditDraft,
   prepareQueuedEditAttachments,
   recoverQueuedMessageEdit,
+  retryPendingQueuedMessageEdit,
 } from "./queuedMessageEdit";
 import type { EditQueuedRunRequest } from "./QueuedRunsControl";
 import type { QueuedMessageStashMove } from "./useComposerStash";
@@ -102,12 +103,15 @@ const queuedRunEdits = makeQueuedRunEditStore<EditingQueuedRun>({
   label: "web-queued-run-edits",
 });
 
+const EMPTY_QUIET_THREAD_ATOM = Atom.make<null>(null).pipe(Atom.keepAlive);
+
 interface PendingQueuedEditRecovery {
   readonly runId: RunId;
   readonly editTarget: ComposerThreadTarget;
   readonly threadTarget: ComposerThreadTarget;
   readonly originalText: string;
   readonly originalModelSelection?: ModelSelection;
+  readonly preserveExplicitModelSelection?: boolean;
   readonly originalReplyTo: ResponseContextRecord | null;
   readonly removedExistingAttachment: boolean;
   readonly existingAttachmentContextIds: ReadonlyArray<string>;
@@ -137,16 +141,11 @@ function writePendingQueuedEditRecovery(
 
 function retryStoredPendingRecovery(
   threadKey: string,
-): "kept" | "discarded" | "clean" | "occupied" | "limit" | "storage" | null {
+): "kept" | "clean" | "occupied" | "limit" | "storage" | null {
   const pending = appAtomRegistry.get(pendingQueuedEditRecoveriesAtom)[threadKey];
   if (!pending) return null;
-  const store = useComposerDraftStore.getState();
-  if (!composerDraftHasUserContent(store.getComposerDraft(pending.editTarget))) {
-    writePendingQueuedEditRecovery(threadKey, null);
-    return "clean";
-  }
-  const result = recoverQueuedMessageEdit(pending);
-  if (result === "kept" || result === "clean" || result === "discarded") {
+  const result = retryPendingQueuedMessageEdit(pending);
+  if (result === "kept" || result === "clean") {
     writePendingQueuedEditRecovery(threadKey, null);
     return result;
   }
@@ -323,8 +322,49 @@ export function useQueuedRunEdit(input: {
     },
   );
 
+  const quietThreadAtom =
+    activeThreadId === null
+      ? EMPTY_QUIET_THREAD_ATOM
+      : environmentThreadDetails.quietThreadAtom(routeThreadRef);
+  const quietThreadRuns = useAtomValue(quietThreadAtom)?.projection.runs ?? null;
+  const activeQueuedRuns =
+    serverProjection === null && quietThreadRuns === null
+      ? null
+      : serverProjection !== null && quietThreadRuns !== null
+        ? serverProjection.runs.filter(
+            (run) =>
+              run.status === "queued" &&
+              quietThreadRuns.some(
+                (candidate) => candidate.id === run.id && candidate.status === "queued",
+              ),
+          )
+        : (serverProjection?.runs ?? quietThreadRuns ?? []).filter(
+            (run) => run.status === "queued",
+          );
+  const queuedRunIdsKey =
+    activeQueuedRuns === null
+      ? null
+      : activeQueuedRuns
+          .map((run) => run.id)
+          .toSorted()
+          .join("\0");
+  const hasOrphanedEditDraft = useComposerDraftStore((state) =>
+    Object.entries(state.draftsByThreadKey).some(([draftKey, draft]) => {
+      const parsed = parseQueuedRunEditDraftKey(draftKey);
+      return (
+        parsed !== null &&
+        parsed.threadRef.environmentId === routeThreadRef.environmentId &&
+        parsed.threadRef.threadId === routeThreadRef.threadId &&
+        composerDraftHasUserContent(draft)
+      );
+    }),
+  );
+  const threadDraftEmpty = useComposerDraftStore(
+    (state) => !composerDraftHasUserContent(state.getComposerDraft(threadDraftTarget)),
+  );
+
   const attemptPendingRecovery = useStableCallback(
-    (targetEditKey: string, hasServerProjection: boolean) => {
+    (targetEditKey: string, currentQueuedRunIdsKey: string | null) => {
       if (activeThreadId === null || editing !== null) return;
       const result = retryStoredPendingRecovery(targetEditKey);
       if (result === "kept") {
@@ -332,23 +372,32 @@ export function useQueuedRunEdit(input: {
         return;
       }
       if (result !== null) return;
-      if (!hasServerProjection || serverProjection === null) return;
+      if (currentQueuedRunIdsKey === null) return;
       const store = useComposerDraftStore.getState();
-      const prefix = queuedRunEditDraftPrefix(routeThreadRef);
       const queuedRunIds = new Set(
-        serverProjection.runs.filter((run) => run.status === "queued").map((run) => run.id),
+        currentQueuedRunIdsKey.length === 0 ? [] : currentQueuedRunIdsKey.split("\0"),
       );
       for (const [draftKey, draft] of Object.entries(store.draftsByThreadKey)) {
-        if (!draftKey.startsWith(prefix) || !composerDraftHasUserContent(draft)) continue;
-        let runId: string;
-        try {
-          runId = decodeURIComponent(draftKey.slice(prefix.length));
-        } catch {
+        const parsed = parseQueuedRunEditDraftKey(draftKey);
+        if (
+          parsed === null ||
+          parsed.threadRef.environmentId !== routeThreadRef.environmentId ||
+          parsed.threadRef.threadId !== routeThreadRef.threadId ||
+          !composerDraftHasUserContent(draft)
+        ) {
           continue;
         }
-        if (queuedRunIds.has(runId as RunId)) continue;
+        if (queuedRunIds.has(parsed.runId)) continue;
         const orphanedEditTarget = DraftId.make(draftKey);
-        const moveResult = store.moveComposerContent(orphanedEditTarget, threadDraftTarget);
+        const explicitModelSelection =
+          draft.modelSelectionExplicit === true && draft.activeProvider !== null
+            ? draft.modelSelectionByProvider[draft.activeProvider]
+            : undefined;
+        const moveResult = store.moveComposerContent(
+          orphanedEditTarget,
+          threadDraftTarget,
+          explicitModelSelection ? { explicitModelSelection } : undefined,
+        );
         if (moveResult === "ok") {
           store.clearComposerContent(orphanedEditTarget);
           store.clearDraftThread(orphanedEditTarget);
@@ -356,10 +405,11 @@ export function useQueuedRunEdit(input: {
           return;
         }
         writePendingQueuedEditRecovery(targetEditKey, {
-          runId: runId as RunId,
+          runId: parsed.runId,
           editTarget: orphanedEditTarget,
           threadTarget: threadDraftTarget,
           originalText: "",
+          preserveExplicitModelSelection: true,
           originalReplyTo: null,
           removedExistingAttachment: false,
           existingAttachmentContextIds: [],
@@ -377,18 +427,28 @@ export function useQueuedRunEdit(input: {
     }
   }, [editKey, pendingRecoveryHasContent, storedPendingRecovery]);
 
-  const hasServerProjection = serverProjection !== null;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- retries preserved queued-edit recovery when returning to a thread or when storage/focus changes
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- retries preserved queued-edit recovery when queue membership, thread, or draft occupancy changes
   useEffect(() => {
     if (activeThreadId === null || editing !== null) return;
-    attemptPendingRecovery(editKey, hasServerProjection);
-  }, [activeThreadId, editKey, editing, hasServerProjection, attemptPendingRecovery]);
+    if (!hasOrphanedEditDraft && storedPendingRecovery === null) return;
+    if (storedPendingRecovery !== null && !threadDraftEmpty) return;
+    attemptPendingRecovery(editKey, queuedRunIdsKey);
+  }, [
+    activeThreadId,
+    editKey,
+    editing,
+    queuedRunIdsKey,
+    hasOrphanedEditDraft,
+    storedPendingRecovery,
+    threadDraftEmpty,
+    attemptPendingRecovery,
+  ]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- retries pending queued-edit recovery when browser storage or window focus changes
   useEffect(() => {
     if (pendingRecovery === null || editing !== null) return;
     const onRetry = () => {
-      attemptPendingRecovery(editKey, hasServerProjection);
+      attemptPendingRecovery(editKey, queuedRunIdsKey);
     };
     window.addEventListener("focus", onRetry);
     window.addEventListener("storage", onRetry);
@@ -396,7 +456,7 @@ export function useQueuedRunEdit(input: {
       window.removeEventListener("focus", onRetry);
       window.removeEventListener("storage", onRetry);
     };
-  }, [pendingRecovery, editing, editKey, hasServerProjection, attemptPendingRecovery]);
+  }, [pendingRecovery, editing, editKey, queuedRunIdsKey, attemptPendingRecovery]);
 
   const imageResources = (editing?.existingAttachments ?? [])
     .filter((attachment) => attachment.type === "image")
@@ -607,11 +667,7 @@ export function useQueuedRunEdit(input: {
                         if (retried === "kept") {
                           syncRecoveredDraftPrompt(editKey, threadDraftTarget);
                           toastManager.close(toastId);
-                        } else if (
-                          retried === "clean" ||
-                          retried === "discarded" ||
-                          retried === null
-                        ) {
+                        } else if (retried === "clean" || retried === null) {
                           toastManager.close(toastId);
                         }
                       },

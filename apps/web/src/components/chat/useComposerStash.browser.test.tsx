@@ -1,4 +1,4 @@
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, PROVIDER_SEND_TURN_MAX_ATTACHMENTS, ThreadId } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 
 import { act, render } from "../../../test/render";
@@ -852,4 +852,312 @@ it("guards overlapping restores of the same photo stash entry so the prompt is n
   expect(useComposerDraftStore.getState().getComposerDraft(target)?.prompt).toBe(
     "Restore me only once",
   );
+});
+
+it("keeps stash and uploads intact on conflicting live photo bytes, unsaved duplicate storage failures, and file-only capacity overflow", async () => {
+  uploadMocks.releasePersistedAttachmentUpload.mockReset();
+  const targetConflictLive = DraftId.make("stash-live-photo-conflict");
+  const targetUnsavedDup = DraftId.make("stash-unsaved-dup-photo");
+  const targetAtCap = DraftId.make("stash-file-only-at-cap");
+  const environmentId = EnvironmentId.make("stash-env");
+
+  const cleanupDraft = (target: ReturnType<typeof DraftId.make>) => {
+    useComposerDraftStore.getState().clearComposerContent(target);
+    flushComposerDraftPersistence();
+    const raw = window.localStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      delete parsed.state.draftsByThreadKey[target];
+      window.localStorage.setItem(COMPOSER_DRAFT_STORAGE_KEY, JSON.stringify(parsed));
+    }
+  };
+  using _cleanup = {
+    [Symbol.dispose]: () => {
+      cleanupDraft(targetConflictLive);
+      cleanupDraft(targetUnsavedDup);
+      cleanupDraft(targetAtCap);
+      useAttachmentUploadStore.setState({ uploadsByImageId: {} });
+      writePromptStashStorageForTest("");
+      removeLocalStorageItem(PROMPT_STASH_STORAGE_KEY);
+    },
+  };
+
+  // 1. Conflicting same-ID photo bytes in the live draft (not even persisted yet) must NOT
+  // pre-filter the photo and delete the stash entry.
+  const liveBytesPhoto = {
+    id: "same-id-live-conflict",
+    name: "diagram.png",
+    mimeType: "image/png",
+    sizeBytes: 4,
+    dataUrl: "data:image/png;base64,TElWRQ==",
+  };
+  const stashBytesPhoto = {
+    id: "same-id-live-conflict",
+    name: "diagram.png",
+    mimeType: "image/png",
+    sizeBytes: 4,
+    dataUrl: "data:image/png;base64,U1RBUw==",
+  };
+  const [liveConflictImg] = hydrateImagesFromPersisted([liveBytesPhoto]);
+  useComposerDraftStore.getState().addImages(targetConflictLive, [liveConflictImg!]);
+  writePromptStashStorageForTest("");
+  expect(
+    usePromptStashStore.getState().stashEntry({
+      id: "entry-live-photo-conflict",
+      createdAt: "2026-04-01T00:00:00.000Z",
+      prompt: "Stash with different same-id photo",
+      attachments: [stashBytesPhoto],
+      droppedImageNames: [],
+      unreadableImageNames: [],
+    }).written,
+  ).toBe(true);
+
+  const conflictPromptRef = { current: "" };
+  await using conflictScreen = await render(
+    <ToastProvider timeout={0}>
+      <RestoreHarness input={queuedEditInput(targetConflictLive, conflictPromptRef)} />
+    </ToastProvider>,
+  );
+  await act(() => {
+    conflictScreen.container.querySelector("button")!.click();
+  });
+  await vi.waitFor(() => {
+    expect(document.body.textContent).toContain(
+      "Browser storage is unavailable, so the change was not kept.",
+    );
+  });
+  expect(usePromptStashStore.getState().entries.map((entry) => entry.id)).toEqual([
+    "entry-live-photo-conflict",
+  ]);
+  expect(conflictPromptRef.current).toBe("");
+
+  // 2. Existing duplicate photo in live draft is UNSAVED: when draft storage rejects writes,
+  // stash entry must stay intact; when storage recovers, restore persists it durably before taking stash.
+  const unsavedDupRecord = {
+    id: "unsaved-dup-photo-id",
+    name: "dup.png",
+    mimeType: "image/png",
+    sizeBytes: 4,
+    dataUrl: "data:image/png;base64,RFVQMQ==",
+  };
+  const [unsavedLiveImg] = hydrateImagesFromPersisted([unsavedDupRecord]);
+  useComposerDraftStore.getState().addImages(targetUnsavedDup, [unsavedLiveImg!]);
+  flushComposerDraftPersistence();
+  writePromptStashStorageForTest("");
+  expect(
+    usePromptStashStore.getState().stashEntry({
+      id: "entry-unsaved-dup-photo",
+      createdAt: "2026-04-01T00:00:00.000Z",
+      prompt: "Restore unsaved dup",
+      attachments: [unsavedDupRecord],
+      droppedImageNames: [],
+      unreadableImageNames: [],
+    }).written,
+  ).toBe(true);
+
+  const originalSetItem = Storage.prototype.setItem;
+  let blockDraftWrites = true;
+  using _setItemSpy = vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (
+    this: Storage,
+    key: string,
+    value: string,
+  ) {
+    if (blockDraftWrites && key === COMPOSER_DRAFT_STORAGE_KEY) {
+      throw new DOMException("Quota exceeded", "QuotaExceededError");
+    }
+    return originalSetItem.call(this, key, value);
+  });
+
+  const unsavedDupPromptRef = { current: "" };
+  await using dupScreen = await render(
+    <ToastProvider timeout={0}>
+      <RestoreHarness input={queuedEditInput(targetUnsavedDup, unsavedDupPromptRef)} />
+    </ToastProvider>,
+  );
+  await act(() => {
+    dupScreen.container.querySelector("button")!.click();
+  });
+  await vi.waitFor(() => {
+    expect(usePromptStashStore.getState().entries.map((entry) => entry.id)).toEqual([
+      "entry-unsaved-dup-photo",
+    ]);
+  });
+  expect(
+    useComposerDraftStore.getState().getComposerDraft(targetUnsavedDup)?.persistedAttachments,
+  ).toEqual([]);
+
+  blockDraftWrites = false;
+  await act(() => {
+    dupScreen.container.querySelector("button")!.click();
+  });
+  await vi.waitFor(() => {
+    expect(usePromptStashStore.getState().entries).toEqual([]);
+  });
+  const persistedDupRaw = JSON.parse(
+    window.localStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY) as string,
+  );
+  expect(persistedDupRaw.state.draftsByThreadKey[targetUnsavedDup]?.attachments).toEqual([
+    unsavedDupRecord,
+  ]);
+
+  // 3. File-only stash restore when composer is at 100-attachment capacity must keep the stash
+  // entry intact and MUST NOT release its only upload.
+  const capFiles = Array.from({ length: PROVIDER_SEND_TURN_MAX_ATTACHMENTS }, (_, index) => ({
+    type: "file" as const,
+    id: `cap-file-${index}`,
+    name: `cap-${index}.txt`,
+    mimeType: "text/plain",
+    sizeBytes: 3,
+    file: new File(["cap"], `cap-${index}.txt`, { type: "text/plain" }),
+  }));
+  useComposerDraftStore.getState().addFiles(targetAtCap, capFiles);
+  flushComposerDraftPersistence();
+
+  const stashedOnlyFile = {
+    id: "stashed-only-file",
+    name: "important.pdf",
+    mimeType: "application/pdf",
+    sizeBytes: 9,
+    attachmentId: "upload-only-copy",
+    environmentId,
+  };
+  writePromptStashStorageForTest("");
+  expect(
+    usePromptStashStore.getState().stashEntry({
+      id: "entry-file-only-at-cap",
+      createdAt: "2026-04-01T00:00:00.000Z",
+      prompt: "",
+      files: [stashedOnlyFile],
+      attachments: [],
+      droppedImageNames: [],
+      unreadableImageNames: [],
+    }).written,
+  ).toBe(true);
+
+  const capPromptRef = { current: "" };
+  await using capScreen = await render(
+    <ToastProvider timeout={0}>
+      <RestoreHarness input={queuedEditInput(targetAtCap, capPromptRef)} />
+    </ToastProvider>,
+  );
+  await act(() => {
+    capScreen.container.querySelector("button")!.click();
+  });
+  await vi.waitFor(() => {
+    expect(document.body.textContent).toContain("Some attachments were not restored");
+  });
+  expect(usePromptStashStore.getState().entries.map((entry) => entry.id)).toEqual([
+    "entry-file-only-at-cap",
+  ]);
+  expect(uploadMocks.releasePersistedAttachmentUpload).not.toHaveBeenCalled();
+});
+
+it("succeeds on near-quota single-copy stash restore and restores the stash entry if still over quota", async () => {
+  const target = DraftId.make("stash-near-quota-single-copy");
+  using _cleanup = {
+    [Symbol.dispose]: () => {
+      useComposerDraftStore.getState().clearComposerContent(target);
+      flushComposerDraftPersistence();
+      const raw = window.localStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        delete parsed.state.draftsByThreadKey[target];
+        window.localStorage.setItem(COMPOSER_DRAFT_STORAGE_KEY, JSON.stringify(parsed));
+      }
+      writePromptStashStorageForTest("");
+      removeLocalStorageItem(PROMPT_STASH_STORAGE_KEY);
+    },
+  };
+
+  const largePayload = "A".repeat(4000);
+  const largePhoto = {
+    id: "near-quota-photo",
+    name: "large.png",
+    mimeType: "image/png",
+    sizeBytes: 3000,
+    dataUrl: `data:image/png;base64,${btoa(largePayload)}`,
+  };
+  writePromptStashStorageForTest("");
+  expect(
+    usePromptStashStore.getState().stashEntry({
+      id: "entry-near-quota",
+      createdAt: "2026-04-01T00:00:00.000Z",
+      prompt: "Near quota prompt",
+      attachments: [largePhoto],
+      droppedImageNames: [],
+      unreadableImageNames: [],
+    }).written,
+  ).toBe(true);
+  flushComposerDraftPersistence();
+
+  const originalSetItem = Storage.prototype.setItem;
+  const originalGetItem = Storage.prototype.getItem;
+  const stashSize = (originalGetItem.call(window.localStorage, PROMPT_STASH_STORAGE_KEY) ?? "")
+    .length;
+  const draftBaseSize = (
+    originalGetItem.call(window.localStorage, COMPOSER_DRAFT_STORAGE_KEY) ?? ""
+  ).length;
+  // First: draft write still fails even with stash temporarily freed -> stash must be restored intact.
+  let forceDraftQuotaFailure = true;
+  let quotaErrorCount = 0;
+  // Single-copy budget: fits one copy (~5.6KB), NOT two simultaneous copies (~11.1KB).
+  const maxCombinedChars = draftBaseSize + stashSize + 500;
+  using _quotaSpy = vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (
+    this: Storage,
+    key: string,
+    value: string,
+  ) {
+    if (forceDraftQuotaFailure && key === COMPOSER_DRAFT_STORAGE_KEY) {
+      quotaErrorCount += 1;
+      throw new DOMException("Quota exceeded", "QuotaExceededError");
+    }
+    if (key === COMPOSER_DRAFT_STORAGE_KEY || key === PROMPT_STASH_STORAGE_KEY) {
+      const otherKey =
+        key === COMPOSER_DRAFT_STORAGE_KEY ? PROMPT_STASH_STORAGE_KEY : COMPOSER_DRAFT_STORAGE_KEY;
+      const otherLen = (originalGetItem.call(this, otherKey) ?? "").length;
+      if (value.length + otherLen > maxCombinedChars) {
+        quotaErrorCount += 1;
+        throw new DOMException("Quota exceeded", "QuotaExceededError");
+      }
+    }
+    return originalSetItem.call(this, key, value);
+  });
+
+  const promptRef = { current: "" };
+  await using screen = await render(
+    <ToastProvider timeout={0}>
+      <RestoreHarness input={queuedEditInput(target, promptRef)} />
+    </ToastProvider>,
+  );
+
+  // 1. Even with stash temporarily freed, draft write fails -> stash must be restored intact and retryable!
+  await act(() => {
+    screen.container.querySelector("button")!.click();
+  });
+  await vi.waitFor(() => {
+    expect(document.body.textContent).toContain("Local storage is unavailable or full.");
+  });
+  expect(usePromptStashStore.getState().entries.map((entry) => entry.id)).toEqual([
+    "entry-near-quota",
+  ]);
+  expect(originalGetItem.call(window.localStorage, PROMPT_STASH_STORAGE_KEY)).toContain(
+    "entry-near-quota",
+  );
+  expect(useComposerDraftStore.getState().getComposerDraft(target)).toBeNull();
+
+  // 2. Single-copy budget: Attempt 1 hits quota (both copies cannot coexist), synchronous fallback succeeds!
+  forceDraftQuotaFailure = false;
+  quotaErrorCount = 0;
+  await act(() => {
+    screen.container.querySelector("button")!.click();
+  });
+  await vi.waitFor(() => {
+    expect(usePromptStashStore.getState().entries).toEqual([]);
+  });
+  expect(quotaErrorCount).toBe(1);
+  expect(promptRef.current).toBe("Near quota prompt");
+  expect(useComposerDraftStore.getState().getComposerDraft(target)?.persistedAttachments).toEqual([
+    largePhoto,
+  ]);
+  expect(originalGetItem.call(window.localStorage, PROMPT_STASH_STORAGE_KEY)).toBeNull();
 });

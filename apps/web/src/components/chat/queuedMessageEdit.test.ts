@@ -19,7 +19,11 @@ import {
 import { createMemoryStorage } from "../../lib/storage";
 import { readAttachmentUpload, useAttachmentUploadStore } from "../../lib/attachmentUploadQueue";
 import { environmentContextRecord, responseContextRecord } from "../../lib/composerContextRecords";
-import { prepareQueuedEditAttachments, recoverQueuedMessageEdit } from "./queuedMessageEdit";
+import {
+  prepareQueuedEditAttachments,
+  recoverQueuedMessageEdit,
+  retryPendingQueuedMessageEdit,
+} from "./queuedMessageEdit";
 
 const environmentId = EnvironmentId.make("remote-environment");
 const threadTarget = scopeThreadRef(environmentId, ThreadId.make("thread:edit"));
@@ -339,5 +343,51 @@ describe("queued message file edits", () => {
       vi.unstubAllGlobals();
       vi.resetModules();
     }
+  });
+
+  it("keeps a preserved pending queued edit intact when destination is occupied and restores explicit modelSelection once free", () => {
+    const store = useComposerDraftStore.getState();
+    store.setPrompt(threadTarget, "Occupied thread draft");
+    store.setPrompt(editTarget, "Preserved queued edit");
+    store.addFiles(editTarget, [file]);
+    store.setModelSelection(editTarget, changedModelSelection, {
+      explicit: true,
+      replaceOptions: true,
+    });
+
+    expect(
+      retryPendingQueuedMessageEdit({
+        editTarget,
+        threadTarget,
+        preserveExplicitModelSelection: true,
+      }),
+    ).toBe("occupied");
+    expect(store.getComposerDraft(threadTarget)?.prompt).toBe("Occupied thread draft");
+    expect(store.getComposerDraft(editTarget)?.prompt).toContain("Preserved queued edit");
+    expect(store.getComposerDraft(editTarget)?.files.map((entry) => entry.id)).toEqual([file.id]);
+    expect(
+      store.getComposerDraft(editTarget)?.modelSelectionByProvider[
+        changedModelSelection.instanceId
+      ],
+    ).toEqual(changedModelSelection);
+
+    // Once the destination draft clears, retrying moves content and explicit modelSelection cleanly.
+    store.clearComposerContent(threadTarget);
+    expect(
+      retryPendingQueuedMessageEdit({
+        editTarget,
+        threadTarget,
+        preserveExplicitModelSelection: true,
+      }),
+    ).toBe("kept");
+    expect(store.getComposerDraft(editTarget)).toBeNull();
+    expect(store.getComposerDraft(threadTarget)?.prompt).toContain("Preserved queued edit");
+    expect(store.getComposerDraft(threadTarget)?.files.map((entry) => entry.id)).toEqual([file.id]);
+    expect(store.getComposerDraft(threadTarget)?.modelSelectionExplicit).toBe(true);
+    expect(
+      store.getComposerDraft(threadTarget)?.modelSelectionByProvider[
+        changedModelSelection.instanceId
+      ],
+    ).toEqual(changedModelSelection);
   });
 });
