@@ -46,6 +46,14 @@ const MAX_LINKED_PR_SUBTITLE_LENGTH = 44;
 const isOpenLink = (link: ThreadPullRequestLink) =>
   link.snapshot === null || link.snapshot.state === "open";
 
+function linkedPullRequestMenuIcon(link: ThreadPullRequestLink) {
+  const snapshot = link.snapshot;
+  if (snapshot === null) return "arrow.triangle.pull";
+  if (snapshot.state === "merged") return "arrow.triangle.merge";
+  if (snapshot.state === "closed") return "git.pull-request.closed";
+  return snapshot.isDraft ? "git.pull-request.draft" : "arrow.triangle.pull";
+}
+
 const REGIONAL_INDICATOR = /^\p{RI}$/u;
 const EMOJI_SEQUENCE =
   /\p{Extended_Pictographic}[\p{Grapheme_Extend}\p{Emoji_Modifier}]*(?:\u200d\p{Extended_Pictographic}[\p{Grapheme_Extend}\p{Emoji_Modifier}]*)*/gu;
@@ -214,12 +222,13 @@ export function useThreadGitMenu(input: {
   const linkedPrChains = resolveThreadPullRequestChains(
     supportsPullRequestLinks ? (shell?.pullRequests ?? []) : [],
   );
-  const linkedPrLines = [
-    ...pullRequestListLines(linkedPrChains.filter((chain) => chain.layers.some(isOpenLink))),
-    ...pullRequestListLines(linkedPrChains.filter((chain) => !chain.layers.some(isOpenLink))),
-  ];
-  const inlineLinkedPrs = linkedPrLines.slice(0, MAX_INLINE_LINKED_PULL_REQUESTS);
-  const openLinkedPrCount = linkedPrLines.filter((line) => isOpenLink(line.link)).length;
+  const linkedPrLines = pullRequestListLines(linkedPrChains);
+  const openLinkedPrLines = linkedPrLines.filter((line) => isOpenLink(line.link));
+  const inlineLinkedPrs = [
+    ...openLinkedPrLines,
+    ...linkedPrLines.filter((line) => !isOpenLink(line.link)),
+  ].slice(0, MAX_INLINE_LINKED_PULL_REQUESTS);
+  const openLinkedPrCount = openLinkedPrLines.length;
 
   const quickAction = (() => {
     if (!isRepo) {
@@ -295,11 +304,13 @@ export function useThreadGitMenu(input: {
   };
 
   const branchLabel = status?.refName ?? shell?.branch ?? m(msg("Detached HEAD"));
-  const statusPrUrl = status?.pr?.state === "open" ? status.pr.url.replace(/\/+$/, "") : null;
+  const statusPrUrl = status?.pr?.state === "open" ? status.pr.url : null;
   const quickActionDuplicatesLinkedPr =
     quickAction.kind === "open_pr" &&
     statusPrUrl !== null &&
-    inlineLinkedPrs.some((line) => line.link.url.replace(/\/+$/, "") === statusPrUrl);
+    inlineLinkedPrs.some((line) =>
+      sourceControlClients.isSameChangeRequest(line.link.url, statusPrUrl),
+    );
   const linkedPrTerm = changeRequestTermKind(
     (inlineLinkedPrs[0]
       ? (sourceControlClients.findByChangeRequestUrl(inlineLinkedPrs[0].link.url) ??
@@ -316,7 +327,7 @@ export function useThreadGitMenu(input: {
       return {
         id: `git-linked-pr-${threadPullRequestKeyOf(link)}`,
         title: `${shortLabel} #${link.number}`,
-        icon: link.snapshot?.state === "merged" ? "arrow.triangle.merge" : "arrow.triangle.pull",
+        icon: linkedPullRequestMenuIcon(link),
         subtitle:
           link.snapshot === null
             ? m(msg("Waiting for host state"))

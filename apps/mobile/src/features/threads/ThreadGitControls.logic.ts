@@ -58,29 +58,23 @@ export function compactMenuBranchLabel(branch: string): string {
   return truncateMiddle(branch, 24);
 }
 
-function normalizePullRequestUrl(url: string): string {
-  return url.replace(/\/+$/, "");
-}
-
 export function selectInlineLinkedPullRequests(
   lines: ReadonlyArray<PullRequestListLine>,
   gitStatusPrUrl: string | null,
   quickActionKind: string,
   maxInline = MAX_INLINE_LINKED_PULL_REQUESTS,
 ) {
-  const inline = lines.slice(0, maxInline);
-  const openCount = lines.filter(
-    (line) => line.link.snapshot === null || line.link.snapshot.state === "open",
-  ).length;
-  const normalizedStatusUrl =
-    gitStatusPrUrl === null ? null : normalizePullRequestUrl(gitStatusPrUrl);
+  const isOpen = (line: PullRequestListLine) =>
+    line.link.snapshot === null || line.link.snapshot.state === "open";
+  const open = lines.filter(isOpen);
+  const inline = [...open, ...lines.filter((line) => !isOpen(line))].slice(0, maxInline);
   const quickActionDuplicatesLinkedPr =
     quickActionKind === "open_pr" &&
-    normalizedStatusUrl !== null &&
-    inline.some((line) => normalizePullRequestUrl(line.link.url) === normalizedStatusUrl);
+    gitStatusPrUrl !== null &&
+    inline.some((line) => sourceControlClients.isSameChangeRequest(line.link.url, gitStatusPrUrl));
   return {
     inline,
-    openCount,
+    openCount: open.length,
     totalCount: lines.length,
     hasOverflow: lines.length > inline.length,
     quickActionDuplicatesLinkedPr,
@@ -88,7 +82,11 @@ export function selectInlineLinkedPullRequests(
 }
 
 export function linkedPullRequestMenuIcon(link: ThreadPullRequestLink) {
-  return link.snapshot?.state === "merged" ? PullRequestGlyph.merged : PullRequestGlyph.pullRequest;
+  const snapshot = link.snapshot;
+  if (snapshot === null) return PullRequestGlyph.pullRequest;
+  if (snapshot.state === "merged") return PullRequestGlyph.merged;
+  if (snapshot.state === "closed") return PullRequestGlyph.closed;
+  return snapshot.isDraft ? PullRequestGlyph.draft : PullRequestGlyph.pullRequest;
 }
 
 export function linkedPullRequestMenuTitle(link: ThreadPullRequestLink): string {

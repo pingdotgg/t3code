@@ -127,6 +127,46 @@ describe("git menu linked pull requests", () => {
     expect(dirtyPlan.quickActionDuplicatesLinkedPr).toBe(false);
   });
 
+  it("keeps an open stack tip inline after three merged layers without reordering the full list", () => {
+    const links = [20, 21, 22, 23].map((number) => {
+      const link = linkedPr(number);
+      return linkedPr(number, {
+        snapshot: {
+          ...link.snapshot!,
+          state: number === 23 ? "open" : "merged",
+          baseBranch: number === 20 ? "main" : `change-${number - 1}`,
+        },
+      });
+    });
+    const lines = pullRequestListLines(resolveThreadPullRequestChains(links));
+    expect(lines.map((line) => line.link.number)).toEqual([20, 21, 22, 23]);
+    const plan = selectInlineLinkedPullRequests(lines, links[3]!.url, "open_pr");
+    expect(plan.inline.map((line) => line.link.number)).toEqual([23, 20, 21]);
+    expect(plan.openCount).toBe(1);
+    expect(plan.hasOverflow).toBe(true);
+    expect(plan.quickActionDuplicatesLinkedPr).toBe(true);
+    expect(lines.map((line) => line.link.number)).toEqual([20, 21, 22, 23]);
+  });
+
+  it.each(["#discussion_r123", "/files"])("deduplicates a linked PR ending in %s", (suffix) => {
+    const link = linkedPr(10);
+    const lines = pullRequestListLines(
+      resolveThreadPullRequestChains([{ ...link, url: `${link.url}${suffix}` }]),
+    );
+    expect(
+      selectInlineLinkedPullRequests(lines, link.url, "open_pr").quickActionDuplicatesLinkedPr,
+    ).toBe(true);
+    for (const url of [
+      "https://github.example.com/t3tools/t3code/pull/10",
+      "https://github.com/other/repo/pull/10",
+      "https://github.com/t3tools/t3code/pull/11",
+    ]) {
+      expect(
+        selectInlineLinkedPullRequests(lines, url, "open_pr").quickActionDuplicatesLinkedPr,
+      ).toBe(false);
+    }
+  });
+
   it("formats native menu titles, subtitles, and SF Symbol icons by PR state", () => {
     const open = linkedPr(42);
     const merged = linkedPr(43, {
@@ -148,6 +188,15 @@ describe("git menu linked pull requests", () => {
 
     expect(linkedPullRequestMenuIcon(merged)).toBe(PullRequestGlyph.merged);
     expect(linkedPullRequestMenuSubtitle(merged)).toBe("Merged · Shipped fix");
+
+    expect(
+      linkedPullRequestMenuIcon(linkedPr(46, { snapshot: { ...open.snapshot!, isDraft: true } })),
+    ).toBe(PullRequestGlyph.draft);
+    expect(
+      linkedPullRequestMenuIcon(
+        linkedPr(47, { snapshot: { ...merged.snapshot!, state: "closed", isDraft: true } }),
+      ),
+    ).toBe(PullRequestGlyph.closed);
 
     expect(linkedPullRequestMenuIcon(pending)).toBe(PullRequestGlyph.pullRequest);
     expect(linkedPullRequestMenuSubtitle(pending)).toBe("Waiting for host state");
