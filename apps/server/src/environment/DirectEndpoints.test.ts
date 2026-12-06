@@ -532,6 +532,90 @@ describe("DirectEndpoints Tailscale Serve", () => {
       }),
   );
 
+  effectIt.effect(
+    "configures the current name when a route to this port remains under an old one",
+    () =>
+      Effect.gen(function* () {
+        const encoder = new TextEncoder();
+        const handle = (stdout = "") =>
+          ChildProcessSpawner.makeHandle({
+            pid: ChildProcessSpawner.ProcessId(1),
+            exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
+            exitStatus: Effect.succeed({ _tag: "Exited", code: ChildProcessSpawner.ExitCode(0) }),
+            isRunning: Effect.succeed(false),
+            kill: () => Effect.void,
+            unref: Effect.succeed(Effect.void),
+            stdin: Sink.drain,
+            stdout: stdout ? Stream.make(encoder.encode(stdout)) : Stream.empty,
+            stderr: Stream.empty,
+            all: Stream.empty,
+            getInputFd: () => Sink.drain,
+            getOutputFd: () => Stream.empty,
+          });
+        const served = yield* Deferred.make<void>();
+        const layer = Layer.mergeAll(
+          layerServeConfig("127.0.0.1"),
+          Layer.succeed(HostProcess.Platform, "linux"),
+          NodeFileSystem.layer,
+          Layer.succeed(
+            ChildProcessSpawner.ChildProcessSpawner,
+            ChildProcessSpawner.make((command) =>
+              Effect.gen(function* () {
+                const args = command._tag === "StandardCommand" ? command.args : [];
+                if (args[0] === "serve" && args[1] === "status") {
+                  return handle(
+                    JSON.stringify({
+                      Web: {
+                        "old.tail1234.ts.net:443": {
+                          Handlers: { "/": { Proxy: "http://127.0.0.1:3773" } },
+                        },
+                      },
+                    }),
+                  );
+                }
+                if (args[0] === "status") {
+                  return handle(
+                    JSON.stringify({
+                      BackendState: "Running",
+                      Self: {
+                        DNSName: "bb-1.tail1234.ts.net.",
+                        TailscaleIPs: ["100.64.1.2"],
+                        CapMap: { https: [] },
+                      },
+                    }),
+                  );
+                }
+                if (args[0] === "serve" && args[1] === "--bg") {
+                  yield* Deferred.succeed(served, undefined);
+                }
+                return handle();
+              }),
+            ),
+          ),
+          Layer.succeed(
+            HttpClient.HttpClient,
+            HttpClient.make((request) => Effect.succeed(serveProbeResponse(request, 502))),
+          ),
+          Layer.mock(NetService.NetService)({ hasListenerOnHost: () => Effect.succeed(true) }),
+        );
+        const service = yield* DirectEndpoints.make.pipe(Effect.provide(layer));
+        const loop = yield* DirectEndpoints.runTailscaleServeLoop({
+          localPort: 3773,
+          urlHost: "127.0.0.1",
+          localHost: "127.0.0.1",
+          servePort: 443,
+        }).pipe(
+          Effect.provide(
+            Layer.merge(layer, Layer.succeed(DirectEndpoints.DirectEndpoints, service)),
+          ),
+          Effect.forkScoped,
+        );
+
+        yield* Deferred.await(served);
+        yield* Fiber.interrupt(loop);
+      }),
+  );
+
   effectIt.effect("clears recorded failure once resolve() verifies the Serve HTTPS endpoint", () =>
     Effect.gen(function* () {
       const service = yield* DirectEndpoints.make.pipe(

@@ -429,13 +429,13 @@ export const runTailscaleServeLoop = Effect.fn("DirectEndpoints.runTailscaleServ
       continue;
     }
 
-    if (holderResult.holder === "ours") {
-      const wasActive = active;
-      active = true;
+    // A route to our port may sit under a former MagicDNS name, so only skip `serve --bg` once
+    // this loop has configured the current one.
+    if (holderResult.holder === "ours" && active) {
       consecutiveFailures = 0;
       yield* onActive();
       yield* directEndpoints.recordTailscaleServeFailure(undefined);
-      if (!wasActive || lastLoggedFailure !== undefined) {
+      if (lastLoggedFailure !== undefined) {
         lastLoggedFailure = undefined;
         yield* Effect.logInfo("Tailscale Serve configured", {
           localPort: route.localPort,
