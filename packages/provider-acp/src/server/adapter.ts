@@ -156,7 +156,6 @@ import {
   backgroundWorkNotification,
 } from "@t3tools/provider-core/server/notification";
 import {
-  isAcpSessionAccessDenied,
   makeProviderFailure,
   makeProviderRetryTurnItem,
 } from "@t3tools/provider-core/server/failure";
@@ -9870,7 +9869,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 input.initialNativeThreadId === undefined ||
                 (flavor.capabilities.threads.preservesImportedSession === true &&
                   (input.preserveImportedSession ||
-                    isAcpSessionAccessDenied(initialStart.failure))) ||
+                    AcpSessionRuntime.isAcpSessionAccessDenied(initialStart.failure))) ||
                 (failedMethod !== "session/load" && failedMethod !== "session/resume")
               ) {
                 return yield* initialStart.failure;

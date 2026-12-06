@@ -139,8 +139,8 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ACP sign-in conf
       const changed = yield* restart("replacement", "after");
       assert.equal(changed.sessionDirectory("original"), "/worktrees/original");
       assert.equal(changed.sessionDirectory("original", "/worktrees/moved"), "/worktrees/moved");
-      assert.isFalse(yield* changed.canSendToSession("original", Effect.succeed(false)));
-      assert.isTrue(yield* changed.canSendToSession("unrelated", Effect.die("unexpected read")));
+      assert.isFalse(changed.canSendToSession("original"));
+      assert.isTrue(changed.canSendToSession("unrelated"));
       assert.isTrue(yield* changed.usePassiveStatusCheck);
       assert.isTrue(yield* changed.usePassiveStatusCheck);
       yield* changed
@@ -193,10 +193,11 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ACP sign-in conf
       yield* (yield* signedIn.beginVerification("restricted"))("missing");
       const afterMissing = yield* restart("replacement", "after");
       assert.deepEqual(yield* afterMissing.recoverySessionIds, []);
-      assert.isFalse(yield* afterMissing.canSendToSession("restricted", Effect.succeed(false)));
+      assert.isFalse(afterMissing.canSendToSession("restricted"));
       assert.isTrue(afterMissing.needsSessionVerification("restricted"));
       yield* (yield* afterMissing.beginVerification("restricted"))(true);
       assert.isFalse(afterMissing.needsSessionVerification("restricted"));
+      assert.isTrue(afterMissing.canSendToSession("restricted"));
       yield* signedIn.forgetSession("restricted");
       assert.isFalse(yield* staleDenial(true));
       const afterDeletion = yield* restart("replacement", "after");

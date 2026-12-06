@@ -75,6 +75,10 @@ const ENRICHMENT_REFRESH_TIMEOUT = Duration.seconds(25);
 export const DeferringFailedCheck = Context.Reference<boolean>("t3/provider/DeferringFailedCheck", {
   defaultValue: () => false,
 });
+export const ExplicitProviderRefresh = Context.Reference<boolean>(
+  "t3/provider/ExplicitProviderRefresh",
+  { defaultValue: () => false },
+);
 
 type UsageLimitsProbeResult =
   | ServerProvider["usageLimits"]
@@ -491,7 +495,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
     const nextSettings = yield* input.getSettings;
     const probed = yield* applySnapshot(nextSettings, {
       forceRefresh: true,
-      explicitRefresh: true,
+      explicitRefresh: yield* ExplicitProviderRefresh,
       deferPublish: awaitEnrichmentOnRefresh,
     });
     if (!awaitEnrichmentOnRefresh) {

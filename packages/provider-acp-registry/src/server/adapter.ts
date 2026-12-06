@@ -60,10 +60,7 @@ import { makeAcpNativeLoggerFactory } from "@t3tools/provider-acp/server/nativeL
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
-import {
-  isAcpSessionAccessDenied,
-  makeProviderFailure,
-} from "@t3tools/provider-core/server/failure";
+import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
 import {
   ProviderAdapterDriverCreateError,
   type ProviderAdapterDriver,
@@ -133,7 +130,7 @@ export function registerMistralVibeAcpExtensions(context: AcpAdapterV2ExtensionC
 }
 
 export function acpRegistryPromptFailure(agentId: string, cause: unknown) {
-  if (isAcpSessionAccessDenied(cause))
+  if (AcpSessionRuntime.isAcpSessionAccessDenied(cause))
     return makeProviderFailure({
       code: PROVIDER_SESSION_ACCESS_DENIED_CODE,
       message: disconnectedSessionMessage,
@@ -324,7 +321,7 @@ export const makeAcpRegistryAdapterV2 = Effect.fn("makeAcpRegistryAdapterV2")(fu
     },
     customModels: readCustomModelEntries(options.settings.customModels).map((entry) => entry.slug),
     compactViaAdvertisedCommand: true,
-    requiresSignIn: isAcpSessionAccessDenied,
+    requiresSignIn: AcpSessionRuntime.isAcpSessionAccessDenied,
     restartRuntimeAfterPromptError: (cause) =>
       (isAcpRequestError(cause) && cause.code === -32000) ||
       (isCopilot && isCopilotLostSessionError(cause)),

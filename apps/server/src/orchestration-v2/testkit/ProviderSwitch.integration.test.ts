@@ -620,7 +620,6 @@ describe("orchestration v2 provider switching", () => {
       const driver = ProviderDriverKind.make("acpRegistry");
       const modelSelection = { instanceId: ProviderInstanceId.make("workbench"), model: "default" };
       let accessDenied = false;
-      let offline = false;
       const capturedTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
       const injectedHistory = yield* Ref.make<ReadonlyArray<unknown>>([]);
       const layerRegistry = ProviderAdapterRegistry.layerFromAdapters([
@@ -645,10 +644,7 @@ describe("orchestration v2 provider switching", () => {
               { providerFailureCode: PROVIDER_SESSION_ACCESS_DENIED_CODE },
             ),
           }),
-          canSendToSession: (nativeId: string) =>
-            offline
-              ? unimplemented(driver, "Offline")
-              : Effect.succeed(nativeId !== "existing" || !accessDenied),
+          canSendToSession: (nativeId: string) => nativeId !== "existing" || !accessDenied,
         },
       ]);
       yield* Effect.gen(function* () {
@@ -686,10 +682,6 @@ describe("orchestration v2 provider switching", () => {
             modelSelection,
             dispatchMode: { type: "start_immediately" },
           });
-        offline = true;
-        const unavailable = yield* Effect.flip(send("Unavailable before first run", [], true));
-        assert.include(String(unavailable.cause), "Try again");
-        offline = false;
         accessDenied = true;
         assert.isFalse(yield* Effect.isSuccess(send("Denied before first run", [], true)));
         assert.equal(yield* orchestrator.getRunCount(threadId), 0);
@@ -776,7 +768,7 @@ describe("orchestration v2 provider switching", () => {
             releaseFirstTurn: release,
             responseByRunOrdinal: {},
           }),
-          canSendToSession: (id) => Effect.succeed(id !== "original" || !denied),
+          canSendToSession: (id) => id !== "original" || !denied,
         },
       ]);
       yield* Effect.gen(function* () {

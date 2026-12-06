@@ -1,4 +1,4 @@
-import { isAcpSessionAccessDenied } from "@t3tools/provider-core/server/failure";
+import { isAcpSessionAccessDenied } from "@t3tools/provider-acp/server/AcpSessionRuntime";
 import { ProviderAdapterProtocolError } from "@t3tools/provider-core/server/ProviderAdapter";
 import {
   officialAcpRegistryIconUrlForAgentId,
@@ -32,7 +32,10 @@ import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import { AcpRegistryAdapterV2Driver, type AcpRegistryAdapterV2DriverEnv } from "./adapter.ts";
 import { makeAcpRegistryTextGeneration } from "./textGeneration.ts";
 import { ProviderDriverError } from "@t3tools/provider-core/server/errors";
-import { makeManagedServerProvider } from "@t3tools/provider-core/server/managedProvider";
+import {
+  ExplicitProviderRefresh,
+  makeManagedServerProvider,
+} from "@t3tools/provider-core/server/managedProvider";
 import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
 import {
   defaultProviderContinuationIdentity,
@@ -729,11 +732,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
         ...adapter,
         isSessionAccessDenied: confirmedAuthentication.isSessionAccessDenied,
         verifySessionRead,
-        canSendToSession: (nativeId: string, directory: Effect.Effect<string | undefined>) =>
-          confirmedAuthentication.canSendToSession(
-            nativeId,
-            directory.pipe(Effect.flatMap((cwd) => verifySessionRead(nativeId, cwd))),
-          ),
+        canSendToSession: confirmedAuthentication.canSendToSession,
       })),
       Effect.mapError(
         (cause) =>
@@ -1374,7 +1373,9 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
           .pipe(
             Effect.andThen(authenticated ? Effect.void : clearLiveState),
             Effect.andThen(liveSnapshotSemaphore.withPermit(invalidateEnrichmentCache)),
-            Effect.andThen(snapshot.refresh),
+            Effect.andThen(
+              snapshot.refresh.pipe(Effect.provideService(ExplicitProviderRefresh, authenticated)),
+            ),
             Effect.asVoid,
           ),
     }).pipe(

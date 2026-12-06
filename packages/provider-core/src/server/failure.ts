@@ -42,13 +42,6 @@ export class ContextHandoffBackgroundWorkError extends Schema.TaggedError<Contex
   }
 }
 
-export const isAcpSessionAccessDenied = (error: unknown): boolean =>
-  Predicate.isTagged(error, "AcpRequestError") &&
-  Predicate.hasProperty(error, "code") &&
-  error.code === -32000 &&
-  Predicate.hasProperty(error, "method") &&
-  (error.method === "session/load" || error.method === "session/resume");
-
 export const MAX_PROVIDER_FAILURE_MESSAGE_LENGTH = 4_096;
 const MAX_PROVIDER_FAILURE_CODE_LENGTH = 128;
 

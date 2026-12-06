@@ -12,7 +12,7 @@ import type * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
-import { isAcpSessionAccessDenied } from "@t3tools/provider-core/server/failure";
+import { isAcpSessionAccessDenied } from "@t3tools/provider-acp/server/AcpSessionRuntime";
 import { AcpRequestError, type AcpError } from "effect-acp/errors";
 
 const decodeState = Schema.decodeUnknownEffect(
@@ -252,11 +252,7 @@ export const makeAcpRegistryAuthenticationState = Effect.fn("makeAcpRegistryAuth
         return passive;
       }),
       isSessionAccessDenied: (nativeThreadId: string) => denied.has(nativeThreadId),
-      canSendToSession: <E>(id: string, verify: Effect.Effect<boolean, E>) =>
-        Effect.suspend(() => {
-          if (denied.has(id)) return Effect.succeed(false);
-          return needsSessionVerification(id) ? verify : Effect.succeed(true);
-        }),
+      canSendToSession: (id: string) => !denied.has(id) && !needsSessionVerification(id),
       guardSessionAccess: guardSessionAccess(denied, (id, cwd, track) =>
         beginVerification(id, cwd, track === true),
       ),

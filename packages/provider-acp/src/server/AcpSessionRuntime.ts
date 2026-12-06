@@ -15,6 +15,7 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
@@ -65,6 +66,13 @@ interface AcpToolCallTrackedState {
 function formatConfigOptionValue(value: string | boolean): string {
   return JSON.stringify(value);
 }
+
+export const isAcpSessionAccessDenied = (error: unknown): boolean =>
+  Predicate.isTagged(error, "AcpRequestError") &&
+  Predicate.hasProperty(error, "code") &&
+  error.code === -32000 &&
+  Predicate.hasProperty(error, "method") &&
+  (error.method === "session/load" || error.method === "session/resume");
 
 export interface AcpSessionEventStreamBarrier {
   readonly _tag: "EventStreamBarrier";
