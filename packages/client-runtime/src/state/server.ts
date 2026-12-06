@@ -122,7 +122,7 @@ export function resolveServerUpdateOffer(
   if (!status.updateAvailable) return { kind: "up-to-date" } as const;
 
   const version = status.latestVersion;
-  if (status.updater !== "boot-service") {
+  if (status.updater === "unsupported" || status.updaterReason !== undefined) {
     return { kind: "manual", version, reason: status.updaterReason ?? null } as const;
   }
   return canMaintain

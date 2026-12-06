@@ -4,6 +4,7 @@ import {
   AuthSessionId,
   MobilePushRegistration,
   WS_METHODS,
+  WsRpcGroup,
 } from "@l3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -14,7 +15,6 @@ import * as TestClock from "effect/testing/TestClock";
 
 import * as RpcAuthorization from "../auth/RpcAuthorization.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
-import { ServedWsRpcGroup } from "../rpcGroup.ts";
 import {
   layer,
   MAX_MOBILE_PUSH_DEVICES_PER_SESSION,
@@ -171,8 +171,8 @@ describe("MobilePushDevices", () => {
 it.effect("lets only a session that can read threads register or unregister a device", () =>
   Effect.gen(function* () {
     const tested = [WS_METHODS.mobilePushRegister, WS_METHODS.mobilePushUnregister] as const;
-    const group = ServedWsRpcGroup.omit(
-      ...[...ServedWsRpcGroup.requests.keys()].filter(
+    const group = WsRpcGroup.omit(
+      ...[...WsRpcGroup.requests.keys()].filter(
         (
           tag,
         ): tag is Exclude<

@@ -7877,6 +7877,7 @@
     " och starta om L3 Code?\n\nPågående uppgifter avbryts. Se till att du är redo innan du fortsätter."
   ],
   "01663c7845c2e203": "Installera uppdateringen och starta om L3 Code?\n\nPågående uppgifter avbryts. Se till att du är redo innan du fortsätter.",
+  "4c17d22788b31480": "L3 Code kan ännu inte uppdatera sig själv på den här plattformen. Ladda ned nya versioner från versionssidan.",
   "592fa6b64e637926": "Automatiska uppdateringar är inte tillgängliga i den här versionen.",
   "21f3082feec7a4a3": "Uppdateringar är inte tillgängliga",
   "f1db4339a19ab6c7": "Det gick inte att öppna versionsinformationen",
@@ -17548,6 +17549,7 @@
   "3bd99f4244a51051": "Sökningen efter uppdateringar misslyckades.",
   "a2574f8f3909bcee": "Ladda ned",
   "4785cb44c3a35f8c": "Uppdaterad",
+  "bacb6b62a208fa83": "Öppna versioner",
   "93a0de7f3ff8287b": "Sök efter uppdateringar",
   "074d225fd9ccdd66": "Programmets aktuella version.",
   "660d62a2c17be79f": "Tema",

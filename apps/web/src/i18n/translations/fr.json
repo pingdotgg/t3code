@@ -7945,6 +7945,7 @@
     " et redémarrer L3 Code ?\n\nToutes les tâches en cours seront interrompues. Assurez-vous d’être prêt avant de continuer."
   ],
   "01663c7845c2e203": "Installer la mise à jour et redémarrer L3 Code ?\n\nToutes les tâches en cours seront interrompues. Assurez-vous d’être prêt avant de continuer.",
+  "4c17d22788b31480": "L3 Code ne peut pas encore se mettre à jour lui-même sur cette plateforme. Téléchargez les nouvelles versions depuis la page des versions.",
   "592fa6b64e637926": "Les mises à jour automatiques ne sont pas disponibles dans cette version.",
   "21f3082feec7a4a3": "Mises à jour indisponibles",
   "f1db4339a19ab6c7": "Impossible d’ouvrir les notes de version",
@@ -17709,6 +17710,7 @@
   "3bd99f4244a51051": "La recherche de mises à jour a échoué.",
   "a2574f8f3909bcee": "Télécharger",
   "4785cb44c3a35f8c": "À jour",
+  "bacb6b62a208fa83": "Ouvrir les versions",
   "93a0de7f3ff8287b": "Rechercher des mises à jour",
   "074d225fd9ccdd66": "Version actuelle de l’application.",
   "660d62a2c17be79f": "Thème",

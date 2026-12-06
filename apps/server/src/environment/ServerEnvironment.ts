@@ -16,6 +16,7 @@ import * as Schema from "effect/Schema";
 import packageJson from "../../package.json" with { type: "json" };
 import { resolveServerInstallation } from "../cli/invocation.ts";
 import { resolveServerSelfUpdateCapability } from "../cloud/selfUpdate.ts";
+import { desktopAppUpdateAvailable } from "../desktopUpdate/DesktopAppUpdate.ts";
 import { resolveServiceLauncherMode } from "../cloud/serviceLauncherClient.ts";
 import * as ServerConfig from "../config.ts";
 import { databaseMigrationHead } from "../persistence/databaseMigrationHead.ts";
@@ -200,6 +201,8 @@ export const make = Effect.gen(function* () {
     arch: yield* HostProcess.Architecture,
   });
   const serverInstallation = serverSelfUpdate === null ? yield* resolveServerInstallation : null;
+  const desktopAppUpdate =
+    serverSelfUpdate === "desktop-managed" && desktopAppUpdateAvailable(serverConfig);
 
   const databaseMigration = databaseMigrationHead(serverConfig.dbPath);
   const descriptor: ExecutionEnvironmentDescriptor = {
@@ -287,6 +290,7 @@ export const make = Effect.gen(function* () {
       cloudVoiceTranscription: true,
       ...(serverSelfUpdate === null ? {} : { serverSelfUpdate }),
       ...(serverInstallation === null ? {} : { serverInstallation }),
+      ...(desktopAppUpdate ? { desktopAppUpdate: true, serverSelfUpdateProgress: true } : {}),
       ...(serverSelfUpdate === "boot-service"
         ? { serverSelfUpdateProgress: true, serverUpdateStaging: true }
         : {}),

@@ -38,7 +38,9 @@ import {
   getDesktopUpdateButtonTooltip,
   getDesktopUpdateDisabledReason,
   getDesktopUpdateInstallConfirmationMessage,
+  getDesktopUpdateReleaseHistoryUrl,
   installDesktopUpdate,
+  isDesktopManualUpdate,
   isDesktopUpdateButtonDisabled,
   resolveDesktopUpdateButtonAction,
 } from "../../components/desktopUpdate.logic";
@@ -176,9 +178,15 @@ function AboutVersionSection() {
   const updatesDenial = hasDesktopBridge
     ? managedUpdatesDenial(primaryPolicy, messages)
     : undefined;
+  const manualUpdate = updatesDenial === undefined && isDesktopManualUpdate(updateState);
   const handleButtonClick = async () => {
     const bridge = window.desktopBridge;
     if (!bridge) return;
+
+    if (manualUpdate) {
+      void bridge.openExternal(getDesktopUpdateReleaseHistoryUrl());
+      return;
+    }
 
     const action = updateState ? resolveDesktopUpdateButtonAction(updateState) : "none";
 
@@ -277,10 +285,11 @@ function AboutVersionSection() {
   };
 
   const action = updateState ? resolveDesktopUpdateButtonAction(updateState) : "none";
-  const buttonTooltip = updateState ? getDesktopUpdateButtonTooltip(updateState, messages) : null;
+  const buttonTooltip =
+    updateState && !manualUpdate ? getDesktopUpdateButtonTooltip(updateState, messages) : null;
   const buttonDisabled =
     action === "none"
-      ? !canCheckForUpdate(updateState)
+      ? !manualUpdate && !canCheckForUpdate(updateState)
       : isDesktopUpdateButtonDisabled(updateState);
 
   const actionLabel: Record<string, string> = { download: gt`Download`, install: gt`Install` };
@@ -289,8 +298,9 @@ function AboutVersionSection() {
     downloading: gt`Downloading…`,
     "up-to-date": gt`Up to Date`,
   };
-  const buttonLabel =
-    actionLabel[action] ?? statusLabel[updateState?.status ?? ""] ?? gt`Check for Updates`;
+  const buttonLabel = manualUpdate
+    ? gt`Open Releases`
+    : (actionLabel[action] ?? statusLabel[updateState?.status ?? ""] ?? gt`Check for Updates`);
   const description =
     action === "download" || action === "install"
       ? gt`Update available.`

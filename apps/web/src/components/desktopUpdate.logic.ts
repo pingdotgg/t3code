@@ -3,13 +3,13 @@ import type {
   DesktopUpdateActionResult,
   DesktopUpdateState,
 } from "@l3tools/contracts";
+import { CLI_RELEASE_REPOSITORY } from "@l3tools/shared/cliRelease";
 import { msg } from "gt-react";
 
 import { m, type MessageResolver } from "../i18n/messages";
 
 export type DesktopUpdateButtonAction = "download" | "install" | "none";
 
-const DEFAULT_DESKTOP_RELEASE_REPOSITORY = "luinbytes/l3code";
 const GITHUB_REPOSITORY_SEGMENT = /^[A-Za-z0-9._-]+$/u;
 
 function isValidRepositorySegment(value: string | undefined): value is string {
@@ -24,7 +24,7 @@ function desktopReleaseRepositoryUrl(repository: string | undefined): string {
   const releaseRepository =
     isValidRepositorySegment(owner) && isValidRepositorySegment(name) && extra.length === 0
       ? configuredRepository
-      : DEFAULT_DESKTOP_RELEASE_REPOSITORY;
+      : CLI_RELEASE_REPOSITORY;
   return `https://github.com/${releaseRepository}/releases`;
 }
 
@@ -239,6 +239,11 @@ export function shouldToastDesktopUpdateActionResult(result: DesktopUpdateAction
   return getDesktopUpdateActionError(result) !== null;
 }
 
+/** No update feed exists for this platform; the update control opens the releases page instead. */
+export function isDesktopManualUpdate(state: Pick<DesktopUpdateState, "manualUpdate"> | null) {
+  return state?.manualUpdate === true;
+}
+
 export function canCheckForUpdate(state: DesktopUpdateState | null): boolean {
   if (!state || !state.enabled) return false;
   return (
@@ -248,12 +253,19 @@ export function canCheckForUpdate(state: DesktopUpdateState | null): boolean {
 
 /** `managedDenial` is this machine's policy refusing updates (`managedUpdatesDenial`); it wins. */
 export function getDesktopUpdateDisabledReason(
-  state: Pick<DesktopUpdateState, "enabled" | "status" | "message"> | null,
+  state: Pick<DesktopUpdateState, "enabled" | "status" | "message" | "manualUpdate"> | null,
   managedDenial?: string,
   resolve: MessageResolver = m,
 ): string | null {
   if (managedDenial !== undefined) return managedDenial;
   if (!state || (state.enabled && state.status !== "disabled")) return null;
+  if (isDesktopManualUpdate(state)) {
+    return resolve(
+      msg(
+        "L3 Code can't update itself on this platform yet. Download new versions from the releases page.",
+      ),
+    );
+  }
   return (
     state.message?.trim() || resolve(msg("Automatic updates are not available in this build."))
   );
@@ -265,6 +277,9 @@ export function getDesktopUpdateIdleTooltip(
   resolve: MessageResolver = m,
 ) {
   const disabledReason = getDesktopUpdateDisabledReason(state, managedDenial, resolve);
+  if (disabledReason && managedDenial === undefined && isDesktopManualUpdate(state)) {
+    return { title: resolve(msg("Update manually")), detail: disabledReason };
+  }
   if (disabledReason) {
     return { title: resolve(msg("Updates unavailable")), detail: disabledReason };
   }

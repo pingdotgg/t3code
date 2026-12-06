@@ -30,6 +30,7 @@ import {
 } from "@l3tools/contracts";
 import {
   getDesktopUpdateDownloadedVersion,
+  isDesktopManualUpdate,
   resolveDesktopUpdateButtonAction,
 } from "../desktopUpdate.logic";
 
@@ -130,6 +131,7 @@ export function resolveLocalVersionStatusLabel(
       ? resolve(msg`Update ${{ version: state.availableVersion }} available`)
       : resolve(msg("Update available"));
   }
+  if (isDesktopManualUpdate(state)) return resolve(msg("Update manually"));
   return resolve(msg("Up to date"));
 }
 

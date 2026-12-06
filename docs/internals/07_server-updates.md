@@ -20,9 +20,10 @@ The fork publishes only from [release.yml](../../.github/workflows/release.yml):
 `l3-<version>-linux-x64.tar.gz`, and a `SHA256SUMS` covering it. `l3 update` and the server's
 `server.getUpdateStatus` take the highest stable semver in `luinbytes/l3code`'s GitHub releases,
 skipping drafts and prereleases, and never install an older or equal version. A missing archive or
-checksum mismatch fails closed. Other platforms, and desktop-managed servers off Linux, report a
-manual-update reason because no archive exists for them; renaming the archive or checksum file
-breaks every installed updater.
+checksum mismatch fails closed. Other platforms report a manual-update reason because no archive
+exists for them; renaming the archive or checksum file breaks every installed updater. Only Linux
+desktop packages have an update feed, so a desktop-managed server hands its update to the desktop
+app there and reports the manual reason elsewhere; the desktop app shows the same manual state.
 
 ## Commit boundary and database rollback
 

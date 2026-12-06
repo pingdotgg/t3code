@@ -7795,6 +7795,7 @@
     " and restart L3 Code?\n\nAny running tasks will be interrupted. Make sure you're ready before continuing."
   ],
   "01663c7845c2e203": "Install update and restart L3 Code?\n\nAny running tasks will be interrupted. Make sure you're ready before continuing.",
+  "4c17d22788b31480": "L3 Code can't update itself on this platform yet. Download new versions from the releases page.",
   "592fa6b64e637926": "Automatic updates are not available in this build.",
   "21f3082feec7a4a3": "Updates unavailable",
   "f1db4339a19ab6c7": "Unable to open release notes",
@@ -17447,6 +17448,7 @@
   "3bd99f4244a51051": "Update check failed.",
   "a2574f8f3909bcee": "Download",
   "4785cb44c3a35f8c": "Up to Date",
+  "bacb6b62a208fa83": "Open Releases",
   "93a0de7f3ff8287b": "Check for Updates",
   "074d225fd9ccdd66": "Current version of the application.",
   "660d62a2c17be79f": "Theme",

@@ -1066,30 +1066,10 @@ export const ServerStartupStatus = Schema.Struct({
 });
 export type ServerStartupStatus = typeof ServerStartupStatus.Type;
 
-export const ServerNpmReleaseInput = Schema.Struct({
-  spec: Schema.String.check(
-    Schema.isMaxLength(64),
-    Schema.isPattern(/^(?:latest|nightly|\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)$/),
-  ),
-});
-export type ServerNpmReleaseInput = typeof ServerNpmReleaseInput.Type;
-
-export const ServerNpmRelease = Schema.Struct({
-  version: Schema.String,
-  databaseMigration: Schema.optionalKey(Schema.Int),
-});
-export type ServerNpmRelease = typeof ServerNpmRelease.Type;
-
-export class ServerNpmReleaseError extends Schema.TaggedError<ServerNpmReleaseError>()(
-  "ServerNpmReleaseError",
-  { reason: Schema.String },
-) {
-  override get message(): string {
-    return `Could not check the configured npm registry: ${this.reason}`;
-  }
-}
-
-/** How a server updates: `boot-service` installs itself; the others only say why it cannot. */
+/**
+ * How a server updates: `boot-service` installs itself, and `desktop-managed` asks the desktop app
+ * running it unless `updaterReason` says why it cannot. `unsupported` only says why.
+ */
 export const ServerUpdater = Schema.Literals(["boot-service", "desktop-managed", "unsupported"]);
 export type ServerUpdater = typeof ServerUpdater.Type;
 
@@ -1099,7 +1079,7 @@ export const ServerUpdateStatus = Schema.Struct({
   latestVersion: Schema.NullOr(TrimmedNonEmptyString),
   updateAvailable: Schema.Boolean,
   updater: ServerUpdater,
-  /** Set unless `updater` is `boot-service`: why, and how to update by hand. */
+  /** Set when a client cannot install the update: why, and how to update by hand. */
   updaterReason: Schema.optionalKey(TrimmedNonEmptyString),
   /** Set when the release check failed. */
   checkError: Schema.optionalKey(TrimmedNonEmptyString),

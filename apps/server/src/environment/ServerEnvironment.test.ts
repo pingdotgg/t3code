@@ -88,7 +88,11 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerEnvironmen
       yield* fs.symlink(entry, `${prefix}/bin/l3`);
       const config = yield* makeServerConfig(baseDir);
       yield* fs.makeDirectory(config.stateDir, { recursive: true });
-      for (const mode of ["web", "desktop"] as const) {
+      for (const { mode, ...desktop } of [
+        { mode: "web" },
+        { mode: "desktop" },
+        { mode: "desktop", desktopAppUpdate: true, desktopTelemetryControlFd: 5 },
+      ] as const) {
         const descriptor = yield* Effect.gen(function* () {
           const environment = yield* ServerEnvironment.ServerEnvironment;
           return yield* environment.getDescriptor;
@@ -96,7 +100,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerEnvironmen
           Effect.provide(
             ServerEnvironment.layer.pipe(
               Layer.provide(layerEmptySecretStore),
-              Layer.provide(ServerConfig.layer({ ...config, mode })),
+              Layer.provide(ServerConfig.layer({ ...config, mode, ...desktop })),
             ),
           ),
           Effect.provideService(HostProcess.Arguments, ["node", entry]),
@@ -108,6 +112,10 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerEnvironmen
         );
         expect(descriptor.capabilities.serverSelfUpdate).toBe(
           mode === "web" ? undefined : "desktop-managed",
+        );
+        // Only a desktop that can install updates takes remote update requests.
+        expect(descriptor.capabilities.desktopAppUpdate).toBe(
+          "desktopAppUpdate" in desktop ? true : undefined,
         );
         expect(descriptor.capabilities).toMatchObject({
           settledWorktreeCleanup: true,

@@ -7949,6 +7949,7 @@
     " e reiniciar o L3 Code?\n\nAs tarefas em execução serão interrompidas. Verifique se está tudo pronto antes de continuar."
   ],
   "01663c7845c2e203": "Instalar a atualização e reiniciar o L3 Code?\n\nAs tarefas em execução serão interrompidas. Verifique se está tudo pronto antes de continuar.",
+  "4c17d22788b31480": "O L3 Code ainda não consegue se atualizar sozinho nesta plataforma. Baixe as novas versões na página de versões.",
   "592fa6b64e637926": "Atualizações automáticas não estão disponíveis nesta versão.",
   "21f3082feec7a4a3": "Atualizações indisponíveis",
   "f1db4339a19ab6c7": "Não foi possível abrir as notas da versão",
@@ -17658,6 +17659,7 @@
   "3bd99f4244a51051": "A verificação de atualizações falhou.",
   "a2574f8f3909bcee": "Baixar",
   "4785cb44c3a35f8c": "Atualizado",
+  "bacb6b62a208fa83": "Abrir versões",
   "93a0de7f3ff8287b": "Verificar atualizações",
   "074d225fd9ccdd66": "Versão atual do aplicativo.",
   "660d62a2c17be79f": "Tema",

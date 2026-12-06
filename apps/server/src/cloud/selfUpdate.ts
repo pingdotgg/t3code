@@ -34,6 +34,7 @@ import { HttpClient } from "effect/http";
 
 import packageJson from "../../package.json" with { type: "json" };
 import * as ServerConfig from "../config.ts";
+import * as DesktopAppUpdate from "../desktopUpdate/DesktopAppUpdate.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import { managedUpdateRefusal } from "../policy/managedUpdates.ts";
 import * as ProcessRunner from "../processRunner.ts";
@@ -57,8 +58,8 @@ import {
 const LATEST_RELEASE_TTL = Duration.minutes(10);
 
 /**
- * Which updater this server offers. Only a boot service on a platform with published archives
- * installs updates itself; desktop-managed servers defer to the desktop app.
+ * Which updater this server offers. A boot service on a platform with published archives installs
+ * updates itself; desktop-managed servers ask the desktop app when it can install updates.
  */
 export function resolveServerSelfUpdateCapability(input: {
   readonly desktopManaged: boolean;
@@ -76,11 +77,13 @@ export function resolveServerSelfUpdateCapability(input: {
 /** Why `capability` cannot install an update from a client, or undefined when it can. */
 function serverSelfUpdateUnavailableReason(input: {
   readonly capability: ServerSelfUpdateCapability | null;
+  readonly desktopAppUpdate: boolean;
   readonly platform: NodeJS.Platform;
   readonly arch: string;
 }): string | undefined {
   if (input.capability === "boot-service") return undefined;
   if (input.capability === "desktop-managed") {
+    if (input.desktopAppUpdate) return undefined;
     return input.platform === "linux"
       ? "This server is run by the L3 Code desktop app on its machine. Update the desktop app there to update it."
       : `This server is run by the L3 Code desktop app on its machine, which does not update itself on ${input.platform}. Update it manually from ${CLI_RELEASES_PAGE_URL}.`;
@@ -101,6 +104,10 @@ export class ServerSelfUpdate extends Context.Service<
         stage: ServerSelfUpdateProgressStage,
       ) => Effect.Effect<void, ServerSelfUpdateError>,
     ) => Effect.Effect<ServerSelfUpdateResult, ServerSelfUpdateError>;
+    /** Installs a prepared desktop app update; success stops this server. */
+    readonly commitDesktopUpdate: (
+      requestId: string,
+    ) => Effect.Effect<never, ServerSelfUpdateError>;
   }
 >()("l3/cloud/selfUpdate/ServerSelfUpdate") {}
 
@@ -176,6 +183,7 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
   const serverConfig = yield* ServerConfig.ServerConfig;
   const policy = yield* ManagedPolicy.ManagedPolicy;
   const launcher = yield* ServiceLauncherClient.ServiceLauncherClient;
+  const desktopAppUpdate = yield* DesktopAppUpdate.DesktopAppUpdate;
   const runner = yield* ProcessRunner.ProcessRunner;
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -197,7 +205,12 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
     platform,
     arch,
   });
-  const unavailableReason = serverSelfUpdateUnavailableReason({ capability, platform, arch });
+  const unavailableReason = serverSelfUpdateUnavailableReason({
+    capability,
+    desktopAppUpdate: desktopAppUpdate.available,
+    platform,
+    arch,
+  });
   const failWith = (reason: string, cause?: unknown) =>
     cause === undefined
       ? new ServerSelfUpdateError({ reason })
@@ -224,10 +237,10 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
       updateAvailable:
         latestVersion !== null && compareExactServiceVersions(latestVersion, currentVersion) > 0,
       updater:
-        updaterReason === undefined
-          ? "boot-service"
-          : capability === "desktop-managed"
-            ? "desktop-managed"
+        capability === "desktop-managed"
+          ? "desktop-managed"
+          : updaterReason === undefined
+            ? "boot-service"
             : "unsupported",
       ...(updaterReason === undefined ? {} : { updaterReason }),
       ...(latest._tag === "Failure" ? { checkError: latest.failure.reason } : {}),
@@ -239,6 +252,10 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
   )(function* (input, reportProgress = () => Effect.void) {
     const policyRefusal = managedUpdateRefusal(policy.document);
     if (policyRefusal !== undefined) return yield* failWith(policyRefusal);
+    // The desktop app installs whatever its own feed offers, so targetVersion only gates the offer.
+    if (capability === "desktop-managed" && unavailableReason === undefined) {
+      return yield* desktopAppUpdate.run(reportProgress);
+    }
     // The target must accept the launcher that will run it, which can be older than this server.
     const launcherProtocol = launcher.protocol;
     if (unavailableReason !== undefined || launcherProtocol === undefined) {
@@ -321,7 +338,13 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
     }).pipe(Effect.onError(() => Ref.set(inFlight, false)));
   });
 
-  return ServerSelfUpdate.of({ status, update });
+  return ServerSelfUpdate.of({
+    status,
+    update,
+    commitDesktopUpdate: Effect.fn("ServerSelfUpdate.commitDesktopUpdate")(function (requestId) {
+      return desktopAppUpdate.commit(requestId);
+    }),
+  });
 });
 
 export const layer = Layer.effect(ServerSelfUpdate, make()).pipe(
