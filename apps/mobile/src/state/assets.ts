@@ -108,10 +108,13 @@ export function useRefreshAssetUrl(
   });
   return async () => {
     if (environmentId === null || resource === null || httpBaseUrl === null) return null;
-    const state = assetUrlStateFromResult(
-      await createUrl({ environmentId, input: { resource } }),
-      httpBaseUrl,
+    const result = await createUrl({ environmentId, input: { resource } });
+    // A route can change while the query runs; resolve against the connection now current.
+    const current = appAtomRegistry.get(
+      environmentSession.preparedConnectionValueAtom(environmentId),
     );
+    if (current._tag === "None") return null;
+    const state = assetUrlStateFromResult(result, current.value.httpBaseUrl);
     return state._tag === "Success" ? state.url : null;
   };
 }
