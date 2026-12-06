@@ -213,7 +213,7 @@ static const NSUInteger kT3BlockViewPoolLimit = 3;
 - (BOOL)hasWarmEntryForKey:(NSString *)docKey;
 - (nullable T3MarkdownWarmEntry *)takeWarmEntryForKey:(NSString *)docKey;
 - (void)storeWarmEntry:(T3MarkdownWarmEntry *)entry;
-- (BOOL)poolsCanSupplySegments:(NSArray<ENRMRenderedSegment *> *)segments;
+- (BOOL)poolsCanSupplySegments:(NSArray<ENRMRenderedSegment *> *)segments config:(StyleConfig *)config;
 - (void)recycleSegmentView:(UIView *)view;
 - (void)purgePools;
 @end
@@ -282,7 +282,7 @@ static const NSUInteger kT3BlockViewPoolLimit = 3;
   return nil;
 }
 
-- (BOOL)poolsCanSupplySegments:(NSArray<ENRMRenderedSegment *> *)segments
+- (BOOL)poolsCanSupplySegments:(NSArray<ENRMRenderedSegment *> *)segments config:(StyleConfig *)config
 {
   NSUInteger needText = 0, needCode = 0, needTable = 0, needQuote = 0, needList = 0, needMath = 0;
   for (ENRMRenderedSegment *segment in segments) {
@@ -312,8 +312,16 @@ static const NSUInteger kT3BlockViewPoolLimit = 3;
 #else
   (void)needMath;
 #endif
-  return _textViewPool.count >= needText && _codeBlockPool.count >= needCode && _tablePool.count >= needTable &&
-         _blockquotePool.count >= needQuote && _listPool.count >= needList;
+  if (_textViewPool.count < needText || _codeBlockPool.count < needCode || _tablePool.count < needTable ||
+      _blockquotePool.count < needQuote || _listPool.count < needList) {
+    return NO;
+  }
+  for (NSUInteger index = 0; index < needList; index++) {
+    if (_listPool[_listPool.count - index - 1].config != config) {
+      return NO;
+    }
+  }
+  return YES;
 }
 
 - (void)storeWarmEntry:(T3MarkdownWarmEntry *)entry
@@ -1777,7 +1785,7 @@ static void T3UpdateNestedViewports(UIView *view, ENRMVisibleArea *area, BOOL fo
   // without allocating brand new UITextViews; otherwise reuse the attached views in place.
   if (!_recreateSegments && !_renderedWasStreaming && _renderedDocKey.length > 0 &&
       (docKey == nil || ![_renderedDocKey isEqualToString:docKey]) && _segmentLayoutWidth > 0 &&
-      [_style poolsCanSupplySegments:segments]) {
+      [_style poolsCanSupplySegments:segments config:_config]) {
     [self stashCurrentSegmentsInWarmCache];
   }
 

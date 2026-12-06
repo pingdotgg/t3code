@@ -390,7 +390,7 @@ function transformNativeMarkdown(
   fileLink: RegExp | undefined,
   tableBreaks: boolean,
 ): string {
-  const breakTables = tableBreaks && mayHaveTableUnderText(markdown);
+  const breakTables = tableBreaks && mayNeedTableNormalization(markdown);
   let linkFiles = false;
   if (fileLink) {
     for (const [, code] of markdown.matchAll(INLINE_CODE_SPAN)) {
@@ -407,6 +407,7 @@ function transformNativeMarkdown(
   const [, source] = splitLeadingBom(markdown);
   const edits: MarkdownEdit[] = [];
   const fileEdits: MarkdownEdit[] = [];
+  const delimiterEdits: MarkdownEdit[] = [];
   let rewritesPipe = false;
   const visit = (node: MarkdownNode) => {
     if (linkFiles && node.type === "inlineCode") {
@@ -454,23 +455,29 @@ function transformNativeMarkdown(
       node.children.forEach((child, index) => {
         const previous = node.children[index - 1];
         const start = child.position?.start;
-        if (
-          breakTables &&
-          child.type === "table" &&
-          previous?.type === "paragraph" &&
-          start?.offset !== undefined &&
-          previous.position?.end.line === start.line - 1
-        ) {
+        if (breakTables && child.type === "table" && start?.offset !== undefined) {
           let lineStart = start.offset;
           while (lineStart > 0 && !/[\r\n]/.test(source[lineStart - 1]!)) lineStart -= 1;
-          // Replace only the container prefix, leaving cell edits disjoint from the table break.
-          const [, header = "", , ending = "\n", markers = ""] =
-            /^([ \t>]*)([^\r\n]*)(\r\n|\r|\n)([ \t>]*)/.exec(source.slice(lineStart)) ?? [];
-          edits.push({
-            start: lineStart,
-            end: lineStart + header.length,
-            content: `${markers.trimEnd()}${ending}${markers}`,
-          });
+          const [, prefix = "", header = "", ending = "\n", markers = "", delimiter = ""] =
+            /^([ \t>]*)([^\r\n]*)(\r\n|\r|\n)([ \t>]*)([^\r\n]*)/.exec(source.slice(lineStart)) ??
+            [];
+          if (previous?.type === "paragraph" && previous.position?.end.line === start.line - 1) {
+            // Replace only the container prefix, leaving cell edits disjoint from the table break.
+            edits.push({
+              start: lineStart,
+              end: lineStart + prefix.length,
+              content: `${markers.trimEnd()}${ending}${markers}`,
+            });
+          }
+          if (PIPELESS_ALIGNED_DELIMITER.test(delimiter)) {
+            const delimiterStart =
+              lineStart + prefix.length + header.length + ending.length + markers.length;
+            delimiterEdits.push({
+              start: delimiterStart,
+              end: delimiterStart + delimiter.length,
+              content: `| ${delimiter.trim()} |`,
+            });
+          }
         }
         visit(child);
       });
@@ -479,6 +486,10 @@ function transformNativeMarkdown(
   // Rewritten pipes can change table structure, so preserve the original pass ordering.
   if (breakTables && rewritesPipe)
     return markdownWithTableBreaks(applyMarkdownEdits(markdown, fileEdits));
+  if (delimiterEdits.length > 0) {
+    edits.push(...delimiterEdits);
+    edits.sort((a, b) => a.start - b.start);
+  }
   return applyMarkdownEdits(markdown, edits);
 }
 
@@ -492,16 +503,21 @@ function isTableDelimiterRow(line: string): boolean {
     .every((cell) => /^:?-+:?$/.test(cell.trim()));
 }
 
-function mayHaveTableUnderText(markdown: string): boolean {
-  if (!markdown.includes("|")) return false;
+const PIPELESS_ALIGNED_DELIMITER = /^[ \t>]*(?::-+:?|-+:)[ \t]*\r?$/m;
+
+function mayNeedTableNormalization(markdown: string): boolean {
+  if (!markdown.includes("|"))
+    return markdown.includes(":") && PIPELESS_ALIGNED_DELIMITER.test(markdown);
   const lines = markdown.split(/\r\n|\r|\n/);
-  for (let index = 2; index < lines.length; index += 1) {
-    if (isTableDelimiterRow(lines[index]!) && /[^\s>]/.test(lines[index - 2]!)) return true;
+  for (let index = 1; index < lines.length; index += 1) {
+    if (PIPELESS_ALIGNED_DELIMITER.test(lines[index]!)) return true;
+    if (index >= 2 && isTableDelimiterRow(lines[index]!) && /[^\s>]/.test(lines[index - 2]!))
+      return true;
   }
   return false;
 }
 
-/** md4c starts tables only at paragraph starts; insert breaks to match GFM. */
+/** md4c needs paragraph starts and a pipe in aligned one-column delimiters. */
 export function markdownWithTableBreaks(markdown: string): string {
   return transformNativeMarkdown(markdown, undefined, true);
 }
