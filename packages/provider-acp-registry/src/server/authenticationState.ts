@@ -159,7 +159,7 @@ export const makeAcpRegistryAuthenticationState = Effect.fn("makeAcpRegistryAuth
     return {
       get: Ref.get(confirmed),
       recoverySessionIds: Effect.sync(() => [...recovering]),
-      sessionDirectory: (id: string) => directories.get(id),
+      sessionDirectory: (id: string, current?: string) => current ?? directories.get(id),
       recordSessionAccess: (id: string, readable: boolean) =>
         lock.withPermit(
           Effect.gen(function* () {

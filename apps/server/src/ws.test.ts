@@ -2585,6 +2585,8 @@ it.effect("ACP session RPCs list a thread missing its history and repair it on i
   Effect.gen(function* () {
     const otherProjectId = ProjectId.make("project:acp-other");
     let ownerRoot = "/workspace/acp";
+    let verified = false;
+    let failCopy = true;
     const projections = yield* ProjectionStore.ProjectionStoreV2;
     const sql = yield* SqlClient.SqlClient;
     const pending = yield* seedAcpThread("pending", { imported: false, ran: false });
@@ -2681,22 +2683,38 @@ it.effect("ACP session RPCs list a thread missing its history and repair it on i
       }),
       Layer.mock(ThreadManagement.ThreadManagementService)({
         getThreadShell: (threadId) =>
-          projections
-            .getThreadShell(threadId)
-            .pipe(
-              Effect.mapError(
-                (cause) => new Orchestrator.OrchestratorProjectionError({ threadId, cause }),
-              ),
+          projections.getThreadShell(threadId).pipe(
+            Effect.map((thread) =>
+              verified && thread?.id === crossProject ? { ...thread, lastErrorCode: null } : thread,
             ),
+            Effect.mapError(
+              (cause) => new Orchestrator.OrchestratorProjectionError({ threadId, cause }),
+            ),
+          ),
       }),
       // Repairing an existing thread must not launch another one.
       Layer.mock(ThreadLaunchService.ThreadLaunchService)({}),
       Layer.mock(AgentSessionImporter.AgentSessionImporter)({
         importNativeHistory: ({ threadId, workspaceRoot }) =>
-          Effect.sync(() => repaired.push({ threadId, workspaceRoot })).pipe(Effect.as(1)),
+          Effect.gen(function* () {
+            repaired.push({ threadId, workspaceRoot });
+            if (threadId === crossProject && failCopy) {
+              failCopy = false;
+              return yield* new Orchestrator.OrchestratorProjectionError({
+                threadId,
+                cause: "History temporarily unavailable",
+              });
+            }
+            return 1;
+          }),
       }),
       Layer.succeed(SqlClient.SqlClient, sql),
-      Layer.mock(ProviderAuthService.ProviderAuthService)({ recordSessionRead: () => Effect.void }),
+      Layer.mock(ProviderAuthService.ProviderAuthService)({
+        recordSessionRead: () =>
+          Effect.sync(() => {
+            verified = true;
+          }),
+      }),
     );
     const services = AcpRegistrySessions.layer.pipe(Layer.provideMerge(dependencies));
     const client = yield* RpcTest.makeClient(acpSessionRpcs).pipe(
@@ -2779,15 +2797,19 @@ it.effect("ACP session RPCs list a thread missing its history and repair it on i
       otherListing.sessions.find(({ sessionId }) => sessionId === "previous-session")?.disconnected,
     );
 
-    const retried = yield* client[WS_METHODS.serverImportAcpRegistrySession]({
+    const repair = client[WS_METHODS.serverImportAcpRegistrySession]({
       instanceId: acpInstanceId,
       projectId: otherProjectId,
       sessionId: "cross-project",
     });
+    assert.isFalse(yield* Effect.isSuccess(repair));
+    assert.isTrue(verified);
+    const retried = yield* repair;
     assert.strictEqual(retried.imported, true);
     assert.strictEqual(retried.threadId, crossProject);
     assert.deepEqual(repaired, [
       { threadId: pending, workspaceRoot: "/workspace/acp" },
+      { threadId: crossProject, workspaceRoot: "/workspace/moved" },
       { threadId: crossProject, workspaceRoot: "/workspace/moved" },
     ]);
   }).pipe(

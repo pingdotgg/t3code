@@ -132,6 +132,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ACP sign-in conf
       );
       const changed = yield* restart("replacement", "after");
       assert.equal(changed.sessionDirectory("original"), "/worktrees/original");
+      assert.equal(changed.sessionDirectory("original", "/worktrees/moved"), "/worktrees/moved");
       assert.isFalse(yield* changed.canSendToSession("original", Effect.succeed(false)));
       assert.isTrue(yield* changed.canSendToSession("unrelated", Effect.die("unexpected read")));
       assert.isTrue(yield* changed.usePassiveStatusCheck);

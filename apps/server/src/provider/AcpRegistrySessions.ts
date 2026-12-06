@@ -5,6 +5,8 @@ import {
   type ThreadId,
   type AcpRegistryImportSessionInput,
   type AcpRegistryImportSessionResult,
+  type AcpRegistryListSessionsInput,
+  type AcpRegistryListSessionsResult,
   type Project,
   type ProjectId,
   type ProviderThreadId,
@@ -47,7 +49,7 @@ interface SessionOwner {
   readonly bindingId: ProviderThreadId;
 }
 
-export function isDisconnectedSession(
+function isDisconnectedSession(
   owner: SessionOwner | null,
   thread: OrchestrationV2ThreadShell | null,
 ) {
@@ -58,7 +60,7 @@ export function isDisconnectedSession(
   );
 }
 
-export function isHistoryPending(owner: SessionOwner | null, thread: OrchestrationV2ThreadShell) {
+function isHistoryPending(owner: SessionOwner | null, thread: OrchestrationV2ThreadShell) {
   return (
     (!owner ||
       !thread.activeProviderThreadId ||
@@ -74,6 +76,9 @@ export class AcpRegistrySessions extends Context.Service<
   AcpRegistrySessions,
   {
     readonly project: (projectId: ProjectId) => Effect.Effect<Project, AcpRegistryOperationError>;
+    readonly listSessions: (
+      input: AcpRegistryListSessionsInput,
+    ) => Effect.Effect<AcpRegistryListSessionsResult, AcpRegistryOperationError>;
     readonly sessionManager: (instanceId: ProviderInstanceId) => Effect.Effect<
       {
         readonly instance: ProviderInstance;
@@ -177,6 +182,54 @@ const make = Effect.gen(function* () {
     return { instance, manager: instance.acpSessionManagement };
   });
 
+  const listSessions = Effect.fn("AcpRegistrySessions.listSessions")(function* (
+    input: AcpRegistryListSessionsInput,
+  ) {
+    const { workspaceRoot } = yield* project(input.projectId);
+    const { instance, manager } = yield* sessionManager(input.instanceId);
+    const snapshot = yield* instance.snapshot.getSnapshot;
+    if (snapshot.nativeSessions?.canList !== true)
+      return yield* new AcpRegistryOperationError({
+        reason: "session_list_unsupported",
+        message: "The ACP agent does not advertise session listing.",
+      });
+    const listed = yield* manager.listSessions({
+      cwd: workspaceRoot,
+      ...(input.cursor === undefined ? {} : { cursor: input.cursor }),
+    });
+    const sessions = yield* Effect.forEach(
+      listed.sessions,
+      (session) =>
+        Effect.gen(function* () {
+          const key = {
+            driver: instance.driverKind,
+            instanceId: input.instanceId,
+            sessionId: session.sessionId,
+          };
+          const owner = yield* findOwner(key);
+          const threadId = owner?.threadId ?? importedThreadId(key);
+          const thread = yield* threadManagement.getThreadShell(threadId).pipe(
+            Effect.mapError(
+              (cause) =>
+                new AcpRegistryOperationError({
+                  reason: "session_import_failed",
+                  message: "Could not inspect existing imported ACP sessions.",
+                  cause,
+                }),
+            ),
+          );
+          return {
+            ...session,
+            importedThreadId: thread?.id ?? null,
+            ...(isDisconnectedSession(owner, thread) ? { disconnected: true } : {}),
+            ...(thread && isHistoryPending(owner, thread) ? { nativeHistoryPending: true } : {}),
+          };
+        }),
+      { concurrency: 16 },
+    );
+    return { ...listed, sessions };
+  });
+
   const importSession = Effect.fn("AcpRegistrySessions.importSession")(function* (
     input: AcpRegistryImportSessionInput,
   ) {
@@ -213,30 +266,28 @@ const make = Effect.gen(function* () {
       // A derived ID alone does not verify the native session binding for a cross-project repair.
       if (owner === null && existing.projectId !== input.projectId)
         return { threadId, imported: false } as const;
-      let historyDirectory = workspaceRoot;
-      if (
-        isDisconnectedSession(owner, existing) &&
-        instance.orchestrationAdapter.verifySessionRead
-      ) {
-        historyDirectory =
-          existing.worktreePath ??
-          (existing.projectId === input.projectId
-            ? workspaceRoot
-            : (yield* project(existing.projectId)).workspaceRoot);
-        if (
-          !(yield* instance.orchestrationAdapter
-            .verifySessionRead(input.sessionId, historyDirectory)
-            .pipe(
-              Effect.mapError(
-                (cause) =>
-                  new AcpRegistryOperationError({
-                    reason: "session_import_failed",
-                    message: "Could not verify access to this conversation. Try again.",
-                    cause,
-                  }),
-              ),
-            ))
-        ) {
+      const repairing = isHistoryPending(owner, existing);
+      const verifyRead = isDisconnectedSession(owner, existing)
+        ? instance.orchestrationAdapter.verifySessionRead
+        : undefined;
+      if (!repairing && !verifyRead) return { threadId, imported: false } as const;
+      const historyDirectory =
+        existing.worktreePath ??
+        (existing.projectId === input.projectId
+          ? workspaceRoot
+          : (yield* project(existing.projectId)).workspaceRoot);
+      if (verifyRead) {
+        const readable = yield* verifyRead(input.sessionId, historyDirectory).pipe(
+          Effect.mapError(
+            (cause) =>
+              new AcpRegistryOperationError({
+                reason: "session_import_failed",
+                message: "Could not verify access to this conversation. Try again.",
+                cause,
+              }),
+          ),
+        );
+        if (!readable) {
           return yield* new AcpRegistryOperationError({
             reason: "session_import_failed",
             message: "Could not reconnect to this conversation.",
@@ -254,7 +305,7 @@ const make = Effect.gen(function* () {
           ),
         );
       }
-      if (!isHistoryPending(owner, existing)) return { threadId, imported: false } as const;
+      if (!repairing) return { threadId, imported: false } as const;
       yield* agentSessionImporter
         .importNativeHistory({ threadId, workspaceRoot: historyDirectory })
         .pipe(
@@ -342,7 +393,13 @@ const make = Effect.gen(function* () {
     return { threadId: launchedThreadId, imported: true } as const;
   }, coordinator.withSessionMutation);
 
-  return AcpRegistrySessions.of({ project, sessionManager, findOwner, importSession });
+  return AcpRegistrySessions.of({
+    project,
+    sessionManager,
+    findOwner,
+    importSession,
+    listSessions,
+  });
 });
 
 export const layer = Layer.effect(AcpRegistrySessions, make);

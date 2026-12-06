@@ -687,7 +687,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
       id: string,
       directory?: string,
     ) {
-      const cwd = confirmedAuthentication.sessionDirectory(id) ?? directory ?? host.paths.cwd;
+      const cwd = confirmedAuthentication.sessionDirectory(id, directory) ?? host.paths.cwd;
       return yield* makeAcpRegistryManagementRuntime({
         ...identity,
         settings: effectiveConfig,
