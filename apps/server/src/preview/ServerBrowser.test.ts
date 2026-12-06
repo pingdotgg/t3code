@@ -853,14 +853,46 @@ it.effect("a tab the desktop does not draw is marked headless, so the desktop st
   ).pipe(Effect.provide(layer)),
 );
 
+it.effect(
+  "a tab the connected desktop never attaches warns that it lacks the desktop profile",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { broker, tabId } = yield* ready;
+        desktopRendersNext = true;
+        const desktopTab = yield* broker.invoke<PreviewAutomationStatus>({
+          scope,
+          operation: "open",
+          input: { reuseExistingTab: false, show: false },
+        });
+        const headlessTab = yield* broker.invoke<PreviewAutomationStatus>({
+          scope,
+          tabId,
+          operation: "status",
+          input: {},
+        });
+
+        expect(headlessTab.profileWarning).toContain("no T3 Code window");
+        expect(desktopTab.profileWarning).toBeUndefined();
+      }),
+    ).pipe(Effect.provide(layer)),
+);
+
 it.effect("a server started without the desktop browser channel marks its tabs headless", () =>
   Effect.scoped(
     Effect.gen(function* () {
-      const { tabId } = yield* ready;
+      const { broker, tabId } = yield* ready;
       const manager = yield* Manager.PreviewManager;
       const { sessions } = yield* manager.list({ threadId: scope.thread.threadId });
+      const status = yield* broker.invoke<PreviewAutomationStatus>({
+        scope,
+        tabId,
+        operation: "status",
+        input: {},
+      });
 
       expect(sessions.find((session) => session.tabId === tabId)?.headless).toBe(true);
+      expect(status.profileWarning).toBeUndefined();
     }),
   ).pipe(
     // A WSL-only desktop starts its backend without the browser fds.
