@@ -117,31 +117,61 @@ function createPopoutContainer(child: Document): HTMLElement {
   return container;
 }
 
+/**
+ * The packaged app loads its styles from files. A chat drawn before they arrive is measured
+ * unstyled, and the timeline keeps the widest width it has measured.
+ */
+function stylesLoaded(child: Document): Promise<unknown> {
+  const pending = [
+    ...child.head.querySelectorAll<HTMLLinkElement>('link[rel="stylesheet"]'),
+  ].filter((link) => link.sheet === null);
+  return Promise.all(
+    pending.map(
+      (link) =>
+        new Promise((resolve) => {
+          link.addEventListener("load", resolve, { once: true });
+          link.addEventListener("error", resolve, { once: true });
+        }),
+    ),
+  );
+}
+
+const opening = new Set<string>();
+
 /** Opens the thread in its own window, or raises the one it already has. */
 export async function openThreadPopout(threadRef: ScopedThreadRef): Promise<void> {
-  if (findThreadPopout(threadRef)) {
-    revealThreadPopout(threadRef);
-    return;
+  if (revealThreadPopout(threadRef)) return;
+  const key = scopedThreadKey(threadRef);
+  // A second request for the same thread can arrive while the first one waits.
+  if (opening.has(key)) return;
+  opening.add(key);
+  try {
+    openedPopouts += 1;
+    const name = `t3-thread-popout:${openedPopouts}`;
+    await window.desktopBridge?.allowThreadPopout(name);
+    const child = window.open("about:blank", name, "popup");
+    if (child === null) return;
+    const stopMirroringStyles = mirrorDocumentStyles(child.document);
+    await stylesLoaded(child.document);
+    if (child.closed) {
+      stopMirroringStyles();
+      return;
+    }
+    const popout: ThreadPopout = {
+      key,
+      name,
+      threadRef,
+      window: child,
+      chat: createPopoutContainer(child.document),
+      popups: createPopoutContainer(child.document),
+      stopMirroringStyles,
+    };
+    // The user closing the window returns the thread to the main window.
+    child.addEventListener("pagehide", () => closeThreadPopout(threadRef));
+    useThreadPopoutStore.setState((state) => ({ popouts: [...state.popouts, popout] }));
+  } finally {
+    opening.delete(key);
   }
-  openedPopouts += 1;
-  const name = `t3-thread-popout:${openedPopouts}`;
-  await window.desktopBridge?.allowThreadPopout(name);
-  // A second request for the same thread can pass the check above while the first one waits.
-  if (findThreadPopout(threadRef)) return;
-  const child = window.open("about:blank", name, "popup");
-  if (child === null) return;
-  const popout: ThreadPopout = {
-    key: scopedThreadKey(threadRef),
-    name,
-    threadRef,
-    window: child,
-    chat: createPopoutContainer(child.document),
-    popups: createPopoutContainer(child.document),
-    stopMirroringStyles: mirrorDocumentStyles(child.document),
-  };
-  // The user closing the window returns the thread to the main window.
-  child.addEventListener("pagehide", () => closeThreadPopout(threadRef));
-  useThreadPopoutStore.setState((state) => ({ popouts: [...state.popouts, popout] }));
 }
 
 /** Closes the thread's window, which returns the thread to the main window. */
