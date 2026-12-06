@@ -76,7 +76,7 @@ export const WIDGET_REFRESH_INTERVAL = 5 * 60_000;
 export function createWidgetRefresher<Id>(refresh: (id: Id) => Promise<unknown>) {
   const attempted = new Map<Id, number>();
   const pending = new Set<Id>();
-  return async (connected: readonly Id[], now: number) => {
+  const run = async (connected: readonly Id[], now: number) => {
     await Promise.allSettled(
       connected.map(async (id) => {
         if (pending.has(id) || now - (attempted.get(id) ?? -Infinity) < WIDGET_REFRESH_INTERVAL)
@@ -91,6 +91,11 @@ export function createWidgetRefresher<Id>(refresh: (id: Id) => Promise<unknown>)
       }),
     );
   };
+  return Object.assign(run, {
+    resetCooldown: () => {
+      attempted.clear();
+    },
+  });
 }
 
 // Widget snapshots must not persist account emails.
@@ -211,6 +216,19 @@ function subscriptionUsageText(
   };
 }
 
+function widgetWindowLabel(label: string, resolve: MessageResolver): string {
+  switch (label) {
+    case "Session":
+      return resolve(msg("Session"));
+    case "Weekly":
+      return resolve(msg("Weekly"));
+    case "Monthly":
+      return resolve(msg("Monthly"));
+    default:
+      return label;
+  }
+}
+
 function subscriptionUsageProps(
   accounts: readonly LimitAccount[],
   now: number,
@@ -286,7 +304,7 @@ function subscriptionUsageProps(
           windows: fresh
             ? selectedWindows.map((window) => ({
                 kind: window.kind,
-                label: window.label,
+                label: widgetWindowLabel(window.label, resolve),
                 remaining: Math.round(window.remainingPercent),
                 reset: window.resets[0]
                   ? isUpcoming(window.resets[0])

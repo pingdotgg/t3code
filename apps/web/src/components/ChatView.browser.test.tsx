@@ -780,3 +780,35 @@ it("leaves a deleted thread's link when the environment has no other threads", a
 
   expect(await leftDeletedThread).toBe("/");
 });
+
+it("a delegated thread names its source by the environment's current name in both places", async () => {
+  // The source was renamed after it delegated, and this client is connected to it.
+  const delegated = {
+    ...threadWithHistory("thread-delegated", 1),
+    linkOrigin: { sessionId: "session-source", label: "T3 Code · old-name", access: "full-access" },
+    delegatedFrom: {
+      environmentId: ENVIRONMENT_ID,
+      threadId: ThreadId.make("parent"),
+      title: "Parent",
+    },
+  } as const;
+  using _environment = installFakeEnvironment([delegated]);
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  await page.viewport(1400, 900);
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${delegated.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+
+  await expect.element(page.getByText("Subagent of")).toBeVisible();
+  await expect
+    .element(page.getByText(/^From /), { timeout: 5_000 })
+    .toHaveTextContent("From Render scenarios");
+});
