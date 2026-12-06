@@ -2741,12 +2741,26 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
     const method = resume ? "session/resume" : "session/load";
     const read = resume ? acp.agent.resumeSession(payload) : acp.agent.loadSession(payload);
     verifyingReadAccess = sessionId;
-    const result = yield* Effect.result(
-      runLoggedRequest(method, payload, withStartupTimeout(method, read)),
+    yield* runLoggedRequest(method, payload, withStartupTimeout(method, read)).pipe(
+      Effect.onExit((exit) => {
+        if (Exit.isFailure(exit)) {
+          const error = Option.getOrUndefined(Cause.findErrorOption(exit.cause));
+          // Without a response, late replay cannot be distinguished from the next turn's output.
+          if (error?._tag !== "AcpRequestError")
+            return retireRuntime(
+              error ??
+                new EffectAcpErrors.AcpTransportError({
+                  method,
+                  operation: "call-rpc",
+                  detail: "The session read check was interrupted.",
+                  cause: undefined,
+                }),
+            );
+        }
+        verifyingReadAccess = null;
+        return Effect.void;
+      }),
     );
-    if (result._tag === "Success" || result.failure._tag === "AcpRequestError")
-      verifyingReadAccess = null;
-    if (result._tag === "Failure") return yield* result.failure;
   }, sessionLoadSemaphore.withPermits(1));
 
   return {

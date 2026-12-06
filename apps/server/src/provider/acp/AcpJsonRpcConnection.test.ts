@@ -1145,4 +1145,47 @@ describe("AcpSessionRuntime", () => {
       expect(Exit.isFailure(exit)).toBe(true);
     }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
+
+  it.effect("retires a timed-out read check and delivers replies after reopening the session", () =>
+    Effect.gen(function* () {
+      const readStarted = yield* Deferred.make<void>();
+      const runtime = yield* AcpSessionRuntime.make({
+        ...mockRuntimeOptions,
+        spawn: {
+          command: process.execPath,
+          args: [
+            "-e",
+            `
+          require("node:readline").createInterface({input:process.stdin}).on("line",line=>{
+            const {id,method}=JSON.parse(line);
+            if(id === undefined || method==="session/load") return;
+            const result=method==="initialize" ? {protocolVersion:1,agentCapabilities:{loadSession:true}} : {sessionId:"mock-session-1"};
+            console.log(JSON.stringify({jsonrpc:"2.0",id,result}));
+          });`,
+          ],
+        },
+        requestLogger: (event) =>
+          event.method === "session/load" && event.status === "started"
+            ? Deferred.succeed(readStarted, undefined)
+            : Effect.void,
+      });
+      const { sessionId } = yield* runtime.start();
+      const check = yield* runtime.verifyReadAccess(sessionId).pipe(Effect.forkChild);
+      yield* Deferred.await(readStarted);
+      yield* TestClock.adjust("90 seconds");
+      expect(Exit.isFailure(yield* Fiber.await(check))).toBe(true);
+      expect(yield* Effect.isSuccess(runtime.start())).toBe(false);
+      const reopened = yield* AcpSessionRuntime.make({
+        ...mockRuntimeOptions,
+        resumeSessionId: sessionId,
+      });
+      expect((yield* reopened.start()).sessionId).toBe(sessionId);
+      yield* reopened.prompt({ prompt: [{ type: "text", text: "retry" }] });
+      const delta = yield* reopened.getEvents().pipe(
+        Stream.filter((event) => event._tag === "ContentDelta"),
+        Stream.runHead,
+      );
+      expect(delta).toMatchObject({ value: { text: "hello from mock" } });
+    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+  );
 });
