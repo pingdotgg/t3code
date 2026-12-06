@@ -809,7 +809,13 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
   const assetPreviewPath =
     !metadataPending &&
     directoryPath === null &&
-    (isBrowserFile || isImageFile || isVideoFile || isAudioFile || isEpubFile || modelFormat)
+    (isBrowserFile ||
+      isImageFile ||
+      isVideoFile ||
+      isAudioFile ||
+      isEpubFile ||
+      modelFormat ||
+      isBlendFile)
       ? relativePath
       : null;
   // A model can be saved by Blender or another editor without a thread turn, so its revision is
@@ -876,7 +882,7 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
     assetPreview.resource !== null &&
     "path" in assetPreview.resource &&
     typeof assetPreview.resource.path === "string" &&
-    (isImageFile || isVideoFile || modelFormat !== null)
+    (isImageFile || isVideoFile || modelFormat !== null || isBlendFile)
       ? {
           reference: mediaFileReference(assetPreview.resource.path, cwd),
           name: basename(relativePath),
@@ -1215,7 +1221,7 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
       ? fileHeaderSubtitle(`${projectName} · ${environmentLabel}`, relativePath)
       : fileHeaderSubtitle(projectName, relativePath);
   const downloadModel =
-    modelFormat !== null
+    modelFormat !== null || isBlendFile
       ? mediaActions.actions.find((action) => action.id === "save")?.run
       : undefined;
   const modelView = parseModelViewHash(firstRouteParam(params.view) ?? "");

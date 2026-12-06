@@ -193,7 +193,7 @@ function BlenderDisabled(
   const enableButton = (
     <Button
       variant="default"
-      size={compact ? "lg" : "dock"}
+      size="dock"
       className={compact ? "min-w-0 shrink grow basis-32" : undefined}
       disabled={!canEnable || enabling}
       title={
@@ -241,7 +241,8 @@ function BlenderDisabled(
           <div
             role="toolbar"
             aria-label={gt`Blender preview controls`}
-            className="pointer-events-auto flex w-full max-w-[366px] flex-col gap-2.5 rounded-xl border bg-popover/94 p-3 shadow-lg/5"
+            // The phone board's 40 px, 14 px actions keep both labels whole side by side.
+            className="pointer-events-auto flex w-full max-w-[366px] flex-col gap-2.5 rounded-xl border bg-popover/94 p-3 shadow-lg/5 [--dock-control:--spacing(10)] [--dock-radius:var(--radius-lg)] [--dock-text:var(--text-sm)]"
           >
             <p className="flex items-center gap-2 text-sm text-foreground">
               <BoxIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
