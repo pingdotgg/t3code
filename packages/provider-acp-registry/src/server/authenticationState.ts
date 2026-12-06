@@ -139,6 +139,21 @@ export const makeAcpRegistryAuthenticationState = Effect.fn("makeAcpRegistryAuth
     return {
       get: Ref.get(confirmed),
       recoverySessionIds: Effect.sync(() => [...recovering]),
+      recordSessionAccess: (id: string, readable: boolean) =>
+        lock.withPermit(
+          Effect.gen(function* () {
+            if (readable) {
+              denied = new Set(denied);
+              denied.delete(id);
+              recovering.delete(id);
+              replacedRecoveringAgent = true;
+            } else {
+              denied.add(id);
+              recovering.add(id);
+            }
+            yield* persist(yield* Ref.get(confirmed));
+          }),
+        ),
       usePassiveStatusCheck: Effect.sync(() => {
         const passive = recovering.size > 0 || replacedRecoveringAgent;
         replacedRecoveringAgent = false;
@@ -155,7 +170,6 @@ export const makeAcpRegistryAuthenticationState = Effect.fn("makeAcpRegistryAuth
       set: (authenticated: boolean) =>
         lock.withPermit(
           Effect.gen(function* () {
-            if (authenticated) denied = new Set();
             yield* Ref.set(confirmed, authenticated);
             yield* persist(authenticated);
           }),

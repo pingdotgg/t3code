@@ -86,7 +86,9 @@ const makeHarness = (
       settings,
       cwd: "/workspace",
       environment: { PATH: "/tools", OVERRIDE: "base" },
-      recoverySessionIds: Effect.succeed(recoverySessionId ? ["deleted", recoverySessionId] : []),
+      recoverySessionIds: Effect.succeed(
+        recoverySessionId ? ["deleted", recoverySessionId, "restricted", "other"] : [],
+      ),
       onChanged: (value) =>
         Effect.sync(() => {
           changed.push(value);
@@ -114,13 +116,13 @@ const makeHarness = (
           return {
             initialize: () => Effect.succeed(initialized),
             verifyReadAccess: (nativeId) =>
-              nativeId === recoverySessionId
+              nativeId === recoverySessionId || nativeId === "other"
                 ? Deferred.await(verify)
                 : Effect.fail(
                     new AcpRequestError({
                       method: "session/load",
-                      code: -32602,
-                      errorMessage: "Missing session",
+                      code: nativeId === "restricted" ? -32000 : -32602,
+                      errorMessage: nativeId === "restricted" ? "Read denied" : "Missing session",
                     }),
                   ),
             listSessions: () => Deferred.await(verify).pipe(Effect.as({ sessions: [] })),
@@ -303,7 +305,7 @@ it.effect.each(["list", "load"] as const)(
       yield* Deferred.succeed(h.verify, undefined);
       yield* h.phase("succeeded");
       assert.deepEqual(h.authenticated, ["browser"]);
-      assert.deepEqual(verified, method === "load" ? ["original"] : []);
+      assert.deepEqual(verified, method === "load" ? ["original", "other"] : []);
       assert.deepEqual(h.started, []);
       assert.deepEqual(h.changed, [true]);
       assert.deepEqual(h.closed, [1, 2]);

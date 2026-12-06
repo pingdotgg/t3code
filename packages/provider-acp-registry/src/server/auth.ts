@@ -99,6 +99,7 @@ export const makeAcpRegistryAuth = Effect.fn("makeAcpRegistryAuth")(function* (o
   readonly environment: NodeJS.ProcessEnv;
   readonly onChanged: (authenticated: boolean) => Effect.Effect<void>;
   readonly recoverySessionIds?: Effect.Effect<ReadonlyArray<string>>;
+  readonly recordSessionAccess?: (id: string, readable: boolean) => Effect.Effect<void>;
   readonly makeRuntime?: (
     spawn: AcpSessionRuntime.AcpSpawnInput,
   ) => Effect.Effect<Runtime, ProviderSetupError, Scope.Scope>;
@@ -375,15 +376,21 @@ export const makeAcpRegistryAuth = Effect.fn("makeAcpRegistryAuth")(function* (o
           }
           if (ids.length > 0) {
             let lastFailure: EffectAcpErrors.AcpError | undefined;
+            let verified = false;
             for (const id of ids) {
               const read = yield* Effect.result(session.verifyReadAccess(id));
               if (read._tag === "Success") {
                 yield* context.onSessionReadVerified?.(id) ?? Effect.void;
-                return;
+                yield* options.recordSessionAccess?.(id, true) ?? Effect.void;
+                verified = true;
+                continue;
               }
               lastFailure = read.failure;
               if (!isAcpRequestError(lastFailure)) break;
+              if (lastFailure.code === -32000)
+                yield* options.recordSessionAccess?.(id, false) ?? Effect.void;
             }
+            if (verified) return;
             return yield* failure(
               "verify",
               "The provider could not reopen the conversation after sign-in.",
