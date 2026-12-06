@@ -127,7 +127,7 @@ final class TimelineCell: UICollectionViewCell, UITextViewDelegate {
             self.header = header
             if let header {
                 var config = UIButton.Configuration.plain()
-                config.contentInsets = .zero
+                config.contentInsets = .init(top: 0, leading: 0, bottom: 0, trailing: header.disclosure == nil ? 0 : 22)
                 config.image = UIImage(systemName: header.failed ? "exclamationmark.circle" : header.icon)
                 config.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(textStyle: .footnote)
                 config.imagePadding = 9
@@ -142,7 +142,7 @@ final class TimelineCell: UICollectionViewCell, UITextViewDelegate {
                 headerButton.accessibilityTraits = labelOnly ? .staticText : .button
                 headerButton.accessibilityLabel = header.title
                 headerButton.accessibilityValue = header.disclosure.map { $0 ? String(localized: "Expanded") : String(localized: "Collapsed") }
-                chevron.image = header.disclosure.map { UIImage(systemName: $0 ? "chevron.down" : "chevron.right") } ?? nil
+                chevron.image = header.disclosure.map { UIImage(systemName: $0 ? "chevron.down" : "chevron.forward") } ?? nil
             }
         }
         headerButton.isHidden = header == nil
@@ -303,8 +303,9 @@ final class TimelineCell: UICollectionViewCell, UITextViewDelegate {
         let left = floor((contentView.bounds.width - metrics.width) / 2)
         let right = left + metrics.width
         let headerHeight = header == nil ? 0 : metrics.actionHeight
-        headerButton.frame = CGRect(x: left, y: 0, width: metrics.width - (chevron.isHidden ? 0 : 22), height: headerHeight)
-        chevron.frame = CGRect(x: right - 14, y: 0, width: 11, height: headerHeight)
+        headerButton.frame = CGRect(x: left, y: 0, width: metrics.width, height: headerHeight)
+        let arrowX = effectiveUserInterfaceLayoutDirection == .rightToLeft ? left + 3 : right - 14
+        chevron.frame = CGRect(x: arrowX, y: 0, width: 11, height: headerHeight)
         guard let item else { return }
         let user = item.kind == .user
         let maxWidth = metrics.textWidth(user: user)
