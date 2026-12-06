@@ -6,7 +6,7 @@ import type {
   ScopedThreadRef,
   ThreadId,
 } from "@t3tools/contracts";
-import { useRouter, type AnyRouter } from "@tanstack/react-router";
+import { useRouter, type AnyRouter, type ParsedLocation } from "@tanstack/react-router";
 import {
   formatAssistantCitationHref,
   parseAssistantCitationHref,
@@ -49,11 +49,29 @@ export function assistantCitationFromLocation(href: string) {
   }
 }
 
+function hasAssistantCitationHash(href: string) {
+  const hashIndex = href.indexOf("#");
+  return hashIndex !== -1 && href.startsWith(CITATION_HASH_PREFIX, hashIndex + 1);
+}
+
+/**
+ * Router selectors for a quote link's href and activation key; null for any other location.
+ * Every navigation changes the href and the history key one commit before the route's
+ * params, so a component that selects either unconditionally renders the outgoing route
+ * once more on each navigation.
+ */
+export function selectAssistantCitationHref(location: ParsedLocation) {
+  return hasAssistantCitationHash(location.href) ? location.href : null;
+}
+
+export function selectAssistantCitationKey(location: ParsedLocation) {
+  if (!hasAssistantCitationHash(location.href)) return null;
+  return location.state.assistantCitationActivation ?? location.state.__TSR_key ?? null;
+}
+
 /** Return paths drop the quote hash so going back does not reveal its source again. */
 export function withoutAssistantCitationHash(href: string) {
-  const hashIndex = href.indexOf("#");
-  if (hashIndex === -1 || !href.startsWith(CITATION_HASH_PREFIX, hashIndex + 1)) return href;
-  return href.slice(0, hashIndex);
+  return hasAssistantCitationHash(href) ? href.slice(0, href.indexOf("#")) : href;
 }
 
 type SourceThread = Pick<OrchestrationV2ThreadShell, "lineage"> | null;
@@ -109,7 +127,7 @@ export function revealSideChatCitation(
   }
   useRightPanelStore
     .getState()
-    .openSideChat(scopeThreadRef(citation.environmentId, parentThreadId), citation.threadId);
+    .openThread(scopeThreadRef(citation.environmentId, parentThreadId), citation.threadId);
   if (routeThreadRef.threadId === parentThreadId) return;
   return router.navigate({
     to: "/$environmentId/$threadId",

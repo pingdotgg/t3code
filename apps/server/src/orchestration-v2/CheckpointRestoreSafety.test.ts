@@ -26,6 +26,7 @@ import { ProjectionStoreV2, type ProjectionCheckpointRollbackContext } from "./P
 import * as ProjectStore from "./ProjectStore.ts";
 import { ProviderSessionManagerV2 } from "./ProviderSessionManager.ts";
 import { RuntimePolicyV2 } from "./RuntimePolicy.ts";
+import { layerNoTaskFolders } from "./ProviderTurnStartService.testkit.ts";
 
 it.effect.each([
   "nested",
@@ -59,6 +60,7 @@ it.effect.each([
       id: providerThreadId,
       providerSessionId,
       providerInstanceId: instanceId,
+      nativeThreadRef: { nativeId: "restore-native-thread" },
     };
     const otherThread = {
       id: otherId,
@@ -79,6 +81,7 @@ it.effect.each([
         worktreePath: cwd,
         activeProviderThreadId: providerThreadId,
         modelSelection: { instanceId, model: "test" },
+        deletedAt: null,
       },
       providerThread,
       providerSession: undefined,
@@ -99,6 +102,7 @@ it.effect.each([
           ServerSettings.layerTest(),
           ThreadCommandExecutor.layer,
           IdAllocator.layer,
+          layerNoTaskFolders,
           Layer.mock(GitWorkflowService.GitWorkflowService)({}),
           Layer.mock(ProjectStore.ProjectStoreV2)({
             get: () => Effect.succeedSome({ workspaceRoot: parent } as never),
@@ -141,6 +145,7 @@ it.effect.each([
               }),
           }),
           Layer.mock(CheckpointServiceV2)({
+            discardRepositorySnapshots: () => Effect.void,
             restore: () =>
               Effect.gen(function* () {
                 calls.push("files");
@@ -191,6 +196,7 @@ it.effect("lets rollback recreate a worktree storage cleanup removed", () =>
     const isolated = yield* isCheckpointRestoreIsolated(
       { id: ThreadId.make("restore-removed"), worktreePath },
       { cwd: worktreePath },
+      null,
       {
         fileSystem,
         path,
@@ -201,6 +207,56 @@ it.effect("lets rollback recreate a worktree storage cleanup removed", () =>
       },
     );
     assert.isTrue(isolated);
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect("counts a task folder's repository worktrees as part of what a restore changes", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const parent = yield* fileSystem.realPath(
+      yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-v2-restore-task-folder-" }),
+    );
+    // The worktrees directory is reached through a symlink; the other thread holds the real path.
+    const real = path.join(parent, "real", "task");
+    const named = path.join(parent, "linked", "task");
+    yield* fileSystem.makeDirectory(path.join(real, "shop"), { recursive: true });
+    yield* fileSystem.makeDirectory(path.join(real, "web"));
+    yield* fileSystem.symlink(path.join(parent, "real"), path.join(parent, "linked"));
+    const worktreePath = path.join(named, "shop");
+    const other = {
+      id: ThreadId.make("restore-task-folder-other"),
+      projectId: ProjectId.make("restore-project"),
+      deletedAt: null,
+      worktreePath: path.join(real, "web"),
+      activeRunId: null,
+      lineage: {},
+    };
+    const isolated = (repositories: ReadonlyArray<string>) =>
+      isCheckpointRestoreIsolated(
+        { id: ThreadId.make("restore-task-folder"), worktreePath },
+        { cwd: path.join(real, "shop") },
+        {
+          repositories: repositories.map((folder) => ({
+            repositoryPath: "/tracked/web",
+            worktreePath: folder,
+            name: "web",
+          })),
+        },
+        {
+          fileSystem,
+          path,
+          projections: {
+            getShellSnapshot: () => Effect.succeed({ threads: [other], archivedThreads: [] }),
+            getCheckpointContext: () => Effect.succeed({ checkpointScopes: [] }),
+            getThreadProviderContext: () => Effect.succeed({ providerSessions: [] }),
+          } as never,
+          projects: {} as never,
+        },
+      );
+
+    assert.isTrue(yield* isolated([]));
+    assert.isFalse(yield* isolated([path.join(named, "web")]));
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
@@ -234,6 +290,7 @@ it.effect.each([
       const result = yield* isCheckpointRestoreIsolated(
         { id: parentId, worktreePath },
         { cwd: worktreePath },
+        null,
         {
           fileSystem,
           path,
@@ -256,6 +313,10 @@ it.effect.each([
 it.effect.each([
   { name: "completed child", isolated: true },
   { name: "completed native child", isolated: true },
+  { name: "interrupted native child", isolated: true },
+  { name: "native child with failed task", isolated: false },
+  { name: "cancelled child", isolated: true },
+  { name: "interrupted child with running file change", isolated: false },
   { name: "native child with running tool", isolated: false },
   { name: "native child with provider background task", isolated: false },
   { name: "native child with parent background task", isolated: false },
@@ -295,7 +356,11 @@ it.effect.each([
           ? "running"
           : name === "failed child"
             ? "failed"
-            : "completed",
+            : name === "interrupted child with running file change"
+              ? "interrupted"
+              : name === "cancelled child"
+                ? "cancelled"
+                : "completed",
       pendingRuntimeRequest: null,
       pendingBackgroundTasks: [],
       lineage: {
@@ -366,9 +431,13 @@ it.effect.each([
                 ? [{ status: "idle", pendingBackgroundTasks: [{ taskId: "background" }] }]
                 : [],
           turnItems:
-            filter.turnItemStatuses !== undefined && name === "native child with running tool"
-              ? [{ type: "command_execution", status: "running" }]
-              : [],
+            filter.turnItemStatuses === undefined
+              ? []
+              : name === "native child with running tool"
+                ? [{ type: "command_execution", status: "running" }]
+                : name === "interrupted child with running file change"
+                  ? [{ type: "file_change", status: "running" }]
+                  : [],
           subagents:
             name === "missing task record"
               ? []
@@ -384,7 +453,16 @@ it.effect.each([
                           ? ancestorId
                           : childId,
                     origin: name.includes("native child") ? "provider_native" : "app_owned",
-                    status: name === "completed child with pending task" ? "running" : "completed",
+                    status:
+                      name === "completed child with pending task"
+                        ? "running"
+                        : name.startsWith("interrupted")
+                          ? "interrupted"
+                          : name === "cancelled child"
+                            ? "cancelled"
+                            : name === "native child with failed task"
+                              ? "failed"
+                              : "completed",
                   },
                 ],
         }),
@@ -392,6 +470,7 @@ it.effect.each([
     const result = yield* isCheckpointRestoreIsolated(
       { id: parentId, worktreePath },
       { cwd: worktreePath },
+      null,
       { fileSystem, path, projections: projections as never, projects: {} as never },
     );
     assert.equal(result, isolated);

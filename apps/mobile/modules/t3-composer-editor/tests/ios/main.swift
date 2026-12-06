@@ -48,6 +48,21 @@ func makeEditor(_ value: String, tokensJson: String = "[]") -> T3ComposerEditorV
   return view
 }
 
+// The stack's back gesture waits on drags in the composer, and only while it has focus.
+do {
+  let view = makeEditor("hello")
+  let screen = UIViewController()
+  let navigation = UINavigationController(rootViewController: screen)
+  screen.view.addSubview(view)
+  navigation.view.addSubview(screen.view)
+  let blocker = view.editor.gestureRecognizers?.first { $0 is ComposerBackGestureBlocker }
+  check(blocker != nil, "The composer must install its back-gesture blocker")
+  check(blocker!.shouldBeRequiredToFail(by: navigation.interactivePopGestureRecognizer!),
+        "The edge back gesture must wait for drags in the composer")
+  check(blocker!.delegate?.gestureRecognizerShouldBegin?(blocker!) == false,
+        "An unfocused composer must not hold back the back gesture")
+}
+
 // A send clears the draft after an autocorrection the parent had not received yet.
 do {
   let view = makeEditor("hello wrold")
@@ -271,6 +286,17 @@ gifEditor.onPasteImages = { urls in
   exit(0)
 }
 
+// A provider that finishes on a later main-queue turn, like a full-size photo still loading.
+private let deferredPNG = image.pngData()!
+private let deferredProvider = NSItemProvider()
+deferredProvider.registerDataRepresentation(forTypeIdentifier: UTType.png.identifier, visibility: .all) { completion in
+  DispatchQueue.main.async { completion(deferredPNG, nil) }
+  return nil
+}
+private var pendingDeltas: [Int] = []
+private let deferredEditor = ComposerTextView()
+deferredEditor.onPasteImagesPending = { pendingDeltas.append($0) }
+
 // Inline provider completion places the attachment callback before this main-queue check.
 DispatchQueue.main.async {
   check(pastedImages.count == 1, "An accepted provider-based paste must emit exactly one attachment batch")
@@ -287,7 +313,16 @@ DispatchQueue.main.async {
         "The attachment must contain the pasted image's pixels")
   check(pasteEditor.text == "Keep this draft", "Image paste must preserve the draft text")
   print("Composer provider-paste checks passed")
-  check(gifProvider.canLoadObject(ofClass: UIImage.self), "A GIF provider must take the image paste path")
-  gifEditor.paste(itemProviders: [gifProvider, ImmediateImageProvider(image: image)])
+  deferredEditor.onPasteImages = { urls in
+    urls.compactMap(URL.init(string:)).forEach { try? FileManager.default.removeItem(at: $0) }
+    DispatchQueue.main.async {
+      check(pendingDeltas == [1, -1], "A finished paste must settle its preparation: \(pendingDeltas)")
+      print("Composer paste-preparation checks passed")
+      check(gifProvider.canLoadObject(ofClass: UIImage.self), "A GIF provider must take the image paste path")
+      gifEditor.paste(itemProviders: [gifProvider, ImmediateImageProvider(image: image)])
+    }
+  }
+  deferredEditor.paste(itemProviders: [deferredProvider])
+  check(pendingDeltas == [1], "Preparation must be reported before the provider finishes: \(pendingDeltas)")
 }
 dispatchMain()
