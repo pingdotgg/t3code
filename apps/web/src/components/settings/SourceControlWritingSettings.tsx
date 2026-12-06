@@ -206,6 +206,10 @@ export function SourceControlWritingSettingsSection() {
       <SettingsRow
         serverScoped
         settingKeys={["sourceControlWritingStyle"]}
+        managedPaths={[
+          "sourceControlWritingStyle.mode",
+          "sourceControlWritingStyle.customInstructions",
+        ]}
         mixed={writingStyleMixed}
         {...setting("source-control-writing-style")}
         description={messages(MODE_OPTIONS[style.mode].description)}
@@ -492,6 +496,7 @@ export function SourceControlWritingSettingsSection() {
         <SettingsRow
           serverScoped
           settingKeys={["sourceControlWritingStyle"]}
+          managedPaths={["sourceControlWritingStyle.followChangeRequestTemplates"]}
           mixed={templatesMixed}
           {...setting("follow-change-request-templates")}
           description={gt`Use the repository's pull request template when it has one.`}
