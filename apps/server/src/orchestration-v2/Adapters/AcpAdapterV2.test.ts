@@ -5046,6 +5046,12 @@ describe("AcpAdapterV2", () => {
   it.live("replaces an unexpectedly terminated ACP runtime before the next turn", () =>
     Effect.gen(function* () {
       const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+      const terminalSpawned = yield* Deferred.make<ChildProcessSpawner.ChildProcessHandle>();
+      const terminated = yield* Deferred.make<void>();
+      let nativeRuntime: AcpSessionRuntime.AcpSessionRuntime["Service"] | undefined;
+      let createTerminal:
+        | Parameters<AcpSessionRuntime.AcpSessionRuntime["Service"]["handleCreateTerminal"]>[0]
+        | undefined;
       const selfInvocation = yield* resolveSelfInvocation();
       const mockAgentPath = yield* bundledMockAgentPath;
       const runtimeInputs: AcpAdapterV2RuntimeInput[] = [];
@@ -5057,6 +5063,16 @@ describe("AcpAdapterV2", () => {
           runtimeOrdinalSeen = runtimeOrdinal;
           return {};
         },
+        wrapRuntime: (runtime) => {
+          nativeRuntime = runtime;
+          return {
+            ...runtime,
+            handleCreateTerminal: (handler) =>
+              Effect.sync(() => {
+                createTerminal = handler;
+              }).pipe(Effect.andThen(runtime.handleCreateTerminal(handler))),
+          };
+        },
       });
       const instanceId = ProviderInstanceId.make("acp-test-unexpected-termination");
       const adapter = yield* makeAcpAdapterV2({
@@ -5067,10 +5083,30 @@ describe("AcpAdapterV2", () => {
           makeRuntime: (runtimeInput) =>
             Effect.sync(() => {
               runtimeInputs.push(runtimeInput);
-            }).pipe(Effect.andThen(baseMakeRuntime(runtimeInput))),
+            }).pipe(
+              Effect.andThen(
+                baseMakeRuntime({
+                  ...runtimeInput,
+                  onTermination: (error) =>
+                    runtimeInput
+                      .onTermination(error)
+                      .pipe(Effect.andThen(Deferred.succeed(terminated, undefined))),
+                }),
+              ),
+            ),
         },
         selfInvocation,
-      });
+        clientTerminals: {},
+      }).pipe(
+        Effect.provideService(
+          ChildProcessSpawner.ChildProcessSpawner,
+          ChildProcessSpawner.make((command) =>
+            childProcessSpawner
+              .spawn(command)
+              .pipe(Effect.tap((child) => Deferred.succeed(terminalSpawned, child))),
+          ),
+        ),
+      );
       const threadId = ThreadId.make("thread-acp-unexpected-termination");
       const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
         runtimeMode: "full-access",
@@ -5090,12 +5126,22 @@ describe("AcpAdapterV2", () => {
         runtimePolicy,
       });
       assert.equal(runtimeOrdinalSeen, 1);
-      yield* runtimeInputs[0]!.onTermination!(
-        new EffectAcpErrors.AcpTransportError({
-          detail: "Injected unexpected writer termination",
-          cause: "test",
-        }),
+      const nativeSessionId = providerThread.nativeThreadRef?.nativeId;
+      if (createTerminal === undefined || nativeRuntime === undefined || !nativeSessionId) {
+        return assert.fail("Expected the running ACP agent and its terminal handler");
+      }
+      yield* createTerminal(
+        {
+          sessionId: nativeSessionId,
+          command: process.execPath,
+          args: ["-e", "setInterval(() => {}, 1000)"],
+        },
+        { requestId: "crash-terminal", method: "terminal/create" },
       );
+      const terminalChild = yield* Deferred.await(terminalSpawned);
+      assert.isTrue(yield* terminalChild.isRunning);
+      yield* nativeRuntime.notify("_test/exit", { code: 19 });
+      yield* Deferred.await(terminated);
       // Clients see the next send launch an agent before the server opens its turn.
       const gone = yield* runtime.events.pipe(
         Stream.filter((event) => event.type === "provider_session.updated"),
@@ -5138,6 +5184,7 @@ describe("AcpAdapterV2", () => {
         ).slice(0, 3),
         ["resume", null, "turn running"],
       );
+      assert.isFalse(yield* terminalChild.isRunning);
     }).pipe(Effect.provide(layerTest)),
   );
 
