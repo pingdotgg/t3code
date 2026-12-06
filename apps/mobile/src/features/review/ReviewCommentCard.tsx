@@ -168,6 +168,7 @@ export const ReviewCommentCard = memo(function ReviewCommentCard(props: {
         <View className="px-3 py-3">
           <SelectableMarkdownText
             markdown={props.comment.text}
+            userMessage={!props.comment.sectionId.startsWith("pull-request:")}
             textStyle={markdownStyles.nativeTextStyle}
           />
         </View>
