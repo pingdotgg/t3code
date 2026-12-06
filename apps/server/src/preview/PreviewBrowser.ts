@@ -145,6 +145,22 @@ const DOWNLOAD_TIMEOUT = "15 minutes";
 const STAGING_STALE_AFTER_MS = 60 * 60_000;
 const MAX_SYMLINK_TARGET_BYTES = 4096;
 
+const ArchiveSymlinkTarget = Schema.String.pipe(
+  Schema.check(
+    Schema.isNonEmpty(),
+    Schema.makeFilter(
+      (value) =>
+        !value.includes("\0") &&
+        !value.startsWith("/") &&
+        !value.startsWith("\\") &&
+        !value.split("/").includes(".."),
+    ),
+  ),
+  Schema.brand("ArchiveSymlinkTarget"),
+);
+type ArchiveSymlinkTarget = typeof ArchiveSymlinkTarget.Type;
+const decodeArchiveSymlinkTarget = Schema.decodeUnknownOption(ArchiveSymlinkTarget);
+
 const executableRelativePath = (platform: NodeJS.Platform) => {
   switch (platform) {
     case "darwin":
@@ -268,7 +284,10 @@ export const makePreviewBrowser = Effect.fn("PreviewBrowser.make")(function* (
       let foundExecutable = false;
       // macOS .app bundles contain intra-bundle relative symlinks; create them after all files
       // so no regular entry can traverse a symlink while unpacking.
-      const symlinks: Array<{ readonly target: string; readonly linkTarget: string }> = [];
+      const symlinks: Array<{
+        readonly target: string;
+        readonly linkTarget: ArchiveSymlinkTarget;
+      }> = [];
       for (;;) {
         const entry = yield* archive.next;
         if (!entry) break;
@@ -295,7 +314,7 @@ export const makePreviewBrowser = Effect.fn("PreviewBrowser.make")(function* (
           continue;
         }
         if (isSymlink) {
-          const linkTarget = yield* Effect.gen(function* () {
+          const rawLinkTarget = yield* Effect.gen(function* () {
             const readable = yield* archive.streamEntry(entry);
             const chunks: Array<Uint8Array> = [];
             let totalBytes = 0;
@@ -314,13 +333,15 @@ export const makePreviewBrowser = Effect.fn("PreviewBrowser.make")(function* (
             );
             return Buffer.concat(chunks).toString("utf8");
           }).pipe(Effect.scoped);
+          const decodedLink = decodeArchiveSymlinkTarget(rawLinkTarget);
+          if (Option.isNone(decodedLink) || path.isAbsolute(decodedLink.value)) {
+            return yield* unsafe;
+          }
+          const linkTarget = decodedLink.value;
           const resolvedLink = path.resolve(path.dirname(target), linkTarget);
           if (
-            linkTarget.length === 0 ||
-            linkTarget.includes("\0") ||
-            path.isAbsolute(linkTarget) ||
-            linkTarget.split("/").includes("..") ||
-            (resolvedLink !== destination && !resolvedLink.startsWith(`${destination}${path.sep}`))
+            resolvedLink !== destination &&
+            !resolvedLink.startsWith(`${destination}${path.sep}`)
           ) {
             return yield* unsafe;
           }
