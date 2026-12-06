@@ -1,8 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
+import type { LegendListRef } from "@legendapp/list/react";
 import { resolveEnvironmentMachineKind } from "@t3tools/contracts";
 import { fileDisplayName } from "@t3tools/shared/path";
 import { CheckIcon, ChevronDownIcon, FolderIcon, LayersIcon } from "lucide-react";
-import { Fragment, useState, type ReactNode } from "react";
+import { Fragment, useRef, useState, type ReactNode } from "react";
 import { T, useGT, useMessages, Var } from "gt-react";
 
 import {
@@ -18,12 +19,15 @@ import { primaryServerKeybindingsAtom } from "../../state/server";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { ProjectFavicon } from "../ProjectFavicon";
 import { ProjectPinButton } from "../ProjectPinButton";
+import {
+  scrollVirtualizedComboboxRowIntoView,
+  VirtualizedComboboxList,
+} from "../VirtualizedComboboxList";
 import { Button } from "../ui/button";
 import {
   Combobox,
   ComboboxEmpty,
   ComboboxItem,
-  ComboboxList,
   ComboboxPopup,
   ComboboxSearchInput,
   ComboboxTrigger,
@@ -204,6 +208,9 @@ function ScopeOptionLabel({
   );
 }
 
+const SCOPE_MENU_ROW_HEIGHT = 28;
+const SCOPE_MENU_MAX_HEIGHT = 316;
+
 function ScopeMenu({
   ariaLabel,
   icon,
@@ -225,6 +232,8 @@ function ScopeMenu({
 }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
+  const listRef = useRef<LegendListRef | null>(null);
+  const highlightedValueRef = useRef<string | null>(null);
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const pinShortcutLabel = shortcutLabelForCommand(keybindings, "thread.pin");
   const orderedOptions = useOrderWhileOpen(options, (option) => option.value, open);
@@ -253,19 +262,56 @@ function ScopeMenu({
         .toLowerCase()
         .includes(needle),
     );
+    const renderScopeOption = (option: ScopeOption, index: number) => {
+      const optionIndex = needle.length === 0 ? (allOption ? index - 1 : index) : -1;
+      const showPinnedBreak =
+        optionIndex > 0 &&
+        isPinnedSectionBoundary(
+          orderedOptions,
+          optionIndex,
+          (candidate) => candidate.pin?.pinned === true,
+        );
+      return (
+        <div key={option.value}>
+          {showPinnedBreak ? <div aria-hidden="true" className="mx-2 my-1 h-px bg-border" /> : null}
+          <ComboboxItem
+            index={index}
+            aria-posinset={index + 1}
+            aria-setsize={filteredItems.length}
+            value={option}
+            data-pin-item-id={option.pin ? option.value : undefined}
+          >
+            <ScopeOptionLabel option={option} pinShortcutLabel={pinShortcutLabel} />
+            {option.value === value ? (
+              <CheckIcon aria-hidden className="size-3.5 shrink-0" />
+            ) : null}
+          </ComboboxItem>
+        </div>
+      );
+    };
+    const extraData = { filteredItems, value, pinShortcutLabel, needle };
     return (
       <Combobox
         items={choices}
         filteredItems={filteredItems}
         filter={null}
         autoHighlight
+        virtualized
         open={open}
         itemToStringLabel={(option) => option.label}
         isItemEqualToValue={(a, b) => a.value === b.value}
         value={choices.find((option) => option.value === value) ?? null}
+        onItemHighlighted={(option, eventDetails) => {
+          highlightedValueRef.current = option?.value ?? null;
+          if (!open || eventDetails.index < 0 || eventDetails.reason === "pointer") return;
+          scrollVirtualizedComboboxRowIntoView(listRef.current, eventDetails.index);
+        }}
         onOpenChange={(nextOpen) => {
           setOpen(nextOpen);
-          if (!nextOpen) setQuery("");
+          if (!nextOpen) {
+            setQuery("");
+            highlightedValueRef.current = null;
+          }
         }}
         onValueChange={(option) => {
           if (option) onChange(option.value);
@@ -289,42 +335,59 @@ function ScopeMenu({
             aria-label={searchLabel}
             placeholder={searchLabel}
             value={query}
-            onChange={(event) => setQuery(event.target.value)}
+            onChange={(event) => {
+              const nextQuery = event.target.value;
+              setQuery(nextQuery);
+              if (nextQuery.trim().length > 0) {
+                void listRef.current?.scrollToOffset?.({ offset: 0, animated: false });
+              }
+            }}
+            onKeyDown={(event) => {
+              if (
+                event.defaultPrevented ||
+                event.nativeEvent.isComposing ||
+                event.keyCode === 229 ||
+                event.key !== "Enter" ||
+                event.shiftKey ||
+                event.ctrlKey ||
+                event.altKey ||
+                event.metaKey
+              ) {
+                return;
+              }
+              const highlighted = highlightedValueRef.current;
+              const match =
+                highlighted === null
+                  ? null
+                  : (filteredItems.find((candidate) => candidate.value === highlighted) ?? null);
+              if (!match) return;
+              (
+                event as typeof event & { preventBaseUIHandler?: () => void }
+              ).preventBaseUIHandler?.();
+              event.preventDefault();
+              event.stopPropagation();
+              setOpen(false);
+              setQuery("");
+              onChange(match.value);
+            }}
           />
           <ComboboxEmpty>
             <T>No matches found.</T>
           </ComboboxEmpty>
-          <ComboboxList>
-            {(option: ScopeOption) => {
-              const optionIndex =
-                needle.length === 0
-                  ? orderedOptions.findIndex((candidate) => candidate.value === option.value)
-                  : -1;
-              const showPinnedBreak =
-                optionIndex > 0 &&
-                isPinnedSectionBoundary(
-                  orderedOptions,
-                  optionIndex,
-                  (candidate) => candidate.pin?.pinned === true,
-                );
-              return (
-                <Fragment key={option.value}>
-                  {showPinnedBreak ? (
-                    <div aria-hidden="true" className="mx-2 my-1 h-px bg-border" />
-                  ) : null}
-                  <ComboboxItem
-                    value={option}
-                    data-pin-item-id={option.pin ? option.value : undefined}
-                  >
-                    <ScopeOptionLabel option={option} pinShortcutLabel={pinShortcutLabel} />
-                    {option.value === value ? (
-                      <CheckIcon aria-hidden className="size-3.5 shrink-0" />
-                    ) : null}
-                  </ComboboxItem>
-                </Fragment>
-              );
-            }}
-          </ComboboxList>
+          <VirtualizedComboboxList
+            listRef={listRef}
+            items={filteredItems}
+            keyExtractor={(option) => option.value}
+            renderItem={renderScopeOption}
+            estimatedItemSize={SCOPE_MENU_ROW_HEIGHT}
+            maxHeight={SCOPE_MENU_MAX_HEIGHT}
+            initialSelectedIndex={
+              needle.length === 0
+                ? filteredItems.findIndex((option) => option.value === value)
+                : undefined
+            }
+            extraData={extraData}
+          />
         </ComboboxPopup>
       </Combobox>
     );

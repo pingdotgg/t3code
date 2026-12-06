@@ -44,15 +44,23 @@ import { I18nProvider } from "../i18n/I18nProvider";
 import {
   readEnvironmentServerConfigLoaded,
   readThreadShell,
+  useAllEnvironmentProjectSnapshotsReady,
+  useDelegatedUnderParent,
   useProjects,
   useQuietThreadShells,
   useServerConfigs,
 } from "../state/entities";
-import { useEnvironmentIdentities } from "../state/environments";
+import {
+  useConnectedEnvironmentIds,
+  useEnvironmentIdentities,
+  useEnvironmentMachines,
+  usePrimaryEnvironmentId,
+} from "../state/environments";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { useThreadRunningTerminalIds } from "../state/terminalSessions";
 import { useTerminalUiStateStore } from "../terminalUiStateStore";
 import { useThreadSelectionStore } from "../threadSelectionStore";
+import { useUiStateStore } from "../uiStateStore";
 import type { Project } from "../types";
 import Sidebar from "./Sidebar";
 import { THREAD_JUMP_HINT_SHOW_DELAY_MS } from "./Sidebar.logic";
@@ -404,6 +412,134 @@ describe("sidebar render isolation", () => {
       input: { threadId: settledThread.id },
     });
     await expect.element(row(2)).toHaveAttribute("aria-current", "page");
+  });
+
+  it("virtualizes the projects menu and skips thread row renders while opening or searching it", async () => {
+    // Keep visibility subscriptions fixed while counting menu-driven renders.
+    using _observer = stubGlobal("IntersectionObserver", undefined);
+    using stack = new DisposableStack();
+    const projects = Array.from({ length: 120 }, (_, index) =>
+      project(`project-${String(index).padStart(3, "0")}`),
+    );
+    const activeProject = projects[0]!;
+    const threads = Array.from({ length: 5 }, (_, index) => threadShell(activeProject.id, index));
+    const routeThreadRef: ScopedThreadRef = {
+      environmentId: activeProject.environmentId,
+      threadId: threads[0]!.id,
+    };
+    vi.mocked(useNowMinute).mockReturnValue("2026-01-01T00:00");
+    vi.mocked(useProjects).mockReturnValue(projects);
+    vi.mocked(useQuietThreadShells).mockReturnValue(threads);
+    vi.mocked(useDelegatedUnderParent).mockReturnValue(new Set());
+    vi.mocked(useAllEnvironmentProjectSnapshotsReady).mockReturnValue(true);
+    vi.mocked(useThreadRouteTarget).mockReturnValue({ kind: "server", threadRef: routeThreadRef });
+    vi.mocked(useEnvironmentIdentities).mockReturnValue([
+      { environmentId: activeProject.environmentId, label: "Local" },
+    ]);
+    vi.mocked(useConnectedEnvironmentIds).mockReturnValue([activeProject.environmentId]);
+    vi.mocked(useEnvironmentMachines).mockReturnValue(
+      new Map([[activeProject.environmentId, "server"]]),
+    );
+    vi.mocked(usePrimaryEnvironmentId).mockReturnValue(activeProject.environmentId);
+    vi.mocked(useServerConfigs).mockReturnValue(
+      new Map([
+        [
+          activeProject.environmentId,
+          { environment: { capabilities: {} } } as unknown as EnvironmentServerConfig,
+        ],
+      ]),
+    );
+    vi.mocked(readEnvironmentServerConfigLoaded).mockReturnValue(true);
+    vi.mocked(useHandleNewThread).mockReturnValue({
+      activeDraftThread: null,
+      activeThread: null,
+      defaultProjectRef: {
+        environmentId: activeProject.environmentId,
+        projectId: activeProject.id,
+      },
+      defaultProjectFallbackReady: true,
+      handleNewThread: vi.fn().mockResolvedValue(null),
+      routeDraftId: null,
+      routeThreadRef,
+    });
+    vi.mocked(openCommandPalette).mockClear();
+    useUiStateStore.getState().setSidebarProjectScopeKeys([]);
+    stack.defer(() => {
+      useUiStateStore.getState().setSidebarProjectScopeKeys([]);
+      vi.mocked(useNowMinute).mockReset();
+      vi.mocked(useProjects).mockReset();
+      vi.mocked(useQuietThreadShells).mockReset();
+      vi.mocked(useDelegatedUnderParent).mockReset();
+      vi.mocked(useAllEnvironmentProjectSnapshotsReady).mockReset();
+      vi.mocked(useThreadRouteTarget).mockReset();
+      vi.mocked(useEnvironmentIdentities).mockReset();
+      vi.mocked(useConnectedEnvironmentIds).mockReset();
+      vi.mocked(useEnvironmentMachines).mockReset();
+      vi.mocked(usePrimaryEnvironmentId).mockReset();
+      vi.mocked(useServerConfigs).mockReset();
+      vi.mocked(readEnvironmentServerConfigLoaded).mockReset();
+      vi.mocked(useHandleNewThread).mockReset();
+    });
+
+    await using screen = await render(
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+    );
+    await expect.element(screen.getByText("Thread 4").first()).toBeInTheDocument();
+    const rowRenders = () => vi.mocked(SortableThreadRow).mock.calls.length;
+
+    const beforeOpen = rowRenders();
+    await userEvent.click(screen.getByRole("combobox", { name: "Projects", exact: true }));
+    await expect.element(page.getByRole("combobox", { name: "Search projects" })).toBeVisible();
+    expect(
+      document.querySelectorAll('[data-slot="combobox-item"]').length,
+      "projects menu should mount only a virtualized window of rows",
+    ).toBeLessThan(40);
+    expect(
+      rowRenders() - beforeOpen,
+      "opening the projects menu re-rendered sidebar thread rows",
+    ).toBe(0);
+
+    await userEvent.type(page.getByRole("combobox", { name: "Search projects" }), "project-115");
+    await expect.element(page.getByRole("option", { name: "project-115" })).toBeVisible();
+    expect(
+      rowRenders() - beforeOpen,
+      "searching the projects menu re-rendered sidebar thread rows",
+    ).toBe(0);
+
+    await userEvent.keyboard("{Enter}");
+    const scopedTrigger = screen.getByRole("combobox", {
+      name: "Projects: project-115",
+      exact: true,
+    });
+    await expect.element(scopedTrigger).toBeVisible();
+    await expect.element(scopedTrigger).toHaveFocus();
+
+    // Reopening with a deep selected project scrolls that project into view with full aria position.
+    await userEvent.click(scopedTrigger);
+    const deepOption = page.getByRole("option", { name: "project-115" });
+    await expect.element(deepOption).toBeVisible();
+    await expect.element(deepOption).toHaveAttribute("aria-setsize", "122");
+    await expect.element(deepOption).toHaveAttribute("aria-posinset", "118");
+
+    // Searching a top match then clearing the query scrolls the restored deep highlight back into view.
+    const searchBox = page.getByRole("combobox", { name: "Search projects" });
+    await userEvent.type(searchBox, "project-000");
+    await expect.element(page.getByRole("option", { name: "project-000" })).toBeVisible();
+    await userEvent.clear(searchBox);
+    await expect.element(page.getByRole("option", { name: "project-115" })).toBeVisible();
+
+    // Clearing scope and reopening shows Add project at the top.
+    await userEvent.keyboard("{Escape}");
+    await act(() => useUiStateStore.getState().setSidebarProjectScopeKeys([]));
+    await userEvent.click(screen.getByRole("combobox", { name: "Projects", exact: true }));
+    await expect.element(page.getByRole("option", { name: "Add project" })).toBeVisible();
+    await userEvent.click(page.getByRole("option", { name: "Add project" }));
+    expect(openCommandPalette).toHaveBeenCalledWith({ open: "add-project" });
+    await expect
+      .element(screen.getByRole("combobox", { name: "Projects", exact: true }))
+      .not.toHaveFocus();
   });
 });
 

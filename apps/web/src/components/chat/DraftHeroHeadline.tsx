@@ -1,3 +1,4 @@
+import type { LegendListRef } from "@legendapp/list/react";
 import type { DraftId } from "~/composerDraftStore";
 import { useComposerDraftStore } from "~/composerDraftStore";
 import { resolveEnvironmentMachineKind, type ScopedProjectRef } from "@t3tools/contracts";
@@ -35,10 +36,13 @@ import { ProjectFavicon } from "../ProjectFavicon";
 import { isProjectPinShortcut, ProjectPinButton } from "../ProjectPinButton";
 import { useSortedProjectGroups } from "../CommandPaletteLookups";
 import {
+  scrollVirtualizedComboboxRowIntoView,
+  VirtualizedComboboxList,
+} from "../VirtualizedComboboxList";
+import {
   Combobox,
   ComboboxEmpty,
   ComboboxItem,
-  ComboboxList,
   ComboboxPopup,
   ComboboxSearchInput,
   ComboboxTrigger,
@@ -52,6 +56,8 @@ import { DraftHeroProjectHeading } from "./DraftHeroProjectHeading";
 import { TriageDraftHero } from "./TriageDraftHero";
 
 const ADD_PROJECT_VALUE = "add-project";
+const DRAFT_PROJECT_PICKER_ROW_HEIGHT = 32;
+const DRAFT_PROJECT_PICKER_MAX_HEIGHT = 316;
 
 interface PickerItem {
   readonly value: string;
@@ -86,6 +92,8 @@ export function DraftHeroHeadline({
   const [pickerQuery, setPickerQuery] = useState("");
   const pickerFilter = useComboboxFilter();
   const highlightedPickerValueRef = useRef<string | null>(null);
+  const pickerListRef = useRef<LegendListRef | null>(null);
+  const pinShortcutLabel = shortcutLabelForCommand(keybindings, "thread.pin");
   const { canPinProjectGroup, toggleProjectGroupPin } = useProjectPin();
 
   const environmentLabelById = new Map(
@@ -161,6 +169,10 @@ export function DraftHeroHeadline({
             pickerFilter.contains(item, pickerSearch, (candidate) => candidate.label),
         );
   const selectedPickerItem = pickerItems.find((item) => item.value === activeProjectKey) ?? null;
+  const selectedPickerIndex =
+    selectedPickerItem === null
+      ? -1
+      : filteredPickerItems.findIndex((item) => item.value === selectedPickerItem.value);
 
   // The picker can change the draft's target while the no-project home is
   // still being opened; a stale continuation must not retarget it again. Picking
@@ -198,34 +210,100 @@ export function DraftHeroHeadline({
     return true;
   };
 
+  const selectPickerItem = (item: PickerItem) => {
+    setPickerOpen(false);
+    if (item.value === ADD_PROJECT_VALUE) {
+      openAddProject();
+      return;
+    }
+    const entry = projectEntryByKey.get(item.value);
+    if (!entry || item.value === activeProjectKey) {
+      return;
+    }
+    void selectProject(entry.targetProject);
+  };
+
+  const renderPickerItem = (item: PickerItem, index: number) => {
+    const entry = projectEntryByKey.get(item.value);
+    return (
+      <ComboboxItem
+        key={item.value}
+        index={index}
+        aria-posinset={index + 1}
+        aria-setsize={filteredPickerItems.length}
+        hideIndicator
+        value={item}
+      >
+        {item.value === ADD_PROJECT_VALUE ? (
+          <FolderPlusIcon className="size-4 shrink-0" />
+        ) : entry ? (
+          <ProjectFavicon
+            project={entry.group}
+            fallbackProjects={groupIconFallbacks(entry.group.memberProjects, entry.group)}
+            className="size-4 shrink-0"
+          />
+        ) : null}
+        <SharedTooltipTrigger
+          render={<span className="min-w-0 flex-1 text-sm" />}
+          label={item.label}
+        >
+          <DraftProjectName value={item.label} />
+        </SharedTooltipTrigger>
+        {entry && canPinProjectGroup(entry.group) ? (
+          <ProjectPinButton
+            name={entry.group.displayName}
+            pinned={entry.group.pinned}
+            shortcutLabel={pinShortcutLabel}
+            onToggle={() => toggleProjectGroupPin(entry.group)}
+          />
+        ) : null}
+        {entry && showProjectEnvironments ? (
+          <ProjectEnvironmentBadge
+            group={entry.group}
+            primaryEnvironmentId={primaryEnvironmentId}
+            machineByEnvironmentId={environmentMachineById}
+          />
+        ) : null}
+      </ComboboxItem>
+    );
+  };
+
+  const pickerExtraData = {
+    filteredPickerItems,
+    projectEntryByKey,
+    showProjectEnvironments,
+    primaryEnvironmentId,
+    environmentMachineById,
+    pinShortcutLabel,
+    canPinProjectGroup,
+    toggleProjectGroupPin,
+  };
+
   const projectSelector = shouldShowProjectMenu ? (
     <Combobox
       items={pickerItems}
       filteredItems={filteredPickerItems}
       autoHighlight
+      virtualized
       itemToStringLabel={(item) => item.label}
       isItemEqualToValue={(a, b) => a.value === b.value}
       open={pickerOpen}
-      onItemHighlighted={(item) => {
+      onItemHighlighted={(item, eventDetails) => {
         highlightedPickerValueRef.current = item?.value ?? null;
+        if (!pickerOpen || eventDetails.index < 0 || eventDetails.reason === "pointer") {
+          return;
+        }
+        scrollVirtualizedComboboxRowIntoView(pickerListRef.current, eventDetails.index);
       }}
       onOpenChange={(open) => {
         setPickerOpen(open);
         setPickerQuery("");
+        if (!open) highlightedPickerValueRef.current = null;
       }}
       value={selectedPickerItem}
       onValueChange={(item) => {
         if (!item) return;
-        setPickerOpen(false);
-        if (item.value === ADD_PROJECT_VALUE) {
-          openAddProject();
-          return;
-        }
-        const entry = projectEntryByKey.get(item.value);
-        if (!entry || item.value === activeProjectKey) {
-          return;
-        }
-        void selectProject(entry.targetProject);
+        selectPickerItem(item);
       }}
     >
       <Tooltip>
@@ -256,60 +334,62 @@ export function DraftHeroHeadline({
           aria-label={gt`Search projects`}
           placeholder={gt`Search projects...`}
           value={pickerQuery}
-          onChange={(event) => setPickerQuery(event.target.value)}
+          onChange={(event) => {
+            const nextQuery = event.target.value;
+            setPickerQuery(nextQuery);
+            if (nextQuery.trim().length > 0) {
+              void pickerListRef.current?.scrollToOffset?.({ offset: 0, animated: false });
+            }
+          }}
           onKeyDown={(event) => {
-            const highlighted = highlightedPickerValueRef.current;
-            const group = highlighted ? projectEntryByKey.get(highlighted)?.group : undefined;
-            if (!group || !canPinProjectGroup(group) || !isProjectPinShortcut(event, keybindings)) {
+            if (event.defaultPrevented || event.nativeEvent.isComposing || event.keyCode === 229) {
               return;
             }
-            event.preventDefault();
-            event.stopPropagation();
-            toggleProjectGroupPin(group);
+            const highlighted = highlightedPickerValueRef.current;
+            const group = highlighted ? projectEntryByKey.get(highlighted)?.group : undefined;
+            if (group && canPinProjectGroup(group) && isProjectPinShortcut(event, keybindings)) {
+              event.preventDefault();
+              event.stopPropagation();
+              toggleProjectGroupPin(group);
+              return;
+            }
+            if (
+              event.key === "Enter" &&
+              !event.shiftKey &&
+              !event.ctrlKey &&
+              !event.altKey &&
+              !event.metaKey
+            ) {
+              const highlightedItem =
+                highlighted === null
+                  ? null
+                  : (filteredPickerItems.find((candidate) => candidate.value === highlighted) ??
+                    null);
+              if (!highlightedItem) return;
+              (
+                event as typeof event & { preventBaseUIHandler?: () => void }
+              ).preventBaseUIHandler?.();
+              event.preventDefault();
+              event.stopPropagation();
+              selectPickerItem(highlightedItem);
+            }
           }}
         />
         <ComboboxEmpty>
           <T>No matching projects.</T>
         </ComboboxEmpty>
-        <ComboboxList>
-          {(item: PickerItem) => {
-            const entry = projectEntryByKey.get(item.value);
-            return (
-              <ComboboxItem key={item.value} hideIndicator value={item}>
-                {item.value === ADD_PROJECT_VALUE ? (
-                  <FolderPlusIcon className="size-4 shrink-0" />
-                ) : entry ? (
-                  <ProjectFavicon
-                    project={entry.group}
-                    fallbackProjects={groupIconFallbacks(entry.group.memberProjects, entry.group)}
-                    className="size-4 shrink-0"
-                  />
-                ) : null}
-                <SharedTooltipTrigger
-                  render={<span className="min-w-0 flex-1 text-sm" />}
-                  label={item.label}
-                >
-                  <DraftProjectName value={item.label} />
-                </SharedTooltipTrigger>
-                {entry && canPinProjectGroup(entry.group) ? (
-                  <ProjectPinButton
-                    name={entry.group.displayName}
-                    pinned={entry.group.pinned}
-                    shortcutLabel={shortcutLabelForCommand(keybindings, "thread.pin")}
-                    onToggle={() => toggleProjectGroupPin(entry.group)}
-                  />
-                ) : null}
-                {entry && showProjectEnvironments ? (
-                  <ProjectEnvironmentBadge
-                    group={entry.group}
-                    primaryEnvironmentId={primaryEnvironmentId}
-                    machineByEnvironmentId={environmentMachineById}
-                  />
-                ) : null}
-              </ComboboxItem>
-            );
-          }}
-        </ComboboxList>
+        <VirtualizedComboboxList
+          listRef={pickerListRef}
+          items={filteredPickerItems}
+          keyExtractor={(item) => item.value}
+          renderItem={renderPickerItem}
+          estimatedItemSize={DRAFT_PROJECT_PICKER_ROW_HEIGHT}
+          maxHeight={DRAFT_PROJECT_PICKER_MAX_HEIGHT}
+          initialSelectedIndex={
+            pickerSearch.length === 0 && selectedPickerIndex >= 0 ? selectedPickerIndex : undefined
+          }
+          extraData={pickerExtraData}
+        />
       </ComboboxPopup>
     </Combobox>
   ) : (
