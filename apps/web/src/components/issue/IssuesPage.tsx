@@ -219,7 +219,9 @@ export function IssuesPage() {
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
 
   const capableEnvironments = environments.filter(
-    (environment) => environment.serverConfig?.environment.capabilities.issues === true,
+    (environment) =>
+      environment.entry.enabled &&
+      environment.serverConfig?.environment.capabilities.issues === true,
   );
   const environmentLabels = new Map(environments.map((e) => [e.environmentId, e.label] as const));
   const filterProjects = issueFilterProjects(
