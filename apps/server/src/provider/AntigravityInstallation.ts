@@ -190,10 +190,14 @@ function parseAntigravityCliVersion(output: string): string | null {
   return match?.[1] ?? null;
 }
 
-function hashLauncherEnvironment(env: NodeJS.ProcessEnv): string {
-  const entries = Object.entries(env)
-    .filter((entry): entry is [string, string] => entry[1] !== undefined)
-    .toSorted(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0));
+/** Hashes `env`, or only the keys that differ from `base`; null when nothing differs. */
+function hashProbeEnvironment(env: NodeJS.ProcessEnv, base?: NodeJS.ProcessEnv): string | null {
+  const keys = base === undefined ? Object.keys(env) : Object.keys({ ...base, ...env });
+  const entries = keys
+    .filter((key) => (base === undefined ? env[key] !== undefined : env[key] !== base[key]))
+    .toSorted()
+    .map((key) => [key, env[key] ?? null]);
+  if (base !== undefined && entries.length === 0) return null;
   return NodeCrypto.createHash("sha256").update(JSON.stringify(entries)).digest("hex");
 }
 
@@ -667,7 +671,11 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
     ) {
       const info = yield* fs.stat(executablePath);
       const launcher = yield* isLauncherExecutable({ realExecutablePath, platform, fs, path });
-      const envHash = launcher ? hashLauncherEnvironment(processEnvironment) : null;
+      // Instances share this cache, so scope results to what can change them: the whole env for
+      // launchers, and an instance's env overrides (such as LD_LIBRARY_PATH) for native binaries.
+      const envHash = launcher
+        ? hashProbeEnvironment(processEnvironment)
+        : hashProbeEnvironment(processEnvironment, environment);
       const fingerprint = localBinaryFingerprint({ realExecutablePath, info, extra: envHash });
       const probed = yield* localProbeCache.probe({
         executablePath,
