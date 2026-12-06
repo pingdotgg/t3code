@@ -442,6 +442,11 @@ export function acpPerTurnPromptUsage(
   };
 }
 
+export interface AcpPromptBackgroundActivity {
+  readonly holdsDeadline: boolean;
+  readonly progressToken: string;
+}
+
 interface AcpPromptOutcomeFailure {
   readonly failure: OrchestrationV2ProviderFailure;
   readonly threadDisposition: "reusable" | "broken";
@@ -818,6 +823,13 @@ export interface AcpAdapterV2Flavor {
    * agent request, tool or subagent is open, and replaces the agent before the next turn.
    */
   readonly promptInactivityTimeout?: Duration.Input;
+  /**
+   * Checks provider-managed background activity (such as a native swarm worker running outside
+   * this turn's ACP tool/subagent stream) before `promptInactivityTimeout` retires an open prompt.
+   */
+  readonly readPromptBackgroundActivity?: (
+    sessionId: string,
+  ) => Effect.Effect<AcpPromptBackgroundActivity | undefined>;
   /** Grok can retain task_already_running until process exit. */
   readonly restartRuntimeAfterInterrupt?: boolean;
   /** Prompt failures after which the agent process keeps failing until replaced. */
@@ -968,6 +980,9 @@ export interface AcpAdapterV2Options {
   };
   readonly testHooks?: {
     readonly onDeferredFinalizeScheduled?: (debounce: Duration.Input) => Effect.Effect<void>;
+    readonly onPromptInactivityCheck?: (
+      outcome: "done" | "rearm" | "retired",
+    ) => Effect.Effect<void>;
     /** `cancelAfterPromptStarts`: Stop is holding `session/cancel` until the prompt starts. */
     readonly onCancelHeld?: () => Effect.Effect<void>;
     readonly afterPromptWireSettled?: () => Effect.Effect<void>;
@@ -2136,6 +2151,7 @@ interface ActiveAcpTurn {
   nativePromptId: string | undefined;
   /** Clock millis of the prompt's last progress, for `promptInactivityTimeout`. */
   lastProgressAt: number;
+  lastBackgroundProgressToken: string | undefined;
   inactivityWatchdog: Fiber.Fiber<void> | undefined;
   inactivityOutcomeCheck: AcpPromptOutcomeCheck | undefined;
   /** The outcome check of the turn's first prompt, which later prompt-steers build on. */
@@ -10812,7 +10828,21 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           },
         );
 
-        const promptInactivityPaused = Effect.fn("AcpAdapterV2.promptInactivityPaused")(function* (
+        const readPromptBackgroundActivity = Effect.fn("AcpAdapterV2.readPromptBackgroundActivity")(
+          function* (sessionId: string) {
+            if (flavor.readPromptBackgroundActivity === undefined) return undefined;
+            return yield* flavor.readPromptBackgroundActivity(sessionId).pipe(
+              Effect.catchCause((cause) =>
+                Effect.logWarning("failed to read ACP prompt background activity", {
+                  driver,
+                  cause,
+                }).pipe(Effect.as(undefined)),
+              ),
+            );
+          },
+        );
+
+        const promptHeldByOpenWork = Effect.fn("AcpAdapterV2.promptHeldByOpenWork")(function* (
           context: ActiveAcpTurn,
         ) {
           if (openAgentRequests.size > 0) return true;
@@ -10825,6 +10855,24 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             if (acpSubagentStatusBlocksTurnSettlement(subagent.task.status)) return true;
           }
           return false;
+        });
+
+        const promptInactivityPaused = Effect.fn("AcpAdapterV2.promptInactivityPaused")(function* (
+          context: ActiveAcpTurn,
+        ) {
+          if (yield* promptHeldByOpenWork(context)) return true;
+          if (flavor.readPromptBackgroundActivity === undefined) return false;
+          const activity = yield* readPromptBackgroundActivity(context.nativeThreadId);
+          const previousToken = context.lastBackgroundProgressToken;
+          context.lastBackgroundProgressToken = activity?.progressToken;
+          if (
+            activity !== undefined &&
+            (activity.holdsDeadline || activity.progressToken !== previousToken)
+          ) {
+            return true;
+          }
+          // The read can yield while a request, tool or subagent opens.
+          return yield* promptHeldByOpenWork(context);
         });
 
         /**
@@ -10850,8 +10898,19 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               if (yield* Deferred.isDone(context.promptWireSettled)) return "done" as const;
               const now = yield* Clock.currentTimeMillis;
               if (context.lastProgressAt + timeoutMillis > now) return "rearm" as const;
-              if (yield* promptInactivityPaused(context)) {
-                context.lastProgressAt = now;
+              const paused = yield* promptInactivityPaused(context);
+              if (
+                context.finalized ||
+                context.interrupted ||
+                context.promptDispatched !== dispatched
+              )
+                return "done" as const;
+              if ((yield* Ref.get(activeTurn)) !== context) return "done" as const;
+              if (yield* Deferred.isDone(context.promptWireSettled)) return "done" as const;
+              const checkedAt = yield* Clock.currentTimeMillis;
+              if (context.lastProgressAt + timeoutMillis > checkedAt) return "rearm" as const;
+              if (paused) {
+                context.lastProgressAt = checkedAt;
                 return "rearm" as const;
               }
               context.inactivityWatchdog = undefined;
@@ -10940,6 +10999,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             const outcome = yield* runtimeTransitionPermit.withPermit(
               retireInactivePrompt(context, generation, timeoutMillis, dispatched),
             );
+            yield* options.testHooks?.onPromptInactivityCheck?.(outcome) ?? Effect.void;
             if (outcome !== "rearm") return;
           }
         });
@@ -11662,6 +11722,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               replyOpen: false,
               nativePromptId: undefined,
               lastProgressAt: 0,
+              lastBackgroundProgressToken: undefined,
               inactivityWatchdog: undefined,
               inactivityOutcomeCheck: undefined,
               turnOutcomeCheck: undefined,
@@ -11846,6 +11907,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             context.promptSentAt = yield* Clock.currentTimeMillis;
             if (promptInactivityTimeoutMillis !== undefined) {
               context.inactivityOutcomeCheck = checkPromptOutcome;
+              context.lastBackgroundProgressToken = (yield* readPromptBackgroundActivity(
+                requestedSessionId,
+              ))?.progressToken;
               context.inactivityWatchdog = yield* watchPromptInactivity(
                 context,
                 promptGeneration,
@@ -12041,6 +12105,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                       if (watchdog !== undefined) {
                         yield* Fiber.interrupt(watchdog).pipe(Effect.forkDetach, Effect.asVoid);
                       }
+                      context.lastBackgroundProgressToken = (yield* readPromptBackgroundActivity(
+                        context.nativeThreadId,
+                      ))?.progressToken;
                       context.inactivityWatchdog = yield* watchPromptInactivity(
                         context,
                         generation,

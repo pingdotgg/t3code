@@ -8,7 +8,10 @@ import type {
   OrchestrationV2NativeChildStep,
   OrchestrationV2NativeChildWork,
 } from "@t3tools/contracts";
-import type { AcpSubagentTranscriptEntry } from "@t3tools/provider-acp/server/adapter";
+import type {
+  AcpPromptBackgroundActivity,
+  AcpSubagentTranscriptEntry,
+} from "@t3tools/provider-acp/server/adapter";
 import type { AcpToolCallState } from "@t3tools/provider-acp/server/runtimeModel";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -1346,6 +1349,7 @@ interface DiskSwarmMember {
   readonly killed: boolean;
   readonly parked: boolean;
   readonly stopped: boolean;
+  readonly working: boolean;
 }
 
 async function readDiskSwarmMembersByConversationId(
@@ -1366,14 +1370,19 @@ async function readDiskSwarmMembersByConversationId(
   const byConversation = new Map<string, DiskSwarmMember>();
   for (const [name, member] of Object.entries(members)) {
     const convId = member.conversation_id;
-    if (convId === undefined || !NATIVE_ID.test(convId)) continue;
+    if (convId === undefined || convId === rootSessionId || !NATIVE_ID.test(convId)) continue;
     const role = member.role ?? "worker";
     if (role === "coordinator") continue;
     const killed =
       member.killed === true || member.desired_state === "KILLED" || member.phase === "KILLED";
     const stopped = member.desired_state === "STOPPED" || member.phase === "STOPPED";
     const parked = member.wake_mode === "mentions" || member.wake_mode === "anything";
-    byConversation.set(convId, { name, role, killed, parked, stopped });
+    const working =
+      !killed &&
+      member.wake_mode === "working" &&
+      (member.desired_state === undefined || member.desired_state === "RUNNING") &&
+      (member.phase === undefined || member.phase === "RUNNING");
+    byConversation.set(convId, { name, role, killed, parked, stopped, working });
   }
   return byConversation;
 }
@@ -1818,4 +1827,136 @@ export const readAntigravityDetachedChildrenAtWork = Effect.fn(
     try: read,
     catch: (cause) => new AntigravityChildWorkReadError({ cause }),
   }).pipe(Effect.orElseSucceed(() => []));
+});
+
+async function readWorkerTranscriptProgress(
+  profileRoot: string,
+  conversationId: string,
+): Promise<
+  | {
+      readonly bytes: number;
+      readonly lastStepIndex: number;
+      readonly hasOpenToolCall: boolean;
+    }
+  | undefined
+> {
+  const transcript = await antigravityManagedPath(
+    profileRoot,
+    ["antigravity-acp", "brain", conversationId, ".system_generated", "logs", "transcript.jsonl"],
+    "file",
+  );
+  // A missing or unverifiable transcript gives a constant token, which never extends the deadline.
+  if (transcript === undefined) return { bytes: 0, lastStepIndex: -1, hasOpenToolCall: false };
+  const handle = await NodeFSP.open(
+    transcript.path,
+    NodeFS.constants.O_RDONLY | (NodeFS.constants.O_NOFOLLOW ?? 0),
+  );
+  try {
+    const stat = await handle.stat();
+    if (!stat.isFile()) return undefined;
+    if (stat.size === 0) return { bytes: 0, lastStepIndex: -1, hasOpenToolCall: false };
+    const tailStart = Math.max(0, stat.size - TRANSCRIPT_BYTE_CAP);
+    const readStart = Math.max(0, tailStart - 1);
+    const buffer = Buffer.alloc(stat.size - readStart);
+    const { bytesRead } = await handle.read(buffer, 0, buffer.length, readStart);
+    const bytes = buffer.subarray(0, bytesRead);
+    let lineStart = 0;
+    if (tailStart > 0) {
+      const newline = bytes.indexOf(0x0a);
+      if (newline === -1) {
+        return { bytes: stat.size, lastStepIndex: -1, hasOpenToolCall: false };
+      }
+      lineStart = newline + 1;
+    }
+    const steps = bytes
+      .toString("utf8", lineStart)
+      .split("\n")
+      .flatMap((line) => {
+        const decoded = decodeTranscriptLine(line);
+        return Option.isSome(decoded) ? [decoded.value] : [];
+      });
+    const lastStepIndex = steps.at(-1)?.step_index ?? -1;
+    const isRunning = (step: TranscriptStep) => {
+      const status = step.status?.trim().toUpperCase();
+      return status === "RUNNING" || status === "PENDING" || status === "IN_PROGRESS";
+    };
+    const resultSteps: Array<TranscriptStep> = [];
+    let planner: TranscriptStep | undefined;
+    for (let index = steps.length - 1; index >= 0; index -= 1) {
+      const step = steps[index]!;
+      if (step.type === "CHECKPOINT") continue;
+      if (!NON_TOOL_RESULT_STEP_TYPES.has(step.type)) {
+        resultSteps.unshift(step);
+        continue;
+      }
+      if (step.type === "PLANNER_RESPONSE") planner = step;
+      break;
+    }
+    // Results pair 1-to-1 with the planner's calls in order, as in the transcript projection.
+    // A worker blocked in `swarm_wait` waits on peers, so it does not hold the deadline.
+    // Without its planner in the tail a result's call is unknown, so only progress counts.
+    const hasOpenToolCall =
+      planner !== undefined &&
+      (planner.tool_calls ?? []).some((call, callIndex) => {
+        if (call.name === "swarm_wait") return false;
+        const result = resultSteps[callIndex];
+        return result === undefined || isRunning(result);
+      });
+    return { bytes: stat.size, lastStepIndex, hasOpenToolCall };
+  } finally {
+    await handle.close();
+  }
+}
+
+/**
+ * Reports active native swarm worker progress for the prompt inactivity watchdog when a
+ * coordinator waits on an existing worker without launching a new subagent in this turn.
+ * Fails closed to `undefined` when no working member exists or records cannot be verified.
+ */
+export const readAntigravityPromptBackgroundActivity = Effect.fn(
+  "readAntigravityPromptBackgroundActivity",
+)(function* (input: {
+  readonly profileDirectory: string;
+  readonly rootSessionId: string;
+}): Effect.fn.Return<AcpPromptBackgroundActivity | undefined> {
+  if (!NATIVE_ID.test(input.rootSessionId)) return undefined;
+  const read = async (): Promise<AcpPromptBackgroundActivity | undefined> => {
+    const profileRoot = await antigravityProfileRoot(input.profileDirectory);
+    if (profileRoot === undefined) return undefined;
+    const swarmMembers = await readDiskSwarmMembersByConversationId(
+      profileRoot,
+      input.rootSessionId,
+    );
+    const workingIds = [...swarmMembers.entries()].flatMap(([conversationId, member]) =>
+      member.working ? [conversationId] : [],
+    );
+    if (workingIds.length === 0 || workingIds.length > MAX_DETACHED_CHILDREN) return undefined;
+    workingIds.sort();
+    const entries: Array<{
+      readonly conversationId: string;
+      readonly bytes: number;
+      readonly lastStepIndex: number;
+      readonly hasOpenToolCall: boolean;
+    }> = [];
+    for (const conversationId of workingIds) {
+      const subagent = await readDetachedSubagent(profileRoot, input.rootSessionId, conversationId);
+      if (subagent?.state === "SUBAGENT_STATE_KILLED") continue;
+      const progress = await readWorkerTranscriptProgress(profileRoot, conversationId).catch(
+        () => undefined,
+      );
+      if (progress === undefined) continue;
+      entries.push({ conversationId, ...progress });
+    }
+    if (entries.length === 0) return undefined;
+    return {
+      holdsDeadline: entries.some((entry) => entry.hasOpenToolCall),
+      progressToken: entries
+        .map((entry) => `${entry.conversationId}:${entry.bytes}:${entry.lastStepIndex}`)
+        .join(","),
+    };
+  };
+  return yield* Effect.tryPromise({
+    try: read,
+    catch: (cause) => new AntigravityChildWorkReadError({ cause }),
+  }).pipe(Effect.orElseSucceed(() => undefined));
 });
