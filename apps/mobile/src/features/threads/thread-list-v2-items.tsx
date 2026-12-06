@@ -5,6 +5,7 @@ import {
   THREAD_LIST_V2_FOLDER_ROW_CONTENT_CLASS_NAME,
   THREAD_LIST_V2_ROW_CONTENT_CLASS_NAME,
   THREAD_LIST_V2_ROW_DIVIDERS,
+  THREAD_LIST_V2_SIDEBAR_FOLDER_ROW_CONTENT_CLASS_NAME,
   selectedThreadRowColors,
   getThreadListV2NewBranchMenuTitle,
   getThreadListV2RowAppearance,
@@ -530,10 +531,11 @@ const ThreadListV2ProjectFolderHeader = memo(function ThreadListV2ProjectFolderH
   readonly disabled?: boolean;
   readonly pane?: "screen" | "sidebar";
   readonly onToggle: (folderKey: string) => void;
-  readonly onNewThread?: (() => void) | undefined;
+  readonly targetProject?: EnvironmentProject | undefined;
+  readonly onNewThreadInProject?: ((project: EnvironmentProject) => void) | undefined;
 }) {
   const gt = useGT();
-  const { scope, onNewThread } = props;
+  const { scope, targetProject, onNewThreadInProject } = props;
   const project = scope.representative;
   const sidebarPane = props.pane === "sidebar";
   const mutedText = sidebarPane ? "text-drawer-foreground-muted" : "text-foreground-muted";
@@ -586,12 +588,12 @@ const ThreadListV2ProjectFolderHeader = memo(function ThreadListV2ProjectFolderH
           </Text>
         ) : null}
       </Pressable>
-      {onNewThread ? (
+      {targetProject && onNewThreadInProject ? (
         <Pressable
           accessibilityLabel={gt`New thread in ${{ project: scope.title }}`}
           accessibilityRole="button"
           className="h-10 w-8 items-center justify-center"
-          onPress={onNewThread}
+          onPress={() => onNewThreadInProject(targetProject)}
           style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
         >
           <SymbolView name="plus" size={14} tintColorClassName={mutedTint} type="monochrome" />
@@ -692,7 +694,8 @@ export function renderThreadListV2ProjectFolderRow(input: {
       dot={input.item.dot}
       disabled={input.item.disabled}
       onToggle={input.onToggle}
-      onNewThread={targetProject ? () => input.onNewThreadInProject(targetProject) : undefined}
+      targetProject={targetProject}
+      onNewThreadInProject={input.onNewThreadInProject}
       pane={input.pane}
     />
   );
@@ -1393,8 +1396,10 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
               attributes: { disabled: props.canMoveDown !== true },
             } satisfies MenuAction,
           ]
-        : [],
-    [gt, props.canMoveDown, props.canMoveUp, props.reorderSupported],
+        : props.pinningSupported
+          ? [{ id: "arrange", title: gt`Arrange threads…`, image: "line.3.horizontal" }]
+          : [],
+    [gt, props.canMoveDown, props.canMoveUp, props.pinningSupported, props.reorderSupported],
   );
   const pinMenuItems = useMemo<MenuAction[]>(
     () =>
@@ -2017,7 +2022,9 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
             inFolder
               ? cn(
                   "min-h-[38px] py-1.5",
-                  sidebarPane ? "pl-[38px] pr-3" : THREAD_LIST_V2_FOLDER_ROW_CONTENT_CLASS_NAME,
+                  sidebarPane
+                    ? THREAD_LIST_V2_SIDEBAR_FOLDER_ROW_CONTENT_CLASS_NAME
+                    : THREAD_LIST_V2_FOLDER_ROW_CONTENT_CLASS_NAME,
                 )
               : cn(
                   "min-h-[44px] py-2",
@@ -2103,7 +2110,11 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
             : null}
           {props.hasQueuedMessages ? <QueuedMessageIcon selected={selected} /> : null}
           {inFolder && statusNode ? (
-            statusNode
+            fadeCard ? (
+              <View className="opacity-55">{statusNode}</View>
+            ) : (
+              statusNode
+            )
           ) : !pendingSync && snoozedRow && snoozeWakeLabelText !== undefined ? (
             <View className="flex-row items-center gap-1">
               <SymbolView

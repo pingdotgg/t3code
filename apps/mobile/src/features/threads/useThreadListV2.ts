@@ -439,6 +439,8 @@ export function useThreadListV2(input: {
   return { layout, items, contentOnlyThreadKeys, olderSettledShelf };
 }
 
+const EMPTY_PROJECT_SCOPES: ReadonlyMap<string, HomeProjectScope> = new Map();
+
 export function useThreadListProjectFolders(input: {
   readonly enabled: boolean;
   readonly projectScopes: ReadonlyArray<HomeProjectScope>;
@@ -449,16 +451,18 @@ export function useThreadListProjectFolders(input: {
 }) {
   const { enabled, projectScopes, threads, filterScope, collapsedKeys, selectedThreadKey } = input;
   const [showAllKeys, setShowAllKeys] = useState<ReadonlySet<string>>(() => new Set());
-  const { projectFolders, scopeByKey } = useMemo(() => {
-    if (!enabled) return { projectFolders: null, scopeByKey: new Map<string, HomeProjectScope>() };
+  const scopeByKey = useMemo(() => {
+    if (!enabled) return EMPTY_PROJECT_SCOPES;
+    const scopes = filterScope !== null ? [filterScope] : projectScopes;
+    return new Map(scopes.map((scope) => [scope.key, scope] as const));
+  }, [enabled, projectScopes, filterScope]);
+  const projectFolders = useMemo((): ThreadListV2ProjectFolders | null => {
+    if (!enabled) return null;
     const scopes = buildBoringProjectFolderScopes({ projectScopes, threads, filterScope });
     return {
-      scopeByKey: new Map(scopes.map((scope) => [scope.key, scope] as const)),
-      projectFolders: {
-        groups: toProjectFolderGroups(scopes, filterScope !== null),
-        collapsedKeys,
-        showAllKeys,
-      } satisfies ThreadListV2ProjectFolders,
+      groups: toProjectFolderGroups(scopes, filterScope !== null),
+      collapsedKeys,
+      showAllKeys,
     };
   }, [enabled, projectScopes, threads, filterScope, collapsedKeys, showAllKeys]);
   const selectedThread =

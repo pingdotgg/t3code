@@ -146,6 +146,7 @@ type ShelfKind = "working" | "snoozed" | "settled";
 type Rows = {
   chips: { readonly groups: ReadonlyArray<FilterGroup | ChipButton> };
   thread: ThreadRowData;
+  threadFolder: ThreadRowData;
   threadSlim: ThreadRowData;
   pending: {
     readonly task: PendingTask;
@@ -194,6 +195,7 @@ const SHELF_PREFERENCE = {
 const renderers: ListRenderers<Rows> = {
   chips: ({ item }) => <MenuChips groups={item.data.groups} inset={20} />,
   thread: ({ item }) => <ThreadListRow {...item.data} />,
+  threadFolder: ({ item }) => <ThreadListRow {...item.data} />,
   threadSlim: ({ item }) => <ThreadListRow {...item.data} />,
   pending: ({ item }) => (
     <PendingTaskRow
@@ -235,6 +237,7 @@ const sameThreadRow = (left: { data: ThreadRowData }, right: { data: ThreadRowDa
 const rowContent: NonNullable<ListDataSourceConfig<Rows>["isContentEqualByType"]> = {
   chips: (left, right) => left.key === right.key,
   thread: sameThreadRow,
+  threadFolder: sameThreadRow,
   threadSlim: sameThreadRow,
   pending: (left, right) =>
     left.data.task === right.data.task &&
@@ -1016,7 +1019,12 @@ function ChatsContent() {
       if (entry.type === "v2-thread") {
         includesThread = true;
         listRows.push({
-          type: entry.item.variant === "card" ? "thread" : "threadSlim",
+          type:
+            entry.item.variant === "card"
+              ? "thread"
+              : entry.item.variant === "folder"
+                ? "threadFolder"
+                : "threadSlim",
           key: entry.key,
           data: { item: entry, context: contextFor(entry) },
         });

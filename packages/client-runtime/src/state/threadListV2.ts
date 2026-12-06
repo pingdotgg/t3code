@@ -43,6 +43,7 @@ import {
   hasUnseenCompletion,
   resolveThreadListRowStatus,
   resolveThreadListStatus,
+  type ThreadListRowStatusInput,
   type ThreadListStatus,
 } from "./threadStatus.ts";
 
@@ -347,7 +348,7 @@ export function getThreadListV2OrderedSection(input: {
 export type ThreadListV2Variant = "card" | "slim" | "folder";
 export type ProjectFolderDot = "attention" | "failed" | "unread" | "working";
 
-const PROJECT_FOLDER_PREVIEW_COUNT = 6;
+export const PROJECT_FOLDER_PREVIEW_COUNT = 6;
 
 export interface ThreadListV2ProjectFolders {
   readonly groups: ReadonlyArray<{
@@ -369,8 +370,8 @@ export interface ThreadListV2ProjectFolder {
   readonly canShowLess: boolean;
 }
 
-function resolveProjectFolderDot(
-  threads: ReadonlyArray<EnvironmentThreadShell>,
+export function resolveProjectFolderDot(
+  threads: ReadonlyArray<ThreadListRowStatusInput>,
 ): ProjectFolderDot | null {
   let hasFailed = false;
   let hasUnread = false;
