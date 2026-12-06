@@ -12,6 +12,7 @@ import { useRef } from "react";
 
 import { withThreadDismissal } from "./thread-dismissal";
 import * as Dialog from "../../components/ui/Dialog";
+import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { m } from "../../i18n/messages";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import { refreshArchivedThreadsForEnvironment } from "../archive/useArchivedThreadSnapshots";
@@ -263,6 +264,7 @@ export function useThreadListActions(): {
   readonly renameThread: (thread: EnvironmentThreadShell) => void;
   readonly regenerateThreadTitle: (thread: EnvironmentThreadShell) => Promise<boolean>;
 } {
+  const locale = useFormattingLocale();
   const executeAction = useThreadActionExecutor();
   const snoozeMutation = useAtomCommand(threadEnvironment.snooze, { reportFailure: false });
   const unsnoozeMutation = useAtomCommand(threadEnvironment.unsnooze, { reportFailure: false });
@@ -444,7 +446,7 @@ export function useThreadListActions(): {
         "Snoozed",
         claim,
         ThreadUndo.planThreadUndo("snooze"),
-        snoozedUntilNotice(snoozedUntil, new Date(), {}, m),
+        snoozedUntilNotice(snoozedUntil, new Date(), { locale }, m),
       );
       return true;
     })();

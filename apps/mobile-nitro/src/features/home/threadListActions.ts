@@ -21,7 +21,7 @@ import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
 import { msg } from "gt-i18n";
 
-import { m } from "../../i18n/messages.ts";
+import { currentFormattingLocale, m } from "../../i18n/messages.ts";
 import { projectEnvironment } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { environmentSession, readEnvironmentScope } from "../../state/server.ts";
@@ -405,7 +405,7 @@ export async function snoozeThread(input: Thread, snoozedUntil: string) {
       "Snoozed",
       claim,
       ThreadUndo.planThreadUndo("snooze"),
-      snoozedUntilNotice(snoozedUntil, new Date(), {}, m),
+      snoozedUntilNotice(snoozedUntil, new Date(), { locale: currentFormattingLocale() }, m),
     );
     return true;
   })();

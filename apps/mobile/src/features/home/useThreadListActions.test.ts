@@ -43,6 +43,7 @@ vi.mock("react", () => ({
   useCallback: (callback: unknown) => callback,
   useRef: (current: unknown) => ({ current }),
 }));
+vi.mock("../../i18n/formattingLocale", () => ({ useFormattingLocale: () => "en-US" }));
 vi.mock("../../lib/useStableCallback", () => ({
   useStableCallback: (callback: unknown) => callback,
 }));
