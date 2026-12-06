@@ -100,6 +100,8 @@ const ContextAgentProviderCapabilitiesV2 = {
     // The engine changes a conversation's permission mode in place (`session/set_mode`).
     supportsRuntimeModeSwitchInSession: true,
   },
+  // The engine's Plan, while it waits for approval, is sent as a plan document.
+  planning: { ...AcpProviderCapabilitiesV2.planning, emitsProposedPlan: true },
 };
 
 /**
