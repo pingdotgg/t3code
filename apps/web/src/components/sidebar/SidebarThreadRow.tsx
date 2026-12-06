@@ -32,11 +32,20 @@ import {
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { secondTick, toServerClock } from "@t3tools/client-runtime/clock";
 import {
+  type PipelineStepStatus,
+  isPipelineAttentionStatus,
+  mergePipelineParentStatus,
+  pipelineAttentionNoun,
+  pipelineEarlierFoldKey,
+  pipelineStepLabelWithoutAttempt,
+} from "@t3tools/client-runtime/state/pipeline-nesting";
+import {
   AuthOrchestrationOperateScope,
   type ContextMenuSource,
   type EnvironmentId,
   type EnvironmentMachineKind,
   type ScopedThreadRef,
+  type ThreadId,
 } from "@t3tools/contracts";
 
 import type { TimestampFormat } from "@t3tools/contracts/settings";
@@ -46,6 +55,7 @@ import {
   ArrowRightLeftIcon,
   BotIcon,
   CheckIcon,
+  ChevronRightIcon,
   CircleAlertIcon,
   CircleCheckIcon,
   CircleDashedIcon,
@@ -67,6 +77,7 @@ import {
 import {
   memo,
   Fragment,
+  useId,
   useRef,
   useState,
   useSyncExternalStore,
@@ -101,7 +112,6 @@ import { textDirection } from "~/textDirection";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import {
   hasUnseenCompletion,
-  resolveThreadListRowStatus,
   shouldRecedeThreadListRow,
   type ThreadListStatus,
 } from "@t3tools/client-runtime/state/thread-status";
@@ -110,6 +120,8 @@ import {
   resolveSidebarRowAccessibility,
   type SidebarDropVerb,
   type SidebarSection,
+  resolveSidebarRowStatus,
+  type SidebarPipelineProgressSegment,
   resolveThreadLastVisitedAt,
   resolveWorkingStartedAt,
   useRetainedValue,
@@ -146,6 +158,7 @@ import {
   SidebarThreadHostPressureIcon,
   SidebarThreadHostPressureLine,
 } from "./SidebarThreadHostPressure";
+import { PipelineProgressBar } from "../PipelineProgressBar";
 import { MiddleTruncate } from "../ui/middle-truncate";
 import {
   resolveSidebarRowLines,
@@ -629,6 +642,134 @@ export function SortableThreadRow(
   // Keyed by variant so a card/slim switch remounts the row.
   return <SidebarThreadRow key={rowProps.variant} {...rowProps} thread={thread} sortable={bag} />;
 }
+/** A pipeline parent's step rows: a group its treeitem owns, so the tree reads them as its children. */
+function SidebarPipelineSteps(props: {
+  id: string;
+  threadKey: string;
+  steps: ReadonlyArray<PipelineStepRowProps>;
+  layout: SidebarThreadRowProps["layout"];
+  /** Earlier attempts: how many there are, whether they show, and how many step rows come before the fold row. */
+  earlierCount: number;
+  earlierExpanded: boolean;
+  earlierIndex: number;
+  onToggleEarlier: () => void;
+}) {
+  const showsFold = props.earlierCount > 0;
+  const total = props.steps.length + (showsFold ? 1 : 0);
+  const rows = props.steps.map((step, index) => (
+    <PipelineStepRow
+      key={scopedThreadKey(scopeThreadRef(step.thread.environmentId, step.thread.id))}
+      {...step}
+      layout={props.layout}
+      isLastStep={index + (showsFold && index >= props.earlierIndex ? 1 : 0) === total - 1}
+    />
+  ));
+  if (showsFold) {
+    rows.splice(
+      props.earlierIndex,
+      0,
+      <li key="earlier-attempts" className="relative list-none">
+        <PipelineStepConnector last={props.earlierIndex === props.steps.length} />
+        <button
+          type="button"
+          data-sidebar-action-for={props.threadKey}
+          aria-expanded={props.earlierExpanded}
+          onClick={(event) => {
+            event.preventDefault();
+            event.stopPropagation();
+            props.onToggleEarlier();
+          }}
+          className="flex h-8 w-full cursor-pointer items-center gap-1 ps-9 pe-2.5 text-start text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+        >
+          <ChevronRightIcon
+            aria-hidden
+            className={cn("size-3.5 transition-transform", props.earlierExpanded && "rotate-90")}
+          />
+          {props.earlierCount} earlier {props.earlierCount === 1 ? "attempt" : "attempts"}
+        </button>
+      </li>,
+    );
+  }
+  return (
+    <ul id={props.id} role="group" className="flex flex-col">
+      {rows}
+    </ul>
+  );
+}
+
+// A quiet rail under the parent's icon with a tick into each step; the last one closes it.
+function PipelineStepConnector(props: { last: boolean }) {
+  return (
+    <>
+      <span
+        aria-hidden
+        className={cn(
+          "pointer-events-none absolute start-[1.125rem] top-0 w-px bg-sidebar-border",
+          props.last ? "h-1/2" : "h-full",
+        )}
+      />
+      <span
+        aria-hidden
+        className="pointer-events-none absolute start-[1.125rem] top-1/2 h-px w-2.5 bg-sidebar-border"
+      />
+    </>
+  );
+}
+
+/**
+ * A pipeline parent's progress: the shared step bar. The chevron shows or hides the step rows.
+ */
+function SidebarPipelineProgress(props: {
+  threadKey: string;
+  segments: ReadonlyArray<SidebarPipelineProgressSegment>;
+  expanded: boolean;
+  /** Whether any step has a row to show. */
+  expandable: boolean;
+  onToggle: () => void;
+  onOpenStep: (threadId: ThreadId) => void;
+  className?: string;
+}) {
+  const gt = useGT();
+  const handleToggleClick = (event: ReactMouseEvent) => {
+    event.preventDefault();
+    event.stopPropagation();
+    props.onToggle();
+  };
+  return (
+    <div className={cn("flex h-4 min-w-0 items-center gap-1.5", props.className)}>
+      {props.expandable ? (
+        <button
+          type="button"
+          data-sidebar-action-for={props.threadKey}
+          data-sidebar-toggle-for={props.threadKey}
+          aria-expanded={props.expanded}
+          aria-label={props.expanded ? gt`Hide pipeline steps` : gt`Show pipeline steps`}
+          onClick={handleToggleClick}
+          className="-ms-0.5 inline-flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-sm text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+        >
+          <ChevronRightIcon
+            aria-hidden
+            className={cn("size-3.5 transition-transform", props.expanded && "rotate-90")}
+          />
+        </button>
+      ) : null}
+      <PipelineProgressBar segments={props.segments} onOpenStep={props.onOpenStep} />
+    </div>
+  );
+}
+
+/**
+ * A pipeline step's row. Steps move with their parent, so they are not sortable;
+ * like sortable rows they follow the live shell for their own status.
+ */
+const PipelineStepRow = memo(function PipelineStepRow(
+  props: Omit<SidebarThreadRowProps, "sortable" | "variant">,
+) {
+  const thread =
+    useThreadShell(scopeThreadRef(props.thread.environmentId, props.thread.id)) ?? props.thread;
+  return <SidebarThreadRow {...props} variant="step" thread={thread} />;
+});
+
 export type SidebarSweepAction = "settle" | "unsettle" | "unsnooze";
 const dropVerbBadge: Record<SidebarDropVerb, ReactNode> = {
   pin: (
@@ -758,7 +899,8 @@ type SidebarThreadRowProps = {
   // "folder" is a one-line row inside a boring sidebar project folder;
   // "folder-multiline" adds the card's top and bottom line items under it.
   // "outline" is a row under a thread group.
-  variant: "card" | "slim" | "folder" | "folder-multiline" | "outline";
+  // "step" is a one-line row nested under a pipeline's parent row.
+  variant: "card" | "slim" | "folder" | "folder-multiline" | "outline" | "step";
   /** Outline rows: the last row ends the group's connector line. */
   lastInGroup?: boolean | undefined;
   /** The heading of this row's group is being dragged, and the row moves with it. */
@@ -768,6 +910,35 @@ type SidebarThreadRowProps = {
   /** Outline rows: the open thread is in this group. */
   activeGroup?: boolean | undefined;
   layout: SidebarRowLayout;
+  /** Aggregate of a pipeline parent's steps; replaces a quiet status of the parent's own. */
+  stepStatus?: PipelineStepStatus | null | undefined;
+  /** Background work has outlived the user's threshold since the last turn ended. */
+  possiblyStuck?: boolean | undefined;
+  /** A pipeline step's label under its parent; the thread title when unset. */
+  stepLabel?: string | undefined;
+  /** A step of a live run that will redo it: its finished state is not news, so no unseen "Done". */
+  suppressUnseenDone?: boolean | undefined;
+  /** An earlier attempt of a step: its number; the row is dimmed. */
+  earlierAttempt?: number | undefined;
+  /** A pipeline parent's attention badge opens this step thread; null opens the parent, undefined hides the button. */
+  attentionThreadId?: ThreadId | null | undefined;
+  attentionLabel?: string | undefined;
+  /** A pipeline parent's earlier attempts: their count, whether they show, and the step rows before the fold row. */
+  pipelineEarlierCount?: number | undefined;
+  pipelineEarlierExpanded?: boolean | undefined;
+  pipelineEarlierIndex?: number | undefined;
+  /** Draws the closing connector on the last step of a pipeline. */
+  isLastStep?: boolean | undefined;
+  /**
+   * A pipeline parent's step rows, drawn inside its row so a drag moves them together. Props,
+   * not elements, so the row's memo can compare them.
+   */
+  pipelineSteps?: ReadonlyArray<PipelineStepRowProps> | undefined;
+  /** A pipeline parent's progress bar, one segment per step. Props, like `pipelineSteps`. */
+  pipelineProgress?: ReadonlyArray<SidebarPipelineProgressSegment> | undefined;
+  /** Whether a pipeline parent shows its step rows; collapsed it shows only the open step. */
+  pipelineExpanded?: boolean | undefined;
+  onPipelineExpandedChange?: ((threadKey: string, expanded: boolean) => void) | undefined;
   navigationParent?: string | undefined;
   /** Read by the list motion, which fades a row that moves into or out of Working. */
   section?: SidebarSection | undefined;
@@ -828,6 +999,59 @@ type SidebarThreadRowProps = {
   /** A sample row in the layout editor: no live git, pull request or issue lookups, no hover card. */
   preview?: boolean | undefined;
 };
+
+export type PipelineStepRowProps = Omit<
+  SidebarThreadRowProps,
+  | "layout"
+  | "sortable"
+  | "variant"
+  | "pipelineSteps"
+  | "attentionThreadId"
+  | "attentionLabel"
+  | "pipelineEarlierCount"
+  | "pipelineEarlierExpanded"
+  | "pipelineEarlierIndex"
+  | "pipelineProgress"
+  | "pipelineExpanded"
+  | "onPipelineExpandedChange"
+>;
+
+// The progress bar's line under a card's content, or under a one-line row.
+const PIPELINE_PROGRESS_HEIGHT_PX = 20;
+
+function shallowEqualProps(left: object, right: object, skip?: ReadonlySet<string>): boolean {
+  const leftRecord = left as Record<string, unknown>;
+  const rightRecord = right as Record<string, unknown>;
+  const keys = Object.keys(leftRecord);
+  if (keys.length !== Object.keys(rightRecord).length) return false;
+  for (const key of keys) {
+    if (!skip?.has(key) && !Object.is(leftRecord[key], rightRecord[key])) return false;
+  }
+  return true;
+}
+
+function shallowEqualPropsList(
+  before: ReadonlyArray<object> | undefined,
+  after: ReadonlyArray<object> | undefined,
+): boolean {
+  if (before === after) return true;
+  if (before === undefined || after === undefined || before.length !== after.length) return false;
+  return before.every((entry, index) => shallowEqualProps(entry, after[index]!));
+}
+
+const PIPELINE_LIST_PROPS: ReadonlySet<string> = new Set(["pipelineSteps", "pipelineProgress"]);
+
+// A parent's step and progress props are rebuilt with the sidebar's rows; compare them by value like any row's props.
+function sidebarThreadRowPropsEqual(
+  previous: SidebarThreadRowProps,
+  next: SidebarThreadRowProps,
+): boolean {
+  return (
+    shallowEqualProps(previous, next, PIPELINE_LIST_PROPS) &&
+    shallowEqualPropsList(previous.pipelineSteps, next.pipelineSteps) &&
+    shallowEqualPropsList(previous.pipelineProgress, next.pipelineProgress)
+  );
+}
 
 // Mounted only while renaming, so each rename starts uncommitted.
 function ThreadRenameInput(props: {
@@ -921,6 +1145,57 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   } = props;
   const threadRef = scopeThreadRef(thread.environmentId, thread.id);
   const threadKey = scopedThreadKey(threadRef);
+  const stepGroupId = useId();
+  const pipelineStepProps = props.pipelineSteps;
+  const pipelineStepGroup =
+    pipelineStepProps === undefined ? null : (
+      <SidebarPipelineSteps
+        id={stepGroupId}
+        threadKey={threadKey}
+        steps={pipelineStepProps}
+        layout={props.layout}
+        earlierCount={props.pipelineEarlierCount ?? 0}
+        earlierExpanded={props.pipelineEarlierExpanded === true}
+        earlierIndex={props.pipelineEarlierIndex ?? pipelineStepProps.length}
+        onToggleEarlier={() =>
+          props.onPipelineExpandedChange?.(
+            pipelineEarlierFoldKey(threadKey),
+            props.pipelineEarlierExpanded !== true,
+          )
+        }
+      />
+    );
+  const pipelineProgressSegments = props.pipelineProgress;
+  const pipelineExpanded = props.pipelineExpanded === true;
+  // Only started steps have rows, so a run with none yet has nothing to expand.
+  const pipelineExpandable =
+    pipelineProgressSegments?.some((segment) => segment.threadId !== null) ?? false;
+  const stepGroupProps = {
+    ...(pipelineExpandable ? { "aria-expanded": pipelineExpanded } : {}),
+    ...(pipelineStepProps === undefined ? {} : { "aria-owns": stepGroupId }),
+  };
+  // Nested content-visibility:auto rows can leave the whole list unpainted, so a parent showing
+  // its steps renders normally; a collapsed one only grows by its progress bar.
+  const pipelineRowStyle = (rowHeightPx: number) =>
+    pipelineStepProps !== undefined
+      ? { contentVisibility: "visible" as const }
+      : pipelineProgressSegments !== undefined
+        ? { containIntrinsicSize: `auto ${rowHeightPx + PIPELINE_PROGRESS_HEIGHT_PX}px` }
+        : undefined;
+  const pipelineProgress = (className: string) =>
+    pipelineProgressSegments === undefined ? null : (
+      <SidebarPipelineProgress
+        threadKey={threadKey}
+        segments={pipelineProgressSegments}
+        expanded={pipelineExpanded}
+        expandable={pipelineExpandable}
+        onToggle={() => props.onPipelineExpandedChange?.(threadKey, !pipelineExpanded)}
+        onOpenStep={(stepThreadId) =>
+          props.onThreadActivate(scopeThreadRef(thread.environmentId, stepThreadId))
+        }
+        className={className}
+      />
+    );
   const canOperateThread = useEnvironmentScope(thread.environmentId, AuthOrchestrationOperateScope);
   const canTriageThread = !useEnvironmentScopeDenied(
     thread.environmentId,
@@ -997,27 +1272,62 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     ? resolveThreadCurrentPullRequestLink(thread.pullRequests)
     : null;
 
-  const isUnread = hasUnseenCompletion({ ...thread, lastVisitedAt });
-  const status = resolveThreadListRowStatus({ ...thread, lastVisitedAt });
+  const isUnread =
+    props.suppressUnseenDone !== true && hasUnseenCompletion({ ...thread, lastVisitedAt });
+  const status = mergePipelineParentStatus(
+    resolveSidebarRowStatus({ ...thread, lastVisitedAt }, props.possiblyStuck === true),
+    props.stepStatus ?? null,
+  );
+  // A run's attention badge opens the step that needs the user, or the parent when it has no thread yet.
+  // Slim rows show a time, not a status, so there is no badge to tap.
+  const attentionBadge =
+    variant !== "step" &&
+    variant !== "slim" &&
+    props.attentionThreadId !== undefined &&
+    isPipelineAttentionStatus(status) &&
+    status === props.stepStatus;
+  const attentionBadgeLabel =
+    props.attentionLabel === undefined || !isPipelineAttentionStatus(status)
+      ? `${thread.title} needs your attention`
+      : `${props.attentionLabel} needs your ${pipelineAttentionNoun(status)}. Open ${props.attentionLabel}`;
+  const handleAttentionClick = (event: ReactMouseEvent) => {
+    event.preventDefault();
+    event.stopPropagation();
+    props.onThreadActivate(
+      props.attentionThreadId == null
+        ? threadRef
+        : scopeThreadRef(thread.environmentId, props.attentionThreadId),
+    );
+  };
   const lastVisitedDate = lastVisitedAt === undefined ? null : parseTimestampDate(lastVisitedAt);
   const wokeAtDate = props.wokeAt === null ? null : parseTimestampDate(props.wokeAt);
   const isWoke =
     wokeAtDate !== null &&
     (lastVisitedDate === null || lastVisitedDate < wokeAtDate) &&
     thread.settledOverride !== "settled";
-  const shouldRecede = shouldRecedeThreadListRow({
-    status,
-    isUnread,
-    isWoke,
-    isActive: props.isActive,
-    isSelected,
-  });
-  const runStatus = resolveThreadStatusPresentation(gt, {
-    status,
-    goal: thread.goal?.status === "active",
-    woke: isWoke,
-    unread: isUnread,
-  });
+  // A stuck row asks for a look, so it never recedes.
+  const shouldRecede =
+    status !== "stuck" &&
+    shouldRecedeThreadListRow({
+      status,
+      isUnread,
+      isWoke,
+      isActive: props.isActive,
+      isSelected,
+    });
+  const runStatus =
+    status === "stuck"
+      ? {
+          label: gt({ context: "thread status" })`Possibly stuck`,
+          icon: "waiting" as const,
+          className: "text-warning-foreground",
+        }
+      : resolveThreadStatusPresentation(gt, {
+          status,
+          goal: thread.goal?.status === "active",
+          woke: isWoke,
+          unread: isUnread,
+        });
   const topStatus =
     status === "connecting" || status === "reconnecting" || status === "offline"
       ? {
@@ -1031,6 +1341,30 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
           className: "text-muted-foreground",
         }
       : runStatus;
+  const attentionBadgeButton = (badge: NonNullable<typeof topStatus>, iconClassName: string) => (
+    <SharedTooltipTrigger
+      render={
+        <button
+          type="button"
+          data-sidebar-action-for={threadKey}
+          aria-label={attentionBadgeLabel}
+          onClick={handleAttentionClick}
+          className={cn(
+            "inline-flex cursor-pointer items-center gap-1 rounded-sm font-medium outline-none hover:underline focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+            badge.className,
+          )}
+        >
+          <TopStatusIcon icon={badge.icon} className={iconClassName} />
+          {badge.label}
+        </button>
+      }
+      label={
+        props.attentionLabel === undefined
+          ? gt`Open thread`
+          : gt`Open ${{ step: props.attentionLabel }}`
+      }
+    />
+  );
   const isWokeStatus = topStatus?.icon === "woke";
 
   const branchMismatch = resolveLocalCheckoutBranchMismatch({
@@ -1259,8 +1593,16 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       </span>
     ) : null;
 
+  const earlierAttemptLabel =
+    variant === "step" && props.earlierAttempt !== undefined
+      ? pipelineStepLabelWithoutAttempt(props.stepLabel ?? thread.title)
+      : null;
+  const rowTitle =
+    earlierAttemptLabel === null
+      ? thread.title
+      : `${earlierAttemptLabel} · attempt ${props.earlierAttempt}`;
   const accessibility = resolveSidebarRowAccessibility({
-    title: thread.title,
+    title: rowTitle,
     statusLabel: pendingSync ? gt`Pending` : (topStatus?.label ?? null),
     projectDisplayName: props.projectDisplayName,
     isActive: props.isActive,
@@ -1321,12 +1663,28 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                       ? "text-muted-foreground"
                       : "text-secondary-label/70",
               ),
+        variant === "step" && props.earlierAttempt !== undefined && "flex",
       )}
       dir={textDirection(thread.title)}
     >
-      {thread.title}
+      {variant === "step" ? (
+        earlierAttemptLabel === null ? (
+          (props.stepLabel ?? thread.title)
+        ) : (
+          <>
+            <span className="min-w-0 truncate">{earlierAttemptLabel}</span>
+            <span className="shrink-0 whitespace-pre">
+              {` · ${gt({ context: "pipeline step retry" })`attempt ${{ number: props.earlierAttempt }}`}`}
+            </span>
+          </>
+        )
+      ) : (
+        thread.title
+      )}
       {isRegeneratingTitle ? (
-        <ActivityShimmerOverlay className="truncate">{thread.title}</ActivityShimmerOverlay>
+        <ActivityShimmerOverlay className="truncate">
+          {variant === "step" ? (props.stepLabel ?? thread.title) : thread.title}
+        </ActivityShimmerOverlay>
       ) : null}
     </span>
   );
@@ -1540,7 +1898,9 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   const statusNode = pendingSync ? (
     <PendingSyncLabel />
   ) : topStatus ? (
-    isWokeStatus ? (
+    attentionBadge ? (
+      attentionBadgeButton(topStatus, "size-4")
+    ) : isWokeStatus ? (
       <SharedTooltipTrigger
         holdPositionOnExit
         render={
@@ -1782,18 +2142,21 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   // A growing title is hinted at one line: a card that has not painted yet can be one line short.
   // Summed in px at the 16px default, then set in rem so the card grows with the interface font
   // size like its contents do.
-  const cardHeight = `${sidebarCardHeightRem({
-    middleFolds,
-    bottomFolds,
-    titleLine,
-    reservesWrappedTitle: titleWraps && !titleGrows,
-  })}rem`;
+  const cardHeight = `${
+    sidebarCardHeightRem({
+      middleFolds,
+      bottomFolds,
+      titleLine,
+      reservesWrappedTitle: titleWraps && !titleGrows,
+    }) + (pipelineProgressSegments === undefined ? 0 : PIPELINE_PROGRESS_HEIGHT_PX / 16)
+  }rem`;
   const shows = (id: SidebarRowItemId) => !props.layout.hidden.some((token) => token.id === id);
 
   if (variant !== "card") {
     const outline = variant === "outline";
+    const isStep = variant === "step";
     const multiline = variant === "folder-multiline" || outline;
-    const inFolder = variant === "folder" || multiline;
+    const inFolder = variant === "folder" || multiline || isStep;
     // content-visibility clips a box's contents to that box, and an outline row's connector crosses
     // the 1px gap above the row. So an outline row skips its surface, not the whole item. The hint
     // sizes the content box, so the surface's hint leaves out its own block padding.
@@ -1805,7 +2168,9 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
           : "[contain-intrinsic-size:auto_--spacing(13.5)]"
         : outline
           ? "[contain-intrinsic-size:auto_--spacing(6)]"
-          : "[contain-intrinsic-size:auto_--spacing(9)]",
+          : isStep
+            ? "[contain-intrinsic-size:auto_--spacing(8)]"
+            : "[contain-intrinsic-size:auto_--spacing(9)]",
     );
     // Outline rows show no time, so the hover controls take their own room instead of covering
     // the traits at the end of the line.
@@ -1819,12 +2184,15 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         className={cn(
           "list-none",
           !outline && skipOffscreenClassName,
+          isStep && "relative",
+          props.earlierAttempt !== undefined && "opacity-55",
           sortable?.isDragging && "relative z-20",
           props.followsGroupDrag && "z-20 bg-sidebar",
           // A dragged row sits at the depth the drop gives it.
           (props.dragInGroup ?? outline) && "ps-5",
           outline && "relative",
         )}
+        style={pipelineRowStyle(metaLine !== null && multiline ? 54 : 36)}
       >
         {outline && props.dragInGroup !== false ? (
           // One opacity group: the rail and the branch share pixels where they meet, and two
@@ -1844,6 +2212,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
             <span className="absolute start-0 top-0 h-[calc(--spacing(4.5)+1px)] w-full rounded-es border-s border-b border-current" />
           </span>
         ) : null}
+        {isStep ? <PipelineStepConnector last={props.isLastStep === true} /> : null}
         <ThreadHoverCardTrigger
           card={detailsTooltip}
           disabled={isRenaming || snoozeMenuOpen || sortable?.isDragging || props.preview}
@@ -1856,6 +2225,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
               data-sidebar-parent={props.navigationParent}
               aria-label={accessibility.label}
               aria-current={accessibility.current}
+              {...stepGroupProps}
               data-testid={
                 outline
                   ? "sidebar-row-outline"
@@ -1869,7 +2239,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                 outline && skipOffscreenClassName,
                 multiline
                   ? "flex flex-col justify-center px-2.5 py-1.5"
-                  : "flex h-9 items-center gap-2.5 px-2.5",
+                  : cn("flex items-center gap-2.5 px-2.5", isStep ? "h-8" : "h-9"),
                 // Lines titles up with the folder name, past its chevron and icon.
                 outline ? "ps-3" : inFolder && "ps-9",
               )}
@@ -1936,7 +2306,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                 <span
                   className={cn(
                     "inline-flex justify-end tabular-nums text-secondary-label transition-opacity",
-                    !isWoke && "group-any-hover/sidebar-row:opacity-0",
+                    !isWoke && !attentionBadge && "group-any-hover/sidebar-row:opacity-0",
+                    attentionBadge && "order-last text-xs",
                     // Snooze and Settle are wider than the time, so they take its place instead of
                     // covering the title. Hidden, it must not take their clicks.
                     ((variantAction === "settle" && showSnoozeButton) || outline) &&
@@ -1979,6 +2350,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                         </>
                       }
                     />
+                  ) : attentionBadge && topStatus ? (
+                    attentionBadgeButton(topStatus, "size-3")
                   ) : inFolder && topStatus ? (
                     // Folder rows have no status line, so the status takes the time slot.
                     // Outline rows keep the room for the title and show the icon alone.
@@ -2049,9 +2422,10 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                   <span
                     className={cn(
                       "pointer-events-none absolute inset-y-0 right-0 -mr-2 flex items-stretch self-stretch opacity-0 transition-opacity has-[:focus-visible]:pointer-events-auto has-[:focus-visible]:opacity-100 group-any-hover/sidebar-row:pointer-events-auto group-any-hover/sidebar-row:opacity-100",
-                      (isWoke || showSnoozeButton) && "group-any-hover/sidebar-row:static",
+                      (isWoke || showSnoozeButton || attentionBadge) &&
+                        "group-any-hover/sidebar-row:static",
                       controlsTakeRoom,
-                      showSnoozeButton && "has-[:focus-visible]:static",
+                      (showSnoozeButton || attentionBadge) && "has-[:focus-visible]:static",
                       snoozeMenuOpen && "pointer-events-auto static opacity-100",
                     )}
                   >
@@ -2094,6 +2468,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
           </div>
           {multiline ? metaLine : null}
         </ThreadHoverCardTrigger>
+        {pipelineProgress("pe-2.5 ps-9 pb-1")}
+        {pipelineStepGroup}
       </li>
     );
   }
@@ -2111,7 +2487,11 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         sortable?.isDragging && "relative z-20",
         props.dragInGroup && "ps-5",
       )}
-      style={{ ...sortableRootProps.style, containIntrinsicSize: `auto ${cardHeight}` }}
+      style={{
+        ...sortableRootProps.style,
+        containIntrinsicSize: `auto ${cardHeight}`,
+        ...(pipelineStepProps === undefined ? {} : { contentVisibility: "visible" as const }),
+      }}
     >
       <ThreadHoverCardTrigger
         card={detailsTooltip}
@@ -2125,6 +2505,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
             data-sidebar-parent={props.navigationParent}
             aria-label={accessibility.label}
             aria-current={accessibility.current}
+            {...stepGroupProps}
             data-testid="sidebar-row-card"
             aria-busy={isRegeneratingTitle || undefined}
             className={rowSurfaceClassName}
@@ -2184,7 +2565,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                     // With no controls to swap in, the label stays put and hover cannot reflow the title.
                     !hasStatusSlotControls
                       ? undefined
-                      : isWokeStatus && statusInSlot && !pendingSync
+                      : (isWokeStatus || attentionBadge) && statusInSlot && !pendingSync
                         ? "pointer-events-auto"
                         : cn(
                             "pointer-events-none group-has-[:focus-visible]/sidebar-status-slot:absolute group-has-[:focus-visible]/sidebar-status-slot:right-0 group-has-[:focus-visible]/sidebar-status-slot:opacity-0 group-any-hover/sidebar-row:absolute group-any-hover/sidebar-row:right-0 group-any-hover/sidebar-row:opacity-0",
@@ -2194,6 +2575,9 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                             snoozeMenuOpen && "absolute right-0 opacity-0",
                           ),
                     "flex items-center self-center justify-self-end tabular-nums text-secondary-label",
+                    // Row controls appear beside the badge, not where it sat.
+                    attentionBadge && "order-last",
+                    snoozeMenuOpen && "pointer-events-none absolute right-0 opacity-0",
                   )}
                 >
                   {statusInSlot && statusNode !== null ? (
@@ -2248,7 +2632,11 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                             aria-label={gt`Settle thread`}
                             onClick={handleSettleClick}
                             onPointerDown={handleActionPointerDown}
-                            className="-mr-1 inline-flex cursor-pointer items-center gap-1 rounded-md bg-transparent px-1.5 text-xs text-muted-foreground hover:text-foreground"
+                            className={cn(
+                              "inline-flex cursor-pointer items-center gap-1 rounded-md bg-transparent px-1.5 text-xs text-muted-foreground hover:text-foreground",
+                              // The badge sits after Settle, so Settle no longer reaches into the edge.
+                              !attentionBadge && "-mr-1",
+                            )}
                           />
                         }
                         label={
@@ -2284,11 +2672,13 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
             </div>
           )}
           {metaLine}
+          {pipelineProgress("mt-1")}
         </div>
       </ThreadHoverCardTrigger>
+      {pipelineStepGroup}
     </li>
   );
-});
+}, sidebarThreadRowPropsEqual);
 
 const scrollHighlightedResultIntoView = (node: HTMLLIElement | null) => {
   node?.scrollIntoView({ block: "nearest" });

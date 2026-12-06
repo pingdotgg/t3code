@@ -16,6 +16,9 @@ import { buildThreadListV2ListItems, threadListV2ListItemsAreEqual } from "./thr
 import { isSimpleActiveInsertion } from "./thread-list-scroll-anchor";
 import { useThreadListV2, useThreadListV2SnoozePresets } from "./useThreadListV2";
 
+const NO_PIPELINE_ENVIRONMENTS: ReadonlySet<EnvironmentId> = new Set();
+const NO_EXPANDED_PIPELINES: readonly string[] = [];
+
 vi.mock("../../state/threads", () => ({
   olderSettledThreads: { shelfAtom: vi.fn() },
   threadFamilies: { mountRows: () => () => {} },
@@ -356,6 +359,9 @@ it("keeps list layout, resolvers, and unaffected rows stable across 12 hosts bec
       snoozedShelfExpanded: false,
       settledShelfExpanded: false,
       selectedThreadKey: null,
+      stuckShelfExpanded: false,
+      pipelineEnvironmentIds: NO_PIPELINE_ENVIRONMENTS,
+      expandedPipelineKeys: NO_EXPANDED_PIPELINES,
     });
     useLayoutEffect(() => {
       seen.push({ list, snoozePresets, providerResolver, firstProvider });
@@ -561,6 +567,9 @@ it("computes per-row reorderSupported accurately across single pinned, active, s
       snoozedShelfExpanded: true,
       settledShelfExpanded: true,
       selectedThreadKey: null,
+      stuckShelfExpanded: false,
+      pipelineEnvironmentIds: NO_PIPELINE_ENVIRONMENTS,
+      expandedPipelineKeys: NO_EXPANDED_PIPELINES,
     });
     useLayoutEffect(() => {
       latest = result;

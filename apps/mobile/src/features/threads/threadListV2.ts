@@ -18,6 +18,25 @@ import {
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { resolveThreadProviderStack } from "@t3tools/client-runtime/state/models";
 import {
+  aggregatePipelineStepStatus,
+  isShellPossiblyStuck,
+  livePipelineRunOf,
+  pipelineAttentionTargets,
+  pipelineEarlierFoldKey,
+  pipelineParentsOfSteps,
+  pipelineProgressSegments,
+  pipelineShownSteps,
+  pipelineStepAttempts,
+  pipelineStepLabel,
+  threadBackgroundWait,
+  type PipelineLiveRuns,
+  type PipelineNestable,
+  type PipelineProgressStatus,
+  type PipelineStepWaitOf,
+  type PossiblyStuckClock,
+} from "@t3tools/client-runtime/state/pipeline-nesting";
+import { partitionPipelineThreadList } from "@t3tools/client-runtime/state/pipeline-thread-list";
+import {
   filterSearchableThreads,
   threadSearchMatchKey,
 } from "@t3tools/client-runtime/state/thread-search";
@@ -30,7 +49,6 @@ import {
   filterVisibleThreadListThreads,
   layoutThreadGroupSection,
   layoutThreadListV2RowMenuActions,
-  partitionThreadList,
   threadGroupHeadingsEqual,
   withThreadGroupHeadings,
   type ThreadListSection,
@@ -61,7 +79,7 @@ import {
   resolveThreadActivityTimestamp,
   sortPinnedThreadsByOrderKey,
 } from "@t3tools/client-runtime/state/thread-sort";
-import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
+import type { EnvironmentId, PipelineRunSummary, ProjectId } from "@t3tools/contracts";
 import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
 
 import type { ThreadListProvider } from "../../state/thread-list-environments";
@@ -92,7 +110,8 @@ export function resolveThreadListV2ProviderStack(
   return stack.at(-1)?.instanceId === currentInstanceId ? stack : [];
 }
 
-export type ThreadListV2Status = ThreadListStatus;
+/** The shared list status, or stuck when background work outlived the user's threshold. */
+export type ThreadListV2Status = ThreadListStatus | "stuck";
 
 /**
  * Presets for a row's snooze menu, read at the list's minute instead of the
@@ -286,7 +305,40 @@ export function threadListV2RowAccessibilityLabel(
     .join(", ");
 }
 
-export const resolveThreadListV2RowStatus = resolveThreadListRowStatus;
+/**
+ * The threads past the user's threshold. The list keys its layout on this set, not on the
+ * clock, so a minute tick rebuilds nothing until a thread actually crosses the line.
+ */
+export function possiblyStuckThreadKeys(
+  threads: ReadonlyArray<EnvironmentThreadShell>,
+  stuckClockOf: (environmentId: EnvironmentId) => PossiblyStuckClock | undefined,
+): ReadonlyArray<string> {
+  return threads
+    .filter((thread) => isShellPossiblyStuck(thread, stuckClockOf(thread.environmentId)))
+    .map((thread) => `${thread.environmentId}:${thread.id}`)
+    .sort();
+}
+
+/** Row status: a failure the user has already opened settles to ready, like Done. */
+export function resolveThreadListV2RowStatus(
+  thread: Parameters<typeof resolveThreadListRowStatus>[0],
+  possiblyStuck = false,
+): ThreadListV2Status {
+  const status = resolveThreadListRowStatus(thread);
+  if (possiblyStuck && (status === "ready" || status === "waiting")) return "stuck";
+  return status;
+}
+
+/** What a pipeline's parent row shows for its steps and live run; the row merges it with its own status. */
+export function resolveThreadListV2StepStatus<
+  T extends Parameters<typeof resolveThreadListV2Status>[0] & PipelineNestable,
+>(
+  steps: ReadonlyArray<T>,
+  run?: Pick<PipelineRunSummary, "status" | "currentStepIndex" | "steps" | "pauseReason"> | null,
+  waitOf?: PipelineStepWaitOf<T>,
+) {
+  return aggregatePipelineStepStatus(steps, resolveThreadListV2Status, run, waitOf);
+}
 
 export function getThreadListV2OrderedSection(input: {
   readonly threads: readonly EnvironmentThreadShell[];
@@ -302,7 +354,10 @@ export function getThreadListV2OrderedSection(input: {
   const visible = filterVisibleThreadListThreads(input.threads, {
     delegatedUnderParent: input.delegatedUnderParent,
   });
+  // A pipeline's steps move with their parent, so they hold no place of their own.
+  const parentOfStep = pipelineParentsOfSteps(visible);
   const threads = visible.filter((thread) => {
+    if (parentOfStep.has(`${thread.environmentId}:${thread.id}`)) return false;
     const snoozed =
       (input.snoozeEnvironmentIds?.has(thread.environmentId) ?? true) &&
       effectiveSnoozed(thread, { now: input.now });
@@ -344,6 +399,51 @@ export interface ThreadListV2Item {
   readonly pinned: boolean;
   readonly wokeAt: string | null;
   readonly isLast: boolean;
+  /** A pipeline step, listed under its parent. */
+  readonly nested?: boolean;
+  /** Whether this is the last step of its pipeline. */
+  readonly isLastStep?: boolean;
+  /** Background work outlived the user's threshold since the last turn ended. */
+  readonly possiblyStuck?: boolean;
+  /** On a pipeline's parent: what its steps and live run need. On a step: what it needs, merged with its own status. */
+  readonly stepStatus?: ReturnType<typeof resolveThreadListV2StepStatus>;
+  /** On a pipeline step: its label under the parent. */
+  readonly stepLabel?: string;
+  /** On a step of a live run that will redo it: its finished state is not news, so no unseen "Done". */
+  readonly suppressUnseenDone?: boolean;
+  /** On an earlier attempt of a step: its number, shown dimmed. */
+  readonly earlierAttempt?: number;
+  /** The fold row of a pipeline's earlier attempts, listed under its parent. `thread` is the parent. */
+  readonly earlierFold?: {
+    readonly foldKey: string;
+    readonly count: number;
+    readonly expanded: boolean;
+  };
+  /** On a pipeline's parent: the step its attention badge opens; null opens the parent. */
+  readonly attentionTarget?: EnvironmentThreadShell | null;
+  /** On a pipeline's parent: the name of `attentionTarget`, for the badge's label. */
+  readonly attentionLabel?: string;
+  /** On a pipeline's parent: one progress bar segment per step, in run order. */
+  readonly pipelineProgress?: ReadonlyArray<ThreadListV2PipelineSegment>;
+  /** On a pipeline's parent with step rows: whether they all show. Collapsed, only the open step's does. */
+  readonly pipelineExpanded?: boolean;
+}
+
+export interface ThreadListV2PipelineSegment {
+  readonly stepId: string;
+  readonly status: PipelineProgressStatus;
+}
+
+function samePipelineProgress(
+  left: ReadonlyArray<ThreadListV2PipelineSegment> | undefined,
+  right: ReadonlyArray<ThreadListV2PipelineSegment> | undefined,
+): boolean {
+  if (left === right) return true;
+  if (left === undefined || right === undefined || left.length !== right.length) return false;
+  return left.every(
+    (segment, index) =>
+      segment.stepId === right[index]!.stepId && segment.status === right[index]!.status,
+  );
 }
 
 export interface ThreadListV2Layout {
@@ -354,6 +454,8 @@ export interface ThreadListV2Layout {
   readonly listedSettledThreads: ReadonlyArray<EnvironmentThreadShell>;
   readonly workingCount: number;
   readonly workingShelfHeaderIndex: number | null;
+  readonly stuckCount: number;
+  readonly stuckShelfHeaderIndex: number | null;
   readonly snoozedCount: number;
   readonly snoozedShelfHeaderIndex: number | null;
   readonly settledCount: number;
@@ -397,6 +499,14 @@ export interface ThreadListV2WorkingShelfListItem {
   readonly disabled: boolean;
 }
 
+export interface ThreadListV2StuckShelfListItem {
+  readonly type: "v2-stuck-shelf";
+  readonly key: "v2-stuck-shelf";
+  readonly count: number;
+  readonly expanded: boolean;
+  readonly disabled: boolean;
+}
+
 export interface ThreadListV2SnoozedShelfListItem {
   readonly type: "v2-snoozed-shelf";
   readonly key: "v2-snoozed-shelf";
@@ -421,6 +531,7 @@ export type ThreadListV2ListItem =
   | ThreadListV2ProjectFolderListItem
   | ThreadListV2ProjectFolderMoreListItem
   | ThreadListV2WorkingShelfListItem
+  | ThreadListV2StuckShelfListItem
   | ThreadListV2SnoozedShelfListItem
   | ThreadListV2SettledShelfListItem;
 
@@ -434,6 +545,7 @@ export function isThreadListV2ListItem(value: {
     value.type === "v2-project-folder" ||
     value.type === "v2-project-folder-more" ||
     value.type === "v2-working-shelf" ||
+    value.type === "v2-stuck-shelf" ||
     value.type === "v2-snoozed-shelf" ||
     value.type === "v2-settled-shelf"
   );
@@ -457,6 +569,20 @@ export function threadListV2ListItemsAreEqual(
         previous.item.snoozed === item.item.snoozed &&
         previous.item.pinned === item.item.pinned &&
         previous.item.wokeAt === item.item.wokeAt &&
+        previous.item.possiblyStuck === item.item.possiblyStuck &&
+        previous.item.nested === item.item.nested &&
+        previous.item.isLastStep === item.item.isLastStep &&
+        previous.item.stepStatus === item.item.stepStatus &&
+        previous.item.stepLabel === item.item.stepLabel &&
+        previous.item.suppressUnseenDone === item.item.suppressUnseenDone &&
+        previous.item.earlierAttempt === item.item.earlierAttempt &&
+        previous.item.earlierFold?.foldKey === item.item.earlierFold?.foldKey &&
+        previous.item.earlierFold?.count === item.item.earlierFold?.count &&
+        previous.item.earlierFold?.expanded === item.item.earlierFold?.expanded &&
+        previous.item.attentionTarget === item.item.attentionTarget &&
+        previous.item.attentionLabel === item.item.attentionLabel &&
+        previous.item.pipelineExpanded === item.item.pipelineExpanded &&
+        samePipelineProgress(previous.item.pipelineProgress, item.item.pipelineProgress) &&
         previous.snoozeWakeLabelText === item.snoozeWakeLabelText &&
         previous.timeLabel === item.timeLabel &&
         previous.snoozePresetMinute === item.snoozePresetMinute &&
@@ -486,6 +612,13 @@ export function threadListV2ListItemsAreEqual(
     case "v2-working-shelf":
       return (
         previous.type === "v2-working-shelf" &&
+        previous.count === item.count &&
+        previous.expanded === item.expanded &&
+        previous.disabled === item.disabled
+      );
+    case "v2-stuck-shelf":
+      return (
+        previous.type === "v2-stuck-shelf" &&
         previous.count === item.count &&
         previous.expanded === item.expanded &&
         previous.disabled === item.disabled
@@ -537,6 +670,9 @@ export function buildThreadListV2ListItems(input: {
   readonly workingCount?: number;
   readonly workingShelfExpanded?: boolean;
   readonly workingShelfHeaderIndex?: number | null;
+  readonly stuckCount?: number;
+  readonly stuckShelfExpanded?: boolean;
+  readonly stuckShelfHeaderIndex?: number | null;
   readonly snoozedCount?: number;
   readonly snoozedShelfExpanded?: boolean;
   readonly snoozedShelfHeaderIndex?: number | null;
@@ -572,6 +708,8 @@ export function buildThreadListV2ListItems(input: {
     // Put the clock on items so recycler equality limits ticks to rows displaying snooze preset times.
     const snoozePresetMinute =
       !item.snoozed &&
+      item.nested !== true &&
+      item.earlierFold === undefined &&
       input.snoozeLabelNow !== undefined &&
       (input.snoozeEnvironmentIds?.has(item.thread.environmentId) ?? true) &&
       canSnooze(item.thread, { now: input.snoozeLabelNow })
@@ -589,7 +727,7 @@ export function buildThreadListV2ListItems(input: {
           input.activeReorderEnvironmentIds?.has(item.thread.environmentId) === true);
     return {
       type: "v2-thread",
-      key: `v2-thread:${item.thread.environmentId}:${item.thread.id}`,
+      key: `v2-thread:${item.thread.environmentId}:${item.thread.id}${item.earlierFold ? "#earlier" : ""}`,
       item,
       snoozeWakeLabelText,
       timeLabel: resolveThreadListV2ItemTimeLabel(item, snoozeWakeLabelText !== undefined, resolve),
@@ -611,12 +749,15 @@ export function buildThreadListV2ListItems(input: {
   }));
   const workingCount = input.workingCount ?? 0;
   const workingShelfHeaderIndex = input.workingShelfHeaderIndex ?? null;
+  const stuckCount = input.stuckCount ?? 0;
+  const stuckShelfHeaderIndex = input.stuckShelfHeaderIndex ?? null;
   const snoozedCount = input.snoozedCount ?? 0;
   const snoozedShelfHeaderIndex = input.snoozedShelfHeaderIndex ?? null;
   const settledCount = input.settledCount ?? 0;
   const settledShelfHeaderIndex = input.settledShelfHeaderIndex ?? null;
   const snoozedEnd = settledShelfHeaderIndex ?? threadItems.length;
-  const workingEnd = snoozedShelfHeaderIndex ?? snoozedEnd;
+  const stuckEnd = snoozedShelfHeaderIndex ?? snoozedEnd;
+  const workingEnd = stuckShelfHeaderIndex ?? stuckEnd;
   const activeEnd = workingShelfHeaderIndex ?? workingEnd;
   const shelfDisabled = input.shelfPreferencesLoading === true;
   const toGroupItem = (heading: ThreadListV2GroupHeading): ThreadListV2GroupListItem => ({
@@ -653,6 +794,16 @@ export function buildThreadListV2ListItems(input: {
       disabled: shelfDisabled,
     });
     result.push(...section(workingShelfHeaderIndex, workingEnd, ["working"]));
+  }
+  if (stuckShelfHeaderIndex !== null && stuckCount > 0) {
+    result.push({
+      type: "v2-stuck-shelf",
+      key: "v2-stuck-shelf",
+      count: stuckCount,
+      expanded: input.stuckShelfExpanded === true,
+      disabled: shelfDisabled,
+    });
+    result.push(...threadItems.slice(stuckShelfHeaderIndex, stuckEnd));
   }
   if (snoozedShelfHeaderIndex !== null && snoozedCount > 0) {
     result.push({
@@ -708,6 +859,13 @@ export function buildThreadListV2Items(input: {
   readonly workingShelfExpanded?: boolean;
   readonly projectFolders?: ThreadListV2ProjectFolders | null;
   readonly isWorking?: (thread: EnvironmentThreadShell) => boolean;
+  /** Threads past the Possibly stuck threshold, as `environmentId:threadId`; see `possiblyStuckThreadKeys`. */
+  readonly stuckThreadKeys?: ReadonlySet<string>;
+  readonly stuckShelfExpanded?: boolean;
+  /** Live pipeline runs of every environment that offers pipelines. */
+  readonly pipelineRuns?: PipelineLiveRuns;
+  /** Pipeline parents, as `environmentId:threadId`, that list all their steps. */
+  readonly expandedPipelineKeys?: ReadonlyArray<string>;
   readonly inboxReturnAt?: (thread: EnvironmentThreadShell) => number | undefined;
   readonly snoozedShelfExpanded?: boolean;
   readonly settledShelfExpanded?: boolean;
@@ -737,7 +895,13 @@ export function buildThreadListV2Items(input: {
     : null;
   const projectFolders = input.projectFolders ?? null;
   const workingShelfEnabled = input.workingShelfEnabled === true && projectFolders === null;
-  const partition = partitionThreadList({
+  const isStuck = (thread: EnvironmentThreadShell) =>
+    input.stuckThreadKeys?.has(`${thread.environmentId}:${thread.id}`) === true;
+  const waitOf: PipelineStepWaitOf<EnvironmentThreadShell> = (thread) => {
+    const wait = threadBackgroundWait(thread);
+    return wait !== null && isStuck(thread) ? "possibly_stuck" : wait;
+  };
+  const partition = partitionPipelineThreadList({
     threads: input.threads,
     now,
     environmentId: input.environmentId,
@@ -751,7 +915,10 @@ export function buildThreadListV2Items(input: {
     isWorking: input.isWorking,
     inboxReturnAt: input.inboxReturnAt,
     sortSettled: sortSettledThreadsReusingLast,
+    liveRuns: input.pipelineRuns,
+    waitOf,
   });
+  const { stepsByParentKey, parentKeyByStepKey } = partition;
 
   if (foldSearchQuery(input.searchQuery).length > 0) {
     // Searching lists every match by rank across shelves, as the palette and
@@ -782,8 +949,14 @@ export function buildThreadListV2Items(input: {
         threadSearchMatchKey({ environmentId: thread.environmentId, threadId: thread.id }),
       ),
     );
-    const slim = new Set([...partition.snoozedThreads, ...partition.settledThreads]);
-    const snoozedThreads = new Set(partition.snoozedThreads);
+    // A step looks like its run's row.
+    const withSteps = (threads: readonly EnvironmentThreadShell[]) =>
+      threads.flatMap((thread) => [
+        thread,
+        ...(stepsByParentKey.get(`${thread.environmentId}:${thread.id}`) ?? []),
+      ]);
+    const slim = new Set(withSteps([...partition.snoozedThreads, ...partition.settledThreads]));
+    const snoozedThreads = new Set(withSteps(partition.snoozedThreads));
     const pinnedThreads = new Set(partition.pinnedThreads);
     const results = [...titleMatches, ...contentMatches];
     return {
@@ -799,6 +972,8 @@ export function buildThreadListV2Items(input: {
       listedSettledThreads: [],
       workingCount: 0,
       workingShelfHeaderIndex: null,
+      stuckCount: 0,
+      stuckShelfHeaderIndex: null,
       snoozedCount: 0,
       snoozedShelfHeaderIndex: null,
       settledCount: 0,
@@ -820,6 +995,11 @@ export function buildThreadListV2Items(input: {
           true,
         );
   const selectedThreadKey = input.selectedThreadKey ?? null;
+  // An open step keeps its run's row in view, so shelves and folders look for the parent.
+  const selectedRowKey =
+    selectedThreadKey === null
+      ? null
+      : (parentKeyByStepKey.get(selectedThreadKey) ?? selectedThreadKey);
   const shelves = deriveThreadListShelves({
     workingThreads: partition.workingThreads,
     snoozedThreads: partition.snoozedThreads,
@@ -827,14 +1007,112 @@ export function buildThreadListV2Items(input: {
     workingShelfExpanded: input.workingShelfExpanded === true,
     snoozedShelfExpanded: input.snoozedShelfExpanded === true,
     settledShelfExpanded: input.settledShelfExpanded !== false,
-    workingRouteThreadKey: selectedThreadKey,
-    parkedRouteThreadKey: selectedThreadKey,
+    workingRouteThreadKey: selectedRowKey,
+    parkedRouteThreadKey: selectedRowKey,
     settledLimit: input.settledLimit ?? Number.POSITIVE_INFINITY,
     isListedSettled: input.isListedSettled,
     unloadedSettledCount: input.unloadedSettledCount,
   });
+  const visibleStuck =
+    input.stuckShelfExpanded === true
+      ? partition.stuckThreads
+      : partition.stuckThreads.filter(
+          (thread) => `${thread.environmentId}:${thread.id}` === selectedRowKey,
+        );
 
+  const expandedPipelines = new Set(input.expandedPipelineKeys);
   const items: ThreadListV2Item[] = [];
+  // A parent's steps follow it directly, so the list reads in the order it draws. A collapsed
+  // pipeline shows its progress bar instead, keeping only the open step's row like a collapsed shelf.
+  const pushRow = (
+    thread: EnvironmentThreadShell,
+    row: Omit<ThreadListV2Item, "thread" | "isLast">,
+  ) => {
+    const key = `${thread.environmentId}:${thread.id}`;
+    const steps = stepsByParentKey.get(key);
+    const run = livePipelineRunOf(input.pipelineRuns, thread);
+    const progress =
+      thread.pipeline != null && thread.pipeline.stepId === null
+        ? pipelineProgressSegments(run, steps ?? [], resolveThreadListV2Status, waitOf)
+        : [];
+    const expanded = expandedPipelines.has(key);
+    const isRun = thread.pipeline != null && thread.pipeline.stepId === null;
+    const attempts = steps === undefined ? undefined : pipelineStepAttempts(run, steps);
+    const attention = isRun
+      ? pipelineAttentionTargets(run, steps ?? [], resolveThreadListV2Status, waitOf)
+      : undefined;
+    const foldKey = pipelineEarlierFoldKey(key);
+    const foldExpanded = expandedPipelines.has(foldKey);
+    const shown =
+      attempts === undefined
+        ? undefined
+        : pipelineShownSteps(attempts, {
+            expanded,
+            foldExpanded,
+            isOpen: (step) => `${step.environmentId}:${step.id}` === selectedThreadKey,
+          });
+    const attentionStepLabel =
+      attention?.target == null
+        ? undefined
+        : pipelineStepLabel(input.pipelineRuns, attention.target);
+    items.push({
+      thread,
+      ...row,
+      ...(isStuck(thread) ? { possiblyStuck: true } : {}),
+      isLast: false,
+      ...(steps === undefined && run === undefined
+        ? {}
+        : { stepStatus: resolveThreadListV2StepStatus(steps ?? [], run, waitOf) }),
+      ...(progress.length === 0
+        ? {}
+        : {
+            pipelineProgress: progress.map(({ stepId, status }) => ({ stepId, status })),
+          }),
+      ...(steps === undefined ? {} : { pipelineExpanded: expanded }),
+      ...(attention === undefined
+        ? {}
+        : { attentionTarget: attention.target, attentionLabel: attentionStepLabel }),
+    });
+    const stepItem = (step: EnvironmentThreadShell, earlierAttempt?: number): ThreadListV2Item => {
+      const stepKey = `${step.environmentId}:${step.id}`;
+      const attentionStatus = attention?.attentionThreads.get(stepKey);
+      return {
+        thread: step,
+        variant: "slim",
+        snoozed: false,
+        pinned: false,
+        wokeAt: null,
+        isLast: false,
+        nested: true,
+        ...(isStuck(step) ? { possiblyStuck: true } : {}),
+        stepLabel: pipelineStepLabel(input.pipelineRuns, step),
+        ...(attentionStatus === undefined ? {} : { stepStatus: attentionStatus }),
+        ...(attempts?.redoKeys.has(stepKey) ? { suppressUnseenDone: true } : {}),
+        ...(earlierAttempt === undefined ? {} : { earlierAttempt }),
+      };
+    };
+    const stepItems = [
+      ...(shown?.current.map((step) => stepItem(step)) ?? []),
+      ...(shown !== undefined && shown.foldCount > 0
+        ? [
+            {
+              thread,
+              variant: "slim",
+              snoozed: false,
+              pinned: false,
+              wokeAt: null,
+              isLast: false,
+              nested: true,
+              earlierFold: { foldKey, count: shown.foldCount, expanded: foldExpanded },
+            } satisfies ThreadListV2Item,
+          ]
+        : []),
+      ...(shown?.earlier.map((entry) => stepItem(entry.thread, entry.attempt)) ?? []),
+    ];
+    stepItems.forEach((stepEntry, index) => {
+      items.push({ ...stepEntry, isLastStep: index === stepItems.length - 1 });
+    });
+  };
   const groupHeadings: ThreadListV2GroupHeadingPlacement[] = [];
   const push = (
     section: ThreadListSection,
@@ -850,14 +1128,15 @@ export function buildThreadListV2Items(input: {
             threads: listed,
             loaded,
             section,
-            startIndex: items.length,
+            // Step rows shift the list, so headings are placed by row offset below.
+            startIndex: 0,
             toggledGroupKeys: input.toggledGroupKeys,
             selectedThreadKey,
           });
-    groupHeadings.push(...grouped.headings);
+    const offsets: number[] = [];
     for (const thread of grouped.threads) {
-      items.push({
-        thread,
+      offsets.push(items.length);
+      pushRow(thread, {
         outline: grouped.outlines?.get(thread),
         ...(grouped.ends?.has(thread) ? { groupEnd: true } : {}),
         ...(thread.group && grouped.activeIds?.has(thread.group.id) ? { groupActive: true } : {}),
@@ -865,29 +1144,43 @@ export function buildThreadListV2Items(input: {
         // A pinned group brings its unpinned members into Pinned.
         pinned: shape.pinned && thread.pinnedAt != null,
         wokeAt: shape.variant !== "slim" ? resolveThreadListV2WokeAt(thread, { now }) : null,
-        isLast: false,
       });
     }
+    offsets.push(items.length);
+    groupHeadings.push(
+      ...grouped.headings.map((placement) => ({ ...placement, index: offsets[placement.index]! })),
+    );
+    return offsets;
   };
   push("pinned", orderedPinned, { variant: "card", snoozed: false, pinned: true });
+  const activeStart = items.length;
   const builtFolders =
     projectFolders === null
       ? null
       : buildProjectFolderSections({
           projectFolders,
           activeThreads: orderedActive,
-          startIndex: items.length,
-          selectedThreadKey,
+          startIndex: activeStart,
+          selectedThreadKey: selectedRowKey,
         });
-  if (builtFolders) {
-    push("active", builtFolders.visibleThreads, {
-      variant: "folder",
-      snoozed: false,
-      pinned: false,
-    });
-  } else {
-    push("active", orderedActive, { variant: "card", snoozed: false, pinned: false });
-  }
+  // Where each active row starts, so folders can count the step rows drawn under a run.
+  const activeOffsets = builtFolders
+    ? push("active", builtFolders.visibleThreads, {
+        variant: "folder",
+        snoozed: false,
+        pinned: false,
+      })
+    : push("active", orderedActive, { variant: "card", snoozed: false, pinned: false });
+  const folders =
+    builtFolders?.folders.map((folder) => {
+      const first = folder.startIndex - activeStart;
+      const startIndex = activeOffsets[first]!;
+      return {
+        ...folder,
+        startIndex,
+        rowCount: activeOffsets[first + folder.rowCount]! - startIndex,
+      };
+    }) ?? null;
   const workingShelfHeaderIndex = shelves.workingCount > 0 ? items.length : null;
   push(
     "working",
@@ -895,6 +1188,8 @@ export function buildThreadListV2Items(input: {
     { variant: "card", snoozed: false, pinned: false },
     input.workingShelfExpanded ? partition.workingThreads : null,
   );
+  const stuckShelfHeaderIndex = partition.stuckThreads.length > 0 ? items.length : null;
+  push("working", visibleStuck, { variant: "card", snoozed: false, pinned: false }, null);
   const snoozedShelfHeaderIndex = shelves.snoozedCount > 0 ? items.length : null;
   push(
     "snoozed",
@@ -915,11 +1210,13 @@ export function buildThreadListV2Items(input: {
   }
   return {
     items,
-    projectFolders: builtFolders?.folders ?? null,
+    projectFolders: folders,
     hiddenSettledCount: shelves.hiddenSettledCount,
     listedSettledThreads: shelves.listedSettledThreads,
     workingCount: shelves.workingCount,
     workingShelfHeaderIndex,
+    stuckCount: partition.stuckThreads.length,
+    stuckShelfHeaderIndex,
     snoozedCount: shelves.snoozedCount,
     snoozedShelfHeaderIndex,
     settledCount: shelves.settledCount,

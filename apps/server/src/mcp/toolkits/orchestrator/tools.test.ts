@@ -2,6 +2,7 @@ import { expect, it } from "@effect/vitest";
 import * as Context from "effect/Context";
 import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
+import { Tool } from "effect/ai";
 
 import { OrchestratorToolkit } from "./tools.ts";
 
