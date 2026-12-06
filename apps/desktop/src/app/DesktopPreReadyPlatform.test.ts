@@ -7,6 +7,7 @@ import { beforeEach, vi } from "vite-plus/test";
 
 const {
   appendSwitchMock,
+  electronAppState,
   getSwitchValueMock,
   hasSwitchMock,
   registerSchemesMock,
@@ -19,6 +20,7 @@ const {
   symlinkSyncMock,
 } = vi.hoisted(() => ({
   appendSwitchMock: vi.fn(),
+  electronAppState: { isPackaged: true },
   getSwitchValueMock: vi.fn(),
   hasSwitchMock: vi.fn(),
   registerSchemesMock: vi.fn(),
@@ -35,7 +37,9 @@ vi.mock("electron", () => ({
   app: {
     setDesktopName: setDesktopNameMock,
     getVersion: () => "0.0.37",
-    isPackaged: true,
+    get isPackaged() {
+      return electronAppState.isPackaged;
+    },
     getAppPath: () => "/tmp/.mount_T3/resources/app.asar",
     commandLine: {
       appendSwitch: appendSwitchMock,
@@ -65,6 +69,7 @@ import * as DesktopPreReadyPlatform from "./DesktopPreReadyPlatform.ts";
 
 describe("DesktopPreReadyPlatform", () => {
   beforeEach(() => {
+    electronAppState.isPackaged = true;
     appendSwitchMock.mockReset();
     getSwitchValueMock.mockReset();
     hasSwitchMock.mockReset();
@@ -302,4 +307,62 @@ describe("DesktopPreReadyPlatform", () => {
         assert.equal(setDesktopNameMock.mock.calls.length, 0);
       }),
   );
+
+  it.effect("configures loopback ephemeral CDP before ready for unpackaged dev launches", () => {
+    electronAppState.isPackaged = false;
+    vi.stubEnv("VITE_DEV_SERVER_URL", "http://127.0.0.1:5733");
+    vi.stubEnv("T3CODE_DESKTOP_REMOTE_DEBUGGING_PORT", "");
+    hasSwitchMock.mockReturnValue(false);
+
+    return DesktopPreReadyPlatform.make.pipe(
+      Effect.tap(() =>
+        Effect.sync(() => {
+          assert.deepEqual(appendSwitchMock.mock.calls, [
+            ["remote-debugging-address", "127.0.0.1"],
+            ["remote-debugging-port", "0"],
+          ]);
+        }),
+      ),
+      Effect.provideService(HostProcess.Platform, "win32"),
+      Effect.ensuring(Effect.sync(() => vi.unstubAllEnvs())),
+    );
+  });
+
+  it.effect.each([
+    {
+      label: "packaged build with dev env",
+      isPackaged: true,
+      hasPortSwitch: false,
+      portEnv: "9222",
+    },
+    {
+      label: "unpackaged dev launch with explicit CLI switch",
+      isPackaged: false,
+      hasPortSwitch: true,
+      portEnv: "",
+    },
+    {
+      label: "unpackaged dev launch opted out via env",
+      isPackaged: false,
+      hasPortSwitch: false,
+      portEnv: "off",
+    },
+  ])("does not append CDP switches for $label", ({ isPackaged, hasPortSwitch, portEnv }) => {
+    electronAppState.isPackaged = isPackaged;
+    vi.stubEnv("VITE_DEV_SERVER_URL", "http://127.0.0.1:5733");
+    vi.stubEnv("T3CODE_DESKTOP_REMOTE_DEBUGGING_PORT", portEnv);
+    hasSwitchMock.mockImplementation(
+      (name: string) => hasPortSwitch && name === "remote-debugging-port",
+    );
+
+    return DesktopPreReadyPlatform.make.pipe(
+      Effect.tap(() =>
+        Effect.sync(() => {
+          assert.deepEqual(appendSwitchMock.mock.calls, []);
+        }),
+      ),
+      Effect.provideService(HostProcess.Platform, "darwin"),
+      Effect.ensuring(Effect.sync(() => vi.unstubAllEnvs())),
+    );
+  });
 });

@@ -7,6 +7,7 @@ import * as NodeVM from "node:vm";
 
 import { assert, describe, it } from "vite-plus/test";
 
+import { resolveDevRemoteDebuggingArgs } from "../src/app/DesktopDevRemoteDebugging.ts";
 import {
   makeDevelopmentEnvironmentScript,
   makeDevelopmentLauncherScript,
@@ -22,6 +23,7 @@ describe("electron development launcher", () => {
       T3CODE_PORT: "16566",
       T3CODE_HOME: "/tmp/t3",
       T3CODE_OTLP_PROTOCOL: "http/protobuf",
+      T3CODE_DESKTOP_REMOTE_DEBUGGING_PORT: "off",
     });
 
     assert.include(
@@ -31,6 +33,10 @@ describe("electron development launcher", () => {
     assert.include(
       environmentScript,
       "if [ -z \"${T3CODE_OTLP_PROTOCOL:-}\" ]; then export T3CODE_OTLP_PROTOCOL='http/protobuf'; fi",
+    );
+    assert.include(
+      environmentScript,
+      "if [ -z \"${T3CODE_DESKTOP_REMOTE_DEBUGGING_PORT+x}\" ]; then export T3CODE_DESKTOP_REMOTE_DEBUGGING_PORT='off'; fi",
     );
     assert.notInclude(environmentScript, "\nexport VITE_DEV_SERVER_URL=");
   });
@@ -139,6 +145,7 @@ async function runDevElectronStartup({
       NodePath,
       desktopDir,
       resolveDevProtocolClient: () => null,
+      resolveDevRemoteDebuggingArgs,
       resolveElectronLaunchCommand: (args) => ({ electronPath: "electron", args }),
       waitForResources: async () => undefined,
       URL,
@@ -248,6 +255,52 @@ it("dev supervisor stops Electron and exits once its parent process goes away", 
     "supervisor kept Electron running after its parent process went away",
   );
   assert.lengthOf(exitCodes, 1, "supervisor did not exit after its parent process went away");
+});
+
+it.each([
+  {
+    label: "defaults to loopback ephemeral port 0",
+    portEnv: undefined,
+    expectedPrefix: ["--remote-debugging-address=127.0.0.1", "--remote-debugging-port=0"],
+  },
+  {
+    label: "uses an explicit fixed port override",
+    portEnv: "9222",
+    expectedPrefix: ["--remote-debugging-address=127.0.0.1", "--remote-debugging-port=9222"],
+  },
+  {
+    label: "omits remote debugging switches when opted out",
+    portEnv: "off",
+    expectedPrefix: [],
+  },
+  {
+    label: "omits remote debugging switches when the override is invalid",
+    portEnv: "not-a-port",
+    expectedPrefix: [],
+  },
+])("dev launcher $label", async ({ portEnv, expectedPrefix }) => {
+  let spawnedArgs = null;
+  await runDevElectronStartup({
+    spawn: (_command, args) => {
+      spawnedArgs = args;
+      return new NodeEvents.EventEmitter();
+    },
+    process: {
+      env: {
+        VITE_DEV_SERVER_URL: "http://127.0.0.1:5733",
+        ...(portEnv === undefined ? {} : { T3CODE_DESKTOP_REMOTE_DEBUGGING_PORT: portEnv }),
+      },
+      execPath: "node",
+      ppid: 1,
+      once: () => undefined,
+    },
+  });
+
+  assert.deepEqual(spawnedArgs, [
+    ...expectedPrefix,
+    "--t3code-dev-root=/repo/apps/desktop",
+    "dist-electron/main.cjs",
+  ]);
 });
 
 it

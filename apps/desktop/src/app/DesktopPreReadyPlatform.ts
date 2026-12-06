@@ -11,6 +11,7 @@ import * as Option from "effect/Option";
 import * as Electron from "electron";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
+import { configureDevRemoteDebuggingSwitches } from "./DesktopDevRemoteDebugging.ts";
 import * as DesktopEarlyElectronStartup from "./DesktopEarlyElectronStartup.ts";
 import { trimmedString } from "./DesktopConfig.ts";
 import { resolveDesktopAppBranding } from "./DesktopEnvironment.ts";
@@ -69,6 +70,11 @@ export const make = Effect.gen(function* () {
   const homeDirectory = yield* HostProcess.HomeDirectory;
   const linuxDesktopEntryConfig = yield* LinuxDesktopEntryConfig;
   return yield* Effect.sync((): DesktopPreReadyElectronOptions["Service"] => {
+    configureDevRemoteDebuggingSwitches({
+      isPackaged: Electron.app.isPackaged,
+      env: process.env,
+      commandLine: Electron.app.commandLine,
+    });
     const linuxPasswordStoreCommandLine =
       platform === "linux"
         ? readCommandLineSwitchValue(Electron.app.commandLine, "password-store")
