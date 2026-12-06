@@ -9,6 +9,9 @@ public final class T3KeyboardCommandsModule: Module {
       Prop("enabledCommands") { (view: T3KeyboardCommandsView, commands: [String]) in
         view.setEnabledCommands(commands)
       }
+      Prop("commandTitles") { (view: T3KeyboardCommandsView, titles: [String: String]) in
+        view.commandTitles = titles
+      }
       Events("onCommand")
     }
   }
@@ -17,6 +20,7 @@ public final class T3KeyboardCommandsModule: Module {
 public final class T3KeyboardCommandsView: ExpoView {
   let onCommand = EventDispatcher()
   private var enabledCommands = Set<String>()
+  var commandTitles: [String: String] = [:]
   private let shortcutInputView = UIView(frame: .zero)
 
   public override var canBecomeFirstResponder: Bool { true }
@@ -36,27 +40,26 @@ public final class T3KeyboardCommandsView: ExpoView {
   public override var keyCommands: [UIKeyCommand]? {
     let isPad = UIDevice.current.userInterfaceIdiom == .pad
     var commands = [
-      enabledCommand("newTask", input: "n", modifiers: .command, action: #selector(newTask), title: "New Task"),
-      enabledCommand("focusSearch", input: "f", modifiers: .command, action: #selector(focusSearch), title: "Find"),
+      enabledCommand("newTask", input: "n", modifiers: .command, action: #selector(newTask)),
+      enabledCommand("focusSearch", input: "f", modifiers: .command, action: #selector(focusSearch)),
       isPad
-        ? enabledCommand("commandPalette", input: "k", modifiers: .command, action: #selector(openCommandPalette), title: "Command Palette")
-        : enabledCommand("focusSearch", input: "k", modifiers: .command, action: #selector(focusSearch), title: "Focus Search"),
-      enabledCommand("paletteNext", input: UIKeyCommand.inputDownArrow, modifiers: [], action: #selector(paletteNext), title: "Next Result"),
-      enabledCommand("palettePrevious", input: UIKeyCommand.inputUpArrow, modifiers: [], action: #selector(palettePrevious), title: "Previous Result"),
-      enabledCommand("paletteDismiss", input: UIKeyCommand.inputEscape, modifiers: [], action: #selector(paletteDismiss), title: "Close Command Palette"),
-      enabledCommand("back", input: "[", modifiers: .command, action: #selector(goBack), title: "Back"),
-      enabledCommand("files", input: "f", modifiers: [.command, .shift], action: #selector(openFiles), title: "Open Files"),
-      enabledCommand("terminal", input: "t", modifiers: [.command, .shift], action: #selector(openTerminal), title: "Open Terminal"),
-      enabledCommand("review", input: "r", modifiers: [.command, .shift], action: #selector(openReview), title: "Open Review"),
+        ? enabledCommand("commandPalette", input: "k", modifiers: .command, action: #selector(openCommandPalette))
+        : enabledCommand("focusSearch", input: "k", modifiers: .command, action: #selector(focusSearch)),
+      enabledCommand("paletteNext", input: UIKeyCommand.inputDownArrow, modifiers: [], action: #selector(paletteNext)),
+      enabledCommand("palettePrevious", input: UIKeyCommand.inputUpArrow, modifiers: [], action: #selector(palettePrevious)),
+      enabledCommand("paletteDismiss", input: UIKeyCommand.inputEscape, modifiers: [], action: #selector(paletteDismiss)),
+      enabledCommand("back", input: "[", modifiers: .command, action: #selector(goBack)),
+      enabledCommand("files", input: "f", modifiers: [.command, .shift], action: #selector(openFiles)),
+      enabledCommand("terminal", input: "t", modifiers: [.command, .shift], action: #selector(openTerminal)),
+      enabledCommand("review", input: "r", modifiers: [.command, .shift], action: #selector(openReview)),
       enabledCommand(
         "copyThreadReference",
         input: "c",
         modifiers: [.command, .shift],
-        action: #selector(copyThreadReference),
-        title: "Copy PR Link or Thread"
+        action: #selector(copyThreadReference)
       ),
-      enabledCommand("toggleSidebar", input: "\\", modifiers: .command, action: #selector(handleToggleSidebar), title: "Toggle Sidebar"),
-      enabledCommand("cycleHost", input: "h", modifiers: [.command, .shift], action: #selector(cycleHost), title: "Next Machine"),
+      enabledCommand("toggleSidebar", input: "\\", modifiers: .command, action: #selector(handleToggleSidebar)),
+      enabledCommand("cycleHost", input: "h", modifiers: [.command, .shift], action: #selector(cycleHost)),
     ].compactMap { $0 }
     if isPad {
       commands += (1...9).compactMap { index in
@@ -64,8 +67,7 @@ public final class T3KeyboardCommandsView: ExpoView {
           "thread.jump.\(index)",
           input: String(index),
           modifiers: .command,
-          action: #selector(jumpToThread(_:)),
-          title: "Go to Thread \(index)"
+          action: #selector(jumpToThread(_:))
         )
       }
     }
@@ -84,11 +86,10 @@ public final class T3KeyboardCommandsView: ExpoView {
     _ identifier: String,
     input: String,
     modifiers: UIKeyModifierFlags,
-    action: Selector,
-    title: String
+    action: Selector
   ) -> UIKeyCommand? {
     guard enabledCommands.contains(identifier) else { return nil }
-    return command(input, modifiers: modifiers, action: action, title: title)
+    return command(input, modifiers: modifiers, action: action, title: commandTitles[identifier] ?? "")
   }
 
   public required init(appContext: AppContext? = nil) {
