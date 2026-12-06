@@ -929,6 +929,29 @@ it.live("removes a task folder's clean worktrees and keeps the one with uncommit
         projectCommands: "permitted",
       });
       const root = taskFolder.root;
+      setTaskFolders(taskFolders);
+      setThreads([
+        shell({ branch: "task", worktreePath: root }),
+        shell({
+          id: ThreadId.make("thread-recent-checkout"),
+          branch: "task",
+          worktreePath: `${root}/dist/api`,
+          lineage: {
+            rootThreadId: ThreadId.make("thread-recent-checkout"),
+            parentThreadId: null,
+            relationshipToParent: null,
+          },
+          createdAt: at(-DAY_MS),
+          updatedAt: at(-DAY_MS),
+        }),
+      ]);
+      const shared = yield* service.runNow;
+      expect(shared.entries.find((entry) => entry.path === root)).toMatchObject({
+        outcome: "kept",
+        reason: "Shared by 2 threads",
+      });
+      expect(yield* fs.exists(`${root}/dist/api/tracked.txt`)).toBe(true);
+
       // A nested worktree's uncommitted work must survive its thread's cleanup.
       yield* fs.writeFileString(`${root}/dist/api/tracked.txt`, "uncommitted\n");
       setTaskFolders(taskFolders);
