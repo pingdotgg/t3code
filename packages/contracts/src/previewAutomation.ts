@@ -85,6 +85,8 @@ export type PreviewAutomationLoadError = typeof PreviewAutomationLoadError.Type;
 export const PreviewAutomationStatus = Schema.Struct({
   available: Schema.Boolean,
   visible: Schema.Boolean.annotate({ description: VISIBLE_DESCRIPTION }),
+  /** Set when `visible` is false for an open tab, so an agent can tell the user where to find it. */
+  notVisibleReason: Schema.optional(Schema.String),
   tabId: Schema.NullOr(PreviewTabId),
   url: Schema.NullOr(Schema.String),
   title: Schema.NullOr(Schema.String),
