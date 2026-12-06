@@ -94,6 +94,21 @@ describe("IncomingShareInbox", () => {
     await expect(inbox.refresh({ ingestNative: true })).resolves.toEqual([]);
   });
 
+  it("keeps the persisted share when native payload acknowledgement throws", async () => {
+    const clearError = new Error("clear failed");
+    const onClearError = vi.fn();
+    const { inbox, persisted } = createHarness({
+      clearPayloads: () => {
+        throw clearError;
+      },
+      onClearError,
+    });
+
+    await expect(inbox.refresh({ ingestNative: true })).resolves.toEqual([draft("share-stable")]);
+    expect([...persisted.values()]).toEqual([draft("share-stable")]);
+    expect(onClearError).toHaveBeenCalledWith(clearError);
+  });
+
   it("reads the stored drafts again only for a native handoff or after a failure", async () => {
     let failLoad = false;
     const loadDrafts = vi.fn(async () => {

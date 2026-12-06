@@ -24,15 +24,23 @@ export function shouldHandleAppLink(url: string, cloudConfigured: boolean): bool
 export async function consumeInitialAppURL(input: {
   readonly getInitialURL: () => Promise<string | null>;
   readonly clearInitialURL?: () => void;
-  readonly consumeNativeLaunchIntent: () => boolean;
+  readonly consumeNativeLaunchIntent: () => Promise<boolean> | boolean;
   readonly cloudConfigured: boolean;
   readonly isAndroid: boolean;
 }): Promise<string | null> {
   const url = await input.getInitialURL();
   if (!url) return null;
   if (input.isAndroid && shouldHandleAppLink(url, input.cloudConfigured)) {
-    input.clearInitialURL?.();
-    input.consumeNativeLaunchIntent();
+    try {
+      input.clearInitialURL?.();
+    } catch (error) {
+      console.warn("[app-linking] failed to clear initial URL", error);
+    }
+    try {
+      await input.consumeNativeLaunchIntent();
+    } catch (error) {
+      console.warn("[app-linking] failed to consume native launch intent", error);
+    }
   }
   return url;
 }

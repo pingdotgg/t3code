@@ -42,7 +42,7 @@ class T3NativeControlsModule : Module() {
       DateFormat.is24HourFormat(context)
     }
 
-    Function("consumeLaunchIntent") { kind: String -> consumeLaunchIntent(kind) }
+    AsyncFunction("consumeLaunchIntent", ::consumeLaunchIntent).runOnQueue(Queues.MAIN)
 
     AsyncFunction("generateDpopKey") { T3DpopKeys.generate() }
 
@@ -126,27 +126,34 @@ class T3NativeControlsModule : Module() {
   }
 
   // Clears a consumed cold-start navigation intent so an in-process JS reload
-  // (such as an expo-updates background restart) cannot reopen the same thread.
+  // (such as an expo-updates background restart) or activity recreation cannot reopen the same thread.
   private fun consumeLaunchIntent(kind: String): Boolean {
     val activity = appContext.currentActivity
     val currentIntent = activity?.intent ?: return false
     val consumable = isConsumableLaunchIntent(currentIntent.action, currentIntent.dataString, kind)
     if (consumable) {
-      activity.intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+      activity.intent = Intent(Intent.ACTION_MAIN)
+        .addCategory(Intent.CATEGORY_LAUNCHER)
+        .putExtra(EXTRA_LAUNCH_INTENT_CONSUMED, true)
     }
     return consumable
   }
 }
+
+private const val EXTRA_LAUNCH_INTENT_CONSUMED = "com.t3tools.t3code.LAUNCH_INTENT_CONSUMED"
 
 internal fun isConsumableLaunchIntent(
   action: String?,
   dataString: String?,
   kind: String
 ): Boolean = when (kind) {
-  "url" ->
+  "url" -> {
+    val host = dataString?.let { Uri.parse(it).host }
     dataString != null &&
-      Uri.parse(dataString).host != "expo-development-client" &&
+      host != "expo-development-client" &&
+      host != "expo-sharing" &&
       (action == Intent.ACTION_VIEW || action == "android.nfc.action.NDEF_DISCOVERED")
+  }
   "shortcut" -> action == "expo.modules.quickactions.SHORTCUT"
   else -> false
 }

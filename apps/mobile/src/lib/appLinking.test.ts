@@ -33,7 +33,7 @@ describe("consumeInitialAppURL", () => {
   it("clears a handled Android launch URL once consumed so a later reload does not reopen it", async () => {
     let activityUrl: string | null = "t3code://threads/env-1/settled-thread";
     const clearInitialURL = vi.fn();
-    const consumeNativeLaunchIntent = vi.fn(() => {
+    const consumeNativeLaunchIntent = vi.fn(async () => {
       if (activityUrl === null) return false;
       activityUrl = null;
       return true;
@@ -56,9 +56,9 @@ describe("consumeInitialAppURL", () => {
     expect(consumeNativeLaunchIntent).toHaveBeenCalledTimes(1);
   });
 
-  it("leaves non-Android and dev-client launch URLs untouched", async () => {
+  it("leaves non-Android, dev-client, and expo-sharing launch URLs untouched", async () => {
     const clearInitialURL = vi.fn();
-    const consumeNativeLaunchIntent = vi.fn(() => true);
+    const consumeNativeLaunchIntent = vi.fn(async () => true);
 
     await expect(
       consumeInitialAppURL({
@@ -73,6 +73,16 @@ describe("consumeInitialAppURL", () => {
 
     await expect(
       consumeInitialAppURL({
+        getInitialURL: async () => "t3code://expo-sharing/anything",
+        clearInitialURL,
+        consumeNativeLaunchIntent,
+        cloudConfigured: true,
+        isAndroid: true,
+      }),
+    ).resolves.toBe("t3code://expo-sharing/anything");
+
+    await expect(
+      consumeInitialAppURL({
         getInitialURL: async () => "t3code://threads/env-1/thread-1",
         clearInitialURL,
         consumeNativeLaunchIntent,
@@ -83,6 +93,34 @@ describe("consumeInitialAppURL", () => {
 
     expect(clearInitialURL).not.toHaveBeenCalled();
     expect(consumeNativeLaunchIntent).not.toHaveBeenCalled();
+  });
+
+  it("still returns a valid cold-start link when cleanup hooks throw", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const clearInitialURL = vi.fn(() => {
+      throw new Error("clear failed");
+    });
+    const consumeNativeLaunchIntent = vi.fn(async () => {
+      throw new Error("native consume failed");
+    });
+
+    try {
+      await expect(
+        consumeInitialAppURL({
+          getInitialURL: async () => "t3code://threads/env-1/thread-1",
+          clearInitialURL,
+          consumeNativeLaunchIntent,
+          cloudConfigured: true,
+          isAndroid: true,
+        }),
+      ).resolves.toBe("t3code://threads/env-1/thread-1");
+
+      expect(clearInitialURL).toHaveBeenCalledTimes(1);
+      expect(consumeNativeLaunchIntent).toHaveBeenCalledTimes(1);
+      expect(warn).toHaveBeenCalledTimes(2);
+    } finally {
+      warn.mockRestore();
+    }
   });
 });
 

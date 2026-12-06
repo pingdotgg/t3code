@@ -1,16 +1,29 @@
 const { withMainActivity } = require("expo/config-plugins");
 
 // Android replays the task's initial deep-link, notification, or shortcut intent when reopening
-// from Recents (FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) or recreating the activity
-// (savedInstanceState != null). Drop it before super.onCreate so stale threads do not reopen.
+// from Recents (FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) or recreating the activity after JS already
+// consumed it. Drop it before super.onCreate so stale threads do not reopen, while preserving
+// unconsumed launch intents across pre-boot activity recreations.
 const LAUNCH_INTENT_METHOD = `
-  // Drops a replayed deep-link, notification, or shortcut intent on history/recreation launch;
-  // added by withAndroidFreshLaunchIntent.
+  // Drops a replayed deep-link, notification, or shortcut intent when launched from Recents
+  // or recreated after JS already consumed it; added by withAndroidFreshLaunchIntent.
+  private var launchIntentConsumed = false
+
+  override fun onSaveInstanceState(outState: Bundle) {
+    super.onSaveInstanceState(outState)
+    val consumed =
+      launchIntentConsumed ||
+        intent?.getBooleanExtra("com.t3tools.t3code.LAUNCH_INTENT_CONSUMED", false) == true
+    outState.putBoolean("com.t3tools.t3code.STATE_LAUNCH_INTENT_CONSUMED", consumed)
+  }
+
   private fun dropReplayedLaunchIntent(savedInstanceState: Bundle?) {
     val currentIntent = intent ?: return
     val launchedFromHistory =
       (currentIntent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0
-    if (savedInstanceState == null && !launchedFromHistory) return
+    val previouslyConsumed =
+      savedInstanceState?.getBoolean("com.t3tools.t3code.STATE_LAUNCH_INTENT_CONSUMED", false) == true
+    if (!launchedFromHistory && !previouslyConsumed) return
     if (currentIntent.data?.host == "expo-development-client") return
     // Expo must read share payloads before the inbox durably persists and acknowledges them.
     if (
@@ -19,12 +32,21 @@ const LAUNCH_INTENT_METHOD = `
     ) {
       return
     }
-    setIntent(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER))
+    launchIntentConsumed = true
+    setIntent(
+      Intent(Intent.ACTION_MAIN)
+        .addCategory(Intent.CATEGORY_LAUNCHER)
+        .putExtra("com.t3tools.t3code.LAUNCH_INTENT_CONSUMED", true),
+    )
   }
 `;
 
 const LAUNCH_INTENT_ON_CREATE_CALL = `
     dropReplayedLaunchIntent(savedInstanceState)`;
+
+function escapeRegExp(value) {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
 
 function insertAfter(contents, anchor, insertion, description) {
   const index = contents.indexOf(anchor);
@@ -38,7 +60,7 @@ function insertAfter(contents, anchor, insertion, description) {
 }
 
 function addImport(contents, importLine) {
-  if (contents.includes(importLine)) {
+  if (new RegExp(`^${escapeRegExp(importLine)}$`, "m").test(contents)) {
     return contents;
   }
   return insertAfter(
@@ -50,9 +72,16 @@ function addImport(contents, importLine) {
 }
 
 function applyAndroidFreshLaunchIntent(contents) {
-  let next = contents;
-  if (!next.includes("private fun dropReplayedLaunchIntent(")) {
-    next = addImport(next, "import android.content.Intent");
+  let next = addImport(contents, "import android.content.Intent");
+  if (!next.includes(LAUNCH_INTENT_METHOD)) {
+    if (
+      next.includes("private fun dropReplayedLaunchIntent(") ||
+      next.includes("withAndroidFreshLaunchIntent")
+    ) {
+      throw new Error(
+        "withAndroidFreshLaunchIntent: MainActivity has an older version of this plugin's code; run expo prebuild with --clean.",
+      );
+    }
     next = insertAfter(
       next,
       "class MainActivity : ReactActivity() {",
