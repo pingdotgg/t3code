@@ -1597,7 +1597,10 @@ export const layer = Layer.effect(
         Effect.catchCause(recoverRefreshFailure),
       ),
       applySecretAndRefresh: (reference: SecretReference, value: string) =>
-        applySecretAndRefresh(reference, value).pipe(Effect.catchCause(recoverRefreshFailure)),
+        applySecretAndRefresh(reference, value).pipe(
+          Effect.provideService(ExplicitProviderRefresh, "credentials"),
+          Effect.catchCause(recoverRefreshFailure),
+        ),
       refreshWorkspaceSnapshot: (input) =>
         refreshWorkspaceSnapshot(input).pipe(Effect.catchCause(recoverRefreshFailure)),
       refreshAfterUpdate,

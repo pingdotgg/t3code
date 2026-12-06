@@ -974,7 +974,14 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
         yield* instance.invalidateCaches ?? Effect.void;
         expect(yield* open(instance)).toBe(false);
         expect(yield* open(yield* create("old"))).toBe(false);
+        const host = yield* ProviderHost.ProviderHost;
+        const reads = yield* (yield* ProviderSessionAccessChanges.ProviderSessionAccessChanges)
+          .subscribe;
         const restored = yield* create("new").pipe(
+          Effect.provideService(ProviderHost.ProviderHost, {
+            ...host,
+            viewedNativeSessions: () => Effect.succeed([{ nativeId: "original", cwd: directory }]),
+          }),
           Effect.provide(Layer.mock(PtyAdapter.PtyAdapter)({})),
         );
         const refreshed = yield* restored.snapshot.streamChanges.pipe(
@@ -982,7 +989,12 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
           Stream.runHead,
           Effect.forkScoped({ startImmediately: true }),
         );
-        yield* restored.snapshot.refresh;
+        yield* restored.snapshot.refresh.pipe(
+          Effect.provideService(ExplicitProviderRefresh, "credentials"),
+        );
+        const read = Option.getOrThrow(yield* reads.pipe(Stream.runHead));
+        expect(read.nativeId).toBe("original");
+        expect(read.isSessionAccessDenied("original")).toBe(false);
         const snapshot = yield* Fiber.join(refreshed);
         expect(Option.getOrThrow(snapshot).setup?.canAuthenticate).toBe(true);
         expect(yield* open(restored)).toBe(true);
