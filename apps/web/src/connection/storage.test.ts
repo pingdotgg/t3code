@@ -8,15 +8,19 @@ import {
   ProjectId,
   ProviderInstanceId,
   ThreadId,
+  TurnItemId,
   type OrchestrationV2ThreadDetailSnapshot,
+  type OrchestrationV2TurnItem,
 } from "@t3tools/contracts";
 import { ConnectionCatalogDocument, Persistence } from "@t3tools/client-runtime/platform";
 import { describe, expect, it } from "@effect/vitest";
+import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Deferred from "effect/Deferred";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
+import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -282,6 +286,224 @@ describe("IndexedDB connection recovery", () => {
           expect(secondDelete).not.toHaveBeenCalled();
         }).pipe(Effect.provide(ConnectionStorage.layer));
       }),
+  );
+
+  it.effect("retries thread updates atomically across concurrent tabs via IndexedDB CAS", () =>
+    Effect.gen(function* () {
+      vi.stubGlobal("window", {});
+      const now = DateTime.makeUnsafe("2026-06-20T00:00:00.000Z");
+      const environmentId = EnvironmentId.make("env-cas");
+      const threadId = ThreadId.make("thread-cas");
+      const projectId = ProjectId.make("project-cas");
+      const providerInstanceId = ProviderInstanceId.make("codex");
+      const cmdAId = TurnItemId.make("cas-cmd-a");
+      const cmdBId = TurnItemId.make("cas-cmd-b");
+      const makeCmd = (
+        id: TurnItemId,
+        ordinal: number,
+        status: "running" | "completed",
+      ): Extract<OrchestrationV2TurnItem, { type: "command_execution" }> => ({
+        id,
+        threadId,
+        runId: null,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal,
+        status,
+        title: null,
+        startedAt: now,
+        completedAt: status === "completed" ? now : null,
+        updatedAt: now,
+        type: "command_execution",
+        input: `sleep ${ordinal}`,
+        output: "",
+        ...(status === "completed" ? { exitCode: 0 } : {}),
+      });
+      const initialSnapshot: OrchestrationV2ThreadDetailSnapshot = {
+        snapshotSequence: 7,
+        projection: {
+          thread: {
+            id: threadId,
+            projectId,
+            title: "CAS thread",
+            providerInstanceId,
+            modelSelection: { instanceId: providerInstanceId, model: "gpt-5.4" },
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: null,
+            activeProviderThreadId: null,
+            lineage: { rootThreadId: threadId, parentThreadId: null, relationshipToParent: null },
+            forkedFrom: null,
+            createdBy: "user",
+            creationSource: "web",
+            createdAt: now,
+            updatedAt: now,
+            archivedAt: null,
+            settledOverride: null,
+            settledAt: null,
+            lastVisitedAt: null,
+            deletedAt: null,
+          },
+          runs: [],
+          attempts: [],
+          nodes: [],
+          subagents: [],
+          providerSessions: [],
+          providerThreads: [],
+          providerTurns: [],
+          runtimeRequests: [],
+          messages: [],
+          plans: [],
+          turnItems: [makeCmd(cmdAId, 1, "running"), makeCmd(cmdBId, 2, "running")],
+          checkpointScopes: [],
+          checkpoints: [],
+          contextHandoffs: [],
+          contextTransfers: [],
+          visibleTurnItems: [
+            {
+              position: 0,
+              visibility: "local",
+              sourceThreadId: threadId,
+              sourceItemId: cmdAId,
+              item: makeCmd(cmdAId, 1, "running"),
+            },
+            {
+              position: 1,
+              visibility: "local",
+              sourceThreadId: threadId,
+              sourceItemId: cmdBId,
+              item: makeCmd(cmdBId, 2, "running"),
+            },
+          ],
+          updatedAt: now,
+        },
+      };
+
+      const rows = new Map<string, unknown>();
+      const tabACasPaused = yield* Deferred.make<void>();
+      let releaseTabACas: (() => void) | undefined;
+      let tabAReadWriteCount = 0;
+
+      const makeDatabase = (tab: "A" | "B") =>
+        Object.assign(new EventTarget(), {
+          close: vi.fn(),
+          transaction: (_storeName: string, mode?: IDBTransactionMode) => {
+            const tx = Object.assign(new EventTarget(), { error: null });
+            let pendingGet = false;
+            const completeTx = () => {
+              queueMicrotask(() => tx.dispatchEvent(new Event("complete")));
+            };
+            const store = {
+              get: (key: IDBValidKey) => {
+                pendingGet = true;
+                const request = Object.assign(new EventTarget(), {
+                  result: rows.get(String(key)),
+                  error: null,
+                });
+                const fire = () => {
+                  request.result = rows.get(String(key));
+                  request.dispatchEvent(new Event("success"));
+                  if (mode === "readwrite") completeTx();
+                };
+                if (tab === "A" && mode === "readwrite" && ++tabAReadWriteCount === 1) {
+                  releaseTabACas = fire;
+                  Deferred.doneUnsafe(tabACasPaused, Exit.void);
+                } else {
+                  queueMicrotask(fire);
+                }
+                return request;
+              },
+              put: (value: unknown, key: IDBValidKey) => {
+                rows.set(String(key), value);
+                if (!pendingGet) completeTx();
+              },
+              delete: (key: IDBValidKey) => {
+                rows.delete(String(key));
+                if (!pendingGet) completeTx();
+              },
+            };
+            return Object.assign(tx, { objectStore: () => store });
+          },
+        }) as unknown as IDBDatabase;
+
+      let openCount = 0;
+      vi.stubGlobal("indexedDB", {
+        open: vi.fn(() => {
+          const tab = openCount++ === 0 ? "B" : "A";
+          const request = Object.assign(new EventTarget(), {
+            result: makeDatabase(tab),
+            error: null,
+          });
+          queueMicrotask(() => request.dispatchEvent(new Event("success")));
+          return request;
+        }),
+      });
+
+      const settle = (
+        snapshot: OrchestrationV2ThreadDetailSnapshot,
+        targetId: TurnItemId,
+      ): OrchestrationV2ThreadDetailSnapshot => {
+        const nextItems = snapshot.projection.turnItems.map((item) =>
+          item.id === targetId ? { ...item, status: "completed" as const, completedAt: now } : item,
+        );
+        const nextVisible = snapshot.projection.visibleTurnItems.map((row) =>
+          row.sourceItemId === targetId
+            ? { ...row, item: { ...row.item, status: "completed" as const, completedAt: now } }
+            : row,
+        );
+        return {
+          ...snapshot,
+          projection: {
+            ...snapshot.projection,
+            turnItems: nextItems,
+            visibleTurnItems: nextVisible,
+          },
+        };
+      };
+
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const tabBContext = yield* Layer.build(ConnectionStorage.layer);
+          const tabAContext = yield* Layer.build(ConnectionStorage.layer);
+          const tabB = Context.get(tabBContext, Persistence.EnvironmentCacheStore);
+          const tabA = Context.get(tabAContext, Persistence.EnvironmentCacheStore);
+
+          // Seed initial snapshot via Tab B (opens DB "B") so Tab A (opens DB "A") pauses on its first CAS write.
+          yield* tabB.saveThread(environmentId, initialSnapshot);
+
+          let tabAAttempts = 0;
+          const tabAFiber = yield* tabA.updateThread!(environmentId, threadId, (current) => {
+            tabAAttempts += 1;
+            return Option.map(current, (snapshot) => settle(snapshot, cmdAId));
+          }).pipe(Effect.forkChild);
+
+          // Wait until Tab A has read the initial record and entered its first CAS write.
+          yield* Deferred.await(tabACasPaused);
+
+          // Tab B completes its repair of B before Tab A's CAS transaction fires.
+          yield* tabB.updateThread!(environmentId, threadId, (current) =>
+            Option.map(current, (snapshot) => settle(snapshot, cmdBId)),
+          );
+
+          // Release Tab A's first CAS attempt: it sees the mismatch, reloads Tab B's write, and merges A.
+          releaseTabACas?.();
+          yield* Fiber.join(tabAFiber);
+
+          expect(tabAAttempts).toBe(2);
+          const finalSnapshot = Option.getOrThrow(yield* tabB.loadThread(environmentId, threadId));
+          expect(finalSnapshot.projection.turnItems.find((i) => i.id === cmdAId)?.status).toBe(
+            "completed",
+          );
+          expect(finalSnapshot.projection.turnItems.find((i) => i.id === cmdBId)?.status).toBe(
+            "completed",
+          );
+        }),
+      );
+    }),
   );
 });
 

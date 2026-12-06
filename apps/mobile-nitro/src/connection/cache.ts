@@ -15,6 +15,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 
 import { t3Platform } from "../platform/native.ts";
 import { isListScrolling, waitForScrollIdle } from "../ui/uikit.ts";
@@ -153,6 +154,38 @@ export const layer = Layer.sync(Persistence.EnvironmentCacheStore, () => {
   const encodeStoredServerConfig = makeStoredServerConfigEncoder();
   const encodeThread = makeStoredThreadSnapshotEncoder({ format: "compact" });
   const threadWriteOrder = makeThreadCacheWriteOrder();
+  const threadLocks = new Map<string, { semaphore: Semaphore.Semaphore; users: number }>();
+  const withThreadLock = <A, E, R>(
+    environmentId: EnvironmentId,
+    threadId: string,
+    effect: Effect.Effect<A, E, R>,
+  ) =>
+    Effect.suspend(() => {
+      const key = `${environmentId}:${threadId}`;
+      const lane = threadLocks.get(key) ?? { semaphore: Semaphore.makeUnsafe(1), users: 0 };
+      lane.users += 1;
+      threadLocks.set(key, lane);
+      return lane.semaphore
+        .withPermits(1)(effect)
+        .pipe(
+          Effect.ensuring(
+            Effect.sync(() => {
+              lane.users -= 1;
+              if (lane.users === 0 && threadLocks.get(key) === lane) threadLocks.delete(key);
+            }),
+          ),
+        );
+    });
+  const loadThreadRaw = (environmentId: EnvironmentId, threadId: string) =>
+    loadRecord({
+      path: paths.thread(environmentId, threadId),
+      operation: "load-thread",
+      decode: decodeStoredThreadSnapshot,
+      select: (stored) =>
+        stored.environmentId === environmentId && stored.threadId === threadId
+          ? Option.some(stored.snapshot)
+          : Option.none(),
+    });
   return Persistence.EnvironmentCacheStore.of({
     loadShell: Effect.fn("NitroCache.loadShell")((environmentId) =>
       loadRecord({
@@ -180,15 +213,7 @@ export const layer = Layer.sync(Persistence.EnvironmentCacheStore, () => {
       yield* write(paths.shell(environmentId), encoded, "save-shell");
     }),
     loadThread: Effect.fn("NitroCache.loadThread")((environmentId, threadId) =>
-      loadRecord({
-        path: paths.thread(environmentId, threadId),
-        operation: "load-thread",
-        decode: decodeStoredThreadSnapshot,
-        select: (stored) =>
-          stored.environmentId === environmentId && stored.threadId === threadId
-            ? Option.some(stored.snapshot)
-            : Option.none(),
-      }),
+      loadThreadRaw(environmentId, threadId),
     ),
     saveThread: Effect.fn("NitroCache.saveThread")(function* (environmentId, snapshot) {
       const threadId = snapshot.projection.thread.id;
@@ -201,14 +226,53 @@ export const layer = Layer.sync(Persistence.EnvironmentCacheStore, () => {
       if (!isLatest()) return;
       const path = paths.thread(environmentId, threadId);
       // A thread now too large to keep must not reopen from an older copy.
-      yield* Option.match(encoded, {
-        onNone: () => remove(path, "save-thread"),
-        onSome: (payload) => write(path, payload, "save-thread"),
-      });
+      yield* withThreadLock(
+        environmentId,
+        threadId,
+        Effect.suspend(() => {
+          if (!isLatest()) return Effect.void;
+          return Option.match(encoded, {
+            onNone: () => remove(path, "save-thread"),
+            onSome: (payload) => write(path, payload, "save-thread"),
+          });
+        }),
+      );
+    }),
+    updateThread: Effect.fn("NitroCache.updateThread")(function* (environmentId, threadId, update) {
+      const isLatest = threadWriteOrder.beginSave(environmentId, threadId);
+      yield* waitUntilScrollIdle;
+      if (!isLatest()) return Option.none();
+      return yield* withThreadLock(
+        environmentId,
+        threadId,
+        Effect.gen(function* () {
+          if (!isLatest()) return Option.none();
+          const current = yield* loadThreadRaw(environmentId, threadId);
+          if (!isLatest()) return Option.none();
+          const next = update(current);
+          if (Option.isNone(next)) return Option.none();
+          const encoded = yield* encodeThread({
+            environmentId,
+            threadId,
+            snapshot: next.value,
+          }).pipe(Effect.mapError(persistenceError("save-thread")));
+          if (!isLatest()) return Option.none();
+          const path = paths.thread(environmentId, threadId);
+          yield* Option.match(encoded, {
+            onNone: () => remove(path, "save-thread"),
+            onSome: (payload) => write(path, payload, "save-thread"),
+          });
+          return next;
+        }),
+      );
     }),
     removeThread: Effect.fn("NitroCache.removeThread")((environmentId, threadId) => {
       threadWriteOrder.removeThread(environmentId, threadId);
-      return remove(paths.thread(environmentId, threadId), "remove-thread");
+      return withThreadLock(
+        environmentId,
+        threadId,
+        remove(paths.thread(environmentId, threadId), "remove-thread"),
+      );
     }),
     invalidateThreadWrites: Effect.fn("NitroCache.invalidateThreadWrites")(
       (environmentId, threadId) =>

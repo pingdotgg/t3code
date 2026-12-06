@@ -148,6 +148,7 @@ const makeHarness = Effect.fn("TestEnvironmentThreads.makeHarness")(function* (o
   readonly resumeCache?: NonNullable<Parameters<typeof makeEnvironmentThreadState>[1]>;
   readonly loadCached?: ReturnType<Persistence.EnvironmentCacheStore["Service"]["loadThread"]>;
   readonly saveThread?: Persistence.EnvironmentCacheStore["Service"]["saveThread"];
+  readonly updateThread?: Persistence.EnvironmentCacheStore["Service"]["updateThread"];
   readonly historyPaging?: "enabled" | "no-http" | "no-controller";
   readonly socketSnapshots?: true;
   readonly initialConfig?: Effect.Effect<object>;
@@ -282,6 +283,18 @@ const makeHarness = Effect.fn("TestEnvironmentThreads.makeHarness")(function* (o
       Ref.update(savedThreads, (current) => [...current, thread]).pipe(
         Effect.andThen(options?.saveThread?.(environmentId, thread) ?? Effect.void),
       ),
+    ...(options?.updateThread === undefined
+      ? {}
+      : {
+          updateThread: (environmentId, threadId, update) =>
+            options.updateThread!(environmentId, threadId, update).pipe(
+              Effect.tap((saved) =>
+                Option.isSome(saved)
+                  ? Ref.update(savedThreads, (current) => [...current, saved.value])
+                  : Effect.void,
+              ),
+            ),
+        }),
     removeThread: (_environmentId, threadId) =>
       Ref.update(removedThreads, (current) => [...current, threadId]),
     invalidateThreadWrites: (_environmentId, threadId) =>
@@ -3931,64 +3944,76 @@ describe("EnvironmentThreads", () => {
       }),
   );
 
+  const makeStopCommand = (
+    id: TurnItemId,
+    ordinal: number,
+    status: "running" | "completed",
+    at = DateTime.makeUnsafe("2026-06-20T00:00:00.000Z"),
+  ): Extract<OrchestrationV2TurnItem, { type: "command_execution" }> => ({
+    id,
+    threadId: THREAD_ID,
+    runId: null,
+    nodeId: null,
+    providerThreadId: null,
+    providerTurnId: null,
+    nativeItemRef: null,
+    parentItemId: null,
+    ordinal,
+    status,
+    title: null,
+    startedAt: at,
+    completedAt: status === "completed" ? at : null,
+    updatedAt: at,
+    type: "command_execution",
+    input: `sleep ${ordinal}`,
+    output: "",
+    ...(status === "completed" ? { exitCode: 0 } : {}),
+  });
+
+  const makeStopCommandProjection = (
+    items: ReadonlyArray<OrchestrationV2TurnItem>,
+  ): OrchestrationV2ThreadProjection => ({
+    ...BASE_PROJECTION,
+    turnItems: items,
+    visibleTurnItems: items.map((item, position) => ({
+      position,
+      visibility: "local" as const,
+      sourceThreadId: THREAD_ID,
+      sourceItemId: item.id,
+      item,
+    })),
+  });
+
+  const emptyHistoryClient = (snapshotSequence: number) =>
+    HttpClient.make((request) =>
+      Effect.succeed(
+        HttpClientResponse.fromWeb(
+          request,
+          Response.json({
+            snapshotSequence,
+            items: [],
+            subagents: [],
+            nextCursor: null,
+            hasMoreHistory: false,
+          }),
+        ),
+      ),
+    );
+
   it.effect(
     "transfers outstanding Stop repairs across quick remounts and preserves another tab's disk repair when disk is not superseded",
     () =>
       Effect.gen(function* () {
-        const at = DateTime.makeUnsafe("2026-06-20T00:00:00.000Z");
         const cmdAId = TurnItemId.make("remount-stop-cmd-a");
         const cmdBId = TurnItemId.make("remount-stop-cmd-b");
-        const makeCmd = (
-          id: TurnItemId,
-          ordinal: number,
-          status: "running" | "completed",
-        ): Extract<OrchestrationV2TurnItem, { type: "command_execution" }> => ({
-          id,
-          threadId: THREAD_ID,
-          runId: null,
-          nodeId: null,
-          providerThreadId: null,
-          providerTurnId: null,
-          nativeItemRef: null,
-          parentItemId: null,
-          ordinal,
-          status,
-          title: null,
-          startedAt: at,
-          completedAt: status === "completed" ? at : null,
-          updatedAt: at,
-          type: "command_execution",
-          input: `sleep ${ordinal}`,
-          output: "",
-          ...(status === "completed" ? { exitCode: 0 } : {}),
-        });
         const makeProj = (
           aStatus: "running" | "completed",
           bStatus: "running" | "completed",
-        ): OrchestrationV2ThreadProjection => {
-          const a = makeCmd(cmdAId, 1, aStatus);
-          const b = makeCmd(cmdBId, 2, bStatus);
-          return {
-            ...BASE_PROJECTION,
-            turnItems: [a, b],
-            visibleTurnItems: [
-              {
-                position: 0,
-                visibility: "local",
-                sourceThreadId: THREAD_ID,
-                sourceItemId: a.id,
-                item: a,
-              },
-              {
-                position: 1,
-                visibility: "local",
-                sourceThreadId: THREAD_ID,
-                sourceItemId: b.id,
-                item: b,
-              },
-            ],
-          };
-        };
+        ): OrchestrationV2ThreadProjection =>
+          makeStopCommandProjection([
+            makeStopCommand(cmdAId, 1, aStatus),
+            makeStopCommand(cmdBId, 2, bStatus),
+          ]);
 
         // Scenario 1: quick remount while unmount finalizer save for A is still in flight.
         let diskSnapshot: OrchestrationV2ThreadDetailSnapshot = {
@@ -4007,24 +4032,13 @@ describe("EnvironmentThreads", () => {
         const harness1 = yield* makeHarness({
           loadCached: Effect.sync(() => Option.some(diskSnapshot)),
           resumeCache: resumeCache1,
-          historyHttpClient: HttpClient.make((request) =>
-            Effect.succeed(
-              HttpClientResponse.fromWeb(
-                request,
-                Response.json({
-                  snapshotSequence: CACHED_SNAPSHOT_SEQUENCE,
-                  items: [],
-                  subagents: [],
-                  nextCursor: null,
-                  hasMoreHistory: false,
-                }),
-              ),
-            ),
-          ),
+          historyHttpClient: emptyHistoryClient(CACHED_SNAPSHOT_SEQUENCE),
           getTurnItem: ({ itemId }) =>
             Effect.succeed({
               item:
-                itemId === cmdAId ? makeCmd(cmdAId, 1, "completed") : makeCmd(cmdBId, 2, "running"),
+                itemId === cmdAId
+                  ? makeStopCommand(cmdAId, 1, "completed")
+                  : makeStopCommand(cmdBId, 2, "running"),
             }),
           saveThread: (_env, snapshot) =>
             Deferred.succeed(saveAStarted, undefined).pipe(
@@ -4050,7 +4064,7 @@ describe("EnvironmentThreads", () => {
           resumeCache: resumeCache1,
           getTurnItem: ({ itemId }) =>
             Effect.succeed({
-              item: itemId === cmdBId ? makeCmd(cmdBId, 2, "completed") : null,
+              item: itemId === cmdBId ? makeStopCommand(cmdBId, 2, "completed") : null,
             }),
           saveThread: (_env, snapshot) =>
             Effect.sync(() => {
@@ -4088,20 +4102,7 @@ describe("EnvironmentThreads", () => {
         const harness3 = yield* makeHarness({
           loadCached: Effect.sync(() => Option.some(sharedDisk)),
           resumeCache: resumeCache2,
-          historyHttpClient: HttpClient.make((request) =>
-            Effect.succeed(
-              HttpClientResponse.fromWeb(
-                request,
-                Response.json({
-                  snapshotSequence: CACHED_SNAPSHOT_SEQUENCE,
-                  items: [],
-                  subagents: [],
-                  nextCursor: null,
-                  hasMoreHistory: false,
-                }),
-              ),
-            ),
-          ),
+          historyHttpClient: emptyHistoryClient(CACHED_SNAPSHOT_SEQUENCE),
         }).pipe(Effect.provideService(Scope.Scope, scope3));
         yield* awaitThreadState(harness3.observed, (value) => value.status === "live");
         expect(yield* harness3.loadEarlier()).toEqual({ _tag: "loaded" });
@@ -4119,7 +4120,7 @@ describe("EnvironmentThreads", () => {
           resumeCache: resumeCache2,
           getTurnItem: ({ itemId }) =>
             Effect.succeed({
-              item: itemId === cmdBId ? makeCmd(cmdBId, 2, "completed") : null,
+              item: itemId === cmdBId ? makeStopCommand(cmdBId, 2, "completed") : null,
             }),
           saveThread: (_env, snapshot) =>
             Effect.sync(() => {
@@ -4156,24 +4157,13 @@ describe("EnvironmentThreads", () => {
         const harness5 = yield* makeHarness({
           loadCached: Effect.sync(() => Option.some(disk3)),
           resumeCache: resumeCache3,
-          historyHttpClient: HttpClient.make((request) =>
-            Effect.succeed(
-              HttpClientResponse.fromWeb(
-                request,
-                Response.json({
-                  snapshotSequence: CACHED_SNAPSHOT_SEQUENCE,
-                  items: [],
-                  subagents: [],
-                  nextCursor: null,
-                  hasMoreHistory: false,
-                }),
-              ),
-            ),
-          ),
+          historyHttpClient: emptyHistoryClient(CACHED_SNAPSHOT_SEQUENCE),
           getTurnItem: ({ itemId }) =>
             Effect.succeed({
               item:
-                itemId === cmdAId ? makeCmd(cmdAId, 1, "completed") : makeCmd(cmdBId, 2, "running"),
+                itemId === cmdAId
+                  ? makeStopCommand(cmdAId, 1, "completed")
+                  : makeStopCommand(cmdBId, 2, "running"),
             }),
           saveThread: (_env, snapshot) =>
             Deferred.succeed(save3Started, undefined).pipe(
@@ -4355,47 +4345,11 @@ describe("EnvironmentThreads", () => {
         const at = DateTime.makeUnsafe("2026-06-20T00:00:00.000Z");
         const cmdAId = TurnItemId.make("cursor-cmd-a");
         const cmdBId = TurnItemId.make("cursor-cmd-b");
-        const makeCmd = (
-          id: TurnItemId,
-          ordinal: number,
-          status: "running" | "completed",
-        ): Extract<OrchestrationV2TurnItem, { type: "command_execution" }> => ({
-          id,
-          threadId: THREAD_ID,
-          runId: null,
-          nodeId: null,
-          providerThreadId: null,
-          providerTurnId: null,
-          nativeItemRef: null,
-          parentItemId: null,
-          ordinal,
-          status,
-          title: null,
-          startedAt: at,
-          completedAt: status === "completed" ? at : null,
-          updatedAt: at,
-          type: "command_execution",
-          input: `sleep ${ordinal}`,
-          output: "",
-          ...(status === "completed" ? { exitCode: 0 } : {}),
-        });
-        const cmdARunning = makeCmd(cmdAId, 1, "running");
-        const cmdBRunning = makeCmd(cmdBId, 2, "running");
+        const cmdARunning = makeStopCommand(cmdAId, 1, "running", at);
+        const cmdBRunning = makeStopCommand(cmdBId, 2, "running", at);
         let diskSnapshot: OrchestrationV2ThreadDetailSnapshot = {
           snapshotSequence: CACHED_SNAPSHOT_SEQUENCE,
-          projection: {
-            ...BASE_PROJECTION,
-            turnItems: [cmdARunning],
-            visibleTurnItems: [
-              {
-                position: 0,
-                visibility: "local",
-                sourceThreadId: THREAD_ID,
-                sourceItemId: cmdARunning.id,
-                item: cmdARunning,
-              },
-            ],
-          },
+          projection: makeStopCommandProjection([cmdARunning]),
           historyCursor: "older-7",
           hasMoreHistory: true,
         };
@@ -4410,24 +4364,13 @@ describe("EnvironmentThreads", () => {
         const harness1 = yield* makeHarness({
           loadCached: Effect.sync(() => Option.some(diskSnapshot)),
           resumeCache,
-          historyHttpClient: HttpClient.make((request) =>
-            Effect.succeed(
-              HttpClientResponse.fromWeb(
-                request,
-                Response.json({
-                  snapshotSequence: 8,
-                  items: [],
-                  subagents: [],
-                  nextCursor: null,
-                  hasMoreHistory: false,
-                }),
-              ),
-            ),
-          ),
+          historyHttpClient: emptyHistoryClient(8),
           getTurnItem: ({ itemId }) =>
             Effect.succeed({
               item:
-                itemId === cmdBId ? makeCmd(cmdBId, 2, "completed") : makeCmd(cmdAId, 1, "running"),
+                itemId === cmdBId
+                  ? makeStopCommand(cmdBId, 2, "completed", at)
+                  : makeStopCommand(cmdAId, 1, "running", at),
             }),
           saveThread: (_env, snapshot) =>
             Deferred.succeed(saveBStarted, undefined).pipe(
@@ -4466,7 +4409,7 @@ describe("EnvironmentThreads", () => {
           resumeCache,
           getTurnItem: ({ itemId }) =>
             Effect.succeed({
-              item: itemId === cmdAId ? makeCmd(cmdAId, 1, "completed") : null,
+              item: itemId === cmdAId ? makeStopCommand(cmdAId, 1, "completed", at) : null,
             }),
           saveThread: (_env, snapshot) =>
             Effect.sync(() => {
@@ -4497,60 +4440,13 @@ describe("EnvironmentThreads", () => {
     "retains a repair baseline across remount when an ordinary replacement finalizer save %s",
     (finalizerOutcome) =>
       Effect.gen(function* () {
-        const at = DateTime.makeUnsafe("2026-06-20T00:00:00.000Z");
         const cmdAId = TurnItemId.make(`repl-cmd-a-${finalizerOutcome}`);
         const cmdBId = TurnItemId.make(`repl-cmd-b-${finalizerOutcome}`);
-        const makeCmd = (
-          id: TurnItemId,
-          ordinal: number,
-          status: "running" | "completed",
-        ): Extract<OrchestrationV2TurnItem, { type: "command_execution" }> => ({
-          id,
-          threadId: THREAD_ID,
-          runId: null,
-          nodeId: null,
-          providerThreadId: null,
-          providerTurnId: null,
-          nativeItemRef: null,
-          parentItemId: null,
-          ordinal,
-          status,
-          title: null,
-          startedAt: at,
-          completedAt: status === "completed" ? at : null,
-          updatedAt: at,
-          type: "command_execution",
-          input: `sleep ${ordinal}`,
-          output: "",
-          ...(status === "completed" ? { exitCode: 0 } : {}),
-        });
-        const makeProj = (
-          aStatus: "running" | "completed",
-          bStatus: "running" | "completed",
-        ): OrchestrationV2ThreadProjection => {
-          const a = makeCmd(cmdAId, 1, aStatus);
-          const b = makeCmd(cmdBId, 2, bStatus);
-          return {
-            ...BASE_PROJECTION,
-            turnItems: [a, b],
-            visibleTurnItems: [
-              {
-                position: 0,
-                visibility: "local",
-                sourceThreadId: THREAD_ID,
-                sourceItemId: a.id,
-                item: a,
-              },
-              {
-                position: 1,
-                visibility: "local",
-                sourceThreadId: THREAD_ID,
-                sourceItemId: b.id,
-                item: b,
-              },
-            ],
-          };
-        };
+        const makeProj = (aStatus: "running" | "completed", bStatus: "running" | "completed") =>
+          makeStopCommandProjection([
+            makeStopCommand(cmdAId, 1, aStatus),
+            makeStopCommand(cmdBId, 2, bStatus),
+          ]);
 
         let diskSnapshot: OrchestrationV2ThreadDetailSnapshot = {
           snapshotSequence: 5,
@@ -4604,26 +4500,13 @@ describe("EnvironmentThreads", () => {
         const harness2 = yield* makeHarness({
           loadCached: Effect.sync(() => Option.some(diskSnapshot)),
           resumeCache,
-          historyHttpClient: HttpClient.make((request) =>
-            Effect.succeed(
-              HttpClientResponse.fromWeb(
-                request,
-                Response.json({
-                  snapshotSequence: 9,
-                  items: [],
-                  subagents: [],
-                  nextCursor: null,
-                  hasMoreHistory: false,
-                }),
-              ),
-            ),
-          ),
+          historyHttpClient: emptyHistoryClient(9),
           getTurnItem: ({ itemId }) =>
             Effect.succeed({
               item:
                 itemId === cmdAId
-                  ? makeCmd(cmdAId, 1, "completed")
-                  : makeCmd(cmdBId, 2, "completed"),
+                  ? makeStopCommand(cmdAId, 1, "completed")
+                  : makeStopCommand(cmdBId, 2, "completed"),
             }),
           saveThread: (_env, snapshot) =>
             Effect.sync(() => {
@@ -4654,60 +4537,13 @@ describe("EnvironmentThreads", () => {
     "reloads disk before retrying a failed inherited Stop repair via %s so another tab's repair is preserved",
     (retryPath) =>
       Effect.gen(function* () {
-        const at = DateTime.makeUnsafe("2026-06-20T00:00:00.000Z");
         const cmdAId = TurnItemId.make(`retry-cmd-a-${retryPath}`);
         const cmdBId = TurnItemId.make(`retry-cmd-b-${retryPath}`);
-        const makeCmd = (
-          id: TurnItemId,
-          ordinal: number,
-          status: "running" | "completed",
-        ): Extract<OrchestrationV2TurnItem, { type: "command_execution" }> => ({
-          id,
-          threadId: THREAD_ID,
-          runId: null,
-          nodeId: null,
-          providerThreadId: null,
-          providerTurnId: null,
-          nativeItemRef: null,
-          parentItemId: null,
-          ordinal,
-          status,
-          title: null,
-          startedAt: at,
-          completedAt: status === "completed" ? at : null,
-          updatedAt: at,
-          type: "command_execution",
-          input: `sleep ${ordinal}`,
-          output: "",
-          ...(status === "completed" ? { exitCode: 0 } : {}),
-        });
-        const makeProj = (
-          aStatus: "running" | "completed",
-          bStatus: "running" | "completed",
-        ): OrchestrationV2ThreadProjection => {
-          const a = makeCmd(cmdAId, 1, aStatus);
-          const b = makeCmd(cmdBId, 2, bStatus);
-          return {
-            ...BASE_PROJECTION,
-            turnItems: [a, b],
-            visibleTurnItems: [
-              {
-                position: 0,
-                visibility: "local",
-                sourceThreadId: THREAD_ID,
-                sourceItemId: a.id,
-                item: a,
-              },
-              {
-                position: 1,
-                visibility: "local",
-                sourceThreadId: THREAD_ID,
-                sourceItemId: b.id,
-                item: b,
-              },
-            ],
-          };
-        };
+        const makeProj = (aStatus: "running" | "completed", bStatus: "running" | "completed") =>
+          makeStopCommandProjection([
+            makeStopCommand(cmdAId, 1, aStatus),
+            makeStopCommand(cmdBId, 2, bStatus),
+          ]);
 
         let diskSnapshot: OrchestrationV2ThreadDetailSnapshot = {
           snapshotSequence: CACHED_SNAPSHOT_SEQUENCE,
@@ -4726,24 +4562,13 @@ describe("EnvironmentThreads", () => {
         const harness1 = yield* makeHarness({
           loadCached: Effect.sync(() => Option.some(diskSnapshot)),
           resumeCache,
-          historyHttpClient: HttpClient.make((request) =>
-            Effect.succeed(
-              HttpClientResponse.fromWeb(
-                request,
-                Response.json({
-                  snapshotSequence: CACHED_SNAPSHOT_SEQUENCE,
-                  items: [],
-                  subagents: [],
-                  nextCursor: null,
-                  hasMoreHistory: false,
-                }),
-              ),
-            ),
-          ),
+          historyHttpClient: emptyHistoryClient(CACHED_SNAPSHOT_SEQUENCE),
           getTurnItem: ({ itemId }) =>
             Effect.succeed({
               item:
-                itemId === cmdAId ? makeCmd(cmdAId, 1, "completed") : makeCmd(cmdBId, 2, "running"),
+                itemId === cmdAId
+                  ? makeStopCommand(cmdAId, 1, "completed")
+                  : makeStopCommand(cmdBId, 2, "running"),
             }),
           saveThread: () =>
             Deferred.succeed(saveAStarted, undefined).pipe(
@@ -4796,6 +4621,378 @@ describe("EnvironmentThreads", () => {
         }
 
         expect(diskSnapshot.snapshotSequence).toBe(CACHED_SNAPSHOT_SEQUENCE);
+        expect(diskSnapshot.projection.turnItems.find((i) => i.id === cmdAId)?.status).toBe(
+          "completed",
+        );
+        expect(diskSnapshot.projection.turnItems.find((i) => i.id === cmdBId)?.status).toBe(
+          "completed",
+        );
+      }),
+  );
+
+  it.effect(
+    "does not clear a newer Stop settlement when an older ordinary autosave completes",
+    () =>
+      Effect.gen(function* () {
+        const at = DateTime.makeUnsafe("2026-06-20T00:00:00.000Z");
+        const cmdAId = TurnItemId.make("older-autosave-cmd-a");
+        const cmdBId = TurnItemId.make("older-autosave-cmd-b");
+        let diskSnapshot: OrchestrationV2ThreadDetailSnapshot = {
+          snapshotSequence: CACHED_SNAPSHOT_SEQUENCE,
+          projection: makeStopCommandProjection([
+            makeStopCommand(cmdAId, 1, "running", at),
+            makeStopCommand(cmdBId, 2, "running", at),
+          ]),
+          historyCursor: "older-7",
+          hasMoreHistory: true,
+        };
+        const firstWriteStarted = yield* Deferred.make<void>();
+        const releaseFirstWrite = yield* Deferred.make<void>();
+        let writes = 0;
+        let settleB = false;
+
+        const scope = yield* Scope.make();
+        const harness = yield* makeHarness({
+          loadCached: Effect.sync(() => Option.some(diskSnapshot)),
+          historyHttpClient: emptyHistoryClient(8),
+          getTurnItem: ({ itemId }) =>
+            Effect.succeed({
+              item:
+                itemId === cmdAId
+                  ? makeStopCommand(cmdAId, 1, "completed", at)
+                  : makeStopCommand(cmdBId, 2, settleB ? "completed" : "running", at),
+            }),
+          saveThread: (_env, snapshot) => {
+            writes += 1;
+            if (writes === 1) {
+              return Deferred.succeed(firstWriteStarted, undefined).pipe(
+                Effect.andThen(Deferred.await(releaseFirstWrite)),
+                Effect.andThen(
+                  Effect.sync(() => {
+                    diskSnapshot = snapshot;
+                  }),
+                ),
+              );
+            }
+            return Effect.sync(() => {
+              diskSnapshot = snapshot;
+            });
+          },
+        }).pipe(Effect.provideService(Scope.Scope, scope));
+
+        yield* awaitThreadState(harness.observed, (value) => value.status === "live");
+        yield* Queue.offer(harness.inputs, {
+          kind: "event",
+          sequence: 8,
+          event: {
+            id: EventId.make("event-meta-older-autosave-8"),
+            type: "thread.metadata-updated",
+            threadId: THREAD_ID,
+            occurredAt: at,
+            payload: { ...BASE_PROJECTION.thread, title: "Updated at 8", updatedAt: at },
+          },
+        });
+        yield* awaitThreadState(harness.observed, (value) => value.sequence === 8);
+
+        // Start ordinary autosave at sequence 8 and pause its write.
+        yield* TestClock.adjust("500 millis");
+        yield* Deferred.await(firstWriteStarted);
+
+        // Stop A before the older sequence 8 write completes.
+        yield* harness.reconcilePendingWork;
+
+        // Complete the older write, expand history, Stop B, then unmount.
+        yield* Deferred.succeed(releaseFirstWrite, undefined);
+        expect(yield* harness.loadEarlier()).toEqual({ _tag: "loaded" });
+        settleB = true;
+        yield* harness.reconcilePendingWork;
+        yield* Scope.close(scope, Exit.void);
+
+        expect(diskSnapshot.snapshotSequence).toBe(8);
+        expect(diskSnapshot.projection.turnItems.find((i) => i.id === cmdAId)?.status).toBe(
+          "completed",
+        );
+        expect(diskSnapshot.projection.turnItems.find((i) => i.id === cmdBId)?.status).toBe(
+          "completed",
+        );
+      }),
+  );
+
+  it.effect(
+    "preserves unsaved ordinary Stop settlements across remount when finalizer save fails",
+    () =>
+      Effect.gen(function* () {
+        const cmdAId = TurnItemId.make("failed-ordinary-cmd-a");
+        const cmdBId = TurnItemId.make("failed-ordinary-cmd-b");
+        let diskSnapshot: OrchestrationV2ThreadDetailSnapshot = {
+          snapshotSequence: CACHED_SNAPSHOT_SEQUENCE,
+          projection: makeStopCommandProjection([
+            makeStopCommand(cmdAId, 1, "running"),
+            makeStopCommand(cmdBId, 2, "running"),
+          ]),
+          historyCursor: "older-7",
+          hasMoreHistory: true,
+        };
+        const resumeCache: NonNullable<Parameters<typeof makeEnvironmentThreadState>[1]> = {
+          snapshot: undefined,
+          owner: undefined,
+        };
+
+        const scope1 = yield* Scope.make();
+        const harness1 = yield* makeHarness({
+          loadCached: Effect.sync(() => Option.some(diskSnapshot)),
+          resumeCache,
+          getTurnItem: ({ itemId }) =>
+            Effect.succeed({
+              item:
+                itemId === cmdAId
+                  ? makeStopCommand(cmdAId, 1, "completed")
+                  : makeStopCommand(cmdBId, 2, "running"),
+            }),
+          saveThread: () =>
+            Effect.fail(
+              new Persistence.ConnectionPersistenceError({
+                operation: "save-thread",
+                message: "Finalizer disk error.",
+              }),
+            ),
+        }).pipe(Effect.provideService(Scope.Scope, scope1));
+
+        yield* awaitThreadState(harness1.observed, (value) => value.status === "live");
+        yield* harness1.reconcilePendingWork;
+        yield* Scope.close(scope1, Exit.void);
+
+        const scope2 = yield* Scope.make();
+        const harness2 = yield* makeHarness({
+          loadCached: Effect.sync(() => Option.some(diskSnapshot)),
+          resumeCache,
+          historyHttpClient: emptyHistoryClient(CACHED_SNAPSHOT_SEQUENCE),
+          getTurnItem: ({ itemId }) =>
+            Effect.succeed({
+              item: itemId === cmdBId ? makeStopCommand(cmdBId, 2, "completed") : null,
+            }),
+          saveThread: (_env, snapshot) =>
+            Effect.sync(() => {
+              diskSnapshot = snapshot;
+            }),
+        }).pipe(Effect.provideService(Scope.Scope, scope2));
+
+        yield* awaitThreadState(harness2.observed, (value) => value.status === "live");
+        expect(yield* harness2.loadEarlier()).toEqual({ _tag: "loaded" });
+        yield* harness2.reconcilePendingWork;
+        yield* Scope.close(scope2, Exit.void);
+
+        expect(diskSnapshot.snapshotSequence).toBe(CACHED_SNAPSHOT_SEQUENCE);
+        expect(diskSnapshot.projection.turnItems.find((i) => i.id === cmdAId)?.status).toBe(
+          "completed",
+        );
+        expect(diskSnapshot.projection.turnItems.find((i) => i.id === cmdBId)?.status).toBe(
+          "completed",
+        );
+      }),
+  );
+
+  it.effect(
+    "does not roll back a newer disk cursor written by another tab after a replacement snapshot",
+    () =>
+      Effect.gen(function* () {
+        const cmdAId = TurnItemId.make("repl-newer-disk-a");
+        const cmdBId = TurnItemId.make("repl-newer-disk-b");
+        const makeProj = (aStatus: "running" | "completed", bStatus: "running" | "completed") =>
+          makeStopCommandProjection([
+            makeStopCommand(cmdAId, 1, aStatus),
+            makeStopCommand(cmdBId, 2, bStatus),
+          ]);
+        let diskSnapshot: OrchestrationV2ThreadDetailSnapshot = {
+          snapshotSequence: CACHED_SNAPSHOT_SEQUENCE,
+          projection: BASE_PROJECTION,
+          historyCursor: "older-7",
+          hasMoreHistory: true,
+        };
+
+        const scope = yield* Scope.make();
+        const harness = yield* makeHarness({
+          loadCached: Effect.sync(() => Option.some(diskSnapshot)),
+          historyHttpClient: emptyHistoryClient(8),
+          getTurnItem: ({ itemId }) =>
+            Effect.succeed({
+              item:
+                itemId === cmdAId
+                  ? makeStopCommand(cmdAId, 1, "completed")
+                  : makeStopCommand(cmdBId, 2, "running"),
+            }),
+          saveThread: (_env, snapshot) =>
+            Effect.sync(() => {
+              diskSnapshot = snapshot;
+            }),
+        }).pipe(Effect.provideService(Scope.Scope, scope));
+
+        yield* awaitThreadState(harness.observed, (value) => value.status === "live");
+        yield* Queue.offer(harness.inputs, {
+          kind: "snapshot",
+          snapshotSequence: 8,
+          projection: makeProj("running", "running"),
+          historyCursor: "older-8",
+          hasMoreHistory: true,
+        });
+        yield* awaitThreadState(harness.observed, (value) => value.sequence === 8);
+
+        expect(yield* harness.loadEarlier()).toEqual({ _tag: "loaded" });
+        yield* harness.reconcilePendingWork;
+
+        // Another tab advances disk to sequence 9 with B completed before this tab unmounts.
+        diskSnapshot = {
+          snapshotSequence: 9,
+          projection: makeProj("running", "completed"),
+          historyCursor: "older-9",
+          hasMoreHistory: true,
+        };
+
+        yield* Scope.close(scope, Exit.void);
+
+        expect(diskSnapshot.snapshotSequence).toBe(9);
+        expect(diskSnapshot.projection.turnItems.find((i) => i.id === cmdAId)?.status).toBe(
+          "completed",
+        );
+        expect(diskSnapshot.projection.turnItems.find((i) => i.id === cmdBId)?.status).toBe(
+          "completed",
+        );
+      }),
+  );
+
+  it.effect(
+    "merges concurrent tab repairs atomically across both expanded repairs and ordinary saves",
+    () =>
+      Effect.gen(function* () {
+        const cmdAId = TurnItemId.make("concurrent-tab-cmd-a");
+        const cmdBId = TurnItemId.make("concurrent-tab-cmd-b");
+        const makeProj = (aStatus: "running" | "completed", bStatus: "running" | "completed") =>
+          makeStopCommandProjection([
+            makeStopCommand(cmdAId, 1, aStatus),
+            makeStopCommand(cmdBId, 2, bStatus),
+          ]);
+
+        // Case 1: Tab A pauses after reading disk inside updateThread while Tab B completes its repair.
+        let diskVersion = 0;
+        let diskSnapshot: OrchestrationV2ThreadDetailSnapshot = {
+          snapshotSequence: CACHED_SNAPSHOT_SEQUENCE,
+          projection: makeProj("running", "running"),
+          historyCursor: "older-7",
+          hasMoreHistory: true,
+        };
+        const tabAReadPaused = yield* Deferred.make<void>();
+        const releaseTabA = yield* Deferred.make<void>();
+        let tabAPausedOnce = false;
+        const makeCasUpdate =
+          (pauseFirstRead: boolean): Persistence.EnvironmentCacheStore["Service"]["updateThread"] =>
+          (_env, _threadId, update) =>
+            Effect.gen(function* () {
+              for (;;) {
+                const observedVersion = diskVersion;
+                const current = Option.some(diskSnapshot);
+                const next = update(current);
+                if (Option.isNone(next)) return Option.none();
+                if (pauseFirstRead && !tabAPausedOnce) {
+                  tabAPausedOnce = true;
+                  yield* Deferred.succeed(tabAReadPaused, undefined);
+                  yield* Deferred.await(releaseTabA);
+                }
+                if (diskVersion === observedVersion) {
+                  diskSnapshot = next.value;
+                  diskVersion += 1;
+                  return next;
+                }
+              }
+            });
+
+        const scopeA = yield* Scope.make();
+        const harnessA = yield* makeHarness({
+          loadCached: Effect.sync(() => Option.some(diskSnapshot)),
+          historyHttpClient: emptyHistoryClient(CACHED_SNAPSHOT_SEQUENCE),
+          getTurnItem: ({ itemId }) =>
+            Effect.succeed({
+              item:
+                itemId === cmdAId
+                  ? makeStopCommand(cmdAId, 1, "completed")
+                  : makeStopCommand(cmdBId, 2, "running"),
+            }),
+          updateThread: makeCasUpdate(true),
+        }).pipe(Effect.provideService(Scope.Scope, scopeA));
+
+        const scopeB = yield* Scope.make();
+        const harnessB = yield* makeHarness({
+          loadCached: Effect.sync(() => Option.some(diskSnapshot)),
+          historyHttpClient: emptyHistoryClient(CACHED_SNAPSHOT_SEQUENCE),
+          getTurnItem: ({ itemId }) =>
+            Effect.succeed({
+              item:
+                itemId === cmdBId
+                  ? makeStopCommand(cmdBId, 2, "completed")
+                  : makeStopCommand(cmdAId, 1, "running"),
+            }),
+          updateThread: makeCasUpdate(false),
+        }).pipe(Effect.provideService(Scope.Scope, scopeB));
+
+        yield* awaitThreadState(harnessA.observed, (value) => value.status === "live");
+        yield* awaitThreadState(harnessB.observed, (value) => value.status === "live");
+        expect(yield* harnessA.loadEarlier()).toEqual({ _tag: "loaded" });
+        expect(yield* harnessB.loadEarlier()).toEqual({ _tag: "loaded" });
+
+        yield* harnessA.reconcilePendingWork;
+        const closingA = yield* Scope.close(scopeA, Exit.void).pipe(Effect.forkChild);
+        yield* Deferred.await(tabAReadPaused);
+
+        // Tab B completes its repair and persists while Tab A is paused after reading disk.
+        yield* harnessB.reconcilePendingWork;
+        yield* Scope.close(scopeB, Exit.void);
+        expect(diskSnapshot.projection.turnItems.find((i) => i.id === cmdBId)?.status).toBe(
+          "completed",
+        );
+
+        yield* Deferred.succeed(releaseTabA, undefined);
+        yield* Fiber.join(closingA);
+
+        expect(diskSnapshot.projection.turnItems.find((i) => i.id === cmdAId)?.status).toBe(
+          "completed",
+        );
+        expect(diskSnapshot.projection.turnItems.find((i) => i.id === cmdBId)?.status).toBe(
+          "completed",
+        );
+
+        // Case 2: Non-expanded Stop A followed by another tab repairing B before ordinary finalizer runs.
+        diskSnapshot = {
+          snapshotSequence: CACHED_SNAPSHOT_SEQUENCE,
+          projection: makeProj("running", "running"),
+          historyCursor: "older-7",
+          hasMoreHistory: true,
+        };
+        diskVersion = 0;
+
+        const scopeOrdinary = yield* Scope.make();
+        const harnessOrdinary = yield* makeHarness({
+          loadCached: Effect.sync(() => Option.some(diskSnapshot)),
+          getTurnItem: ({ itemId }) =>
+            Effect.succeed({
+              item:
+                itemId === cmdAId
+                  ? makeStopCommand(cmdAId, 1, "completed")
+                  : makeStopCommand(cmdBId, 2, "running"),
+            }),
+          updateThread: makeCasUpdate(false),
+        }).pipe(Effect.provideService(Scope.Scope, scopeOrdinary));
+
+        yield* awaitThreadState(harnessOrdinary.observed, (value) => value.status === "live");
+        yield* harnessOrdinary.reconcilePendingWork;
+
+        // Another tab repairs B on disk before the ordinary finalizer writes A.
+        diskSnapshot = {
+          ...diskSnapshot,
+          projection: makeProj("running", "completed"),
+        };
+        diskVersion += 1;
+
+        yield* Scope.close(scopeOrdinary, Exit.void);
+
         expect(diskSnapshot.projection.turnItems.find((i) => i.id === cmdAId)?.status).toBe(
           "completed",
         );

@@ -19,6 +19,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 
 import * as MobileDatabase from "../persistence/mobile-database";
 import { waitUntilScrollIdle } from "../lib/list-scroll-activity";
@@ -148,6 +149,41 @@ export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* () {
     yieldToHost: yieldToScrollIdle,
   });
   const threadWriteOrder = makeThreadCacheWriteOrder();
+  const threadLocks = new Map<string, { semaphore: Semaphore.Semaphore; users: number }>();
+  const withThreadLock = <A, E, R>(
+    environmentId: EnvironmentId,
+    threadId: string,
+    effect: Effect.Effect<A, E, R>,
+  ) =>
+    Effect.suspend(() => {
+      const key = `${environmentId}:${threadId}`;
+      const lane = threadLocks.get(key) ?? { semaphore: Semaphore.makeUnsafe(1), users: 0 };
+      lane.users += 1;
+      threadLocks.set(key, lane);
+      return lane.semaphore
+        .withPermits(1)(effect)
+        .pipe(
+          Effect.ensuring(
+            Effect.sync(() => {
+              lane.users -= 1;
+              if (lane.users === 0 && threadLocks.get(key) === lane) threadLocks.delete(key);
+            }),
+          ),
+        );
+    });
+  const loadThreadRaw = (environmentId: EnvironmentId, threadId: string) =>
+    loadDecodedCache({
+      database,
+      environmentId,
+      kind: "thread",
+      cacheKey: threadId,
+      operation: "load-thread",
+      decode: decodeStoredThreadSnapshot,
+      select: (stored) =>
+        stored.environmentId === environmentId && stored.threadId === threadId
+          ? Option.some(stored.snapshot)
+          : Option.none(),
+    });
   return Persistence.EnvironmentCacheStore.of({
     loadShell: Effect.fn("MobileEnvironmentCache.loadShell")((environmentId) =>
       loadDecodedCache({
@@ -195,18 +231,7 @@ export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* () {
       },
     ),
     loadThread: Effect.fn("MobileEnvironmentCache.loadThread")((environmentId, threadId) =>
-      loadDecodedCache({
-        database,
-        environmentId,
-        kind: "thread",
-        cacheKey: threadId,
-        operation: "load-thread",
-        decode: decodeStoredThreadSnapshot,
-        select: (stored) =>
-          stored.environmentId === environmentId && stored.threadId === threadId
-            ? Option.some(stored.snapshot)
-            : Option.none(),
-      }),
+      loadThreadRaw(environmentId, threadId),
     ),
     saveThread: Effect.fn("MobileEnvironmentCache.saveThread")(function* (environmentId, snapshot) {
       const threadId = snapshot.projection.thread.id;
@@ -222,23 +247,70 @@ export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* () {
       yield* waitUntilScrollIdle;
       if (!isLatest()) return;
       // An older copy of a thread now too large to keep would paint stale on reopen.
-      yield* Option.match(payload, {
-        onNone: () => database.removeCache(environmentId, "thread", threadId),
-        onSome: (encoded) =>
-          database.saveCache(
-            environmentId,
-            "thread",
-            threadId,
-            COMPACT_THREAD_CACHE_SCHEMA_VERSION,
-            encoded,
-          ),
-      }).pipe(Effect.mapError(mapDatabaseError("save-thread")));
+      yield* withThreadLock(
+        environmentId,
+        threadId,
+        Effect.suspend(() => {
+          if (!isLatest()) return Effect.void;
+          return Option.match(payload, {
+            onNone: () => database.removeCache(environmentId, "thread", threadId),
+            onSome: (encoded) =>
+              database.saveCache(
+                environmentId,
+                "thread",
+                threadId,
+                COMPACT_THREAD_CACHE_SCHEMA_VERSION,
+                encoded,
+              ),
+          }).pipe(Effect.mapError(mapDatabaseError("save-thread")));
+        }),
+      );
     }),
+    updateThread: Effect.fn("MobileEnvironmentCache.updateThread")(
+      function* (environmentId, threadId, update) {
+        const isLatest = threadWriteOrder.beginSave(environmentId, threadId);
+        yield* waitUntilScrollIdle;
+        if (!isLatest()) return Option.none();
+        return yield* withThreadLock(
+          environmentId,
+          threadId,
+          Effect.gen(function* () {
+            if (!isLatest()) return Option.none();
+            const current = yield* loadThreadRaw(environmentId, threadId);
+            if (!isLatest()) return Option.none();
+            const next = update(current);
+            if (Option.isNone(next)) return Option.none();
+            const payload = yield* encodeStoredThreadSnapshot({
+              environmentId,
+              threadId,
+              snapshot: next.value,
+            }).pipe(Effect.mapError((cause) => persistenceError("save-thread", cause)));
+            if (!isLatest()) return Option.none();
+            yield* Option.match(payload, {
+              onNone: () => database.removeCache(environmentId, "thread", threadId),
+              onSome: (encoded) =>
+                database.saveCache(
+                  environmentId,
+                  "thread",
+                  threadId,
+                  COMPACT_THREAD_CACHE_SCHEMA_VERSION,
+                  encoded,
+                ),
+            }).pipe(Effect.mapError(mapDatabaseError("save-thread")));
+            return next;
+          }),
+        );
+      },
+    ),
     removeThread: Effect.fn("MobileEnvironmentCache.removeThread")((environmentId, threadId) => {
       threadWriteOrder.removeThread(environmentId, threadId);
-      return database
-        .removeCache(environmentId, "thread", threadId)
-        .pipe(Effect.mapError(mapDatabaseError("remove-thread")));
+      return withThreadLock(
+        environmentId,
+        threadId,
+        database
+          .removeCache(environmentId, "thread", threadId)
+          .pipe(Effect.mapError(mapDatabaseError("remove-thread"))),
+      );
     }),
     invalidateThreadWrites: Effect.fn("MobileEnvironmentCache.invalidateThreadWrites")(
       (environmentId, threadId) =>

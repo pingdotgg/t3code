@@ -108,6 +108,17 @@ export class EnvironmentCacheStore extends Context.Service<
       environmentId: EnvironmentId,
       snapshot: OrchestrationV2ThreadDetailSnapshot,
     ) => Effect.Effect<void, ConnectionPersistenceError>;
+    /** Atomically reads, transforms, and persists a cached thread snapshot across concurrent writers. */
+    readonly updateThread?: (
+      environmentId: EnvironmentId,
+      threadId: ThreadId,
+      update: (
+        current: Option.Option<OrchestrationV2ThreadDetailSnapshot>,
+      ) => Option.Option<OrchestrationV2ThreadDetailSnapshot>,
+    ) => Effect.Effect<
+      Option.Option<OrchestrationV2ThreadDetailSnapshot>,
+      ConnectionPersistenceError
+    >;
     readonly removeThread: (
       environmentId: EnvironmentId,
       threadId: ThreadId,

@@ -32,7 +32,13 @@ import {
   pullRequestRoutingPermissionFor,
 } from "@t3tools/client-runtime/connection";
 import { EnvironmentQueryStore } from "@t3tools/client-runtime/state/query-persistence";
-import { EnvironmentId, ServerConfig, ThreadId, VcsListRefsResult } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  type OrchestrationV2ThreadDetailSnapshot,
+  ServerConfig,
+  ThreadId,
+  VcsListRefsResult,
+} from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -329,6 +335,50 @@ function writeDatabaseValueOnConnection(
   }).pipe(Effect.withSpan("web.connectionStorage.writeDatabaseValue"));
 }
 
+function compareAndSwapDatabaseValueOnConnection(
+  database: IDBDatabase,
+  storeName: string,
+  key: IDBValidKey,
+  expectedRaw: unknown,
+  nextValue: Option.Option<string>,
+  shouldProceed?: () => boolean,
+) {
+  return Effect.callback<boolean, ConnectionTransientError>((resume) => {
+    if (shouldProceed !== undefined && !shouldProceed()) {
+      resume(Effect.succeed(false));
+      return;
+    }
+    try {
+      const transaction = database.transaction(storeName, "readwrite");
+      let committed = false;
+      transaction.addEventListener("abort", () => {
+        resume(
+          Effect.fail(
+            catalogError("write", transaction.error ?? m(msg("Unknown IndexedDB write error"))),
+          ),
+        );
+      });
+      transaction.addEventListener("complete", () => {
+        resume(Effect.succeed(committed));
+      });
+      const store = transaction.objectStore(storeName);
+      const getRequest = store.get(key);
+      getRequest.addEventListener("success", () => {
+        if (shouldProceed !== undefined && !shouldProceed()) return;
+        if (!Object.is(getRequest.result, expectedRaw)) return;
+        committed = true;
+        if (Option.isNone(nextValue)) {
+          if (expectedRaw !== undefined) store.delete(key);
+        } else if (!Object.is(nextValue.value, expectedRaw)) {
+          store.put(nextValue.value, key);
+        }
+      });
+    } catch (cause) {
+      resume(Effect.fail(catalogError("write", cause)));
+    }
+  }).pipe(Effect.withSpan("web.connectionStorage.compareAndSwapDatabaseValue"));
+}
+
 function removeDatabaseValueOnConnection(
   database: IDBDatabase,
   storeName: string,
@@ -487,6 +537,26 @@ function writeDatabaseValue(
 ) {
   return withDatabase(database, (opened) =>
     writeDatabaseValueOnConnection(opened, storeName, key, value, shouldProceed),
+  );
+}
+
+function compareAndSwapDatabaseValue(
+  database: DatabaseHandle,
+  storeName: string,
+  key: IDBValidKey,
+  expectedRaw: unknown,
+  nextValue: Option.Option<string>,
+  shouldProceed?: () => boolean,
+) {
+  return withDatabase(database, (opened) =>
+    compareAndSwapDatabaseValueOnConnection(
+      opened,
+      storeName,
+      key,
+      expectedRaw,
+      nextValue,
+      shouldProceed,
+    ),
   );
 }
 
@@ -1037,6 +1107,51 @@ export const layer = Layer.effectContext(
             onSome: (payload) =>
               writeDatabaseValue(database, THREAD_STORE_NAME, key, payload, isLatest),
           });
+        },
+        Effect.mapError((cause) =>
+          cause._tag === "ConnectionPersistenceError"
+            ? cause
+            : persistenceError("save-thread", cause),
+        ),
+      ),
+      updateThread: Effect.fn("storage.updateThread")(
+        function* (environmentId, threadId, update) {
+          const key = threadCacheKey(environmentId, threadId);
+          const isLatest = threadWriteOrder.beginSave(environmentId, threadId);
+          for (;;) {
+            if (!isLatest()) return Option.none();
+            const raw = yield* readDatabaseValue(database, THREAD_STORE_NAME, key);
+            if (!isLatest()) return Option.none();
+            const current =
+              typeof raw !== "string"
+                ? Option.none<OrchestrationV2ThreadDetailSnapshot>()
+                : yield* decodeStoredThreadSnapshot(raw).pipe(
+                    Effect.map((stored) =>
+                      stored.environmentId === environmentId && stored.threadId === threadId
+                        ? Option.some(stored.snapshot)
+                        : Option.none<OrchestrationV2ThreadDetailSnapshot>(),
+                    ),
+                    Effect.orElseSucceed(() => Option.none<OrchestrationV2ThreadDetailSnapshot>()),
+                  );
+            if (!isLatest()) return Option.none();
+            const next = update(current);
+            if (Option.isNone(next)) return Option.none();
+            const encoded = yield* encodeStoredThreadSnapshot({
+              environmentId,
+              threadId,
+              snapshot: next.value,
+            }).pipe(Effect.mapError((cause) => persistenceError("save-thread", cause)));
+            if (!isLatest()) return Option.none();
+            const committed = yield* compareAndSwapDatabaseValue(
+              database,
+              THREAD_STORE_NAME,
+              key,
+              raw,
+              encoded,
+              isLatest,
+            );
+            if (committed) return next;
+          }
         },
         Effect.mapError((cause) =>
           cause._tag === "ConnectionPersistenceError"
