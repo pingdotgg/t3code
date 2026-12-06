@@ -100,6 +100,7 @@ export const makeAcpRegistryAuth = Effect.fn("makeAcpRegistryAuth")(function* (o
   readonly instanceId: ProviderInstanceId;
   readonly settings: AcpRegistrySettings;
   readonly cwd: string;
+  readonly sessionExtraRoots?: AcpSessionRuntime.AcpSessionRuntimeOptions["sessionExtraRoots"];
   readonly environment: NodeJS.ProcessEnv;
   readonly onChanged: (authenticated: boolean) => Effect.Effect<void>;
   readonly recoverySessionIds?: Effect.Effect<ReadonlyArray<string>>;
@@ -144,6 +145,7 @@ export const makeAcpRegistryAuth = Effect.fn("makeAcpRegistryAuth")(function* (o
           AcpSessionRuntime.layer({
             spawn,
             cwd: options.cwd,
+            ...(options.sessionExtraRoots ? { sessionExtraRoots: options.sessionExtraRoots } : {}),
             authenticateOnAuthRequired: false,
             clientCapabilities: {
               auth: { terminal: Option.isSome(pty) },

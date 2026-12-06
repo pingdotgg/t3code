@@ -153,6 +153,7 @@ export interface AcpSessionRuntimeOptions {
   readonly additionalDirectories?: ReadonlyArray<string>;
   /** The thread's other folders, sent the same way when the agent advertises the capability. */
   readonly extraRoots?: ReadonlyArray<string>;
+  readonly sessionExtraRoots?: (sessionId: string) => Effect.Effect<ReadonlyArray<string> | null>;
   /** Session `_meta`, chosen from the negotiated agent before each session setup or activation. */
   readonly sessionMeta?: (
     initializeResult: EffectAcpSchema.InitializeResponse,
@@ -2426,19 +2427,41 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
       : selected.filter((server) => !("type" in server) || server.type !== "http");
   };
 
-  const sessionSetupFields = (initializeResult: EffectAcpSchema.InitializeResponse) => {
+  const sessionSetupFields = (
+    initializeResult: EffectAcpSchema.InitializeResponse,
+    extraRoots = options.extraRoots,
+  ) => {
     const meta = options.sessionMeta?.(initializeResult);
     const additionalDirectories = [
       ...(options.additionalDirectories ?? []),
       ...(initializeResult.agentCapabilities?.sessionCapabilities?.additionalDirectories == null
         ? []
-        : (options.extraRoots ?? [])),
+        : (extraRoots ?? [])),
     ];
     return {
       ...(additionalDirectories.length > 0 ? { additionalDirectories } : {}),
       ...(meta == null ? {} : { _meta: meta }),
     };
   };
+
+  const readSetupFields = Effect.fn("AcpSessionRuntime.readSetupFields")(function* (
+    initialized: EffectAcpSchema.InitializeResponse,
+    sessionId?: string,
+  ) {
+    if (
+      !sessionId ||
+      !options.sessionExtraRoots ||
+      initialized.agentCapabilities?.sessionCapabilities?.additionalDirectories == null
+    )
+      return sessionSetupFields(initialized);
+    const roots = yield* options.sessionExtraRoots(sessionId);
+    if (roots === null)
+      return yield* new EffectAcpErrors.AcpTransportError({
+        detail: "Could not resolve workspace folders for the conversation.",
+        cause: undefined,
+      });
+    return sessionSetupFields(initialized, roots);
+  });
 
   const startOnce = Effect.gen(function* () {
     const initializeResult = yield* initialize;
@@ -2501,7 +2524,10 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
         | EffectAcpSchema.LoadSessionResponse
         | EffectAcpSchema.NewSessionResponse
         | EffectAcpSchema.ResumeSessionResponse;
-      const additionalDirectories = sessionSetupFields(initializeResult);
+      const additionalDirectories = yield* readSetupFields(
+        initializeResult,
+        options.resumeSessionId,
+      );
       if (options.resumeSessionId) {
         sessionId = options.resumeSessionId;
         if (
@@ -2735,7 +2761,7 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
     const payload = {
       sessionId,
       cwd,
-      ...sessionSetupFields(initializeResult),
+      ...(yield* readSetupFields(initializeResult, sessionId)),
       mcpServers: sessionMcpServers(initializeResult),
     };
     const method = resume ? "session/resume" : "session/load";

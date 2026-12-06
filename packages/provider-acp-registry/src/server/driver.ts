@@ -697,6 +697,8 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
         environment,
         processEnvironment,
       });
+    const sessionExtraRoots = (id: string) =>
+      host.nativeSessionExtraRoots?.(instanceId, id) ?? Effect.succeed([]);
     const verifySessionRead = Effect.fn("AcpRegistryDriver.verifySessionRead")(function* (
       id: string,
       directory?: string,
@@ -710,6 +712,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
         environment: processEnvironment,
         cwd,
         terminalAuthentication,
+        sessionExtraRoots,
       }).pipe(
         Effect.flatMap((runtime) => runtime.verifyReadAccess(id, cwd)),
         Effect.scoped,
@@ -1005,6 +1008,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
             ...(existingSessionId && recordProbeRead
               ? {
                   existingSessionId,
+                  sessionExtraRoots,
                   verifiedAnotherSession,
                   onSessionRead: Effect.fn("AcpRegistryDriver.recordSessionProbe")(
                     function* (error) {
@@ -1390,6 +1394,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
 
     const controller = yield* AcpRegistryAuth.makeAcpRegistryAuth({
       recoverySessionIds: confirmedAuthentication.recoverySessionIds,
+      sessionExtraRoots,
       sessionDirectory: confirmedAuthentication.sessionDirectory,
       beginVerification: confirmedAuthentication.beginVerification,
       instanceId,

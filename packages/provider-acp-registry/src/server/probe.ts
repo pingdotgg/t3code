@@ -450,6 +450,7 @@ export interface AcpRegistryModelDiscovery {
 }
 
 export interface AcpRegistryConfigurationProbeInput {
+  readonly sessionExtraRoots?: AcpSessionRuntime.AcpSessionRuntimeOptions["sessionExtraRoots"];
   readonly verifiedAnotherSession?: boolean;
   readonly requireDisposableSession?: boolean;
   readonly existingSessionId?: string;
@@ -608,6 +609,7 @@ export const probeAcpRegistryConfiguration = Effect.fn("AcpRegistryProbe.probeCo
         AcpSessionRuntime.layer({
           spawn,
           cwd: input.cwd,
+          ...(input.sessionExtraRoots ? { sessionExtraRoots: input.sessionExtraRoots } : {}),
           ...(input.existingSessionId
             ? { resumeSessionId: input.existingSessionId, resumeMethod: "resume" as const }
             : {}),
@@ -842,6 +844,7 @@ export const makeAcpRegistryManagementRuntime = Effect.fn("AcpRegistryProbe.make
       AcpSessionRuntime.layer({
         spawn: resolved.spawn,
         cwd: input.cwd,
+        ...(input.sessionExtraRoots ? { sessionExtraRoots: input.sessionExtraRoots } : {}),
         clientCapabilities: {
           auth: { terminal: input.terminalAuthentication ?? false },
           elicitation: { url: {} },

@@ -36,6 +36,10 @@ export class ProviderHost extends Context.Service<
   ProviderHost,
   {
     readonly paths: ProviderHostPaths;
+    readonly nativeSessionExtraRoots?: (
+      instanceId: ProviderInstanceId,
+      nativeId: string,
+    ) => Effect.Effect<ReadonlyArray<string> | null>;
     readonly queuedNativeSessionRuns?: (
       instanceId: ProviderInstanceId,
       nativeId: string,

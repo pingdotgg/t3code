@@ -549,9 +549,11 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     const offersLogin = process.argv[3] && (params.clientInfo?.name !== "t3-code-session-manager" || params.clientCapabilities?.auth?.terminal);
     send({
       id,
-      result: { protocolVersion: 1, agentCapabilities: { loadSession: !!process.argv[3], sessionCapabilities:{...(process.argv[4] === "load-only" ? {} : {list:{}}),delete:{}},auth:{logout:{}},providers:{} }, authMethods: offersLogin ? [{id:"login", name:"Sign in", type:"terminal"}] : [], agentInfo: { name: "fake", version: "1.5.9" } },
+      result: { protocolVersion: 1, agentCapabilities: { loadSession: !!process.argv[3], sessionCapabilities:{...(process.argv[4] === "load-only" ? {} : {list:{}}),additionalDirectories:{},delete:{}},auth:{logout:{}},providers:{} }, authMethods: offersLogin ? [{id:"login", name:"Sign in", type:"terminal"}] : [], agentInfo: { name: "fake", version: "1.5.9" } },
     });
   } else if (method === "session/load") {
+    if (process.argv[4] && JSON.stringify(params.additionalDirectories) !== JSON.stringify(["/shared", "/repos/" + params.sessionId]))
+      return send({id,error:{code:-32602,message:"Workspace roots changed"}});
     send(readFileSync(process.argv[3], "utf8") === "valid" && params.sessionId !== "excluded"
       ? { id, result: {} }
       : { id, error: { code: -32000, message: "Authorization required" } });
@@ -924,6 +926,7 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
           Effect.provideService(ProviderHost.ProviderHost, {
             ...host,
             viewedNativeSessions: () => Effect.succeed(viewed),
+            nativeSessionExtraRoots: (_instance, id) => Effect.succeed(["/shared", "/repos/" + id]),
           }),
         );
         const initialized = yield* instance.snapshot.streamChanges.pipe(

@@ -1,6 +1,7 @@
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import { isImportedNativeBinding } from "@t3tools/provider-core/server/IdAllocator";
 import type {
+  ProjectId,
   ProviderInstanceId,
   ProviderThreadId,
   ThreadId,
@@ -15,6 +16,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as ThreadViewers from "../orchestration-v2/ThreadViewers.ts";
+import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
 
 import { resolveAttachmentPath } from "../attachmentStore.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
@@ -61,11 +63,32 @@ export const layer = Layer.effect(
     const manifest = yield* Effect.serviceOption(ModelManifest.ModelManifest);
     const viewers = yield* Effect.serviceOption(ThreadViewers.ThreadViewers);
     const database = yield* Effect.serviceOption(SqlClient.SqlClient);
+    const folders = yield* Effect.serviceOption(WorkspaceFolders.WorkspaceFolders);
     const currentManifest = Option.match(manifest, {
       onNone: () => Effect.succeed(ModelManifest.BUNDLED_MODEL_MANIFEST),
       onSome: (service) => service.current,
     });
     return ProviderHost.ProviderHost.of({
+      ...(Option.isSome(database) && Option.isSome(folders)
+        ? {
+            nativeSessionExtraRoots: Effect.fn("ProviderHost.nativeSessionExtraRoots")(
+              function* (instanceId, nativeId) {
+                const [thread] = yield* database.value<{
+                  projectId: ProjectId;
+                  worktreePath: string | null;
+                }>`
+            SELECT thread.project_id AS projectId, json_extract(thread.payload_json,'$.worktreePath') AS worktreePath
+            FROM orchestration_v2_projection_threads AS thread
+            JOIN orchestration_v2_projection_provider_threads AS binding ON binding.provider_thread_id = thread.active_provider_thread_id
+            WHERE binding.provider_instance_id = ${instanceId} AND json_extract(binding.payload_json,'$.nativeThreadRef.nativeId') = ${nativeId}
+              AND thread.deleted_at IS NULL
+            LIMIT 1`;
+                return thread ? (yield* folders.value.forThread(thread)).extraRoots : [];
+              },
+              Effect.orElseSucceed(() => null),
+            ),
+          }
+        : {}),
       ...(Option.isSome(database)
         ? {
             queuedNativeSessionRuns: (instanceId, nativeId) =>
