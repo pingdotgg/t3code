@@ -356,7 +356,8 @@ export function useWelcomeSetup({
 
   /** Queues agents in the order given and starts their installs at once. */
   const start = (instanceIds: ReadonlyArray<ProviderInstanceId>) => {
-    for (const id of instanceIds) signInBegunRef.current.delete(id);
+    // An agent already queued keeps its Set up, including a sign-in handed to a terminal.
+    for (const id of instanceIds) if (!queue.includes(id)) signInBegunRef.current.delete(id);
     setQueue((current) => enqueueSetup(current, instanceIds));
     for (const id of instanceIds) runPrepare(id);
   };
@@ -458,10 +459,21 @@ export function useWelcomeSetup({
     onCancel(instanceId);
   };
 
-  /** Hands the sign-in to a terminal: stops the one in the app, and it does not start again by itself. */
-  const stopSignIn = (instanceId: ProviderInstanceId) => {
+  /**
+   * Hands the sign-in to a terminal: stops the one in the app, and it does not start again by
+   * itself. Resolves true once nothing runs in the app, so the terminal does not start a second login.
+   */
+  const stopSignIn = async (instanceId: ProviderInstanceId) => {
     signInBegunRef.current.add(instanceId);
-    void cancelRunningSignIn(instanceId);
+    const stopping = cancelRunningSignIn(instanceId);
+    const attempt = attemptOf(instanceId);
+    const failure = await stopping;
+    if (closedRef.current || attempt !== attemptOf(instanceId)) return false;
+    if (failure !== null) {
+      setSignInErrors((current) => withEntry(current, instanceId, failure));
+      return false;
+    }
+    return true;
   };
 
   return {
@@ -846,6 +858,7 @@ function StepBody({
     return false;
   };
 
+  const unopenedMessage = gt`Could not open the sign-in page. Copy the link and open it in your browser.`;
   // Opens the page in the click itself and moves on once it opened; a consent the server asks for follows.
   const openPage = (url: string) => {
     setError(null);
@@ -853,7 +866,7 @@ function StepBody({
     openSignInPage(url).then(
       () => onMark("opened"),
       () => {
-        setError(gt`Could not open the sign-in page. Copy the link and open it in your browser.`);
+        setError(unopenedMessage);
         setUnopenedUrl(url);
       },
     );
@@ -881,8 +894,9 @@ function StepBody({
       terminalAvailable={terminalAvailable}
       onPickMethod={(methodId) => setup.switchMethod(provider, methodId)}
       onUseTerminal={() => {
-        setup.stopSignIn(instanceId);
-        onOpenTerminal();
+        void setup.stopSignIn(instanceId).then((stopped) => {
+          if (stopped) onOpenTerminal();
+        });
       }}
     />
   ) : null;
@@ -1054,6 +1068,16 @@ function StepBody({
     }
     case "openPage": {
       const host = step.host ?? gt`the sign-in page`;
+      // A copied link moves on to the code, but only the user can open it.
+      if (done && unopenedUrl !== null) {
+        return (
+          <>
+            <StepTitle done>{gt`Sign in at ${{ host }}`}</StepTitle>
+            <StepText>{unopenedMessage}</StepText>
+            <StepActions>{copyLink}</StepActions>
+          </>
+        );
+      }
       if (done) {
         return (
           <StepTitle done>
