@@ -59,6 +59,8 @@ import {
   listAcpRegistryProviders,
   logoutAcpRegistry,
   probeAcpRegistryConfiguration,
+  makeAcpRegistryManagementRuntime,
+  nativeSessionCapabilities,
   setAcpRegistryProvider,
 } from "./probe.ts";
 import { makeAcpRegistrySessionPages } from "./sessionPages.ts";
@@ -811,11 +813,44 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
       });
     });
     const enrichProvider = Effect.fn("AcpRegistryDriver.enrichProvider")(function* (
+      base: ServerProvider,
       publishProbed: (
         provider: ServerProvider,
         modelsFromModelSelect: boolean,
       ) => Effect.Effect<void>,
     ) {
+      if (yield* confirmedAuthentication.isRecovering) {
+        const initialized = yield* makeAcpRegistryManagementRuntime({
+          ...readinessInput,
+          cwd: host.paths.cwd,
+        }).pipe(
+          Effect.flatMap((runtime) => runtime.initialize()),
+          Effect.scoped,
+          Effect.provideService(AcpRegistrySupport.AcpRegistryCatalog, catalog),
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+          Effect.provideService(SecureRandom.SecureRandom, random),
+          Effect.option,
+        );
+        if (Option.isNone(initialized)) return { provider: base, modelsFromModelSelect: false };
+        const capabilities = initialized.value.agentCapabilities;
+        return {
+          provider: {
+            ...base,
+            setup: {
+              ...base.setup,
+              canInstall: false,
+              canAuthenticate: (initialized.value.authMethods?.length ?? 0) > 0,
+            },
+            nativeSessions: {
+              ...nativeSessionCapabilities(initialized.value),
+              canDelete: capabilities?.sessionCapabilities?.delete != null,
+            },
+            configurableProviders: capabilities?.providers != null,
+            auth: { ...base.auth, canLogout: capabilities?.auth?.logout != null },
+          },
+          modelsFromModelSelect: false,
+        };
+      }
       const modelsFromSelectRef = yield* Ref.make(false);
       const provider = yield* checkAcpRegistryProviderStatus(
         {
@@ -964,6 +999,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
         }
       });
       const { provider: enriched, modelsFromModelSelect } = yield* enrichProvider(
+        baseSnapshot,
         (provider, fromSelect) =>
           remember(provider).pipe(
             Effect.andThen(

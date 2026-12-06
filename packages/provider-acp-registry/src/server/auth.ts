@@ -344,13 +344,7 @@ export const makeAcpRegistryAuth = Effect.fn("makeAcpRegistryAuth")(function* (o
           session: Runtime,
           message: string,
         ) {
-          const result = yield* Effect.result(session.start());
-          if (result._tag === "Success") return;
-          if (
-            initialized.agentCapabilities?.sessionCapabilities?.list != null &&
-            isAcpRequestError(result.failure) &&
-            result.failure.code === -32000
-          ) {
+          if (initialized.agentCapabilities?.sessionCapabilities?.list != null) {
             yield* session
               .listSessions()
               .pipe(
@@ -360,7 +354,9 @@ export const makeAcpRegistryAuth = Effect.fn("makeAcpRegistryAuth")(function* (o
               );
             return;
           }
-          return yield* failure("verify", message, result.failure);
+          yield* session
+            .start()
+            .pipe(Effect.mapError((cause) => failure("verify", message, cause)));
         });
         if (method.type === "terminal") {
           yield* Scope.close(runtimeScope, Exit.void);

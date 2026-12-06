@@ -535,7 +535,7 @@ describe("acpRegistryEnrichmentCache", () => {
 });
 
 const fakeAgentSource = `
-import { readFileSync } from "node:fs";
+import { readFileSync, appendFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 const send = (message) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...message }) + "\\n");
 createInterface({ input: process.stdin }).on("line", (line) => {
@@ -551,6 +551,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       ? { id, result: {} }
       : { id, error: { code: -32000, message: "Authorization required" } });
   } else if (method === "session/new") {
+    if (process.argv[3]) appendFileSync(process.argv[3] + ".created", "session\\n");
     const modelIds = JSON.parse(readFileSync(process.argv[2], "utf8"));
     send({
       id,
@@ -917,7 +918,16 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
         yield* instance.invalidateCaches ?? Effect.void;
         expect(yield* open(instance)).toBe(false);
         expect(yield* open(yield* create("old"))).toBe(false);
-        expect(yield* open(yield* create("new"))).toBe(true);
+        const restored = yield* create("new");
+        const refreshed = yield* restored.snapshot.streamChanges.pipe(
+          Stream.filter((snapshot) => snapshot.nativeSessions?.canLoad === true),
+          Stream.runHead,
+          Effect.forkScoped({ startImmediately: true }),
+        );
+        yield* restored.snapshot.refresh;
+        yield* Fiber.join(refreshed);
+        expect(yield* open(restored)).toBe(true);
+        expect(yield* fs.exists(credential + ".created")).toBe(false);
       }),
   );
   const refreshUntilEffortLevels = (

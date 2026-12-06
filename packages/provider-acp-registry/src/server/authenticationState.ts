@@ -19,6 +19,7 @@ const decodeState = Schema.decodeUnknownEffect(
       binding: Schema.String,
       authenticated: Schema.Boolean,
       deniedSessions: Schema.optionalKey(Schema.Array(Schema.String)),
+      recoveringSessions: Schema.optionalKey(Schema.Array(Schema.String)),
     }),
   ),
 );
@@ -94,6 +95,7 @@ export const makeAcpRegistryAuthenticationState = Effect.fn("makeAcpRegistryAuth
     );
     const confirmed = yield* Ref.make(saved?.binding === binding && saved.authenticated);
     let denied = new Set(saved?.binding === binding ? saved.deniedSessions : []);
+    const recovering = new Set(saved?.recoveringSessions ?? saved?.deniedSessions);
     const lock = yield* Semaphore.make(1);
     const persist = (authenticated: boolean) =>
       writeFileStringAtomically({
@@ -102,6 +104,7 @@ export const makeAcpRegistryAuthenticationState = Effect.fn("makeAcpRegistryAuth
           binding,
           authenticated,
           deniedSessions: [...denied],
+          recoveringSessions: [...recovering],
         }),
       }).pipe(
         Effect.provideService(FileSystem.FileSystem, fs),
@@ -110,12 +113,24 @@ export const makeAcpRegistryAuthenticationState = Effect.fn("makeAcpRegistryAuth
         Effect.ignore,
       );
     if (saved && saved.binding !== binding) yield* persist(false);
+    const save = lock.withPermit(Ref.get(confirmed).pipe(Effect.flatMap(persist)));
+    const guard = guardSessionAccess(
+      () => denied,
+      Effect.suspend(() => {
+        for (const id of denied) recovering.add(id);
+        return save;
+      }),
+    );
     return {
       get: Ref.get(confirmed),
-      guardSessionAccess: guardSessionAccess(
-        () => denied,
-        lock.withPermit(Ref.get(confirmed).pipe(Effect.flatMap(persist))),
-      ),
+      isRecovering: Effect.sync(() => recovering.size > 0),
+      guardSessionAccess: <A, R>(
+        id: string | undefined,
+        operation: Effect.Effect<A, AcpError, R>,
+      ) =>
+        guard(id, operation).pipe(
+          Effect.tap(() => (id !== undefined && recovering.delete(id) ? save : Effect.void)),
+        ),
       set: (authenticated: boolean) =>
         lock.withPermit(
           Effect.gen(function* () {

@@ -371,7 +371,7 @@ export function acpRegistryProbeResult(
   });
 }
 
-function nativeSessionCapabilities(initialized: EffectAcpSchema.InitializeResponse) {
+export function nativeSessionCapabilities(initialized: EffectAcpSchema.InitializeResponse) {
   const capabilities = initialized.agentCapabilities;
   return {
     canList: capabilities?.sessionCapabilities?.list != null,

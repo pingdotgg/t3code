@@ -137,7 +137,7 @@ const makeHarness = (
               Effect.gen(function* () {
                 started.push(id);
                 yield* Deferred.await(verify);
-                if (failVerification || initialized.agentCapabilities?.sessionCapabilities?.list)
+                if (failVerification)
                   return yield* new AcpRequestError({
                     method: "session/new",
                     code: -32000,
@@ -272,7 +272,7 @@ it.effect(
       yield* Deferred.succeed(h.verify, undefined);
       yield* h.phase("succeeded");
       assert.deepEqual(h.authenticated, ["browser"]);
-      assert.deepEqual(h.started, [2]);
+      assert.deepEqual(h.started, []);
       assert.deepEqual(h.changed, [true]);
       assert.deepEqual(h.closed, [1, 2]);
       yield* h.controller.logout(Effect.void);
