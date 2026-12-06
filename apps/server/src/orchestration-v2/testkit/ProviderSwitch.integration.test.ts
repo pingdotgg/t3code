@@ -850,17 +850,6 @@ describe("orchestration v2 provider switching", () => {
             .pipe(Effect.flip);
           assert.include(String(promotion.cause), "Disconnected");
           assert.deepEqual((yield* orchestrator.getThreadProjection(threadId)).runs, before);
-          yield* Deferred.succeed(release, undefined);
-          yield* orchestrator.streamStoredEvents.pipe(
-            Stream.filter(
-              ({ event }) =>
-                event.type === "run.updated" &&
-                event.runId === queuedId &&
-                (event.payload.queueHeld === true || event.payload.status === "completed"),
-            ),
-            Stream.runHead,
-          );
-          yield* worker.drain();
           const queued = (yield* orchestrator.getThreadProjection(threadId)).runs[1]!;
           assert.isTrue(queued.queueHeld);
           assert.equal(
@@ -887,6 +876,36 @@ describe("orchestration v2 provider switching", () => {
             ),
           );
           assert.lengthOf(yield* Ref.get(turns), 1);
+          denied = false;
+          yield* record(CLAUDE_MODEL_SELECTION.instanceId, "original", Effect.succeed(false));
+          yield* Deferred.succeed(release, undefined);
+          yield* orchestrator.streamStoredEvents.pipe(
+            Stream.filter(
+              ({ event }) =>
+                event.type === "run.updated" &&
+                event.runId === before[0]!.id &&
+                event.payload.status === "completed",
+            ),
+            Stream.runHead,
+          );
+          yield* worker.drain();
+          yield* send("New reply", false);
+          yield* worker.drain();
+          assert.isTrue((yield* Ref.get(turns)).some((turn) => turn.text === "New reply"));
+          assert.equal(
+            (yield* orchestrator.getThreadProjection(threadId)).runs.find(
+              (run) => run.id === queued.id,
+            )?.queueHoldReason,
+            "session_access_denied",
+          );
+          assert.isFalse((yield* Ref.get(turns)).some((turn) => turn.text === "Queued"));
+          yield* orchestrator.dispatch({
+            type: "queue.resume",
+            threadId,
+            commandId: CommandId.make("retry"),
+          });
+          yield* waitForIdle(threadId);
+          assert.isTrue((yield* Ref.get(turns)).some((turn) => turn.text === "Queued"));
         }).pipe(
           Effect.provide(
             Layer.mergeAll(

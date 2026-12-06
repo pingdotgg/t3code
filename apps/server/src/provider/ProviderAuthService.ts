@@ -113,6 +113,29 @@ export const makeRecordSessionRead = Effect.gen(function* () {
           )
             return;
           const { deniedNativeHistoryBinding: _denial, ...metadata } = thread;
+          const { runs } = yield* projections.getThreadRecords(threadId, ["runs"], {
+            runStatuses: ["queued"],
+          });
+          const now = yield* DateTime.now;
+          const held = yield* Effect.forEach(
+            runs.filter((run) => run.queueHoldReason !== "session_access_denied"),
+            (run) =>
+              Effect.gen(function* () {
+                return {
+                  id: yield* ids.allocate.event({ threadId }),
+                  type: "run.updated" as const,
+                  threadId,
+                  runId: run.id,
+                  providerInstanceId: run.providerInstanceId,
+                  occurredAt: now,
+                  payload: {
+                    ...run,
+                    queueHeld: true,
+                    queueHoldReason: "session_access_denied" as const,
+                  },
+                };
+              }),
+          );
           let recoveredRun = !isDenied && !!shell.latestRunId && !!shell.latestRunCompletedAt;
           if (recoveredRun && _denial && shell.latestRunId) {
             const records = yield* projections.getThreadRecords(threadId, ["runs", "turnItems"], {
@@ -128,12 +151,13 @@ export const makeRecordSessionRead = Effect.gen(function* () {
           }
           yield* sink.write({
             events: [
+              ...held,
               {
                 id: yield* ids.allocate.event({ threadId }),
                 type: "thread.metadata-updated",
                 threadId,
                 providerInstanceId: instanceId,
-                occurredAt: yield* DateTime.now,
+                occurredAt: now,
                 payload: {
                   ...metadata,
                   ...(isDenied
