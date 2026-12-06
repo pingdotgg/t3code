@@ -2809,6 +2809,7 @@
   "3cfa4620b84de811": "Cliente não compatível",
   "783fe8721ae775b4": ["Falha na conexão. Motivo: ", ["error"]],
   "9dbe8b76006179c9": "Falha na conexão",
+  "86d109f7cd9a1901": "Desconectado. Você ainda pode ler o histórico local. Reconecte o provedor nas configurações para continuar esta conversa.",
   "d6cc08524015978e": "Aguardando aprovação",
   "1519e7e4a83d00bb": "Falha ao conectar. Reconectando...",
   "279a88b41264b2ee": "As preferências de roteamento de pull requests não estão disponíveis neste cliente.",

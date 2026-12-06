@@ -2769,6 +2769,7 @@
   "3cfa4620b84de811": "Client not supported",
   "783fe8721ae775b4": ["Connection failed. Reason: ", ["error"]],
   "9dbe8b76006179c9": "Connection failed",
+  "86d109f7cd9a1901": "Disconnected. You can still read local history. Reconnect the provider in Settings to continue this conversation.",
   "d6cc08524015978e": "Waiting for approval",
   "1519e7e4a83d00bb": "Failed to connect. Reconnecting...",
   "279a88b41264b2ee": "Pull request routing preferences are unavailable on this client.",

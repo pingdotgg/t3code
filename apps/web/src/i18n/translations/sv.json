@@ -2820,6 +2820,7 @@
   "3cfa4620b84de811": "Klienten stöds inte",
   "783fe8721ae775b4": ["Anslutningen misslyckades. Orsak: ", ["error"]],
   "9dbe8b76006179c9": "Anslutningen misslyckades",
+  "86d109f7cd9a1901": "Frånkopplad. Du kan fortfarande läsa den lokala historiken. Återanslut leverantören i inställningarna för att fortsätta konversationen.",
   "d6cc08524015978e": "Väntar på godkännande",
   "1519e7e4a83d00bb": "Det gick inte att ansluta. Återansluter...",
   "279a88b41264b2ee": "Inställningar för routning av pull requests är inte tillgängliga i den här klienten.",

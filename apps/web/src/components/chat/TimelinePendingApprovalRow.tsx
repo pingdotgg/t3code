@@ -3,6 +3,7 @@ import {
   fullAccessOverrideExplanation,
   PUSH_HOOKS_APPROVAL_LABEL,
   PUSH_HOOKS_APPROVAL_QUESTION,
+  DISCONNECTED_SESSION_GUIDANCE,
 } from "@t3tools/client-runtime/state/thread-requests";
 import { msg, T, useMessages, type Msg } from "gt-react";
 import { ShieldIcon } from "lucide-react";
@@ -113,7 +114,11 @@ export const TimelinePendingApprovalRow = memo(function TimelinePendingApprovalR
             </>
           ) : (
             <span className="text-warning">
-              <T>Provider process is gone. Interrupt or restart the run to respond.</T>
+              {approval.responseCapability === "disconnected" ? (
+                m(DISCONNECTED_SESSION_GUIDANCE)
+              ) : (
+                <T>Provider process is gone. Interrupt or restart the run to respond.</T>
+              )}
             </span>
           )}
           {approval.fullAccessOverride ? (

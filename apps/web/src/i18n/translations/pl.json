@@ -3453,6 +3453,7 @@
   "3cfa4620b84de811": "Klient nieobsługiwany",
   "783fe8721ae775b4": ["Połączenie nie powiodło się. Powód: ", ["error"]],
   "9dbe8b76006179c9": "Połączenie nie powiodło się",
+  "86d109f7cd9a1901": "Rozłączono. Nadal możesz czytać lokalną historię. Aby kontynuować rozmowę, połącz się ponownie z dostawcą w ustawieniach.",
   "d6cc08524015978e": "Oczekiwanie na zatwierdzenie",
   "1519e7e4a83d00bb": "Nie udało się połączyć. Ponowne łączenie...",
   "279a88b41264b2ee": "Preferencje routingu pull requestów są niedostępne w tym kliencie.",

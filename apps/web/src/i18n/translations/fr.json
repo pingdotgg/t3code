@@ -2828,6 +2828,7 @@
   "3cfa4620b84de811": "Client non pris en charge",
   "783fe8721ae775b4": ["Échec de la connexion. Raison : ", ["error"]],
   "9dbe8b76006179c9": "Échec de la connexion",
+  "86d109f7cd9a1901": "Connexion interrompue. Vous pouvez toujours consulter l’historique local. Reconnectez le fournisseur dans les paramètres pour poursuivre cette conversation.",
   "d6cc08524015978e": "En attente d’approbation",
   "1519e7e4a83d00bb": "Échec de la connexion. Reconnexion...",
   "279a88b41264b2ee": "Les préférences de routage des pull requests ne sont pas disponibles sur ce client.",

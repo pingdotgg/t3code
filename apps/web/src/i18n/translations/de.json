@@ -2837,6 +2837,7 @@
   "3cfa4620b84de811": "Client nicht unterstützt",
   "783fe8721ae775b4": ["Verbindung fehlgeschlagen. Grund: ", ["error"]],
   "9dbe8b76006179c9": "Verbindung fehlgeschlagen",
+  "86d109f7cd9a1901": "Verbindung getrennt. Der lokale Verlauf bleibt lesbar. Verbinde den Anbieter in den Einstellungen erneut, um diese Unterhaltung fortzusetzen.",
   "d6cc08524015978e": "Wartet auf Genehmigung",
   "1519e7e4a83d00bb": "Verbindung fehlgeschlagen. Verbinde neu...",
   "279a88b41264b2ee": "Einstellungen für das Pull-Request-Routing sind auf diesem Client nicht verfügbar.",

@@ -5,6 +5,7 @@ import {
   FULL_ACCESS_OVERRIDE_QUESTION,
   fullAccessOverrideExplanation,
   PUSH_HOOKS_APPROVAL_QUESTION,
+  DISCONNECTED_SESSION_GUIDANCE,
   pushHooksApprovalRows,
   type ThreadPendingApproval,
   type ThreadPendingUserInput,
@@ -229,7 +230,11 @@ export function PendingApprovalCard(props: {
       ) : null}
       {canRespond ? null : (
         <Text fontSize={14} lineHeight={20} color={theme.muted}>
-          {m(NO_LONGER_AVAILABLE)}
+          {m(
+            approval.responseCapability === "disconnected"
+              ? DISCONNECTED_SESSION_GUIDANCE
+              : NO_LONGER_AVAILABLE,
+          )}
         </Text>
       )}
       {warning ? (

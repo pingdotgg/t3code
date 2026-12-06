@@ -2815,6 +2815,7 @@
   "3cfa4620b84de811": "Cliente no compatible",
   "783fe8721ae775b4": ["Falló la conexión. Motivo: ", ["error"]],
   "9dbe8b76006179c9": "Falló la conexión",
+  "86d109f7cd9a1901": "Sin conexión. Puedes seguir leyendo el historial local. Vuelve a conectar el proveedor en Configuración para continuar esta conversación.",
   "d6cc08524015978e": "Esperando aprobación",
   "1519e7e4a83d00bb": "No se pudo conectar. Reconectando...",
   "279a88b41264b2ee": "Las preferencias de enrutamiento de pull requests no están disponibles en este cliente.",

@@ -63,7 +63,7 @@ export interface ThreadPendingApproval {
   /** Set when T3 Code itself asks to run a repository's push hooks; `detail` is the same in one sentence. */
   readonly pushHooks?: ProviderApprovalPushHooks;
   readonly options?: ReadonlyArray<ProviderApprovalOption>;
-  readonly responseCapability: "live" | "not_resumable";
+  readonly responseCapability: "live" | "not_resumable" | "disconnected";
   readonly supportsFeedback?: boolean;
 }
 
@@ -72,6 +72,10 @@ export interface ApprovalTextPart {
   /** Set when `text` names a character a screen would not draw. */
   readonly named?: true;
 }
+
+export const DISCONNECTED_SESSION_GUIDANCE = msg(
+  "Disconnected. You can still read local history. Reconnect the provider in Settings to continue this conversation.",
+);
 
 // Control, format, separator and ignorable characters draw as nothing or as a blank box, and some
 // reorder the text beside them. A line feed and a tab draw as themselves and are not in the set.
@@ -576,9 +580,11 @@ export function derivePendingThreadRequests(
         ? { options: item.options }
         : {}),
       responseCapability:
-        responseCapability === "live" && !disconnectedApprovals.includes(request.id)
-          ? "live"
-          : "not_resumable",
+        responseCapability !== "live"
+          ? "not_resumable"
+          : disconnectedApprovals.includes(request.id)
+            ? "disconnected"
+            : "live",
       ...(request.responseCapability.type === "live" && request.responseCapability.supportsFeedback
         ? { supportsFeedback: true }
         : {}),

@@ -119,7 +119,7 @@ describe("declining approvals before sending", () => {
       derivePendingThreadRequests(thread, disconnectedLiveApprovals(thread, true)).approvals.map(
         (approval) => approval.responseCapability,
       ),
-    ).toEqual(["not_resumable", "live"]);
+    ).toEqual(["disconnected", "live"]);
   });
 
   it("sends feedback only to the displayed request, leaving other approvals pending", async () => {
