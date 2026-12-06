@@ -4,7 +4,6 @@ import {
   type BotAppAccessLevel,
   type BotProfile,
   type EnvironmentId,
-  type ProjectId,
 } from "@t3tools/contracts";
 import { msg, useGT, useMessages } from "gt-react-native";
 import { View } from "react-native";
@@ -13,8 +12,6 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import { ListToggleRow } from "../../components/ui/ListToggleRow";
 import { botPlatformEnvironment } from "../../state/botPlatform";
-import { useProjects } from "../../state/entities";
-import { useEnvironmentQuery } from "../../state/query";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { SettingsSection } from "../settings/components/SettingsSection";
 
@@ -38,29 +35,11 @@ export function BotAppAccessSection(props: {
   const { environmentId, bot } = props;
   const access = normalizeBotAppAccess(bot.appAccess);
   const updateBot = useAtomCommand(botPlatformEnvironment.botsUpdate, COMMAND_OPTIONS);
-  const setBindings = useAtomCommand(botPlatformEnvironment.projectBindingsSet, COMMAND_OPTIONS);
-  const bindings = useEnvironmentQuery(
-    botPlatformEnvironment.projectBindingsList({ environmentId, input: { botId: bot.id } }),
-  ).data;
-  const projects = useProjects().filter(
-    (project) => project.environmentId === environmentId && !project.id.startsWith("project:bot:"),
-  );
-  const boundIds = new Set(bindings?.bindings.map((binding) => binding.projectId) ?? []);
 
   const saveAccess = (next: BotAppAccess) => {
     void updateBot({
       environmentId,
       input: { botId: bot.id, appAccess: normalizeBotAppAccess(next) },
-    });
-  };
-
-  const toggleProject = (projectId: ProjectId, checked: boolean) => {
-    const next = new Set(boundIds);
-    if (checked) next.add(projectId);
-    else next.delete(projectId);
-    void setBindings({
-      environmentId,
-      input: { botId: bot.id, projectIds: [...next] },
     });
   };
 
@@ -101,26 +80,6 @@ export function BotAppAccessSection(props: {
           </View>
         </SettingsSection>
       ) : null}
-      {projects.length === 0 ? (
-        <Text className="px-1 text-xs text-foreground-muted">
-          {gt("No projects on this environment yet.")}
-        </Text>
-      ) : (
-        <SettingsSection>
-          {projects.map((project, index) => (
-            <View
-              key={project.id}
-              className={index > 0 ? "border-t border-border-subtle" : undefined}
-            >
-              <ListToggleRow
-                label={project.title}
-                value={boundIds.has(project.id)}
-                onValueChange={(checked) => toggleProject(project.id, checked)}
-              />
-            </View>
-          ))}
-        </SettingsSection>
-      )}
     </View>
   );
 }

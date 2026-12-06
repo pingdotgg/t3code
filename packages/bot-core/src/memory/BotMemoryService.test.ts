@@ -74,6 +74,14 @@ describe("BotMemoryService", () => {
           "shared profile",
         ]);
         assert.isFalse(visible.truncated);
+
+        const unrestricted = yield* memory.recallFacts({ botId: botA });
+        assert.deepEqual(texts(unrestricted.facts).sort(), [
+          "bot a private",
+          "project a fact",
+          "project b fact",
+          "shared profile",
+        ]);
       }).pipe(Effect.provide(testLayer())),
   );
 

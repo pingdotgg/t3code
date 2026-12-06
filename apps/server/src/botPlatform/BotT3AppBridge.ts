@@ -774,3 +774,74 @@ export const makeBotT3AppBridge = (options: BotT3AppBridgeOptions): BotT3AppBrid
 
   return { workContext, searchToolsForBot, callToolForBot };
 };
+
+const MAX_AMBIENT_PROJECTS = 12;
+const MAX_AMBIENT_REPOS_PER_PROJECT = 10;
+const MAX_AMBIENT_THREADS = 8;
+
+const escapeXmlAttr = (value: string): string =>
+  value
+    .replaceAll("&", "&amp;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;");
+
+const escapeXmlLine = (value: string): string =>
+  value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+
+/**
+ * Formats a compact, deterministic `<t3_workspace>` ambient block for turn-level delta injection.
+ * Returns null when T3 Code app access is disabled (`off`).
+ */
+export const formatBotWorkspaceContextBlock = (context: BotWorkContext): string | null => {
+  if (context.access.level === "off") return null;
+  const projectLines = context.projects.slice(0, MAX_AMBIENT_PROJECTS).map((project) => {
+    const repos = project.repositories ?? [];
+    const repoSuffix =
+      repos.length === 0
+        ? ""
+        : ` [repos: ${repos
+            .slice(0, MAX_AMBIENT_REPOS_PER_PROJECT)
+            .map((repo) => repo.name)
+            .join(", ")}${
+            repos.length > MAX_AMBIENT_REPOS_PER_PROJECT
+              ? `, +${repos.length - MAX_AMBIENT_REPOS_PER_PROJECT} more`
+              : ""
+          }]`;
+    return `- ${escapeXmlLine(project.title)} (${escapeXmlLine(project.workspaceRoot)})${escapeXmlLine(repoSuffix)}`;
+  });
+
+  const relevantThreads = context.activeWork
+    .filter(
+      (thread) =>
+        !thread.settled ||
+        thread.pendingRequestCount > 0 ||
+        LIVE_THREAD_STATUSES.has(thread.status) ||
+        thread.status === "failed",
+    )
+    .slice(0, MAX_AMBIENT_THREADS);
+
+  const threadLines = relevantThreads.map((thread) => {
+    const state =
+      thread.pendingRequestCount > 0
+        ? "waiting"
+        : LIVE_THREAD_STATUSES.has(thread.status)
+          ? "running"
+          : thread.status;
+    const branchSuffix = thread.branch ? ` (branch: ${thread.branch})` : "";
+    const pendingSuffix =
+      thread.pendingRequestCount > 0 ? ` [${thread.pendingRequestCount} pending]` : "";
+    return `- [${escapeXmlLine(state)}] ${escapeXmlLine(thread.projectTitle)}: ${escapeXmlLine(thread.title)}${escapeXmlLine(branchSuffix)}${escapeXmlLine(pendingSuffix)}`;
+  });
+
+  const sections: Array<string> = [
+    `<t3_workspace host="${escapeXmlAttr(context.hostname)}" access="${escapeXmlAttr(context.access.level)}">`,
+    "Projects:",
+    ...(projectLines.length === 0 ? ["(none)"] : projectLines),
+  ];
+  if (threadLines.length > 0) {
+    sections.push("", "Active threads:", ...threadLines);
+  }
+  sections.push("</t3_workspace>");
+  return sections.join("\n");
+};

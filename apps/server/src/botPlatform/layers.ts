@@ -1,5 +1,10 @@
 // @effect-diagnostics anyUnknownInErrorContext:off anyUnknownInRequirementsContext:off -- layer composition is a service boundary whose concrete requirements are supplied by server composition.
-import { layerConfig, layerEventBus, layerHooks } from "@t3tools/bot-core/server/BotPlatformShared";
+import {
+  layerConfig,
+  layerEventBus,
+  layerHooks,
+  layerWorkspaceContextRegistry,
+} from "@t3tools/bot-core/server/BotPlatformShared";
 import * as BotRegistryService from "@t3tools/bot-core/registry/BotRegistryService";
 import * as BotSessionService from "@t3tools/bot-core/sessions/BotSessionService";
 import * as BotMemoryService from "@t3tools/bot-core/memory/BotMemoryService";
@@ -59,8 +64,15 @@ export const layerBotPlatformCore = Layer.unwrap(
       Layer.provide(layerDomain),
       Layer.provide(layerPlatformConfig),
       Layer.provide(layerEventBus),
+      Layer.provide(layerWorkspaceContextRegistry),
     );
-    return Layer.mergeAll(layerPlatformConfig, layerEventBus, layerDomain, layerPlatformHooks);
+    return Layer.mergeAll(
+      layerPlatformConfig,
+      layerEventBus,
+      layerWorkspaceContextRegistry,
+      layerDomain,
+      layerPlatformHooks,
+    );
   }),
 );
 

@@ -1,4 +1,4 @@
-// @effect-diagnostics effectFnOpportunity:off catchToIgnore:off -- thin RPC boundary delegates ownership of domain errors and keeps wrappers deliberately uniform.
+// @effect-diagnostics effectFnOpportunity:off catchToIgnore:off anyUnknownInErrorContext:off -- thin RPC boundary delegates ownership of domain errors and keeps wrappers deliberately uniform.
 import {
   BotPlatformError,
   CommandId,
@@ -12,6 +12,7 @@ import {
 } from "@t3tools/contracts";
 import {
   BotPlatformEventBus,
+  BotWorkspaceContextRegistry,
   makeBotSystemMcpRuntime,
 } from "@t3tools/bot-core/server/BotPlatformShared";
 import * as BotRegistryServiceModule from "@t3tools/bot-core/registry/BotRegistryService";
@@ -34,7 +35,11 @@ import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
 import * as ServerConfig from "../config.ts";
-import { makeBotT3AppBridge, type BotT3AppBridge } from "./BotT3AppBridge.ts";
+import {
+  formatBotWorkspaceContextBlock,
+  makeBotT3AppBridge,
+  type BotT3AppBridge,
+} from "./BotT3AppBridge.ts";
 import type { BotSystemMcpRuntime } from "@t3tools/bot-core/mcp/system";
 
 const BOT_SESSION_ALLOWED_DRIVERS: ReadonlySet<string> = new Set([
@@ -301,6 +306,7 @@ export const layer = Layer.effect(
     const launchThreadOption = yield* Effect.serviceOption(ThreadLaunchService.ThreadLaunchService);
     const threadProjectionsOption = yield* Effect.serviceOption(ProjectionStore.ProjectionStoreV2);
     const mcpSessionsOption = yield* Effect.serviceOption(McpSessionRegistry.McpSessionRegistry);
+    const workspaceContextRegistryOption = yield* Effect.serviceOption(BotWorkspaceContextRegistry);
     const config = yield* ServerConfig.ServerConfig;
     const random = yield* SecureRandom.SecureRandom;
     const serverScope = yield* Effect.scope;
@@ -342,6 +348,15 @@ export const layer = Layer.effect(
         : {}),
       ...(mcpSessionsOption._tag === "Some" ? { mcpSessions: mcpSessionsOption.value } : {}),
     });
+
+    if (workspaceContextRegistryOption._tag === "Some") {
+      yield* workspaceContextRegistryOption.value.register((botId) =>
+        t3AppBridge.workContext({ botId }).pipe(
+          Effect.map(formatBotWorkspaceContextBlock),
+          Effect.orElseSucceed(() => null),
+        ),
+      );
+    }
 
     const userActor = { author: "user" as const, via: "app" as const };
     const botsChanged = publish(events, "botsChanged");

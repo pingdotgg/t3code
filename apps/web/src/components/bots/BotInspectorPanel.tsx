@@ -137,9 +137,6 @@ export function BotInspectorPanel({ threadRef }: { readonly threadRef: ScopedThr
       <InspectorSection title={gt("Bot")}>
         <BotInspectorIdentity environmentId={environmentId} bot={bot} />
       </InspectorSection>
-      <InspectorSection title={gt("T3 Code & Projects")}>
-        <BotInspectorAppAccess environmentId={environmentId} bot={bot} />
-      </InspectorSection>
       <InspectorSection
         title={gt("Memory")}
         settingsLink={
@@ -162,6 +159,9 @@ export function BotInspectorPanel({ threadRef }: { readonly threadRef: ScopedThr
       </InspectorSection>
       <InspectorSection title={gt("Sessions & history")}>
         <BotInspectorSessions environmentId={environmentId} bot={bot} threadId={threadId} />
+      </InspectorSection>
+      <InspectorSection title={gt("Permissions")}>
+        <BotInspectorAppAccess environmentId={environmentId} bot={bot} />
       </InspectorSection>
     </div>
   );

@@ -774,9 +774,8 @@ export const buildBotSystemNote = (
     appAccess.level === "off"
       ? undefined
       : [
-          `You run inside T3 Code with app access (${appAccess.level}${appAccess.browser ? ", browser" : ""}${appAccess.device ? ", device" : ""}).`,
-          "When asked where we are working or what projects/threads exist, call bot_work_context first rather than only reporting your private workspace.",
-          `Use bot_service_search and bot_service_call with serviceKey "t3-code" to ${appAccess.level === "work" ? "inspect and drive T3 Code projects, threads, worktrees, schedules, and tasks" : "read T3 Code projects, threads, and worktrees"}.`,
+          `You run inside T3 Code with app access (${appAccess.level}${appAccess.browser ? ", browser" : ""}${appAccess.device ? ", device" : ""}) across all projects on this machine.`,
+          'Ambient <t3_workspace> blocks summarize current projects, repos, and active threads; call bot_work_context for full details, and use bot_service_search/bot_service_call with serviceKey "t3-code" to inspect or drive T3 Code.',
           projectHints.length > 0 ? `Focus projects: ${projectHints.join(", ")}.` : undefined,
         ]
           .filter((part) => part !== undefined)

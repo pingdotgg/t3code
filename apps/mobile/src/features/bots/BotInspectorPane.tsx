@@ -73,9 +73,6 @@ export function BotInspectorPane(props: {
           contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 18) + 18 }}
         >
           <BotIdentitySection environmentId={context.environmentId} bot={context.bot} />
-          <PaneSection title={gt("T3 Code & Projects")}>
-            <BotAppAccessSection environmentId={context.environmentId} bot={context.bot} />
-          </PaneSection>
           <PaneSection
             title={gt("Memory")}
             footer={
@@ -114,6 +111,9 @@ export function BotInspectorPane(props: {
               onOpenSession={openSession}
               onNewSession={() => afterSheet(props.onNewSession)}
             />
+          </PaneSection>
+          <PaneSection title={gt("Permissions")}>
+            <BotAppAccessSection environmentId={context.environmentId} bot={context.bot} />
           </PaneSection>
           <BotDeleteButton
             environmentId={context.environmentId}

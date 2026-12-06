@@ -15,6 +15,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as PubSub from "effect/PubSub";
+import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Stream from "effect/Stream";
@@ -63,6 +64,39 @@ export const layerEventBus = Layer.effect(
         PubSub.publish(pubSub, event).pipe(Effect.asVoid),
       ),
       subscribe: Stream.fromPubSub(pubSub),
+    });
+  }),
+);
+
+export type BotWorkspaceSnapshotFn = (botId: BotId) => Effect.Effect<string | null>;
+
+/**
+ * Late-bound registry allowing `BotPlatformServer` (which has live `ProjectService` and
+ * `ProjectionStoreV2`) to supply compact `<t3_workspace>` ambient snapshots to `BotPlatformHooks`
+ * without introducing a circular layer dependency.
+ */
+export class BotWorkspaceContextRegistry extends Context.Service<
+  BotWorkspaceContextRegistry,
+  {
+    readonly register: (provider: BotWorkspaceSnapshotFn) => Effect.Effect<void>;
+    readonly snapshotForBot: BotWorkspaceSnapshotFn;
+  }
+>()("@t3tools/bot-core/server/BotPlatformShared/BotWorkspaceContextRegistry") {}
+
+export const layerWorkspaceContextRegistry = Layer.effect(
+  BotWorkspaceContextRegistry,
+  Effect.gen(function* () {
+    const ref = yield* Ref.make<BotWorkspaceSnapshotFn | null>(null);
+    return BotWorkspaceContextRegistry.of({
+      register: Effect.fn("BotWorkspaceContextRegistry.register")(
+        (provider: BotWorkspaceSnapshotFn) => Ref.set(ref, provider),
+      ),
+      snapshotForBot: Effect.fn("BotWorkspaceContextRegistry.snapshotForBot")(function* (
+        botId: BotId,
+      ) {
+        const provider = yield* Ref.get(ref);
+        return provider === null ? null : yield* provider(botId);
+      }),
     });
   }),
 );
@@ -216,15 +250,19 @@ export const layerHooks = Layer.effect(
     const reviewer = yield* BotMemoryReviewerModule.BotMemoryReviewer;
     const connections = yield* BotMcpConnectionsServiceModule.BotMcpConnectionsService;
     const eventsOption = yield* Effect.serviceOption(BotPlatformEventBus);
+    const workspaceContextOption = yield* Effect.serviceOption(BotWorkspaceContextRegistry);
     const config = yield* BotPlatformConfig;
     const masterSecret = yield* loadBotMcpMasterSecret(config.stateDir);
+    const lastWorkspaceSnapshotByThread = new Map<ThreadId, string>();
 
     const sessionForThread: BotPlatformHooks["Service"]["sessionForThread"] = (threadId) =>
       sessions.getSessionByThreadId(threadId);
 
     const boundProjects = Effect.fnUntraced(function* (botId: BotId) {
       const bindings = yield* registry.listProjectBindings({ botId });
-      return bindings.bindings.map((binding) => binding.projectId);
+      return bindings.bindings
+        .map((binding) => binding.projectId)
+        .filter((projectId) => !projectId.startsWith("project:bot:"));
     });
 
     const isolationForThread: BotPlatformHooks["Service"]["isolationForThread"] = Effect.fn(
@@ -261,11 +299,42 @@ export const layerHooks = Layer.effect(
     )(function* (threadId) {
       const session = yield* sessions.getSessionByThreadId(threadId);
       if (Option.isNone(session) || session.value.kind === "review") return null;
-      return yield* memory.buildTurnMemoryContext({
+      const memoryContext = yield* memory.buildTurnMemoryContext({
         threadId,
         botId: session.value.botId,
         boundProjectIds: yield* boundProjects(session.value.botId),
       });
+      const workspaceSnapshot = Option.isSome(workspaceContextOption)
+        ? yield* workspaceContextOption.value
+            .snapshotForBot(session.value.botId)
+            .pipe(Effect.orElseSucceed(() => null))
+        : null;
+      let workspaceDelta: string | null = null;
+      if (
+        workspaceSnapshot !== null &&
+        workspaceSnapshot.trim().length > 0 &&
+        lastWorkspaceSnapshotByThread.get(threadId) !== workspaceSnapshot
+      ) {
+        lastWorkspaceSnapshotByThread.set(threadId, workspaceSnapshot);
+        workspaceDelta = workspaceSnapshot;
+      }
+      if (memoryContext === null && workspaceDelta === null) return null;
+      const combinedText = [workspaceDelta, memoryContext?.text]
+        .filter((part): part is string => part !== null && part !== undefined && part.length > 0)
+        .join("\n\n");
+      if (memoryContext !== null) {
+        return {
+          ...memoryContext,
+          text: combinedText,
+        };
+      }
+      return {
+        kind: "update" as const,
+        text: combinedText,
+        factCount: 0,
+        omittedEssentialCount: 0,
+        omittedSearchableCount: 0,
+      };
     });
 
     const recordCompletedTurn: BotPlatformHooks["Service"]["recordCompletedTurn"] = Effect.fn(
@@ -307,9 +376,12 @@ export const layerHooks = Layer.effect(
       sessionForThread,
       isolationForThread,
       turnMemoryContext,
-      markContextReset: Effect.fn("BotPlatformHooks.markContextReset")((threadId: ThreadId) =>
-        memory.markContextReset(threadId),
-      ),
+      markContextReset: Effect.fn("BotPlatformHooks.markContextReset")(function* (
+        threadId: ThreadId,
+      ) {
+        lastWorkspaceSnapshotByThread.delete(threadId);
+        yield* memory.markContextReset(threadId);
+      }),
       consumePendingFreshContext: Effect.fn("BotPlatformHooks.consumePendingFreshContext")(
         function* (threadId: ThreadId) {
           const consumed = yield* sessions.consumePendingFreshContext(threadId);

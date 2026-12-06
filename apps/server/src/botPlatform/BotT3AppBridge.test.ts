@@ -7,6 +7,7 @@ import * as NodeHttp from "node:http";
 
 import {
   capabilitiesForBotAppAccess,
+  formatBotWorkspaceContextBlock,
   isBotT3ToolAllowed,
   makeBotT3AppBridge,
   type BotT3AppBridgeMcpSessions,
@@ -781,4 +782,60 @@ describe("callToolForBot", () => {
       assert.include(result.text, "unavailable in this environment");
     }),
   );
+});
+
+describe("formatBotWorkspaceContextBlock", () => {
+  it("returns null when access is off and formats compact projects, repos, and active threads otherwise", () => {
+    assert.isNull(
+      formatBotWorkspaceContextBlock({
+        hostname: "dev-host",
+        access: access("off"),
+        boundProjects: [],
+        projects: [],
+        activeWork: [],
+        summary: { runningCount: 0, waitingCount: 0, failedCount: 0, totalProjects: 0 },
+      }),
+    );
+
+    const block = formatBotWorkspaceContextBlock({
+      hostname: "dev-host",
+      access: access("work"),
+      boundProjects: [],
+      projects: [
+        {
+          projectId: alphaProjectId,
+          title: "oscar",
+          workspaceRoot: "/home/oscar",
+          repositories: [
+            { name: "LilBot", path: "/home/oscar/code/LilBot" },
+            { name: "T3Code", path: "/home/oscar/code/T3Code" },
+          ],
+          runningCount: 1,
+          waitingCount: 0,
+          failedCount: 0,
+          unsettledCount: 1,
+        },
+      ],
+      activeWork: [
+        {
+          threadId: ThreadId.make("thread-running"),
+          projectId: alphaProjectId,
+          projectTitle: "oscar",
+          title: "Fix bot awareness",
+          status: "running",
+          branch: "main",
+          pendingRequestCount: 0,
+          settled: false,
+          updatedAt: "2026-12-06T00:00:00.000Z",
+        },
+      ],
+      summary: { runningCount: 1, waitingCount: 0, failedCount: 0, totalProjects: 1 },
+    });
+
+    assert.isNotNull(block);
+    assert.include(block ?? "", '<t3_workspace host="dev-host" access="work">');
+    assert.include(block ?? "", "- oscar (/home/oscar) [repos: LilBot, T3Code]");
+    assert.include(block ?? "", "- [running] oscar: Fix bot awareness (branch: main)");
+    assert.include(block ?? "", "</t3_workspace>");
+  });
 });

@@ -411,7 +411,9 @@ const make = Effect.gen(function* () {
     sql.or([
       sql`scope = 'shared'`,
       sql`(scope = 'bot' AND bot_id = ${botId})`,
-      sql`(scope = 'project' AND ${sql.in("project_id", projectIds)})`,
+      projectIds.length === 0
+        ? sql`scope = 'project'`
+        : sql`(scope = 'project' AND ${sql.in("project_id", projectIds)})`,
     ]);
 
   const fetchFactRow = Effect.fnUntraced(function* (factId: BotMemoryFactId) {
