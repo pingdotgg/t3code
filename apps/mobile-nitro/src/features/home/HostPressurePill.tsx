@@ -25,6 +25,8 @@ import { Platform } from "nitro-ui-core";
 import { ScrollView, ScrollViewContent, Text, View } from "nitro-ui-renderer";
 
 import { m as mNow, type MessageResolver, useMessages } from "../../i18n/messages.ts";
+import { useIsSplitExpanded } from "../../navigation/splitView.ts";
+import { t3Platform } from "../../platform/native.ts";
 import { environmentPresentations } from "../../state/environments.ts";
 import { orchestrationEnvironment } from "../../state/orchestration.ts";
 import {
@@ -33,6 +35,7 @@ import {
   readPreferences,
   savePreferences,
 } from "../../state/preferences.ts";
+import { resolveAndroidNavigationStyle } from "../../state/preferences.logic.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { environmentServerConfigsAtom } from "../../state/threadList.ts";
 import { environmentThreadShells } from "../../state/threads.ts";
@@ -68,8 +71,12 @@ function useNowMinuteMs(): number {
   return Date.parse(`${minute}:00Z`);
 }
 
-/** Collapsed pill height (42pt minHeight + 2pt border) + 12pt bottom offset + 8pt breathing room. */
-const HOST_PRESSURE_COLLAPSED_CLEARANCE = 64;
+/** Collapsed pill height (42pt minHeight + 2pt border) + 8pt breathing room above the list. */
+const HOST_PRESSURE_COLLAPSED_HEIGHT_AND_GAP = 52;
+const HOST_PRESSURE_BOTTOM_OFFSET = 12;
+// Matches HybridNavigationTabs' compose FAB (56dp + 16dp) and One UI floating bar (56dp + 6dp) + 12dp gap.
+const ANDROID_MATERIAL_FAB_BOTTOM_OFFSET = 84;
+const ANDROID_ONE_UI_FLOATING_BOTTOM_OFFSET = 74;
 
 /**
  * apps/mobile's HostPressurePill: one warning pill however many machines are strained.
@@ -86,6 +93,11 @@ export function HostPressurePill(props: {
   const presentations = useAtomValue(environmentPresentations.presentationsAtom);
   const loaded = useAtomValue(preferencesLoadedAtom);
   const dismissals = useAtomValue(preferencesAtom, (prefs) => prefs.hostPressureDismissals);
+  const androidNavPreference = useAtomValue(
+    preferencesAtom,
+    (prefs) => prefs.androidNavigationStyle,
+  );
+  const splitExpanded = useIsSplitExpanded();
   const now = useNowMinuteMs();
   const [expanded, setExpanded] = useState(false);
 
@@ -108,10 +120,19 @@ export function HostPressurePill(props: {
     }
   }
   const visible = loaded && strained.length > 0;
+  const bottomOffset =
+    visible && Platform.OS === "android"
+      ? resolveAndroidNavigationStyle(androidNavPreference, t3Platform().deviceManufacturer()) ===
+        "one-ui"
+        ? ANDROID_ONE_UI_FLOATING_BOTTOM_OFFSET
+        : splitExpanded
+          ? HOST_PRESSURE_BOTTOM_OFFSET
+          : ANDROID_MATERIAL_FAB_BOTTOM_OFFSET
+      : HOST_PRESSURE_BOTTOM_OFFSET;
   const clearance = visible
-    ? Platform.OS === "android"
-      ? insets.bottom + HOST_PRESSURE_COLLAPSED_CLEARANCE
-      : HOST_PRESSURE_COLLAPSED_CLEARANCE
+    ? (Platform.OS === "android" ? insets.bottom : 0) +
+      bottomOffset +
+      HOST_PRESSURE_COLLAPSED_HEIGHT_AND_GAP
     : 0;
   const { onClearanceChange } = props;
   useEffect(() => {
@@ -143,7 +164,7 @@ export function HostPressurePill(props: {
         position: "absolute",
         left: insets.left + 16,
         right: insets.right + 16,
-        bottom: insets.bottom + 12,
+        bottom: insets.bottom + bottomOffset,
       }}
     >
       <View
@@ -198,7 +219,7 @@ export function HostPressurePill(props: {
               <ScrollView
                 contentInsetAdjustmentBehavior="never"
                 isNestedScrollingEnabled
-                layout={{ maxHeight: 280 }}
+                layout={{ flex: undefined, maxHeight: 280 }}
               >
                 <ScrollViewContent layout={{ gap: 12, paddingTop: 8 }}>
                   {only === null ? (
