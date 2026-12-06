@@ -875,7 +875,7 @@ export const resolveCodexAppServerArgs = Effect.fn("resolveCodexAppServerArgs")(
   const version = codexUsesStrictConfig(input.launchArgs)
     ? yield* probeCodexCliVersion(input)
     : undefined;
-  return codexAppServerArgs(input.launchArgs, version);
+  return codexAppServerArgs(input.launchArgs, version, input.environment);
 });
 
 export const probeCodexSkillsForCwd = Effect.fn("probeCodexSkillsForCwd")(function* (input: {

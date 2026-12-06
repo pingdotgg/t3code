@@ -13,10 +13,44 @@ export const resolveCodexLaunchArgs = (
 
 const codexLaunchArgv = (launchArgs?: string): ReadonlyArray<string> => tokenizeCliArgs(launchArgs);
 
+/** Set by `codexHomeEnvironment` for a Windows shadow home: the SQLite directory T3 validated. */
+export const CODEX_PINNED_SQLITE_HOME_ENV = "T3CODE_CODEX_SQLITE_HOME";
+
+// Codex ranks `sqlite_home` from any config.toml above CODEX_SQLITE_HOME, and a later `-c` above
+// both, so this goes after the launch args.
+const pinnedSqliteHomeArgs = (environment: NodeJS.ProcessEnv | undefined) => {
+  const sqliteHome = environment?.[CODEX_PINNED_SQLITE_HOME_ENV];
+  if (!sqliteHome) return [];
+  // A TOML literal string takes a Windows path as written, but cannot hold an apostrophe.
+  const value = sqliteHome.includes("'") ? JSON.stringify(sqliteHome) : `'${sqliteHome}'`;
+  return ["-c", `sqlite_home=${value}`];
+};
+
+const CONFIG_OVERRIDE_FLAG = /^(?:--config=|-c=?)/u;
+const QUOTED_OVERRIDE_KEY = /^(["'])(.*)\1$/u;
+
+/**
+ * The launch arg that sets `sqlite_home`. Codex splits an override at its first `=` and reads only
+ * the root key, so `mcp_servers.x.env.sqlite_home` and a value that mentions the key do not count.
+ */
+export const codexLaunchArgSettingSqliteHome = (launchArgs?: string) =>
+  codexLaunchArgv(launchArgs).find((arg) => {
+    // Either the flag with its override attached, or the override that follows a bare flag.
+    const override = arg.replace(CONFIG_OVERRIDE_FLAG, "");
+    const equals = override.indexOf("=");
+    if (equals < 0) return false;
+    const key = override.slice(0, equals).trim();
+    return key.replace(QUOTED_OVERRIDE_KEY, "$2").trim() === "sqlite_home";
+  });
+
 export const codexUsesStrictConfig = (launchArgs?: string) =>
   codexLaunchArgv(launchArgs).includes("--strict-config");
 
-export const codexAppServerArgs = (launchArgs?: string, strictConfigVersion?: string | null) => {
+export const codexAppServerArgs = (
+  launchArgs: string | undefined,
+  strictConfigVersion: string | null | undefined,
+  environment: NodeJS.ProcessEnv | undefined,
+) => {
   const args = codexLaunchArgv(launchArgs);
   // Strict config rejects this key before Codex 0.154. Leave unknown versions untouched.
   const setUnloadDelay =
@@ -24,7 +58,13 @@ export const codexAppServerArgs = (launchArgs?: string, strictConfigVersion?: st
     (strictConfigVersion != null &&
       parseSemver(strictConfigVersion) !== null &&
       compareSemverVersions(strictConfigVersion, "0.154.0") >= 0);
-  return ["app-server", ...(setUnloadDelay ? ["-c", "thread_unload_delay_secs=0"] : []), ...args];
+  return [
+    "app-server",
+    // T3 unsubscribes only when it unloads a thread; Codex's own unload delay would stack on that.
+    ...(setUnloadDelay ? ["-c", "thread_unload_delay_secs=0"] : []),
+    ...args,
+    ...pinnedSqliteHomeArgs(environment),
+  ];
 };
 
 interface LaunchArgFilter {
@@ -84,8 +124,18 @@ const omitFeatureEnables = (args: ReadonlyArray<string>, features: ReadonlySet<s
     return !(args[index - 1] === "--enable" && features.has(arg));
   });
 
-export const codexExecLaunchArgs = (launchArgs?: string) =>
-  omitFeatureEnables(filterLaunchArgs(launchArgs, EXEC_FILTER), EXEC_DISABLED_FEATURES);
+export const codexExecLaunchArgs = (
+  launchArgs: string | undefined,
+  environment: NodeJS.ProcessEnv | undefined,
+) => [
+  ...omitFeatureEnables(filterLaunchArgs(launchArgs, EXEC_FILTER), EXEC_DISABLED_FEATURES),
+  ...pinnedSqliteHomeArgs(environment),
+];
 
-export const codexMcpListLaunchArgs = (launchArgs?: string) =>
-  omitFeatureEnables(filterLaunchArgs(launchArgs, MCP_LIST_FILTER), MCP_LIST_DISABLED_FEATURES);
+export const codexMcpListLaunchArgs = (
+  launchArgs: string | undefined,
+  environment: NodeJS.ProcessEnv | undefined,
+) => [
+  ...omitFeatureEnables(filterLaunchArgs(launchArgs, MCP_LIST_FILTER), MCP_LIST_DISABLED_FEATURES),
+  ...pinnedSqliteHomeArgs(environment),
+];
