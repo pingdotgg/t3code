@@ -1,3 +1,5 @@
+import type { ThreadCheckpointSummary } from "@t3tools/client-runtime/state/thread-checkpoints";
+import { CheckpointRef, RunId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -5,6 +7,7 @@ import {
   buildReviewParsedDiff,
   buildReviewSectionItems,
   filterReviewParsedDiffToFolder,
+  getReadyReviewCheckpoints,
   resolveReviewSelectedSectionId,
   type ReviewRenderableFile,
   type ReviewSectionItem,
@@ -20,6 +23,29 @@ function makeSection(id: string): ReviewSectionItem {
     isLoading: false,
   };
 }
+
+describe("getReadyReviewCheckpoints", () => {
+  it("leaves out a turn a revert discarded even though it still has files", () => {
+    const turn = (
+      turnCount: number,
+      status: ThreadCheckpointSummary["status"],
+    ): ThreadCheckpointSummary => ({
+      runId: RunId.make(`run-${turnCount}`),
+      checkpointTurnCount: turnCount,
+      checkpointRef: CheckpointRef.make(`ref-${turnCount}`),
+      status,
+      files: [{ path: "a.txt", kind: "modified", additions: 1, deletions: 0 }],
+      assistantMessageId: null,
+      completedAt: `2026-01-01T00:0${turnCount}:00Z`,
+    });
+
+    expect(
+      getReadyReviewCheckpoints([turn(1, "ready"), turn(2, "stale")]).map(
+        (checkpoint) => checkpoint.checkpointTurnCount,
+      ),
+    ).toEqual([1]);
+  });
+});
 
 describe("resolveReviewSelectedSectionId", () => {
   const turn = makeSection("turn:2");

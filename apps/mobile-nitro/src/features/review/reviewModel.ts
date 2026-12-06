@@ -560,8 +560,13 @@ export function getReadyReviewCheckpoints(
 ): ReadonlyArray<ThreadCheckpointSummary> {
   return pipe(
     checkpoints,
-    // A plain folder holding repositories never has a ready checkpoint of its own.
-    Arr.filter((checkpoint) => checkpoint.status === "ready" || turnHasChanges(checkpoint)),
+    // A plain folder holding repositories never has a ready checkpoint of its own. A revert
+    // marks the turns it discarded stale but keeps their files.
+    Arr.filter(
+      (checkpoint) =>
+        checkpoint.status !== "stale" &&
+        (checkpoint.status === "ready" || turnHasChanges(checkpoint)),
+    ),
     Arr.sort(readyCheckpointOrder),
   );
 }
