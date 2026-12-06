@@ -169,6 +169,7 @@ export function ThreadPullRequestsScreen() {
     threadId: params.threadId,
   }));
   const [query, setQuery] = useState("");
+  const [searchResetKey, setSearchResetKey] = useState(0);
   const [stateFilter, setStateFilter] = useState<LinkedPullRequestStateFilter>("all");
   const [repositoryFilter, setRepositoryFilter] = useState<string | null>(null);
   const [sort, setSort] = useState<LinkedPullRequestSort>("updated");
@@ -208,8 +209,10 @@ export function ThreadPullRequestsScreen() {
     query.trim().length > 0 || stateFilter !== "all" || repositoryFilter !== null;
   const hasCustomView = hasActiveFilter || sort !== "updated";
   const clearFilters = () => {
-    // The native search field keeps its text; clearing query restores the unfiltered list.
-    setQuery("");
+    if (query !== "") {
+      setQuery("");
+      setSearchResetKey((count) => count + 1);
+    }
     setStateFilter("all");
     setRepositoryFilter(null);
   };
@@ -365,6 +368,7 @@ export function ThreadPullRequestsScreen() {
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
       <NavigationBar
+        key={searchResetKey}
         title={{
           text: m(
             msg`${select({ term }, { mr: "Linked merge requests", cr: "Linked change requests", other: "Linked pull requests" })}`,

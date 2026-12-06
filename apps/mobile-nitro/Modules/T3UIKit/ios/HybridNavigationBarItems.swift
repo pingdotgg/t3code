@@ -263,7 +263,9 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating {
       item.titleView = nil
     }
     if let searchController, item.searchController === searchController {
+      searchController.isActive = false
       item.searchController = nil
+      searchController.searchBar.text = nil
     }
     if #available(iOS 26.0, *), let appliedSubtitle, item.subtitle == appliedSubtitle {
       item.subtitle = nil

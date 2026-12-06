@@ -552,6 +552,9 @@ private constructor(
       activeOwnerByToolbar.remove(toolbar)
       removeCustomTitleView(toolbar)
       toolbar.subtitle = null
+      if (toolbar.hasExpandedActionView()) {
+        toolbar.collapseActionView()
+      }
       toolbar.menu.clear()
       toolbar.setOnMenuItemClickListener(null)
       toolbar.setOnClickListener(null)
@@ -650,6 +653,9 @@ private constructor(
     buttonMenu?.dismiss()
 
     val menu = toolbar.menu
+    if (searchPlaceholder == null && toolbar.hasExpandedActionView()) {
+      toolbar.collapseActionView()
+    }
     menu.clear()
 
     val searchText = searchPlaceholder
