@@ -2,7 +2,7 @@ import * as NodeAssert from "node:assert/strict";
 
 import { describe, it } from "vite-plus/test";
 
-import { codexConfigSetsSqliteHome } from "./codexSqliteHomeSetting.ts";
+import { codexConfigSetsSqliteHome, codexConfigSqliteHome } from "./codexSqliteHomeSetting.ts";
 
 // Each row was run through Codex 0.170.0, which opened its databases in the named directory for
 // the first table and in CODEX_HOME for the second.
@@ -72,5 +72,48 @@ describe("codexConfigSetsSqliteHome", () => {
     ["an unclosed string", 'note = "a\nsqlite_home = "/shadow"\n'],
   ])("finds the key after %s", (_name, config) => {
     NodeAssert.equal(codexConfigSetsSqliteHome(config), true);
+  });
+});
+
+// regression: #24486 users who followed the issue's workaround set the shared home as
+// sqlite_home, so T3 needs its value to keep launching their shadow.
+describe("codexConfigSqliteHome", () => {
+  it.each([
+    [
+      "a literal string",
+      String.raw`sqlite_home = 'C:\Users\me\.codex'` + "\n",
+      String.raw`C:\Users\me\.codex`,
+    ],
+    [
+      "a basic string",
+      String.raw`sqlite_home = "C:\\Users\\me\\.codex"` + "\n",
+      String.raw`C:\Users\me\.codex`,
+    ],
+    [
+      "a comment and CRLF",
+      "sqlite_home = '/home/me/.codex' # shared\r\nx = 1\r\n",
+      "/home/me/.codex",
+    ],
+    ["a value without a final newline", '"sqlite_home"="/home/me/.codex"', "/home/me/.codex"],
+    ["a unicode escape", String.raw`sqlite_home = "/home/\u00e9/.codex"`, "/home/\u00e9/.codex"],
+    ["a value before a table", "sqlite_home = '/a'\n[features]\nsqlite_home = 1\n", "/a"],
+  ])("reads %s", (_name, config, value) => {
+    NodeAssert.deepStrictEqual(codexConfigSqliteHome(config), { value });
+  });
+
+  it.each([
+    ["a multi-line string", "sqlite_home = '''/a'''\n"],
+    ["a number", "sqlite_home = 1\n"],
+    ["an unknown escape", String.raw`sqlite_home = "C:\Users"` + "\n"],
+    ["a surrogate escape", String.raw`sqlite_home = "\ud800"` + "\n"],
+    ["text after the value", "sqlite_home = '/a' '/b'\n"],
+    ["a key set twice", "sqlite_home = '/a'\nsqlite_home = '/a'\n"],
+    ["a file Codex cannot parse", 'sqlite_home = \'/a\'\nnote = """\n'],
+  ])("cannot read the value of %s", (_name, config) => {
+    NodeAssert.deepStrictEqual(codexConfigSqliteHome(config), { value: undefined });
+  });
+
+  it("returns nothing for a config without the setting", () => {
+    NodeAssert.equal(codexConfigSqliteHome('[mcp_servers.x.env]\nsqlite_home = "/a"\n'), undefined);
   });
 });

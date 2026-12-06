@@ -13,7 +13,7 @@ import {
   CODEX_PINNED_SQLITE_HOME_ENV,
   codexLaunchArgSettingSqliteHome,
 } from "../codexLaunchArgs.ts";
-import { codexConfigSetsSqliteHome } from "../codexSqliteHomeSetting.ts";
+import { codexConfigSqliteHome } from "../codexSqliteHomeSetting.ts";
 
 export interface CodexHomeLayout {
   readonly mode: "direct" | "authOverlay";
@@ -186,6 +186,8 @@ class CodexShadowHomeSqliteSettingError extends Schema.TaggedError<CodexShadowHo
     setting: Schema.Literals(["relativeEnvironment", "configFile", "launchArgs"]),
     /** The relative path, the config file, or the launch arg. */
     value: Schema.String,
+    /** For a config file, the directory T3 checked, which the setting may name instead. */
+    sqliteHomePath: Schema.optional(Schema.String),
   },
 ) {
   override get message(): string {
@@ -198,7 +200,11 @@ class CodexShadowHomeSqliteSettingError extends Schema.TaggedError<CodexShadowHo
       this.setting === "configFile"
         ? `'${this.value}' sets sqlite_home`
         : `The Codex launch arguments set sqlite_home ('${this.value}')`;
-    return `${where}, which Codex ranks above CODEX_SQLITE_HOME. ${why}, and T3 checks that directory only when CODEX_SQLITE_HOME names it. Remove the sqlite_home setting used by the shadow home '${this.effectiveHomePath}' and retry. To keep its directory, set CODEX_SQLITE_HOME to that path instead. T3 did not change any SQLite files.`;
+    const keep =
+      this.sqliteHomePath === undefined
+        ? ""
+        : ` A sqlite_home that names '${this.sqliteHomePath}', the directory T3 checked, can stay.`;
+    return `${where}, which Codex ranks above CODEX_SQLITE_HOME. ${why}, and T3 checks that directory only when CODEX_SQLITE_HOME names it. Remove the sqlite_home setting used by the shadow home '${this.effectiveHomePath}' and retry. To keep its directory, set CODEX_SQLITE_HOME to that path instead.${keep} T3 did not change any SQLite files.`;
   }
 }
 
@@ -400,6 +406,10 @@ export const codexHomeEnvironment = Effect.fn("CodexHomeLayout.codexHomeEnvironm
     ...(windows ? { [CODEX_PINNED_SQLITE_HOME_ENV]: sqliteHomePath } : {}),
   });
 
+  const configSqliteHomes: Array<{
+    readonly configPath: string;
+    readonly value: string | undefined;
+  }> = [];
   if (windows) {
     // Codex run by hand in a provider terminal gets no argument from T3, and a setting T3 outranked
     // without saying so would look like lost history.
@@ -427,15 +437,36 @@ export const codexHomeEnvironment = Effect.fn("CodexHomeLayout.codexHomeEnvironm
                 }),
         }),
       );
-      if (codexConfigSetsSqliteHome(config)) {
+      const setting = codexConfigSqliteHome(config);
+      if (setting) configSqliteHomes.push({ configPath, value: setting.value });
+    }
+  }
+
+  // One directory has many spellings: an alias, another letter case, a trailing separator.
+  const canonical = (directory: string) =>
+    fileSystem.realPath(directory).pipe(Effect.orElseSucceed(() => path.resolve(directory)));
+  // A config sqlite_home naming the directory T3 checked is the usual manual workaround,
+  // and Codex run by hand would open the same files. Any other value would outrank the pin there.
+  const routeChecked = Effect.fn("CodexHomeLayout.routeChecked")(function* (
+    sqliteHomePath: string,
+  ) {
+    for (const { configPath, value } of configSqliteHomes) {
+      const same =
+        value !== undefined &&
+        path.isAbsolute(value) &&
+        (yield* canonical(value)).toLowerCase() ===
+          (yield* canonical(sqliteHomePath)).toLowerCase();
+      if (!same) {
         return yield* new CodexShadowHomeSqliteSettingError({
           ...context,
           setting: "configFile",
           value: configPath,
+          sqliteHomePath,
         });
       }
     }
-  }
+    return route(sqliteHomePath);
+  });
 
   if (override) {
     // Codex expands `~` itself, and a relative home is safe where a link opens by its target.
@@ -449,9 +480,6 @@ export const codexHomeEnvironment = Effect.fn("CodexHomeLayout.codexHomeEnvironm
         value: override,
       });
     }
-    // One directory has many spellings: an alias, another letter case, a trailing separator.
-    const canonical = (directory: string) =>
-      fileSystem.realPath(directory).pipe(Effect.orElseSucceed(() => path.resolve(directory)));
     const sqliteHomePath = yield* canonical(expanded);
     if (sqliteHomePath.toLowerCase() === (yield* canonical(layout.sharedHomePath)).toLowerCase()) {
       // Naming the shared home routes as if unset, so it gets the same check for stranded data.
@@ -461,7 +489,7 @@ export const codexHomeEnvironment = Effect.fn("CodexHomeLayout.codexHomeEnvironm
         effectiveHomePath,
       );
       if (strandedError) return yield* strandedError;
-      return route(layout.sharedHomePath);
+      return yield* routeChecked(layout.sharedHomePath);
     }
     // Naming a directory outright, the shadow included, must not reach a database through a link.
     for (const entryName of yield* readHomeEntries(
@@ -487,7 +515,7 @@ export const codexHomeEnvironment = Effect.fn("CodexHomeLayout.codexHomeEnvironm
         });
       }
     }
-    return route(sqliteHomePath);
+    return yield* routeChecked(sqliteHomePath);
   }
 
   const { regularDatabases, linkedDatabases, strandedError } = yield* readShadowSqliteEntries(
@@ -496,7 +524,7 @@ export const codexHomeEnvironment = Effect.fn("CodexHomeLayout.codexHomeEnvironm
     effectiveHomePath,
   );
   if (strandedError) return yield* strandedError;
-  if (regularDatabases.size === 0) return route(layout.sharedHomePath);
+  if (regularDatabases.size === 0) return yield* routeChecked(layout.sharedHomePath);
   const sharedDatabases = (yield* readHomeEntries(
     fileSystem,
     layout,
@@ -527,7 +555,7 @@ export const codexHomeEnvironment = Effect.fn("CodexHomeLayout.codexHomeEnvironm
     });
   }
   // Neither home holds every database, so the shadow keeps its own and links the shared ones.
-  return route(effectiveHomePath);
+  return yield* routeChecked(effectiveHomePath);
 });
 
 const removePrivateSymlink = Effect.fn("CodexHomeLayout.removePrivateSymlink")(function* (input: {

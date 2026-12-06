@@ -299,6 +299,38 @@ it.layer(NodeServices.layer)("CodexHomeLayout", (it) => {
         }),
     );
 
+    // Partitioned model caches stay private and SQLite stays out, both through one entry filter.
+    it.effect.skipIf(!symlinksSupported)(
+      "keeps partitioned model caches private and SQLite out of a Windows shadow",
+      () =>
+        Effect.gen(function* () {
+          const fileSystem = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const { sharedHome, shadowHome, layout } = yield* makeShadowLayout();
+          yield* writeTextFile(path.join(sharedHome, "models_cache.t3code.json"), "{}");
+          yield* writeTextFile(path.join(sharedHome, "state_5.sqlite"), "db");
+          yield* writeTextFile(path.join(sharedHome, "state_5.sqlite-wal"), "wal");
+          yield* writeTextFile(path.join(sharedHome, "history.jsonl"), "");
+          yield* fileSystem.symlink(
+            path.join(sharedHome, "models_cache.t3code.json"),
+            path.join(shadowHome, "models_cache.t3code.json"),
+          );
+
+          for (let run = 0; run < 2; run++) {
+            expect(yield* materializeCodexShadowHome(layout, {})).toEqual(
+              yield* routedTo(sharedHome),
+            );
+          }
+
+          const entries = yield* fileSystem.readDirectory(shadowHome);
+          expect(entries.filter((entry) => entry.includes(".sqlite"))).toEqual([]);
+          expect(entries).not.toContain("models_cache.t3code.json");
+          expect(yield* fileSystem.readLink(path.join(shadowHome, "history.jsonl"))).toBe(
+            path.join(sharedHome, "history.jsonl"),
+          );
+        }).pipe(Effect.provideService(HostProcess.Platform, "win32")),
+    );
+
     it.effect.skipIf(!symlinksSupported)(
       "accepts legacy SQLite links with empty or index-only sidecars",
       () =>
@@ -657,6 +689,74 @@ it.layer(NodeServices.layer)("CodexHomeLayout", (it) => {
           for (const launched of yield* launch()) {
             expect(launched).toMatchObject({ success: { CODEX_SQLITE_HOME: sharedHome } });
           }
+        }).pipe(Effect.provideService(HostProcess.Platform, "win32")),
+    );
+
+    // regression: #24486 the issue's workaround puts the shared home in the shared config.toml as
+    // sqlite_home, and refusing it left those Windows shadows disabled after the upgrade.
+    it.effect.skipIf(!symlinksSupported)(
+      "keeps a Windows sqlite_home that names the directory T3 checked",
+      () =>
+        Effect.gen(function* () {
+          const fileSystem = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const { sharedHome, shadowHome, layout } = yield* makeShadowLayout();
+          const sharedConfig = path.join(sharedHome, "config.toml");
+          yield* writeTextFile(path.join(sharedHome, "goals_1.sqlite"), "db");
+          yield* fileSystem.symlink(
+            path.join(sharedHome, "goals_1.sqlite"),
+            path.join(shadowHome, "goals_1.sqlite"),
+          );
+          yield* writeTextFile(path.join(shadowHome, "goals_1.sqlite-wal"), "");
+          const alias = path.join(
+            yield* fileSystem.realPath(yield* makeTempDir("t3code-alias-")),
+            "home",
+          );
+          yield* fileSystem.symlink(sharedHome, alias);
+          const launch = (environment: NodeJS.ProcessEnv = {}) =>
+            Effect.all([
+              materializeCodexShadowHome(layout, environment).pipe(Effect.result),
+              codexHomeEnvironment(layout, environment).pipe(Effect.result),
+            ]);
+
+          for (const value of [`'${sharedHome}'`, `"${sharedHome}/" # shared`, `'${alias}'`]) {
+            yield* writeTextFile(sharedConfig, `model = "gpt"\nsqlite_home = ${value}\n`);
+            for (const launched of yield* launch()) {
+              expect(launched).toMatchObject({
+                success: { CODEX_SQLITE_HOME: sharedHome, T3CODE_CODEX_SQLITE_HOME: sharedHome },
+              });
+            }
+          }
+
+          // Any other directory, or one Codex might resolve differently, still outranks the pin.
+          for (const value of [`'${shadowHome}'`, "'~/.codex'", "'.codex'", "1"]) {
+            yield* writeTextFile(sharedConfig, `sqlite_home = ${value}\n`);
+            for (const refused of yield* launch()) {
+              expect(refused).toMatchObject({
+                _tag: "Failure",
+                failure: {
+                  _tag: "CodexShadowHomeSqliteSettingError",
+                  setting: "configFile",
+                  // The shadow's config.toml is a link to this file once a launch has set it up.
+                  value: expect.stringMatching(/config\.toml$/u),
+                  sqliteHomePath: sharedHome,
+                },
+              });
+            }
+          }
+
+          // An explicit CODEX_SQLITE_HOME is the directory checked, so the setting may name it.
+          const elsewhere = yield* fileSystem.realPath(yield* makeTempDir("t3code-codex-sqlite-"));
+          yield* writeTextFile(sharedConfig, `sqlite_home = '${elsewhere}'\n`);
+          for (const launched of yield* launch({ CODEX_SQLITE_HOME: elsewhere })) {
+            expect(launched).toMatchObject({ success: { CODEX_SQLITE_HOME: elsewhere } });
+          }
+          for (const refused of yield* launch()) {
+            expect(refused).toMatchObject({ _tag: "Failure", failure: { setting: "configFile" } });
+          }
+          expect(
+            yield* fileSystem.readFileString(path.join(shadowHome, "goals_1.sqlite-wal")),
+          ).toBe("");
         }).pipe(Effect.provideService(HostProcess.Platform, "win32")),
     );
 

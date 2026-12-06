@@ -12,13 +12,62 @@ const unescapeKey = (key: string) =>
     return code < 0x80 ? String.fromCharCode(code) : escape;
   });
 
+const BASIC_ESCAPES: Record<string, string> = {
+  b: "\b",
+  t: "\t",
+  n: "\n",
+  f: "\f",
+  r: "\r",
+  e: "\u001b",
+  '"': '"',
+  "\\": "\\",
+};
+const VALUE_END = /[ \t]*(?:#[^\n]*)?(?:\r?\n|$)/uy;
+
+/** A one-line string value starting at `start`, or undefined for anything Codex might read otherwise. */
+const readPathValue = (config: string, start: number): string | undefined => {
+  let index = start;
+  while (config[index] === " " || config[index] === "\t") index++;
+  const quote = config[index];
+  if ((quote !== "'" && quote !== '"') || config.startsWith(quote.repeat(3), index))
+    return undefined;
+  let value = "";
+  for (index++; index < config.length; index++) {
+    const char = config[index] ?? "";
+    if (char === "\n") return undefined;
+    if (char === quote) break;
+    if (char !== "\\" || quote === "'") {
+      value += char;
+      continue;
+    }
+    const escape = config[++index] ?? "";
+    const hexLength = escape === "u" ? 4 : escape === "U" ? 8 : escape === "x" ? 2 : 0;
+    if (hexLength > 0) {
+      const hex = config.slice(index + 1, index + 1 + hexLength);
+      const code = Number.parseInt(hex, 16);
+      const valid = /^[0-9A-Fa-f]+$/u.test(hex) && hex.length === hexLength;
+      if (!valid || code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff)) return undefined;
+      value += String.fromCodePoint(code);
+      index += hexLength;
+    } else if (escape in BASIC_ESCAPES) value += BASIC_ESCAPES[escape];
+    else return undefined;
+  }
+  if (config[index] !== quote) return undefined;
+  VALUE_END.lastIndex = index + 1;
+  return VALUE_END.test(config) ? value : undefined;
+};
+
 /**
- * Whether a Codex config.toml sets `sqlite_home`. Codex reads it from the root table only, so a
- * table's key of that name, such as an MCP server's environment variable, and the text of a
- * string or a comment are not the setting.
+ * Whether a Codex config.toml sets `sqlite_home`, and to what. Codex reads it from the root table
+ * only, so a table's key of that name, such as an MCP server's environment variable, and the text
+ * of a string or a comment are not the setting. The value is known only for a one-line string in
+ * a file Codex can parse.
  */
-export const codexConfigSetsSqliteHome = (config: string): boolean => {
+export const codexConfigSqliteHome = (
+  config: string,
+): { readonly value: string | undefined } | undefined => {
   let unclosed = false;
+  const values: Array<string | undefined> = [];
 
   /** The index after the string that opens at `start`. */
   const stringEnd = (start: number) => {
@@ -65,7 +114,9 @@ export const codexConfigSetsSqliteHome = (config: string): boolean => {
       }
       ASSIGNMENT.lastIndex = index;
       // `sqlite_home.x` is a table, which Codex does not read as a path.
-      if (key === "sqlite_home" && ASSIGNMENT.test(config)) return true;
+      if (key === "sqlite_home" && ASSIGNMENT.test(config)) {
+        values.push(readPathValue(config, ASSIGNMENT.lastIndex));
+      }
     }
     // A value ends at the first newline outside its strings, arrays and inline tables.
     let depth = 0;
@@ -81,5 +132,11 @@ export const codexConfigSetsSqliteHome = (config: string): boolean => {
     }
     if (depth > 0) unclosed = true;
   }
-  return unclosed && SQLITE_HOME_LINE.test(config);
+  if (unclosed) return SQLITE_HOME_LINE.test(config) ? { value: undefined } : undefined;
+  if (values.length === 0) return undefined;
+  // Codex drops a config that sets one key twice.
+  return { value: values.length === 1 ? values[0] : undefined };
 };
+
+export const codexConfigSetsSqliteHome = (config: string): boolean =>
+  codexConfigSqliteHome(config) !== undefined;
