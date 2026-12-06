@@ -8920,6 +8920,33 @@
   "3d4be11b053efa4a": ["Rutt ", ["position"], " av ", ["count"]],
   "ebecc712208e02ad": [["address"], " · hittad automatiskt"],
   "369d06ab8037283f": "Gäller rutten som är markerad Används. Andra rutter kan ha andra behörigheter och har inte kontrollerats.",
+  "27466aeeff56956a": ["Uppdatera ", ["environment"], "?"],
+  "11f1a4ff0c4d7992": [
+    "Installera ",
+    ["product"],
+    " ",
+    ["version"],
+    ". Servern startar om och återansluter. Pågående trådar kan avbrytas."
+  ],
+  "97dc8d17b7903d75": "Uppdatera",
+  "4ed36b1c42bbf339": "Kunde inte uppdatera servern",
+  "33568e1ec527ca9b": "Startar om och återansluter…",
+  "b87311431b699e09": "Installerar uppdatering…",
+  "2afa39d723d2310b": "Laddar ned uppdatering…",
+  "efba0a0ea1acffb0": "Uppdatera manuellt",
+  "fd5639b545281ae6": "Kunde inte söka efter uppdateringar.",
+  "090e7070ddac5217": "Söker efter uppdateringar…",
+  "a15257510a1a91f5": "Du har den senaste versionen.",
+  "29ae57a173db626e": "Ingen nyare version är tillgänglig än.",
+  "9b6270295aed9be3": ["Version ", ["version"], " är tillgänglig."],
+  "df0efc81cb7bcfa1": ["Version ", ["version"]],
+  "4a5322248e3eb6a1": "Uppdatering krävs",
+  "caff9e960d27a0aa": ["Hanteras av ", ["organization"]],
+  "56a8ce1ec65b9995": ["Uppdaterad till ", ["version"], "."],
+  "513d89bb3dc1272b": ["Få hjälp från ", ["organization"]],
+  "785d723afe13e35d": "Sök efter uppdateringar",
+  "a6fb12d3c1a0859c": "Försök uppdatera igen",
+  "72dea87608e4858d": ["Uppdatera till ", ["version"]],
   "b752d257b98e76e8": "Git-repo",
   "bf3283f05a785a2d": "Mapp",
   "e9e59cea46148bff": "Saknas",
@@ -8967,7 +8994,6 @@
   "3bc87e304318762a": "Åtgärden kunde inte slutföras. Försök igen.",
   "4b600395ccdec9fc": "Anslutning",
   "3506f333d9e42368": "Den här anslutningen har inte behörighet att hantera miljön.",
-  "513d89bb3dc1272b": ["Få hjälp från ", ["organization"]],
   "034a77be6f19e5b8": "Uppdatera leverantörer",
   "3ca016f9b59fd6a9": "Leverantörsstatusen uppdaterades.",
   "bae722e02c33e562": [["version"], " · Senaste ", ["latest"]],
@@ -8980,20 +9006,6 @@
   "028bf979f151d2a6": ["Uppdatera ", ["provider"]],
   "765b349b61bb515d": "Miljön är inte längre sparad på den här enheten.",
   "7489306a36fff015": "Anslut miljön för att hantera den.",
-  "3acb3ded546dd009": [
-    "Version ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "8b48abfdcbafa969": [
-    "Hanteras av ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
   "d3284a7eb4a66f1b": "Uppdatera leverantören på miljöns dator.",
   "0dba4d3b48f689c8": "Köa",
   "956651298f452ba0": "Ditt meddelande väntar och körs när den aktuella omgången är klar.",

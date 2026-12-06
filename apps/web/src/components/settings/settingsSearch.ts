@@ -1000,6 +1000,12 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("about check for updates download install upgrade release")],
   },
   {
+    id: "server-update",
+    title: msg("Server update"),
+    to: "/settings/about",
+    primaryEnvironmentOnly: true,
+  },
+  {
     id: "cli-command",
     title: msg("l3 command"),
     to: "/settings/about",

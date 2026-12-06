@@ -20,6 +20,7 @@ import {
   applyWorkflowRunsUpdate,
   type ServerSelfUpdateProgressEvent,
   type ServerSelfUpdateResult,
+  type ServerUpdateStatus,
   resolveProviderInstanceEnabled,
   shouldRecommendDatabaseCompaction,
   type UsageSummary,
@@ -50,7 +51,6 @@ import {
   createEnvironmentRpcQueryAtomFamily,
   createEnvironmentRpcSubscriptionAtomFamily,
   createEnvironmentSubscriptionAtomFamily,
-  createRuntimeCommand,
 } from "./runtime.ts";
 import * as EnvironmentRegistry from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
@@ -105,17 +105,40 @@ export type ServerUpdateState =
       readonly i18nMessage?: MarkedText;
     };
 
-export interface ServerUpdateTarget {
-  readonly environmentId: EnvironmentId;
-  readonly input: EnvironmentRpcInput<typeof WS_METHODS.serverUpdateServer>;
+export function resolveServerUpdateOffer(
+  result: AsyncResult.AsyncResult<ServerUpdateStatus, unknown>,
+  currentVersion: string | undefined,
+  canMaintain: boolean,
+) {
+  if (AsyncResult.isFailure(result)) return { kind: "check-error", reason: null } as const;
+  if (!AsyncResult.isSuccess(result)) return { kind: "checking" } as const;
+
+  const status = result.value;
+  if (currentVersion !== undefined && status.currentVersion !== currentVersion)
+    return { kind: "checking" } as const;
+  if (status.checkError !== undefined)
+    return { kind: "check-error", reason: status.checkError } as const;
+  if (status.latestVersion === null) return { kind: "no-release" } as const;
+  if (!status.updateAvailable) return { kind: "up-to-date" } as const;
+
+  const version = status.latestVersion;
+  if (status.updater !== "boot-service") {
+    return { kind: "manual", version, reason: status.updaterReason ?? null } as const;
+  }
+  return canMaintain
+    ? ({ kind: "available", version } as const)
+    : ({ kind: "no-permission", version } as const);
 }
 
 const IDLE_SERVER_UPDATE_STATE: ServerUpdateState = { status: "idle" };
+const EMPTY_SERVER_UPDATE_STATUS = AsyncResult.initial<ServerUpdateStatus, Error>();
+const EMPTY_SERVER_UPDATE_STATUS_ATOM = Atom.make(EMPTY_SERVER_UPDATE_STATUS);
 const EMPTY_SERVER_UPDATE_STATE_ATOM = Atom.make<ServerUpdateState>(IDLE_SERVER_UPDATE_STATE).pipe(
   Atom.withLabel("environment-data:server:update-state:empty"),
 );
 export const serverUpdateStateAtom = Atom.family((environmentId: EnvironmentId) =>
   Atom.make<ServerUpdateState>(IDLE_SERVER_UPDATE_STATE).pipe(
+    Atom.setIdleTTL(5 * 60_000),
     Atom.withLabel(`environment-data:server:update-state:${environmentId}`),
   ),
 );
@@ -1108,17 +1131,32 @@ export function createServerEnvironmentAtoms<R, E>(
   );
   const updateStateAtom = (environmentId: EnvironmentId | null) =>
     environmentId === null ? EMPTY_SERVER_UPDATE_STATE_ATOM : updateStateValueAtom(environmentId);
-  const updateServer = createRuntimeCommand<
-    EnvironmentRegistry.EnvironmentRegistry | Persistence.EnvironmentCacheStore | R,
-    E,
-    ServerUpdateTarget,
-    ServerSelfUpdateResult,
-    unknown
-  >(runtime, {
+  const queryUpdateStatus = createEnvironmentRpcQueryAtomFamily(runtime, {
+    label: "environment-data:server:update-status",
+    tag: WS_METHODS.serverGetUpdateStatus,
+    staleTimeMs: 10 * 60_000,
+    refreshIntervalMs: 10 * 60_000,
+  });
+  const updateStatusFamily = Atom.family((environmentId: EnvironmentId) => {
+    const query = queryUpdateStatus({ environmentId, input: {} });
+    return Atom.make((get) =>
+      get(configValueAtom(environmentId))?.environment.capabilities.serverUpdateStatus === true
+        ? get(query)
+        : EMPTY_SERVER_UPDATE_STATUS,
+    ).pipe(Atom.withLabel(`environment-data:server:update-status:${environmentId}`));
+  });
+  const updateStatusAtom = (environmentId: EnvironmentId | null) =>
+    environmentId === null ? EMPTY_SERVER_UPDATE_STATUS_ATOM : updateStatusFamily(environmentId);
+  const refreshUpdateStatus = (registry: AtomRegistry.AtomRegistry, environmentId: EnvironmentId) =>
+    registry.refresh(queryUpdateStatus({ environmentId, input: {} }));
+
+  const updateServer = createEnvironmentRpcCommand(runtime, {
     label: "environment-data:server:update-server",
+    tag: WS_METHODS.serverUpdateServer,
     scheduler: updateScheduler,
     concurrency: configConcurrency,
-    execute: Effect.fn("ServerUpdate.updateServer")(function (target, atomRegistry) {
+    execute: Effect.fn("ServerUpdate.updateServer")(function (input, atomRegistry, environmentId) {
+      const target = { environmentId, input };
       const stateAtom = serverUpdateStateAtom(target.environmentId);
       let targetVersion = target.input.targetVersion;
       let fromVersion =
@@ -1703,12 +1741,8 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:trace-diagnostics",
       tag: WS_METHODS.serverGetTraceDiagnostics,
     }),
-    npmRelease: createEnvironmentRpcQueryAtomFamily(runtime, {
-      label: "environment-data:server:npm-release",
-      tag: WS_METHODS.serverGetNpmRelease,
-      staleTimeMs: 60_000,
-      refreshIntervalMs: 5 * 60_000,
-    }),
+    updateStatusAtom,
+    refreshUpdateStatus,
     processDiagnostics: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:server:process-diagnostics",
       tag: WS_METHODS.serverGetProcessDiagnostics,
