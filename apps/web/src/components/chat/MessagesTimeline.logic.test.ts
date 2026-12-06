@@ -3252,6 +3252,196 @@ describe("failed turn transcript", () => {
       });
     },
   );
+
+  it.each(
+    (
+      [
+        ["running"],
+        ["failed"],
+        ["running", "running"],
+        ["failed", "failed"],
+        ["failed", "running"],
+        ["failed", "completed"],
+        ["completed", "running"],
+        ["completed", "completed"],
+        ["failed", "completed", "completed"],
+      ] as const
+    ).map((statuses) => ({ statuses })),
+  )(
+    "keeps non-foldable trailing $statuses tools standalone while completed-only trailing groups stay collapsible",
+    ({ statuses }) => {
+      const runId = RunId.make("failed-trailing-run");
+      const threadId = ThreadId.make("failed-trailing-thread");
+      const at = (second: number) => DateTime.makeUnsafe(`2026-09-20T12:00:0${second}.000Z`);
+      const base = (id: string, ordinal: number) => ({
+        id: TurnItemId.make(id),
+        threadId,
+        runId,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal,
+        status: "completed" as const,
+        title: null,
+        startedAt: at(ordinal),
+        completedAt: at(ordinal),
+        updatedAt: at(ordinal),
+      });
+      const projected = (
+        item: OrchestrationV2TurnItem,
+        position: number,
+      ): OrchestrationV2ProjectedTurnItem => ({
+        position,
+        visibility: "local",
+        sourceThreadId: threadId,
+        sourceItemId: item.id,
+        item,
+      });
+      const trailingItems = statuses.map((status, index): OrchestrationV2TurnItem => ({
+        ...base(`trailing-${index}`, index + 3),
+        type: "command_execution",
+        status,
+        completedAt: status === "running" ? null : at(index + 3),
+        input: status === "failed" ? "false" : "pwd",
+        output: status === "failed" ? "exit status 1" : "",
+        ...(status === "running" ? {} : { exitCode: status === "failed" ? 1 : 0 }),
+      }));
+      const items: OrchestrationV2ProjectedTurnItem[] = [
+        projected(
+          {
+            ...base("prompt", 0),
+            type: "user_message",
+            messageId: MessageId.make("prompt"),
+            createdBy: "user",
+            creationSource: "web",
+            inputIntent: "turn_start",
+            text: "Run checks",
+            attachments: [],
+          },
+          0,
+        ),
+        projected(
+          {
+            ...base("command-before", 1),
+            type: "command_execution",
+            input: "pwd",
+            output: "",
+            exitCode: 0,
+          },
+          1,
+        ),
+        projected(
+          {
+            ...base("reply", 2),
+            type: "assistant_message",
+            messageId: MessageId.make("reply"),
+            text: "Running the final checks.",
+            streaming: false,
+          },
+          2,
+        ),
+        ...trailingItems.map((item, index) => projected(item, index + 3)),
+        projected(
+          {
+            ...base("failure", statuses.length + 3),
+            type: "error",
+            status: "failed",
+            failure: {
+              class: "provider_error",
+              message: "The provider stopped this turn.",
+              code: null,
+              retryable: true,
+            },
+          },
+          statuses.length + 3,
+        ),
+      ];
+      const timelineEntries = deriveTimelineEntriesFromVisibleTurnItems({
+        visibleTurnItems: items,
+        optimisticMessages: [],
+      });
+      const hasCollapsibleCompletedPair = statuses.some(
+        (status, index) => status === "completed" && statuses[index + 1] === "completed",
+      );
+      const nonCompletedIds = trailingItems
+        .filter((item) => item.status !== "completed")
+        .map((item) => String(item.id));
+      const standaloneWorkGroups = (rows: ReturnType<typeof deriveMessagesTimelineRows>) =>
+        rows.flatMap((row) =>
+          row.kind === "work" && !row.isExpandedToolGroup
+            ? [row.groupedEntries.map((entry) => entry.id)]
+            : [],
+        );
+      for (const latestRun of [
+        {
+          runId,
+          status: "failed" as const,
+          startedAt: DateTime.formatIso(at(0)),
+          completedAt: DateTime.formatIso(at(statuses.length + 3)),
+        },
+        {
+          runId: RunId.make("newer-run"),
+          status: "completed" as const,
+          startedAt: DateTime.formatIso(at(statuses.length + 3)),
+          completedAt: DateTime.formatIso(at(statuses.length + 3)),
+        },
+      ]) {
+        const collapsed = deriveMessagesTimelineRows({
+          timelineEntries,
+          latestRun,
+          isWorking: false,
+          turnDiffSummaries: [],
+          supportsConversationRollback: false,
+        });
+        expect(collapsed.some((row) => row.kind === "turn-fold")).toBe(true);
+        expect(collapsed.some((row) => row.kind === "work-toggle")).toBe(false);
+        expect(standaloneWorkGroups(collapsed)).toEqual([
+          ...nonCompletedIds.map((id) => [id]),
+          ["failure"],
+        ]);
+
+        const expanded = deriveMessagesTimelineRows({
+          timelineEntries,
+          latestRun,
+          expandedRunIds: new Set([runId]),
+          isWorking: false,
+          turnDiffSummaries: [],
+          supportsConversationRollback: false,
+        });
+        const workToggle = expanded.find((row) => row.kind === "work-toggle");
+        if (hasCollapsibleCompletedPair) {
+          expect(workToggle).toMatchObject({ hiddenCount: 2, expanded: false });
+          for (const id of nonCompletedIds) {
+            expect(standaloneWorkGroups(expanded)).toContainEqual([id]);
+          }
+        } else {
+          expect(workToggle).toBeUndefined();
+          expect(standaloneWorkGroups(expanded)).toEqual([
+            ["command-before"],
+            ...trailingItems.map((item) => [String(item.id)]),
+            ["failure"],
+          ]);
+        }
+
+        const expandedTools = deriveMessagesTimelineRows({
+          timelineEntries,
+          latestRun,
+          expandedRunIds: new Set([runId]),
+          expandedWorkGroupIds: new Set(workToggle ? [workToggle.groupId] : []),
+          isWorking: false,
+          turnDiffSummaries: [],
+          supportsConversationRollback: false,
+        });
+        expect(
+          expandedTools.flatMap((row) =>
+            row.kind === "work" ? row.groupedEntries.map((entry) => entry.id) : [],
+          ),
+        ).toEqual(["command-before", ...trailingItems.map((item) => String(item.id)), "failure"]);
+      }
+    },
+  );
 });
 
 describe("live subagents after their parent turn settles", () => {

@@ -2116,3 +2116,156 @@ it("keeps concurrent approvals actionable outside collapsed work and restores se
     .toBeVisible();
   await expect.element(screen.getByText("Open the current tab", { exact: true })).toBeVisible();
 });
+
+it("renders lone in-progress tools on settled failed turns in WorkGroupSection", async () => {
+  setup();
+  const threadId = ThreadId.make("failed-lone-running-thread");
+  const at = (second: number) => DateTime.makeUnsafe(`2026-09-20T12:00:0${second}.000Z`);
+  const makeItem = (runId: RunId, id: string, ordinal: number, fields: Record<string, unknown>) =>
+    ({
+      position: ordinal,
+      visibility: "local",
+      sourceThreadId: threadId,
+      sourceItemId: TurnItemId.make(id),
+      item: {
+        id: TurnItemId.make(id),
+        threadId,
+        runId,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal,
+        status: "completed",
+        title: null,
+        startedAt: at(ordinal),
+        completedAt: at(ordinal),
+        updatedAt: at(ordinal),
+        ...fields,
+      },
+    }) as never;
+
+  const foldedRunId = RunId.make("failed-folded-run");
+  const foldedEntries = deriveTimelineEntriesFromVisibleTurnItems({
+    visibleTurnItems: [
+      makeItem(foldedRunId, "prompt-1", 0, {
+        type: "user_message",
+        messageId: MessageId.make("prompt-1"),
+        createdBy: "user",
+        creationSource: "web",
+        inputIntent: "turn_start",
+        text: "Check workspace",
+        attachments: [],
+      }),
+      makeItem(foldedRunId, "cmd-before-error", 1, {
+        type: "command_execution",
+        status: "running",
+        completedAt: null,
+        input: "pwd",
+        output: "",
+      }),
+      makeItem(foldedRunId, "failure-1", 2, {
+        type: "error",
+        status: "failed",
+        failure: {
+          class: "provider_error",
+          message: "The provider stopped this turn.",
+          code: null,
+          retryable: true,
+        },
+      }),
+    ],
+    optimisticMessages: [],
+  });
+
+  const props = baseProps();
+  await using screen = await renderElement(
+    <MessagesTimeline
+      {...props}
+      timelineEntries={foldedEntries}
+      latestRun={{
+        runId: foldedRunId,
+        status: "failed",
+        startedAt: DateTime.formatIso(at(0)),
+        completedAt: DateTime.formatIso(at(2)),
+      }}
+      isWorking={false}
+    />,
+  );
+  await expect.element(screen.getByText("The provider stopped this turn.")).toBeVisible();
+  expect(screen.container.querySelector('[data-work-entry-id="cmd-before-error"]')).toBeNull();
+
+  await click(screen.button(/^Worked/));
+  await vi.waitFor(() => {
+    const row = screen.container.querySelector('[data-work-entry-id="cmd-before-error"]');
+    expect(row).not.toBeNull();
+    expect(row?.textContent).toContain("pwd");
+  });
+
+  const trailingRunId = RunId.make("failed-trailing-run");
+  const trailingEntries = deriveTimelineEntriesFromVisibleTurnItems({
+    visibleTurnItems: [
+      makeItem(trailingRunId, "prompt-2", 0, {
+        type: "user_message",
+        messageId: MessageId.make("prompt-2"),
+        createdBy: "user",
+        creationSource: "web",
+        inputIntent: "turn_start",
+        text: "Inspect status",
+        attachments: [],
+      }),
+      makeItem(trailingRunId, "cmd-preceding", 1, {
+        type: "command_execution",
+        status: "completed",
+        input: "echo start",
+        output: "",
+        exitCode: 0,
+      }),
+      makeItem(trailingRunId, "reply-2", 2, {
+        type: "assistant_message",
+        messageId: MessageId.make("reply-2"),
+        text: "Checking status.",
+        streaming: false,
+      }),
+      makeItem(trailingRunId, "cmd-trailing-running", 3, {
+        type: "command_execution",
+        status: "running",
+        completedAt: null,
+        input: "git status",
+        output: "",
+      }),
+      makeItem(trailingRunId, "failure-2", 4, {
+        type: "error",
+        status: "failed",
+        failure: {
+          class: "provider_error",
+          message: "The provider stopped this turn.",
+          code: null,
+          retryable: true,
+        },
+      }),
+    ],
+    optimisticMessages: [],
+  });
+
+  await screen.rerender(
+    <MessagesTimeline
+      {...props}
+      routeThreadKey={`${props.routeThreadKey}-trailing`}
+      timelineEntries={trailingEntries}
+      latestRun={{
+        runId: trailingRunId,
+        status: "failed",
+        startedAt: DateTime.formatIso(at(0)),
+        completedAt: DateTime.formatIso(at(4)),
+      }}
+      isWorking={false}
+    />,
+  );
+  await vi.waitFor(() => {
+    const row = screen.container.querySelector('[data-work-entry-id="cmd-trailing-running"]');
+    expect(row).not.toBeNull();
+    expect(row?.textContent).toContain("git status");
+  });
+});

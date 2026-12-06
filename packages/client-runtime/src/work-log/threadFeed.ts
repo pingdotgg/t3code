@@ -1245,9 +1245,6 @@ function groupAdjacentActivities(
     if (
       isStandaloneActivity ||
       entry.activity.prominent ||
-      (firstActivityEntry !== null &&
-        workEntryDisplayIndicatesToolFailure(firstActivityEntry.activity.workEntry) !==
-          workEntryDisplayIndicatesToolFailure(entry.activity.workEntry)) ||
       (entry.activity.projectedItem.item.type === "subagent") !==
         (firstActivityEntry?.activity.projectedItem.item.type === "subagent") ||
       firstActivityEntry?.runId !== entry.runId ||
@@ -1916,8 +1913,8 @@ function splitTrailingActivityGroup(entry: ThreadFeedActivityGroup) {
     const group = groups.at(-1);
     if (
       group &&
-      workEntryIsFoldableTrailingActivity(group[0]!.workEntry) ===
-        workEntryIsFoldableTrailingActivity(activity.workEntry)
+      workEntryIsFoldableTrailingActivity(group[0]!.workEntry) &&
+      workEntryIsFoldableTrailingActivity(activity.workEntry)
     ) {
       group.push(activity);
     } else {
@@ -2154,19 +2151,27 @@ export function deriveThreadFeedPresentation(
     ) {
       continue;
     }
+    retainedFeed.push(entry);
+    retainedFeedIndices.push(index);
+  }
+  const sourceFeed: typeof retainedFeed = [];
+  const sourceFeedIndices: number[] = [];
+  for (let index = 0; index < retainedFeed.length; index += 1) {
+    const entry = settleSupersededReasoning(
+      retainedFeed[index]!,
+      index === retainedFeed.length - 1,
+    );
+    const feedIndex = retainedFeedIndices[index]!;
     if (entry.type === "activity-group" && trailingActivityGroupIds.has(entry.id)) {
       for (const group of splitTrailingActivityGroup(entry)) {
-        retainedFeed.push(group);
-        retainedFeedIndices.push(index);
+        sourceFeed.push(group);
+        sourceFeedIndices.push(feedIndex);
       }
     } else {
-      retainedFeed.push(entry);
-      retainedFeedIndices.push(index);
+      sourceFeed.push(entry);
+      sourceFeedIndices.push(feedIndex);
     }
   }
-  const sourceFeed = retainedFeed.map((entry, index) =>
-    settleSupersededReasoning(entry, index === retainedFeed.length - 1),
-  );
   const activeTailGroup = sourceFeed.at(-1);
   // A bare `/compact` turn is the compaction itself: its compaction row stands in for the prompt
   // and the live activity row. An answered "compact before continuing?" question folds into the
@@ -2228,7 +2233,7 @@ export function deriveThreadFeedPresentation(
     !sourceFeed.some((entry) => isUserMessageEntry(entry) && feedEntryRunId(entry) === activeRunId);
   for (let sourceIndex = 0; sourceIndex < sourceFeed.length; sourceIndex += 1) {
     const entry = sourceFeed[sourceIndex]!;
-    const feedIndex = retainedFeedIndices[sourceIndex]!;
+    const feedIndex = sourceFeedIndices[sourceIndex]!;
     if (liveFold !== null && !liveFoldPlaced && feedEntryRunId(entry) === activeRunId) {
       if (isUserMessageEntry(entry)) {
         liveFoldReady = activeRunId !== null || entry === runlessPrompt;
