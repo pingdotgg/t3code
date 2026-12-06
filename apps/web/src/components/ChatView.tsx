@@ -3060,14 +3060,16 @@ export default function ChatView(props: ChatViewProps) {
   }
 
   const getShortcutContext = (eventTarget: EventTarget | null = document.activeElement) => {
-    // A thread pop-out's keys come from its own window, which has its own focus.
-    const activeElement =
-      (eventTarget instanceof Node ? eventTarget.ownerDocument : null)?.activeElement ??
-      document.activeElement;
+    // A thread pop-out's keys come from its own window, which has its own focus. The terminal
+    // and the preview are in the main window, and keep their focus there while it is in the back.
+    const targetDocument =
+      (eventTarget instanceof Node ? eventTarget.ownerDocument : null) ?? document;
+    const inMainWindow = targetDocument === document;
+    const activeElement = targetDocument.activeElement;
     return {
-      terminalFocus: getTerminalFocusOwner() !== null,
+      terminalFocus: inMainWindow && getTerminalFocusOwner() !== null,
       terminalOpen: Boolean(terminalUiState.terminalOpen),
-      previewFocus: isPreviewFocused(),
+      previewFocus: inMainWindow && isPreviewFocused(),
       previewOpen: previewPanelOpen,
       rightPanelOpen,
       editableFocus: isEditableFocused(eventTarget),

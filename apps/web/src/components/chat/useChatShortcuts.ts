@@ -207,7 +207,14 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
   });
   const handleSideChatShortcut = useEffectEvent((event: KeyboardEvent, pane: HTMLElement) => {
     if (event.defaultPrevented || isCommandPaletteOpen()) return;
-    if (sideChatOwnerFor(event.target) !== pane || !isSideChatCommandTarget(event.target)) return;
+    // A thread pop-out's pane is alone in its window, so a key on the bare page is its key too.
+    const paneDocument = pane.ownerDocument;
+    const onOwnBarePage = paneDocument !== document && event.target === paneDocument.body;
+    if (
+      !onOwnBarePage &&
+      (sideChatOwnerFor(event.target) !== pane || !isSideChatCommandTarget(event.target))
+    )
+      return;
     const command = resolveChatShortcutCommand(event, input.keybindings, input.scriptKeybindings, {
       context: input.getShortcutContext(event.target),
     });
