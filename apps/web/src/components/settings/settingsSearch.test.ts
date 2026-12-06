@@ -333,11 +333,17 @@ describe("own-post search target availability", () => {
         pullRequestWatchOwnPostsOnly: true,
       });
     }
+    expect(
+      getPullRequestWatchOwnPostsSearchAvailability([capable], {
+        kind: "environment",
+        connectedEnvironments: [],
+      }),
+    ).toEqual({ eligibleEnvironmentIds: [capable.environmentId], isTargetAvailable: false });
     for (const selected of [older, offline, capable]) {
       expect(
         getPullRequestWatchOwnPostsSearchAvailability([capable, older, offline], {
           kind: "environment",
-          environmentIds: [selected.environmentId],
+          connectedEnvironments: selected === offline ? [] : [selected],
         }),
       ).toEqual({
         eligibleEnvironmentIds: [capable.environmentId],
@@ -346,8 +352,8 @@ describe("own-post search target availability", () => {
     }
     expect(
       getPullRequestWatchOwnPostsSearchAvailability([capable, older], {
+        connectedEnvironments: [capable, older],
         kind: "all",
-        environmentIds: [capable.environmentId, older.environmentId],
       }).isTargetAvailable,
     ).toBe(false);
   });

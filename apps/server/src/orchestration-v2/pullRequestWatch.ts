@@ -6,7 +6,11 @@ import type {
   ThreadPullRequestWatch,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
-import { ownPostsCutoff, type OwnPostsSince } from "./pullRequestWatch.core.ts";
+import {
+  ownPostsCutoff,
+  unseenPullRequestRemarks,
+  type OwnPostsSince,
+} from "./pullRequestWatch.core.ts";
 
 /** Bounds consecutive comment-only wakes to stop bot reply loops; check, conflict, or push news resets it. */
 export const PULL_REQUEST_WATCH_WAKE_LIMIT = 10;
@@ -217,21 +221,8 @@ export function evaluatePullRequestWatch(
   const through = Date.parse(watch.remarksThrough);
   const activeAt = (remark: PullRequestComment) => remark.editedAt ?? remark.createdAt;
   const suppressed = watch.suppressedRemarks ?? [];
-  const suppressedById = new Map(suppressed.map((remark) => [remark.id, remark.at]));
-  // Only the initial own-post boundary needs GitHub's whole-second precision.
   const initialOwnThrough = Math.floor(Date.parse(watch.startedAt) / 1000) * 1000;
-  const unseen = (remarks ?? []).filter((remark) => {
-    const at = Date.parse(activeAt(remark));
-    if (suppressedById.get(remark.id) === activeAt(remark)) return false;
-    return (
-      at > through ||
-      (at === through && !watch.remarkIds.includes(remark.id)) ||
-      (remark.author?.login.toLowerCase() === own &&
-        through === Date.parse(watch.startedAt) &&
-        at >= initialOwnThrough &&
-        !watch.remarkIds.includes(remark.id))
-    );
-  });
+  const unseen = unseenPullRequestRemarks(watch, detail, remarks);
   const fresh = unseen.filter(
     (remark) =>
       remark.author?.login.toLowerCase() !== own || Date.parse(activeAt(remark)) >= ownCutoff,

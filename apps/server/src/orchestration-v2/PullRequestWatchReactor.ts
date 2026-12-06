@@ -738,7 +738,9 @@ export const make = Effect.gen(function* () {
           fingerprint === null ? QUIET_REREAD_MS : FINGERPRINT_REREAD_MS,
         )
       : null;
-    const needsSettings = requiresOwnPostsSettings(detail, remarks);
+    const needsSettings = group.targets.some((target) =>
+      requiresOwnPostsSettings(target.watch, detail, remarks),
+    );
     const settings = needsSettings
       ? yield* settingsService.getTrustedSettings.pipe(Effect.orElseSucceed(() => null))
       : null;

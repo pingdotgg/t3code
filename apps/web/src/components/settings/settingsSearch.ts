@@ -15,7 +15,7 @@ import { TYPOGRAPHY_ADVANCED_STORAGE_KEY } from "../../appearanceFonts";
 import { writeLocalStorageValue } from "../../hooks/useLocalStorage";
 import type { MessageResolver } from "../../i18n/messages";
 import { commandLabel } from "./KeybindingsSettings.logic";
-import { supportsPullRequestWatchOwnPosts } from "./scopedSettings";
+import { isConnectedWithConfig, supportsPullRequestWatchOwnPosts } from "./scopedSettings";
 import type { ResolvedSettingsScope } from "./settingsScope";
 
 export type SettingsPath =
@@ -1623,25 +1623,20 @@ export function getThreadAutoSettlementSearchAvailability(
 export function getPullRequestWatchOwnPostsSearchAvailability(
   environments: readonly (Omit<AutoSettlementSearchEnvironment, "serverConfig"> &
     Parameters<typeof supportsPullRequestWatchOwnPosts>[0][number])[],
-  scope?: Pick<ResolvedSettingsScope, "kind" | "environmentIds">,
+  scope?: Pick<ResolvedSettingsScope, "kind"> & {
+    readonly connectedEnvironments: Parameters<typeof supportsPullRequestWatchOwnPosts>[0];
+  },
 ) {
-  const connected = environments.filter(
-    (environment) =>
-      environment.connection.phase === "connected" && environment.serverConfig !== null,
-  );
-  const eligibleEnvironmentIds = connected
+  const eligibleEnvironmentIds = environments
+    .filter(isConnectedWithConfig)
     .filter((environment) => supportsPullRequestWatchOwnPosts([environment]))
     .map((environment) => environment.environmentId);
-  const selected = connected.filter((environment) =>
-    scope?.environmentIds.includes(environment.environmentId),
-  );
   return {
     eligibleEnvironmentIds,
     isTargetAvailable:
       scope !== undefined &&
       scope.kind !== "unavailable" &&
-      selected.length > 0 &&
-      supportsPullRequestWatchOwnPosts(selected),
+      supportsPullRequestWatchOwnPosts(scope.connectedEnvironments),
   };
 }
 

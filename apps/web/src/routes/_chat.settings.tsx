@@ -54,7 +54,10 @@ function SettingsScopeBoundary({ pathname, children }: { pathname: string; child
   const hash = useLocation({ select: (location) => location.hash });
   const searchTarget = getSettingsSearchTargetScope(hash);
   const targetAvailability = searchTarget?.pullRequestWatchOwnPostsOnly
-    ? getPullRequestWatchOwnPostsSearchAvailability(environments, scope)
+    ? getPullRequestWatchOwnPostsSearchAvailability(environments, {
+        ...scope,
+        connectedEnvironments,
+      })
     : searchTarget?.requiresThreadAutoSettlement
       ? getThreadAutoSettlementSearchAvailability(environments, scope)
       : null;

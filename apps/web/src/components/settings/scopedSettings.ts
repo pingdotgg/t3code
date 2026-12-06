@@ -77,7 +77,9 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 }
 
 export function isConnectedWithConfig(
-  environment: Pick<ScopedSettingsEnvironment, "connection" | "serverConfig">,
+  environment: Pick<ScopedSettingsEnvironment, "connection"> & {
+    readonly serverConfig: object | null;
+  },
 ) {
   return environment.connection.phase === "connected" && environment.serverConfig !== null;
 }

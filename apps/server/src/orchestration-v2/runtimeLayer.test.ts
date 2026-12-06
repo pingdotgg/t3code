@@ -7380,6 +7380,9 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
     "rewatch",
     "malformed settings",
     "third-party only",
+    "historical before cursor",
+    "historical delivered",
+    "historical suppressed",
     "non-GitHub",
   ] as const;
   it.effect.each(pullRequestOwnPostConsumptionModes)(
@@ -7449,10 +7452,34 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           ),
         );
         yield* (yield* makeReactor).sweep;
-        if (mode !== "suppression") {
+        if (mode !== "suppression" && mode !== "historical suppressed") {
           yield* settings.updateSettings({ pullRequestWatchOwnPostsEverywhere: true });
         }
         comments = [own];
+        if (mode.startsWith("historical")) {
+          if (mode === "historical before cursor") {
+            comments = [
+              { ...own, createdAt: DateTime.formatIso(DateTime.makeUnsafe(Date.parse(at) - 2000)) },
+            ];
+          } else {
+            yield* (yield* makeReactor).sweep;
+            yield* worker.drain();
+          }
+          comments.push({
+            ...own,
+            id: "third-party",
+            body: "Third-party feedback",
+            author: { ...own.author!, login: "reviewer" },
+            createdAt: DateTime.formatIso(DateTime.makeUnsafe(Date.parse(at) + 2000)),
+          });
+          yield* fs.writeFileString(config.settingsPath, "{malformed");
+          yield* Effect.exit(settings.updateSettings({}));
+          yield* (yield* makeReactor).sweep;
+          yield* worker.drain();
+          const { messages } = yield* orchestrator.getThreadRecords(threadId, ["messages"]);
+          assert.isTrue(messages.some((message) => message.text.includes("Third-party feedback")));
+          return;
+        }
         if (mode === "third-party only" || mode === "non-GitHub") {
           comments = [
             {
