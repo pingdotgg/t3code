@@ -3895,7 +3895,7 @@ it.effect("one run moving sends a watcher an update about that run, not the whol
 
 it.effect("a run cancelled while its start is in flight never executes a step", () =>
   Effect.gen(function* () {
-    const executed = yield* Deferred.make<void>();
+    const executed = yield* Ref.make(0);
     const written = yield* Deferred.make<string>();
     const gate = yield* Deferred.make<void>();
     let gated = false;
@@ -3914,9 +3914,13 @@ it.effect("a run cancelled while its start is in flight never executes a step", 
       ),
     );
     const effects = workflow("effects", { version: 1, payload: Schema.Struct({}) }, () =>
-      step("act", { returns: Schema.Void, ...once }, Deferred.succeed(executed, undefined)),
+      step(
+        "act",
+        { returns: Schema.Void, ...once },
+        Ref.update(executed, (n) => n + 1),
+      ),
     );
-    const { boot } = yield* harness(store);
+    const { boot, database } = yield* harness(store);
     yield* boot(
       Effect.gen(function* () {
         const workflows = yield* Workflows.Workflows;
@@ -3927,9 +3931,16 @@ it.effect("a run cancelled while its start is in flight never executes a step", 
         yield* workflows.cancel(runId, "not wanted");
         assert.equal((yield* workflows.get(runId)).run.status, "cancelled");
         yield* Deferred.succeed(gate, undefined);
-        yield* Fiber.await(starting);
-        const ran = yield* Deferred.await(executed).pipe(Effect.timeoutOption("30 seconds"));
-        assert.isTrue(Option.isNone(ran), "workflow step executed after the run was cancelled");
+        yield* Fiber.join(starting);
+        // A start hands its run over before it returns, and the engine journals what it is handed.
+        const journal = yield* Effect.flatMap(
+          SqlClient.SqlClient,
+          (sql) => sql<{ readonly n: number | bigint }>`
+            SELECT COUNT(*) AS n FROM cluster_messages WHERE entity_id = ${runId}
+          `,
+        ).pipe(Effect.provide(database));
+        assert.equal(Number(journal[0]?.n ?? 0), 0, "the cancelled run was handed to the engine");
+        assert.equal(yield* Ref.get(executed), 0);
       }),
       [effects],
     );
