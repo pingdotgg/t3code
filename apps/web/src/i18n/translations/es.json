@@ -23025,5 +23025,9 @@
   "15cf1e5f6faf65ee": "Ninguna voz coincide.",
   "466fedece1f482ae": "Modelo",
   "b04d07a7e53f477b": "El modelo de OpenRouter que transcribe tu dictado.",
-  "e7099a2abf7a2773": "tts texto a voz hablar leer en voz alta voz reproducción Grok OpenRouter ElevenLabs"
+  "e7099a2abf7a2773": "tts texto a voz hablar leer en voz alta voz reproducción Grok OpenRouter ElevenLabs",
+  "e7e684e354f42520": "Inicio de T3 Fork",
+  "c0b2f6e57e5b8d18": "su fork acaba de cambiar; vuelve a comprobar en un momento",
+  "bce3cf36ca1bbfbb": "compilado desde un fork, que no tiene canal de actualizaciones",
+  "5415f18e3b0cfeb9": "compilando"
 }

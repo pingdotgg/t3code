@@ -17,6 +17,7 @@ import * as Schema from "effect/Schema";
 
 import { CLI_RELEASE_BASE_URL_ENV } from "@t3tools/shared/cliRelease";
 
+import { homeSourceMismatch } from "../fork/ForkRuntime.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import { acquireServiceSelectionLock } from "./serviceSelectionLock.ts";
 import { RESTORE_OOMD_WATCH_SCRIPT } from "./userManagerOom.ts";
@@ -745,6 +746,20 @@ export class BootServiceOtherBaseDirError extends Schema.TaggedError<BootService
   }
 }
 
+/** See `homeSourceMismatch`: a release and a fork build never serve each other's home. */
+export class BootServiceSourceMismatchError extends Schema.TaggedError<BootServiceSourceMismatchError>()(
+  "BootServiceSourceMismatchError",
+  { reason: Schema.String },
+) {
+  override get message(): string {
+    return this.reason;
+  }
+
+  override get [CliError.userMessage]() {
+    return this.message;
+  }
+}
+
 export class BootServiceBaseDirUnsupportedError extends Schema.TaggedError<BootServiceBaseDirUnsupportedError>()(
   "BootServiceBaseDirUnsupportedError",
   { baseDir: Schema.String },
@@ -762,6 +777,7 @@ export type BootServiceError =
   | BootServiceUnsupportedError
   | BootServiceBaseDirUnsupportedError
   | BootServiceOtherBaseDirError
+  | BootServiceSourceMismatchError
   | BootServiceCommandError
   | BootServiceInstallError
   | BootServicePrerequisiteError
@@ -1327,6 +1343,14 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
       }
     });
     yield* refuseOtherBaseDir;
+    const sourceMismatch = yield* homeSourceMismatch(input.baseDir, input.cliVersion).pipe(
+      Effect.provideService(FileSystem.FileSystem, fs),
+      Effect.provideService(Path.Path, path),
+      Effect.mapError((cause) => new BootServiceInstallError({ cause })),
+    );
+    if (sourceMismatch !== undefined) {
+      return yield* new BootServiceSourceMismatchError({ reason: sourceMismatch });
+    }
     yield* fs
       .makeDirectory(input.logsDir, { recursive: true })
       .pipe(Effect.mapError((cause) => new BootServiceInstallError({ cause })));

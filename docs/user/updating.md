@@ -36,6 +36,10 @@ In the desktop app, change **Settings → About → Update track** to switch con
 
 Each server checks npm/Homebrew/pnpm using its own local registry and proxy settings.
 
+## Machines built from a fork
+
+A machine switched with `t3 fork` updates to its fork's newest commit, not to a release. The **Update** button and `t3 update` both do this. See [Run your own fork](./forks.md).
+
 ## Update providers
 
 Open **Settings → Providers** and click **Update now** on individual providers or **Update all** across connected environments. Running chats keep using their current CLI until they end; new sessions and model catalogs refresh automatically. (Provider update checks in **Settings → Maintenance** must be enabled to fetch model catalog updates.)

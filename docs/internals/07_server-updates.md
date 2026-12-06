@@ -14,6 +14,30 @@ launcher protocol unless impossible, and validate protocol compatibility during 
 Installations use exact versions and stage/preflight before publishing an immutable runtime so
 restarts never depend on npm cache eviction or a moving tag.
 
+## Fork builds
+
+`t3 fork` makes a host build itself from a repository instead of installing releases. The launcher,
+the runtime store, and the trial are the same; these are the decisions that keep them unchanged.
+
+- **Version.** A fork build is `<core>-fork.<build time>+<commit>`
+  ([forkBuild.ts](../../packages/shared/src/forkBuild.ts)). Commits of one fork usually share a
+  manifest version, and the launcher only moves to a version of higher precedence, so the build
+  time is what orders them. Do not move it into the build metadata, which precedence ignores. Each
+  host stamps its own time, so compare two hosts by commit, never by version.
+- **Source.** `<home>/fork.json` is the only record that a home follows a fork
+  ([ForkRuntime.ts](../../apps/server/src/fork/ForkRuntime.ts)). Only `t3 fork` on the host writes
+  or removes it, at the last step before it changes anything else, so a failed switch leaves the
+  old source and a rerun completes an interrupted one. Read it on each use, not once at startup.
+- **One source per home.** A server start and a service installation refuse a build whose kind
+  (fork or release) does not match the record, the SSH runner starts a fork host's own `t3`, and
+  a server on a fork refuses release targets. A release must never run on a fork's data without
+  `t3 fork --reset`. The service's own child is exempt, so an interrupted switch cannot keep the
+  service down; service installation keeps its selection in step with the record.
+- **Remote updates.** A client names a commit, and the host builds it only when it is the
+  branch's newest one. A maintainer chooses when to update, not which code runs.
+- **Recipe.** The checkout builds itself with `scripts/build-local-cli.ts`, so the steps follow
+  the source. The installed `t3` only fetches the commit, installs dependencies, and runs it.
+
 ## Commit boundary and database rollback
 
 1. Record the pending update durably (atomic rename + fsync) before stopping the old child.

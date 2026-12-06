@@ -1,4 +1,6 @@
-import { createRuntimeCommand } from "@t3tools/client-runtime/state/runtime";
+import { awaitAtomResult, createRuntimeCommand } from "@t3tools/client-runtime/state/runtime";
+import type { EnvironmentId } from "@t3tools/contracts";
+import { forkUpdateTargetFor, isForkBuildVersion } from "@t3tools/shared/forkBuild";
 import {
   CLI_RELEASES_PAGE_URL,
   cliReleaseChannelOf,
@@ -11,6 +13,7 @@ import { msg } from "gt-i18n";
 
 import { connectionAtomRuntime } from "../../connection/runtime.ts";
 import { m } from "../../i18n/messages.ts";
+import { serverEnvironment } from "../../state/server.ts";
 import { newerRelease, Release, releasesFromFeed } from "./environmentUpdate.logic.ts";
 
 export class ReleaseNotFoundError extends Schema.TaggedError<ReleaseNotFoundError>()(
@@ -19,6 +22,15 @@ export class ReleaseNotFoundError extends Schema.TaggedError<ReleaseNotFoundErro
 ) {
   override get message() {
     return m(msg`No ${{ channel: this.channel }} release was found.`);
+  }
+}
+
+export class ForkUnreadableError extends Schema.TaggedError<ForkUnreadableError>()(
+  "ForkUnreadableError",
+  {},
+) {
+  override get message() {
+    return m(msg("This machine could not read its fork's repository. Try again."));
   }
 }
 
@@ -60,9 +72,32 @@ const findEnvironmentUpdate = Effect.fn("NitroSettings.findEnvironmentUpdate")(f
   return result;
 });
 
+interface EnvironmentUpdateCheck {
+  readonly environmentId: EnvironmentId;
+  readonly version: string;
+}
+
 export const checkEnvironmentUpdate = createRuntimeCommand(connectionAtomRuntime, {
   label: "nitro:settings:check-environment-update",
-  concurrency: { mode: "singleFlight", key: (version: string) => version },
-  execute: (currentVersion: string) =>
-    findEnvironmentUpdate(currentVersion).pipe(Effect.timeout("20 seconds")),
+  concurrency: {
+    mode: "singleFlight",
+    key: ({ environmentId, version }: EnvironmentUpdateCheck) => `${environmentId}:${version}`,
+  },
+  execute: ({ environmentId, version }: EnvironmentUpdateCheck, registry) => {
+    // A host built from a fork follows its repository, which only the host can read.
+    if (isForkBuildVersion(version)) {
+      const forkStatus = serverEnvironment.forkStatus({ environmentId, input: {} });
+      registry.refresh(forkStatus);
+      return awaitAtomResult(registry, forkStatus).pipe(
+        // No commit means the host could not read the repository, not that it is current.
+        Effect.flatMap((status) =>
+          status?.head === undefined
+            ? Effect.fail(new ForkUnreadableError())
+            : Effect.succeed(forkUpdateTargetFor(version, status.head)),
+        ),
+        Effect.timeout("20 seconds"),
+      );
+    }
+    return findEnvironmentUpdate(version).pipe(Effect.timeout("20 seconds"));
+  },
 });

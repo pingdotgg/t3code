@@ -6,6 +6,7 @@ import {
   type EnvironmentId,
   resolveEnvironmentMachineKind,
 } from "@t3tools/contracts";
+import { displayVersion, forkBuildCommitOf, shortForkCommit } from "@t3tools/shared/forkBuild";
 import * as DateTime from "effect/DateTime";
 import { T, useGT, useMessages, plural, part, n } from "gt-react";
 import { ArrowRightIcon, ClockAlertIcon, PlusIcon, TriangleAlertIcon, XIcon } from "lucide-react";
@@ -17,6 +18,7 @@ import { cn } from "~/lib/utils";
 import type { EnvironmentPresentation } from "~/state/environments";
 import type { AddEnvironmentPrefill } from "~/state/linkedThreadView";
 import { peerLinkEnvironment } from "~/state/peerLinks";
+import { environmentForkStatusesAtom } from "~/state/server";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { useClientSettings } from "../../hooks/useSettings";
 import { accessConfig } from "../auth/ConnectAgentSurface";
@@ -630,6 +632,17 @@ function Reconnect({ environment }: { readonly environment: EnvironmentPresentat
   );
 }
 
+/** A release shows its version. A host built from a fork shows the repository and commit. */
+function ServerVersionLabel(props: {
+  readonly environmentId: EnvironmentId;
+  readonly version: string;
+}) {
+  const [fork] = useAtomValue(environmentForkStatusesAtom(props.environmentId));
+  const commit = forkBuildCommitOf(props.version);
+  if (commit === undefined) return props.version;
+  return fork ? `${fork.label} ${shortForkCommit(commit)}` : displayVersion(props.version);
+}
+
 function linksNote(node: FleetEnvironmentNode, gt: GT): string | null {
   if (node.phase !== "connected") {
     return gt`Not connected, so its links are not shown.`;
@@ -795,9 +808,15 @@ function NodeDetails({
                 <EnvironmentTransportLabel environment={environment} />
                 {" · "}
                 {connectionStatusTitle(environment.connection, m)}
-                {environment.serverConfig
-                  ? ` · ${environment.serverConfig.environment.serverVersion}`
-                  : ""}
+                {environment.serverConfig ? (
+                  <>
+                    {" · "}
+                    <ServerVersionLabel
+                      environmentId={environment.environmentId}
+                      version={environment.serverConfig.environment.serverVersion}
+                    />
+                  </>
+                ) : null}
               </>
             }
           />

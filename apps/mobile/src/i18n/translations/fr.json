@@ -13745,5 +13745,6 @@
     ]
   ],
   "172bd168010e1783": "Aucun modèle vocal ne correspond.",
-  "15cf1e5f6faf65ee": "Aucune voix ne correspond."
+  "15cf1e5f6faf65ee": "Aucune voix ne correspond.",
+  "58e140f309a19acf": "Cette machine n'a pas pu lire le dépôt de son fork. Réessayez."
 }

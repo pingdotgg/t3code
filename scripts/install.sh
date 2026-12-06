@@ -40,6 +40,11 @@ fail() {
   exit 1
 }
 
+# `t3 fork` builds this home from its owner's repository, and a release must not run on its data.
+if [ -f "${t3_home}/fork.json" ]; then
+  fail "${t3_home} is built from a fork. Run \`t3 fork --reset\` to go back to releases, or set T3CODE_HOME to another folder."
+fi
+
 # ANSI stays on stderr, so `curl ... | sh` still gets progress.
 interactive=false
 if [ -t 2 ] && [ "${TERM:-}" != dumb ]; then interactive=true; fi
