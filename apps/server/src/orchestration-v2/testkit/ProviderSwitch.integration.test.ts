@@ -31,6 +31,7 @@ import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as ThreadCommandExecutor from "../ThreadCommandExecutor.ts";
 import * as Layer from "effect/Layer";
 import * as PubSub from "effect/PubSub";
 import * as Ref from "effect/Ref";
@@ -837,6 +838,30 @@ describe("orchestration v2 provider switching", () => {
           const queuedId = (yield* orchestrator.getThreadProjection(threadId)).runs[1]!.id;
           denied = true;
           const record = yield* ProviderAuthService.makeRecordSessionRead;
+          const commands = yield* ThreadCommandExecutor.ThreadCommandExecutor;
+          const delayed = yield* commands.withLock(
+            threadId,
+            Effect.gen(function* () {
+              const read = yield* record(
+                CLAUDE_MODEL_SELECTION.instanceId,
+                "original",
+                Effect.sync(() => denied),
+                true,
+              ).pipe(Effect.forkScoped({ startImmediately: true }));
+              denied = false;
+              return read;
+            }),
+          );
+          yield* Fiber.join(delayed);
+          assert.equal(
+            (yield* orchestrator.getThreadProjection(threadId)).runs[1]?.queueHoldReason,
+            "session_access_denied",
+          );
+          assert.notEqual(
+            (yield* orchestrator.getThreadShell(threadId))?.lastErrorCode,
+            PROVIDER_SESSION_ACCESS_DENIED_CODE,
+          );
+          denied = true;
           yield* record(CLAUDE_MODEL_SELECTION.instanceId, "original", Effect.succeed(true));
           const before = (yield* orchestrator.getThreadProjection(threadId)).runs;
           const promotion = yield* orchestrator

@@ -426,6 +426,52 @@ it.effect(
         "pending",
       );
       assert.deepEqual(yield* outbox.listByCommandId(blockedId), []);
+      const ownerId = ProviderThreadId.make("approval-owner");
+      yield* projections.apply({
+        id: EventId.make("approval-owner"),
+        type: "provider-thread.updated",
+        threadId,
+        occurredAt: now,
+        payload: {
+          ...projection.providerThreads[0]!,
+          id: ownerId,
+          providerSessionId: sessionId,
+          nativeThreadRef: { driver, nativeId: "readable", strength: "strong" },
+        },
+      });
+      const nodeId = NodeId.make("node:other");
+      yield* projections.apply({
+        id: EventId.make("approval-node"),
+        type: "node.updated",
+        threadId,
+        occurredAt: now,
+        payload: {
+          id: nodeId,
+          threadId,
+          runId: null,
+          parentNodeId: null,
+          rootNodeId: nodeId,
+          kind: "approval_request",
+          status: "waiting",
+          countsForRun: false,
+          providerThreadId: ownerId,
+          providerTurnId: null,
+          nativeItemRef: null,
+          runtimeRequestId: RuntimeRequestId.make("other"),
+          checkpointScopeId: null,
+          startedAt: now,
+          completedAt: null,
+        },
+      });
+      const ownerResponse = CommandId.make("respond-on-owner");
+      yield* orchestrator.dispatch({
+        type: "runtime-request.respond",
+        threadId,
+        commandId: ownerResponse,
+        requestId: RuntimeRequestId.make("other"),
+        decision: "accept",
+      });
+      assert.lengthOf(yield* outbox.listByCommandId(ownerResponse), 1);
       assert.deepEqual(
         (yield* outbox.listByCommandId(commandId)).map((effect) => effect.request),
         [

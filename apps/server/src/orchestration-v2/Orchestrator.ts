@@ -1829,6 +1829,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       thread,
       latest?.id ?? null,
       latest?.completedAt ?? null,
+      binding.id,
     );
     if (access?.lastErrorCode === PROVIDER_SESSION_ACCESS_DENIED_CODE)
       return disconnectedSessionMessage;

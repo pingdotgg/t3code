@@ -94,6 +94,7 @@ export const makeRecordSessionRead = Effect.gen(function* () {
     instanceId: ProviderInstanceId,
     nativeId: string,
     currentDenial: Effect.Effect<boolean | undefined>,
+    observedDenial = false,
   ) {
     for (const { threadId, bindingId } of yield* projections.findNativeSessionBindings(
       instanceId,
@@ -107,11 +108,10 @@ export const makeRecordSessionRead = Effect.gen(function* () {
           const shell = yield* projections.getThreadShell(threadId);
           if (!shell) return;
           const isDenied = yield* currentDenial;
-          if (
-            isDenied === undefined ||
-            isDenied === (shell.lastErrorCode === PROVIDER_SESSION_ACCESS_DENIED_CODE)
-          )
-            return;
+          if (isDenied === undefined) return;
+          const statusChanged =
+            isDenied !== (shell.lastErrorCode === PROVIDER_SESSION_ACCESS_DENIED_CODE);
+          if (!statusChanged && !observedDenial) return;
           const { deniedNativeHistoryBinding: _denial, ...metadata } = thread;
           const { runs } = yield* projections.getThreadRecords(threadId, ["runs"], {
             runStatuses: ["queued"],
@@ -136,6 +136,10 @@ export const makeRecordSessionRead = Effect.gen(function* () {
                 };
               }),
           );
+          if (!statusChanged) {
+            if (held.length) yield* sink.write({ events: held });
+            return;
+          }
           let recoveredRun = !isDenied && !!shell.latestRunId && !!shell.latestRunCompletedAt;
           if (recoveredRun && _denial && shell.latestRunId) {
             const records = yield* projections.getThreadRecords(threadId, ["runs", "turnItems"], {
@@ -190,7 +194,7 @@ export const layerSessionAccessChanges = Layer.effectDiscard(
     const registry = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
     const record = yield* makeRecordSessionRead;
     yield* Stream.fromSubscription(changes).pipe(
-      Stream.runForEach(({ instanceId, nativeId, isSessionAccessDenied }) =>
+      Stream.runForEach(({ instanceId, nativeId, denied, isSessionAccessDenied }) =>
         record(
           instanceId,
           nativeId,
@@ -203,6 +207,7 @@ export const layerSessionAccessChanges = Layer.effectDiscard(
                   : undefined,
               ),
             ),
+          denied,
         ).pipe(
           Effect.catch((cause) =>
             Effect.logError("Could not update disconnected conversation", cause),

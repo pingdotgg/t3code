@@ -8,6 +8,7 @@ export class ProviderSessionAccessChanges extends Context.Service<
   PubSub.PubSub<{
     readonly instanceId: ProviderInstanceId;
     readonly nativeId: string;
+    readonly denied: boolean;
     readonly isSessionAccessDenied: (nativeId: string) => boolean;
   }>
 >()("@t3tools/provider-core/server/ProviderSessionAccessChanges") {}

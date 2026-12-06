@@ -37,11 +37,9 @@ export function nativeSessionAccessSummary(
   >,
   runId: OrchestrationV2Run["id"] | null,
   completedAt: DateTime.Utc | null,
+  bindingId = thread.activeProviderThreadId,
 ) {
-  if (
-    thread.deniedNativeHistoryBinding &&
-    thread.deniedNativeHistoryBinding === thread.activeProviderThreadId
-  )
+  if (thread.deniedNativeHistoryBinding && thread.deniedNativeHistoryBinding === bindingId)
     return {
       status: "failed" as const,
       lastError: disconnectedSessionMessage,
