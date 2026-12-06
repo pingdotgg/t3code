@@ -92,15 +92,20 @@ export const devinCompactSession: NonNullable<AcpAdapterV2Flavor["compactSession
     yield* runtime.handleExtNotification("_cognition.ai/compaction", DevinCompactionNotice, (n) =>
       n.sessionId === sessionId ? Effect.asVoid(Queue.offer(statuses, n.status)) : Effect.void,
     );
-    const next = (wait: "2 seconds" | "10 minutes", fallback: string) =>
-      Queue.take(statuses).pipe(
-        Effect.timeoutOption(wait),
-        Effect.map(Option.getOrElse(() => fallback)),
-      );
+    const terminal = (status: string): Effect.Effect<string> =>
+      status === "started"
+        ? Effect.flatMap(Queue.take(statuses), terminal)
+        : Effect.succeed(status);
     const { stopReason } = yield* runtime.prompt({ prompt: [{ type: "text", text: "/compact" }] });
-    let status = stopReason === "end_turn" ? yield* next("2 seconds", "completed") : stopReason;
-    while (status === "started") status = yield* next("10 minutes", "timeout");
-    if (status !== "completed") {
+    const first =
+      stopReason === "end_turn"
+        ? Option.getOrElse(
+            yield* Effect.timeoutOption(Queue.take(statuses), "2 seconds"),
+            () => "completed",
+          )
+        : stopReason;
+    const outcome = yield* Effect.timeoutOption(terminal(first), "10 minutes");
+    if (Option.getOrElse(outcome, () => "timeout") !== "completed") {
       return yield* new EffectAcpErrors.AcpRequestError({
         code: -32603,
         errorMessage: "Devin could not compact the conversation.",
