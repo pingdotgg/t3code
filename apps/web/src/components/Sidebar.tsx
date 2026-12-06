@@ -71,6 +71,7 @@ import {
 import {
   CheckIcon,
   ChevronDownIcon,
+  FolderCodeIcon,
   FolderIcon,
   FolderPlusIcon,
   PlusIcon,
@@ -207,6 +208,7 @@ import {
   resolveSidebarSweepKeys,
   resolveSidebarDropTarget,
   resolveSidebarDropVerb,
+  resolveSidebarRowAccessibility,
   resolveSidebarThreadSection,
   resolveSidebarReorderableThreadKeys,
   searchSidebarThreads,
@@ -3413,6 +3415,42 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               activeSearchResultIndex={activeSearchResultIndex}
               onClearSearch={clearThreadSearch}
             />
+            {!isSearchingThreads && workingThreads.length > 0 ? (
+              <div
+                role="group"
+                aria-label={gt("Working", { $context: "sidebar section" })}
+                className="mt-1 flex items-center gap-1 overflow-x-auto overscroll-x-contain border-b border-sidebar-border px-1 py-1.5"
+              >
+                {workingThreads.map((thread) => {
+                  const ref = scopeThreadRef(thread.environmentId, thread.id);
+                  const key = scopedThreadKey(ref);
+                  const projectKey = `${thread.environmentId}:${thread.projectId}` as const;
+                  const project = projectByKey.get(projectKey);
+                  const isActive = routeRowThreadKey === key;
+                  const { label, current } = resolveSidebarRowAccessibility({
+                    title: thread.title,
+                    statusLabel: null,
+                    projectDisplayName: projectDisplayNameByKey.get(projectKey) ?? null,
+                    isActive,
+                  });
+                  return (
+                    <SidebarHeaderIconButton
+                      key={key}
+                      label={label}
+                      aria-current={current}
+                      isActive={isActive}
+                      onClick={() => void navigateToThread(ref)}
+                    >
+                      {project ? (
+                        <ProjectFavicon project={project} className="size-3.5 shrink-0" />
+                      ) : (
+                        <FolderCodeIcon aria-hidden="true" className="size-3.5 shrink-0" />
+                      )}
+                    </SidebarHeaderIconButton>
+                  );
+                })}
+              </div>
+            ) : null}
           </SidebarGroup>
         }
       >

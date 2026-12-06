@@ -317,6 +317,14 @@ describe("sidebar numbered jumps", () => {
       .element(screen.getByRole("button", { name: /^Working\s*2$/ }))
       .toHaveAttribute("aria-expanded", "false");
 
+    const workingIcons = screen.getByRole("group", { name: "Working" }).getByRole("button");
+    await expect.element(workingIcons.nth(0)).toHaveAccessibleName("Thread 2, web");
+    await expect.element(workingIcons.nth(1)).toHaveAccessibleName("Thread 1, web");
+    await workingIcons.nth(1).click();
+    await vi.waitFor(() =>
+      expect(screen.router!.state.location.pathname).toBe(`/${web.environmentId}/${older.id}`),
+    );
+
     for (const [keys, target] of [
       ["{Control>}1{/Control}", newer],
       ["{Control>}2{/Control}", older],
