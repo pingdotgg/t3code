@@ -153,6 +153,12 @@ export const ISSUES_PANEL_REF = scopeThreadRef(
   ThreadId.make("issues-panel"),
 );
 
+/** The Workflows page's shared panel, which shows the open run. */
+export const WORKFLOWS_PANEL_REF = scopeThreadRef(
+  EnvironmentId.make("workflows-panel"),
+  ThreadId.make("workflows-panel"),
+);
+
 /**
  * The pull-request, issues and workflows pages' shared panels are session
  * state: reopening the app should show the list, not last session's tabs and detail fetches.
@@ -412,7 +418,7 @@ function issueSurfaceId(target: Omit<IssueSurfaceTarget, "url">): IssueSurface["
   return `issue:${environment}${encodeURIComponent(target.projectId)}:${target.tracker}:${host}${encodeURIComponent(target.scope.toLowerCase())}:${encodeURIComponent(target.key)}`;
 }
 
-function issueSurface(target: IssueSurfaceTarget): IssueSurface {
+export function issueSurface(target: IssueSurfaceTarget): IssueSurface {
   return {
     id: issueSurfaceId(target),
     kind: "issue",

@@ -9,7 +9,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import { useBlocker } from "@tanstack/react-router";
 import { T, useGT, Var } from "gt-react";
-import { FileCode2Icon, PlusIcon } from "lucide-react";
+import { CopyIcon, PlusIcon } from "lucide-react";
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { createPortal } from "react-dom";
 
@@ -505,23 +505,25 @@ export default function WorkflowDefinitionEditor({
     );
   }
 
+  const formatWorkflowList = (tags: ReadonlyArray<string>) => {
+    if (tags.length === 0) return gt`Defines no workflows`;
+    const names = tags.map((tag) => tag.replace(/@\d+$/, ""));
+    const shown = names.slice(0, 3);
+    const extra = names.length - shown.length;
+    return extra > 0 ? `${shown.join(", ")} +${extra}` : shown.join(", ");
+  };
+
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       {between}
       <div className="scrollbar-gutter-both min-h-0 flex-1 overflow-auto">
-        <div className="mx-auto w-full max-w-3xl space-y-3 p-4 sm:p-6">
-          <div className="flex items-start gap-3">
-            <p className="min-w-0 flex-1 text-xs text-muted-foreground">
-              <T>
-                Every file in{" "}
-                <code className="font-mono text-foreground">
-                  <Var>{directory}</Var>
-                </code>{" "}
-                defines workflows. A change to one is picked up without a restart.
-              </T>
-            </p>
+        <div className="mx-auto w-full max-w-[780px] space-y-5 px-5 pt-7 pb-10">
+          <div className="flex items-center justify-between gap-3">
+            <h2 className="text-xl leading-7 font-semibold">
+              <T context="workflow definition files">Definitions</T>
+            </h2>
             {single || !canChange ? null : naming === null ? (
-              <Button size="sm" variant="outline" onClick={() => setNaming("")}>
+              <Button size="compact" variant="ghost" onClick={() => setNaming("")}>
                 <PlusIcon />
                 <T>New file</T>
               </Button>
@@ -551,28 +553,25 @@ export default function WorkflowDefinitionEditor({
             )}
           </div>
           {files.length === 0 ? (
-            <p className="rounded-lg border border-dashed p-6 text-center text-sm text-muted-foreground">
+            <p className="py-8 text-center text-sm text-muted-foreground">
               <T>
                 No workflows yet. Make the first file here, or ask an agent to write one in that
                 folder.
               </T>
             </p>
           ) : (
-            <ul className="divide-y rounded-lg border">
+            <ul className="-mx-2 divide-y divide-border/60">
               {files.map((candidate) => (
                 <li key={candidate.name}>
                   <button
                     type="button"
-                    className="flex w-full items-center gap-3 px-3 py-2.5 text-start hover:bg-accent/50 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                    className="flex w-full cursor-pointer items-center gap-3 rounded-md px-2 py-2.5 text-start hover:bg-accent/50 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                     onClick={() => open(candidate.name)}
                   >
-                    <FileCode2Icon className="size-4 shrink-0 text-muted-foreground" />
                     <span className="min-w-0 flex-1">
                       <span className="block truncate font-mono text-sm">{candidate.name}</span>
                       <span className="block truncate text-xs text-muted-foreground">
-                        {candidate.workflows.length === 0
-                          ? gt`Defines no workflows`
-                          : candidate.workflows.map((tag) => tag.replace(/@\d+$/, "")).join(", ")}
+                        {formatWorkflowList(candidate.workflows)}
                       </span>
                     </span>
                     {candidate.problems.length > 0 ? (
@@ -585,6 +584,17 @@ export default function WorkflowDefinitionEditor({
               ))}
             </ul>
           )}
+          <div className="flex items-center gap-1.5 pt-2 text-xs text-muted-foreground/75">
+            <span className="min-w-0 truncate font-mono">{directory}</span>
+            <Button
+              size="icon-xs"
+              variant="ghost-muted"
+              aria-label={gt`Copy path`}
+              onClick={() => void navigator.clipboard.writeText(directory)}
+            >
+              <CopyIcon />
+            </Button>
+          </div>
         </div>
       </div>
     </div>

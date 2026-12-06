@@ -2667,6 +2667,7 @@
   "8aa55921887920b0": ["Startar vid ", ["triggers"]],
   "a39bd5adbd093b60": "Behöver dig",
   "8f12754030c723ca": "Arbetar",
+  "920c3ebad75d726f": "Retrying",
   "295506a7f56f39ef": "Pausad",
   "4e534d11043e22f2": "Sover",
   "02f1544098540869": "I kö",
@@ -2675,6 +2676,9 @@
   "f2d69af8bb8ab95f": "Stoppad",
   "942cf8575f9f220f": "Överhoppad",
   "f00677a25c67c859": "Avbruten",
+  "51a775c6ed57c53d": "Retrying now",
+  "0f5dea0040c942a2": ["Retrying in ", ["minutes"], "m"],
+  "038d489b71aca3b3": ["Retrying in ", ["hours"], "h"],
   "ad45a833487361a1": ["Frågar: ", ["question"], " och ", ["more"], " till"],
   "afbd60f79b703561": ["Frågar: ", ["question"]],
   "794853f6ca41f68e": "Ett steg misslyckades",
@@ -2689,6 +2693,10 @@
   "96e261ec462ae465": "Klar",
   "8ba17ef39c0af4ea": "Avslutad i förtid",
   "714fc58594f960e9": [["seconds"], " s"],
+  "87bf9917a9349f91": [["hours"], " h ", ["minutes"], " min"],
+  "410d2dafa1c24692": [["hours"], " h"],
+  "e52d745db2bfc09c": [["minutes"], " min ", ["seconds"], " s"],
+  "8d962e28492f3fd6": [["minutes"], " min"],
   "b153ba11b13829e6": [
     "Godkänn den här enheten på ",
     ["host"],
@@ -3341,7 +3349,6 @@
   ],
   "a338ec1b5745c745": [["count"], " s"],
   "416268289fa2ef0f": [["count"], " min"],
-  "87bf9917a9349f91": [["hours"], " h ", ["minutes"], " min"],
   "16fdda75ed209332": "Miljön har ingen session.",
   "73697a9ce78c8797": "Källmiljön är inte ansluten.",
   "a4737907fab5726a": "Mappen för trådar utan projekt har inte nått den här enheten än. Försök igen.",
@@ -3680,8 +3687,6 @@
   "504971142f6036b6": "Nästa vecka",
   "cba52a6b34d8905d": "Tills vidare",
   "2f6c81d757321d23": "nu",
-  "8d962e28492f3fd6": [["minutes"], " min"],
-  "410d2dafa1c24692": [["hours"], " h"],
   "82e06f1c9780e8ed": [["days"], " d"],
   "758efd84eae21704": [
     [
@@ -5677,7 +5682,6 @@
   "26916b8f5cd2d44b": "E-postmall",
   "06b52c7c27f85367": "Slack-mall",
   "a9fc75232c0c5868": [["ms"], " ms"],
-  "e52d745db2bfc09c": [["minutes"], " min ", ["seconds"], " s"],
   "69643c4709fff61e": [["hours"], " h ", ["minutes"], " min ", ["seconds"], " s"],
   "49be54dbb30869ff": [["hours"], " h ", ["seconds"], " s"],
   "a0617ef433010e57": "PR",
@@ -6344,6 +6348,7 @@
   "68c3fc91482c027e": "Stäng (Esc)",
   "9cf217639b7829ef": "Växla huvudsidofält",
   "5a5871ff4f304d82": ["Växla huvudsidofält (", ["shortcut"], ")"],
+  "b43641ed4dc3539a": "Arbetsflöden",
   "3d57efc5e941cd4b": "Trådar",
   "9ca05b5fe661652d": "Sök refs...",
   "ed84bc1fcb047d58": "Starta worktree från fjärrgrenen",
@@ -11304,12 +11309,13 @@
   "d20f79d41609a48e": "Kodblock i chatten",
   "31b60d3150b19482": "Den här frågan kan inte ta emot bilagor.",
   "ae7c801438d57a3c": ["”", ["name"], "” kunde inte läsas som en bild."],
-  "422734bb99eac85f": ["Du kan bifoga upp till ", ["max"], " filer per meddelande."],
   "e6fe89c225496515": [
     "'",
     ["name"],
     "' är inte en bildtyp som stöds. Bifoga GIF-, HEIC-, HEIF-, JPEG-, PNG- eller WebP-bilder."
   ],
+  "019717b4c58809c6": ["”", ["name"], "” är för stor att bifoga, även efter komprimering."],
+  "422734bb99eac85f": ["Du kan bifoga upp till ", ["max"], " filer per meddelande."],
   "d4e09351930b6f94": ["'", ["name"], "' är tom eller kunde inte läsas."],
   "c6ccb0295c76cfbb": ["Stor inklistring bifogad som ", ["name"]],
   "e21de5544877528d": [
@@ -11318,7 +11324,6 @@
     ["shortcut"],
     " för att behålla en stor inklistring i texten."
   ],
-  "019717b4c58809c6": ["”", ["name"], "” är för stor att bifoga, även efter komprimering."],
   "0fcedfe017ea763a": [
     ["names"],
     " kunde inte återställas: inmatningsfältet har nått gränsen på ",
@@ -12117,6 +12122,7 @@
   "5795a0816a769bb2": "Visa HTML-källa",
   "e72b61666a3eb635": "Visa renderad sida",
   "66251caf5c62b282": "Kunde inte läsa in den här filen.",
+  "13d102953829974d": "Kunde inte kopiera filen",
   "17152036324b3d69": "Filen kunde inte läsas in. Försök igen.",
   "844e7289a3f27db4": "Kunde inte spara filen",
   "6c987c36a20ce867": "Försök igen.",
@@ -12127,7 +12133,6 @@
   "cd5b9b44450869c0": "Aktivera radbrytning",
   "ee361b7450085f83": "Kopiera förhandsvisning",
   "537ec701af9e7cd6": "Kopiera innehåll",
-  "13d102953829974d": "Kunde inte kopiera filen",
   "54367c72c33f08aa": "Vänta tills filen har lästs in innan du kopierar.",
   "194297f5a3784c22": "Förbereder fil…",
   "875b2caa1031dd9a": "Spara fil",
@@ -17286,7 +17291,6 @@
   "8d64869059ad6f90": "Gästlänkar",
   "1c1929d5704758d3": "Länkade miljöer",
   "612cd1682e2c6ea7": "Kör arbetsflöden i flera steg från filer i mappen workflows i serverns T3-hemkatalog. Öppna dem från kommandopaletten. När det är av körs inget i mappen; körningar väntar tills det slås på igen.",
-  "b43641ed4dc3539a": "Arbetsflöden",
   "1740c3938dd7faa9": "Hur många överhoppade körningar varje arbetsflöde behåller i sin historik. Äldre överhoppade körningar tas bort; körningar som gjorde något behålls alltid.",
   "a8db80235fa5f820": "Återställ antal sparade överhoppade körningar till standard",
   "b02798098387a77e": "Sparade överhoppade körningar",
@@ -21111,6 +21115,10 @@
   "2fbd421139ce3c29": "Gå tillbaka",
   "c4828c33d09ed09c": "Gå framåt",
   "18600b36873c0a35": "T3 Code start",
+  "ad02e6617f1a56dd": "Arbetsyta: Arbetsflöden",
+  "8e6f6680e8a883e1": "Arbetsyta: Threads",
+  "7de6cc7b1fe0d9e6": "Threads",
+  "2d6107cb78382d08": "Arbetsflöden",
   "aba2fe3ecdb4e1ed": [
     [
       "count",
@@ -22001,8 +22009,8 @@
   "b84ceb271c31d4d2": "Borttagen, men det som körs har inte hunnit ikapp än.",
   "26fbf055c91139cc": "Inte borttagen. Inget ändrades på servern.",
   "975bae8637348e11": "De här filerna passar inte ihop. Det som kördes förut körs vidare.",
-  "f1b07f6969cbae2f": "Filnamn",
   "3a7cb50c01031bdc": "Definierar inga arbetsflöden",
+  "f1b07f6969cbae2f": "Filnamn",
   "40fb3e84f3a54aca": [
     "Rad ",
     {
@@ -22016,72 +22024,52 @@
   "5912d817be03247a": "Filen ändrades på disken medan du redigerade. Om du sparar ersätts den ändringen.",
   "0b1e6f5608826387": "Läs in filen och släng mina ändringar",
   "f47b4c06aeb77c1c": "Läser in arbetsflödesfilerna…",
-  "c7e4523200298174": [
-    "Varje fil i",
-    " ",
-    {
-      "t": "code",
-      "i": 1,
-      "c": {
-        "i": 2,
-        "v": "v"
-      }
-    },
-    " ",
-    "definierar arbetsflöden. En ändring i någon av dem plockas upp utan omstart."
-  ],
+  "16f7df687349b399": "Definitioner",
   "0c165251a06f10f1": "Ny fil",
   "8e97cf734b4463e7": "Skapa",
   "2ec0d5108fd6cebe": "Inga arbetsflöden än. Skapa den första filen här, eller be en agent skriva en i den mappen.",
   "5601350626e8cfe9": "Går inte att läsa in",
-  "4ac409f8bf70ce6e": "Övrigt",
+  "6ae47f3ca6c2aff0": "Paused",
+  "2685373b828ba976": "Question",
+  "f299f44b785e5853": "Workflow run",
+  "aef880ea5764d8c4": "Select a run first",
   "7d6347e616f3d1dd": "Kunde inte läsa in arbetsflödeskörningarna",
-  "e9afc8b777d5ad22": "Den här körningen finns inte här",
-  "cfb5a6c51e948b3f": "Länken säger inte vilken körning det kommer från.",
+  "11dd359b78813cb2": "Brödsmulor för arbetsflöden",
   "c39d3d15fe08b066": "Körningen listar det inte längre.",
+  "e9afc8b777d5ad22": "Den här körningen finns inte här",
   "fe37795066feca8e": "Inga arbetsflödeskörningar än",
+  "5b2d286c615193ef": "Länkat objekt",
+  "df319c2f329d9589": "Körningen",
+  "7c3fb7d13f1dca5a": "Needs you",
+  "148a1a7017316b42": "Running",
+  "988aefc07f7d05fc": "Finished",
+  "f41fc02494b881b6": "All",
+  "11994d8d83cefeee": "Paused",
+  "39c9de9993d07d31": "Skipped",
+  "d8d5c97a31d1a984": "Priority",
+  "9f401b6369957d62": "Newest",
+  "f95ce2633bb3ad62": "Oldest",
+  "ddb4eff81475fcdd": "Stängd någon annanstans",
   "7f9ba1635ae9dda1": "Arbetsflödeskörningar",
   "7782481f5c90d8ae": "Frågor som väntar på dig",
-  "929542200fbf35bf": "Filtrera",
+  "1519dcd526ea2606": "Search runs",
+  "db9a32efaa47a7a9": "Search questions",
+  "7396d44bd1e6a2d7": "Rensa sökning",
   "6ab17ee6d574224b": "Filtrera körningar",
-  "d3f471b112c784d1": "Filtrera frågor",
-  "7a14fd27fb7d2023": "Arbetsflöde",
-  "1f234f546c8cb9d5": "Alla arbetsflöden",
-  "1678039af0cea7ea": "Typ av fråga",
   "543a3951db444a35": "Alla typer",
-  "a38e1ea592180dcf": "Ordning",
+  "1f234f546c8cb9d5": "Alla arbetsflöden",
+  "2a2714241a93ff0b": "All tags",
+  "5a91caa9e89d9378": "Definitioner",
   "ac0aa5d12ede894b": "Läser in arbetsflödeskörningar",
-  "cbffef669b8d6c8f": "Har inte körts än.",
   "3c5913885f50099a": "Ingen körning matchar filtret.",
-  "faddd2cd3785f761": "Inget väntar på dig.",
-  "42db5ac20ca78625": "Ingen fråga matchar filtret.",
   "9df234c85ea4dd13": "Körningar",
   "cf89c8609f7d9be1": "Frågor",
-  "ddb4eff81475fcdd": "Stängd någon annanstans",
-  "53df0600313b6fc3": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " körning"],
-        "other": [["count"], " körningar"]
-      }
-    ]
-  ],
-  "6e273cbecdaed47a": [["count"], " väntar på dig"],
-  "eea200a1bede92b3": [["count"], " väntar"],
-  "417e75621733422e": [["count"], " besvarade"],
-  "63b544ca065ab8d5": "Dölj överhoppade",
-  "8ee0c7ef7b01eb58": ["Visa överhoppade (", ["count"], ")"],
   "db71c0643c33a4eb": "Den valda körningen",
   "1a0156884c000be7": "Den valda frågan",
-  "e9a2106deb26d981": "Tillbaka till listan",
-  "60fbd9ca94b40a70": ["Skäl för ", ["title"]],
-  "f12c220132c148da": "Motivering (r). Följer med svaret du väljer.",
-  "df319c2f329d9589": "Körningen",
-  "e9fa2a9e07bc739a": "Öppna på en egen sida",
-  "43940245d18474c4": "Öppna på webben",
-  "5b2d286c615193ef": "Länkat objekt",
+  "7acef5517195fa26": ["Väntar på ", ["pool"]],
+  "5b89593fcd070edf": "kan ha fastnat",
+  "3e52bc2b3ba49404": ["PR ", ["number"]],
+  "65daaec61d462640": ["Issue ", ["number"]],
   "3b1102df77761fb7": "Inget här väntar på dig.",
   "6abe01667275d0ab": "Kön är tom.",
   "98c3e3f0f7430d74": [["count"], " besvarade i den här sessionen. "],
@@ -22095,7 +22083,52 @@
       }
     ]
   ],
-  "ca238566fb4e2e4a": "Kortkommandon",
+  "60fbd9ca94b40a70": ["Skäl för ", ["title"]],
+  "95c4f71060c8953e": ["Orsak krävs för ", ["choice"]],
+  "b509ded71ae0ea49": "Lägg till en orsak…",
+  "00251f33f83dfb48": [
+    "Loading the runs on ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "…"
+  ],
+  "3c5a6621e1351dd9": [
+    {
+      "t": "span",
+      "i": 1,
+      "c": [
+        "Could not load the runs on ",
+        {
+          "i": 2,
+          "v": "v"
+        },
+        "."
+      ]
+    },
+    " ",
+    {
+      "i": 3,
+      "v": "v"
+    }
+  ],
+  "119be59f278c5ec0": [
+    {
+      "t": "span",
+      "i": 1,
+      "c": [
+        "A workflow file on ",
+        {
+          "i": 2,
+          "v": "v"
+        },
+        " has a problem."
+      ]
+    },
+    " ",
+    "The last version that did keeps running."
+  ],
   "cae5c3205c01d062": [
     {
       "t": "span",
@@ -22106,16 +22139,15 @@
     "Den senaste versionen som gick att läsa in körs vidare."
   ],
   "ed8ce6ebc73dc12d": "Öppna filen",
-  "145e1f7503ba3b2c": [
-    "Den här miljön har ingen körning med den länken.",
+  "33e259265dd9058d": [
+    "No connected environment has a run with that link.",
     " ",
     {
       "t": "button",
       "i": 1,
-      "c": "Tillbaka till körningarna"
+      "c": "Back to the runs"
     }
   ],
-  "7934a79b6cf5cf3e": "Tillbaka till listan",
   "783e616cb0476c17": [
     "Ett arbetsflöde knyter ihop agenter, kod, scheman och frågor till dig i en enda körning som överlever omstarter. Skriv ett under",
     " ",
@@ -22133,19 +22165,16 @@
     }
   ],
   "4af0894e3bf41cce": "Läser in körningen…",
-  "5d8d278ff828102d": "Alla arbetsflöden",
-  "3b0f1659172107e4": "Alla typer",
-  "33f61ceb98a7f91d": "Äldsta först",
-  "fafb84c35e1cd95d": "Nyaste först",
-  "5609160185fd6322": [
-    "ställd",
-    " ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "c98009be9a273b31": "Öppna körning",
+  "98e060a089e340d4": "Status",
+  "9669c38191082068": "Typ",
+  "0bb1e844afefd573": "Arbetsflöde",
+  "f650c98e7535b3f2": "Tagg",
+  "c593efe575c6f598": "Miljö",
+  "bd9c77916174cbae": "Sortera",
+  "9d67576540538403": "Återställ filter",
+  "6bc7d41e095831d3": "Visa alla",
+  "3a585a9a100f3cab": "välj",
+  "f34929a0fbfcc536": "next run",
   "92b3fd4692be3196": "Frågan stängdes någon annanstans, så den kan inte besvaras här. Tryck på J för nästa.",
   "4533c2667c3e567d": [
     "Besvarad: ",
@@ -22155,6 +22184,7 @@
     },
     ". Körningen fortsätter utan dig."
   ],
+  "9d4c0014e44e1083": "Reason required",
   "77073122a060f708": [
     "Skickar ",
     {
@@ -22187,29 +22217,39 @@
     "? Tryck på"
   ],
   "5dcc608130058a91": "Du kan läsa frågan men inte besvara den här.",
-  "5a67b54b4d3b5e88": "Välj med en siffra och bekräfta med Enter, eller klicka på ett alternativ.",
-  "2c88228dcf68136f": "Klicka på ett alternativ, eller tryck på Esc och välj med en siffra.",
-  "a0853e7a9b995cd3": "Tillbaka till beslutet",
-  "1513a15edb785f58": "Tillbaka till körningen",
-  "a9daa49a2cea608e": "Tillbaka till frågan",
-  "b46c8cabe10d10dc": "Vad körningen gjorde",
-  "6bc7d41e095831d3": "Visa alla",
-  "fab2b840662befd1": "tillbaka till beslutet",
-  "10adc9b6e0f77f91": "tillbaka till körningen",
-  "63b70a451c08e1aa": "tillbaka till listan",
-  "0bfd940ca0057c26": "scrolla",
-  "4150fabf1c2ab1e0": "dess kontroller",
-  "80c048a9aa342fd6": "flytta",
-  "ad54b42fb39e5444": "flytta mellan kontroller",
-  "88e1a60a5763ae49": "tryck",
-  "6ae2c21c8ce9a9be": "välj ett alternativ",
-  "ed21071d64e5b294": "bekräfta",
-  "de36e8073b449873": "avbryt",
-  "de83551dc1d3e27f": "öppna länkat objekt",
-  "0f2d3267c005ee86": "motivering",
-  "e5f0a740f34abf81": "öppna körning",
-  "b64bad46b0393fcc": "läs körningen",
-  "8779da9f65deb1b4": "filtrera",
+  "3d9761e81798fcd8": "Återuppta",
+  "917201f691df9a45": "It cannot go on until its workflow version is registered again.",
+  "fd5f685928e0ecd6": "You can read this run but not resume it here.",
+  "41122180b2d9f81a": [
+    "Resumes at ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "293e995cc6d4d1e7": [
+    "waiting",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "26097826ca0d404b": [
+    "waiting",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " ",
+    "in ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
+  "6cf9f6f0ec3d4469": "back to run",
   "115c69de3202f664": "Öppna",
   "a7cada74ffde72c4": [
     [
@@ -22245,18 +22285,21 @@
   "68bbd009a6d1b2d9": "Stoppad",
   "e7306bac986e531e": "Överhoppad",
   "381cb077d77f652c": "Avbruten",
-  "44d2da5f43eb82da": "Tillbaka till listan över körningar",
+  "8c11fd0cbfec959b": "Paused until you resume it",
+  "6a9a51b328e5159e": [["step"], " failed after ", ["count"], " attempts"],
+  "9fed22034d69bb6c": [["step"], " failed"],
+  "59242bf7656eda70": "Pausad",
   "653d4c0672c71cf7": "Avbryt körningen",
   "d7d74ac6a9f96f6a": "Stoppa",
-  "3ef72248aecef948": ["tog ", ["duration"]],
-  "4de86ef104523c56": [["duration"], " hittills"],
   "21e5f768537773a1": "Vad körningen rörde",
-  "16001dc86b606203": "Vad som hände",
+  "0836cfd62a0a5244": ["Länkar · ", ["count"]],
+  "47618e124a8c9437": ["försöker igen själv om ", ["duration"]],
+  "394a8e237a31f40e": "försöker strax igen själv",
+  "533233cee32190c0": ["Väntade på ", ["pool"]],
   "7ac83c5d3de4625e": [["names"], " och ", ["count"], " till"],
   "2b2b26d531b9208f": [["count"], " parallellt"],
   "fcec2af28d2309e2": [["count"], " körs"],
   "d705a8ecb8581a52": "Frågar dig",
-  "59242bf7656eda70": "Pausad",
   "8abb35a2b7c99f0a": "Steg hittills",
   "06e22c4e59d9e3e0": "väntar på ditt godkännande",
   "f96ef44f51316f7c": "startar",
@@ -22268,25 +22311,35 @@
   "a10e5816028d73f9": [["who"], " svarade ", ["choice"]],
   "5d909061745095f6": "ingen svarade",
   "db1c267a8ced14b6": ["återkallad av ", ["by"]],
+  "d4dfca102438f25e": "JSON",
+  "8bcb2174415df170": "Result",
+  "98296381d3f487f6": "ja",
+  "c92f6e7285cfd4fe": "nej",
+  "1a805b65b49ead02": "ingen",
+  "557302853a6fc25b": ["Visa alla ", ["count"]],
+  "81db71f156e79fe1": [["count"], " till i JSON"],
+  "812339636e6dee60": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " fält"],
+        "other": [["count"], " fält"]
+      }
+    ]
+  ],
   "8035e62c81c88803": "Snabba steg",
   "cd29db2808e23bcb": ["Återkallad av ", ["by"], "."],
   "f6f26af74f5e9ec3": ["Återkallad av ", ["by"], ": ", ["reason"]],
   "61fd58806359dfce": "återkallad",
   "942e2a0941c2d777": "sov",
   "3d1a88af11cc773c": "väntade",
+  "4de86ef104523c56": [["duration"], " hittills"],
   "fd9f4d3d3f64f954": "köade",
   "eb26df2cde78651e": ["har körts i ", ["duration"]],
-  "5cf1711f75abaf49": "Följ live",
-  "2a1ec0dca9cd50a0": "Transkript",
-  "5c79467a48def53e": "kan inte fortsätta förrän dess arbetsflödesversion registreras igen",
-  "44a664599c204f5c": "väntar på att du återupptar den",
-  "47618e124a8c9437": ["försöker igen själv om ", ["duration"]],
-  "394a8e237a31f40e": "försöker strax igen själv",
-  "00bca85ab38e38e2": "Varför den pausades",
-  "8c4411e98c9b2ba2": ["Pausad vid ", ["step"]],
-  "cd3a5d96dda4cc72": "Kunde inte svara på frågan",
-  "b309ef79a47395cb": "Varför, i en mening. Det följer med vilket svar du än väljer.",
-  "004c41aff9c97873": "Körningar",
+  "795dd474a703e4a2": "Open live thread",
+  "d8d5a1783890c1bc": "waiting for you",
+  "7934a79b6cf5cf3e": "Tillbaka till listan",
   "2996e0b92cb5a68f": [
     "Del av ",
     {
@@ -22303,8 +22356,26 @@
     }
   ],
   "8bffb377e2a6a7de": "dess version är inte längre registrerad",
+  "d85cff0bdfc8ee3d": [
+    "Paused at a checkpoint. Resume runs ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " again from there; the steps before it keep their results."
+  ],
   "f92d9132f7b85d1a": "Läser in steg…",
-  "6ebc59f64c761a49": "Inget än.",
+  "21189e045edfffa1": "Touched",
+  "d9d310bf33cef69e": "Före",
+  "a6683f414423c8e4": "Efter",
+  "b805711b9c15625d": "Result",
+  "1c8fbdd3d75ac3ae": [
+    "Tråd på ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "e3ae04e712a854da": [
     {
       "i": 1,
@@ -22381,52 +22452,16 @@
       "v": "v"
     }
   ],
-  "1c8fbdd3d75ac3ae": [
-    "Tråd på ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "3d9761e81798fcd8": "Återuppta",
-  "8cebd63fc4c967d5": "Bara det misslyckade steget körs igen; det som blev klart före det behålls.",
-  "bc1e0a2a0f1e9552": "Behöver dig",
-  "baafd874834e2074": "Gå till beslutet",
-  "5ff658b6115e1070": [
-    "frågade",
-    " ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " ",
-    "· körningen väntar på dig"
-  ],
-  "02dfe6c63fd0b8a1": "Lägg till ett skäl",
-  "19abd94828a3bdbc": "Fråga agenten först",
-  "15cf3d003cde7ed7": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " kräver en anledning."
-  ],
-  "5b89593fcd070edf": "kan ha fastnat",
+  "c98009be9a273b31": "Öppna körning",
   "16f1a3f1b6ae2035": "Den här tråden finns inte längre.",
   "4963c6955bddfb92": "Läser in tråden…",
-  "11dd359b78813cb2": "Brödsmulor för arbetsflöden",
   "6dee991a67aeabcf": "Miljö",
-  "1cc2901cea59419c": "Visning av arbetsflöden",
-  "5a91caa9e89d9378": "Definitioner",
   "97c2f81dfd3f97c7": "Arbetsflöden är avstängda",
   "6b3d4937bd201f1a": "Ingen miljö ansluten",
   "1f4cbbe2dbf718ea": "Anslut en miljö för att se dess arbetsflödeskörningar.",
-  "2d6107cb78382d08": "Arbetsflöden",
-  "16f7df687349b399": "Definitioner",
-  "bf25ea7a59cfa33d": "Behöver dig",
-  "ff20ebd6cbe36638": "Alla körningar",
-  "f0a212aadfe1257b": "Läser in redigeraren…",
-  "2400254d362de84d": "Läser in arbetsflödeskörningar…",
+  "fa04db605a873228": "Arbetsflödesfiler",
+  "bc11029e29f2b1db": "Laddas inte",
+  "bffc0568e5a8a02f": "Kopiera mappsökväg",
   "20f194e003885e95": [
     "Slå på dem för den här servern i",
     " ",
@@ -22437,6 +22472,9 @@
     },
     "."
   ],
+  "2400254d362de84d": "Läser in arbetsflödeskörningar…",
+  "f0a212aadfe1257b": "Läser in redigeraren…",
+  "cb6af3b1f18e1069": "Tillbaka till körningar",
   "7196a691b6f6f9c1": [
     "Begäran till den primära miljön misslyckades under ",
     ["operation"],

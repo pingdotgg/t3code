@@ -1,24 +1,18 @@
 import { useAtomValue } from "@effect/atom-react";
 import { enabledEnvironmentIds } from "@t3tools/client-runtime/state/connections";
-import type { EnvironmentId } from "@t3tools/contracts";
-import { Atom } from "effect/reactivity";
+import type { EnvironmentId, WorkflowRunsSnapshot } from "@t3tools/contracts";
+import { useLocation } from "@tanstack/react-router";
+import * as Option from "effect/Option";
+import { AsyncResult, Atom } from "effect/reactivity";
 
 import { environmentCatalog } from "../../connection/catalog";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
-import {
-  environmentPresentations,
-  environmentSummaries,
-  environmentUnreachableAtom,
-} from "../../state/presentation";
+import { environmentPresentations, environmentUnreachableAtom } from "../../state/presentation";
 import { primaryEnvironmentIdAtom } from "../../state/primaryEnvironment";
+import { formatEnvironmentQueryError } from "../../state/query";
+import { serverEnvironment, workflowEnvironmentIdsAtom } from "../../state/server";
 import { expectsPrimaryEnvironment } from "../../state/shell";
 import { environmentStarting } from "./workflowsStartup.logic";
-
-const workflowEnvironmentIdsAtom = Atom.make((get) => {
-  const connectedIds = get(environmentSummaries.connectedEnvironmentIdsAtom);
-  const configs = get(environmentPresentations.serverConfigsAtom);
-  return connectedIds.filter((id) => configs.get(id)?.settings.workflowsEnabled === true);
-});
 
 const environmentStartingAtom = Atom.family((environmentId: EnvironmentId) =>
   Atom.make((get) => {
@@ -51,12 +45,39 @@ export function useWorkflowEnvironmentIds(): ReadonlyArray<EnvironmentId> {
   return useAtomValue(workflowEnvironmentIdsAtom);
 }
 
+export interface WorkflowSnapshotSource {
+  readonly environmentId: EnvironmentId;
+  /** Null until its first list arrives, or while it cannot be read. */
+  readonly snapshot: WorkflowRunsSnapshot | null;
+  readonly error: string | null;
+}
+
+/** Live run lists per environment, in the order given. */
+export function useWorkflowSnapshots(
+  environmentIds: ReadonlyArray<EnvironmentId>,
+): ReadonlyArray<WorkflowSnapshotSource> {
+  const live = useAtomValue(serverEnvironment.workflowsLiveAcross(JSON.stringify(environmentIds)));
+  return live.map(({ environmentId, result }) => ({
+    environmentId,
+    snapshot: Option.getOrNull(AsyncResult.value(result)),
+    error: result._tag === "Failure" ? formatEnvironmentQueryError(result.cause) : null,
+  }));
+}
+
 /**
  * Whether the app is still starting up for `asked`, or with none asked for any environment that
  * could have workflows: until then the page cannot say one is away or has workflows off.
  */
 export function useWorkflowsStarting(asked: EnvironmentId | null): boolean {
   return useAtomValue(workflowsStartingAtom(asked));
+}
+
+/** True on `/workflows` while enabled or still starting, so turned-off servers keep the threads sidebar. */
+export function useWorkflowsMode(): boolean {
+  const onWorkflows = useLocation({ select: (location) => location.pathname === "/workflows" });
+  const enabled = useWorkflowEnvironmentIds().length > 0;
+  const starting = useWorkflowsStarting(null);
+  return onWorkflows && (enabled || starting);
 }
 
 export function readWorkflowEnvironmentIds(): ReadonlyArray<EnvironmentId> {

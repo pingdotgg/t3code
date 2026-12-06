@@ -14,6 +14,7 @@ import {
   defaultWorkflowRunId,
   groupWorkflowRuns,
   readWorkflowQuestion,
+  sumWorkflowCounts,
   workflowAgentSummary,
   workflowFlowFocus,
   workflowPausedBeat,
@@ -22,6 +23,8 @@ import {
   workflowRunNow,
   workflowRunRefreshKey,
   workflowRunChildren,
+  workflowResultLines,
+  workflowResultValue,
   workflowRunState,
   workflowOneLine,
   workflowTriggerLine,
@@ -156,6 +159,91 @@ describe("the list of runs", () => {
     );
   });
 
+  it("says of a run that waits on one it invoked what that one waits on", () => {
+    const groups = groupWorkflowRuns(
+      [],
+      [
+        run("child", { parentRunId: "parent", status: "waiting", title: "Check web" }),
+        run("parent", { status: "waiting", detail: "check" }),
+      ],
+      [question("child")],
+    );
+    const parent = allWorkflowRunNodes(groups)[0]!;
+    expect(workflowRunState(parent).word).toBe("Needs you");
+    expect(workflowRunNow(parent)).toBe("Check web: Asks: Ship?");
+  });
+
+  it("keeps a run that will try again by itself out of what waits on a person", () => {
+    const groups = groupWorkflowRuns(
+      [],
+      [
+        run("held", { status: "paused", detail: "fix failed", updatedAt: at(3) }),
+        run("retrying", { status: "paused", resumesAt: at(13), updatedAt: at(3) }),
+      ],
+      [],
+    );
+    const lists = workflowRunLists(groups);
+    const ids = (nodes: ReadonlyArray<{ readonly run: WorkflowRun }>) =>
+      nodes.map((node) => node.run.runId);
+    expect(ids(lists["needs-you"])).toEqual(["held"]);
+    expect(ids(lists.running)).toEqual(["retrying"]);
+    expect(defaultWorkflowRunId(groups)).toBe("held");
+    const [held, retrying] = allWorkflowRunNodes(groups);
+    expect(workflowRunState(held!)).toEqual({ word: "Paused", tone: "failed" });
+    expect(workflowRunState(retrying!)).toEqual({ word: "Retrying", tone: "quiet" });
+    const nowMs = Date.parse(at(10));
+    expect(workflowRunNow(retrying!, undefined, nowMs)).toBe("Retrying in 3m");
+    expect(workflowRunNow(retrying!, undefined, Date.parse(at(14)))).toBe("Retrying now");
+    // With no clock to count down on, it still says it will try again, not that it failed.
+    expect(workflowRunNow(retrying!)).toBe("Retrying");
+    // Nothing waits on a person, so the page opens on what is under way.
+    expect(defaultWorkflowListTab(groupWorkflowRuns([], [retrying!.run], []))).toBe("running");
+  });
+
+  it("says a run waits on one it invoked that will try again, without asking anyone", () => {
+    const groups = groupWorkflowRuns(
+      [],
+      [
+        run("child", {
+          parentRunId: "parent",
+          parentStep: "fix",
+          status: "paused",
+          resumesAt: at(13),
+          title: "Fix CI",
+        }),
+        run("parent", { status: "waiting", detail: "fix" }),
+      ],
+      [],
+    );
+    expect(groups.needsYou).toEqual([]);
+    const parent = allWorkflowRunNodes(groups)[0]!;
+    expect(parent.run.runId).toBe("parent");
+    expect(workflowRunState(parent)).toEqual({ word: "Retrying", tone: "quiet" });
+    expect(workflowRunNow(parent, undefined, Date.parse(at(10)))).toBe("Fix CI: Retrying in 3m");
+    expect(workflowRunNow(parent)).toBe("Fix CI: Retrying");
+  });
+
+  it("tells a child's retry over what another parallel branch of its parent last did", () => {
+    for (const detail of ["agent review", "sleep cool-off", "queue builders"]) {
+      const groups = groupWorkflowRuns(
+        [],
+        [
+          run("child", {
+            parentRunId: "parent",
+            parentStep: "fix",
+            status: "paused",
+            resumesAt: at(13),
+            title: "Fix CI",
+          }),
+          run("parent", { status: "waiting", detail }),
+        ],
+        [],
+      );
+      const parent = allWorkflowRunNodes(groups)[0]!;
+      expect(workflowRunState(parent)).toEqual({ word: "Retrying", tone: "quiet" });
+      expect(workflowRunNow(parent, undefined, Date.parse(at(10)))).toBe("Fix CI: Retrying in 3m");
+    }
+  });
   it("sorts runs into what waits on a person, what is under way, and everything", () => {
     const groups = groupWorkflowRuns(
       [],
@@ -188,6 +276,18 @@ describe("the list of runs", () => {
       ),
     ).all;
     expect(ids(invoked.filter((node) => workflowRunInvolves(node, "check")))).toEqual(["parent"]);
+  });
+});
+
+describe("sumWorkflowCounts", () => {
+  it("adds every environment's counts into one badge, and none into nothing", () => {
+    expect(
+      sumWorkflowCounts([
+        { needsYou: 2, active: 3, total: 9 },
+        { needsYou: 1, active: 0, total: 4 },
+      ]),
+    ).toEqual({ needsYou: 3, active: 3, total: 13 });
+    expect(sumWorkflowCounts([])).toEqual({ needsYou: 0, active: 0, total: 0 });
   });
 });
 
@@ -353,12 +453,14 @@ describe("readWorkflowQuestion", () => {
       title: "Ship it?",
       choices: [{ value: "yes", description: null, requireReason: false }],
       body: "Diff is small.",
+      html: null,
       links: [],
     });
     expect(readWorkflowQuestion(question("r", null))).toEqual({
       title: "approve",
       choices: [],
       body: null,
+      html: null,
       links: [],
     });
   });
@@ -388,6 +490,7 @@ describe("readWorkflowQuestion", () => {
           { value: "No", description: "It is closed", requireReason: true },
         ],
         body: null,
+        html: null,
         links: [{ label: "The request", url: "https://example.com/1" }],
       });
     } finally {
@@ -421,5 +524,112 @@ describe("workflowOneLine", () => {
     expect(workflowOneLine("#4512 is merged.\nTests pass.")).toBe("#4512 is merged.");
     expect(workflowOneLine("> ## Summary\n\nAll good.")).toBe("All good.");
     expect(workflowOneLine("####### Seven hashes.\nok.")).toBe("####### Seven hashes.");
+  });
+});
+
+describe("workflowResultValue", () => {
+  it("classifies arbitrary workflow payloads into typed values without workflow-specific keys", () => {
+    expect(workflowResultValue({ outcome: "done" })).toBeNull();
+    expect(
+      workflowResultValue(
+        JSON.stringify({ outcome: "ok", value: { studio: 3, forgeCaptures: 2 } }),
+      ),
+    ).toEqual({
+      kind: "group",
+      fields: [
+        { key: "studio", label: "studio", value: { kind: "number", value: 3 } },
+        { key: "forgeCaptures", label: "forge captures", value: { kind: "number", value: 2 } },
+      ],
+    });
+
+    const payload = workflowResultValue({
+      feature: "workflows-ux",
+      ok: true,
+      thread:
+        "t3-thread://v2/672f0567-e6bc-41c0-ba40-74d431e5d244/c6e48bef-5549-4558-aad2-c25b42ce03b0",
+      spec: "https://00piqmln28w8.postplan.dev",
+      evidence: [],
+      runId: "06c16febf55c62d705ffa048cc35cf90",
+      updatedAt: "2026-12-05T13:57:17.419Z",
+      history: [
+        { stage: "shape", at: "2026-12-04T12:19:37.069Z" },
+        { stage: "build", at: "2026-12-04T13:23:14.107Z" },
+      ],
+      notes: "Line one\nLine two",
+      html: "<!doctype html><html><body>Hi</body></html>",
+    });
+
+    expect(payload).toEqual({
+      kind: "group",
+      fields: [
+        { key: "feature", label: "feature", value: { kind: "text", text: "workflows-ux" } },
+        { key: "ok", label: "ok", value: { kind: "boolean", value: true } },
+        {
+          key: "thread",
+          label: "thread",
+          value: {
+            kind: "thread",
+            environmentId: "672f0567-e6bc-41c0-ba40-74d431e5d244",
+            threadId: "c6e48bef-5549-4558-aad2-c25b42ce03b0",
+          },
+        },
+        {
+          key: "spec",
+          label: "spec",
+          value: {
+            kind: "link",
+            url: "https://00piqmln28w8.postplan.dev",
+            host: "00piqmln28w8.postplan.dev",
+            path: "",
+          },
+        },
+        { key: "evidence", label: "evidence", value: { kind: "empty" } },
+        {
+          key: "runId",
+          label: "run id",
+          value: { kind: "id", text: "06c16febf55c62d705ffa048cc35cf90" },
+        },
+        {
+          key: "updatedAt",
+          label: "updated at",
+          value: { kind: "time", iso: "2026-12-05T13:57:17.419Z", dateOnly: false },
+        },
+        {
+          key: "history",
+          label: "history",
+          value: {
+            kind: "table",
+            columns: ["stage", "at"],
+            timeColumn: 1,
+            more: 0,
+            rows: [
+              [
+                { kind: "text", text: "shape" },
+                { kind: "time", iso: "2026-12-04T12:19:37.069Z", dateOnly: false },
+              ],
+              [
+                { kind: "text", text: "build" },
+                { kind: "time", iso: "2026-12-04T13:23:14.107Z", dateOnly: false },
+              ],
+            ],
+          },
+        },
+        { key: "notes", label: "notes", value: { kind: "prose", text: "Line one\nLine two" } },
+        {
+          key: "html",
+          label: "html",
+          value: { kind: "html", html: "<!doctype html><html><body>Hi</body></html>" },
+        },
+      ],
+    });
+    expect(
+      workflowResultLines({
+        evidence: [],
+        history: [{ stage: "a", at: "2026-12-04T12:19:37.069Z" }],
+      }),
+    ).toEqual([
+      { label: "evidence", value: "none" },
+      { label: "history", value: "1 item" },
+    ]);
   });
 });

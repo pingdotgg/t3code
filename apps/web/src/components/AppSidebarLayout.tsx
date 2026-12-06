@@ -41,11 +41,14 @@ import {
 } from "../panelAnimations";
 import { BackgroundThreadAnnouncer } from "./BackgroundThreadAnnouncer";
 import { HistorySwipeNavigation } from "./HistorySwipeNavigation";
+import { SidebarChromeFooter, SidebarChromeHeader } from "./sidebar/SidebarChrome";
+import { WorkflowSidebarSlotContext } from "./sidebar/workflowSidebarSlot";
 import ThreadSidebar from "./Sidebar";
 import { SidebarBrandWidthProbe } from "./sidebar/SidebarChrome";
 import { isAppModalPage } from "./sidebar/mainAppLocation";
 import type { SidebarRouteReveal } from "./sidebar/routeReveal";
 import { useSidebarStageBackdropVariant } from "./SidebarStageBackdrop";
+import { useWorkflowsMode } from "./workflows/useWorkflowEnvironmentIds";
 import {
   clampThreadSidebarWidth,
   resolveInitialThreadSidebarWidth,
@@ -236,8 +239,10 @@ let heldUndoKey: string | null = null;
 function registerThreadUndoCommands(
   router: AnyRouter,
   readSidebarVisible: () => boolean,
+  readSidebarHidden: () => boolean,
 ): () => void {
-  const threadSidebarShown = () => !isAppModalPage(router.state.location.pathname);
+  const threadSidebarShown = () =>
+    !isAppModalPage(router.state.location.pathname) && !readSidebarHidden();
   const unregister = registerCommands(
     {},
     {
@@ -301,8 +306,13 @@ function registerAppShellCommands(router: AnyRouter, shellElement: Element): () 
   const readSidebarVisible = () =>
     shellElement.closest('[data-slot="sidebar-wrapper"]')?.getAttribute("data-sidebar-state") ===
     "expanded";
+  // Workflows mode hides the thread list body inside the shared sidebar, notice included.
+  const readSidebarHidden = () =>
+    shellElement
+      .closest('[data-slot="sidebar-wrapper"]')
+      ?.querySelector("[data-thread-sidebar-host][hidden]") != null;
   const disposers = [
-    registerThreadUndoCommands(router, readSidebarVisible),
+    registerThreadUndoCommands(router, readSidebarVisible, readSidebarHidden),
     registerNavigationHistoryCommands(router),
     registerWorkspaceFocusCommands(router),
     registerPullRequestsEscapeCommand(router),
@@ -426,7 +436,9 @@ export function AppSidebarLayout({
   showSidebar?: boolean;
 }) {
   const gt = useGT();
-  const sidebarArea = workspaceAreaProps("sidebar", 0, gt`Threads`);
+  const workflowsMode = useWorkflowsMode();
+  const [workflowSidebarSlot, setWorkflowSidebarSlot] = useState<HTMLDivElement | null>(null);
+  const sidebarArea = workspaceAreaProps("sidebar", 0, workflowsMode ? gt`Workflows` : gt`Threads`);
   const [sidebarRouteReveal] = useState<SidebarRouteReveal>(() => ({
     observedKey: null,
     pendingKey: null,
@@ -480,34 +492,51 @@ export function AppSidebarLayout({
         storageKey="chat_thread_sidebar_open"
         style={sidebarProviderStyle}
       >
-        {showSidebar ? (
-          <>
-            <SidebarBrandWidthProbe isElectron={isElectron} onWidthChange={setBrandWidth} />
-            <Sidebar
-              side="left"
-              collapsible="offcanvas"
-              data-app-sidebar=""
-              {...sidebarArea}
-              role="navigation"
-              aria-label={gt`Threads`}
-              resizable={{
-                collapseOnResize: true,
-                maxWidth: sidebarMaximumWidth,
-                minWidth: sidebarMinimumWidth,
-                shouldAcceptWidth: ({ currentWidth, nextWidth, wrapper }) =>
-                  nextWidth <= currentWidth ||
-                  wrapper.clientWidth - nextWidth >= THREAD_MAIN_CONTENT_MIN_WIDTH,
-                storageKey: THREAD_SIDEBAR_WIDTH_STORAGE_KEY,
-                onResize: setSidebarWidth,
-              }}
-              style={windowControlsInsetStyle}
-            >
-              <ThreadSidebar routeReveal={sidebarRouteReveal} />
-              <SidebarRail onDoubleClick={resetSidebarWidth} />
-            </Sidebar>
-          </>
-        ) : null}
-        {children}
+        <WorkflowSidebarSlotContext value={{ slot: workflowSidebarSlot, managed: showSidebar }}>
+          {showSidebar ? (
+            <>
+              <SidebarBrandWidthProbe isElectron={isElectron} onWidthChange={setBrandWidth} />
+              <Sidebar
+                side="left"
+                collapsible="offcanvas"
+                data-app-sidebar=""
+                {...sidebarArea}
+                role="navigation"
+                aria-label={workflowsMode ? gt`Workflows` : gt`Threads`}
+                resizable={{
+                  collapseOnResize: true,
+                  maxWidth: sidebarMaximumWidth,
+                  minWidth: sidebarMinimumWidth,
+                  shouldAcceptWidth: ({ currentWidth, nextWidth, wrapper }) =>
+                    nextWidth <= currentWidth ||
+                    wrapper.clientWidth - nextWidth >= THREAD_MAIN_CONTENT_MIN_WIDTH,
+                  storageKey: THREAD_SIDEBAR_WIDTH_STORAGE_KEY,
+                  onResize: setSidebarWidth,
+                }}
+                style={windowControlsInsetStyle}
+              >
+                <SidebarChromeHeader isElectron={isElectron} />
+                {/* Kept mounted while Workflows shows its own list, so threads keep their scroll. */}
+                <div
+                  data-thread-sidebar-host=""
+                  hidden={workflowsMode}
+                  className={workflowsMode ? undefined : "flex min-h-0 flex-1 flex-col"}
+                >
+                  <ThreadSidebar renderChrome={false} routeReveal={sidebarRouteReveal} />
+                </div>
+                <div
+                  ref={setWorkflowSidebarSlot}
+                  data-workflow-sidebar-slot=""
+                  hidden={!workflowsMode}
+                  className={workflowsMode ? "flex min-h-0 flex-1 flex-col" : undefined}
+                />
+                <SidebarChromeFooter />
+                <SidebarRail onDoubleClick={resetSidebarWidth} />
+              </Sidebar>
+            </>
+          ) : null}
+          {children}
+        </WorkflowSidebarSlotContext>
         <BackgroundThreadAnnouncer />
         <SidebarControl showSidebar={showSidebar} />
         {isElectron ? <HistorySwipeNavigation /> : null}
