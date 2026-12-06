@@ -40,7 +40,6 @@ const decodeCatalog = Schema.decodeEffect(CatalogJson);
 const encodeCatalog = Schema.encodeEffect(CatalogJson);
 
 const CATALOG_ERROR_MESSAGES = {
-  decode: (cause: string) => msg`Could not decode the local connection catalog: ${{ cause }}`,
   encode: (cause: string) => msg`Could not encode the local connection catalog: ${{ cause }}`,
   load: (cause: string) => msg`Could not load the local connection catalog: ${{ cause }}`,
   save: (cause: string) => msg`Could not save the local connection catalog: ${{ cause }}`,
@@ -72,7 +71,26 @@ const makeCatalog = Effect.gen(function* () {
     const document =
       raw === undefined || raw.trim() === ""
         ? EMPTY_CONNECTION_CATALOG_DOCUMENT
-        : yield* decodeCatalog(raw).pipe(Effect.mapError(catalogError("decode")));
+        : yield* decodeCatalog(raw).pipe(
+            Effect.catch((error) =>
+              Effect.gen(function* () {
+                yield* Effect.logWarning("Discarding corrupt mobile connection catalog.", {
+                  error: error.message,
+                });
+                yield* Effect.try({
+                  try: () => t3Platform().removeSecureItem(CONNECTION_CATALOG_KEY),
+                  catch: (cause) => (cause instanceof Error ? cause.message : String(cause)),
+                }).pipe(
+                  Effect.catch((removeError) =>
+                    Effect.logWarning("Could not remove corrupt mobile connection catalog.", {
+                      error: removeError,
+                    }),
+                  ),
+                );
+                return EMPTY_CONNECTION_CATALOG_DOCUMENT;
+              }),
+            ),
+          );
     yield* Ref.set(cached, Option.some(document));
     markStartupPhase("Connection catalog decoded");
     return document;
