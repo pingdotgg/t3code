@@ -460,13 +460,14 @@ type PromptOutcomeCheck = ((
     readonly requireUserInputUpperBound?: boolean;
     readonly requireUserInputBeforeComplete?: boolean;
     readonly boundErrorToOwnUserInput?: boolean;
+    readonly userInputOffsetDelta?: number;
     readonly onStepBound?: (stepIndex: number) => void;
     readonly onOwnUserInputIndex?: (stepIndex: number) => void;
   },
 ) => Effect.Effect<ReturnType<typeof turnFailure> | "completed" | "inconclusive">) & {
   readonly baselineUnavailable?: boolean;
   readonly hasUserInputSinceBaseline?: () => Effect.Effect<boolean>;
-  readonly ownUserInputIndex?: () => Effect.Effect<number | undefined>;
+  readonly ownUserInputIndex?: (userInputOffsetDelta?: number) => Effect.Effect<number | undefined>;
 };
 
 interface PromptBaseline {
@@ -498,6 +499,7 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
   watchOptions?: {
     readonly priorPromptCount?: number;
     readonly promptCountBaseline?: unknown;
+    readonly unanchoredPriorPromptCount?: number;
   },
 ) {
   const typedOnly: PromptOutcomeCheck = Object.assign(
@@ -567,6 +569,12 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
     rawPriorPromptCount > 0
       ? rawPriorPromptCount
       : 0;
+  const unanchoredPriorPromptCount =
+    typeof watchOptions?.unanchoredPriorPromptCount === "number" &&
+    Number.isInteger(watchOptions.unanchoredPriorPromptCount) &&
+    watchOptions.unanchoredPriorPromptCount > 0
+      ? watchOptions.unanchoredPriorPromptCount
+      : 0;
   const matchesBaseline = (
     baseline: PromptBaseline | undefined,
     currentStartIndex: number,
@@ -584,7 +592,10 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
       ? { startIndex: before.startIndex, committedPriorUserInputs: 0 }
       : yield* readSteps(NodePath.join(before.root, ...segments), (database) => {
           const currentStartIndex = lastStepIndex(database) ?? -1;
-          if (!matchesBaseline(countBaseline, currentStartIndex) || priorPromptCount === 0) {
+          if (
+            !matchesBaseline(countBaseline, currentStartIndex) ||
+            priorPromptCount + unanchoredPriorPromptCount === 0
+          ) {
             return { startIndex: currentStartIndex, committedPriorUserInputs: 0 };
           }
           const row = database
@@ -606,8 +617,8 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
   const matchedTurnBaseline = matchesBaseline(turnBaseline, startIndex);
   const matchedCountBaseline = matchesBaseline(countBaseline, startIndex);
   const ownUserInputOffset = matchedCountBaseline
-    ? Math.max(0, priorPromptCount - committedPriorUserInputs)
-    : 0;
+    ? Math.max(0, priorPromptCount + unanchoredPriorPromptCount - committedPriorUserInputs)
+    : unanchoredPriorPromptCount;
   const baseTurnStartIndex = matchedTurnBaseline ? turnBaseline.startIndex : startIndex;
   const turnStartIndex =
     matchedTurnBaseline &&
@@ -636,15 +647,25 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
           afterLookup.file.info.ino === before.identity.ino));
     return { afterLookup, sameFile } as const;
   });
-  const ownUserInputIndex = Effect.fn("AntigravityTurnOutcome.ownUserInputIndex")(function* () {
+  const effectiveUserInputOffset = (userInputOffsetDelta?: number): number =>
+    ownUserInputOffset +
+    (typeof userInputOffsetDelta === "number" &&
+    Number.isInteger(userInputOffsetDelta) &&
+    userInputOffsetDelta > 0
+      ? userInputOffsetDelta
+      : 0);
+  const ownUserInputIndex = Effect.fn("AntigravityTurnOutcome.ownUserInputIndex")(function* (
+    userInputOffsetDelta?: number,
+  ) {
     const { afterLookup, sameFile } = yield* lookupManagedLogAfter();
     if (!sameFile || afterLookup._tag !== "managed") return undefined;
+    const offset = effectiveUserInputOffset(userInputOffsetDelta);
     return yield* readSteps(afterLookup.file.path, (database) => {
       const row = database
         .prepare(
           "SELECT idx FROM steps WHERE idx > ? AND step_type = ? ORDER BY idx ASC LIMIT 1 OFFSET ?",
         )
-        .get(startIndex, USER_INPUT_STEP_TYPE, ownUserInputOffset);
+        .get(startIndex, USER_INPUT_STEP_TYPE, offset);
       return typeof row?.idx === "number" ? row.idx : undefined;
     }).pipe(Effect.orElseSucceed(() => undefined));
   });
@@ -665,6 +686,7 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
         readonly requireUserInputUpperBound?: boolean;
         readonly requireUserInputBeforeComplete?: boolean;
         readonly boundErrorToOwnUserInput?: boolean;
+        readonly userInputOffsetDelta?: number;
         readonly onStepBound?: (stepIndex: number) => void;
         readonly onOwnUserInputIndex?: (stepIndex: number) => void;
       },
@@ -713,7 +735,7 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
                 options?.requireUserInputUpperBound,
                 options?.requireUserInputBeforeComplete,
                 options?.boundErrorToOwnUserInput,
-                ownUserInputOffset,
+                effectiveUserInputOffset(options?.userInputOffsetDelta),
               ),
             ).pipe(
               Effect.map((inspection) => ({ _tag: "ok" as const, inspection })),

@@ -2797,9 +2797,10 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
     const profileDirectory = yield* fileSystem.makeTempDirectoryScoped({ prefix });
     const conversations = path.join(profileDirectory, "antigravity-acp", "conversations");
     yield* fileSystem.makeDirectory(conversations, { recursive: true });
+    const dbPath = path.join(conversations, "mock-session-1.db");
     let nextIdx = 0;
     const appendStatusSteps = (steps: ReadonlyArray<readonly [number, number, Uint8Array]>) => {
-      const database = new NodeSqlite.DatabaseSync(path.join(conversations, "mock-session-1.db"));
+      const database = new NodeSqlite.DatabaseSync(dbPath);
       try {
         database.exec(
           "CREATE TABLE IF NOT EXISTS steps (idx INTEGER PRIMARY KEY, step_type INTEGER, status INTEGER, step_payload BLOB)",
@@ -2812,7 +2813,7 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
         database.close();
       }
     };
-    return { profileDirectory, appendStatusSteps };
+    return { profileDirectory, dbPath, appendStatusSteps };
   });
 
   it.effect("ignores a late prior-wake 502 written before a continuation steer's USER_INPUT", () =>
@@ -3089,6 +3090,289 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
           terminal?.type === "turn.terminal" && terminal.status,
           "completed",
           "an early 502 recorded before replacement ownership must be cleared once the steer's USER_INPUT commits",
+        );
+      }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect(
+    "does not complete an unanswered steer when SQLite was locked during the initial prompt baseline",
+    () =>
+      Effect.gen(function* () {
+        const { profileDirectory, dbPath, appendStatusSteps } = yield* makeStatusStepAppender(
+          "t3-agy-locked-initial-steer-",
+        );
+        // Create the DB first so an exclusive lock makes initial baseline capture return typedOnly.
+        appendStatusSteps([]);
+        const opened = yield* openSessionWithRunningCommand(
+          {},
+          undefined,
+          { agentVersion: "1.5.11", holdsFirstPrompt: true },
+          {
+            profileDirectory,
+            initialToolCalls: [],
+            skipInitialReply: true,
+            skipInitialUsage: true,
+          },
+        );
+        const lockConn = new NodeSqlite.DatabaseSync(dbPath);
+        try {
+          lockConn.exec("BEGIN EXCLUSIVE");
+          yield* opened.startTurn(1, false);
+        } finally {
+          try {
+            lockConn.exec("ROLLBACK");
+          } finally {
+            lockConn.close();
+          }
+        }
+        yield* opened.send({
+          sessionUpdate: "agent_thought_chunk",
+          content: { type: "text", text: "Prompt A thinking." },
+        });
+        const beforeSteer = yield* opened.until(
+          (event) => event.type === "turn_item.updated" && event.turnItem.type === "reasoning",
+        );
+        const providerTurnId = beforeSteer.flatMap((event) =>
+          event.type === "provider_turn.updated" ? [event.providerTurn.id] : [],
+        )[0]!;
+        const steerId = MessageId.make("message-antigravity-locked-initial-steer");
+        yield* opened.session.steerTurn({
+          threadId: ThreadId.make("thread-antigravity-wake"),
+          runId: RunId.make("run-antigravity-wake-1"),
+          providerThread: opened.providerThread,
+          providerTurnId,
+          message: {
+            messageId: steerId,
+            text: "Unanswered steer B after locked initial baseline",
+            attachments: [],
+            createdBy: "user",
+            creationSource: "web",
+          },
+        });
+        // Only Prompt A's delayed USER_INPUT and DONE planner response land; steer B hangs.
+        appendStatusSteps([
+          [14, 3, Buffer.from("Prompt A")],
+          [15, 3, Buffer.from("Prompt A finished.")],
+        ]);
+        yield* TestClock.adjust("16 minutes");
+        const silent = yield* opened.until((event) => event.type === "turn.terminal");
+        const terminal = silent.at(-1);
+        assert.equal(
+          terminal?.type === "turn.terminal" && terminal.status,
+          "failed",
+          "an unanswered steer must not complete from Prompt A's delayed USER_INPUT when Prompt A's baseline was unavailable",
+        );
+      }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect(
+    "clears a detached pre-ownership 502 on continuation attach once the steered turn's USER_INPUT commits",
+    () =>
+      Effect.gen(function* () {
+        const { profileDirectory, appendStatusSteps } = yield* makeStatusStepAppender(
+          "t3-agy-detached-unowned-502-",
+        );
+        const badGateway = Buffer.from(
+          "Agent execution terminated due to error.\u0012agent executor error: HTTP 502 Bad Gateway",
+        );
+        const opened = yield* openSessionWithRunningCommand(
+          { WaitMsBeforeAsync: 10000 },
+          undefined,
+          { agentVersion: "1.5.11", holdsFirstPrompt: false },
+          {
+            profileDirectory,
+            onSteerPrompt: () => Effect.succeed({ stopReason: "end_turn" as const }),
+          },
+        );
+        yield* opened.startTurn(1, false);
+        const settled = yield* opened.throughPromptSettled;
+        yield* Queue.take(opened.promptSettledWithBackgroundWork);
+        const providerTurnId = settled.flatMap((event) =>
+          event.type === "provider_turn.updated" ? [event.providerTurn.id] : [],
+        )[0]!;
+        appendStatusSteps([
+          [14, 3, Buffer.from("initial prompt")],
+          [15, 3, Buffer.from("Started daemon.")],
+        ]);
+        yield* opened.session.steerTurn({
+          threadId: ThreadId.make("thread-antigravity-wake"),
+          runId: RunId.make("run-antigravity-wake-1"),
+          providerThread: opened.providerThread,
+          providerTurnId,
+          message: {
+            messageId: MessageId.make("message-antigravity-detached-unowned-steer"),
+            text: "Steer before daemon wake",
+            attachments: [],
+            createdBy: "user",
+            creationSource: "web",
+          },
+        });
+        yield* Queue.take(opened.promptSettledWithBackgroundWork);
+        // Turn 1 finishes cleanly before SQLite flushes the steer's USER_INPUT.
+        yield* opened.send({
+          sessionUpdate: "tool_call_update",
+          ...opened.command,
+          status: "completed",
+          rawOutput: { output: "Daemon ready.", exit_code: 0 },
+        });
+        yield* opened.send(opened.usage);
+        yield* TestClock.adjust("3 seconds");
+        const turn1Done = yield* opened.until((event) => event.type === "turn.terminal");
+        const turn1Terminal = turn1Done.at(-1);
+        assert.equal(turn1Terminal?.type === "turn.terminal" && turn1Terminal.status, "completed");
+        // While idle, a predecessor 502 is in SQLite BEFORE the steer's USER_INPUT commits, and a
+        // detached wake sends usage_update which inspects the handed-off steer watcher.
+        appendStatusSteps([[17, 3, badGateway]]);
+        yield* opened.send({
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: "Daemon wake follow-up." },
+        });
+        yield* opened.send(opened.usage);
+        yield* TestClock.adjust("100 millis");
+        // Now the steer's own USER_INPUT and reply commit before the continuation completes.
+        appendStatusSteps([
+          [14, 3, Buffer.from("Steer before daemon wake")],
+          [15, 3, Buffer.from("Daemon wake follow-up.")],
+        ]);
+        yield* opened.startTurn(2, true);
+        yield* TestClock.adjust("3 seconds");
+        const turn2Done = yield* opened.until((event) => event.type === "turn.terminal");
+        const turn2Terminal = turn2Done.at(-1);
+        assert.equal(
+          turn2Terminal?.type === "turn.terminal" && turn2Terminal.status,
+          "completed",
+          "continuation must clear a detached pre-ownership 502 once the handed-off steer watcher observes its own USER_INPUT",
+        );
+      }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect(
+    "preserves QUOTA_EXHAUSTED classification on a replacement prompt refusal while background work runs",
+    () =>
+      Effect.gen(function* () {
+        const { profileDirectory, appendStatusSteps } = yield* makeStatusStepAppender(
+          "t3-agy-steer-quota-refusal-",
+        );
+        const opened = yield* openSessionWithRunningCommand(
+          { WaitMsBeforeAsync: 10000 },
+          undefined,
+          { agentVersion: "1.5.11", holdsFirstPrompt: false },
+          {
+            profileDirectory,
+            onSteerPrompt: () => Effect.succeed({ stopReason: "refusal" as const }),
+          },
+        );
+        yield* opened.startTurn(1, false);
+        const settled = yield* opened.throughPromptSettled;
+        yield* Queue.take(opened.promptSettledWithBackgroundWork);
+        const providerTurnId = settled.flatMap((event) =>
+          event.type === "provider_turn.updated" ? [event.providerTurn.id] : [],
+        )[0]!;
+        appendStatusSteps([
+          [14, 3, Buffer.from("initial prompt")],
+          [15, 3, Buffer.from("Started command.")],
+        ]);
+        yield* opened.session.steerTurn({
+          threadId: ThreadId.make("thread-antigravity-wake"),
+          runId: RunId.make("run-antigravity-wake-1"),
+          providerThread: opened.providerThread,
+          providerTurnId,
+          message: {
+            messageId: MessageId.make("message-antigravity-quota-refusal-steer"),
+            text: "Steer that hits quota refusal",
+            attachments: [],
+            createdBy: "user",
+            creationSource: "web",
+          },
+        });
+        const refused = yield* opened.until((event) => event.type === "turn.terminal");
+        const terminal = refused.at(-1);
+        assert.equal(terminal?.type === "turn.terminal" && terminal.status, "failed");
+        if (terminal?.type === "turn.terminal") {
+          assert.equal(terminal.failure?.class, "usage_limit");
+          assert.equal(terminal.failure?.code, "QUOTA_EXHAUSTED");
+        }
+      }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect(
+    "ignores a predecessor's delayed 502 on a failure-only steer fallback once the steer's USER_INPUT commits",
+    () =>
+      Effect.gen(function* () {
+        const { profileDirectory, dbPath, appendStatusSteps } = yield* makeStatusStepAppender(
+          "t3-agy-fallback-offset-502-",
+        );
+        const badGateway = Buffer.from(
+          "Agent execution terminated due to error.\u0012agent executor error: HTTP 502 Bad Gateway",
+        );
+        appendStatusSteps([]);
+        const steerPromptGate = yield* Deferred.make<EffectAcpSchema.PromptResponse>();
+        const opened = yield* openSessionWithRunningCommand(
+          {},
+          undefined,
+          { agentVersion: "1.5.11", holdsFirstPrompt: true },
+          {
+            profileDirectory,
+            initialToolCalls: [],
+            skipInitialReply: true,
+            skipInitialUsage: true,
+            onSteerPrompt: () => Deferred.await(steerPromptGate),
+          },
+        );
+        yield* opened.startTurn(1, false);
+        yield* opened.send({
+          sessionUpdate: "agent_thought_chunk",
+          content: { type: "text", text: "Prompt A running." },
+        });
+        const beforeSteer = yield* opened.until(
+          (event) => event.type === "turn_item.updated" && event.turnItem.type === "reasoning",
+        );
+        const providerTurnId = beforeSteer.flatMap((event) =>
+          event.type === "provider_turn.updated" ? [event.providerTurn.id] : [],
+        )[0]!;
+        // Lock SQLite during steer baseline capture so steer B falls back to Prompt A's watcher.
+        const lockConn = new NodeSqlite.DatabaseSync(dbPath);
+        try {
+          lockConn.exec("BEGIN EXCLUSIVE");
+          yield* opened.session.steerTurn({
+            threadId: ThreadId.make("thread-antigravity-wake"),
+            runId: RunId.make("run-antigravity-wake-1"),
+            providerThread: opened.providerThread,
+            providerTurnId,
+            message: {
+              messageId: MessageId.make("message-antigravity-fallback-offset-steer"),
+              text: "Steer B while SQLite locked",
+              attachments: [],
+              createdBy: "user",
+              creationSource: "web",
+            },
+          });
+        } finally {
+          try {
+            lockConn.exec("ROLLBACK");
+          } finally {
+            lockConn.close();
+          }
+        }
+        // Prompt A's delayed USER_INPUT + 502 precede Steer B's own USER_INPUT + reply.
+        appendStatusSteps([
+          [14, 3, Buffer.from("Prompt A")],
+          [17, 3, badGateway],
+          [14, 3, Buffer.from("Steer B while SQLite locked")],
+          [15, 3, Buffer.from("Steer B succeeded.")],
+        ]);
+        yield* opened.send({
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: "Steer B succeeded." },
+        });
+        yield* opened.send(opened.usage);
+        yield* Deferred.succeed(steerPromptGate, { stopReason: "end_turn" });
+        const finished = yield* opened.until((event) => event.type === "turn.terminal");
+        const finishedTerminal = finished.at(-1);
+        assert.equal(
+          finishedTerminal?.type === "turn.terminal" && finishedTerminal.status,
+          "completed",
+          "failure-only steer fallback must shift its USER_INPUT offset so Prompt A's delayed 502 is ignored once Steer B's USER_INPUT commits",
         );
       }).pipe(Effect.provide(layerSession)),
   );

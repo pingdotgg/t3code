@@ -17074,6 +17074,89 @@ describe("AcpAdapterV2", () => {
             yield* runtime.hasPendingBackgroundWork!,
             "standalone detached completed compaction must leave hasPendingBackgroundWork false",
           );
+          // Interleaved usage_update during idle compaction must be cleaned up when compaction
+          // ends (completed, failed, or cancelled), and repeated completion patches for the same
+          // compactionId must not clear fresher context usage.
+          for (const terminalStatus of ["completed", "failed", "cancelled"] as const) {
+            const cid = `cmp-interleaved-${terminalStatus}`;
+            yield* sessionUpdateHandler!({
+              sessionId: "mock-session-1",
+              update: {
+                sessionUpdate: "compaction_update",
+                compactionId: cid,
+                status: "in_progress",
+              },
+            });
+            yield* sessionUpdateHandler!({
+              sessionId: "mock-session-1",
+              update: {
+                sessionUpdate: "compaction_summary_chunk",
+                compactionId: cid,
+                content: { type: "text", text: `Summary ${terminalStatus}` },
+              },
+            });
+            yield* sessionUpdateHandler!({
+              sessionId: "mock-session-1",
+              update: { sessionUpdate: "usage_update", size: 100, used: 42 },
+            });
+            yield* sessionUpdateHandler!({
+              sessionId: "mock-session-1",
+              update: {
+                sessionUpdate: "compaction_update",
+                compactionId: cid,
+                status: terminalStatus,
+              },
+            });
+            assert.isFalse(
+              yield* runtime.hasPendingBackgroundWork!,
+              `detached ${terminalStatus} compaction with interleaved usage_update must leave hasPendingBackgroundWork false`,
+            );
+          }
+          yield* sessionUpdateHandler!({
+            sessionId: "mock-session-1",
+            update: { sessionUpdate: "usage_update", size: 100, used: 55 },
+          });
+          yield* sessionUpdateHandler!({
+            sessionId: "mock-session-1",
+            update: {
+              sessionUpdate: "compaction_update",
+              compactionId: "cmp-interleaved-completed",
+              status: "completed",
+              summary: [{ type: "text", text: "Late patch for already-completed compaction" }],
+            },
+          });
+          yield* sessionUpdateHandler!({
+            sessionId: "mock-session-1",
+            update: {
+              sessionUpdate: "session_info_update",
+              title: "after-duplicate-compaction-patch",
+            },
+          });
+          let postDuplicatePatchUsage: typeof providerThread.contextUsage = null;
+          while (true) {
+            const event = yield* Queue.take(events);
+            if (
+              event.type === "provider_thread.updated" &&
+              event.providerThread.nativeMetadata?.title === "after-duplicate-compaction-patch"
+            ) {
+              postDuplicatePatchUsage = event.providerThread.contextUsage;
+              break;
+            }
+          }
+          assert.equal(
+            postDuplicatePatchUsage?.usedTokens,
+            55,
+            "repeated compaction_update(completed) for the same compactionId must not clear fresher usage",
+          );
+          // Re-invalidate via a brand-new compactionId before Turn 11's stale-snapshot assertion.
+          yield* sessionUpdateHandler!({
+            sessionId: "mock-session-1",
+            update: {
+              sessionUpdate: "compaction_update",
+              compactionId: "cmp-fresh-before-turn-11",
+              status: "completed",
+            },
+          });
           yield* runtime.startTurn(
             makeTurnInput({
               threadId,
@@ -17474,6 +17557,351 @@ describe("AcpAdapterV2", () => {
           );
         }
       }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect.each([
+    "deferred finalize rechecks superseded live error",
+    "immediate settle rechecks after idle pending-reply probe",
+    "second steer revalidates unowned prior failure during baseline capture",
+  ] as const)("revalidates pre-ownership replacement failures (%s)", (mode) =>
+    Effect.gen(function* () {
+      const isDeferredLiveRace = mode === "deferred finalize rechecks superseded live error";
+      const isImmediateProbeRace =
+        mode === "immediate settle rechecks after idle pending-reply probe";
+      const isSecondSteerRace =
+        mode === "second steer revalidates unowned prior failure during baseline capture";
+      const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+      const idAllocator = yield* IdAllocator.IdAllocatorV2;
+      const selfInvocation = yield* resolveSelfInvocation();
+      const mockAgentPath = yield* bundledMockAgentPath;
+
+      type RuntimeService = AcpSessionRuntime.AcpSessionRuntime["Service"];
+      let sessionUpdateHandler: Parameters<RuntimeService["handleSessionUpdate"]>[0] | undefined;
+      const firstPromptGate = yield* Deferred.make<EffectAcpSchema.PromptResponse>();
+      const steerBPromptGate = yield* Deferred.make<EffectAcpSchema.PromptResponse>();
+      const steerCPromptGate = yield* Deferred.make<EffectAcpSchema.PromptResponse>();
+      const deferredArmed = yield* Deferred.make<void>();
+      let promptCalls = 0;
+      let watchCalls = 0;
+      let steerBCheckCalls = 0;
+      let finalizeLiveCheckCalls = 0;
+      let inDeferredFinalize = false;
+      let steerBOwnInputCommitted = false;
+
+      const stalePredecessor502 = {
+        failure: {
+          class: "provider_error" as const,
+          code: "502",
+          message: "Bad Gateway",
+          retryable: false,
+        },
+        threadDisposition: "reusable" as const,
+        evidenceId: 3,
+      };
+
+      const instanceId = ProviderInstanceId.make("acp-test");
+      const adapter = yield* makeAcpAdapterV2({
+        instanceId,
+        flavor: {
+          driver: ACP_TEST_DRIVER,
+          capabilities: AcpProviderCapabilitiesV2,
+          deferFinalizeForBackgroundWork: true,
+          replyEndsWithUsageUpdate: true,
+          steersWithPrompt: () => true,
+          ...(isSecondSteerRace
+            ? { promptSteerBoundary: createAntigravityPromptSteerBoundary }
+            : {}),
+          toolOutlivesPrompt: (tool) => tool.toolCallId === "cmd-bg-ownership",
+          ...(isImmediateProbeRace
+            ? {
+                hasPendingReply: () =>
+                  Effect.sync(() => {
+                    // Steer B's USER_INPUT and reply finish while the probe runs, so it returns idle.
+                    steerBOwnInputCommitted = true;
+                    return false;
+                  }),
+              }
+            : {}),
+          watchPromptOutcome: () => {
+            const id = ++watchCalls;
+            if (id === 1) {
+              return Effect.succeed(() => Effect.undefined);
+            }
+            if (id === 2) {
+              const check = Object.assign(
+                (
+                  _result: EffectAcpSchema.PromptResponse,
+                  checkOptions?: {
+                    readonly reportProgress?: boolean;
+                    readonly onOwnUserInputIndex?: (stepIndex: number) => void;
+                  },
+                ) =>
+                  Effect.sync(() => {
+                    steerBCheckCalls += 1;
+                    if (isDeferredLiveRace && inDeferredFinalize) {
+                      finalizeLiveCheckCalls += 1;
+                      if (finalizeLiveCheckCalls === 1) {
+                        // First live read during finalize sees predecessor step 3 before step 4 commits.
+                        return stalePredecessor502;
+                      }
+                    }
+                    if (!steerBOwnInputCommitted) {
+                      return stalePredecessor502;
+                    }
+                    checkOptions?.onOwnUserInputIndex?.(4);
+                    return checkOptions?.reportProgress === true
+                      ? ("completed" as const)
+                      : undefined;
+                  }),
+                {
+                  ownUserInputIndex: () =>
+                    Effect.sync(() => {
+                      if (isDeferredLiveRace && inDeferredFinalize) {
+                        // Step 4 commits right between the first SQLite read and ownUserInputIndex().
+                        steerBOwnInputCommitted = true;
+                      }
+                      return steerBOwnInputCommitted ? 4 : undefined;
+                    }),
+                  hasUserInputSinceBaseline: () => Effect.sync(() => steerBOwnInputCommitted),
+                },
+              );
+              return Effect.succeed(check);
+            }
+            if (isSecondSteerRace && id === 3) {
+              // Steer B's USER_INPUT commits during Steer C's replacement baseline capture.
+              steerBOwnInputCommitted = true;
+            }
+            return Effect.succeed(() => Effect.undefined);
+          },
+          makeRuntime: makeMockRuntime({
+            childProcessSpawner,
+            mockAgentPath,
+            environment: { T3_ACP_HANG_PROMPT_FOREVER: "1" },
+            wrapRuntime: (runtime) => ({
+              ...runtime,
+              handleSessionUpdate: (handler) =>
+                Effect.sync(() => {
+                  sessionUpdateHandler = handler;
+                }).pipe(Effect.andThen(runtime.handleSessionUpdate(handler))),
+              prompt: (_payload, promptOptions) =>
+                Effect.gen(function* () {
+                  promptCalls += 1;
+                  if (promptOptions?.dispatched !== undefined) {
+                    yield* Deferred.succeed(promptOptions.dispatched, undefined);
+                  }
+                  if (promptCalls === 1) {
+                    return isDeferredLiveRace
+                      ? { stopReason: "end_turn" as const }
+                      : yield* Deferred.await(firstPromptGate);
+                  }
+                  if (promptCalls === 2) {
+                    return yield* Deferred.await(steerBPromptGate);
+                  }
+                  return yield* Deferred.await(steerCPromptGate);
+                }),
+            }),
+          }),
+        },
+        selfInvocation,
+        testHooks: {
+          onDeferredFinalizeScheduled: () =>
+            Deferred.succeed(deferredArmed, undefined).pipe(Effect.asVoid),
+        },
+      });
+
+      const threadId = ThreadId.make(`thread-pre-ownership-${mode.replaceAll(" ", "-")}`);
+      const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        cwd: process.cwd(),
+      });
+      const modelSelection = { instanceId, model: "default" } as const;
+      const session = yield* adapter.openSession({
+        providerSessionId: ProviderSessionId.make(`session-pre-ownership-${mode}`),
+        threadId,
+        runtimePolicy,
+        modelSelection,
+      });
+      const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+      yield* session.events.pipe(
+        Stream.runForEach((event) => Queue.offer(events, event)),
+        Effect.forkScoped,
+      );
+      const providerThread = yield* session.ensureThread({
+        threadId,
+        modelSelection,
+        runtimePolicy,
+      });
+      yield* session.startTurn(
+        makeTurnInput({
+          threadId,
+          providerThread,
+          instanceId,
+          runtimePolicy,
+          now: yield* DateTime.now,
+          ordinal: 1,
+        }),
+      );
+      const turn1Id = idAllocator.derive.providerTurn({
+        driver: ACP_TEST_DRIVER,
+        nativeTurnId: acpScopedNativeId(instanceId, "mock-session-1:turn:1"),
+      });
+
+      if (isDeferredLiveRace) {
+        yield* sessionUpdateHandler!({
+          sessionId: "mock-session-1",
+          update: {
+            sessionUpdate: "tool_call",
+            toolCallId: "cmd-bg-ownership",
+            title: "Background server",
+            kind: "execute",
+            status: "in_progress",
+          },
+        });
+        yield* session.steerTurn({
+          threadId,
+          runId: RunId.make(`run:${threadId}:1`),
+          providerThread,
+          providerTurnId: turn1Id,
+          message: {
+            createdBy: "user",
+            creationSource: "web",
+            messageId: MessageId.make("msg-steer-b-deferred-live-race"),
+            text: "Steer B",
+            attachments: [],
+          },
+        });
+        // Hold Steer B open via the background command, finish it, then trigger finalizeSettledTurn.
+        yield* Deferred.succeed(steerBPromptGate, { stopReason: "end_turn" });
+        yield* sessionUpdateHandler!({
+          sessionId: "mock-session-1",
+          update: {
+            sessionUpdate: "tool_call_update",
+            toolCallId: "cmd-bg-ownership",
+            status: "completed",
+          },
+        });
+        yield* sessionUpdateHandler!({
+          sessionId: "mock-session-1",
+          update: { sessionUpdate: "usage_update", size: 100, used: 20 },
+        });
+        yield* TestClock.adjust("100 millis");
+        inDeferredFinalize = true;
+        yield* TestClock.adjust("3 seconds");
+      } else if (isImmediateProbeRace) {
+        yield* session.steerTurn({
+          threadId,
+          runId: RunId.make(`run:${threadId}:1`),
+          providerThread,
+          providerTurnId: turn1Id,
+          message: {
+            createdBy: "user",
+            creationSource: "web",
+            messageId: MessageId.make("msg-steer-b-immediate-probe-race"),
+            text: "Steer B",
+            attachments: [],
+          },
+        });
+        yield* Deferred.succeed(steerBPromptGate, { stopReason: "end_turn" });
+      } else {
+        yield* session.steerTurn({
+          threadId,
+          runId: RunId.make(`run:${threadId}:1`),
+          providerThread,
+          providerTurnId: turn1Id,
+          message: {
+            createdBy: "user",
+            creationSource: "web",
+            messageId: MessageId.make("msg-steer-b-second-steer-race"),
+            text: "Steer B",
+            attachments: [],
+          },
+        });
+        yield* sessionUpdateHandler!({
+          sessionId: "mock-session-1",
+          update: {
+            sessionUpdate: "agent_message_chunk",
+            content: { type: "text", text: "Steer B answer" },
+          },
+        });
+        yield* sessionUpdateHandler!({
+          sessionId: "mock-session-1",
+          update: { sessionUpdate: "usage_update", size: 100, used: 20 },
+        });
+        yield* Deferred.succeed(steerBPromptGate, { stopReason: "end_turn" });
+        // Steer C captures baseline while Steer B's USER_INPUT commits, then Steer C answers cleanly.
+        yield* session.steerTurn({
+          threadId,
+          runId: RunId.make(`run:${threadId}:1`),
+          providerThread,
+          providerTurnId: turn1Id,
+          message: {
+            createdBy: "user",
+            creationSource: "web",
+            messageId: MessageId.make("msg-steer-c-second-steer-race"),
+            text: "Steer C",
+            attachments: [],
+          },
+        });
+        yield* sessionUpdateHandler!({
+          sessionId: "mock-session-1",
+          update: {
+            sessionUpdate: "agent_message_chunk",
+            content: { type: "text", text: "Steer C answer" },
+          },
+        });
+        yield* sessionUpdateHandler!({
+          sessionId: "mock-session-1",
+          update: { sessionUpdate: "usage_update", size: 100, used: 25 },
+        });
+        yield* Deferred.succeed(steerCPromptGate, { stopReason: "end_turn" });
+      }
+
+      const collected: Array<ProviderAdapter.ProviderAdapterV2Event> = [];
+      let terminalStatus: string | undefined = undefined;
+      while (true) {
+        const event = yield* Queue.take(events);
+        collected.push(event);
+        if (event.type === "turn.terminal" && event.providerTurnId === turn1Id) {
+          terminalStatus = event.status;
+          break;
+        }
+      }
+      assert.equal(terminalStatus, "completed");
+      if (isDeferredLiveRace) {
+        assert.isAtLeast(
+          finalizeLiveCheckCalls,
+          2,
+          "deferred finalize must recheck once ownUserInputIndex supersedes the first live read",
+        );
+      }
+      if (isImmediateProbeRace) {
+        assert.isAtLeast(
+          steerBCheckCalls,
+          2,
+          "immediate settle must recheck outcome after an idle pending-reply probe",
+        );
+      }
+      if (isSecondSteerRace) {
+        assert.isAtLeast(
+          steerBCheckCalls,
+          2,
+          "second steer must revalidate an unowned prior failure after baseline capture",
+        );
+        const finalAnswers = collected.flatMap((event) =>
+          event.type === "turn_item.updated" &&
+          event.turnItem.type === "assistant_message" &&
+          event.turnItem.phase === "final_answer"
+            ? [event.turnItem.text]
+            : [],
+        );
+        assert.include(
+          finalAnswers,
+          "Steer B answer",
+          "revalidating an unowned pre-replacement failure during Steer C baseline capture must preserve Steer B's final answer",
+        );
+      }
+    }).pipe(Effect.provide(layerTest)),
   );
 
   it.effect(

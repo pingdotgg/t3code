@@ -1077,6 +1077,90 @@ describe("watchAntigravityPromptOutcome", () => {
         ),
         "completed",
       );
+      // When an earlier prompt was sent without a usable baseline (unanchoredPriorPromptCount),
+      // its delayed USER_INPUT + PLANNER_RESPONSE must not complete an unanswered steer, while a
+      // second USER_INPUT proves ownership and drops the offset back to zero for later steers.
+      const unanchoredSteerB = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        progressBoundSessionId,
+        undefined,
+        { unanchoredPriorPromptCount: 1 },
+      );
+      writeStatusSteps([
+        [USER_INPUT, 3, input],
+        [PLANNER_RESPONSE, 3, reply],
+      ]);
+      assert.isFalse(yield* unanchoredSteerB.hasUserInputSinceBaseline!());
+      assert.isUndefined(
+        yield* unanchoredSteerB(
+          { stopReason: "end_turn" },
+          { retired: true, requireUserInputBeforeComplete: true, boundErrorToOwnUserInput: true },
+        ),
+      );
+      writeStatusSteps([
+        [USER_INPUT, 3, input],
+        [PLANNER_RESPONSE, 3, reply],
+      ]);
+      assert.isTrue(yield* unanchoredSteerB.hasUserInputSinceBaseline!());
+      assert.equal(
+        yield* unanchoredSteerB(
+          { stopReason: "end_turn" },
+          { retired: true, requireUserInputBeforeComplete: true, boundErrorToOwnUserInput: true },
+        ),
+        "completed",
+      );
+      const afterBothUnanchoredCommitted = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        progressBoundSessionId,
+        unanchoredSteerB,
+        {
+          priorPromptCount: 1,
+          promptCountBaseline: unanchoredSteerB,
+          unanchoredPriorPromptCount: 1,
+        },
+      );
+      writeStatusSteps([
+        [USER_INPUT, 3, input],
+        [PLANNER_RESPONSE, 3, reply],
+      ]);
+      assert.isTrue(yield* afterBothUnanchoredCommitted.hasUserInputSinceBaseline!());
+      assert.equal(
+        yield* afterBothUnanchoredCommitted(
+          { stopReason: "end_turn" },
+          { retired: true, requireUserInputBeforeComplete: true, boundErrorToOwnUserInput: true },
+        ),
+        "completed",
+      );
+      // Reusing a prior prompt's watcher as a failure-only steer fallback shifts its ownership
+      // offset by userInputOffsetDelta so the prior prompt's delayed error is ignored once the
+      // steer's own USER_INPUT commits, while errors after the steer's USER_INPUT are still caught.
+      const reusedPriorWatcher = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        progressBoundSessionId,
+      );
+      writeStatusSteps([
+        [USER_INPUT, 3, input],
+        [ERROR_MESSAGE, 3, BAD_GATEWAY_ERROR],
+        [USER_INPUT, 3, input],
+        [PLANNER_RESPONSE, 3, reply],
+      ]);
+      assert.isDefined(yield* reusedPriorWatcher.ownUserInputIndex!(1));
+      assert.isUndefined(
+        yield* reusedPriorWatcher(
+          { stopReason: "end_turn" },
+          { boundErrorToOwnUserInput: true, userInputOffsetDelta: 1 },
+        ),
+      );
+      writeStatusSteps([[ERROR_MESSAGE, 3, BAD_GATEWAY_ERROR]]);
+      assert.equal(
+        failureOf(
+          yield* reusedPriorWatcher(
+            { stopReason: "end_turn" },
+            { boundErrorToOwnUserInput: true, userInputOffsetDelta: 1 },
+          ),
+        )?.failure.code,
+        "502 Bad Gateway",
+      );
       // A readable SQLite database that does not yet have a `steps` table must start at empty
       // baseline -1 (not baselineUnavailable) so first-prompt upstream errors are still detected.
       const emptySchemaSessionId = "c94e7215-10f9-4f7c-8d62-4e78a5c30122";
