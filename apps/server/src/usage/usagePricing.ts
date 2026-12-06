@@ -354,6 +354,10 @@ export interface PricedUsage {
   readonly speedPremiumUsd: number;
 }
 
+export interface PricedUsageWithSavings extends PricedUsage {
+  readonly cacheSavingsUsd: number;
+}
+
 function costByCategory(record: PricedRecord, rates: TokenRates): UsageCategoryCost {
   const { totals } = record;
   const oneHour = Math.min(record.cacheCreation1hTokens ?? 0, totals.cacheCreationTokens);
@@ -371,32 +375,41 @@ function sumCategories(cost: UsageCategoryCost): number {
   return cost.input + cost.cacheRead + cost.cacheWrite + cost.output;
 }
 
-/** Reasoning tokens are already included in outputTokens; do not charge twice. */
-export function priceUsage(
+/** Single-pass pricing and cache-savings calculation to avoid repeating rate resolution per record. */
+export function priceUsageWithCacheSavings(
   table: RateTable,
   record: PricedRecord,
   overrides?: RateTable,
-): PricedUsage {
+): PricedUsageWithSavings {
   const { model, totals, reportedCostUsd } = record;
   const override = overrides?.get(model.trim());
   const reported =
     override === undefined && reportedCostUsd !== null && Number.isFinite(reportedCostUsd)
       ? reportedCostUsd
       : null;
-  const unsplit = (costUsd: number, costSource: UsageCostSource): PricedUsage => ({
+  const unsplit = (
+    costUsd: number,
+    costSource: UsageCostSource,
+    savings: number,
+  ): PricedUsageWithSavings => ({
     costUsd,
     costSource,
     categoryCostUsd: null,
     speedPremiumUsd: 0,
+    cacheSavingsUsd: savings,
   });
   const rate = override ?? recordRate(table, record);
   if (rate === null) {
-    return reported === null ? unsplit(0, "unpriced") : unsplit(reported, "providerReported");
+    return reported === null ? unsplit(0, "unpriced", 0) : unsplit(reported, "providerReported", 0);
   }
 
-  const listCost = costByCategory(record, ratesAt(rate, record.speed, totals, record.modelCalls));
+  const effectiveRates = ratesAt(rate, record.speed, totals, record.modelCalls);
+  const savings =
+    totals.cachedInputTokens *
+    (effectiveRates.inputCostPerToken - effectiveRates.cacheReadCostPerToken);
+  const listCost = costByCategory(record, effectiveRates);
   const listCostUsd = sumCategories(listCost);
-  if (reported !== null && listCostUsd <= 0) return unsplit(reported, "providerReported");
+  if (reported !== null && listCostUsd <= 0) return unsplit(reported, "providerReported", savings);
   const premiumUsd =
     record.speed === "standard"
       ? 0
@@ -413,7 +426,22 @@ export function priceUsage(
       output: listCost.output * scale,
     },
     speedPremiumUsd: premiumUsd * scale,
+    cacheSavingsUsd: savings,
   };
+}
+
+/** Reasoning tokens are already included in outputTokens; do not charge twice. */
+export function priceUsage(
+  table: RateTable,
+  record: PricedRecord,
+  overrides?: RateTable,
+): PricedUsage {
+  const { cacheSavingsUsd: _savings, ...priced } = priceUsageWithCacheSavings(
+    table,
+    record,
+    overrides,
+  );
+  return priced;
 }
 
 export function cacheSavingsUsd(

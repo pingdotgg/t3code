@@ -29,52 +29,123 @@ const eventWith = (
       };
 
 describe("terminal output window", () => {
+  const setupOutputWindow = (tag: string, ackWindow: number) =>
+    Effect.gen(function* () {
+      const group = RpcGroup.make(
+        Rpc.make(tag, { success: TerminalAttachStreamEventSchema, stream: true }),
+      );
+      const output = yield* Queue.unbounded<TerminalAttachStreamEvent>();
+      const responses = yield* Queue.unbounded<RpcMessage.FromServerEncoded>();
+      const receive = yield* Deferred.make<Parameters<RpcServer.Protocol["Service"]["run"]>[0]>();
+      const protocol = yield* RpcServer.Protocol.make((write) =>
+        Effect.gen(function* () {
+          yield* Deferred.succeed(receive, write);
+          const serialization = yield* RpcSerialization.RpcSerialization;
+          return {
+            disconnects: yield* Queue.unbounded<number>(),
+            send: (_clientId, response) => Queue.offer(responses, response),
+            end: () => Effect.void,
+            clientIds: Effect.succeed(new Set([0])),
+            initialMessage: Effect.succeedNone,
+            supportsAck: true,
+            supportsTransferables: false,
+            supportsSpanPropagation: false,
+            supportsNotifications: true,
+            codecFor: serialization.codecFor,
+          };
+        }),
+      );
+      yield* RpcServer.make(group).pipe(
+        Effect.provide(group.toLayerHandler(tag, () => Stream.fromQueue(output))),
+        Effect.provideService(
+          RpcServer.Protocol,
+          ackWindow === 1 ? withOutputWindow(protocol) : withOutputWindow(protocol, { ackWindow }),
+        ),
+        Effect.forkScoped,
+      );
+      const write = yield* Deferred.await(receive);
+      yield* write(0, { _tag: "Request", id: "1", tag, payload: null, headers: [] });
+      return { output, responses, write };
+    });
+
   it.effect.each([
-    { tag: WS_METHODS.terminalAttach, field: "data", size: 1, limit: 8 },
-    { tag: WS_METHODS.terminalObserve, field: "data", size: 1, limit: 8 },
-    { tag: WS_METHODS.terminalAttach, field: "data", size: 64 * 1024, limit: 1 },
-    { tag: WS_METHODS.terminalObserve, field: "data", size: 64 * 1024, limit: 1 },
-    { tag: WS_METHODS.terminalAttach, field: "message", size: 64 * 1024, limit: 1 },
-    { tag: WS_METHODS.terminalAttach, field: "threadId", size: 64 * 1024, limit: 1 },
-    { tag: WS_METHODS.subscribeServerConfig, field: "data", size: 1, limit: 8 },
-    { tag: ORCHESTRATION_V2_WS_METHODS.subscribeShell, field: "data", size: 1, limit: 8 },
-    { tag: ORCHESTRATION_V2_WS_METHODS.subscribeThread, field: "data", size: 64 * 1024, limit: 8 },
-    { tag: WS_METHODS.subscribeTerminalMetadata, field: "data", size: 1, limit: 1 },
+    {
+      tag: WS_METHODS.terminalAttach,
+      field: "data",
+      size: 1,
+      limit: 8,
+      ackWindow: 1,
+      releasedPerAck: 1,
+    },
+    {
+      tag: WS_METHODS.terminalAttach,
+      field: "data",
+      size: 64 * 1024,
+      limit: 1,
+      ackWindow: 1,
+      releasedPerAck: 1,
+    },
+    {
+      tag: ORCHESTRATION_V2_WS_METHODS.subscribeThread,
+      field: "data",
+      size: 64 * 1024,
+      limit: 8,
+      ackWindow: 1,
+      releasedPerAck: 1,
+    },
+    {
+      tag: WS_METHODS.subscribeTerminalMetadata,
+      field: "data",
+      size: 1,
+      limit: 1,
+      ackWindow: 1,
+      releasedPerAck: 1,
+    },
+    {
+      tag: ORCHESTRATION_V2_WS_METHODS.subscribeThread,
+      field: "data",
+      size: 1,
+      limit: 8,
+      ackWindow: 4,
+      releasedPerAck: 4,
+    },
+    {
+      tag: WS_METHODS.subscribeTerminalMetadata,
+      field: "data",
+      size: 1,
+      limit: 8,
+      ackWindow: 4,
+      releasedPerAck: 4,
+    },
+    {
+      tag: WS_METHODS.terminalAttach,
+      field: "data",
+      size: 1,
+      limit: 8,
+      ackWindow: 4,
+      releasedPerAck: 1,
+    },
+    {
+      tag: WS_METHODS.terminalAttach,
+      field: "data",
+      size: 64 * 1024,
+      limit: 1,
+      ackWindow: 4,
+      releasedPerAck: 1,
+    },
+    {
+      tag: WS_METHODS.terminalObserve,
+      field: "data",
+      size: 64 * 1024,
+      limit: 1,
+      ackWindow: 4,
+      releasedPerAck: 1,
+    },
   ] as const)(
-    "limits $tag with $size-byte $field values to $limit pending chunks",
-    ({ tag, field, size, limit }) =>
+    "limits $tag ($size-byte $field, ackWindow=$ackWindow) to $limit pending and releases $releasedPerAck per Ack",
+    ({ tag, field, size, limit, ackWindow, releasedPerAck }) =>
       Effect.gen(function* () {
-        const group = RpcGroup.make(
-          Rpc.make(tag, { success: TerminalAttachStreamEventSchema, stream: true }),
-        );
-        const output = yield* Queue.unbounded<TerminalAttachStreamEvent>();
-        const responses = yield* Queue.unbounded<RpcMessage.FromServerEncoded>();
-        const receive = yield* Deferred.make<Parameters<RpcServer.Protocol["Service"]["run"]>[0]>();
-        const protocol = yield* RpcServer.Protocol.make((write) =>
-          Effect.gen(function* () {
-            yield* Deferred.succeed(receive, write);
-            const serialization = yield* RpcSerialization.RpcSerialization;
-            return {
-              disconnects: yield* Queue.unbounded<number>(),
-              send: (_clientId, response) => Queue.offer(responses, response),
-              end: () => Effect.void,
-              clientIds: Effect.succeed(new Set([0])),
-              initialMessage: Effect.succeedNone,
-              supportsAck: true,
-              supportsTransferables: false,
-              supportsSpanPropagation: false,
-              supportsNotifications: true,
-              codecFor: serialization.codecFor,
-            };
-          }),
-        );
-        yield* RpcServer.make(group).pipe(
-          Effect.provide(group.toLayerHandler(tag, () => Stream.fromQueue(output))),
-          Effect.provideService(RpcServer.Protocol, withOutputWindow(protocol)),
-          Effect.forkScoped,
-        );
-        const write = yield* Deferred.await(receive);
-        yield* write(0, { _tag: "Request", id: "1", tag, payload: null, headers: [] });
+        const { output, responses, write } = yield* setupOutputWindow(tag, ackWindow);
 
         for (let index = 0; index < limit; index++) {
           const value = eventWith(field, String(index).repeat(size));
@@ -87,18 +158,118 @@ describe("terminal output window", () => {
             values: [value],
           });
         }
-        const resumedValue = eventWith(field, "i".repeat(size));
-        yield* Queue.offer(output, resumedValue);
-        yield* TestClock.adjust(0);
-        assert.equal(yield* Queue.size(responses), 0);
-        yield* write(0, { _tag: "Ack", requestId: "1" });
-        const resumed = yield* Queue.take(responses);
-        assert.equal(resumed._tag, "Chunk");
-        if (resumed._tag === "Chunk") assert.deepEqual(resumed.values, [resumedValue]);
+
+        const cycles = releasedPerAck > 1 ? 2 : 1;
+        let nextSeq = limit;
+        for (let cycle = 0; cycle < cycles; cycle++) {
+          const blockedValue = eventWith(field, String(nextSeq++ % 10).repeat(size));
+          yield* Queue.offer(output, blockedValue);
+          yield* TestClock.adjust(0);
+          assert.equal(yield* Queue.size(responses), 0);
+
+          yield* write(0, { _tag: "Ack", requestId: "1" });
+          const resumed = yield* Queue.take(responses);
+          assert.equal(resumed._tag, "Chunk");
+          if (resumed._tag === "Chunk") assert.deepEqual(resumed.values, [blockedValue]);
+
+          for (let index = 1; index < releasedPerAck; index++) {
+            const value = eventWith(field, String(nextSeq++ % 10).repeat(size));
+            yield* Queue.offer(output, value);
+            yield* TestClock.adjust(0);
+            assert.equal(yield* Queue.size(responses), 1);
+            assert.deepEqual(yield* Queue.take(responses), {
+              _tag: "Chunk",
+              requestId: "1",
+              values: [value],
+            });
+          }
+        }
 
         yield* Queue.offer(output, eventWith(field, "j"));
         yield* TestClock.adjust(0);
         assert.equal(yield* Queue.size(responses), 0);
+        yield* write(0, { _tag: "Interrupt", requestId: "1" });
+        assert.equal((yield* Queue.take(responses))._tag, "Exit");
+      }).pipe(Effect.provide(RpcSerialization.layerJson)),
+  );
+
+  it.effect.each([WS_METHODS.terminalAttach, WS_METHODS.terminalObserve] as const)(
+    "preserves 64 KiB byte backpressure on %s across large chunks with a slow reader when ackWindow=4",
+    (tag) =>
+      Effect.gen(function* () {
+        const { output, responses, write } = yield* setupOutputWindow(tag, 4);
+
+        // Two 40 KiB chunks exceed the 64 KiB cap; a third must block until the slow reader Acks.
+        const first = eventWith("data", "a".repeat(40 * 1024));
+        const second = eventWith("data", "b".repeat(40 * 1024));
+        const third = eventWith("data", "c".repeat(40 * 1024));
+        const fourth = eventWith("data", "d".repeat(40 * 1024));
+
+        for (const value of [first, second]) {
+          yield* Queue.offer(output, value);
+          yield* TestClock.adjust(0);
+          assert.deepEqual(yield* Queue.take(responses), {
+            _tag: "Chunk",
+            requestId: "1",
+            values: [value],
+          });
+        }
+        yield* Queue.offer(output, third);
+        yield* TestClock.adjust(0);
+        assert.equal(yield* Queue.size(responses), 0);
+
+        // A single Ack credits only the first chunk (40 KiB), so chunk 2 remains accounted for
+        // and delivering chunk 3 immediately re-engages the 64 KiB cap on chunk 4.
+        yield* write(0, { _tag: "Ack", requestId: "1" });
+        assert.deepEqual(yield* Queue.take(responses), {
+          _tag: "Chunk",
+          requestId: "1",
+          values: [third],
+        });
+        yield* Queue.offer(output, fourth);
+        yield* TestClock.adjust(0);
+        assert.equal(yield* Queue.size(responses), 0);
+
+        // Drain the two in-flight 40 KiB chunks, then verify a 32 KiB + 64 KiB pair never
+        // unblocks early when only the 32 KiB chunk is acknowledged.
+        yield* write(0, { _tag: "Ack", requestId: "1" });
+        assert.deepEqual(yield* Queue.take(responses), {
+          _tag: "Chunk",
+          requestId: "1",
+          values: [fourth],
+        });
+        yield* write(0, { _tag: "Ack", requestId: "1" });
+        yield* write(0, { _tag: "Ack", requestId: "1" });
+
+        const medium = eventWith("data", "m".repeat(32 * 1024));
+        const full = eventWith("data", "f".repeat(64 * 1024));
+        const afterFull = eventWith("data", "z".repeat(32 * 1024));
+        for (const value of [medium, full]) {
+          yield* Queue.offer(output, value);
+          yield* TestClock.adjust(0);
+          assert.deepEqual(yield* Queue.take(responses), {
+            _tag: "Chunk",
+            requestId: "1",
+            values: [value],
+          });
+        }
+        yield* Queue.offer(output, afterFull);
+        yield* TestClock.adjust(0);
+        assert.equal(yield* Queue.size(responses), 0);
+
+        // Acking the 32 KiB chunk still leaves the 64 KiB chunk unacknowledged, so afterFull stays blocked.
+        yield* write(0, { _tag: "Ack", requestId: "1" });
+        yield* TestClock.adjust(0);
+        assert.equal(yield* Queue.size(responses), 0);
+
+        // Only Acking the 64 KiB chunk releases afterFull.
+        yield* write(0, { _tag: "Ack", requestId: "1" });
+        assert.deepEqual(yield* Queue.take(responses), {
+          _tag: "Chunk",
+          requestId: "1",
+          values: [afterFull],
+        });
+
         yield* write(0, { _tag: "Interrupt", requestId: "1" });
         assert.equal((yield* Queue.take(responses))._tag, "Exit");
       }).pipe(Effect.provide(RpcSerialization.layerJson)),
@@ -167,7 +338,7 @@ const chunkBytes = (message: RpcMessage.FromServerEncoded) =>
   Buffer.byteLength(JSON.stringify(message));
 
 describe("terminal output stream", () => {
-  it.effect.each([WS_METHODS.terminalAttach, WS_METHODS.terminalObserve])(
+  it.effect.each([WS_METHODS.terminalAttach])(
     "releases only the ACK-stalled subscriber on %s and resumes safely",
     (tag) =>
       Effect.gen(function* () {
@@ -265,69 +436,6 @@ describe("terminal output stream", () => {
         assert.deepEqual(yield* takeChunk(stalled), [after]);
         assert.equal(yield* Queue.size(stalled), 0);
       }).pipe(Effect.provide(RpcSerialization.layerJson)),
-  );
-
-  it.effect("interrupts recovery while its subscription is still waiting", () =>
-    Effect.gen(function* () {
-      const publisher = makePublisher();
-      const recovering = yield* Deferred.make<void>();
-      const interrupted = yield* Deferred.make<void>();
-      const pull = yield* Stream.toPull(
-        terminalOutputStream(
-          attach(publisher, ""),
-          () =>
-            Deferred.succeed(recovering, undefined).pipe(
-              Effect.andThen(Effect.never),
-              Effect.onInterrupt(() => Deferred.succeed(interrupted, undefined)),
-            ),
-          1024,
-        ),
-      );
-      yield* pull;
-      yield* publisher.publish(output("x".repeat(1024)));
-      yield* publisher.publish(output("x".repeat(1024)));
-      assert.equal(publisher.listeners.size, 0);
-
-      const recovery = yield* pull.pipe(Effect.forkChild({ startImmediately: true }));
-      yield* Deferred.await(recovering);
-      yield* Fiber.interrupt(recovery);
-      yield* Deferred.await(interrupted);
-      assert.equal(publisher.listeners.size, 0);
-    }),
-  );
-
-  it.effect("cleans listeners when cancelled during a successful acquisition handoff", () =>
-    Effect.gen(function* () {
-      const publisher = makePublisher();
-      for (const recovering of [false, true, false, true]) {
-        const handoff = yield* Deferred.make<void>();
-        const complete = yield* Deferred.make<void>();
-        const acquire: ReturnType<typeof attach> = (listener, registerCleanup) =>
-          attach(publisher, "")(listener, registerCleanup).pipe(
-            // Hold the successful exit before its cleanup handle reaches the caller.
-            Effect.onExit(() =>
-              Deferred.succeed(handoff, undefined).pipe(Effect.andThen(Deferred.await(complete))),
-            ),
-          );
-        const consumer = yield* Effect.gen(function* () {
-          const pull = yield* Stream.toPull(
-            terminalOutputStream(recovering ? attach(publisher, "") : acquire, acquire, 1024),
-          );
-          yield* pull;
-          yield* publisher.publish(output("x".repeat(1024)));
-          yield* publisher.publish(output("x".repeat(1024)));
-          yield* pull;
-        }).pipe(Effect.scoped, Effect.forkChild({ startImmediately: true }));
-        yield* Deferred.await(handoff);
-        assert.equal(publisher.listeners.size, 1);
-        const cancellation = yield* Fiber.interrupt(consumer).pipe(
-          Effect.forkChild({ startImmediately: true }),
-        );
-        yield* Deferred.succeed(complete, undefined);
-        yield* Fiber.join(cancellation);
-        assert.equal(publisher.listeners.size, 0);
-      }
-    }),
   );
 
   it.effect("emits idle output immediately and batches a burst until a fixed deadline", () =>

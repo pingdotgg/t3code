@@ -1,5 +1,5 @@
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
-import { threadPullRequestsOf } from "../threadPullRequests.ts";
+import { isThreadPullRequestDismissed, threadPullRequestsOf } from "../threadPullRequests.ts";
 import type {
   ThreadLinkedPullRequest,
   EnvironmentId,
@@ -18,8 +18,8 @@ import type {
   ThreadId,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
-import { mFallback, msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import { mFallback, msg, type Msg } from "gt-i18n";
+import type { M } from "gt-i18n";
 
 import { formatSubagentDisplayTitle } from "./subagentDisplay.ts";
 import type { EnvironmentConnectionPhase } from "../connection/presentation.ts";
@@ -100,7 +100,7 @@ export interface ThreadRunSummary {
    */
   readonly providerStartingLabel?: string;
   /** `providerStartingLabel` as a `msg()` string; display sites resolve this one. */
-  readonly providerStartingLabelMsg?: string;
+  readonly providerStartingLabelMsg?: string | Msg;
   /** The starting provider, so clients can show its logo beside the label. */
   readonly providerStarting?: {
     readonly instanceId: ProviderInstanceId;
@@ -220,6 +220,7 @@ export interface EnvironmentThreadShell {
   readonly pendingBackgroundTasks: ReadonlyArray<
     NonNullable<OrchestrationV2ThreadShell["pendingBackgroundTasks"]>[number]
   >;
+  readonly runningSubagentCount?: number;
   readonly providerInstanceHistory: ReadonlyArray<ProviderInstanceId>;
   readonly goal: OrchestrationV2ProviderGoal | null;
   readonly itemCount: number;
@@ -282,7 +283,7 @@ export function delegatedChildIsWorking(thread: OrchestrationV2ThreadShell): boo
 // unmarked, such as a dev server, present the run's own status. The
 // server suppresses the roster while an interruptible activity run exists, so a
 // remaining roster is stronger than checkpoint-oriented waiting.
-function shellRuntime(thread: OrchestrationV2ThreadShell): ThreadRuntimeSummary | null {
+export function shellRuntime(thread: OrchestrationV2ThreadShell): ThreadRuntimeSummary | null {
   const parkAtIdle =
     backgroundWorkHoldsCompletion(thread.pendingBackgroundTasks ?? []) &&
     thread.status !== "failed";
@@ -339,6 +340,8 @@ export function presentThreadShell(
           assistantMessageId: null,
         } satisfies ThreadRunSummary);
   const runtime = shellRuntime(thread);
+  const pullRequests = threadPullRequestsOf(thread);
+  const branchPullRequest = thread.branchPullRequest ?? null;
   return {
     environmentId,
     id: thread.id,
@@ -353,9 +356,12 @@ export function presentThreadShell(
     interactionMode: thread.interactionMode,
     branch: thread.branch,
     worktreePath: thread.worktreePath,
-    pullRequests: threadPullRequestsOf(thread),
+    pullRequests,
     linkedPullRequest: thread.linkedPullRequest ?? null,
-    branchPullRequest: thread.branchPullRequest ?? null,
+    branchPullRequest:
+      branchPullRequest && !isThreadPullRequestDismissed(pullRequests, branchPullRequest.url)
+        ? branchPullRequest
+        : null,
     issues: thread.issues ?? [],
     lineage: thread.lineage,
     forkedFrom: thread.forkedFrom,
@@ -385,6 +391,9 @@ export function presentThreadShell(
     pendingGuestMessageCount: thread.pendingGuestMessageCount ?? 0,
     hasActionableProposedPlan: thread.hasActionableProposedPlan,
     pendingBackgroundTasks: thread.pendingBackgroundTasks ?? [],
+    runningSubagentCount:
+      thread.runningSubagentCount ??
+      (thread.pendingBackgroundTasks ?? []).filter((task) => task.kind === "subagent").length,
     providerInstanceHistory: thread.providerInstanceHistory ?? [],
     goal: thread.goal ?? null,
     itemCount: thread.itemCount,
@@ -456,15 +465,19 @@ export function resolveThreadWorkingStartedAt(input: {
   return null;
 }
 
-export function formatWorkingDurationLabel(
-  elapsedMs: number,
-  resolve: MFunctionType = mFallback,
-): string {
+/**
+ * The part of `elapsedMs` that `formatWorkingDurationLabel` shows: whole seconds for the first
+ * minute, whole minutes after. A ticking label redraws only when this changes.
+ */
+export function workingDurationShownMs(elapsedMs: number): number {
   const seconds = Number.isFinite(elapsedMs) ? Math.max(0, Math.floor(elapsedMs / 1000)) : 0;
-  if (seconds < 60) return resolve(msg("{count}s", { count: seconds }));
+  return (seconds < 60 ? seconds : seconds - (seconds % 60)) * 1000;
+}
+
+export function formatWorkingDurationLabel(elapsedMs: number, resolve: M = mFallback): string {
+  const seconds = Number.isFinite(elapsedMs) ? Math.max(0, Math.floor(elapsedMs / 1000)) : 0;
+  if (seconds < 60) return resolve(msg`${{ count: seconds }}s`);
   const minutes = Math.floor(seconds / 60);
-  if (minutes < 60) return resolve(msg("{count}m", { count: minutes }));
-  return resolve(
-    msg("{hours}h {minutes}m", { hours: Math.floor(minutes / 60), minutes: minutes % 60 }),
-  );
+  if (minutes < 60) return resolve(msg`${{ count: minutes }}m`);
+  return resolve(msg`${{ hours: Math.floor(minutes / 60) }}h ${{ minutes: minutes % 60 }}m`);
 }

@@ -2,17 +2,35 @@ import { useAtomValue } from "@effect/atom-react";
 import {
   type EnvironmentId,
   type HostPressureLevel,
+  type HostResourcesSnapshot,
   worstHostPressureLevel,
 } from "@t3tools/contracts";
-import { useGT } from "gt-react";
-import { useState } from "react";
+import { AsyncResult, Atom } from "effect/reactivity";
+import { useGT, plural, part } from "gt-react";
+import { use, useState, useSyncExternalStore } from "react";
 
 import { formatBytes } from "../../lib/formatBytes";
-import { useServerConfigs } from "../../state/entities";
-import { environmentPresentations } from "../../state/presentation";
+import { environmentHostPressureAtom, environmentPresentations } from "../../state/presentation";
 import { serverEnvironment } from "../../state/server";
+import { HiddenThreadContext } from "./backgroundThread";
 import { ThreadDetailsSection } from "./ThreadDetailsSection";
 import { UsageRow, type UsageTone } from "./ThreadDetailsUsage";
+
+const IDLE_HOST_RESOURCES_ATOM = Atom.make(
+  AsyncResult.initial<HostResourcesSnapshot, never>(),
+).pipe(Atom.withLabel("thread-details:machine-load:idle"));
+
+function subscribeDocumentVisibility(onStoreChange: () => void): () => void {
+  if (typeof document === "undefined") return () => {};
+  document.addEventListener("visibilitychange", onStoreChange);
+  return () => document.removeEventListener("visibilitychange", onStoreChange);
+}
+
+function readDocumentVisible(): boolean {
+  return typeof document === "undefined" || document.visibilityState !== "hidden";
+}
+
+const readServerDocumentVisible = () => true;
 
 const toneOf = (level: HostPressureLevel | undefined): UsageTone =>
   level === "severe" ? "error" : level === "elevated" ? "warning" : null;
@@ -26,8 +44,21 @@ export function ThreadDetailsMachineLoad({
   readonly environmentId: EnvironmentId;
 }) {
   const gt = useGT();
-  const result = useAtomValue(serverEnvironment.liveHostResources({ environmentId, input: {} }));
-  const pressure = useServerConfigs().get(environmentId)?.hostPressure;
+  const hiddenThread = use(HiddenThreadContext);
+  const documentVisible = useSyncExternalStore(
+    subscribeDocumentVisibility,
+    readDocumentVisible,
+    readServerDocumentVisible,
+  );
+  const pollingActive = !hiddenThread && documentVisible;
+  const result = useAtomValue(
+    pollingActive
+      ? serverEnvironment.liveHostResources({ environmentId, input: {} })
+      : IDLE_HOST_RESOURCES_ATOM,
+  );
+  const pressure = useAtomValue(environmentHostPressureAtom, (pressures) =>
+    pressures.get(environmentId),
+  );
   const connected = useAtomValue(
     environmentPresentations.presentationsAtom,
     (presentations) => presentations.get(environmentId)?.connection.phase === "connected",
@@ -50,32 +81,37 @@ export function ThreadDetailsMachineLoad({
   return (
     <ThreadDetailsSection
       headingId="thread-details-machine-load-heading"
-      title={gt("Machine load")}
+      title={gt`Machine load`}
       showHeading={false}
+      data-thread-details-compact-rows
     >
       <div className="grid grid-cols-[auto_minmax(3rem,1fr)_auto] gap-x-3 text-xs">
         <UsageRow
-          label={gt("CPU", { $context: "machine load row label" })}
+          label={gt({ context: "machine load row label" })`CPU`}
           fill={snapshot.cpuUtilization === null ? null : percent(snapshot.cpuUtilization)}
           tone={cpuTone}
           muted
           value={
             snapshot.cpuUtilization === null
-              ? gt("Unavailable")
+              ? gt`Unavailable`
               : `${percent(snapshot.cpuUtilization)}%`
           }
           tooltip={
             <span className="text-foreground">
               {cpuTone === null
-                ? gt("{count, plural, one {{count} CPU} other {{count} CPUs}}", {
-                    count: snapshot.cpuCount,
-                  })
-                : gt("Work waits for a free CPU or for the disk, so agents run slowly.")}
+                ? gt`${plural(
+                    { count: snapshot.cpuCount },
+                    {
+                      one: part`${{ count: snapshot.cpuCount }} CPU`,
+                      other: part`${{ count: snapshot.cpuCount }} CPUs`,
+                    },
+                  )}`
+                : gt`Work waits for a free CPU or for the disk, so agents run slowly.`}
             </span>
           }
         />
         <UsageRow
-          label={gt("Memory", { $context: "machine load row label" })}
+          label={gt({ context: "machine load row label" })`Memory`}
           fill={
             snapshot.totalMemoryBytes > 0 ? percent(usedMemory / snapshot.totalMemoryBytes) : null
           }
@@ -85,23 +121,21 @@ export function ThreadDetailsMachineLoad({
           tooltip={
             <span className="text-foreground">
               {pressure?.memory === undefined || pressure.memory === "none"
-                ? gt("{available} available", {
-                    available: formatBytes(snapshot.availableMemoryBytes),
-                  })
-                : gt("Agents keep waiting while the system frees up memory.")}
+                ? gt`${{ available: formatBytes(snapshot.availableMemoryBytes) }} available`
+                : gt`Agents keep waiting while the system frees up memory.`}
             </span>
           }
         />
         {diskFree !== null && diskTotal !== null && diskTotal > 0 ? (
           <UsageRow
-            label={gt("Disk", { $context: "machine load row label" })}
+            label={gt({ context: "machine load row label" })`Disk`}
             fill={percent((diskTotal - diskFree) / diskTotal)}
             tone={toneOf(pressure?.disk)}
             muted
-            value={gt("{free} free", { free: formatBytes(diskFree) })}
+            value={gt`${{ free: formatBytes(diskFree) }} free`}
             tooltip={
               <span className="text-foreground">
-                {gt("Where T3 Code keeps its data and worktrees")}
+                {gt`Where T3 Code keeps its data and worktrees`}
               </span>
             }
           />

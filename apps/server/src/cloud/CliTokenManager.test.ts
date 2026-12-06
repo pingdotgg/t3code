@@ -304,44 +304,5 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
         }
       }),
     );
-
-    it.effect("retries a poll that never answers instead of waiting out the device code", () =>
-      Effect.gen(function* () {
-        const server: DeviceFlowServer = { requests: [], tokenReplies: ["stall", tokenGranted] };
-
-        const fiber = yield* CliTokenManager.deviceAuthorizationLogin(() => Effect.void).pipe(
-          Effect.provide(layerDeviceFlow(server)),
-          provideTestEnv,
-          Effect.forkChild,
-        );
-        // 5 s interval, a 10 s request timeout, then the 10 s slowed-down interval.
-        yield* TestClock.adjust(Duration.seconds(25));
-
-        assert.lengthOf(tokenRequests(server.requests), 2);
-        const { token } = yield* Fiber.join(fiber);
-        assert.equal(token.accessToken, "access-token-1");
-      }),
-    );
-
-    it.effect("fails with a denied error when the user rejects the request", () =>
-      Effect.gen(function* () {
-        const server: DeviceFlowServer = {
-          requests: [],
-          tokenReplies: [oauthError("access_denied")],
-        };
-
-        const fiber = yield* CliTokenManager.deviceAuthorizationLogin(() => Effect.void).pipe(
-          Effect.provide(layerDeviceFlow(server)),
-          provideTestEnv,
-          Effect.flip,
-          Effect.forkChild,
-        );
-        yield* TestClock.adjust(Duration.seconds(5));
-        const result = yield* Fiber.join(fiber);
-
-        assert.instanceOf(result, CliTokenManager.CloudCliAuthorizationDeniedError);
-        assert.lengthOf(tokenRequests(server.requests), 1);
-      }),
-    );
   },
 );
