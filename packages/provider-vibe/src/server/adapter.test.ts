@@ -1721,6 +1721,7 @@ describeVibe("Vibe adapter against an in-memory app-server", (it) => {
         expect(yield* takeEvent("command_output.delta")).toMatchObject({
           itemId: command.id,
           chunk: "hello",
+          replace: true,
         });
         yield* notify("history/entryUpdated", {
           entryId: "command",
@@ -2274,6 +2275,7 @@ describeVibe("Vibe adapter against an in-memory app-server", (it) => {
     Effect.gen(function* () {
       const history = [
         userMessage("first", "kept", "Keep this"),
+        { id: "checkpoint-rewind-earlier", type: "checkpoint", kind: "rewind" },
         userMessage("anchor", "removed", "Remove this"),
       ];
       let rewinds = 0;
