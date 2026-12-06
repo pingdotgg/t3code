@@ -490,6 +490,8 @@ describe("AcpRegistryAdapterV2", () => {
           if (id === undefined) return;
           if (method === "initialize") return send({id, result: {protocolVersion: 1, agentCapabilities:
             ${method === "resume" ? "{sessionCapabilities: {resume: {}}}" : "{loadSession: true}"}, authMethods: []}});
+          if (method === "session/new" || (method === "session/${method}" && params.sessionId !== "original"))
+            return send({id,error:{code:-32602,message:"Expected the original session"}});
           if (method === "session/${write}") {
             refused = true;
             return send({id, error: {code: -32000, message: "Write refused"}});
@@ -573,6 +575,26 @@ describe("AcpRegistryAdapterV2", () => {
             : PROVIDER_PROMPT_ACCESS_DENIED_CODE,
         );
         assert.equal(yield* Effect.isSuccess(open), access === "read-only");
+        if (access === "read-only" && write === "prompt") {
+          yield* session.startTurn(
+            makeTurnInput({
+              threadId,
+              providerThread,
+              instanceId,
+              runtimePolicy,
+              now: yield* DateTime.now,
+              ordinal: 2,
+            }),
+          );
+          const retried = yield* session.events.pipe(
+            Stream.filter((event) => event.type === "turn.terminal"),
+            Stream.runHead,
+          );
+          assert.equal(
+            Option.getOrThrow(retried).failure?.code,
+            PROVIDER_PROMPT_ACCESS_DENIED_CODE,
+          );
+        }
       }).pipe(Effect.provide(layerTest)),
   );
   it.effect.each([
