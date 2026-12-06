@@ -15,6 +15,7 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import { type ContextAgentAdapterV2DriverEnv, makeContextAgentAdapterV2Driver } from "./adapter.ts";
 import { CONTEXT_AGENT_DRIVER_KIND } from "./acpSupport.ts";
+import { followEngineModelChanges } from "./engineEvents.ts";
 import { ProviderDriverError } from "@t3tools/provider-core/server/errors";
 import {
   buildInitialContextAgentSnapshot,
@@ -130,6 +131,16 @@ export const ContextAgentDriver: ProviderDriver<ContextAgentSettings, ContextAge
           }),
       ),
     );
+
+    // The app announces model and sign-in changes, so its models show here at once instead of at
+    // the next periodic check.
+    if (enabled) {
+      yield* followEngineModelChanges(
+        httpClient,
+        effectiveConfig.appUrl,
+        Effect.asVoid(snapshot.refresh),
+      ).pipe(Effect.forkScoped);
+    }
 
     const orchestrationAdapter = yield* makeContextAgentAdapterV2Driver({
       settings: effectiveConfig,
