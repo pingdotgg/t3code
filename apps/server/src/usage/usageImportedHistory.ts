@@ -11,6 +11,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 
 const IMPORTED_HISTORY_DIR_NAME = "usage-imports" as const;
 const IMPORTED_HISTORY_FORMAT_VERSION = 1 as const;
@@ -20,7 +21,6 @@ const ImportedUsageSpeed = Schema.Literals(["standard", "fast", "ultrafast"]);
 const ImportedUsageSourceMeta = Schema.Struct({
   id: TrimmedNonEmptyString,
   hostId: Schema.optionalKey(TrimmedNonEmptyString),
-  resolvedHomePath: Schema.optionalKey(TrimmedNonEmptyString),
   volumeId: Schema.optionalKey(Schema.String),
   physicalSourceId: Schema.optionalKey(TrimmedNonEmptyString),
 });
@@ -55,6 +55,12 @@ const decodeImportedDocument = Schema.decodeUnknownEffect(
   Schema.fromJsonString(ImportedUsageDocument),
 );
 
+interface ImportedSourceFile {
+  readonly path: string;
+  readonly records: readonly UsageRecord[];
+  readonly malformedRecords: readonly number[];
+}
+
 export interface ImportedUsageSource {
   readonly provider: UsageProviderKind;
   readonly dir: string;
@@ -63,20 +69,18 @@ export interface ImportedUsageSource {
   readonly hostId?: string;
   readonly status?: UsageSource["status"];
   readonly message?: string;
-  readonly files:
-    | readonly {
-        readonly path: string;
-        readonly records: readonly UsageRecord[];
-        readonly malformedRecords: readonly number[];
-      }[]
-    | null;
+  readonly files: readonly ImportedSourceFile[] | null;
   readonly imported: true;
+}
+
+interface ParsedImportedSource extends ImportedUsageSource {
+  readonly sourceId: string;
 }
 
 interface CachedImportFile {
   readonly size: number;
   readonly mtimeMs: number;
-  readonly sources: readonly ImportedUsageSource[];
+  readonly sources: readonly ParsedImportedSource[];
 }
 
 function toUsageRecord(record: typeof ImportedUsageRecord.Type): UsageRecord {
@@ -109,7 +113,7 @@ function toUsageRecord(record: typeof ImportedUsageRecord.Type): UsageRecord {
 function documentToSources(
   filePath: string,
   document: ImportedUsageDocument,
-): readonly ImportedUsageSource[] {
+): readonly ParsedImportedSource[] {
   const byProvider = new Map<UsageProviderKind, UsageRecord[]>();
   for (const raw of document.records) {
     let bucket = byProvider.get(raw.provider);
@@ -119,11 +123,13 @@ function documentToSources(
     }
     bucket.push(toUsageRecord(raw));
   }
-  const dir = document.source.resolvedHomePath ?? `imported:${document.source.id}`;
-  const volumeId = document.source.volumeId ?? `imported:${document.source.id}`;
-  const sources: ImportedUsageSource[] = [];
+  const sourceId = document.source.id;
+  const dir = `imported:${sourceId}`;
+  const volumeId = document.source.volumeId ?? dir;
+  const sources: ParsedImportedSource[] = [];
   for (const [provider, records] of byProvider) {
     sources.push({
+      sourceId,
       provider,
       dir,
       volumeId,
@@ -138,10 +144,11 @@ function documentToSources(
   return sources;
 }
 
-function failedImportSource(filePath: string, fileName: string): ImportedUsageSource {
+function failedImportSource(filePath: string, fileName: string): ParsedImportedSource {
   return {
+    sourceId: `failed:${fileName}`,
     provider: "codex",
-    dir: `imported:${fileName}`,
+    dir: `imported:failed:${fileName}`,
     volumeId: `imported:${filePath}`,
     status: "failed",
     message: `Imported usage file '${fileName}' could not be read.`,
@@ -150,10 +157,62 @@ function failedImportSource(filePath: string, fileName: string): ImportedUsageSo
   };
 }
 
+// Merge files that share one imported source identity so session counts stay unified, and
+// disambiguate `dir` when distinct host/volume/physical identities reuse the same source.id.
+function mergeImportedSources(
+  entries: readonly ParsedImportedSource[],
+): readonly ImportedUsageSource[] {
+  const merged: ImportedUsageSource[] = [];
+  const byIdentity = new Map<
+    string,
+    { source: ParsedImportedSource; files: ImportedSourceFile[] }
+  >();
+  const usedDirs = new Set<string>();
+
+  const claimDir = (provider: UsageProviderKind, baseDir: string): string => {
+    let candidate = baseDir;
+    let suffix = 1;
+    while (usedDirs.has(`${provider}\u0000${candidate}`)) {
+      suffix += 1;
+      candidate = `${baseDir}#${suffix}`;
+    }
+    usedDirs.add(`${provider}\u0000${candidate}`);
+    return candidate;
+  };
+
+  for (const entry of entries) {
+    if (entry.files === null) {
+      const dir = claimDir(entry.provider, entry.dir);
+      merged.push(dir === entry.dir ? entry : { ...entry, dir });
+      continue;
+    }
+    const identityKey = JSON.stringify([
+      entry.provider,
+      entry.sourceId,
+      entry.hostId ?? null,
+      entry.volumeId,
+      entry.physicalSourceId ?? null,
+    ]);
+    const existing = byIdentity.get(identityKey);
+    if (existing !== undefined) {
+      existing.files.push(...entry.files);
+      continue;
+    }
+    const dir = claimDir(entry.provider, entry.dir);
+    const files = [...entry.files];
+    const combined: ParsedImportedSource = { ...entry, dir, files };
+    byIdentity.set(identityKey, { source: combined, files });
+    merged.push(combined);
+  }
+  return merged;
+}
+
 export function makeImportedHistoryReader(stateDir: string) {
   const cache = new Map<string, CachedImportFile>();
+  const readLock = Semaphore.makeUnsafe(1);
+  let generation = 0;
 
-  const read = Effect.fn("usageImportedHistory.read")(function* () {
+  const readUncached = Effect.fn("usageImportedHistory.read")(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const importsDir = path.join(stateDir, IMPORTED_HISTORY_DIR_NAME);
@@ -167,12 +226,13 @@ export function makeImportedHistoryReader(stateDir: string) {
     if (entries === null) {
       const changed = cache.size > 0;
       cache.clear();
-      return { sources: [] as readonly ImportedUsageSource[], changed };
+      if (changed) generation += 1;
+      return { sources: [] as readonly ImportedUsageSource[], changed, version: generation };
     }
 
     const fileNames = entries.filter((name) => name.endsWith(".json")).toSorted();
     const livePaths = new Set<string>();
-    const results: ImportedUsageSource[] = [];
+    const rawResults: ParsedImportedSource[] = [];
     let changed = false;
 
     for (const fileName of fileNames) {
@@ -182,9 +242,9 @@ export function makeImportedHistoryReader(stateDir: string) {
         .stat(filePath)
         .pipe(Effect.catchCause(() => Effect.succeed(null)));
       if (info === null || info.type !== "File") {
+        if (cache.delete(filePath)) changed = true;
         if (info === null) {
-          if (cache.delete(filePath)) changed = true;
-          results.push(failedImportSource(filePath, fileName));
+          rawResults.push(failedImportSource(filePath, fileName));
         }
         continue;
       }
@@ -192,22 +252,23 @@ export function makeImportedHistoryReader(stateDir: string) {
       const mtimeMs = Option.getOrUndefined(info.mtime)?.getTime() ?? 0;
       const cached = cache.get(filePath);
       if (cached !== undefined && cached.size === size && cached.mtimeMs === mtimeMs) {
-        results.push(...cached.sources);
+        rawResults.push(...cached.sources);
         continue;
       }
       changed = true;
       const parsed = yield* fileSystem.readFileString(filePath).pipe(
         Effect.flatMap((raw) => decodeImportedDocument(raw)),
         Effect.map((document) => documentToSources(filePath, document)),
-        Effect.catchCause(() => Effect.succeed<readonly ImportedUsageSource[] | null>(null)),
+        Effect.catchCause(() => Effect.succeed<readonly ParsedImportedSource[] | null>(null)),
       );
       if (parsed === null) {
-        cache.delete(filePath);
-        results.push(failedImportSource(filePath, fileName));
+        const failed = [failedImportSource(filePath, fileName)];
+        cache.set(filePath, { size, mtimeMs, sources: failed });
+        rawResults.push(...failed);
         continue;
       }
       cache.set(filePath, { size, mtimeMs, sources: parsed });
-      results.push(...parsed);
+      rawResults.push(...parsed);
     }
 
     for (const cachedPath of cache.keys()) {
@@ -216,14 +277,23 @@ export function makeImportedHistoryReader(stateDir: string) {
         changed = true;
       }
     }
-    return { sources: results, changed };
+    if (changed) generation += 1;
+    return { sources: mergeImportedSources(rawResults), changed, version: generation };
   });
 
+  const read = () => readLock.withPermit(readUncached());
+
   const cachedSources = (): readonly ImportedUsageSource[] => {
-    const results: ImportedUsageSource[] = [];
-    for (const entry of cache.values()) results.push(...entry.sources);
-    return results;
+    const rawResults: ParsedImportedSource[] = [];
+    for (const [, entry] of [...cache.entries()].toSorted(([a], [b]) =>
+      a < b ? -1 : a > b ? 1 : 0,
+    )) {
+      rawResults.push(...entry.sources);
+    }
+    return mergeImportedSources(rawResults);
   };
 
-  return { read, cachedSources } as const;
+  const version = (): number => generation;
+
+  return { read, cachedSources, version } as const;
 }

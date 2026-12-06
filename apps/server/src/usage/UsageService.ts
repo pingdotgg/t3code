@@ -1551,7 +1551,11 @@ export const make = Effect.gen(function* () {
         ),
         scans,
         transcriptsFromMemory
-          ? Effect.succeed({ sources: importedHistory.cachedSources(), changed: false })
+          ? Effect.succeed({
+              sources: importedHistory.cachedSources(),
+              changed: false,
+              version: importedHistory.version(),
+            })
           : importedHistory
               .read()
               .pipe(
@@ -1582,6 +1586,7 @@ export const make = Effect.gen(function* () {
       scanned,
       effectiveScannedAtMs: oldestReusedScanAtMs,
       importedChanged: imported.changed,
+      importVersion: imported.version,
     };
   });
 
@@ -1595,6 +1600,7 @@ export const make = Effect.gen(function* () {
     settings: ServerSettingsValue,
     ratesVer: number,
     cacheVer: number,
+    importVer: number,
   ) =>
     JSON.stringify([
       input.timeZone,
@@ -1607,6 +1613,7 @@ export const make = Effect.gen(function* () {
       settings,
       ratesVer,
       cacheVer,
+      importVer,
     ]);
 
   const rememberSummary = (key: string, summary: UsageSummary, scannedAtMs: number) => {
@@ -1722,7 +1729,7 @@ export const make = Effect.gen(function* () {
     if (maxStaleMs !== undefined && maxStaleMs > 0) {
       yield* loadSavedRates;
       const cachedSummary = summaryCache.get(
-        summaryCacheKey(input, settings, ratesVersion, fileCacheVersion),
+        summaryCacheKey(input, settings, ratesVersion, fileCacheVersion, importedHistory.version()),
       );
       if (cachedSummary !== undefined && startedAtMs - cachedSummary.scannedAtMs <= maxStaleMs) {
         return {
@@ -1787,13 +1794,14 @@ export const make = Effect.gen(function* () {
         scannedDirs: collected.scanned,
         effectiveScannedAtMs: collected.effectiveScannedAtMs,
         importedChanged: collected.importedChanged,
+        importVersion: collected.importVersion,
         fromMemory,
       };
     });
-    const [{ scannedDirs, effectiveScannedAtMs, importedChanged, fromMemory }] = yield* Effect.all(
-      [collect, provisional ? Effect.void : ensureRates(false)],
-      { concurrency: 2 },
-    );
+    const [{ scannedDirs, effectiveScannedAtMs, importedChanged, importVersion, fromMemory }] =
+      yield* Effect.all([collect, provisional ? Effect.void : ensureRates(false)], {
+        concurrency: 2,
+      });
     if (importedChanged) summaryCache.clear();
 
     const priceOverrides = createOverrideRateTable(settings.usagePriceOverrides);
@@ -2098,6 +2106,8 @@ export const make = Effect.gen(function* () {
       return rollup;
     };
 
+    const seenImportedKeys = new Set<string>();
+
     for (const [
       index,
       {
@@ -2182,6 +2192,12 @@ export const make = Effect.gen(function* () {
         const eventOccurrences = new Map<string, number>();
         for (const rawRecord of records) {
           const record = correctedRecord(rawRecord);
+          // Enforce explicit imported provenance keys before shared-session synthesis can replace them.
+          if (imported && record.dedupeKey !== null) {
+            const importKey = `${record.provider}\u0000${record.dedupeKey}`;
+            if (seenImportedKeys.has(importKey)) continue;
+            seenImportedKeys.add(importKey);
+          }
           let usageRecord = record;
           if (
             sharedSessionProviders.has(record.provider) &&
@@ -2309,6 +2325,7 @@ export const make = Effect.gen(function* () {
       !fromMemory &&
       !staleFileSnapshot &&
       scanFileCacheVersion === fileCacheVersion &&
+      importVersion === importedHistory.version() &&
       pendingAccessRequests.length === 0 &&
       !sources.some(
         (source) =>
@@ -2316,7 +2333,7 @@ export const make = Effect.gen(function* () {
       );
     if (isSettledSummary) {
       rememberSummary(
-        summaryCacheKey(input, settings, scanRatesVersion, scanFileCacheVersion),
+        summaryCacheKey(input, settings, scanRatesVersion, scanFileCacheVersion, importVersion),
         summary,
         effectiveScannedAtMs,
       );

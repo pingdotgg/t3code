@@ -198,24 +198,17 @@ function claimSources(
     }
   }
 
-  // Keep cells unique to newer partial scans or imported snapshots; aggregates cannot reconcile overlapping records without double-counting.
+  // Keep cells unique to newer partial scans; aggregates cannot reconcile overlapping records without double-counting.
   for (const environment of ordered) {
     for (const source of environment.summary.sources) {
-      const isImportedSupplemental = source.imported === true && source.status !== "missing";
-      if (source.status !== "partial" && !isImportedSupplemental) continue;
+      if (source.status !== "partial" || source.imported === true) continue;
       const key = sourceKey(source.fingerprint);
       const owner = ownerScanByFingerprint.get(key);
       // A scan under another model filter counts different records, so its cells are not missing ones.
-      const eligible = isImportedSupplemental
-        ? owner !== undefined &&
-          owner.source.imported !== true &&
-          owner.source.status !== "failed" &&
-          owner.environment !== environment
-        : owner?.source.status === "ok" &&
-          Date.parse(environment.summary.readAt) > Date.parse(owner.environment.summary.readAt);
       if (
-        !eligible ||
-        owner === undefined ||
+        owner?.source.status !== "ok" ||
+        owner.source.imported === true ||
+        Date.parse(environment.summary.readAt) <= Date.parse(owner.environment.summary.readAt) ||
         JSON.stringify(environment.summary.modelFilter) !==
           JSON.stringify(owner.environment.summary.modelFilter)
       ) {

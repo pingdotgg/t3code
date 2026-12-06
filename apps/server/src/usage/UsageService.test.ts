@@ -3097,7 +3097,7 @@ describe("UsageService", () => {
           const claudeNativeTs = Date.parse("2026-08-01T10:00:00Z");
           const codexNativeTs = Date.parse(codexTimestamp);
           const msiFile = NodePath.join(importsDir, "01-msi.json");
-          const dupFile = NodePath.join(importsDir, "02-dup.json");
+          const msiPart2File = NodePath.join(importsDir, "02-msi-part2.json");
           const corruptFile = NodePath.join(importsDir, "03-corrupt.json");
 
           yield* Effect.promise(async () => {
@@ -3151,14 +3151,28 @@ describe("UsageService", () => {
                     },
                     importId: "aiusage:native-codex-dup",
                   },
+                  {
+                    provider: "codex",
+                    timestampMs: olderTs,
+                    model: "gpt-5.6-sol",
+                    sessionId: "msi-codex-shared-session",
+                    totals: {
+                      uncachedInputTokens: 50,
+                      cachedInputTokens: 0,
+                      cacheCreationTokens: 0,
+                      outputTokens: 10,
+                      reasoningTokens: 0,
+                    },
+                    importId: "aiusage:codex-shared-dup",
+                  },
                 ],
               }),
             );
             await NodeFSP.writeFile(
-              dupFile,
+              msiPart2File,
               JSON.stringify({
                 version: 1,
-                source: { id: "aiusage-msi-duplicate", hostId: "aaronmsi-windows" },
+                source: { id: "aiusage-msi-windows", hostId: "aaronmsi-windows" },
                 records: [
                   {
                     provider: "claude",
@@ -3174,6 +3188,34 @@ describe("UsageService", () => {
                     },
                     importId: "aiusage:msi-1",
                   },
+                  {
+                    provider: "claude",
+                    timestampMs: olderTs,
+                    model: "claude-fable-5",
+                    sessionId: "msi-session-2",
+                    totals: {
+                      uncachedInputTokens: 25,
+                      cachedInputTokens: 0,
+                      cacheCreationTokens: 0,
+                      outputTokens: 7,
+                      reasoningTokens: 0,
+                    },
+                    importId: "aiusage:msi-2",
+                  },
+                  {
+                    provider: "codex",
+                    timestampMs: olderTs,
+                    model: "gpt-5.6-sol",
+                    sessionId: "msi-codex-shared-session",
+                    totals: {
+                      uncachedInputTokens: 500,
+                      cachedInputTokens: 0,
+                      cacheCreationTokens: 0,
+                      outputTokens: 99,
+                      reasoningTokens: 0,
+                    },
+                    importId: "aiusage:codex-shared-dup",
+                  },
                 ],
               }),
             );
@@ -3182,22 +3224,37 @@ describe("UsageService", () => {
 
           const service = yield* UsageService.make;
           const first = yield* service.readSummary(longWindow);
-          // 5 native Claude + 20 native Codex + 30 imported July Claude; overlapping native copies and repeated importId drop.
-          assert.strictEqual(totalOutputTokens(first), 55);
-          const julyBucket = first.buckets.find((bucket) => bucket.day === "2026-07-10");
-          assert.strictEqual(julyBucket?.totals.outputTokens, 30);
-          assert.strictEqual(julyBucket?.sourcePath, "imported:aiusage-msi-windows");
-          const msiSource = first.sources.find(
-            (source) => source.fingerprint.resolvedHomePath === "imported:aiusage-msi-windows",
+          // 5 native Claude + 20 native Codex + 37 imported July Claude (30 + 7) + 10 imported July Codex.
+          // Overlapping native copies and repeated importIds (even with differing Codex totals) drop.
+          assert.strictEqual(totalOutputTokens(first), 72);
+          const julyClaudeBucket = first.buckets.find(
+            (bucket) => bucket.day === "2026-07-10" && bucket.provider === "claude",
           );
-          assert.strictEqual(msiSource?.fingerprint.hostId, "aaronmsi-windows");
-          assert.strictEqual(msiSource?.imported, true);
-          assert.strictEqual(msiSource?.status, "ok");
+          assert.strictEqual(julyClaudeBucket?.totals.outputTokens, 37);
+          assert.strictEqual(julyClaudeBucket?.sourcePath, "imported:aiusage-msi-windows");
+          const msiClaudeSources = first.sources.filter(
+            (source) =>
+              source.fingerprint.provider === "claude" &&
+              source.fingerprint.resolvedHomePath === "imported:aiusage-msi-windows",
+          );
+          assert.strictEqual(msiClaudeSources.length, 1);
+          assert.strictEqual(msiClaudeSources[0]?.fingerprint.hostId, "aaronmsi-windows");
+          assert.strictEqual(msiClaudeSources[0]?.distinctSessions, 2);
+          assert.strictEqual(msiClaudeSources[0]?.imported, true);
+          assert.strictEqual(msiClaudeSources[0]?.status, "ok");
           const corruptSource = first.sources.find(
-            (source) => source.fingerprint.resolvedHomePath === "imported:03-corrupt.json",
+            (source) => source.fingerprint.resolvedHomePath === "imported:failed:03-corrupt.json",
           );
           assert.strictEqual(corruptSource?.status, "failed");
           assert.strictEqual(corruptSource?.imported, true);
+
+          // Replacing an import file with a directory evicts its cached records cleanly.
+          yield* Effect.promise(async () => {
+            await NodeFSP.rm(msiPart2File);
+            await NodeFSP.mkdir(msiPart2File);
+          });
+          const afterDirReplacement = yield* service.readSummary(longWindow);
+          assert.strictEqual(totalOutputTokens(afterDirReplacement), 65);
 
           // Deleting the scan cache and restarting under default 92-day retention still preserves July imported history.
           yield* service.awaitPersisted;
@@ -3207,10 +3264,10 @@ describe("UsageService", () => {
           });
           const restarted = yield* UsageService.make;
           const afterRestart = yield* restarted.readSummary(longWindow);
-          assert.strictEqual(totalOutputTokens(afterRestart), 55);
+          assert.strictEqual(totalOutputTokens(afterRestart), 65);
           assert.isFalse(
             afterRestart.sources.some(
-              (source) => source.fingerprint.resolvedHomePath === "imported:03-corrupt.json",
+              (source) => source.fingerprint.resolvedHomePath === "imported:failed:03-corrupt.json",
             ),
           );
         }).pipe(
