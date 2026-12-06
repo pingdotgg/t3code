@@ -7,6 +7,7 @@ import {
   TurnItemId,
   type OrchestrationV2ThreadProjection,
 } from "@t3tools/contracts";
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { makeThreadRequestsResolvedAnnouncer } from "@t3tools/client-runtime/state/thread-requests";
 import { useLayoutEffect, useRef, type ComponentProps } from "react";
 import { expect, it, vi } from "vite-plus/test";
@@ -19,11 +20,23 @@ vi.mock(import("../ChatMarkdown"), async (importOriginal) => ({
 
 import { act, fakeTimers, render } from "../../../test/render";
 import { threadContextRecord } from "@t3tools/shared/composerContextReferences";
-import { DraftId, useComposerDraftStore } from "../../composerDraftStore";
+import {
+  COMPOSER_DRAFT_STORAGE_KEY,
+  DraftId,
+  useComposerDraftStore,
+} from "../../composerDraftStore";
 import { threadContextReference } from "../../lib/composerContextRecords";
 import { formatInlineContextReference } from "../../lib/composerContextReferences";
-import { questionAttachmentDraftId } from "../../questionAttachments";
+import {
+  changeQuestionAttachmentPreparation,
+  questionAttachmentDraftId,
+} from "../../questionAttachments";
 import { makeThreadProjectionFixture } from "../../test-fixtures";
+import { toastManager } from "../ui/toast";
+import {
+  addPreparingComposerImages,
+  removePreparingComposerImages,
+} from "./preparingComposerImages";
 import { usePendingThreadRequests, usePendingUserInputDraft } from "./usePendingThreadRequests";
 
 const threadRef = { environmentId: EnvironmentId.make("env"), threadId: ThreadId.make("thread") };
@@ -353,4 +366,100 @@ it("gives the image back to a custom answer restored with undo, which keeps its 
     images: [expect.objectContaining({ id: "shade", previewUrl: "blob:shade" })],
     threadContexts: [reference],
   });
+});
+
+it("keeps displaced text and photo intact on undo storage failure and restores them on retry", async () => {
+  const environmentId = EnvironmentId.make("undo-storage-failure-environment");
+  const projection = questionProjection(threadRef.threadId, ["undo-storage"]);
+  const threadDraft = { environmentId, threadId: projection.thread.id };
+  const questionDraft = questionAttachmentDraftId(
+    environmentId,
+    projection.thread.id,
+    "undo-storage",
+    "question-0",
+  );
+  const answer = "Keep this custom answer";
+  const file = new File([new Uint8Array(8).fill(7)], "photo.png", { type: "image/png" });
+  const savedPhoto = {
+    id: "preparing-photo",
+    name: "photo.png",
+    mimeType: "image/png",
+    sizeBytes: file.size,
+    dataUrl: "data:image/png;base64,BwcHBwcHBwc=",
+  };
+  await using _screen = await render(
+    <PendingRequestsProbe environmentId={environmentId} projection={projection} />,
+  );
+  using _timers = fakeTimers();
+  using toastAdd = vi.spyOn(toastManager, "add");
+  const originalSetItem = Storage.prototype.setItem;
+  let rejectQuestionKey = false;
+  using _setItem = vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (
+    this: Storage,
+    key: string,
+    value: string,
+  ) {
+    if (rejectQuestionKey && key === COMPOSER_DRAFT_STORAGE_KEY && value.includes(questionDraft)) {
+      throw new DOMException("Quota exceeded", "QuotaExceededError");
+    }
+    return originalSetItem.call(this, key, value);
+  });
+
+  const store = useComposerDraftStore.getState();
+  await act(() => requests.onChangeActivePendingUserInputCustomAnswer("question-0", answer));
+  addPreparingComposerImages(questionDraft, [
+    { id: savedPhoto.id, name: savedPhoto.name, file, hidden: false },
+  ]);
+  changeQuestionAttachmentPreparation(questionDraft, 1);
+
+  await act(() => requests.onSelectActivePendingUserInputOption("question-0", "Incremental"));
+  // Compression finishes in the thread draft and saves there.
+  removePreparingComposerImages(scopedThreadKey(threadDraft), new Set([savedPhoto.id]));
+  store.addImages(threadDraft, [
+    {
+      type: "image",
+      id: savedPhoto.id,
+      name: savedPhoto.name,
+      mimeType: savedPhoto.mimeType,
+      sizeBytes: savedPhoto.sizeBytes,
+      previewUrl: "blob:preparing-photo",
+      file,
+    },
+  ]);
+  await store.syncPersistedAttachments(threadDraft, [savedPhoto]);
+  toastAdd.mockClear();
+
+  // Undo while quota fits the thread draft but rejects the longer question key.
+  rejectQuestionKey = true;
+  await act(() => requests.onChangeActivePendingUserInputCustomAnswer("question-0", answer));
+
+  expect(toastAdd).toHaveBeenCalledWith(
+    expect.objectContaining({
+      type: "error",
+      title:
+        "Local storage is unavailable or full. Try again after freeing space or allowing storage.",
+    }),
+  );
+  expect(requests.activePendingDraftAnswers["question-0"]).toMatchObject({
+    customAnswer: "",
+    selectedOptionValues: ["Incremental"],
+  });
+  expect(store.getComposerDraft(threadDraft)?.prompt).toBe(answer);
+  expect(store.getComposerDraft(threadDraft)?.images.map((image) => image.id)).toEqual([
+    savedPhoto.id,
+  ]);
+  expect(store.getComposerDraft(questionDraft)).toBeNull();
+
+  // Freeing space allows the intact displacement record to retry and restore both text and photo.
+  rejectQuestionKey = false;
+  await act(() => requests.onChangeActivePendingUserInputCustomAnswer("question-0", answer));
+
+  expect(requests.activePendingDraftAnswers["question-0"]).toMatchObject({
+    customAnswer: answer,
+  });
+  expect(store.getComposerDraft(threadDraft)).toBeNull();
+  expect(store.getComposerDraft(questionDraft)?.images.map((image) => image.id)).toEqual([
+    savedPhoto.id,
+  ]);
+  expect(store.getComposerDraft(questionDraft)?.persistedAttachments).toEqual([savedPhoto]);
 });

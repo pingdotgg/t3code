@@ -36,11 +36,20 @@ export function PullRequestChangeBreakdownStat({
   );
   const breakdown = query.data;
   if (additions === 0 && deletions === 0) return null;
+  const requestBreakdown = () => {
+    if (!requested) {
+      setRequested(true);
+      return;
+    }
+    if (query.error !== null && !query.isPending) {
+      query.refresh();
+    }
+  };
   return (
     <Tooltip>
       <TooltipTrigger
-        onPointerEnter={() => setRequested(true)}
-        onFocus={() => setRequested(true)}
+        onPointerEnter={requestBreakdown}
+        onFocus={requestBreakdown}
         render={
           <span
             tabIndex={focusable ? 0 : undefined}

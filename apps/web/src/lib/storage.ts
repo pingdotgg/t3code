@@ -51,7 +51,11 @@ export function createDeferredStorage<TValue>(
   const resolvedStorage = resolveStorage(baseStorage);
   const debouncedSetItem = new Debouncer(
     (name: string, value: TValue) => {
-      resolvedStorage.setItem(name, serialize(value));
+      try {
+        resolvedStorage.setItem(name, serialize(value));
+      } catch {
+        // Storage or serialization errors must not escape debounced timers or beforeunload.
+      }
     },
     { wait: debounceMs },
   );

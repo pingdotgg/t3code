@@ -246,7 +246,7 @@ function makePendingCustomAnswerSetter(input: {
   readonly activePendingUserInput: PendingUserInput | null;
   readonly activePendingRequestKey: string;
   readonly writePrompt: (prompt: string) => void;
-  readonly withdrawRestoredAnswer: (questionId: string, value: string) => void;
+  readonly withdrawRestoredAnswer: (questionId: string, value: string) => boolean;
   readonly setPendingUserInputAnswersByRequestId: (
     update: SetStateAction<Record<string, Record<string, PendingUserInputDraftAnswer>>>,
   ) => void;
@@ -260,8 +260,10 @@ function makePendingCustomAnswerSetter(input: {
     if (!question || question.allowCustomAnswer === false) {
       return;
     }
+    if (!input.withdrawRestoredAnswer(questionId, value)) {
+      return;
+    }
     input.writePrompt(value);
-    input.withdrawRestoredAnswer(questionId, value);
     input.setPendingUserInputAnswersByRequestId((existing) => ({
       ...existing,
       [activePendingRequestKey]: {
@@ -640,7 +642,7 @@ export function usePendingThreadRequests(input: {
     promptRef.current = prompt;
   });
   // Undo can put set-aside text back into the answer; left in the draft too, it is sent twice.
-  const withdrawRestoredAnswer = useStableCallback((questionId: string, value: string) => {
+  const withdrawRestoredAnswer = useStableCallback((questionId: string, value: string): boolean => {
     const key = `${activePendingRequestKey}:${questionId}`;
     const entries = displacedAnswers.current;
     const index = entries.findLastIndex(
@@ -650,11 +652,46 @@ export function usePendingThreadRequests(input: {
         entry.text.trim() === value.trim(),
     );
     const displaced = entries[index];
-    if (displaced === undefined) return;
+    if (displaced === undefined) return true;
     const later = entries
       .slice(index + 1)
       .filter((entry) => entry.draft === displaced.draft)
       .map((entry) => entry.text);
+    if (activeThreadId && activePendingUserInput && displaced.attachmentIds.length > 0) {
+      const questionTarget = questionAttachmentDraftId(
+        environmentId,
+        activeThreadId,
+        activePendingUserInput.requestId,
+        questionId,
+      );
+      const thread = { environmentId, threadId: activeThreadId };
+      const sources =
+        composerTargetKey(thread) === composerTargetKey(composerDraftTarget)
+          ? [composerDraftTarget]
+          : [composerDraftTarget, thread];
+      const ids = new Set(displaced.attachmentIds);
+      const moved = moveDraftAttachments(sources, questionTarget, ids);
+      if (moved === "storage") {
+        toastManager.add({
+          type: "error",
+          title: m(
+            msg(
+              "Local storage is unavailable or full. Try again after freeing space or allowing storage.",
+            ),
+          ),
+          data: {
+            threadRef: { environmentId, threadId: activeThreadId },
+          },
+        });
+        return false;
+      }
+      for (const id of moved) ids.delete(id);
+      // Images set aside while preparing finish, or are still preparing, in the thread draft.
+      if (ids.size > 0) {
+        const preparing = returnPreparingComposerImagesFromThread(thread, questionTarget, ids);
+        changeQuestionAttachmentPreparation(questionTarget, preparing.length);
+      }
+    }
     displacedAnswers.current = entries.filter((entry) => entry !== displaced);
     const currentPrompt =
       useComposerDraftStore.getState().getComposerDraft(composerDraftTarget)?.prompt ?? "";
@@ -664,26 +701,7 @@ export function usePendingThreadRequests(input: {
       later,
     );
     if (nextPrompt !== currentPrompt) setComposerDraftPrompt(composerDraftTarget, nextPrompt);
-    if (activeThreadId && activePendingUserInput && displaced.attachmentIds.length > 0) {
-      const questionTarget = questionAttachmentDraftId(
-        environmentId,
-        activeThreadId,
-        activePendingUserInput.requestId,
-        questionId,
-      );
-      const ids = new Set(displaced.attachmentIds);
-      const moved = moveDraftAttachments(composerDraftTarget, questionTarget, ids);
-      for (const id of moved) ids.delete(id);
-      // Images set aside while preparing finish, or are still preparing, in the thread draft.
-      if (ids.size > 0) {
-        const thread = { environmentId, threadId: activeThreadId };
-        if (composerTargetKey(thread) !== composerTargetKey(composerDraftTarget)) {
-          for (const id of moveDraftAttachments(thread, questionTarget, ids)) ids.delete(id);
-        }
-        const preparing = returnPreparingComposerImagesFromThread(thread, questionTarget, ids);
-        changeQuestionAttachmentPreparation(questionTarget, preparing.length);
-      }
-    }
+    return true;
   });
   const onChangeActivePendingUserInputCustomAnswer = makePendingCustomAnswerSetter({
     activePendingUserInput,
