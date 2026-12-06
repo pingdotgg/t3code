@@ -13688,5 +13688,70 @@
     ]
   ],
   "172bd168010e1783": "Nenhum modelo de voz corresponde.",
-  "15cf1e5f6faf65ee": "Nenhuma voz corresponde."
+  "15cf1e5f6faf65ee": "Nenhuma voz corresponde.",
+  "3ed9c97f8d57c3ee": "Detalhes da thread",
+  "db2ab9179ba7afa9": "Não foi possível parar o servidor",
+  "89b47ad6c14843e3": "Servidores",
+  "e3fcd929eb8ea654": ["Parar ", ["label"]],
+  "923f23c203c37117": "Tarefas",
+  "db959cbdc54ec6cf": "Mostrar menos tarefas",
+  "a6b3d36a72052782": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Mostrar mais ", ["count"], " tarefa"],
+        "other": ["Mostrar mais ", ["count"], " tarefas"]
+      }
+    ]
+  ],
+  "b2ca78e944d7f42b": "Não foi possível atualizar a automação",
+  "78807d2cfb173b59": "Automações",
+  "8b287f411af695f6": "Pausada",
+  "8e87a705b94895b2": "Em andamento",
+  "9abfdf286e275f95": "Última execução falhou",
+  "0325345a208bc875": "Ativa",
+  "3077560fdab78024": "Gerenciar tarefas agendadas",
+  "8adb8d5bf0dd8021": "Carga da máquina",
+  "a249c54a2e2de3b4": "CPU",
+  "15166c1be00d83be": "Indisponível",
+  "9086c514bf648d6b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " CPU"],
+        "other": [["count"], " CPUs"]
+      }
+    ]
+  ],
+  "74e11fa4858279e7": "Memória",
+  "1c528b5b00db717f": [["available"], " disponíveis"],
+  "b4d3e3d43fd03323": "Disco",
+  "76e2fbdd0af19a6b": [["free"], " livres"],
+  "f5da861729fb37e6": "Não foi possível abrir o editor.",
+  "731c739a4f63f30a": "Navegar pelos arquivos do workspace",
+  "7a1e248de17e2685": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " sessão aberta"],
+        "other": [["count"], " sessões abertas"]
+      }
+    ]
+  ],
+  "5aeb17ee01023d97": "Abrir um shell para esta thread",
+  "d8e6512314e18e52": "Inspecionar alterações e diffs dos turnos",
+  "eff1bc5c16169972": "Scripts do projeto",
+  "620891bfd5a9a102": "Linhagem e chats paralelos",
+  "8199deb7ae65312b": "Thread principal",
+  "dbb1528cf8ba5791": "Ramificação",
+  "e8b26c1ae443eec4": "Thread relacionada",
+  "f70dcd91536eb023": "Janela de contexto",
+  "c7544b1b91c150cf": "Usado",
+  "a82ba9ffb1e47311": [["percent"], "% da janela de contexto"],
+  "57821eab41d8c31c": "Todos os limites de uso",
+  "113f94797ab87dd9": "Fechar detalhes da thread",
+  "c8d9aa66b3c604cb": "Abrir detalhes da thread"
 }

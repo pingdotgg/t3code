@@ -13738,5 +13738,70 @@
     ]
   ],
   "172bd168010e1783": "Kein Sprachmodell passt.",
-  "15cf1e5f6faf65ee": "Keine Stimme passt."
+  "15cf1e5f6faf65ee": "Keine Stimme passt.",
+  "3ed9c97f8d57c3ee": "Thread-Details",
+  "db2ab9179ba7afa9": "Server konnte nicht gestoppt werden",
+  "89b47ad6c14843e3": "Server",
+  "e3fcd929eb8ea654": [["label"], " stoppen"],
+  "923f23c203c37117": "Aufgaben",
+  "db959cbdc54ec6cf": "Weniger Aufgaben anzeigen",
+  "a6b3d36a72052782": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " weitere Aufgabe anzeigen"],
+        "other": [["count"], " weitere Aufgaben anzeigen"]
+      }
+    ]
+  ],
+  "b2ca78e944d7f42b": "Automatisierung konnte nicht aktualisiert werden",
+  "78807d2cfb173b59": "Automatisierungen",
+  "8b287f411af695f6": "Pausiert",
+  "8e87a705b94895b2": "Läuft",
+  "9abfdf286e275f95": "Letzter Lauf fehlgeschlagen",
+  "0325345a208bc875": "Aktiv",
+  "3077560fdab78024": "Geplante Aufgaben verwalten",
+  "8adb8d5bf0dd8021": "Rechnerauslastung",
+  "a249c54a2e2de3b4": "CPU",
+  "15166c1be00d83be": "Nicht verfügbar",
+  "9086c514bf648d6b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " CPU"],
+        "other": [["count"], " CPUs"]
+      }
+    ]
+  ],
+  "74e11fa4858279e7": "Arbeitsspeicher",
+  "1c528b5b00db717f": [["available"], " verfügbar"],
+  "b4d3e3d43fd03323": "Festplatte",
+  "76e2fbdd0af19a6b": [["free"], " frei"],
+  "f5da861729fb37e6": "Editor konnte nicht geöffnet werden.",
+  "731c739a4f63f30a": "Workspace-Dateien durchsuchen",
+  "7a1e248de17e2685": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " offene Sitzung"],
+        "other": [["count"], " offene Sitzungen"]
+      }
+    ]
+  ],
+  "5aeb17ee01023d97": "Shell für diesen Thread öffnen",
+  "d8e6512314e18e52": "Änderungen und Runden-Diffs prüfen",
+  "eff1bc5c16169972": "Projektskripte",
+  "620891bfd5a9a102": "Abstammung & Nebenchats",
+  "8199deb7ae65312b": "Übergeordneter Thread",
+  "dbb1528cf8ba5791": "Fork",
+  "e8b26c1ae443eec4": "Verwandter Thread",
+  "f70dcd91536eb023": "Kontextfenster",
+  "c7544b1b91c150cf": "Verwendet",
+  "a82ba9ffb1e47311": [["percent"], " % des Kontextfensters"],
+  "57821eab41d8c31c": "Alle Nutzungslimits",
+  "113f94797ab87dd9": "Thread-Details schließen",
+  "c8d9aa66b3c604cb": "Thread-Details öffnen"
 }

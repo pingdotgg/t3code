@@ -97,6 +97,7 @@ import { ThreadScreenBinding, ThreadScreenFallback, ThreadScreenHost } from "./T
 import { draftRouteIdentity } from "./thread-route-state";
 import { NewTaskDraftRouteScreen, type NewTaskDraftRouteParams } from "./NewTaskDraftRouteScreen";
 import { GitOverviewSheet } from "./git/GitOverviewSheet";
+import { ThreadDetailsSheet } from "./ThreadDetailsSheet";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useSelectedThreadGitActions } from "../../state/use-selected-thread-git-actions";
 import { useSelectedThreadGitState } from "../../state/use-selected-thread-git-state";
@@ -926,6 +927,11 @@ function ThreadRouteContent(
       : { environmentId: selectedThread.environmentId, threadId: selectedThread.id };
   const gitActionProgress = useGitActionProgress(gitActionProgressTarget, gitActionThreadRef);
 
+  const handleOpenDetailsInspector = () => {
+    navigation.setParams({ inspector: undefined });
+    setChosenInspectorMode("details");
+    showInspector();
+  };
   const handleOpenGitInspector = () => {
     navigation.setParams({ inspector: undefined });
     setChosenInspectorMode("git");
@@ -950,6 +956,15 @@ function ThreadRouteContent(
     };
     navigation.navigate("ThreadFile", params);
   };
+  const renderDetailsInspector = () => (
+    <ThreadDetailsInspectorWhileVisible
+      activeMode={inspectorMode === "details"}
+      environmentId={environmentId!}
+      threadId={threadId!}
+      onOpenGit={handleOpenGitInspector}
+      onOpenFiles={selectedThreadCwd !== null ? handleOpenFilesInspector : undefined}
+    />
+  );
   const renderGitInspector = () => (
     <GitOverviewSheet
       presentation="inspector"
@@ -1008,6 +1023,7 @@ function ThreadRouteContent(
                   },
                 ]
               : []),
+            { key: "details", render: renderDetailsInspector },
             { key: "files", render: renderFilesInspector, prewarm: true },
             { key: "git", render: renderGitInspector, prewarm: true },
             ...(props.renderInspector ? [{ key: "route", render: props.renderInspector }] : []),
@@ -1444,6 +1460,7 @@ function ThreadRouteContent(
               hasThreadCwd={selectedThreadCwd !== null}
               cwd={requiresWorktreePath ? selectedThreadWorktreePath : selectedThreadCwd}
               inspectorMode={inspectorMode}
+              onOpenDetailsInspector={handleOpenDetailsInspector}
               onOpenFilesInspector={handleOpenFilesInspector}
               onReturnToThread={props.onReturnToThread}
             />
@@ -1565,4 +1582,29 @@ export function FullscreenThreadRouteScreen(
 function ThreadInspectorPreviewWhileVisible(props: Parameters<typeof ThreadInspectorPreview>[0]) {
   const { panes } = useWorkspacePaneState();
   return panes.auxiliaryPaneVisible ? <ThreadInspectorPreview {...props} /> : null;
+}
+
+function ThreadDetailsInspectorWhileVisible(props: {
+  readonly activeMode: boolean;
+  readonly environmentId: EnvironmentId;
+  readonly threadId: string;
+  readonly onOpenGit: () => void;
+  readonly onOpenFiles?: () => void;
+}) {
+  const { panes } = useWorkspacePaneState();
+  const inInspectorSheet = use(InspectorSheetContext) !== null;
+  return (
+    <ThreadDetailsSheet
+      presentation="inspector"
+      active={(panes.auxiliaryPaneVisible || inInspectorSheet) && props.activeMode}
+      route={{
+        params: {
+          environmentId: String(props.environmentId),
+          threadId: String(props.threadId),
+        },
+      }}
+      onOpenGit={props.onOpenGit}
+      onOpenFiles={props.onOpenFiles}
+    />
+  );
 }
