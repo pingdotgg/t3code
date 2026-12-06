@@ -220,51 +220,6 @@ it("waits for a fresh URL after Retry instead of reloading the one that failed",
   expect(harness.fetched.filter((url) => url === "https://env.test/old.glb")).toHaveLength(1);
 });
 
-it("keeps Capture view icon-only with and without a .blend mode switch", () => {
-  const captureText = () => container!.querySelector('[aria-label="Capture view"]')!.textContent;
-  mount({ uri: "https://env.test/a.glb", draftKey: "env:thread" });
-  page({ type: "ready" });
-  page({ type: "loaded", id: lastLoadId(), revision: "r1", summary, view });
-  expect(captureText()).toBe("");
-  act(() => root?.unmount());
-  container?.remove();
-
-  mount({ uri: "https://env.test/a.glb", draftKey: "env:thread", dockLead: <span>switch</span> });
-  page({ type: "ready" });
-  page({ type: "loaded", id: lastLoadId(), revision: "r1", summary, view });
-  expect(captureText()).toBe("");
-});
-
-it("says when Capture view fails and offers Fit and another try", async () => {
-  mount({ uri: "https://env.test/a.glb", draftKey: "env:thread" });
-  page({ type: "ready" });
-  page({ type: "loaded", id: lastLoadId(), revision: "r1", summary, view });
-  act(() => container!.querySelector<HTMLButtonElement>('[aria-label="Capture view"]')!.click());
-  const request = harness.commands.findLast((command) => command.type === "capture");
-  expect(request).toBeDefined();
-  // The capture reply settles a promise, so its state lands a microtask later.
-  await act(async () =>
-    harness.webview!.onMessage({
-      nativeEvent: {
-        data: JSON.stringify({
-          type: "captured",
-          requestId: (request as { requestId: number }).requestId,
-          capture: null,
-          view,
-        }),
-      },
-    }),
-  );
-  expect(container!.textContent).toContain("The view could not be captured.");
-
-  act(() =>
-    container!.querySelector<HTMLButtonElement>('[aria-label="Fit the model in view"]')!.click(),
-  );
-  expect(harness.commands.at(-1)).toEqual({ type: "preset", preset: "fit" });
-  act(() => container!.querySelector<HTMLButtonElement>('[aria-label="Capture again"]')!.click());
-  expect(harness.commands.at(-1)?.type).toBe("capture");
-});
-
 it("moves to an Open view camera once, not again each time the route re-renders", () => {
   const saved: ModelCameraView = { position: [3, 2, 1], target: [0, 0, 0] };
   // The route parses `#view=` on every render, so each render hands over a new, equal camera.

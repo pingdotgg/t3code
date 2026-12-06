@@ -262,83 +262,74 @@ const live = <A, E>(effect: Effect.Effect<A, E, FileSystem.FileSystem | Path.Pat
   effect.pipe(Effect.scoped, Effect.provide(NodeServices.layer));
 
 describe("Blender.status", () => {
-  it.effect("does not start Blender while the integration is off, which is the default", () =>
-    live(
-      Effect.gen(function* () {
-        const { blender, probes, jobs, root } = yield* startBlender({ blender: {} });
-        assert.deepStrictEqual(yield* blender.status(), {
-          _tag: "Disabled",
-          executablePath: `${root}/bin/blender`,
-        });
-        const opened = yield* Effect.flip(blender.openScene(scene));
-        const rendered = yield* Effect.flip(blender.renderScene(scene));
-        assert.instanceOf(opened, BlenderRequestError);
-        assert.strictEqual(opened._tag === "BlenderRequestError" && opened.reason, "disabled");
-        assert.strictEqual(rendered._tag === "BlenderRequestError" && rendered.reason, "disabled");
-        assert.deepStrictEqual([probes.length, jobs.length], [0, 0]);
-      }),
-    ),
+  it.effect(
+    "stays off by default, caches probes until refreshed, and keeps the last version when disabled",
+    () =>
+      live(
+        Effect.gen(function* () {
+          const { blender, settings, probes, jobs, root } = yield* startBlender({ blender: {} });
+          assert.deepStrictEqual(yield* blender.status(), {
+            _tag: "Disabled",
+            executablePath: `${root}/bin/blender`,
+          });
+          const opened = yield* Effect.flip(blender.openScene(scene));
+          const rendered = yield* Effect.flip(blender.renderScene(scene));
+          assert.instanceOf(opened, BlenderRequestError);
+          assert.strictEqual(opened._tag === "BlenderRequestError" && opened.reason, "disabled");
+          assert.strictEqual(
+            rendered._tag === "BlenderRequestError" && rendered.reason,
+            "disabled",
+          );
+          assert.deepStrictEqual([probes.length, jobs.length], [0, 0]);
+
+          yield* settings.updateSettings({ blender: { enabled: true } });
+          const expected: BlenderStatus = {
+            _tag: "Available",
+            executablePath: `${root}/bin/blender`,
+            source: "path",
+            version: "5.2.3 LTS",
+          };
+          assert.deepStrictEqual(yield* blender.status(), expected);
+          assert.deepStrictEqual(yield* blender.status(), expected);
+          assert.strictEqual(probes.length, 1);
+          assert.deepStrictEqual(yield* blender.status({ refresh: true }), expected);
+          assert.strictEqual(probes.length, 2);
+
+          yield* settings.updateSettings({ blender: { enabled: false } });
+          assert.deepStrictEqual(yield* blender.status({ refresh: true }), {
+            _tag: "Disabled",
+            executablePath: `${root}/bin/blender`,
+            version: "5.2.3 LTS",
+          });
+          assert.strictEqual(probes.length, 2);
+        }),
+      ),
   );
 
-  it.effect("detects Blender on PATH, keeps its LTS label and probes again only on refresh", () =>
-    live(
-      Effect.gen(function* () {
-        const { blender, probes, root } = yield* startBlender({});
-        const expected: BlenderStatus = {
-          _tag: "Available",
-          executablePath: `${root}/bin/blender`,
-          source: "path",
-          version: "5.2.3 LTS",
-        };
-        assert.deepStrictEqual(yield* blender.status(), expected);
-        assert.deepStrictEqual(yield* blender.status(), expected);
-        assert.strictEqual(probes.length, 1);
-        assert.deepStrictEqual(yield* blender.status({ refresh: true }), expected);
-        assert.strictEqual(probes.length, 2);
-      }),
-    ),
-  );
+  it.effect(
+    "reports missing overrides, versions older than 4.2, and unrecognized probe output",
+    () =>
+      live(
+        Effect.gen(function* () {
+          const missing = yield* startBlender({
+            blender: { enabled: true, executablePath: "/nowhere/blender" },
+          });
+          assert.deepStrictEqual(yield* missing.blender.status(), {
+            _tag: "NotFound",
+            source: "override",
+          });
+          assert.strictEqual(missing.probes.length, 0);
 
-  it.effect("keeps showing the last probed version after Blender is turned off", () =>
-    live(
-      Effect.gen(function* () {
-        const { blender, settings, probes, root } = yield* startBlender({});
-        yield* blender.status();
-        yield* settings.updateSettings({ blender: { enabled: false } });
-        assert.deepStrictEqual(yield* blender.status({ refresh: true }), {
-          _tag: "Disabled",
-          executablePath: `${root}/bin/blender`,
-          version: "5.2.3 LTS",
-        });
-        assert.strictEqual(probes.length, 1);
-      }),
-    ),
-  );
+          const old = yield* startBlender({ version: "Blender 4.1.1\n" });
+          const status = yield* old.blender.status();
+          assert.strictEqual(status._tag, "Unsupported");
+          assert.strictEqual(status._tag === "Unsupported" && status.minimumVersion, "4.2");
 
-  it.effect("reports a missing override without falling back to PATH", () =>
-    live(
-      Effect.gen(function* () {
-        const { blender, probes } = yield* startBlender({
-          blender: { enabled: true, executablePath: "/nowhere/blender" },
-        });
-        assert.deepStrictEqual(yield* blender.status(), { _tag: "NotFound", source: "override" });
-        assert.strictEqual(probes.length, 0);
-      }),
-    ),
-  );
-
-  it.effect("names a release older than 4.2 unsupported and a strange answer a failed probe", () =>
-    live(
-      Effect.gen(function* () {
-        const old = yield* startBlender({ version: "Blender 4.1.1\n" });
-        const status = yield* old.blender.status();
-        assert.strictEqual(status._tag, "Unsupported");
-        assert.strictEqual(status._tag === "Unsupported" && status.minimumVersion, "4.2");
-        const odd = yield* startBlender({ version: "not blender\n" });
-        const failed = yield* odd.blender.status();
-        assert.strictEqual(failed._tag === "ProbeFailed" && failed.reason, "unrecognized-output");
-      }),
-    ),
+          const odd = yield* startBlender({ version: "not blender\n" });
+          const failed = yield* odd.blender.status();
+          assert.strictEqual(failed._tag === "ProbeFailed" && failed.reason, "unrecognized-output");
+        }),
+      ),
   );
 });
 

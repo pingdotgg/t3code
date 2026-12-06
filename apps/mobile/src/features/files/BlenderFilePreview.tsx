@@ -9,10 +9,10 @@ import {
   BLENDER_RENDER_TIMEOUT_SECONDS,
   BlenderRequestError,
   EnvironmentAuthorizationError,
-  PROVIDER_SEND_TURN_MAX_FILE_BYTES,
-  PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
+  blenderRenderFileName,
+  blenderRenderJobState,
   formatBlenderEngineName,
-  isBlenderJobTerminal,
+  selectBlenderSceneState,
   type BlenderJob,
   type BlenderRenderOutput,
   type BlenderSceneAnimation,
@@ -144,12 +144,11 @@ async function readRenderAttachment(
   const response = await fetch(url);
   if (!response.ok) throw new Error(`Render request failed (${response.status}).`);
   const bytes = new Uint8Array(await response.arrayBuffer());
-  const stem = sceneName.replace(/\.blend$/i, "") || "scene";
+  const name = blenderRenderFileName(sceneName, output);
   if (output === "animation") {
     const { Directory, File, Paths } = await import("expo-file-system");
     const directory = new Directory(Paths.document, COMPOSER_ATTACHMENT_DIRECTORY);
     directory.create({ idempotent: true, intermediates: true });
-    const name = `camera-animation-${stem}.mp4`;
     const file = new File(directory, `${uuidv4()}-animation.mp4`);
     file.write(bytes);
     return {
@@ -165,7 +164,7 @@ async function readRenderAttachment(
   return {
     id: uuidv4(),
     type: "image",
-    name: `camera-render-${stem}.png`,
+    name,
     mimeType: "image/png",
     sizeBytes: bytes.byteLength,
     dataUrl,
@@ -405,15 +404,22 @@ function BlenderScene(props: ReadyProps) {
   const stream = useEnvironmentQuery(
     serverEnvironment.blenderJobs({ environmentId, input: { threadId } }),
   );
-  const sceneInput = opened.job?.input ?? path;
-  const sceneJobs = stream.data?.filter((job) => job.input === sceneInput) ?? [];
-  const exports = sceneJobs.filter((job) => job.outputs.includes("preview"));
-  const stillRenders = sceneJobs.filter((job) => job.outputs.includes("render"));
-  const animationRenders = sceneJobs.filter((job) => job.outputs.includes("animation"));
-  const liveOpened = exports.find((job) => job.id === opened.job?.id) ?? opened.job;
-  const tracked = liveOpened?.cancelledBy === "replaced" ? (exports[0] ?? liveOpened) : liveOpened;
-  const currentPreview = exports.find((job) => job.result?.preview?.current);
-  const updating = exports.some((job) => !isBlenderJobTerminal(job));
+  const {
+    tracked,
+    currentPreview,
+    updating,
+    previewKey,
+    sceneFacts,
+    hasAnimation,
+    renderKind,
+    activeRenderJob,
+    autoRenderable,
+  } = selectBlenderSceneState({
+    jobs: stream.data,
+    sceneInput: opened.job?.input ?? path,
+    openedJob: opened.job,
+    selectedRenderKind,
+  });
   const previewUrl = useFreshAssetUrl(
     environmentId,
     currentPreview?.result?.preview
@@ -428,28 +434,12 @@ function BlenderScene(props: ReadyProps) {
     retry,
   );
   // Each export or published revision loads once: a re-signed URL must not reload the scene.
-  const previewKey = currentPreview?.result?.preview
-    ? `${currentPreview.id}:${currentPreview.result.preview.revision}`
-    : null;
   const [preview, setPreview] = useState<{ readonly key: string; readonly url: string } | null>(
     null,
   );
   if (AsyncResult.isSuccess(previewUrl) && previewKey !== null && preview?.key !== previewKey) {
     setPreview({ key: previewKey, url: previewUrl.value.url });
   }
-  const sceneFacts =
-    currentPreview?.result?.scene ??
-    stillRenders[0]?.result?.scene ??
-    animationRenders[0]?.result?.scene;
-  const hasAnimation = sceneFacts?.animation !== undefined || animationRenders.length > 0;
-  const latestAnimationSequence = animationRenders[0]?.sequence ?? -1;
-  const latestStillSequence = stillRenders[0]?.sequence ?? -1;
-  const defaultRenderKind: BlenderRenderOutput =
-    hasAnimation && latestAnimationSequence >= latestStillSequence ? "animation" : "render";
-  const renderKind: BlenderRenderOutput = hasAnimation
-    ? (selectedRenderKind ?? defaultRenderKind)
-    : "render";
-  const activeRenderJob = renderKind === "animation" ? animationRenders[0] : stillRenders[0];
 
   const exportFailure =
     opened.error !== undefined
@@ -459,18 +449,8 @@ function BlenderScene(props: ReadyProps) {
         : !canRun && stream.isSuccess && currentPreview === undefined
           ? gt`Previewing .blend files needs permission to run Blender on this environment.`
           : null;
-
-  const tooManyAnimationFrames =
-    sceneFacts?.animation !== undefined &&
-    sceneFacts.animation.frameCount > BLENDER_ANIMATION_MAX_FRAMES;
-
-  const canAutoRender = (output: BlenderRenderOutput) => {
-    if (!canRun || !stream.isSuccess) return false;
-    const existing = output === "animation" ? animationRenders[0] : stillRenders[0];
-    if (existing !== undefined) return false;
-    if (output === "animation" && tooManyAnimationFrames) return false;
-    return true;
-  };
+  const canAutoRender = (output: BlenderRenderOutput) =>
+    canRun && stream.isSuccess && autoRenderable[output];
 
   const startRender = async (output: BlenderRenderOutput) => {
     setMode("render");
@@ -481,14 +461,10 @@ function BlenderScene(props: ReadyProps) {
       setRenderError(requestErrorText(Cause.squash(result.cause), gt));
     }
   };
-  const renderDone =
-    activeRenderJob?.status === "succeeded" &&
-    (renderKind === "animation"
-      ? activeRenderJob.result?.animation !== undefined
-      : activeRenderJob.result?.render !== undefined);
+  const renderDone = blenderRenderJobState(activeRenderJob, renderKind, sceneFacts?.animation).done;
   const renderUrl = useFreshAssetUrl(
     environmentId,
-    renderDone
+    renderDone && activeRenderJob !== undefined
       ? { _tag: "blender-output", threadId, jobId: activeRenderJob.id, output: renderKind }
       : null,
     0,
@@ -627,21 +603,8 @@ function CameraRenderView(props: {
 }) {
   const gt = useGT();
   const { job, renderKind, sceneAnimation } = props;
-  const isAnimation = renderKind === "animation";
-  const running = job !== undefined && !isBlenderJobTerminal(job);
-  const done =
-    job?.status === "succeeded" &&
-    (isAnimation ? job.result?.animation !== undefined : job.result?.render !== undefined);
-  const outputBytes = isAnimation ? job?.result?.animation?.bytes : job?.result?.render?.bytes;
-  const maxSendBytes = isAnimation
-    ? PROVIDER_SEND_TURN_MAX_FILE_BYTES
-    : PROVIDER_SEND_TURN_MAX_IMAGE_BYTES;
-  const tooLargeToSend = done && outputBytes !== undefined && outputBytes > maxSendBytes;
-  const tooManyFrames =
-    isAnimation &&
-    sceneAnimation !== undefined &&
-    sceneAnimation.frameCount > BLENDER_ANIMATION_MAX_FRAMES;
-  const percent = Math.round((job?.progress ?? 0) * 100);
+  const { isAnimation, running, done, tooLargeToSend, tooManyFrames, percent } =
+    blenderRenderJobState(job, renderKind, sceneAnimation);
   const failure =
     props.error ??
     (job?.status === "failed"
@@ -650,7 +613,7 @@ function CameraRenderView(props: {
         ? gt`The render was cancelled.`
         : null);
   const idleHint = isAnimation
-    ? tooManyFrames
+    ? tooManyFrames && sceneAnimation !== undefined
       ? gt`This animation has ${{ frames: sceneAnimation.frameCount }} frames, which exceeds the ${{ max: BLENDER_ANIMATION_MAX_FRAMES }}-frame preview limit.`
       : sceneAnimation !== undefined
         ? gt`Render a ${{ frames: sceneAnimation.frameCount }}-frame animation (${{ fps: sceneAnimation.fps }} fps) through the scene camera.`
@@ -662,11 +625,11 @@ function CameraRenderView(props: {
 
   return (
     <View className="flex-1 items-center justify-center px-3 pb-24">
-      {done && props.assetUrl && !running ? (
+      {done && job !== undefined && props.assetUrl && !running ? (
         isAnimation ? (
           <MediaVideoPlayer
             uri={props.assetUrl}
-            name={`camera-animation-${props.name}.mp4`}
+            name={blenderRenderFileName(props.name, "animation")}
             thumbnailKey={`blender-animation:${job.id}`}
             autoPlay
             loop
@@ -736,7 +699,7 @@ function CameraRenderView(props: {
           ) : null}
         </View>
         <View className="h-[38px] flex-row items-center gap-0.5 rounded-xl border border-border bg-card/95 p-1">
-          {running ? (
+          {running && job !== undefined ? (
             <DockButton
               label={cancelLabel}
               text={cancelLabel}

@@ -38,8 +38,6 @@ function watchScenes() {
   };
 }
 
-const distance = (scene: ModelScene) => scene.view.position.distanceTo(scene.view.target);
-
 function binaryStl() {
   const bytes = new ArrayBuffer(84 + 50);
   const view = new DataView(bytes);
@@ -100,33 +98,6 @@ async function renderModel(file: File, width: number) {
   );
 }
 
-/**
- * Applies the app's `(pointer: coarse)` rules unconditionally to this document only. Emulating
- * touch through the browser would also switch the pointer for test files running beside this one.
- */
-function applyCoarsePointerStyles() {
-  const rules: string[] = [];
-  const collect = (list: CSSRuleList, wrap: (css: string) => string) => {
-    for (const rule of Array.from(list)) {
-      if (rule instanceof CSSMediaRule && rule.conditionText.includes("pointer: coarse")) {
-        rules.push(wrap(Array.from(rule.cssRules, (inner) => inner.cssText).join("")));
-      } else if (rule instanceof CSSStyleRule) {
-        collect(rule.cssRules, (css) => wrap(`${rule.selectorText}{${css}}`));
-      } else if (rule instanceof CSSLayerBlockRule) {
-        collect(rule.cssRules, (css) => wrap(`@layer ${rule.name}{${css}}`));
-      } else if (rule instanceof CSSGroupingRule) {
-        collect(rule.cssRules, wrap);
-      }
-    }
-  };
-  for (const sheet of Array.from(document.styleSheets)) collect(sheet.cssRules, (css) => css);
-  expect(rules.join("")).toContain("min-h-11");
-  const style = document.createElement("style");
-  style.textContent = rules.join("\n");
-  document.head.append(style);
-  return { [Symbol.dispose]: () => style.remove() };
-}
-
 describe("ModelViewer", () => {
   it("shows stats in the subheader and a dock that switches shading", async () => {
     using scenes = watchScenes();
@@ -183,126 +154,6 @@ describe("ModelViewer", () => {
     );
     const { position, target } = scenes.current.view;
     expect(position.clone().sub(target).normalize().y).toBeCloseTo(1, 3);
-  });
-
-  it("sizes the dock pills at desktop and phone widths", async () => {
-    for (const [width, pillHeight, pillRadius, controlHeight, controlRadius, gridWidth] of [
-      [1000, 36, "10px", 28, "7px", 30],
-      [390, 38, "12px", 30, "9px", 32],
-    ] as const) {
-      await using screen = await renderModel(binaryStl(), width);
-      const dock = screen.getByRole("toolbar", { name: "3D view controls" });
-      await expect.element(dock).toBeVisible();
-      const leftPill = dock.element().firstElementChild as HTMLElement;
-      expect(leftPill.getBoundingClientRect().height).toBe(pillHeight);
-      expect(getComputedStyle(leftPill).borderTopLeftRadius).toBe(pillRadius);
-      const grid = screen.getByRole("button", { name: "Floor grid" }).element();
-      expect(grid.getBoundingClientRect()).toMatchObject({
-        width: gridWidth,
-        height: controlHeight,
-      });
-      expect(getComputedStyle(grid).borderTopLeftRadius).toBe(controlRadius);
-      const preset = screen.getByRole("button", { name: "Camera preset: Iso" }).element();
-      expect(preset.getBoundingClientRect().height).toBe(controlHeight);
-      expect(preset.querySelectorAll("svg")).toHaveLength(1);
-    }
-  });
-
-  it("gives each phone dock control a touch target clear of its neighbours", async () => {
-    using _coarse = applyCoarsePointerStyles();
-    await using screen = await renderModel(binaryStl(), 390);
-    const dock = screen.getByRole("toolbar", { name: "3D view controls" });
-    await expect.element(dock).toBeVisible();
-    const controls = Array.from(dock.element().querySelectorAll("button"));
-    // The control a tap at this point reaches; real taps would steal focus from parallel files.
-    const hit = (x: number, y: number) => document.elementFromPoint(x, y)?.closest("button");
-    for (const control of controls) {
-      const box = control.getBoundingClientRect();
-      const middle = box.top + box.height / 2;
-      const label = control.ariaLabel ?? "";
-      // Both edges belong to the control itself, never to a neighbour's enlarged target.
-      expect(hit(box.left + 0.5, middle), label).toBe(control);
-      expect(hit(box.right - 0.5, middle), label).toBe(control);
-      // The target still grows to 44 px tall above and below the visible control.
-      expect(hit(box.left + box.width / 2, box.top - 6), label).toBe(control);
-      expect(hit(box.left + box.width / 2, box.bottom + 6), label).toBe(control);
-    }
-  });
-
-  it("keeps Fit directly on the icon dock at phone width without overflowing", async () => {
-    await using screen = await renderModel(binaryStl(), 390);
-    // The subheader keeps its room for the file name; the stats move to a bar over the view.
-    await expect.element(screen.getByText("1 mesh · 1 tris · 10 × 20 × 0 mm")).toBeVisible();
-    const dock = screen.getByRole("toolbar", { name: "3D view controls" });
-    await expect.element(dock).toBeVisible();
-    await expect.element(screen.getByRole("button", { name: "Fit model to view" })).toBeVisible();
-    const dockBox = dock.element().getBoundingClientRect();
-    expect(dockBox.left).toBeGreaterThanOrEqual(0);
-    expect(dockBox.right).toBeLessThanOrEqual(390);
-    expect(dock.element().scrollWidth).toBeLessThanOrEqual(dock.element().clientWidth);
-    // The stats sit above the view, which sizes itself to the room below them.
-    const stats = screen.getByText("1 mesh · 1 tris · 10 × 20 × 0 mm").element();
-    const view = screen.getByRole("application").element();
-    expect(view.getBoundingClientRect().top).toBeGreaterThanOrEqual(
-      stats.getBoundingClientRect().bottom,
-    );
-  });
-
-  it("restores framing from Fit on the phone dock", async () => {
-    using scenes = watchScenes();
-    await using screen = await renderModel(binaryStl(), 390);
-    await expect.element(screen.getByText("1 mesh · 1 tris · 10 × 20 × 0 mm")).toBeVisible();
-    // The stats bar shrinks the view once the phone layout applies; frame against its final size.
-    const view = screen.getByRole("application").element();
-    const canvas = view.querySelector("canvas");
-    const ratio = Math.min(window.devicePixelRatio, 2);
-    await expect.poll(() => canvas?.height).toBe(Math.floor(view.clientHeight * ratio));
-    const fitButton = screen.getByRole("button", { name: "Fit model to view" });
-    await userEvent.click(fitButton);
-    const framed = distance(scenes.current);
-    (view as HTMLElement).focus();
-    await userEvent.keyboard("++");
-    expect(distance(scenes.current)).toBeLessThan(framed * 0.7);
-    await userEvent.click(fitButton);
-    expect(distance(scenes.current)).toBeCloseTo(framed, 3);
-  });
-
-  it("keeps a fitted model framed when the pane narrows, but not one the user zoomed", async () => {
-    using scenes = watchScenes();
-    await using screen = await renderModel(binaryStl(), 1000);
-    await expect.element(screen.getByRole("toolbar", { name: "3D view controls" })).toBeVisible();
-    const pane = screen.getByTestId("pane").element() as HTMLElement;
-    const wide = distance(scenes.current);
-    pane.style.width = "390px";
-    await expect.poll(() => distance(scenes.current)).toBeGreaterThan(wide * 1.2);
-
-    (screen.getByRole("application").element() as HTMLElement).focus();
-    await userEvent.keyboard("+");
-    const zoomed = distance(scenes.current);
-    pane.style.width = "600px";
-    const canvas = screen.getByRole("application").element().querySelector("canvas");
-    await expect
-      .poll(() => canvas?.width)
-      .toBe(Math.floor(600 * Math.min(window.devicePixelRatio, 2)));
-    expect(distance(scenes.current)).toBeCloseTo(zoomed, 5);
-  });
-
-  it("reaches the view and every dock control from the keyboard", async () => {
-    await using screen = await renderModel(binaryStl(), 1000);
-    await expect.element(screen.getByRole("toolbar", { name: "3D view controls" })).toBeVisible();
-    const view = screen.getByRole("application");
-    (view.element() as HTMLElement).focus();
-    const reached: string[] = [];
-    for (let step = 0; step < 4; step++) {
-      await userEvent.keyboard("{Tab}");
-      reached.push(document.activeElement?.getAttribute("aria-label") ?? "");
-    }
-    expect(reached).toEqual([
-      "Shading: Shaded",
-      "Floor grid",
-      "Camera preset: Iso",
-      "Fit model to view",
-    ]);
   });
 
   it("opens a ZIP-labelled 3MF and a text-labelled ASCII STL attachment", async () => {

@@ -1,6 +1,10 @@
 import * as Schema from "effect/Schema";
 
 import { NonNegativeInt, ThreadId, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import {
+  PROVIDER_SEND_TURN_MAX_FILE_BYTES,
+  PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
+} from "./chatAttachment.ts";
 
 /** Oldest Blender release the integration accepts: the oldest LTS line still in use. */
 export const BLENDER_MINIMUM_VERSION = { major: 4, minor: 2 } as const;
@@ -192,6 +196,95 @@ export type BlenderJob = typeof BlenderJob.Type;
 
 export const isBlenderJobTerminal = (job: Pick<BlenderJob, "status">) =>
   job.status === "succeeded" || job.status === "failed" || job.status === "cancelled";
+
+export function blenderRenderFileName(sceneName: string, output: BlenderRenderOutput): string {
+  const stem = sceneName.replace(/\.blend$/i, "") || "scene";
+  return output === "animation" ? `camera-animation-${stem}.mp4` : `camera-render-${stem}.png`;
+}
+
+/** Derives viewport/render state for one `.blend` scene from its thread job stream. */
+export function selectBlenderSceneState(input: {
+  readonly jobs: ReadonlyArray<BlenderJob> | null | undefined;
+  readonly sceneInput: string;
+  readonly openedJob: BlenderJob | undefined;
+  readonly selectedRenderKind: BlenderRenderOutput | null;
+}) {
+  const sceneJobs = input.jobs?.filter((job) => job.input === input.sceneInput) ?? [];
+  const exports = sceneJobs.filter((job) => job.outputs.includes("preview"));
+  const stillRenders = sceneJobs.filter((job) => job.outputs.includes("render"));
+  const animationRenders = sceneJobs.filter((job) => job.outputs.includes("animation"));
+  const liveOpened = exports.find((job) => job.id === input.openedJob?.id) ?? input.openedJob;
+  const tracked = liveOpened?.cancelledBy === "replaced" ? (exports[0] ?? liveOpened) : liveOpened;
+  const currentPreview = exports.find((job) => job.result?.preview?.current);
+  const updating = exports.some((job) => !isBlenderJobTerminal(job));
+  const previewKey = currentPreview?.result?.preview
+    ? `${currentPreview.id}:${currentPreview.result.preview.revision}`
+    : null;
+  const sceneFacts =
+    currentPreview?.result?.scene ??
+    stillRenders[0]?.result?.scene ??
+    animationRenders[0]?.result?.scene;
+  const hasAnimation = sceneFacts?.animation !== undefined || animationRenders.length > 0;
+  const latestAnimationSequence = animationRenders[0]?.sequence ?? -1;
+  const latestStillSequence = stillRenders[0]?.sequence ?? -1;
+  const defaultRenderKind: BlenderRenderOutput =
+    hasAnimation && latestAnimationSequence >= latestStillSequence ? "animation" : "render";
+  const renderKind: BlenderRenderOutput = hasAnimation
+    ? (input.selectedRenderKind ?? defaultRenderKind)
+    : "render";
+  const activeRenderJob = renderKind === "animation" ? animationRenders[0] : stillRenders[0];
+  const tooManyAnimationFrames =
+    sceneFacts?.animation !== undefined &&
+    sceneFacts.animation.frameCount > BLENDER_ANIMATION_MAX_FRAMES;
+
+  return {
+    tracked,
+    currentPreview,
+    updating,
+    previewKey,
+    sceneFacts,
+    hasAnimation,
+    renderKind,
+    activeRenderJob,
+    autoRenderable: {
+      render: stillRenders[0] === undefined,
+      animation: animationRenders[0] === undefined && !tooManyAnimationFrames,
+    },
+  };
+}
+
+/** Derives progress, completion, and attachment limit flags for one Camera Render job. */
+export function blenderRenderJobState(
+  job: BlenderJob | undefined,
+  renderKind: BlenderRenderOutput,
+  sceneAnimation: BlenderSceneAnimation | undefined,
+) {
+  const isAnimation = renderKind === "animation";
+  const running = job !== undefined && !isBlenderJobTerminal(job);
+  const done =
+    job?.status === "succeeded" &&
+    (isAnimation ? job.result?.animation !== undefined : job.result?.render !== undefined);
+  const outputBytes = isAnimation ? job?.result?.animation?.bytes : job?.result?.render?.bytes;
+  const maxSendBytes = isAnimation
+    ? PROVIDER_SEND_TURN_MAX_FILE_BYTES
+    : PROVIDER_SEND_TURN_MAX_IMAGE_BYTES;
+  const tooLargeToSend = done && outputBytes !== undefined && outputBytes > maxSendBytes;
+  const tooManyFrames =
+    isAnimation &&
+    sceneAnimation !== undefined &&
+    sceneAnimation.frameCount > BLENDER_ANIMATION_MAX_FRAMES;
+  const percent = Math.round((job?.progress ?? 0) * 100);
+  return {
+    isAnimation,
+    running,
+    done,
+    outputBytes,
+    maxSendBytes,
+    tooLargeToSend,
+    tooManyFrames,
+    percent,
+  };
+}
 
 /** A thread's retained jobs first, then each job as it changes. */
 export const BlenderJobEvent = Schema.Union([
