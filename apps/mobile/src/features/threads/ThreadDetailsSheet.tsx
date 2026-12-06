@@ -119,8 +119,9 @@ import {
   formatBytesCompact,
   formatContextWindowTokens,
   hostResourcePercent,
+  isAwaitingRequestedWorktree,
   resolveThreadDetailsEditorOptions,
-  resolveThreadDetailsUsageAccount,
+  resolveThreadDetailsUsageAccounts,
   type TaskListPlan,
 } from "./thread-details-logic";
 import { useLinkedPullRequestActions } from "./useLinkedPullRequestActions";
@@ -593,10 +594,17 @@ function ThreadDetailsSheetContent(props: ThreadDetailsSheetProps) {
 
   const {
     selectedThread,
+    selectedThreadCreation,
     selectedThreadProject,
     selectedEnvironmentConnection,
     selectedEnvironmentRuntime,
   } = useThreadSelection();
+  const matchingThreadCreation =
+    selectedThreadCreation !== null &&
+    selectedThreadCreation.message.environmentId === environmentId &&
+    selectedThreadCreation.message.threadId === threadId
+      ? selectedThreadCreation
+      : null;
   const threadShell =
     useThreadShell(threadRef) ??
     (selectedThread !== null &&
@@ -703,15 +711,15 @@ function ThreadDetailsSheetContent(props: ThreadDetailsSheetProps) {
   const activeProviderInstanceId =
     reportedModelSelection?.instanceId ?? threadShell?.modelSelection.instanceId ?? null;
   const activeModelId = reportedModelSelection?.model ?? threadShell?.modelSelection.model ?? null;
-  const usageAccount = serverConfig
-    ? resolveThreadDetailsUsageAccount(
+  const usageAccounts = serverConfig
+    ? resolveThreadDetailsUsageAccounts(
         activeProviderInstanceId,
         activeModelId,
         serverConfig.providers,
         serverConfig.usageLimitSources ?? [],
         now,
       )
-    : null;
+    : [];
 
   const relationshipGraph = deriveThreadRelationshipGraph({
     threads: environmentThreads,
@@ -743,10 +751,26 @@ function ThreadDetailsSheetContent(props: ThreadDetailsSheetProps) {
     }
   };
 
+  const preferredWorktreePath = resolvePreferredThreadWorktreePath({
+    threadShellWorktreePath: threadShell?.worktreePath ?? null,
+    threadDetailWorktreePath: projection?.thread.worktreePath ?? null,
+  });
+  const awaitingRequestedWorktree = isAwaitingRequestedWorktree({
+    worktreePath: preferredWorktreePath,
+    pendingCreationWorkspaceMode: matchingThreadCreation?.message.creation?.workspaceMode ?? null,
+    projection,
+  });
+  const canRunProjectScript =
+    threadShell !== null &&
+    Boolean(project?.workspaceRoot) &&
+    canOperateTerminal &&
+    !awaitingRequestedWorktree;
+
   const handleRunProjectScript = (script: ProjectScript) => {
     if (
       !threadShell ||
       !project?.workspaceRoot ||
+      awaitingRequestedWorktree ||
       !readEnvironmentScope(environmentId, AuthTerminalOperateScope)
     ) {
       return;
@@ -760,10 +784,6 @@ function ThreadDetailsSheetContent(props: ThreadDetailsSheetProps) {
       hasRunningTerminal: terminalMenuSessions.some(
         (session) => session.status === "running" || session.status === "starting",
       ),
-    });
-    const preferredWorktreePath = resolvePreferredThreadWorktreePath({
-      threadShellWorktreePath: threadShell.worktreePath ?? null,
-      threadDetailWorktreePath: projection?.thread.worktreePath ?? null,
     });
     const cwd = projectScriptCwd({
       project: { cwd: project.workspaceRoot },
@@ -1034,7 +1054,7 @@ function ThreadDetailsSheetContent(props: ThreadDetailsSheetProps) {
                 icon={scriptRowIcon(script.icon)}
                 label={projectScriptMenuLabel(script, m)}
                 description={script.command}
-                disabled={!canOperateTerminal}
+                disabled={!canRunProjectScript}
                 onPress={() => handleRunProjectScript(script)}
               />
             </View>
@@ -1173,26 +1193,29 @@ function ThreadDetailsSheetContent(props: ThreadDetailsSheetProps) {
         </ListSection>
       ) : null}
 
-      {usageAccount !== null ? (
+      {usageAccounts.length > 0 ? (
         <ListSection title={gt`Usage limits`}>
-          <AccountLimits
-            dense
-            first
-            driver={usageAccount.driver}
-            accentColor={usageAccount.accentColor}
-            label={providerClients.get(usageAccount.driver)?.label ?? usageAccount.driver}
-            instanceLabel={
-              usageAccount.instanceId
-                ? usageAccount.displayName?.trim() ||
-                  (String(usageAccount.instanceId) !== String(usageAccount.driver)
-                    ? usageAccount.instanceId
-                    : (providerClients.get(usageAccount.driver)?.label ?? usageAccount.driver))
-                : usageAccount.label
-            }
-            detail={usageAccount.plan}
-            limits={usageAccount.limits}
-            now={now}
-          />
+          {usageAccounts.map((account, index) => (
+            <AccountLimits
+              key={account.id}
+              dense
+              first={index === 0}
+              driver={account.driver}
+              accentColor={account.accentColor}
+              label={providerClients.get(account.driver)?.label ?? account.driver}
+              instanceLabel={
+                account.instanceId
+                  ? account.displayName?.trim() ||
+                    (String(account.instanceId) !== String(account.driver)
+                      ? account.instanceId
+                      : (providerClients.get(account.driver)?.label ?? account.driver))
+                  : account.label
+              }
+              detail={account.plan}
+              limits={account.limits}
+              now={now}
+            />
+          ))}
           <View className="border-t border-border-subtle">
             <ListRow
               icon="chart.bar.xaxis"

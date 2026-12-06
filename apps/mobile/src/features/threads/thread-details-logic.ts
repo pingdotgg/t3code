@@ -12,7 +12,7 @@ import {
   type UsageLimitSourceSnapshots,
   type UsageLimitsReport,
 } from "@t3tools/contracts";
-import { collectProviderUsageLimits } from "@t3tools/shared/usageLimits";
+import { collectProviderUsageLimits, instanceHubs } from "@t3tools/shared/usageLimits";
 
 export type TaskListPlan = Extract<OrchestrationV2PlanArtifact, { readonly kind: "todo_list" }>;
 
@@ -104,17 +104,132 @@ export function filterThreadScheduledTasks(
   return tasks.filter((task) => task.threadId === threadId);
 }
 
-export function resolveThreadDetailsUsageAccount(
+interface AccountIdentityReport {
+  readonly driver: ServerProvider["driver"];
+  readonly email?: string | undefined;
+  readonly workspaceId?: string | undefined;
+  readonly usageLimits?: ServerProvider["usageLimits"];
+}
+
+function baseAccountKey(report: AccountIdentityReport): string | null {
+  const normalizedEmail = report.email?.trim().toLowerCase();
+  if (normalizedEmail) return `${report.driver}:${normalizedEmail}`;
+  return report.usageLimits?.credentialFingerprint
+    ? `${report.driver}:credential:${report.usageLimits.credentialFingerprint}`
+    : null;
+}
+
+function createAccountIdentityResolver(
+  providers: ReadonlyArray<ServerProvider>,
+  sources: UsageLimitSourceSnapshots,
+) {
+  const workspaces = new Map<string, Set<string>>();
+  const recordWorkspace = (report: AccountIdentityReport) => {
+    const key = baseAccountKey(report);
+    if (!key || !report.workspaceId) return;
+    workspaces.set(key, (workspaces.get(key) ?? new Set()).add(report.workspaceId));
+  };
+  for (const provider of providers) {
+    if (!provider.enabled) continue;
+    recordWorkspace({
+      driver: provider.driver,
+      email: provider.auth.email,
+      workspaceId: provider.auth.workspaceId,
+      usageLimits: provider.usageLimits,
+    });
+  }
+  for (const source of sources) {
+    for (const account of source.accounts) {
+      recordWorkspace(account);
+    }
+  }
+  return (report: AccountIdentityReport): string | null => {
+    const key = baseAccountKey(report);
+    if (!key) return null;
+    if (report.workspaceId) return `${key}:${report.workspaceId}`;
+    const known = workspaces.get(key);
+    if (!known) return key;
+    return known.size === 1 ? `${key}:${[...known][0]}` : null;
+  };
+}
+
+function isUsableUsageAccount(account: UsageLimitsReport["accounts"][number]): boolean {
+  return account.limits.unavailable === undefined && account.limits.windows.length > 0;
+}
+
+export function resolveThreadDetailsUsageAccounts(
   providerInstanceId: ProviderInstanceId | null,
   model: string | null,
   providers: ReadonlyArray<ServerProvider>,
   sources: UsageLimitSourceSnapshots,
   now: number,
-): UsageLimitsReport["accounts"][number] | null {
-  if (providerInstanceId === null) return null;
+): ReadonlyArray<UsageLimitsReport["accounts"][number]> {
+  if (providerInstanceId === null) return [];
+  const selected = providers.find((provider) => provider.instanceId === providerInstanceId);
+  if (!selected) return [];
   const report = collectProviderUsageLimits(providerInstanceId, providers, sources, now, model);
-  if (!report || report.accounts.length === 0) return null;
-  return report.accounts.find((account) => account.instanceId === providerInstanceId) ?? null;
+  if (!report || report.accounts.length === 0) return [];
+  // Hub-routed instances receive only the accounts their hub routes this model to.
+  if (instanceHubs(selected, sources).length > 0) {
+    return report.accounts;
+  }
+  const exact = report.accounts.find((account) => account.instanceId === providerInstanceId);
+  if (exact && isUsableUsageAccount(exact)) {
+    return [exact];
+  }
+  const resolveKey = createAccountIdentityResolver(providers, sources);
+  const selectedKey = resolveKey({
+    driver: selected.driver,
+    email: selected.auth.email,
+    workspaceId: selected.auth.workspaceId,
+    usageLimits: selected.usageLimits,
+  });
+  if (selectedKey !== null) {
+    const providersById = new Map(providers.map((provider) => [provider.instanceId, provider]));
+    const sourceAccountsById = new Map(
+      sources.flatMap((source) =>
+        source.accounts.map((account): readonly [string, (typeof source.accounts)[number]] => [
+          `${source.id}:${account.id}`,
+          account,
+        ]),
+      ),
+    );
+    const sameLoginMatches = report.accounts.filter((account) => {
+      if (account.instanceId !== undefined) {
+        const provider = providersById.get(account.instanceId);
+        return (
+          provider !== undefined &&
+          resolveKey({
+            driver: provider.driver,
+            email: provider.auth.email,
+            workspaceId: provider.auth.workspaceId,
+            usageLimits: provider.usageLimits,
+          }) === selectedKey
+        );
+      }
+      const sourceAccount = sourceAccountsById.get(account.id);
+      return sourceAccount !== undefined && resolveKey(sourceAccount) === selectedKey;
+    });
+    const usableMatch = sameLoginMatches.find(isUsableUsageAccount);
+    if (usableMatch) return [usableMatch];
+    if (exact) return [exact];
+    if (sameLoginMatches[0]) return [sameLoginMatches[0]];
+  }
+  return exact ? [exact] : [];
+}
+
+export function isAwaitingRequestedWorktree(input: {
+  readonly worktreePath: string | null;
+  readonly pendingCreationWorkspaceMode: "local" | "worktree" | null;
+  readonly projection: ThreadStructure | null;
+}): boolean {
+  if (input.worktreePath !== null) return false;
+  if (input.pendingCreationWorkspaceMode === "worktree") return true;
+  if (input.pendingCreationWorkspaceMode === "local") return false;
+  return (
+    input.projection?.runs.findLast((run) => run.workspacePreparation !== undefined)
+      ?.workspacePreparation?.type === "worktree"
+  );
 }
 
 export function hostResourcePercent(fraction: number): number {
