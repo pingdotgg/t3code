@@ -285,6 +285,9 @@ it("highlights the words of a block whose last word renders as a chip or with a 
     return [...(CSS.highlights.get("t3-read-aloud-word") ?? [])].map(String);
   };
   expect(await painted("tests")).toEqual(["tests"]);
+  // The chip's words are not found in the text, so the whole paragraph, chip and all, is tinted.
+  const tinted = [...(CSS.highlights.get("t3-read-aloud-block") ?? [])].map(String).join("");
+  expect(tinted).toContain("SpeechAligner.ts");
   expect(await painted("This")).toEqual(["This"]);
   readAloudController.stop();
   await reading;
@@ -311,6 +314,35 @@ it("highlights the right word after a file chip read as other words", async () =
   // "line" is not the word being read.
   expect(await painted(spoken.indexOf("line"), 4)).toEqual([]);
   expect(await painted(spoken.lastIndexOf("line"), 4)).toEqual(["line"]);
+  readAloudController.stop();
+  await reading;
+});
+
+it("highlights a repeated file name after a path shown as inline code", async () => {
+  const markdown = "Open `src/app.ts:12` then app.ts";
+  await using _screen = await render(
+    <div ref={readAloudHighlightRoot("reply")}>
+      <ChatMarkdown cwd={undefined} text={markdown} />
+    </div>,
+  );
+  const reading = readAloudController.start("reply", markdown, {
+    ...DEFAULT_READ_ALOUD_SETTINGS,
+    provider: "system",
+  });
+  await vi.waitFor(() => expect(readAloudController.getSnapshot().status).toBe("playing"));
+  const spoken = readAloudText(markdown, true);
+  const painted = async (at: number, length: number) => {
+    await act(() => readAloudWords.emit({ start: at, end: at + length }));
+    return [...(CSS.highlights.get("t3-read-aloud-word") ?? [])].map((range) => ({
+      text: String(range),
+      inCode: range.startContainer.parentElement?.closest("code") !== null,
+    }));
+  };
+  // Without a checkout the path is plain inline code, so its words can be found there.
+  expect(await painted(spoken.indexOf("app.ts"), 6)).toEqual([{ text: "app.ts", inCode: true }]);
+  expect(await painted(spoken.lastIndexOf("app.ts"), 6)).toEqual([
+    { text: "app.ts", inCode: false },
+  ]);
   readAloudController.stop();
   await reading;
 });

@@ -1,4 +1,4 @@
-import type { Node, RootContent, Root } from "mdast";
+import type { InlineCode, Node, RootContent, Root } from "mdast";
 import { unified } from "unified";
 import remarkParse from "remark-parse";
 import remarkGfm from "remark-gfm";
@@ -305,12 +305,28 @@ export function readAloudSpeech(
     if (spokenStart !== null && sourceStart !== undefined && sourceEnd !== undefined)
       blocks.push({ spokenStart, spokenEnd: text.length, sourceStart, sourceEnd });
   };
-  // Words said for a chip the reply shows otherwise, so cues leave them out.
-  const sayInstead = (value: string, node: Positioned) => {
-    const start = node.position?.start.offset;
-    const end = node.position?.end.offset;
-    if (start !== undefined && end !== undefined) named.push({ start, end });
-    return spread(value, node);
+  // A file's name and line numbers keep their place in the path; words only said, such as
+  // "line", sit on the opening backtick, which cues leave out because no renderer shows them.
+  const sayFile = (said: string, node: InlineCode) => {
+    const code = located(markdown, node.value, node);
+    const tick = node.position?.start.offset;
+    const parts: Run[] = [];
+    let from = 0;
+    let end = 0;
+    for (const word of said.matchAll(/\S+/g)) {
+      parts.push(added(said.slice(end, word.index)));
+      end = word.index + word[0].length;
+      const found = node.value.indexOf(word[0], from);
+      if (found !== -1) {
+        from = found + word[0].length;
+        parts.push({ text: word[0], sources: code.sources.slice(found, from) });
+      } else if (tick === undefined) parts.push(added(word[0]));
+      else {
+        named.push({ start: tick, end: tick + 1 });
+        parts.push({ text: word[0], sources: Array.from(word[0], () => tick) });
+      }
+    }
+    return concat(parts);
   };
   const inline = (node: RootContent): Run => {
     if (node.type === "break") return added("\n");
@@ -321,7 +337,7 @@ export function readAloudSpeech(
     if (node.type === "inlineCode") {
       const path = inlineCodeFilePathCandidate(node.value);
       const file = path ? spokenFile(path) : undefined;
-      if (file) return sayInstead(file, node);
+      if (file) return sayFile(file, node);
     }
     if (node.type === "link") {
       const label = nodeText(node);
