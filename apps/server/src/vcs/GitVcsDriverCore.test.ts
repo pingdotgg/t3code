@@ -5941,6 +5941,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         yield* git(remote, ["init", "--bare"]);
         yield* git(cwd, ["remote", "add", "origin", remote]);
         yield* git(cwd, ["push", "-u", "origin", initialBranch]);
+        // A fetch of 100 objects or more leaves a pack, as each of these commits does.
         const pileUpPacks = Effect.forEach(Array.from({ length: 51 }), () =>
           git(cwd, ["commit", "--allow-empty", "-m", "fetched"]).pipe(
             Effect.andThen(git(cwd, ["repack", "-d", "-q"])),
@@ -5986,6 +5987,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         assert.equal(yield* Queue.take(repackExits), 0);
         assert.isAtMost(yield* packCount, 2);
 
+        // A repack that cannot get under the limit must not run again on every poll.
         yield* pileUpPacks;
         yield* TestClock.adjust("1 minute");
         yield* driver.statusDetailsRemote(cwd);

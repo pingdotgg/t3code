@@ -1233,7 +1233,6 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   const statusFetchProcesses = yield* Semaphore.make(4);
   const remoteHeadRefreshedAt = new Map<string, number>();
   const fetchedObjectsRepackNotBefore = new Map<string, number>();
-  const fetchedObjectsRepackInFlight = new Set<string>();
   const fetchedObjectsRepacks = yield* Semaphore.make(1);
 
   // Git runs these around a push: `pre-push`, and `reference-transaction` as it records the
@@ -2060,18 +2059,13 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     );
   });
 
-  // A repack that fails would fail again on every poll and can leave its unfinished pack behind
-  // each time, so it waits a day.
+  // Runs apart from the status that schedules it, which only needs the fetched refs. A repack
+  // that fails would fail again on every poll and can leave its unfinished pack behind each
+  // time, so it waits a day.
   const scheduleFetchedObjectsRepack = Effect.fn("GitVcsDriver.scheduleFetchedObjectsRepack")(
     function* (gitCommonDir: string) {
-      const now = yield* Clock.currentTimeMillis;
-      if (
-        fetchedObjectsRepackInFlight.has(gitCommonDir) ||
-        now < (fetchedObjectsRepackNotBefore.get(gitCommonDir) ?? 0)
-      ) {
-        return;
-      }
-      fetchedObjectsRepackInFlight.add(gitCommonDir);
+      const notBefore = fetchedObjectsRepackNotBefore.get(gitCommonDir) ?? 0;
+      if ((yield* Clock.currentTimeMillis) < notBefore) return;
       yield* deferFetchedObjectsRepack(gitCommonDir, FETCHED_OBJECTS_REPACK_INTERVAL);
       yield* repackFetchedObjects(gitCommonDir).pipe(
         fetchedObjectsRepacks.withPermits(1),
@@ -2082,15 +2076,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             ),
           ),
         ),
-        Effect.ensuring(
-          Effect.sync(() => {
-            fetchedObjectsRepackInFlight.delete(gitCommonDir);
-          }),
-        ),
         Effect.forkIn(serviceScope, { startImmediately: false, uninterruptible: false }),
       );
     },
-    Effect.uninterruptible,
   );
 
   const statusFetchSshEnv = Effect.fn("GitVcsDriver.statusFetchSshEnv")(function* (
