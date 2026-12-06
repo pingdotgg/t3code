@@ -19,6 +19,7 @@ export interface ChatCanvasMeasurements {
   readonly maxChatWidth: number;
   readonly maxHtmlPreviewWidth: number;
   readonly minChatWidth: number;
+  readonly detailsCardWidth: number;
   readonly composerHeight: number;
   readonly timelineGutter: number;
   /** The find bar's box in canvas coordinates while it is shown. */
@@ -48,6 +49,7 @@ const INITIAL_MEASUREMENTS: ChatCanvasMeasurements = {
   maxChatWidth: 768,
   maxHtmlPreviewWidth: 768,
   minChatWidth: 640,
+  detailsCardWidth: 280,
   composerHeight: 0,
   timelineGutter: 0,
   findBar: null,
@@ -65,6 +67,7 @@ const sameMeasurements = (a: ChatCanvasMeasurements, b: ChatCanvasMeasurements) 
   a.maxChatWidth === b.maxChatWidth &&
   a.maxHtmlPreviewWidth === b.maxHtmlPreviewWidth &&
   a.minChatWidth === b.minChatWidth &&
+  a.detailsCardWidth === b.detailsCardWidth &&
   a.composerHeight === b.composerHeight &&
   a.timelineGutter === b.timelineGutter &&
   sameEdges(a.findBar, b.findBar);
@@ -129,30 +132,31 @@ export function resolveChatCanvasModel({
   const preferredDetailsCard = resolveThreadDetailsCardLayout({
     container,
     narrowestWidth: measurements.narrowestWidth ?? measurements.width,
+    width: measurements.detailsCardWidth,
     lane,
     frame: null,
     topInset: detailsCardTopInset,
   });
-  // The canvas outlives thread switches, so a measurement only counts for the
-  // thread whose card is shown now.
-  const detailsCardMeasured =
+  const measuredHeight =
     threadRef !== null &&
     detailsCardMeasurement !== null &&
     detailsCardMeasurement.threadRef.environmentId === threadRef.environmentId &&
-    detailsCardMeasurement.threadRef.threadId === threadRef.threadId
-      ? detailsCardMeasurement
+    detailsCardMeasurement.threadRef.threadId === threadRef.threadId &&
+    detailsCardMeasurement.width === preferredDetailsCard?.width
+      ? detailsCardMeasurement.fullContentHeight
       : null;
+  // Only the mini player uses detailsCard.bottom; reserve the card's lane immediately on thread
+  // switch when no preview is active so chat width stays steady until the card measures.
   const detailsCard =
     detailsCardInlineOpen &&
+    threadRef !== null &&
     preferredDetailsCard &&
-    detailsCardMeasured?.width === preferredDetailsCard.width &&
-    detailsCardMeasured.fullContentHeight > 0
+    (measuredHeight === null ? preview === null : measuredHeight > 0)
       ? {
           left: preferredDetailsCard.x,
           right: preferredDetailsCard.x + preferredDetailsCard.width,
           bottom:
-            preferredDetailsCard.y +
-            Math.min(detailsCardMeasured.fullContentHeight, preferredDetailsCard.height),
+            preferredDetailsCard.y + Math.min(measuredHeight ?? 0, preferredDetailsCard.height),
         }
       : null;
   const layout = resolveChatCanvasLayout({
@@ -169,6 +173,7 @@ export function resolveChatCanvasModel({
   const detailsCardPlacement = resolveThreadDetailsCardLayout({
     container,
     narrowestWidth: measurements.narrowestWidth ?? measurements.width,
+    width: measurements.detailsCardWidth,
     lane,
     frame: layout.frame,
     overlapsDetailsCard: layout.overlapsDetailsCard,

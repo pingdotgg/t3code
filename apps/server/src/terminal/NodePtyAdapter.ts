@@ -257,6 +257,12 @@ class NodePtyProcess implements PtyAdapter.PtyProcess {
     return this.process.pid;
   }
 
+  get device(): string | undefined {
+    return "ptsName" in this.process && typeof this.process.ptsName === "string"
+      ? this.process.ptsName
+      : undefined;
+  }
+
   write(data: string | Buffer): void {
     this.process.write(data);
   }
