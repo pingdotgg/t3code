@@ -302,9 +302,9 @@ function SheetSplitNavigator({
   });
   if (effectiveVisibility !== inspectorVisibility) {
     setInspectorVisibility(effectiveVisibility);
-    if (inspectorVisibility.rootDetailKey !== rootDetailKey && inspectorRequest !== undefined) {
-      setInspectorRequest(undefined);
-    }
+  }
+  if (inspectorRequest !== undefined && inspectorRequest.rootDetailKey !== rootDetailKey) {
+    setInspectorRequest(undefined);
   }
 
   const inspectorRegistry = useMemo<SplitInspectorRegistry>(
@@ -343,7 +343,10 @@ function SheetSplitNavigator({
     );
     next.set(focusedKey, registeredInspector.revealKey!);
     setRevealedInspectors(next);
-    const revealed = autoRevealInspectorVisibility(effectiveVisibility, focusedKey);
+    const revealed = autoRevealInspectorVisibility(effectiveVisibility, {
+      rootDetailKey,
+      routeKey: focusedKey,
+    });
     if (revealed !== effectiveVisibility) {
       effectiveVisibility = revealed;
       setInspectorVisibility(revealed);

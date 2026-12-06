@@ -1,4 +1,6 @@
 {
+  "20bcb51b72f81d18": "Load anyway",
+  "ff043b6f11a3c75e": "This file is too large to preview.",
   "1cddd78588e82fc5": "Chats",
   "b6bcd5a674924f68": "Pull requests",
   "fa6d4078ba835d1f": "Issues",
@@ -29,6 +31,8 @@
   "df7afcdf1b878813": "Choose an issue from the sidebar to read it.",
   "419f0d628cf40808": "Branch",
   "0311ad49db915a1c": "Repositories",
+  "727ca118d2b4c130": "Choose project",
+  "276c164b589875ce": "Environment",
   "0b03bc2c5d351a8e": "Files changed",
   "a979130bd6707a45": ["#", ["number"], " changes"],
   "6ed5a11175fd54c4": ["Stop ", ["position"]],
@@ -315,6 +319,17 @@
   "79be67c8885af022": "Reconnect",
   "d3525873a1d4f72a": "New tab",
   "25ac3bfd75b701a9": ["New device signed in to ", ["environment"]],
+  "eafabd7f251f7a5b": [
+    "New device signed in to ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " environment"],
+        "other": [["count"], " environments"]
+      }
+    ]
+  ],
   "dc169b011b0738a6": [
     ["device"],
     " connected through ",
@@ -333,6 +348,25 @@
     " connected through ",
     ["product"],
     ". If this was not you, remove them in Settings → Access in T3 Code on that computer."
+  ],
+  "264a434905bff2fe": [
+    ["device"],
+    " connected through ",
+    ["product"],
+    ". If this was not you, remove it in Settings → Access in T3 Code on each computer."
+  ],
+  "6d9f3fb9c7f97392": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " device"],
+        "other": [["count"], " devices"]
+      }
+    ],
+    " connected through ",
+    ["product"],
+    ". If this was not you, remove them in Settings → Access in T3 Code on each computer."
   ],
   "1b724aa461039271": "Deny",
   "24cb27df6ff1c9fc": "Approve",
@@ -436,11 +470,6 @@
   "af8f2a96e9672196": [["error"], " Save the ZIP to open it in another app."],
   "7fcd2323ff2d0db8": "It may be incomplete or damaged. Save the ZIP to open it in another app.",
   "c93f1b3dfbe58a92": "Too large to browse here",
-  "c1d2d725cc63205d": [
-    "Browsing works up to ",
-    ["size"],
-    ". Save the ZIP to open it in another app."
-  ],
   "b401dc3c2f7e61bb": "Couldn't download this ZIP",
   "8c18fd07bd45995d": "Check the connection to this environment and try again.",
   "da7046455e7d4ecb": "Opening ZIP...",
@@ -537,6 +566,8 @@
     ]
   ],
   "1c4e9b198e796a3b": "List",
+  "ec7b0cdfbad3781b": "Recent searches",
+  "864ca44018ff0359": "Clear search history",
   "9b5fb6b0463a9e37": "Environment",
   "51bac5d7ec223674": "All environments",
   "e5680bbaf9f83c44": "Project",
@@ -564,11 +595,11 @@
   "51bc0e376d49308f": "1 hour",
   "e1196451c6b504c9": "Tomorrow",
   "c153f5c952ec25fd": [["count"], " machines need attention"],
-  "3525064e6cf55976": ["Memory is slowing agents on ", ["count"], " machines"],
+  "dbf65348c52b51c2": [["count"], " machines are low on memory"],
   "a7bebb258ce00a08": [["count"], " machines are almost out of disk space"],
   "363c45212a7c270b": [["count"], " machines are overloaded"],
-  "847ec2ad5b53f900": "Memory is slowing agents down",
-  "4da3405f90f44f9a": ["Memory is slowing agents on ", ["name"]],
+  "a5f1381358ff85c4": "Low on memory",
+  "17cd422cc04c96ad": [["name"], " is low on memory"],
   "73c1c19ec2b2398d": "Almost out of disk space",
   "ac73cf5a2fe2e009": [["name"], " is almost out of disk space"],
   "d931ea4a823c5243": "Machine overloaded",
@@ -624,22 +655,37 @@
   ],
   "1f2a2df3d9d79339": [["section"], " (", ["count"], ")"],
   "d5b0e09ba936e07b": "Working",
-  "eb9aaa1c6dc69dd7": [["label"], " (", ["count"], ")"],
+  "9d9449dceadb1b2c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Show ", ["count"], " more"],
+        "other": ["Show ", ["count"], " more"]
+      }
+    ]
+  ],
   "9b51a3499fc09585": "Custom…",
+  "9f6b439458af058c": "Connecting",
+  "6709f3d2bb833134": "Reconnecting",
+  "7ca97056e5a14fad": "Offline",
   "eaea9892f463184a": "Approval",
   "6e1d559a3856612e": "Input",
   "9c1bd163f5d267d7": "Request",
+  "a7c7e020c4e22e3b": "Setting up",
+  "a64bf8a49e0b84ca": "Working",
+  "9842880493c5d4b3": "Waiting",
   "9a8534c8e2ca9b28": "Limited",
+  "ceaaa8a697aee9fd": "Goal",
   "52faf41995975ee3": "Done",
   "b5c3f1ccd2e94ddb": "You:",
   "94b8ad6efba40687": "Agent:",
-  "ceaaa8a697aee9fd": "Goal",
+  "3b5b5a99c61ce092": "Woke",
   "1afc6188772d29dd": "Could not snooze thread",
   "feb74aaaa671c005": "That snooze time has passed. Choose another time.",
   "ac0e7f48d9a9bd7e": "Snooze",
   "b457763e63509c34": ["Choose when to snooze ", ["title"]],
   "ec4f6e28432c3506": "Snooze until",
-  "3b5b5a99c61ce092": "Woke",
   "d49a2e7210b8429e": "Archive",
   "b824dc7196e552ef": ["Archive ", ["title"]],
   "9a51a5f0242574c1": "Wake",
@@ -839,6 +885,7 @@
   "255cee0e782b345c": "New thread in…",
   "a98430e73239726f": "Add project",
   "534ca1f3a56c84db": "Open settings",
+  "0e3278a840d97202": "Thread rows",
   "03bc8a7318d5c286": "Manage environments",
   "c1d65ff684515b18": "Scheduled tasks",
   "6c6f3fe0e66aed59": "Usage",
@@ -872,14 +919,14 @@
   "c64ab020a8d1c210": "Model",
   "aaefb2f83f151149": "Default",
   "0487e070e5500e83": "Legacy",
+  "7c8d8879807f87f4": "Show less",
+  "31339673e5f0d894": "Show more",
   "9102cb0042528fe0": "Runtime",
   "7ea4418c69b344ce": "Options",
   "3affeaee1763fbcb": "Favorites",
   "64f1aeaf473ec492": "No matching models",
   "7aad45683a1c4096": "No favorite models",
   "d6fc8b1c41dc890e": "No available models",
-  "056a7d2d40da10d3": "Favorites only",
-  "3810eda57e4cf9bb": "Show legacy models",
   "c5d0d5f1f2266b17": "Find a model",
   "8c56b3d0091c0616": "current",
   "7b40332712128cb9": "worktree",
@@ -889,7 +936,6 @@
   "1492ec5f1b946150": "The branch could not be checked out.",
   "53bd5713144c647c": "Base branch",
   "2c810fe24aa3cabc": "Find a branch",
-  "d29e9f753448b92b": "Fetches the base branch and starts the worktree from its remote.",
   "1e665270ce85b8a5": "Start from remote",
   "dad6d03305812b15": "This connection cannot switch branches.",
   "e2735f656cbb57ce": "Loading branches…",
@@ -898,27 +944,57 @@
   "cf7962a96a14d4ef": "No branches available",
   "7d57a302bcf7ca5d": "Switching…",
   "b36c9a25b2565d47": "Checked out in another worktree",
+  "63017a5a1c6eb4e8": "Offline",
+  "55393098bd856131": ["Next reconnect at ", ["time"]],
+  "25182e5ca205e3b4": "Reconnect now",
+  "d485924edc843cf7": "Could not start without a project",
+  "e899c19bd86a5f78": "The folder for threads without a project could not be created.",
+  "985e9f1dac7c604e": "Search projects",
+  "6a34c0d17c259cc9": "No project",
+  "b9a1a613925b45ad": "Start a task without a project",
+  "784b49560c5d717d": "No projects yet",
+  "331454758e2521c6": "Add new project",
+  "63c57b7d07576ea9": "Start without a project",
+  "fb17f286078b53e1": "No matching projects",
+  "494dc2579df043ac": "Try a different project name or workspace path.",
+  "57068f635a61dfa4": [
+    [
+      "count",
+      "plural",
+      {
+        "other": [["count"], " workspaces"]
+      }
+    ]
+  ],
   "c06519791743846f": "Loading repositories…",
   "93d59b8f1587be26": "This project tracks no repositories",
   "327bba2f0381e93b": "Choose the repositories this thread works on.",
   "d8a076d180a42eeb": "Each gets its own worktree on the thread's branch.",
   "9dd213c5175c8eca": "Select all",
   "7a06c344a44a1337": "Select none",
-  "d485924edc843cf7": "Could not start without a project",
-  "e899c19bd86a5f78": "The folder for threads without a project could not be created.",
-  "6a34c0d17c259cc9": "No project",
-  "ae9e5bc012cf5d72": "Add project…",
-  "727ca118d2b4c130": "Choose project",
-  "276c164b589875ce": "Environment",
   "92be104537cb5f65": "Starting the thread…",
   "7787148f1b8bc2dd": "Wait for the project clone to finish.",
   "ff8f9123d05a95f9": "Still reading the project's branches.",
   "90f531e74be9f1ea": ["What should we build in ", ["project"], "?"],
+  "4cea84cc88f5c326": [
+    [
+      "term",
+      "select",
+      {
+        "cr": ["From change request #", ["number"]],
+        "mr": ["From MR #", ["number"]],
+        "other": ["From PR #", ["number"]]
+      }
+    ]
+  ],
+  "d7d9a6b08c864eaf": "Choose branch",
+  "9b49799013d1999f": ["From ", ["branchName"], " (remote)"],
+  "9f1dabe030d1d7d5": ["From ", ["branchName"]],
+  "f164c9289b344ca4": ["on ", ["label"]],
   "688481c7d3782a33": "New worktree",
   "83a00a8b00f571db": "Current checkout",
-  "9f1dabe030d1d7d5": ["From ", ["branchName"]],
-  "8731715f1dd2fde8": "Detached HEAD",
-  "e328d0571b97557b": "Each from its default branch",
+  "715bb3406a22f84d": "Each repository starts from its own default branch",
+  "5f0a36b3db7db055": "Open files",
   "265adff271fa10c4": "Connect an environment in Settings to start a thread.",
   "428b15e099f9b590": "Choose a project to start a new thread.",
   "3d7a303d3e2151e2": "Starting…",
@@ -933,6 +1009,17 @@
   "870b48c4ace8376f": ["Cancelled cloning ", ["name"]],
   "0d56a11efaf66ce6": ["Failed to clone ", ["name"]],
   "006696ad3b4cd3fd": "Remove project",
+  "a788b88c997a29aa": "Git unavailable",
+  "776aa8e1314f266d": "This workspace is not a git repository.",
+  "9ca614fdc51fd59d": "This connection cannot change source control.",
+  "31e290fc869d43cb": "Git action failed",
+  "cf20397fb465d00d": "Choose a feature branch",
+  "94518658fce7d46b": "Switch branches before publishing changes from this draft.",
+  "36dae310b3c1b364": "Available after the first message",
+  "71c90c732af1b506": "Git controls",
+  "8731715f1dd2fde8": "Detached HEAD",
+  "4c90a3a03d1720a2": "This action is unavailable.",
+  "40676cb9dd979252": "More",
   "8d24ceefd60e376d": [["url"], " failed: ", ["detail"]],
   "8644905e6409f91f": [["url"], " failed"],
   "8312a274eac915b3": ["Environment returned HTTP ", ["status"], "."],
@@ -2104,7 +2191,6 @@
   "82d9625338708d43": "Open Settings",
   "01b45ad6a6f25940": "Invalid QR code",
   "67fd501fd7aa6a46": "Scanned QR code was not recognized.",
-  "9f6b439458af058c": "Connecting",
   "43f4881f5172b3f8": "Tap to scan",
   "fe7ed9a799b19956": ["Scan the code from ", ["command"], " or desktop Connections settings"],
   "aa07e5e83f9b1045": "Or enter it",
@@ -2390,7 +2476,6 @@
   "6fd8b0f580e69288": "Shortcuts",
   "3dd3065dbcc29dd1": "Open command palette",
   "3c5d787d0d7f483a": "Jump to thread",
-  "5f0a36b3db7db055": "Open files",
   "20651692094c6a10": "Next machine",
   "e98b74aba820f414": "Group by repository",
   "ce4805a94237702f": "Matching repositories appear as one project.",
@@ -2490,6 +2575,7 @@
   "e0aa6fd386bfdbbc": "New thread each run",
   "8ff45796457632f4": ["Thread ", ["id"]],
   "5d6900d755d9f5f0": "Open a scheduled task form first.",
+  "d29e9f753448b92b": "Fetches the base branch and starts the worktree from its remote.",
   "1d682d16a7fd7437": "This project is no longer available.",
   "715e17fded39a77a": "No branches found",
   "1a1bbef01a4c2aaf": "Destination",
@@ -2759,12 +2845,26 @@
   "11cb5459b77fda28": "code size",
   "561e086ad1cd4960": "word break",
   "77072a4b6cb262b4": "terminal size",
-  "0e3278a840d97202": "Thread rows",
   "66e03177c1329f70": "thread list",
+  "3e329da54aafd2e2": "customize",
+  "0e1cd5ee92d5ed0c": "layout",
   "408d9b5a26f442ea": "row layout",
+  "35434155d8f79898": "sidebar",
+  "632bb9aa6f51568a": "card",
+  "67a361bd7daa857e": "branch",
+  "b2be01ab9cd39f49": "worktree",
+  "b3fbb70881591bcc": "project name",
+  "e4a4479ddf39a081": "environment",
+  "49e19ccac406b144": "machine",
+  "9bc8966d1eed635d": "pull request",
+  "58482cb7c4347e82": "issues",
+  "951f03c1893551ea": "provider",
+  "b11b50911cfd025d": "agents",
+  "517bce632fda3004": "subagents",
+  "362e364a5e90281f": "spacer",
+  "543dbea675886ae9": "hide",
   "4b115c9985529af1": "row height",
   "a767e7723bf50c59": "density",
-  "362e364a5e90281f": "spacer",
   "b8bb7c3bbe8631d1": "Navigation tabs",
   "ee30bebc98b8ed97": "tab bar",
   "caca33642c7a381d": "tab order",
@@ -2810,7 +2910,6 @@
   "0be5e0749250664d": "agent credits",
   "2afe441fe47f1267": "default branch",
   "3a572375d74f0cb9": "automatically pull",
-  "b2be01ab9cd39f49": "worktree",
   "5db0520e5047df6e": "branch naming",
   "99bb2928628f0d6e": "branch prefix",
   "e1bf0806ee9ffbe2": "submodules",
@@ -2962,16 +3061,17 @@
   "0406a08168fb1f93": "Middle",
   "a115c2a37255cde3": "Bottom",
   "8675caa4e8cd50ba": "Hidden",
-  "982f001ae8ae0e6c": "Add dynamic workflows to mobile",
+  "21a55baa48b25330": "Workstation",
   "13bd2f6aaa42b18b": "Studio Mac",
-  "a8c4fb20a2f35c12": "Fix the flaky deploy check",
-  "0a1c9427cbd01f9d": "Quick question about the sidebar",
+  "a5a2854d7f3271de": "Randomize",
   "14860e8cd952d1ca": "Move left",
   "fd3cae74f96bbb15": "Move right",
   "5494c0c76b288c83": ["Move to ", ["line"]],
   "a5c5e9a93731c110": "Remove spacer",
   "6f46d1e4a4a928c3": "Hide",
   "a13bc493a12e15a3": "Preview",
+  "5ad5aa4104cfe16f": "Multiple environments",
+  "0d53796ea75b937d": "One environment",
   "c68cec0232ee1b47": "Layout",
   "3148c58704cd8838": "Tap any item to move it between lines, reorder it, or change its style.",
   "847b42ce4976b73a": "No hidden items",
@@ -3343,6 +3443,7 @@
   "6cd96f5df77bdddd": "under pace",
   "0d005f86cce397b6": "This provider does not currently report limits.",
   "809a44f7d19a7a67": "Manage usage",
+  "6742616f8bdf1698": [["title"], " fork"],
   "df92dd799e6892c1": "Could not confirm fork",
   "56ecc44609d48e5f": "Reconnect and check the thread list before trying again.",
   "99cecd2c46bc6ed7": "Fork created",
@@ -3520,7 +3621,6 @@
   "dbdf2bf688ab29ef": "Stop",
   "82da957e7e4f0b27": "Could not stop workflow",
   "00dc6c25d399e444": "Could not stop agent",
-  "f164c9289b344ca4": ["on ", ["label"]],
   "db457aeeb32629cc": "No agents in this turn.",
   "c0ba1ec68e4e3faf": "Command",
   "56a4f42d7088ad75": "Monitor",
@@ -3579,10 +3679,10 @@
   "5ba1a795e4ccbb92": "Could not move the thread.",
   "f3ea92a83471df49": "The thread moves with its conversation and its code, including commits you have not pushed and uncommitted changes. This copy becomes read-only.",
   "1c0a01f61338cfd9": "This machine has no linked machines. Link one in Settings on desktop or web.",
-  "d2332b6459392f0d": [
+  "0470729a34dd357e": [
     "Using ",
     ["usage"],
-    " while memory is slowing agents down. Stopping it helps the rest."
+    " while this machine is low on memory. Stopping it helps the rest."
   ],
   "1b5ae1eb8c0df5a5": [
     "Using ",
@@ -3675,6 +3775,7 @@
     ]
   ],
   "62f99ca5873199c0": [["open"], " open · ", ["linked"], " linked"],
+  "e24e37b097fc521a": ["Open in ", ["editor"]],
   "6e1ce29c65b7790b": [
     [
       "count",
@@ -4102,7 +4203,6 @@
   "63a7449d504a9ef5": "Run action on default branch?",
   "8194c737edcbe310": "Choose how to continue.",
   "35c210355b70166d": "Feature branch & continue",
-  "9ca614fdc51fd59d": "This connection cannot change source control.",
   "6a502a32df5c6bd4": [
     [
       "count",
@@ -4183,7 +4283,6 @@
   "bdb94d9f79978c6b": "View branches and worktrees",
   "cd3933c4d1740135": "Worktree",
   "37266f9174b14d46": "View",
-  "31e290fc869d43cb": "Git action failed",
   "0fa16fcdb2476ac4": "Refreshing source control status",
   "b743103d5dc5c071": "Couldn't refresh",
   "86d82205f1fe5f7b": "Failed to refresh git status.",
@@ -4264,19 +4363,14 @@
       }
     ]
   ],
-  "a788b88c997a29aa": "Git unavailable",
-  "776aa8e1314f266d": "This workspace is not a git repository.",
   "02cf4a61e9322e9f": "Couldn't merge back",
   "84d24bf68d37e3e5": "Repository worktrees",
-  "4c90a3a03d1720a2": "This action is unavailable.",
   "724655f2f371ad8d": "Turn diffs",
   "6903fa29c0537efd": "Turn diffs and worktree changes",
   "95f83c7a8fca3def": "Merge back to source",
   "4cdb2df34a972b7a": "Bring this thread's latest turn into its source",
-  "40676cb9dd979252": "More",
   "2a91e070e09c10f2": "Commit, branches, repositories",
   "0bd50ddaa62021e1": "Commit, files, branches",
-  "71c90c732af1b506": "Git controls",
   "ee478f4526b4ca8f": "Thread",
   "e059497cb4d3306a": ["Thread on ", ["machine"]],
   "921d084f1108785b": "Machine",
@@ -5935,6 +6029,66 @@
       }
     ]
   ],
+  "aef5df95b3f3c660": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Checked MCP servers ", ["count"], " time"],
+        "other": ["Checked MCP servers ", ["count"], " times"]
+      }
+    ]
+  ],
+  "888e374f90f72c5c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to check MCP servers ", ["count"], " time"],
+        "other": ["Tried to check MCP servers ", ["count"], " times"]
+      }
+    ]
+  ],
+  "e9b9f9db57cc859f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Set up ", ["count"], " MCP server"],
+        "other": ["Set up ", ["count"], " MCP servers"]
+      }
+    ]
+  ],
+  "f80b4b6d124f8863": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to set up ", ["count"], " MCP server"],
+        "other": ["Tried to set up ", ["count"], " MCP servers"]
+      }
+    ]
+  ],
+  "b4bd920198f2446f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Removed ", ["count"], " MCP server"],
+        "other": ["Removed ", ["count"], " MCP servers"]
+      }
+    ]
+  ],
+  "b9a1b086b2f18ed6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to remove ", ["count"], " MCP server"],
+        "other": ["Tried to remove ", ["count"], " MCP servers"]
+      }
+    ]
+  ],
   "615176df27d7c853": [
     [
       "count",
@@ -6807,6 +6961,7 @@
   "064952735a6b1186": "Spacer",
   "671bbeb40c37e051": "Add dynamic workflows to mobile",
   "2e109cbe2e177777": "Quick question about the sidebar",
+  "a8c4fb20a2f35c12": "Fix the flaky deploy check",
   "d55514f06c3526dd": "Rename the settings sections",
   "5a71c832489d5820": "Speed up the build cache",
   "b069ded57ef01684": "Review the onboarding copy",
@@ -7012,7 +7167,6 @@
   "b621c5f18bf15dbe": ["Update T3 Code on ", ["host"], " manually; it cannot update itself."],
   "eb5348123c451d7e": [["host"], " did not come back on a compatible T3 Code version."],
   "967e098b5f1cd486": "Available",
-  "7ca97056e5a14fad": "Offline",
   "e5178e2feb17b236": "Connecting...",
   "fc6c336587b4276a": "Waiting for approval on the host",
   "ad23f0f364e5ddc1": ["Failed to connect. Reconnecting... Reason: ", ["error"]],
@@ -9428,6 +9582,48 @@
       }
     ]
   ],
+  "51963f5d0bd9ccdf": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Listed MCP servers",
+        "declined": "Declined to list MCP servers",
+        "failed": "Failed to list MCP servers",
+        "inProgress": "Listing MCP servers",
+        "other": "Listing MCP servers",
+        "stopped": "Stopped listing MCP servers"
+      }
+    ]
+  ],
+  "e6cda34a73899236": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Set up an MCP server",
+        "declined": "Declined to set up an MCP server",
+        "failed": "Failed to set up an MCP server",
+        "inProgress": "Setting up an MCP server",
+        "other": "Setting up an MCP server",
+        "stopped": "Stopped setting up an MCP server"
+      }
+    ]
+  ],
+  "5ab61492f25b40ff": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Removed an MCP server",
+        "declined": "Declined to remove an MCP server",
+        "failed": "Failed to remove an MCP server",
+        "inProgress": "Removing an MCP server",
+        "other": "Removing an MCP server",
+        "stopped": "Stopped removing an MCP server"
+      }
+    ]
+  ],
   "18b653ce619754d2": [
     [
       "status",
@@ -9838,6 +10034,9 @@
   "4dd1e2dd1d52ded5": "Update environment preferences",
   "ed540e076c53684e": "Read themes",
   "d2adc348f98c2ee6": "Set the theme",
+  "97c5edf5963a188d": "List MCP servers",
+  "eb9a5eca00ab1289": "Set up an MCP server",
+  "8c543c73a3b7c3f5": "Remove an MCP server",
   "5d0073f8f89c6872": "Launch a project thread",
   "4409a4deca3eda41": "List projects",
   "f9e808763f69d497": "Read a project",
@@ -10180,6 +10379,7 @@
   "aa738d5fa6a52e05": "This connection cannot change attachments.",
   "887ada5ce3e05577": "Remove attachments from the composer before editing this message.",
   "47405be6479f2642": "Thread",
+  "3326a14ee3ac5341": "Add to chat",
   "3751256d2cd6d469": "Copy full path",
   "a8d56811af708de0": "Copy relative path",
   "e3c66e03f487e479": "Copy URL",
@@ -10543,6 +10743,8 @@
       }
     ]
   ],
+  "ee73f305272c8fa9": "Could not save the queued message",
+  "023ea5007bca3f66": "Wait for draft changes to finish before saving.",
   "452f59906fb9d03b": "Add a message",
   "42e35a6d1296e101": "Too many attachments",
   "84c79b5ed7054100": "Queued message not updated",
@@ -10553,8 +10755,6 @@
     ["btw"],
     " to save it."
   ],
-  "ee73f305272c8fa9": "Could not save the queued message",
-  "023ea5007bca3f66": "Wait for draft changes to finish before saving.",
   "bec1ad1f8e0c8823": "Your edit is still in the composer.",
   "6523120a122f473a": "Too much context",
   "13e193600720c760": "Side chat not started",
@@ -10773,7 +10973,6 @@
   "db1e3734340dd332": "Could not save pull request routing permission",
   "f7b7925a1f069786": "Try again before leaving this screen.",
   "126e9cbfa92cec84": "Choose environments you trust to share PR data and use each other's source control access. Enable both environments. This applies only to this client.",
-  "6709f3d2bb833134": "Reconnecting",
   "98ea6718b81be04d": ["Permissions have changed for ", ["environment"]],
   "84e3d9146dd3e79f": "This connection still uses the old permissions, so some actions may no longer be available. Pair again using a new link with the permissions you need.",
   "c3aeaa45820bf6e8": "Got it",
@@ -10879,7 +11078,6 @@
   ],
   "2677b2dcc81ecb76": "Show source",
   "c308e920ea5b5be3": "Show preview",
-  "3326a14ee3ac5341": "Add to chat",
   "875b2caa1031dd9a": "Save file",
   "6df2107ecf71b549": "Too big to preview",
   "c2907381c6545c71": "Couldn't read this file",
@@ -10913,8 +11111,6 @@
   "002002033d8524aa": ["“", ["title"], "” will be removed."],
   "1abf6226cbbaa6cb": "Discard",
   "12a912f709be37d3": "The pending task could not be removed.",
-  "ec7b0cdfbad3781b": "Recent searches",
-  "864ca44018ff0359": "Clear search history",
   "6a66deb361123960": "Posting comment",
   "75a44bdd14d5f8f2": "Comment",
   "77a81425efc4d055": "Comment audience",
@@ -11720,10 +11916,7 @@
     " and cannot be changed here."
   ],
   "ce2136b36f87b655": "Connect this environment to change its settings.",
-  "21a55baa48b25330": "Workstation",
-  "a5a2854d7f3271de": "Randomize",
-  "5ad5aa4104cfe16f": "Multiple environments",
-  "0d53796ea75b937d": "One environment",
+  "982f001ae8ae0e6c": "Add dynamic workflows to mobile",
   "1b3952af39e1aec8": "Layout",
   "68e78f511158f38e": "Touch and hold an item to drag it to another line, or to Hidden to hide it. Tap the title, Branch or Environment to change how it shows. A thread's status, such as Working or Done, shows in place of its time. With the time hidden, the status stays at the end of the top line.",
   "6229a06c98d4204f": "Same height",
@@ -11811,20 +12004,6 @@
   "fd51ab16d2e59566": "commands edits searches",
   "e80fbd234b8cb902": "work log",
   "3f9292c8eec80d91": "final answers only",
-  "3e329da54aafd2e2": "customize",
-  "0e1cd5ee92d5ed0c": "layout",
-  "35434155d8f79898": "sidebar",
-  "632bb9aa6f51568a": "card",
-  "67a361bd7daa857e": "branch",
-  "b3fbb70881591bcc": "project name",
-  "e4a4479ddf39a081": "environment",
-  "49e19ccac406b144": "machine",
-  "9bc8966d1eed635d": "pull request",
-  "58482cb7c4347e82": "issues",
-  "951f03c1893551ea": "provider",
-  "b11b50911cfd025d": "agents",
-  "517bce632fda3004": "subagents",
-  "543dbea675886ae9": "hide",
   "6bf89f76f3c14957": "tabs",
   "7dfe676a6cb0b4da": "reorder",
   "de082c52595ec918": "hide tabs",
@@ -11934,7 +12113,6 @@
       "v": "v"
     }
   ],
-  "36dae310b3c1b364": "Available after the first message",
   "cd33167e7c49cac0": "This action needs a saved thread.",
   "bd011a70a5d3a000": "Could not pull",
   "4e0710d19dfc2e7e": "Send this report to the T3 team?",
@@ -12090,10 +12268,8 @@
   "292cccd1075abd6e": "The provider has no record of which subagents this call started.",
   "9c1ae7fa9c9b2d0d": "Earlier steps are not shown.",
   "19074843c7d134dc": "No transcript yet.",
-  "63017a5a1c6eb4e8": "Offline",
   "49c9b8a07b7e7cf2": ["Hide connection details for ", ["title"]],
   "c13537d20c3ff6a9": ["Show connection details for ", ["title"]],
-  "25182e5ca205e3b4": "Reconnect now",
   "dd4665158847ac53": "Clear branch search",
   "7428cee66ea1309a": [
     "Next reconnect at ",
@@ -12142,7 +12318,6 @@
   "3a3930717d8d73b4": "Your draft is saved on this device. Connect to an environment to choose its first model.",
   "8110118e77641eb1": "Add an environment before creating a task.",
   "bcac0eb9a240997a": "Loading projects from the saved environment.",
-  "985e9f1dac7c604e": "Search projects",
   "ead55509946ea5e7": "Choose a project for what you shared",
   "993aae06fd910ae5": "Choose a project for the image you shared",
   "220234895929e582": "Choose a project for the file you shared",
@@ -12168,18 +12343,6 @@
   "c8167d85aa7c6334": "Could not change project",
   "37f13f7bf80e0cb6": "The shared content reservation could not be updated.",
   "65981672e5826f72": "Saved drafts could not be loaded. Try again.",
-  "b9a1a613925b45ad": "Start a task without a project",
-  "331454758e2521c6": "Add new project",
-  "63c57b7d07576ea9": "Start without a project",
-  "57068f635a61dfa4": [
-    [
-      "count",
-      "plural",
-      {
-        "other": [["count"], " workspaces"]
-      }
-    ]
-  ],
   "cf13d3cec58613fb": "No project",
   "f2114d3e53c54952": "Start a task without a project",
   "7299e21472c048ce": "No matching projects",
@@ -12326,7 +12489,6 @@
   "c37f986818531665": "Edit pending message",
   "de5331276861cb54": "Copy message",
   "afe99176d9110617": "Fork from this response",
-  "6742616f8bdf1698": [["title"], " fork"],
   "5280dada1f877583": "Share response",
   "da64789fe051c23a": "File",
   "bd1803359fc85c16": "The attachment could not be opened.",
@@ -12359,8 +12521,6 @@
   "7635dd64bbbe10ec": "Open automation",
   "36e611becc48c0fc": "No project scripts",
   "e4cc0c9d2dab4b7a": "This project has no saved scripts yet",
-  "cf20397fb465d00d": "Choose a feature branch",
-  "94518658fce7d46b": "Switch branches before publishing changes from this draft.",
   "ff14af278ec777a8": ["Dismiss message from ", ["guestName"]],
   "8f08cbfce09b2162": ["Send message from ", ["guestName"]],
   "fc276e57fc0e5c99": "Could not share the link",
@@ -12372,7 +12532,6 @@
   "a87c05459518cd4a": "A message is still waiting to send from this device. Send or discard it first.",
   "7fa8a4d836b4d075": "This machine has no linked machines. Link one in Settings on desktop or web.",
   "195408eb265c7db4": "Close files",
-  "e24e37b097fc521a": ["Open in ", ["editor"]],
   "895fa5806e9d7771": ["Audio · ", ["size"]],
   "b25c8e5689b78802": "Audio",
   "86fd51626c947328": "Pause audio",
@@ -12438,7 +12597,9 @@
   "fd0e3dabf28f6c06": "Thread settings",
   "92482884b20a2264": "Cancel thread settings",
   "686ff5c5493e3e5b": "Model filters",
+  "056a7d2d40da10d3": "Favorites only",
   "c1899370994a56c8": "Provider",
+  "3810eda57e4cf9bb": "Show legacy models",
   "6981a79a41fb2188": "Save",
   "58ca2fa0558f5710": "Done",
   "44e006e05711cd76": "Option",
@@ -12535,19 +12696,6 @@
     ]
   ],
   "3156e97be5954f86": "Current worktree",
-  "4cea84cc88f5c326": [
-    [
-      "term",
-      "select",
-      {
-        "cr": ["From change request #", ["number"]],
-        "mr": ["From MR #", ["number"]],
-        "other": ["From PR #", ["number"]]
-      }
-    ]
-  ],
-  "d7d9a6b08c864eaf": "Choose branch",
-  "9b49799013d1999f": ["From ", ["branchName"], " (remote)"],
   "f7f2709e6c390635": "Could not switch machine",
   "432b9348e3be0d06": "The server could not prepare triage.",
   "d709f5b9ca38b7d9": "Sending…",
@@ -12556,9 +12704,6 @@
   "fcbb0fb807f28ffe": "Show provider account",
   "ee1504893044fff8": "Maximize thread",
   "97ef817cf428fd96": "Close thread",
-  "a7c7e020c4e22e3b": "Setting up",
-  "a64bf8a49e0b84ca": "Working",
-  "9842880493c5d4b3": "Waiting",
   "d6b473a058bd2034": [
     [
       "count",
@@ -12597,16 +12742,6 @@
   "09c38219cc596953": "Expands the settled threads.",
   "e7de49df44a55333": "Discard",
   "4eee0e126aaba815": "Dismiss Woke notification",
-  "9d9449dceadb1b2c": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Show ", ["count"], " more"],
-        "other": ["Show ", ["count"], " more"]
-      }
-    ]
-  ],
   "2901319785f41e37": ["Discard ", ["title"]],
   "6ca37631ec036fbf": "Opens the draft in the new task composer. Swipe left to discard.",
   "2e185af8a72e4ed3": "Sends when the environment reconnects. Opens the task for editing. Swipe left to delete.",
@@ -13183,5 +13318,11 @@
   "1ab119761e56e578": "Sets both light and dark appearances",
   "24acaf6376f08666": [["theme"], " theme"],
   "fc81bc22e1922b68": [["mode"], " appearance"],
-  "8d545d54c0a9e950": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Zen shows only final answers. Approvals, questions, and errors always show."
+  "8d545d54c0a9e950": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Zen shows only final answers. Approvals, questions, and errors always show.",
+  "206e7ded56e57bd0": "Saved to Photos",
+  "3ddbe29369a0f958": "Video is too large to share as a file",
+  "83eb023509d8d7e6": "Videos over 50 MB cannot be shared directly. Save it to Photos instead, or share a temporary link (recipients must be able to reach this server).",
+  "9c628cb3fde9da73": "Videos over 50 MB cannot be shared directly. Save it to your device instead, or share a temporary link (recipients must be able to reach this server).",
+  "c8e72948aaef7156": "Saved",
+  "d7607321ec3bd1a8": "Save"
 }

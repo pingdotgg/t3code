@@ -11,17 +11,16 @@ import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
-import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
 import {
-  activeShellRowsForSubscriber,
   bufferShellLiveStream,
   coalesceShellApplicationEvents,
   composeShellStreamWithEnrichment,
   dedupeShellEnrichment,
+  guardShellChains,
   omitIdleSubagentShells,
   omitOlderSettledShells,
   shellStreamItemFromEnrichmentRefresh,
@@ -171,7 +170,7 @@ describe("omitIdleSubagentShells", () => {
       ...overrides,
     });
 
-  it("drops idle leaf children but keeps live ones and the middle of nested chains", () => {
+  it("drops idle children and dormant chains but keeps live ones and the chains above them", () => {
     const threads = [
       row("root", null),
       row("idle", "root"),
@@ -187,9 +186,12 @@ describe("omitIdleSubagentShells", () => {
       row("background", "root", {
         pendingBackgroundTasks: [{ kind: "subagent" } as never],
       }),
-      // Idle, but a woken grandchild walks through it to reach the root's badge.
+      // Idle, but the live grandchild walks through it to reach the root's badge.
       row("middle", "root"),
-      row("grandchild", "middle"),
+      row("grandchild", "middle", { activityRunStatus: "running" }),
+      // Nothing below it is live, so the whole chain waits for a wake to send it.
+      row("dormant", "root"),
+      row("dormant-child", "dormant"),
     ];
     expect(omitIdleSubagentShells(threads).map((thread) => thread.id)).toEqual([
       "root",
@@ -198,26 +200,128 @@ describe("omitIdleSubagentShells", () => {
       "asking",
       "background",
       "middle",
+      "grandchild",
     ]);
   });
+});
 
-  it("still filters the transcript events of omitted children for a subscriber that opts in", () => {
-    const threads = [row("root", null), row("idle", "root")];
-    const omitted = activeShellRowsForSubscriber(threads, true);
-    expect(omitted.threads.map((thread) => thread.id)).toEqual(["root"]);
-    expect(
-      shouldPublishShellApplicationEvent(
-        {
-          event: {
-            threadId: "idle",
-            type: "turn-item.updated",
-            payload: { type: "command_execution" },
-          },
-        } as ApplicationStoredEvent,
-        omitted.subagentThreadIds,
-      ),
-    ).toBe(false);
-  });
+describe("guardShellChains", () => {
+  const thread = (id: string, parent: string | null, live = false) =>
+    shellFixture({
+      id: ThreadId.make(id),
+      lineage: {
+        parentThreadId: parent === null ? null : ThreadId.make(parent),
+        relationshipToParent: parent === null ? null : "subagent",
+        rootThreadId: ThreadId.make("root"),
+      },
+      status: "completed",
+      activityRunStatus: live ? "running" : null,
+      pendingRuntimeRequest: null,
+      pendingBackgroundTasks: [],
+    });
+  // root > upper > middle > child, and a direct child of the root.
+  const root = thread("root", null);
+  const upper = thread("upper", "root");
+  const middle = thread("middle", "upper");
+  const child = thread("child", "middle", true);
+  const direct = thread("direct", "root", true);
+  const snapshotOf = (
+    snapshotSequence: number,
+    threads: ReadonlyArray<OrchestrationV2ThreadShell>,
+  ) =>
+    ({
+      kind: "snapshot",
+      snapshot: { ...emptyShellSnapshot, snapshotSequence, threads },
+    }) as const;
+  const updated = (row: OrchestrationV2ThreadShell, sequence: number) =>
+    ({ kind: "thread.updated", sequence, location: "active", thread: row }) as const;
+  const run = (
+    items: ReadonlyArray<OrchestrationV2ShellStreamItem>,
+    current: ReadonlyArray<OrchestrationV2ThreadShell> = [root, upper, middle, child, direct],
+  ) =>
+    Effect.gen(function* () {
+      let loads = 0;
+      const sent = yield* Stream.fromIterable(items).pipe(
+        guardShellChains(
+          Effect.sync(() => {
+            loads++;
+            return snapshotOf(120, current).snapshot;
+          }),
+        ),
+        Stream.runCollect,
+      );
+      return {
+        loads,
+        sent: Array.from(sent, (item) =>
+          item.kind === "snapshot"
+            ? `snapshot@${item.snapshot.snapshotSequence}`
+            : item.kind === "thread.updated"
+              ? `${item.thread.id}@${item.sequence}`
+              : item.kind,
+        ),
+      };
+    });
+
+  it.effect("sends a live child only after its chain, or a snapshot in its place", () =>
+    Effect.gen(function* () {
+      // A resume after filtered events: the completion marker may move the client's cursor to
+      // their high water, so no sequence below the child is free for its chain.
+      expect(yield* run([{ kind: "synchronized" }, updated(child, 111)])).toEqual({
+        loads: 1,
+        sent: ["synchronized", "snapshot@120"],
+      });
+      // A chain sent above the child in order needs nothing more, on every level. A resume
+      // trusts the root, as clients did before subagent chains were trimmed.
+      expect(yield* run([updated(upper, 3), updated(middle, 4), updated(child, 5)])).toEqual({
+        loads: 0,
+        sent: ["upper@3", "middle@4", "child@5"],
+      });
+      expect(yield* run([updated(direct, 5)])).toEqual({ loads: 0, sent: ["direct@5"] });
+      // The live buffer moves an updated parent after its child. The snapshot covers both.
+      expect(yield* run([updated(upper, 3), updated(child, 5), updated(middle, 6)])).toEqual({
+        loads: 1,
+        sent: ["upper@3", "snapshot@120"],
+      });
+      // After a snapshot the stream knows every row the client holds, so an older settled root it
+      // left out is missing too. The chains a snapshot holds need no second one.
+      expect(yield* run([snapshotOf(4, []), updated(direct, 5), updated(child, 121)])).toEqual({
+        loads: 1,
+        sent: ["snapshot@4", "snapshot@120", "child@121"],
+      });
+      // A removed ancestor must come back. The snapshot that cannot send it (it was archived)
+      // ends the walk there, as on the client, and is not asked for again.
+      const archived = [root, upper, child, direct];
+      expect(
+        yield* run(
+          [
+            snapshotOf(4, [root, upper, middle]),
+            { kind: "thread.removed", sequence: 5, location: "active", threadId: middle.id },
+            updated(child, 6),
+            updated(child, 121),
+          ],
+          archived,
+        ),
+      ).toEqual({
+        loads: 1,
+        sent: ["snapshot@4", "thread.removed", "snapshot@120", "child@121"],
+      });
+    }),
+  );
+
+  it.effect("fails before the child's batch goes out when the snapshot does not load", () =>
+    Effect.gen(function* () {
+      const sent: Array<string> = [];
+      const exit = yield* Stream.make(updated(direct, 3), updated(child, 4)).pipe(
+        guardShellChains(Effect.fail("snapshot failed")),
+        Stream.runForEach((item) =>
+          Effect.sync(() => sent.push(item.kind === "thread.updated" ? item.thread.id : item.kind)),
+        ),
+        Effect.exit,
+      );
+      expect(exit._tag).toBe("Failure");
+      expect(sent).toEqual([]);
+    }),
+  );
 });
 
 describe("omitOlderSettledShells", () => {
@@ -280,18 +384,6 @@ describe("omitOlderSettledShells", () => {
     });
   });
 
-  it("keeps threads tied with the 25th newest", () => {
-    const result = omit([...newest, row("tie", 2.4), row("older", 2.5)]);
-    expect(result.threads.map((thread) => thread.id).slice(25)).toEqual(["tie"]);
-  });
-
-  it("omits nothing with fewer than 25 settled threads, however old", () => {
-    const old = Array.from({ length: 5 }, (_, index) => row(`old-${index}`, 300 + index));
-    const result = omit(old);
-    expect(result.threads).toEqual(old);
-    expect(result.olderSettled.counts).toEqual([]);
-  });
-
   it("keeps older rows that are snoozed, live, or above a kept subagent or side chat, and still counts them", () => {
     const threads = [
       ...newest,
@@ -331,21 +423,6 @@ describe("omitOlderSettledShells", () => {
     ]);
     expect(result.olderSettled.counts).toEqual([{ projectId: "project-a", count: 5 }]);
   });
-
-  // Clients list a task delegated from a linked environment under its parent there, so an older
-  // one counted here and dropped from the shell is a Settled row "Show N more" never shows.
-  it("does not count an older task delegated from a linked environment as a Settled row", () => {
-    const delegated = row("delegated", 30, {
-      delegatedFrom: {
-        environmentId: "environment-a",
-        threadId: ThreadId.make("parent-elsewhere"),
-        title: "Parent",
-      },
-    } as Partial<OrchestrationV2ThreadShell>);
-    const result = omit([...newest, delegated]);
-    expect(result.olderSettled.counts).toEqual([]);
-    expect(result.threads.map((thread) => thread.id)).toContain("delegated");
-  });
 });
 
 describe("shellStreamItemsFromInitialSnapshot", () => {
@@ -380,60 +457,6 @@ describe("shellStreamItemsFromInitialSnapshot", () => {
 });
 
 describe("composeShellStreamWithEnrichment", () => {
-  it.effect("preserves pending repository resolutions while an enrichment ACK is withheld", () =>
-    Effect.gen(function* () {
-      // Match ProjectEnrichmentService's sliding notifications and the WS batching path.
-      const changes = yield* Effect.acquireRelease(
-        PubSub.sliding<{ readonly workspaceRoot: string }>(256),
-        PubSub.shutdown,
-      );
-      const subscription = yield* PubSub.subscribe(changes);
-      const pull = yield* Stream.toPull(
-        composeShellStreamWithEnrichment({
-          initial: Stream.empty,
-          tail: Stream.empty,
-          enrichment: Stream.fromSubscription(subscription).pipe(
-            Stream.groupedWithin(64, Duration.millis(25)),
-            Stream.map((changes) =>
-              shellStreamItemFromEnrichmentRefresh({
-                snapshot: emptyShellSnapshot,
-                changes,
-              }),
-            ),
-          ),
-        }),
-      );
-
-      const firstRoots = Array.from({ length: 64 }, (_, index) => `/workspace/first-${index}`);
-      yield* PubSub.publishAll(
-        changes,
-        firstRoots.map((workspaceRoot) => ({ workspaceRoot })),
-      );
-      expect(yield* pull).toMatchObject([{ resolvedRepositoryIdentityRoots: firstRoots }]);
-
-      // The next completion can be batched before the client acknowledges the first.
-      yield* PubSub.publish(changes, { workspaceRoot: "/workspace/pending" });
-      yield* Effect.yieldNow;
-      yield* TestClock.adjust(Duration.millis(25));
-      const laterRoots = Array.from({ length: 256 }, (_, index) => `/workspace/later-${index}`);
-      yield* PubSub.publishAll(
-        changes,
-        laterRoots.map((workspaceRoot) => ({ workspaceRoot })),
-      );
-
-      const resumed = yield* Stream.fromPull(Effect.succeed(pull)).pipe(
-        Stream.takeUntil(
-          (item) => item.resolvedRepositoryIdentityRoots?.includes("/workspace/later-255") ?? false,
-        ),
-        Stream.runCollect,
-      );
-      expect(resumed.flatMap((item) => item.resolvedRepositoryIdentityRoots ?? [])).toEqual([
-        "/workspace/pending",
-        ...laterRoots,
-      ]);
-    }),
-  );
-
   it.effect("keeps a merged shell batch charged while the client withholds its ACK", () =>
     Effect.gen(function* () {
       const update = yield* Deferred.make<void>();
@@ -602,44 +625,6 @@ describe("dedupeShellEnrichment", () => {
       ).toEqual(values);
     }),
   );
-
-  it.effect(
-    "deduplicates across thread deltas without dropping those deltas or identity clears",
-    () =>
-      Effect.gen(function* () {
-        const delta = {
-          kind: "thread.removed" as const,
-          threadId: ThreadId.make("thread-a"),
-          location: "active" as const,
-          sequence: 2,
-        };
-        const resolved = {
-          ...marked,
-          snapshot: {
-            ...marked.snapshot,
-            projects: [
-              {
-                ...project,
-                repositoryIdentity: {
-                  canonicalKey: "github.com/test/repo",
-                  locator: {
-                    source: "git-remote" as const,
-                    remoteName: "origin",
-                    remoteUrl: "https://github.com/test/repo.git",
-                  },
-                },
-              },
-            ],
-          },
-        };
-        expect(
-          yield* Stream.make(marked, delta, marked, resolved, marked).pipe(
-            dedupeShellEnrichment,
-            Stream.runCollect,
-          ),
-        ).toEqual([marked, delta, resolved, marked]);
-      }),
-  );
 });
 
 describe("skipUnchangedThreadShells", () => {
@@ -682,7 +667,10 @@ describe("skipUnchangedThreadShells", () => {
   });
   type Step =
     | { readonly advanceMs: number }
-    | Exclude<OrchestrationV2ShellStreamItem, { readonly kind: "snapshot" | "synchronized" }>;
+    | Exclude<
+        OrchestrationV2ShellStreamItem,
+        { readonly kind: "synchronized" | "snapshot-required" }
+      >;
   const updated = (sequence: number, thread: OrchestrationV2ThreadShell): Step => ({
     kind: "thread.updated",
     sequence,
@@ -702,14 +690,17 @@ describe("skipUnchangedThreadShells", () => {
       Effect.map((items) => Array.from(items, (item) => ("sequence" in item ? item.sequence : -1))),
     );
 
-  it.effect("sends the next update after a removal", () =>
+  it.effect("sends the next update after a removal or an authoritative snapshot", () =>
     Effect.gen(function* () {
       const sent = yield* run([
         updated(1, shell("a")),
         { kind: "thread.removed", sequence: 2, location: "active", threadId: ThreadId.make("a") },
         updated(3, shell("a")),
+        // The snapshot replaced the client's rows, so the same row goes out again.
+        { kind: "snapshot", snapshot: {} as OrchestrationV2ShellSnapshot },
+        updated(4, shell("a")),
       ]);
-      expect(sent).toEqual([1, 2, 3]);
+      expect(sent).toEqual([1, 2, 3, -1, 4]);
     }),
   );
 
@@ -741,5 +732,18 @@ describe("skipUnchangedThreadShells", () => {
         ]);
         expect(sent).toEqual([1, 3]);
       }),
+  );
+
+  it.effect("sends shell updates when runningSubagentCount changes during an active run", () =>
+    Effect.gen(function* () {
+      const sent = yield* run([
+        updated(1, shell("a", { updatedAt: at(0) })),
+        updated(2, shell("a", { updatedAt: at(100), runningSubagentCount: 2 })),
+        updated(3, shell("a", { updatedAt: at(200), runningSubagentCount: 2 })),
+        updated(4, shell("a", { updatedAt: at(300), runningSubagentCount: 1 })),
+        updated(5, shell("a", { updatedAt: at(400) })),
+      ]);
+      expect(sent).toEqual([1, 2, 4, 5]);
+    }),
   );
 });

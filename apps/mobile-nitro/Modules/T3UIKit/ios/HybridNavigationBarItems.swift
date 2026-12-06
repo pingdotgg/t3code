@@ -812,9 +812,10 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating {
         #if canImport(UIKit, _version: 9127.0.85)
         if #available(iOS 27.0, *) { dismiss.visibilityPriority = .high }
         #endif
-        keyboardDismissItems = [UIBarButtonItem.flexibleSpace(), dismiss]
+        keyboardDismissItems = [dismiss, UIBarButtonItem.flexibleSpace()]
       }
-      item.rightBarButtonItems = withoutDismiss + keyboardDismissItems
+      // First, so it sits at the rail's far end and the screen's own buttons stay where they were.
+      item.rightBarButtonItems = keyboardDismissItems + withoutDismiss
     } else if !keyboardDismissItems.isEmpty {
       item.rightBarButtonItems = withoutDismiss
       keyboardDismissItems = []
@@ -906,6 +907,7 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating {
     search.obscuresBackgroundDuringPresentation = false
     search.hidesNavigationBarDuringPresentation = false
     search.searchBar.autocapitalizationType = .none
+    SearchFieldTint.track(search.searchBar)
     search.searchResultsUpdater = self
     searchController = search
     return search

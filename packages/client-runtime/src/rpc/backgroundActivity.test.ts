@@ -2,6 +2,7 @@ import { type ClientActivityReportInput, EnvironmentId, WS_METHODS } from "@t3to
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Queue from "effect/Queue";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as TestClock from "effect/testing/TestClock";
 import { vi } from "vite-plus/test";
@@ -194,6 +195,35 @@ describe("mobile background activity", () => {
       appState.change("unknown");
       yield* TestClock.adjust("30 seconds");
       expect(calls).toBe(6);
+    }),
+  );
+
+  // The test clock never advances on its own, like Android's JS timers in the background.
+  it.effect("tells hosts about backgrounding without waiting on a timer", () =>
+    Effect.gen(function* () {
+      reports.length = 0;
+      const appState = makeAppState();
+      const sent = yield* Queue.unbounded<ClientActivityReportInput>();
+      const registry = EnvironmentRegistry.EnvironmentRegistry.of({
+        entries: yield* SubscriptionRef.make(
+          new Map([[EnvironmentId.make("environment-reporter-test"), {}]]),
+        ),
+        // The mocked request records its input as the report builds the call it passes here.
+        run: () => Queue.offer(sent, reports.at(-1)!),
+      } as unknown as EnvironmentRegistry.EnvironmentRegistry["Service"]);
+
+      yield* Layer.build(
+        makeActivity(appState).layerReporter.pipe(
+          Layer.provide(Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, registry)),
+        ),
+      );
+
+      appState.change("background");
+      expect(yield* Queue.take(sent)).toMatchObject({
+        appState: "background",
+        visible: false,
+        focused: false,
+      });
     }),
   );
 

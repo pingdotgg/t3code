@@ -8,6 +8,7 @@ import {
 } from "@t3tools/client-runtime/state/threads";
 import * as Layer from "effect/Layer";
 import { Atom } from "effect/reactivity";
+import { Platform } from "nitro-ui-core";
 
 import { RELAY_URL } from "../cloud/config.ts";
 import * as Crypto from "../platform/crypto.ts";
@@ -153,6 +154,7 @@ export const serverConfigOptions = {
   providerCatalogsOnDemand: true,
   providerCatalogDigests: true,
   providerStatusDeltas: true,
+  modelCapabilityProfiles: true,
 } as const;
 
 // Background-work leases ride on the environment connections, like apps/mobile's.
@@ -165,6 +167,7 @@ const layerConnection = Layer.mergeAll(
 ).pipe(
   Layer.provideMerge(
     Connection.layerWithOptions({
+      routeOrder: Platform.OS === "android" ? "saved" : "responsive",
       ...serverConfigOptions,
       directWebSocketHeaders: true,
       pingInterval: "10 seconds",
