@@ -162,6 +162,8 @@ describe("planShellResume", () => {
       );
       expect(yield* overBudget(0, 1_001)).toBe("snapshot");
       expect(yield* overBudget(1, 1_001)).toBe("changes");
+      // A commit the database holds and the log has not recorded.
+      expect(yield* overBudget(1, 1_002)).toBe("snapshot");
 
       // A sequence the log never saw, and one it saw twice.
       log.record([threadEvent(1_003, "thread:0", "run.updated")]);

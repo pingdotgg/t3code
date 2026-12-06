@@ -88,9 +88,11 @@ export const planShellResume = Effect.fnUntraced(function* (
       payloadBudgetBytes: SHELL_REPLAY_PAYLOAD_BUDGET_BYTES,
     });
   }
-  // Past the event caps, one current row per changed project or thread still catches up.
+  // Past the event caps, one current row per changed project or thread still catches up. The log
+  // must hold the head read above: a commit it never recorded could be pruned before the tail
+  // reads it from the database.
   const changes = yield* events.shellChangesAfter(afterSequence);
-  return changes === undefined
+  return changes === undefined || changes.throughSequence < headSequence
     ? ({ kind: "snapshot" } satisfies ShellResumePlan)
     : ({ kind: "changes", ...changes } satisfies ShellResumePlan);
 });
