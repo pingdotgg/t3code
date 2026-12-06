@@ -467,10 +467,13 @@ function ThreadDetailBody(
   const openInspector = useOpenThreadInspector();
   const { session: voiceInputSession } = useGlobalVoiceInput();
   const reportedModelSelection = useThreadReportedModelSelection(props.selectedThreadDetailRef);
-  const devicePreviewCount = useThreadDevicePreviewCount(
-    props.environmentId,
-    props.selectedThread.id,
-  );
+  const deviceSupportEnabled =
+    !props.draftMode && props.serverConfig?.settings.enableDeviceSupport === true;
+  const devicePreviewCount = useThreadDevicePreviewCount({
+    environmentId: props.environmentId,
+    threadId: props.selectedThread.id,
+    enabled: deviceSupportEnabled,
+  });
   const openDevicePreview = () => {
     Keyboard.dismiss();
     if (

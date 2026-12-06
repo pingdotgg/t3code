@@ -347,6 +347,121 @@ export function createVcsEnvironmentAtoms<R, E>(
     ) => (Exit.isSuccess(exit) ? Effect.void : invalidateRefs(target, registry)),
   };
 
+  const statusKey = (environmentId: EnvironmentId, cwd: string) =>
+    JSON.stringify([environmentId, cwd]);
+  type StatusModeState = {
+    full: number;
+    local: number;
+    reconcileScheduled: boolean;
+    readonly wantFull: SubscriptionRef.SubscriptionRef<boolean>;
+  };
+  const statusModes = new WeakMap<AtomRegistry.AtomRegistry, Map<string, StatusModeState>>();
+  const statusModeFor = (registry: AtomRegistry.AtomRegistry, key: string): StatusModeState => {
+    let byKey = statusModes.get(registry);
+    if (byKey === undefined) {
+      byKey = new Map();
+      statusModes.set(registry, byKey);
+    }
+    let state = byKey.get(key);
+    if (state === undefined) {
+      state = {
+        full: 0,
+        local: 0,
+        reconcileScheduled: false,
+        wantFull: Effect.runSync(SubscriptionRef.make(false)),
+      };
+      byKey.set(key, state);
+    }
+    return state;
+  };
+  const reconcileStatusMode = (state: StatusModeState) => {
+    // Keep the idle stream's current mode once all readers unmount so idle TTL never opens a new stream.
+    if (state.full > 0) {
+      Effect.runSync(SubscriptionRef.set(state.wantFull, true));
+    } else if (state.local > 0) {
+      Effect.runSync(SubscriptionRef.set(state.wantFull, false));
+    }
+  };
+  const adjustStatusReader = (
+    registry: AtomRegistry.AtomRegistry,
+    key: string,
+    kind: "full" | "local",
+    delta: 1 | -1,
+  ) => {
+    const state = statusModeFor(registry, key);
+    state[kind] = Math.max(0, state[kind] + delta);
+    if (delta === 1 && state.full > 0) {
+      Effect.runSync(SubscriptionRef.set(state.wantFull, true));
+      return;
+    }
+    if (state.reconcileScheduled) return;
+    state.reconcileScheduled = true;
+    // Defer downgrade/cleanup reconciliation so simultaneous unmounts see both counts at zero.
+    registry.schedulerAsync.makeDispatcher().scheduleTask(() => {
+      state.reconcileScheduled = false;
+      reconcileStatusMode(state);
+    }, 0);
+  };
+  // One shared stream per checkout; switching full/local cancels the outgoing feed immediately while keeping the last value.
+  const statusStream = createEnvironmentSubscriptionAtomFamily(runtime, {
+    label: "environment-data:vcs:status",
+    idleTtlMs: VCS_STATUS_IDLE_TTL_MS,
+    subscribe: ({ cwd }: { readonly cwd: string }) =>
+      Stream.unwrap(
+        Effect.gen(function* () {
+          const registry = yield* AtomRegistry.AtomRegistry;
+          const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
+          const key = statusKey(supervisor.target.environmentId, cwd);
+          const state = statusModeFor(registry, key);
+          return SubscriptionRef.changes(state.wantFull).pipe(
+            Stream.changes,
+            Stream.switchMap((wantFull) =>
+              subscribe(
+                WS_METHODS.subscribeVcsStatus,
+                wantFull ? { cwd } : { cwd, includeRemote: false },
+              ),
+            ),
+            Stream.mapAccum(
+              () => null as VcsStatusResult | null,
+              (current, event) => {
+                const next = applyGitStatusStreamEvent(current, event);
+                return [next, [next]] as const;
+              },
+            ),
+            reloadRefsWhenRevisionMoves(cwd),
+            Stream.ensuring(
+              Effect.sync(() => {
+                if (state.full === 0 && state.local === 0) {
+                  statusModes.get(registry)?.delete(key);
+                }
+              }),
+            ),
+          );
+        }),
+      ),
+  });
+  const statusPresence = Atom.family((presenceKey: string) => {
+    const [kind, key] = JSON.parse(presenceKey) as ["full" | "local", string];
+    return Atom.make((get) => {
+      adjustStatusReader(get.registry, key, kind, 1);
+      get.addFinalizer(() => adjustStatusReader(get.registry, key, kind, -1));
+      return true;
+    }).pipe(Atom.withLabel(`environment-data:vcs:status-presence:${presenceKey}`));
+  });
+  const statusReader = Atom.family((presenceKey: string) => {
+    const [, key] = JSON.parse(presenceKey) as ["full" | "local", string];
+    const [environmentId, cwd] = JSON.parse(key) as [EnvironmentId, string];
+    const stream = statusStream({ environmentId, input: { cwd } });
+    return Atom.transform(
+      stream,
+      (get) => {
+        get(statusPresence(presenceKey));
+        return get(stream);
+      },
+      { initialValueTarget: stream },
+    ).pipe(Atom.withLabel(`environment-data:vcs:status:${presenceKey}`));
+  });
+
   return {
     listRefs,
     // An uncached read for decisions that must match the repository now, not
@@ -368,21 +483,14 @@ export function createVcsEnvironmentAtoms<R, E>(
       scheduler: vcsCommandScheduler,
       concurrency: vcsCommandConcurrency,
     }),
-    status: createEnvironmentSubscriptionAtomFamily(runtime, {
-      label: "environment-data:vcs:status",
-      idleTtlMs: VCS_STATUS_IDLE_TTL_MS,
-      subscribe: (input: EnvironmentRpcInput<typeof WS_METHODS.subscribeVcsStatus>) =>
-        subscribe(WS_METHODS.subscribeVcsStatus, input).pipe(
-          Stream.mapAccum(
-            () => null as VcsStatusResult | null,
-            (current, event) => {
-              const next = applyGitStatusStreamEvent(current, event);
-              return [next, [next]] as const;
-            },
-          ),
-          reloadRefsWhenRevisionMoves(input.cwd),
-        ),
-    }),
+    status: (target: {
+      readonly environmentId: EnvironmentId;
+      readonly input: EnvironmentRpcInput<typeof WS_METHODS.subscribeVcsStatus>;
+    }) => {
+      const key = statusKey(target.environmentId, target.input.cwd);
+      const kind = target.input.includeRemote === false ? "local" : "full";
+      return statusReader(JSON.stringify([kind, key]));
+    },
     pull: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:vcs:pull",
       tag: WS_METHODS.vcsPull,

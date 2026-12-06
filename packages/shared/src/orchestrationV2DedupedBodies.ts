@@ -48,23 +48,35 @@ export function dedupeSubagentBodies<T extends WithSubagentBodies>(
 }
 
 /**
- * A marked body whose record is missing, or whose record field is itself still marked, stays
- * blank and marked; the server only blanks bodies it sent, so either means a server bug.
+ * A marked body whose record is missing, or whose record field is itself blank and marked, stays
+ * blank and marked. When `compactItemBodies` compacted a settled record to a preview with
+ * `*Omitted: true`, restoring from it preserves the preview and keeps `*Omitted: true` so detail
+ * views still know the full body lives on the server.
  */
 export function restoreSubagentBodies<T extends WithSubagentBodies>(
   value: T,
   previous: WithSubagentBodies | undefined,
 ): T {
   if (previous === undefined) return value;
-  const prompt = value.promptOmitted === true && previous.promptOmitted !== true;
-  const result = value.resultOmitted === true && previous.resultOmitted !== true;
-  if (!prompt && !result) return value;
-  const { promptOmitted, resultOmitted, ...rest } = value;
-  // Dropping both optional markers from `T` and keeping the unrestored one leaves a `T`.
+  const restorePrompt =
+    value.promptOmitted === true && value.prompt === "" && previous.prompt !== "";
+  const restoreResult =
+    value.resultOmitted === true && value.result === null && previous.result !== null;
+  if (!restorePrompt && !restoreResult) return value;
+  const keepPromptOmitted = restorePrompt
+    ? previous.promptOmitted === true
+    : value.promptOmitted === true;
+  const keepResultOmitted = restoreResult
+    ? previous.resultOmitted === true
+    : value.resultOmitted === true;
+  const { promptOmitted: _promptOmitted, resultOmitted: _resultOmitted, ...rest } = value;
+  // Dropping both optional markers from `T` and keeping any still-omitted marker leaves a `T`.
   return {
     ...rest,
-    ...(prompt ? { prompt: previous.prompt } : promptOmitted === true ? { promptOmitted } : {}),
-    ...(result ? { result: previous.result } : resultOmitted === true ? { resultOmitted } : {}),
+    ...(restorePrompt ? { prompt: previous.prompt } : {}),
+    ...(keepPromptOmitted ? { promptOmitted: true as const } : {}),
+    ...(restoreResult ? { result: previous.result } : {}),
+    ...(keepResultOmitted ? { resultOmitted: true as const } : {}),
   } as T;
 }
 
@@ -107,7 +119,11 @@ export function restoreTurnItemBodies(
       const files =
         item.filesOmitted === true ? source.checkpointFiles(item.checkpointId) : undefined;
       if (files === undefined) return item;
-      const { filesOmitted: _filesOmitted, ...rest } = item;
+      if (files.length === 0 && (item.filesTotal?.count ?? 0) > 0) return item;
+      if (item.filesTotal !== undefined && files.length < item.filesTotal.count) {
+        return { ...item, files };
+      }
+      const { filesOmitted: _filesOmitted, filesTotal: _filesTotal, ...rest } = item;
       return { ...rest, files };
     }
     case "subagent":
