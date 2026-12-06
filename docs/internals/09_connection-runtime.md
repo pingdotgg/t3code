@@ -15,7 +15,12 @@ consume the runtime. Keeping retry and session ownership here prevents competing
   reports are often wrong, especially for loopback). Only a failed probe replaces the socket, with
   one exception: a socket that died while a phone was suspended gives no close event, so a mobile
   resume connects a replacement beside a probe that is slow to answer, and whichever answers first
-  wins.
+  wins. On mobile, a passed probe also keeps
+  shell and thread subscriptions as they are: a socket that answers it has delivered every earlier
+  update.
+- Android stops JS timers while the app is in the background (iOS runs them only during its short
+  background grace). Pings, debounces, and periodic checks go quiet there, so anything that must
+  reach a host as the app backgrounds is sent from the AppState event, not behind a timer.
 - The [registry](../../packages/client-runtime/src/connection/registry.ts) scopes connections by
   environment. An involuntary disconnect keeps the registration and cached projections; explicit
   removal closes the scope and clears credentials, caches, and drafts. Cloud-account changes apply
@@ -40,7 +45,11 @@ active connections stay manageable without extending the credential's lifetime.
 - **Shell snapshots are intentionally partial.** Servers omit idle subagent children and older
   settled threads on demand; left-out rows load via thread-family, shelf, and search queries. A
   missing shell row therefore never proves a thread is deleted—code that deletes data or worktrees
-  on absence must verify with the family or server first.
+  on absence must verify with the family or server first. Clients commit a cursor after each
+  delta, so the shell stream sends a live child row only after every row its walk to a listed
+  ancestor meets. Each row keeps its own event's sequence. When the stream cannot show that the
+  client holds a chain (a dormant chain wakes, or a resumed stream has not sent it), it sends an
+  authoritative snapshot in place of the child. A resumed stream trusts only the root.
 
 ## Subscriptions, caching, and mutations
 

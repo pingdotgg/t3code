@@ -282,6 +282,29 @@ const SHORTCUTS_METHOD = "t3/notifications/shortcuts";
 const KEY_DOWN_METHOD = "t3/notifications/keydown";
 const OPEN_IMAGE_METHOD = "t3/notifications/open-image";
 
+export const HTML_RENDER_FULLSCREEN_PARAM = "t3-fullscreen";
+
+// Served with the fullscreen document so previously published pages get the bridge too.
+export const HTML_RENDER_ESCAPE_SCRIPT = `<script>
+if (window.parent !== window) {
+  window.addEventListener("keydown", (event) => {
+    if (!event.isTrusted || event.key !== "Escape" || event.isComposing || event.repeat ||
+        document.fullscreenElement || document.querySelector(":modal")) return;
+    // Register during capture to run after the page's existing bubble listeners.
+    const forward = (bubbled) => {
+      if (bubbled !== event || event.defaultPrevented || event.cancelBubble) return;
+      window.parent.postMessage({
+        jsonrpc: "2.0",
+        method: ${JSON.stringify(KEY_DOWN_METHOD)},
+        params: { key: event.key, code: event.code },
+      }, "*");
+    };
+    window.addEventListener("keydown", forward);
+    setTimeout(() => window.removeEventListener("keydown", forward));
+  }, true);
+}
+</script>`;
+
 export function readHtmlRenderContentHeight(data: unknown): number | undefined {
   if (typeof data !== "object" || data === null) return undefined;
   const { jsonrpc, method, params } = data as Record<string, unknown>;
