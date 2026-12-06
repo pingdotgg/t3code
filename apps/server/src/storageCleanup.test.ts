@@ -2280,7 +2280,13 @@ describe("storage cleanup reports and local file policies", () => {
           created_at: timestamp,
           updated_at: timestamp,
           deleted_at: timestamp,
-          payload_json: JSON.stringify(shell({ id: ThreadId.make("thread-wsl") })),
+          payload_json: JSON.stringify(
+            shell({
+              id: ThreadId.make("thread-wsl"),
+              branch: "wsl-feature",
+              worktreePath: `${wslRoot}-worktree`,
+            }),
+          ),
         })}`;
         yield* sql`INSERT INTO orchestration_v2_projection_provider_sessions ${sql.insert({
           provider_session_id: "session-wsl",
