@@ -22640,6 +22640,18 @@
   "f505b62311ba6476": "Andra miljöer",
   "36fe056f9e13d36f": ["Lossa ", ["label"]],
   "b71568956ab7ff02": ["Fäst ", ["label"]],
+  "34bb5bc6948a02bf": [
+    "Kunde inte läsa in aktivitet för ",
+    [
+      "term",
+      "select",
+      {
+        "cr": "ändringsbegäran",
+        "mr": "merge requesten",
+        "other": "pull requesten"
+      }
+    ]
+  ],
   "eb4b4bdfec9dbb03": "Push",
   "4ec9f78607d73a2a": "Push av",
   "160047fa58da3492": "Liveaktiviteter av",

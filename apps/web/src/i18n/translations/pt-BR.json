@@ -22799,6 +22799,18 @@
   "f505b62311ba6476": "Outros ambientes",
   "36fe056f9e13d36f": ["Desafixar ", ["label"]],
   "b71568956ab7ff02": ["Fixar ", ["label"]],
+  "34bb5bc6948a02bf": [
+    "Não foi possível carregar a atividade ",
+    [
+      "term",
+      "select",
+      {
+        "cr": "da solicitação de alteração",
+        "mr": "do merge request",
+        "other": "do pull request"
+      }
+    ]
+  ],
   "eb4b4bdfec9dbb03": "Push",
   "4ec9f78607d73a2a": "Push desativado",
   "160047fa58da3492": "Atividades ao vivo desativadas",

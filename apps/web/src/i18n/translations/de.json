@@ -22855,6 +22855,19 @@
   "f505b62311ba6476": "Andere Umgebungen",
   "36fe056f9e13d36f": [["label"], " loslösen"],
   "b71568956ab7ff02": [["label"], " anheften"],
+  "34bb5bc6948a02bf": [
+    "Aktivität für ",
+    [
+      "term",
+      "select",
+      {
+        "cr": "Änderungsanfrage",
+        "mr": "Merge Request",
+        "other": "Pull Request"
+      }
+    ],
+    " konnte nicht geladen werden"
+  ],
   "eb4b4bdfec9dbb03": "Push",
   "4ec9f78607d73a2a": "Push aus",
   "160047fa58da3492": "Live-Aktivitäten aus",

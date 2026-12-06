@@ -22787,6 +22787,18 @@
   "f505b62311ba6476": "Otros entornos",
   "36fe056f9e13d36f": ["Desfijar ", ["label"]],
   "b71568956ab7ff02": ["Fijar ", ["label"]],
+  "34bb5bc6948a02bf": [
+    "No se pudo cargar la actividad de la ",
+    [
+      "term",
+      "select",
+      {
+        "cr": "solicitud de cambios",
+        "mr": "merge request",
+        "other": "pull request"
+      }
+    ]
+  ],
   "eb4b4bdfec9dbb03": "Push",
   "4ec9f78607d73a2a": "Push desactivado",
   "160047fa58da3492": "Actividades en vivo desactivadas",
