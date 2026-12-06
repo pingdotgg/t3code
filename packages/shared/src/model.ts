@@ -573,19 +573,29 @@ export function resolvePromptInjectedEffort(
   return null;
 }
 
+/**
+ * Trims a message for sending. Before further lines, the first line's indentation is part of
+ * the code or outline the lines form, so only blank lines are dropped from the start.
+ */
+export function trimMessageText(text: string): string {
+  const trimmed = text.replace(/^(?:[^\S\n]*\n)+/u, "").trimEnd();
+  return trimmed.includes("\n") ? trimmed : trimmed.trimStart();
+}
+
 export function applyClaudePromptEffortPrefix(
   text: string,
   effort: string | null | undefined,
 ): string {
-  const trimmed = text.trim();
+  const trimmed = trimMessageText(text);
   if (!trimmed) {
     return trimmed;
   }
+  const body = trimmed.trimStart();
   // Prefixing slash commands prevents Claude invocation; command names allow any token without a second slash.
-  if (effort !== "ultrathink" || /^\/[^\s/]+(?:\s|$)/u.test(trimmed)) {
+  if (effort !== "ultrathink" || /^\/[^\s/]+(?:\s|$)/u.test(body)) {
     return trimmed;
   }
-  if (trimmed.startsWith("Ultrathink:")) {
+  if (body.startsWith("Ultrathink:")) {
     return trimmed;
   }
   return `Ultrathink:\n${trimmed}`;
