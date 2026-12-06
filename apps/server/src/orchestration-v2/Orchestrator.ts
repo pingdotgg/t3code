@@ -1815,15 +1815,21 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const providerAdapters = yield* ProviderAdapterRegistryV2;
-  const isBindingDisconnected = Effect.fn("Orchestrator.isBindingDisconnected")(function* (
+  const sessionSendError = Effect.fn("Orchestrator.sessionSendError")(function* (
     binding: OrchestrationV2ProviderThread | undefined,
   ) {
-    if (!binding?.nativeThreadRef?.nativeId) return false;
+    if (!binding?.nativeThreadRef?.nativeId) return null;
     const adapter = yield* providerAdapters.get(binding.providerInstanceId).pipe(Effect.option);
-    if (Option.isNone(adapter)) return false;
+    if (Option.isNone(adapter)) return null;
     const nativeId = binding.nativeThreadRef.nativeId;
-    if (adapter.value.canSendToSession) return !(yield* adapter.value.canSendToSession(nativeId));
-    return adapter.value.isSessionAccessDenied?.(nativeId) === true;
+    if (adapter.value.canSendToSession)
+      return yield* adapter.value.canSendToSession(nativeId).pipe(
+        Effect.match({
+          onFailure: () => "Could not verify access to this conversation. Try again.",
+          onSuccess: (allowed) => (allowed ? null : disconnectedSessionMessage),
+        }),
+      );
+    return adapter.value.isSessionAccessDenied?.(nativeId) ? disconnectedSessionMessage : null;
   });
   const continuationRequests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
   const providerSessions = yield* ProviderSessionManagerV2;
@@ -2822,15 +2828,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         failureClass !== undefined &&
         failureClass !== "validation_error" &&
         failedRun?.providerInstanceId === queuedRun.providerInstanceId;
-      const disconnected = yield* isBindingDisconnected(
+      const sendError = yield* sessionSendError(
         projection.providerThreads.find(
           (candidate) => candidate.id === projection.thread.activeProviderThreadId,
         ),
       );
-      if (worktreeMissing || instanceDisabled || providerFailed || disconnected) {
+      if (worktreeMissing || instanceDisabled || providerFailed || sendError) {
         // A buffered wake prompts nothing: it replays output the CLI already produced.
         const wakes =
-          worktreeMissing || instanceDisabled || disconnected
+          worktreeMissing || instanceDisabled || sendError
             ? []
             : queuedRunsInDeliveryOrder(projection).filter((run) => {
                 const message = projection.messages.find(
@@ -7799,11 +7805,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       (candidate) => candidate.id === projection.thread.activeProviderThreadId,
     );
     const activeProviderInstanceId = activeBinding?.providerInstanceId;
-    if (yield* isBindingDisconnected(activeBinding)) {
+    const sendError = yield* sessionSendError(activeBinding);
+    if (sendError) {
       return yield* new OrchestratorDispatchError({
         commandId: command.commandId,
         commandType: command.type,
-        cause: disconnectedSessionMessage,
+        cause: sendError,
       });
     }
     // Another provider is handed what ran since it last saw the thread, which can be older than
@@ -17395,15 +17402,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           });
         }
         const queued = runs.filter((run) => run.status === "queued");
-        if (
-          yield* isBindingDisconnected(
-            providerThreads.find((candidate) => candidate.id === thread.activeProviderThreadId),
-          )
-        ) {
+        const sendError = yield* sessionSendError(
+          providerThreads.find((candidate) => candidate.id === thread.activeProviderThreadId),
+        );
+        if (sendError) {
           return yield* new OrchestratorDispatchError({
             commandId: command.commandId,
             commandType: command.type,
-            cause: disconnectedSessionMessage,
+            cause: sendError,
           });
         }
         const { messages } = yield* loadProjectionForCommand(command, ["messages"], {

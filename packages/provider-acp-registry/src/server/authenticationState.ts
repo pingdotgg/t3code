@@ -182,7 +182,7 @@ export const makeAcpRegistryAuthenticationState = Effect.fn("makeAcpRegistryAuth
         return passive;
       }),
       isSessionAccessDenied: (nativeThreadId: string) => denied.has(nativeThreadId),
-      canSendToSession: (id: string, verify: Effect.Effect<boolean>) =>
+      canSendToSession: <E>(id: string, verify: Effect.Effect<boolean, E>) =>
         Effect.suspend(() => {
           if (denied.has(id)) return Effect.succeed(false);
           return recovering.has(id) ? verify : Effect.succeed(true);

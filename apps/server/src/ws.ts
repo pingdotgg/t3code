@@ -1,4 +1,3 @@
-import { PROVIDER_SESSION_ACCESS_DENIED_CODE } from "@t3tools/contracts";
 import {
   AgentToolsListError,
   GitCommandError,
@@ -1783,20 +1782,15 @@ export const layerWsRpc = (
             };
             return acpRegistrySessions.findOwner(idInput).pipe(
               Effect.flatMap((owner) => {
-                const threadId = owner ?? AcpRegistrySessions.importedThreadId(idInput);
+                const threadId = owner?.threadId ?? AcpRegistrySessions.importedThreadId(idInput);
                 return threadManagement.getThreadShell(threadId).pipe(
                   Effect.map((thread) => ({
                     ...session,
                     importedThreadId: thread === null ? null : threadId,
-                    ...(owner !== null &&
-                    thread?.lastErrorCode === PROVIDER_SESSION_ACCESS_DENIED_CODE
+                    ...(AcpRegistrySessions.isDisconnectedSession(owner, thread)
                       ? { disconnected: true }
                       : {}),
-                    ...(thread !== null &&
-                    AgentSessionImporter.isNativeHistoryPending({
-                      historyOrigin: thread.historyOrigin,
-                      hasRun: thread.latestRunId !== null,
-                    })
+                    ...(thread !== null && AcpRegistrySessions.isHistoryPending(owner, thread)
                       ? { nativeHistoryPending: true }
                       : {}),
                   })),
@@ -1839,7 +1833,7 @@ export const layerWsRpc = (
               sessionId: input.sessionId,
             };
             const threadId =
-              (yield* acpRegistrySessions.findOwner(idInput)) ??
+              (yield* acpRegistrySessions.findOwner(idInput))?.threadId ??
               AcpRegistrySessions.importedThreadId(idInput);
             const importedThread = yield* threadManagement.getThreadShell(threadId).pipe(
               Effect.mapError(

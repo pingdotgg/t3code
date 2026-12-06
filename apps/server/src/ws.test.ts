@@ -2466,7 +2466,12 @@ const acpStores = Layer.mergeAll(
 
 const seedAcpThread = Effect.fn(function* (
   sessionId: string,
-  state: { readonly imported: boolean; readonly ran: boolean; readonly nativeId?: string },
+  state: {
+    readonly imported: boolean;
+    readonly ran: boolean;
+    readonly nativeId?: string;
+    readonly disconnected?: boolean;
+  },
 ) {
   const sink = yield* EventSink.EventSinkV2;
   const now = DateTime.makeUnsafe("2026-10-23T00:00:00.000Z");
@@ -2483,7 +2488,12 @@ const seedAcpThread = Effect.fn(function* (
     interactionMode: "default",
     branch: null,
     worktreePath: null,
-    activeProviderThreadId: null,
+    activeProviderThreadId: state.disconnected
+      ? ProviderThreadId.make(`${threadId}:provider`)
+      : null,
+    ...(state.disconnected
+      ? { deniedNativeHistoryBinding: ProviderThreadId.make(`${threadId}:provider`) }
+      : {}),
     ...(state.imported ? { historyOrigin: "v1_import" as const } : {}),
     lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
     forkedFrom: null,
@@ -2555,6 +2565,18 @@ const seedAcpThread = Effect.fn(function* (
       },
     });
   }
+  const binding = events.find((event) => event.type === "provider-thread.updated");
+  if (state.disconnected && binding) {
+    events.splice(events.indexOf(binding), 0, {
+      ...binding,
+      id: EventId.make(`${threadId}:previous`),
+      payload: {
+        ...binding.payload,
+        id: ProviderThreadId.make(`${threadId}:previous`),
+        nativeThreadRef: { driver: acpDriver, nativeId: "previous-session", strength: "strong" },
+      },
+    });
+  }
   yield* sink.write({ events });
   return threadId;
 });
@@ -2577,6 +2599,7 @@ it.effect("ACP session RPCs list a thread missing its history and repair it on i
       imported: false,
       ran: false,
       nativeId: "cross-project",
+      disconnected: true,
     });
     const repaired: Array<{ threadId: ThreadId; workspaceRoot: string }> = [];
     const deleted: Array<string> = [];
@@ -2590,6 +2613,10 @@ it.effect("ACP session RPCs list a thread missing its history and repair it on i
     });
     const instance = {
       driverKind: acpDriver,
+      orchestrationAdapter: {
+        verifySessionRead: (id: string, cwd: string) =>
+          Effect.succeed(id === "cross-project" && cwd === ownerRoot),
+      },
       snapshot: {
         getSnapshot: Effect.succeed({
           nativeSessions: { canList: true, canLoad: true, canDelete: true },
@@ -2600,9 +2627,15 @@ it.effect("ACP session RPCs list a thread missing its history and repair it on i
           Effect.succeed({
             sessions:
               cwd === "/workspace/acp"
-                ? ["new", "pending", "complete", "ran", "owned-session", "cross-project"].map(
-                    session,
-                  )
+                ? [
+                    "new",
+                    "pending",
+                    "complete",
+                    "ran",
+                    "owned-session",
+                    "cross-project",
+                    "previous-session",
+                  ].map(session)
                 : [],
             nextCursor: null,
             canLoad: true,
@@ -2616,7 +2649,6 @@ it.effect("ACP session RPCs list a thread missing its history and repair it on i
       },
     } as unknown as ProviderInstance;
     const dependencies = Layer.mergeAll(
-      Layer.mock(ProviderAuthService.ProviderAuthService)({}),
       layerUnusedConfigRpcServices,
       Layer.fresh(layerConfigSources),
       Layer.mock(ExternalLauncher.ExternalLauncher)({}),
@@ -2664,6 +2696,7 @@ it.effect("ACP session RPCs list a thread missing its history and repair it on i
           Effect.sync(() => repaired.push({ threadId, workspaceRoot })).pipe(Effect.as(1)),
       }),
       Layer.succeed(SqlClient.SqlClient, sql),
+      Layer.mock(ProviderAuthService.ProviderAuthService)({ recordSessionRead: () => Effect.void }),
     );
     const services = AcpRegistrySessions.layer.pipe(Layer.provideMerge(dependencies));
     const client = yield* RpcTest.makeClient(acpSessionRpcs).pipe(
@@ -2705,6 +2738,7 @@ it.effect("ACP session RPCs list a thread missing its history and repair it on i
         ["ran", ran, undefined],
         ["owned-session", owned, undefined],
         ["cross-project", crossProject, true],
+        ["previous-session", crossProject, undefined],
       ],
     );
 
@@ -2740,6 +2774,10 @@ it.effect("ACP session RPCs list a thread missing its history and repair it on i
       ({ sessionId }) => sessionId === "cross-project",
     );
     assert.strictEqual(pendingElsewhere?.nativeHistoryPending, true);
+    assert.strictEqual(pendingElsewhere?.disconnected, true);
+    assert.isUndefined(
+      otherListing.sessions.find(({ sessionId }) => sessionId === "previous-session")?.disconnected,
+    );
 
     const retried = yield* client[WS_METHODS.serverImportAcpRegistrySession]({
       instanceId: acpInstanceId,
@@ -2750,7 +2788,7 @@ it.effect("ACP session RPCs list a thread missing its history and repair it on i
     assert.strictEqual(retried.threadId, crossProject);
     assert.deepEqual(repaired, [
       { threadId: pending, workspaceRoot: "/workspace/acp" },
-      { threadId: crossProject, workspaceRoot: "/workspace/acp" },
+      { threadId: crossProject, workspaceRoot: "/workspace/moved" },
     ]);
   }).pipe(
     Effect.provide(

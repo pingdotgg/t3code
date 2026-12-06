@@ -515,7 +515,11 @@ const make = Effect.gen(function* () {
         input.threadId,
         Effect.gen(function* () {
           const current = yield* pendingThread;
-          if (current === null) return 0;
+          if (
+            current === null ||
+            current.thread.activeProviderThreadId !== records?.thread.activeProviderThreadId
+          )
+            return 0;
           const { deniedNativeHistoryBinding: _denial, ...thread } = current.thread;
           yield* eventSink.write({
             events: [
@@ -539,7 +543,10 @@ const make = Effect.gen(function* () {
     if (records === null) return 0;
     const { thread, providerThreads } = records;
     const providerThread = providerThreads.find(
-      (candidate) => candidate.appThreadId === input.threadId && candidate.nativeThreadRef !== null,
+      (candidate) =>
+        candidate.appThreadId === input.threadId &&
+        candidate.nativeThreadRef !== null &&
+        (thread.activeProviderThreadId === null || candidate.id === thread.activeProviderThreadId),
     );
     const nativeThreadId = providerThread?.nativeThreadRef?.nativeId;
     if (providerThread === undefined || nativeThreadId == null) return 0;

@@ -2,11 +2,13 @@ import {
   AcpRegistryOperationError,
   CommandId,
   PROVIDER_SESSION_ACCESS_DENIED_CODE,
-  ThreadId,
+  type ThreadId,
   type AcpRegistryImportSessionInput,
   type AcpRegistryImportSessionResult,
   type Project,
   type ProjectId,
+  type ProviderThreadId,
+  type OrchestrationV2ThreadShell,
   type ProviderDriverKind,
   type ProviderInstanceId,
 } from "@t3tools/contracts";
@@ -40,6 +42,34 @@ export const importedThreadId = (input: {
     nativeThreadId: input.sessionId,
   });
 
+interface SessionOwner {
+  readonly threadId: ThreadId;
+  readonly bindingId: ProviderThreadId;
+}
+
+export function isDisconnectedSession(
+  owner: SessionOwner | null,
+  thread: OrchestrationV2ThreadShell | null,
+) {
+  return (
+    owner !== null &&
+    thread?.activeProviderThreadId === owner.bindingId &&
+    thread.lastErrorCode === PROVIDER_SESSION_ACCESS_DENIED_CODE
+  );
+}
+
+export function isHistoryPending(owner: SessionOwner | null, thread: OrchestrationV2ThreadShell) {
+  return (
+    (!owner ||
+      !thread.activeProviderThreadId ||
+      owner.bindingId === thread.activeProviderThreadId) &&
+    AgentSessionImporter.isNativeHistoryPending({
+      historyOrigin: thread.historyOrigin,
+      hasRun: thread.latestRunId !== null,
+    })
+  );
+}
+
 export class AcpRegistrySessions extends Context.Service<
   AcpRegistrySessions,
   {
@@ -55,7 +85,7 @@ export class AcpRegistrySessions extends Context.Service<
       readonly driver: ProviderDriverKind;
       readonly instanceId: ProviderInstanceId;
       readonly sessionId: string;
-    }) => Effect.Effect<ThreadId | null, AcpRegistryOperationError>;
+    }) => Effect.Effect<SessionOwner | null, AcpRegistryOperationError>;
     /**
      * Binds a native ACP session to a T3 thread and copies its history in. Importing a
      * session whose thread still lacks its history repairs that thread instead.
@@ -84,15 +114,15 @@ const make = Effect.gen(function* () {
     readonly instanceId: ProviderInstanceId;
     readonly sessionId: string;
   }) {
-    const rows = yield* sql<{ readonly thread_id: string }>`
-      SELECT provider.thread_id
+    const rows = yield* sql<SessionOwner>`
+      SELECT provider.thread_id AS threadId, provider.provider_thread_id AS bindingId
       FROM orchestration_v2_projection_provider_threads AS provider
       JOIN orchestration_v2_projection_threads AS thread ON thread.thread_id = provider.thread_id
       WHERE provider.driver = ${input.driver}
         AND provider.provider_instance_id = ${input.instanceId}
         AND json_extract(provider.payload_json, '$.nativeThreadRef.nativeId') = ${input.sessionId}
         AND thread.deleted_at IS NULL
-      ORDER BY thread.updated_at DESC
+      ORDER BY (provider.provider_thread_id = thread.active_provider_thread_id) DESC, thread.updated_at DESC
       LIMIT 1
     `.pipe(
       Effect.mapError(
@@ -104,7 +134,7 @@ const make = Effect.gen(function* () {
           }),
       ),
     );
-    return rows[0] ? ThreadId.make(rows[0].thread_id) : null;
+    return rows[0] ?? null;
   });
 
   const project = Effect.fn("AcpRegistrySessions.project")(function* (projectId: ProjectId) {
@@ -168,7 +198,7 @@ const make = Effect.gen(function* () {
       sessionId: input.sessionId,
     };
     const owner = yield* findOwner(sessionKey);
-    const threadId = owner ?? importedThreadId(sessionKey);
+    const threadId = owner?.threadId ?? importedThreadId(sessionKey);
     const existing = yield* threadManagement.getThreadShell(threadId).pipe(
       Effect.mapError(
         (cause) =>
@@ -183,17 +213,30 @@ const make = Effect.gen(function* () {
       // A derived ID alone does not verify the native session binding for a cross-project repair.
       if (owner === null && existing.projectId !== input.projectId)
         return { threadId, imported: false } as const;
+      let historyDirectory = workspaceRoot;
       if (
-        owner !== null &&
-        existing.lastErrorCode === PROVIDER_SESSION_ACCESS_DENIED_CODE &&
+        isDisconnectedSession(owner, existing) &&
         instance.orchestrationAdapter.verifySessionRead
       ) {
-        const cwd =
+        historyDirectory =
           existing.worktreePath ??
           (existing.projectId === input.projectId
             ? workspaceRoot
             : (yield* project(existing.projectId)).workspaceRoot);
-        if (!(yield* instance.orchestrationAdapter.verifySessionRead(input.sessionId, cwd))) {
+        if (
+          !(yield* instance.orchestrationAdapter
+            .verifySessionRead(input.sessionId, historyDirectory)
+            .pipe(
+              Effect.mapError(
+                (cause) =>
+                  new AcpRegistryOperationError({
+                    reason: "session_import_failed",
+                    message: "Could not verify access to this conversation. Try again.",
+                    cause,
+                  }),
+              ),
+            ))
+        ) {
           return yield* new AcpRegistryOperationError({
             reason: "session_import_failed",
             message: "Could not reconnect to this conversation.",
@@ -211,22 +254,20 @@ const make = Effect.gen(function* () {
           ),
         );
       }
-      const repairing = AgentSessionImporter.isNativeHistoryPending({
-        historyOrigin: existing.historyOrigin,
-        hasRun: existing.latestRunId !== null,
-      });
-      if (!repairing) return { threadId, imported: false } as const;
-      yield* agentSessionImporter.importNativeHistory({ threadId, workspaceRoot }).pipe(
-        Effect.mapError(
-          (cause) =>
-            new AcpRegistryOperationError({
-              reason: "session_import_failed",
-              message: "Could not import the ACP session history.",
-              threadId,
-              cause,
-            }),
-        ),
-      );
+      if (!isHistoryPending(owner, existing)) return { threadId, imported: false } as const;
+      yield* agentSessionImporter
+        .importNativeHistory({ threadId, workspaceRoot: historyDirectory })
+        .pipe(
+          Effect.mapError(
+            (cause) =>
+              new AcpRegistryOperationError({
+                reason: "session_import_failed",
+                message: "Could not import the ACP session history.",
+                threadId,
+                cause,
+              }),
+          ),
+        );
       return { threadId, imported: true } as const;
     }
 
@@ -276,7 +317,7 @@ const make = Effect.gen(function* () {
             }),
         ),
       );
-      if (racedOwner !== null) return { threadId: racedOwner, imported: false } as const;
+      if (racedOwner !== null) return { threadId: racedOwner.threadId, imported: false } as const;
       return yield* new AcpRegistryOperationError({
         reason: "session_import_failed",
         message: "Could not create a T3 thread for the ACP session.",

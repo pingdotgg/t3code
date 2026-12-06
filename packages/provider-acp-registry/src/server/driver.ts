@@ -1,4 +1,5 @@
 import { isAcpSessionAccessDenied } from "@t3tools/provider-core/server/failure";
+import { ProviderAdapterProtocolError } from "@t3tools/provider-core/server/ProviderAdapter";
 import {
   officialAcpRegistryIconUrlForAgentId,
   ProviderDriverKind,
@@ -705,7 +706,18 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
         Effect.provideService(AcpRegistrySupport.AcpRegistryCatalog, catalog),
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
         Effect.provideService(SecureRandom.SecureRandom, random),
-        Effect.isSuccess,
+        Effect.as(true),
+        Effect.catch((cause) =>
+          isAcpSessionAccessDenied(cause)
+            ? Effect.succeed(false)
+            : Effect.fail(
+                new ProviderAdapterProtocolError({
+                  driver: DRIVER_KIND,
+                  detail: "Could not verify access to this conversation. Try again.",
+                  cause,
+                }),
+              ),
+        ),
       );
     });
     const orchestrationAdapter = yield* AcpRegistryAdapterV2Driver.create({
