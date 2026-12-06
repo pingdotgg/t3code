@@ -26,6 +26,7 @@ import {
   listLoginShellCandidates,
   mergePathEntries,
   mergePathValues,
+  npmNodeShimScript,
   npmShimExecutable,
   preferGitForWindowsBinary,
   readEnvironmentFromLoginShell,
@@ -428,6 +429,99 @@ describe("npmShimExecutable", () => {
         shimPath,
         () => nodeScript,
         () => true,
+      ),
+    ).toBeUndefined();
+  });
+});
+
+describe("npmNodeShimScript", () => {
+  const directory = "C:\\Users\\me\\AppData\\Roaming\\npm";
+  const shimPath = `${directory}\\dsh.cmd`;
+  const script = `${directory}\\node_modules\\@deepseek-ai\\dsh\\lib\\bin.js`;
+  const nodeShim = NPM_OPENCODE_SHIM.replace(
+    '"%dp0%\\node_modules\\opencode-ai\\bin\\opencode.exe"   %*',
+    [
+      "",
+      'IF EXIST "%dp0%\\node.exe" (',
+      '  SET "_prog=%dp0%\\node.exe"',
+      ") ELSE (",
+      '  SET "_prog=node"',
+      "  SET PATHEXT=%PATHEXT:;.JS;=;%",
+      ")",
+      "",
+      'endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\\node_modules\\@deepseek-ai\\dsh\\lib\\bin.js" %*',
+    ].join("\r\n"),
+  );
+
+  it("finds the script npm's shim runs with node", () => {
+    expect(
+      npmNodeShimScript(
+        shimPath,
+        () => nodeShim,
+        (file) => file === script,
+      ),
+    ).toEqual({
+      script,
+      bundledNode: undefined,
+    });
+    expect(
+      npmNodeShimScript(
+        shimPath,
+        () => nodeShim,
+        () => true,
+      ),
+    ).toEqual({
+      script,
+      bundledNode: `${directory}\\node.exe`,
+    });
+    // cmd-shim 9 resets PATHEXT on the launch line instead.
+    const cmdShim9 = nodeShim
+      .replace("  SET PATHEXT=%PATHEXT:;.JS;=;%\r\n", "")
+      .replace(
+        'title %COMSPEC% & "%_prog%"',
+        'title %COMSPEC% & set PATHEXT=%PATHEXT:;.JS;=;% & "%_prog%"',
+      );
+    expect(
+      npmNodeShimScript(
+        shimPath,
+        () => cmdShim9,
+        (file) => file === script,
+      ),
+    ).toEqual({
+      script,
+      bundledNode: undefined,
+    });
+    const mixed = cmdShim9.replace(") ELSE (", ") ELSE (\r\n  SET PATHEXT=%PATHEXT:;.JS;=;%");
+    expect(
+      npmNodeShimScript(
+        shimPath,
+        () => mixed,
+        () => true,
+      ),
+    ).toBeUndefined();
+  });
+
+  it("keeps shims that pass node arguments or run something else", () => {
+    const withNodeArgs = nodeShim.replace('"%_prog%"  ', '"%_prog%" --inspect ');
+    expect(
+      npmNodeShimScript(
+        shimPath,
+        () => withNodeArgs,
+        () => true,
+      ),
+    ).toBeUndefined();
+    expect(
+      npmNodeShimScript(
+        shimPath,
+        () => NPM_OPENCODE_SHIM,
+        () => true,
+      ),
+    ).toBeUndefined();
+    expect(
+      npmNodeShimScript(
+        shimPath,
+        () => nodeShim,
+        () => false,
       ),
     ).toBeUndefined();
   });

@@ -1199,6 +1199,54 @@ export function npmShimExecutable(
   return isFile(executable) ? executable : undefined;
 }
 
+// npm cmd-shim formats for `#!/usr/bin/env node` scripts without extra node arguments.
+// cmd-shim 9 moved the PATHEXT reset onto the launch line.
+const NPM_NODE_SHIM_PROGRAM = [
+  'IF EXIST "%dp0%\\node.exe" (',
+  '  SET "_prog=%dp0%\\node.exe"',
+  ") ELSE (",
+  '  SET "_prog=node"',
+];
+const NPM_NODE_SHIM_FORMATS = [
+  {
+    program: [...NPM_NODE_SHIM_PROGRAM, "  SET PATHEXT=%PATHEXT:;.JS;=;%", ")"],
+    run: /^endLocal & goto #_undefined_# 2>NUL \|\| title %COMSPEC% & "%_prog%" {2}"%dp0%\\([^"%]+)" %\*$/,
+  },
+  {
+    program: [...NPM_NODE_SHIM_PROGRAM, ")"],
+    run: /^endLocal & goto #_undefined_# 2>NUL \|\| title %COMSPEC% & set PATHEXT=%PATHEXT:;\.JS;=;% & "%_prog%" {2}"%dp0%\\([^"%]+)" %\*$/,
+  },
+];
+
+/**
+ * The script npm's shim runs with node, and the node.exe beside the shim when present
+ * (otherwise the shim runs `node` from PATH), so callers can launch it without a shell.
+ */
+export function npmNodeShimScript(
+  shimPath: string,
+  readFile: (filePath: string) => string | undefined = readFileSyncOrUndefined,
+  isFile: (filePath: string) => boolean = isFileSync,
+): { readonly script: string; readonly bundledNode: string | undefined } | undefined {
+  const path = NodePath.win32;
+  if (path.extname(shimPath).toLowerCase() !== ".cmd") return undefined;
+  const lines = readFile(shimPath)
+    ?.split(/\r?\n/)
+    .filter((line) => line.length > 0);
+  if (lines === undefined) return undefined;
+  const target = NPM_NODE_SHIM_FORMATS.map(({ program, run }) => {
+    const expected = [...NPM_EXECUTABLE_SHIM_PREFIX, ...program];
+    if (lines.length !== expected.length + 1) return undefined;
+    if (expected.some((line, index) => lines[index] !== line)) return undefined;
+    return run.exec(lines.at(-1)!)?.[1];
+  }).find((match) => match !== undefined);
+  if (target === undefined) return undefined;
+  const directory = path.dirname(shimPath);
+  const script = path.join(directory, target);
+  if (!isFile(script)) return undefined;
+  const bundledNode = path.join(directory, "node.exe");
+  return { script, bundledNode: isFile(bundledNode) ? bundledNode : undefined };
+}
+
 export type XcodeGitLocator = (env: NodeJS.ProcessEnv) => string | undefined;
 
 // xcrun honors DEVELOPER_DIR and the `xcode-select` choice, as the shim does.
