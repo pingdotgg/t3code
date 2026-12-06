@@ -1147,7 +1147,6 @@ it.effect("refreshes only files whose fingerprint changed across diff preview re
     let aFingerprint: string | undefined = "fp-a1";
     let bFingerprint: string | undefined = "fp-b1";
     let diffHash = "hash-1";
-    let patchesDeferred = true;
     const rpcSession = {
       client: {
         [WS_METHODS.reviewGetDiffPreview]: (input: ReviewDiffPreviewInput) =>
@@ -1170,7 +1169,7 @@ it.effect("refreshes only files whose fingerprint changed across diff preview re
                   diff: "",
                   diffHash,
                   truncated: false,
-                  ...(patchesDeferred ? { patchesDeferred: true } : {}),
+                  patchesDeferred: true,
                   files: [
                     {
                       path: "a.ts",
@@ -1248,8 +1247,7 @@ it.effect("refreshes only files whose fingerprint changed across diff preview re
     expect(patchReads.get("a.ts")).toBe(1);
     expect(patchReads.get("b.ts")).toBe(2);
 
-    // Without a per-file fingerprint, deferred previews fall back to generatedAt so same-line-count
-    // edits on older servers or submodules never stay stale.
+    // Without a per-file fingerprint, as from older servers or submodules, every refresh re-reads.
     now = 3;
     aFingerprint = undefined;
     bFingerprint = undefined;
@@ -1268,29 +1266,10 @@ it.effect("refreshes only files whose fingerprint changed across diff preview re
     yield* readEnvironmentQuery(registry, patchB);
     expect(patchReads.get("a.ts")).toBe(3);
     expect(patchReads.get("b.ts")).toBe(4);
-
-    // Non-deferred, untruncated previews hash the full patch into diffHash, so unchanged refreshes stay cached.
-    now = 5;
-    patchesDeferred = false;
-    diffHash = "legacy-full-hash";
-    registry.refresh(preview);
-    yield* readEnvironmentQuery(registry, preview);
-    yield* readEnvironmentQuery(registry, patchA);
-    yield* readEnvironmentQuery(registry, patchB);
-    expect(patchReads.get("a.ts")).toBe(4);
-    expect(patchReads.get("b.ts")).toBe(5);
-
-    now = 6;
-    registry.refresh(preview);
-    yield* readEnvironmentQuery(registry, preview);
-    yield* readEnvironmentQuery(registry, patchA);
-    yield* readEnvironmentQuery(registry, patchB);
-    expect(patchReads.get("a.ts")).toBe(4);
-    expect(patchReads.get("b.ts")).toBe(5);
   }),
 );
 
-it.effect("re-reads a patch on user Refresh after edits that cancel out (A → B → A)", () =>
+it.effect("re-reads a patch read at B once its preview returns to A, and on Refresh", () =>
   Effect.gen(function* () {
     let now = 0;
     using _now = vi.spyOn(Date, "now").mockImplementation(() => now);
@@ -1359,28 +1338,36 @@ it.effect("re-reads a patch on user Refresh after edits that cancel out (A → B
     expect((yield* readEnvironmentQuery(registry, patch)).diff).toBe("diff-B");
     fileVersion = "A";
 
+    // The preview's key is unchanged (A → A), but the patch's fingerprint is B.
     now = 2;
     registry.refresh(preview);
-    review.markDiffPreviewUserRefresh(registry, previewTarget);
     yield* readEnvironmentQuery(registry, preview);
     expect((yield* readEnvironmentQuery(registry, patch)).diff).toBe("diff-A");
     expect(patchReads).toBe(2);
 
-    // The Refresh is spent: an automatic unchanged refresh keeps the patch cached.
+    // An unchanged refresh keeps the matching patch cached.
     now = 3;
     registry.refresh(preview);
     yield* readEnvironmentQuery(registry, preview);
     yield* readEnvironmentQuery(registry, patch);
     expect(patchReads).toBe(2);
 
-    // A user Refresh that also changes the key reads the patch once, not twice.
+    // A user Refresh re-reads the patch even when nothing changed.
     now = 4;
-    fileVersion = "C";
-    registry.refresh(preview);
     review.markDiffPreviewUserRefresh(registry, previewTarget);
+    registry.refresh(preview);
+    yield* readEnvironmentQuery(registry, preview);
+    yield* readEnvironmentQuery(registry, patch);
+    expect(patchReads).toBe(3);
+
+    // A user Refresh that also changes the file reads the patch once, not twice.
+    now = 5;
+    fileVersion = "C";
+    review.markDiffPreviewUserRefresh(registry, previewTarget);
+    registry.refresh(preview);
     yield* readEnvironmentQuery(registry, preview);
     expect((yield* readEnvironmentQuery(registry, patch)).diff).toBe("diff-C");
-    expect(patchReads).toBe(3);
+    expect(patchReads).toBe(4);
   }),
 );
 
@@ -1465,8 +1452,8 @@ it.effect("re-reads a patch read during a pending preview once the user Refreshe
     // The file returns to A, then the user clicks Refresh while the preview still waits.
     now = 3;
     fileVersion = "A";
-    registry.refresh(preview);
     review.markDiffPreviewUserRefresh(registry, previewTarget);
+    registry.refresh(preview);
     yield* Deferred.succeed(releasePreview, undefined);
     yield* readEnvironmentQuery(registry, preview);
     expect((yield* readEnvironmentQuery(registry, patch)).diff).toBe("diff-A");

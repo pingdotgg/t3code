@@ -454,10 +454,12 @@ const measureDiffPatchRefetchesOnUnchangedPreview = Effect.fn(
     }),
   );
 
-  const unmounts = [registry.mount(previewAtom), ...patchAtoms.map((atom) => registry.mount(atom))];
+  const unmounts = [registry.mount(previewAtom)];
   yield* Effect.addFinalizer(() => Effect.sync(() => unmounts.forEach((unmount) => unmount())));
 
+  // Clients list patches from the loaded preview, so they mount once it settles.
   const initialPreview = yield* readAtomValue(registry, previewAtom);
+  unmounts.push(...patchAtoms.map((atom) => registry.mount(atom)));
   yield* Effect.forEach(patchAtoms, (atom) => readAtomValue(registry, atom));
   expect(patchReads).toBe(filePaths.length);
 

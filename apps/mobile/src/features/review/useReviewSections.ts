@@ -191,22 +191,23 @@ export function useReviewSections(input: {
       activeTurnDiff.refresh();
       return;
     }
+    if (environmentId !== undefined && selectedThreadCwd !== null) {
+      const refreshedKinds =
+        selectedSection?.kind === "working-tree" || selectedSection?.kind === "branch-range"
+          ? [selectedSection.kind]
+          : (["working-tree", "branch-range"] as const);
+      for (const sourceKind of refreshedKinds) {
+        reviewEnvironment.markDiffPreviewUserRefresh(atomRegistry, {
+          environmentId,
+          input: { cwd: selectedThreadCwd, sourceKind },
+        });
+      }
+    }
     if (selectedGitPreview) {
       selectedGitPreview.refresh();
     } else {
       workingTreePreview.refresh();
       branchPreview.refresh();
-    }
-    if (environmentId === undefined || selectedThreadCwd === null) return;
-    const refreshedKinds =
-      selectedSection?.kind === "working-tree" || selectedSection?.kind === "branch-range"
-        ? [selectedSection.kind]
-        : (["working-tree", "branch-range"] as const);
-    for (const sourceKind of refreshedKinds) {
-      reviewEnvironment.markDiffPreviewUserRefresh(atomRegistry, {
-        environmentId,
-        input: { cwd: selectedThreadCwd, sourceKind },
-      });
     }
   };
 

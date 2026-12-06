@@ -2783,10 +2783,14 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           yield* initRepoWithCommit(cwd);
           yield* writeTextFile(cwd, "a.txt", "aaa\n");
           yield* writeTextFile(cwd, "b.txt", "bbb\n");
-          yield* git(cwd, ["add", "a.txt", "b.txt"]);
+          yield* writeTextFile(cwd, "gone.txt", "gone\n");
+          yield* git(cwd, ["add", "a.txt", "b.txt", "gone.txt"]);
           yield* git(cwd, ["commit", "-m", "Add a and b"]);
           yield* writeTextFile(cwd, "a.txt", "111\n");
           yield* writeTextFile(cwd, "b.txt", "222\n");
+          // A deletion makes rename detection hash the untracked file in the preview.
+          yield* git(cwd, ["rm", "-q", "gone.txt"]);
+          yield* writeTextFile(cwd, "new.txt", "new\n");
           const driver = yield* GitVcsDriver.GitVcsDriver;
 
           const withoutFlag = yield* driver.getReviewDiffPreview({
@@ -2816,6 +2820,23 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           assert.isDefined(bFirst);
           assert.equal(fpOf(second, "a.txt"), aFirst);
           assert.equal(fpOf(second, "b.txt"), bFirst);
+          // A file read carries the same fingerprint, so clients can match a patch to its preview.
+          for (const stat of first.sources[0]!.files?.filter((file) =>
+            ["a.txt", "new.txt"].includes(file.path),
+          ) ?? []) {
+            const patch = yield* driver.getReviewDiffPreview({
+              cwd,
+              includeFileFingerprints: true,
+              file: {
+                sourceKind: "working-tree",
+                path: stat.path,
+                previousPath: null,
+                ...(stat.changeType ? { changeType: stat.changeType } : {}),
+              },
+            });
+            assert.isDefined(stat.fingerprint);
+            assert.equal(patch.sources[0]!.files?.[0]?.fingerprint, stat.fingerprint);
+          }
 
           // Same byte length and line counts within the same tick must still move a.txt's fingerprint only.
           yield* writeTextFile(cwd, "a.txt", "333\n");
@@ -2829,6 +2850,45 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           assert.notEqual(fpOf(afterEdit, "a.txt"), aFirst);
           assert.equal(fpOf(afterEdit, "b.txt"), bFirst);
         }),
+    );
+
+    it.effect("omits fingerprints while replace refs swap diffed objects", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        yield* initRepoWithCommit(cwd);
+        yield* writeTextFile(cwd, "a.txt", "one\n");
+        yield* git(cwd, ["add", "a.txt"]);
+        yield* git(cwd, ["commit", "-m", "one"]);
+        yield* writeTextFile(cwd, "a.txt", "two\n");
+        yield* git(cwd, ["add", "a.txt"]);
+        yield* git(cwd, ["commit", "-m", "two"]);
+        const commitSha = yield* git(cwd, ["rev-parse", "HEAD"]);
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        const read = () =>
+          driver.getReviewDiffPreview({
+            cwd,
+            commitSha,
+            metadataOnly: true,
+            includeFileFingerprints: true,
+          });
+        const before = yield* read();
+        // The replacement keeps the raw OIDs and line counts that fingerprints hash.
+        yield* writeTextFile(cwd, "three.txt", "six\n");
+        const replacement = yield* git(cwd, ["hash-object", "-w", "three.txt"]);
+        const original = yield* git(cwd, ["rev-parse", `${commitSha}:a.txt`]);
+        yield* git(cwd, ["replace", original, replacement]);
+        const patch = yield* driver.getReviewDiffPreview({
+          cwd,
+          commitSha,
+          file: { sourceKind: "commit", path: "a.txt", previousPath: null },
+        });
+        assert.include(patch.sources[0]!.diff, "+six");
+        const after = yield* read();
+        const fp = (preview: ReviewDiffPreviewResult) =>
+          preview.sources[0]!.files?.find((file) => file.path === "a.txt")?.fingerprint;
+        assert.isDefined(fp(before));
+        assert.isUndefined(fp(after));
+      }),
     );
 
     it.effect(

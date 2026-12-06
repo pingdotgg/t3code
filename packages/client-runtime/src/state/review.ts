@@ -5,7 +5,6 @@ import {
   VcsUnsupportedOperationError,
   WS_METHODS,
 } from "@t3tools/contracts";
-import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Semaphore from "effect/Semaphore";
@@ -21,13 +20,12 @@ import {
 } from "./runtime.ts";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 
-interface PreviewRevisionState {
-  readonly key: string | null;
-  /** When the preview's pending read was first seen; set only while it waits. */
-  readonly requestedAt: number | undefined;
-  /** True only while the initial preview load has stayed waiting without a key or failure. */
-  readonly initialLoad: boolean;
-  /** Monotonic revision patches are read under. */
+type ReviewFile = NonNullable<ReviewDiffPreviewInput["file"]>;
+
+interface PatchCheckState {
+  /** The newest preview this patch is known to match, or to have been read after. */
+  readonly checked: ReviewDiffPreviewResult | undefined;
+  /** Bumped to re-read the patch. */
   readonly revision: number;
   /** The user Refresh count last seen, and whether one still waits for its preview to settle. */
   readonly userRefreshes: number;
@@ -70,57 +68,10 @@ function mergeReviewDiffPreviewCompletion(
   return completion;
 }
 
-function filePreviewContentKey(
-  preview: ReviewDiffPreviewResult,
-  file: NonNullable<ReviewDiffPreviewInput["file"]>,
-): string | null {
-  const source = preview.sources.find((candidate) => candidate.kind === file.sourceKind);
-  if (source === undefined) return null;
-  const stat = source.files?.find(
-    (candidate) => candidate.path === file.path && candidate.previousPath === file.previousPath,
-  );
-  if (stat !== undefined && stat.fingerprint !== undefined) {
-    return JSON.stringify([
-      source.baseRef,
-      source.headRef,
-      source.mergeBase ?? null,
-      stat.path,
-      stat.previousPath,
-      stat.changeType ?? null,
-      stat.additions,
-      stat.deletions,
-      stat.fingerprint,
-    ]);
-  }
-  if (stat === undefined && preview.incomplete === true) return null;
-  // Without a per-file fingerprint, deferred or truncated previews do not hash file contents;
-  // fall back to generatedAt so same-line-count edits on older servers or submodules still refresh.
-  const fallbackStamp =
-    source.patchesDeferred === true || source.truncated === true
-      ? DateTime.formatIso(preview.generatedAt)
-      : null;
-  if (stat !== undefined) {
-    return JSON.stringify([
-      source.baseRef,
-      source.headRef,
-      source.mergeBase ?? null,
-      source.diffHash,
-      fallbackStamp,
-      stat.path,
-      stat.previousPath,
-      stat.changeType ?? null,
-      stat.additions,
-      stat.deletions,
-    ]);
-  }
-  return JSON.stringify([
-    source.baseRef,
-    source.headRef,
-    source.mergeBase ?? null,
-    source.diffHash,
-    fallbackStamp,
-  ]);
-}
+/** The server's content fingerprint for a file, from a preview source or a patch read. */
+const fileFingerprint = (source: ReviewDiffPreviewSource | undefined, file: ReviewFile) =>
+  source?.files?.find((stat) => stat.path === file.path && stat.previousPath === file.previousPath)
+    ?.fingerprint;
 
 export function createReviewEnvironmentAtoms<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry | R, E>,
@@ -132,7 +83,6 @@ export function createReviewEnvironmentAtoms<R, E>(
   } = {},
 ) {
   const patchReads = Semaphore.makeUnsafe(4);
-  const patchReadStartedAt = new WeakMap<ReviewDiffPreviewSource, number>();
   // Kept alive so a swept node does not reset the count and fake a Refresh.
   const userRefreshes = Atom.family((_previewKey: string) => Atom.make(0).pipe(Atom.keepAlive));
   const previewKey = (target: { readonly environmentId: string; readonly input: unknown }) =>
@@ -177,75 +127,62 @@ export function createReviewEnvironmentAtoms<R, E>(
     }),
     ...(options.onDiffPreviewAnswer === undefined ? {} : { onAnswer: options.onDiffPreviewAnswer }),
   });
-  // A file patch is a slice of the comparison its preview generated, so a preview revision
-  // whose file key changed makes it stale. Unchanged keys keep loaded patches until a Refresh.
+  // A file patch is a slice of the comparison its preview generated. Each newly settled preview
+  // re-reads a loaded patch unless the server fingerprinted both from the same file content.
   const previewRevision = (
     target: Parameters<typeof diffPreview>[0],
-    file: NonNullable<ReviewDiffPreviewInput["file"]>,
+    file: ReviewFile,
     patch: Atom.Atom<AsyncResult.AsyncResult<ReviewDiffPreviewSource, unknown>>,
   ) => {
     // Held outside the node so a swept and rebuilt node does not report a revision change.
-    const states = new WeakMap<AtomRegistry.AtomRegistry, PreviewRevisionState>();
+    const states = new WeakMap<AtomRegistry.AtomRegistry, PatchCheckState>();
     return Atom.make((get) => {
       // Reading the preview here keeps its query mounted while any of its patches is read.
       const result = get(diffPreview(target));
-      // A failed refresh keeps the last revision, so an error does not refresh every patch.
-      const key = Option.match(AsyncResult.value(result), {
-        onNone: () => null,
-        onSome: (preview) => filePreviewContentKey(preview, file),
-      });
-      const previous = states.get(get.registry);
       const refreshes = get(userRefreshes(previewKey(target)));
-      const userRefreshed = previous !== undefined && refreshes !== previous.userRefreshes;
-      // A user Refresh counts as a key change once its preview settles: edits that cancel out
-      // (A → B → A) leave the key unchanged while a patch read at B stays cached.
-      const userRefreshPending =
-        previous !== undefined && (previous.userRefreshPending || userRefreshed);
-      const userRefreshSettled = userRefreshPending && !result.waiting && key !== null;
-      // A Refresh restarts the clock, so a patch read during an older pending preview is stale.
-      const priorRequestedAt = userRefreshed ? undefined : previous?.requestedAt;
-      const requestedAt = result.waiting
-        ? // @effect-diagnostics-next-line globalDate:off - Compared with `AsyncResult` timestamps, which come from `Date.now`.
-          (priorRequestedAt ?? Date.now())
-        : undefined;
-      const initialLoad =
-        (previous?.initialLoad ?? true) &&
-        key === null &&
-        result.waiting &&
-        (result._tag === "Initial" ||
-          (result._tag === "Success" && result.value.incomplete === true));
-      let revision = previous?.revision ?? 0;
-      if (previous !== undefined && key !== null && (key !== previous.key || userRefreshSettled)) {
-        // A Refresh seen after its preview already settled re-reads patches read before it.
-        const since =
-          requestedAt ??
-          priorRequestedAt ??
-          // @effect-diagnostics-next-line globalDate:off - Compared with patch read starts, which come from `Date.now`.
-          (userRefreshSettled ? Date.now() : undefined);
-        const read = get.once(patch);
-        // A changed key re-reads every loaded patch: one that overlapped the preview's read may
-        // predate an edit the preview saw. On the first key or a Refresh with an unchanged key, a
-        // settled read started at/after `since` is fresh, and cold load keeps its waiting reads.
-        const startedAt =
-          !read.waiting && read._tag === "Success"
-            ? (patchReadStartedAt.get(read.value) ?? read.timestamp)
-            : undefined;
-        const fresh =
-          (previous.key === null || key === previous.key) &&
-          since !== undefined &&
-          startedAt !== undefined &&
-          startedAt >= since;
-        const initialColdRead =
-          previous.key === null && previous.initialLoad && read._tag === "Initial" && read.waiting;
-        if (!fresh && !initialColdRead) revision = previous.revision + 1;
+      const latest = Option.getOrUndefined(AsyncResult.value(result));
+      const previous = states.get(get.registry);
+      if (previous === undefined) {
+        // Built just before the patch's first read starts, so that read is newer than `latest`.
+        states.set(get.registry, {
+          checked: latest,
+          revision: 0,
+          userRefreshes: refreshes,
+          userRefreshPending: false,
+        });
+        return 0;
+      }
+      let { checked, revision } = previous;
+      // A user Refresh re-reads every loaded patch once its preview settles.
+      let userRefreshPending = previous.userRefreshPending || refreshes !== previous.userRefreshes;
+      // A failed refresh keeps its last value, which was already checked.
+      const settled = result.waiting ? undefined : latest;
+      if (settled !== undefined && settled !== checked) {
+        const expected = fileFingerprint(
+          settled.sources.find((source) => source.kind === file.sourceKind),
+          file,
+        );
+        // Subscribed only while a check is due, so a pending read is checked once it settles.
+        const read = get(patch);
+        const readSettled = !read.waiting && read._tag !== "Initial";
+        // Wait for a pending read only when its fingerprint can still prove it fresh.
+        if (userRefreshPending || expected === undefined || readSettled) {
+          const fresh =
+            !userRefreshPending &&
+            expected !== undefined &&
+            readSettled &&
+            read._tag === "Success" &&
+            fileFingerprint(read.value, file) === expected;
+          if (!fresh) revision += 1;
+          checked = settled;
+          userRefreshPending = false;
+        }
       }
       states.set(get.registry, {
-        key: key ?? previous?.key ?? null,
-        requestedAt,
-        initialLoad,
+        checked,
         revision,
         userRefreshes: refreshes,
-        userRefreshPending: userRefreshPending && !userRefreshSettled,
+        userRefreshPending,
       });
       return revision;
     });
@@ -257,7 +194,10 @@ export function createReviewEnvironmentAtoms<R, E>(
       staleTimeMs: 5_000,
     }),
     diffPreview,
-    /** Call after a user Refreshes a preview, so its loaded patches re-read even if unchanged. */
+    /**
+     * Call before refreshing a preview for a user Refresh: once it settles, its loaded patches
+     * re-read even if unchanged.
+     */
     markDiffPreviewUserRefresh: (
       registry: AtomRegistry.AtomRegistry,
       target: Parameters<typeof diffPreview>[0],
@@ -270,39 +210,31 @@ export function createReviewEnvironmentAtoms<R, E>(
           ? undefined
           : previewRevision({ environmentId, input: input.preview }, input.request.file, patch),
       execute: (input: {
-        request: ReviewDiffPreviewInput & { file: NonNullable<ReviewDiffPreviewInput["file"]> };
+        request: ReviewDiffPreviewInput & { file: ReviewFile };
         cacheKey: string;
         /** The preview this patch belongs to; its revisions refresh the patch. */
         preview?: ReviewDiffPreviewInput;
       }) =>
-        patchReads
-          .withPermit(
-            Effect.suspend(() => {
-              // @effect-diagnostics-next-line globalDateInEffect:off - Compared with `requestedAt` (`Date.now`) in `previewRevision`.
-              const startedAt = Date.now();
-              return request(WS_METHODS.reviewGetDiffPreview, input.request).pipe(
-                Effect.map((result) => ({ result, startedAt })),
-              );
-            }),
-          )
-          .pipe(
-            Effect.flatMap(({ result, startedAt }) => {
-              const source = result.sources.find(
-                (source) => source.kind === input.request.file.sourceKind,
-              );
-              if (!source) {
-                return Effect.fail(
+        request(WS_METHODS.reviewGetDiffPreview, {
+          ...input.request,
+          includeFileFingerprints: true,
+        }).pipe(
+          patchReads.withPermit,
+          Effect.flatMap((result) => {
+            const source = result.sources.find(
+              (source) => source.kind === input.request.file.sourceKind,
+            );
+            return source
+              ? Effect.succeed(source)
+              : Effect.fail(
                   new VcsUnsupportedOperationError({
                     operation: "review.diffFilePatch",
                     kind: "git",
                     detail: "Diff no longer available. Refresh the comparison.",
                   }),
                 );
-              }
-              patchReadStartedAt.set(source, startedAt);
-              return Effect.succeed(source);
-            }),
-          ),
+          }),
+        ),
     }),
     diffFileContents: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:review:diff-file-contents",

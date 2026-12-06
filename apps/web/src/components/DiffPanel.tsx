@@ -699,13 +699,13 @@ export default function DiffPanel({
   };
   const refreshPreviewQuery = branchDiffPreview.refresh;
   const refreshDiffFromUserAction = () => {
-    refreshPreviewQuery();
     if (activeThread && branchDiffPreviewInput) {
       reviewEnvironment.markDiffPreviewUserRefresh(atomRegistry, {
         environmentId: activeThread.environmentId,
         input: branchDiffPreviewInput,
       });
     }
+    refreshPreviewQuery();
   };
 
   const threadFolderName = activeProject?.title ?? gt`Project folder`;

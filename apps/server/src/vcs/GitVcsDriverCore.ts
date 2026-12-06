@@ -6451,16 +6451,30 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
                 ].map((key) => [key, undefined]),
               )
             : { GIT_CONFIG: undefined };
-        const result = yield* executeGit(
-          "GitVcsDriver.getReviewDiffPreview.conversionConfig",
-          cwd,
-          ["config", "--includes", "--null", "--get-regexp", "^(core\\.|diff\\.|filter\\.)"],
-          {
-            allowNonZeroExit: true,
-            maxOutputBytes: REVIEW_FILE_FINGERPRINT_MAX_BYTES,
-            env,
-          },
-        ).pipe(Effect.orElseSucceed(() => null));
+        // Replace refs change diffed content without changing the OIDs fingerprints hash.
+        if (hostEnv.GIT_REPLACE_REF_BASE) return null;
+        const [result, replaceRefs] = yield* Effect.all(
+          [
+            executeGit(
+              "GitVcsDriver.getReviewDiffPreview.conversionConfig",
+              cwd,
+              ["config", "--includes", "--null", "--get-regexp", "^(core\\.|diff\\.|filter\\.)"],
+              {
+                allowNonZeroExit: true,
+                maxOutputBytes: REVIEW_FILE_FINGERPRINT_MAX_BYTES,
+                env,
+              },
+            ),
+            executeGit("GitVcsDriver.getReviewDiffPreview.replaceRefs", cwd, [
+              "for-each-ref",
+              "--count=1",
+              "--format=%(refname)",
+              "refs/replace/",
+            ]),
+          ],
+          { concurrency: 2 },
+        ).pipe(Effect.orElseSucceed(() => [null, null] as const));
+        if (replaceRefs === null || replaceRefs.stdout !== "") return null;
         if (result === null || result.stdoutTruncated) return null;
         // Git exits 1 when no key matches, even if tracing wrote to stderr.
         if (result.exitCode === 1 && result.stdout === "") {
@@ -6698,9 +6712,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           readonly env?: NodeJS.ProcessEnv | undefined;
         },
       ) {
-        if (!input.includeFileFingerprints || input.file !== undefined) {
-          return parsed.files;
-        }
+        // File reads attach the same fingerprint so clients can match a patch to its preview.
+        if (!input.includeFileFingerprints) return parsed.files;
         const inspected = yield* Effect.forEach(
           parsed.files,
           (file) =>
@@ -6709,7 +6722,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
               if (meta === undefined) return { _tag: "done" as const, file };
               const oldTag = `${meta.oldMode}:${meta.newMode}:${meta.oldOid.slice(0, 16)}`;
               // Worktree gitlinks can report a non-zero submodule commit OID even while dirty, so
-              // omit their fingerprint and fall back to timestamp invalidation.
+              // omit their fingerprint and let clients re-read them on every refresh.
               if (
                 meta.newMode === "160000" &&
                 (options.comparesWorktree || ZERO_GIT_OID_PATTERN.test(meta.newOid))
@@ -6723,7 +6736,12 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
               if (file.previousPath !== null && previousFullPath === null) {
                 return { _tag: "done" as const, file };
               }
-              if (meta.newMode === "000000" || !ZERO_GIT_OID_PATTERN.test(meta.newOid)) {
+              // Rename detection hashes an added worktree file only when the diff also deletes a
+              // file, so its OID depends on the rest of the diff; hash the worktree file instead.
+              const hashesWorktree =
+                ZERO_GIT_OID_PATTERN.test(meta.newOid) ||
+                (options.comparesWorktree && meta.status === "A");
+              if (meta.newMode === "000000" || !hashesWorktree) {
                 return {
                   _tag: "resolved" as const,
                   file,
