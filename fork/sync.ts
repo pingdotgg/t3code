@@ -95,7 +95,11 @@ function main(): void {
   const now = new Date();
 
   const git = (...args: string[]) =>
-    execFileSync("git", args, { cwd: repo, encoding: "utf8" }).trim();
+    execFileSync("git", args, {
+      cwd: repo,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+    }).trim();
   const gitOk = (...args: string[]) => {
     try {
       git(...args);
@@ -154,13 +158,22 @@ function main(): void {
       git("log", "--format=%s", range).split("\n").filter(Boolean);
     const before = subjects(`${base}..${mainSha}`);
     git("checkout", "--quiet", "-B", "fork-sync", mainSha);
-    if (!gitOk("rebase", "--quiet", "--empty=drop", "--onto", next.tag, base, "fork-sync")) {
-      const stopped = gitOk("rev-parse", "--verify", "REBASE_HEAD")
+    let rebaseError = "";
+    try {
+      git("rebase", "--quiet", "--empty=drop", "--onto", next.tag, base, "fork-sync");
+    } catch (error) {
+      rebaseError = String((error as { stderr?: unknown }).stderr ?? error).trim();
+    }
+    if (rebaseError !== "") {
+      const conflictAt = gitOk("rev-parse", "--verify", "REBASE_HEAD")
         ? git("log", "-1", "--format=%h %s", "REBASE_HEAD")
-        : "unknown commit";
+        : null;
       gitOk("rebase", "--abort");
+      const lastLines = rebaseError.split("\n").slice(-3).join(" / ");
       report.push(
-        `Rebase of main onto ${next.tag} conflicts at ${stopped}. main stays on ${base}.`,
+        conflictAt === null
+          ? `Rebase of main onto ${next.tag} failed without a conflict: ${lastLines}. main stays on ${base}.`
+          : `Rebase of main onto ${next.tag} conflicts at ${conflictAt}. main stays on ${base}.`,
       );
       failed = true;
     } else {
