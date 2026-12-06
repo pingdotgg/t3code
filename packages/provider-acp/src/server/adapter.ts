@@ -12,6 +12,7 @@ import {
   type OrchestrationV2ProviderFailure,
   type OrchestrationV2ProviderRetry,
   type OrchestrationV2ProviderSession,
+  type OrchestrationV2ProviderGoal,
   type OrchestrationV2ProviderThread,
   type OrchestrationV2ProviderThreadNativeMetadata,
   type OrchestrationV2ProviderTurn,
@@ -496,6 +497,14 @@ export interface AcpAdapterV2Flavor {
   readonly driver: ProviderDriverKind;
   readonly capabilities: OrchestrationV2ProviderCapabilities;
   readonly supportsNativeGoals?: Effect.Effect<boolean>;
+  /**
+   * The goal an agent update reports: a goal, null when the session has none, undefined when
+   * the update says nothing about it. With this hook the goal outlives the prompt that set it:
+   * the agent, not the prompt's end, says when it is over.
+   */
+  readonly readGoal?: (
+    notification: EffectAcpSchema.SessionNotification,
+  ) => OrchestrationV2ProviderGoal | null | undefined;
   readonly clientCapabilitiesMeta?: NonNullable<
     EffectAcpSchema.InitializeRequest["clientCapabilities"]
   >["_meta"];
@@ -2980,6 +2989,10 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         const unreadToolCalls = makeAcpUnreadToolCalls();
         // session/load replays history before activeSessionId names the loaded session.
         const loadingSessionId = yield* Ref.make<string | null>(null);
+        /** Each session's goal as its agent last reported it (`flavor.readGoal`). */
+        const reportedGoalBySessionId = yield* Ref.make(
+          new Map<string, OrchestrationV2ProviderGoal | null>(),
+        );
         const contextUsageBySessionId = yield* Ref.make(
           new Map<string, ThreadTokenUsageSnapshot>(),
         );
@@ -7721,6 +7734,19 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               }
             }
           }
+          const reportedGoal = flavor.readGoal?.(notification);
+          if (reportedGoal !== undefined) {
+            yield* Ref.update(reportedGoalBySessionId, (current) =>
+              new Map(current).set(notification.sessionId, reportedGoal),
+            );
+            yield* Ref.update(providerThreadByNativeSessionId, (current) => {
+              const known = current.get(notification.sessionId);
+              return known === undefined
+                ? current
+                : new Map(current).set(notification.sessionId, { ...known, goal: reportedGoal });
+            });
+            yield* publishProviderThreadState(notification.sessionId, context);
+          }
           if (
             update.sessionUpdate === "usage_update" ||
             update.sessionUpdate === "session_info_update"
@@ -10749,11 +10775,14 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             threadId: context.input.threadId,
             providerTurn: turn,
           });
-          // A native /goal ends with the prompt that set it.
+          // A native /goal ends with the prompt that set it. An agent that reports its goal
+          // (`flavor.readGoal`) keeps the one the thread last had: the command's, or its report.
+          const knownGoal = (yield* Ref.get(providerThreadByNativeSessionId)).get(
+            context.nativeThreadId,
+          )?.goal;
           const goalEnded =
-            context.input.providerThread.goal != null ||
-            (yield* Ref.get(providerThreadByNativeSessionId)).get(context.nativeThreadId)?.goal !=
-              null;
+            flavor.readGoal === undefined &&
+            (context.input.providerThread.goal != null || knownGoal != null);
           const updatedProviderThread: OrchestrationV2ProviderThread = {
             ...context.input.providerThread,
             providerSessionId: input.providerSessionId,
@@ -10764,6 +10793,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             contextUsage: context.contextUsage,
             nativeMetadata: context.nativeMetadata,
             ...(goalEnded ? { goal: null } : {}),
+            ...(flavor.readGoal === undefined ? {} : { goal: knownGoal ?? null }),
             updatedAt: now,
           };
           yield* Ref.update(providerThreadByNativeSessionId, (current) =>
@@ -11834,6 +11864,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               (yield* readCapabilities).turns.supportsNativeGoals === true
                 ? parseGoalCommand(turnInput.message)
                 : null;
+            const reportedAtStart = yield* Ref.get(reportedGoalBySessionId);
             const activeProviderThread: OrchestrationV2ProviderThread = {
               ...turnInput.providerThread,
               providerSessionId: input.providerSessionId,
@@ -11842,9 +11873,14 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               nativeMetadata: context.nativeMetadata,
               ...(goalCommand?.type === "set"
                 ? { goal: { objective: goalCommand.objective, status: "active" as const } }
-                : turnInput.providerThread.goal == null
-                  ? {}
-                  : { goal: null }),
+                : flavor.readGoal !== undefined
+                  ? // The agent's last word on its goal stands until it reports another.
+                    reportedAtStart.has(requestedSessionId)
+                    ? { goal: reportedAtStart.get(requestedSessionId) ?? null }
+                    : {}
+                  : turnInput.providerThread.goal == null
+                    ? {}
+                    : { goal: null }),
               updatedAt: startedAt,
             };
             yield* Ref.update(providerThreadByNativeSessionId, (current) =>

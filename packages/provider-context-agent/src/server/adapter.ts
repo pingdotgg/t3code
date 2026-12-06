@@ -42,6 +42,7 @@ import {
   CONTEXT_AGENT_DRIVER_KIND,
   CONTEXT_AGENT_EFFORT_CONFIG_ID,
   contextAgentModeForPolicy,
+  contextAgentReportedGoal,
   makeContextAgentAcpRuntime,
 } from "./acpSupport.ts";
 import {
@@ -171,6 +172,9 @@ function makeContextAgentAcpAdapterFlavor(
     // Under its mode the engine asks only about calls a person should answer, so T3 never
     // answers one by policy.
     permissionDisposition: () => "ask",
+    // The engine's Goal outlives the prompt that set it; the bridge reports how it stands.
+    supportsNativeGoals: Effect.succeed(true),
+    readGoal: contextAgentReportedGoal,
     // The engine starts runs by itself (the board calls the planner, a notification wakes the
     // conversation) and the bridge sends them outside a prompt; each shows as a turn of its own.
     enablePostSettleContinuation: true,

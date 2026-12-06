@@ -10634,4 +10634,119 @@ describe("AcpAdapterV2", () => {
         assert.notInclude(prompts.at(-1) ?? "", "external_mcp_app_item-1");
       }).pipe(Effect.provide(layerTest)),
   );
+
+  it.live("keeps a goal the agent reports past the prompt that set it", () =>
+    Effect.gen(function* () {
+      const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+      const selfInvocation = yield* resolveSelfInvocation();
+      const mockAgentPath = yield* bundledMockAgentPath;
+      type RuntimeService = AcpSessionRuntime.AcpSessionRuntime["Service"];
+      let sessionUpdateHandler: Parameters<RuntimeService["handleSessionUpdate"]>[0] | undefined;
+      const instanceId = ProviderInstanceId.make("acp-test-reported-goal");
+      const threadId = ThreadId.make("thread-acp-reported-goal");
+      const adapter = yield* makeAcpAdapterV2({
+        instanceId,
+        selfInvocation,
+        flavor: {
+          driver: ACP_TEST_DRIVER,
+          capabilities: AcpProviderCapabilitiesV2,
+          supportsNativeGoals: Effect.succeed(true),
+          readGoal: (notification) => {
+            if (notification.update.sessionUpdate !== "session_info_update") return undefined;
+            const meta = notification.update._meta as
+              | { readonly goal?: { objective: string; status: "active" | "paused" } | null }
+              | undefined;
+            return meta?.goal;
+          },
+          makeRuntime: makeMockRuntime({
+            childProcessSpawner,
+            mockAgentPath,
+            wrapRuntime: (runtime) => ({
+              ...runtime,
+              handleSessionUpdate: (handler) =>
+                Effect.sync(() => {
+                  sessionUpdateHandler = handler;
+                }).pipe(Effect.andThen(runtime.handleSessionUpdate(handler))),
+              prompt: () => Effect.succeed({ stopReason: "end_turn" as const }),
+            }),
+          }),
+        },
+      });
+      const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        cwd: process.cwd(),
+      });
+      const modelSelection = { instanceId, model: "default" } as const;
+      const runtime = yield* adapter.openSession({
+        threadId,
+        providerSessionId: ProviderSessionId.make("provider-session-acp-reported-goal"),
+        modelSelection,
+        runtimePolicy,
+      });
+      const providerThread = yield* runtime.ensureThread({
+        threadId,
+        modelSelection,
+        runtimePolicy,
+      });
+      const sessionId = providerThread.nativeThreadRef?.nativeId;
+      if (sessionId == null) return assert.fail("expected native session id");
+      const report = (goal: { objective: string; status: "active" | "paused" } | null) =>
+        sessionUpdateHandler!({
+          sessionId,
+          update: { sessionUpdate: "session_info_update", _meta: { goal } },
+        });
+      /** The goals of the thread updates up to the next event `stop` accepts. */
+      const goalsUntil = (stop: (type: string) => boolean) =>
+        runtime.events.pipe(
+          Stream.takeUntil((event) => stop(event.type)),
+          Stream.runCollect,
+          Effect.map((events) =>
+            Array.from(events).flatMap((event) =>
+              event.type === "provider_thread.updated" ? [event.providerThread.goal ?? null] : [],
+            ),
+          ),
+        );
+
+      yield* runtime.startTurn(
+        makeTurnInput({
+          threadId,
+          providerThread,
+          instanceId,
+          runtimePolicy,
+          now: yield* DateTime.now,
+          ordinal: 1,
+          messageText: "/goal Ship it",
+        }),
+      );
+      const duringTurn = yield* goalsUntil((type) => type === "turn.terminal");
+      // The command shows at once, and the prompt's end does not clear it.
+      assert.deepEqual(duringTurn.at(0), { objective: "Ship it", status: "active" });
+      assert.isNotNull(duringTurn.at(-1));
+
+      // With no turn open, the agent's word on the goal reaches the thread.
+      yield* report({ objective: "Ship the login page", status: "paused" });
+      assert.deepEqual(yield* goalsUntil((type) => type === "provider_thread.updated"), [
+        { objective: "Ship the login page", status: "paused" },
+      ]);
+
+      // A later turn that is not a goal command keeps what the agent reported.
+      yield* runtime.startTurn(
+        makeTurnInput({
+          threadId,
+          providerThread,
+          instanceId,
+          runtimePolicy,
+          now: yield* DateTime.now,
+          ordinal: 2,
+          messageText: "How is it going?",
+        }),
+      );
+      const laterTurn = yield* goalsUntil((type) => type === "turn.terminal");
+      assert.deepEqual(new Set(laterTurn.map((goal) => goal?.status)), new Set(["paused"]));
+
+      yield* report(null);
+      assert.deepEqual(yield* goalsUntil((type) => type === "provider_thread.updated"), [null]);
+    }).pipe(Effect.provide(layerTest)),
+  );
 });
