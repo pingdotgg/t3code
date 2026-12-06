@@ -267,7 +267,7 @@ it("sends the environment's shared dictionary with environment and cloud dictati
 
     chooseVoiceDestination(host, "openai");
     mocks.fetch
-      .mockResolvedValueOnce(Response.json({ openai: true }))
+      .mockResolvedValueOnce(Response.json({ openai: true, xai: true }))
       .mockResolvedValueOnce(Response.json({ text: "Northstar" }));
     const cloud = await appAtomRegistry.get(voiceRouteAtom)!.transcriber!.prepare(options);
     await cloud.transcribe("file:///voice.m4a", options);
