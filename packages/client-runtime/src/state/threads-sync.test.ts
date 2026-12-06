@@ -7610,14 +7610,37 @@ describe("EnvironmentThreads", () => {
   );
 
   it.effect(
-    "does not treat held idle delegated tasks as terminal across replay, snapshot replacement, or live updates",
+    "does not treat held idle delegated tasks as terminal across replay, snapshot replacement, or live updates, even after a backward clock correction",
     () =>
       Effect.gen(function* () {
-        const at = DateTime.makeUnsafe("2026-06-20T00:00:00.000Z");
-        const resumedAt = DateTime.makeUnsafe("2026-06-20T00:00:10.000Z");
+        const at = DateTime.makeUnsafe("2026-06-20T12:05:00.000Z");
         const subagentId = NodeId.make("delegated-task-idle-resume");
         const itemId = TurnItemId.make("delegated-task-idle-resume-item");
         const runId = RunId.make("run-delegated-idle");
+        const makeSubagentRecord = (
+          status: "idle" | "running",
+          updatedAt: DateTime.Utc,
+        ): OrchestrationV2Subagent => ({
+          id: subagentId,
+          threadId: THREAD_ID,
+          runId,
+          parentNodeId: NodeId.make("parent-idle-resume"),
+          origin: "app_owned",
+          createdBy: "agent",
+          driver: ProviderDriverKind.make("codex"),
+          providerInstanceId: ProviderInstanceId.make("codex"),
+          providerThreadId: null,
+          childThreadId: ThreadId.make("thread:child-idle-resume"),
+          nativeTaskRef: null,
+          title: "Held task",
+          prompt: "Wait for release",
+          model: null,
+          status,
+          result: null,
+          startedAt: at,
+          completedAt: null,
+          updatedAt,
+        });
         const makeSubagentItem = (
           status: "idle" | "running",
           updatedAt: DateTime.Utc,
@@ -7652,6 +7675,7 @@ describe("EnvironmentThreads", () => {
           const item = makeSubagentItem(status, updatedAt);
           return {
             ...BASE_PROJECTION,
+            subagents: [makeSubagentRecord(status, updatedAt)],
             turnItems: [item],
             visibleTurnItems: [
               {
@@ -7666,65 +7690,172 @@ describe("EnvironmentThreads", () => {
           };
         };
 
-        for (const path of ["replay", "snapshot", "live"] as const) {
-          let disk: OrchestrationV2ThreadDetailSnapshot = {
-            snapshotSequence: CACHED_SNAPSHOT_SEQUENCE,
-            projection: makeIdleProjection("idle", at),
-          };
-          const scope = yield* Scope.make();
-          const harness = yield* makeHarness({
-            loadCached: Effect.sync(() => Option.some(disk)),
-            completionMarker: path === "replay",
-            updateThread: (_env, _threadId, update) =>
-              Effect.sync(() => {
-                const next = update(Option.some(disk));
-                if (Option.isSome(next)) disk = next.value;
-                return next;
-              }),
-          }).pipe(Effect.provideService(Scope.Scope, scope));
+        for (const resumedAt of [
+          DateTime.makeUnsafe("2026-06-20T12:05:10.000Z"),
+          DateTime.makeUnsafe("2026-06-20T12:00:00.000Z"),
+        ]) {
+          for (const path of ["replay", "snapshot", "live"] as const) {
+            let disk: OrchestrationV2ThreadDetailSnapshot = {
+              snapshotSequence: CACHED_SNAPSHOT_SEQUENCE,
+              projection: makeIdleProjection("idle", at),
+            };
+            const scope = yield* Scope.make();
+            const harness = yield* makeHarness({
+              loadCached: Effect.sync(() => Option.some(disk)),
+              completionMarker: path === "replay",
+              updateThread: (_env, _threadId, update) =>
+                Effect.sync(() => {
+                  const next = update(Option.some(disk));
+                  if (Option.isSome(next)) disk = next.value;
+                  return next;
+                }),
+            }).pipe(Effect.provideService(Scope.Scope, scope));
 
-          if (path !== "replay") {
-            yield* awaitThreadState(harness.observed, (value) => value.status === "live");
-          }
-
-          if (path === "snapshot") {
-            yield* Queue.offer(harness.inputs, {
-              kind: "snapshot",
-              snapshotSequence: CACHED_SNAPSHOT_SEQUENCE + 1,
-              projection: makeIdleProjection("running", resumedAt),
-            });
-          } else {
-            yield* Queue.offer(harness.inputs, {
-              kind: "event",
-              sequence: CACHED_SNAPSHOT_SEQUENCE + 1,
-              event: {
-                id: EventId.make(`resume-idle-${path}`),
-                type: "turn-item.updated",
-                threadId: THREAD_ID,
-                occurredAt: resumedAt,
-                payload: makeSubagentItem("running", resumedAt),
-              },
-            });
-            if (path === "replay") {
-              yield* Queue.offer(harness.inputs, synchronized());
+            if (path !== "replay") {
+              yield* awaitThreadState(harness.observed, (value) => value.status === "live");
             }
+
+            if (path === "snapshot") {
+              yield* Queue.offer(harness.inputs, {
+                kind: "snapshot",
+                snapshotSequence: CACHED_SNAPSHOT_SEQUENCE + 1,
+                projection: makeIdleProjection("running", resumedAt),
+              });
+            } else {
+              yield* Queue.offer(harness.inputs, {
+                kind: "event",
+                sequence: CACHED_SNAPSHOT_SEQUENCE + 1,
+                event: {
+                  id: EventId.make(`resume-idle-sub-${path}-${DateTime.toEpochMillis(resumedAt)}`),
+                  type: "subagent.updated",
+                  threadId: THREAD_ID,
+                  occurredAt: resumedAt,
+                  payload: makeSubagentRecord("running", resumedAt),
+                },
+              });
+              yield* Queue.offer(harness.inputs, {
+                kind: "event",
+                sequence: CACHED_SNAPSHOT_SEQUENCE + 2,
+                event: {
+                  id: EventId.make(`resume-idle-item-${path}-${DateTime.toEpochMillis(resumedAt)}`),
+                  type: "turn-item.updated",
+                  threadId: THREAD_ID,
+                  occurredAt: resumedAt,
+                  payload: makeSubagentItem("running", resumedAt),
+                },
+              });
+              if (path === "replay") {
+                yield* Queue.offer(harness.inputs, synchronized());
+              }
+            }
+
+            const expectedSeq =
+              path === "snapshot" ? CACHED_SNAPSHOT_SEQUENCE + 1 : CACHED_SNAPSHOT_SEQUENCE + 2;
+            yield* awaitThreadState(
+              harness.observed,
+              (value) => value.status === "live" && value.sequence === expectedSeq,
+            );
+
+            const live = Option.getOrThrow((yield* SubscriptionRef.get(harness.threadState)).data);
+            expect(live.subagents[0]?.status).toBe("running");
+            expect(live.turnItems[0]?.status).toBe("running");
+            expect(live.visibleTurnItems[0]?.item.status).toBe("running");
+
+            yield* Scope.close(scope, Exit.void);
+
+            expect(disk.snapshotSequence).toBe(expectedSeq);
+            expect(disk.projection.subagents[0]?.status).toBe("running");
+            expect(disk.projection.turnItems[0]?.status).toBe("running");
+            expect(disk.projection.visibleTurnItems[0]?.item.status).toBe("running");
           }
-
-          yield* awaitThreadState(
-            harness.observed,
-            (value) => value.status === "live" && value.sequence === CACHED_SNAPSHOT_SEQUENCE + 1,
-          );
-
-          const live = Option.getOrThrow((yield* SubscriptionRef.get(harness.threadState)).data);
-          expect(live.turnItems[0]?.status).toBe("running");
-          expect(live.visibleTurnItems[0]?.item.status).toBe("running");
-
-          yield* Scope.close(scope, Exit.void);
-
-          expect(disk.snapshotSequence).toBe(CACHED_SNAPSHOT_SEQUENCE + 1);
-          expect(disk.projection.turnItems[0]?.status).toBe("running");
-          expect(disk.projection.visibleTurnItems[0]?.item.status).toBe("running");
         }
+      }),
+  );
+
+  it.effect(
+    "preserves non-Stop terminal items when closing interrupts an autosave that observed a newer foreign cursor",
+    () =>
+      Effect.gen(function* () {
+        const at = DateTime.makeUnsafe("2026-06-20T00:00:00.000Z");
+        const cmdAId = TurnItemId.make("close-mid-autosave-cmd-a");
+        const cmdBId = TurnItemId.make("close-mid-autosave-cmd-b");
+        const cmdARunning = makeStopCommand(cmdAId, 1, "running", at);
+        const cmdACompleted = makeStopCommand(cmdAId, 1, "completed", at);
+        const cmdBRunning = makeStopCommand(cmdBId, 2, "running", at);
+        const cmdBCompleted = makeStopCommand(cmdBId, 2, "completed", at);
+
+        let disk: OrchestrationV2ThreadDetailSnapshot = {
+          snapshotSequence: CACHED_SNAPSHOT_SEQUENCE,
+          projection: makeStopCommandProjection([cmdARunning, cmdBRunning]),
+        };
+        const writePaused = yield* Deferred.make<void>();
+        let pausedOnce = false;
+
+        const scopeA = yield* Scope.make();
+        const harnessA = yield* makeHarness({
+          loadCached: Effect.sync(() => Option.some(disk)),
+          getTurnItem: ({ itemId }) =>
+            Effect.succeed({ item: itemId === cmdAId ? cmdACompleted : null }),
+          updateThread: (_env, _threadId, update) =>
+            Effect.gen(function* () {
+              const next = update(Option.some(disk));
+              if (Option.isNone(next)) return Option.none();
+              if (!pausedOnce) {
+                pausedOnce = true;
+                yield* Deferred.succeed(writePaused, undefined);
+                // Stay suspended until Scope.close interrupts this autosave before commit.
+                return yield* Effect.never;
+              }
+              disk = next.value;
+              return next;
+            }),
+        }).pipe(Effect.provideService(Scope.Scope, scopeA));
+
+        yield* awaitThreadState(harnessA.observed, (value) => value.status === "live");
+
+        // Tab B advances shared disk to sequence 10 with both commands still running.
+        disk = {
+          snapshotSequence: 10,
+          projection: {
+            ...makeStopCommandProjection([cmdARunning, cmdBRunning]),
+            thread: { ...BASE_PROJECTION.thread, title: "Tab B at 10" },
+          },
+        };
+
+        // Command B completes via an ordinary event at seq 8, and Command A settles via Stop.
+        yield* Queue.offer(harnessA.inputs, {
+          kind: "event",
+          sequence: CACHED_SNAPSHOT_SEQUENCE + 1,
+          event: {
+            id: EventId.make("cmd-b-completed-event"),
+            type: "turn-item.updated",
+            threadId: THREAD_ID,
+            occurredAt: at,
+            payload: cmdBCompleted,
+          },
+        });
+        yield* awaitThreadState(
+          harnessA.observed,
+          (value) => value.sequence === CACHED_SNAPSHOT_SEQUENCE + 1,
+        );
+        yield* harnessA.reconcilePendingWork;
+
+        // Autosave starts, observes Tab B's sequence 10 (recording foreignRepairFloor=10), and pauses before committing.
+        yield* TestClock.adjust("1 second");
+        yield* Deferred.await(writePaused);
+
+        // Closing Tab A interrupts the paused autosave; the finalizer must preserve BOTH completed commands on disk.
+        yield* Scope.close(scopeA, Exit.void);
+
+        expect(disk.snapshotSequence).toBe(10);
+        expect(disk.projection.turnItems.map((item) => item.status)).toEqual([
+          "completed",
+          "completed",
+        ]);
+        expect(disk.projection.visibleTurnItems.map((row) => row.item.status)).toEqual([
+          "completed",
+          "completed",
+        ]);
       }),
   );
 });

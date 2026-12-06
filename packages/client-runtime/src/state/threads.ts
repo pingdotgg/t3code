@@ -331,6 +331,12 @@ function matchesAnyInvalidatedDisk(
   );
 }
 
+function subagentLifecycleRank(status: OrchestrationV2Subagent["status"]): 0 | 1 | 2 {
+  if (isTerminalWorkStatus(status)) return 2;
+  if (isOrchestrationV2WorkActive(status)) return 1;
+  return 0;
+}
+
 function mergeAdvancingSubagents(
   baseSubagents: ReadonlyArray<OrchestrationV2Subagent>,
   donorSubagents: ReadonlyArray<OrchestrationV2Subagent>,
@@ -347,15 +353,17 @@ function mergeAdvancingSubagents(
         (donorSub.startedAt === null ||
           DateTime.isGreaterThan(baseSub.startedAt, donorSub.startedAt)));
     if (isReopened) return baseSub;
-    if (DateTime.isGreaterThan(donorSub.updatedAt, baseSub.updatedAt)) {
-      changed = true;
-      return donorSub;
+    const baseRank = subagentLifecycleRank(baseSub.status);
+    const donorRank = subagentLifecycleRank(donorSub.status);
+    if (donorRank < baseRank) return baseSub;
+    if (donorRank > baseRank) {
+      if (donorRank === 2 || DateTime.isGreaterThan(donorSub.updatedAt, baseSub.updatedAt)) {
+        changed = true;
+        return donorSub;
+      }
+      return baseSub;
     }
-    if (
-      DateTime.Equivalence(donorSub.updatedAt, baseSub.updatedAt) &&
-      isTerminalWorkStatus(donorSub.status) &&
-      isOrchestrationV2WorkActive(baseSub.status)
-    ) {
+    if (DateTime.isGreaterThan(donorSub.updatedAt, baseSub.updatedAt)) {
       changed = true;
       return donorSub;
     }
@@ -392,14 +400,19 @@ function pickNewerSubagent(
     if (diskChanged && !candidateChanged) return diskSub;
     if (candidateChanged && !diskChanged) return candidateSub;
   }
+  const sameExecution =
+    diskSub.runId === candidateSub.runId &&
+    (diskSub.startedAt === null ||
+      candidateSub.startedAt === null ||
+      DateTime.Equivalence(diskSub.startedAt, candidateSub.startedAt));
+  if (sameExecution) {
+    const diskRank = subagentLifecycleRank(diskSub.status);
+    const candidateRank = subagentLifecycleRank(candidateSub.status);
+    if (diskRank > candidateRank) return diskSub;
+    if (candidateRank > diskRank) return candidateSub;
+  }
   if (DateTime.isGreaterThan(diskSub.updatedAt, candidateSub.updatedAt)) return diskSub;
   if (DateTime.isGreaterThan(candidateSub.updatedAt, diskSub.updatedAt)) return candidateSub;
-  if (isTerminalWorkStatus(diskSub.status) && isOrchestrationV2WorkActive(candidateSub.status)) {
-    return diskSub;
-  }
-  if (isOrchestrationV2WorkActive(diskSub.status) && isTerminalWorkStatus(candidateSub.status)) {
-    return candidateSub;
-  }
   return candidateSub;
 }
 
@@ -757,6 +770,7 @@ interface PendingStopRepair {
 interface PendingFinalizerSave {
   readonly snapshot: OrchestrationV2ThreadDetailSnapshot;
   readonly settledItems: ReadonlyMap<string, OrchestrationV2TurnItem>;
+  ownedByClient?: boolean;
   saved: boolean;
   persistedSnapshot?: OrchestrationV2ThreadDetailSnapshot;
   committedSnapshot?: OrchestrationV2ThreadDetailSnapshot;
@@ -941,7 +955,8 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       ? retained.pendingFinalizerSave
       : undefined;
   const inheritedSaveCompleted =
-    retained?.pendingFinalizerSave?.saved === true ||
+    (retained?.pendingFinalizerSave?.saved === true &&
+      retained.pendingFinalizerSave.ownedByClient !== false) ||
     (retained?.pendingRepair?.saved === true && retained.pendingRepair.ownedByClient !== false);
   const initialLastKnownDisk =
     retained?.pendingFinalizerSave?.saved === true
@@ -1079,11 +1094,13 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       if (completedFinalizerSave === inheritedFinalizerSave) {
         syncedInheritedFinalizerSave = true;
       }
-      invalidatedDisks = [];
-      invalidatedWrites.clear();
-      authoritativeReplacement = false;
-      if (completedFinalizerSave.committedSnapshot !== undefined) {
-        lastKnownDisk = completedFinalizerSave.committedSnapshot;
+      if (completedFinalizerSave.ownedByClient !== false) {
+        invalidatedDisks = [];
+        invalidatedWrites.clear();
+        authoritativeReplacement = false;
+        if (completedFinalizerSave.committedSnapshot !== undefined) {
+          lastKnownDisk = completedFinalizerSave.committedSnapshot;
+        }
       }
       removePersistedSettlements(completedFinalizerSave.settledItems);
       if (pendingFinalizerSave === completedFinalizerSave) {
@@ -1767,6 +1784,9 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
               }
               if (sharedSave !== undefined) {
                 sharedSave.saved = true;
+                if (finalizerSave !== undefined) {
+                  finalizerSave.ownedByClient = lastCandidateOwned || ownsWrittenCursor;
+                }
                 if (ownedCommittedSnapshot !== undefined) {
                   sharedSave.committedSnapshot = ownedCommittedSnapshot;
                 } else if (
@@ -1950,38 +1970,6 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
           }
         }
         queuedPersist = undefined;
-        if (
-          foreignRepairFloor !== undefined &&
-          DateTime.Equivalence(
-            foreignRepairFloor.createdAt,
-            finalSnapshot.projection.thread.createdAt,
-          ) &&
-          finalSnapshot.snapshotSequence <= foreignRepairFloor.snapshotSequence
-        ) {
-          if (pendingSettlements.size === 0) {
-            syncRetainedPersistence();
-            return Effect.void;
-          }
-          const floorSnapshot: OrchestrationV2ThreadDetailSnapshot = {
-            ...finalSnapshot,
-            snapshotSequence: foreignRepairFloor.snapshotSequence,
-          };
-          const repair: PendingStopRepair = {
-            snapshot: floorSnapshot,
-            settledItems: pendingSettlements,
-            ownedByClient: false,
-            saved: false,
-            inFlight: undefined,
-          };
-          queuedPersist = {
-            generation,
-            snapshot: floorSnapshot,
-            settledItems: pendingSettlements,
-            repair,
-          };
-          syncRetainedPersistence();
-          return persist(floorSnapshot, generation, repair, undefined, pendingSettlements);
-        }
         if (
           committed.persisted &&
           !authoritativeReplacement &&
