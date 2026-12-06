@@ -75,7 +75,7 @@ describe("chat canvas model", () => {
       );
     expect(key(700, false)).toBe(key(701, false));
     expect(key(1400, true)).toBe(key(1401, true));
-    expect(key(1300, true)).not.toBe(key(1301, true));
+    expect(key(1140, true)).not.toBe(key(1141, true));
     expect(key(900, true)).not.toBe(key(1400, true));
     expect(key(1000, false, preview)).not.toBe(key(1001, false, preview));
   });
