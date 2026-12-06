@@ -566,6 +566,7 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
     ) {
       const { afterLookup, sameFile } = yield* lookupManagedLogAfter();
       const rawUpperBound = options?.stopBeforeUserInputAfter?.();
+      const upperBoundRequested = rawUpperBound !== undefined && rawUpperBound !== null;
       const unwrappedUpperBound =
         typeof rawUpperBound === "function" &&
         "baseCheck" in rawUpperBound &&
@@ -588,27 +589,31 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
             afterLookup.file.info.ino === upperBoundBaseline.identity.ino))
           ? upperBoundBaseline.startIndex
           : undefined;
+      const upperBoundUnresolved =
+        upperBoundRequested && stopBeforeUserInputAfterIndex === undefined;
       const readOutcome:
         | { readonly _tag: "ok"; readonly inspection: StepInspection | undefined }
         | { readonly _tag: "unreadable" } =
         sameFile && afterLookup._tag === "managed"
-          ? yield* readSteps(
-              afterLookup.file.path,
-              inspectStepsAfter(
-                startIndex,
-                turnStartIndex,
-                options?.ignoreErrorAtOrBefore,
-                options?.ignoreTurnEvidenceAtOrBefore,
-                stopBeforeUserInputAfterIndex,
-                options?.requireUserInputUpperBound,
-              ),
-            ).pipe(
-              Effect.map((inspection) => ({ _tag: "ok" as const, inspection })),
-              Effect.tapError(() =>
-                Effect.logWarning("Could not read the Antigravity session log after the prompt."),
-              ),
-              Effect.orElseSucceed(() => ({ _tag: "unreadable" as const })),
-            )
+          ? upperBoundUnresolved
+            ? { _tag: "unreadable" as const }
+            : yield* readSteps(
+                afterLookup.file.path,
+                inspectStepsAfter(
+                  startIndex,
+                  turnStartIndex,
+                  options?.ignoreErrorAtOrBefore,
+                  options?.ignoreTurnEvidenceAtOrBefore,
+                  stopBeforeUserInputAfterIndex,
+                  options?.requireUserInputUpperBound,
+                ),
+              ).pipe(
+                Effect.map((inspection) => ({ _tag: "ok" as const, inspection })),
+                Effect.tapError(() =>
+                  Effect.logWarning("Could not read the Antigravity session log after the prompt."),
+                ),
+                Effect.orElseSucceed(() => ({ _tag: "unreadable" as const })),
+              )
           : afterLookup._tag === "absent"
             ? { _tag: "ok" as const, inspection: undefined }
             : { _tag: "unreadable" as const };

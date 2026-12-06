@@ -3802,6 +3802,25 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         // Pending/in-progress wake tools whose wake buffer was discarded by an ordinary user turn;
         // retained for ownership so delayed updates/chunks stay off the user turn and its watchdog.
         const pendingWakeTools = new Map<string, Map<string, AcpToolCallState>>();
+        const adoptPendingWakeTool = (context: ActiveAcpTurn, toolCallId: string) => {
+          if (!context.isContinuationTurn || context.tools.has(toolCallId)) return;
+          const sessionPending = pendingWakeTools.get(context.nativeThreadId);
+          const pendingTool = sessionPending?.get(toolCallId);
+          if (pendingTool === undefined) return;
+          sessionPending!.delete(toolCallId);
+          if (sessionPending!.size === 0) {
+            pendingWakeTools.delete(context.nativeThreadId);
+          }
+          context.tools.set(toolCallId, { ...pendingTool });
+        };
+        const isSessionConfigNotification = (update: EffectAcpSchema.SessionUpdate): boolean =>
+          update.sessionUpdate === "available_commands_update" ||
+          update.sessionUpdate === "config_option_update" ||
+          update.sessionUpdate === "current_mode_update";
+        const unavailableUpperBoundCheck: AcpPromptOutcomeCheck = Object.assign(
+          () => Effect.succeed("inconclusive" as const),
+          { baselineUnavailable: true as const },
+        );
         const applyToolContentChunkToState = (
           stored: AcpToolCallState,
           update: Extract<
@@ -9150,6 +9169,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         ): boolean =>
           updateOptions?.replayingBufferedWake !== true &&
           updateOptions?.drainingQueuedContinuation !== true &&
+          !isSessionConfigNotification(notification.update) &&
           liveContext !== null &&
           !liveContext.finalized &&
           liveContext.awaitingWakeReplay &&
@@ -9701,7 +9721,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 sessionId: notification.sessionId,
                 wakeOutcomeCheck: liveContext.preAttachWakeOutcomeCheck,
                 preserveForContinuation: true,
-                upperBoundCheck: liveContext.turnOutcomeCheck,
+                upperBoundCheck: liveContext.turnOutcomeCheck ?? unavailableUpperBoundCheck,
               });
             }
           }
@@ -9742,7 +9762,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                       !liveContext.finalized &&
                       !liveContext.isContinuationTurn &&
                       liveContext.nativeThreadId === notification.sessionId
-                        ? liveContext.turnOutcomeCheck
+                        ? (liveContext.turnOutcomeCheck ?? unavailableUpperBoundCheck)
                         : undefined,
                   });
                 }
@@ -9831,18 +9851,30 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             !(yield* Ref.get(stoppedRunQuarantine)) &&
             notification.sessionId === (yield* Ref.get(activeSessionId))
           ) {
-            if (update.sessionUpdate === "state_update") agentWork = update;
+            const skipLiveWorkMutation =
+              updateOptions?.replayingBufferedWake === true ||
+              updateOptions?.metadataAlreadyPublished === true;
+            if (!skipLiveWorkMutation) {
+              if (update.sessionUpdate === "state_update") agentWork = update;
+              if (
+                update.sessionUpdate === "user_message" ||
+                update.sessionUpdate === "user_message_chunk"
+              ) {
+                agentWork = { sessionUpdate: "state_update", state: "running" };
+              }
+            }
             if (
               update.sessionUpdate === "user_message" ||
               update.sessionUpdate === "user_message_chunk"
             ) {
-              agentWork = { sessionUpdate: "state_update", state: "running" };
               if (context !== null) {
                 context.workAccepted = true;
                 if (!context.finalized) return;
               }
             }
             if (
+              !skipLiveWorkMutation &&
+              updateOptions?.drainingQueuedContinuation !== true &&
               context !== null &&
               update.sessionUpdate === "state_update" &&
               update.state === "idle"
@@ -10228,6 +10260,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               break;
             }
             case "tool_call_content_chunk": {
+              adoptPendingWakeTool(context, update.toolCallId);
               const stored: AcpToolCallState = context.tools.get(update.toolCallId) ?? {
                 toolCallId: update.toolCallId,
                 status: "inProgress" as const,
@@ -10352,6 +10385,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               const parsed = parseSessionUpdateEvent(notification);
               for (const event of parsed.events) {
                 if (event._tag === "ToolCallUpdated") {
+                  adoptPendingWakeTool(context, event.toolCall.toolCallId);
                   yield* emitTool(
                     context,
                     event.toolCall,
@@ -15502,11 +15536,21 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               const update = notification.update;
               if (
                 followsAgentWorkState &&
-                update.sessionUpdate === "state_update" &&
                 notification.sessionId === (yield* Ref.get(activeSessionId))
               ) {
-                agentWork = update;
-                return;
+                if (update.sessionUpdate === "state_update") {
+                  agentWork = update;
+                  yield* projectExtractedContextUsage(notification, true);
+                  return;
+                }
+                if (
+                  update.sessionUpdate === "user_message" ||
+                  update.sessionUpdate === "user_message_chunk"
+                ) {
+                  agentWork = { sessionUpdate: "state_update", state: "running" };
+                  yield* projectExtractedContextUsage(notification, true);
+                  return;
+                }
               }
               if (
                 update.sessionUpdate !== "usage_update" &&
@@ -16392,7 +16436,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                         return null;
                       }
                       yield* preserveUnsettledPostSettleChecks(
-                        turnStartOutcomeCheck(undefined, checkPromptOutcome),
+                        turnStartOutcomeCheck(undefined, checkPromptOutcome) ??
+                          unavailableUpperBoundCheck,
                       );
                       const bufferedStateAtCommit = yield* Ref.get(bufferedWakeState);
                       context.preAttachWakeGeneration = bufferedStateAtCommit.generation;
@@ -16500,7 +16545,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                         yield* reconcileWakeFailureAfterBaseline({ skipPendingDrain: true });
                       }
                       yield* preserveUnsettledPostSettleChecks(
-                        turnStartOutcomeCheck(undefined, checkPromptOutcome),
+                        turnStartOutcomeCheck(undefined, checkPromptOutcome) ??
+                          unavailableUpperBoundCheck,
                       );
                       const bufferedStateAtFallbackCommit = yield* Ref.get(bufferedWakeState);
                       context.preAttachWakeGeneration = bufferedStateAtFallbackCommit.generation;
@@ -16721,7 +16767,6 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 if (followsAgentWorkState) {
                   yield* runtimeCallbackPermit.withPermit(
                     Effect.gen(function* () {
-                      const liveWork = agentWork;
                       yield* takeWakeBuffer;
                       while (remainingBeforeClose.length > 0) {
                         const notification = remainingBeforeClose[0]!;
@@ -16744,7 +16789,6 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                         remainingAfterClose.shift();
                         activeReplayQueue = null;
                       }
-                      agentWork = liveWork;
                       remainingQueuedLive.push(
                         ...context.queuedContinuationEvents.splice(0).map((event) => ({
                           event,
@@ -17023,7 +17067,10 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                                 if (
                                   update.sessionUpdate === "state_update" ||
                                   update.sessionUpdate === "usage_update" ||
-                                  update.sessionUpdate === "session_info_update"
+                                  update.sessionUpdate === "session_info_update" ||
+                                  (followsAgentWorkState &&
+                                    (update.sessionUpdate === "user_message" ||
+                                      update.sessionUpdate === "user_message_chunk"))
                                 ) {
                                   yield* applyDetachedMetadataNotification(notification);
                                 } else {
@@ -17219,7 +17266,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                               ) =>
                                 notification.update.sessionUpdate === "usage_update" ||
                                 notification.update.sessionUpdate === "session_info_update" ||
-                                notification.update.sessionUpdate === "state_update";
+                                notification.update.sessionUpdate === "state_update" ||
+                                isSessionConfigNotification(notification.update);
                               const sessionWake = currentWake.filter(
                                 (notification) => notification.sessionId === requestedSessionId,
                               );

@@ -548,10 +548,13 @@ describe("watchAntigravityPromptOutcome", () => {
       );
       // An unreadable SQLite baseline (e.g. SQLITE_BUSY) must mark baselineUnavailable and report
       // "inconclusive" on non-refusal checks (both for typedOnly and for valid watchers hitting a lock).
+      const wakeCheckBeforeLock = yield* watchAntigravityPromptOutcome(profileDirectory, sessionId);
+      let lockedUserCheck: typeof wakeCheckBeforeLock;
       const lockConnection = new NodeSqlite.DatabaseSync(dbPath);
       try {
         lockConnection.exec("BEGIN EXCLUSIVE");
         const lockedCheck = yield* watchAntigravityPromptOutcome(profileDirectory, sessionId);
+        lockedUserCheck = lockedCheck;
         assert.isTrue(lockedCheck.baselineUnavailable);
         assert.equal(yield* lockedCheck({ stopReason: "end_turn" }), "inconclusive");
         assert.equal(
@@ -563,6 +566,31 @@ describe("watchAntigravityPromptOutcome", () => {
         lockConnection.exec("ROLLBACK");
         lockConnection.close();
       }
+      // Once SQLite unlocks and records the next user turn's USER_INPUT + error, using the
+      // unavailable user check (typedOnly) as stopBeforeUserInputAfter must return "inconclusive"
+      // without advancing onStepBound or attributing the user's error to the earlier wake.
+      appendSteps([
+        [USER_INPUT, input],
+        [ERROR_MESSAGE, BAD_GATEWAY_ERROR],
+      ]);
+      let unavailableBoundStep: number | undefined = undefined;
+      assert.equal(
+        yield* wakeCheckBeforeLock(
+          { stopReason: "end_turn" },
+          {
+            stopBeforeUserInputAfter: () => lockedUserCheck,
+            onStepBound: (idx) => {
+              unavailableBoundStep = idx;
+            },
+          },
+        ),
+        "inconclusive",
+      );
+      assert.isUndefined(unavailableBoundStep);
+      assert.equal(
+        failureOf(yield* wakeCheckBeforeLock({ stopReason: "end_turn" }))?.failure.code,
+        "502 Bad Gateway",
+      );
       // A non-ENOENT lstat error (e.g. EACCES on the conversations directory) must not be treated
       // as an absent database starting at index -1.
       if (typeof process.getuid === "function" && process.getuid() !== 0) {
