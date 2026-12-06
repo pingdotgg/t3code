@@ -345,7 +345,7 @@ it.effect.each(["interrupt", "timeout", "success"] as const)(
 );
 
 it.effect.each(["committed", "unborn"] as const)(
-  "a checkpoint that would add more new data than the limit is skipped on a %s HEAD",
+  "a checkpoint that would store a large changed file again is skipped on a %s HEAD",
   (head) =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
@@ -359,35 +359,44 @@ it.effect.each(["committed", "unborn"] as const)(
       yield* git(["init"]);
       yield* git(["config", "user.name", "Test"]);
       yield* git(["config", "user.email", "test@test.com"]);
-      const cache = path.join(cwd, ".next-cache", "0.pack.gz");
-      yield* fs.makeDirectory(path.dirname(cache));
       // Incompressible, like the build caches that change on every build.
       const crypto = yield* SecureRandom.SecureRandom;
-      const rebuild = Effect.flatMap(crypto.randomBytes(1024 * 1024), (bytes) =>
-        fs.writeFile(cache, bytes),
-      );
+      const write = (name: string) =>
+        Effect.flatMap(crypto.randomBytes(1024 * 1024), (bytes) =>
+          fs.writeFile(path.join(cwd, name), bytes),
+        );
       yield* fs.writeFileString(path.join(cwd, "file.txt"), "initial\n");
       if (head === "committed") {
         yield* git(["add", "file.txt"]);
         yield* git(["commit", "-m", "initial"]);
       }
+      const capture = (name: string, unbounded?: true) =>
+        driver.checkpoints.captureCheckpoint({
+          cwd,
+          checkpointRef: CheckpointRef.make(`refs/t3/checkpoints/${name}`),
+          ...(unbounded === undefined ? {} : { unbounded }),
+        });
       const stored = Effect.map(git(["count-objects", "-v"]), ({ stdout }) => stdout);
-      const refs = Effect.map(git(["for-each-ref", "refs/t3/"]), ({ stdout }) => stdout);
+      const refs = Effect.map(
+        git(["for-each-ref", "--format=%(refname:lstrip=3)", "refs/t3/"]),
+        ({ stdout }) => stdout.trim().split("\n"),
+      );
+
+      // Large content that does not change is stored once and costs nothing afterwards.
+      yield* write("dataset.bin");
+      yield* capture("a/ordinal/0");
+      yield* fs.writeFileString(path.join(cwd, "file.txt"), "edited\n");
+      yield* capture("a/ordinal/1");
+      // So is a large file that is new since the last checkpoint.
+      yield* write("cache.pack");
+      yield* capture("a/ordinal/2");
       const before = yield* stored;
 
-      // Each thread has its own ref prefix, so a new one must not get a first capture for free.
-      for (const scope of ["a", "b"]) {
-        yield* rebuild;
-        const error = yield* driver.checkpoints
-          .captureCheckpoint({
-            cwd,
-            checkpointRef: CheckpointRef.make(`refs/t3/checkpoints/${scope}/ordinal/0`),
-          })
-          .pipe(Effect.flip);
-        assert.strictEqual(error._tag, "VcsCheckpointSizeLimitError");
-        assert.include(error.message, ".gitignore");
-      }
-      assert.strictEqual(yield* refs, "");
+      yield* write("cache.pack");
+      const error = yield* capture("a/ordinal/3").pipe(Effect.flip);
+      assert.strictEqual(error._tag, "VcsCheckpointSizeLimitError");
+      assert.include(error.message, ".gitignore");
+      assert.deepStrictEqual(yield* refs, ["a/ordinal/0", "a/ordinal/1", "a/ordinal/2"]);
       assert.strictEqual(yield* stored, before);
       assert.deepStrictEqual(
         (yield* fs.readDirectory(path.join(cwd, ".git", "objects"))).filter((entry) =>
@@ -396,20 +405,9 @@ it.effect.each(["committed", "unborn"] as const)(
         [],
       );
 
-      // A rewind's safety copy is taken whatever its size.
-      const unbounded = CheckpointRef.make("refs/t3/checkpoints/a/pre-rewind");
-      yield* driver.checkpoints.captureCheckpoint({
-        cwd,
-        checkpointRef: unbounded,
-        unbounded: true,
-      });
-      // The repository now holds the file, so capturing it unchanged adds nothing.
-      const unchanged = CheckpointRef.make("refs/t3/checkpoints/a/ordinal/1");
-      yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef: unchanged });
-      assert.strictEqual(
-        (yield* git(["rev-parse", `${unchanged}^{tree}`])).stdout,
-        (yield* git(["rev-parse", `${unbounded}^{tree}`])).stdout,
-      );
+      // A rewind's safety copy is taken whatever changed, and another thread stores its own start.
+      yield* capture("a/pre-rewind", true);
+      yield* capture("b/ordinal/0");
     }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
 

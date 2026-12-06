@@ -419,9 +419,10 @@ export const BackgroundGitWork = Context.Reference<boolean>("t3/vcs/BackgroundGi
 });
 
 /**
- * The most new Git object data one checkpoint may add. Everything a checkpoint ref reaches stays
- * in the repository until the ref is pruned, so a large unignored file that changes every turn,
- * such as a build cache, would otherwise be stored again each time.
+ * How much content a checkpoint may store again because it changed since the scope's last
+ * checkpoint. Everything a checkpoint ref reaches stays in the repository until the ref is pruned,
+ * so a large unignored file that changes every turn, such as a build cache, would otherwise be
+ * stored again each time. Content that is new to the scope is stored once, whatever its size.
  */
 export const CheckpointCaptureMaxBytes = Context.Reference<number>(
   "t3/vcs/CheckpointCaptureMaxBytes",
@@ -1885,8 +1886,8 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
             detail: "git write-tree returned an empty tree oid.",
           });
         }
-        // Every file is hashed by now, and nothing is in the shared store yet. Content the
-        // repository already holds was not written again, so it does not count.
+        // Every file is hashed by now, and nothing is in the shared store yet. Most captures
+        // write little, and the size of what they wrote settles them without asking Git more.
         if (input.unbounded !== true) {
           const newBytes = yield* fileSystem
             .readDirectory(privateObjects, { recursive: true })
@@ -1909,13 +1910,67 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
                   }),
               ),
             );
-          if (newBytes > captureMaxBytes) {
-            return yield* new VcsCheckpointSizeLimitError({
+          // Large content is stored once; what is refused is storing it again each time it
+          // changes. So only files the scope's last checkpoint holds in another version count.
+          const last =
+            newBytes > captureMaxBytes
+              ? (yield* execute({
+                  operation,
+                  cwd: input.cwd,
+                  args: [
+                    "for-each-ref",
+                    // The later key decides; the ordinal settles captures of the same second.
+                    "--sort=-version:refname",
+                    "--sort=-committerdate",
+                    "--count=1",
+                    "--format=%(objectname)",
+                    input.checkpointRef.slice(0, input.checkpointRef.lastIndexOf("/")),
+                  ],
+                })).stdout.trim()
+              : "";
+          if (last !== "") {
+            const changed = yield* execute({
               operation,
               cwd: input.cwd,
-              newBytes,
-              maxBytes: captureMaxBytes,
+              args: [
+                "diff-tree",
+                "-r",
+                "--raw",
+                "--no-abbrev",
+                "--no-renames",
+                "--diff-filter=M",
+                `${last}^{tree}`,
+                treeOid,
+              ],
+              env: commitEnv,
+              maxOutputBytes: WORKSPACE_FILES_MAX_OUTPUT_BYTES,
             });
+            // A submodule's commit is not an object of this repository.
+            const rewritten = [
+              ...changed.stdout.matchAll(/^:\d+ (?!160000)\d+ [0-9a-f]+ ([0-9a-f]+) M/gm),
+            ].map((match) => match[1]);
+            const sizes =
+              rewritten.length === 0
+                ? ""
+                : (yield* execute({
+                    operation,
+                    cwd: input.cwd,
+                    args: ["cat-file", "--batch-check=%(objectsize)"],
+                    stdin: `${rewritten.join("\n")}\n`,
+                    env: commitEnv,
+                    maxOutputBytes: WORKSPACE_FILES_MAX_OUTPUT_BYTES,
+                  })).stdout;
+            const rewrittenBytes = sizes
+              .split("\n")
+              .reduce((total, size) => total + (Number(size) || 0), 0);
+            if (rewrittenBytes > captureMaxBytes) {
+              return yield* new VcsCheckpointSizeLimitError({
+                operation,
+                cwd: input.cwd,
+                rewrittenBytes,
+                maxBytes: captureMaxBytes,
+              });
+            }
           }
         }
         // Git converts a file whose stat is unchanged by the rules it was first hashed under.

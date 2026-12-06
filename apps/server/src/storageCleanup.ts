@@ -114,6 +114,10 @@ const DAY_MS = 86_400_000;
 // The oldest kept ref is the turn before the oldest kept turn, which that turn's diff starts from.
 const CHECKPOINT_RETAINED_TURNS = 50;
 const CHECKPOINT_RETENTION_DAYS = 14;
+// Git's guard against deleting what another process is still writing: only unreachable objects
+// older than this go. Its own default is two weeks; a day is far longer than any Git command.
+const CHECKPOINT_OBJECT_GRACE = "1.day.ago";
+const CHECKPOINT_RECLAIM_TIMEOUT_MS = 30 * 60_000;
 // Give settle scripts time to open terminals that protect the worktree.
 const SETTLE_SCRIPT_GRACE_MS = 60_000;
 // Worktree creation can precede its thread row, including review-guide checkouts.
@@ -2136,6 +2140,13 @@ const make = Effect.gen(function* () {
   });
 
   const reportRef = yield* SubscriptionRef.make<StorageCleanupReport | null>(null);
+  // T3's Git never starts auto maintenance (`SERVER_GIT_CONFIG`), so nothing else frees what the
+  // deleted refs held. Per repository: once when refs go, which drops what is already old, and
+  // once a day later for objects a repack had made look recent.
+  const checkpointReclaims = new Map<
+    string,
+    { readonly cwd: string; readonly runs: 1 | 2; readonly notBefore: number }
+  >();
   const cleanCheckpointRefs = Effect.fn("StorageCleanup.cleanCheckpointRefs")(function* (
     now: number,
   ) {
@@ -2290,9 +2301,28 @@ const make = Effect.gen(function* () {
           stdin: refs.map((ref) => `delete ${ref}\0\0`).join(""),
         });
         yield* Effect.logInfo("storage cleanup removed checkpoint refs", { refCount: refs.length });
+        const reclaim = checkpointReclaims.get(commonDir);
+        checkpointReclaims.set(commonDir, { cwd, runs: 2, notBefore: reclaim?.notBefore ?? 0 });
       }).pipe(
         Effect.catch((cause) => Effect.logWarning("checkpoint ref cleanup failed", { cause })),
       );
+    }
+    for (const [commonDir, reclaim] of checkpointReclaims) {
+      if (now < reclaim.notBefore) continue;
+      if (reclaim.runs === 1) checkpointReclaims.delete(commonDir);
+      else checkpointReclaims.set(commonDir, { ...reclaim, runs: 1, notBefore: now + DAY_MS });
+      yield* git
+        .execute({
+          operation: "StorageCleanup.reclaimCheckpointObjects",
+          cwd: reclaim.cwd,
+          args: ["gc", "--quiet", `--prune=${CHECKPOINT_OBJECT_GRACE}`],
+          timeoutMs: CHECKPOINT_RECLAIM_TIMEOUT_MS,
+        })
+        .pipe(
+          Effect.catch((cause) =>
+            Effect.logWarning("checkpoint object reclamation failed", { cause }),
+          ),
+        );
     }
   });
   // Only deleted threads' worktrees wait on session stops: any stop while one waits, or a stop inside one kept for another reason.

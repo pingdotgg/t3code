@@ -890,6 +890,48 @@ describe("checkpoint ref cleanup", () => {
     ),
   );
 
+  it.live("frees what pruned checkpoints stored and keeps the kept ones readable", () =>
+    runCleanupTest(
+      Effect.gen(function* () {
+        const { service, fs, repo, addThread } = yield* checkpointCleanupFixture();
+        const git = yield* GitVcsDriver.GitVcsDriver;
+        const run = (args: ReadonlyArray<string>, stdin?: string) =>
+          git
+            .execute({
+              operation: "cleanup-test.snapshot",
+              cwd: repo,
+              args,
+              allowNonZeroExit: true,
+              ...(stdin === undefined ? {} : { stdin }),
+            })
+            .pipe(Effect.map(({ stdout, exitCode }) => ({ stdout: stdout.trim(), exitCode })));
+        const refs = yield* addThread("long", { turns: 60 });
+        // Each turn rewrote a cache file, so each checkpoint holds a version of its own.
+        const snapshot = Effect.fnUntraced(function* (ordinal: number) {
+          const blob = (yield* run(["hash-object", "-w", "--stdin"], `build ${ordinal}\n`)).stdout;
+          const tree = (yield* run(["mktree"], `100644 blob ${blob}\tcache.pack\n`)).stdout;
+          const commit = (yield* run(["commit-tree", tree, "-m", "checkpoint"])).stdout;
+          yield* run(["update-ref", refs[ordinal]!, commit]);
+          return blob;
+        });
+        const pruned = yield* snapshot(5);
+        const kept = yield* snapshot(55);
+        // Git leaves recent unreachable objects alone: another command may be writing them.
+        const old = at(0).pipe(DateTime.toDate);
+        const objects = `${repo}/.git/objects`;
+        for (const entry of yield* fs.readDirectory(objects, { recursive: true })) {
+          if ((yield* fs.stat(`${objects}/${entry}`)).type === "File")
+            yield* fs.utimes(`${objects}/${entry}`, old, old);
+        }
+        yield* service.runNow;
+        expect((yield* run(["cat-file", "-e", pruned])).exitCode).not.toBe(0);
+        expect((yield* run(["cat-file", "-e", kept])).exitCode).toBe(0);
+        expect((yield* run(["show", `${refs[55]}:cache.pack`])).stdout).toBe("build 55");
+        expect((yield* run(["fsck", "--connectivity-only"])).exitCode).toBe(0);
+      }).pipe(Effect.provide(Sqlite.layerMemory)),
+    ),
+  );
+
   it.live("cleans many deleted checkpoint scopes without removing live refs", () =>
     runCleanupTest(
       Effect.gen(function* () {
