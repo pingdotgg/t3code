@@ -4232,19 +4232,20 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
                   onSteerPrompt: ({ send: sendUpdate }) =>
                     Effect.gen(function* () {
                       if (mode === "after intervening user turn before SQLite USER_INPUT") {
-                        // First unnamed chunk arrives before SQLite commits USER_INPUT.
+                        // Both the unnamed reply and its usage_update arrive before SQLite commits USER_INPUT.
                         yield* sendUpdate({
                           sessionUpdate: "agent_message_chunk",
-                          content: { type: "text", text: "User reply " },
+                          content: { type: "text", text: "User reply ok." },
+                        });
+                        yield* sendUpdate({
+                          sessionUpdate: "usage_update",
+                          size: 100,
+                          used: 20,
                         });
                         appendSteps([
                           [14, Buffer.from("user follow-up")],
                           [15, Buffer.from("User reply ok.")],
                         ]);
-                        yield* sendUpdate({
-                          sessionUpdate: "agent_message_chunk",
-                          content: { type: "text", text: "ok." },
-                        });
                       } else {
                         appendSteps([
                           [14, Buffer.from("user follow-up")],
@@ -4254,12 +4255,12 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
                           sessionUpdate: "agent_message_chunk",
                           content: { type: "text", text: "User reply ok." },
                         });
+                        yield* sendUpdate({
+                          sessionUpdate: "usage_update",
+                          size: 100,
+                          used: 20,
+                        });
                       }
-                      yield* sendUpdate({
-                        sessionUpdate: "usage_update",
-                        size: 100,
-                        used: 20,
-                      });
                       return { stopReason: "end_turn" as const };
                     }),
                 }
