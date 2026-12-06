@@ -21,6 +21,8 @@ Install Git and authenticate on the machine running your T3 Code server (for rem
 
 > Note: With several `gt` servers and no `fj` login, `owner/repo` and newly published repositories go to `gt`'s default server (`gt config set default_host https://your-server`). With several `gt` accounts on one server, pick one with `gt auth switch <user> --host https://your-server`. If an SSH remote uses a different host name than the server's web address, run `gt config set ssh_host <ssh-host> --host https://your-server`.
 
+For an HTTP-only Forgejo server, sign in with `fj --host http://forgejo.lan:3000 auth add-token`. T3 Code can use the scheme from a matching Git fetch remote. To also verify the login outside a checkout, set `FJ_FALLBACK_HOST=http://forgejo.lan:3000` in the T3 Code server environment (or [`service.env`](./background-service.md#configure-the-service-environment)) and restart the server.
+
 ## Start, clone, or publish a project
 
 - **New project**: Run **New project** from the command palette (`Cmd/Ctrl+K`) or **Add Project** to initialize a new Git repo in `~/.t3/projects/<slug>` with a README, icon, and first commit (optionally creating a private GitHub repo).
