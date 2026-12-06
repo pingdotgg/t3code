@@ -2326,8 +2326,6 @@
   "4d740e0fd35a516f": ["Retrying · attempt ", ["attempt"]],
   "2ca15ba9ec14d00b": "Copy trace ID",
   "67e439ff3d0be9b6": ["Managed by ", ["product"], ". Tunnel details update automatically."],
-  "4511b9ef8154582f": "Label",
-  "85ef3a0deeaf2ece": "My MacBook",
   "cecfa113874fcc15": "Available · Relay online",
   "f2435b5aff67d882": "Relay is offline.",
   "8c90379238e33099": "Available · Checking relay status...",
@@ -7163,7 +7161,6 @@
   "9e0bfb0117e752dd": "The environment URL is invalid.",
   "78b74c9039fcde9a": "Only saved bearer environments can be edited.",
   "3aebd53b885b54da": "The saved bearer credential is unavailable.",
-  "91944040850cf263": "Environment label cannot be empty.",
   "b621c5f18bf15dbe": ["Update T3 Code on ", ["host"], " manually; it cannot update itself."],
   "eb5348123c451d7e": [["host"], " did not come back on a compatible T3 Code version."],
   "967e098b5f1cd486": "Available",
@@ -7184,7 +7181,6 @@
     ", which is already saved. Add it as a route from that environment's settings instead."
   ],
   "dbd54874f8c4c135": "The route order must list every saved route once.",
-  "29c315e16c5b92cc": "T3 Connect environments cannot be renamed here.",
   "35ae3cbd471897be": ["Connection profile ", ["connectionId"], " is not a bearer connection."],
   "da5aa1c1c5cb3638": ["Connection profile ", ["connectionId"], " is not an SSH connection."],
   "05d5d32d5a866e9e": "Tailscale HTTPS",
@@ -13371,5 +13367,15 @@
   "84efc629c189806a": [["project"], ", needs you"],
   "0b27c2ea7684e0ce": [["project"], ", failed"],
   "14f5d6a341385b4b": [["project"], ", done"],
-  "330909a8f9f827e3": [["project"], ", working"]
+  "330909a8f9f827e3": [["project"], ", working"],
+  "ef49c6f22f633457": "Pinned",
+  "aeb972e11dbabcdc": "Other environments",
+  "58781dc210c29b9b": "Pin",
+  "7e5ae6b7615b70f6": "Pinned environments come first in environment pickers.",
+  "5ad6230195833b32": ["Unpin ", ["environment"]],
+  "d386d27d93fd803a": ["Pin ", ["environment"]],
+  "3f48a92617b7e6ce": "Pinned",
+  "f505b62311ba6476": "Other environments",
+  "3b4b7b3a42fdd919": ["Unpin ", ["title"]],
+  "d026e4c5624bd14c": ["Pin ", ["title"]]
 }
