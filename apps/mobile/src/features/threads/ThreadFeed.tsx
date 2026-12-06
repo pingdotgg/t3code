@@ -393,8 +393,8 @@ import {
 import { useMessageTimeFormatter } from "./useMessageTimeFormatter";
 import { perfProbe, type PerfProbe } from "../development/perf-probe-hooks";
 
-// iOS interactive dismissal starts only when the finger reaches the keyboard, below the floating
-// composer, so a drag toward older messages dismisses it the way chat apps do.
+// iOS interactive dismissal starts only once the finger reaches the keyboard, below the floating
+// composer, so a drag toward older messages dismisses it explicitly.
 const KEYBOARD_DISMISS_DRAG_DISTANCE = 16;
 
 const linkedThreadEnvironmentIds = (markdown: string, environmentId: EnvironmentId) =>
@@ -5015,9 +5015,10 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             onScroll={handleScroll}
             onScrollBeginDrag={(event) => {
               isDraggingRef.current = true;
-              keyboardDismissDragOriginRef.current = KeyboardController.isVisible()
-                ? event.nativeEvent.contentOffset.y
-                : null;
+              keyboardDismissDragOriginRef.current =
+                Platform.OS === "ios" && KeyboardController.isVisible()
+                  ? event.nativeEvent.contentOffset.y
+                  : null;
               reflowAnchorRef.current = null;
               markReadAloudUserScroll();
               reflowScrollPendingRef.current = false;
