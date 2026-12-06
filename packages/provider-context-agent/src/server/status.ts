@@ -23,6 +23,7 @@ import {
 
 import {
   CONTEXT_AGENT_DEFAULT_MODEL_SLUG,
+  CONTEXT_AGENT_SLASH_COMMANDS,
   CONTEXT_AGENT_DRIVER_KIND,
   contextAgentEffortDescriptor,
   CONTEXT_AGENT_SUPPORTED_RUNTIME_MODES,
@@ -309,6 +310,7 @@ const snapshot = (
       settings.customModels,
       CONTEXT_AGENT_MODEL_CAPABILITIES,
     ),
+    slashCommands: CONTEXT_AGENT_SLASH_COMMANDS,
     probe,
   }),
   supportsTextGeneration: false,

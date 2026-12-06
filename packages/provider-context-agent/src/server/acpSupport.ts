@@ -1,22 +1,26 @@
 /**
  * context-agent's ACP support: the engine's `context-agent acp` bridge runs on
- * stdio through the shared ACP runtime. The engine advertises no session modes
- * and no model config options, so none are mapped here.
+ * stdio through the shared ACP runtime.
  *
  * @module provider-context-agent/server/acpSupport
  */
 import {
+  OrchestrationV2ProviderGoal,
   type ProviderOptionDescriptor,
   ProviderDriverKind,
   type RuntimeMode,
+  type ServerProviderSlashCommand,
 } from "@t3tools/contracts";
 import type { ContextAgentSettings } from "../settings.ts";
 import type * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import type * as EffectAcpErrors from "effect-acp/errors";
+import type * as EffectAcpSchema from "effect-acp/compat";
 
 import * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
 
@@ -81,6 +85,44 @@ export function contextAgentModeForPolicy(policy: {
   return policy.approvalPolicy !== undefined || policy.sandboxPolicy !== undefined
     ? "supervised"
     : CONTEXT_AGENT_MODE_FOR_RUNTIME_MODE[policy.runtimeMode];
+}
+
+/**
+ * The composer commands the engine's bridge acts on. `/goal` starts, pauses, resumes and clears
+ * the conversation's Goal; `/execute` approves its Plan; `/chat` leaves Goal mode.
+ */
+export const CONTEXT_AGENT_SLASH_COMMANDS = [
+  {
+    name: "goal",
+    description: "Work toward a goal with a Plan and a board of cards",
+    input: { hint: "Objective, or pause, resume, clear" },
+  },
+  { name: "execute", description: "Approve the Plan and start the board" },
+  { name: "chat", description: "Leave Goal mode" },
+] as const satisfies ReadonlyArray<ServerProviderSlashCommand>;
+
+const ReportedGoal = Schema.Struct({
+  "context-agent": Schema.Struct({
+    goal: Schema.NullOr(
+      Schema.Struct({
+        objective: OrchestrationV2ProviderGoal.fields.objective,
+        status: OrchestrationV2ProviderGoal.fields.status,
+      }),
+    ),
+  }),
+});
+const decodeReportedGoal = Schema.decodeUnknownOption(ReportedGoal);
+
+/**
+ * The Goal the engine reports for a session. It rides on a session info update, under
+ * `_meta["context-agent"].goal`: ACP has no update of its own for a goal.
+ */
+export function contextAgentReportedGoal(
+  notification: EffectAcpSchema.SessionNotification,
+): OrchestrationV2ProviderGoal | null | undefined {
+  if (notification.update.sessionUpdate !== "session_info_update") return undefined;
+  const reported = decodeReportedGoal(notification.update._meta);
+  return Option.isSome(reported) ? reported.value["context-agent"].goal : undefined;
 }
 
 /** context-agent answers a cancelled prompt only when the next prompt arrives. */

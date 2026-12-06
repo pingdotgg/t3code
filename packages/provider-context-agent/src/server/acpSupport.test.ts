@@ -1,8 +1,9 @@
 import { assert, describe, it } from "@effect/vitest";
+import type * as EffectAcpSchema from "effect-acp/compat";
 
 import { ProviderAdapterV2RuntimePolicy } from "@t3tools/provider-core/server/ProviderAdapter";
 
-import { contextAgentModeForPolicy } from "./acpSupport.ts";
+import { contextAgentModeForPolicy, contextAgentReportedGoal } from "./acpSupport.ts";
 
 const policy = (runtimeMode: ProviderAdapterV2RuntimePolicy["runtimeMode"]) =>
   ProviderAdapterV2RuntimePolicy.make({ runtimeMode, interactionMode: "default", cwd: "/work" });
@@ -23,6 +24,41 @@ describe("context-agent permission modes", () => {
     assert.equal(
       contextAgentModeForPolicy({ ...policy("auto"), sandboxPolicy: { type: "read-only" } }),
       "supervised",
+    );
+  });
+});
+
+describe("context-agent goal reports", () => {
+  const sessionInfo = (
+    meta: NonNullable<EffectAcpSchema.SessionNotification["_meta"]>,
+  ): EffectAcpSchema.SessionNotification => ({
+    sessionId: "session-1",
+    update: { sessionUpdate: "session_info_update" as const, _meta: meta },
+  });
+
+  it("reads the goal the engine reports, and that it has none", () => {
+    assert.deepEqual(
+      contextAgentReportedGoal(
+        sessionInfo({ "context-agent": { goal: { objective: "Ship it", status: "paused" } } }),
+      ),
+      { objective: "Ship it", status: "paused" },
+    );
+    assert.isNull(contextAgentReportedGoal(sessionInfo({ "context-agent": { goal: null } })));
+  });
+
+  it("says nothing for an update that carries no goal", () => {
+    assert.isUndefined(
+      contextAgentReportedGoal({
+        sessionId: "session-1",
+        update: { sessionUpdate: "session_info_update" },
+      }),
+    );
+    assert.isUndefined(contextAgentReportedGoal(sessionInfo({ other: true })));
+    assert.isUndefined(
+      contextAgentReportedGoal({
+        sessionId: "session-1",
+        update: { sessionUpdate: "usage_update", used: 1, size: 2 },
+      }),
     );
   });
 });
