@@ -9,7 +9,10 @@ import {
   type ActiveTurnComposerAction,
   composerRunsDraftLocally,
 } from "@t3tools/client-runtime/state/composer-dispatch";
-import type { ThreadPendingApproval } from "@t3tools/client-runtime/state/thread-requests";
+import {
+  DISCONNECTED_SESSION_GUIDANCE,
+  type ThreadPendingApproval,
+} from "@t3tools/client-runtime/state/thread-requests";
 import { parseCodexFeedbackCommand } from "@t3tools/client-runtime/state/threads";
 import {
   pastedTextDisposition,
@@ -1440,11 +1443,7 @@ export function Composer(props: {
       {operateDenied || disconnected ? (
         <Text fontSize={12} color={theme.muted} layout={{ paddingLeft: 16, paddingRight: 16 }}>
           {disconnected
-            ? m(
-                msg(
-                  "Disconnected. You can still read local history. Reconnect the provider in Settings to continue this conversation.",
-                ),
-              )
+            ? m(DISCONNECTED_SESSION_GUIDANCE)
             : m(msg("This connection cannot control this task. You can still edit your draft."))}
         </Text>
       ) : null}

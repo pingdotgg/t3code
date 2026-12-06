@@ -68,6 +68,7 @@ import {
 } from "@t3tools/shared/codexArtifactTemplates";
 import {
   declinePendingApprovals,
+  DISCONNECTED_SESSION_GUIDANCE,
   sendApprovalFeedback,
   type ApprovalResponder,
   type ThreadUserInputQuestion,
@@ -1780,10 +1781,7 @@ function ThreadDetailBody(
                   >
                     {disconnected ? (
                       <View className="px-4 pb-3">
-                        <Notice
-                          message={gt`Disconnected. You can still read local history. Reconnect the provider in Settings to continue this conversation.`}
-                          floating
-                        />
+                        <Notice message={messages(DISCONNECTED_SESSION_GUIDANCE)} floating />
                       </View>
                     ) : null}
                     {props.queuedRunEdit !== null ? (
