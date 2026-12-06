@@ -110,8 +110,8 @@ const ContextAgentProviderCapabilitiesV2 = {
  * The engine selection a thread's model stands for. A slug the engine does not list (and
  * "default") is none, so the session follows the model the app itself has selected.
  */
-const engineSelectionFor = Effect.fn("contextAgent.engineSelectionFor")(function* (
-  options: ContextAgentAdapterV2Options,
+export const engineSelectionFor = Effect.fn("contextAgent.engineSelectionFor")(function* (
+  options: Pick<ContextAgentAdapterV2Options, "engineCatalog">,
   modelSelection: ModelSelection,
 ) {
   const requested = modelSelection.model.trim();
