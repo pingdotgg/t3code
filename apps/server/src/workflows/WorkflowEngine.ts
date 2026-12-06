@@ -173,6 +173,30 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
       ),
     );
   const byTag = new Map(registered.map(([, engine]) => [engine._tag, engine] as const));
+  // Serialize engine dispatch against cancelRun per runId so a run cancelled after
+  // store.runStarted cannot still enter engine.execute.
+  const runDispatchGates = new Map<
+    string,
+    { readonly gate: Semaphore.Semaphore; pending: number }
+  >();
+  const withRunDispatchGate = <A, E, R>(runId: string, effect: Effect.Effect<A, E, R>) =>
+    Effect.acquireUseRelease(
+      Effect.sync(() => {
+        const entry = runDispatchGates.get(runId) ?? {
+          gate: Semaphore.makeUnsafe(1),
+          pending: 0,
+        };
+        entry.pending += 1;
+        runDispatchGates.set(runId, entry);
+        return entry;
+      }),
+      (entry) => entry.gate.withPermit(effect),
+      (entry) =>
+        Effect.sync(() => {
+          entry.pending -= 1;
+          if (entry.pending === 0) runDispatchGates.delete(runId);
+        }),
+    );
   const definitionByTag = new Map(
     registered.map(([definition]) => [engineTag(definition), definition] as const),
   );
@@ -316,14 +340,28 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
         // one the engine has is a no-op.
         const its = byTag.get(earlier.engine_tag);
         if (earlier.ended_at === null && its !== undefined && earlier.input_json !== null) {
-          yield* withEngine(
-            its.execute(
-              {
-                idempotencyKey: earlier.idempotency_key,
-                input: WorkflowStore.jsonValue(earlier.input_json),
-              },
-              { discard: true },
-            ),
+          const inputJson = earlier.input_json;
+          yield* withRunDispatchGate(
+            earlier.run_id,
+            Effect.gen(function* () {
+              const current = yield* store.run(earlier.run_id);
+              if (
+                current === undefined ||
+                current.ended_at !== null ||
+                cancelling.has(earlier.run_id)
+              ) {
+                return;
+              }
+              yield* withEngine(
+                its.execute(
+                  {
+                    idempotencyKey: earlier.idempotency_key,
+                    input: WorkflowStore.jsonValue(inputJson),
+                  },
+                  { discard: true },
+                ),
+              );
+            }),
           );
         }
         return { runId: earlier.run_id };
@@ -372,7 +410,16 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
       if (earlier === undefined && options.subject !== undefined) {
         yield* subjectSet(store, runId, options.subject);
       }
-      yield* withEngine(engine.execute(payload, { discard: true }));
+      yield* withRunDispatchGate(
+        runId,
+        Effect.gen(function* () {
+          const current = yield* store.run(runId);
+          if (current === undefined || current.ended_at !== null || cancelling.has(runId)) {
+            return;
+          }
+          yield* withEngine(engine.execute(payload, { discard: true }));
+        }),
+      );
       if (options.parent !== undefined) {
         // The key named a run that someone else started: it would never tell this parent.
         const row = yield* store.run(runId);
@@ -1360,14 +1407,17 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
       // Ended first, so nothing the run still does can be recorded as its outcome. A run that
       // finished in the meantime keeps its own ending, and its cleanup is its own. Not cut off
       // midway: the engine would go on with a cancelled run, or its parent wait forever.
-      const endedNow = yield* Effect.uninterruptible(
-        Effect.gen(function* () {
-          if (!(yield* store.runEnded(runId, "cancelled", reason ?? null, null))) return false;
-          if (engine !== undefined) yield* withEngine(engine.interrupt(runId));
-          yield* ended(runId);
-          yield* placesFreed;
-          return true;
-        }),
+      const endedNow = yield* withRunDispatchGate(
+        runId,
+        Effect.uninterruptible(
+          Effect.gen(function* () {
+            if (!(yield* store.runEnded(runId, "cancelled", reason ?? null, null))) return false;
+            if (engine !== undefined) yield* withEngine(engine.interrupt(runId));
+            yield* ended(runId);
+            yield* placesFreed;
+            return true;
+          }),
+        ),
       );
       if (endedNow && stopNow) yield* stopSteps(runId);
       return endedNow;

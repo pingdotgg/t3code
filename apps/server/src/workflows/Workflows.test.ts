@@ -3730,3 +3730,46 @@ it.effect("one run moving sends a watcher an update about that run, not the whol
     );
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
+
+it.effect("does not execute a workflow step when cancelled before start dispatches to the engine", () =>
+  Effect.gen(function* () {
+    const rowWritten = yield* Deferred.make<string>();
+    const releaseStart = yield* Deferred.make<void>();
+    const store = Layer.effect(
+      WorkflowStore.WorkflowStore,
+      Effect.map(WorkflowStore.make, (real) =>
+        WorkflowStore.WorkflowStore.of({
+          ...real,
+          runStarted: (run) =>
+            real
+              .runStarted(run)
+              .pipe(
+                Effect.tap(() =>
+                  Deferred.succeed(rowWritten, run.runId).pipe(
+                    Effect.andThen(Deferred.await(releaseStart)),
+                  ),
+                ),
+              ),
+        }),
+      ),
+    );
+    const { boot, counts, latch } = yield* harness(store);
+    yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        const startFiber = yield* workflows
+          .start("owned", { mode: "busy" }, { idempotencyKey: "cancel-before-dispatch" })
+          .pipe(Effect.forkScoped);
+        const runId = yield* Deferred.await(rowWritten);
+        yield* workflows.cancel(runId, "not needed");
+        assert.equal((yield* workflows.get(runId)).run.status, "cancelled");
+        yield* Deferred.succeed(releaseStart, undefined);
+        const started = yield* Fiber.join(startFiber);
+        assert.equal(started.runId, runId);
+        yield* Effect.yieldNow;
+        assert.isFalse(yield* Deferred.isDone(latch.entered));
+        assert.isUndefined((yield* Ref.get(counts))["work"]);
+      }).pipe(Effect.scoped),
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
