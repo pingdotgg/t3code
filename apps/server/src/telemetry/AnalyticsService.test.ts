@@ -178,13 +178,16 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService
         respondWithStatus(204),
         Effect.gen(function* () {
           const analytics = yield* AnalyticsService.AnalyticsService;
+          assert.equal(yield* analytics.isEnabled, false);
           yield* analytics.record("test.before-discovery");
           yield* analytics.flush;
           env.T3CODE_TELEMETRY_ENABLED = "false";
           delete env.T3CODE_DESKTOP_SHELL_DISCOVERY_PENDING;
+          assert.equal(yield* analytics.isEnabled, false);
           yield* analytics.record("test.opted-out");
           yield* analytics.flush;
           env.T3CODE_TELEMETRY_ENABLED = "true";
+          assert.equal(yield* analytics.isEnabled, true);
           yield* analytics.record("test.allowed");
           yield* analytics.flush;
         }),
@@ -204,9 +207,11 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService
         respondWithStatus(204),
         Effect.gen(function* () {
           const analytics = yield* AnalyticsService.AnalyticsService;
+          assert.equal(yield* analytics.isEnabled, false);
           yield* analytics.record("test.do-not-track");
           yield* analytics.flush;
           env.DO_NOT_TRACK = "0";
+          assert.equal(yield* analytics.isEnabled, true);
           yield* analytics.record("test.allowed");
           yield* analytics.flush;
         }),
@@ -257,6 +262,91 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService
           limits: { telemetry: false },
         });
         assert.deepEqual(denied, []);
+      }),
+  );
+
+  it.effect(
+    "delivers ignoreUserOptOut events under user opt-out, while still refusing under managed policy",
+    () =>
+      Effect.gen(function* () {
+        const userOptOutBatches = yield* sendFor(
+          0,
+          respondWithStatus(204),
+          Effect.gen(function* () {
+            const analytics = yield* AnalyticsService.AnalyticsService;
+            assert.equal(yield* analytics.isEnabled, false);
+            assert.equal(yield* analytics.isManagedTelemetryDenied, false);
+            assert.equal(yield* analytics.record("test.regular"), false);
+            assert.equal(yield* analytics.record("agent.feedback", {}, { anonymous: true }), false);
+            assert.equal(
+              yield* analytics.record(
+                "agent.feedback",
+                {},
+                { anonymous: true, ignoreUserOptOut: true },
+              ),
+              true,
+            );
+            yield* analytics.flush;
+          }),
+          undefined,
+          { T3CODE_TELEMETRY_ENABLED: false },
+        ).pipe(Effect.provideService(HostProcess.Environment, { DO_NOT_TRACK: "1" }));
+        assert.equal(userOptOutBatches.length, 1);
+        const [delivered] = userOptOutBatches[0] ?? [];
+        assert.equal(delivered?.event, "agent.feedback");
+        assert.equal(delivered?.distinct_id, delivered?.uuid);
+        assert.isUndefined(delivered?.properties.installId);
+        assert.isUndefined(delivered?.properties.serverOs);
+
+        const ciBatches = yield* sendFor(
+          0,
+          respondWithStatus(204),
+          Effect.gen(function* () {
+            const analytics = yield* AnalyticsService.AnalyticsService;
+            assert.equal(yield* analytics.isEnabled, false);
+            assert.equal(yield* analytics.isManagedTelemetryDenied, false);
+            assert.equal(
+              yield* analytics.record(
+                "agent.feedback",
+                {},
+                { anonymous: true, ignoreUserOptOut: true },
+              ),
+              true,
+            );
+            yield* analytics.flush;
+          }),
+          undefined,
+          {},
+        ).pipe(Effect.provideService(HostProcess.Environment, { CI: "true" }));
+        assert.deepEqual(
+          ciBatches.flat().map((event) => event.event),
+          ["agent.feedback"],
+        );
+
+        const managedBatches = yield* sendFor(
+          0,
+          respondWithStatus(204),
+          Effect.gen(function* () {
+            const analytics = yield* AnalyticsService.AnalyticsService;
+            assert.equal(yield* analytics.isEnabled, false);
+            assert.equal(yield* analytics.isManagedTelemetryDenied, true);
+            assert.equal(
+              yield* analytics.record(
+                "agent.feedback",
+                {},
+                { anonymous: true, ignoreUserOptOut: true },
+              ),
+              false,
+            );
+            yield* analytics.flush;
+          }),
+          {
+            schemaVersion: 1,
+            organization: "Example Corp",
+            limits: { telemetry: false },
+          },
+        );
+        assert.deepEqual(managedBatches, []);
       }),
   );
 

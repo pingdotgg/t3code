@@ -6,6 +6,7 @@ import {
   feedbackRequestDisplay,
   feedbackRequestFailureMessage,
   type FeedbackRequestItem,
+  feedbackTelemetryDisabledNotice,
   feedbackTraceLines,
   feedbackTraceSummary,
 } from "@t3tools/client-runtime/feedback-request";
@@ -47,6 +48,7 @@ import { Text, View } from "nitro-ui-renderer";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { openUrl } from "../../platform/native.ts";
+import { environmentPresentations } from "../../state/environments.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
 import { Button } from "../../ui/Button.tsx";
@@ -391,12 +393,19 @@ function PendingFeedbackRequest(props: {
   const canAnswer = useAtomValue(
     serverEnvironment.answerFeedbackRequest.permissionAtom(props.environmentId),
   );
+  const serverConfig = useAtomValue(
+    environmentPresentations.presentationsAtom,
+    (presentations) => presentations.get(props.environmentId)?.serverConfig ?? null,
+  );
+  const telemetryDisabledNotice = feedbackTelemetryDisabledNotice(serverConfig, m);
+  const telemetryDisabled = telemetryDisabledNotice !== undefined;
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [includeConversation, setIncludeConversation] = useState(false);
   // Two taps can land before a re-render; this guard is synchronous.
   const inFlight = useRef(false);
   const disabled = submitting || !canAnswer;
+  const sendDisabled = disabled || telemetryDisabled;
 
   const send = async (reply: "send" | "decline") => {
     if (inFlight.current) return;
@@ -428,14 +437,17 @@ function PendingFeedbackRequest(props: {
     <Card>
       <View layout={{ gap: 4 }}>
         <Text fontSize={16} fontWeight="bold" color={theme.foreground}>
-          {m(msg("Send this report to the T3 team?"))}
+          {telemetryDisabled
+            ? m(msg("Feedback report cannot be sent"))
+            : m(msg("Send this report to the T3 team?"))}
         </Text>
         <RequestNote>
-          {m(
-            msg(
-              "This is everything that leaves your machine. Nothing is sent unless you tap Send.",
-            ),
-          )}
+          {telemetryDisabledNotice ??
+            m(
+              msg(
+                "This is everything that leaves your machine. Nothing is sent unless you tap Send.",
+              ),
+            )}
         </RequestNote>
       </View>
       {props.item.conversationTrace !== undefined ? (
@@ -448,7 +460,7 @@ function PendingFeedbackRequest(props: {
           </View>
           <Switch
             value={includeConversation}
-            disabled={disabled}
+            disabled={sendDisabled}
             onChange={setIncludeConversation}
           />
         </View>
@@ -465,7 +477,7 @@ function PendingFeedbackRequest(props: {
         label={m(msg("Send"))}
         tone="primary"
         fullWidth
-        disabled={disabled}
+        disabled={sendDisabled}
         onPress={() => void send("send")}
       />
       <Button

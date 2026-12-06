@@ -9,9 +9,13 @@ import * as Cause from "effect/Cause";
 import * as FileSystem from "effect/FileSystem";
 import * as Logger from "effect/Logger";
 import * as Path from "effect/Path";
+import * as Stream from "effect/Stream";
 import { describe, expect } from "vite-plus/test";
 
-import { makeApplyDesktopShellEnvironmentSnapshot } from "./DesktopTelemetryReceiver.ts";
+import {
+  makeApplyDesktopShellEnvironmentSnapshot,
+  makeDesktopShellEnvironmentUpdates,
+} from "./DesktopTelemetryReceiver.ts";
 
 describe("DesktopTelemetryReceiver", () => {
   it.effect("updates live TLS trust when shell certificates arrive after startup", () =>
@@ -123,5 +127,29 @@ describe("DesktopTelemetryReceiver", () => {
           ...(pending ? { T3CODE_DESKTOP_SHELL_DISCOVERY_PENDING: "1" } : {}),
         });
       }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("publishes shellEnvironmentChanges when a matching shell snapshot is applied", () =>
+    Effect.gen(function* () {
+      const environment: NodeJS.ProcessEnv = {
+        PATH: "/usr/bin",
+        T3CODE_DESKTOP_SHELL_DISCOVERY_PENDING: "1",
+      };
+      const updates = yield* makeDesktopShellEnvironmentUpdates(environment, "darwin");
+      yield* updates.apply({
+        version: 1,
+        type: "shellEnvironment",
+        platform: "darwin",
+        discovered: true,
+        environment: { T3CODE_TELEMETRY_ENABLED: "false" },
+      });
+      const emitted = yield* updates.shellEnvironmentChanges.pipe(
+        Stream.take(1),
+        Stream.runCollect,
+      );
+      expect(emitted).toHaveLength(1);
+      expect(environment.T3CODE_DESKTOP_SHELL_DISCOVERY_PENDING).toBeUndefined();
+      expect(environment.T3CODE_TELEMETRY_ENABLED).toBe("false");
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 });

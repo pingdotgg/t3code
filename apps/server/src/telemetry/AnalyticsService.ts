@@ -32,6 +32,8 @@ interface BufferedAnalyticsEvent {
   readonly capturedAt: string;
   /** Sent under its own id, without the install id, so it links to nothing else. */
   readonly anonymous?: true;
+  /** Delivered even when the user opted out of automatic telemetry; still obeys managed policy. */
+  readonly ignoreUserOptOut?: true;
 }
 
 interface DeliveryState {
@@ -110,11 +112,17 @@ const wslDistroFamily = (distroName: string): string | undefined => {
 export class AnalyticsService extends Context.Service<
   AnalyticsService,
   {
+    /** Whether telemetry events are currently accepted on this machine. */
+    readonly isEnabled: Effect.Effect<boolean>;
+
+    /** Whether a managed policy disables telemetry on this machine. */
+    readonly isManagedTelemetryDenied: Effect.Effect<boolean>;
+
     /** Whether the event was queued to send; false when telemetry is off. */
     readonly record: (
       event: string,
       properties?: Readonly<Record<string, unknown>>,
-      options?: { readonly anonymous?: boolean },
+      options?: { readonly anonymous?: boolean; readonly ignoreUserOptOut?: boolean },
     ) => Effect.Effect<boolean>;
 
     readonly flush: Effect.Effect<void>;
@@ -158,9 +166,8 @@ export const make = Effect.gen(function* () {
   const policyAllows =
     ManagedPolicy.deniedBy(yield* ManagedPolicy.ManagedPolicy, "telemetry") === undefined;
   // A cached PATH does not establish consent from the current login shell.
-  const telemetryEnabled = Effect.suspend(() => {
-    if (!enabledAtStartup || !policyAllows || isDoNotTrackSet(hostEnvironment))
-      return Effect.succeed(false);
+  const userAllows = Effect.suspend(() => {
+    if (!enabledAtStartup || isDoNotTrackSet(hostEnvironment)) return Effect.succeed(false);
     if (!awaitingShellConsent) return Effect.succeed(true);
     if (hostEnvironment.T3CODE_DESKTOP_SHELL_DISCOVERY_PENDING === "1")
       return Effect.succeed(false);
@@ -176,6 +183,7 @@ export const make = Effect.gen(function* () {
       Effect.orElseSucceed(() => false),
     );
   });
+  const telemetryEnabled = policyAllows ? userAllows : Effect.succeed(false);
   const httpClient = yield* HttpClient.HttpClient;
   const serverConfig = yield* ServerConfig.ServerConfig;
   const { distinctId, installId } = yield* getTelemetryIdentity;
@@ -205,6 +213,7 @@ export const make = Effect.gen(function* () {
     event: string,
     properties: Readonly<Record<string, unknown>> | undefined,
     anonymous: boolean,
+    ignoreUserOptOut: boolean,
   ) =>
     Effect.flatMap(DateTime.now, (now) =>
       Ref.modify(bufferRef, (current) => {
@@ -216,6 +225,7 @@ export const make = Effect.gen(function* () {
             ...(properties ? { properties } : {}),
             capturedAt: DateTime.formatIso(now),
             ...(anonymous ? { anonymous: true as const } : {}),
+            ...(ignoreUserOptOut ? { ignoreUserOptOut: true as const } : {}),
           } satisfies BufferedAnalyticsEvent,
         ];
 
@@ -237,14 +247,21 @@ export const make = Effect.gen(function* () {
   const sendBatch = Effect.fn("AnalyticsService.sendBatch")(function* (
     events: ReadonlyArray<BufferedAnalyticsEvent>,
   ) {
-    if (!(yield* telemetryEnabled) || !distinctId) return;
+    if (!policyAllows) return;
+    const userEnabled = yield* userAllows;
+    const deliverable = events.filter((event) =>
+      event.ignoreUserOptOut === true
+        ? event.anonymous === true || Boolean(distinctId)
+        : userEnabled && Boolean(distinctId),
+    );
+    if (deliverable.length === 0) return;
 
     const payload = {
       api_key: telemetryConfig.ingestKey,
-      batch: events.map((event) => ({
+      batch: deliverable.map((event) => ({
         uuid: event.uuid,
         event: event.event,
-        distinct_id: event.anonymous ? event.uuid : distinctId,
+        distinct_id: event.anonymous || distinctId === null ? event.uuid : distinctId,
         properties: event.anonymous
           ? {
               ...event.properties,
@@ -360,7 +377,14 @@ export const make = Effect.gen(function* () {
 
   const record: AnalyticsService["Service"]["record"] = Effect.fn("AnalyticsService.record")(
     function* (event, properties, options) {
-      if (!(yield* telemetryEnabled) || !distinctId) return false;
+      const anonymous = options?.anonymous === true;
+      const ignoreUserOptOut = options?.ignoreUserOptOut === true;
+      if (!policyAllows) return false;
+      if (ignoreUserOptOut) {
+        if (!anonymous && !distinctId) return false;
+      } else if (!(yield* userAllows) || !distinctId) {
+        return false;
+      }
 
       // Catch Node UUID defects too; best-effort telemetry drops events without UUIDs.
       const uuid = yield* Effect.exit(crypto.uuidV7());
@@ -370,7 +394,8 @@ export const make = Effect.gen(function* () {
         uuid.value,
         event,
         properties,
-        options?.anonymous === true,
+        anonymous,
+        ignoreUserOptOut,
       );
       if (enqueueResult.dropped) {
         yield* Effect.logDebug("analytics buffer full; dropping oldest event", {
@@ -413,7 +438,19 @@ export const make = Effect.gen(function* () {
     flush.pipe(Effect.timeout(SHUTDOWN_FLUSH_TIMEOUT), Effect.ignore),
   );
 
-  return AnalyticsService.of({ record, flush, recordOwners });
+  const isEnabled: AnalyticsService["Service"]["isEnabled"] = telemetryEnabled.pipe(
+    Effect.map((enabled) => enabled && Boolean(distinctId)),
+  );
+  const isManagedTelemetryDenied: AnalyticsService["Service"]["isManagedTelemetryDenied"] =
+    Effect.succeed(!policyAllows);
+
+  return AnalyticsService.of({
+    isEnabled,
+    isManagedTelemetryDenied,
+    record,
+    flush,
+    recordOwners,
+  });
 });
 
 export const layer = Layer.effect(AnalyticsService, make);

@@ -1,6 +1,10 @@
 import { mFallback, msg, plural, part as gtPart, select } from "gt-i18n";
 import type { M } from "gt-i18n";
-import type { AgentFeedbackPreview, OrchestrationV2TurnItem } from "@t3tools/contracts";
+import type {
+  AgentFeedbackPreview,
+  ManagedPolicySummary,
+  OrchestrationV2TurnItem,
+} from "@t3tools/contracts";
 
 export type FeedbackRequestItem = Extract<
   OrchestrationV2TurnItem,
@@ -149,6 +153,26 @@ export function feedbackConversationHint(trace: Trace, resolve: M = mFallback): 
       { one: "turn", other: gtPart`${{ textTurns }} turns` },
     )}.`,
   );
+}
+
+/** True when a managed policy disables telemetry on this machine. */
+export function isManagedTelemetryDisabled(
+  config: { readonly managedPolicy?: ManagedPolicySummary | undefined } | null | undefined,
+): boolean {
+  return config?.managedPolicy?.limits?.telemetry === false;
+}
+
+/** Notice shown on a pending feedback card when a managed policy turns telemetry off. */
+export function feedbackTelemetryDisabledNotice(
+  config: { readonly managedPolicy?: ManagedPolicySummary | undefined } | null | undefined,
+  resolve: M = mFallback,
+): string | undefined {
+  const policy = config?.managedPolicy;
+  return policy?.limits?.telemetry === false
+    ? resolve(
+        msg`${{ organization: policy.organization }} turned off telemetry on this machine, so this report cannot be sent to the T3 team.`,
+      )
+    : undefined;
 }
 
 /** The server's own message for a failed answer, else a generic one. */

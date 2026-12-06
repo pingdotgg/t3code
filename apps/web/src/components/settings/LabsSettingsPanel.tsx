@@ -1,5 +1,6 @@
 import { msg } from "gt-react";
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
+import { isManagedTelemetryDisabled } from "@t3tools/client-runtime/feedback-request";
 import { useAuth } from "@clerk/react";
 import { Link } from "@tanstack/react-router";
 import {
@@ -439,6 +440,22 @@ function AgentFeedbackRow() {
     )
   )
     return null;
+  const telemetryDisabledEnvironments = connectedEnvironments.filter((environment) =>
+    isManagedTelemetryDisabled(environment.serverConfig),
+  );
+  const telemetryDisabledCount = telemetryDisabledEnvironments.length;
+  const singleDisabledOrganization =
+    connectedEnvironments.length === 1
+      ? telemetryDisabledEnvironments[0]?.serverConfig?.managedPolicy?.organization
+      : undefined;
+  const telemetryStatus =
+    (mixed || settings.agentFeedback.mode !== "off") && telemetryDisabledCount > 0
+      ? telemetryDisabledCount === connectedEnvironments.length
+        ? singleDisabledOrganization !== undefined
+          ? gt`${{ organization: singleDisabledOrganization }} turned off telemetry on this machine, so reports stay local and cannot be sent to the T3 team.`
+          : gt`Telemetry is turned off by policy on the selected machines, so reports stay local and cannot be sent to the T3 team.`
+        : gt`Telemetry is turned off by policy on some selected machines, so reports from those machines stay local and cannot be sent to the T3 team.`
+      : undefined;
   return (
     <SettingsRow
       serverScoped
@@ -449,6 +466,7 @@ function AgentFeedbackRow() {
           ? gt`The selected machines use different agent feedback modes.`
           : m(AGENT_FEEDBACK_MODE_DESCRIPTIONS[settings.agentFeedback.mode])
       }
+      status={telemetryStatus}
       control={
         <Select
           value={mixed ? null : settings.agentFeedback.mode}
