@@ -15759,6 +15759,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           cause: `Thread ${command.threadId} is deleted.`,
         });
       }
+      const rollbackInProgress = yield* effectOutbox
+        .hasUnsettledRollback(command.threadId)
+        .pipe(
+          Effect.mapError(
+            (cause) => new OrchestratorProjectionError({ threadId: command.threadId, cause }),
+          ),
+        );
+      if (rollbackInProgress) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: "Another rollback is already in progress for this thread.",
+        });
+      }
       if (isAgentSessionImportThreadId(command.threadId)) {
         const verifiedCreation = yield* projectionStore
           .verifyImportedThreadRollbackHistory({
@@ -16005,25 +16019,25 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
     ) {
       const thread = yield* projectionStore.getThread(command.threadId).pipe(
-        Effect.mapError((cause) =>
-          cause._tag === "ProjectionStoreThreadNotFoundError"
-            ? new OrchestratorDispatchError({
-                commandId: command.commandId,
-                commandType: command.type,
-                cause,
-              })
-            : new OrchestratorProjectionError({ threadId: command.threadId, cause }),
+        Effect.catchTags({
+          ProjectionStoreThreadNotFoundError: () => Effect.succeed(null),
+        }),
+        Effect.mapError(
+          (cause) => new OrchestratorProjectionError({ threadId: command.threadId, cause }),
         ),
       );
-      if (thread.deletedAt !== null) return;
-      if (thread.rollbackRequestId !== command.requestId) {
-        return yield* new OrchestratorDispatchError({
-          commandId: command.commandId,
-          commandType: command.type,
-          cause: `Rollback ${command.requestId} is no longer the thread's current rollback.`,
-        });
+      if (
+        thread === null ||
+        thread.deletedAt !== null ||
+        thread.rollbackCompletedRequestId === command.requestId ||
+        thread.rollbackFailure?.requestId === command.requestId ||
+        thread.rollbackRequestId !== command.requestId
+      ) {
+        return;
       }
       const now = yield* DateTime.now;
+      const { rollbackRequestId: _clearedRollbackRequestId, ...threadWithoutRollbackRequestId } =
+        thread;
       yield* emit(
         events,
         command,
@@ -16033,7 +16047,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         providerInstanceId: thread.providerInstanceId,
         occurredAt: now,
         payload: {
-          ...thread,
+          ...threadWithoutRollbackRequestId,
           rollbackFailure: { requestId: command.requestId, message: command.message },
           updatedAt: now,
         },
@@ -17717,6 +17731,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           // A read can answer a watch again before a push's reopen lands; nothing is left to clear.
           command.type === "thread.pull-request-watch.checks-reopen" ||
           command.type === "thread.interrupt.unresponsive" ||
+          command.type === "checkpoint.rollback.fail" ||
           command.type === "thread.stop" ||
           (command.type === "run.interrupt" && command.allowAlreadySettled === true) ||
           command.type === "subagent.stop" ||

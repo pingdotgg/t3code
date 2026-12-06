@@ -44,6 +44,7 @@ import * as RuntimeRequestService from "./RuntimeRequestService.ts";
 import * as ThreadTitleRegenerationService from "./ThreadTitleRegenerationService.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
 
 const threadId = ThreadId.make("thread:effect-worker-restart");
 const oldSessionId = ProviderSessionId.make("provider-session:effect-worker-restart:old");
@@ -845,5 +846,114 @@ it.effect(
       assert.deepEqual(dispatched, [
         CheckpointRollbackService.PARTIAL_ROLLBACK_RECORDING_FAILED_MESSAGE,
       ]);
+    }),
+);
+
+it.effect.each([
+  {
+    reason: "rollback-commit-failed" as const,
+    expectedMessage: CheckpointRollbackService.PARTIAL_ROLLBACK_RECORDING_FAILED_MESSAGE,
+    expectedStatus: "failed" as const,
+    expectedRollbackCalls: 5,
+  },
+  {
+    reason: "rollback-partially-applied" as const,
+    expectedMessage: CheckpointRollbackService.PARTIAL_ROLLBACK_RECORDING_FAILED_MESSAGE,
+    expectedStatus: "succeeded" as const,
+    expectedRollbackCalls: 1,
+  },
+  {
+    reason: "reimported-history-ambiguous" as const,
+    expectedMessage: REIMPORTED_HISTORY_ROLLBACK_MESSAGE,
+    expectedStatus: "succeeded" as const,
+    expectedRollbackCalls: 1,
+  },
+])(
+  "durably retries recording checkpoint.rollback.fail past maxAttempts for $reason without rerunning rollback execution",
+  ({ reason, expectedMessage, expectedStatus, expectedRollbackCalls }) =>
+    Effect.gen(function* () {
+      const rollbackCalls = yield* Ref.make(0);
+      const recordedMessages = yield* Ref.make<ReadonlyArray<string>>([]);
+      const failedDispatchRounds = yield* Ref.make(0);
+      const events = yield* Ref.make<ReadonlyArray<string>>([]);
+      const executorLayer = layerExecutorFor({
+        events,
+        rollback: (input) =>
+          Ref.update(rollbackCalls, (count) => count + 1).pipe(
+            Effect.andThen(
+              Effect.fail(
+                new CheckpointRollbackService.CheckpointRollbackExecutionError({
+                  reason,
+                  threadId: input.threadId,
+                  providerThreadId: input.providerThreadId,
+                  checkpointId: input.checkpointId,
+                }),
+              ),
+            ),
+          ),
+        threads: {
+          dispatch: (command) =>
+            Effect.gen(function* () {
+              if (command.type !== "checkpoint.rollback.fail") {
+                return { sequence: 1, storedEvents: [] };
+              }
+              const call = yield* Ref.updateAndGet(failedDispatchRounds, (count) => count + 1);
+              // Fail enough calls to span at least two full worker attempts (past maxAttempts=5).
+              if (call <= 6) {
+                return yield* Effect.fail(new Error(`transient dispatch failure ${call}`) as never);
+              }
+              yield* Ref.update(recordedMessages, (messages) => [...messages, command.message]);
+              return { sequence: 1, storedEvents: [] };
+            }),
+        },
+      });
+      const testLayer = Layer.mergeAll(
+        EffectOutbox.layer,
+        EffectWorker.layerWithOptions({ maxAttempts: 5 }).pipe(
+          Layer.provide(Layer.merge(EffectOutbox.layer, executorLayer)),
+        ),
+      ).pipe(Layer.provide(SqlitePersistence.layerMemory));
+
+      yield* Effect.gen(function* () {
+        const outbox = yield* EffectOutbox.EffectOutboxV2;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        const effectId = `effect:durable-rollback-fail:${reason}`;
+        const commandId = CommandId.make(`cmd:durable-rollback-fail:${reason}`);
+        const failThreadId = ThreadId.make(`thread:durable-rollback-fail:${reason}`);
+        yield* outbox.enqueue([
+          {
+            id: effectId,
+            commandId,
+            threadId: failThreadId,
+            request: {
+              type: "provider-thread.rollback",
+              providerThreadId,
+              checkpointId: rollbackCheckpointId,
+              scopeId: rollbackScopeId,
+              restoreFiles: true,
+            },
+          },
+        ]);
+
+        // Drain until the row settles; transient dispatch failures push recording past maxAttempts=5.
+        for (let step = 0; step < 12; step++) {
+          yield* worker.drain();
+          yield* TestClock.adjust("35 seconds");
+        }
+
+        const settled = Option.getOrUndefined(yield* outbox.get(effectId));
+        assert.isDefined(settled);
+        assert.equal(settled.status, expectedStatus);
+        assert.isAtLeast(settled.attemptCount, expectedRollbackCalls + 2);
+        assert.equal(
+          settled.request.type === "provider-thread.rollback"
+            ? settled.request.progress?.stage
+            : undefined,
+          "recording-failure",
+        );
+      }).pipe(Effect.provide(testLayer));
+
+      assert.equal(yield* Ref.get(rollbackCalls), expectedRollbackCalls);
+      assert.deepEqual(yield* Ref.get(recordedMessages), [expectedMessage]);
     }),
 );

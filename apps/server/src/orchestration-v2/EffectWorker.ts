@@ -47,6 +47,26 @@ export class OrchestrationEffectExecutionError extends Schema.TaggedError<Orches
 
 const isOrchestrationEffectExecutionError = Schema.is(OrchestrationEffectExecutionError);
 
+class RollbackFailureNoticePendingError extends Schema.TaggedError<RollbackFailureNoticePendingError>()(
+  "RollbackFailureNoticePendingError",
+  {
+    message: Schema.String,
+    terminalStatus: Schema.Literals(["succeeded", "failed"]),
+    cause: Schema.optional(Schema.Defect()),
+  },
+) {}
+
+const isRollbackFailureNoticePendingError = Schema.is(RollbackFailureNoticePendingError);
+
+const pendingRollbackFailureNotice = (cause: Cause.Cause<unknown>) =>
+  Cause.findErrorOption(cause).pipe(
+    Option.flatMap((error) =>
+      isOrchestrationEffectExecutionError(error) && isRollbackFailureNoticePendingError(error.cause)
+        ? Option.some(error.cause)
+        : Option.none(),
+    ),
+  );
+
 /**
  * Do not apply this to `provider-turn.restart`: that compound effect also runs
  * detach and start. Swallowing a start failure that happens to mention
@@ -579,82 +599,125 @@ export const layerExecutor: Layer.Layer<
                 ),
               );
           }
-          case "provider-thread.rollback":
+          case "provider-thread.rollback": {
+            const request = effect.request;
+            const recordRollbackFailure = (
+              message: string,
+              terminalStatus: "succeeded" | "failed",
+              retryCount: number,
+            ) => {
+              const dispatchFailure = Effect.suspend(() =>
+                threads.dispatch({
+                  type: "checkpoint.rollback.fail",
+                  commandId: CommandId.make(`${effect.commandId}:rollback-failed`),
+                  threadId: effect.threadId,
+                  requestId: effect.commandId,
+                  message,
+                }),
+              );
+              return (
+                retryCount > 0
+                  ? Effect.retry(dispatchFailure, { times: retryCount })
+                  : dispatchFailure
+              ).pipe(
+                Effect.catchCauseIf(
+                  (recordCause) => !Cause.hasInterruptsOnly(recordCause),
+                  (recordCause) =>
+                    Effect.fail(
+                      new RollbackFailureNoticePendingError({
+                        message,
+                        terminalStatus,
+                        cause: Cause.squash(recordCause),
+                      }),
+                    ),
+                ),
+                Effect.asVoid,
+              );
+            };
+
+            if (request.progress?.stage === "recording-failure") {
+              const { message, terminalStatus } = request.progress;
+              return recordRollbackFailure(message, terminalStatus, 2).pipe(
+                Effect.andThen(
+                  terminalStatus === "succeeded"
+                    ? Effect.void
+                    : Effect.fail(
+                        new OrchestrationEffectExecutionError({
+                          effectId: effect.id,
+                          effectType: request.type,
+                          cause: message,
+                        }),
+                      ),
+                ),
+                Effect.mapError((cause) =>
+                  isOrchestrationEffectExecutionError(cause)
+                    ? cause
+                    : new OrchestrationEffectExecutionError({
+                        effectId: effect.id,
+                        effectType: request.type,
+                        cause,
+                      }),
+                ),
+              );
+            }
+
             return checkpointRollback
               .execute({
                 threadId: effect.threadId,
-                providerThreadId: effect.request.providerThreadId,
-                checkpointId: effect.request.checkpointId,
-                scopeId: effect.request.scopeId,
+                providerThreadId: request.providerThreadId,
+                checkpointId: request.checkpointId,
+                scopeId: request.scopeId,
                 requestId: effect.commandId,
-                ...(effect.request.restoreFiles === undefined
+                effectId: effect.id,
+                ...(request.restoreFiles === undefined
                   ? {}
-                  : { restoreFiles: effect.request.restoreFiles }),
+                  : { restoreFiles: request.restoreFiles }),
               })
               .pipe(
-                Effect.tapCause((cause) => {
-                  const error = Cause.findErrorOption(cause);
-                  if (
-                    Option.isSome(error) &&
-                    (error.value.reason === "reimported-history-ambiguous" ||
-                      error.value.reason === "rollback-partially-applied")
-                  ) {
-                    return Effect.void;
-                  }
-                  return willRetry || Cause.hasInterruptsOnly(cause)
-                    ? Effect.void
-                    : Effect.suspend(() =>
-                        threads.dispatch({
-                          type: "checkpoint.rollback.fail",
-                          commandId: CommandId.make(`${effect.commandId}:rollback-failed`),
-                          threadId: effect.threadId,
-                          requestId: effect.commandId,
-                          message: Option.match(error, {
-                            onNone: () => CheckpointRollbackService.ROLLBACK_FAILED_MESSAGE,
-                            onSome: CheckpointRollbackService.rollbackFailureClientMessage,
-                          }),
-                        }),
-                      ).pipe(
-                        Effect.retry({ times: 2 }),
-                        Effect.catchCause((recordCause) =>
-                          Effect.logWarning("Failed to record rollback failure", {
-                            effectId: effect.id,
-                            cause: recordCause,
-                          }),
-                        ),
-                      );
-                }),
-                Effect.catchIf(
-                  (error) =>
-                    error.reason === "reimported-history-ambiguous" ||
-                    error.reason === "rollback-partially-applied",
-                  (error) => {
-                    const recordFailure = Effect.suspend(() =>
-                      threads.dispatch({
-                        type: "checkpoint.rollback.fail",
-                        commandId: CommandId.make(`${effect.commandId}:rollback-failed`),
-                        threadId: effect.threadId,
-                        requestId: effect.commandId,
-                        message: CheckpointRollbackService.rollbackFailureClientMessage(error),
-                      }),
+                Effect.catchCauseIf(
+                  (cause) => {
+                    if (Cause.hasInterruptsOnly(cause)) return false;
+                    const error = Cause.findErrorOption(cause);
+                    const isImmediate =
+                      Option.isSome(error) &&
+                      (error.value.reason === "reimported-history-ambiguous" ||
+                        error.value.reason === "rollback-partially-applied");
+                    return isImmediate || !willRetry;
+                  },
+                  (cause) => {
+                    const error = Cause.findErrorOption(cause);
+                    const isImmediate =
+                      Option.isSome(error) &&
+                      (error.value.reason === "reimported-history-ambiguous" ||
+                        error.value.reason === "rollback-partially-applied");
+                    const message = Option.match(error, {
+                      onNone: () => CheckpointRollbackService.ROLLBACK_FAILED_MESSAGE,
+                      onSome: CheckpointRollbackService.rollbackFailureClientMessage,
+                    });
+                    const terminalStatus = isImmediate
+                      ? ("succeeded" as const)
+                      : ("failed" as const);
+                    const retryCount =
+                      Option.isSome(error) && error.value.reason === "reimported-history-ambiguous"
+                        ? 0
+                        : 2;
+                    return recordRollbackFailure(message, terminalStatus, retryCount).pipe(
+                      Effect.andThen(
+                        terminalStatus === "succeeded" ? Effect.void : Effect.failCause(cause),
+                      ),
                     );
-                    if (error.reason === "rollback-partially-applied") {
-                      // Fail if recording keeps failing so the worker retries without marking the
-                      // effect succeeded; CheckpointRollbackService guards against re-rewinding.
-                      return recordFailure.pipe(Effect.retry({ times: 2 }), Effect.asVoid);
-                    }
-                    return recordFailure.pipe(Effect.asVoid);
                   },
                 ),
                 Effect.mapError(
                   (cause) =>
                     new OrchestrationEffectExecutionError({
                       effectId: effect.id,
-                      effectType: effect.request.type,
+                      effectType: request.type,
                       cause,
                     }),
                 ),
               );
+          }
           case "checkpoint.capture":
             return runFinalization
               .finalize({
@@ -893,6 +956,7 @@ export const layerWithOptions = (
       const requeueClaim = (
         effect: EffectOutbox.OrchestrationEffectV2,
         cause: Cause.Cause<unknown>,
+        request?: EffectOutbox.OrchestrationEffectRequestV2,
       ) =>
         Cause.hasInterruptsOnly(cause)
           ? Effect.void
@@ -902,6 +966,7 @@ export const layerWithOptions = (
                 workerId,
                 error: `Worker failed before settling the claimed effect: ${Cause.pretty(cause)}`,
                 delayMs: 0,
+                ...(request === undefined ? {} : { request }),
               })
               .pipe(
                 retryWhileLocked,
@@ -1042,6 +1107,19 @@ export const layerWithOptions = (
 
           const error = Cause.pretty(exit.cause);
           const nonRetryable = isNonRetryableProviderTurnControlFailure(effect.request.type, error);
+          const pendingRollbackFailure = pendingRollbackFailureNotice(exit.cause);
+          const nextRequest: EffectOutbox.OrchestrationEffectRequestV2 | undefined =
+            Option.isSome(pendingRollbackFailure) &&
+            effect.request.type === "provider-thread.rollback"
+              ? {
+                  ...effect.request,
+                  progress: {
+                    stage: "recording-failure",
+                    message: pendingRollbackFailure.value.message,
+                    terminalStatus: pendingRollbackFailure.value.terminalStatus,
+                  },
+                }
+              : undefined;
           yield* Effect.logWarning("Orchestration effect execution failed", {
             effectId: effect.id,
             effectType: effect.request.type,
@@ -1054,6 +1132,7 @@ export const layerWithOptions = (
                 .succeed({ effectId: effect.id, workerId })
                 .pipe(Effect.onError((cause) => terminalizeClaim(effect, cause)))
             : effect.attemptCount >= maxAttempts &&
+                Option.isNone(pendingRollbackFailure) &&
                 (!ownsStartingRun(effect.request) || cannotSettleRun(exit.cause))
               ? yield* outbox
                   .fail({ effectId: effect.id, workerId, error })
@@ -1063,9 +1142,13 @@ export const layerWithOptions = (
                     effectId: effect.id,
                     workerId,
                     error,
-                    delayMs: Math.min(30_000, 100 * 2 ** Math.max(0, effect.attemptCount - 1)),
+                    delayMs: Math.min(
+                      30_000,
+                      100 * 2 ** Math.min(20, Math.max(0, effect.attemptCount - 1)),
+                    ),
+                    ...(nextRequest === undefined ? {} : { request: nextRequest }),
                   })
-                  .pipe(Effect.onError((cause) => requeueClaim(effect, cause)));
+                  .pipe(Effect.onError((cause) => requeueClaim(effect, cause, nextRequest)));
           if (!updated) {
             if (yield* wasCancelled(effect.id)) return true;
             return yield* new OrchestrationEffectWorkerError({

@@ -62,12 +62,6 @@ import type { ProviderSnapshotSource } from "./builtInProviderCatalog.ts";
 
 export type ProviderMaintenanceActionKind = "update";
 
-export const PersistProviderLock = Context.Reference<
-  KeyedLock.KeyedLock<ProviderInstanceId> | undefined
->("t3/provider/ProviderRegistry/PersistProviderLock", {
-  defaultValue: () => undefined,
-});
-
 export class ProviderRegistry extends Context.Service<
   ProviderRegistry,
   {
@@ -604,8 +598,7 @@ export const layer = Layer.effect(
       new Map(),
     );
     const syncSemaphore = yield* Semaphore.make(1);
-    const persistLocks =
-      (yield* PersistProviderLock) ?? (yield* KeyedLock.make<ProviderInstanceId>());
+    const persistLocks = yield* KeyedLock.make<ProviderInstanceId>();
     const persistCacheState = {
       latest: new Map<
         ProviderInstanceId,
@@ -649,10 +642,16 @@ export const layer = Layer.effect(
       );
     });
 
-    const applyProviderUpdateState = Effect.fn("applyProviderUpdateState")(function* (
+    const applyProviderUpdateState = (
       provider: ServerProvider,
-    ) {
-      const maintenanceActionStates = yield* Ref.get(maintenanceActionStatesRef);
+      maintenanceActionStates: ReadonlyMap<
+        ProviderInstanceId,
+        {
+          readonly update?: ServerProviderUpdateState;
+          readonly targetVersion?: string | undefined;
+        }
+      >,
+    ): ServerProvider => {
       const updateState = maintenanceActionStates.get(provider.instanceId)?.update;
       if (!updateState) {
         const { updateState: _updateState, ...providerWithoutUpdateState } = provider;
@@ -662,7 +661,7 @@ export const layer = Layer.effect(
         ...provider,
         updateState,
       };
-    });
+    };
 
     const upsertProviders = Effect.fn("upsertProviders")(function* (
       nextProviders: ReadonlyArray<ServerProvider>,
@@ -673,12 +672,9 @@ export const layer = Layer.effect(
       },
     ) {
       const manifest = yield* manifestService.current;
-      const nextProvidersWithUpdateState = yield* Effect.forEach(
-        nextProviders,
-        applyProviderUpdateState,
-        {
-          concurrency: "unbounded",
-        },
+      const maintenanceActionStates = yield* Ref.get(maintenanceActionStatesRef);
+      const nextProvidersWithUpdateState = nextProviders.map((provider) =>
+        applyProviderUpdateState(provider, maintenanceActionStates),
       );
       const [previousProviders, providers, keysToPersist] = yield* Ref.modify(
         providersRef,
@@ -720,7 +716,9 @@ export const layer = Layer.effect(
         },
       );
 
-      if (keysToPersist.length > 0) {
+      if (keysToPersist.length === 1) {
+        yield* persistProvider(keysToPersist[0]!);
+      } else if (keysToPersist.length > 1) {
         yield* Effect.forEach(keysToPersist, persistProvider, {
           concurrency: "unbounded",
           discard: true,
@@ -804,9 +802,10 @@ export const layer = Layer.effect(
           return existingProviders;
         }
 
-        const nextProviders = yield* Effect.forEach(matchingProviders, applyProviderUpdateState, {
-          concurrency: "unbounded",
-        });
+        const maintenanceActionStates = yield* Ref.get(maintenanceActionStatesRef);
+        const nextProviders = matchingProviders.map((provider) =>
+          applyProviderUpdateState(provider, maintenanceActionStates),
+        );
         return yield* upsertProviders(nextProviders, {
           persist: false,
         });
@@ -1176,7 +1175,9 @@ export const layer = Layer.effect(
             ).pipe(Effect.forkScoped);
           }
         }
-        yield* Effect.yieldNow;
+        if (newlyAdded.length > 0) {
+          yield* Effect.yieldNow;
+        }
 
         yield* Effect.forEach(
           newlyAdded,

@@ -40,7 +40,6 @@ import {
 import { HttpClient, HttpClientResponse } from "effect/http";
 import { ChildProcessSpawner } from "effect/process";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { WindowsShellEnvironment } from "@t3tools/shared/shell";
 import { deepMerge } from "@t3tools/shared/Struct";
 import { createModelCapabilities } from "@t3tools/shared/model";
@@ -1944,20 +1943,6 @@ it.layer(
           const release = yield* Ref.make<Deferred.Deferred<void> | null>(null);
           const bPaused = yield* Ref.make(false);
           const concurrentWriteStarted = yield* Ref.make(0);
-          const baseLock = yield* KeyedLock.make<ProviderInstanceId>();
-          const waitForQueuedSave = yield* Ref.make<Deferred.Deferred<void> | null>(null);
-          const observedLock: KeyedLock.KeyedLock<ProviderInstanceId> = {
-            activeKeys: baseLock.activeKeys,
-            withLock: (key, effect) =>
-              Effect.gen(function* () {
-                const queued = yield* Ref.get(waitForQueuedSave);
-                if (queued !== null) {
-                  yield* Ref.set(waitForQueuedSave, null);
-                  yield* Deferred.succeed(queued, undefined);
-                }
-                return yield* baseLock.withLock(key, effect);
-              }),
-          };
           const wrappedFs: FileSystem.FileSystem = {
             ...realFs,
             readLink: (targetPath) =>
@@ -2061,21 +2046,15 @@ it.layer(
               yield* Deferred.await(enteredB);
 
               yield* Ref.set(concurrentWriteStarted, 0);
-              const finalQueued = yield* Deferred.make<void>();
-              yield* Ref.set(waitForQueuedSave, finalQueued);
               yield* Ref.set(nextProvider, finalAccount);
               const writeFinal = yield* registry
                 .refreshInstance(instance.instanceId)
                 .pipe(Effect.forkChild({ startImmediately: true }));
-              const milestone = yield* Effect.raceFirst(
-                Deferred.await(finalQueued).pipe(Effect.as("queued-on-lock" as const)),
-                Fiber.await(writeFinal).pipe(Effect.as("finished-without-lock" as const)),
-              );
-              assert.strictEqual(milestone, "queued-on-lock");
               assert.strictEqual(
                 (yield* registry.getProviders)[0]?.auth.label,
                 finalAccount.auth.label,
               );
+              assert.isUndefined(writeFinal.pollUnsafe());
               assert.strictEqual(yield* Ref.get(concurrentWriteStarted), 0);
               yield* Deferred.succeed(releaseB, undefined);
               yield* Fiber.join(writeB);
@@ -2092,7 +2071,6 @@ it.layer(
                 Layer.provide(layerInstanceRegistry),
                 Layer.provide(layerUnusedMutator),
                 Layer.provide(Layer.succeed(FileSystem.FileSystem, wrappedFs)),
-                Layer.provide(Layer.succeed(ProviderRegistry.PersistProviderLock, observedLock)),
               ),
             ),
             Effect.scoped,

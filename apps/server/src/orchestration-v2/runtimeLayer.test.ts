@@ -1602,6 +1602,12 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
             (yield* outbox.listByCommandId(commandId)).map((effect) => effect.request.type),
             ["provider-thread.rollback"],
           );
+          // Clear the undrained rollback before testing independent dispatch validations on this thread.
+          yield* outbox.cancelUnsettled({
+            threadId,
+            effectTypes: ["provider-thread.rollback"],
+            reason: "cleared between readiness checks",
+          });
           const path = yield* Path.Path.pipe(
             Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
           );
@@ -1720,10 +1726,212 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
               ),
               ["provider-thread.rollback"],
             );
+            yield* outbox.cancelUnsettled({
+              threadId,
+              effectTypes: ["provider-thread.rollback"],
+              reason: "cleared between readiness checks",
+            });
           }
         }
       }
     }).pipe(Effect.provide(Layer.fresh(layerTest))),
+  );
+
+  it.effect(
+    "rejects a concurrent second rollback while the first is in flight so its outcome is never discarded, and settles obsolete rollback failure notices cleanly",
+    () =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const outbox = yield* EffectOutbox.EffectOutboxV2;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        const sessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const eventSink = yield* EventSink.EventSinkV2;
+        const threadId = ThreadId.make("runtime-concurrent-rollback");
+        const enteredRewind = yield* Deferred.make<void>();
+        const releaseRewind = yield* Deferred.make<void>();
+        let rewindCalls = 0;
+
+        const sessionSpy = vi.spyOn(sessions, "open").mockReturnValue(
+          Effect.succeed({
+            rollbackThread: ({
+              providerThread,
+            }: ProviderAdapter.ProviderAdapterV2RollbackThreadInput) =>
+              Effect.gen(function* () {
+                rewindCalls += 1;
+                if (rewindCalls === 1) {
+                  yield* Deferred.succeed(enteredRewind, undefined);
+                  yield* Deferred.await(releaseRewind);
+                }
+                return { providerThread };
+              }),
+          } as unknown as ProviderAdapter.ProviderAdapterV2SessionRuntime),
+        );
+        yield* Effect.addFinalizer(() => Effect.sync(() => sessionSpy.mockRestore()));
+
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          commandId: CommandId.make("concurrent-rollback-create"),
+          createdBy: "user",
+          creationSource: "web",
+          threadId,
+          projectId: ProjectId.make("concurrent-rollback-project"),
+          title: "Concurrent rollback",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: "/tmp/t3-concurrent-rollback",
+        });
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("concurrent-rollback-msg"),
+          createdBy: "user",
+          creationSource: "web",
+          threadId,
+          messageId: MessageId.make("concurrent-rollback-msg"),
+          text: "First turn",
+          attachments: [],
+          dispatchMode: { type: "start_immediately" },
+        });
+        yield* outbox.cancelUnsettled({
+          threadId,
+          effectTypes: ["provider-turn.start"],
+          reason: "completed by fixture",
+        });
+        const seeded = yield* orchestrator.getThreadProjection(threadId);
+        const run = seeded.runs[0]!;
+        const node = seeded.nodes.find((candidate) => candidate.id === run.rootNodeId)!;
+        const scope = seeded.checkpointScopes[0]!;
+        const providerThread = seeded.providerThreads[0]!;
+        const baselineId = CheckpointId.make("concurrent-rollback-cp0");
+        const now = yield* DateTime.now;
+        yield* eventSink.write({
+          commandId: CommandId.make("concurrent-rollback-complete"),
+          events: [
+            {
+              id: EventId.make("concurrent-rollback-run"),
+              type: "run.updated",
+              threadId,
+              runId: run.id,
+              occurredAt: now,
+              payload: { ...run, status: "completed", startedAt: now, completedAt: now },
+            },
+            {
+              id: EventId.make("concurrent-rollback-node"),
+              type: "node.updated",
+              threadId,
+              runId: run.id,
+              nodeId: node.id,
+              occurredAt: now,
+              payload: { ...node, status: "completed", completedAt: now },
+            },
+            {
+              id: EventId.make("concurrent-rollback-turn"),
+              type: "provider-turn.updated",
+              threadId,
+              runId: run.id,
+              occurredAt: now,
+              payload: {
+                id: ProviderTurnId.make("concurrent-rollback-turn"),
+                providerThreadId: providerThread.id,
+                nodeId: node.id,
+                runAttemptId: run.activeAttemptId,
+                nativeTurnRef: null,
+                ordinal: 1,
+                status: "completed",
+                startedAt: now,
+                completedAt: now,
+              },
+            },
+            {
+              id: EventId.make("concurrent-rollback-cp0"),
+              type: "checkpoint.captured",
+              threadId,
+              occurredAt: now,
+              payload: {
+                id: baselineId,
+                threadId,
+                scopeId: scope.id,
+                runId: null,
+                nodeId: scope.nodeId,
+                parentCheckpointId: null,
+                ordinalWithinScope: 0,
+                appRunOrdinal: null,
+                ref: CheckpointRef.make("refs/t3/concurrent-rollback-0"),
+                status: "ready",
+                files: [],
+                capturedAt: now,
+              },
+            },
+          ],
+        });
+
+        const firstCommandId = CommandId.make("concurrent-rollback-first");
+        yield* orchestrator.dispatch({
+          type: "checkpoint.rollback",
+          commandId: firstCommandId,
+          threadId,
+          checkpointId: baselineId,
+          scopeId: scope.id,
+          restoreFiles: false,
+        });
+        const workerFiber = yield* worker
+          .runOnce()
+          .pipe(Effect.forkChild({ startImmediately: true }));
+        yield* Deferred.await(enteredRewind);
+
+        // While rollback A is mid-provider-rewind, rollback B must be rejected and cannot overwrite rollbackRequestId.
+        const secondCommandId = CommandId.make("concurrent-rollback-second");
+        const secondErr = yield* orchestrator
+          .dispatch({
+            type: "checkpoint.rollback",
+            commandId: secondCommandId,
+            threadId,
+            checkpointId: baselineId,
+            scopeId: scope.id,
+            restoreFiles: false,
+          })
+          .pipe(Effect.flip);
+        assert.instanceOf(secondErr, Orchestrator.OrchestratorDispatchError);
+        assert.match(String(secondErr.cause), /already in progress/);
+        assert.deepEqual(yield* outbox.listByCommandId(secondCommandId), []);
+        assert.equal(
+          (yield* orchestrator.getThreadProjection(threadId)).thread.rollbackRequestId,
+          firstCommandId,
+        );
+
+        yield* Deferred.succeed(releaseRewind, undefined);
+        yield* Fiber.join(workerFiber);
+
+        const afterFirst = yield* orchestrator.getThreadProjection(threadId);
+        assert.equal(rewindCalls, 1);
+        assert.equal(afterFirst.runs[0]?.status, "rolled_back");
+        assert.equal(afterFirst.thread.rollbackCompletedRequestId, firstCommandId);
+        assert.isUndefined(afterFirst.thread.rollbackRequestId);
+
+        // A late or obsolete checkpoint.rollback.fail for the completed request settles cleanly as a no-op.
+        const obsoleteFail = yield* orchestrator.dispatch({
+          type: "checkpoint.rollback.fail",
+          commandId: CommandId.make(`${firstCommandId}:late-fail`),
+          threadId,
+          requestId: firstCommandId,
+          message: ROLLBACK_FAILED_MESSAGE,
+        });
+        assert.deepEqual(obsoleteFail.storedEvents, []);
+        assert.isNull((yield* orchestrator.getThreadProjection(threadId)).thread.rollbackFailure);
+
+        // Once rollback A has settled, a subsequent rollback command is accepted normally.
+        const thirdCommandId = CommandId.make("concurrent-rollback-third");
+        yield* orchestrator.dispatch({
+          type: "checkpoint.rollback",
+          commandId: thirdCommandId,
+          threadId,
+          checkpointId: baselineId,
+          scopeId: scope.id,
+          restoreFiles: false,
+        });
+        assert.equal((yield* outbox.listByCommandId(thirdCommandId)).length, 1);
+      }).pipe(Effect.provide(Layer.fresh(layerTest))),
   );
 
   it.effect("resolves delivery intent against the active run and starts after it completes", () =>

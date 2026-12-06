@@ -221,6 +221,7 @@ const layerCheckpointRollbackServiceProvided = CheckpointRollbackService.layer.p
     Layer.mergeAll(
       ProjectStore.layer,
       layerCheckpointServiceProvided,
+      EffectOutbox.layer,
       layerEventSink,
       IdAllocator.layer,
       ProjectionStore.layer,

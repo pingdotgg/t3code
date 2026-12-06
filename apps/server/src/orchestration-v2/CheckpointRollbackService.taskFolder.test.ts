@@ -41,6 +41,7 @@ import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
 import * as CheckpointCaptureService from "./CheckpointCaptureService.ts";
 import * as CheckpointRollbackService from "./CheckpointRollbackService.ts";
 import * as CheckpointService from "./CheckpointService.ts";
+import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventSink from "./EventSink.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProjectionStore from "./ProjectionStore.ts";
@@ -94,7 +95,7 @@ const layerFor = (state: State, options: Options) => {
     Layer.provideMerge(layerNode),
   );
   const layerTaskFolders = layerTaskFoldersWithGit(state).pipe(Layer.provide(layerGit));
-  const layerProjections = ProjectionStore.layer.pipe(
+  const layerProjections = Layer.merge(ProjectionStore.layer, EffectOutbox.layer).pipe(
     Layer.provide(NodeCrypto.layer),
     Layer.provideMerge(SqlitePersistence.layerMemory),
   );
@@ -657,7 +658,7 @@ it.live("puts restored folders back when a later folder's restore fails", () =>
 
       const failed = yield* thread.rewind(1).pipe(Effect.flip);
 
-      assert.equal(failed.reason, "unexpected-failure");
+      assert.equal(failed.reason, "rollback-partially-applied");
       assert.deepEqual(
         yield* Effect.all([
           read(path.join(folders.shop, "a.txt")),

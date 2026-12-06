@@ -20,6 +20,7 @@ import * as CheckpointRollbackService from "./CheckpointRollbackService.ts";
 import { isCheckpointRestoreIsolated } from "./CheckpointRestoreSafety.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import { CheckpointServiceV2 } from "./CheckpointService.ts";
+import * as EffectOutbox from "./EffectOutbox.ts";
 import { EventSinkV2 } from "./EventSink.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { ProjectionStoreV2, type ProjectionCheckpointRollbackContext } from "./ProjectionStore.ts";
@@ -101,6 +102,10 @@ it.effect.each([
           Layer.mock(ServerConfig.ServerConfig)({ worktreesDir: "/synthetic-worktrees" } as never),
           ServerSettings.layerTest(),
           ThreadCommandExecutor.layer,
+          Layer.mock(EffectOutbox.EffectOutboxV2)({
+            getRollbackProgress: () => Effect.succeedNone,
+            setRollbackProgress: () => Effect.succeed(false),
+          }),
           IdAllocator.layer,
           layerNoTaskFolders,
           Layer.mock(GitWorkflowService.GitWorkflowService)({}),

@@ -2,6 +2,7 @@ import {
   CheckpointId,
   CheckpointScopeId,
   CommandId,
+  EventId,
   MessageId,
   ModelSelection,
   NodeId,
@@ -32,6 +33,47 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import { forkParked } from "../serverActivation.ts";
+
+const RollbackVerifiedCreationV2 = Schema.Struct({
+  creationSequence: Schema.Number,
+  creationEventId: EventId,
+});
+
+export const RollbackProgressV2 = Schema.Union([
+  Schema.Struct({
+    stage: Schema.Literal("mutating-provider"),
+    verifiedCreation: Schema.NullOr(RollbackVerifiedCreationV2),
+  }),
+  Schema.Struct({
+    stage: Schema.Literal("provider-rewound"),
+    verifiedCreation: Schema.NullOr(RollbackVerifiedCreationV2),
+    snapshotProviderThread: Schema.toCodecJson(OrchestrationV2ProviderThread),
+    unrestorableLabels: Schema.Array(Schema.String),
+  }),
+  Schema.Struct({
+    stage: Schema.Literal("mutating-files"),
+    verifiedCreation: Schema.NullOr(RollbackVerifiedCreationV2),
+    providerRewound: Schema.Boolean,
+    snapshotProviderThread: Schema.toCodecJson(OrchestrationV2ProviderThread),
+    unrestorableLabels: Schema.Array(Schema.String),
+  }),
+  Schema.Struct({
+    stage: Schema.Literal("ready-to-commit"),
+    verifiedCreation: Schema.NullOr(RollbackVerifiedCreationV2),
+    mutatedExternalState: Schema.Boolean,
+    snapshotProviderThread: Schema.toCodecJson(OrchestrationV2ProviderThread),
+    unrestorableLabels: Schema.Array(Schema.String),
+  }),
+  Schema.Struct({
+    stage: Schema.Literal("aborted-after-mutation"),
+  }),
+  Schema.Struct({
+    stage: Schema.Literal("recording-failure"),
+    message: Schema.String,
+    terminalStatus: Schema.Literals(["succeeded", "failed"]),
+  }),
+]);
+export type RollbackProgressV2 = typeof RollbackProgressV2.Type;
 
 export const OrchestrationEffectRequestV2 = Schema.Union([
   Schema.Struct({
@@ -110,6 +152,7 @@ export const OrchestrationEffectRequestV2 = Schema.Union([
     providerThreadId: ProviderThreadId,
     checkpointId: CheckpointId,
     scopeId: CheckpointScopeId,
+    progress: Schema.optional(RollbackProgressV2),
   }),
   Schema.Struct({
     type: Schema.Literal("checkpoint.capture"),
@@ -235,6 +278,16 @@ export interface EffectOutboxV2Shape {
   readonly hasUnsettledCheckpointCapture: (
     threadId: ThreadId,
   ) => Effect.Effect<boolean, EffectOutboxError>;
+  readonly hasUnsettledRollback: (threadId: ThreadId) => Effect.Effect<boolean, EffectOutboxError>;
+  readonly getRollbackProgress: (input: {
+    readonly effectId?: string;
+    readonly requestId: CommandId;
+  }) => Effect.Effect<Option.Option<RollbackProgressV2>, EffectOutboxError>;
+  readonly setRollbackProgress: (input: {
+    readonly effectId?: string;
+    readonly requestId: CommandId;
+    readonly progress: RollbackProgressV2 | undefined;
+  }) => Effect.Effect<boolean, EffectOutboxError>;
   readonly listByCommandId: (
     commandId: CommandId,
   ) => Effect.Effect<ReadonlyArray<OrchestrationEffectV2>, EffectOutboxError>;
@@ -274,6 +327,7 @@ export interface EffectOutboxV2Shape {
     readonly workerId: string;
     readonly error: string;
     readonly delayMs: number;
+    readonly request?: OrchestrationEffectRequestV2;
   }) => Effect.Effect<boolean, EffectOutboxError>;
   readonly fail: (input: {
     readonly effectId: string;
@@ -505,6 +559,117 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
             ),
           ),
       ),
+      hasUnsettledRollback: Effect.fn("EffectOutbox.hasUnsettledRollback")(
+        (threadId) =>
+          sql`
+            SELECT 1
+            FROM orchestration_v2_effect_outbox
+            WHERE thread_id = ${threadId}
+              AND status IN ('pending', 'running')
+              AND effect_type = 'provider-thread.rollback'
+            LIMIT 1
+          `,
+        (effect) =>
+          effect.pipe(
+            NodeSqliteClient.readOnly,
+            Effect.map((rows) => rows.length > 0),
+            Effect.mapError(
+              (cause) => new EffectOutboxError({ operation: "has-unsettled-rollback", cause }),
+            ),
+          ),
+      ),
+      getRollbackProgress: Effect.fn("EffectOutbox.getRollbackProgress")(
+        function* ({ effectId, requestId }) {
+          const rows =
+            effectId !== undefined
+              ? yield* sql<EffectRow>`
+                  SELECT *
+                  FROM orchestration_v2_effect_outbox
+                  WHERE effect_id = ${effectId}
+                    AND effect_type = 'provider-thread.rollback'
+                  LIMIT 1
+                `.pipe(NodeSqliteClient.readOnly)
+              : yield* sql<EffectRow>`
+                  SELECT *
+                  FROM orchestration_v2_effect_outbox
+                  WHERE command_id = ${requestId}
+                    AND effect_type = 'provider-thread.rollback'
+                  ORDER BY rowid DESC
+                  LIMIT 1
+                `.pipe(NodeSqliteClient.readOnly);
+          const row = rows[0];
+          if (row === undefined) return Option.none();
+          const effect = yield* rowToEffect(row);
+          if (effect.request.type !== "provider-thread.rollback") return Option.none();
+          return Option.fromNullishOr(effect.request.progress);
+        },
+        (effect, { effectId }) =>
+          effect.pipe(
+            Effect.mapError((cause) =>
+              isEffectOutboxError(cause)
+                ? cause
+                : new EffectOutboxError({
+                    operation: "get-rollback-progress",
+                    ...(effectId === undefined ? {} : { effectId }),
+                    cause,
+                  }),
+            ),
+          ),
+      ),
+      setRollbackProgress: Effect.fn("EffectOutbox.setRollbackProgress")(
+        function* ({ effectId, requestId, progress }) {
+          return yield* sql.withTransaction(
+            Effect.gen(function* () {
+              const rows =
+                effectId !== undefined
+                  ? yield* sql<EffectRow>`
+                      SELECT *
+                      FROM orchestration_v2_effect_outbox
+                      WHERE effect_id = ${effectId}
+                        AND effect_type = 'provider-thread.rollback'
+                      LIMIT 1
+                    `
+                  : yield* sql<EffectRow>`
+                      SELECT *
+                      FROM orchestration_v2_effect_outbox
+                      WHERE command_id = ${requestId}
+                        AND effect_type = 'provider-thread.rollback'
+                      ORDER BY rowid DESC
+                      LIMIT 1
+                    `;
+              const row = rows[0];
+              if (row === undefined) return false;
+              const effect = yield* rowToEffect(row);
+              if (effect.request.type !== "provider-thread.rollback") return false;
+              const { progress: _previousProgress, ...baseRequest } = effect.request;
+              const nextRequest: OrchestrationEffectRequestV2 =
+                progress === undefined ? baseRequest : { ...baseRequest, progress };
+              const nowIso = DateTime.formatIso(yield* DateTime.now);
+              const updated = yield* sql<{ readonly effect_id: string }>`
+                UPDATE orchestration_v2_effect_outbox
+                SET
+                  payload_json = ${encodeRequest(nextRequest)},
+                  updated_at = ${nowIso}
+                WHERE effect_id = ${row.effect_id}
+                RETURNING effect_id
+              `;
+              return updated.length === 1;
+            }),
+          );
+        },
+        (effect, { effectId }) =>
+          effect.pipe(
+            Effect.mapError((cause) =>
+              isEffectOutboxError(cause)
+                ? cause
+                : new EffectOutboxError({
+                    operation: "set-rollback-progress",
+                    ...(effectId === undefined ? {} : { effectId }),
+                    cause,
+                  }),
+            ),
+          ),
+      ),
       awaitAvailable: Queue.take(available),
       notifyAvailable,
       listByCommandId: (commandId) =>
@@ -733,12 +898,13 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
           ),
       ),
       retry: Effect.fn("EffectOutbox.retry")(
-        function* ({ effectId, workerId, error, delayMs }) {
+        function* ({ effectId, workerId, error, delayMs, request }) {
           const now = yield* DateTime.now;
           const nowIso = DateTime.formatIso(now);
           const availableAt = DateTime.formatIso(
             DateTime.add(now, { milliseconds: Math.max(0, delayMs) }),
           );
+          const nextPayloadJson = request === undefined ? null : encodeRequest(request);
           const rows = yield* sql<{ readonly effect_id: string }>`
             UPDATE orchestration_v2_effect_outbox
             SET
@@ -746,7 +912,8 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
               available_at = ${availableAt},
               lease_owner = NULL,
               updated_at = ${nowIso},
-              last_error = ${error}
+              last_error = ${error},
+              payload_json = COALESCE(${nextPayloadJson}, payload_json)
             WHERE effect_id = ${effectId}
               AND status = 'running'
               AND lease_owner = ${workerId}

@@ -634,6 +634,7 @@ export const OrchestrationV2AppThread = Schema.Struct({
   /** Set by a rename or a naming launch until a generated title replaces it; absent reads false. */
   titleRenamed: Schema.optional(Schema.Boolean),
   rollbackRequestId: Schema.optional(CommandId),
+  rollbackCompletedRequestId: Schema.optional(CommandId),
   rollbackFailure: Schema.optional(
     Schema.NullOr(
       Schema.Struct({

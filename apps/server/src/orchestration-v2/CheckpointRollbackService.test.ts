@@ -18,6 +18,7 @@ import {
   ProviderSessionId,
   ProviderThreadId,
   ThreadId,
+  VcsProcessExitError,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as DateTime from "effect/DateTime";
@@ -45,7 +46,9 @@ import {
   originalImportCreationEventId,
 } from "./importedThreadHistory.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
+import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventSink from "./EventSink.ts";
+import { GIT_INDEX_LOCKED_DETAIL } from "../vcs/VcsProcess.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProjectionMaintenance from "./ProjectionMaintenance.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
@@ -58,6 +61,10 @@ import { layerNoTaskFolders } from "./ProviderTurnStartService.testkit.ts";
 const unrelatedProject = Option.some({
   workspaceRoot: "/nonexistent/t3-rollback-project",
 } as never);
+const layerNoopEffectOutbox = Layer.mock(EffectOutbox.EffectOutboxV2)({
+  getRollbackProgress: () => Effect.succeedNone,
+  setRollbackProgress: () => Effect.succeed(false),
+});
 const layerCheckpointRollbackService = CheckpointRollbackService.layer.pipe(
   Layer.provide(
     Layer.mergeAll(
@@ -109,6 +116,7 @@ it.effect.each(["waiting"])(
       Layer.provide(
         Layer.mergeAll(
           ThreadCommandExecutor.layer,
+          layerNoopEffectOutbox,
           Layer.mock(CheckpointService.CheckpointServiceV2)({
             restore,
             discardRepositorySnapshots: () => Effect.void,
@@ -256,6 +264,7 @@ it.effect.each([
       Layer.provide(
         Layer.mergeAll(
           ThreadCommandExecutor.layer,
+          layerNoopEffectOutbox,
           NodeServices.layer,
           layerNoTaskFolders,
           Layer.mock(ServerConfig.ServerConfig)({ worktreesDir } as never),
@@ -516,6 +525,7 @@ it.effect.each([{ restoreFiles: true, status: "ready" }])(
         Layer.provide(
           Layer.mergeAll(
             ThreadCommandExecutor.layer,
+            layerNoopEffectOutbox,
             NodeServices.layer,
             Layer.mock(ServerConfig.ServerConfig)({ worktreesDir } as never),
             ServerSettings.layerTest(),
@@ -860,6 +870,7 @@ const seedRollbackHistory = Effect.gen(function* () {
     Layer.provide(
       Layer.mergeAll(
         ThreadCommandExecutor.layer,
+        EffectOutbox.layer,
         IdAllocator.layer,
         Layer.mock(CheckpointService.CheckpointServiceV2)({
           restore: ({ targets }) =>
@@ -945,7 +956,7 @@ const seedRollbackHistory = Effect.gen(function* () {
   };
 });
 
-const layerProjections = ProjectionStore.layer.pipe(
+const layerProjections = Layer.merge(ProjectionStore.layer, EffectOutbox.layer).pipe(
   Layer.provide(NodeCrypto.layerDigest),
   Layer.provideMerge(SqlitePersistence.layerMemory),
 );
@@ -1070,538 +1081,503 @@ it.layer(layerProjections)("rollback history reads", (it) => {
     }),
   );
 
-  it.effect(
-    "refuses rollback for unverified or post-deletion reimported chats before Git or provider opens, while allowing original and verified clean reimports",
-    () =>
-      Effect.gen(function* () {
-        const sql = yield* SqlClient.SqlClient;
-        const store = yield* ProjectionStore.ProjectionStoreV2;
-        const now = yield* DateTime.now;
-        const nowIso = DateTime.formatIso(now);
-        const providerInstanceId = ProviderInstanceId.make("codex");
-        const driver = ProviderDriverKind.make("codex");
-        const projectId = ProjectId.make("rollback-import-project");
+  const setupImportedRollback = Effect.fn(function* (
+    sessionKey: string,
+    creationEventIds: ReadonlyArray<EventId>,
+    options?: {
+      readonly addDeleteReceiptAfterLatest?: boolean;
+      readonly addLegacyNoopDeleteReceipt?: boolean;
+      readonly moveToProjectId?: ProjectId;
+      readonly failVerifyOnCalls?: ReadonlyArray<number>;
+      readonly failWriteOnCalls?: ReadonlyArray<number>;
+      readonly restore?: (
+        attempt: number,
+        scopeId: CheckpointScopeId,
+        checkpointId: CheckpointId,
+      ) => Effect.Effect<void, CheckpointService.CheckpointRestoreError>;
+      readonly onAfterRestore?: (threadId: ThreadId) => Effect.Effect<void>;
+      readonly rollbackFailure?: { readonly requestId: CommandId; readonly message: string };
+      readonly requestId?: CommandId;
+      readonly initialProgress?: EffectOutbox.RollbackProgressV2;
+    },
+  ) {
+    const sql = yield* SqlClient.SqlClient;
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const outbox = yield* EffectOutbox.EffectOutboxV2;
+    const now = yield* DateTime.now;
+    const nowIso = DateTime.formatIso(now);
+    const providerInstanceId = ProviderInstanceId.make("codex");
+    const driver = ProviderDriverKind.make("codex");
+    const projectId = ProjectId.make("rollback-import-project");
 
-        const setupImportedThread = Effect.fn(function* (
-          sessionKey: string,
-          creationEventIds: ReadonlyArray<EventId>,
-          options?: {
-            readonly addDeleteReceiptAfterLatest?: boolean;
-            readonly addLegacyNoopDeleteReceipt?: boolean;
-            readonly moveToProjectId?: ProjectId;
-            readonly failVerifyOnCalls?: ReadonlyArray<number>;
-            readonly failWriteOnCalls?: ReadonlyArray<number>;
-            readonly requestId?: CommandId;
-            readonly rollbackFailure?: { readonly requestId: CommandId; readonly message: string };
-          },
-        ) {
-          const threadId = ThreadId.make(`import:${providerInstanceId}:${sessionKey}`);
-          const providerThreadId = ProviderThreadId.make(`pt:${sessionKey}`);
-          const providerSessionId = ProviderSessionId.make(`ps:${sessionKey}`);
-          const scopeId = CheckpointScopeId.make(`scope:${sessionKey}`);
-          const runId = RunId.make(`run:${sessionKey}`);
-          const nodeId = NodeId.make(`node:${sessionKey}`);
-          const attemptId = RunAttemptId.make(`attempt:${sessionKey}`);
-          const turnId = ProviderTurnId.make(`turn:${sessionKey}`);
-          const checkpoint0 = CheckpointId.make(`cp0:${sessionKey}`);
-          const checkpoint1 = CheckpointId.make(`cp1:${sessionKey}`);
-          const threadWorktree = `/synthetic-worktrees/import-${sessionKey}`;
-          const threadPayload = {
-            id: threadId,
-            createdBy: "system" as const,
-            creationSource: "server" as const,
-            projectId,
-            title: "Imported chat",
-            providerInstanceId,
-            modelSelection: { instanceId: providerInstanceId, model: "test" },
-            runtimeMode: "full-access" as const,
-            interactionMode: "default" as const,
-            branch: null,
-            worktreePath: threadWorktree,
-            activeProviderThreadId: providerThreadId,
-            historyOrigin: "v1_import" as const,
-            lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
-            forkedFrom: null,
-            createdAt: now,
-            updatedAt: now,
-            archivedAt: null,
-            settledOverride: null,
-            settledAt: null,
-            lastVisitedAt: null,
-            ...(options?.requestId === undefined ? {} : { rollbackRequestId: options.requestId }),
-            ...(options?.rollbackFailure === undefined
-              ? {}
-              : { rollbackFailure: options.rollbackFailure }),
-            deletedAt: null,
-          };
-          const createdPayloadJson = JSON.stringify({
-            ...threadPayload,
-            createdAt: nowIso,
-            updatedAt: nowIso,
-          });
-          let latestSeq = 0;
-          for (const [idx, eventId] of creationEventIds.entries()) {
-            const inserted = yield* sql<{ readonly sequence: number }>`
-              INSERT INTO orchestration_events (
-                event_id, application_event_version, aggregate_kind, stream_id, stream_version,
-                event_type, occurred_at, command_id, causation_event_id, correlation_id,
-                actor_kind, payload_json, metadata_json
-              )
-              VALUES (
-                ${eventId}, 2, 'thread', ${threadId}, ${idx + 1},
-                'thread.created', ${nowIso}, NULL, NULL, NULL,
-                'system', ${createdPayloadJson}, '{}'
-              )
-              RETURNING sequence
-            `;
-            latestSeq = inserted[0]!.sequence;
-          }
-          if (options?.addDeleteReceiptAfterLatest) {
-            yield* sql`
-              INSERT INTO orchestration_command_receipts (
-                command_id, aggregate_kind, aggregate_id, command_type,
-                accepted_at, result_sequence, status, error
-              )
-              VALUES (
-                ${`cmd-delete-${sessionKey}`}, 'thread', ${threadId}, 'thread.delete',
-                ${nowIso}, ${latestSeq + 1}, 'accepted', NULL
-              )
-            `;
-          }
-          if (options?.requestId !== undefined) {
-            yield* sql`
-              INSERT INTO orchestration_command_receipts (
-                command_id, aggregate_kind, aggregate_id, command_type,
-                accepted_at, result_sequence, status, error
-              )
-              VALUES (
-                ${options.requestId}, 'thread', ${threadId}, 'checkpoint.rollback',
-                ${nowIso}, ${latestSeq}, 'accepted', NULL
-              )
-            `;
-          }
-          if (options?.addLegacyNoopDeleteReceipt) {
-            const nonDeleteEvent = yield* sql<{ readonly sequence: number }>`
-              INSERT INTO orchestration_events (
-                event_id, application_event_version, aggregate_kind, stream_id, stream_version,
-                event_type, occurred_at, command_id, causation_event_id, correlation_id,
-                actor_kind, payload_json, metadata_json
-              )
-              VALUES (
-                ${`evt-msg-${sessionKey}`}, 2, 'thread', ${threadId}, ${creationEventIds.length + 1},
-                'message.appended', ${nowIso}, ${`cmd-msg-${sessionKey}`}, NULL, NULL,
-                'user', '{}', '{}'
-              )
-              RETURNING sequence
-            `;
-            // A later event advances the stream head so compaction can prune the witness above.
-            const headEvent = yield* sql<{ readonly sequence: number }>`
-              INSERT INTO orchestration_events (
-                event_id, application_event_version, aggregate_kind, stream_id, stream_version,
-                event_type, occurred_at, command_id, causation_event_id, correlation_id,
-                actor_kind, payload_json, metadata_json
-              )
-              VALUES (
-                ${`evt-msg-head-${sessionKey}`}, 2, 'thread', ${threadId}, ${creationEventIds.length + 2},
-                'message.appended', ${nowIso}, ${`cmd-msg-head-${sessionKey}`}, NULL, NULL,
-                'user', '{}', '{}'
-              )
-              RETURNING sequence
-            `;
-            latestSeq = headEvent[0]!.sequence;
-            yield* sql`
-              INSERT INTO orchestration_command_receipts (
-                command_id, aggregate_kind, aggregate_id, command_type,
-                accepted_at, result_sequence, status, error
-              )
-              VALUES (
-                ${`cmd-noop-delete-${sessionKey}`}, 'thread', ${threadId}, 'thread.delete',
-                ${nowIso}, ${nonDeleteEvent[0]!.sequence}, 'accepted', NULL
-              )
-            `;
-            yield* sql`
-              INSERT INTO orchestration_command_receipts (
-                command_id, aggregate_kind, aggregate_id, command_type,
-                accepted_at, result_sequence, status, error
-              )
-              VALUES (
-                ${`cmd-new-noop-delete-${sessionKey}`}, 'thread', ${threadId}, 'thread.delete.noop',
-                ${nowIso}, ${nonDeleteEvent[0]!.sequence + 10}, 'accepted', NULL
-              )
-            `;
-          }
-          let seq = 0;
-          const apply = (
-            event: Omit<OrchestrationV2DomainEvent, "id" | "occurredAt" | "threadId">,
-          ) =>
-            store.apply({
-              ...event,
-              id: EventId.make(`${sessionKey}:evt:${seq++}`),
-              threadId,
-              occurredAt: now,
-            } as OrchestrationV2DomainEvent);
-          yield* apply({ type: "thread.created", payload: threadPayload });
-          if (options?.moveToProjectId !== undefined) {
-            yield* apply({
-              type: "thread.metadata-updated",
-              payload: { ...threadPayload, projectId: options.moveToProjectId },
-            });
-          }
-          yield* apply({
-            type: "provider-thread.updated",
-            payload: {
-              id: providerThreadId,
-              driver,
-              providerInstanceId,
-              providerSessionId,
-              appThreadId: threadId,
-              ownerNodeId: null,
-              nativeThreadRef: null,
-              nativeConversationHeadRef: null,
-              status: "idle",
-              firstRunOrdinal: 1,
-              lastRunOrdinal: 1,
-              handoffIds: [],
-              forkedFrom: null,
-              createdAt: now,
-              updatedAt: now,
-            },
-          });
-          yield* apply({
-            type: "checkpoint-scope.created",
-            payload: {
-              id: scopeId,
-              threadId,
-              runId,
-              nodeId,
-              parentScopeId: null,
-              providerThreadId,
-              kind: "root_run",
-              ordinalWithinParent: 0,
-              advancesAppRunCount: true,
-              cwd: threadWorktree,
-              createdAt: now,
-            },
-          });
-          yield* apply({
-            type: "run.created",
-            payload: {
-              id: runId,
-              threadId,
-              ordinal: 1,
-              providerInstanceId,
-              modelSelection: { instanceId: providerInstanceId, model: "test" },
-              providerThreadId,
-              userMessageId: MessageId.make(`msg:${sessionKey}`),
-              rootNodeId: nodeId,
-              activeAttemptId: attemptId,
-              status: "completed",
-              requestedAt: now,
-              startedAt: now,
-              completedAt: now,
-              checkpointId: checkpoint1,
-              contextHandoffId: null,
-            },
-          });
-          yield* apply({
-            type: "run-attempt.updated",
-            runId,
-            payload: {
-              id: attemptId,
-              runId,
-              attemptOrdinal: 1,
-              rootNodeId: nodeId,
-              providerInstanceId,
-              providerThreadId,
-              providerTurnId: turnId,
-              reason: "initial",
-              status: "completed",
-              startedAt: now,
-              completedAt: now,
-            },
-          });
-          yield* apply({
-            type: "provider-turn.updated",
-            payload: {
-              id: turnId,
-              providerThreadId,
-              nodeId,
-              runAttemptId: attemptId,
-              nativeTurnRef: { driver, nativeId: `native:${sessionKey}`, strength: "strong" },
-              ordinal: 1,
-              status: "completed",
-              startedAt: now,
-              completedAt: now,
-            },
-          });
-          yield* apply({
-            type: "checkpoint.captured",
-            payload: {
-              id: checkpoint0,
-              threadId,
-              scopeId,
-              runId: null,
-              nodeId,
-              parentCheckpointId: null,
-              ordinalWithinScope: 0,
-              appRunOrdinal: null,
-              ref: CheckpointRef.make(`refs/t3/${sessionKey}/0`),
-              status: "ready",
-              files: [],
-              capturedAt: now,
-            },
-          });
-          yield* apply({
-            type: "checkpoint.captured",
-            payload: {
-              id: checkpoint1,
-              threadId,
-              scopeId,
-              runId,
-              nodeId,
-              parentCheckpointId: checkpoint0,
-              ordinalWithinScope: 1,
-              appRunOrdinal: 1,
-              ref: CheckpointRef.make(`refs/t3/${sessionKey}/1`),
-              status: "ready",
-              files: [],
-              capturedAt: now,
-            },
-          });
-          let opens = 0;
-          let rewinds = 0;
-          let restores = 0;
-          let checks = 0;
-          let writes = 0;
-          const failVerifyCalls = new Set(options?.failVerifyOnCalls ?? []);
-          const failWriteCalls = new Set(options?.failWriteOnCalls ?? []);
-          const projectionService: ProjectionStore.ProjectionStoreV2Shape = {
-            ...store,
-            verifyImportedThreadRollbackHistory: (verifyInput) =>
-              Effect.suspend(() => {
-                checks += 1;
-                if (failVerifyCalls.has(checks)) {
-                  return Effect.fail(
-                    new ProjectionStore.ProjectionStoreReadError({
-                      threadId: verifyInput.threadId,
-                      cause: new Error(`simulated SQLITE_BUSY on check ${checks}`),
-                    }),
-                  );
-                }
-                return store.verifyImportedThreadRollbackHistory(verifyInput);
+    const threadId = ThreadId.make(`import:${providerInstanceId}:${sessionKey}`);
+    const providerThreadId = ProviderThreadId.make(`pt:${sessionKey}`);
+    const providerSessionId = ProviderSessionId.make(`ps:${sessionKey}`);
+    const scopeId = CheckpointScopeId.make(`scope:${sessionKey}`);
+    const runId = RunId.make(`run:${sessionKey}`);
+    const nodeId = NodeId.make(`node:${sessionKey}`);
+    const attemptId = RunAttemptId.make(`attempt:${sessionKey}`);
+    const turnId = ProviderTurnId.make(`turn:${sessionKey}`);
+    const checkpoint0 = CheckpointId.make(`cp0:${sessionKey}`);
+    const checkpoint1 = CheckpointId.make(`cp1:${sessionKey}`);
+    const requestId = options?.requestId ?? CommandId.make(`cmd:rollback:${sessionKey}`);
+    const effectId = `effect:${requestId}:provider-thread.rollback:${providerThreadId}:${checkpoint0}`;
+    const threadWorktree = `/synthetic-worktrees/import-${sessionKey}`;
+    const threadPayload = {
+      id: threadId,
+      createdBy: "system" as const,
+      creationSource: "server" as const,
+      projectId,
+      title: "Imported chat",
+      providerInstanceId,
+      modelSelection: { instanceId: providerInstanceId, model: "test" },
+      runtimeMode: "full-access" as const,
+      interactionMode: "default" as const,
+      branch: null,
+      worktreePath: threadWorktree,
+      activeProviderThreadId: providerThreadId,
+      historyOrigin: "v1_import" as const,
+      lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
+      forkedFrom: null,
+      createdAt: now,
+      updatedAt: now,
+      archivedAt: null,
+      settledOverride: null,
+      settledAt: null,
+      lastVisitedAt: null,
+      rollbackRequestId: requestId,
+      ...(options?.rollbackFailure === undefined
+        ? {}
+        : { rollbackFailure: options.rollbackFailure }),
+      deletedAt: null,
+    };
+    const createdPayloadJson = JSON.stringify({
+      ...threadPayload,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    });
+    let latestSeq = 0;
+    for (const [idx, eventId] of creationEventIds.entries()) {
+      const inserted = yield* sql<{ readonly sequence: number }>`
+        INSERT INTO orchestration_events (
+          event_id, application_event_version, aggregate_kind, stream_id, stream_version,
+          event_type, occurred_at, command_id, causation_event_id, correlation_id,
+          actor_kind, payload_json, metadata_json
+        )
+        VALUES (
+          ${eventId}, 2, 'thread', ${threadId}, ${idx + 1},
+          'thread.created', ${nowIso}, NULL, NULL, NULL,
+          'system', ${createdPayloadJson}, '{}'
+        )
+        RETURNING sequence
+      `;
+      latestSeq = inserted[0]!.sequence;
+    }
+    if (options?.addDeleteReceiptAfterLatest) {
+      yield* sql`
+        INSERT INTO orchestration_command_receipts (
+          command_id, aggregate_kind, aggregate_id, command_type,
+          accepted_at, result_sequence, status, error
+        )
+        VALUES (
+          ${`cmd-delete-${sessionKey}`}, 'thread', ${threadId}, 'thread.delete',
+          ${nowIso}, ${latestSeq + 1}, 'accepted', NULL
+        )
+      `;
+    }
+    yield* sql`
+      INSERT INTO orchestration_command_receipts (
+        command_id, aggregate_kind, aggregate_id, command_type,
+        accepted_at, result_sequence, status, error
+      )
+      VALUES (
+        ${requestId}, 'thread', ${threadId}, 'checkpoint.rollback',
+        ${nowIso}, ${latestSeq}, 'accepted', NULL
+      )
+    `;
+    yield* outbox.enqueue([
+      {
+        id: effectId,
+        commandId: requestId,
+        threadId,
+        request: {
+          type: "provider-thread.rollback",
+          providerThreadId,
+          checkpointId: checkpoint0,
+          scopeId,
+          restoreFiles: true,
+          ...(options?.initialProgress === undefined ? {} : { progress: options.initialProgress }),
+        },
+      },
+    ]);
+    if (options?.addLegacyNoopDeleteReceipt) {
+      const nonDeleteEvent = yield* sql<{ readonly sequence: number }>`
+        INSERT INTO orchestration_events (
+          event_id, application_event_version, aggregate_kind, stream_id, stream_version,
+          event_type, occurred_at, command_id, causation_event_id, correlation_id,
+          actor_kind, payload_json, metadata_json
+        )
+        VALUES (
+          ${`evt-msg-${sessionKey}`}, 2, 'thread', ${threadId}, ${creationEventIds.length + 1},
+          'message.appended', ${nowIso}, ${`cmd-msg-${sessionKey}`}, NULL, NULL,
+          'user', '{}', '{}'
+        )
+        RETURNING sequence
+      `;
+      const headEvent = yield* sql<{ readonly sequence: number }>`
+        INSERT INTO orchestration_events (
+          event_id, application_event_version, aggregate_kind, stream_id, stream_version,
+          event_type, occurred_at, command_id, causation_event_id, correlation_id,
+          actor_kind, payload_json, metadata_json
+        )
+        VALUES (
+          ${`evt-msg-head-${sessionKey}`}, 2, 'thread', ${threadId}, ${creationEventIds.length + 2},
+          'message.appended', ${nowIso}, ${`cmd-msg-head-${sessionKey}`}, NULL, NULL,
+          'user', '{}', '{}'
+        )
+        RETURNING sequence
+      `;
+      latestSeq = headEvent[0]!.sequence;
+      yield* sql`
+        INSERT INTO orchestration_command_receipts (
+          command_id, aggregate_kind, aggregate_id, command_type,
+          accepted_at, result_sequence, status, error
+        )
+        VALUES (
+          ${`cmd-noop-delete-${sessionKey}`}, 'thread', ${threadId}, 'thread.delete',
+          ${nowIso}, ${nonDeleteEvent[0]!.sequence}, 'accepted', NULL
+        )
+      `;
+      yield* sql`
+        INSERT INTO orchestration_command_receipts (
+          command_id, aggregate_kind, aggregate_id, command_type,
+          accepted_at, result_sequence, status, error
+        )
+        VALUES (
+          ${`cmd-new-noop-delete-${sessionKey}`}, 'thread', ${threadId}, 'thread.delete.noop',
+          ${nowIso}, ${nonDeleteEvent[0]!.sequence + 10}, 'accepted', NULL
+        )
+      `;
+    }
+    let seq = 0;
+    const apply = (event: Omit<OrchestrationV2DomainEvent, "id" | "occurredAt" | "threadId">) =>
+      store.apply({
+        ...event,
+        id: EventId.make(`${sessionKey}:evt:${seq++}`),
+        threadId,
+        occurredAt: now,
+      } as OrchestrationV2DomainEvent);
+    yield* apply({ type: "thread.created", payload: threadPayload });
+    if (options?.moveToProjectId !== undefined) {
+      yield* apply({
+        type: "thread.metadata-updated",
+        payload: { ...threadPayload, projectId: options.moveToProjectId },
+      });
+    }
+    yield* apply({
+      type: "provider-thread.updated",
+      payload: {
+        id: providerThreadId,
+        driver,
+        providerInstanceId,
+        providerSessionId,
+        appThreadId: threadId,
+        ownerNodeId: null,
+        nativeThreadRef: null,
+        nativeConversationHeadRef: null,
+        status: "idle",
+        firstRunOrdinal: 1,
+        lastRunOrdinal: 1,
+        handoffIds: [],
+        forkedFrom: null,
+        createdAt: now,
+        updatedAt: now,
+      },
+    });
+    yield* apply({
+      type: "checkpoint-scope.created",
+      payload: {
+        id: scopeId,
+        threadId,
+        runId,
+        nodeId,
+        parentScopeId: null,
+        providerThreadId,
+        kind: "root_run",
+        ordinalWithinParent: 0,
+        advancesAppRunCount: true,
+        cwd: threadWorktree,
+        createdAt: now,
+      },
+    });
+    yield* apply({
+      type: "run.created",
+      payload: {
+        id: runId,
+        threadId,
+        ordinal: 1,
+        providerInstanceId,
+        modelSelection: { instanceId: providerInstanceId, model: "test" },
+        providerThreadId,
+        userMessageId: MessageId.make(`msg:${sessionKey}`),
+        rootNodeId: nodeId,
+        activeAttemptId: attemptId,
+        status: "completed",
+        requestedAt: now,
+        startedAt: now,
+        completedAt: now,
+        checkpointId: checkpoint1,
+        contextHandoffId: null,
+      },
+    });
+    yield* apply({
+      type: "run-attempt.updated",
+      runId,
+      payload: {
+        id: attemptId,
+        runId,
+        attemptOrdinal: 1,
+        rootNodeId: nodeId,
+        providerInstanceId,
+        providerThreadId,
+        providerTurnId: turnId,
+        reason: "initial",
+        status: "completed",
+        startedAt: now,
+        completedAt: now,
+      },
+    });
+    yield* apply({
+      type: "provider-turn.updated",
+      payload: {
+        id: turnId,
+        providerThreadId,
+        nodeId,
+        runAttemptId: attemptId,
+        nativeTurnRef: { driver, nativeId: `native:${sessionKey}`, strength: "strong" },
+        ordinal: 1,
+        status: "completed",
+        startedAt: now,
+        completedAt: now,
+      },
+    });
+    yield* apply({
+      type: "checkpoint.captured",
+      payload: {
+        id: checkpoint0,
+        threadId,
+        scopeId,
+        runId: null,
+        nodeId,
+        parentCheckpointId: null,
+        ordinalWithinScope: 0,
+        appRunOrdinal: null,
+        ref: CheckpointRef.make(`refs/t3/${sessionKey}/0`),
+        status: "ready",
+        files: [],
+        capturedAt: now,
+      },
+    });
+    yield* apply({
+      type: "checkpoint.captured",
+      payload: {
+        id: checkpoint1,
+        threadId,
+        scopeId,
+        runId,
+        nodeId,
+        parentCheckpointId: checkpoint0,
+        ordinalWithinScope: 1,
+        appRunOrdinal: 1,
+        ref: CheckpointRef.make(`refs/t3/${sessionKey}/1`),
+        status: "ready",
+        files: [],
+        capturedAt: now,
+      },
+    });
+
+    let opens = 0;
+    let rewinds = 0;
+    let restores = 0;
+    let verifyCalls = 0;
+    let writeCalls = 0;
+    const failVerifyCalls = new Set(options?.failVerifyOnCalls ?? []);
+    const failWriteCalls = new Set(options?.failWriteOnCalls ?? []);
+    const projectionService: ProjectionStore.ProjectionStoreV2Shape = {
+      ...store,
+      verifyImportedThreadRollbackHistory: (verifyInput) =>
+        Effect.suspend(() => {
+          verifyCalls += 1;
+          if (failVerifyCalls.has(verifyCalls)) {
+            return Effect.fail(
+              new ProjectionStore.ProjectionStoreReadError({
+                threadId: verifyInput.threadId,
+                cause: new Error(`simulated SQLITE_BUSY on verify ${verifyCalls}`),
               }),
-          };
-          const rollbackLayer = layerCheckpointRollbackService.pipe(
-            Layer.provide(
-              Layer.mergeAll(
-                ThreadCommandExecutor.layer,
-                Layer.succeed(ProjectionStore.ProjectionStoreV2, projectionService),
-                IdAllocator.layer,
-                Layer.mock(EventSink.EventSinkV2)({
-                  write: (writeInput) =>
-                    Effect.suspend(() => {
-                      writes += 1;
-                      if (failWriteCalls.has(writes)) {
-                        return Effect.fail(
+            );
+          }
+          return store.verifyImportedThreadRollbackHistory(verifyInput);
+        }),
+    };
+    const makeRollbackLayer = () =>
+      layerCheckpointRollbackService.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            ThreadCommandExecutor.layer,
+            Layer.succeed(EffectOutbox.EffectOutboxV2, outbox),
+            Layer.succeed(ProjectionStore.ProjectionStoreV2, projectionService),
+            IdAllocator.layer,
+            Layer.mock(EventSink.EventSinkV2)({
+              write: (writeInput) =>
+                Effect.suspend(() => {
+                  writeCalls += 1;
+                  if (failWriteCalls.has(writeCalls)) {
+                    return Effect.fail(
+                      new EventSink.EventSinkWriteError({
+                        eventCount: writeInput.events.length,
+                        cause: new Error(`simulated SQLITE_BUSY on write ${writeCalls}`),
+                      }),
+                    );
+                  }
+                  return sql
+                    .withTransaction(
+                      Effect.forEach(writeInput.events, (event) => store.apply(event), {
+                        discard: true,
+                      }),
+                    )
+                    .pipe(
+                      Effect.as([]),
+                      Effect.mapError(
+                        (cause) =>
                           new EventSink.EventSinkWriteError({
                             eventCount: writeInput.events.length,
-                            cause: new Error(`simulated SQLITE_BUSY on write ${writes}`),
+                            cause,
                           }),
-                        );
-                      }
-                      return Effect.succeed([]);
-                    }),
+                      ),
+                    );
                 }),
-                Layer.mock(RuntimePolicy.RuntimePolicyV2)({
-                  resolve: () =>
-                    Effect.succeed({
-                      runtimeMode: "full-access",
-                      interactionMode: "default",
-                      cwd: threadWorktree,
-                    }),
+            }),
+            Layer.mock(RuntimePolicy.RuntimePolicyV2)({
+              resolve: () =>
+                Effect.succeed({
+                  runtimeMode: "full-access",
+                  interactionMode: "default",
+                  cwd: threadWorktree,
                 }),
-                Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({
-                  open: () => {
-                    opens += 1;
+            }),
+            Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({
+              open: () => {
+                opens += 1;
+                return Effect.succeed({
+                  rollbackThread: (
+                    rollbackInput: Parameters<
+                      ProviderAdapter.ProviderAdapterV2SessionRuntime["rollbackThread"]
+                    >[0],
+                  ) => {
+                    rewinds += 1;
                     return Effect.succeed({
-                      rollbackThread: (
-                        rollbackInput: Parameters<
-                          ProviderAdapter.ProviderAdapterV2SessionRuntime["rollbackThread"]
-                        >[0],
-                      ) => {
-                        rewinds += 1;
-                        return Effect.succeed({ providerThread: rollbackInput.providerThread });
+                      providerThread: {
+                        ...rollbackInput.providerThread,
+                        nativeThreadRef: {
+                          driver,
+                          nativeId: `rewound:${sessionKey}:${rewinds}`,
+                          strength: "strong" as const,
+                        },
                       },
-                    } as unknown as ProviderAdapter.ProviderAdapterV2SessionRuntime);
+                    });
                   },
+                } as unknown as ProviderAdapter.ProviderAdapterV2SessionRuntime);
+              },
+            }),
+            Layer.mock(CheckpointService.CheckpointServiceV2)({
+              restore: () =>
+                Effect.gen(function* () {
+                  restores += 1;
+                  if (options?.restore !== undefined) {
+                    yield* options.restore(restores, scopeId, checkpoint0);
+                  }
+                  if (options?.onAfterRestore !== undefined) {
+                    yield* options.onAfterRestore(threadId);
+                  }
                 }),
-                Layer.mock(CheckpointService.CheckpointServiceV2)({
-                  restore: () => {
-                    restores += 1;
-                    return Effect.void;
-                  },
-                  deleteStaleRefs: () => Effect.void,
-                  discardRepositorySnapshots: () => Effect.void,
-                }),
-              ),
-            ),
-          );
-          const rollbackInput = (restoreFiles: boolean) => ({
+              deleteStaleRefs: () => Effect.void,
+              discardRepositorySnapshots: () => Effect.void,
+            }),
+          ),
+        ),
+      );
+    // Rebuilds CheckpointRollbackService on every call to simulate restart / fresh instance.
+    const runRollback = (restoreFiles: boolean) =>
+      CheckpointRollbackService.CheckpointRollbackServiceV2.pipe(
+        Effect.flatMap((service) =>
+          service.execute({
             threadId,
             providerThreadId,
             checkpointId: checkpoint0,
             scopeId,
             restoreFiles,
-            ...(options?.requestId === undefined ? {} : { requestId: options.requestId }),
-          });
-          const runRollback = (restoreFiles: boolean) =>
-            CheckpointRollbackService.CheckpointRollbackServiceV2.pipe(
-              Effect.flatMap((service) => service.execute(rollbackInput(restoreFiles))),
-              Effect.provide(Layer.orDie(rollbackLayer)),
-            );
-          const withService = <A, E, R>(
-            use: (
-              execute: (
-                restoreFiles: boolean,
-              ) => Effect.Effect<void, CheckpointRollbackService.CheckpointRollbackExecutionError>,
-            ) => Effect.Effect<A, E, R>,
-          ) =>
-            CheckpointRollbackService.CheckpointRollbackServiceV2.pipe(
-              Effect.flatMap((service) =>
-                use((restoreFiles) => service.execute(rollbackInput(restoreFiles))),
-              ),
-              Effect.provide(Layer.orDie(rollbackLayer)),
-            );
-          return {
-            threadId,
-            latestSeq,
-            runRollback,
-            withService,
-            counts: () => ({ opens, rewinds, restores, checks, writes }),
-          };
-        });
+            requestId,
+            effectId,
+          }),
+        ),
+        Effect.provide(Layer.orDie(makeRollbackLayer())),
+      );
+    return {
+      threadId,
+      runId,
+      requestId,
+      effectId,
+      latestSeq,
+      createdPayloadJson,
+      nowIso,
+      runRollback,
+      mutations: () => ({ opens, rewinds, restores }),
+    };
+  });
 
-        // 1. Original import succeeds.
-        const id1 = ThreadId.make(`import:${providerInstanceId}:orig`);
-        const orig = yield* setupImportedThread("orig", [originalImportCreationEventId(id1)]);
+  it.effect(
+    "allows rollback for original, moved, verified clean reimport, and compacted no-op delete imports, while refusing unverified or deleted reimports before external mutations",
+    () =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const store = yield* ProjectionStore.ProjectionStoreV2;
+        const providerInstanceId = ProviderInstanceId.make("codex");
+
+        const origId = ThreadId.make(`import:${providerInstanceId}:orig`);
+        const orig = yield* setupImportedRollback("orig", [originalImportCreationEventId(origId)]);
         yield* orig.runRollback(true);
-        assert.deepEqual(orig.counts(), {
-          opens: 1,
-          rewinds: 1,
-          restores: 1,
-          checks: 2,
-          writes: 1,
-        });
+        assert.deepEqual(orig.mutations(), { opens: 1, rewinds: 1, restores: 1 });
+        assert.equal(
+          (yield* store.getThread(orig.threadId)).rollbackCompletedRequestId,
+          orig.requestId,
+        );
+        assert.equal((yield* store.getRun(orig.threadId, orig.runId))?.status, "rolled_back");
 
-        // 2. Verified clean return succeeds.
-        const id2 = ThreadId.make(`import:${providerInstanceId}:verified`);
-        const verified = yield* setupImportedThread("verified", [
-          originalImportCreationEventId(id2),
-          makeVerifiedReimportCreationEventId(id2, EventId.make("evt-verified-2")),
+        const verifiedId = ThreadId.make(`import:${providerInstanceId}:verified`);
+        const verified = yield* setupImportedRollback("verified", [
+          originalImportCreationEventId(verifiedId),
+          makeVerifiedReimportCreationEventId(verifiedId, EventId.make("evt-verified-2")),
         ]);
         yield* verified.runRollback(true);
-        assert.deepEqual(verified.counts(), {
-          opens: 1,
-          rewinds: 1,
-          restores: 1,
-          checks: 2,
-          writes: 1,
-        });
-
-        // 3. Unverified older reimport is refused for both file and chat-only rewinds before Git or provider opens.
-        const id3 = ThreadId.make(`import:${providerInstanceId}:unverified`);
-        const unverified = yield* setupImportedThread("unverified", [
-          originalImportCreationEventId(id3),
-          EventId.make("evt-legacy-unverified"),
-        ]);
-        const fileErr = yield* Effect.flip(unverified.runRollback(true));
-        const chatErr = yield* Effect.flip(unverified.runRollback(false));
-        assert.equal(fileErr.reason, "reimported-history-ambiguous");
-        assert.equal(chatErr.reason, "reimported-history-ambiguous");
-        assert.deepEqual(unverified.counts(), {
-          opens: 0,
-          rewinds: 0,
-          restores: 0,
-          checks: 2,
-          writes: 0,
-        });
-
-        // 4. Accepted deletion receipt after latest creation refuses rollback.
-        const id4 = ThreadId.make(`import:${providerInstanceId}:deleted-after`);
-        const deletedAfter = yield* setupImportedThread(
-          "deleted-after",
-          [originalImportCreationEventId(id4)],
-          { addDeleteReceiptAfterLatest: true },
-        );
-        const deletedErr = yield* Effect.flip(deletedAfter.runRollback(true));
-        assert.equal(deletedErr.reason, "reimported-history-ambiguous");
-        assert.deepEqual(deletedAfter.counts(), {
-          opens: 0,
-          rewinds: 0,
-          restores: 0,
-          checks: 1,
-          writes: 0,
-        });
-
-        // 5. Transient post-rewind verification read failure retries in place without repeating rewind or file restore.
-        const id5 = ThreadId.make(`import:${providerInstanceId}:transient-post-read`);
-        const transientPostRead = yield* setupImportedThread(
-          "transient-post-read",
-          [originalImportCreationEventId(id5)],
-          { failVerifyOnCalls: [2] },
-        );
-        yield* transientPostRead.runRollback(true);
-        assert.deepEqual(transientPostRead.counts(), {
-          opens: 1,
-          rewinds: 1,
-          restores: 1,
-          checks: 3,
-          writes: 1,
-        });
-
-        // 6. Persistent post-rewind read failure reports partial rollback truthfully (never claims files/chat unchanged).
-        const id6 = ThreadId.make(`import:${providerInstanceId}:persistent-post-read`);
-        const persistentPostRead = yield* setupImportedThread(
-          "persistent-post-read",
-          [originalImportCreationEventId(id6)],
-          { failVerifyOnCalls: [2, 3, 4] },
-        );
-        const partialErr = yield* Effect.flip(persistentPostRead.runRollback(true));
-        assert.equal(partialErr.reason, "rollback-partially-applied");
+        assert.deepEqual(verified.mutations(), { opens: 1, rewinds: 1, restores: 1 });
         assert.equal(
-          CheckpointRollbackService.rollbackFailureClientMessage(partialErr),
-          CheckpointRollbackService.PARTIAL_ROLLBACK_RECORDING_FAILED_MESSAGE,
+          (yield* store.getThread(verified.threadId)).rollbackCompletedRequestId,
+          verified.requestId,
         );
-        assert.deepEqual(persistentPostRead.counts(), {
-          opens: 1,
-          rewinds: 1,
-          restores: 1,
-          checks: 4,
-          writes: 0,
-        });
 
-        // 7. Imported thread moved to a different project via thread.metadata-updated still rewinds cleanly.
-        const id7 = ThreadId.make(`import:${providerInstanceId}:moved-project`);
-        const movedProject = yield* setupImportedThread(
+        const movedId = ThreadId.make(`import:${providerInstanceId}:moved-project`);
+        const moved = yield* setupImportedRollback(
           "moved-project",
-          [originalImportCreationEventId(id7)],
+          [originalImportCreationEventId(movedId)],
           { moveToProjectId: ProjectId.make("moved-target-project") },
         );
-        yield* movedProject.runRollback(true);
-        assert.deepEqual(movedProject.counts(), {
-          opens: 1,
-          rewinds: 1,
-          restores: 1,
-          checks: 2,
-          writes: 1,
-        });
+        yield* moved.runRollback(true);
+        assert.deepEqual(moved.mutations(), { opens: 1, rewinds: 1, restores: 1 });
 
-        // 8. Legacy no-op onlyIfUnused delete receipts are reclassified before compaction prunes
-        // their non-delete witness event, so rollback still succeeds after pruning.
-        const id8 = ThreadId.make(`import:${providerInstanceId}:noop-delete`);
-        const noopDelete = yield* setupImportedThread(
+        const noopId = ThreadId.make(`import:${providerInstanceId}:noop-delete`);
+        const noopDelete = yield* setupImportedRollback(
           "noop-delete",
-          [originalImportCreationEventId(id8)],
+          [originalImportCreationEventId(noopId)],
           { addLegacyNoopDeleteReceipt: true },
         );
         yield* sql`
@@ -1612,7 +1588,7 @@ it.layer(layerProjections)("rollback history reads", (it) => {
             'thread-projections',
             ${ProjectionStore.ORCHESTRATION_V2_PROJECTION_SCHEMA_VERSION},
             ${noopDelete.latestSeq},
-            ${nowIso}
+            ${noopDelete.nowIso}
           )
           ON CONFLICT(projection_name) DO UPDATE SET
             last_sequence = excluded.last_sequence,
@@ -1634,56 +1610,97 @@ it.layer(layerProjections)("rollback history reads", (it) => {
         `;
         assert.equal(reclassified[0]?.command_type, "thread.delete.noop");
         yield* noopDelete.runRollback(true);
-        assert.deepEqual(noopDelete.counts(), {
-          opens: 1,
-          rewinds: 1,
-          restores: 1,
-          checks: 2,
-          writes: 1,
-        });
+        assert.deepEqual(noopDelete.mutations(), { opens: 1, rewinds: 1, restores: 1 });
 
-        // 9. When eventSink.write fails after rewind, retrying the same requestId resumes only the
-        // commit phase without repeating provider rollback or file restore.
-        const id9 = ThreadId.make(`import:${providerInstanceId}:resume-commit`);
-        const resumeCommitRequestId = CommandId.make("cmd:rollback:resume-commit");
-        const resumeCommit = yield* setupImportedThread(
-          "resume-commit",
-          [originalImportCreationEventId(id9)],
-          { requestId: resumeCommitRequestId, failWriteOnCalls: [1, 2, 3] },
+        const unverifiedId = ThreadId.make(`import:${providerInstanceId}:unverified`);
+        const unverified = yield* setupImportedRollback("unverified", [
+          originalImportCreationEventId(unverifiedId),
+          EventId.make("evt-legacy-unverified"),
+        ]);
+        assert.equal(
+          (yield* Effect.flip(unverified.runRollback(true))).reason,
+          "reimported-history-ambiguous",
         );
-        yield* resumeCommit.withService((execute) =>
-          Effect.gen(function* () {
-            const firstErr = yield* Effect.flip(execute(true));
-            assert.equal(firstErr.reason, "rollback-commit-failed");
-            assert.equal(
-              CheckpointRollbackService.rollbackFailureClientMessage(firstErr),
-              CheckpointRollbackService.PARTIAL_ROLLBACK_RECORDING_FAILED_MESSAGE,
-            );
-            assert.deepEqual(resumeCommit.counts(), {
-              opens: 1,
-              rewinds: 1,
-              restores: 1,
-              checks: 2,
-              writes: 3,
-            });
+        assert.equal(
+          (yield* Effect.flip(unverified.runRollback(false))).reason,
+          "reimported-history-ambiguous",
+        );
+        assert.deepEqual(unverified.mutations(), { opens: 0, rewinds: 0, restores: 0 });
 
-            yield* execute(true);
-            assert.deepEqual(resumeCommit.counts(), {
-              opens: 1,
-              rewinds: 1,
-              restores: 1,
-              checks: 3,
-              writes: 4,
-            });
-          }),
+        const deletedId = ThreadId.make(`import:${providerInstanceId}:deleted-after`);
+        const deletedAfter = yield* setupImportedRollback(
+          "deleted-after",
+          [originalImportCreationEventId(deletedId)],
+          { addDeleteReceiptAfterLatest: true },
+        );
+        assert.equal(
+          (yield* Effect.flip(deletedAfter.runRollback(true))).reason,
+          "reimported-history-ambiguous",
+        );
+        assert.deepEqual(deletedAfter.mutations(), { opens: 0, rewinds: 0, restores: 0 });
+      }),
+  );
+
+  it.effect(
+    "does not repeat provider rewind or file restore across service restarts after commit, failed commit, or mid-mutation crash",
+    () =>
+      Effect.gen(function* () {
+        const store = yield* ProjectionStore.ProjectionStoreV2;
+        const providerInstanceId = ProviderInstanceId.make("codex");
+
+        // 1. Replay after commit (simulating failed outbox ack or restart after eventSink.write).
+        const committedId = ThreadId.make(`import:${providerInstanceId}:replay-after-commit`);
+        const committed = yield* setupImportedRollback("replay-after-commit", [
+          originalImportCreationEventId(committedId),
+        ]);
+        yield* committed.runRollback(true);
+        assert.deepEqual(committed.mutations(), { opens: 1, rewinds: 1, restores: 1 });
+        yield* committed.runRollback(true);
+        assert.deepEqual(committed.mutations(), { opens: 1, rewinds: 1, restores: 1 });
+
+        // 2. After 3 failed eventSink writes + fresh service rebuild, replay resumes commit-only.
+        const resumeId = ThreadId.make(`import:${providerInstanceId}:resume-after-restart`);
+        const resumeCommit = yield* setupImportedRollback(
+          "resume-after-restart",
+          [originalImportCreationEventId(resumeId)],
+          { failWriteOnCalls: [1, 2, 3] },
+        );
+        const firstErr = yield* Effect.flip(resumeCommit.runRollback(true));
+        assert.equal(firstErr.reason, "rollback-commit-failed");
+        assert.equal(
+          CheckpointRollbackService.rollbackFailureClientMessage(firstErr),
+          CheckpointRollbackService.PARTIAL_ROLLBACK_RECORDING_FAILED_MESSAGE,
+        );
+        assert.deepEqual(resumeCommit.mutations(), { opens: 1, rewinds: 1, restores: 1 });
+
+        yield* resumeCommit.runRollback(true);
+        assert.deepEqual(resumeCommit.mutations(), { opens: 1, rewinds: 1, restores: 1 });
+        assert.equal(
+          (yield* store.getThread(resumeCommit.threadId)).rollbackCompletedRequestId,
+          resumeCommit.requestId,
+        );
+        assert.equal(
+          (yield* store.getRun(resumeCommit.threadId, resumeCommit.runId))?.status,
+          "rolled_back",
         );
 
-        // 10. A replayed rollback whose failure notice already committed skips provider and file work.
-        const id10 = ThreadId.make(`import:${providerInstanceId}:already-failed`);
+        // 3. Process crash while mutating provider leaves durable guard so restart never repeats mutations.
+        const crashId = ThreadId.make(`import:${providerInstanceId}:crash-mid-provider`);
+        const crashedMidProvider = yield* setupImportedRollback(
+          "crash-mid-provider",
+          [originalImportCreationEventId(crashId)],
+          { initialProgress: { stage: "mutating-provider", verifiedCreation: null } },
+        );
+        const crashErr = yield* Effect.flip(crashedMidProvider.runRollback(true));
+        assert.equal(crashErr.reason, "rollback-partially-applied");
+        assert.deepEqual(crashedMidProvider.mutations(), { opens: 0, rewinds: 0, restores: 0 });
+
+        // 4. A replayed rollback whose failure notice already committed skips provider and file work.
+        const failedId = ThreadId.make(`import:${providerInstanceId}:already-failed`);
         const alreadyFailedRequestId = CommandId.make("cmd:rollback:already-failed");
-        const alreadyFailed = yield* setupImportedThread(
+        const alreadyFailed = yield* setupImportedRollback(
           "already-failed",
-          [originalImportCreationEventId(id10)],
+          [originalImportCreationEventId(failedId)],
           {
             requestId: alreadyFailedRequestId,
             rollbackFailure: {
@@ -1693,13 +1710,170 @@ it.layer(layerProjections)("rollback history reads", (it) => {
           },
         );
         yield* alreadyFailed.runRollback(true);
-        assert.deepEqual(alreadyFailed.counts(), {
-          opens: 0,
-          rewinds: 0,
-          restores: 0,
-          checks: 0,
-          writes: 0,
-        });
+        assert.deepEqual(alreadyFailed.mutations(), { opens: 0, rewinds: 0, restores: 0 });
+      }),
+  );
+
+  it.effect(
+    "handles post-mutation verification failures and changed creation identity with a real requestId without repeating external mutations",
+    () =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const store = yield* ProjectionStore.ProjectionStoreV2;
+        const providerInstanceId = ProviderInstanceId.make("codex");
+
+        // 1. Transient post-rewind verification read failure retries in place and succeeds.
+        const transientId = ThreadId.make(`import:${providerInstanceId}:transient-post-read`);
+        const transientPostRead = yield* setupImportedRollback(
+          "transient-post-read",
+          [originalImportCreationEventId(transientId)],
+          { failVerifyOnCalls: [2] },
+        );
+        yield* transientPostRead.runRollback(true);
+        assert.deepEqual(transientPostRead.mutations(), { opens: 1, rewinds: 1, restores: 1 });
+        assert.equal(
+          (yield* store.getThread(transientPostRead.threadId)).rollbackCompletedRequestId,
+          transientPostRead.requestId,
+        );
+
+        // 2. Persistent post-rewind verification read failure (with real requestId) stays commit-retryable without re-rewinding.
+        const persistentId = ThreadId.make(`import:${providerInstanceId}:persistent-post-read`);
+        const persistentPostRead = yield* setupImportedRollback(
+          "persistent-post-read",
+          [originalImportCreationEventId(persistentId)],
+          { failVerifyOnCalls: [2, 3, 4] },
+        );
+        const commitErr = yield* Effect.flip(persistentPostRead.runRollback(true));
+        assert.equal(commitErr.reason, "rollback-commit-failed");
+        assert.equal(
+          CheckpointRollbackService.rollbackFailureClientMessage(commitErr),
+          CheckpointRollbackService.PARTIAL_ROLLBACK_RECORDING_FAILED_MESSAGE,
+        );
+        assert.deepEqual(persistentPostRead.mutations(), { opens: 1, rewinds: 1, restores: 1 });
+        yield* persistentPostRead.runRollback(true);
+        assert.deepEqual(persistentPostRead.mutations(), { opens: 1, rewinds: 1, restores: 1 });
+        assert.equal(
+          (yield* store.getThread(persistentPostRead.threadId)).rollbackCompletedRequestId,
+          persistentPostRead.requestId,
+        );
+
+        // 3. Creation identity changing after external mutation aborts as partially applied and never re-runs on replay.
+        const changedId = ThreadId.make(`import:${providerInstanceId}:changed-creation`);
+        let mutatedCreation = false;
+        const changedCreation = yield* setupImportedRollback(
+          "changed-creation",
+          [originalImportCreationEventId(changedId)],
+          {
+            onAfterRestore: (targetThreadId) =>
+              mutatedCreation
+                ? Effect.void
+                : Effect.gen(function* () {
+                    mutatedCreation = true;
+                    const nowIso = DateTime.formatIso(yield* DateTime.now);
+                    yield* sql`
+                      INSERT INTO orchestration_events (
+                        event_id, application_event_version, aggregate_kind, stream_id, stream_version,
+                        event_type, occurred_at, command_id, causation_event_id, correlation_id,
+                        actor_kind, payload_json, metadata_json
+                      )
+                      VALUES (
+                        ${makeVerifiedReimportCreationEventId(targetThreadId, EventId.make("evt-reimported-mid-rollback"))},
+                        2, 'thread', ${targetThreadId}, 99,
+                        'thread.created', ${nowIso}, NULL, NULL, NULL,
+                        'system', '{}', '{}'
+                      )
+                    `;
+                  }).pipe(Effect.orDie),
+          },
+        );
+        const abortedErr = yield* Effect.flip(changedCreation.runRollback(true));
+        assert.equal(abortedErr.reason, "rollback-partially-applied");
+        assert.equal(
+          CheckpointRollbackService.rollbackFailureClientMessage(abortedErr),
+          CheckpointRollbackService.PARTIAL_ROLLBACK_RECORDING_FAILED_MESSAGE,
+        );
+        assert.deepEqual(changedCreation.mutations(), { opens: 1, rewinds: 1, restores: 1 });
+        // Replaying on a rebuilt service stays aborted-after-mutation with zero additional external mutations.
+        const replayedAbortedErr = yield* Effect.flip(changedCreation.runRollback(true));
+        assert.equal(replayedAbortedErr.reason, "rollback-partially-applied");
+        assert.deepEqual(changedCreation.mutations(), { opens: 1, rewinds: 1, restores: 1 });
+      }),
+  );
+
+  it.effect(
+    "preserves durable provider rewind progress when file restore fails and never repeats the provider rewind",
+    () =>
+      Effect.gen(function* () {
+        const store = yield* ProjectionStore.ProjectionStoreV2;
+        const providerInstanceId = ProviderInstanceId.make("codex");
+
+        // 1. Missing checkpoint ref after provider rewind reports partial application and never repeats provider rewind or restore.
+        const missingRefId = ThreadId.make(`import:${providerInstanceId}:missing-ref-after-rewind`);
+        const missingRef = yield* setupImportedRollback(
+          "missing-ref-after-rewind",
+          [originalImportCreationEventId(missingRefId)],
+          {
+            restore: (_attempt, scopeId, checkpointId) =>
+              Effect.fail(
+                new CheckpointService.CheckpointRestoreError({
+                  scopeId,
+                  checkpointId,
+                  cause: "Checkpoint ref is unavailable.",
+                }),
+              ),
+          },
+        );
+        const partialErr = yield* Effect.flip(missingRef.runRollback(true));
+        assert.equal(partialErr.reason, "rollback-partially-applied");
+        assert.equal(
+          CheckpointRollbackService.rollbackFailureClientMessage(partialErr),
+          CheckpointRollbackService.PARTIAL_ROLLBACK_RECORDING_FAILED_MESSAGE,
+        );
+        assert.deepEqual(missingRef.mutations(), { opens: 1, rewinds: 1, restores: 1 });
+        const replayedPartialErr = yield* Effect.flip(missingRef.runRollback(true));
+        assert.equal(replayedPartialErr.reason, "rollback-partially-applied");
+        assert.deepEqual(missingRef.mutations(), { opens: 1, rewinds: 1, restores: 1 });
+
+        // 2. Transient Git index lock after provider rewind retries ONLY file restore without repeating provider rewind.
+        const lockedId = ThreadId.make(`import:${providerInstanceId}:index-lock-after-rewind`);
+        const indexLocked = yield* setupImportedRollback(
+          "index-lock-after-rewind",
+          [originalImportCreationEventId(lockedId)],
+          {
+            restore: (attempt, scopeId, checkpointId) =>
+              attempt === 1
+                ? Effect.fail(
+                    new CheckpointService.CheckpointRestoreError({
+                      scopeId,
+                      checkpointId,
+                      cause: new VcsProcessExitError({
+                        operation: "GitVcsDriverCore.restoreCheckpoint",
+                        command: "git",
+                        cwd: "/synthetic-worktrees/import-index-lock-after-rewind",
+                        exitCode: 128,
+                        detail: GIT_INDEX_LOCKED_DETAIL,
+                        failureKind: "command-failed",
+                      }),
+                    }),
+                  )
+                : Effect.void,
+          },
+        );
+        const lockErr = yield* Effect.flip(indexLocked.runRollback(true));
+        assert.equal(lockErr.reason, "rollback-commit-failed");
+        assert.deepEqual(indexLocked.mutations(), { opens: 1, rewinds: 1, restores: 1 });
+
+        // Rebuilt service resumes from durable provider-rewound stage, skips provider rewind, restores files, and commits.
+        yield* indexLocked.runRollback(true);
+        assert.deepEqual(indexLocked.mutations(), { opens: 1, rewinds: 1, restores: 2 });
+        assert.equal(
+          (yield* store.getThread(indexLocked.threadId)).rollbackCompletedRequestId,
+          indexLocked.requestId,
+        );
+        assert.equal(
+          (yield* store.getRun(indexLocked.threadId, indexLocked.runId))?.status,
+          "rolled_back",
+        );
       }),
   );
 });

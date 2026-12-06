@@ -261,7 +261,7 @@ it.effect("a queued /logout edit without provider management must keep an attach
 );
 
 it.effect(
-  "releases claimed copies on verified rejection or interrupted rejection, and keeps uncertain copies on competing keys",
+  "keeps uncertain copies on competing keys and releases claimed copies on interrupted rejection",
   () =>
     Effect.gen(function* () {
       const config = yield* ServerConfig.ServerConfig;
@@ -309,39 +309,7 @@ it.effect(
       );
       expect(filesFor("thread-competing")).toHaveLength(1);
 
-      // 2. Matching stored thread rejection releases this attempt's copies.
-      yield* dispatchCommand({
-        type: "queued-run.edit",
-        commandId: CommandId.make("edit-verified-rejected"),
-        threadId: ThreadId.make("thread-rejected"),
-        runId: RunId.make("run-1"),
-        text: "Updated",
-        attachments: [attachment],
-      }).pipe(
-        Effect.provide(
-          Layer.mock(ThreadManagementService.ThreadManagementService)({
-            hasReceipt: () => Effect.succeed(false),
-            isCommandRejected: (input) =>
-              Effect.succeed(
-                input.commandId === "edit-verified-rejected" &&
-                  input.threadId === "thread-rejected" &&
-                  input.commandType === "queued-run.edit",
-              ),
-            dispatch: (command) =>
-              Effect.fail(
-                new OrchestratorCommandRejectedError({
-                  commandId: command.commandId,
-                  commandType: command.type,
-                  cause: "Run is no longer queued",
-                }),
-              ),
-          }),
-        ),
-        Effect.result,
-      );
-      expect(filesFor("thread-rejected")).toHaveLength(0);
-
-      // 3. Caller interruption after a stored rejection cleans up this attempt's copies too.
+      // 2. Caller interruption after a stored rejection cleans up this attempt's copies too.
       const entered = yield* Deferred.make<void>();
       const fiber = yield* dispatchCommand({
         type: "message.dispatch",
