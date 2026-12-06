@@ -872,14 +872,25 @@ const make = Effect.gen(function* () {
 
   const requireCleanTrackedRepository = Effect.fn("HandoffGit.requireCleanTrackedRepository")(
     function* (folder: { readonly path: string; readonly name: string }, packedTopLevel: string) {
+      const present = yield* fileSystem
+        .exists(folder.path)
+        .pipe(Effect.mapError((cause) => new HandoffGitStepError({ step: "status", cause })));
+      if (!present) return;
       const topLevel = yield* git(folder.path, ["rev-parse", "--show-toplevel"], {
         allowNonZeroExit: true,
-      }).pipe(Effect.orElseSucceed(() => undefined));
-      if (topLevel === undefined || topLevel.exitCode !== 0) return;
+      });
+      if (topLevel.exitCode !== 0) return;
       if (topLevel.stdout.replace(/\r?\n$/, "") === packedTopLevel) return;
       const status = yield* git(
         folder.path,
-        ["--no-optional-locks", "status", "--porcelain=v2", "-z", "--untracked-files=normal"],
+        [
+          "--no-optional-locks",
+          "status",
+          "--porcelain=v2",
+          "-z",
+          "--ignore-submodules=none",
+          "--untracked-files=normal",
+        ],
         { env: { GIT_OPTIONAL_LOCKS: "0" }, outputMode: "truncate" },
       );
       if (status.stdout !== "" || status.stdoutTruncated) {
