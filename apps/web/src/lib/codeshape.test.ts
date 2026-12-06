@@ -103,4 +103,25 @@ describe("codeshape", () => {
       allSpans.some((s) => s.text === "docs" && s.style.href === "https://example.com"),
     ).toBe(true);
   });
+
+  it("merges multi-word inline code spans into one continuous pill per row", () => {
+    const extracted = extractHastInlineText({
+      type: "element",
+      tagName: "p",
+      children: [
+        { type: "text", value: "Blockers with " },
+        {
+          type: "element",
+          tagName: "code",
+          children: [{ type: "text", value: "what you saw -> evidence" }],
+        },
+        { type: "text", value: "." },
+      ],
+    });
+    const rows = reshapeProseParagraph(extracted.text);
+    const styled = applyInlineMarks(extracted.text, rows, extracted.marks);
+    const codeSpans = styled.flatMap((row) => row.spans).filter((span) => span.style.code);
+    expect(codeSpans).toHaveLength(1);
+    expect(codeSpans[0]?.text).toBe("what you saw -> evidence");
+  });
 });

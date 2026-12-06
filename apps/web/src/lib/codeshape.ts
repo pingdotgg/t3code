@@ -205,7 +205,8 @@ export function applyInlineMarks(
     const spans: CodeshapeStyledSpan[] = [];
     for (const token of row.tokens) {
       if (/^\s+$/.test(token.text)) {
-        spans.push({ text: token.text, cls: token.cls, style: {} });
+        const wsStyle = cursor < normalized.length ? styleAt(cursor) : {};
+        spans.push({ text: token.text, cls: token.cls, style: wsStyle });
         while (cursor < normalized.length && /\s/.test(normalized[cursor] ?? "")) {
           cursor += 1;
         }
