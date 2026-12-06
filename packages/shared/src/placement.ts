@@ -148,6 +148,34 @@ export function withPlacementInstanceSetting<
   };
 }
 
+/**
+ * The provider whose commands and skills a composer offers while a profile is picked: the
+ * placement provider runs nothing itself, so the profile's first usable account stands in.
+ */
+export function placementCommandProvider<P extends ServerProvider>(
+  providers: ReadonlyArray<P>,
+  selection: Pick<ModelSelection, "instanceId" | "model"> | null | undefined,
+  placementProfiles: ServerSettings["placementProfiles"] | undefined,
+): P | null {
+  if (selection?.instanceId !== PLACEMENT_INSTANCE_ID) return null;
+  const accounts = (placementProfiles?.[selection.model]?.entries ?? [])
+    .filter((entry) => entry.enabled)
+    .flatMap((entry) =>
+      providers.filter((provider) => provider.instanceId === entry.selection.instanceId),
+    );
+  return (
+    accounts.find(
+      (provider) =>
+        provider.enabled &&
+        provider.installed &&
+        isProviderAvailable(provider) &&
+        provider.auth.status !== "unauthenticated",
+    ) ??
+    accounts[0] ??
+    null
+  );
+}
+
 /** The selection a model picker shows for a thread: its profile while it runs on one of its accounts. */
 export function placementDisplaySelection(input: {
   readonly selection: ModelSelection;

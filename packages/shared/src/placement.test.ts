@@ -21,6 +21,7 @@ import {
   placementReturnTarget,
   PLACEMENT_RETURN_IDLE_MS,
   placementAdmission,
+  placementCommandProvider,
   placementProfileOfTags,
   placementSelectionOutOfUsage,
   placementWaitsForReset,
@@ -496,6 +497,41 @@ describe("placement provider", () => {
       status: "ready",
       models: [{ slug: "coding", name: "Coding", supportsTextGeneration: false }],
     });
+  });
+
+  it("offers a picked profile's commands and skills from its first usable account", () => {
+    const codexInstance = ProviderInstanceId.make("codex");
+    const skill = { name: "review", path: "/skills/review", enabled: true };
+    const claudeAccount = { ...provider, skills: [skill] };
+    const signedOutCodex = {
+      ...provider,
+      instanceId: codexInstance,
+      auth: { status: "unauthenticated" as const },
+      slashCommands: [{ name: "status" }],
+    };
+    const providers = [signedOutCodex, claudeAccount];
+    const profiles = {
+      coding: profile([
+        { selection: { instanceId: ProviderInstanceId.make("gone"), model: "x" }, enabled: true },
+        { selection: { instanceId: codexInstance, model: "gpt-5.4" }, enabled: true },
+        { selection: david, enabled: true },
+      ]),
+      off: profile([{ selection: david, enabled: false }]),
+    };
+    const pick = (model: string) =>
+      placementCommandProvider(providers, { instanceId: PLACEMENT_INSTANCE_ID, model }, profiles);
+    expect(pick("coding")?.skills).toEqual([skill]);
+    expect(pick("off")).toBeNull();
+    expect(pick("missing")).toBeNull();
+    expect(placementCommandProvider(providers, david, profiles)).toBeNull();
+    // With no account up, the first one still says what the profile runs.
+    expect(
+      placementCommandProvider(
+        [signedOutCodex],
+        { instanceId: PLACEMENT_INSTANCE_ID, model: "coding" },
+        profiles,
+      )?.slashCommands,
+    ).toEqual([{ name: "status" }]);
   });
 
   it("is absent without profiles", () => {
