@@ -47,7 +47,7 @@ const appendDetail = (detail: string, reason: string): string => {
   return `${prefix}${message}`;
 };
 
-export const formatFailureDetail = (detail: string, cause?: unknown): string => {
+const formatFailureDetail = (detail: string, cause?: unknown): string => {
   const unwrapped = Cause.isCause(cause) ? Cause.squash(cause) : cause;
   return isAcpRequestError(unwrapped) ? appendDetail(detail, unwrapped.errorMessage) : detail;
 };

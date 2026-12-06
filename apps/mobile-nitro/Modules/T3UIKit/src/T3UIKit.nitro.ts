@@ -3,13 +3,6 @@ import type { ViewController } from "nitro-ui-renderer/hybrids";
 
 export * from "#nitro/T3UIKit";
 
-/** A toggle in a sheet's filter menu. */
-export interface SheetFilter {
-  readonly id: string;
-  readonly title: string;
-  readonly on: boolean;
-}
-
 /** A row in {@linkcode T3UIKit.chooseOption}. */
 export interface ChoiceOption {
   readonly title: string;
@@ -77,24 +70,19 @@ export declare class T3UIKit extends HybridObject {
   dismiss(): void;
 
   /**
-   * Presents `content` (with a React root already rendered into it) as a page sheet inside a
-   * navigation controller: medium and large detents, a close button, a native search field and
-   * a filter menu of `filters`; an empty placeholder or filter list leaves that control out.
-   * One sheet at a time; presenting again replaces the callbacks.
+   * Presents `content` (its React root already rendered) as a page sheet with medium and large
+   * detents. An empty title leaves the bar and its close button out; an empty placeholder leaves
+   * the search field out. A sheet presented over another stacks on iOS and replaces it on Android.
    */
   presentSheet(
     content: ViewController,
     title: string,
     searchPlaceholder: string,
-    filters: SheetFilter[],
     onSearchTextChanged: (text: string) => void,
-    onFilterChanged: (id: string, on: boolean) => void,
     onDismiss: () => void,
   ): void;
 
-  /** Replaces the open sheet's filter menu. */
-  setSheetFilters(filters: SheetFilter[]): void;
-
+  /** Dismisses the topmost sheet. */
   dismissSheet(): void;
 
   /**
@@ -285,7 +273,10 @@ export declare class T3UIKit extends HybridObject {
   /** Removes the floating dictation pill, if shown. */
   hideVoicePill(): void;
 
-  /** Android-only: switches the bottom navigation style and syncs native chrome palette. */
+  /**
+   * Syncs the native chrome palette. Android also switches its bottom navigation style; iOS takes
+   * only the TextInput colors.
+   */
   setAndroidNavigationStyle(style: string): void;
 
   /**
