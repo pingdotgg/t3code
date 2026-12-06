@@ -948,7 +948,7 @@ export function normalizeAntigravityToolCall(
           (previousApprovalCommand === undefined ||
             !isTruncatedPrefixOf(rawCommand, previousApprovalCommand))
         ? rawCommand
-        : (previousApprovalCommand ?? nativeCommand);
+        : previousApprovalCommand;
   const normalized: AcpToolCallState = {
     ...baseToolCall,
     ...(status !== undefined ? { status } : {}),

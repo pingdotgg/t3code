@@ -278,6 +278,75 @@ describe("Antigravity permissions and questions", () => {
       ),
     ).toEqual({ prompt: longCommand });
 
+    const trackedLongUpdated = normalizeAntigravityToolCall(
+      mergeToolCallState(
+        trackedLong,
+        parseToolUpdate({
+          sessionId: "session-1",
+          update: {
+            sessionUpdate: "tool_call_update",
+            toolCallId: "cmd-long-id-only",
+            status: "in_progress",
+          },
+        }).toolCall,
+      ),
+    );
+    const idOnlyLongUpdatedRequest = withTrackedPermissionToolCall(
+      {
+        ...permissionRequest,
+        toolCall: { toolCallId: "cmd-long-id-only" },
+      },
+      trackedLongUpdated,
+    );
+    expect(
+      antigravityApprovalPresentation(
+        idOnlyLongUpdatedRequest,
+        parsePermissionRequest(idOnlyLongUpdatedRequest),
+        trackedLongUpdated,
+      ),
+    ).toEqual({ prompt: longCommand });
+
+    const trackedClearedInitial = normalizeAntigravityToolCall(
+      parseToolUpdate({
+        sessionId: "session-1",
+        update: {
+          sessionUpdate: "tool_call",
+          toolCallId: "cmd-cleared-id-only",
+          kind: "execute",
+          status: "pending",
+          title: "Run command",
+          rawInput: { CommandLine: "git status" },
+        },
+      }).toolCall,
+    );
+    const trackedCleared = normalizeAntigravityToolCall(
+      mergeToolCallState(
+        trackedClearedInitial,
+        parseToolUpdate({
+          sessionId: "session-1",
+          update: {
+            sessionUpdate: "tool_call_update",
+            toolCallId: "cmd-cleared-id-only",
+            rawInput: null,
+          },
+        }).toolCall,
+      ),
+    );
+    expect(trackedCleared.command).toBe("git status");
+    expect(trackedCleared.approvalCommand).toBeUndefined();
+    const idOnlyClearedRequest = withTrackedPermissionToolCall(
+      {
+        ...permissionRequest,
+        toolCall: { toolCallId: "cmd-cleared-id-only", title: "Approve operation" },
+      },
+      trackedCleared,
+    );
+    const parsedClearedRequest = parsePermissionRequest(idOnlyClearedRequest);
+    expect(
+      antigravityApprovalPresentation(idOnlyClearedRequest, parsedClearedRequest, trackedCleared),
+    ).toBeUndefined();
+    expect(parsedClearedRequest.detail).toBe("Approve operation");
+
     expect(
       extractAntigravityCommand({
         data: { rawInput: { CommandLine: "  ", commandLine: "ls -la" } },
