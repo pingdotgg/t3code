@@ -193,6 +193,21 @@ describe("thread links", () => {
     );
   });
 
+  it("keeps a title's backslashes and markup characters as written", () => {
+    const title = String.raw`C:\*draft [x] snake\_case *em*`;
+    const link = String.raw`[C:\\\*draft \[x\] snake\\\_case \*em\*](t3-thread://v2/there/t1)`;
+    expect(formatThreadLink(ref("there", "t1"), title)).toBe(link);
+    expect(threadLinkRefs(link, local)).toEqual([ref("there", "t1")]);
+    expect(relabelThreadLinks("<t3-thread://v2/there/t1>", local, () => title)).toBe(link);
+    expect(relabelThreadLinks(link, local, () => title)).toBe(link);
+  });
+
+  it("escapes a written label once when it stands in for the title", () => {
+    const written = String.raw`[\*draft\* \[Data\] C:\\](t3-thread://v2/there/t1)`;
+    expect(relabelThreadLinks(written, local, (_ref, label) => label)).toBe(written);
+    expect(relabelThreadLinks(written, local, () => "")).toBe(written);
+  });
+
   it("writes a titleless autolink that opens that exact thread", () => {
     const link = formatThreadLink(ref("env-1", "thread:delegated-task:mcp%3A1"));
     expect(link).toBe("<t3-thread://v2/env-1/thread:delegated-task:mcp%3A1>");
