@@ -90,7 +90,12 @@ export class PeerLinkError extends Schema.TaggedError<PeerLinkError>()("PeerLink
 }) {}
 
 /** What went wrong with one link, as a batch reports it per machine. */
-export type PeerLinkFailureKind = "unreachable" | "code_refused" | "wrong_environment" | "other";
+export type PeerLinkFailureKind =
+  | "unreachable"
+  | "code_refused"
+  | "wrong_environment"
+  | "disabled"
+  | "other";
 
 export const peerLinkFailureKind = (
   error: Pick<PeerLinkError, "reason" | "answeredAs">,
@@ -101,7 +106,9 @@ export const peerLinkFailureKind = (
       ? "unreachable"
       : error.reason === "pairing_rejected"
         ? "code_refused"
-        : "other";
+        : error.reason === "disabled"
+          ? "disabled"
+          : "other";
 
 /**
  * Where an environment serves one of its threads to an environment linked to it, signed in with
