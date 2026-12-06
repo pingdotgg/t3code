@@ -5,6 +5,7 @@ import type { ThreadStructure } from "@t3tools/client-runtime/state/shell";
 import {
   AuthOrchestrationOperateScope,
   type EnvironmentId,
+  PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   type ProviderApprovalDecision,
   type RuntimeRequestId,
   type ScopedThreadRef,
@@ -34,6 +35,7 @@ import {
   refreshExpiredAttachmentUploads,
   useAttachmentUploadStore,
 } from "../../lib/attachmentUploadQueue";
+import { collectInlineContextIds } from "../../lib/composerContextReferences";
 import { composerDraftContentChanged } from "./composerSend.logic";
 import {
   buildPendingUserInputAnswers,
@@ -51,6 +53,7 @@ import {
 } from "../../pendingUserInput";
 import {
   changeQuestionAttachmentPreparation,
+  countQuestionAttachments,
   moveDraftAttachments,
   questionAttachmentDraftId,
   setQuestionAttachmentsAside,
@@ -70,7 +73,10 @@ import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import { toastManager } from "../ui/toast";
 
 import type { ChatComposerHandle } from "./ChatComposer";
-import { returnPreparingComposerImagesFromThread } from "./preparingComposerImages";
+import {
+  getPreparingComposerImages,
+  returnPreparingComposerImagesFromThread,
+} from "./preparingComposerImages";
 
 const EMPTY_PENDING_USER_INPUT_ANSWERS: Record<string, PendingUserInputDraftAnswer> = {};
 const NO_PENDING_REQUESTS = { approvals: [], userInputs: [] } as const;
@@ -318,6 +324,7 @@ export function usePendingThreadRequests(input: {
       readonly key: string;
       readonly text: string;
       readonly attachmentIds: ReadonlyArray<string>;
+      readonly threadContextIds: ReadonlyArray<string>;
     }>
   >([]);
   // This hook outlives a thread switch, and each thread has its own draft.
@@ -588,11 +595,37 @@ export function usePendingThreadRequests(input: {
     }
     if (nextPrompt !== currentPrompt) {
       setComposerDraftPrompt(composerDraftTarget, nextPrompt);
+      let displacedThreadContextIds: string[] = [];
+      if (questionTarget) {
+        const store = useComposerDraftStore.getState();
+        const referenced = threadContextsReferencedByAnswer(
+          displacedAnswer ?? "",
+          store.getComposerDraft(questionTarget)?.threadContexts ?? [],
+        );
+        const existingThreadContextIds = new Set(
+          (store.getComposerDraft(composerDraftTarget)?.threadContexts ?? []).map(
+            (record) => record.contextId,
+          ),
+        );
+        const alreadyDisplacedContextIds = new Set(
+          displacedAnswers.current
+            .filter((entry) => entry.draft === displacedDraftKey)
+            .flatMap((entry) => entry.threadContextIds),
+        );
+        displacedThreadContextIds = referenced
+          .map((record) => record.contextId)
+          .filter(
+            (contextId) =>
+              !existingThreadContextIds.has(contextId) || alreadyDisplacedContextIds.has(contextId),
+          );
+        store.addThreadContexts(composerDraftTarget, referenced, { appendReference: false });
+      }
       displacedAnswers.current.push({
         draft: displacedDraftKey,
         key: `${activePendingRequestKey}:${questionId}`,
         text: displacedAnswer ?? "",
         attachmentIds,
+        threadContextIds: displacedThreadContextIds,
       });
       toastManager.add({
         type: "info",
@@ -600,17 +633,6 @@ export function usePendingThreadRequests(input: {
         description: m(msg("It will be back in the composer once the question is answered.")),
         data: { threadRef: activeThreadId ? { environmentId, threadId: activeThreadId } : null },
       });
-      if (questionTarget) {
-        const store = useComposerDraftStore.getState();
-        store.addThreadContexts(
-          composerDraftTarget,
-          threadContextsReferencedByAnswer(
-            displacedAnswer ?? "",
-            store.getComposerDraft(questionTarget)?.threadContexts ?? [],
-          ),
-          { appendReference: false },
-        );
-      }
     }
     setPendingUserInputAnswersByRequestId((existing) => {
       const question = activePendingUserInput.questions.find((entry) => entry.id === questionId);
@@ -664,6 +686,10 @@ export function usePendingThreadRequests(input: {
       displaced.text,
       later,
     );
+    const nextPromptReferencedIds = new Set(collectInlineContextIds(nextPrompt));
+    const removedThreadContextIds = new Set(
+      displaced.threadContextIds.filter((contextId) => !nextPromptReferencedIds.has(contextId)),
+    );
     if (activeThreadId && activePendingUserInput && displaced.attachmentIds.length > 0) {
       const questionTarget = questionAttachmentDraftId(
         environmentId,
@@ -677,22 +703,52 @@ export function usePendingThreadRequests(input: {
           ? [composerDraftTarget]
           : [composerDraftTarget, thread];
       const ids = new Set(displaced.attachmentIds);
+      const preparingReturningCount = getPreparingComposerImages(composerTargetKey(thread)).filter(
+        ({ id }) => ids.has(id),
+      ).length;
+      if (
+        preparingReturningCount > 0 &&
+        countQuestionAttachments([questionTarget]) + preparingReturningCount >
+          PROVIDER_SEND_TURN_MAX_ATTACHMENTS
+      ) {
+        toastManager.add({
+          type: "error",
+          title: m(msg("The attachment limit has been reached.")),
+          data: {
+            threadRef: { environmentId, threadId: activeThreadId },
+          },
+        });
+        return false;
+      }
       const moved = moveDraftAttachments(
         sources,
         questionTarget,
         ids,
-        nextPrompt !== currentPrompt
-          ? { promptByTarget: [{ target: composerDraftTarget, prompt: nextPrompt }] }
+        nextPrompt !== currentPrompt || removedThreadContextIds.size > 0
+          ? {
+              promptByTarget: [
+                {
+                  target: composerDraftTarget,
+                  prompt: nextPrompt,
+                  ...(removedThreadContextIds.size > 0
+                    ? { removeThreadContextIds: removedThreadContextIds }
+                    : {}),
+                },
+              ],
+            }
           : undefined,
       );
-      if (moved === "storage") {
+      if (typeof moved === "string") {
         toastManager.add({
           type: "error",
-          title: m(
-            msg(
-              "Local storage is unavailable or full. Try again after freeing space or allowing storage.",
-            ),
-          ),
+          title:
+            moved === "storage"
+              ? m(
+                  msg(
+                    "Local storage is unavailable or full. Try again after freeing space or allowing storage.",
+                  ),
+                )
+              : m(msg("The attachment limit has been reached.")),
           data: {
             threadRef: { environmentId, threadId: activeThreadId },
           },
@@ -709,14 +765,22 @@ export function usePendingThreadRequests(input: {
     displacedAnswers.current = entries.filter((entry) => entry !== displaced);
     const latestPrompt =
       useComposerDraftStore.getState().getComposerDraft(composerDraftTarget)?.prompt ?? "";
-    if (latestPrompt !== nextPrompt) {
-      const withdrawnPrompt = withdrawDisplacedCustomAnswerFromPrompt(
-        latestPrompt,
-        displaced.text,
-        later,
+    const withdrawnPrompt =
+      latestPrompt === nextPrompt
+        ? latestPrompt
+        : withdrawDisplacedCustomAnswerFromPrompt(latestPrompt, displaced.text, later);
+    if (withdrawnPrompt !== latestPrompt) {
+      setComposerDraftPrompt(composerDraftTarget, withdrawnPrompt);
+    }
+    if (displaced.threadContextIds.length > 0) {
+      const remainingReferencedIds = new Set(collectInlineContextIds(withdrawnPrompt));
+      const staleIds = displaced.threadContextIds.filter(
+        (contextId) => !remainingReferencedIds.has(contextId),
       );
-      if (withdrawnPrompt !== latestPrompt) {
-        setComposerDraftPrompt(composerDraftTarget, withdrawnPrompt);
+      if (staleIds.length > 0) {
+        useComposerDraftStore
+          .getState()
+          .removeThreadContexts(composerDraftTarget, new Set(staleIds));
       }
     }
     return true;

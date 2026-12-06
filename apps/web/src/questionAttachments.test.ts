@@ -17,11 +17,26 @@ import {
 } from "./questionAttachments";
 
 const release = vi.hoisted(() => vi.fn());
+const backingStorage = vi.hoisted(() => {
+  const store = new Map<string, string>();
+  const storage = {
+    getItem: (name: string) => store.get(name) ?? null,
+    setItem: (name: string, value: string) => {
+      store.set(name, value);
+    },
+    removeItem: (name: string) => {
+      store.delete(name);
+    },
+  };
+  vi.stubGlobal("localStorage", storage);
+  return { clear: () => store.clear() };
+});
 vi.mock("./lib/attachmentUploadQueue", () => ({ releaseDraftAttachments: release }));
 const environmentId = EnvironmentId.make("environment-1");
 const threadId = ThreadId.make("thread-1");
 const requestId = ApprovalRequestId.make("request-1");
 beforeEach(() => {
+  backingStorage.clear();
   useComposerDraftStore.setState({ draftsByThreadKey: {}, draftThreadsByThreadKey: {} });
   useQuestionAttachmentPreparation.setState({ counts: {} });
   usePendingUserInputAnswers.setState({}, true);

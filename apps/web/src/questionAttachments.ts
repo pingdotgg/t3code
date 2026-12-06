@@ -132,9 +132,9 @@ export function clearQuestionAttachmentDraft(
 
 /**
  * Moves files and images (only `ids`, when given) from one or more drafts to another and returns
- * the ids that arrived, or `"storage"` if a saved image cannot be persisted in the destination
- * (leaving sources and preview URLs untouched). Unfit or duplicate items are released on commit;
- * thread chips stay behind for undo.
+ * the ids that arrived, `"limit"` if the destination lacks room, or `"storage"` if a saved image
+ * cannot be persisted in the destination (leaving sources and preview URLs untouched). Duplicate
+ * items are released on commit; thread chips stay behind for undo.
  */
 export function moveDraftAttachments(
   from: ComposerThreadTarget | ReadonlyArray<ComposerThreadTarget>,
@@ -144,9 +144,10 @@ export function moveDraftAttachments(
     readonly promptByTarget?: ReadonlyArray<{
       readonly target: ComposerThreadTarget;
       readonly prompt: string;
+      readonly removeThreadContextIds?: ReadonlySet<string>;
     }>;
   },
-): string[] | "storage" {
+): string[] | "limit" | "storage" {
   const sources = Array.isArray(from) ? from : [from];
   const result = useComposerDraftStore.getState().transferAttachments({
     from: sources,
@@ -154,8 +155,10 @@ export function moveDraftAttachments(
     ...(ids !== undefined ? { ids } : {}),
     ...(options?.promptByTarget !== undefined ? { promptByTarget: options.promptByTarget } : {}),
   });
-  if (!result.ok) return "storage";
-  releaseDraftAttachments(result.unmovedAttachments);
+  if (!result.ok) return result.failureReason ?? "storage";
+  if (result.unmovedAttachments.length > 0) {
+    releaseDraftAttachments(result.unmovedAttachments);
+  }
   return result.movedIds;
 }
 
@@ -189,8 +192,8 @@ export function setQuestionAttachmentsAside(
     return "limit";
   }
   const moved = moveDraftAttachments(key, target);
-  if (moved === "storage") {
-    return "storage";
+  if (typeof moved === "string") {
+    return moved;
   }
   const preparingIds = getPreparingComposerImages(key).map(({ id }) => id);
   if (preparingIds.length > 0) movePreparingComposerImagesToThread(key, thread);
@@ -219,8 +222,11 @@ function hasRetainedBackupForThread(
   const persistedInThread = new Set(
     threadDraft.persistedAttachments.map((attachment) => attachment.id),
   );
+  const nonPersistedInThread = new Set(threadDraft.nonPersistedImageIds);
   return draft.persistedAttachments.some(
-    (attachment) => liveInThread.has(attachment.id) && !persistedInThread.has(attachment.id),
+    (attachment) =>
+      liveInThread.has(attachment.id) &&
+      (!persistedInThread.has(attachment.id) || nonPersistedInThread.has(attachment.id)),
   );
 }
 
@@ -229,6 +235,7 @@ function pruneResolvedQuestionAttachmentDrafts(
   environmentId: EnvironmentId,
   threadId: ThreadId,
   pendingRequestIds: ReadonlyArray<string>,
+  retainedOverflowKeys: ReadonlySet<string> = new Set(),
 ): void {
   const store = useComposerDraftStore.getState();
   const target = scopeThreadRef(environmentId, threadId);
@@ -238,6 +245,9 @@ function pruneResolvedQuestionAttachmentDrafts(
   ]);
   const prefix = questionAttachmentDraftPrefix(environmentId, threadId);
   for (const key of resolvedQuestionDraftKeys(keys, prefix, pendingRequestIds)) {
+    if (retainedOverflowKeys.has(key)) {
+      continue;
+    }
     const draft = store.getComposerDraft(DraftId.make(key));
     if (draft && hasRetainedBackupForThread(draft, store.getComposerDraft(target))) {
       continue;
@@ -256,7 +266,7 @@ function returnUnsentAnswersToThreadDraft(
   environmentId: EnvironmentId,
   threadId: ThreadId,
   unansweredRequestIds: ReadonlyArray<RuntimeRequestId>,
-): void {
+): ReadonlySet<string> {
   const answers = usePendingUserInputAnswers.getState();
   const store = useComposerDraftStore.getState();
   const target = scopeThreadRef(environmentId, threadId);
@@ -305,6 +315,7 @@ function returnUnsentAnswersToThreadDraft(
         draft.persistedAttachments.length > 0
       ),
   );
+  const retainedOverflowKeys = new Set<string>();
   const questionKeys = questionDrafts.map(([key]) => DraftId.make(key));
   if (questionDrafts.some(([, draft]) => draft.images.length > 0 || draft.files.length > 0)) {
     // Persist moved photos and files (and drop sources) before adding unsent text so neither
@@ -315,7 +326,16 @@ function returnUnsentAnswersToThreadDraft(
       clearSources: true,
       commitOnStorageFailure: true,
     });
-    releaseDraftAttachments(transfer.unmovedAttachments);
+    if (transfer.unmovedAttachments.length > 0) {
+      releaseDraftAttachments(transfer.unmovedAttachments);
+    }
+    const nextStore = useComposerDraftStore.getState();
+    for (const key of questionKeys) {
+      const remaining = nextStore.getComposerDraft(key);
+      if (remaining && (remaining.images.length > 0 || remaining.files.length > 0)) {
+        retainedOverflowKeys.add(key);
+      }
+    }
     useQuestionAttachmentPreparation.setState(({ counts }) => {
       const next = { ...counts };
       for (const key of questionKeys) delete next[key];
@@ -331,13 +351,18 @@ function returnUnsentAnswersToThreadDraft(
     store.setPrompt(target, prompt);
     store.addThreadContexts(target, threadContexts, { appendReference: false });
   }
+  return retainedOverflowKeys;
 }
 
 // Resolution can come from anywhere: another device, an interrupt, the turn
 // ending, or a reload over drafts for requests resolved meanwhile. One listener,
 // so unsent answers and their chips are read before their drafts are pruned.
 onThreadRequestsResolved(({ environmentId, threadId, pendingRequestIds, unansweredRequestIds }) => {
-  returnUnsentAnswersToThreadDraft(environmentId, threadId, unansweredRequestIds);
+  const retainedOverflowKeys = returnUnsentAnswersToThreadDraft(
+    environmentId,
+    threadId,
+    unansweredRequestIds,
+  );
   usePendingUserInputAnswers.setState(
     (existing) =>
       pruneResolvedUserInputDrafts(existing, environmentId, threadId, pendingRequestIds),
@@ -348,5 +373,10 @@ onThreadRequestsResolved(({ environmentId, threadId, pendingRequestIds, unanswer
       pruneResolvedUserInputDrafts(existing, environmentId, threadId, pendingRequestIds),
     true,
   );
-  pruneResolvedQuestionAttachmentDrafts(environmentId, threadId, pendingRequestIds);
+  pruneResolvedQuestionAttachmentDrafts(
+    environmentId,
+    threadId,
+    pendingRequestIds,
+    retainedOverflowKeys,
+  );
 });

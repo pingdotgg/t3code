@@ -535,3 +535,116 @@ it("restores a set-aside photo and withdraws displaced text atomically under exa
   expect(restored.state?.draftsByThreadKey?.[scopedThreadKey(threadDraft)]).toBeUndefined();
   expect(restored.state?.draftsByThreadKey?.[questionDraft]?.attachments).toEqual([savedPhoto]);
 });
+
+it("withdraws displaced thread mentions atomically on undo under tight quota and rejects undo at capacity", async () => {
+  const environmentId = EnvironmentId.make("undo-mention-and-limit-env");
+  const projection = questionProjection(threadRef.threadId, ["undo-mention"]);
+  const threadDraft = { environmentId, threadId: projection.thread.id };
+  const questionDraft = questionAttachmentDraftId(
+    environmentId,
+    projection.thread.id,
+    "undo-mention",
+    "question-0",
+  );
+  const mentioned = threadContextRecord(
+    { environmentId, threadId: ThreadId.make("mentioned-thread") },
+    "Referenced thread",
+  );
+  const answer = `See ${formatInlineContextReference(threadContextReference(mentioned))}`;
+  const file = new File([new Uint8Array(12).fill(9)], "mention-photo.png", { type: "image/png" });
+  const savedPhoto = {
+    id: "mention-quota-photo",
+    name: "mention-photo.png",
+    mimeType: "image/png",
+    sizeBytes: file.size,
+    dataUrl: `data:image/png;base64,${"B".repeat(4_000)}`,
+  };
+  await using _screen = await render(
+    <PendingRequestsProbe environmentId={environmentId} projection={projection} />,
+  );
+  using _timers = fakeTimers();
+  using toastAdd = vi.spyOn(toastManager, "add");
+  const originalSetItem = Storage.prototype.setItem;
+  let maxChars = Number.POSITIVE_INFINITY;
+  using _setItem = vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (
+    this: Storage,
+    key: string,
+    value: string,
+  ) {
+    if (key === COMPOSER_DRAFT_STORAGE_KEY && value.length > maxChars) {
+      throw new DOMException("Quota exceeded", "QuotaExceededError");
+    }
+    return originalSetItem.call(this, key, value);
+  });
+
+  const store = useComposerDraftStore.getState();
+  store.setThreadContexts(questionDraft, [mentioned]);
+  await act(() => requests.onChangeActivePendingUserInputCustomAnswer("question-0", answer));
+  store.addImages(questionDraft, [
+    {
+      type: "image",
+      id: savedPhoto.id,
+      name: savedPhoto.name,
+      mimeType: savedPhoto.mimeType,
+      sizeBytes: savedPhoto.sizeBytes,
+      previewUrl: "blob:mention-quota-photo",
+      file,
+    },
+  ]);
+  await store.syncPersistedAttachments(questionDraft, [savedPhoto]);
+  await vi.advanceTimersByTimeAsync(1000);
+  const originalRaw = localStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY) ?? "";
+
+  await act(() => requests.onSelectActivePendingUserInputOption("question-0", "Incremental"));
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(store.getComposerDraft(threadDraft)?.prompt).toBe(answer);
+  expect(store.getComposerDraft(threadDraft)?.threadContexts).toEqual([mentioned]);
+
+  // 1. Undo when question draft is already at capacity rejects cleanly without losing thread draft.
+  store.addImages(
+    questionDraft,
+    Array.from({ length: PROVIDER_SEND_TURN_MAX_ATTACHMENTS }, (_, index) => ({
+      type: "image" as const,
+      id: `q-full-${index}`,
+      name: `q-full-${index}.png`,
+      mimeType: "image/png",
+      sizeBytes: 4,
+      previewUrl: `blob:q-full-${index}`,
+      file: new File([new Uint8Array(4).fill(index % 250)], `q-full-${index}.png`, {
+        type: "image/png",
+        lastModified: 1_000 + index,
+      }),
+    })),
+  );
+  toastAdd.mockClear();
+  await act(() => requests.onChangeActivePendingUserInputCustomAnswer("question-0", answer));
+  expect(toastAdd).toHaveBeenCalledWith(
+    expect.objectContaining({
+      type: "error",
+      title: "The attachment limit has been reached.",
+    }),
+  );
+  expect(store.getComposerDraft(threadDraft)?.persistedAttachments).toEqual([savedPhoto]);
+  expect(store.getComposerDraft(threadDraft)?.prompt).toBe(answer);
+
+  // 2. Remove the filler images and enforce the original quota: undo must strip the unreferenced
+  // displaced thread context atomically so the write fits and reload never resurrects the mention.
+  for (let index = 0; index < PROVIDER_SEND_TURN_MAX_ATTACHMENTS; index += 1) {
+    store.removeImage(questionDraft, `q-full-${index}`);
+  }
+  maxChars = originalRaw.length;
+  await act(() => requests.onChangeActivePendingUserInputCustomAnswer("question-0", answer));
+
+  expect(requests.activePendingDraftAnswers["question-0"]).toMatchObject({
+    customAnswer: answer,
+  });
+  expect(store.getComposerDraft(threadDraft)).toBeNull();
+  expect(store.getComposerDraft(questionDraft)?.persistedAttachments).toEqual([savedPhoto]);
+  const storedAfterUndo = JSON.parse(localStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY) ?? "{}");
+  expect(storedAfterUndo.state?.draftsByThreadKey?.[scopedThreadKey(threadDraft)]).toBeUndefined();
+  expect(storedAfterUndo.state?.draftsByThreadKey?.[questionDraft]?.attachments).toEqual([
+    savedPhoto,
+  ]);
+  await useComposerDraftStore.persist.rehydrate();
+  expect(useComposerDraftStore.getState().getComposerDraft(threadDraft)).toBeNull();
+});
