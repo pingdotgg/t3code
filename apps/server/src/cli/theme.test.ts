@@ -8,10 +8,12 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NetService from "@t3tools/shared/Net";
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as TestConsole from "effect/testing/TestConsole";
 import { Command } from "effect/cli";
-import { vi } from "vite-plus/test";
+import { checkSync } from "proper-lockfile";
+import { expect, vi } from "vite-plus/test";
 
 import { cli } from "../binCli.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -21,10 +23,16 @@ vi.mock("node:fs", { spy: true });
 // Windows chmod cannot force these directory or file permission failures.
 const windowsHost = HostProcess.Platform.defaultValue() === "win32";
 
-const runCli = (args: ReadonlyArray<string>) =>
+const runCli = (args: ReadonlyArray<string>, fileSystem?: FileSystem.FileSystem) =>
   Command.runWith(cli, { version: "0.0.0" })(args).pipe(
     Effect.provide(
-      Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer, TestConsole.layer),
+      Layer.mergeAll(
+        NodeServices.layer,
+        NodeCrypto.layer,
+        NetService.layer,
+        TestConsole.layer,
+        fileSystem ? Layer.succeed(FileSystem.FileSystem, fileSystem) : Layer.empty,
+      ),
     ),
   );
 
@@ -62,21 +70,47 @@ const writeSettings = (baseDir: string, settings: Record<string, unknown>) => {
 };
 
 describe("t3 theme", () => {
-  it.effect("preserves settings it does not recognise", () =>
-    Effect.gen(function* () {
-      const baseDir = makeBaseDir();
-      writeSettings(baseDir, {
-        enableProviderUpdateChecks: false,
-        somethingFromANewerBuild: { nested: true },
-      });
+  it.effect.each([false, true])(
+    "preserves unrelated settings (concurrent save: %s)",
+    (concurrentSave) =>
+      Effect.gen(function* () {
+        const baseDir = makeBaseDir();
+        yield* Effect.addFinalizer(() =>
+          Effect.sync(() => NodeFS.rmSync(baseDir, { recursive: true, force: true })),
+        );
+        writeSettings(baseDir, {
+          enableProviderUpdateChecks: concurrentSave,
+          somethingFromANewerBuild: { nested: true },
+        });
+        const fs = yield* FileSystem.FileSystem;
+        let saved = false;
+        yield* runCli(["theme", "set", "ocean", "--base-dir", baseDir], {
+          ...fs,
+          rename: (from, to) =>
+            Effect.gen(function* () {
+              // A separate writer saves after the CLI's read and before its replacement.
+              // A server save waits while the CLI holds the settings lock.
+              const locked = checkSync(to, { realpath: false });
+              if (concurrentSave && !saved && to === settingsPathFor(baseDir) && !locked) {
+                yield* fs.writeFileString(
+                  to,
+                  JSON.stringify({ ...readSettings(baseDir), enableProviderUpdateChecks: false }),
+                );
+                saved = readSettings(baseDir).enableProviderUpdateChecks === false;
+              }
+              yield* fs.rename(from, to);
+            }),
+        });
+        if (concurrentSave && !saved) {
+          writeSettings(baseDir, { ...readSettings(baseDir), enableProviderUpdateChecks: false });
+          saved = true;
+        }
 
-      yield* runCli(["theme", "set", "ocean", "--base-dir", baseDir]);
-
-      const settings = readSettings(baseDir);
-      assert.equal(settings.defaultTheme, "ocean");
-      assert.equal(settings.enableProviderUpdateChecks, false);
-      assert.deepEqual(settings.somethingFromANewerBuild, { nested: true });
-    }),
+        expect(saved).toBe(concurrentSave);
+        expect(readSettings(baseDir).enableProviderUpdateChecks).toBe(false);
+        expect(readSettings(baseDir).defaultTheme).toBe("ocean");
+        assert.deepEqual(readSettings(baseDir).somethingFromANewerBuild, { nested: true });
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
   it.effect.each([{ extension: "json", relativePath: null }])(
