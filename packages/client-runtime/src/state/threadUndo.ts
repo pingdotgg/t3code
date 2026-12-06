@@ -55,7 +55,13 @@ export function planThreadUndo(
     readonly snoozedUntil?: string | null;
   } | null,
 ): ThreadUndoPlan {
-  if (action === "snooze") return [{ action: "unsnooze" }];
+  if (action === "snooze") {
+    // @effect-diagnostics-next-line globalDate:off
+    if (thread?.snoozedUntil != null && Date.parse(thread.snoozedUntil) > Date.now()) {
+      return [{ action: "snooze", snoozedUntil: thread.snoozedUntil }];
+    }
+    return [{ action: "unsnooze" }];
+  }
   const pin: ThreadUndoStep = {
     action: "pin",
     ...(thread != null ? { orderKey: thread.pinOrderKey ?? null } : {}),

@@ -304,6 +304,7 @@ export function useThreadListActions(): {
   readonly confirmDeleteThreads: (
     threads: ReadonlyArray<EnvironmentThreadShell>,
     onDeleted?: (deletedKeys: ReadonlySet<string>) => void,
+    onSettled?: (deletedKeys: ReadonlySet<string>) => void,
   ) => void;
 } {
   const executeAction = useThreadActionExecutor();
@@ -327,6 +328,7 @@ export function useThreadListActions(): {
   });
   const snoozeInFlightThreadKeys = useRef(new Set<string>());
   const titleRegenerationInFlightThreadKeys = useRef(new Set<string>());
+  const bulkDeleteInFlight = useRef(false);
 
   const archiveThread = (thread: EnvironmentThreadShell) => executeAction("archive", thread);
   const runUndoPlan = async (
@@ -369,10 +371,15 @@ export function useThreadListActions(): {
             return true;
           }
           case "snooze": {
+            if (action === "Snoozed" && Date.parse(step.snoozedUntil) <= Date.now()) {
+              return unsnoozeThread(thread);
+            }
             const failureTitle =
-              action === "Unpinned"
-                ? m(msg("Could not undo unpin"))
-                : m(msg("Could not undo settle"));
+              action === "Snoozed"
+                ? m(msg("Could not restore snooze"))
+                : action === "Unpinned"
+                  ? m(msg("Could not undo unpin"))
+                  : m(msg("Could not undo settle"));
             if (!checkThreadOperationPermission(thread, failureTitle, true)) return false;
             const result = await snoozeMutation({
               environmentId: thread.environmentId,
@@ -483,7 +490,7 @@ export function useThreadListActions(): {
       return false;
     }
     snoozeInFlightThreadKeys.current.add(key);
-    const succeeded = await (async () => {
+    return (async () => {
       if (!environmentConfigLoaded(thread.environmentId)) {
         Dialog.alert(
           m(msg("Could not snooze thread")),
@@ -510,6 +517,7 @@ export function useThreadListActions(): {
       }
 
       selectionHaptic();
+      const plan = ThreadUndo.planThreadUndo("snooze", thread);
       const claim = ThreadUndo.begin("snooze", key);
       const result = await withThreadDismissal(
         key,
@@ -534,11 +542,11 @@ export function useThreadListActions(): {
         );
         return false;
       }
-      offerUndo(thread, "Snoozed", claim, ThreadUndo.planThreadUndo("snooze"));
+      offerUndo(thread, "Snoozed", claim, plan);
       return true;
-    })();
-    snoozeInFlightThreadKeys.current.delete(key);
-    return succeeded;
+    })().finally(() => {
+      snoozeInFlightThreadKeys.current.delete(key);
+    });
   };
   const unsnoozeThread = async (thread: EnvironmentThreadShell) => {
     if (!checkThreadOperationPermission(thread, m(msg("Could not wake thread")), true)) {
@@ -549,7 +557,7 @@ export function useThreadListActions(): {
       return false;
     }
     snoozeInFlightThreadKeys.current.add(key);
-    const succeeded = await (async () => {
+    return (async () => {
       if (!environmentConfigLoaded(thread.environmentId)) {
         Dialog.alert(
           m(msg("Could not wake thread")),
@@ -584,9 +592,9 @@ export function useThreadListActions(): {
         return false;
       }
       return true;
-    })();
-    snoozeInFlightThreadKeys.current.delete(key);
-    return succeeded;
+    })().finally(() => {
+      snoozeInFlightThreadKeys.current.delete(key);
+    });
   };
   const unsettleThread = async (
     thread: EnvironmentThreadShell,
@@ -731,7 +739,7 @@ export function useThreadListActions(): {
 
     titleRegenerationInFlightThreadKeys.current.add(key);
     selectionHaptic();
-    const succeeded = await (async () => {
+    return (async () => {
       const result = await regenerateTitle({
         environmentId: thread.environmentId,
         input: { threadId: thread.id },
@@ -754,9 +762,9 @@ export function useThreadListActions(): {
         return false;
       }
       return true;
-    })();
-    titleRegenerationInFlightThreadKeys.current.delete(key);
-    return succeeded;
+    })().finally(() => {
+      titleRegenerationInFlightThreadKeys.current.delete(key);
+    });
   };
   const renameThread = (thread: EnvironmentThreadShell) => {
     const commit = (title: string) => {
@@ -1120,20 +1128,24 @@ export function useThreadListActions(): {
       readonly plan: ThreadUndo.ThreadUndoPlan;
     }[] = [];
     await Promise.all(
-      eligible.map(async (thread) => {
+      eligible.map((thread) => {
         const key = scopedThreadKey(thread.environmentId, thread.id);
+        const plan = ThreadUndo.planThreadUndo("snooze", thread);
         const claim = ThreadUndo.begin("snooze", key);
-        const result = await snoozeMutation({
-          environmentId: thread.environmentId,
-          input: { threadId: thread.id, snoozedUntil },
+        return (async () => {
+          const result = await snoozeMutation({
+            environmentId: thread.environmentId,
+            input: { threadId: thread.id, snoozedUntil },
+          });
+          if (result._tag === "Failure") {
+            claim.finish();
+            failures.push(causeErrorText(result.cause, m(msg("The thread could not be snoozed."))));
+            return;
+          }
+          succeeded.push({ thread, claim, plan });
+        })().finally(() => {
+          snoozeInFlightThreadKeys.current.delete(key);
         });
-        snoozeInFlightThreadKeys.current.delete(key);
-        if (result._tag === "Failure") {
-          claim.finish();
-          failures.push(causeErrorText(result.cause, m(msg("The thread could not be snoozed."))));
-          return;
-        }
-        succeeded.push({ thread, claim, plan: ThreadUndo.planThreadUndo("snooze") });
       }),
     );
     if (succeeded.length > 0) offerBulkUndo(succeeded, "Snoozed");
@@ -1185,19 +1197,22 @@ export function useThreadListActions(): {
     if (eligible.length > 0) selectionHaptic();
     let succeededCount = 0;
     await Promise.all(
-      eligible.map(async (thread) => {
+      eligible.map((thread) => {
         const key = scopedThreadKey(thread.environmentId, thread.id);
         ThreadUndo.invalidate("snooze", key);
-        const result = await unsnoozeMutation({
-          environmentId: thread.environmentId,
-          input: { threadId: thread.id, reason: "user" },
+        return (async () => {
+          const result = await unsnoozeMutation({
+            environmentId: thread.environmentId,
+            input: { threadId: thread.id, reason: "user" },
+          });
+          if (result._tag === "Failure") {
+            failures.push(causeErrorText(result.cause, m(msg("The thread could not be woken."))));
+            return;
+          }
+          succeededCount += 1;
+        })().finally(() => {
+          snoozeInFlightThreadKeys.current.delete(key);
         });
-        snoozeInFlightThreadKeys.current.delete(key);
-        if (result._tag === "Failure") {
-          failures.push(causeErrorText(result.cause, m(msg("The thread could not be woken."))));
-          return;
-        }
-        succeededCount += 1;
       }),
     );
     if (failures.length > 0) {
@@ -1396,26 +1411,29 @@ export function useThreadListActions(): {
     if (eligible.length > 0) selectionHaptic();
     let succeededCount = 0;
     await Promise.all(
-      eligible.map(async (thread) => {
+      eligible.map((thread) => {
         const key = scopedThreadKey(thread.environmentId, thread.id);
-        const result = await regenerateTitle({
-          environmentId: thread.environmentId,
-          input: { threadId: thread.id },
+        return (async () => {
+          const result = await regenerateTitle({
+            environmentId: thread.environmentId,
+            input: { threadId: thread.id },
+          });
+          if (result._tag === "Failure") {
+            failures.push(
+              causeErrorText(result.cause, m(msg("The thread title could not be regenerated."))),
+            );
+            return;
+          }
+          if (result.value?.status === "failed") {
+            failures.push(
+              result.value.message ?? m(msg("The thread title could not be regenerated.")),
+            );
+            return;
+          }
+          succeededCount += 1;
+        })().finally(() => {
+          titleRegenerationInFlightThreadKeys.current.delete(key);
         });
-        titleRegenerationInFlightThreadKeys.current.delete(key);
-        if (result._tag === "Failure") {
-          failures.push(
-            causeErrorText(result.cause, m(msg("The thread title could not be regenerated."))),
-          );
-          return;
-        }
-        if (result.value?.status === "failed") {
-          failures.push(
-            result.value.message ?? m(msg("The thread title could not be regenerated.")),
-          );
-          return;
-        }
-        succeededCount += 1;
       }),
     );
     if (failures.length > 0) {
@@ -1439,21 +1457,56 @@ export function useThreadListActions(): {
   };
 
   const markThreadsUnread = async (inputThreads: ReadonlyArray<EnvironmentThreadShell>) => {
-    const threads = deduplicateLiveThreads(inputThreads).filter(
-      (thread) => thread.latestRun?.completedAt != null && threadCanArchive(thread.runtime),
-    );
+    const threads = deduplicateLiveThreads(inputThreads);
     if (threads.length === 0) return 0;
-    selectionHaptic();
+    const failures: string[] = [];
+    const eligible: EnvironmentThreadShell[] = [];
+    for (const thread of threads) {
+      if (!hasThreadOperationPermission(thread)) {
+        failures.push(m(msg("This connection cannot change threads.")));
+        continue;
+      }
+      if (thread.latestRun?.completedAt == null) continue;
+      if (!threadCanArchive(thread.runtime)) {
+        failures.push(m(msg("This thread is working. Interrupt it first, then try again.")));
+        continue;
+      }
+      eligible.push(thread);
+    }
+    if (eligible.length > 0) selectionHaptic();
     let succeededCount = 0;
     await Promise.all(
-      threads.map(async (thread) => {
+      eligible.map(async (thread) => {
         const result = await markUnreadMutation({
           environmentId: thread.environmentId,
           input: { threadId: thread.id },
         });
-        if (result._tag === "Success") succeededCount += 1;
+        if (result._tag === "Failure") {
+          failures.push(
+            causeErrorText(result.cause, m(msg("The thread could not be marked unread."))),
+          );
+          return;
+        }
+        succeededCount += 1;
       }),
     );
+    if (failures.length > 0) {
+      const count = failures.length;
+      Dialog.alert(
+        count === 1
+          ? m(msg("Could not mark thread unread"))
+          : m(
+              msg`${plural(
+                { count },
+                {
+                  one: part`Could not mark ${{ count }} thread unread`,
+                  other: part`Could not mark ${{ count }} threads unread`,
+                },
+              )}`,
+            ),
+        failures[0]!,
+      );
+    }
     return succeededCount;
   };
 
@@ -1518,13 +1571,24 @@ export function useThreadListActions(): {
   const confirmDeleteThreads = (
     inputThreads: ReadonlyArray<EnvironmentThreadShell>,
     onDeleted?: (deletedKeys: ReadonlySet<string>) => void,
+    onSettled?: (deletedKeys: ReadonlySet<string>) => void,
   ) => {
-    const targets = deduplicateLiveThreads(inputThreads);
-    if (targets.length === 0) return;
-    if (!targets.every((thread) => hasThreadOperationPermission(thread))) {
-      Dialog.alert(actionFailureTitle("delete"), m(msg("This connection cannot change threads.")));
+    if (bulkDeleteInFlight.current) {
+      onSettled?.(new Set());
       return;
     }
+    const targets = deduplicateLiveThreads(inputThreads);
+    if (targets.length === 0) {
+      onSettled?.(new Set());
+      return;
+    }
+    if (!targets.every((thread) => hasThreadOperationPermission(thread))) {
+      Dialog.alert(actionFailureTitle("delete"), m(msg("This connection cannot change threads.")));
+      onSettled?.(new Set());
+      return;
+    }
+    bulkDeleteInFlight.current = true;
+    let confirmRunning = false;
     const count = targets.length;
     const only = count === 1 ? targets[0]! : null;
     Dialog.confirm({
@@ -1556,7 +1620,15 @@ export function useThreadListActions(): {
             ),
       confirmText: m(msg({ context: "verb, confirms deleting a thread" })`Delete`),
       destructive: true,
+      onCancel: () => {
+        bulkDeleteInFlight.current = false;
+        onSettled?.(new Set());
+      },
       onConfirm: () => {
+        if (confirmRunning) return;
+        confirmRunning = true;
+        bulkDeleteInFlight.current = true;
+        const deletedKeys = new Set<string>();
         void (async () => {
           const liveTargets = deduplicateLiveThreads(targets);
           const failures: string[] = [];
@@ -1569,25 +1641,26 @@ export function useThreadListActions(): {
             permitted.push(thread);
           }
           if (permitted.length > 0) selectionHaptic();
-          const deletedKeys = new Set<string>();
           const refreshedEnvironments = new Set<EnvironmentThreadShell["environmentId"]>();
-          await Promise.all(
-            permitted.map(async (thread) => {
-              const key = scopedThreadKey(thread.environmentId, thread.id);
-              const result = await deleteMutation({
-                environmentId: thread.environmentId,
-                input: { threadId: thread.id },
-              });
-              if (result._tag === "Failure") {
-                failures.push(causeErrorText(result.cause, m(ACTION_FAILURES.delete)));
-                return;
-              }
-              for (const kind of ["settle", "snooze", "pin"]) ThreadUndo.invalidate(kind, key);
-              clearComposerDraft(key);
-              refreshedEnvironments.add(thread.environmentId);
-              deletedKeys.add(key);
-            }),
-          );
+          if (permitted.length > 0) {
+            await Promise.all(
+              permitted.map(async (thread) => {
+                const key = scopedThreadKey(thread.environmentId, thread.id);
+                const result = await deleteMutation({
+                  environmentId: thread.environmentId,
+                  input: { threadId: thread.id },
+                });
+                if (result._tag === "Failure") {
+                  failures.push(causeErrorText(result.cause, m(ACTION_FAILURES.delete)));
+                  return;
+                }
+                for (const kind of ["settle", "snooze", "pin"]) ThreadUndo.invalidate(kind, key);
+                clearComposerDraft(key);
+                refreshedEnvironments.add(thread.environmentId);
+                deletedKeys.add(key);
+              }),
+            );
+          }
           for (const environmentId of refreshedEnvironments) {
             refreshArchivedThreadsForEnvironment(environmentId);
           }
@@ -1609,7 +1682,11 @@ export function useThreadListActions(): {
             );
           }
           if (deletedKeys.size > 0) onDeleted?.(deletedKeys);
-        })();
+        })().finally(() => {
+          confirmRunning = false;
+          bulkDeleteInFlight.current = false;
+          onSettled?.(deletedKeys);
+        });
       },
     });
   };

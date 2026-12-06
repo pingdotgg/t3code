@@ -224,10 +224,15 @@ async function runUndoPlan(
           return true;
         }
         case "snooze": {
+          if (action === "Snoozed" && Date.parse(step.snoozedUntil) <= Date.now()) {
+            return unsnoozeThread(thread);
+          }
           const title =
-            action === "Unpinned"
-              ? m(msg("Could not undo unpin"))
-              : m(msg("Could not undo settle"));
+            action === "Snoozed"
+              ? m(msg("Could not restore snooze"))
+              : action === "Unpinned"
+                ? m(msg("Could not undo unpin"))
+                : m(msg("Could not undo settle"));
           if (!checkPermission(thread, title, true)) return false;
           const result = await runAtomCommand(
             appAtomRegistry,
@@ -420,7 +425,7 @@ export async function snoozeThread(input: Thread, snoozedUntil: string) {
   const key = threadKey(thread);
   if (snoozesInFlight.has(key)) return false;
   snoozesInFlight.add(key);
-  const succeeded = await (async () => {
+  try {
     if (!configLoaded(thread)) {
       alert(
         title,
@@ -446,6 +451,7 @@ export async function snoozeThread(input: Thread, snoozedUntil: string) {
       return false;
     }
     impactHaptic();
+    const plan = ThreadUndo.planThreadUndo("snooze", thread);
     const claim = ThreadUndo.begin("snooze", key);
     const result = await runAtomCommand(
       appAtomRegistry,
@@ -458,11 +464,11 @@ export async function snoozeThread(input: Thread, snoozedUntil: string) {
       alert(title, failureText(result.cause, m(msg("The thread could not be snoozed."))));
       return false;
     }
-    offerUndo(thread, "Snoozed", claim, ThreadUndo.planThreadUndo("snooze"));
+    offerUndo(thread, "Snoozed", claim, plan);
     return true;
-  })();
-  snoozesInFlight.delete(key);
-  return succeeded;
+  } finally {
+    snoozesInFlight.delete(key);
+  }
 }
 
 export async function unsnoozeThread(input: Thread) {
@@ -472,7 +478,7 @@ export async function unsnoozeThread(input: Thread) {
   const key = threadKey(thread);
   if (snoozesInFlight.has(key)) return false;
   snoozesInFlight.add(key);
-  const succeeded = await (async () => {
+  try {
     if (!configLoaded(thread)) {
       alert(
         title,
@@ -497,9 +503,9 @@ export async function unsnoozeThread(input: Thread) {
       return false;
     }
     return true;
-  })();
-  snoozesInFlight.delete(key);
-  return succeeded;
+  } finally {
+    snoozesInFlight.delete(key);
+  }
 }
 
 export async function pinThread(input: Thread, restoreOrderKey?: string | null) {
@@ -633,22 +639,25 @@ export async function regenerateThreadTitle(input: Thread) {
   }
   titleRegenerationsInFlight.add(key);
   impactHaptic();
-  const result = await runAtomCommand(
-    appAtomRegistry,
-    threadEnvironment.regenerateTitle,
-    { environmentId: thread.environmentId, input: { threadId: thread.id } },
-    { reportFailure: false },
-  );
-  titleRegenerationsInFlight.delete(key);
-  if (result._tag === "Failure") {
-    alert(title, failureText(result.cause, m(msg("The thread title could not be regenerated."))));
-    return false;
+  try {
+    const result = await runAtomCommand(
+      appAtomRegistry,
+      threadEnvironment.regenerateTitle,
+      { environmentId: thread.environmentId, input: { threadId: thread.id } },
+      { reportFailure: false },
+    );
+    if (result._tag === "Failure") {
+      alert(title, failureText(result.cause, m(msg("The thread title could not be regenerated."))));
+      return false;
+    }
+    if (result.value?.status === "failed") {
+      alert(title, result.value.message ?? m(msg("The thread title could not be regenerated.")));
+      return false;
+    }
+    return true;
+  } finally {
+    titleRegenerationsInFlight.delete(key);
   }
-  if (result.value?.status === "failed") {
-    alert(title, result.value.message ?? m(msg("The thread title could not be regenerated.")));
-    return false;
-  }
-  return true;
 }
 
 export async function renameThread(input: Thread) {
@@ -1039,6 +1048,7 @@ export async function snoozeThreads(
   await Promise.all(
     eligible.map(async (thread) => {
       const key = threadKey(thread);
+      const plan = ThreadUndo.planThreadUndo("snooze", thread);
       const claim = ThreadUndo.begin("snooze", key);
       try {
         const result = await runAtomCommand(
@@ -1052,7 +1062,7 @@ export async function snoozeThreads(
           failures.push(failureText(result.cause, m(msg("The thread could not be snoozed."))));
           return;
         }
-        succeeded.push({ thread, claim, plan: ThreadUndo.planThreadUndo("snooze") });
+        succeeded.push({ thread, claim, plan });
       } finally {
         snoozesInFlight.delete(key);
       }
@@ -1369,23 +1379,56 @@ export async function regenerateThreadTitles(inputThreads: ReadonlyArray<Thread>
 }
 
 export async function markThreadsUnread(inputThreads: ReadonlyArray<Thread>): Promise<number> {
-  const threads = deduplicateLiveThreads(inputThreads).filter(
-    (thread) => thread.latestRun?.completedAt != null && threadRuntimeCanArchive(thread.runtime),
-  );
+  const threads = deduplicateLiveThreads(inputThreads);
   if (threads.length === 0) return 0;
-  impactHaptic();
+  const failures: string[] = [];
+  const eligible: Thread[] = [];
+  for (const thread of threads) {
+    if (!hasPermission(thread)) {
+      failures.push(m(msg("This connection cannot change threads.")));
+      continue;
+    }
+    if (thread.latestRun?.completedAt == null) continue;
+    if (!threadRuntimeCanArchive(thread.runtime)) {
+      failures.push(m(msg("This thread is working. Interrupt it first, then try again.")));
+      continue;
+    }
+    eligible.push(thread);
+  }
+  if (eligible.length > 0) impactHaptic();
   let succeededCount = 0;
   await Promise.all(
-    threads.map(async (thread) => {
+    eligible.map(async (thread) => {
       const result = await runAtomCommand(
         appAtomRegistry,
         threadEnvironment.markUnread,
         { environmentId: thread.environmentId, input: { threadId: thread.id } },
         { reportFailure: false },
       );
-      if (result._tag === "Success") succeededCount += 1;
+      if (result._tag === "Failure") {
+        failures.push(failureText(result.cause, m(msg("The thread could not be marked unread."))));
+        return;
+      }
+      succeededCount += 1;
     }),
   );
+  if (failures.length > 0) {
+    const count = failures.length;
+    alert(
+      count === 1
+        ? m(msg("Could not mark thread unread"))
+        : m(
+            msg`${plural(
+              { count },
+              {
+                one: part`Could not mark ${{ count }} thread unread`,
+                other: part`Could not mark ${{ count }} threads unread`,
+              },
+            )}`,
+          ),
+      failures[0]!,
+    );
+  }
   return succeededCount;
 }
 
@@ -1444,93 +1487,101 @@ export async function archiveThreads(inputThreads: ReadonlyArray<Thread>): Promi
   return succeededCount;
 }
 
+let bulkDeleteInFlight = false;
+
 export async function confirmDeleteThreads(
   inputThreads: ReadonlyArray<Thread>,
 ): Promise<ReadonlySet<string>> {
+  if (bulkDeleteInFlight) return new Set();
   const targets = deduplicateLiveThreads(inputThreads);
   if (targets.length === 0) return new Set();
   if (!targets.every((thread) => hasPermission(thread))) {
     alert(m(ACTION_FAILURE_TITLES.delete), m(msg("This connection cannot change threads.")));
     return new Set();
   }
-  const count = targets.length;
-  const only = count === 1 ? targets[0]! : null;
-  const confirmed = await confirm({
-    title:
-      only !== null
-        ? m(msg("Delete thread?"))
-        : m(
-            msg`${plural(
-              { count },
-              {
-                one: part`Delete ${{ count }} thread?`,
-                other: part`Delete ${{ count }} threads?`,
-              },
-            )}`,
-          ),
-    message:
-      only !== null
-        ? m(
-            msg`“${{ title: only.title }}” will be permanently deleted, including its terminal history.`,
-          )
-        : m(
-            msg`${plural(
-              { count },
-              {
-                one: part`This ${{ count }} thread will be permanently deleted, including its terminal history.`,
-                other: part`These ${{ count }} threads will be permanently deleted, including their terminal history.`,
-              },
-            )}`,
-          ),
-    confirmText: m(msg({ context: "verb, confirms deleting a thread" })`Delete`),
-    destructive: true,
-  });
-  if (!confirmed) return new Set();
-  const liveTargets = deduplicateLiveThreads(targets);
-  const failures: string[] = [];
-  const permitted: Thread[] = [];
-  for (const thread of liveTargets) {
-    if (!hasPermission(thread)) {
-      failures.push(m(msg("This connection cannot change threads.")));
-      continue;
-    }
-    permitted.push(thread);
-  }
-  if (permitted.length > 0) impactHaptic();
-  const deletedKeys = new Set<string>();
-  await Promise.all(
-    permitted.map(async (thread) => {
-      const key = threadKey(thread);
-      const result = await runAtomCommand(
-        appAtomRegistry,
-        threadEnvironment.delete,
-        { environmentId: thread.environmentId, input: { threadId: thread.id } },
-        { reportFailure: false },
-      );
-      if (result._tag === "Failure") {
-        failures.push(failureText(result.cause, m(ACTION_FAILURES.delete)));
-        return;
+  bulkDeleteInFlight = true;
+  try {
+    const count = targets.length;
+    const only = count === 1 ? targets[0]! : null;
+    const confirmed = await confirm({
+      title:
+        only !== null
+          ? m(msg("Delete thread?"))
+          : m(
+              msg`${plural(
+                { count },
+                {
+                  one: part`Delete ${{ count }} thread?`,
+                  other: part`Delete ${{ count }} threads?`,
+                },
+              )}`,
+            ),
+      message:
+        only !== null
+          ? m(
+              msg`“${{ title: only.title }}” will be permanently deleted, including its terminal history.`,
+            )
+          : m(
+              msg`${plural(
+                { count },
+                {
+                  one: part`This ${{ count }} thread will be permanently deleted, including its terminal history.`,
+                  other: part`These ${{ count }} threads will be permanently deleted, including their terminal history.`,
+                },
+              )}`,
+            ),
+      confirmText: m(msg({ context: "verb, confirms deleting a thread" })`Delete`),
+      destructive: true,
+    });
+    if (!confirmed) return new Set();
+    const liveTargets = deduplicateLiveThreads(targets);
+    const failures: string[] = [];
+    const permitted: Thread[] = [];
+    for (const thread of liveTargets) {
+      if (!hasPermission(thread)) {
+        failures.push(m(msg("This connection cannot change threads.")));
+        continue;
       }
-      for (const kind of ["settle", "snooze", "pin"]) ThreadUndo.invalidate(kind, key);
-      deletedKeys.add(key);
-    }),
-  );
-  if (failures.length > 0) {
-    const failureCount = failures.length;
-    alert(
-      failureCount === 1
-        ? m(ACTION_FAILURE_TITLES.delete)
-        : m(
-            msg`${plural(
-              { count: failureCount },
-              {
-                one: part`Could not delete ${{ count: failureCount }} thread`,
-                other: part`Could not delete ${{ count: failureCount }} threads`,
-              },
-            )}`,
-          ),
-      failures[0]!,
+      permitted.push(thread);
+    }
+    if (permitted.length > 0) impactHaptic();
+    const deletedKeys = new Set<string>();
+    await Promise.all(
+      permitted.map(async (thread) => {
+        const key = threadKey(thread);
+        const result = await runAtomCommand(
+          appAtomRegistry,
+          threadEnvironment.delete,
+          { environmentId: thread.environmentId, input: { threadId: thread.id } },
+          { reportFailure: false },
+        );
+        if (result._tag === "Failure") {
+          failures.push(failureText(result.cause, m(ACTION_FAILURES.delete)));
+          return;
+        }
+        for (const kind of ["settle", "snooze", "pin"]) ThreadUndo.invalidate(kind, key);
+        deletedKeys.add(key);
+      }),
     );
+    if (failures.length > 0) {
+      const failureCount = failures.length;
+      alert(
+        failureCount === 1
+          ? m(ACTION_FAILURE_TITLES.delete)
+          : m(
+              msg`${plural(
+                { count: failureCount },
+                {
+                  one: part`Could not delete ${{ count: failureCount }} thread`,
+                  other: part`Could not delete ${{ count: failureCount }} threads`,
+                },
+              )}`,
+            ),
+        failures[0]!,
+      );
+    }
+    return deletedKeys;
+  } finally {
+    bulkDeleteInFlight = false;
   }
-  return deletedKeys;
 }

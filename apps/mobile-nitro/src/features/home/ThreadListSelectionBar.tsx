@@ -26,6 +26,7 @@ export function ThreadListSelectionBar(props: {
   readonly selectedCount: number;
   readonly visibleCount: number;
   readonly allVisibleSelected: boolean;
+  readonly busy?: boolean;
   readonly now: string;
   readonly snoozePresetSettings: ReadonlyArray<SnoozePresetSetting> | undefined;
   readonly onCancel: () => void;
@@ -56,6 +57,7 @@ export function ThreadListSelectionBar(props: {
   }, [clearance, onClearanceChange]);
 
   const { plan, selectedCount } = props;
+  const busy = props.busy === true;
   const isSubset = (targetCount: number) =>
     selectedCount > 0 && targetCount > 0 && targetCount < selectedCount;
 
@@ -142,25 +144,26 @@ export function ThreadListSelectionBar(props: {
       ? {
           label: unsettleLabel,
           icon: "arrow.uturn.backward",
-          disabled: plan.unsettle.length === 0,
+          disabled: busy || plan.unsettle.length === 0,
           onPress: props.onUnsettle,
         }
       : plan.primaryAction === "archive"
         ? {
             label: archiveLabel,
             icon: "archivebox",
-            disabled: plan.archive.length === 0,
+            disabled: busy || plan.archive.length === 0,
             onPress: props.onArchive,
           }
         : {
             label: settleLabel,
             icon: "checkmark",
-            disabled: plan.settle.length === 0,
+            disabled: busy || plan.settle.length === 0,
             onPress: props.onSettle,
           };
 
   const secondaryIsWake = plan.secondaryAction === "unsnooze";
-  const secondaryEnabled = secondaryIsWake ? plan.unsnooze.length > 0 : plan.snooze.length > 0;
+  const secondaryEnabled =
+    !busy && (secondaryIsWake ? plan.unsnooze.length > 0 : plan.snooze.length > 0);
   const secondaryLabel = secondaryIsWake ? wakeLabel : snoozeLabel;
 
   const moreItems: MenuItem[] = [
@@ -219,7 +222,7 @@ export function ThreadListSelectionBar(props: {
             title: deleteLabel,
             systemImage: "trash",
             destructive: true,
-            group: "destructive",
+            group: "",
             on: false,
           },
         ]
@@ -287,14 +290,17 @@ export function ThreadListSelectionBar(props: {
               alignItems: "center",
               justifyContent: "center",
             }}
+            style={{ opacity: busy ? 0.45 : 1 }}
           >
             <Icon name="xmark" size={16} color={theme.icon} />
-            <MenuOverlay
-              items={[]}
-              onSelect={() => {}}
-              onPress={props.onCancel}
-              accessibilityTitle={m(msg("Cancel selection"))}
-            />
+            {busy ? null : (
+              <MenuOverlay
+                items={[]}
+                onSelect={() => {}}
+                onPress={props.onCancel}
+                accessibilityTitle={m(msg("Cancel selection"))}
+              />
+            )}
           </View>
           <Text
             fontSize={14}
@@ -307,7 +313,7 @@ export function ThreadListSelectionBar(props: {
           </Text>
           <Pressable
             onPress={() => {
-              if (props.visibleCount > 0) props.onToggleSelectAll();
+              if (!busy && props.visibleCount > 0) props.onToggleSelectAll();
             }}
             layout={{
               minHeight: 36,
@@ -315,7 +321,7 @@ export function ThreadListSelectionBar(props: {
               paddingRight: 8,
               justifyContent: "center",
             }}
-            style={{ opacity: props.visibleCount === 0 ? 0.45 : 1 }}
+            style={{ opacity: busy || props.visibleCount === 0 ? 0.45 : 1 }}
           >
             <Text fontSize={14} fontWeight="medium" color={theme.primaryText} numberOfLines={1}>
               {props.allVisibleSelected ? m(msg("Deselect all")) : m(msg("Select all"))}
@@ -443,16 +449,17 @@ export function ThreadListSelectionBar(props: {
               justifyContent: "center",
             }}
             style={{
-              background: moreItems.length > 0 ? theme.secondaryButton : theme.subtleStrong,
+              background:
+                !busy && moreItems.length > 0 ? theme.secondaryButton : theme.subtleStrong,
               cornerRadius: 21,
             }}
           >
             <Icon
               name="ellipsis"
               size={18}
-              color={moreItems.length > 0 ? theme.secondaryButtonForeground : theme.muted}
+              color={!busy && moreItems.length > 0 ? theme.secondaryButtonForeground : theme.muted}
             />
-            {moreItems.length > 0 ? (
+            {!busy && moreItems.length > 0 ? (
               <MenuOverlay
                 items={moreItems}
                 accessibilityTitle={m(msg("More actions"))}

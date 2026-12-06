@@ -1,8 +1,10 @@
 import { threadSearchMatchKey } from "@t3tools/client-runtime/state/thread-search";
 import {
   areAllVisibleThreadsSelected,
+  beginThreadSelectionDelete,
   enterThreadSelection,
   exitThreadSelection,
+  finishThreadSelectionDelete,
   IDLE_THREAD_SELECTION,
   pruneThreadSelection,
   removeSelectedThreadKeys,
@@ -1168,6 +1170,38 @@ describe("thread multi-select state and bulk action planning", () => {
 
     const pruned = pruneThreadSelection(selectedAll, new Set(["env:a", "env:c"]));
     expect(pruned.active ? [...pruned.selectedKeys].toSorted() : []).toEqual(["env:a", "env:c"]);
+
+    // Pruning + deleting the last visible selected thread exits selection instead of leaving 0 visible selected rows.
+    const removedWithHiddenLeftover = removeSelectedThreadKeys(
+      selectedAll,
+      new Set(["env:a", "env:c"]),
+      new Set(["env:a", "env:c"]),
+    );
+    expect(removedWithHiddenLeftover).toEqual({ active: false });
+
+    const deleting = beginThreadSelectionDelete(pruned);
+    expect(deleting).toMatchObject({ active: true, phase: "deleting" });
+    expect(toggleThreadSelection(deleting, "env:a")).toBe(deleting);
+    expect(toggleSelectAllThreads(deleting, ["env:a", "env:c"])).toBe(deleting);
+
+    const cancelled = finishThreadSelectionDelete(deleting, new Set(), new Set(["env:a", "env:c"]));
+    expect(cancelled).toMatchObject({ active: true, phase: "selecting" });
+
+    const partial = finishThreadSelectionDelete(
+      beginThreadSelectionDelete(pruned),
+      new Set(["env:a"]),
+      new Set(["env:a", "env:c"]),
+    );
+    expect(
+      partial.active && partial.phase === "selecting" ? [...partial.selectedKeys] : [],
+    ).toEqual(["env:c"]);
+
+    const finished = finishThreadSelectionDelete(
+      beginThreadSelectionDelete(selectedAll),
+      new Set(["env:a", "env:c"]),
+      new Set(["env:a", "env:c"]),
+    );
+    expect(finished).toEqual({ active: false });
 
     const removed = removeSelectedThreadKeys(pruned, new Set(["env:a", "env:c"]));
     expect(removed).toEqual({ active: false });

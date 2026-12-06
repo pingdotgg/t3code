@@ -6,7 +6,11 @@ import { canSnooze, effectiveSnoozed } from "./threadSettled.ts";
 
 export type ThreadSelectionState =
   | { readonly active: false }
-  | { readonly active: true; readonly selectedKeys: ReadonlySet<string> };
+  | {
+      readonly active: true;
+      readonly phase: "selecting" | "deleting";
+      readonly selectedKeys: ReadonlySet<string>;
+    };
 
 export const IDLE_THREAD_SELECTION: ThreadSelectionState = { active: false };
 
@@ -19,12 +23,40 @@ export function threadSelectionKey(
 export function enterThreadSelection(initialKey?: string): ThreadSelectionState {
   return {
     active: true,
+    phase: "selecting",
     selectedKeys: initialKey === undefined ? new Set<string>() : new Set<string>([initialKey]),
   };
 }
 
 export function exitThreadSelection(): ThreadSelectionState {
   return IDLE_THREAD_SELECTION;
+}
+
+export function beginThreadSelectionDelete(state: ThreadSelectionState): ThreadSelectionState {
+  if (!state.active || state.phase === "deleting") return state;
+  return { active: true, phase: "deleting", selectedKeys: state.selectedKeys };
+}
+
+export function finishThreadSelectionDelete(
+  state: ThreadSelectionState,
+  deletedKeys: ReadonlySet<string>,
+  availableKeys?: ReadonlySet<string>,
+): ThreadSelectionState {
+  if (!state.active) return state;
+  const base = availableKeys === undefined ? state : pruneThreadSelection(state, availableKeys);
+  if (!base.active) return base;
+  if (deletedKeys.size === 0) {
+    return base.phase === "selecting"
+      ? base
+      : { active: true, phase: "selecting", selectedKeys: base.selectedKeys };
+  }
+  const remaining = new Set<string>();
+  for (const key of base.selectedKeys) {
+    if (!deletedKeys.has(key)) remaining.add(key);
+  }
+  return remaining.size === 0
+    ? IDLE_THREAD_SELECTION
+    : { active: true, phase: "selecting", selectedKeys: remaining };
 }
 
 export function toggleThreadSelection(
@@ -34,10 +66,11 @@ export function toggleThreadSelection(
   if (!state.active) {
     return enterThreadSelection(key);
   }
+  if (state.phase === "deleting") return state;
   const next = new Set(state.selectedKeys);
   if (next.has(key)) next.delete(key);
   else next.add(key);
-  return { active: true, selectedKeys: next };
+  return { active: true, phase: "selecting", selectedKeys: next };
 }
 
 export function areAllVisibleThreadsSelected(
@@ -56,27 +89,31 @@ export function toggleSelectAllThreads(
   visibleKeys: ReadonlyArray<string>,
 ): ThreadSelectionState {
   if (!state.active) {
-    return { active: true, selectedKeys: new Set(visibleKeys) };
+    return { active: true, phase: "selecting", selectedKeys: new Set(visibleKeys) };
   }
+  if (state.phase === "deleting") return state;
   if (areAllVisibleThreadsSelected(state, visibleKeys)) {
-    return { active: true, selectedKeys: new Set() };
+    return { active: true, phase: "selecting", selectedKeys: new Set() };
   }
-  return { active: true, selectedKeys: new Set(visibleKeys) };
+  return { active: true, phase: "selecting", selectedKeys: new Set(visibleKeys) };
 }
 
 export function removeSelectedThreadKeys(
   state: ThreadSelectionState,
   removedKeys: ReadonlySet<string>,
+  availableKeys?: ReadonlySet<string>,
 ): ThreadSelectionState {
   if (!state.active || removedKeys.size === 0) return state;
-  let changed = false;
+  const base = availableKeys === undefined ? state : pruneThreadSelection(state, availableKeys);
+  if (!base.active) return base;
+  let changed = base !== state;
   const next = new Set<string>();
-  for (const key of state.selectedKeys) {
+  for (const key of base.selectedKeys) {
     if (removedKeys.has(key)) changed = true;
     else next.add(key);
   }
-  if (!changed) return state;
-  return next.size === 0 ? IDLE_THREAD_SELECTION : { active: true, selectedKeys: next };
+  if (next.size === 0) return IDLE_THREAD_SELECTION;
+  return changed ? { active: true, phase: base.phase, selectedKeys: next } : state;
 }
 
 export function pruneThreadSelection(
@@ -90,7 +127,7 @@ export function pruneThreadSelection(
     if (availableKeys.has(key)) next.add(key);
     else changed = true;
   }
-  return changed ? { active: true, selectedKeys: next } : state;
+  return changed ? { active: true, phase: state.phase, selectedKeys: next } : state;
 }
 
 export type BulkPrimaryThreadAction = "settle" | "unsettle" | "archive" | null;

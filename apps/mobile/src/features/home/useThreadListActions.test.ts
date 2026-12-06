@@ -31,7 +31,7 @@ const state = vi.hoisted(() => ({
     environmentId: string;
     input: { threadId: string; orderKey?: string; snoozedUntil?: string; reason?: string };
   }[],
-  dialogs: [] as { onConfirm: () => void }[],
+  dialogs: [] as { onConfirm: () => void; onCancel?: () => void }[],
   alerts: [] as {
     title: string;
     buttons?: { text: string; onPress?: () => void }[];
@@ -61,7 +61,7 @@ vi.mock("expo-haptics", () => ({
 vi.mock("../../components/ui/Dialog", () => ({
   alert: (title: string, _message: string, buttons?: { text: string; onPress?: () => void }[]) =>
     state.alerts.push({ title, buttons }),
-  confirm: (dialog: { onConfirm: () => void }) => state.dialogs.push(dialog),
+  confirm: (dialog: { onConfirm: () => void; onCancel?: () => void }) => state.dialogs.push(dialog),
 }));
 vi.mock("../archive/useArchivedThreadSnapshots", () => ({
   refreshArchivedThreadsForEnvironment: (environmentId: string) => {
@@ -594,5 +594,86 @@ describe("bulk thread actions", () => {
     ).toEqual(["d-1", "d-2"]);
     expect(Object.keys(appAtomRegistry.get(composerDraftsAtom))).toEqual(["primary:keep"]);
     expect([...deletedKeys].toSorted()).toEqual(["primary:d-1", "primary:d-2"]);
+  });
+
+  it("restores prior unexpired snooze timestamps when undoing bulk snooze", async () => {
+    const actions = useThreadListActions();
+    const priorSnooze = "2099-01-01T08:00:00.000Z";
+    const resnoozed = makeThread({
+      id: ThreadId.make("already-snoozed"),
+      snoozedUntil: priorSnooze,
+    });
+    const fresh = makeThread({ id: ThreadId.make("fresh") });
+
+    expect(await actions.snoozeThreads([resnoozed, fresh], "2099-01-02T09:00:00.000Z")).toBe(2);
+    state.requests = [];
+    await readThreadUndoNotice()!.undo();
+
+    expect(state.requests).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          action: "snooze",
+          input: { threadId: resnoozed.id, snoozedUntil: priorSnooze },
+        }),
+        expect.objectContaining({
+          action: "unsnooze",
+          input: { threadId: fresh.id, reason: "user" },
+        }),
+      ]),
+    );
+  });
+
+  it("checks permissions and reports failures in markThreadsUnread", async () => {
+    const actions = useThreadListActions();
+    const completedRun = {
+      runId: RunId.make("run-done"),
+      status: "completed" as const,
+      requestedAt: "2026-06-01T23:50:00.000Z",
+      startedAt: "2026-06-01T23:50:00.000Z",
+      completedAt: "2026-06-01T23:55:00.000Z",
+      assistantMessageId: null,
+    };
+    const allowed = makeThread({ id: ThreadId.make("ok"), latestRun: completedRun });
+    const denied = makeThread({
+      id: ThreadId.make("denied"),
+      environmentId: otherEnvironmentId,
+      latestRun: completedRun,
+    });
+
+    expect(await actions.markThreadsUnread([allowed, denied])).toBe(1);
+    expect(state.requests).toEqual([
+      expect.objectContaining({ action: "markUnread", input: { threadId: allowed.id } }),
+    ]);
+    expect(state.alerts.at(-1)?.title).toBe("Could not mark thread unread");
+
+    state.alerts = [];
+    state.failedAction = "markUnread";
+    expect(await actions.markThreadsUnread([allowed])).toBe(0);
+    expect(state.alerts.at(-1)?.title).toBe("Could not mark thread unread");
+  });
+
+  it("ignores concurrent bulk delete while confirmation or deletion is in flight", async () => {
+    const actions = useThreadListActions();
+    const first = makeThread({ id: ThreadId.make("dup-1"), title: "One" });
+
+    let settledCount = 0;
+    actions.confirmDeleteThreads([first], undefined, () => {
+      settledCount += 1;
+    });
+    expect(state.dialogs).toHaveLength(1);
+
+    // Second invocation while first dialog is open is ignored without opening another dialog.
+    actions.confirmDeleteThreads([first], undefined, () => {
+      settledCount += 1;
+    });
+    expect(state.dialogs).toHaveLength(1);
+    expect(settledCount).toBe(1);
+
+    // Cancelling releases the guard so a subsequent delete opens cleanly.
+    state.dialogs[0]?.onCancel?.();
+    expect(settledCount).toBe(2);
+
+    actions.confirmDeleteThreads([first]);
+    expect(state.dialogs).toHaveLength(2);
   });
 });

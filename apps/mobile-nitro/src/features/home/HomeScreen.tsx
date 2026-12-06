@@ -16,11 +16,12 @@ import {
 import { computeThreadMoveAvailability } from "@t3tools/client-runtime/state/thread-order";
 import {
   areAllVisibleThreadsSelected,
+  beginThreadSelectionDelete,
   enterThreadSelection,
   exitThreadSelection,
+  finishThreadSelectionDelete,
   IDLE_THREAD_SELECTION,
   pruneThreadSelection,
-  removeSelectedThreadKeys,
   resolveBulkThreadActions,
   threadSelectionKey,
   toggleSelectAllThreads,
@@ -66,6 +67,7 @@ import {
   useEffect,
   useLayoutEffect,
   useMemo,
+  useRef,
   useState,
   useSyncExternalStore,
 } from "react";
@@ -123,6 +125,7 @@ import { ThreadListSelectionBar } from "./ThreadListSelectionBar.tsx";
 import { openAppLink, useSelectedSplitDetail } from "../../navigation/rootNavigation.ts";
 import { selectSplitDetail, useIsSplitExpanded, useSplitRole } from "../../navigation/splitView.ts";
 import {
+  type HardwareKeyboardCommand,
   nextEnvironmentId,
   threadJumpIndex,
   useHardwareKeyboardCommand,
@@ -144,6 +147,12 @@ import {
 import { useSafeArea } from "../../ui/safeArea.ts";
 
 type ShelfKind = "working" | "snoozed" | "settled";
+
+const SELECTION_DISMISS_COMMANDS: ReadonlyArray<HardwareKeyboardCommand> = [
+  "back",
+  "paletteDismiss",
+];
+const NO_HARDWARE_COMMANDS: ReadonlyArray<HardwareKeyboardCommand> = [];
 
 // Card and slim rows are different view trees; separate cell types let UIKit reuse a cell that
 // already holds the right one, so React updates it instead of rebuilding it mid-scroll.
@@ -749,11 +758,20 @@ function ChatsContent() {
     [items],
   );
   const visibleKeys = useMemo(() => visibleThreads.map(threadSelectionKey), [visibleThreads]);
+  const visibleKeySet = useMemo(() => new Set(visibleKeys), [visibleKeys]);
+  const visibleKeySetRef = useRef<ReadonlySet<string>>(visibleKeySet);
+  useLayoutEffect(() => {
+    visibleKeySetRef.current = visibleKeySet;
+  }, [visibleKeySet]);
   const effectiveSelection = useMemo(
-    () => pruneThreadSelection(selection, new Set(visibleKeys)),
-    [selection, visibleKeys],
+    () => pruneThreadSelection(selection, visibleKeySet),
+    [selection, visibleKeySet],
   );
+  if (effectiveSelection !== selection) {
+    setSelection(effectiveSelection);
+  }
   const selectionMode = effectiveSelection.active;
+  const deletingSelection = effectiveSelection.active && effectiveSelection.phase === "deleting";
   const selectedThreadKeys = effectiveSelection.active ? effectiveSelection.selectedKeys : null;
   const selectedThreads = useMemo(
     () =>
@@ -789,23 +807,48 @@ function ChatsContent() {
       operateScopes,
     ],
   );
-  const startMultiSelect = useCallback((thread?: EnvironmentThreadShell) => {
-    impactHaptic();
-    setSelection(
-      enterThreadSelection(thread === undefined ? undefined : threadSelectionKey(thread)),
-    );
-  }, []);
-  const toggleMultiSelect = useCallback((thread: EnvironmentThreadShell) => {
-    impactHaptic();
-    setSelection((current) => toggleThreadSelection(current, threadSelectionKey(thread)));
-  }, []);
+  const startMultiSelect = useCallback(
+    (thread?: EnvironmentThreadShell) => {
+      if (deletingSelection) return;
+      impactHaptic();
+      setSelection((current) =>
+        current.active && current.phase === "deleting"
+          ? current
+          : enterThreadSelection(thread === undefined ? undefined : threadSelectionKey(thread)),
+      );
+    },
+    [deletingSelection],
+  );
+  const toggleMultiSelect = useCallback(
+    (thread: EnvironmentThreadShell) => {
+      if (deletingSelection) return;
+      impactHaptic();
+      setSelection((current) =>
+        current.active && current.phase === "deleting"
+          ? current
+          : toggleThreadSelection(
+              pruneThreadSelection(current, visibleKeySet),
+              threadSelectionKey(thread),
+            ),
+      );
+    },
+    [deletingSelection, visibleKeySet],
+  );
   const cancelSelection = useCallback(() => {
-    setSelection(exitThreadSelection());
-  }, []);
+    if (deletingSelection) return;
+    setSelection((current) =>
+      current.active && current.phase === "deleting" ? current : exitThreadSelection(),
+    );
+  }, [deletingSelection]);
   const toggleSelectAll = useCallback(() => {
+    if (deletingSelection) return;
     impactHaptic();
-    setSelection((current) => toggleSelectAllThreads(current, visibleKeys));
-  }, [visibleKeys]);
+    setSelection((current) =>
+      current.active && current.phase === "deleting"
+        ? current
+        : toggleSelectAllThreads(current, visibleKeys),
+    );
+  }, [deletingSelection, visibleKeys]);
 
   const hasVisibleThreads = visibleThreads.length > 0;
   const { rowChips, rowChipsKey } = useMemo(() => {
@@ -1163,17 +1206,20 @@ function ChatsContent() {
     return true;
   });
 
-  useHardwareKeyboardCommand(["back", "paletteDismiss"], () => {
-    if (!selectionMode) return false;
-    cancelSelection();
-    return true;
-  });
+  useHardwareKeyboardCommand(
+    selectionMode && !deletingSelection ? SELECTION_DISMISS_COMMANDS : NO_HARDWARE_COMMANDS,
+    () => {
+      if (!selectionMode || deletingSelection) return false;
+      cancelSelection();
+      return true;
+    },
+  );
 
   useLayoutEffect(() => {
-    if (Platform.OS !== "android" || !focused || !selectionMode) return;
+    if (Platform.OS !== "android" || !focused || !selectionMode || deletingSelection) return;
     stackNavigation.setOptions({ onAndroidBackPress: cancelSelection });
     return () => stackNavigation.setOptions({ onAndroidBackPress: undefined });
-  }, [stackNavigation, focused, selectionMode, cancelSelection]);
+  }, [stackNavigation, focused, selectionMode, deletingSelection, cancelSelection]);
 
   const snoozeEnvironmentId = bulkPlan.snooze[0]?.environmentId;
   const snoozePresetSettings =
@@ -1182,56 +1228,65 @@ function ChatsContent() {
       : listEnvironments.snoozePresetsByEnvironmentId.get(snoozeEnvironmentId);
 
   const handleBulkSettle = () => {
-    if (bulkPlan.settle.length === 0) return;
+    if (deletingSelection || bulkPlan.settle.length === 0) return;
     cancelSelection();
     void Actions.settleThreads(bulkPlan.settle);
   };
   const handleBulkUnsettle = () => {
-    if (bulkPlan.unsettle.length === 0) return;
+    if (deletingSelection || bulkPlan.unsettle.length === 0) return;
     cancelSelection();
     void Actions.unsettleThreads(bulkPlan.unsettle);
   };
   const handleBulkSnooze = (snoozedUntil: string) => {
-    if (bulkPlan.snooze.length === 0) return;
+    if (deletingSelection || bulkPlan.snooze.length === 0) return;
     cancelSelection();
     void Actions.snoozeThreads(bulkPlan.snooze, snoozedUntil);
   };
   const handleBulkUnsnooze = () => {
-    if (bulkPlan.unsnooze.length === 0) return;
+    if (deletingSelection || bulkPlan.unsnooze.length === 0) return;
     cancelSelection();
     void Actions.unsnoozeThreads(bulkPlan.unsnooze);
   };
   const handleBulkPin = () => {
-    if (bulkPlan.pin.length === 0) return;
+    if (deletingSelection || bulkPlan.pin.length === 0) return;
     cancelSelection();
     void Actions.pinThreads(bulkPlan.pin);
   };
   const handleBulkUnpin = () => {
-    if (bulkPlan.unpin.length === 0) return;
+    if (deletingSelection || bulkPlan.unpin.length === 0) return;
     cancelSelection();
     void Actions.unpinThreads(bulkPlan.unpin);
   };
   const handleBulkRegenerateTitles = () => {
-    if (bulkPlan.regenerateTitle.length === 0) return;
+    if (deletingSelection || bulkPlan.regenerateTitle.length === 0) return;
     cancelSelection();
     void Actions.regenerateThreadTitles(bulkPlan.regenerateTitle);
   };
   const handleBulkMarkUnread = () => {
-    if (bulkPlan.markUnread.length === 0) return;
+    if (deletingSelection || bulkPlan.markUnread.length === 0) return;
     cancelSelection();
     void Actions.markThreadsUnread(bulkPlan.markUnread);
   };
   const handleBulkArchive = () => {
-    if (bulkPlan.archive.length === 0) return;
+    if (deletingSelection || bulkPlan.archive.length === 0) return;
     cancelSelection();
     void Actions.archiveThreads(bulkPlan.archive);
   };
   const handleBulkDelete = () => {
-    if (bulkPlan.delete.length === 0) return;
-    void Actions.confirmDeleteThreads(bulkPlan.delete).then((deletedKeys) => {
-      if (deletedKeys.size === 0) return;
-      setSelection((current) => removeSelectedThreadKeys(current, deletedKeys));
-    });
+    if (deletingSelection || bulkPlan.delete.length === 0) return;
+    setSelection((current) => beginThreadSelectionDelete(current));
+    void Actions.confirmDeleteThreads(bulkPlan.delete).then(
+      (deletedKeys) => {
+        setSelection((current) =>
+          finishThreadSelectionDelete(current, deletedKeys, visibleKeySetRef.current),
+        );
+      },
+      () => {
+        setSelection((current) =>
+          finishThreadSelectionDelete(current, new Set(), visibleKeySetRef.current),
+        );
+      },
+    );
   };
 
   return (
@@ -1257,17 +1312,16 @@ function ChatsContent() {
         {...(headerFilterGroups.length > 0 ? { filters: filterMenu(headerFilterGroups) } : {})}
         {...(Platform.OS === "android" && hasVisibleThreads && !selectionMode
           ? {
-              actions: {
+              menu: {
+                title: m(msg("More actions")),
                 items: [
                   {
                     id: "select-threads",
                     title: m(msg("Select threads")),
-                    systemImage: "checkmark.circle",
+                    icon: "checkmark.circle",
+                    onPress: () => startMultiSelect(),
                   },
                 ],
-                onSelect: (id: string) => {
-                  if (id === "select-threads") startMultiSelect();
-                },
               },
             }
           : {})}
@@ -1292,6 +1346,7 @@ function ChatsContent() {
           selectedCount={selectedThreads.length}
           visibleCount={visibleThreads.length}
           allVisibleSelected={allVisibleSelected}
+          busy={deletingSelection}
           now={now}
           snoozePresetSettings={snoozePresetSettings}
           onCancel={cancelSelection}
