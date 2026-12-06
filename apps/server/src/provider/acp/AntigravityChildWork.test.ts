@@ -11,6 +11,7 @@ import {
   antigravitySubagentLaunches,
   describeAntigravitySubagentLaunches,
   readAntigravityChildrenAtWork,
+  readAntigravityDetachedChildrenAtWork,
   readAntigravityChildWork,
   readAntigravityPendingReply,
   readAntigravitySubagentTranscript,
@@ -398,6 +399,82 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
         }),
       ).toEqual(["call_alive"]);
     }),
+  );
+
+  it.effect(
+    "counts a detached child left CANCELED by a restart and never resumed as no longer at work",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const profile = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-canceled-" });
+        const write = (segments: ReadonlyArray<string>, body: string) => {
+          const file = path.join(profile, "antigravity-acp", "brain", ...segments);
+          return fs
+            .makeDirectory(path.dirname(file), { recursive: true })
+            .pipe(Effect.andThen(fs.writeFileString(file, body)));
+        };
+
+        // agy 1.5.25 after a server restart cut the child mid-PLANNER_RESPONSE: the record stays
+        // ALIVE, the child's inbox is all read, its transcript ends CANCELED, and nothing reaches
+        // the parent's inbox.
+        yield* write(
+          [ROOT, ".system_generated", "subagents", `${CHILD}.json`],
+          JSON.stringify({
+            conversationId: CHILD,
+            subagentDescriptor: { typeName: "self", role: LAUNCH.role },
+            state: "SUBAGENT_STATE_ALIVE",
+          }),
+        );
+        yield* write(
+          [CHILD, ".system_generated", "messages", "launch.json"],
+          JSON.stringify({
+            id: "launch",
+            sender: ROOT,
+            priority: "MESSAGE_PRIORITY_HIGH",
+            content: LAUNCH.prompt,
+            sourceMetadata: {
+              tool: {
+                conversationId: ROOT,
+                toolCall: { id: "call_canceled", name: "invoke_subagent" },
+              },
+            },
+          }),
+        );
+        yield* write(
+          [CHILD, ".system_generated", "messages", "read.json"],
+          JSON.stringify({ launch: true }),
+        );
+        yield* write(
+          [CHILD, ".system_generated", "logs", "transcript.jsonl"],
+          `${[
+            { step_index: 0, type: "SYSTEM_MESSAGE", status: "DONE", content: LAUNCH.prompt },
+            { step_index: 1, source: "MODEL", type: "PLANNER_RESPONSE", status: "CANCELED" },
+          ]
+            .map((line) => JSON.stringify(line))
+            .join("\n")}\n`,
+        );
+        yield* fs.makeDirectory(
+          path.join(profile, "antigravity-acp", "brain", ROOT, ".system_generated", "messages"),
+          {
+            recursive: true,
+          },
+        );
+
+        expect(
+          yield* readAntigravityChildrenAtWork({
+            profileDirectory: profile,
+            rootSessionId: ROOT,
+            toolCallIds: ["call_canceled"],
+          }),
+        ).toEqual([]);
+        expect(
+          yield* readAntigravityDetachedChildrenAtWork({
+            profileDirectory: profile,
+            rootSessionId: ROOT,
+          }),
+        ).toEqual([]);
+      }),
   );
 
   it.effect("counts a detached child the runtime reported idle as no longer at work", () =>
