@@ -406,7 +406,7 @@ export function ThreadPullRequestsScreen() {
               }))}
               onSelect={(next) => setStateFilter(next as LinkedPullRequestStateFilter)}
             />
-            {repositories.length > 1 ? (
+            {repositories.length > 1 || repositoryFilter !== null ? (
               <FilterMenuChip
                 key="repository"
                 label={activeRepoOption?.label ?? m(msg({ context: "filter menu" })`Repository`)}

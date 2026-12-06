@@ -776,7 +776,7 @@ function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
                         </MenuRadioItem>
                       ))}
                     </MenuRadioGroup>
-                    {repositories.length > 1 ? (
+                    {repositories.length > 1 || repositoryFilter !== null ? (
                       <>
                         <MenuSeparator />
                         <MenuRadioGroup

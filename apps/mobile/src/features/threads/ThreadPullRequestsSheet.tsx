@@ -185,7 +185,7 @@ export function ThreadPullRequestsSheet(
               actions={stateActions}
               onSelect={(next) => setStateFilter(next as LinkedPullRequestStateFilter)}
             />
-            {repositories.length > 1 ? (
+            {repositories.length > 1 || repositoryFilter !== null ? (
               <ListFilterMenu
                 label={activeRepoOption?.label ?? gt({ context: "filter menu" })`Repository`}
                 active={repositoryFilter !== null}
