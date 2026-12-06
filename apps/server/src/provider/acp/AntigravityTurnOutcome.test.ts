@@ -458,6 +458,16 @@ describe("watchAntigravityPromptOutcome", () => {
           [PLANNER_RESPONSE, reply],
         ]),
       );
+      // reportProgress distinguishes a newer non-error step from an unchanged log.
+      const progressCheck = yield* watchAntigravityPromptOutcome(profileDirectory, sessionId);
+      assert.isUndefined(
+        yield* progressCheck({ stopReason: "end_turn" }, { reportProgress: true }),
+      );
+      appendSteps([[PLANNER_RESPONSE, reply]]);
+      assert.equal(
+        yield* progressCheck({ stopReason: "end_turn" }, { reportProgress: true }),
+        "completed",
+      );
       // The agent maps the SDK's QUOTA_EXHAUSTED stop reason to `refusal`.
       const refusal = yield* rawTurn([], { stopReason: "refusal" });
       assert.isUndefined(refusal?.evidenceId);

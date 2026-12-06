@@ -297,7 +297,7 @@ const conversationSegments = ["antigravity-acp", "conversations"];
 
 type PromptOutcomeCheck = (
   result: EffectAcpSchema.PromptResponse,
-  options?: { readonly retired?: boolean },
+  options?: { readonly retired?: boolean; readonly reportProgress?: boolean },
 ) => Effect.Effect<ReturnType<typeof turnFailure> | "completed">;
 
 interface PromptBaseline {
@@ -374,7 +374,7 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
       : startIndex;
   const check: PromptOutcomeCheck = Effect.fn("AntigravityTurnOutcome.check")(function* (
     result: EffectAcpSchema.PromptResponse,
-    options?: { readonly retired?: boolean },
+    options?: { readonly retired?: boolean; readonly reportProgress?: boolean },
   ) {
     // The same file as before the prompt, or one this prompt created, still unlinked.
     const after = yield* Effect.tryPromise({
@@ -397,12 +397,12 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
     const retired = options?.retired === true;
     const now = retired ? undefined : yield* DateTime.now;
     const failure = turnFailure(result.stopReason, step, now);
-    // The reply finished but session/prompt never answered.
+    // The reply finished while session/prompt never answered, or a caller asked whether
+    // a newer non-error step appeared after this check's baseline.
     const finished =
-      retired &&
       failure === undefined &&
-      step?.type === PLANNER_RESPONSE_STEP_TYPE &&
-      step.status === DONE_STEP_STATUS;
+      ((retired && step?.type === PLANNER_RESPONSE_STEP_TYPE && step.status === DONE_STEP_STATUS) ||
+        (options?.reportProgress === true && step !== undefined));
     return finished ? ("completed" as const) : failure;
   });
   promptBaselines.set(check, {
