@@ -16,6 +16,7 @@ import {
   matchesKeybindingShortcutModifiers,
   normalizeEventKey,
   resolveEventKeys,
+  resolveShortcutForComposerModifier,
   type ShortcutEventLike as SharedShortcutEventLike,
   type ShortcutModifierStateLike,
   type ShortcutKeyboardLayoutMap,
@@ -132,22 +133,7 @@ export function shortcutForContext(
   binding: ResolvedKeybindingRule,
   context: Partial<ShortcutMatchContext>,
 ) {
-  const shortcut = binding.shortcut;
-  // Resolve persisted Mod+Enter against send preference without rewriting saved shortcuts.
-  if (
-    context.composerRequiresModifier &&
-    (binding.command === "composer.sendAlternate" ||
-      binding.command === "composer.sendBackground") &&
-    shortcut.key === "enter" &&
-    shortcut.modKey &&
-    !shortcut.metaKey &&
-    !shortcut.ctrlKey &&
-    !shortcut.altKey &&
-    !shortcut.shiftKey
-  ) {
-    return { ...shortcut, shiftKey: true };
-  }
-  return shortcut;
+  return resolveShortcutForComposerModifier(binding, Boolean(context.composerRequiresModifier));
 }
 
 export function effectiveShortcutsForCommand(
@@ -155,14 +141,34 @@ export function effectiveShortcutsForCommand(
   command: KeybindingCommand,
   options?: ShortcutMatchOptions,
 ): KeybindingShortcut[] {
+  // Only bindings for the same key at or after the command's first rule can claim or shadow it.
+  let singleKey: string | null = null;
+  let boundKeys: Set<string> | null = null;
+  let firstCommandIndex = -1;
+  for (let index = 0; index < keybindings.length; index += 1) {
+    const binding = keybindings[index];
+    if (!binding || binding.command !== command) continue;
+    if (firstCommandIndex === -1) firstCommandIndex = index;
+    const key = binding.shortcut.key;
+    if (singleKey === null) {
+      singleKey = key;
+    } else if (singleKey !== key) {
+      boundKeys ??= new Set([singleKey]);
+      boundKeys.add(key);
+    }
+  }
+  if (singleKey === null) return [];
+
   const platform = resolvePlatform(options);
   const context = resolveContext(options);
   const claimedShortcuts = new Set<string>();
   const effective: KeybindingShortcut[] = [];
 
-  for (let index = keybindings.length - 1; index >= 0; index -= 1) {
+  for (let index = keybindings.length - 1; index >= firstCommandIndex; index -= 1) {
     const binding = keybindings[index];
     if (!binding) continue;
+    const key = binding.shortcut.key;
+    if (boundKeys === null ? key !== singleKey : !boundKeys.has(key)) continue;
     if (!matchesWhenClause(binding.whenAst, context)) continue;
 
     const shortcut = shortcutForContext(binding, context);

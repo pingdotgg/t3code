@@ -10,10 +10,15 @@ import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
-import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { useDiffPanelStore } from "../diffPanelStore";
 import { browserMiniPlayerSource, usePreviewMiniPlayerStore } from "../previewMiniPlayerStore";
 import { useRightPanelStore } from "../rightPanelStore";
+import {
+  readThreadDetailsExpanded,
+  removeThreadDetailsExpanded,
+  setThreadDetailsExpanded,
+} from "../threadDetailsExpandedStore";
 
 const state = vi.hoisted(() => ({
   serverConfig: { shellThreadFamilies: false },
@@ -200,6 +205,7 @@ function seedThreadPanelState(ref: ScopedThreadRef) {
   useRightPanelStore.getState().show(ref);
   useDiffPanelStore.getState().selectGitScope(ref, "branch");
   usePreviewMiniPlayerStore.getState().open(ref, browserMiniPlayerSource("tab"));
+  setThreadDetailsExpanded(ref, "pullRequests", true);
 }
 
 function threadPanelStatePresence(ref: ScopedThreadRef) {
@@ -208,10 +214,21 @@ function threadPanelStatePresence(ref: ScopedThreadRef) {
     rightPanel: key in useRightPanelStore.getState().byThreadKey,
     diffPanel: key in useDiffPanelStore.getState().byThreadKey,
     miniPlayer: key in usePreviewMiniPlayerStore.getState().byThreadKey,
+    threadDetailsExpanded: readThreadDetailsExpanded(ref, "pullRequests"),
   };
 }
-const panelStateKept = { rightPanel: true, diffPanel: true, miniPlayer: true };
-const panelStateCleared = { rightPanel: false, diffPanel: false, miniPlayer: false };
+const panelStateKept = {
+  rightPanel: true,
+  diffPanel: true,
+  miniPlayer: true,
+  threadDetailsExpanded: true,
+};
+const panelStateCleared = {
+  rightPanel: false,
+  diffPanel: false,
+  miniPlayer: false,
+  threadDetailsExpanded: false,
+};
 
 const primary = EnvironmentId.make("primary");
 const secondary = EnvironmentId.make("secondary");
@@ -283,6 +300,8 @@ beforeEach(() => {
   useRightPanelStore.setState(useRightPanelStore.getInitialState(), true);
   useDiffPanelStore.setState(useDiffPanelStore.getInitialState(), true);
   usePreviewMiniPlayerStore.setState(usePreviewMiniPlayerStore.getInitialState(), true);
+  removeThreadDetailsExpanded(target);
+  removeThreadDetailsExpanded(scopeThreadRef(secondary, ThreadId.make("side-chat")));
 });
 
 describe("thread action permissions", () => {
@@ -332,17 +351,21 @@ describe("thread action permissions", () => {
       },
     ];
     state.threads = [];
+    const sideChatRef = scopeThreadRef(secondary, ThreadId.make("side-chat"));
     seedThreadPanelState(target);
+    setThreadDetailsExpanded(sideChatRef, "pullRequests", true);
     const actions = useThreadActions();
     await actions.deleteThread(target);
     expect(state.requests).toEqual([]);
     expect(threadPanelStatePresence(target)).toEqual(panelStateKept);
+    expect(readThreadDetailsExpanded(sideChatRef, "pullRequests")).toBe(true);
     state.scopes.get(secondary)!.add(AuthOrchestrationOperateScope);
     expect((await actions.deleteThread(target))._tag).toBe("Success");
     expect(state.requests).toEqual([
       expect.objectContaining({ action: "delete", environmentId: secondary }),
     ]);
     expect(threadPanelStatePresence(target)).toEqual(panelStateCleared);
+    expect(readThreadDetailsExpanded(sideChatRef, "pullRequests")).toBe(false);
     expect(state.localEffects).toEqual([
       "release-uploads:thread",
       "clear-draft:thread",
@@ -396,7 +419,10 @@ describe("thread action permissions", () => {
         sideChat: true,
       },
     });
+    const sideChatRef = scopeThreadRef(secondary, ThreadId.make("side-chat"));
+    setThreadDetailsExpanded(sideChatRef, "issues", true);
     expect((await useThreadActions().deleteThread(target))._tag).toBe("Success");
+    expect(readThreadDetailsExpanded(sideChatRef, "issues")).toBe(false);
     expect(state.confirm).toHaveBeenCalledOnce();
     expect(state.requests.map((request) => request.action)).toEqual([
       "stopSession",

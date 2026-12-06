@@ -22,6 +22,7 @@ import { usePrimarySettings } from "../../hooks/useSettings";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { useEnvironmentScope } from "../../state/session";
 import type { ContextWindowSnapshot } from "@t3tools/client-runtime/state/context-window";
+import { useFormattingLocale } from "../../i18n/I18nProvider";
 import { formatContextWindowTokens } from "../../lib/contextWindow";
 import { cn } from "../../lib/utils";
 import { formatUpcomingTimestamp } from "../../timestampFormat";
@@ -201,7 +202,8 @@ export function ThreadDetailsContext({
     maxTokens !== null && threshold !== null && threshold > 0 && threshold < maxTokens
       ? (threshold / maxTokens) * 100
       : null;
-  const usedTokens = usage ? formatContextWindowTokens(usage.usedTokens) : null;
+  const formattingLocale = useFormattingLocale();
+  const usedTokens = usage ? formatContextWindowTokens(usage.usedTokens, formattingLocale) : null;
   return (
     <ThreadDetailsSection title={gt`Context window`} variant="usage">
       <UsageRow
