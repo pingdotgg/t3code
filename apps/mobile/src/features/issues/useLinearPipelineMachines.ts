@@ -25,7 +25,10 @@ import { useEnvironments } from "../../state/environments";
 import { useMobileProjectGroupingSettings } from "../../state/project-grouping";
 import { environmentServerConfigsAtom, serverEnvironment } from "../../state/server";
 
-const hostResourcesAtom = createHostResourcesAtom(serverEnvironment.hostResources);
+const hostResourcesAtom = createHostResourcesAtom(
+  serverEnvironment.hostResources,
+  serverEnvironment.configValueAtom,
+);
 
 // A primitive key, so config pushes that leave the answer alone do not re-render the sheet.
 const startableEnvironmentsAtom = Atom.make((get) =>
