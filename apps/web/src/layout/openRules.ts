@@ -40,8 +40,8 @@ import {
   hideThreadTerminalPane,
   layoutSurfaceDestination,
   layoutSurfacePlacement,
+  openLayoutSurfaceAt,
   placeMissingSurfaceTabs,
-  requestLayoutSurfacePlacement,
   shareWithChat,
 } from "./surfaceSync";
 
@@ -137,14 +137,16 @@ export function toggleThreadSidePane(threadRef: ScopedThreadRef, openDefault: ()
     return;
   }
   const state = selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, threadRef);
-  if (chat) requestLayoutSurfacePlacement(threadRef, layoutSurfacePlacement(chat, false));
-  if (state.surfaces.length > 0) {
+  const open = () => {
+    if (state.surfaces.length === 0) return openDefault();
     // Open in the store with no tab shown: showing again would change nothing.
     if (state.isOpen) placeMissingSurfaceTabs(threadRef, true);
     else useRightPanelStore.getState().show(threadRef);
+    return true;
+  };
+  if (chat ? openLayoutSurfaceAt(threadRef, layoutSurfacePlacement(chat, false), open) : open()) {
     return;
   }
-  if (openDefault()) return;
   if (!chat || chat.tab.content.kind !== "chat") return;
   store.placeContent(
     createLayoutLauncherContent(chat.tab.content.target),
@@ -260,8 +262,8 @@ export function toggleThreadTerminalPane(threadRef: ScopedThreadRef, open: () =>
       location.tab.content.surfaceId === THREAD_TERMINAL_SURFACE_ID,
   );
   if (!tab) {
-    if (chat) requestLayoutSurfacePlacement(threadRef, layoutSurfacePlacement(chat, true));
-    open();
+    if (chat) openLayoutSurfaceAt(threadRef, layoutSurfacePlacement(chat, true), open);
+    else open();
     return;
   }
   const placed = chat !== null && atDestination(tab, chat, true);
@@ -320,6 +322,7 @@ export function openPullRequestWorkspace(threadRef: ScopedThreadRef, number: num
   store.showChatInNewWorkspace({ kind: "server", threadRef }, `PR #${number}`);
   const layout = useLayoutStore.getState().layout;
   const chat = findThreadChat(layout, threadRef);
+  let terminalBelow = false;
   if (chat) {
     const tabs = findLayoutSurfaceTabs(layout, threadRef);
     const isTerminal = (location: LayoutTabLocation) =>
@@ -333,10 +336,12 @@ export function openPullRequestWorkspace(threadRef: ScopedThreadRef, number: num
     // An open terminal comes along below; opening it again would not move it.
     const terminal = tabs.find(isTerminal);
     if (terminal) gatherBeside([terminal], chat, "down");
-    else requestLayoutSurfacePlacement(threadRef, { kind: "below" });
+    else terminalBelow = true;
     store.focusTab(chat.tab.id);
   }
-  useTerminalUiStateStore.getState().setTerminalOpen(threadRef, true);
+  const openTerminal = () => useTerminalUiStateStore.getState().setTerminalOpen(threadRef, true);
+  if (terminalBelow) openLayoutSurfaceAt(threadRef, { kind: "below" }, openTerminal);
+  else openTerminal();
 }
 
 /** Column widths captured when companions hide, keyed by thread: session-only like the resize itself. */
@@ -469,12 +474,14 @@ function showCompanionsOf(threadRef: ScopedThreadRef) {
   const focused = selectFocusedTab(store.layout);
   if (!chat) return;
   if (hidden.panel) {
-    requestLayoutSurfacePlacement(threadRef, layoutSurfacePlacement(chat, false));
-    useRightPanelStore.getState().syncFromLayout(threadRef, { open: true });
+    openLayoutSurfaceAt(threadRef, layoutSurfacePlacement(chat, false), () =>
+      useRightPanelStore.getState().syncFromLayout(threadRef, { open: true }),
+    );
   }
   if (hidden.terminal) {
-    requestLayoutSurfacePlacement(threadRef, layoutSurfacePlacement(chat, true));
-    useTerminalUiStateStore.getState().setTerminalOpen(threadRef, true);
+    openLayoutSurfaceAt(threadRef, layoutSurfacePlacement(chat, true), () =>
+      useTerminalUiStateStore.getState().setTerminalOpen(threadRef, true),
+    );
   }
   if (focused) useLayoutStore.getState().focusTab(focused.id);
   // A navigation hide refits the remaining columns; returning restores the widths it borrowed.
