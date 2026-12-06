@@ -453,7 +453,7 @@ it("a trailing slash alone keeps the saved endpoint in the grant", async () => {
       await dialog.getByRole("button", { name: "Save and enable" }).click();
       await expect.element(dialog).not.toBeInTheDocument();
       expect(persistedSettings).toEqual([]);
-      const raw = window.localStorage.getItem(grantKey);
+      const raw = window.localStorage.getItem("t3code:voice-audio-grant:v1");
       const grant = raw ? (JSON.parse(raw) as { destination?: { endpoint?: string } }) : null;
       expect(grant?.destination?.endpoint).toBe("https://stt.example.com/v1");
       await expect.element(destination).toHaveTextContent("Custom endpoint via Laptop");

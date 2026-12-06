@@ -787,6 +787,7 @@ export function CloudVoiceScreen() {
           footer={m(msg`Audio is sent through ${{ environment: envLabel }} using its API key.`)}
         >
           {CloudSpeechProvider.literals.map((provider) => {
+            if (provider === "custom") return null;
             const label = CLOUD_SPEECH_LABELS[provider];
             const routed = provider === "openrouter";
             const key = saved[provider];
