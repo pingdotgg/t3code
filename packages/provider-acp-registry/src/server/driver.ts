@@ -30,7 +30,7 @@ import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import type { AcpRegistryAdapterV2DriverEnv } from "./adapter.ts";
 import { makeLazyOrchestrationAdapter } from "@t3tools/provider-core/server/lazyOrchestrationAdapter";
 import { acpSelectionTransition } from "@t3tools/provider-core/server/selectionTransition";
-import { acpRegistryCapabilities } from "./capabilities.ts";
+import { acpRegistryCapabilities, isCopilotAcpSettings } from "./capabilities.ts";
 import { makeAcpRegistryTextGeneration } from "./textGeneration.ts";
 import { ProviderDriverError } from "@t3tools/provider-core/server/errors";
 import { makeManagedServerProvider } from "@t3tools/provider-core/server/managedProvider";
@@ -668,11 +668,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
       environment,
       hostEnvironment,
     );
-    const registryAgentId = effectiveConfig.source === "local" ? "" : effectiveConfig.agentId;
-    const copilot =
-      registryAgentId === "github-copilot-cli" ||
-      (effectiveConfig.source === "local" &&
-        /^copilot(?:\.exe|\.cmd)?$/i.test(effectiveConfig.commandPath.split(/[\\/]/).pop() ?? ""));
+    const copilot = isCopilotAcpSettings(effectiveConfig);
     const orchestrationAdapter = yield* makeLazyOrchestrationAdapter({
       adapter: {
         instanceId,

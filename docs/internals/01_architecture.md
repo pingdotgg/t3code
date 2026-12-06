@@ -30,7 +30,7 @@ default or sync promise.
 ## Durable intent and side effects
 
 Orchestration state is decided as events, and persisted projections are the source of truth once
-applied. The [orchestrator](../../apps/server/src/orchestration-v2/Orchestrator.ts) serializes
+applied. The [orchestrator](../../apps/server/src/orchestration-v2/OrchestratorLive.ts) serializes
 commands and decides events without doing I/O.
 [EventSink](../../apps/server/src/orchestration-v2/EventSink.ts) commits events, persisted
 projections, command receipts, and outbox effects in one database transaction, then notifies
