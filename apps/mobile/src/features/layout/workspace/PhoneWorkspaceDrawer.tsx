@@ -5,7 +5,7 @@ import { Image } from "expo-image";
 import { useGT, useMessages } from "gt-react-native";
 import { useEffect, useState, type ReactNode } from "react";
 import { Keyboard, Pressable, StyleSheet, View, useWindowDimensions } from "react-native";
-import { Gesture, GestureDetector } from "react-native-gesture-handler";
+import { GestureDetector, usePanGesture } from "react-native-gesture-handler";
 import Animated, {
   cancelAnimation,
   runOnJS,
@@ -27,11 +27,11 @@ import { dispatchRootStackReset, rootStackState } from "../../../lib/root-stack-
 import { settingsOpenIn } from "../../settings/settings-navigation";
 import { workspaceRoutesOf } from "../workspace-overlay-routes";
 import { useAdaptiveWorkspaceLayout, useWorkspacePaneState } from "../adaptive-workspace-context";
-import { phoneDrawerTouchBlock } from "./phone-drawer-touch-block";
 import { useSelectWorkspaceTab } from "./useSelectWorkspaceTab";
 import { WorkspaceThreadSidebar } from "./WorkspaceThreadSidebar";
 import { PullRequestGlyph } from "../../pull-requests/pullRequestGlyphs";
 import {
+  PhoneDrawerOpenGestureContext,
   PhoneWorkspaceDrawerContext,
   usePhoneDrawerSwipeBlocked,
 } from "./phone-workspace-drawer-context";
@@ -142,36 +142,30 @@ export function PhoneWorkspaceDrawer(props: {
   }));
   const backdropStyle = useAnimatedStyle(() => ({ opacity: progress.get() }));
   const edgeTop = insets.top + 44;
-  // oxlint-disable-next-line react/capitalized-calls -- Gesture.Pan is the native gesture builder
-  const openGesture = Gesture.Pan()
-    .enabled(props.enabled && !visible && canEdgeOpen && !swipeBlocked)
-    .maxPointers(1)
-    .activeOffsetX(12)
-    .failOffsetX(-10)
-    .failOffsetY([-15, 15])
-    .onTouchesDown((event, stateManager) => {
-      const touch = event.allTouches[0];
-      // A new touch clears a block a missed touch-end left behind; a scroller sets it again in JS.
-      phoneDrawerTouchBlock.set(false);
-      if (!touch || touch.absoluteY < edgeTop) stateManager.fail();
-    })
-    .onTouchesMove((_event, stateManager) => {
-      if (phoneDrawerTouchBlock.get()) stateManager.fail();
-    })
-    .onStart(() => {
+  const openGesture = usePanGesture({
+    enabled: props.enabled && !visible && canEdgeOpen && !swipeBlocked,
+    maxPointers: 1,
+    activeOffsetX: 12,
+    failOffsetX: -10,
+    failOffsetY: [-15, 15],
+    hitSlop: { top: -edgeTop },
+    onActivate: () => {
+      "worklet";
       openDragging.set(true);
       cancelAnimation(progress);
       dragStartProgress.set(progress.get());
       runOnJS(beginOpenDrag)();
-    })
-    .onUpdate((event) => {
+    },
+    onUpdate: (event) => {
+      "worklet";
       progress.set(
         Math.max(0, Math.min(1, dragStartProgress.get() + event.translationX / drawerWidth)),
       );
-    })
-    .onEnd((event, success) => {
+    },
+    onDeactivate: (event) => {
+      "worklet";
       openDragging.set(false);
-      if (!success) {
+      if (event.canceled) {
         settleDrawer(false);
         return;
       }
@@ -185,33 +179,37 @@ export function PhoneWorkspaceDrawer(props: {
       } else {
         settleDrawer(false);
       }
-    })
-    .onFinalize(() => {
+    },
+    onFinalize: () => {
+      "worklet";
       if (openDragging.get()) {
         openDragging.set(false);
         settleDrawer(false);
       }
-    });
-  // oxlint-disable-next-line react/capitalized-calls -- Gesture.Pan is the native gesture builder
-  const closeGesture = Gesture.Pan()
-    .enabled(props.enabled && visible)
-    .maxPointers(1)
-    .activeOffsetX(-12)
-    .failOffsetX(10)
-    .failOffsetY([-15, 15])
-    .onStart(() => {
+    },
+  });
+  const closeGesture = usePanGesture({
+    enabled: props.enabled && visible,
+    maxPointers: 1,
+    activeOffsetX: -12,
+    failOffsetX: 10,
+    failOffsetY: [-15, 15],
+    onActivate: () => {
+      "worklet";
       closeDragging.set(true);
       cancelAnimation(progress);
       dragStartProgress.set(progress.get());
-    })
-    .onUpdate((event) => {
+    },
+    onUpdate: (event) => {
+      "worklet";
       progress.set(
         Math.max(0, Math.min(1, dragStartProgress.get() + event.translationX / drawerWidth)),
       );
-    })
-    .onEnd((event, success) => {
+    },
+    onDeactivate: (event) => {
+      "worklet";
       closeDragging.set(false);
-      if (!success) {
+      if (event.canceled) {
         settleDrawer(true);
         return;
       }
@@ -225,13 +223,15 @@ export function PhoneWorkspaceDrawer(props: {
       } else {
         settleDrawer(true);
       }
-    })
-    .onFinalize(() => {
+    },
+    onFinalize: () => {
+      "worklet";
       if (closeDragging.get()) {
         closeDragging.set(false);
         settleDrawer(true);
       }
-    });
+    },
+  });
   const preferences = useAtomValue(mobilePreferencesAtom);
   const organization: DrawerOrganization =
     (AsyncResult.isSuccess(preferences) ? preferences.value.drawerOrganization : undefined) ??
@@ -352,7 +352,9 @@ export function PhoneWorkspaceDrawer(props: {
             accessibilityElementsHidden={visible}
             importantForAccessibility={visible ? "no-hide-descendants" : "auto"}
           >
-            {props.children}
+            <PhoneDrawerOpenGestureContext value={props.enabled ? openGesture : null}>
+              {props.children}
+            </PhoneDrawerOpenGestureContext>
           </View>
         </GestureDetector>
         {props.enabled && mounted ? (

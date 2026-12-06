@@ -1,4 +1,5 @@
 import { createContext, use, useSyncExternalStore } from "react";
+import type { PanGesture } from "react-native-gesture-handler";
 
 export const PhoneWorkspaceDrawerContext = createContext<{ readonly open: () => void } | null>(
   null,
@@ -6,6 +7,13 @@ export const PhoneWorkspaceDrawerContext = createContext<{ readonly open: () => 
 
 export function usePhoneWorkspaceDrawer() {
   return use(PhoneWorkspaceDrawerContext);
+}
+
+/** The phone drawer's swipe-open pan gesture, so horizontal scrollers can block it natively. */
+export const PhoneDrawerOpenGestureContext = createContext<PanGesture | null>(null);
+
+export function usePhoneDrawerOpenGesture() {
+  return use(PhoneDrawerOpenGestureContext);
 }
 
 let swipeBlockCount = 0;

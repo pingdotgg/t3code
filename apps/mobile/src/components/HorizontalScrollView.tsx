@@ -1,27 +1,30 @@
 import type { ComponentProps } from "react";
-import { ScrollView, type GestureResponderEvent } from "react-native";
+import { ScrollView } from "react-native";
+import { GestureDetector, useNativeGesture, type PanGesture } from "react-native-gesture-handler";
 
-import { phoneDrawerTouchBlock } from "../features/layout/workspace/phone-drawer-touch-block";
+import { usePhoneDrawerOpenGesture } from "../features/layout/workspace/phone-workspace-drawer-context";
 
-/** A horizontal ScrollView that the phone drawer's swipe-open never steals a drag from. */
-export function HorizontalScrollView(props: Omit<ComponentProps<typeof ScrollView>, "horizontal">) {
-  const { onTouchStart, onTouchEnd, onTouchCancel, ...rest } = props;
+type HorizontalScrollViewProps = Omit<ComponentProps<typeof ScrollView>, "horizontal">;
+
+function DrawerGuardedHorizontalScrollView(
+  props: HorizontalScrollViewProps & { readonly openGesture: PanGesture },
+) {
+  const { openGesture, ...scrollProps } = props;
+  const scrollGesture = useNativeGesture({
+    block: openGesture,
+    shouldCancelWhenOutside: false,
+    delaysChildPressedState: false,
+  });
   return (
-    <ScrollView
-      {...rest}
-      horizontal
-      onTouchStart={(event: GestureResponderEvent) => {
-        phoneDrawerTouchBlock.set(true);
-        onTouchStart?.(event);
-      }}
-      onTouchEnd={(event: GestureResponderEvent) => {
-        phoneDrawerTouchBlock.set(false);
-        onTouchEnd?.(event);
-      }}
-      onTouchCancel={(event: GestureResponderEvent) => {
-        phoneDrawerTouchBlock.set(false);
-        onTouchCancel?.(event);
-      }}
-    />
+    <GestureDetector gesture={scrollGesture}>
+      <ScrollView {...scrollProps} horizontal />
+    </GestureDetector>
   );
+}
+
+/** A horizontal ScrollView that blocks the phone drawer's swipe-open natively on the UI thread. */
+export function HorizontalScrollView(props: HorizontalScrollViewProps) {
+  const openGesture = usePhoneDrawerOpenGesture();
+  if (!openGesture) return <ScrollView {...props} horizontal />;
+  return <DrawerGuardedHorizontalScrollView {...props} openGesture={openGesture} />;
 }
