@@ -253,11 +253,9 @@ const historyLogPath = (logsDir: string, threadId = "thread-1") =>
 interface CreateManagerOptions {
   shellResolver?: () => string;
   env?: NodeJS.ProcessEnv;
-  subprocessInspector?: (terminalPid: number) => Effect.Effect<{
-    readonly hasRunningSubprocess: boolean;
-    readonly childCommand: string | null;
-    readonly processIds: ReadonlyArray<number>;
-  }>;
+  subprocessInspector?: Parameters<
+    typeof TerminalManager.makeWithOptions
+  >[0]["subprocessInspector"];
   processTable?: Effect.Effect<
     ReadonlyArray<{ readonly pid: number; readonly ppid: number; readonly name: string }>,
     never
@@ -4186,6 +4184,10 @@ it.layer(
         });
         const target = { threadId: "thread-1", terminalId: DEFAULT_TERMINAL_ID };
         yield* manager.open(openInput());
+        expect((yield* manager.listMetadata)[0]?.hasRunningSubprocess).toBe(true);
+
+        yield* TestClock.adjust("1 second");
+        expect(inspections).toBe(1);
 
         const busyNotified = yield* Deferred.make<void>();
         const idleNotified = yield* Deferred.make<void>();
@@ -4214,14 +4216,14 @@ it.layer(
 
         yield* manager.write({ ...target, data: "echo hi\r" });
 
-        expect(inspections).toBe(0);
+        expect(inspections).toBe(1);
         expect((yield* manager.listMetadata)[0]?.hasRunningSubprocess).toBe(true);
         yield* Deferred.await(busyNotified);
 
         yield* TestClock.adjust("1 second");
         yield* Deferred.await(idleNotified);
 
-        expect(inspections).toBe(1);
+        expect(inspections).toBe(2);
         expect((yield* manager.listMetadata)[0]?.hasRunningSubprocess).toBe(false);
         expect(observedBusy).toEqual([true, false]);
 
@@ -4231,6 +4233,63 @@ it.layer(
         ptyAdapter.processes[0]!.emitExit({ exitCode: 0, signal: null });
         yield* Deferred.await(exitedNotified);
         expect((yield* manager.listMetadata)[0]?.hasRunningSubprocess).toBe(false);
+      }).pipe(Effect.provide(TestClock.layer())),
+  );
+
+  it.effect(
+    "reports a newly opened terminal as busy until its first successful subprocess poll",
+    () =>
+      Effect.gen(function* () {
+        let inspections = 0;
+        const firstInspectionFailed = yield* Deferred.make<void>();
+        const { manager } = yield* createManager(5, {
+          subprocessPollIntervalMs: 1_000,
+          processKillGraceMs: 0,
+          subprocessInspector: () =>
+            Effect.gen(function* () {
+              inspections += 1;
+              if (inspections === 1) {
+                yield* Deferred.succeed(firstInspectionFailed, undefined);
+                return yield* new TerminalManager.TerminalSubprocessCheckError({
+                  command: "ps",
+                  exitCode: 1,
+                });
+              }
+              return { hasRunningSubprocess: false, childCommand: null, processIds: [] };
+            }),
+        });
+        const target = { threadId: "thread-1", terminalId: DEFAULT_TERMINAL_ID };
+        yield* manager.open(openInput());
+
+        expect(inspections).toBe(0);
+        expect((yield* manager.listMetadata)[0]?.hasRunningSubprocess).toBe(true);
+
+        const idleNotified = yield* Deferred.make<void>();
+        const observedBusy: boolean[] = [];
+        const unsubscribe = yield* manager.subscribeMetadata((event) =>
+          Effect.gen(function* () {
+            if (event.type !== "upsert" || event.terminal.threadId !== target.threadId) return;
+            observedBusy.push(event.terminal.hasRunningSubprocess);
+            if (!event.terminal.hasRunningSubprocess) {
+              yield* Deferred.succeed(idleNotified, undefined);
+            }
+          }),
+        );
+        yield* Effect.addFinalizer(() => Effect.sync(unsubscribe));
+
+        yield* TestClock.adjust("1 second");
+        yield* Deferred.await(firstInspectionFailed);
+        yield* Effect.yieldNow;
+        expect(inspections).toBe(1);
+        expect((yield* manager.listMetadata)[0]?.hasRunningSubprocess).toBe(true);
+        expect(observedBusy).toEqual([]);
+
+        yield* TestClock.adjust("1 second");
+        yield* Deferred.await(idleNotified);
+
+        expect(inspections).toBe(2);
+        expect((yield* manager.listMetadata)[0]?.hasRunningSubprocess).toBe(false);
+        expect(observedBusy).toEqual([false]);
       }).pipe(Effect.provide(TestClock.layer())),
   );
 
