@@ -7,7 +7,11 @@ import * as NodePath from "node:path";
 import * as NodeStreamPromises from "node:stream/promises";
 import * as NodeUtil from "node:util";
 
-import { MAC_UPDATE_PUBLIC_KEY, macUpdateSignedMessage } from "@t3tools/shared/macUpdateSignature";
+import {
+  MAC_UPDATE_PUBLIC_KEY,
+  macUpdateArchiveArchitecture,
+  macUpdateSignedMessage,
+} from "@t3tools/shared/macUpdateSignature";
 import { DESKTOP_APP_ID } from "@t3tools/shared/productIdentity";
 
 const execFile = NodeUtil.promisify(NodeChildProcess.execFile);
@@ -28,6 +32,22 @@ export function needsBundleSwap(bundlePath: string): boolean {
     encoding: "utf8",
   });
   return isAdHocOrUnsigned({ status: result.status, stderr: result.stderr ?? "" });
+}
+
+export function resolveMacUpdateArchitecture(
+  archiveName: string,
+  runningArch: string,
+  runningUnderArm64Translation: boolean,
+): "arm64" | "x64" {
+  const arch = macUpdateArchiveArchitecture(archiveName);
+  if (arch === undefined) throw new Error(`Cannot tell the CPU of ${archiveName}.`);
+  if (
+    arch === runningArch ||
+    (arch === "arm64" && runningArch === "x64" && runningUnderArm64Translation)
+  ) {
+    return arch;
+  }
+  throw new Error(`The ${arch} update does not run on ${runningArch}.`);
 }
 
 export async function verifyUpdateArchive(input: {
@@ -92,16 +112,26 @@ export function checkStagedBundle(
 const plistValue = async (plist: string, key: string) =>
   (await execFile("/usr/bin/plutil", ["-extract", key, "raw", "-o", "-", plist])).stdout.trim();
 
-// Waits for the app to exit, swaps the bundle, and restores the old one if the move fails.
+// Keep the previous bundle until LaunchServices accepts the replacement.
 export const SWAP_BUNDLE_SCRIPT = [
   "pid=$1; stage=$2; staged=$3; app=$4; relaunch=$5",
   'while kill -0 "$pid" 2>/dev/null; do sleep 0.2; done',
-  'if mv "$app" "$stage/previous.app"; then',
-  '  mv "$staged" "$app" || mv "$stage/previous.app" "$app"',
+  'previous="$stage/previous.app"',
+  'if ! mv "$app" "$previous"; then',
+  '  [ "$relaunch" = 1 ] && open "$app"',
+  "  exit 1",
   "fi",
-  '[ -d "$app" ] && rm -rf "$stage"',
+  'if mv "$staged" "$app"; then',
+  '  if [ "$relaunch" != 1 ] || open "$app"; then',
+  '    rm -rf "$stage"',
+  "    exit 0",
+  "  fi",
+  '  mv "$app" "$staged" || exit 1',
+  "fi",
+  'mv "$previous" "$app" || exit 1',
+  'rm -rf "$stage"',
   '[ "$relaunch" = 1 ] && open "$app"',
-  "exit 0",
+  "exit 1",
 ].join("\n");
 
 /**
@@ -160,6 +190,10 @@ export async function stageBundleSwap(input: {
       ],
       { detached: true, stdio: "ignore" },
     );
+    await new Promise<void>((resolve, reject) => {
+      child.once("spawn", resolve);
+      child.once("error", reject);
+    });
     child.unref();
   } catch (error) {
     await NodeFSP.rm(stage, { recursive: true, force: true });

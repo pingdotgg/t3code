@@ -90,9 +90,10 @@ Ed25519 key in the `T3CODEJP_MAC_UPDATE_SIGNING_KEY` secret, over the app ID, ve
 and the ZIP's SHA-512 ([macUpdateSignature.ts](../../packages/shared/src/macUpdateSignature.ts)).
 The app verifies that signature with its embedded public key, then checks the extracted
 bundle's identifier, version, and architecture before quitting; any mismatch fails the
-install and keeps the running app. A release with macOS update manifests fails without the
-secret. Rotating the key ships a new public key, so installs older than the rotation must
-update once by DMG.
+install and keeps the running app. The updater restores the previous bundle if the move fails
+or LaunchServices rejects the new bundle. A release with macOS update manifests fails if the
+secret is missing or does not match the public key. Rotating the key ships a new public key,
+so installs older than the rotation must update once by DMG.
 
 User data lives outside the bundle and carries over, but macOS asks once per update for
 Keychain access to the app's Safe Storage item; users should choose Always Allow.

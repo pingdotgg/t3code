@@ -6,8 +6,13 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import * as NodeStreamPromises from "node:stream/promises";
 
-import { macUpdateSignedMessage } from "@t3tools/shared/macUpdateSignature";
-import { Console, Effect } from "effect";
+import {
+  MAC_UPDATE_PUBLIC_KEY,
+  macUpdateArchiveArchitecture,
+  macUpdateSignedMessage,
+} from "@t3tools/shared/macUpdateSignature";
+import * as Console from "effect/Console";
+import * as Effect from "effect/Effect";
 
 import { parseUpdateManifest, serializeUpdateManifest } from "./lib/update-manifest.ts";
 
@@ -21,8 +26,15 @@ export async function sha512Base64(filePath: string): Promise<string> {
 export async function signMacUpdateManifests(
   directory: string,
   privateKeyPem: string,
+  publicKey: string = MAC_UPDATE_PUBLIC_KEY,
 ): Promise<ReadonlyArray<string>> {
   const privateKey = NodeCrypto.createPrivateKey(privateKeyPem);
+  const derivedPublicKey = NodeCrypto.createPublicKey(privateKey)
+    .export({ type: "spki", format: "der" })
+    .toString("base64");
+  if (privateKey.asymmetricKeyType !== "ed25519" || derivedPublicKey !== publicKey) {
+    throw new Error("T3CODEJP_MAC_UPDATE_SIGNING_KEY does not match the app's public key.");
+  }
   const manifests = (await NodeFSP.readdir(directory)).filter((name) => name.endsWith("-mac.yml"));
   for (const name of manifests) {
     const manifestPath = NodePath.join(directory, name);
@@ -34,7 +46,7 @@ export async function signMacUpdateManifests(
     const files = await Promise.all(
       manifest.files.map(async (file) => {
         if (!file.url.endsWith(".zip")) return file;
-        const arch = /-(arm64|x64)\.zip$/.exec(file.url)?.[1];
+        const arch = macUpdateArchiveArchitecture(file.url);
         if (arch === undefined) throw new Error(`Cannot tell the CPU of ${file.url}.`);
         const sha512 = await sha512Base64(NodePath.join(directory, file.url));
         if (sha512 !== file.sha512) throw new Error(`${file.url} does not match ${name}.`);

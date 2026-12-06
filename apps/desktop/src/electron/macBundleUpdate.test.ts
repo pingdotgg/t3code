@@ -14,6 +14,7 @@ import {
   SWAP_BUNDLE_SCRIPT,
   checkStagedBundle,
   isAdHocOrUnsigned,
+  resolveMacUpdateArchitecture,
   verifyUpdateArchive,
 } from "./macBundleUpdate.ts";
 
@@ -24,9 +25,10 @@ afterEach(() => {
   }
 });
 
-const exitedPid = () => NodeChildProcess.spawnSync("sh", ["-c", "exit 0"]).pid;
+// Git for Windows supplies a POSIX shell even when sh is absent from PATH.
+const shellArgs = ["-c", "alias.run-shell=!sh", "run-shell", "-c"];
 
-function setup(options: { readonly stageNewBundle: boolean }) {
+function setup(options: { readonly stageNewBundle: boolean; readonly failRelaunch?: boolean }) {
   const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-bundle-swap-"));
   directories.push(root);
   const app = NodePath.join(root, "T3CodeJP.app");
@@ -39,17 +41,26 @@ function setup(options: { readonly stageNewBundle: boolean }) {
     NodeFS.mkdirSync(staged);
     NodeFS.writeFileSync(NodePath.join(staged, "version"), "new");
   }
-  const result = NodeChildProcess.spawnSync("sh", [
-    "-c",
-    SWAP_BUNDLE_SCRIPT,
-    "t3-update",
-    String(exitedPid()),
-    stage,
-    staged,
-    app,
-    "0",
-  ]);
-  return { app, stage, status: result.status };
+  const exited = NodeChildProcess.spawnSync("git", [...shellArgs, "exit 0"]);
+  const script = options.failRelaunch
+    ? 'open() { version=$(cat "$1/version"); echo "$version"; [ "$version" = old ]; }\n' +
+      SWAP_BUNDLE_SCRIPT
+    : SWAP_BUNDLE_SCRIPT;
+  const result = NodeChildProcess.spawnSync(
+    "git",
+    [
+      ...shellArgs,
+      script,
+      "t3-update",
+      String(exited.pid),
+      stage,
+      staged,
+      app,
+      options.failRelaunch ? "1" : "0",
+    ],
+    { encoding: "utf8" },
+  );
+  return { app, stage, status: result.status, stdout: result.stdout };
 }
 
 describe("SWAP_BUNDLE_SCRIPT", () => {
@@ -62,8 +73,37 @@ describe("SWAP_BUNDLE_SCRIPT", () => {
 
   it("restores the installed bundle when the new one cannot move into place", () => {
     const { app, status } = setup({ stageNewBundle: false });
-    expect(status).toBe(0);
+    expect(status).toBe(1);
     expect(NodeFS.readFileSync(NodePath.join(app, "version"), "utf8")).toBe("old");
+  });
+
+  it("restores and relaunches the installed bundle if opening the new bundle fails", () => {
+    const { app, stage, status, stdout } = setup({ stageNewBundle: true, failRelaunch: true });
+    expect(NodeFS.readFileSync(NodePath.join(app, "version"), "utf8")).toBe("old");
+    expect(stdout.trim().split(/\r?\n/)).toEqual(["new", "old"]);
+    expect(status).toBe(1);
+    expect(NodeFS.existsSync(stage)).toBe(false);
+  });
+});
+
+describe("resolveMacUpdateArchitecture", () => {
+  it.each([
+    { name: "T3CodeJP-arm64.zip", arch: "arm64", rosetta: false, expected: "arm64" },
+    { name: "T3CodeJP-x64.zip", arch: "x64", rosetta: false, expected: "x64" },
+    { name: "T3CodeJP-arm64.zip", arch: "x64", rosetta: true, expected: "arm64" },
+  ])(
+    "verifies the selected ZIP on $arch (Rosetta: $rosetta)",
+    ({ name, arch, rosetta, expected }) => {
+      expect(resolveMacUpdateArchitecture(name, arch, rosetta)).toBe(expected);
+    },
+  );
+
+  it.each([
+    { name: "T3CodeJP-arm64.zip", arch: "x64" },
+    { name: "T3CodeJP-x64.zip", arch: "arm64" },
+    { name: "T3CodeJP.zip", arch: "arm64" },
+  ])("rejects $name on $arch", ({ name, arch }) => {
+    expect(() => resolveMacUpdateArchitecture(name, arch, false)).toThrow();
   });
 });
 

@@ -8,7 +8,12 @@ import { app } from "electron";
 
 import { AppImageUpdater, MacUpdater, NsisUpdater, autoUpdater } from "electron-updater";
 
-import { macAppBundlePath, needsBundleSwap, stageBundleSwap } from "./macBundleUpdate.ts";
+import {
+  macAppBundlePath,
+  needsBundleSwap,
+  resolveMacUpdateArchitecture,
+  stageBundleSwap,
+} from "./macBundleUpdate.ts";
 
 type AutoUpdater = typeof autoUpdater;
 type SpawnLog = (cmd: string, args?: Array<string>, ...rest: Array<unknown>) => Promise<boolean>;
@@ -237,7 +242,7 @@ export const make = ElectronUpdater.of({
             downloadedUpdateHelper: {
               file: string | null;
               versionInfo: { version: string } | null;
-              fileInfo: { info: { signature?: string } } | null;
+              fileInfo: { info: { url: string; signature?: string } } | null;
             } | null;
           }
         ).downloadedUpdateHelper;
@@ -245,13 +250,18 @@ export const make = ElectronUpdater.of({
           try: () => {
             const zipPath = downloaded?.file;
             const version = downloaded?.versionInfo?.version;
-            if (!zipPath || !version) throw new Error("No downloaded update to install.");
+            const file = downloaded?.fileInfo?.info;
+            if (!zipPath || !version || !file) throw new Error("No downloaded update to install.");
             return stageBundleSwap({
               zipPath,
               bundlePath,
               version,
-              signature: downloaded?.fileInfo?.info.signature,
-              arch,
+              signature: file.signature,
+              arch: resolveMacUpdateArchitecture(
+                file.url,
+                arch,
+                app.runningUnderARM64Translation === true,
+              ),
               relaunch: isForceRunAfter,
             });
           },

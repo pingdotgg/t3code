@@ -19,6 +19,7 @@ afterEach(() => {
 
 const keys = NodeCrypto.generateKeyPairSync("ed25519");
 const privateKeyPem = keys.privateKey.export({ type: "pkcs8", format: "pem" }).toString();
+const publicKey = keys.publicKey.export({ type: "spki", format: "der" }).toString("base64");
 const sha512 = (contents: string) =>
   NodeCrypto.createHash("sha512").update(contents).digest("base64");
 
@@ -44,9 +45,18 @@ releaseDate: '2026-12-06T00:00:00.000Z'
 }
 
 describe("signMacUpdateManifests", () => {
+  it("rejects a private key that does not match the app's public key", async () => {
+    const directory = releaseAssets({});
+    await expect(signMacUpdateManifests(directory, privateKeyPem)).rejects.toThrow(
+      "does not match the app's public key",
+    );
+  });
+
   it("signs each ZIP so the app's public key verifies it", async () => {
     const directory = releaseAssets({});
-    expect(await signMacUpdateManifests(directory, privateKeyPem)).toEqual(["nightly-mac.yml"]);
+    expect(await signMacUpdateManifests(directory, privateKeyPem, publicKey)).toEqual([
+      "nightly-mac.yml",
+    ]);
 
     const manifestPath = NodePath.join(directory, "nightly-mac.yml");
     const manifest = parseUpdateManifest(
@@ -73,7 +83,7 @@ describe("signMacUpdateManifests", () => {
 
   it("refuses a ZIP that does not match its manifest", async () => {
     const directory = releaseAssets({ zipSha512: sha512("other") });
-    await expect(signMacUpdateManifests(directory, privateKeyPem)).rejects.toThrow(
+    await expect(signMacUpdateManifests(directory, privateKeyPem, publicKey)).rejects.toThrow(
       "does not match",
     );
   });
