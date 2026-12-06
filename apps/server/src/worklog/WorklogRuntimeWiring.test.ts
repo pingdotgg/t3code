@@ -114,7 +114,7 @@ describe("WorklogRuntimeWiring", () => {
            '2026-11-22T08:21:00.000Z', NULL, '{}')
       `;
 
-      yield* WorklogRuntimeWiring.runWorklogEventSubscription({ environmentId: "env-hub" }).pipe(
+      yield* WorklogRuntimeWiring.runWorklogEventSubscription({ environmentId: "env-local" }).pipe(
         Effect.provide(
           Layer.mock(Orchestrator.OrchestratorV2)({
             streamDomainEvents: Stream.fromIterable([
@@ -130,12 +130,31 @@ describe("WorklogRuntimeWiring", () => {
       const live = yield* store.queryEntries();
       assert.deepStrictEqual(
         live.map((entry) => `${entry.runId}|${entry.environmentId}|${entry.durationMs}`),
-        [`run-done|env-hub|${20 * 60_000}`],
+        [`run-done|env-local|${20 * 60_000}`],
       );
 
       const service = yield* WorklogService;
+      yield* service.createIcalFeed({
+        name: "Live history",
+        rawToken: "live-history",
+        gapToleranceMinutes: 0,
+      });
+      const liveIdentity = (ics: string) => {
+        const event = ics
+          .replace(/\r\n[ \t]/g, "")
+          .split("BEGIN:VEVENT\r\n")
+          .find((event) => event.includes("DTEND:20261122T082000Z"))!;
+        return {
+          summary: event.match(/^SUMMARY:(.*)\r$/m)![1],
+          uid: event.match(/^UID:(.*)\r$/m)![1],
+        };
+      };
+      const before = liveIdentity((yield* service.renderIcalFeedByToken("live-history")).icsText);
+      assert.strictEqual(before.uid, "wl-run-run-done@t3.codes");
       // A client backfill may name this environment differently; it must update, not collide.
       yield* service.backfillFromOrchestrationV2({ environmentId: "env-real" });
+      const after = liveIdentity((yield* service.renderIcalFeedByToken("live-history")).icsText);
+      assert.deepStrictEqual(after, before);
       const afterBackfill = yield* store.queryEntries();
       assert.deepStrictEqual(afterBackfill.map((entry) => String(entry.runId)).toSorted(), [
         "run-busy",
