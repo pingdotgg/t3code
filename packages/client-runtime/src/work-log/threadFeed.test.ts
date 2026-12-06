@@ -2518,6 +2518,7 @@ describe("resolveLatestResponseStart", () => {
     expect(resolveLatestResponseStart([], { hasMoreHistory: true })).toEqual({
       kind: "load-history",
       gapSeamItemId: null,
+      fallbackMessageId: null,
     });
     const toolsOnly = buildThreadFeed([
       projected({ ...command("2026-06-20T00:00:05.000Z"), ordinal: 4 }, 0),
@@ -2526,6 +2527,7 @@ describe("resolveLatestResponseStart", () => {
     expect(resolveLatestResponseStart(toolsOnly, { hasMoreHistory: true })).toEqual({
       kind: "load-history",
       gapSeamItemId: null,
+      fallbackMessageId: null,
     });
     expect(resolveLatestResponseStart(toolsOnly, { hasMoreHistory: false })).toEqual({
       kind: "none",
@@ -2554,6 +2556,7 @@ describe("resolveLatestResponseStart", () => {
     expect(resolveLatestResponseStart(fragment, { hasMoreHistory: true })).toEqual({
       kind: "load-history",
       gapSeamItemId: null,
+      fallbackMessageId: MessageId.make("assistant-2a"),
     });
     expect(resolveLatestResponseStart(fragment, { hasMoreHistory: false })).toEqual({
       kind: "ready",
@@ -2562,6 +2565,7 @@ describe("resolveLatestResponseStart", () => {
     expect(resolveLatestResponseStart(feed.slice(5), { hasMoreHistory: true })).toEqual({
       kind: "load-history",
       gapSeamItemId: null,
+      fallbackMessageId: MessageId.make("assistant-2b"),
     });
   });
 
@@ -2592,6 +2596,7 @@ describe("resolveLatestResponseStart", () => {
     expect(resolveLatestResponseStart(feed.slice(3), { hasMoreHistory: true })).toEqual({
       kind: "load-history",
       gapSeamItemId: null,
+      fallbackMessageId: MessageId.make("assistant-2a"),
     });
     expect(resolveLatestResponseStart(feed.slice(0, 3), { hasMoreHistory: true })).toEqual({
       kind: "none",
@@ -2608,10 +2613,12 @@ describe("resolveLatestResponseStart", () => {
     expect(resolveLatestResponseStart(disjoint, { hasMoreHistory: false, gaps })).toEqual({
       kind: "load-history",
       gapSeamItemId: "item-assistant-2b",
+      fallbackMessageId: MessageId.make("assistant-2b"),
     });
     expect(resolveLatestResponseStart(disjoint, { hasMoreHistory: true, gaps })).toEqual({
       kind: "load-history",
       gapSeamItemId: "item-assistant-2b",
+      fallbackMessageId: MessageId.make("assistant-2b"),
     });
 
     const disjointToolsOnly = buildThreadFeed([
@@ -2627,6 +2634,7 @@ describe("resolveLatestResponseStart", () => {
     ).toEqual({
       kind: "load-history",
       gapSeamItemId: "item-cmd-6",
+      fallbackMessageId: null,
     });
 
     const multipleGaps = [
@@ -2638,6 +2646,7 @@ describe("resolveLatestResponseStart", () => {
     ).toEqual({
       kind: "load-history",
       gapSeamItemId: "item-assistant-2b",
+      fallbackMessageId: MessageId.make("assistant-2b"),
     });
 
     const boundedBelowGap = buildThreadFeed([
@@ -2663,5 +2672,109 @@ describe("resolveLatestResponseStart", () => {
         gaps: [{ seamItemId: "item-user-2", ordinal: 4 }],
       }),
     ).toEqual({ kind: "none" });
+  });
+
+  it("skips empty streaming assistant messages while keeping attachment-only messages", () => {
+    const emptyStreaming: OrchestrationV2TurnItem = {
+      ...assistantMessage("2026-06-20T00:00:02.000Z"),
+      id: TurnItemId.make("item-empty"),
+      messageId: MessageId.make("assistant-empty"),
+      ordinal: 1,
+      text: "   ",
+      streaming: true,
+    };
+    expect(
+      resolveLatestResponseStart(
+        buildThreadFeed([
+          projected(makeMessage("user-1", "user", 0), 0),
+          projected(emptyStreaming, 1),
+        ]),
+      ),
+    ).toEqual({ kind: "none" });
+
+    expect(
+      resolveLatestResponseStart(
+        buildThreadFeed([
+          projected(makeMessage("user-1", "user", 0), 0),
+          projected(emptyStreaming, 1),
+          projected(makeMessage("assistant-real", "assistant", 2), 2),
+        ]),
+      ),
+    ).toEqual({
+      kind: "ready",
+      messageId: MessageId.make("assistant-real"),
+    });
+
+    const imageOnly: OrchestrationV2TurnItem = {
+      ...assistantMessage("2026-06-20T00:00:02.000Z"),
+      id: TurnItemId.make("item-image"),
+      messageId: MessageId.make("assistant-image"),
+      ordinal: 1,
+      text: "",
+      attachments: [
+        {
+          type: "image",
+          id: "att-1",
+          name: "chart.png",
+          mimeType: "image/png",
+          sizeBytes: 128,
+        },
+      ],
+    };
+    expect(
+      resolveLatestResponseStart(
+        buildThreadFeed([projected(makeMessage("user-1", "user", 0), 0), projected(imageOnly, 1)]),
+      ),
+    ).toEqual({
+      kind: "ready",
+      messageId: MessageId.make("assistant-image"),
+    });
+  });
+
+  it("respects zen visibility and does not select hidden progress assistant messages", () => {
+    const feed = buildThreadFeed([
+      projected(makeMessage("user-1", "user", 0), 0),
+      projected(makeMessage("assistant-progress", "assistant", 1), 1),
+      projected({ ...command("2026-06-20T00:00:03.000Z"), ordinal: 2 }, 2),
+      projected(makeMessage("assistant-final", "assistant", 3), 3),
+    ]);
+    expect(resolveLatestResponseStart(feed, { toolCallVisibility: "zen" })).toEqual({
+      kind: "ready",
+      messageId: MessageId.make("assistant-final"),
+    });
+
+    const activeRun: ThreadFeedLatestRun = {
+      runId,
+      status: "running",
+      startedAt: "2026-06-20T00:00:01.000Z",
+      completedAt: null,
+    };
+    const inProgressFeed = buildThreadFeed([
+      projected(makeMessage("user-1", "user", 0), 0),
+      projected(makeMessage("assistant-progress", "assistant", 1), 1),
+    ]);
+    expect(
+      resolveLatestResponseStart(inProgressFeed, {
+        toolCallVisibility: "zen",
+        latestRun: activeRun,
+        activeWorkStartedAt: activeRun.startedAt,
+      }),
+    ).toEqual({ kind: "none" });
+
+    const truncatedZen = buildThreadFeed([
+      projected(makeMessage("assistant-progress", "assistant", 1), 1),
+      projected({ ...command("2026-06-20T00:00:03.000Z"), ordinal: 2 }, 2),
+      projected(makeMessage("assistant-final", "assistant", 3), 3),
+    ]);
+    expect(
+      resolveLatestResponseStart(truncatedZen, {
+        hasMoreHistory: true,
+        toolCallVisibility: "zen",
+      }),
+    ).toEqual({
+      kind: "load-history",
+      gapSeamItemId: null,
+      fallbackMessageId: MessageId.make("assistant-final"),
+    });
   });
 });

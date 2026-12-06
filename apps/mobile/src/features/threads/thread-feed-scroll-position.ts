@@ -31,3 +31,27 @@ export function resolveThreadFeedSubmissionAnchor<AnchorId>(input: {
 
   return input.queuedMessageCount > 0 ? null : input.submittedMessageId;
 }
+
+export function shouldShowResponseStartJump(params: {
+  readonly rowIndex: number;
+  readonly rowPosition: number | undefined;
+  readonly scroll: number;
+  readonly scrollLength: number;
+  readonly contentLength: number;
+  readonly headerSize: number;
+  readonly paddingTop: number;
+  readonly topInset: number;
+  readonly isAtStart: boolean;
+  readonly isAtEnd: boolean;
+}): boolean {
+  // Hidden inside a collapsed run fold: show so tapping unfolds and lands on it.
+  if (params.rowIndex < 0) return true;
+  if (params.scrollLength <= 0) return false;
+  if (params.isAtStart && params.isAtEnd && params.contentLength <= params.scrollLength + 1) {
+    return false;
+  }
+  if (params.rowPosition === undefined) return false;
+  const rowTop = params.paddingTop + params.headerSize + params.rowPosition;
+  const visibleTop = params.scroll + params.topInset;
+  return rowTop < visibleTop - 8;
+}

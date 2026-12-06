@@ -58,6 +58,8 @@ function settleWidth(next: number) {
 
 const CONTROL_OVERLAY_OFFSET = CONTROL_HEIGHT + CONTROL_GAP - COMPOSER_CAPSULE_INSET;
 export const FLOATING_WORKING_CONTROL_COVERAGE = CONTROL_OVERLAY_OFFSET + CONTROL_GAP;
+const FALLBACK_CONTROL_PILL_CLASS_NAME =
+  "h-11 w-11 border border-border bg-glass-fallback shadow-md shadow-black/10";
 
 export function FloatingWorkingControl(props: {
   readonly colorScheme: "light" | "dark";
@@ -325,7 +327,8 @@ export function FloatingWorkingControl(props: {
           <ControlPill
             accessibilityLabel={gt`Jump to response start`}
             colorScheme={props.colorScheme}
-            glass
+            glass={useGlass}
+            className={useGlass ? undefined : FALLBACK_CONTROL_PILL_CLASS_NAME}
             icon={{ ios: "chevron.up", android: "keyboard_arrow_up" }}
             onPress={props.onResponseStart}
           />
@@ -381,7 +384,7 @@ export function FloatingWorkingControl(props: {
           >
             <ControlPill
               accessibilityLabel={gt`Scroll to end`}
-              className="h-11 w-11 border border-border bg-glass-fallback shadow-md shadow-black/10"
+              className={FALLBACK_CONTROL_PILL_CLASS_NAME}
               disabled={!props.showScrollToEnd}
               icon={{ ios: "chevron.down", android: "keyboard_arrow_down" }}
               onPress={props.onScrollToEnd}
@@ -392,7 +395,8 @@ export function FloatingWorkingControl(props: {
         <ControlPill
           accessibilityLabel={gt`Scroll to end`}
           colorScheme={props.colorScheme}
-          glass
+          glass={useGlass}
+          className={useGlass ? undefined : FALLBACK_CONTROL_PILL_CLASS_NAME}
           icon={{ ios: "chevron.down", android: "keyboard_arrow_down" }}
           onPress={props.onScrollToEnd}
         />
