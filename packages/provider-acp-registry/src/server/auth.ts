@@ -21,7 +21,11 @@ import * as EffectAcpErrors from "effect-acp/errors";
 
 import * as PtyAdapter from "@t3tools/shared/PtyAdapter";
 import * as ProviderAuthFlow from "@t3tools/provider-core/server/providerAuthFlow";
-import { normalizeAcpRegistryAuthMethods, normalizeAcpRegistryWebUrl } from "./probe.ts";
+import {
+  nativeSessionCapabilities,
+  normalizeAcpRegistryAuthMethods,
+  normalizeAcpRegistryWebUrl,
+} from "./probe.ts";
 import * as AcpRegistrySupport from "./AcpRegistrySupport.ts";
 import * as AcpRegistryRuntimeCoordinator from "./AcpRegistryRuntimeCoordinator.ts";
 import * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
@@ -361,17 +365,12 @@ export const makeAcpRegistryAuth = Effect.fn("makeAcpRegistryAuth")(function* (o
           return yield* failure("start", "The agent no longer advertises this sign-in method.");
         const verify = Effect.fn("AcpRegistryAuth.verify")(function* (
           session: Runtime,
-          capabilities: typeof initialized.agentCapabilities,
+          response: AcpSchema.InitializeResponse,
           message: string,
         ) {
           const ids = yield* options.recoverySessionIds ?? Effect.succeed([]);
-          const canList = capabilities?.sessionCapabilities?.list != null;
-          if (
-            ids.length > 0 &&
-            (!canList ||
-              capabilities?.loadSession ||
-              capabilities?.sessionCapabilities?.resume != null)
-          ) {
+          const { canList, canLoad, canResume } = nativeSessionCapabilities(response);
+          if (ids.length > 0 && (!canList || canLoad || canResume)) {
             let lastFailure: EffectAcpErrors.AcpError | undefined;
             let verified = false;
             let missing = 0;
@@ -439,7 +438,7 @@ export const makeAcpRegistryAuth = Effect.fn("makeAcpRegistryAuth")(function* (o
             );
           yield* verify(
             verifiedRuntime,
-            afterLogin.agentCapabilities,
+            afterLogin,
             "The provider could not create a session after terminal sign-in.",
           );
         } else {
@@ -459,7 +458,7 @@ export const makeAcpRegistryAuth = Effect.fn("makeAcpRegistryAuth")(function* (o
           yield* context.verifying;
           yield* verify(
             runtime,
-            initialized.agentCapabilities,
+            initialized,
             "The provider could not create a session after sign-in.",
           );
         }
