@@ -911,6 +911,8 @@ it.live.each([
   "dirty inner clone",
   "stored submodule",
   "uppercase marker",
+  "in-tree backup",
+  "bare clone with extra file",
   "edit after measuring",
 ] as const)("removes a worktree only when its ignored clone holds no work (%s)", (kind) =>
   runCleanupTest(
@@ -1011,6 +1013,21 @@ it.live.each([
         // On a case-sensitive disk Git does not read `.GIT` and finds the parent worktree instead.
         yield* commitLocally;
         yield* fs.rename(`${checkout}/.git`, `${checkout}/.GIT`);
+      }
+      if (kind === "in-tree backup") {
+        // The commit's only copies are the clone and a backup inside it, both removed together.
+        const backup = `${checkout}/.git/backup.git`;
+        yield* command(repo, ["clone", "--bare", "--no-hardlinks", repo, backup]);
+        yield* command(checkout, ["remote", "add", "backup", backup]);
+        yield* commitLocally;
+        yield* command(checkout, ["push", "--quiet", "backup", "HEAD:refs/heads/backup-main"]);
+      }
+      if (kind === "bare clone with extra file") {
+        // A bare repository keeps files of its own beside the Git data; only a fetch mirror is
+        // a regenerable copy of another repository.
+        const bare = `${checkouts}/bare`;
+        yield* command(repo, ["clone", "--bare", "--no-hardlinks", repo, bare]);
+        yield* fs.writeFileString(`${bare}/uncommitted.txt`, "irreplaceable work\n");
       }
       if (kind === "edit after measuring") {
         let measured = false;

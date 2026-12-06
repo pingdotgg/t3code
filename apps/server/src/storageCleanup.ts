@@ -533,30 +533,143 @@ const make = Effect.gen(function* () {
         "rev-parse",
         "--show-toplevel",
       ]);
-      const unpushedCommits = Effect.fnUntraced(function* (gitDir: string[]) {
-        const remotes = yield* inspect("nestedRepositoryRemotes", target, [
-          ...gitDir,
+      const rootReal = yield* fs
+        .realPath(root)
+        .pipe(Effect.orElseSucceed(() => path.resolve(root)));
+      // Anything under the worktree is removed with it, so it cannot prove publication.
+      const removedWithWorktree = (candidate: string) =>
+        pathKey(candidate) === pathKey(rootReal) || inside(rootReal, candidate);
+      // The URL Git contacts after `url.<base>.insteadOf` rewrites. A local path can stand for a
+      // network destination, and reading that destination can make Windows sign in.
+      const readableLocalRemote = Effect.fnUntraced(function* (
+        repositoryPath: string,
+        gitDir: string[],
+        configuredUrl: string,
+      ) {
+        const expanded = yield* git.execute({
+          operation: "StorageCleanup.nestedRepositoryRemoteUrl",
+          cwd: repositoryPath,
+          args: [...gitDir, "ls-remote", "--get-url", "--", configuredUrl],
+          allowNonZeroExit: true,
+          maxOutputBytes: 1024,
+        });
+        if (expanded.exitCode !== 0 || expanded.stdoutTruncated) return undefined;
+        const url = expanded.stdout.trim().replace(/^file:\/\//, "");
+        // Statting a network path makes Windows sign in to its host with the user's credentials.
+        if (!path.isAbsolute(url) || isNetworkPath(url)) return undefined;
+        return (yield* fs.exists(url)) ? url : undefined;
+      });
+      // Refs of a repository that survives the cleanup. The shadowed rewrite keeps Git from
+      // expanding the checked URL a second time as it is contacted.
+      const remoteRefs = Effect.fnUntraced(function* (repositoryPath: string, url: string) {
+        const refs = yield* git.execute({
+          operation: "StorageCleanup.nestedRepositoryRemoteRefs",
+          cwd: repositoryPath,
+          args: ["-c", `url.${url}.insteadOf=${url}`, "ls-remote", "--", url],
+          allowNonZeroExit: true,
+          maxOutputBytes: 4 * 1024 * 1024,
+        });
+        if (refs.exitCode !== 0 || refs.stdoutTruncated) return [];
+        return refs.stdout
+          .split("\n")
+          .filter((ref) => ref !== "")
+          .map((ref) => `^${ref.split("\t")[0]}\n`);
+      });
+      const repositoryRemotes = Effect.fnUntraced(function* (repositoryPath: string) {
+        const read = (args: string[]) =>
+          git.execute({
+            operation: "StorageCleanup.nestedRepositoryRemotes",
+            cwd: repositoryPath,
+            args,
+            allowNonZeroExit: true,
+            maxOutputBytes: 64 * 1024,
+          });
+        const explicit = yield* read([
+          `--git-dir=${repositoryPath}`,
           "config",
           "--get-regexp",
           "^remote\\..*\\.url$",
         ]);
-        const published: string[] = [];
+        const result =
+          explicit.exitCode === 0
+            ? explicit
+            : yield* read(["config", "--get-regexp", "^remote\\..*\\.url$"]);
+        if (result.exitCode !== 0 || result.stdoutTruncated) return [];
+        return result.stdout
+          .split("\n")
+          .flatMap((line) => {
+            const space = line.indexOf(" ");
+            return space < 0
+              ? []
+              : [{ name: line.slice(0, space), configured: line.slice(space + 1).trim() }];
+          })
+          .filter(({ configured }) => configured !== "");
+      });
+      // Publication a surviving repository proves. An in-tree remote is removed with the worktree,
+      // so follow its own remotes instead of counting its refs.
+      const publishedRefs = Effect.fn("storageCleanup.nestedRepositoryPublishedRefs")(
+        function* (repositoryPath: string, depth: number, visited: ReadonlySet<string>) {
+          if (depth > 3) return [];
+          const key = pathKey(repositoryPath);
+          if (visited.has(key)) return [];
+          const nextVisited = new Set(visited).add(key);
+          const published: string[] = [];
+          for (const { configured } of yield* repositoryRemotes(repositoryPath)) {
+            const url = yield* readableLocalRemote(repositoryPath, [], configured);
+            if (url === undefined) continue;
+            const real = yield* fs.realPath(url).pipe(Effect.orElseSucceed(() => url));
+            published.push(
+              ...(removedWithWorktree(real)
+                ? yield* publishedRefs(real, depth + 1, nextVisited)
+                : yield* remoteRefs(repositoryPath, url)),
+            );
+          }
+          return published;
+        },
+        Effect.orElseSucceed(() => [] as string[]),
+      );
+      // A network remote cannot be read offline, so its remote-tracking refs are the only
+      // evidence. A local remote inside the worktree proves nothing: a push updates its tracking
+      // refs too, and both are deleted together.
+      const trackingRefs = Effect.fnUntraced(function* (gitDir: string[], remoteName: string) {
+        const refs = yield* git.execute({
+          operation: "StorageCleanup.nestedRepositoryTrackingRefs",
+          cwd: target,
+          args: [...gitDir, "for-each-ref", "--format=%(refname) %(objectname)", "refs/remotes"],
+          allowNonZeroExit: true,
+          maxOutputBytes: 1024 * 1024,
+        });
+        if (refs.exitCode !== 0 || refs.stdoutTruncated) return undefined;
+        const prefix = `refs/remotes/${remoteName}/`;
+        return refs.stdout.split("\n").flatMap((line) => {
+          const space = line.indexOf(" ");
+          return space < 0 || !line.startsWith(prefix)
+            ? []
+            : [`^${line.slice(space + 1).trim()}\n`];
+        });
+      });
+      const unpushedCommits = Effect.fnUntraced(function* (gitDir: string[]) {
+        const published = yield* publishedRefs(target, 0, new Set());
+        const remotes = yield* git.execute({
+          operation: "StorageCleanup.nestedRepositoryRemotes",
+          cwd: target,
+          args: [...gitDir, "config", "--get-regexp", "^remote\\..*\\.url$"],
+          allowNonZeroExit: true,
+          maxOutputBytes: 64 * 1024,
+        });
+        let unknown = false;
         for (const line of remotes.stdout.split("\n")) {
-          const url = line.slice(line.indexOf(" ") + 1).replace(/^file:\/\//, "");
-          // Statting a network path makes Windows sign in to its host with the user's credentials.
-          if (!line.includes(" ") || !path.isAbsolute(url) || isNetworkPath(url)) continue;
-          if (!(yield* fs.exists(url))) continue;
-          const refs = yield* git.execute({
-            operation: "StorageCleanup.nestedRepositoryRemoteRefs",
-            cwd: target,
-            args: [...gitDir, "ls-remote", "--", url],
-            allowNonZeroExit: true,
-            maxOutputBytes: 4 * 1024 * 1024,
-          });
-          if (refs.exitCode !== 0 || refs.stdoutTruncated) continue;
-          for (const ref of refs.stdout.split("\n"))
-            if (ref !== "") published.push(`^${ref.split("\t")[0]}\n`);
+          const space = line.indexOf(" ");
+          if (space < 0) continue;
+          const name = line.slice(0, space);
+          const configured = line.slice(space + 1).trim();
+          if (configured === "") continue;
+          if ((yield* readableLocalRemote(target, gitDir, configured)) !== undefined) continue;
+          const tracking = yield* trackingRefs(gitDir, name);
+          if (tracking === undefined) unknown = true;
+          else published.push(...tracking);
         }
+        if (unknown) return true;
         const result = yield* git.execute({
           operation: "StorageCleanup.nestedRepositoryUnpushed",
           cwd: target,
@@ -565,8 +678,6 @@ const make = Effect.gen(function* () {
             "rev-list",
             "--all",
             "--reflog",
-            "--not",
-            "--remotes",
             "--not",
             "--ignore-missing",
             "--stdin",
@@ -588,6 +699,21 @@ const make = Effect.gen(function* () {
           "--is-bare-repository",
         ]);
         if (bare.exitCode !== 0 || bare.stdout.trim() !== "true") return false;
+        // Only a fetch mirror is a regenerable copy of another repository. An ordinary bare
+        // repository can hold files of its own beside the Git data.
+        const mirror = yield* inspect("nestedRepositoryMirror", target, [
+          ...gitDir,
+          "config",
+          "--type=bool",
+          "--get-regexp",
+          "^remote\\..*\\.mirror$",
+        ]);
+        if (
+          mirror.exitCode !== 0 ||
+          mirror.stdoutTruncated ||
+          !mirror.stdout.split("\n").some((line) => line.endsWith(" true"))
+        )
+          return false;
         return !(yield* unpushedCommits(gitDir));
       }
       if (pathKey(toplevel.stdout.trim()) !== pathKey(target)) return false;
