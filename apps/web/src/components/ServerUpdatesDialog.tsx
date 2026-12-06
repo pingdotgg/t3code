@@ -5,9 +5,8 @@ import type { EnvironmentId } from "@l3tools/contracts";
 import { Atom } from "effect/reactivity";
 import { T, useGT } from "gt-react";
 import { CircleArrowUpIcon } from "lucide-react";
-import { useRef, useState } from "react";
+import { type ReactNode, useRef, useState } from "react";
 import { environmentAtomList, environmentIdsKey } from "~/state/environmentAtomList";
-import { useConnectedEnvironmentIds } from "~/state/environments";
 import { environmentPresentations } from "~/state/presentation";
 import { serverEnvironment } from "~/state/server";
 import { ServerUpdateProgress, useServerUpdate } from "./ServerUpdateAction";
@@ -22,7 +21,8 @@ import {
   DialogTitle,
   DialogTrigger,
 } from "./ui/dialog";
-import { SidebarMenuItem } from "./ui/sidebar";
+import { getDesktopUpdateReleaseHistoryUrl } from "./desktopUpdate.logic";
+import { openDesktopUpdateReleaseNotes } from "./desktopUpdate.toast";
 
 const serverUpdateCandidateAtom = Atom.family((environmentId: EnvironmentId) =>
   Atom.make((get) => {
@@ -54,155 +54,250 @@ export function useServerUpdateCandidates(environmentIds: readonly EnvironmentId
   );
 }
 
-export function SidebarServerUpdates() {
-  const gt = useGT();
-  const candidates = useServerUpdateCandidates(useConnectedEnvironmentIds());
+type Candidates = ReturnType<typeof useServerUpdateCandidates>;
+
+type UpdateRow = { readonly id: string; readonly label: string } & (
+  | { readonly kind: "server"; readonly candidate: Candidates[number] }
+  | {
+      readonly kind: "provider" | "desktop";
+      readonly version: string;
+      readonly update: () => Promise<boolean>;
+    }
+  | { readonly kind: "unavailable" | "manual-desktop" }
+);
+
+export type { UpdateRow };
+
+export function serverUpdateRows(candidates: Candidates): UpdateRow[] {
+  return candidates.map((candidate) => ({
+    id: `server:${candidate.environment.environmentId}`,
+    label: candidate.environment.label,
+    kind: "server",
+    candidate,
+  }));
+}
+
+function canUpdate(row: UpdateRow) {
   return (
-    <SidebarMenuItem className="ml-auto shrink-0 empty:hidden">
-      <ServerUpdatesDialog candidates={candidates} label={gt`Server updates`} iconOnly />
-    </SidebarMenuItem>
+    row.kind === "provider" ||
+    row.kind === "desktop" ||
+    (row.kind === "server" && row.candidate.offer.kind === "available")
   );
 }
 
-type Candidates = ReturnType<typeof useServerUpdateCandidates>;
+type UpdateOutcome = "running" | "updated" | "failed";
 
 function UpdateProgressRow({
-  candidate,
+  row,
   outcome,
-  pending,
+  onRetry,
 }: {
-  readonly candidate: Candidates[number];
-  readonly outcome: boolean | undefined;
-  readonly pending: boolean;
+  readonly row: UpdateRow;
+  readonly outcome: UpdateOutcome | undefined;
+  readonly onRetry: (() => void) | undefined;
 }) {
   const gt = useGT();
-  const { environment, offer } = candidate;
-  const state = useAtomValue(serverEnvironment.updateStateAtom(environment.environmentId));
+  const candidate = row.kind === "server" ? row.candidate : null;
+  const offer = candidate?.offer;
+  const state = useAtomValue(
+    serverEnvironment.updateStateAtom(candidate?.environment.environmentId ?? null),
+  );
+  const version = row.kind === "desktop" || row.kind === "provider" ? row.version : offer?.version;
+  const releaseUrl = getDesktopUpdateReleaseHistoryUrl();
+  let detail: ReactNode;
+  if (outcome === "running") {
+    detail = state.status === "running" ? <ServerUpdateProgress state={state} /> : gt`Updating…`;
+  } else if (outcome === "updated") {
+    detail = gt`Updated to ${{ version }}.`;
+  } else if (outcome === "failed") {
+    detail = state.status === "failed" ? <ServerUpdateProgress state={state} /> : gt`Update failed`;
+  } else if (row.kind === "unavailable") {
+    detail = gt`Unavailable`;
+  } else if (row.kind === "manual-desktop") {
+    detail = (
+      <a
+        href={releaseUrl}
+        className="underline underline-offset-2"
+        onClick={(event) => {
+          event.preventDefault();
+          void openDesktopUpdateReleaseNotes(window.desktopBridge, releaseUrl);
+        }}
+      >
+        {gt`Update manually`}
+      </a>
+    );
+  } else if (offer?.kind === "manual") {
+    detail = offer.reason ?? gt`Update manually`;
+  } else if (offer?.kind === "no-permission") {
+    detail = gt`This connection does not have permission to manage the environment.`;
+  } else {
+    detail = gt`Ready to update to ${{ version }}`;
+  }
+
   return (
     <li className="flex min-w-0 items-start justify-between gap-3 py-2 text-sm">
-      <span className="min-w-0 break-words">{environment.label}</span>
-      <span className="text-right text-muted-foreground">
-        {pending && state.status === "running" ? (
-          <ServerUpdateProgress state={state} />
-        ) : outcome === true ? (
-          gt`Updated to ${{ version: offer.version }}.`
-        ) : outcome === false && state.status === "failed" ? (
-          <ServerUpdateProgress state={state} />
-        ) : outcome === false ? (
-          gt`Could not update server`
-        ) : offer.kind === "manual" ? (
-          (offer.reason ?? gt`Update manually`)
-        ) : offer.kind === "no-permission" ? (
-          gt`This connection does not have permission to manage the environment.`
-        ) : (
-          gt`Ready to update to ${{ version: offer.version }}`
-        )}
-      </span>
+      <span className="min-w-0 break-words">{row.label}</span>
+      <div className="flex items-center gap-2 text-right text-muted-foreground">
+        <span>{detail}</span>
+        {outcome === "failed" ? (
+          <Button size="xs" variant="outline" disabled={!onRetry} onClick={onRetry}>
+            {gt({ context: "verb, retries the server update" })`Retry`}
+          </Button>
+        ) : null}
+      </div>
     </li>
   );
 }
 
-export function ServerUpdatesDialog({
-  candidates,
-  label,
-  iconOnly = false,
+export function UpdateEverythingDialog({
+  rows,
+  open,
   onOpenChange,
+  trigger,
 }: {
-  readonly candidates: Candidates;
-  readonly label: string;
-  readonly iconOnly?: boolean;
-  readonly onOpenChange?: (open: boolean) => void;
+  readonly rows: readonly UpdateRow[];
+  readonly open: boolean;
+  readonly onOpenChange: (open: boolean) => void;
+  readonly trigger?: ReactNode;
 }) {
   const gt = useGT();
-  const update = useServerUpdate();
-  const [open, setOpen] = useState(false);
-  const [batch, setBatch] = useState<Candidates | null>(null);
+  const updateServer = useServerUpdate();
+  const [batch, setBatch] = useState<readonly UpdateRow[] | null>(null);
   const [running, setRunning] = useState(false);
   const runningRef = useRef(false);
-  const [outcomes, setOutcomes] = useState<ReadonlyMap<EnvironmentId, boolean>>(new Map());
-  const actionable = candidates.filter(
-    ({ environment, offer }) =>
-      offer.kind === "available" && !outcomes.has(environment.environmentId),
+  const [outcomes, setOutcomes] = useState<ReadonlyMap<string, UpdateOutcome>>(new Map());
+  const [wasOpen, setWasOpen] = useState(open);
+  if (wasOpen !== open) {
+    setWasOpen(open);
+    if (open && !running) {
+      setBatch(null);
+      setOutcomes(new Map());
+    }
+  }
+  const visibleRows = batch ?? rows;
+  const restartsDesktop = visibleRows.some((row) => row.kind === "desktop");
+  const restartsServers = visibleRows.some((row) => row.kind === "server" && canUpdate(row));
+  const actionable = visibleRows.filter(
+    (row) => canUpdate(row) && outcomes.get(row.id) !== "updated",
   );
 
-  async function updateAll() {
-    if (runningRef.current || actionable.length === 0) return;
+  async function run(selected: readonly UpdateRow[]) {
+    if (runningRef.current || selected.length === 0) return;
     runningRef.current = true;
     setRunning(true);
-    setBatch(candidates);
-    await Promise.all(
-      actionable.map(async ({ environment, offer }) => {
-        const succeeded = await update(environment, offer.version).catch(() => false);
-        setOutcomes((previous) =>
-          new Map(previous).set(environment.environmentId, succeeded === true),
-        );
-      }),
-    );
+    setBatch(visibleRows);
+    const finished = new Map(outcomes);
+    async function update(row: UpdateRow): Promise<boolean | undefined> {
+      if (row.kind === "server" && row.candidate.offer.kind === "available") {
+        const { environment, offer } = row.candidate;
+        return updateServer(environment, offer.version);
+      }
+      if (row.kind === "desktop" || row.kind === "provider") return row.update();
+      return false;
+    }
+    async function runRow(row: UpdateRow) {
+      setOutcomes((previous) => new Map(previous).set(row.id, "running"));
+      const succeeded = await update(row).catch(() => false);
+      const outcome = succeeded ? "updated" : "failed";
+      finished.set(row.id, outcome);
+      setOutcomes((previous) => new Map(previous).set(row.id, outcome));
+    }
+
+    await Promise.all(selected.filter((row) => row.kind === "provider").map(runRow));
+    await Promise.all(selected.filter((row) => row.kind === "server").map(runRow));
+    // Keep the dialog available for retries before the desktop app quits.
+    const desktop = selected.find((row) => row.kind === "desktop");
+    if (
+      desktop &&
+      actionable.every((row) => row.kind === "desktop" || finished.get(row.id) === "updated")
+    ) {
+      await runRow(desktop);
+    }
     runningRef.current = false;
     setRunning(false);
   }
 
-  if (!open && candidates.length === 0) return null;
   return (
     <Dialog
       open={open}
-      onOpenChange={(open) => {
-        setOpen(open);
-        onOpenChange?.(open);
-        if (open && !runningRef.current) {
-          setBatch(null);
-          setOutcomes(new Map());
-        }
+      onOpenChange={(nextOpen) => {
+        if (!running) onOpenChange(nextOpen);
       }}
     >
-      <DialogTrigger
-        render={
-          <Button
-            variant="ghost-muted"
-            size={iconOnly ? "icon-xs" : "xs"}
-            aria-label={label}
-            title={iconOnly ? label : undefined}
-          />
-        }
-      >
-        <CircleArrowUpIcon />
-        {iconOnly ? null : label}
-      </DialogTrigger>
-      <DialogPopup>
+      {trigger}
+      <DialogPopup showCloseButton={!running}>
         <DialogHeader>
           <DialogTitle>
             <T>Update everything</T>
           </DialogTitle>
           <DialogDescription>
-            <T>The servers will restart and reconnect. Running threads may be interrupted.</T>
+            {restartsDesktop && restartsServers ? (
+              gt`The app and selected servers will restart. Running threads may be interrupted.`
+            ) : restartsDesktop ? (
+              gt`The app will restart. Running threads may be interrupted.`
+            ) : restartsServers ? (
+              <T>The servers will restart and reconnect. Running threads may be interrupted.</T>
+            ) : (
+              gt`Running threads may be interrupted.`
+            )}
           </DialogDescription>
         </DialogHeader>
         <ul className="max-h-64 divide-y overflow-y-auto px-4">
-          {(batch ?? candidates).map((candidate) => {
-            const id = candidate.environment.environmentId;
-            return (
-              <UpdateProgressRow
-                key={id}
-                candidate={candidate}
-                outcome={outcomes.get(id)}
-                pending={running}
-              />
-            );
-          })}
+          {visibleRows.map((row) => (
+            <UpdateProgressRow
+              key={row.id}
+              row={row}
+              outcome={outcomes.get(row.id)}
+              onRetry={
+                running || (row.kind === "desktop" && actionable.length > 1)
+                  ? undefined
+                  : () => void run([row])
+              }
+            />
+          ))}
         </ul>
         <DialogFooter>
-          <DialogClose render={<Button variant="outline" size="sm" />}>
+          <DialogClose render={<Button variant="outline" size="sm" disabled={running} />}>
             {gt({ context: "button, closes the dialog" })`Close`}
           </DialogClose>
           <Button
             size="sm"
             disabled={running || actionable.length === 0}
-            onClick={() => void updateAll()}
+            onClick={() => void run(actionable)}
           >
             {gt`Update all`}
           </Button>
         </DialogFooter>
       </DialogPopup>
     </Dialog>
+  );
+}
+
+export function ServerUpdatesDialog({
+  candidates,
+  label,
+  onOpenChange,
+}: {
+  readonly candidates: Candidates;
+  readonly label: string;
+  readonly onOpenChange?: (open: boolean) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  if (!open && candidates.length === 0) return null;
+  return (
+    <UpdateEverythingDialog
+      rows={serverUpdateRows(candidates)}
+      open={open}
+      onOpenChange={(nextOpen) => {
+        setOpen(nextOpen);
+        onOpenChange?.(nextOpen);
+      }}
+      trigger={
+        <DialogTrigger render={<Button variant="ghost-muted" size="xs" />}>
+          <CircleArrowUpIcon />
+          {label}
+        </DialogTrigger>
+      }
+    />
   );
 }

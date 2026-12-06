@@ -1136,7 +1136,6 @@ export function createServerEnvironmentAtoms<R, E>(
     label: "environment-data:server:update-status",
     tag: WS_METHODS.serverGetUpdateStatus,
     staleTimeMs: 10 * 60_000,
-    refreshIntervalMs: 10 * 60_000,
   });
   const updateStatusFamily = Atom.family((environmentId: EnvironmentId) => {
     const query = queryUpdateStatus({ environmentId, input: {} });

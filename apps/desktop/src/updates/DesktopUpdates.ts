@@ -70,19 +70,13 @@ interface DesktopPreparedUpdateInstallResult extends DesktopUpdateActionResult {
 }
 
 const AppUpdateYmlConfig = fromYaml(
-  Schema.Union([
-    Schema.Struct({
-      provider: Schema.Literal("github"),
-      owner: Schema.String,
-      repo: Schema.String,
-      host: Schema.optional(Schema.Literal("github.com")),
-      protocol: Schema.optional(Schema.Literal("https")),
-    }),
-    Schema.Struct({
-      provider: Schema.Literal("generic"),
-      url: Schema.String,
-    }),
-  ]),
+  Schema.Struct({
+    provider: Schema.Literal("github"),
+    owner: Schema.String,
+    repo: Schema.String,
+    host: Schema.optional(Schema.Literal("github.com")),
+    protocol: Schema.optional(Schema.Literal("https")),
+  }),
 );
 
 const UpdateInfo = Schema.Struct({
@@ -306,19 +300,19 @@ function getAutoUpdateDisabledReason(args: {
   if (args.policy.mode === "off") {
     return args.policy.message ?? "Updates are turned off on this machine.";
   }
-  if (args.isPackaged && args.platform !== "linux" && !args.mockUpdates) {
+  if (args.isPackaged && args.platform !== "linux") {
     return MANUAL_UPDATE_REASON;
   }
   if (!args.hasUpdateFeedConfig) {
     return "Automatic updates are not available because no update feed is configured.";
   }
-  if (args.isDevelopment || !args.isPackaged) {
+  if (!args.mockUpdates && (args.isDevelopment || !args.isPackaged)) {
     return "Automatic updates are only available in packaged production builds.";
   }
   if (args.disabledByEnv) {
     return "Automatic updates are disabled by the L3CODE_DISABLE_AUTO_UPDATE setting.";
   }
-  if (args.platform === "linux" && !args.appImage && !args.isDebPackage) {
+  if (args.isPackaged && args.platform === "linux" && !args.appImage && !args.isDebPackage) {
     return "Automatic updates on Linux require the AppImage or the .deb package.";
   }
   return null;
@@ -340,8 +334,7 @@ export const make = Effect.gen(function* () {
   const environment = yield* DesktopEnvironment.DesktopEnvironment;
   const fileSystem = yield* FileSystem.FileSystem;
   const policy = yield* DesktopUpdatePolicy.DesktopUpdatePolicy;
-  // Any user can set the mock flag, so it never replaces an administrator's update source.
-  const mockUpdates = config.mockUpdates && policy.message === null;
+  const mockUpdates = !environment.isPackaged && config.mockUpdates && policy.message === null;
 
   const hasUpdateFeedConfigRef = yield* Ref.make(mockUpdates);
   const activeUpdateActionRef = yield* Ref.make<Option.Option<UpdateAction>>(Option.none());
@@ -388,13 +381,7 @@ export const make = Effect.gen(function* () {
     .pipe(
       Effect.flatMap(decodeAppUpdateYmlConfig),
       Effect.option,
-      Effect.map(
-        Option.filter((feed) =>
-          feed.provider === "github"
-            ? `${feed.owner}/${feed.repo}` === CLI_RELEASE_REPOSITORY
-            : /^http:\/\/localhost:[1-9]\d{0,4}\/?$/.test(feed.url) && URL.canParse(feed.url),
-        ),
-      ),
+      Effect.map(Option.filter((feed) => `${feed.owner}/${feed.repo}` === CLI_RELEASE_REPOSITORY)),
     );
 
   // electron-updater uses this marker to install .deb updates with dpkg.
@@ -1167,13 +1154,30 @@ export const make = Effect.gen(function* () {
         void Effect.runPromiseWith(context)(effect);
       };
 
-      const feed = mockUpdates
-        ? Option.some({
-            provider: "generic" as const,
-            url: `http://localhost:${config.mockUpdateServerPort}`,
-          })
-        : yield* readUpdateFeed;
-      yield* Ref.set(hasUpdateFeedConfigRef, Option.isSome(feed));
+      const configuredFeed: Option.Option<{
+        readonly feed: ElectronUpdater.ElectronUpdaterFeedUrl;
+        readonly mockConfigPath: string | undefined;
+      }> = mockUpdates
+        ? yield* Effect.gen(function* () {
+            const feed = {
+              provider: "generic" as const,
+              url: `http://localhost:${config.mockUpdateServerPort}`,
+            };
+            // Electron reads its cache directory from the config file even with an explicit feed.
+            const mockConfigPath = yield* fileSystem.makeTempFileScoped({ suffix: ".yml" });
+            yield* fileSystem.writeFileString(
+              mockConfigPath,
+              `provider: generic\nurl: ${feed.url}\nupdaterCacheDirName: l3code-mock-updater\n`,
+            );
+            return { feed, mockConfigPath };
+          }).pipe(
+            Effect.tapError((cause) =>
+              logUpdaterWarning("could not write mock updater config", { cause }),
+            ),
+            Effect.option,
+          )
+        : Option.map(yield* readUpdateFeed, (feed) => ({ feed, mockConfigPath: undefined }));
+      yield* Ref.set(hasUpdateFeedConfigRef, Option.isSome(configuredFeed));
 
       const notAppliedVersion = yield* readNotAppliedInstallVersion;
       yield* Ref.set(notAppliedVersionRef, notAppliedVersion);
@@ -1187,11 +1191,12 @@ export const make = Effect.gen(function* () {
       const disabledReason = yield* resolveDisabledReason;
       yield* Ref.set(desktopState.canInstallUpdates, Option.isNone(disabledReason));
       yield* setState(yield* baseUpdateState(disabledReason));
-      if (Option.isSome(disabledReason) || Option.isNone(feed)) {
+      if (Option.isSome(disabledReason) || Option.isNone(configuredFeed)) {
         return;
       }
       // Use the validated provider directly so electron-updater cannot select one from a later read.
-      yield* electronUpdater.setFeedURL(feed.value);
+      const { feed, mockConfigPath } = configuredFeed.value;
+      yield* electronUpdater.setFeedURL(feed, mockConfigPath);
 
       yield* electronUpdater.setAutoDownload(false);
       yield* electronUpdater.setAutoInstallOnAppQuit(false);

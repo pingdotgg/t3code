@@ -183,7 +183,10 @@ export type ElectronUpdaterError = typeof ElectronUpdaterError.Type;
 export class ElectronUpdater extends Context.Service<
   ElectronUpdater,
   {
-    readonly setFeedURL: (options: ElectronUpdaterFeedUrl) => Effect.Effect<void>;
+    readonly setFeedURL: (
+      options: ElectronUpdaterFeedUrl,
+      mockConfigPath?: string,
+    ) => Effect.Effect<void>;
     readonly setAutoDownload: (value: boolean) => Effect.Effect<void>;
     readonly setAutoInstallOnAppQuit: (value: boolean) => Effect.Effect<void>;
     readonly setChannel: (channel: string) => Effect.Effect<void>;
@@ -207,8 +210,10 @@ export class ElectronUpdater extends Context.Service<
 
 /** @public */
 export const make = ElectronUpdater.of({
-  setFeedURL: Effect.fn("ElectronUpdater.setFeedURL")(function (options) {
+  setFeedURL: Effect.fn("ElectronUpdater.setFeedURL")(function (options, mockConfigPath) {
     return Effect.suspend(() => {
+      autoUpdater.forceDevUpdateConfig = mockConfigPath !== undefined;
+      if (mockConfigPath !== undefined) autoUpdater.updateConfigPath = mockConfigPath;
       autoUpdater.setFeedURL(options);
       return Effect.void;
     });

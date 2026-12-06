@@ -223,7 +223,7 @@ export interface ProviderUpdateRun {
   >;
 }
 
-function getProviderUpdateRunOutcome(
+export function getProviderUpdateRunOutcome(
   run: ProviderUpdateRun,
   resolve: MessageResolver = m,
 ):

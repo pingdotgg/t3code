@@ -94,19 +94,24 @@ export function useProviderUpdates() {
       : [];
   });
 
+  const updateOne = async (
+    { environmentId, label }: Pick<(typeof machines)[number], "environmentId" | "label">,
+    candidate: (typeof machines)[number]["candidates"][number],
+  ): Promise<ProviderUpdateRun> => ({
+    environmentId,
+    machineLabel: label,
+    driver: candidate.driver,
+    instanceId: candidate.instanceId,
+    result: await updateProvider({
+      environmentId,
+      input: { provider: candidate.driver, instanceId: candidate.instanceId },
+    }),
+  });
+
   const updateAll = async ({ quiet = false }: { readonly quiet?: boolean } = {}) => {
     const runs = await Promise.all(
-      machines.flatMap(({ environmentId, label, candidates }) =>
-        candidates.map(async (candidate): Promise<ProviderUpdateRun> => ({
-          environmentId,
-          machineLabel: label,
-          driver: candidate.driver,
-          instanceId: candidate.instanceId,
-          result: await updateProvider({
-            environmentId,
-            input: { provider: candidate.driver, instanceId: candidate.instanceId },
-          }),
-        })),
+      machines.flatMap((machine) =>
+        machine.candidates.map((candidate) => updateOne(machine, candidate)),
       ),
     );
     const view = quiet ? null : getProviderUpdateRunToastView(runs);
@@ -121,7 +126,7 @@ export function useProviderUpdates() {
     return runs;
   };
 
-  return { machines, updateAll };
+  return { machines, updateAll, updateOne };
 }
 
 export function ProviderUpdatesAction() {

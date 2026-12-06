@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 import type { DesktopUpdateState } from "@l3tools/contracts";
 
 import {
@@ -138,17 +138,18 @@ describe("desktop update button state", () => {
 });
 
 describe("desktop update UI helpers", () => {
-  it.each(["owner/repo/extra", "owner#notes/repo", "owner/repo?tab=notes"])(
-    "falls back to upstream for an invalid configured repository: %s",
-    (repository) => {
-      expect(getDesktopUpdateReleaseHistoryUrl(repository)).toBe(
-        "https://github.com/luinbytes/l3code/releases",
-      );
-      expect(getDesktopUpdateReleaseUrl("1.2.3", repository)).toBe(
-        "https://github.com/luinbytes/l3code/releases/tag/v1.2.3",
-      );
-    },
-  );
+  it("pins the releases page and tag even if a build repository is configured", () => {
+    using _environment = {
+      [Symbol.dispose]: () => vi.unstubAllEnvs(),
+    };
+    vi.stubEnv("L3CODE_DESKTOP_UPDATE_REPOSITORY", "another-owner/another-project");
+    expect(getDesktopUpdateReleaseHistoryUrl()).toBe(
+      "https://github.com/luinbytes/l3code/releases",
+    );
+    expect(getDesktopUpdateReleaseUrl("1.2.3")).toBe(
+      "https://github.com/luinbytes/l3code/releases/tag/v1.2.3",
+    );
+  });
 });
 
 describe("canCheckForUpdate", () => {

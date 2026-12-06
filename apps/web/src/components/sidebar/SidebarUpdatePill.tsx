@@ -1,6 +1,14 @@
 import { thrownErrorMessage } from "@l3tools/client-runtime/errors";
 import { managedUpdatesDenial } from "@l3tools/client-runtime/contract-labels";
-import { type DesktopBridge, type DesktopUpdateState } from "@l3tools/contracts";
+import {
+  PROVIDER_DISPLAY_NAMES,
+  type DesktopBridge,
+  type DesktopUpdateState,
+} from "@l3tools/contracts";
+import { isDesktopLocalConnectionTarget } from "~/connection/desktopLocal";
+import { appAtomRegistry } from "~/rpc/atomRegistry";
+import { useEnvironments } from "~/state/environments";
+import { serverEnvironment } from "~/state/server";
 import { TriangleAlertIcon } from "lucide-react";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { type ComponentProps, useId, useRef, useState } from "react";
@@ -18,6 +26,7 @@ import {
   getArm64IntelBuildWarningDescription,
   getDesktopUpdateActionError,
   getDesktopUpdateButtonTooltip,
+  getDesktopUpdateDownloadedVersion,
   getDesktopUpdateIdleTooltip,
   getDesktopUpdateInstallConfirmationMessage,
   getDesktopUpdateReleaseHistoryUrl,
@@ -29,7 +38,14 @@ import {
   shouldToastDesktopUpdateActionResult,
 } from "../desktopUpdate.logic";
 import { showDesktopUpdateDownloadedToast } from "../desktopUpdate.toast";
-import { useCheckProviderUpdates } from "../ProviderUpdatesAction";
+import { useCheckProviderUpdates, useProviderUpdates } from "../ProviderUpdatesAction";
+import { getProviderUpdateRunOutcome } from "../ProviderUpdateLaunchNotification.logic";
+import {
+  serverUpdateRows,
+  UpdateEverythingDialog,
+  useServerUpdateCandidates,
+  type UpdateRow,
+} from "../ServerUpdatesDialog";
 import { Alert, AlertDescription, AlertTitle } from "../ui/alert";
 import { Popover, PopoverCreateHandle, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { SidebarMenuItem } from "../ui/sidebar";
@@ -171,16 +187,13 @@ async function installLocalUpdate(bridge: DesktopBridge): Promise<boolean> {
 }
 
 export function SidebarUpdatePill() {
-  return isElectron ? <SidebarUpdateControl /> : null;
-}
-
-function SidebarUpdateControl() {
   const state = useDesktopUpdateState();
   const gt = useGT();
   const messages = useMessages();
   // The desktop updates this machine, whose policy the primary environment reports.
   const updatesDenial = managedUpdatesDenial(usePrimaryManagedPolicy(), messages);
   const [isActionPending, setIsActionPending] = useState(false);
+  const [updateDialogOpen, setUpdateDialogOpen] = useState(false);
   const [isCheckingProviders, setIsCheckingProviders] = useState(false);
   const [checkAnimationKey, setCheckAnimationKey] = useState(0);
   const [releaseNotesPopoverHandle] = useState(() => PopoverCreateHandle());
@@ -210,6 +223,98 @@ function SidebarUpdateControl() {
   const isDownloading = state?.status === "downloading";
   const manualUpdate = updatesDenial === undefined && isDesktopManualUpdate(state);
   const checkProviderUpdates = useCheckProviderUpdates();
+  const { environments } = useEnvironments();
+  const { machines: providerMachines, updateOne: updateProvider } = useProviderUpdates();
+  const connected = environments.filter(
+    (environment) => environment.connection.phase === "connected",
+  );
+  const candidates = useServerUpdateCandidates(connected.map(({ environmentId }) => environmentId));
+  const desktopVersion =
+    state && action !== "none" && updatesDenial === undefined
+      ? action === "download"
+        ? state.availableVersion
+        : getDesktopUpdateDownloadedVersion(state)
+      : null;
+  const desktopRow: UpdateRow | null =
+    desktopVersion !== null
+      ? {
+          kind: "desktop",
+          id: "desktop",
+          label: "L3 Code",
+          version: desktopVersion,
+          update: async () => {
+            const bridge = window.desktopBridge;
+            if (!bridge) return false;
+            const current = await bridge.getUpdateState();
+            const currentAction = resolveDesktopUpdateButtonAction(current);
+            if (currentAction === "none") return false;
+            if (
+              currentAction === "download" &&
+              !(await downloadLocalUpdate(bridge, { notifyDownloaded: false }))
+            ) {
+              return false;
+            }
+            return installLocalUpdate(bridge);
+          },
+        }
+      : manualUpdate
+        ? { kind: "manual-desktop", id: "desktop", label: "L3 Code" }
+        : null;
+  // The desktop bridge restarts every server owned by this app in a single install.
+  const desktopOwned = new Set(
+    desktopRow
+      ? connected
+          .filter(
+            ({ entry }) =>
+              entry.target._tag === "PrimaryConnectionTarget" ||
+              isDesktopLocalConnectionTarget(entry.target),
+          )
+          .map(({ environmentId }) => environmentId)
+      : [],
+  );
+  const servers = serverUpdateRows(
+    candidates.filter(({ environment }) => !desktopOwned.has(environment.environmentId)),
+  );
+  const offlineRows: UpdateRow[] = environments
+    .filter((environment) => environment.connection.phase !== "connected")
+    .map(({ environmentId, label }) => ({
+      kind: "unavailable",
+      id: `server:${environmentId}`,
+      label,
+    }));
+  const providerRows: UpdateRow[] = providerMachines.flatMap((machine) =>
+    machine.candidates.map((candidate) => ({
+      kind: "provider",
+      id: `provider:${JSON.stringify([machine.environmentId, candidate.instanceId])}`,
+      label: `${machine.label} · ${PROVIDER_DISPLAY_NAMES[candidate.driver] ?? candidate.driver}`,
+      version: candidate.versionAdvisory.latestVersion,
+      update: async () => {
+        const outcome = getProviderUpdateRunOutcome(await updateProvider(machine, candidate), m);
+        if (outcome.status === "failed" || (outcome.status === "updated" && outcome.message)) {
+          toastManager.add(
+            stackedThreadToast({
+              type: outcome.status === "failed" ? "error" : "success",
+              title:
+                outcome.status === "failed"
+                  ? m(msg("Provider update failed."))
+                  : m(msg("Provider updated")),
+              description: outcome.status === "failed" ? outcome.line : outcome.message,
+            }),
+          );
+        }
+        return outcome.status === "updated";
+      },
+    })),
+  );
+  const confirmsEverything =
+    servers.length > 0 ||
+    providerRows.length > 0 ||
+    (desktopVersion !== null && offlineRows.length > 0);
+  const rows = [...(desktopRow ? [desktopRow] : []), ...servers, ...providerRows, ...offlineRows];
+  const canCheckServers = connected.some(
+    (environment) => environment.serverConfig?.environment.capabilities.serverUpdateStatus === true,
+  );
+
   const showCheckIcon = shouldShowDesktopUpdateCheckIcon({
     isAnimationLatched: isCheckAnimationLatched,
     isChecking: state?.status === "checking" || isCheckingProviders,
@@ -224,17 +329,19 @@ function SidebarUpdateControl() {
     !showUpdateDetails && !showCheckIcon
       ? getDesktopUpdateIdleTooltip(state, updatesDenial, messages)
       : null;
-  const tooltip =
-    showUpdateDetails && state
+  const tooltip = confirmsEverything
+    ? gt`Update everything`
+    : showUpdateDetails && state
       ? getDesktopUpdateButtonTooltip(state, messages)
       : showCheckIcon
         ? gt`Checking for updates…`
         : (idleTooltip?.title ?? gt`Check for updates`);
   const disabled =
     showCheckIcon ||
-    (showUpdateDetails
-      ? isDesktopUpdateButtonDisabled(state)
-      : !manualUpdate && !canCheckForUpdate(state));
+    (!confirmsEverything &&
+      (showUpdateDetails
+        ? isDesktopUpdateButtonDisabled(state) || updatesDenial !== undefined
+        : !manualUpdate && !canCheckForUpdate(state) && !canCheckServers));
   const isInteractionDisabled = disabled || isActionPending;
   const showReleaseNotesPopover = shouldUseSidebarUpdateReleaseNotesPopover(
     showUpdateDetails,
@@ -255,21 +362,27 @@ function SidebarUpdateControl() {
     const bridge = window.desktopBridge;
     if (isInteractionDisabled) return;
 
-    if (!bridge || !state) return;
-    if (manualUpdate) {
+    if (confirmsEverything) {
+      setUpdateDialogOpen(true);
+      return;
+    }
+
+    if (manualUpdate && bridge) {
+      refreshServers();
+
       void bridge.openExternal(getDesktopUpdateReleaseHistoryUrl());
       return;
     }
     setIsActionPending(true);
 
-    if (action === "download") {
+    if (action === "download" && bridge) {
       void downloadLocalUpdate(bridge, { notifyDownloaded: true }).finally(() =>
         setIsActionPending(false),
       );
       return;
     }
 
-    if (action === "install") {
+    if (action === "install" && bridge && state) {
       let confirmed = false;
       try {
         confirmed = await ensureLocalApi().dialogs.confirm(
@@ -299,34 +412,46 @@ function SidebarUpdateControl() {
       setIsCheckAnimationLatched(true);
       setCheckAnimationKey((key) => key + 1);
     }
-    const appCheck = bridge
-      .checkForUpdate()
-      .then((result) => {
-        if (result.checked) return;
-        toastManager.add(
-          stackedThreadToast({
-            type: "error",
-            title: gt`Could not check for updates`,
-            description:
-              updatesDenial ??
-              result.state.message ??
-              gt`Automatic updates are not available in this build.`,
-          }),
-        );
-      })
-      .catch((error) => {
-        toastManager.add(
-          stackedThreadToast({
-            type: "error",
-            title: gt`Could not check for updates`,
-            description: thrownErrorMessage(error, m) ?? gt`Update check failed.`,
-          }),
-        );
-      });
+    refreshServers();
+    const appCheck =
+      bridge && canCheckForUpdate(state)
+        ? bridge
+            .checkForUpdate()
+            .then((result) => {
+              if (result.checked) return;
+              toastManager.add(
+                stackedThreadToast({
+                  type: "error",
+                  title: gt`Could not check for updates`,
+                  description:
+                    updatesDenial ??
+                    result.state.message ??
+                    gt`Automatic updates are not available in this build.`,
+                }),
+              );
+            })
+            .catch((error) => {
+              toastManager.add(
+                stackedThreadToast({
+                  type: "error",
+                  title: gt`Could not check for updates`,
+                  description: thrownErrorMessage(error, m) ?? gt`Update check failed.`,
+                }),
+              );
+            })
+        : null;
     setIsCheckingProviders(true);
     const providersChecked = checkProviderUpdates().finally(() => setIsCheckingProviders(false));
     void Promise.allSettled([appCheck, providersChecked]).then(() => setIsActionPending(false));
   };
+
+  function refreshServers() {
+    for (const environment of connected) {
+      if (environment.serverConfig?.environment.capabilities.serverUpdateStatus === true) {
+        serverEnvironment.refreshUpdateStatus(appAtomRegistry, environment.environmentId);
+      }
+    }
+  }
 
   const handleCheckAnimationIteration = () => {
     setIsCheckAnimationLatched(
@@ -351,13 +476,15 @@ function SidebarUpdateControl() {
     <button
       type="button"
       aria-label={
-        idleTooltip?.detail ? gt`${{ tooltip }}: ${{ detail: idleTooltip.detail }}` : tooltip
+        !confirmsEverything && idleTooltip?.detail
+          ? gt`${{ tooltip }}: ${{ detail: idleTooltip.detail }}`
+          : tooltip
       }
       aria-disabled={isInteractionDisabled || undefined}
       className={cn(
         "inline-flex size-8 items-center justify-center rounded-full outline-hidden ring-ring transition-colors focus-visible:ring-2 focus-visible:ring-inset",
         isInteractionDisabled ? "cursor-not-allowed" : "cursor-pointer",
-        showUpdateIconState
+        showUpdateIconState || confirmsEverything
           ? cn(
               "bg-sidebar-control-surface text-sidebar-foreground",
               !isInteractionDisabled && "hover:bg-sidebar-row-hover",
@@ -396,8 +523,15 @@ function SidebarUpdateControl() {
     </button>
   );
 
+  if (!isElectron && !confirmsEverything && !canCheckServers && !updateDialogOpen) return null;
+
   return (
     <SidebarMenuItem className="ml-auto shrink-0">
+      <UpdateEverythingDialog
+        rows={rows}
+        open={updateDialogOpen}
+        onOpenChange={setUpdateDialogOpen}
+      />
       <Popover
         handle={releaseNotesPopoverHandle}
         open={releaseNotesOpen && showReleaseNotesPopover}
@@ -437,7 +571,7 @@ function SidebarUpdateControl() {
               side="top"
               variant={showUpdateDetails ? "glass" : "default"}
             >
-              {idleTooltip?.detail ? (
+              {!confirmsEverything && idleTooltip?.detail ? (
                 <div className="text-left">
                   <div className="font-medium">{idleTooltip.title}</div>
                   <div className="text-muted-foreground">{idleTooltip.detail}</div>
