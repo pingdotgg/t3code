@@ -648,23 +648,26 @@ export function filterCommandPaletteGroups(
     baseGroups = baseGroups.filter((group) => group.value !== "recent-threads");
   }
 
-  const searchableGroups = [...baseGroups];
   const searchesEverything = !input.isInSubmenu && !isActionsFilter;
   // On equal match classes, groups keep this order: threads, what people search
-  // for most, right after commands.
+  // for most, come first.
+  const searchableGroups =
+    searchesEverything && input.threadSearchItems.length > 0
+      ? [
+          {
+            value: "threads-search",
+            label: resolve(msg("Threads")),
+            items: input.threadSearchItems,
+          },
+          ...baseGroups,
+        ]
+      : [...baseGroups];
   if (searchesEverything) {
     if (input.allOptions && input.allOptions.nestedItems.length > 0) {
       searchableGroups.push({
         value: "nested-search",
         label: resolve(msg("Suggestions")),
         items: input.allOptions.nestedItems,
-      });
-    }
-    if (input.threadSearchItems.length > 0) {
-      searchableGroups.push({
-        value: "threads-search",
-        label: resolve(msg("Threads")),
-        items: input.threadSearchItems,
       });
     }
     if (input.projectSearchItems.length > 0) {
@@ -841,15 +844,15 @@ export function buildRootGroups(
   resolve: MessageResolver = m,
 ): CommandPaletteGroup[] {
   const groups: CommandPaletteGroup[] = [];
-  if (input.actionItems.length > 0) {
-    groups.push({ value: "actions", label: resolve(msg("Actions")), items: input.actionItems });
-  }
   if (input.recentThreadItems.length > 0) {
     groups.push({
       value: "recent-threads",
       label: resolve(msg("Recent Threads")),
       items: input.recentThreadItems,
     });
+  }
+  if (input.actionItems.length > 0) {
+    groups.push({ value: "actions", label: resolve(msg("Actions")), items: input.actionItems });
   }
   return groups;
 }

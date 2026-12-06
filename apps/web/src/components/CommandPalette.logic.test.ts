@@ -133,7 +133,7 @@ describe("buildThreadActionItems", () => {
       "action:open-prs",
       "action:project",
     ]);
-    expect(labels("up")).toEqual(["Actions", "Threads"]);
+    expect(labels("up")).toEqual(["Threads", "Actions"]);
     expect(labels("pnpm up")).toEqual(["Threads"]);
   });
 
