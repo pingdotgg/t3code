@@ -33,6 +33,8 @@ const BASELINE_SCOPES: ReadonlyArray<BackgroundScope> = [{ type: "provider-statu
 interface LastSentReport {
   readonly entry: unknown;
   readonly generation: number | undefined;
+  readonly lifecycleVersion: number;
+  readonly reassertEpoch: number;
   readonly fingerprint: string;
   readonly sentAtMs: number;
 }
@@ -187,8 +189,39 @@ export function makeBackgroundActivity<R>(options: {
       // next foreground, and hosts would keep treating this device as visible until its lease ends.
       const backgroundReports = yield* Queue.sliding<void>(1);
       const lastSentByEnvironment = new Map<EnvironmentId, LastSentReport>();
+      const latestAttemptSeqByEnvironment = new Map<EnvironmentId, number>();
+      const reassertEpochByEnvironment = new Map<EnvironmentId, number>();
       const stateWatchers = new Map<EnvironmentId, Fiber.Fiber<void, never>>();
       let appState = options.appState.current();
+      let lifecycleVersion = 0;
+      let nextAttemptSeq = 0;
+
+      const resetEnvironmentTracking = (environmentId: EnvironmentId) => {
+        lastSentByEnvironment.delete(environmentId);
+        latestAttemptSeqByEnvironment.delete(environmentId);
+        reassertEpochByEnvironment.delete(environmentId);
+      };
+
+      const pruneDisabledEnvironments = (enabledIds: ReadonlySet<EnvironmentId>) => {
+        for (const environmentId of lastSentByEnvironment.keys()) {
+          if (!enabledIds.has(environmentId)) {
+            resetEnvironmentTracking(environmentId);
+          }
+        }
+        for (const environmentId of latestAttemptSeqByEnvironment.keys()) {
+          if (!enabledIds.has(environmentId)) {
+            resetEnvironmentTracking(environmentId);
+          }
+        }
+      };
+
+      const scheduleCurrentStateReport = () => {
+        if (appState === "background") {
+          Queue.offerUnsafe(backgroundReports, undefined);
+        } else {
+          requestReport();
+        }
+      };
 
       const readGeneration = (environmentId: EnvironmentId): Effect.Effect<number | undefined> =>
         typeof registry.state === "function"
@@ -206,10 +239,11 @@ export function makeBackgroundActivity<R>(options: {
             .filter(([, entry]) => entry.enabled)
             .map(([environmentId]) => environmentId),
         );
+        pruneDisabledEnvironments(enabledIds);
         for (const [environmentId, fiber] of stateWatchers) {
           if (!enabledIds.has(environmentId)) {
             stateWatchers.delete(environmentId);
-            lastSentByEnvironment.delete(environmentId);
+            resetEnvironmentTracking(environmentId);
             yield* Fiber.interrupt(fiber);
           }
         }
@@ -225,7 +259,7 @@ export function makeBackgroundActivity<R>(options: {
                     requestReport();
                   }
                 } else {
-                  lastSentByEnvironment.delete(environmentId);
+                  resetEnvironmentTracking(environmentId);
                 }
               }),
             ),
@@ -240,20 +274,19 @@ export function makeBackgroundActivity<R>(options: {
         const entries = yield* SubscriptionRef.get(registry.entries);
         const enabledEntries = [...entries.entries()].filter(([, entry]) => entry.enabled);
         const enabledIds = new Set(enabledEntries.map(([environmentId]) => environmentId));
-        for (const environmentId of lastSentByEnvironment.keys()) {
-          if (!enabledIds.has(environmentId)) {
-            lastSentByEnvironment.delete(environmentId);
-          }
-        }
+        pruneDisabledEnvironments(enabledIds);
         if (enabledEntries.length === 0) return;
         const clientId = yield* getClientId;
         const observedAtMs = yield* Clock.currentTimeMillis;
-        const foreground = isForeground(appState);
         yield* Effect.forEach(
           enabledEntries,
           ([environmentId, entry]) =>
             Effect.gen(function* () {
               const generation = yield* readGeneration(environmentId);
+              const attemptLifecycleVersion = lifecycleVersion;
+              const attemptReassertEpoch = reassertEpochByEnvironment.get(environmentId) ?? 0;
+              const currentAppState = appState;
+              const foreground = isForeground(currentAppState);
               const payload: ClientActivityReportInput = {
                 environmentId,
                 clientId,
@@ -261,7 +294,7 @@ export function makeBackgroundActivity<R>(options: {
                 visible: foreground,
                 focused: foreground,
                 recentlyInteracted: foreground,
-                appState: normalizeAppState(appState),
+                appState: normalizeAppState(currentAppState),
                 scopes: [...BASELINE_SCOPES, ...retainedScopes(environmentId)],
                 ttlMs: LEASE_TTL_MS,
                 observedAt: DateTime.makeUnsafe(observedAtMs),
@@ -272,6 +305,8 @@ export function makeBackgroundActivity<R>(options: {
                 previous !== undefined &&
                 previous.entry === entry &&
                 previous.generation === generation &&
+                previous.lifecycleVersion === attemptLifecycleVersion &&
+                previous.reassertEpoch === attemptReassertEpoch &&
                 previous.fingerprint === fingerprint;
               if (
                 unchanged &&
@@ -279,6 +314,8 @@ export function makeBackgroundActivity<R>(options: {
               ) {
                 return;
               }
+              const attemptSeq = ++nextAttemptSeq;
+              latestAttemptSeqByEnvironment.set(environmentId, attemptSeq);
               yield* (
                 registry
                   .run(environmentId, request(WS_METHODS.serverReportClientActivity, payload))
@@ -289,12 +326,35 @@ export function makeBackgroundActivity<R>(options: {
                     Effect.timeout(`${REPORT_TIMEOUT_MS} millis`),
                     Effect.tap(() =>
                       Effect.sync(() => {
-                        lastSentByEnvironment.set(environmentId, {
-                          entry,
-                          generation,
-                          fingerprint,
-                          sentAtMs: observedAtMs,
-                        });
+                        const latestSeq = latestAttemptSeqByEnvironment.get(environmentId);
+                        if (latestSeq === undefined) return;
+                        const currentReassertEpoch =
+                          reassertEpochByEnvironment.get(environmentId) ?? 0;
+                        if (
+                          latestSeq === attemptSeq &&
+                          lifecycleVersion === attemptLifecycleVersion &&
+                          currentReassertEpoch === attemptReassertEpoch
+                        ) {
+                          lastSentByEnvironment.set(environmentId, {
+                            entry,
+                            generation,
+                            lifecycleVersion: attemptLifecycleVersion,
+                            reassertEpoch: attemptReassertEpoch,
+                            fingerprint,
+                            sentAtMs: observedAtMs,
+                          });
+                          return;
+                        }
+                        // A superseded report settled after a newer one started; re-assert current
+                        // state so a late out-of-order server write cannot stick until the next heartbeat.
+                        if (
+                          latestSeq !== attemptSeq &&
+                          (lifecycleVersion !== attemptLifecycleVersion ||
+                            lastSentByEnvironment.get(environmentId)?.fingerprint !== fingerprint)
+                        ) {
+                          reassertEpochByEnvironment.set(environmentId, currentReassertEpoch + 1);
+                          scheduleCurrentStateReport();
+                        }
                       }),
                     ),
                     Effect.ignoreCause,
@@ -312,11 +372,8 @@ export function makeBackgroundActivity<R>(options: {
             const changed = isForeground(appState) !== isForeground(nextState);
             appState = nextState;
             if (!changed) return;
-            if (nextState === "background") {
-              Queue.offerUnsafe(backgroundReports, undefined);
-            } else {
-              requestReport();
-            }
+            lifecycleVersion += 1;
+            scheduleCurrentStateReport();
           });
           return () => {
             removeScopeListener();

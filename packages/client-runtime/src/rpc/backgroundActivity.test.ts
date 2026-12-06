@@ -1,5 +1,6 @@
 import { type ClientActivityReportInput, EnvironmentId, WS_METHODS } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
+import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -393,6 +394,99 @@ describe("mobile background activity", () => {
         yield* SubscriptionRef.set(connectionState, reconnectedState);
         yield* TestClock.adjust("1 second");
         expect(reports).toHaveLength(2);
+      }),
+  );
+
+  it.effect(
+    "reports quick foreground resume promptly while a slow background report is in flight and prevents late acks from clobbering newer state",
+    () =>
+      Effect.gen(function* () {
+        reports.length = 0;
+        const appState = makeAppState();
+        const activity = makeActivity(appState);
+        const envA = EnvironmentId.make("mobile-quick-resume-a");
+        const envB = EnvironmentId.make("mobile-quick-resume-b");
+        const entries = yield* SubscriptionRef.make(
+          new Map([
+            [envA, { enabled: true }],
+            [envB, { enabled: true }],
+          ]),
+        );
+        const delivered: Array<{
+          readonly atMs: number;
+          readonly payload: ClientActivityReportInput;
+        }> = [];
+        const registry = EnvironmentRegistry.EnvironmentRegistry.of({
+          entries,
+          run: (environmentId: EnvironmentId) => {
+            const payload = reports.at(-1)!;
+            return Effect.gen(function* () {
+              if (environmentId === envA && !payload.visible) {
+                yield* Effect.sleep("2 seconds");
+              }
+              const atMs = yield* Clock.currentTimeMillis;
+              delivered.push({ atMs, payload });
+            });
+          },
+        } as unknown as EnvironmentRegistry.EnvironmentRegistry["Service"]);
+
+        yield* Layer.build(
+          activity.layerReporter.pipe(
+            Layer.provide(Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, registry)),
+          ),
+        );
+
+        // t = 0.25s: initial foreground report completes.
+        yield* TestClock.adjust("1 second");
+        const envADelivered = () =>
+          delivered.filter((entry) => entry.payload.environmentId === envA);
+        expect(envADelivered().map((entry) => [entry.atMs, entry.payload.visible])).toEqual([
+          [250, true],
+        ]);
+
+        // t = 1.00s: app backgrounds; envA background RPC is delayed 2s (completes at t = 3.00s).
+        appState.change("background");
+        yield* TestClock.adjust("500 millis");
+
+        // t = 1.50s: user quickly resumes while envA's background RPC is still in flight.
+        appState.change("active");
+        // t = 1.75s: foreground resume must be sent promptly (not dropped until the 75s heartbeat).
+        yield* TestClock.adjust("500 millis");
+        expect(envADelivered().map((entry) => [entry.atMs, entry.payload.visible])).toEqual([
+          [250, true],
+          [1750, true],
+        ]);
+
+        // t = 3.00s: delayed background RPC settles on the server; client must not let it clobber
+        // foreground state and must re-assert foreground promptly (well before 75s) only for envA.
+        yield* TestClock.adjust("1500 millis");
+        expect(envADelivered().map((entry) => [entry.atMs, entry.payload.visible])).toEqual([
+          [250, true],
+          [1750, true],
+          [3000, false],
+          [3250, true],
+        ]);
+        expect(
+          delivered
+            .filter((entry) => entry.payload.environmentId === envB)
+            .map((entry) => [entry.atMs, entry.payload.visible]),
+        ).toEqual([
+          [250, true],
+          [1000, false],
+          [1750, true],
+        ]);
+
+        // A subsequent scope edit on envB must skip envA, proving the late background ack did not
+        // clobber envA's last-sent foreground state.
+        const envACountBeforeScopeEdit = envADelivered().length;
+        const releaseEnvBScope = yield* activity.observeSubscription({
+          environmentId: envB,
+          method: WS_METHODS.subscribeVcsStatus,
+          input: { cwd: "/workspace-b" },
+        });
+        yield* TestClock.adjust("1 second");
+        expect(envADelivered()).toHaveLength(envACountBeforeScopeEdit);
+        yield* releaseEnvBScope;
       }),
   );
 });
