@@ -24,13 +24,22 @@ export function macAppBundlePath(executablePath: string): string | null {
 // Squirrel.Mac installs only an update that satisfies the running app's designated requirement.
 // An ad hoc signature pins the exact build, so no later build can pass that check.
 export function isAdHocOrUnsigned(codesign: { status: number | null; stderr: string }): boolean {
-  return codesign.status !== 0 || /^Signature=adhoc$/m.test(codesign.stderr);
+  const { status, stderr } = codesign;
+  if (status === 0) {
+    if (/^(?:Signature size=\d+$|Authority=\S)/m.test(stderr)) return false;
+    if (/^Signature=adhoc$/m.test(stderr)) return true;
+  } else if (status === 1 && stderr.trimEnd().endsWith(": code object is not signed at all")) {
+    return true;
+  }
+  throw new Error("Could not determine the macOS code signature.", { cause: stderr.trim() });
 }
 
-export function needsBundleSwap(bundlePath: string): boolean {
+export function needsBundleSwap(bundlePath: string, environment: NodeJS.ProcessEnv): boolean {
   const result = NodeChildProcess.spawnSync("/usr/bin/codesign", ["-dv", bundlePath], {
     encoding: "utf8",
+    env: { ...environment, LC_ALL: "C" },
   });
+  if (result.error) throw result.error;
   return isAdHocOrUnsigned({ status: result.status, stderr: result.stderr ?? "" });
 }
 

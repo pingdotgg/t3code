@@ -189,7 +189,19 @@ describe("isAdHocOrUnsigned", () => {
       status: 0,
       expected: false,
     },
+    { stderr: "Signature size=4202\n", status: 0, expected: false },
   ])("reads codesign output %#", ({ stderr, status, expected }) => {
     expect(isAdHocOrUnsigned({ status, stderr })).toBe(expected);
+  });
+
+  it.each([
+    { status: null, stderr: "" },
+    { status: 1, stderr: "/A.app: bundle format unrecognized, invalid, or unsuitable\n" },
+    { status: 1, stderr: "Signature=adhoc\n" },
+    { status: 0, stderr: "Executable=/A.app/Contents/MacOS/A\n" },
+  ])("rejects an indeterminate signature %#", (codesign) => {
+    expect(() => isAdHocOrUnsigned(codesign)).toThrow(
+      "Could not determine the macOS code signature",
+    );
   });
 });
