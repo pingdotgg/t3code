@@ -174,15 +174,14 @@ export function resolveBulkThreadActions(input: {
     const snoozeSupported = input.snoozeEnvironmentIds.has(envId);
     const pinningSupported = input.pinningEnvironmentIds.has(envId);
     const titleRegenSupported = input.titleRegenerationEnvironmentIds.has(envId);
-    const isEffectivelySettled =
-      settlementSupported &&
-      thread.settledOverride === "settled" &&
-      input.queuedThreadKeys?.has(key) !== true;
     const isSnoozed = snoozeSupported && effectiveSnoozed(thread, { now: input.now });
 
     if (canTriage && settlementSupported) {
-      if (isEffectivelySettled) unsettle.push(thread);
-      else settle.push(thread);
+      if (thread.settledOverride === "settled") {
+        if (input.queuedThreadKeys?.has(key) !== true) unsettle.push(thread);
+      } else {
+        settle.push(thread);
+      }
     }
     if (canTriage && snoozeSupported) {
       if (isSnoozed) unsnooze.push(thread);

@@ -1303,6 +1303,11 @@ describe("thread multi-select state and bulk action planning", () => {
     expect(allLegacy.settle).toEqual([]);
     expect(allLegacy.archive.map((thread) => thread.id)).toEqual(["legacy"]);
 
+    const queuedOnly = plan([queued]);
+    expect(queuedOnly.settle).toEqual([]);
+    expect(queuedOnly.unsettle).toEqual([]);
+    expect(queuedOnly.primaryAction).toBeNull();
+
     const mixed = plan([
       active,
       settled,
@@ -1319,7 +1324,6 @@ describe("thread multi-select state and bulk action planning", () => {
       "active",
       "snoozed",
       "pinned-working",
-      "queued",
       "triage-only",
     ]);
     expect(mixed.unsettle.map((thread) => thread.id)).toEqual(["settled"]);
