@@ -152,6 +152,60 @@ it("tells the user to sign in only when an ACP agent answers auth_required", () 
   assert.isUndefined(knownProviderFailureMessage(sessionOpenFailure(-32603)));
 });
 
+it("surfaces Codex managed requirements rejections for simple and compound policy variants", () => {
+  const codexRejection = (message: string) =>
+    new ProviderAdapter.ProviderAdapterTurnStartError({
+      driver: ProviderDriverKind.make("codex"),
+      threadId: ThreadId.make("thread:codex-requirements"),
+      providerThreadId: ProviderThreadId.make("provider-thread:codex-requirements"),
+      runId: RunId.make("run:codex-requirements"),
+      cause: {
+        _tag: "CodexAppServerRequestError",
+        method: "turn/start",
+        message,
+      },
+    });
+
+  assert.equal(
+    makeProviderFailure({
+      cause: Cause.fail(
+        codexRejection(
+          "invalid thread settings override: invalid value for `approval_policy`: `Never` is not in the allowed set [OnRequest, UnlessTrusted]",
+        ),
+      ),
+    }).message,
+    "Codex's managed requirements do not allow `approval_policy` `Never`, which this thread's access mode uses. Switch the thread to an access mode the policy allows.",
+  );
+
+  assert.equal(
+    makeProviderFailure({
+      cause: Cause.fail(
+        codexRejection(
+          "invalid thread settings override: invalid value for `approval_policy`: `Granular(GranularApprovalConfig { sandbox_approval: false, rules: false, skill_approval: false, request_permissions: false, mcp_elicitations: true })` is not in the allowed set [Never, OnRequest, UnlessTrusted]",
+        ),
+      ),
+    }).message,
+    "Codex's managed requirements do not allow `approval_policy` `Granular`, which this thread's access mode uses. Switch the thread to an access mode the policy allows.",
+  );
+
+  const sandboxFailure = makeProviderFailure({
+    cause: Cause.fail(
+      codexRejection(
+        'invalid thread settings override: invalid value for `sandbox_mode`: `WorkspaceWrite { writable_roots: ["/private/secret"] }` is not in the allowed set [ReadOnly]',
+      ),
+    ),
+  });
+  assert.equal(
+    sandboxFailure.message,
+    "Codex's managed requirements do not allow `sandbox_mode` `WorkspaceWrite`, which this thread's access mode uses. Switch the thread to an access mode the policy allows.",
+  );
+  assert.notInclude(sandboxFailure.message, "/private/secret");
+
+  assert.isUndefined(
+    knownProviderFailureMessage(codexRejection("unrelated internal codex error with secret=xyz")),
+  );
+});
+
 it("does not expose defect text nested inside a known error category", () => {
   const failure = makeProviderFailure({
     cause: {

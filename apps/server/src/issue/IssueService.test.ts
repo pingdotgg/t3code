@@ -325,6 +325,23 @@ describe("IssueService", () => {
     }),
   );
 
+  it.effect("reads an unowned repository's issue URL through a same-host project, read-only", () =>
+    Effect.gen(function* () {
+      // `web` tracks acme/web; `group` is a plain folder with no repository identity of its own.
+      const service = yield* makeService({
+        projects: [project({ id: "web", repository: "acme/web" }), project({ id: "group" })],
+        trackers: [fakeTracker()],
+      });
+      const resolved = yield* service.resolveUrl(
+        "https://github.com/acme/api/issues/5",
+        "group" as ProjectId,
+      );
+      // `web` only lends its tracker; the MCP link tool refuses to store the link under it.
+      expect(resolved).toMatchObject({ projectId: "web", scope: "acme/api", writable: false });
+      expect(yield* service.detail(resolved)).toMatchObject({ key: "5", writable: false });
+    }),
+  );
+
   it.effect("shares one tracker read of an issue until a write or an explicit refresh", () =>
     Effect.gen(function* () {
       let reads = 0;

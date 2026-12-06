@@ -1,5 +1,5 @@
 // @effect-diagnostics globalTimers:off - The release timer runs in web and native clients, outside an Effect runtime.
-import type { EnvironmentId, OrchestrationV2ShellSnapshot } from "@t3tools/contracts";
+import type { EnvironmentId, OrchestrationV2ShellSnapshot, ServerConfig } from "@t3tools/contracts";
 import { AsyncResult, Atom } from "effect/reactivity";
 
 import { AVAILABLE_CONNECTION_STATE, type SupervisorConnectionState } from "../connection/model.ts";
@@ -152,7 +152,12 @@ export function createSteadyShellAtoms<E>(input: {
   readonly connectionStateAtom: (
     environmentId: EnvironmentId,
   ) => Atom.Atom<AsyncResult.AsyncResult<SupervisorConnectionState, E>>;
+  readonly serverConfigValueAtom: (environmentId: EnvironmentId) => Atom.Atom<ServerConfig | null>;
 }) {
+  // Config pushes arrive every few minutes; this value changes about once a day.
+  const alwaysOnAtom = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make((get) => get(input.serverConfigValueAtom(environmentId))?.environment.alwaysOn),
+  );
   const now = () => {
     // @effect-diagnostics-next-line globalDate:off - The release window is wall-clock time.
     return Date.now();
@@ -180,7 +185,10 @@ export function createSteadyShellAtoms<E>(input: {
         status: shell.status,
         generation: shell.generation,
         // A retry after a failure can take minutes, so it is not waited for until it connects.
-        connecting: phase === "connecting" || phase === "connected",
+        // Nor is the first attempt to a machine that is often offline (`alwaysOn: false`).
+        connecting:
+          phase === "connected" ||
+          (phase === "connecting" && get(alwaysOnAtom(environmentId)) !== false),
         rowActions: get(input.rowActionsAtom(environmentId)),
       });
     }
