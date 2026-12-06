@@ -12,7 +12,20 @@ lags behind after a launcher-protocol bump. Keep new server runtimes compatible 
 launcher protocol unless impossible, and validate protocol compatibility during preflight.
 
 Installations use exact versions and stage/preflight before publishing an immutable runtime so
-restarts never depend on npm cache eviction or a moving tag.
+restarts never depend on a download cache or a moving tag.
+
+## Release source
+
+The fork publishes only from [release.yml](../../.github/workflows/release.yml): tag `v<version>`,
+`l3-<version>-linux-x64.tar.gz`, and a `SHA256SUMS` covering it. `l3 update` and the server's
+`server.getUpdateStatus` take the highest stable semver in `luinbytes/l3code`'s GitHub releases,
+skipping drafts and prereleases, and never install an older or equal version. A missing archive or
+checksum mismatch fails closed. Other platforms report a manual-update reason because no archive
+exists for them; renaming the archive or checksum file breaks every installed updater.
+
+Runtime downloads are pinned to `luinbytes/l3code` and every redirect must stay on the GitHub release
+host allowlist. Staged runtimes are reused only when their provenance record matches the release.
+macOS and Windows desktop packages require manual updates. Packaged builds ignore mock feeds.
 
 ## Commit boundary and database rollback
 

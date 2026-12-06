@@ -8991,6 +8991,33 @@
   "3d4be11b053efa4a": ["Ruta ", ["position"], " de ", ["count"]],
   "ebecc712208e02ad": [["address"], " · encontrada automáticamente"],
   "369d06ab8037283f": "Se aplica a la ruta marcada como En uso. Otras rutas pueden tener permisos distintos y no se han comprobado.",
+  "27466aeeff56956a": ["¿Actualizar ", ["environment"], "?"],
+  "11f1a4ff0c4d7992": [
+    "Instala ",
+    ["product"],
+    " ",
+    ["version"],
+    ". El servidor se reiniciará y se volverá a conectar. Los hilos en ejecución pueden interrumpirse."
+  ],
+  "97dc8d17b7903d75": "Actualizar",
+  "4ed36b1c42bbf339": "No se pudo actualizar el servidor",
+  "33568e1ec527ca9b": "Reiniciando y reconectando…",
+  "b87311431b699e09": "Instalando la actualización…",
+  "2afa39d723d2310b": "Descargando la actualización…",
+  "efba0a0ea1acffb0": "Actualizar manualmente",
+  "fd5639b545281ae6": "No se pudo buscar actualizaciones.",
+  "090e7070ddac5217": "Buscando actualizaciones…",
+  "a15257510a1a91f5": "Está todo actualizado.",
+  "29ae57a173db626e": "Aún no hay ninguna versión más reciente.",
+  "9b6270295aed9be3": ["La versión ", ["version"], " está disponible."],
+  "df0efc81cb7bcfa1": ["Versión ", ["version"]],
+  "4a5322248e3eb6a1": "Actualización necesaria",
+  "caff9e960d27a0aa": ["Gestionado por ", ["organization"]],
+  "56a8ce1ec65b9995": ["Actualizado a ", ["version"], "."],
+  "513d89bb3dc1272b": ["Obtener ayuda de ", ["organization"]],
+  "785d723afe13e35d": "Buscar actualizaciones",
+  "a6fb12d3c1a0859c": "Reintentar actualización",
+  "72dea87608e4858d": ["Actualizar a ", ["version"]],
   "b752d257b98e76e8": "Repositorio Git",
   "bf3283f05a785a2d": "Carpeta",
   "e9e59cea46148bff": "No encontrada",
@@ -9038,7 +9065,6 @@
   "3bc87e304318762a": "No se pudo completar la acción. Inténtalo de nuevo.",
   "4b600395ccdec9fc": "Conexión",
   "3506f333d9e42368": "Esta conexión no tiene permiso para gestionar el entorno.",
-  "513d89bb3dc1272b": ["Obtener ayuda de ", ["organization"]],
   "034a77be6f19e5b8": "Actualizar proveedores",
   "3ca016f9b59fd6a9": "Estado de los proveedores actualizado.",
   "bae722e02c33e562": [["version"], " · Última ", ["latest"]],
@@ -9051,20 +9077,6 @@
   "028bf979f151d2a6": ["Actualizar ", ["provider"]],
   "765b349b61bb515d": "Este entorno ya no está guardado en este dispositivo.",
   "7489306a36fff015": "Conecta este entorno para gestionarlo.",
-  "3acb3ded546dd009": [
-    "Versión ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "8b48abfdcbafa969": [
-    "Gestionado por ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
   "d3284a7eb4a66f1b": "Actualiza este proveedor en la máquina del entorno.",
   "0dba4d3b48f689c8": "Poner en cola",
   "956651298f452ba0": "Tu mensaje espera y se ejecuta cuando termina el turno actual.",

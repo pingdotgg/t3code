@@ -9959,6 +9959,33 @@
   "3d4be11b053efa4a": ["Trasa ", ["position"], " z ", ["count"]],
   "ebecc712208e02ad": [["address"], " · znaleziono automatycznie"],
   "369d06ab8037283f": "Dotyczy trasy oznaczonej W użyciu. Inne trasy mogą mieć inne uprawnienia i nie zostały sprawdzone.",
+  "27466aeeff56956a": ["Zaktualizować ", ["environment"], "?"],
+  "11f1a4ff0c4d7992": [
+    "Instaluje ",
+    ["product"],
+    " ",
+    ["version"],
+    ". Serwer uruchomi się ponownie i połączy ponownie. Działające wątki mogą zostać przerwane."
+  ],
+  "97dc8d17b7903d75": "Aktualizuj",
+  "4ed36b1c42bbf339": "Nie udało się zaktualizować serwera",
+  "33568e1ec527ca9b": "Ponowne uruchamianie i łączenie…",
+  "b87311431b699e09": "Instalowanie aktualizacji…",
+  "2afa39d723d2310b": "Pobieranie aktualizacji…",
+  "efba0a0ea1acffb0": "Zaktualizuj ręcznie",
+  "fd5639b545281ae6": "Nie udało się sprawdzić aktualizacji.",
+  "090e7070ddac5217": "Sprawdzanie aktualizacji…",
+  "a15257510a1a91f5": "Masz aktualną wersję.",
+  "29ae57a173db626e": "Nowsza wersja nie jest jeszcze dostępna.",
+  "9b6270295aed9be3": ["Wersja ", ["version"], " jest dostępna."],
+  "df0efc81cb7bcfa1": ["Wersja ", ["version"]],
+  "4a5322248e3eb6a1": "Wymagana aktualizacja",
+  "caff9e960d27a0aa": ["Administruje: ", ["organization"]],
+  "56a8ce1ec65b9995": ["Zaktualizowano do ", ["version"], "."],
+  "513d89bb3dc1272b": ["Uzyskaj pomoc od ", ["organization"]],
+  "785d723afe13e35d": "Sprawdź aktualizacje",
+  "a6fb12d3c1a0859c": "Ponów aktualizację",
+  "72dea87608e4858d": ["Zaktualizuj do ", ["version"]],
   "b752d257b98e76e8": "Repozytorium Git",
   "bf3283f05a785a2d": "Folder",
   "e9e59cea46148bff": "Brak",
@@ -10006,7 +10033,6 @@
   "3bc87e304318762a": "Nie udało się ukończyć akcji. Spróbuj ponownie.",
   "4b600395ccdec9fc": "Połączenie",
   "3506f333d9e42368": "To połączenie nie ma uprawnienia do zarządzania środowiskiem.",
-  "513d89bb3dc1272b": ["Uzyskaj pomoc od ", ["organization"]],
   "034a77be6f19e5b8": "Odśwież dostawców",
   "3ca016f9b59fd6a9": "Stan dostawców odświeżony.",
   "bae722e02c33e562": [["version"], " · Najnowsza ", ["latest"]],
@@ -10019,20 +10045,6 @@
   "028bf979f151d2a6": ["Zaktualizuj ", ["provider"]],
   "765b349b61bb515d": "To środowisko nie jest już zapisane na tym urządzeniu.",
   "7489306a36fff015": "Połącz to środowisko, aby nim zarządzać.",
-  "3acb3ded546dd009": [
-    "Wersja ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "8b48abfdcbafa969": [
-    "Zarządzane przez ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
   "d3284a7eb4a66f1b": "Zaktualizuj tego dostawcę na maszynie środowiska.",
   "0dba4d3b48f689c8": "Kolejka",
   "956651298f452ba0": "Twoja wiadomość czeka i zostanie uruchomiona po zakończeniu bieżącej tury.",

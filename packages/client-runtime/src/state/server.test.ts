@@ -1,5 +1,8 @@
 import {
+  AuthEnvironmentMaintainScope,
   EnvironmentId,
+  type AuthSessionState,
+  type ServerUpdateStatus,
   ProviderDriverKind,
   ServerSelfUpdateError,
   ProviderInstanceId,
@@ -13,6 +16,7 @@ import {
   type ServerLifecycleStreamEvent,
   type ServerLifecycleWelcomePayload,
   type ServerSelfUpdateOutcome,
+  type ServerSelfUpdateResult,
   WS_METHODS,
   CALM_HOST_PRESSURE,
 } from "@l3tools/contracts";
@@ -46,7 +50,6 @@ import {
 } from "../connection/model.ts";
 import * as EnvironmentRegistry from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
-import { RpcPermissionGuard } from "../rpc/client.ts";
 import * as Persistence from "../platform/persistence.ts";
 import type { WsRpcProtocolClient } from "../rpc/protocol.ts";
 import type { RpcSession } from "../rpc/session.ts";
@@ -77,6 +80,7 @@ import {
 import { errorDisplayMessage, errorI18nMessage } from "../errors/translatable.ts";
 import { runAtomCommand } from "./runtime.ts";
 import { applyServerConfigProjection } from "./serverConfigProjection.ts";
+import { createEnvironmentSessionAtoms } from "./session.ts";
 
 const CONFIG = {
   availableEditors: [],
@@ -100,6 +104,17 @@ const TARGET = new PrimaryConnectionTarget({
   label: "Test environment",
   httpBaseUrl: "https://environment.example.test",
   wsBaseUrl: "wss://environment.example.test",
+});
+
+const maintenanceSession = (allowed: boolean): AuthSessionState => ({
+  authenticated: true,
+  auth: {
+    policy: "remote-reachable",
+    bootstrapMethods: [],
+    sessionMethods: [],
+    sessionCookieName: "test",
+  },
+  permissions: allowed ? [AuthEnvironmentMaintainScope] : [],
 });
 
 function session(client: WsRpcProtocolClient): RpcSession {
@@ -243,6 +258,7 @@ describe("accepted server update recovery", () => {
     { loss: "interrupt", resumes: true },
     { loss: "socket", resumes: true },
     { loss: "server_error", resumes: false },
+    { loss: "already_installed", resumes: false },
     { loss: "track_mismatch", method: "desktop-managed", resumes: false },
     { loss: "track_mismatch", method: "desktop-managed", unary: true, resumes: false },
     { loss: "no_progress", resumes: false },
@@ -321,11 +337,16 @@ describe("accepted server update recovery", () => {
                           ? new ServerSelfUpdateError({
                               reason: "Archive verification failed.",
                             })
-                          : loss === "track_mismatch"
-                            ? trackMismatch
-                            : new RpcClientError.RpcClientError({
-                                reason: new Socket.SocketCloseError({ code: 1006 }),
-                              }),
+                          : loss === "already_installed"
+                            ? new ServerSelfUpdateError({
+                                reason:
+                                  "l3@0.0.31 is not newer than the running 0.0.31; L3 Code never downgrades.",
+                              })
+                            : loss === "track_mismatch"
+                              ? trackMismatch
+                              : new RpcClientError.RpcClientError({
+                                  reason: new Socket.SocketCloseError({ code: 1006 }),
+                                }),
                       ),
               ),
             ),
@@ -356,7 +377,6 @@ describe("accepted server update recovery", () => {
       const runtime = Atom.runtime(
         Layer.mergeAll(
           Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, environmentRegistry),
-          Layer.succeed(RpcPermissionGuard, { authorize: () => Effect.void }),
           Layer.succeed(Persistence.EnvironmentCacheStore, {
             loadServerConfig: () => Effect.succeedNone,
           } as unknown as Persistence.EnvironmentCacheStore["Service"]),
@@ -365,8 +385,19 @@ describe("accepted server update recovery", () => {
       const atoms = createServerEnvironmentAtoms(runtime, {
         initialConfigValueAtom: () => Atom.make(config),
       });
-      const registry = yield* Effect.acquireRelease(Effect.sync(AtomRegistry.make), (value) =>
-        Effect.sync(() => value.dispose()),
+      const registry = yield* Effect.acquireRelease(
+        Effect.sync(() =>
+          AtomRegistry.make({
+            initialValues: [
+              [
+                createEnvironmentSessionAtoms(runtime).sessionStateAtom(TARGET.environmentId),
+                AsyncResult.success(maintenanceSession(true)),
+                { skipInitialRun: true },
+              ],
+            ],
+          }),
+        ),
+        (value) => Effect.sync(() => value.dispose()),
       );
       // The registry drops an unmounted atom's value while the update is still running.
       yield* AtomRegistry.mount(registry, serverUpdateStateAtom(TARGET.environmentId));
@@ -398,6 +429,7 @@ describe("accepted server update recovery", () => {
         expect(AsyncResult.isFailure(failure)).toBe(true);
         const failed = registry.get(serverUpdateStateAtom(TARGET.environmentId));
         expect(failed).toMatchObject({ status: "failed" });
+        if (loss === "already_installed") expect(failed).toMatchObject({ offerChanged: true });
         if (
           loss === "track_mismatch" &&
           AsyncResult.isFailure(failure) &&
@@ -1559,6 +1591,89 @@ describe("server state projection", () => {
   );
 });
 
+it.effect("checks the release on connection and rechecks on session replacement", () =>
+  Effect.gen(function* () {
+    const config: ServerConfig = {
+      ...CONFIG,
+      environment: {
+        ...CONFIG.environment,
+        serverVersion: "0.0.30",
+        capabilities: { repositoryIdentity: true, serverUpdateStatus: true },
+      },
+    };
+    yield* Effect.acquireRelease(
+      Effect.sync(() => vi.useFakeTimers()),
+      () => Effect.sync(() => vi.useRealTimers()),
+    );
+    let checks = 0;
+    const makeSession = (latestVersion: string) =>
+      session({
+        [WS_METHODS.subscribeServerConfig]: () => Stream.never,
+        [WS_METHODS.serverGetUpdateStatus]: () =>
+          Effect.sync(() => {
+            checks++;
+            return {
+              currentVersion: "0.0.30",
+              latestVersion,
+              updateAvailable: true,
+              updater: "boot-service",
+            } satisfies ServerUpdateStatus;
+          }),
+      } as unknown as WsRpcProtocolClient);
+    const first = makeSession("0.0.31");
+    const next = makeSession("0.0.32");
+    const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
+      target: TARGET,
+      state: yield* SubscriptionRef.make<SupervisorConnectionState>({
+        ...AVAILABLE_CONNECTION_STATE,
+        phase: "connected",
+      }),
+      session: yield* SubscriptionRef.make(Option.some(first)),
+      prepared: yield* SubscriptionRef.make(Option.none<PreparedConnection>()),
+      connect: Effect.void,
+      disconnect: Effect.void,
+      retryNow: Effect.void,
+    });
+    const environments = EnvironmentRegistry.EnvironmentRegistry.of({
+      run: (_id, effect) =>
+        Effect.provideService(effect, EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+      followStream: (_id, stream) =>
+        Stream.provideService(stream, EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+    } as EnvironmentRegistry.EnvironmentRegistry["Service"]);
+    const runtime = Atom.runtime(
+      Layer.merge(
+        Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, environments),
+        Layer.succeed(Persistence.EnvironmentCacheStore, {
+          loadServerConfig: () => Effect.succeedNone,
+        } as unknown as Persistence.EnvironmentCacheStore["Service"]),
+      ),
+    );
+    const cachedConfig = Atom.make(config);
+    const atoms = createServerEnvironmentAtoms(runtime, {
+      initialConfigValueAtom: () => cachedConfig,
+    });
+    const registry = yield* Effect.acquireRelease(Effect.sync(AtomRegistry.make), (value) =>
+      Effect.sync(() => value.dispose()),
+    );
+    const status = atoms.updateStatusAtom(TARGET.environmentId);
+    yield* AtomRegistry.mount(registry, status);
+    const initial = yield* AtomRegistry.getResult(registry, status, { suspendOnWaiting: true });
+    expect(initial.latestVersion).toBe("0.0.31");
+    yield* Effect.promise(() => vi.advanceTimersByTimeAsync(10 * 60_000));
+    expect(checks).toBe(1);
+    yield* Effect.sync(() => vi.useRealTimers());
+    yield* SubscriptionRef.set(supervisor.session, Option.some(next));
+    const refreshed = yield* AtomRegistry.toStream(registry, status).pipe(
+      Stream.filter(
+        (value) =>
+          AsyncResult.isSuccess(value) && !value.waiting && value.value.latestVersion === "0.0.32",
+      ),
+      Stream.runHead,
+    );
+    expect(Option.isSome(refreshed)).toBe(true);
+  }),
+);
+
 describe("launcher update resume", () => {
   const UPDATE_CONFIG = {
     ...CONFIG,
@@ -1592,10 +1707,13 @@ describe("launcher update resume", () => {
     readonly accepting: Stream.Stream<ServerLifecycleStreamEvent>;
     readonly resumed: Stream.Stream<ServerLifecycleStreamEvent>;
     readonly reconnectAfterBaseline?: boolean;
+    readonly allowed?: boolean;
+    readonly result?: ServerSelfUpdateResult;
   }) {
     const started = yield* Deferred.make<void>();
     const resumeSubscribed = yield* Deferred.make<void>();
     let acknowledged = false;
+    const commits: string[] = [];
     const client = {
       [WS_METHODS.subscribeServerConfig]: () => Stream.never,
       [WS_METHODS.serverUpdateServerWithProgress]: () =>
@@ -1606,7 +1724,7 @@ describe("launcher update resume", () => {
                 acknowledged = true;
                 return {
                   type: "complete" as const,
-                  result: {
+                  result: host.result ?? {
                     targetVersion: "0.0.31",
                     method: "boot-service" as const,
                     updateId: "update-1",
@@ -1616,6 +1734,8 @@ describe("launcher update resume", () => {
             ),
           ),
         ),
+      [WS_METHODS.serverCommitDesktopUpdate]: (input: { readonly requestId: string }) =>
+        Effect.sync(() => void commits.push(input.requestId)),
       [WS_METHODS.subscribeServerLifecycle]: () => {
         const events = acknowledged
           ? Deferred.succeed(resumeSubscribed, undefined).pipe(Effect.as(host.resumed))
@@ -1681,13 +1801,24 @@ describe("launcher update resume", () => {
     const atoms = createServerEnvironmentAtoms(runtime, {
       initialConfigValueAtom: () => initialConfigValueAtom,
     });
-    const registry = yield* Effect.acquireRelease(Effect.sync(AtomRegistry.make), (registry) =>
-      Effect.sync(() => registry.dispose()),
+    const registry = yield* Effect.acquireRelease(
+      Effect.sync(() =>
+        AtomRegistry.make({
+          initialValues: [
+            [
+              createEnvironmentSessionAtoms(runtime).sessionStateAtom(TARGET.environmentId),
+              AsyncResult.success(maintenanceSession(host.allowed ?? true)),
+              { skipInitialRun: true },
+            ],
+          ],
+        }),
+      ),
+      (registry) => Effect.sync(() => registry.dispose()),
     );
     const updateStateAtom = serverUpdateStateAtom(TARGET.environmentId);
     yield* AtomRegistry.mount(registry, updateStateAtom);
 
-    yield* Effect.promise((signal) =>
+    const command = yield* Effect.promise((signal) =>
       runAtomCommand(
         registry,
         atoms.updateServer,
@@ -1698,10 +1829,49 @@ describe("launcher update resume", () => {
     return {
       // The host saw its first call: the update request or a lifecycle subscription.
       started: Deferred.await(started),
+      requested: Deferred.isDone(started),
+      result: Fiber.join(command),
+      allowed: registry.get(atoms.updateServer.permissionAtom(TARGET.environmentId)),
       resumeSubscribed: Deferred.await(resumeSubscribed),
       state: () => registry.get(updateStateAtom),
+      commits,
     };
   });
+
+  // regression: the desktop app committed whatever its feed prepared, not the version confirmed
+  it.effect("never commits a desktop update that prepared another version than confirmed", () =>
+    Effect.gen(function* () {
+      const update = yield* launchUpdate({
+        accepting: Stream.make(ACCEPTING),
+        resumed: Stream.never,
+        result: { targetVersion: "0.0.32", method: "desktop-app", desktopUpdateToken: "token" },
+      });
+      expect((yield* update.result)._tag).toBe("Failure");
+      expect(update.commits).toEqual([]);
+      expect(update.state()).toMatchObject({
+        status: "failed",
+        targetVersion: "0.0.31",
+        offerChanged: true,
+        message: expect.stringContaining(
+          "The desktop app prepared L3 Code 0.0.32, not the 0.0.31 you confirmed.",
+        ),
+      });
+    }),
+  );
+
+  it.effect("denies server updates before opening a lifecycle or progress stream", () =>
+    Effect.gen(function* () {
+      const update = yield* launchUpdate({
+        allowed: false,
+        accepting: Stream.empty,
+        resumed: Stream.empty,
+      });
+      expect(update.allowed).toBe(false);
+      expect((yield* update.result)._tag).toBe("Failure");
+      expect(yield* update.requested).toBe(false);
+      expect(update.state()).toEqual({ status: "idle" });
+    }),
+  );
 
   const UNCOMMITTED_RESUME = {
     status: "failed",

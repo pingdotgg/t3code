@@ -1,3 +1,4 @@
+import { ServerUpdateSettingsRow } from "../ServerUpdateAction";
 import { thrownErrorMessage } from "@l3tools/client-runtime/errors";
 import { m as resolveMessage } from "~/i18n/messages";
 import { NotificationSettings } from "./NotificationSettings";
@@ -37,7 +38,9 @@ import {
   getDesktopUpdateButtonTooltip,
   getDesktopUpdateDisabledReason,
   getDesktopUpdateInstallConfirmationMessage,
+  getDesktopUpdateReleaseHistoryUrl,
   installDesktopUpdate,
+  isDesktopManualUpdate,
   isDesktopUpdateButtonDisabled,
   resolveDesktopUpdateButtonAction,
 } from "../../components/desktopUpdate.logic";
@@ -79,7 +82,11 @@ import {
   RESET_THREAD_DETAILS_ITEMS,
 } from "../chat/threadDetailsItems";
 import { isMacPlatform } from "../../lib/utils";
-import { useEnvironmentProviders, usePrimaryEnvironmentId } from "../../state/environments";
+import {
+  useEnvironmentProviders,
+  usePrimaryEnvironment,
+  usePrimaryEnvironmentId,
+} from "../../state/environments";
 import { EMPTY_SERVER_PROVIDERS } from "../../state/server";
 import { Button } from "../ui/button";
 import { DraftInput } from "../ui/draft-input";
@@ -171,9 +178,15 @@ function AboutVersionSection() {
   const updatesDenial = hasDesktopBridge
     ? managedUpdatesDenial(primaryPolicy, messages)
     : undefined;
+  const manualUpdate = updatesDenial === undefined && isDesktopManualUpdate(updateState);
   const handleButtonClick = async () => {
     const bridge = window.desktopBridge;
     if (!bridge) return;
+
+    if (manualUpdate) {
+      void bridge.openExternal(getDesktopUpdateReleaseHistoryUrl());
+      return;
+    }
 
     const action = updateState ? resolveDesktopUpdateButtonAction(updateState) : "none";
 
@@ -272,10 +285,11 @@ function AboutVersionSection() {
   };
 
   const action = updateState ? resolveDesktopUpdateButtonAction(updateState) : "none";
-  const buttonTooltip = updateState ? getDesktopUpdateButtonTooltip(updateState, messages) : null;
+  const buttonTooltip =
+    updateState && !manualUpdate ? getDesktopUpdateButtonTooltip(updateState, messages) : null;
   const buttonDisabled =
     action === "none"
-      ? !canCheckForUpdate(updateState)
+      ? !manualUpdate && !canCheckForUpdate(updateState)
       : isDesktopUpdateButtonDisabled(updateState);
 
   const actionLabel: Record<string, string> = { download: gt`Download`, install: gt`Install` };
@@ -284,8 +298,9 @@ function AboutVersionSection() {
     downloading: gt`Downloading…`,
     "up-to-date": gt`Up to Date`,
   };
-  const buttonLabel =
-    actionLabel[action] ?? statusLabel[updateState?.status ?? ""] ?? gt`Check for Updates`;
+  const buttonLabel = manualUpdate
+    ? gt`Open Releases`
+    : (actionLabel[action] ?? statusLabel[updateState?.status ?? ""] ?? gt`Check for Updates`);
   const description =
     action === "download" || action === "install"
       ? gt`Update available.`
@@ -2339,6 +2354,7 @@ export function AboutSettingsPanel() {
   const primaryPolicy = usePrimaryManagedPolicy();
   // The Welcome page sets up this computer, so it needs one.
   const primaryEnvironmentId = usePrimaryEnvironmentId();
+  const primaryEnvironment = usePrimaryEnvironment();
   return (
     <SettingsPageContainer>
       <SettingsSection id="about" title={gt`App`}>
@@ -2372,6 +2388,7 @@ export function AboutSettingsPanel() {
             />
           </>
         )}
+        {primaryEnvironment ? <ServerUpdateSettingsRow environment={primaryEnvironment} /> : null}
         <SettingsRow
           title={gt`Unofficial fork`}
           description={gt`L3 Code is an unofficial fork based on the ${{ upstream: "T3 Code" }} source code. It is not affiliated with, endorsed by, or sponsored by ${{ company: "T3 Tools, Inc." }}`}

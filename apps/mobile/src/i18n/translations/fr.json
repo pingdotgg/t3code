@@ -9010,6 +9010,33 @@
   "3d4be11b053efa4a": ["Route ", ["position"], " sur ", ["count"]],
   "ebecc712208e02ad": [["address"], " · trouvée automatiquement"],
   "369d06ab8037283f": "S’applique à la route marquée Utilisée. Les autres routes peuvent avoir des autorisations différentes et n’ont pas été vérifiées.",
+  "27466aeeff56956a": ["Mettre à jour ", ["environment"], " ?"],
+  "11f1a4ff0c4d7992": [
+    "Installer ",
+    ["product"],
+    " ",
+    ["version"],
+    ". Le serveur va redémarrer et se reconnecter. Les fils en cours peuvent être interrompus."
+  ],
+  "97dc8d17b7903d75": "Mettre à jour",
+  "4ed36b1c42bbf339": "Impossible de mettre à jour le serveur",
+  "33568e1ec527ca9b": "Redémarrage et reconnexion…",
+  "b87311431b699e09": "Installation de la mise à jour…",
+  "2afa39d723d2310b": "Téléchargement de la mise à jour…",
+  "efba0a0ea1acffb0": "Mettre à jour manuellement",
+  "fd5639b545281ae6": "Impossible de rechercher des mises à jour.",
+  "090e7070ddac5217": "Recherche de mises à jour…",
+  "a15257510a1a91f5": "Vous êtes à jour.",
+  "29ae57a173db626e": "Aucune version plus récente n’est encore disponible.",
+  "9b6270295aed9be3": ["La version ", ["version"], " est disponible."],
+  "df0efc81cb7bcfa1": ["Version ", ["version"]],
+  "4a5322248e3eb6a1": "Mise à jour requise",
+  "caff9e960d27a0aa": ["Géré par ", ["organization"]],
+  "56a8ce1ec65b9995": ["Mis à jour vers ", ["version"], "."],
+  "513d89bb3dc1272b": ["Obtenir de l’aide de ", ["organization"]],
+  "785d723afe13e35d": "Rechercher des mises à jour",
+  "a6fb12d3c1a0859c": "Réessayer la mise à jour",
+  "72dea87608e4858d": ["Mettre à jour vers ", ["version"]],
   "b752d257b98e76e8": "Dépôt Git",
   "bf3283f05a785a2d": "Dossier",
   "e9e59cea46148bff": "Introuvable",
@@ -9057,7 +9084,6 @@
   "3bc87e304318762a": "L’action n’a pas pu être effectuée. Réessayez.",
   "4b600395ccdec9fc": "Connexion",
   "3506f333d9e42368": "Cette connexion n’est pas autorisée à gérer l’environnement.",
-  "513d89bb3dc1272b": ["Obtenir de l’aide de ", ["organization"]],
   "034a77be6f19e5b8": "Actualiser les fournisseurs",
   "3ca016f9b59fd6a9": "Statut des fournisseurs actualisé.",
   "bae722e02c33e562": [["version"], " · Dernière ", ["latest"]],
@@ -9070,20 +9096,6 @@
   "028bf979f151d2a6": ["Mettre à jour ", ["provider"]],
   "765b349b61bb515d": "Cet environnement n’est plus enregistré sur cet appareil.",
   "7489306a36fff015": "Connectez cet environnement pour le gérer.",
-  "3acb3ded546dd009": [
-    "Version ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "8b48abfdcbafa969": [
-    "Géré par ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
   "d3284a7eb4a66f1b": "Mettez à jour ce fournisseur sur la machine de l’environnement.",
   "0dba4d3b48f689c8": "Mettre en file d’attente",
   "956651298f452ba0": "Votre message attend et s’exécute une fois le tour actuel terminé.",

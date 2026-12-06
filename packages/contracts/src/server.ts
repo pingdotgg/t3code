@@ -1066,31 +1066,28 @@ export const ServerStartupStatus = Schema.Struct({
 });
 export type ServerStartupStatus = typeof ServerStartupStatus.Type;
 
-export const ServerNpmReleaseInput = Schema.Struct({
-  spec: Schema.String.check(
-    Schema.isMaxLength(64),
-    Schema.isPattern(/^(?:latest|nightly|\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)$/),
-  ),
-});
-export type ServerNpmReleaseInput = typeof ServerNpmReleaseInput.Type;
+/**
+ * How a server updates: `boot-service` installs itself, and `desktop-managed` asks the desktop app
+ * running it unless `updaterReason` says why it cannot. `unsupported` only says why.
+ */
+export const ServerUpdater = Schema.Literals(["boot-service", "desktop-managed", "unsupported"]);
+export type ServerUpdater = typeof ServerUpdater.Type;
 
-export const ServerNpmRelease = Schema.Struct({
-  version: Schema.String,
-  databaseMigration: Schema.optionalKey(Schema.Int),
+export const ServerUpdateStatus = Schema.Struct({
+  currentVersion: TrimmedNonEmptyString,
+  /** Newest published stable release; null when none was found or the check failed. */
+  latestVersion: Schema.NullOr(TrimmedNonEmptyString),
+  updateAvailable: Schema.Boolean,
+  updater: ServerUpdater,
+  /** Set when a client cannot install the update: why, and how to update by hand. */
+  updaterReason: Schema.optionalKey(TrimmedNonEmptyString),
+  /** Set when the release check failed. */
+  checkError: Schema.optionalKey(TrimmedNonEmptyString),
 });
-export type ServerNpmRelease = typeof ServerNpmRelease.Type;
-
-export class ServerNpmReleaseError extends Schema.TaggedError<ServerNpmReleaseError>()(
-  "ServerNpmReleaseError",
-  { reason: Schema.String },
-) {
-  override get message(): string {
-    return `Could not check the configured npm registry: ${this.reason}`;
-  }
-}
+export type ServerUpdateStatus = typeof ServerUpdateStatus.Type;
 
 export const ServerSelfUpdateInput = Schema.Struct({
-  /** Exact npm version, never a dist-tag, so server and client agree on the request. */
+  /** Exact release version, such as `latestVersion` from `server.getUpdateStatus`. */
   targetVersion: TrimmedNonEmptyString,
   /** Desktop-managed hosts move their app to this update track first. Sent only for a track switch. */
   channel: Schema.optionalKey(DesktopUpdateChannelSchema),

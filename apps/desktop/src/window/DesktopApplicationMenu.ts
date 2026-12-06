@@ -4,6 +4,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
+import { CLI_RELEASES_PAGE_URL } from "@l3tools/shared/cliRelease";
 import * as Electron from "electron";
 import { msg } from "gt-i18n";
 
@@ -11,6 +12,7 @@ import { makeComponentLogger } from "../app/DesktopObservability.ts";
 import * as ElectronApp from "../electron/ElectronApp.ts";
 import * as ElectronDialog from "../electron/ElectronDialog.ts";
 import * as ElectronMenu from "../electron/ElectronMenu.ts";
+import * as ElectronShell from "../electron/ElectronShell.ts";
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import { applyLanguage, m, onLocaleChange } from "../i18n/messages.ts";
 import * as DesktopClientSettings from "../settings/DesktopClientSettings.ts";
@@ -39,7 +41,8 @@ export class DesktopApplicationMenu extends Context.Service<
 type DesktopApplicationMenuRuntimeServices =
   | DesktopUpdates.DesktopUpdates
   | DesktopWindow.DesktopWindow
-  | ElectronDialog.ElectronDialog;
+  | ElectronDialog.ElectronDialog
+  | ElectronShell.ElectronShell;
 
 const { logInfo: logUpdaterInfo } = makeComponentLogger("desktop-updater");
 
@@ -141,6 +144,22 @@ const handleCheckForUpdatesMenuClick = Effect.gen(function* () {
     yield* logUpdaterInfo("manual update check requested, but updates are disabled", {
       disabledReason: disabledReason.value,
     });
+    if ((yield* updates.getState).manualUpdate === true) {
+      const { response } = yield* electronDialog.showMessageBox({
+        type: "info",
+        title: m(msg("Update manually")),
+        message: m(msg("L3 Code can't update itself on this platform yet.")),
+        detail: m(msg("Download new versions from the releases page.")),
+        buttons: [m(msg("Open Releases")), m(msg("OK"))],
+        defaultId: 0,
+        cancelId: 1,
+      });
+      if (response === 0) {
+        const shell = yield* ElectronShell.ElectronShell;
+        yield* shell.openExternal(CLI_RELEASES_PAGE_URL);
+      }
+      return;
+    }
     yield* electronDialog.showMessageBox({
       type: "info",
       title: m(msg("Updates unavailable")),

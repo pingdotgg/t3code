@@ -20,12 +20,14 @@ import {
   applyWorkflowRunsUpdate,
   type ServerSelfUpdateProgressEvent,
   type ServerSelfUpdateResult,
+  type ServerUpdateStatus,
   resolveProviderInstanceEnabled,
   shouldRecommendDatabaseCompaction,
   type UsageSummary,
   type WorkflowRunsSnapshot,
   WS_METHODS,
 } from "@l3tools/contracts";
+import { desktopUpdateVersionChangedReason } from "@l3tools/shared/cliRelease";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
@@ -50,7 +52,6 @@ import {
   createEnvironmentRpcQueryAtomFamily,
   createEnvironmentRpcSubscriptionAtomFamily,
   createEnvironmentSubscriptionAtomFamily,
-  createRuntimeCommand,
 } from "./runtime.ts";
 import * as EnvironmentRegistry from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
@@ -84,6 +85,7 @@ import type { M } from "gt-i18n";
 export type { ServerConfigProjection } from "./serverConfigProjection.ts";
 
 export type ServerUpdateStage = "downloading" | "installing" | "resuming";
+export const SERVER_UPDATE_STATUS_STALE_MS = 10 * 60_000;
 
 export type ServerUpdateState =
   | { readonly status: "idle" }
@@ -101,21 +103,45 @@ export type ServerUpdateState =
       readonly fromVersion: string;
       readonly targetVersion: string;
       readonly message: string;
+      readonly offerChanged?: true;
       /** `message` as marked text, so it follows the UI language; absent for plain error text. */
       readonly i18nMessage?: MarkedText;
     };
 
-export interface ServerUpdateTarget {
-  readonly environmentId: EnvironmentId;
-  readonly input: EnvironmentRpcInput<typeof WS_METHODS.serverUpdateServer>;
+export function resolveServerUpdateOffer(
+  result: AsyncResult.AsyncResult<ServerUpdateStatus, unknown>,
+  currentVersion: string | undefined,
+  canMaintain: boolean,
+) {
+  if (AsyncResult.isFailure(result)) return { kind: "check-error", reason: null } as const;
+  if (!AsyncResult.isSuccess(result)) return { kind: "checking" } as const;
+
+  const status = result.value;
+  if (currentVersion !== undefined && status.currentVersion !== currentVersion)
+    return { kind: "checking" } as const;
+  if (status.checkError !== undefined)
+    return { kind: "check-error", reason: status.checkError } as const;
+  if (status.latestVersion === null) return { kind: "no-release" } as const;
+  if (!status.updateAvailable) return { kind: "up-to-date" } as const;
+
+  const version = status.latestVersion;
+  if (status.updater === "unsupported" || status.updaterReason !== undefined) {
+    return { kind: "manual", version, reason: status.updaterReason ?? null } as const;
+  }
+  return canMaintain
+    ? ({ kind: "available", version } as const)
+    : ({ kind: "no-permission", version } as const);
 }
 
 const IDLE_SERVER_UPDATE_STATE: ServerUpdateState = { status: "idle" };
+const EMPTY_SERVER_UPDATE_STATUS = AsyncResult.initial<ServerUpdateStatus, Error>();
+const EMPTY_SERVER_UPDATE_STATUS_ATOM = Atom.make(EMPTY_SERVER_UPDATE_STATUS);
 const EMPTY_SERVER_UPDATE_STATE_ATOM = Atom.make<ServerUpdateState>(IDLE_SERVER_UPDATE_STATE).pipe(
   Atom.withLabel("environment-data:server:update-state:empty"),
 );
 export const serverUpdateStateAtom = Atom.family((environmentId: EnvironmentId) =>
   Atom.make<ServerUpdateState>(IDLE_SERVER_UPDATE_STATE).pipe(
+    Atom.setIdleTTL(5 * 60_000),
     Atom.withLabel(`environment-data:server:update-state:${environmentId}`),
   ),
 );
@@ -430,6 +456,20 @@ function desktopTrackMismatchText(mismatch: {
 }
 
 const isServerSelfUpdateError = Schema.is(ServerSelfUpdateError);
+
+function serverUpdateOfferChanged(error: unknown, version: string): boolean {
+  if (!isServerSelfUpdateError(error)) return false;
+  const { reason } = error;
+  // The update RPC reports release mismatches as text on existing hosts.
+  const prepared = /^The desktop app prepared L3 Code (\S+), /.exec(reason)?.[1];
+  return (
+    reason.startsWith(`l3@${version} is not the current L3 Code release (`) ||
+    reason === `l3@${version} is not a published L3 Code release.` ||
+    (reason.startsWith(`l3@${version} is not newer than the running `) &&
+      reason.endsWith("; L3 Code never downgrades.")) ||
+    (prepared !== undefined && reason === desktopUpdateVersionChangedReason(version, prepared))
+  );
+}
 
 /** Gives a host's track mismatch marked text; older hosts send only the English `reason`. */
 function localizeServerSelfUpdateError<E>(error: E): E {
@@ -1108,17 +1148,37 @@ export function createServerEnvironmentAtoms<R, E>(
   );
   const updateStateAtom = (environmentId: EnvironmentId | null) =>
     environmentId === null ? EMPTY_SERVER_UPDATE_STATE_ATOM : updateStateValueAtom(environmentId);
-  const updateServer = createRuntimeCommand<
-    EnvironmentRegistry.EnvironmentRegistry | Persistence.EnvironmentCacheStore | R,
-    E,
-    ServerUpdateTarget,
-    ServerSelfUpdateResult,
-    unknown
-  >(runtime, {
+  const queryUpdateStatus = createEnvironmentRpcQueryAtomFamily(runtime, {
+    label: "environment-data:server:update-status",
+    tag: WS_METHODS.serverGetUpdateStatus,
+    staleTimeMs: SERVER_UPDATE_STATUS_STALE_MS,
+  });
+  const updateStatusFamily = Atom.family((environmentId: EnvironmentId) => {
+    const query = queryUpdateStatus({ environmentId, input: {} });
+    return Atom.make((get) =>
+      get(configValueAtom(environmentId))?.environment.capabilities.serverUpdateStatus === true
+        ? get(query)
+        : EMPTY_SERVER_UPDATE_STATUS,
+    ).pipe(Atom.withLabel(`environment-data:server:update-status:${environmentId}`));
+  });
+  const updateStatusAtom = (environmentId: EnvironmentId | null) =>
+    environmentId === null ? EMPTY_SERVER_UPDATE_STATUS_ATOM : updateStatusFamily(environmentId);
+  const refreshUpdateStatus = (
+    registry: AtomRegistry.AtomRegistry,
+    environmentId: EnvironmentId,
+  ) => {
+    const query = queryUpdateStatus({ environmentId, input: {} });
+    registry.refresh(query);
+    return query;
+  };
+
+  const updateServer = createEnvironmentRpcCommand(runtime, {
     label: "environment-data:server:update-server",
+    tag: WS_METHODS.serverUpdateServer,
     scheduler: updateScheduler,
     concurrency: configConcurrency,
-    execute: Effect.fn("ServerUpdate.updateServer")(function (target, atomRegistry) {
+    execute: Effect.fn("ServerUpdate.updateServer")(function (input, atomRegistry, environmentId) {
+      const target = { environmentId, input };
       const stateAtom = serverUpdateStateAtom(target.environmentId);
       let targetVersion = target.input.targetVersion;
       let fromVersion =
@@ -1286,12 +1346,21 @@ export function createServerEnvironmentAtoms<R, E>(
               updateResult.method === "desktop-app" &&
               updateResult.desktopUpdateToken !== undefined
             ) {
+              // An older host may prepare a newer build than the one confirmed; never install it.
+              if (updateResult.targetVersion !== target.input.targetVersion) {
+                return yield* new ServerSelfUpdateError({
+                  reason: desktopUpdateVersionChangedReason(
+                    target.input.targetVersion,
+                    updateResult.targetVersion,
+                  ),
+                });
+              }
               yield* Deferred.succeed(desktopCommitStarting, undefined);
               yield* Deferred.await(desktopReconnectObserverArmed);
               const commitExit = yield* environmentRegistry
                 .run(
                   target.environmentId,
-                  request(WS_METHODS.serverCommitDesktopUpdate, {
+                  requestGuarded(WS_METHODS.serverCommitDesktopUpdate, {
                     requestId: updateResult.desktopUpdateToken,
                   }),
                 )
@@ -1372,7 +1441,7 @@ export function createServerEnvironmentAtoms<R, E>(
                   environmentRegistry
                     .run(
                       target.environmentId,
-                      request(WS_METHODS.serverCommitDesktopUpdate, {
+                      requestGuarded(WS_METHODS.serverCommitDesktopUpdate, {
                         requestId: desktopUpdateToken,
                       }),
                     )
@@ -1394,12 +1463,14 @@ export function createServerEnvironmentAtoms<R, E>(
               atomRegistry.set(stateAtom, IDLE_SERVER_UPDATE_STATE);
               return;
             }
+            const error = Cause.squash(exit.cause);
             atomRegistry.set(stateAtom, {
               status: "failed",
               stage: currentStage,
               fromVersion,
               targetVersion,
-              ...serverUpdateFailure(Cause.squash(exit.cause)),
+              ...serverUpdateFailure(error),
+              ...(serverUpdateOfferChanged(error, targetVersion) ? { offerChanged: true } : {}),
             });
           }),
         ),
@@ -1703,12 +1774,8 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:trace-diagnostics",
       tag: WS_METHODS.serverGetTraceDiagnostics,
     }),
-    npmRelease: createEnvironmentRpcQueryAtomFamily(runtime, {
-      label: "environment-data:server:npm-release",
-      tag: WS_METHODS.serverGetNpmRelease,
-      staleTimeMs: 60_000,
-      refreshIntervalMs: 5 * 60_000,
-    }),
+    updateStatusAtom,
+    refreshUpdateStatus,
     processDiagnostics: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:server:process-diagnostics",
       tag: WS_METHODS.serverGetProcessDiagnostics,

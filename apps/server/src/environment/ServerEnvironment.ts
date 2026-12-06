@@ -14,6 +14,10 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
 import packageJson from "../../package.json" with { type: "json" };
+import { resolveServerInstallation } from "../cli/invocation.ts";
+import { resolveServerSelfUpdateCapability } from "../cloud/selfUpdate.ts";
+import { desktopAppUpdateAvailable } from "../desktopUpdate/DesktopAppUpdate.ts";
+import { resolveServiceLauncherMode } from "../cloud/serviceLauncherClient.ts";
 import * as ServerConfig from "../config.ts";
 import { databaseMigrationHead } from "../persistence/databaseMigrationHead.ts";
 import * as ProcessRunner from "../processRunner.ts";
@@ -189,6 +193,17 @@ export const make = Effect.gen(function* () {
   const cwdBaseName = path.basename(serverConfig.cwd).trim();
   const label = yield* resolveServerEnvironmentLabel({ cwdBaseName });
   const machine = yield* detectServerEnvironmentMachineKind();
+  const launcher = yield* resolveServiceLauncherMode();
+  const serverSelfUpdate = resolveServerSelfUpdateCapability({
+    desktopManaged: serverConfig.mode === "desktop",
+    launcherManaged: launcher.managed,
+    platform: yield* HostProcess.Platform,
+    arch: yield* HostProcess.Architecture,
+  });
+  const serverInstallation = serverSelfUpdate === null ? yield* resolveServerInstallation : null;
+  const desktopAppUpdate =
+    serverSelfUpdate === "desktop-managed" && desktopAppUpdateAvailable(serverConfig);
+
   const databaseMigration = databaseMigrationHead(serverConfig.dbPath);
   const descriptor: ExecutionEnvironmentDescriptor = {
     environmentId,
@@ -270,8 +285,15 @@ export const make = Effect.gen(function* () {
       oneTimeSchedules: true,
       freshContext: true,
       scheduledTaskThreadModes: true,
+      serverUpdateStatus: true,
       voiceTranscription: isSpeechPlatformSupported(hostPlatform, hostArchitecture, hostLibc),
       cloudVoiceTranscription: true,
+      ...(serverSelfUpdate === null ? {} : { serverSelfUpdate }),
+      ...(serverInstallation === null ? {} : { serverInstallation }),
+      ...(desktopAppUpdate ? { desktopAppUpdate: true, serverSelfUpdateProgress: true } : {}),
+      ...(serverSelfUpdate === "boot-service"
+        ? { serverSelfUpdateProgress: true, serverUpdateStaging: true }
+        : {}),
       serverBrowser: true,
       peerLinks: true,
       mcpModeLimitHeader: true,

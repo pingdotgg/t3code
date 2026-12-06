@@ -4,8 +4,8 @@ L3 Code clients and servers can run on different machines and must share a compa
 
 ## Update the desktop app
 
-- **Linux AppImage:** Use the in-app updater to download and apply updates from [GitHub Releases](https://github.com/luinbytes/l3code/releases).
-- **macOS:** Download the new unsigned DMG from the same releases page and replace the installed app.
+- **Linux AppImage or .deb:** Use the in-app updater to download and apply updates from [GitHub Releases](https://github.com/luinbytes/l3code/releases).
+- **macOS and Windows:** The app can't update itself yet. The update button and **Settings → About** show **Update manually** and open the releases page; download the new release and replace the installed app.
 
 ## Update connected servers and providers
 
@@ -25,10 +25,14 @@ Click the **Update** button at the bottom of the sidebar (web or desktop) to upd
 
 ## Update a connected server manually
 
-| Situation                           | Action                                                                                                |
-| ----------------------------------- | ----------------------------------------------------------------------------------------------------- |
-| Background service / desktop server | Click **Update server** in **Settings → Environments** (desktop hosts relaunch automatically).        |
-| Installed `l3` CLI                  | Run `l3 update <version>` on the host (then `l3 service restart` if you declined the restart prompt). |
+| Situation                           | Action                                                                                                                                                |
+| ----------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Background service / desktop server | Click **Update server** in **Settings → Environments** (Linux desktop hosts relaunch automatically; macOS and Windows desktop hosts update manually). |
+| Installed `l3` CLI                  | Run `l3 update` on the host (then `l3 service restart` if you declined the restart prompt).                                                           |
+
+## Update a headless install
+
+On a Linux x64 machine installed with the install script, run `l3 update`. It installs the newest release from [GitHub Releases](https://github.com/luinbytes/l3code/releases) after checking its `SHA256SUMS`, and never moves to an older version. If a background service is running, it asks before restarting it; pass `--yes` to restart without asking. On other platforms, download the new release yourself.
 
 ## Update providers
 

@@ -226,28 +226,34 @@ archive="${stem}.tar.gz"
 versions_dir="${l3_home}/runtime/versions"
 target_dir="${versions_dir}/${version}"
 
-if [ -f "${target_dir}/.install-complete" ] && [ "$(cat "${target_dir}/.install-complete")" = "$version" ]; then
+mkdir -p "$versions_dir"
+staging="$(mktemp -d "${versions_dir}/.staging-XXXXXX")"
+download_pid=
+trap '[ -z "$download_pid" ] || { kill "$download_pid" 2>/dev/null || true; wait "$download_pid" 2>/dev/null || true; }; rm -rf "$staging"' EXIT
+trap 'printf "\n" >&2; exit 130' INT
+trap 'printf "\n" >&2; exit 143' TERM
+
+fetch_status=0
+fetch "${base_url}/v${version}/SHA256SUMS" "${staging}/SHA256SUMS" || fetch_status=$?
+if [ "$fetch_status" -eq 44 ]; then
+  fail "l3 ${version} has no release archive for ${platform}-${arch}; releases before the self-contained CLI can only be installed with \`npm install -g l3@${version}\`"
+elif [ "$fetch_status" -ne 0 ]; then
+  fail "could not download the release checksums"
+fi
+expected="$(grep " \*\{0,1\}${archive}\$" "${staging}/SHA256SUMS" | cut -d' ' -f1)"
+[ -n "$expected" ] || fail "l3 ${version} has no release archive for ${platform}-${arch}"
+# The verified archive, in the record l3 update checks before it reuses this runtime.
+json_url="$(printf '%s' "${base_url}/v${version}/${archive}" | sed 's/[\\"]/\\&/g')"
+provenance="$(printf '{"url":"%s","sha256":"%s"}' "$json_url" "$expected")"
+# Regular files only: the reused runtime must record this very archive, not merely its version.
+recorded() { [ -f "$1" ] && [ ! -L "$1" ] && [ "$(cat "$1")" = "$2" ]; }
+
+if recorded "${target_dir}/.install-complete" "$version" && recorded "${target_dir}/.provenance" "$provenance"; then
   step "Version ${version} is already downloaded."
 else
-  mkdir -p "$versions_dir"
-  staging="$(mktemp -d "${versions_dir}/.staging-XXXXXX")"
-  download_pid=
-  trap '[ -z "$download_pid" ] || { kill "$download_pid" 2>/dev/null || true; wait "$download_pid" 2>/dev/null || true; }; rm -rf "$staging"' EXIT
-  trap 'printf "\n" >&2; exit 130' INT
-  trap 'printf "\n" >&2; exit 143' TERM
-
   if "$interactive"; then printf '\r\033[2K' >&2; fi
   printf '  %sInstalling%s L3 Code %s%s%s\n\n' "$muted" "$reset" "$bold" "$version" "$reset" >&2
   step "Downloading..."
-  fetch_status=0
-  fetch "${base_url}/v${version}/SHA256SUMS" "${staging}/SHA256SUMS" || fetch_status=$?
-  if [ "$fetch_status" -eq 44 ]; then
-    fail "l3 ${version} has no release archive for ${platform}-${arch}; releases before the self-contained CLI can only be installed with \`npm install -g l3@${version}\`"
-  elif [ "$fetch_status" -ne 0 ]; then
-    fail "could not download the release checksums"
-  fi
-  expected="$(grep " \*\{0,1\}${archive}\$" "${staging}/SHA256SUMS" | cut -d' ' -f1)"
-  [ -n "$expected" ] || fail "l3 ${version} has no release archive for ${platform}-${arch}"
   download "${base_url}/v${version}/${archive}" "${staging}/${archive}" || fail "could not download ${archive}"
 
   step "Verifying the download..."
@@ -257,15 +263,24 @@ else
   step "Extracting L3 Code..."
   tar -xzf "${staging}/${archive}" -C "$staging" --strip-components=1
   rm -f "${staging}/${archive}" "${staging}/SHA256SUMS"
+  # The installer writes these; an archive that supplies one could redirect the write.
+  for reserved in .provenance .install-complete; do
+    if [ -e "${staging}/${reserved}" ] || [ -L "${staging}/${reserved}" ]; then
+      fail "the release archive contains ${reserved}, which the installer writes"
+    fi
+  done
   "${staging}/l3" --version >/dev/null || fail "the downloaded executable does not run"
-  printf '%s\n' "$version" > "${staging}/.install-complete"
+  # noclobber creates each record exclusively, so it never writes through a link left there.
+  (set -C; printf '%s\n' "$provenance" > "${staging}/.provenance") || fail "could not record the install"
+  (set -C; printf '%s\n' "$version" > "${staging}/.install-complete") || fail "could not record the install"
 
   rm -rf "$target_dir"
   mv "$staging" "$target_dir"
   # When a concurrent install published first, mv moved this copy inside it; keep only theirs.
   rm -rf "${target_dir}/${staging##*/}"
-  trap - EXIT
 fi
+rm -rf "$staging"
+trap - EXIT
 
 step "Setting up the l3 command..."
 mkdir -p "$bin_dir"

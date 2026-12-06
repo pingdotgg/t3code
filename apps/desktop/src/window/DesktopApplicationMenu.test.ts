@@ -17,6 +17,7 @@ vi.mock("electron", () => ({
 import * as ElectronApp from "../electron/ElectronApp.ts";
 import * as ElectronDialog from "../electron/ElectronDialog.ts";
 import * as ElectronMenu from "../electron/ElectronMenu.ts";
+import * as ElectronShell from "../electron/ElectronShell.ts";
 import * as DesktopApplicationMenu from "./DesktopApplicationMenu.ts";
 import * as DesktopConfig from "../app/DesktopConfig.ts";
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
@@ -63,26 +64,41 @@ const layerElectronApp = Layer.succeed(ElectronApp.ElectronApp, {
 interface MenuServices {
   readonly checkResult?: DesktopUpdateCheckResult;
   readonly shownMessageBox?: Deferred.Deferred<Electron.MessageBoxOptions>;
+  readonly messageBoxResponse?: number;
+  readonly updateState?: DesktopUpdateState;
+  readonly openedUrls?: Array<unknown>;
 }
 
-const layerElectronDialog = ({ shownMessageBox }: MenuServices) =>
+const layerElectronDialog = ({ shownMessageBox, messageBoxResponse }: MenuServices) =>
   Layer.succeed(ElectronDialog.ElectronDialog, {
     pickFolder: () => Effect.succeedNone,
     pickFiles: () => Effect.succeed([]),
     showMessageBox: (options) =>
       (shownMessageBox ? Deferred.succeed(shownMessageBox, options) : Effect.void).pipe(
-        Effect.as({ response: options.cancelId ?? 0, checkboxChecked: false }),
+        Effect.as({
+          response: messageBoxResponse ?? options.cancelId ?? 0,
+          checkboxChecked: false,
+        }),
       ),
     showErrorBox: () => Effect.void,
   } satisfies ElectronDialog.ElectronDialog["Service"]);
 
-const layerDesktopUpdates = ({ checkResult }: MenuServices) =>
+const layerElectronShell = ({ openedUrls }: MenuServices) =>
+  Layer.succeed(ElectronShell.ElectronShell, {
+    openExternal: (url) => Effect.sync(() => openedUrls?.push(url)).pipe(Effect.as(true)),
+    openSystemSettings: () => Effect.succeed(false),
+    copyText: () => Effect.void,
+  } satisfies ElectronShell.ElectronShell["Service"]);
+
+const layerDesktopUpdates = ({ checkResult, updateState }: MenuServices) =>
   Layer.succeed(DesktopUpdates.DesktopUpdates, {
-    getState: Effect.die("unexpected getState"),
+    getState: updateState ? Effect.succeed(updateState) : Effect.die("unexpected getState"),
+    isActionActive: Effect.succeed(false),
     isInstallActive: Effect.succeed(false),
     subscribe: Effect.die("unexpected subscribe"),
     emitState: Effect.void,
-    disabledReason: Effect.succeedNone,
+    disabledReason:
+      updateState?.message == null ? Effect.succeedNone : Effect.succeedSome(updateState.message),
     configure: Effect.void,
     check: () => (checkResult ? Effect.succeed(checkResult) : Effect.die("unexpected check")),
     download: Effect.die("unexpected download"),
@@ -147,6 +163,7 @@ const configureMenu = (
         Layer.provideMerge(layerDesktopWindow(selectedAction)),
         Layer.provideMerge(layerDesktopUpdates(services)),
         Layer.provideMerge(layerElectronDialog(services)),
+        Layer.provideMerge(layerElectronShell(services)),
         Layer.provideMerge(layerElectronApp),
         Layer.provideMerge(
           DesktopEnvironment.layer({ ...environmentInput, ...environment }).pipe(
@@ -412,6 +429,48 @@ describe("DesktopApplicationMenu", () => {
         downloadPercent: 100,
       });
       assert.include(`${dialog.title ?? ""} ${dialog.message} ${dialog.detail ?? ""}`, "0.1.7");
+    }),
+  );
+
+  it.effect("offers the releases page where the app cannot update itself", () =>
+    Effect.gen(function* () {
+      const applicationMenuTemplate =
+        yield* Deferred.make<readonly Electron.MenuItemConstructorOptions[]>();
+      const shownMessageBox = yield* Deferred.make<Electron.MessageBoxOptions>();
+      const openedUrls: Array<unknown> = [];
+      yield* configureMenu(
+        yield* Deferred.make<string>(),
+        applicationMenuTemplate,
+        { platform: "darwin" },
+        {
+          shownMessageBox,
+          messageBoxResponse: 0,
+          openedUrls,
+          updateState: {
+            ...createInitialDesktopUpdateState(
+              "0.1.5",
+              { hostArch: "arm64", appArch: "arm64", runningUnderArm64Translation: false },
+              "latest",
+            ),
+            message: DesktopUpdates.MANUAL_UPDATE_REASON,
+            manualUpdate: true,
+          },
+        },
+      );
+      const appMenu = (yield* Deferred.await(applicationMenuTemplate))[0];
+      const submenu = Array.isArray(appMenu?.submenu) ? appMenu.submenu : [];
+      const checkForUpdates = submenu.find((item) => item.label === "Check for Updates...");
+      checkForUpdates?.click?.(
+        {} as Electron.MenuItem,
+        {} as Electron.BrowserWindow,
+        {} as KeyboardEvent,
+      );
+
+      const dialog = yield* Deferred.await(shownMessageBox);
+      assert.equal(dialog.title, "Update manually");
+      assert.deepEqual(dialog.buttons, ["Open Releases", "OK"]);
+      yield* Effect.yieldNow;
+      assert.deepEqual(openedUrls, ["https://github.com/luinbytes/l3code/releases"]);
     }),
   );
 

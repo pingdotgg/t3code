@@ -1,3 +1,4 @@
+import { ServerUpdateSettingsRow } from "../ServerUpdateAction";
 import { errorDisplayMessage, thrownErrorMessage } from "@l3tools/client-runtime/errors";
 import { m as resolveMessage } from "~/i18n/messages";
 import { managedCapabilityDenial } from "@l3tools/client-runtime/contract-labels";
@@ -1222,6 +1223,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
                 control={primaryServerConfig ? <LocalVersionStatusLabel /> : undefined}
               />
             ) : null}
+            {accessEnvironment ? <ServerUpdateSettingsRow environment={accessEnvironment} /> : null}
             {canManageLocalBackend && desktopBridge ? (
               <>
                 {renderNetworkAccessRow()}

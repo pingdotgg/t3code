@@ -14,6 +14,7 @@ import {
   type DirectoryRecord,
 } from "@electron/asar";
 
+import { CLI_RELEASE_REPOSITORY } from "@l3tools/shared/cliRelease";
 import { fromYaml } from "@l3tools/shared/schemaYaml";
 import * as HostProcess from "@l3tools/shared/HostProcess";
 import { resolveSpawnCommand } from "@l3tools/shared/shell";
@@ -2182,27 +2183,6 @@ export function resolveDesktopRuntimeDependencies(
   );
 }
 
-const resolveGitHubPublishConfig = Effect.fn("resolveGitHubPublishConfig")(function* () {
-  const env = yield* Config.all({
-    updateRepository: Config.String("L3CODE_DESKTOP_UPDATE_REPOSITORY").pipe(Config.option),
-    githubRepository: Config.String("GITHUB_REPOSITORY").pipe(Config.option),
-  });
-  const rawRepo =
-    Option.getOrUndefined(env.updateRepository)?.trim() ||
-    Option.getOrUndefined(env.githubRepository)?.trim() ||
-    "luinbytes/l3code";
-
-  const [owner, repo, ...rest] = rawRepo.split("/");
-  if (!owner || !repo || rest.length > 0) return undefined;
-
-  return {
-    provider: "github",
-    owner,
-    repo,
-    releaseType: "release",
-  };
-});
-
 export function resolveDesktopUpdateChannel(version: string): "latest" | "nightly" {
   return /-nightly\.\d{8}\.\d+$/.test(version) ? "nightly" : "latest";
 }
@@ -2316,10 +2296,12 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
   // Missing publish config infers a GitHub feed from tokens; staging has no repository, so manifest generation would crash.
   buildConfig.publish = null;
   if (!isDesktopPreviewVersion(version)) {
-    const publishConfig = mockUpdates
-      ? { provider: "generic", url: resolveMockUpdateServerUrl(mockUpdateServerPort) }
-      : yield* resolveGitHubPublishConfig();
-    if (publishConfig) buildConfig.publish = [publishConfig];
+    const [owner, repo] = CLI_RELEASE_REPOSITORY.split("/");
+    buildConfig.publish = [
+      mockUpdates
+        ? { provider: "generic", url: resolveMockUpdateServerUrl(mockUpdateServerPort) }
+        : { provider: "github", owner, repo, releaseType: "release" },
+    ];
   }
 
   if (platform === "mac") {
