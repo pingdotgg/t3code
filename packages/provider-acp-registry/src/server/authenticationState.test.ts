@@ -185,6 +185,14 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ACP sign-in conf
       const other = yield* restart("replacement", "after", "agent-b.js");
       assert.isTrue(yield* other.usePassiveStatusCheck);
       assert.isFalse(yield* other.usePassiveStatusCheck);
+      const staleDenial = signedIn.beginVerification("restricted");
+      yield* signedIn.forgetSession("restricted");
+      yield* staleDenial(false);
+      const afterDeletion = yield* restart("replacement", "after");
+      assert.deepEqual(yield* afterDeletion.recoverySessionIds, []);
+      assert.isFalse(afterDeletion.isSessionAccessDenied("restricted"));
+      assert.isFalse(afterDeletion.isSessionAccessDenied("original"));
+      assert.isTrue(yield* afterDeletion.usePassiveStatusCheck);
       assert.isTrue(yield* Effect.isSuccess(changed.guardSessionAccess("original", Effect.void)));
     }),
   );

@@ -173,9 +173,13 @@ export const makeAcpRegistryAuthenticationState = Effect.fn("makeAcpRegistryAuth
       forgetSession: (id: string) =>
         lock.withPermit(
           Effect.gen(function* () {
-            if (recoveredSessionId !== id) return;
-            recoveredSessionId = undefined;
-            removedDiscoverySession = true;
+            revisions.set(id, ++nextRevision);
+            if (recoveredSessionId === id) {
+              recoveredSessionId = undefined;
+              removedDiscoverySession = true;
+            }
+            denied.delete(id);
+            recovering.delete(id);
             directories.delete(id);
             yield* persist(yield* Ref.get(confirmed));
           }),
