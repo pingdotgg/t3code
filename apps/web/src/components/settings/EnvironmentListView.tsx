@@ -603,14 +603,12 @@ export function EnvironmentDetail({
   wallpaper,
   wallpaperControls,
   row,
-  onAlways,
   onPin,
 }: ItemProps & {
   wallpaper: string | null;
   wallpaperControls: ReactNode;
   /** Connection controls of a saved environment. This machine itself has none. */
   row?: ComponentProps<typeof EnvironmentRow> | undefined;
-  onAlways: (always: boolean) => void;
   onPin: (pinned: boolean) => void;
 }) {
   const gt = useGT();
@@ -626,6 +624,7 @@ export function EnvironmentDetail({
           { one: part`${{ count: item.cores }} core`, other: part`${{ count: item.cores }} cores` },
         )}`,
     item.memoryBytes === null ? null : gt`${{ size: gigabytes(item.memoryBytes) }} GB RAM`,
+    item.always ? gt`Always online` : null,
   ];
   const load = live
     ? [
@@ -638,7 +637,14 @@ export function EnvironmentDetail({
       ]
     : [item.seenLabel];
   return (
-    <div className="grid gap-x-6 gap-y-4 border-t border-border/60 bg-muted/20 px-4 py-4 text-xs @min-[42rem]/table:grid-cols-[minmax(0,1fr)_minmax(0,1.7fr)_minmax(0,1fr)] @min-[42rem]/table:items-start">
+    <div
+      className={cn(
+        "grid gap-x-6 gap-y-4 border-t border-border/60 bg-muted/20 px-4 py-4 text-xs @min-[42rem]/table:items-start",
+        row
+          ? "@min-[42rem]/table:grid-cols-[minmax(0,1fr)_minmax(0,2.7fr)]"
+          : "@min-[42rem]/table:grid-cols-[minmax(0,1fr)_minmax(0,1.7fr)_minmax(0,1fr)]",
+      )}
+    >
       <div className="min-w-0">
         {wallpaper ? (
           <img
@@ -678,39 +684,23 @@ export function EnvironmentDetail({
         {row ? <div className="mt-1.5 min-w-0">{row.subtitle}</div> : null}
         {row?.below}
       </div>
-      <div className="grid min-w-0 gap-2.5">
-        {row ? null : (
-          // A saved machine has its pin button on the title line. This machine has no controls.
-          <label className="flex items-center justify-between gap-2">
-            <span>
-              {gt({ context: "a machine that is pinned to the top of lists" })`Pinned`}
-              <span className="mt-0.5 block text-2xs text-muted-foreground">
-                {gt`Show this machine first in every list.`}
-              </span>
-            </span>
-            <Switch
-              size="sm"
-              aria-label={gt({ context: "a machine that is pinned to the top of lists" })`Pinned`}
-              checked={item.pinned}
-              onCheckedChange={onPin}
-            />
-          </label>
-        )}
-        <label className="flex items-center justify-between gap-2">
+      {row ? null : (
+        // A saved machine has its pin button on the title line. This machine has no controls.
+        <label className="flex min-w-0 items-center justify-between gap-2">
           <span>
-            {gt`Always online`}
+            {gt({ context: "a machine that is pinned to the top of lists" })`Pinned`}
             <span className="mt-0.5 block text-2xs text-muted-foreground">
-              {gt`Show Unreachable when this machine disconnects.`}
+              {gt`Show this machine first in every list.`}
             </span>
           </span>
           <Switch
             size="sm"
-            aria-label={gt`Always online`}
-            checked={item.always}
-            onCheckedChange={onAlways}
+            aria-label={gt({ context: "a machine that is pinned to the top of lists" })`Pinned`}
+            checked={item.pinned}
+            onCheckedChange={onPin}
           />
         </label>
-      </div>
+      )}
       {row?.detail ? <div className="col-span-full min-w-0">{row.detail}</div> : null}
     </div>
   );
