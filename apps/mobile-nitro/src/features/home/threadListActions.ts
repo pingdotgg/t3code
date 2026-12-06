@@ -244,6 +244,7 @@ function offerUndo(
             }
           },
           (result) => result,
+          threadKey(thread),
         );
       } catch (error) {
         alert(

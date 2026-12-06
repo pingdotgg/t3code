@@ -12,6 +12,8 @@ import {
 } from "@t3tools/contracts";
 
 import { createOptimisticThreadLifecycle } from "./threadLifecycle.ts";
+import { scopedThreadKey } from "../environment/scoped.ts";
+import * as ThreadUndo from "./threadUndo.ts";
 import {
   type EnvironmentShellState,
   type EnvironmentShellStatus,
@@ -354,7 +356,14 @@ export function createThreadEnvironmentAtoms<R, E>(
     }),
     setWorkflowListed: createEnvironmentCommand(runtime, {
       label: "environment-data:commands:thread:set-workflow-listed",
-      execute: withShellReceipt(setThreadWorkflowListed),
+      execute: (input: Parameters<typeof setThreadWorkflowListed>[0], registry, environmentId) => {
+        const key = scopedThreadKey({ environmentId, threadId: input.threadId });
+        if (!input.listed) ThreadUndo.cancelRunning(key);
+        for (const kind of input.listed ? ["settle", "snooze"] : ["pin", "settle", "snooze"]) {
+          ThreadUndo.invalidate(kind, key);
+        }
+        return withShellReceipt(setThreadWorkflowListed)(input, registry, environmentId);
+      },
       scheduler,
       concurrency,
     }),

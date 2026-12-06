@@ -841,9 +841,6 @@ export function useThreadActions() {
         ),
       );
     }
-    ThreadUndo.invalidate("pin", scopedThreadKey(target));
-    ThreadUndo.invalidate("settle", scopedThreadKey(target));
-    ThreadUndo.invalidate("snooze", scopedThreadKey(target));
     return setThreadWorkflowListedMutation({
       environmentId: target.environmentId,
       input: { threadId: target.threadId, listed },
@@ -1097,6 +1094,7 @@ export function useThreadActions() {
         }
       },
       (result) => result._tag === "Success",
+      scopedThreadKey(target),
     );
   };
 

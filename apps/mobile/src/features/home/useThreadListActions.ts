@@ -368,6 +368,7 @@ export function useThreadListActions(): {
               }
             },
             (result) => result,
+            scopedThreadKey(thread.environmentId, thread.id),
           );
         } catch (error) {
           Dialog.alert(

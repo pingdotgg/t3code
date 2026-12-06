@@ -14,10 +14,9 @@ import { PanelLeftCloseIcon, PanelLeftIcon } from "lucide-react";
 import { useState } from "react";
 
 import { m } from "../../i18n/messages";
+import { useThreadActions } from "../../hooks/useThreadActions";
 import { useQuietThreadShell, useServerConfigs } from "../../state/entities";
 import { useEnvironmentScope } from "../../state/session";
-import { threadEnvironment } from "../../state/threads";
-import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import { Button } from "../ui/button";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { stackedThreadToast, toastManager } from "../ui/toast";
@@ -38,9 +37,7 @@ export function WorkflowThreadSidebarToggle({
   const shell = useQuietThreadShell(threadRef);
   const serverConfigs = useServerConfigs();
   const canOperate = useEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope);
-  const setWorkflowListed = useOrchestrationCommand(threadEnvironment.setWorkflowListed, {
-    reportFailure: false,
-  });
+  const { setThreadWorkflowListed } = useThreadActions();
 
   if (
     threadOpen.open !== "direct" ||
@@ -59,10 +56,7 @@ export function WorkflowThreadSidebarToggle({
   const toggle = async () => {
     if (pending || !canOperate) return;
     setPending(true);
-    const result = await setWorkflowListed({
-      environmentId: threadRef.environmentId,
-      input: { threadId: threadRef.threadId, listed: !listed },
-    });
+    const result = await setThreadWorkflowListed(threadRef, !listed);
     setPending(false);
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
       toastManager.add(

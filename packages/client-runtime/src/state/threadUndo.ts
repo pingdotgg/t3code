@@ -1,6 +1,11 @@
 // Shared across hook instances so sidebar, header and menu actions invalidate each other.
 const currentActions = new Map<string, symbol>();
 const listeners = new Set<() => void>();
+const runningUndos = new Map<string, Set<AbortController>>();
+
+export function cancelRunning(threadKey: string) {
+  for (const controller of runningUndos.get(threadKey) ?? []) controller.abort();
+}
 
 export function subscribe(listener: () => void) {
   listeners.add(listener);
@@ -104,14 +109,24 @@ export async function executeThreadUndo<Result>(
   plan: ThreadUndoPlan,
   execute: (step: ThreadUndoStep) => Promise<Result>,
   succeeded: (result: Result) => boolean,
+  threadKey: string,
 ): Promise<Result> {
-  let result = await execute(plan[0]);
-  for (const step of plan.slice(1)) {
-    if (!succeeded(result)) return result;
-    // A snooze can expire before Undo runs, and the server rejects an expired restore.
-    // @effect-diagnostics-next-line globalDate:off
-    if (step.action === "snooze" && Date.parse(step.snoozedUntil) <= Date.now()) continue;
-    result = await execute(step);
+  const controller = new AbortController();
+  const running = runningUndos.get(threadKey) ?? new Set<AbortController>();
+  running.add(controller);
+  runningUndos.set(threadKey, running);
+  try {
+    let result = await execute(plan[0]);
+    for (const step of plan.slice(1)) {
+      if (controller.signal.aborted || !succeeded(result)) return result;
+      // A snooze can expire before Undo runs, and the server rejects an expired restore.
+      // @effect-diagnostics-next-line globalDate:off
+      if (step.action === "snooze" && Date.parse(step.snoozedUntil) <= Date.now()) continue;
+      result = await execute(step);
+    }
+    return result;
+  } finally {
+    running.delete(controller);
+    if (running.size === 0) runningUndos.delete(threadKey);
   }
-  return result;
 }

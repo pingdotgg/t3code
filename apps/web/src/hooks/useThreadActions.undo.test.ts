@@ -6,6 +6,8 @@ import { threadEnvironment } from "../state/threads";
 import { toastManager } from "../components/ui/toast";
 import { useThreadUndoNotice } from "./showThreadUndoNotice";
 import { announce } from "../lib/announce";
+import * as ThreadUndo from "@t3tools/client-runtime/state/thread-undo";
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 
 const commands = vi.hoisted(() => ({
   pin: vi.fn(),
@@ -249,22 +251,31 @@ describe("delete navigation", () => {
 });
 
 describe("settle and snooze Undo", () => {
-  it("re-pins and re-snoozes a thread that settling had cleared", async () => {
+  it.each([false, true])("restores settlement Undo with hide during unsettle: %s", async (hide) => {
     const snoozedUntil = "2030-01-01T09:00:00.000Z";
     threadShell.pinnedAt = "2026-01-01T00:00:00.000Z";
     threadShell.snoozedUntil = snoozedUntil;
     const actions = useThreadActions();
     await actions.settleThread(target);
+    commands.unsettle.mockImplementation(async () => {
+      if (hide) ThreadUndo.cancelRunning(scopedThreadKey(target));
+      return { _tag: "Success", value: undefined };
+    });
     await currentUndo()();
     expect(commands.unsettle).toHaveBeenCalledOnce();
-    expect(commands.pin).toHaveBeenCalledExactlyOnceWith({
-      environmentId: target.environmentId,
-      input: { threadId: target.threadId, orderKey: "a0" },
-    });
-    expect(commands.snooze).toHaveBeenCalledExactlyOnceWith({
-      environmentId: target.environmentId,
-      input: { threadId: target.threadId, snoozedUntil },
-    });
+    if (hide) {
+      expect(commands.pin).not.toHaveBeenCalled();
+      expect(commands.snooze).not.toHaveBeenCalled();
+    } else {
+      expect(commands.pin).toHaveBeenCalledExactlyOnceWith({
+        environmentId: target.environmentId,
+        input: { threadId: target.threadId, orderKey: "a0" },
+      });
+      expect(commands.snooze).toHaveBeenCalledExactlyOnceWith({
+        environmentId: target.environmentId,
+        input: { threadId: target.threadId, snoozedUntil },
+      });
+    }
   });
 
   // regression: #12972 the sidebar undo notice must reverse a snooze

@@ -27,6 +27,8 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 import { Atom, AtomRegistry } from "effect/reactivity";
 
 import * as EnvironmentRegistry from "../connection/registry.ts";
+import { scopedThreadKey } from "../environment/scoped.ts";
+import * as ThreadUndo from "./threadUndo.ts";
 import {
   AVAILABLE_CONNECTION_STATE,
   BearerConnectionTarget,
@@ -624,6 +626,8 @@ describe("settle and snooze while the environment is offline", () => {
           ...SNAPSHOT,
           threads: [workflowThread],
         });
+        const key = scopedThreadKey({ environmentId: ENVIRONMENT_ID, threadId: THREAD_ID });
+        const pinUndo = ThreadUndo.begin("pin", key);
 
         const promote = yield* Effect.forkChild(
           h.commands.setWorkflowListed.run(h.registry, {
@@ -639,6 +643,7 @@ describe("settle and snooze while the environment is offline", () => {
           listed: true,
         });
         expect(h.registry.get(h.visibleAtom)?.threads[0]?.lineage.workflowStep).toBeUndefined();
+        expect(pinUndo.isCurrent()).toBe(true);
 
         const { workflowStep: _workflowStep, ...listedLineage } = workflowThread.lineage;
         h.registry.set(h.snapshotAtom(ENVIRONMENT_ID), {
@@ -650,6 +655,22 @@ describe("settle and snooze while the environment is offline", () => {
         yield* Fiber.join(promote);
         expect(h.registry.get(h.visibleAtom)?.threads[0]?.lineage.workflowStep).toBeUndefined();
 
+        const steps: string[] = [];
+        let finishUnsettle!: () => void;
+        const undo = ThreadUndo.executeThreadUndo(
+          [{ action: "unsettle" }, { action: "pin" }],
+          async (step) => {
+            steps.push(step.action);
+            if (step.action === "unsettle") {
+              await new Promise<void>((resolve) => {
+                finishUnsettle = resolve;
+              });
+            }
+            return true;
+          },
+          (result) => result,
+          key,
+        );
         const hide = yield* Effect.forkChild(
           h.commands.setWorkflowListed.run(h.registry, {
             environmentId: ENVIRONMENT_ID,
@@ -664,6 +685,10 @@ describe("settle and snooze while the environment is offline", () => {
           listed: false,
         });
         expect(h.registry.get(h.visibleAtom)?.threads[0]?.lineage.workflowStep).toBe(true);
+        expect(pinUndo.isCurrent()).toBe(false);
+        finishUnsettle();
+        yield* Effect.promise(() => undo);
+        expect(steps).toEqual(["unsettle"]);
 
         h.registry.set(h.snapshotAtom(ENVIRONMENT_ID), {
           ...SNAPSHOT,
