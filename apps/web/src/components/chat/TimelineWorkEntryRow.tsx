@@ -545,6 +545,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
         providerThreadId={payload.providerThreadId}
         server={payload.mcpSignIn.server}
         noticeAt={DateTime.toEpochMillis(payload.updatedAt)}
+        owner={ctx.routeThreadKey}
       />
     ) : null;
   const skill =
