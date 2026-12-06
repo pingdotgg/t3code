@@ -95,7 +95,7 @@ See [00_development.md](docs/operations/00_development.md) for setup, ports, see
 
 ## Pull requests
 
-- Open a Halo PR when the developer explicitly asks for one. Their request is sufficient authorization to open it.
+- When the developer asks for a Halo PR, open it ready for review and enable auto-merge. Their request authorizes merging once the required checks pass.
 - `origin` is not always GitHub. Check `git remote get-url origin` before your first forge command and use that forge's CLI and skill. See [Forge mirror](docs/operations/00_development.md#forge-mirror-optional).
 - Conventional commit titles, plain language: `fix(web): new threads no longer spike CPU`.
 - Body: the problem in a sentence or two, then how you fixed it. End with the model and harness that did the work.
