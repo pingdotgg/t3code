@@ -22897,5 +22897,9 @@
   ],
   "10751469b037b920": [["label"], ": ", ["used"], "% used, ", ["timeLeft"], "% of the window left"],
   "1ce8ed8a85af072d": [["used"], "% used · ", ["timeLeft"], "% of the window left"],
-  "aaece382549a115a": [["name"], ": ", ["used"], "% used"]
+  "aaece382549a115a": [["name"], ": ", ["used"], "% used"],
+  "ca834f7ebabb9f37": [["label"], ": ", ["used"], "% used across ", ["accounts"], " accounts"],
+  "39b83a62239554fc": "Reset usage limit bar direction to default",
+  "1d28859f957f9a4b": "Used",
+  "4817dcff4ca87b3a": [["elapsed"], "% used by now"]
 }

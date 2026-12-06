@@ -14046,7 +14046,6 @@
   "20102b1884591f73": "Pas encore d’agent",
   "c3a48b9bbe9004ae": "Afficher la consommation",
   "9fb5b0ab2b41bf4d": "Remplir les barres de limites de 0 % à 100 % utilisés au lieu de vider le quota restant.",
-  "c63e9a5eafa16acb": "utilisation limites barres sens utilisé restant quota pourcentage",
   "5b846858b8f65524": [
     {
       "t": "Text",
@@ -14126,5 +14125,23 @@
         "other": [["credits"], " crédits de réinitialisation en réserve"]
       }
     ]
+  ],
+  "1eeeba74738311e6": "afficher la consommation",
+  "772245fdd12318ab": "barres d’utilisation",
+  "71c594e13438765f": "sens des barres",
+  "24c14f913d529100": "utilisé",
+  "5850f79d2878dffd": "restant",
+  "60c30249e2f08911": "quota",
+  "d3763974939986f2": "pourcentage",
+  "0f31682a17c49180": [["used"], " % utilisé"],
+  "c7f781342da64658": ["Rythme régulier : ", ["elapsed"], " % utilisés à ce stade"],
+  "7a394a97cf7b831e": "utilisé",
+  "e38451cf750023a4": [
+    "Rythme régulier : ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " % utilisé à ce stade"
   ]
 }

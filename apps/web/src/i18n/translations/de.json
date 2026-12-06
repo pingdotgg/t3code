@@ -23269,5 +23269,9 @@
     " % des Zeitfensters übrig"
   ],
   "1ce8ed8a85af072d": [["used"], " % verbraucht · ", ["timeLeft"], " % des Zeitfensters übrig"],
-  "aaece382549a115a": [["name"], ": ", ["used"], " % verbraucht"]
+  "aaece382549a115a": [["name"], ": ", ["used"], " % verbraucht"],
+  "ca834f7ebabb9f37": [["label"], ": ", ["used"], " % verbraucht über ", ["accounts"], " Konten"],
+  "39b83a62239554fc": "Richtung der Nutzungslimit-Balken auf Standard zurücksetzen",
+  "1d28859f957f9a4b": "Verbraucht",
+  "4817dcff4ca87b3a": [["elapsed"], " % sollten jetzt verbraucht sein"]
 }

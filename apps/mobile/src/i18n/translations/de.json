@@ -14039,7 +14039,6 @@
   "20102b1884591f73": "Noch keine Agenten",
   "c3a48b9bbe9004ae": "Verbrauchte Nutzung anzeigen",
   "9fb5b0ab2b41bf4d": "Nutzungsbalken von 0 % bis 100 % Verbrauch füllen, statt die verbleibende Menge zu leeren.",
-  "c63e9a5eafa16acb": "Nutzung Limits Balken Richtung verbraucht verbleibend Kontingent Prozent",
   "5b846858b8f65524": [
     {
       "t": "Text",
@@ -14119,5 +14118,23 @@
         "other": [["credits"], " Reset-Guthaben angespart"]
       }
     ]
+  ],
+  "1eeeba74738311e6": "verbrauchte nutzung anzeigen",
+  "772245fdd12318ab": "nutzungsbalken",
+  "71c594e13438765f": "balkenrichtung",
+  "24c14f913d529100": "verbraucht",
+  "5850f79d2878dffd": "übrig",
+  "60c30249e2f08911": "kontingent",
+  "d3763974939986f2": "prozent",
+  "0f31682a17c49180": [["used"], " % verbraucht"],
+  "c7f781342da64658": ["Gleichmäßiges Tempo: jetzt ", ["elapsed"], " % verbraucht"],
+  "7a394a97cf7b831e": "verbraucht",
+  "e38451cf750023a4": [
+    "Gleichmäßiges Tempo: ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " % sollten jetzt verbraucht sein"
   ]
 }

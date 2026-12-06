@@ -14005,7 +14005,6 @@
   "20102b1884591f73": "Aún no hay agentes",
   "c3a48b9bbe9004ae": "Mostrar uso consumido",
   "9fb5b0ab2b41bf4d": "Llenar las barras de límites del 0 % al 100 % usado en lugar de vaciar la cuota restante.",
-  "c63e9a5eafa16acb": "uso límites barras dirección usado restante cuota porcentaje",
   "5b846858b8f65524": [
     {
       "t": "Text",
@@ -14085,5 +14084,23 @@
         "other": [["credits"], " créditos de restablecimiento acumulados"]
       }
     ]
+  ],
+  "1eeeba74738311e6": "mostrar uso consumido",
+  "772245fdd12318ab": "barras de uso",
+  "71c594e13438765f": "dirección de barra",
+  "24c14f913d529100": "usado",
+  "5850f79d2878dffd": "restante",
+  "60c30249e2f08911": "cuota",
+  "d3763974939986f2": "porcentaje",
+  "0f31682a17c49180": [["used"], "% usado"],
+  "c7f781342da64658": ["Ritmo uniforme: ", ["elapsed"], "% usado a estas alturas"],
+  "7a394a97cf7b831e": "usado",
+  "e38451cf750023a4": [
+    "Ritmo uniforme: debería haberse usado un ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "% a estas alturas"
   ]
 }

@@ -13985,7 +13985,6 @@
   "20102b1884591f73": "Nenhum agente ainda",
   "c3a48b9bbe9004ae": "Mostrar uso consumido",
   "9fb5b0ab2b41bf4d": "Preencher as barras de limite de 0% a 100% usado em vez de esvaziar a cota restante.",
-  "c63e9a5eafa16acb": "uso limites barras direção usado restante cota porcentagem",
   "5b846858b8f65524": [
     {
       "t": "Text",
@@ -14065,5 +14064,23 @@
         "other": [["credits"], " créditos de redefinição guardados"]
       }
     ]
+  ],
+  "1eeeba74738311e6": "mostrar uso consumido",
+  "772245fdd12318ab": "barras de uso",
+  "71c594e13438765f": "direção da barra",
+  "24c14f913d529100": "usado",
+  "5850f79d2878dffd": "restante",
+  "60c30249e2f08911": "cota",
+  "d3763974939986f2": "porcentagem",
+  "0f31682a17c49180": [["used"], "% usado"],
+  "c7f781342da64658": ["Ritmo constante: ", ["elapsed"], "% usado até agora"],
+  "7a394a97cf7b831e": "usado",
+  "e38451cf750023a4": [
+    "Ritmo uniforme: ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "% usado até agora"
   ]
 }
