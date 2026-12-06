@@ -24,6 +24,7 @@ import * as CloudLink from "./CloudLink.ts";
 import * as ConnectReachability from "./ConnectReachability.ts";
 import * as ManagedEndpointRuntime from "./ManagedEndpointRuntime.ts";
 import {
+  CLOUD_ENDPOINT_RUNTIME_CONFIG,
   CLOUD_HOST_REQUEST_SECRET,
   CLOUD_LINKED_USER_ID,
   CLOUD_MINT_PUBLIC_KEY,
@@ -46,6 +47,7 @@ const withService = <A, E>(
   options: {
     readonly failHoldWrite?: boolean;
     readonly failActivityWrite?: boolean;
+    readonly failWriteOf?: string;
     readonly relayFails?: boolean;
     readonly failActivityRead?: boolean;
     readonly failHoldRead?: boolean;
@@ -59,6 +61,7 @@ const withService = <A, E>(
     readonly preferences: { readonly update: CloudLink.CloudLink["Service"]["updatePreferences"] };
     readonly mintCredential: CloudLink.CloudLink["Service"]["mintCredential"];
     readonly unlink: CloudLink.CloudLink["Service"]["unlink"];
+    readonly applyRelayConfig: CloudLink.CloudLink["Service"]["applyRelayConfig"];
     readonly linkFromHostRequest: CloudLink.CloudLink["Service"]["linkFromHostRequest"];
     readonly stored: Map<string, Uint8Array>;
     readonly relayCalls: Array<boolean>;
@@ -109,7 +112,8 @@ const withService = <A, E>(
             : Effect.succeed(Option.fromNullishOr(stored.get(name))),
         set: (name, value) =>
           (options.failHoldWrite && name === HOLD_WEBHOOKS_WHILE_OFFLINE_SECRET) ||
-          (options.failActivityWrite && name === PUBLISH_AGENT_ACTIVITY_SECRET)
+          (options.failActivityWrite && name === PUBLISH_AGENT_ACTIVITY_SECRET) ||
+          name === options.failWriteOf
             ? Effect.fail(
                 new ServerSecretStore.SecretStorePersistError({
                   resource: name,
@@ -170,6 +174,7 @@ const withService = <A, E>(
         preferences: { update: link.updatePreferences },
         mintCredential: link.mintCredential,
         unlink: link.unlink,
+        applyRelayConfig: link.applyRelayConfig,
         linkFromHostRequest: link.linkFromHostRequest,
         stored,
         relayCalls,
@@ -397,3 +402,21 @@ it.effect("clears and cancels pending host enrollment on unlink and skips stale 
       }),
   );
 });
+
+it.effect("keeps a new link retryable when the tunnel config cannot be saved", () =>
+  withService({ failWriteOf: CLOUD_ENDPOINT_RUNTIME_CONFIG }, ({ applyRelayConfig, stored }) =>
+    Effect.gen(function* () {
+      stored.clear();
+      const error = yield* applyRelayConfig({
+        relayUrl: "https://relay.test",
+        cloudUserId: "cloud-user-2",
+        environmentCredential: "t3env_new_credential",
+        cloudMintPublicKey: cloudMintKeys.publicKey,
+        endpointRuntime: { providerKind: "cloudflare_tunnel", connectorToken: "test-token" },
+      }).pipe(Effect.flip);
+      assert.strictEqual(error._tag, "CloudLinkInternalError");
+      assert.isTrue(stored.has(RELAY_ENVIRONMENT_CREDENTIAL_SECRET));
+      assert.isFalse(stored.has(CLOUD_LINKED_USER_ID));
+    }),
+  ),
+);

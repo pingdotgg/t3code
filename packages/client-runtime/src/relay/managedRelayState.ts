@@ -19,6 +19,8 @@ import { relayProtectedErrorText } from "./errorPresentation.ts";
 const DEFAULT_STALE_TIME_MS = 15_000;
 const DEFAULT_IDLE_TTL_MS = 5 * 60_000;
 const HOST_REQUESTS_POLL_MS = 10_000;
+// Allow for the host's two-minute provisioning timeout without starting a second timer.
+const HOST_LINK_FOLLOW_UP_POLLS = 120_000 / HOST_REQUESTS_POLL_MS;
 const CLERK_TOKEN_EXPIRY_SKEW_MS = 5_000;
 // Clerk retries a failed token request itself, but waits 3 s before the first
 // retry and longer before each next one. A fresh request usually answers at
@@ -435,15 +437,14 @@ export function createManagedRelayQueryManager(
       ),
   );
 
-  // A machine can claim approval between polls, so the list can go straight from pending to empty.
-  const hostRequestsAtom = Atom.family((accountId: string) =>
-    runtime
-      .atom((get) => {
-        const previous = get.self<AsyncResult.AsyncResult<ReadonlyArray<RelayHostRequest>>>();
-        const prior = Option.isSome(previous)
-          ? AsyncResult.getOrElse(previous.value, () => [])
-          : [];
-        return Effect.gen(function* () {
+  const rejectedRequests = new WeakSet<RelayHostRequest>();
+  const hostRequestsAtom = Atom.family((accountId: string) => {
+    let lastListed: ReadonlyArray<RelayHostRequest> = [];
+    const pollsLeft = new Map<EnvironmentId, number>();
+
+    return runtime
+      .atom((get) =>
+        Effect.gen(function* () {
           const base = { operation: "host-requests" as const, accountId };
           const clerkToken = yield* observe(
             { ...base, stage: "clerk-token" },
@@ -455,20 +456,37 @@ export function createManagedRelayQueryManager(
             relay.listHostRequests({ clerkToken }),
           );
           const ids = new Set(requests.map((request) => request.requestId));
-          if (prior.some((request) => !ids.has(request.requestId))) {
-            get.registry.refresh(environmentsAtom(accountId));
+          // A claim removes the request before provisioning finishes, sometimes between polls.
+          // A cancellation on another device looks the same, so bound the extra reads.
+          for (const request of lastListed) {
+            if (!ids.has(request.requestId) && !rejectedRequests.has(request)) {
+              pollsLeft.set(request.environmentId, HOST_LINK_FOLLOW_UP_POLLS + 1);
+            }
+          }
+          lastListed = requests;
+          if (pollsLeft.size > 0) {
+            const environments = environmentsAtom(accountId);
+            const listed = AsyncResult.getOrElse(get.registry.get(environments), () => []);
+            for (const [id, remaining] of pollsLeft) {
+              if (remaining <= 1 || listed.some((env) => env.environmentId === id)) {
+                pollsLeft.delete(id);
+              } else {
+                pollsLeft.set(id, remaining - 1);
+              }
+            }
+            get.registry.refresh(environments);
             options?.onHostLinked?.(get.registry);
           }
           return requests;
-        }).pipe(logListingFailure("host request"));
-      })
+        }).pipe(logListingFailure("host request")),
+      )
       .pipe(
         Atom.swr({ staleTime, revalidateOnMount: true }),
         Atom.setIdleTTL(idleTtl),
         Atom.withRefresh(HOST_REQUESTS_POLL_MS),
         Atom.withLabel(`managed-relay:host-requests:${accountId}`),
-      ),
-  );
+      );
+  });
 
   /** Approves for the exact key the user was shown, or rejects, then reloads the list. */
   const decideHostRequest = Effect.fn("clientRuntime.managedRelaySession.decideHostRequest")(
@@ -487,9 +505,12 @@ export function createManagedRelayQueryManager(
       );
       const relay = yield* ManagedRelay.ManagedRelayClient;
       const { requestId, hostKeyThumbprint } = input.request;
-      yield* input.decision === "approve"
-        ? relay.approveHostRequest({ clerkToken, requestId, hostKeyThumbprint })
-        : relay.rejectHostRequest({ clerkToken, requestId });
+      if (input.decision === "approve") {
+        yield* relay.approveHostRequest({ clerkToken, requestId, hostKeyThumbprint });
+        return;
+      }
+      yield* relay.rejectHostRequest({ clerkToken, requestId });
+      rejectedRequests.add(input.request);
     },
     (effect, registry, input) =>
       Effect.ensuring(
