@@ -56,6 +56,33 @@ describe("settingInheritanceLayers", () => {
       expect(isEnvironmentSettingCustomized(settings, "compactIdleThreads")).toBe(expected[0][2]);
     }
   });
+
+  it("shows the pull request templates value, not the writing mode, on the templates row", () => {
+    const settings = {
+      ...DEFAULT_SERVER_SETTINGS,
+      sourceControlWritingStyle: {
+        ...DEFAULT_SERVER_SETTINGS.sourceControlWritingStyle,
+        mode: "conventional_commits" as const,
+        followChangeRequestTemplates: false,
+      },
+    };
+    const layers = settingInheritanceLayers(
+      {
+        environmentId,
+        label: "Laptop",
+        projectId: null,
+        ...resolveProjectSettings(settings, projectId),
+      },
+      settings,
+      "sourceControlWritingStyle",
+      undefined,
+      "followChangeRequestTemplates",
+    );
+    expect(layers.map((layer) => [layer.key, layer.value, layer.effective])).toEqual([
+      ["environment", "Off", true],
+      ["built-in", "On", false],
+    ]);
+  });
 });
 
 describe("settingInheritanceLayers agent feedback", () => {
