@@ -55,6 +55,30 @@ it.each(["info", "warning", "error", undefined] as const)(
   },
 );
 
+it("hides MCP sign-in notices from any provider but keeps other system notices", () => {
+  const signIn = (id: string, ordinal: number, server: string) => ({
+    ...base(id, "2026-08-29T00:00:00.000Z", ordinal),
+    type: "system_notice" as const,
+    message: `${server} needs a sign-in`,
+    mcpSignIn: { server },
+  });
+  const ordinary = {
+    ...base("ordinary", "2026-08-29T00:00:00.000Z", 3),
+    type: "system_notice" as const,
+    message: "Extension notice",
+  };
+  const rows = [
+    projected(signIn("claude-sign-in", 1, "linear"), 0),
+    projected(signIn("codex-sign-in", 2, "github"), 1),
+    projected(ordinary, 2),
+  ];
+  const summaries = buildThreadFeed(rows).flatMap((entry) =>
+    entry.type === "activity-group" ? entry.activities.map((activity) => activity.summary) : [],
+  );
+  expect(summaries).toEqual(["Extension notice"]);
+  expect(buildThreadFeed(rows.slice(0, 2))).toEqual([]);
+});
+
 it("shows a captured MCP app for a failed deferred write", () => {
   const mcpApp = {
     attachmentId: "deferred-app-html",

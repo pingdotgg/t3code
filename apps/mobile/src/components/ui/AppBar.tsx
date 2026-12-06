@@ -173,6 +173,7 @@ export function AppBar(props: AppBarProps) {
           blocksHomeSwipe,
           props.guardBack,
           props.compactTitle,
+          props.titleContent,
         ]}
         options={{
           headerShown: true,
@@ -184,10 +185,11 @@ export function AppBar(props: AppBarProps) {
             !(props.guardBack && props.onBack),
           gestureEnabled: !(props.guardBack || blocksHomeSwipe),
           title: props.title,
+          ...(props.titleContent ? { headerTitle: () => props.titleContent } : undefined),
           ...(props.compactTitle
             ? { headerTitleStyle: { fontSize: 15, fontWeight: "500" as const } }
             : undefined),
-          unstable_headerSubtitle: props.subtitle || undefined,
+          unstable_headerSubtitle: props.titleContent ? undefined : props.subtitle || undefined,
           ...(props.matchSearchSurface
             ? { contentStyle: { backgroundColor: themeVariables["--color-sheet-solid"] } }
             : undefined),
@@ -286,6 +288,7 @@ export function AppBar(props: AppBarProps) {
       ) : null}
       {actions.length ||
       visibleMenus.length ||
+      props.trailingBeforeMenus ||
       props.trailing ||
       props.confirm ||
       closeInspector ? (
@@ -309,6 +312,7 @@ export function AppBar(props: AppBarProps) {
               />
             ),
           )}
+          {props.trailingBeforeMenus}
           {visibleMenus.map(createNativeHeaderMenu)}
           {props.trailing}
           {props.confirm?.loading ? (

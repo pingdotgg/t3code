@@ -1,0 +1,186 @@
+import { use } from "react";
+import { Pressable, StyleSheet, useWindowDimensions, View } from "react-native";
+
+import { SymbolView } from "../../components/ui/AppSymbol";
+import { AppText as Text } from "../../components/ui/AppText";
+import { HeaderItemsWidthContext } from "../../native/header-items-width";
+import { useWorkspaceSettledContentWidth } from "../layout/workspace-content-width";
+
+interface ThreadHeaderTitleProps {
+  readonly title: string;
+  /** Transient status or link origin — takes precedence over project/branch when present. */
+  readonly statusSubtitle?: string | null;
+  readonly projectTitle?: string | null;
+  readonly branchName?: string | null;
+  readonly isWorking?: boolean;
+  readonly onPress?: () => void;
+  readonly accessibilityHint?: string;
+}
+
+export function ThreadHeaderTitle(props: ThreadHeaderTitleProps) {
+  const { width: windowWidth } = useWindowDimensions();
+  const settledWidth = useWorkspaceSettledContentWidth();
+  const headerItemsWidth = use(HeaderItemsWidthContext);
+  // When rendered inside V5StackHeader on iOS, HeaderItemsWidthContext gives the width claimed by
+  // leading/trailing buttons so the title centers cleanly without overflowing or clipping.
+  const isCenteredNativeSlot = headerItemsWidth !== null;
+  const maxWidth = isCenteredNativeSlot
+    ? Math.max(110, (settledWidth ?? windowWidth) - headerItemsWidth)
+    : undefined;
+
+  const statusText = props.statusSubtitle?.trim() || null;
+  const projectText = props.projectTitle?.trim() || null;
+  const branchText = props.branchName?.trim() || null;
+  const hasMetadata = statusText !== null || projectText !== null || branchText !== null;
+
+  const content = (
+    <View
+      style={[
+        styles.container,
+        isCenteredNativeSlot ? styles.centered : styles.leading,
+        maxWidth !== undefined ? { maxWidth } : null,
+      ]}
+    >
+      <Text
+        numberOfLines={1}
+        ellipsizeMode="tail"
+        className="font-t3-medium text-header-foreground"
+        style={[styles.title, isCenteredNativeSlot ? styles.centeredText : null]}
+      >
+        {props.title}
+      </Text>
+      {hasMetadata ? (
+        <View
+          style={[
+            styles.subtitleRow,
+            isCenteredNativeSlot ? styles.centeredRow : styles.leadingRow,
+          ]}
+        >
+          {props.isWorking ? (
+            <View className="size-1.5 shrink-0 rounded-full bg-adaptive-emerald-600-400" />
+          ) : null}
+          {statusText !== null ? (
+            <Text
+              numberOfLines={1}
+              ellipsizeMode="tail"
+              className="text-foreground-muted"
+              style={styles.subtitle}
+            >
+              {statusText}
+            </Text>
+          ) : (
+            <>
+              {projectText !== null ? (
+                <Text
+                  numberOfLines={1}
+                  ellipsizeMode="tail"
+                  className="shrink text-foreground-muted"
+                  style={styles.subtitle}
+                >
+                  {projectText}
+                </Text>
+              ) : null}
+              {projectText !== null && branchText !== null ? (
+                <Text className="text-foreground-tertiary" style={styles.separator}>
+                  ·
+                </Text>
+              ) : null}
+              {branchText !== null ? (
+                <View style={styles.branchGroup}>
+                  <SymbolView
+                    name="arrow.branch"
+                    size={10}
+                    tintColorClassName="accent-icon-muted"
+                    type="monochrome"
+                  />
+                  <Text
+                    numberOfLines={1}
+                    ellipsizeMode="middle"
+                    className="shrink text-foreground-muted"
+                    style={styles.subtitle}
+                  >
+                    {branchText}
+                  </Text>
+                </View>
+              ) : null}
+            </>
+          )}
+        </View>
+      ) : null}
+    </View>
+  );
+
+  if (!props.onPress) {
+    return content;
+  }
+
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={props.title}
+      accessibilityHint={props.accessibilityHint}
+      onPress={props.onPress}
+      hitSlop={4}
+      style={({ pressed }) => [styles.pressable, pressed && styles.pressed]}
+    >
+      {content}
+    </Pressable>
+  );
+}
+
+const styles = StyleSheet.create({
+  pressable: {
+    minWidth: 0,
+    justifyContent: "center",
+  },
+  pressed: {
+    opacity: 0.65,
+  },
+  container: {
+    minWidth: 0,
+    minHeight: 34,
+    justifyContent: "center",
+    gap: 1,
+  },
+  centered: {
+    alignItems: "center",
+  },
+  leading: {
+    alignItems: "flex-start",
+  },
+  title: {
+    fontSize: 15,
+    lineHeight: 19,
+  },
+  centeredText: {
+    textAlign: "center",
+  },
+  subtitleRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    minWidth: 0,
+    maxWidth: "100%",
+  },
+  centeredRow: {
+    justifyContent: "center",
+  },
+  leadingRow: {
+    justifyContent: "flex-start",
+  },
+  branchGroup: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 2.5,
+    flexShrink: 1,
+    minWidth: 0,
+  },
+  subtitle: {
+    fontSize: 11.5,
+    lineHeight: 14,
+  },
+  separator: {
+    fontSize: 11.5,
+    lineHeight: 14,
+  },
+});

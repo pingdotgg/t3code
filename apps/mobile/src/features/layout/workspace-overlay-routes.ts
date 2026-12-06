@@ -17,6 +17,7 @@ const LISTED_OVERLAY_ROUTES: ReadonlySet<string> = new Set([
   "NewTaskFile",
   "NewTaskAttachment",
   "NewTaskThreadSettings",
+  "NewTaskRuntimeSheet",
   "AddProject",
   "AddProjectRepository",
   "AddProjectDestination",
@@ -38,6 +39,7 @@ const LISTED_OVERLAY_ROUTES: ReadonlySet<string> = new Set([
   "ThreadDevicePreview",
   "ThreadBrowserPreview",
   "ThreadSettingsSheet",
+  "ThreadRuntimeSheet",
   "WorkflowStep",
 ]);
 

@@ -121,6 +121,17 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
 
   if (inWorkspace) {
     const menu = props.menus?.[0];
+    const actionItems: AppBarMenuItem[] = (actions ?? []).map((action) => ({
+      id: `action:${action.accessibilityLabel}`,
+      title: action.accessibilityLabel,
+      icon: typeof action.icon === "string" ? action.icon : action.icon.ios,
+      subtitle: action.subtitle,
+      disabled: action.disabled || action.loading,
+      selected: action.selected,
+      destructive: action.destructive,
+      onPress: action.onPress,
+    }));
+    const workspaceItems: AppBarMenuItem[] = [...actionItems, ...(menu?.items ?? [])];
     const icon = typeof menu?.icon === "string" ? menu.icon : menu?.icon.android;
     return (
       <WorkspaceAppBar
@@ -138,12 +149,13 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
             : undefined
         }
         filter={
-          menu
+          workspaceItems.length > 0
             ? {
-                accessibilityLabel: menu.title,
+                accessibilityLabel:
+                  menu?.title ?? actions?.[0]?.accessibilityLabel ?? gt`More actions`,
                 customized: icon?.endsWith(".fill") === true,
-                actions: menuActionsFromAppBarItems(menu.items),
-                onSelect: (id) => selectMenuItem(menu.items, id),
+                actions: menuActionsFromAppBarItems(workspaceItems),
+                onSelect: (id) => selectMenuItem(workspaceItems, id),
               }
             : undefined
         }
@@ -226,8 +238,13 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
           : actions
       }
       trailing={
-        menuView?.length || props.trailing || props.confirm || closeInspector ? (
+        menuView?.length ||
+        props.trailingBeforeMenus ||
+        props.trailing ||
+        props.confirm ||
+        closeInspector ? (
           <>
+            {props.trailingBeforeMenus}
             {menuView}
             {props.trailing}
             {confirmButton}

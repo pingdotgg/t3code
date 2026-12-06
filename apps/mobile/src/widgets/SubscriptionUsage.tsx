@@ -72,18 +72,26 @@ function SubscriptionUsage(
     windowAccessibility: "{provider}, {window}, {remaining} percent remaining. {reset}. {detail}.",
     moreInApp: {} as Record<string, string>,
   };
-  const providers = props.providers ?? [
+  const allProviders = props.providers ?? [
     // oxlint-disable-next-line t3code/no-untranslated-copy -- widget fallback until the app publishes translated text
     { name: "Codex", detail: "Open Halo to connect", windows: [], expiresAt: 0 },
     // oxlint-disable-next-line t3code/no-untranslated-copy -- widget fallback until the app publishes translated text
     { name: "Claude", detail: "Open Halo to connect", windows: [], expiresAt: 0 },
   ];
+  const maxProviders =
+    family === "accessoryRectangular" || family === "systemSmall" || family === "systemMedium"
+      ? 2
+      : 4;
+  const providers = allProviders.slice(0, maxProviders);
   const columns = providers.map((provider) => {
+    const providerKey = provider.id ?? provider.name;
     const stale = provider.windows.length > 0 && now >= provider.expiresAt;
     const period =
-      widgetEnvironment.configuration?.[
-        provider.name === "Claude" ? "claudePeriod" : "codexPeriod"
-      ] ?? "auto";
+      provider.name === "Claude"
+        ? (widgetEnvironment.configuration?.claudePeriod ?? "auto")
+        : provider.name === "Codex"
+          ? (widgetEnvironment.configuration?.codexPeriod ?? "auto")
+          : "auto";
     const windows = stale
       ? []
       : provider.windows.filter((window) => period === "auto" || window.kind === period);
@@ -117,15 +125,17 @@ function SubscriptionUsage(
         : provider.detail;
     const hiddenCount =
       (period === "auto" ? (provider.totalWindows ?? windows.length) : windows.length) - limit;
+    const providerTint =
+      provider.colors?.[appearance] ?? (provider.name === "Claude" ? "#d97757" : "#8e8e93");
     const barModifiers = [
       progressViewStyle("linear"),
       frame({ height: 4 }),
-      ...(monochrome ? [] : [tint(provider.name === "Claude" ? "#d97757" : "#8e8e93")]),
+      ...(monochrome ? [] : [tint(providerTint)]),
     ];
     if (accessory) {
       return (
         <VStack
-          key={provider.name}
+          key={providerKey}
           alignment="leading"
           spacing={2}
           modifiers={[
@@ -179,7 +189,7 @@ function SubscriptionUsage(
     }
     return (
       <VStack
-        key={provider.name}
+        key={providerKey}
         alignment="leading"
         spacing={dense ? 1 : compact ? 2 : 4}
         modifiers={[
@@ -205,7 +215,7 @@ function SubscriptionUsage(
         ) : null}
         {shown.map((window) => (
           <VStack
-            key={window.label}
+            key={window.id ?? `${window.kind ?? ""}:${window.label}`}
             alignment="leading"
             spacing={dense ? 1 : 2}
             modifiers={[
@@ -290,6 +300,15 @@ function SubscriptionUsage(
       ) : compact ? (
         <VStack alignment="leading" spacing={accessory || dense ? 4 : 8}>
           {columns}
+        </VStack>
+      ) : columns.length > 2 ? (
+        <VStack alignment="leading" spacing={12}>
+          <HStack alignment="top" spacing={16}>
+            {columns.slice(0, 2)}
+          </HStack>
+          <HStack alignment="top" spacing={16}>
+            {columns.slice(2, 4)}
+          </HStack>
         </VStack>
       ) : (
         <HStack alignment="top" spacing={16}>

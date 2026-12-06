@@ -1377,7 +1377,10 @@ function ThreadRouteContent(
               title={selectedThread.title}
               statusLabel={threadStatusLabel}
               originLabel={headerOriginLabel}
+              projectTitle={selectedThreadProject?.title}
+              isWorking={composer.activeWorkStartedAt !== null || composer.isCompacting}
               providers={serverConfig?.providers}
+              usageLimitSources={serverConfig?.usageLimitSources}
               modelSelection={(selectedThreadWithDraftSettings ?? selectedThread).modelSelection}
               gitControls={threadGitControlProps}
               hasThreadCwd={selectedThreadCwd !== null}

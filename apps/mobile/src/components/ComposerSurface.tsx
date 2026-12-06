@@ -42,8 +42,8 @@ function collapsedEditorInset(text: ScaledTextRole): number {
 }
 
 const EXPANDED_EDITOR_INSET = 14;
-// Room under the expanded editor for the toolbar row.
-const EXPANDED_EDITOR_BOTTOM = 52;
+// Room under the expanded editor for the 44pt toolbar row (editor's bottom inset supplies vertical breathing room).
+const EXPANDED_EDITOR_BOTTOM = 44;
 export const EXPANDED_COMPOSER_MIN_VIEWPORT_HEIGHT = 220;
 
 export function useCompactComposerEditor(
@@ -58,7 +58,7 @@ export function useCompactComposerEditor(
 ) {
   const [contentSize, setContentSize] = useState({ width: 0, height: 0 });
   const [compactWidth, setCompactWidth] = useState(0);
-  const contentHeight = contentSize.height;
+  const contentHeight = value.length === 0 ? 0 : contentSize.height;
   const rowWidth = useSharedValue(0);
   const editorX = useSharedValue(0);
   const editorWidth = useSharedValue(0);

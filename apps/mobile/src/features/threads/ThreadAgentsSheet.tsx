@@ -36,6 +36,8 @@ import {
   type SubagentThreadTarget,
 } from "./threadAgentsPresentation";
 import { useLinkedThreadReach } from "../../state/linkedThread";
+import { useContentFitSheetDetents } from "../layout/useContentFitSheetDetents";
+import { NativeStackScreenOptions } from "../../native/StackHeader";
 
 import { useOpenThreadInspector } from "./thread-inspector-navigation";
 import { useOpenLinkedThreadRead } from "./useOpenLinkedThread";
@@ -63,6 +65,7 @@ export function ThreadAgentsSheet({ route }: StaticScreenProps<AgentsTarget>) {
   const gt = useGT();
   const messages = useMessages();
   const turn = useThreadTurnSubagents(target);
+  const sheetFit = useContentFitSheetDetents(0.5);
   const subagents = turn?.subagents ?? [];
   const hasLiveAgent = (turn?.liveCount ?? 0) > 0;
   const [filter, setFilter] = useState<"active" | "all">(hasLiveAgent ? "active" : "all");
@@ -106,6 +109,7 @@ export function ThreadAgentsSheet({ route }: StaticScreenProps<AgentsTarget>) {
       className="flex-1"
       // UIKit must inset content beneath the floating translucent iOS header.
       contentInsetAdjustmentBehavior="automatic"
+      onContentSizeChange={sheetFit.onContentSizeChange}
       contentContainerClassName="px-5 pb-6"
       contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 16) + 8 }}
     >
@@ -151,6 +155,7 @@ export function ThreadAgentsSheet({ route }: StaticScreenProps<AgentsTarget>) {
 
   return (
     <View collapsable={false} className="flex-1 bg-sheet">
+      <NativeStackScreenOptions options={sheetFit.options} />
       <SheetHeader
         title={gt`Agents`}
         onClose={() => navigation.goBack()}

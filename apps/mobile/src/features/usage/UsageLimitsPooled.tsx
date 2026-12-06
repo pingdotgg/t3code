@@ -1,13 +1,13 @@
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { EnvironmentId } from "@t3tools/contracts";
+import { AsyncResult } from "effect/reactivity";
 import { providerClients } from "@t3tools/client-runtime/provider-clients";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
 import {
   collectHttpQuotaSources,
   collectLimitAccounts,
   collectLimitPools,
-  displayLimitWindows,
   paceRemainingPercent,
   remainingPercent,
   type LimitAccount,
@@ -30,18 +30,27 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
+import { EmptyState } from "../../components/ui/EmptyState";
 import { ProviderIcon } from "../../components/ProviderIcon";
 import type { MessageResolver } from "../../i18n/messages";
+import { mobilePreferencesAtom } from "../../state/preferences";
 import { SettingsScreen } from "../settings/components/SettingsScreen";
 import { environmentPresentations } from "../../state/presentation";
 import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-context";
 import { useAtomValueWhileVisible } from "../home/home-route-visibility";
 import { refillLabel, ResetCredits, resetLabels } from "./UsageLimitsSection";
+import { UsageLimitsCustomizeSheet } from "./UsageLimitsCustomizeSheet";
+import {
+  collectUsageLimitSections,
+  orderUsageLimitSections,
+  visibleHttpQuotaAccounts,
+  visiblePoolWindows,
+  type UsageLimitSection,
+} from "./usageLimitsPreferences";
 import { usageProviderKind, useQuotaColors } from "./usageProviders";
 import { QuotaWindow } from "./QuotaWindow";
 import {
   antigravityQuotaWindow,
-  isAntigravitySource,
   QUOTA_CLOCK_SKEW_MS,
   quotaReadingOutdated,
   quotaReserve,
@@ -556,18 +565,39 @@ function PoolWindowCard({
   );
 }
 
+export function UsageLimitsCustomizeSheetHost(props: {
+  readonly now: number;
+  readonly selectedEnvironmentIds: ReadonlySet<EnvironmentId> | null;
+  readonly onClose: () => void;
+}) {
+  const presentations = useAtomValueWhileVisible(
+    environmentPresentations.presentationsWithProvidersAtom,
+    use(NativeWorkspaceTabActivityContext)?.active ?? true,
+  );
+  const selected =
+    props.selectedEnvironmentIds === null
+      ? presentations
+      : new Map([...presentations].filter(([id]) => props.selectedEnvironmentIds!.has(id)));
+  const pools = collectLimitPools(collectLimitAccounts(selected), props.now);
+  const quotaSources = collectHttpQuotaSources(selected);
+  const sections = collectUsageLimitSections(pools, quotaSources);
+  return <UsageLimitsCustomizeSheet sections={sections} onClose={props.onClose} />;
+}
+
 export function UsageLimitsSection({
   now,
   failedLabels,
   failedEnvironmentIds,
   selectedEnvironmentIds,
   wide = false,
+  onOpenCustomize,
 }: {
   readonly now: number;
   readonly failedLabels: readonly string[];
   readonly failedEnvironmentIds: ReadonlySet<EnvironmentId>;
   readonly selectedEnvironmentIds: ReadonlySet<EnvironmentId> | null;
   readonly wide?: boolean;
+  readonly onOpenCustomize?: () => void;
 }) {
   const presentations = useAtomValueWhileVisible(
     environmentPresentations.presentationsWithProvidersAtom,
@@ -579,6 +609,26 @@ export function UsageLimitsSection({
       : new Map([...presentations].filter(([id]) => selectedEnvironmentIds.has(id)));
   const pools = collectLimitPools(collectLimitAccounts(selected), now);
   const quotaSources = collectHttpQuotaSources(selected);
+  const preferencesResult = useAtomValue(mobilePreferencesAtom);
+  const preferences = AsyncResult.isSuccess(preferencesResult)
+    ? preferencesResult.value
+    : undefined;
+  const hiddenWindows = new Set(preferences?.hiddenUsageLimitWindows ?? []);
+  const allSections = collectUsageLimitSections(pools, quotaSources);
+  const orderedSections = orderUsageLimitSections(
+    allSections,
+    preferences?.usageLimitsProviderOrder,
+  );
+  const visibleSections = orderedSections.flatMap((section): UsageLimitSection[] => {
+    if (section.kind === "pool") {
+      const windows = visiblePoolWindows(section.driver, section.windows, hiddenWindows);
+      return windows.length > 0 ? [{ ...section, windows }] : [];
+    }
+    const quotaAccounts = visibleHttpQuotaAccounts(section.source, hiddenWindows);
+    return quotaAccounts.length > 0
+      ? [{ ...section, source: { ...section.source, quotaAccounts } }]
+      : [];
+  });
   const m = useMessages();
   const notices = collectLimitNotices(selected, m);
   const externalLinks = collectExternalUsageLinks(selected, m);
@@ -597,57 +647,67 @@ export function UsageLimitsSection({
             : gt`No provider on the selected environments reports subscription limits.`}
         </Text>
       ) : null}
-      {quotaSources.map((source) => {
-        const isAntigravity = isAntigravitySource(source.id, source.rawLabel);
-        const color = isAntigravity ? colors.antigravity : colors.codex;
-        const checked = Date.parse(source.checkedAt);
-        return (
-          <View key={source.key} className="gap-3">
-            <View className="flex-row items-center gap-2 px-1">
-              {isAntigravity ? <ProviderIcon provider="antigravity" size={20} /> : null}
-              <Text className="text-base font-t3-medium text-foreground">{source.label}</Text>
-            </View>
-            {source.quotaAccounts?.map((account) => (
-              <View key={account.id} className="overflow-hidden rounded-[24px] bg-grouped-card">
-                <View
-                  pointerEvents="none"
-                  className="absolute inset-0"
-                  style={{ backgroundColor: color, opacity: 0.06 }}
-                />
-                <View className="gap-4 p-4">
-                  <View className="gap-1">
-                    <Text className="text-base font-t3-medium text-foreground">
-                      {account.label}
-                    </Text>
-                    {Number.isFinite(checked) && checked <= now + QUOTA_CLOCK_SKEW_MS ? (
-                      <Text className="text-xs text-foreground-tertiary">
-                        {gt`Updated ${{ time: relativeTime(source.checkedAt, now, m) }} ago`}
-                      </Text>
-                    ) : null}
-                  </View>
-                  {account.windows.map((window) => (
-                    <QuotaWindow
-                      key={window.id}
-                      window={antigravityQuotaWindow(window, isAntigravity)}
-                      color={color}
-                      checkedAt={source.checkedAt}
-                      now={now}
-                      failed={
-                        Boolean(source.error) ||
-                        quotaSourceRefreshFailed(source.key, source.id, failedEnvironmentIds)
-                      }
-                    />
-                  ))}
-                </View>
+      {allSections.length > 0 && visibleSections.length === 0 ? (
+        <EmptyState
+          variant="plain"
+          title={gt`All limits are hidden`}
+          detail={gt`Turn on one or more limit rows in Customize to see them here.`}
+          actionLabel={onOpenCustomize ? gt`Customize limits` : undefined}
+          onAction={onOpenCustomize}
+        />
+      ) : null}
+      {visibleSections.map((section) => {
+        if (section.kind === "http") {
+          const { source, isAntigravity } = section;
+          const color = isAntigravity ? colors.antigravity : colors.codex;
+          const checked = Date.parse(source.checkedAt);
+          return (
+            <View key={section.key} className="gap-3">
+              <View className="flex-row items-center gap-2 px-1">
+                {isAntigravity ? <ProviderIcon provider="antigravity" size={20} /> : null}
+                <Text className="text-base font-t3-medium text-foreground">{source.label}</Text>
               </View>
-            ))}
-          </View>
-        );
-      })}
-      {pools.map((pool) => {
-        const windows = displayLimitWindows(pool);
+              {source.quotaAccounts?.map((account) => (
+                <View key={account.id} className="overflow-hidden rounded-[24px] bg-grouped-card">
+                  <View
+                    pointerEvents="none"
+                    className="absolute inset-0"
+                    style={{ backgroundColor: color, opacity: 0.06 }}
+                  />
+                  <View className="gap-4 p-4">
+                    <View className="gap-1">
+                      <Text className="text-base font-t3-medium text-foreground">
+                        {account.label}
+                      </Text>
+                      {Number.isFinite(checked) && checked <= now + QUOTA_CLOCK_SKEW_MS ? (
+                        <Text className="text-xs text-foreground-tertiary">
+                          {gt`Updated ${{ time: relativeTime(source.checkedAt, now, m) }} ago`}
+                        </Text>
+                      ) : null}
+                    </View>
+                    {account.windows.map((window) => (
+                      <QuotaWindow
+                        key={window.id}
+                        window={antigravityQuotaWindow(window, isAntigravity)}
+                        color={color}
+                        checkedAt={source.checkedAt}
+                        now={now}
+                        failed={
+                          Boolean(source.error) ||
+                          quotaSourceRefreshFailed(source.key, source.id, failedEnvironmentIds)
+                        }
+                      />
+                    ))}
+                  </View>
+                </View>
+              ))}
+            </View>
+          );
+        }
+
+        const { pool, windows } = section;
         return (
-          <Fragment key={pool.driver}>
+          <Fragment key={section.key}>
             <View className="gap-3">
               <View className="flex-row items-center gap-2 px-1">
                 <ProviderIcon provider={pool.driver} size={18} />

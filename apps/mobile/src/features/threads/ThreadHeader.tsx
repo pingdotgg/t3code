@@ -1,17 +1,20 @@
 import { useGT, useMessages } from "gt-react-native";
 import { StackActions, useNavigation } from "@react-navigation/native";
-import { useAtomValue } from "@effect/atom-react";
+import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import {
   AuthOrchestrationOperateScope,
   EnvironmentId,
   type ModelSelection,
   type ServerProvider,
+  type UsageLimitSourceSnapshots,
 } from "@t3tools/contracts";
+import { use, useEffect } from "react";
 import { Platform } from "react-native";
 import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
 
 import * as Dialog from "../../components/ui/Dialog";
+import { mobilePreferencesAtom } from "../../state/preferences";
 import { serverEnvironment } from "../../state/server";
 import { shellEnvironment } from "../../state/shell";
 import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
@@ -25,7 +28,11 @@ import {
   useAdaptiveWorkspaceLayout,
   useWorkspacePaneState,
 } from "../layout/AdaptiveWorkspaceLayout";
-import { selectModelHeaderUsageWindow } from "../usage/modelHeaderUsage";
+import {
+  needsModelHeaderUsageRefresh,
+  selectModelHeaderUsageWindow,
+} from "../usage/modelHeaderUsage";
+import { refreshEnvironmentLimits } from "../usage/usageLimitsRefresh";
 import type { ThreadInspectorMode } from "./thread-inspector-navigation";
 import { useWorkspaceBackNavigation } from "../layout/workspace/useAndroidWorkspaceNavigation";
 import {
@@ -33,12 +40,16 @@ import {
   useThreadGitMenuDefinition,
   type ThreadGitControlsProps,
 } from "./ThreadGitControls";
+import { ThreadHeaderTitle } from "./ThreadHeaderTitle";
 import { ThreadHeaderUsageRing } from "./ThreadHeaderUsageRing";
 
 export function ThreadHeader(props: {
   readonly title: string;
   readonly subtitle: string;
+  readonly projectTitle?: string | null | undefined;
+  readonly isWorking?: boolean | undefined;
   readonly providers?: readonly ServerProvider[] | undefined;
+  readonly usageLimitSources?: UsageLimitSourceSnapshots | undefined;
   readonly modelSelection?: ModelSelection | null | undefined;
   readonly gitControls: ThreadGitControlsProps;
   readonly onReturnToThread?: () => void;
@@ -52,34 +63,65 @@ export function ThreadHeader(props: {
   const navigation = useNavigation();
   const m = useMessages();
   const now = useNowMinuteMs();
+  const registry = use(RegistryContext);
   const goBack = useWorkspaceBackNavigation();
   const { layout, toggleAuxiliaryPane, startNewTask } = useAdaptiveWorkspaceLayout();
   const { panes } = useWorkspacePaneState();
-  const usage = selectModelHeaderUsageWindow(props.providers, props.modelSelection, now);
+  const environmentId = EnvironmentId.make(String(props.gitControls.environmentId));
+  const serverConfig = useAtomValue(serverEnvironment.configValueAtom(environmentId));
+  const preferencesResult = useAtomValue(mobilePreferencesAtom);
+  const hiddenUsageLimitWindows = AsyncResult.isSuccess(preferencesResult)
+    ? preferencesResult.value.hiddenUsageLimitWindows
+    : undefined;
+  const hiddenWindows =
+    hiddenUsageLimitWindows && hiddenUsageLimitWindows.length > 0
+      ? new Set(hiddenUsageLimitWindows)
+      : undefined;
+  const effectiveProviders = props.providers ?? serverConfig?.providers;
+  const effectiveUsageLimitSources = props.usageLimitSources ?? serverConfig?.usageLimitSources;
+  const usage = selectModelHeaderUsageWindow(effectiveProviders, props.modelSelection, now, {
+    usageLimitSources: effectiveUsageLimitSources,
+    hiddenWindows,
+  });
+  const shouldRefreshLimits = needsModelHeaderUsageRefresh(
+    effectiveProviders,
+    props.modelSelection,
+    now,
+    { usageLimitSources: effectiveUsageLimitSources, hiddenWindows },
+  );
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- fetches missing or expired usage limits when a thread opens so the header usage ring stays populated
+  useEffect(() => {
+    if (!shouldRefreshLimits || !props.gitControls.environmentId) return;
+    void refreshEnvironmentLimits(registry, environmentId, { automatic: true });
+  }, [environmentId, props.gitControls.environmentId, registry, shouldRefreshLimits]);
+
   const usageRing = usage ? (
     <ThreadHeaderUsageRing
       percent={usage.percent}
       windowLabel={usage.windowLabel}
+      driver={usage.driver}
       onPress={() => navigation.dispatch(StackActions.push("SettingsUsage", { tab: "limits" }))}
     />
   ) : null;
   const gitMenu = useThreadGitMenuDefinition(props.gitControls);
   const terminalMenu = threadTerminalMenu(props.gitControls, m);
-  const workspaceItem =
+  const openWorkspaceOverview =
     !props.draft && props.gitControls.environmentId && props.gitControls.threadId
-      ? {
-          id: "workspace",
-          title: gt`Workspace`,
-          icon: "square.grid.2x2",
-          onPress: () =>
-            navigation.navigate("ThreadWorkspaceOverview", {
-              environmentId: props.gitControls.environmentId,
-              threadId: props.gitControls.threadId,
-            }),
-        }
-      : null;
-  const environmentId = EnvironmentId.make(String(props.gitControls.environmentId));
-  const serverConfig = useAtomValue(serverEnvironment.configValueAtom(environmentId));
+      ? () =>
+          navigation.navigate("ThreadWorkspaceOverview", {
+            environmentId: props.gitControls.environmentId,
+            threadId: props.gitControls.threadId,
+          })
+      : undefined;
+  const workspaceItem = openWorkspaceOverview
+    ? {
+        id: "workspace",
+        title: gt`Workspace`,
+        icon: "square.grid.2x2",
+        onPress: openWorkspaceOverview,
+      }
+    : null;
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const openInEditor = useAtomCommand(shellEnvironment.openInEditor, { reportFailure: false });
   const filesVisible = props.inspectorMode === "files" && panes.auxiliaryPaneVisible;
@@ -123,7 +165,7 @@ export function ThreadHeader(props: {
   const compactMenu: AppBarMenu = {
     title: gt`More actions`,
     icon: "ellipsis",
-    separateBackground: usageRing === null,
+    separateBackground: true,
     items: [
       ...(workspaceItem ? [workspaceItem] : []),
       ...actions.map((action) => ({
@@ -144,11 +186,33 @@ export function ThreadHeader(props: {
     ],
   };
 
+  const branchName = props.gitControls.currentBranch ?? null;
+  const headerTitle = (
+    <ThreadHeaderTitle
+      title={props.title}
+      statusSubtitle={props.subtitle || null}
+      projectTitle={props.projectTitle}
+      branchName={branchName}
+      isWorking={props.isWorking === true}
+      onPress={openWorkspaceOverview}
+      accessibilityHint={openWorkspaceOverview ? gt`Opens workspace details` : undefined}
+    />
+  );
+
   return (
     <AppBar
       title={props.title}
+      titleContent={headerTitle}
       compactTitle
       subtitle={props.subtitle}
+      optionsVersion={[
+        props.title,
+        props.subtitle,
+        props.projectTitle ?? null,
+        branchName,
+        props.isWorking === true,
+        openWorkspaceOverview !== undefined,
+      ]}
       onBackToList={goBack}
       onCompose={props.draft ? undefined : startNewTask}
       backInSplitView={
@@ -162,13 +226,11 @@ export function ThreadHeader(props: {
       }
       actions={layout.usesSplitView ? actions : undefined}
       menus={layout.usesSplitView ? splitMenus : [compactMenu]}
+      trailingBeforeMenus={Platform.OS === "ios" ? undefined : usageRing}
+      // iOS lays out trailing bar items right to left, so after the menu puts the ring to its left.
       trailing={
-        usageRing ? (
-          Platform.OS === "ios" ? (
-            <Toolbar.Custom>{usageRing}</Toolbar.Custom>
-          ) : (
-            usageRing
-          )
+        usageRing && Platform.OS === "ios" ? (
+          <Toolbar.Custom>{usageRing}</Toolbar.Custom>
         ) : undefined
       }
       hideBottomBorder

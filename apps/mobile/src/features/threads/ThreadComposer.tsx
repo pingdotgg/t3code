@@ -411,6 +411,18 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
       if (settingsRoutePresentedRef.current) return;
       settingsRoutePresentedRef.current = true;
       // The draft composer edits the new-task flow, which owns its own settings route.
+      if (section === "runtime") {
+        navigation.dispatch(
+          props.isDraft
+            ? StackActions.push("NewTaskRuntimeSheet")
+            : StackActions.push("ThreadRuntimeSheet", {
+                environmentId: props.environmentId,
+                threadId: props.selectedThread.id,
+                draftKey: composerDraftKey,
+              }),
+        );
+        return;
+      }
       navigation.dispatch(
         props.isDraft
           ? StackActions.push("NewTaskThreadSettings", section ? { section } : undefined)
@@ -604,9 +616,28 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   const isVoiceInputPresented = voicePresentation.statusKind === "active";
   const isExpanded = isFocused || settingsSheetPresentation.keepsComposerExpanded;
   const hasRoomForExpandedEditor = props.viewportHeight >= EXPANDED_COMPOSER_MIN_VIEWPORT_HEIGHT;
+  const hasQueuedAttachments = queuedEdit !== null && queuedEditAttachments.length > 0;
+  const hasDraftAttachments = stripAttachments.length > 0 || pendingNativeImageCount > 0;
+  const hasEditingAttachments = hasQueuedAttachments || hasDraftAttachments;
+  const attachmentViewportReserve =
+    (hasQueuedAttachments ? 48 : 0) + (hasDraftAttachments ? 82 : 0);
   const focusedLineLimit = hasRoomForExpandedEditor
-    ? Math.max(4, Math.min(8, Math.floor((props.viewportHeight - 120) / bodyText.lineHeight)))
-    : Math.max(2, Math.min(4, Math.floor((props.viewportHeight - 80) / bodyText.lineHeight)));
+    ? Math.max(
+        4,
+        Math.min(
+          8,
+          Math.floor(
+            (props.viewportHeight - 120 - attachmentViewportReserve) / bodyText.lineHeight,
+          ),
+        ),
+      )
+    : Math.max(
+        2,
+        Math.min(
+          4,
+          Math.floor((props.viewportHeight - 80 - attachmentViewportReserve) / bodyText.lineHeight),
+        ),
+      );
   const { usesLargeControls, paddingVertical: surfacePaddingVertical } = useComposerChrome();
   const [compactRowWidth, setCompactRowWidth] = useState(0);
   const compactAttachmentLimit = compactRowWidth >= 500 ? 3 : 1;
@@ -630,8 +661,6 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     focusStart,
     focusFinish,
   } = useDictationAccessibilityFocus();
-  const hasEditingAttachments =
-    queuedEditAttachments.length > 0 || stripAttachments.length > 0 || pendingNativeImageCount > 0;
   const attachmentBlockReason = composerAttachmentUploadBlockReason(
     {
       environmentId: props.environmentId,
@@ -957,7 +986,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
       ) : null}
       {stripAttachments.length > 0 || pendingNativeImageCount > 0 ? (
         <Animated.View
-          className="px-[14px] pb-2.5 pt-2"
+          className="px-[14px] pb-1 pt-2"
           entering={COMPOSER_ATTACHMENT_ENTERING}
           exiting={FadeOut.duration(120)}
         >
@@ -1213,6 +1242,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                 hidden={showsCompactDictation}
               >
                 <ComposerAttachmentButton
+                  opensUpward
                   size={usesLargeControls ? "large" : "regular"}
                   disabled={isSubmissionLocked}
                   supportsFiles={props.serverConfig !== null}
