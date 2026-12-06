@@ -265,7 +265,7 @@ export const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "storage-delete-now",
-    title: msg("Delete now"),
+    title: msg("Run cleanup rules"),
     to: "/settings/maintenance",
     scope: "environment-defaults",
     searchTerms: [msg("storage cleanup run now results report removed kept failed")],
