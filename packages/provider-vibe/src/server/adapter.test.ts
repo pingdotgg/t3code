@@ -2053,6 +2053,14 @@ describeVibe("Vibe adapter against an in-memory app-server", (it) => {
           }),
         ),
       ).toMatchObject({ detail: "Mistral Vibe does not support dedicated Plan mode" });
+      expect(
+        yield* Effect.flip(
+          runtime.resumeThread({
+            providerThread,
+            runtimePolicy: { ...runtimePolicy, interactionMode: "plan" },
+          }),
+        ),
+      ).toMatchObject({ detail: "Mistral Vibe does not support dedicated Plan mode" });
       yield* runtime.startTurn(input(4));
       expect(resumedAgents).toHaveLength(4);
       expect(resumedAgents.at(-1)).toMatchObject({

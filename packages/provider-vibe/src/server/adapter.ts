@@ -518,7 +518,11 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
           const previous = nonEmpty(asRecord(update?.previous?.["state"])?.["outputText"]) ?? "";
           const current = nonEmpty(asRecord(entry["state"])?.["outputText"]) ?? output ?? "";
           if (current !== previous || update?.replaceOutput) {
-            const appended = !update?.replaceOutput && current.startsWith(previous);
+            // With no earlier entry the hub may still hold this command's output: replace it.
+            const appended =
+              update?.previous !== undefined &&
+              !update.replaceOutput &&
+              current.startsWith(previous);
             yield* emit({
               type: "command_output.delta",
               driver: VIBE_PROVIDER,
@@ -1655,6 +1659,7 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
       ensureInput,
     ) =>
       Effect.suspend(() => {
+        if (ensureInput.runtimePolicy.interactionMode === "plan") return planModeUnsupported();
         const adoption: ThreadAdoption = { notifications: [] };
         state.adoptingThread = adoption.notifications;
         return ensureNativeThread(ensureInput, adoption).pipe(
@@ -2256,11 +2261,12 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
             recovery._tag === "Success"
               ? recovery.success.filter((entry) => entry["type"] !== "checkpoint")
               : undefined;
+          const expected = retainedHistory.filter((entry) => entry["type"] !== "checkpoint");
           const matches =
-            actual?.length === retainedHistory.length &&
+            actual?.length === expected.length &&
             actual.every((entry, index) => {
               const id = nonEmpty(entry["id"]);
-              return id !== undefined && id === nonEmpty(retainedHistory[index]?.["id"]);
+              return id !== undefined && id === nonEmpty(expected[index]?.["id"]);
             });
           if (!matches) {
             const failure = adapterError(

@@ -142,7 +142,7 @@ it("preserves actionable T3 errors wrapped by turn startup", () => {
       cause: Cause.fail({ _tag: "ProviderAdapterEventStreamError", cause: unconfirmed }),
     }),
     {
-      message: "The provider did not confirm the turn start. It may have received your message.",
+      message: "The provider did not confirm the request. It may still have acted on it.",
       retryable: false,
     },
   );

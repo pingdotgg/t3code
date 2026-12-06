@@ -222,8 +222,7 @@ function curatedCauseMessages(cause: unknown): {
           // Retrying a request the provider may have taken could run it twice.
           if ((cause as Record<string, unknown>).outcomeUnknown === true) {
             return {
-              known:
-                "The provider did not confirm the turn start. It may have received your message.",
+              known: "The provider did not confirm the request. It may still have acted on it.",
               category: categoryMessage(),
               retryable: false,
             };

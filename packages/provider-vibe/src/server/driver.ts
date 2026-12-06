@@ -169,7 +169,9 @@ export const VibeDriver: ProviderDriver<VibeSettings, VibeDriverEnv, VibeUsageEn
       initialSnapshot: (settings) =>
         buildInitialVibeProviderSnapshot(settings.provider).pipe(Effect.map(stampIdentity)),
       checkProvider,
-      checkUsageLimits: readLiveAccount().pipe(Effect.map((status) => status?.usageLimits)),
+      checkUsageLimits: readLiveAccount().pipe(
+        Effect.map((status) => status && { usageLimits: status.usageLimits, auth: status.auth }),
+      ),
       enrichSnapshot: ({ settings, snapshot: currentSnapshot, publishSnapshot }) =>
         resolveMaintenance().pipe(
           Effect.flatMap((maintenanceCapabilities) =>
