@@ -338,6 +338,29 @@ describe("linkedPullRequestRepositories, filterAndSortPullRequestListLines, and 
         count: 2,
       },
     ]);
+
+    const companionLinks = [
+      link(49038, {
+        host: "source.tanstack.com",
+        repository: "pingdotgg/t3code.private",
+        url: "https://source.tanstack.com/@pingdotgg/t3code.private/pull/49038",
+      }),
+      link(49038, {
+        host: "source.tanstack.com",
+        repository: "pingdotgg/t3code",
+        url: "https://source.tanstack.com/@pingdotgg/t3code/pull/49038",
+      }),
+    ];
+    expect(linkedPullRequestRepositories(companionLinks)).toEqual([
+      {
+        key: "source.tanstack.com/pingdotgg/t3code",
+        host: "source.tanstack.com",
+        repository: "pingdotgg/t3code",
+        label: "pingdotgg/t3code.private",
+        count: 1,
+      },
+    ]);
+    expect(pullRequestListLines(resolveThreadPullRequestChains(companionLinks))).toHaveLength(1);
   });
 
   it("filters by multi-token search, state, repository, and live status overrides while preserving intact stacks and flattening partial matches", () => {

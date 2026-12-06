@@ -206,10 +206,15 @@ export function ThreadPullRequestsScreen() {
   if (totalCount === 0 && query !== "") setQuery("");
   const hasActiveFilter =
     query.trim().length > 0 || stateFilter !== "all" || repositoryFilter !== null;
-  const hasFilterOrSort = stateFilter !== "all" || repositoryFilter !== null || sort !== "updated";
+  const hasCustomView = hasActiveFilter || sort !== "updated";
   const clearFilters = () => {
+    // The native search field keeps its text; clearing query restores the unfiltered list.
+    setQuery("");
     setStateFilter("all");
     setRepositoryFilter(null);
+  };
+  const clearAll = () => {
+    clearFilters();
     setSort("updated");
   };
   const stateOption =
@@ -409,7 +414,11 @@ export function ThreadPullRequestsScreen() {
             {repositories.length > 1 || repositoryFilter !== null ? (
               <FilterMenuChip
                 key="repository"
-                label={activeRepoOption?.label ?? m(msg({ context: "filter menu" })`Repository`)}
+                label={
+                  activeRepoOption?.label ??
+                  repositoryFilter ??
+                  m(msg({ context: "filter menu" })`Repository`)
+                }
                 accessibilityTitle={m(msg("Filter by repository"))}
                 active={repositoryFilter !== null}
                 items={[
@@ -432,6 +441,7 @@ export function ThreadPullRequestsScreen() {
             <FilterMenuChip
               key="sort"
               label={m(sortOption.label)}
+              leadingIcon="arrow.up.arrow.down"
               accessibilityTitle={m(msg("Sort linked items"))}
               active={sort !== "updated"}
               items={SORT_OPTIONS.map((option) => ({
@@ -464,7 +474,7 @@ export function ThreadPullRequestsScreen() {
             <Text fontSize={14} color={theme.muted} textAlign="center">
               {m(msg("No matching linked items."))}
             </Text>
-            {hasFilterOrSort ? (
+            {hasActiveFilter ? (
               <Button
                 label={m(msg("Clear filters"))}
                 tone="secondary"
@@ -475,16 +485,35 @@ export function ThreadPullRequestsScreen() {
           </View>
         ) : (
           <>
-            <Text
+            <View
               key="summary"
-              fontSize={12}
-              color={theme.muted}
-              layout={{ paddingLeft: 16, paddingTop: 4, paddingBottom: 4 }}
+              layout={{
+                flexDirection: "row",
+                alignItems: "center",
+                justifyContent: "space-between",
+                paddingLeft: 16,
+                paddingRight: 16,
+                paddingTop: 4,
+                paddingBottom: 4,
+              }}
             >
-              {hasActiveFilter
-                ? m(msg`${{ shown: lines.length }} of ${{ total: totalCount }} shown`)
-                : m(msg`${{ open: openCount }} open · ${{ linked: totalCount }} linked`)}
-            </Text>
+              <Text fontSize={12} color={theme.muted}>
+                {hasActiveFilter
+                  ? m(msg`${{ shown: lines.length }} of ${{ total: totalCount }} shown`)
+                  : m(msg`${{ open: openCount }} open · ${{ linked: totalCount }} linked`)}
+              </Text>
+              {hasCustomView ? (
+                <Pressable
+                  onPress={clearAll}
+                  layout={{ flexDirection: "row", alignItems: "center", gap: 4 }}
+                >
+                  <Icon name="xmark" size={11} color={theme.muted} />
+                  <Text fontSize={12} fontWeight="medium" color={theme.muted}>
+                    {m(msg("Reset"))}
+                  </Text>
+                </Pressable>
+              ) : null}
+            </View>
             {lines.map((line) => (
               <LinkedPullRequestRow
                 key={threadPullRequestKeyOf(line.link)}

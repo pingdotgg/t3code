@@ -6,7 +6,6 @@ import {
   filterAndSortPullRequestListLines,
   resolveThreadPullRequestChains,
   threadPullRequestKeyOf,
-  type LinkedPullRequestListOptions,
   type PullRequestListLine,
 } from "@t3tools/client-runtime/thread-pull-requests";
 import { useGT, useMessages, select, part, plural } from "gt-react-native";
@@ -53,26 +52,15 @@ export function useLinkedPullRequests(
 export function useLinkedPullRequestLines(
   thread: EnvironmentThreadShell | null,
   runtime: EnvironmentRuntimeState | null,
-  options?: LinkedPullRequestListOptions,
 ) {
   const pullRequests = useLinkedPullRequests(thread, runtime);
-  const query = options?.query;
-  const state = options?.state;
-  const repository = options?.repository;
-  const sort = options?.sort;
-  const openFirst = options?.openFirst ?? true;
-  const getStatus = options?.getStatus;
-  return useMemo(() => {
-    const chains = resolveThreadPullRequestChains(pullRequests);
-    return filterAndSortPullRequestListLines(chains, {
-      query: query ?? "",
-      state: state ?? "all",
-      repository: repository ?? null,
-      sort: sort ?? "updated",
-      openFirst,
-      getStatus,
-    });
-  }, [pullRequests, query, state, repository, sort, openFirst, getStatus]);
+  return useMemo(
+    () =>
+      filterAndSortPullRequestListLines(resolveThreadPullRequestChains(pullRequests), {
+        openFirst: true,
+      }),
+    [pullRequests],
+  );
 }
 
 export function linkedPullRequestKey(line: PullRequestListLine) {

@@ -1,6 +1,7 @@
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { LegendList } from "@legendapp/list/react-native";
 import {
+  filterAndSortPullRequestListLines,
   linkedPullRequestRepositories,
   pullRequestListLines,
   resolveThreadPullRequestChains,
@@ -10,12 +11,12 @@ import {
 import { msg, useGT, useMessages, select, type Msg } from "gt-react-native";
 import { changeRequestTermKind } from "../../lib/changeRequestTerm";
 import { useMemo, useRef, useState } from "react";
-import { ScrollView, type TextInputInstance, View } from "react-native";
+import { Pressable, ScrollView, type TextInputInstance, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
-import { Chip } from "../../components/ui/Chip";
 import { ScreenContent } from "../../components/ui/ScreenContent";
 import { SearchField } from "../../components/ui/SearchField";
 import { SheetHeader } from "../../components/ui/SheetHeader";
@@ -23,11 +24,9 @@ import { useOpenPullRequest } from "../../native/useOpenPullRequest";
 import { T3KeyboardCommands } from "../../native/T3KeyboardCommands";
 import { useThreadSelection } from "../../state/use-thread-selection";
 import { ListFilterMenu } from "../layout/workspace/ListFilterMenu";
-import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import {
   LinkedPullRequestRow,
   linkedPullRequestKey,
-  useLinkedPullRequestLines,
   useLinkedPullRequests,
 } from "./LinkedPullRequestList";
 import { useLinkedPullRequestActions } from "./useLinkedPullRequestActions";
@@ -61,7 +60,6 @@ export function ThreadPullRequestsSheet(
   const gt = useGT();
   const m = useMessages();
   const insets = useSafeAreaInsets();
-  const { themeAppearance } = useAppearancePreferences();
   const searchInputRef = useRef<TextInputInstance | null>(null);
   const [query, setQuery] = useState("");
   const [stateFilter, setStateFilter] = useState<LinkedPullRequestStateFilter>("all");
@@ -71,18 +69,20 @@ export function ThreadPullRequestsSheet(
   const { selectedThread, selectedThreadProject, selectedEnvironmentRuntime } =
     useThreadSelection();
   const rawLinks = useLinkedPullRequests(selectedThread, selectedEnvironmentRuntime);
-  const allLinks = useMemo(
-    () => pullRequestListLines(resolveThreadPullRequestChains(rawLinks)).map((line) => line.link),
-    [rawLinks],
-  );
+  const chains = useMemo(() => resolveThreadPullRequestChains(rawLinks), [rawLinks]);
+  const allLinks = useMemo(() => pullRequestListLines(chains).map((line) => line.link), [chains]);
   const repositories = useMemo(() => linkedPullRequestRepositories(rawLinks), [rawLinks]);
-  const lines = useLinkedPullRequestLines(selectedThread, selectedEnvironmentRuntime, {
-    query,
-    state: stateFilter,
-    repository: repositoryFilter,
-    sort,
-    openFirst: true,
-  });
+  const lines = useMemo(
+    () =>
+      filterAndSortPullRequestListLines(chains, {
+        query,
+        state: stateFilter,
+        repository: repositoryFilter,
+        sort,
+        openFirst: true,
+      }),
+    [chains, query, stateFilter, repositoryFilter, sort],
+  );
   const totalCount = allLinks.length;
   const openCount = useMemo(
     () =>
@@ -92,10 +92,13 @@ export function ThreadPullRequestsSheet(
   const hasActiveFilter =
     query.trim().length > 0 || stateFilter !== "all" || repositoryFilter !== null;
   const hasCustomView = hasActiveFilter || sort !== "updated";
-  const clearAll = () => {
+  const clearFilters = () => {
     setQuery("");
     setStateFilter("all");
     setRepositoryFilter(null);
+  };
+  const clearAll = () => {
+    clearFilters();
     setSort("updated");
   };
 
@@ -188,7 +191,11 @@ export function ThreadPullRequestsSheet(
           />
           {repositories.length > 1 || repositoryFilter !== null ? (
             <ListFilterMenu
-              label={activeRepoOption?.label ?? gt({ context: "filter menu" })`Repository`}
+              label={
+                activeRepoOption?.label ??
+                repositoryFilter ??
+                gt({ context: "filter menu" })`Repository`
+              }
               active={repositoryFilter !== null}
               accessibilityLabel={gt`Filter by repository`}
               actions={repositoryActions}
@@ -197,28 +204,33 @@ export function ThreadPullRequestsSheet(
           ) : null}
           <ListFilterMenu
             label={m(sortOption.label)}
+            leadingIcon="arrow.up.arrow.down"
             active={sort !== "updated"}
             accessibilityLabel={gt`Sort linked items`}
             actions={sortActions}
             onSelect={(next) => setSort(next as LinkedPullRequestSort)}
           />
-          {hasCustomView ? (
-            <Chip
-              label={gt`Reset`}
-              icon="xmark"
-              glass
-              colorScheme={themeAppearance}
-              accessibilityLabel={gt`Reset filters and sort`}
-              onPress={clearAll}
-            />
-          ) : null}
         </ScrollView>
         {lines.length > 0 ? (
-          <Text className="px-4 pt-1 pb-1 text-xs text-foreground-muted">
-            {hasActiveFilter
-              ? gt`${{ shown: lines.length }} of ${{ total: totalCount }} shown`
-              : gt`${{ open: openCount }} open · ${{ linked: totalCount }} linked`}
-          </Text>
+          <View className="flex-row items-center justify-between px-4 pt-1 pb-1">
+            <Text className="text-xs text-foreground-muted">
+              {hasActiveFilter
+                ? gt`${{ shown: lines.length }} of ${{ total: totalCount }} shown`
+                : gt`${{ open: openCount }} open · ${{ linked: totalCount }} linked`}
+            </Text>
+            {hasCustomView ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={gt`Reset filters and sort`}
+                hitSlop={8}
+                onPress={clearAll}
+                className="flex-row items-center gap-1 active:opacity-70"
+              >
+                <SymbolView name="xmark" size={11} tintColorClassName="accent-foreground-muted" />
+                <Text className="text-xs font-t3-medium text-foreground-muted">{gt`Reset`}</Text>
+              </Pressable>
+            ) : null}
+          </View>
         ) : null}
       </View>
     ) : null;
@@ -251,6 +263,8 @@ export function ThreadPullRequestsSheet(
           paddingBottom: Math.max(insets.bottom, 18) + 18,
           paddingHorizontal: 8,
         }}
+        // Lifted above the rows so an iOS filter menu's dismissal morph is not covered.
+        ListHeaderComponentStyle={{ zIndex: 1 }}
         ListHeaderComponent={listHeader}
         ListEmptyComponent={
           totalCount > 0 ? (
@@ -258,12 +272,14 @@ export function ThreadPullRequestsSheet(
               <Text className="text-center text-sm text-foreground-muted">
                 {gt`No matching linked items.`}
               </Text>
-              <Button
-                label={gt`Clear filters`}
-                tone="secondary"
-                size="compact"
-                onPress={clearAll}
-              />
+              {hasActiveFilter ? (
+                <Button
+                  label={gt`Clear filters`}
+                  tone="secondary"
+                  size="compact"
+                  onPress={clearFilters}
+                />
+              ) : null}
             </View>
           ) : (
             <Text className="pt-6 text-center text-sm text-foreground-muted">

@@ -583,6 +583,7 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating {
         clearBottomSearchToolbar(for: controller)
       }
     } else {
+      searchController?.isActive = false
       if item.searchController === searchController {
         item.searchController = nil
       }

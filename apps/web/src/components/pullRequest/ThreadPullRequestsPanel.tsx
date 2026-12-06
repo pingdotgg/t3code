@@ -16,11 +16,11 @@ import {
   filterAndSortPullRequestListLines,
   filterLinkedIssues,
   linkedPullRequestRepositories,
+  pullRequestListLines,
   type LinkedPullRequestSort,
   type LinkedPullRequestStateFilter,
   type PullRequestListLine,
   resolveThreadPullRequestChains,
-  visibleThreadPullRequests,
 } from "@t3tools/client-runtime/thread-pull-requests";
 import { canStartThreadPullRequestWatch } from "@t3tools/client-runtime/thread-pull-request-compatibility";
 import {
@@ -529,7 +529,8 @@ function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
 
   const issues = thread?.issues ?? [];
   const rawLinks = thread?.pullRequests ?? [];
-  const links = visibleThreadPullRequests(rawLinks);
+  const chains = resolveThreadPullRequestChains(rawLinks);
+  const links = pullRequestListLines(chains).map((line) => line.link);
   const references = new Map(
     links.map((link) => [
       link,
@@ -565,31 +566,37 @@ function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
     if ((summary?.state ?? link.snapshot?.state ?? "open") === "open") openCount += 1;
   }
 
+  const linkCount = links.length;
+  const totalCount = linkCount + issues.length;
+  const hasPullRequests = linkCount > 0;
+  const effectiveStateFilter: LinkedPullRequestStateFilter = hasPullRequests ? stateFilter : "all";
+  const effectiveSort: LinkedPullRequestSort = hasPullRequests ? sort : "updated";
   const repositories = linkedPullRequestRepositories(rawLinks, issues);
-  const chains = resolveThreadPullRequestChains(rawLinks);
   const lines = filterAndSortPullRequestListLines(chains, {
     query,
-    state: stateFilter,
+    state: effectiveStateFilter,
     repository: repositoryFilter,
-    sort,
+    sort: effectiveSort,
     getStatus: (link) => summaryByLink.get(link) ?? null,
   });
   const filteredIssues = filterLinkedIssues(issues, {
     query,
-    state: stateFilter,
+    state: effectiveStateFilter,
     repository: repositoryFilter,
   });
 
   const lastSynced = latestSyncedAt(links);
-  const linkCount = links.length;
-  const totalCount = linkCount + issues.length;
   const filteredCount = lines.length + filteredIssues.length;
-  const activeFilterCount = Number(stateFilter !== "all") + Number(repositoryFilter !== null);
+  const activeFilterCount =
+    Number(effectiveStateFilter !== "all") + Number(repositoryFilter !== null);
   const hasActiveFilter = query.trim().length > 0 || activeFilterCount > 0;
+  const showRepositoryFilter = repositories.length > 1 || repositoryFilter !== null;
+  const showFilterMenu = hasPullRequests || showRepositoryFilter;
   const currentStateOption =
-    STATE_FILTER_OPTIONS.find((option) => option.value === stateFilter) ?? STATE_FILTER_OPTIONS[0]!;
+    STATE_FILTER_OPTIONS.find((option) => option.value === effectiveStateFilter) ??
+    STATE_FILTER_OPTIONS[0]!;
   const currentSortOption =
-    SORT_OPTIONS.find((option) => option.value === sort) ?? SORT_OPTIONS[0]!;
+    SORT_OPTIONS.find((option) => option.value === effectiveSort) ?? SORT_OPTIONS[0]!;
   const activeRepositoryLabel =
     repositories.find((repo) => repo.key === repositoryFilter)?.label ?? repositoryFilter ?? "";
   const speedMode =
@@ -726,41 +733,41 @@ function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
                 </InputGroupAddon>
               ) : null}
             </InputGroup>
-            {totalCount > 0 ? (
-              <>
-                <Menu>
-                  <MenuTrigger
-                    render={
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        aria-label={
-                          activeFilterCount > 0
-                            ? gt`${plural(
-                                { count: activeFilterCount },
-                                {
-                                  one: part`Filters, ${{ count: activeFilterCount }} active`,
-                                  other: part`Filters, ${{ count: activeFilterCount }} active`,
-                                },
-                              )}`
-                            : gt`Filter linked items`
-                        }
-                      />
-                    }
-                  >
-                    <ListFilterIcon aria-hidden />
-                    <span className="hidden @sm/linked-items:inline">
-                      <T>Filters</T>
+            {showFilterMenu ? (
+              <Menu>
+                <MenuTrigger
+                  render={
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      aria-label={
+                        activeFilterCount > 0
+                          ? gt`${plural(
+                              { count: activeFilterCount },
+                              {
+                                one: part`Filters, ${{ count: activeFilterCount }} active`,
+                                other: part`Filters, ${{ count: activeFilterCount }} active`,
+                              },
+                            )}`
+                          : gt`Filter linked items`
+                      }
+                    />
+                  }
+                >
+                  <ListFilterIcon aria-hidden />
+                  <span className="hidden @sm/linked-items:inline">
+                    <T>Filters</T>
+                  </span>
+                  {activeFilterCount > 0 ? (
+                    <span className="rounded-full bg-muted px-1.5 text-2xs text-muted-foreground tabular-nums">
+                      {activeFilterCount}
                     </span>
-                    {activeFilterCount > 0 ? (
-                      <span className="rounded-full bg-muted px-1.5 text-2xs text-muted-foreground tabular-nums">
-                        {activeFilterCount}
-                      </span>
-                    ) : null}
-                  </MenuTrigger>
-                  <MenuPopup align="end" side="bottom">
+                  ) : null}
+                </MenuTrigger>
+                <MenuPopup align="end" side="bottom">
+                  {hasPullRequests ? (
                     <MenuRadioGroup
-                      value={stateFilter}
+                      value={effectiveStateFilter}
                       onValueChange={(next) => setStateFilter(next as LinkedPullRequestStateFilter)}
                     >
                       <MenuGroupLabel>
@@ -776,92 +783,94 @@ function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
                         </MenuRadioItem>
                       ))}
                     </MenuRadioGroup>
-                    {repositories.length > 1 || repositoryFilter !== null ? (
-                      <>
-                        <MenuSeparator />
-                        <MenuRadioGroup
-                          value={repositoryFilter ?? ""}
-                          onValueChange={(next) => setRepositoryFilter(next === "" ? null : next)}
-                        >
-                          <MenuGroupLabel>
-                            <T context="pull request filter">Repository</T>
-                          </MenuGroupLabel>
-                          <MenuRadioItem value="" closeOnClick>
-                            <span className="flex min-w-0 items-center gap-2">
-                              <LayersIcon aria-hidden className="size-3.5 shrink-0" />
-                              <span className="min-w-0 flex-1 truncate">
-                                <T>All repositories</T>
-                              </span>
-                              <MenuRadioItemIndicator />
-                            </span>
-                          </MenuRadioItem>
-                          {repositories.map((repo) => (
-                            <MenuRadioItem key={repo.key} value={repo.key} closeOnClick>
-                              <span className="flex min-w-0 items-center gap-2">
-                                <FolderGit2Icon aria-hidden className="size-3.5 shrink-0" />
-                                <span className="min-w-0 flex-1 truncate font-mono text-xs">
-                                  {repo.label}
-                                </span>
-                                <MenuItemDetail>{repo.count}</MenuItemDetail>
-                                <MenuRadioItemIndicator />
-                              </span>
-                            </MenuRadioItem>
-                          ))}
-                        </MenuRadioGroup>
-                      </>
-                    ) : null}
-                    {activeFilterCount > 0 ? (
-                      <>
-                        <MenuSeparator />
-                        <MenuItem onClick={clearFilters}>
-                          <XIcon aria-hidden className="size-3.5" />
-                          <T>Reset filters</T>
-                        </MenuItem>
-                      </>
-                    ) : null}
-                  </MenuPopup>
-                </Menu>
-                <Menu>
-                  <MenuTrigger
-                    render={
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        aria-label={gt`Sort: ${{ sort: resolve(currentSortOption.label) }}`}
-                      />
-                    }
-                  >
-                    <ArrowDownUpIcon aria-hidden />
-                    <span className="hidden @sm/linked-items:inline">
-                      <T context="verb, sort a list">Sort</T>
-                    </span>
-                  </MenuTrigger>
-                  <MenuPopup align="end" side="bottom">
-                    <MenuRadioGroup
-                      value={sort}
-                      onValueChange={(next) => setSort(next as LinkedPullRequestSort)}
-                    >
-                      <MenuGroupLabel>
-                        <T>Sort by</T>
-                      </MenuGroupLabel>
-                      {SORT_OPTIONS.map((option) => (
-                        <MenuRadioItem key={option.value} value={option.value} closeOnClick>
+                  ) : null}
+                  {showRepositoryFilter ? (
+                    <>
+                      {hasPullRequests ? <MenuSeparator /> : null}
+                      <MenuRadioGroup
+                        value={repositoryFilter ?? ""}
+                        onValueChange={(next) => setRepositoryFilter(next === "" ? null : next)}
+                      >
+                        <MenuGroupLabel>
+                          <T context="pull request filter">Repository</T>
+                        </MenuGroupLabel>
+                        <MenuRadioItem value="" closeOnClick>
                           <span className="flex min-w-0 items-center gap-2">
-                            <option.Icon aria-hidden className="size-3.5 shrink-0" />
-                            <span className="min-w-0 flex-1 truncate">{resolve(option.label)}</span>
+                            <LayersIcon aria-hidden className="size-3.5 shrink-0" />
+                            <span className="min-w-0 flex-1 truncate">
+                              <T>All repositories</T>
+                            </span>
                             <MenuRadioItemIndicator />
                           </span>
                         </MenuRadioItem>
-                      ))}
-                    </MenuRadioGroup>
-                  </MenuPopup>
-                </Menu>
-              </>
+                        {repositories.map((repo) => (
+                          <MenuRadioItem key={repo.key} value={repo.key} closeOnClick>
+                            <span className="flex min-w-0 items-center gap-2">
+                              <FolderGit2Icon aria-hidden className="size-3.5 shrink-0" />
+                              <span className="min-w-0 flex-1 truncate font-mono text-xs">
+                                {repo.label}
+                              </span>
+                              <MenuItemDetail>{repo.count}</MenuItemDetail>
+                              <MenuRadioItemIndicator />
+                            </span>
+                          </MenuRadioItem>
+                        ))}
+                      </MenuRadioGroup>
+                    </>
+                  ) : null}
+                  {activeFilterCount > 0 ? (
+                    <>
+                      <MenuSeparator />
+                      <MenuItem onClick={clearFilters}>
+                        <XIcon aria-hidden className="size-3.5" />
+                        <T>Reset filters</T>
+                      </MenuItem>
+                    </>
+                  ) : null}
+                </MenuPopup>
+              </Menu>
+            ) : null}
+            {hasPullRequests ? (
+              <Menu>
+                <MenuTrigger
+                  render={
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      aria-label={gt`Sort: ${{ sort: resolve(currentSortOption.label) }}`}
+                    />
+                  }
+                >
+                  <ArrowDownUpIcon aria-hidden />
+                  <span className="hidden @sm/linked-items:inline">
+                    <T context="verb, sort a list">Sort</T>
+                  </span>
+                </MenuTrigger>
+                <MenuPopup align="end" side="bottom">
+                  <MenuRadioGroup
+                    value={effectiveSort}
+                    onValueChange={(next) => setSort(next as LinkedPullRequestSort)}
+                  >
+                    <MenuGroupLabel>
+                      <T>Sort by</T>
+                    </MenuGroupLabel>
+                    {SORT_OPTIONS.map((option) => (
+                      <MenuRadioItem key={option.value} value={option.value} closeOnClick>
+                        <span className="flex min-w-0 items-center gap-2">
+                          <option.Icon aria-hidden className="size-3.5 shrink-0" />
+                          <span className="min-w-0 flex-1 truncate">{resolve(option.label)}</span>
+                          <MenuRadioItemIndicator />
+                        </span>
+                      </MenuRadioItem>
+                    ))}
+                  </MenuRadioGroup>
+                </MenuPopup>
+              </Menu>
             ) : null}
           </div>
-          {activeFilterCount > 0 || sort !== "updated" ? (
+          {activeFilterCount > 0 || effectiveSort !== "updated" ? (
             <div className="flex flex-wrap items-center gap-1">
-              {stateFilter !== "all" ? (
+              {effectiveStateFilter !== "all" ? (
                 <Button
                   variant="secondary"
                   size="xs-pill"
@@ -883,7 +892,7 @@ function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
                   <XIcon aria-hidden />
                 </Button>
               ) : null}
-              {sort !== "updated" ? (
+              {effectiveSort !== "updated" ? (
                 <Button
                   variant="secondary"
                   size="xs-pill"
