@@ -10088,42 +10088,6 @@
   "03914ba40a674f65": "Snooze",
   "015a485547489ae6": "No messages yet",
   "70267e0b78c1df51": "Send a message to start the conversation.",
-  "8c2d81e40e6a8454": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " ",
-    {
-      "i": 2,
-      "v": "v"
-    },
-    {
-      "t": "ArrowRightIcon",
-      "i": 3
-    },
-    {
-      "i": 4,
-      "v": "v"
-    },
-    " tokens"
-  ],
-  "1ef62b9636671aea": [
-    "Context compacted ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    {
-      "t": "ArrowRightIcon",
-      "i": 2
-    },
-    {
-      "i": 3,
-      "v": "v"
-    },
-    " tokens"
-  ],
   "5a7a20dddd3eac02": "Stopped by you. Changes so far are kept.",
   "f148ef5e6af03d2a": "Stopped by you.",
   "5e304d3afa0b58f1": "Cut off by a steer",
