@@ -40,6 +40,7 @@ import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import type { RpcSession } from "../rpc/session.ts";
 import {
   makeThreadTriageOutboxStore,
+  type ThreadTriageOutboxStorageError,
   ThreadTriageOutboxStore,
   type ThreadTriageOutboxStoreShape,
 } from "../platform/threadTriageOutboxStore.ts";
@@ -1335,17 +1336,15 @@ describe("settle and snooze while the environment is offline", () => {
     Effect.gen(function* () {
       const entriesStorage = { value: null as string | null };
       const holdsStorage = { value: null as string | null };
-      const makeSplitStore = (onAfterEntriesWrite?: () => Effect.Effect<void, unknown>) =>
+      const makeSplitStore = (
+        onAfterEntriesWrite?: () => Effect.Effect<void, ThreadTriageOutboxStorageError>,
+      ) =>
         makeThreadTriageOutboxStore(
           (next) =>
             Effect.sync(() => {
               const updated = next(entriesStorage.value);
               if (updated !== null) entriesStorage.value = updated;
-            }).pipe(
-              Effect.andThen(
-                onAfterEntriesWrite ? Effect.ignore(onAfterEntriesWrite()) : Effect.void,
-              ),
-            ),
+            }).pipe(Effect.andThen(onAfterEntriesWrite ? onAfterEntriesWrite() : Effect.void)),
           {
             holds: {
               read: () => holdsStorage.value,
@@ -1362,13 +1361,15 @@ describe("settle and snooze while the environment is offline", () => {
         if (!injectConcurrentHold) return Effect.void;
         injectConcurrentHold = false;
         // Simulate Tab B suspending a different thread's triage between Tab A's read and deferred write.
-        return storeB.suspend({
-          environmentId: ENVIRONMENT_ID,
-          threadId: ThreadId.make("thread-b"),
-          actionTypes: ["settle"],
-          token: "tok-b",
-          suspendedAt: NOW,
-        });
+        return Effect.asVoid(
+          storeB.suspend({
+            environmentId: ENVIRONMENT_ID,
+            threadId: ThreadId.make("thread-b"),
+            actionTypes: ["settle"],
+            token: "tok-b",
+            suspendedAt: NOW,
+          }),
+        );
       });
 
       const entryA = {
