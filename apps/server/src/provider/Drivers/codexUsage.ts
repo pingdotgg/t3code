@@ -4,7 +4,10 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
-import { discoverCliproxySessionDirs } from "@t3tools/provider-core/server/cliproxySessionDirs";
+import {
+  discoverCliproxySessionDirs,
+  isWithinCliproxyDataDir,
+} from "@t3tools/provider-core/server/cliproxySessionDirs";
 
 import {
   parseTimestampMs,
@@ -579,8 +582,11 @@ export const codexUsageReader: ProviderUsageReader<
       filePattern: CLIPROXY_FILE_PATTERN,
       exclude: [sessionsDir],
     });
+    const configuredFileNamePattern = (yield* isWithinCliproxyDataDir(environment, sessionsDir))
+      ? { fileNamePattern: CLIPROXY_FILE_PATTERN.source }
+      : {};
     return [
-      { dir: sessionsDir },
+      { dir: sessionsDir, ...configuredFileNamePattern },
       ...cliproxyDirs.map((dir) => ({
         dir,
         cliproxy: true as const,

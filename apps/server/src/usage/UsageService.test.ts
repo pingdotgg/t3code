@@ -1872,6 +1872,50 @@ describe("UsageService", () => {
           }),
         ),
       );
+
+      // The same separation applies when Codex explicitly configures a home inside the proxy
+      // root: Pi can discover that configured sessions leaf even though Codex did not.
+      const configuredProxyRoot = NodePath.join(home, "proxy-configured-mixed");
+      const configuredSessions = NodePath.join(configuredProxyRoot, "sessions");
+      yield* Effect.promise(async () => {
+        await NodeFSP.mkdir(configuredSessions, { recursive: true });
+        await NodeFSP.writeFile(
+          NodePath.join(configuredSessions, "rollout-shared.jsonl"),
+          codexRollout,
+        );
+        await NodeFSP.writeFile(NodePath.join(configuredSessions, "pi-shared.jsonl"), piTranscript);
+      });
+      const mixedSettings = withDefaultInstances(settings, "pi");
+      yield* Effect.gen(function* () {
+        const service = yield* UsageService.make;
+        assertSharedUsage(yield* service.readSummary(WINDOW));
+        yield* service.awaitPersisted;
+
+        yield* Effect.promise(() =>
+          NodeFSP.rm(configuredSessions, { recursive: true, force: true }),
+        );
+        const restarted = yield* UsageService.make;
+        assertSharedUsage(yield* restarted.readSummary(WINDOW));
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          layerService({
+            prefix: "usage-service-cliproxy-configured-mixed-test",
+            home,
+            environment: { CLIPROXY_HOME: configuredProxyRoot },
+            settings: {
+              ...mixedSettings,
+              providerInstances: {
+                ...mixedSettings.providerInstances,
+                [ProviderInstanceId.make("codex")]: {
+                  driver: ProviderDriverKind.make("codex"),
+                  config: { homePath: configuredProxyRoot },
+                },
+              },
+            },
+          }),
+        ),
+      );
     }),
   );
 

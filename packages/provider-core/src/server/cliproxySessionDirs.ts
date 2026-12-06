@@ -45,6 +45,46 @@ export const resolveCliproxyDataDirs = Effect.fn("cliproxySessionDirs.resolveCli
   },
 );
 
+const isWithinDirectory = (path: Path.Path, filePath: string, dir: string) => {
+  const relative = path.relative(dir, filePath);
+  return relative !== ".." && !relative.startsWith(".." + path.sep) && !path.isAbsolute(relative);
+};
+
+// realpath fails for a cleaned-up path even when its existing ancestors still identify the same
+// canonical location. Resolve those ancestors, then append the missing components.
+const realPathResolvingMissing = Effect.fnUntraced(function* (input: string) {
+  const path = yield* Path.Path;
+  const fileSystem = yield* FileSystem.FileSystem;
+  const missing: Array<string> = [];
+  let current = input;
+  while (true) {
+    const resolved = yield* fileSystem
+      .realPath(current)
+      .pipe(Effect.orElseSucceed(() => undefined));
+    if (resolved !== undefined) return path.resolve(resolved, ...missing);
+    const parent = path.dirname(current);
+    if (parent === current) return input;
+    missing.unshift(path.basename(current));
+    current = parent;
+  }
+});
+
+/** Whether `dir` is inside one of the configured CLIProxyAPI data roots, comparing canonical
+ * locations as well as the configured spellings so symlinked roots and homes still match. */
+export const isWithinCliproxyDataDir = Effect.fn("cliproxySessionDirs.isWithinCliproxyDataDir")(
+  function* (environment: NodeJS.ProcessEnv, dir: string) {
+    const path = yield* Path.Path;
+    const resolvedDir = path.resolve(dir);
+    const canonicalDir = yield* realPathResolvingMissing(resolvedDir);
+    for (const root of yield* resolveCliproxyDataDirs(environment)) {
+      if (isWithinDirectory(path, resolvedDir, root)) return true;
+      const canonicalRoot = yield* realPathResolvingMissing(root);
+      if (isWithinDirectory(path, canonicalDir, canonicalRoot)) return true;
+    }
+    return false;
+  },
+);
+
 const isDirectory = (fileSystem: FileSystem.FileSystem, dir: string) =>
   fileSystem.stat(dir).pipe(
     Effect.map((info) => info.type === "Directory"),
