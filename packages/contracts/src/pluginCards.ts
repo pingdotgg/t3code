@@ -72,7 +72,11 @@ export const PluginCardErrorReason = Schema.Literals([
   "close-refused",
   "close-target-changed",
   "close-outcome-unknown",
+  "reopen-refused",
+  "reopen-in-progress",
+  "reopen-outcome-unknown",
   "placement-conflict",
+  "board-card-closed",
   "placement-unreadable",
   "source-failed",
   "unavailable",
@@ -115,7 +119,11 @@ const PLUGIN_CARD_ERROR_MESSAGES = {
   "close-refused": "Dispatch refused to close this initiative.",
   "close-target-changed": "This initiative's checkout changed since you opened the close dialog.",
   "close-outcome-unknown": "RuCode could not confirm whether dispatch closed this initiative.",
+  "reopen-refused": "Dispatch refused to reopen this initiative.",
+  "reopen-in-progress": "This initiative is already being reopened.",
+  "reopen-outcome-unknown": "RuCode could not confirm whether dispatch reopened this initiative.",
   "placement-conflict": "The board changed since you last loaded it.",
+  "board-card-closed": "This initiative is closed, so its card stays in Done until it is reopened.",
   "placement-unreadable": "The board's saved placements could not be read.",
   "source-failed": "The plugin data for this card could not be read.",
   unavailable: "Plugin cards are not available on this server.",
@@ -698,18 +706,44 @@ export const PluginBoardPlacement = Schema.Struct({
 });
 export type PluginBoardPlacement = typeof PluginBoardPlacement.Type;
 
+export const PluginInitiativeOutcome = Schema.Literals(["verified", "unverified", "dropped"]);
+export type PluginInitiativeOutcome = typeof PluginInitiativeOutcome.Type;
+
+export const PluginBoardLane = Schema.Literals(["parked", "later", "next", "now", "done"]);
+export type PluginBoardLane = typeof PluginBoardLane.Type;
+
+/** In display order. */
+export const PLUGIN_BOARD_LANES: ReadonlyArray<PluginBoardLane> = PluginBoardLane.literals;
+
+/** A card leaves Done this many days after its initiative closed. */
+export const PLUGIN_BOARD_DONE_DAYS = 7;
+
+export const PluginBoardCard = Schema.Struct({
+  slug: TrimmedNonEmptyString,
+  lane: PluginBoardLane,
+  /** 0 is the top of its lane. */
+  index: NonNegativeInt,
+  movedAt: IsoDateTime,
+  /** The lane the server moved this card out of without the person asking; null once seen. */
+  movedItselfFrom: Schema.NullOr(PluginBoardLane),
+  /** The open lane a Done card goes back to when its initiative reopens. */
+  returnTo: Schema.NullOr(PluginBoardColumn),
+  closedAt: Schema.NullOr(IsoDateTime),
+  outcome: Schema.NullOr(PluginInitiativeOutcome),
+});
+export type PluginBoardCard = typeof PluginBoardCard.Type;
+
 export const PluginBoardState = Schema.Struct({
   revision: NonNegativeInt,
+  /** The open lanes' cards, for clients that predate `cards`. */
   placements: Schema.Array(PluginBoardPlacement),
+  cards: Schema.optionalKey(Schema.Array(PluginBoardCard)),
   /** The environment's `sidebarAutoSettleAfterDays`; null when quiet-tucking is off. */
   quietAfterDays: Schema.NullOr(Schema.Number),
   /** Why the placement file could not be read; moves are refused while it is set. */
   unreadable: Schema.optionalKey(Schema.String),
 });
 export type PluginBoardState = typeof PluginBoardState.Type;
-
-export const PluginInitiativeOutcome = Schema.Literals(["verified", "unverified", "dropped"]);
-export type PluginInitiativeOutcome = typeof PluginInitiativeOutcome.Type;
 
 export const PluginClosedInitiative = Schema.Struct({
   slug: Schema.String,
@@ -974,6 +1008,8 @@ export const PluginInitiativeCloseInput = Schema.Struct({
   /** The checkout the client displayed; the server refuses a close whose checkout differs. */
   dir: Schema.NullOr(TrimmedNonEmptyString),
   consultSkipReason: Schema.optionalKey(TrimmedNonEmptyString),
+  /** Set when the Board started the close, so its card moves to Done without a "moved itself" mark. */
+  origin: Schema.optionalKey(Schema.Literal("board")),
 });
 export type PluginInitiativeCloseInput = typeof PluginInitiativeCloseInput.Type;
 
@@ -985,11 +1021,42 @@ export const PluginInitiativeCloseResult = Schema.Struct({
 });
 export type PluginInitiativeCloseResult = typeof PluginInitiativeCloseResult.Type;
 
-export const PluginBoardMoveInput = Schema.Struct({
+export const PluginInitiativeReopenInput = Schema.Struct({
   slug: TrimmedNonEmptyString,
-  column: PluginBoardColumn,
-  expectedRevision: NonNegativeInt,
+  reason: TrimmedNonEmptyString,
+  origin: Schema.optionalKey(Schema.Literal("board")),
 });
+export type PluginInitiativeReopenInput = typeof PluginInitiativeReopenInput.Type;
+
+export const PluginInitiativeReopenResult = Schema.Struct({ slug: Schema.String });
+export type PluginInitiativeReopenResult = typeof PluginInitiativeReopenResult.Type;
+
+/** No edit can put a card in Done: only dispatch's own close does. */
+export const PluginBoardEdit = Schema.Union([
+  Schema.Struct({
+    kind: Schema.Literal("move"),
+    slug: TrimmedNonEmptyString,
+    lane: PluginBoardColumn,
+    index: NonNegativeInt,
+  }),
+  /** Puts the card at the top of Next. */
+  Schema.Struct({ kind: Schema.Literal("add"), slug: TrimmedNonEmptyString }),
+  /** Takes the card off the board; the initiative stays open. */
+  Schema.Struct({ kind: Schema.Literal("remove"), slug: TrimmedNonEmptyString }),
+  /** Clears the "moved itself" mark, whatever the revision. */
+  Schema.Struct({ kind: Schema.Literal("seen"), slug: TrimmedNonEmptyString }),
+]);
+export type PluginBoardEdit = typeof PluginBoardEdit.Type;
+
+/** The first shape is what clients before board edits send; it moves the card to the column's end. */
+export const PluginBoardMoveInput = Schema.Union([
+  Schema.Struct({
+    slug: TrimmedNonEmptyString,
+    column: PluginBoardColumn,
+    expectedRevision: NonNegativeInt,
+  }),
+  Schema.Struct({ edit: PluginBoardEdit, expectedRevision: NonNegativeInt }),
+]);
 export type PluginBoardMoveInput = typeof PluginBoardMoveInput.Type;
 
 export const PluginBoardMoveResult = Schema.Struct({ revision: NonNegativeInt });
@@ -1026,6 +1093,19 @@ export function pairCloseArgs(input: PluginPairCloseInput): ReadonlyArray<string
     ...(input.reason === undefined ? [] : [`--reason=${input.reason}`]),
     `--operator=${PAIR_CLOSE_OPERATOR}`,
     `--confirm=pair ${action} ${input.slug}`,
+    "--json",
+  ];
+}
+
+/** Like `pairCloseArgs`: `--flag=value` keeps a reason that begins with "-" a value. */
+export function initiativeReopenArgs(input: PluginInitiativeReopenInput): ReadonlyArray<string> {
+  return [
+    "initiative",
+    "reopen",
+    input.slug,
+    `--reason=${input.reason}`,
+    `--operator=${PAIR_CLOSE_OPERATOR}`,
+    `--confirm=initiative reopen ${input.slug}`,
     "--json",
   ];
 }

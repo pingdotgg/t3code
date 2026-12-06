@@ -6,19 +6,26 @@ import { AuthOrchestrationOperateScope } from "./auth.ts";
 import { ThreadId, TurnItemId } from "./baseSchemas.ts";
 import { CLIENT_GUARDED_RPC_SCOPES, clientRpcRequiredScopes } from "./clientRpcPermissions.ts";
 import {
+  PLUGIN_BOARD_DONE_DAYS,
+  PLUGIN_BOARD_LANES,
+  PluginBoardMoveInput,
+  PluginBoardState,
   PluginCard,
   PluginCardAsset,
   PluginCardError,
   PluginCardErrorReason,
   PluginCardKind,
   PluginInitiativeBoard,
+  PluginInitiativeCloseInput,
   PluginInitiativeDropInput,
+  PluginInitiativeReopenInput,
   PluginInitiativeHeadline,
   PluginLiveState,
   CONSULT_SKIP_MIN_WORDS,
   consultSkipReasonIsValid,
   flattenRunMessage,
   initiativeCloseArgs,
+  initiativeReopenArgs,
   pairCloseArgs,
   runMessageDelivery,
   runMessageRefusal,
@@ -914,6 +921,7 @@ describe("plugin card RPC methods", () => {
     WS_METHODS.pluginCardsRetryRunMessage,
     WS_METHODS.pluginCardsDropInitiative,
     WS_METHODS.pluginCardsCloseInitiative,
+    WS_METHODS.pluginCardsReopenInitiative,
     WS_METHODS.pluginCardsMoveBoardInitiative,
   ];
 
@@ -927,6 +935,7 @@ describe("plugin card RPC methods", () => {
       "pluginCards.moveBoardInitiative",
       "pluginCards.readAsset",
       "pluginCards.refreshDispatchReadiness",
+      "pluginCards.reopenInitiative",
       "pluginCards.retryRunMessage",
       "pluginCards.runAction",
       "pluginCards.sendRunMessage",
@@ -962,5 +971,162 @@ describe("terminal session hand-off RPC methods", () => {
     expect(clientRpcRequiredScopes(method, { threadId: "thread-1" })).toEqual([
       AuthOrchestrationOperateScope,
     ]);
+  });
+});
+
+describe("board lanes", () => {
+  it("lists the lanes in display order and keeps Done cards for seven days", () => {
+    expect(PLUGIN_BOARD_LANES).toEqual(["parked", "later", "next", "now", "done"]);
+    expect(PLUGIN_BOARD_DONE_DAYS).toBe(7);
+  });
+});
+
+describe("PluginBoardMoveInput", () => {
+  const decode = Schema.decodeUnknownExit(PluginBoardMoveInput);
+
+  it("still accepts the move shape older clients send", () => {
+    const old = { slug: "alpha", column: "later", expectedRevision: 3 };
+    expect(decode(old)).toStrictEqual(Exit.succeed(old));
+  });
+
+  it.each([
+    { kind: "move", slug: "alpha", lane: "now", index: 0 },
+    { kind: "move", slug: "alpha", lane: "parked", index: 12 },
+    { kind: "add", slug: "alpha" },
+    { kind: "remove", slug: "alpha" },
+    { kind: "seen", slug: "alpha" },
+  ])("accepts the board edit %o", (edit) => {
+    expect(decode({ edit, expectedRevision: 0 })).toStrictEqual(
+      Exit.succeed({ edit, expectedRevision: 0 }),
+    );
+  });
+
+  it.each([
+    [
+      "a move into Done",
+      { edit: { kind: "move", slug: "a", lane: "done", index: 0 }, expectedRevision: 0 },
+    ],
+    [
+      "a negative index",
+      { edit: { kind: "move", slug: "a", lane: "now", index: -1 }, expectedRevision: 0 },
+    ],
+    [
+      "a fractional index",
+      { edit: { kind: "move", slug: "a", lane: "now", index: 0.5 }, expectedRevision: 0 },
+    ],
+    [
+      "a move without an index",
+      { edit: { kind: "move", slug: "a", lane: "now" }, expectedRevision: 0 },
+    ],
+    ["an unknown edit", { edit: { kind: "close", slug: "a" }, expectedRevision: 0 }],
+    ["a blank slug", { edit: { kind: "add", slug: "  " }, expectedRevision: 0 }],
+    ["an edit without a revision", { edit: { kind: "add", slug: "a" } }],
+    ["an old move into Done", { slug: "a", column: "done", expectedRevision: 0 }],
+  ])("rejects %s", (_name, input) => {
+    expect(Exit.isFailure(decode(input))).toBe(true);
+  });
+});
+
+describe("PluginBoardState", () => {
+  const decode = Schema.decodeUnknownExit(PluginBoardState);
+  const base = { revision: 2, placements: [], quietAfterDays: null };
+  const doneCard = {
+    slug: "alpha",
+    lane: "done",
+    index: 0,
+    movedAt: "2026-12-01T00:00:00.000Z",
+    movedItselfFrom: "now",
+    returnTo: "now",
+    closedAt: "2026-12-01T00:00:00.000Z",
+    outcome: "dropped",
+  };
+
+  it("decodes a state from a server that sends no cards", () => {
+    expect(decode(base)).toStrictEqual(Exit.succeed(base));
+  });
+
+  it("decodes cards with their lane, index and marks", () => {
+    expect(decode({ ...base, cards: [doneCard] })).toStrictEqual(
+      Exit.succeed({ ...base, cards: [doneCard] }),
+    );
+  });
+
+  it.each([
+    ["an unknown lane", { lane: "someday" }],
+    ["a negative index", { index: -1 }],
+    ["Done as the lane to return to", { returnTo: "done" }],
+    ["an unknown outcome", { outcome: "merged" }],
+  ])("rejects a card with %s", (_name, fields) => {
+    expect(Exit.isFailure(decode({ ...base, cards: [{ ...doneCard, ...fields }] }))).toBe(true);
+  });
+});
+
+describe("board origin on close and reopen", () => {
+  const close = { slug: "alpha", outcome: "verified", note: "Shipped", dir: null };
+  const decodeClose = Schema.decodeUnknownExit(PluginInitiativeCloseInput);
+  const decodeReopen = Schema.decodeUnknownExit(PluginInitiativeReopenInput);
+
+  it("accepts a close with or without the board origin, and no other origin", () => {
+    expect(decodeClose(close)).toStrictEqual(Exit.succeed(close));
+    expect(decodeClose({ ...close, origin: "board" })).toStrictEqual(
+      Exit.succeed({ ...close, origin: "board" }),
+    );
+    expect(Exit.isFailure(decodeClose({ ...close, origin: "chat" }))).toBe(true);
+  });
+
+  it("trims a reopen reason and refuses a blank one", () => {
+    expect(
+      decodeReopen({ slug: "alpha", reason: "  Not done yet. ", origin: "board" }),
+    ).toStrictEqual(Exit.succeed({ slug: "alpha", reason: "Not done yet.", origin: "board" }));
+    for (const reason of ["", "   ", undefined, null, 0]) {
+      expect(Exit.isFailure(decodeReopen({ slug: "alpha", reason }))).toBe(true);
+    }
+    expect(Exit.isFailure(decodeReopen({ slug: "alpha", reason: "x", origin: "chat" }))).toBe(true);
+  });
+
+  it.each([{}, { slug: "" }, { slug: null }, { slug: 0 }])(
+    "refuses a reopen with a missing or malformed slug in %j",
+    (input) => {
+      expect(Exit.isFailure(decodeReopen({ ...input, reason: "More to do" }))).toBe(true);
+    },
+  );
+});
+
+describe("initiativeReopenArgs", () => {
+  it("names the reopen in the confirmation and runs as rucode", () => {
+    expect(initiativeReopenArgs({ slug: "alpha", reason: "More to do" })).toStrictEqual([
+      "initiative",
+      "reopen",
+      "alpha",
+      "--reason=More to do",
+      "--operator=rucode",
+      "--confirm=initiative reopen alpha",
+      "--json",
+    ]);
+  });
+
+  it("keeps a reason that begins with a dash a value, and leaves the origin out", () => {
+    expect(
+      initiativeReopenArgs({ slug: "beta", reason: "--force was wrong", origin: "board" }),
+    ).toStrictEqual([
+      "initiative",
+      "reopen",
+      "beta",
+      "--reason=--force was wrong",
+      "--operator=rucode",
+      "--confirm=initiative reopen beta",
+      "--json",
+    ]);
+  });
+});
+
+describe("board and reopen error reasons", () => {
+  it.each([
+    "board-card-closed",
+    "reopen-refused",
+    "reopen-in-progress",
+    "reopen-outcome-unknown",
+  ] as const)("knows %s", (reason) => {
+    expect(PluginCardErrorReason.literals).toContain(reason);
   });
 });

@@ -133,6 +133,7 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.pluginCardsDropInitiative]: AuthOrchestrationOperateScope,
   [WS_METHODS.pluginCardsClosePair]: AuthOrchestrationOperateScope,
   [WS_METHODS.pluginCardsCloseInitiative]: AuthOrchestrationOperateScope,
+  [WS_METHODS.pluginCardsReopenInitiative]: AuthOrchestrationOperateScope,
   [WS_METHODS.pluginCardsMoveBoardInitiative]: AuthOrchestrationOperateScope,
   [WS_METHODS.iter8SubscribeReview]: AuthOrchestrationReadScope,
   [WS_METHODS.iter8CreateNote]: AuthOrchestrationOperateScope,

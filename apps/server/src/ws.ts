@@ -2552,10 +2552,14 @@ export const layerWsRpc = (
           Effect.annotateCurrentSpan({ "dispatch.initiative_slug": input.slug }).pipe(
             Effect.andThen(pluginCards.closeInitiative(input)),
           ),
-        [WS_METHODS.pluginCardsMoveBoardInitiative]: (input) =>
+        [WS_METHODS.pluginCardsReopenInitiative]: (input) =>
           Effect.annotateCurrentSpan({ "dispatch.initiative_slug": input.slug }).pipe(
-            Effect.andThen(pluginCards.moveBoardInitiative(input)),
+            Effect.andThen(pluginCards.reopenInitiative(input)),
           ),
+        [WS_METHODS.pluginCardsMoveBoardInitiative]: (input) =>
+          Effect.annotateCurrentSpan({
+            "dispatch.initiative_slug": ("slug" in input ? input : input.edit).slug,
+          }).pipe(Effect.andThen(pluginCards.moveBoardInitiative(input))),
         [WS_METHODS.pluginCardsRefreshDispatchReadiness]: (_input) =>
           pluginCards.refreshDispatchReadiness,
         [WS_METHODS.pluginCardsListRunSessions]: (input) =>

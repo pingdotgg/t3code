@@ -2,6 +2,8 @@ import {
   EnvironmentId,
   PluginCardError,
   type PluginBoardColumn,
+  type PluginBoardEdit,
+  type PluginBoardLane,
   type PluginBoardMoveInput,
   type PluginBoardState,
   type PluginInitiativeBoard,
@@ -25,6 +27,7 @@ import {
   suggestedOutcome,
   type BoardCard,
   type BoardEnvironmentInput,
+  type BoardLaneCard,
   type BoardSectionId,
 } from "./boardList.logic";
 import type { CloseDialogTarget } from "./closeInitiative.logic";
@@ -242,19 +245,78 @@ export function minutesUntil(iso: string, now: string): number {
 
 export const BOARD_COLUMNS: ReadonlyArray<PluginBoardColumn> = ["now", "next", "later", "parked"];
 
-export type BoardDrop =
+type SectionDrop =
   | { readonly kind: "move"; readonly column: PluginBoardColumn }
   | { readonly kind: "close"; readonly closeKind: "done" | "dropped" };
 
-/** What dropping a card on a section asks for; null when the drop would change nothing. */
+export type BoardDropAction =
+  | { kind: "none" }
+  | { kind: "move"; edit: PluginBoardEdit }
+  | { kind: "close"; holdInDone: true };
+
+type LaneDropTarget = { lane: PluginBoardLane; index: number };
+type BoardLanes = Record<PluginBoardLane, ReadonlyArray<BoardLaneCard>>;
+
 export function boardDropAction(
   card: Pick<BoardCard, "column" | "closed">,
   section: BoardSectionId,
-): BoardDrop | null {
-  if (card.closed !== null) return null;
-  if (section === "done" || section === "dropped") return { kind: "close", closeKind: section };
-  if (section === "quiet" || section === card.column) return null;
-  return { kind: "move", column: section };
+): SectionDrop | null;
+export function boardDropAction(
+  card: BoardLaneCard,
+  target: LaneDropTarget,
+  lanes: BoardLanes,
+): BoardDropAction;
+export function boardDropAction(
+  card: BoardLaneCard | Pick<BoardCard, "column" | "closed">,
+  target: LaneDropTarget | BoardSectionId,
+  lanes?: BoardLanes,
+): BoardDropAction | SectionDrop | null {
+  if (typeof target === "string") {
+    if ("lane" in card || card.closed !== null) return null;
+    if (target === "done" || target === "dropped") return { kind: "close", closeKind: target };
+    if (target === "quiet" || target === card.column) return null;
+    return { kind: "move", column: target };
+  }
+
+  if (
+    !("lane" in card) ||
+    lanes === undefined ||
+    !card.online ||
+    card.lane === "done" ||
+    !Number.isSafeInteger(target.index) ||
+    target.index < 0
+  ) {
+    return { kind: "none" };
+  }
+  if (target.lane === "done") return { kind: "close", holdInDone: true };
+
+  const belongsToEnvironment = (other: BoardLaneCard) => other.environmentId === card.environmentId;
+  const targetCards = lanes[target.lane];
+  const sameLane = target.lane === card.lane;
+  const sourceIndex = sameLane
+    ? targetCards.findIndex((other) => belongsToEnvironment(other) && other.slug === card.slug)
+    : -1;
+  const remaining = targetCards.filter((_, index) => index !== sourceIndex);
+  const preceding = remaining.slice(0, target.index).filter(belongsToEnvironment);
+  if (
+    sameLane &&
+    (sourceIndex === -1
+      ? target.index === card.index
+      : preceding.length === targetCards.slice(0, sourceIndex).filter(belongsToEnvironment).length)
+  ) {
+    return { kind: "none" };
+  }
+
+  const before = preceding.at(-1);
+  const after = remaining.slice(target.index).find(belongsToEnvironment);
+  // Saved indexes include cards that are filtered out or absent from the live read.
+  const anchor = before ?? after;
+  let index = 0;
+  if (anchor !== undefined) {
+    index = anchor.index + (before === undefined ? 0 : 1);
+    if (sameLane && card.index < anchor.index) index--;
+  }
+  return { kind: "move", edit: { kind: "move", slug: card.slug, lane: target.lane, index } };
 }
 
 export type PairHealth = "healthy" | "late" | "degraded" | "maintenance" | "closing";
@@ -450,6 +512,13 @@ export function boardMoveInput(
   board: PluginBoardState | undefined,
 ): PluginBoardMoveInput | null {
   return board === undefined ? null : { slug: card.slug, column, expectedRevision: board.revision };
+}
+
+export function boardEditInput(
+  edit: PluginBoardEdit,
+  board: PluginBoardState | null | undefined,
+): PluginBoardMoveInput | null {
+  return board == null ? null : { edit, expectedRevision: board.revision };
 }
 
 const isPluginCardError = Schema.is(PluginCardError);

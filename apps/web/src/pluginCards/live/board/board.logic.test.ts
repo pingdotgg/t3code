@@ -2,6 +2,7 @@ import {
   EnvironmentId,
   PluginCardError,
   PluginCardId,
+  type PluginBoardEdit,
   type PluginBoardState,
   type PluginClosedInitiative,
   type PluginLiveState,
@@ -17,11 +18,12 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { boardSearchFromUrl } from "../boardSearch";
 import { PART_STATUS_LOOK } from "./boardLook";
-import type { BoardCard } from "./boardList.logic";
+import type { BoardCard, BoardLaneCard } from "./boardList.logic";
 import {
   BOARD_COLUMNS,
   boardCardActions,
   boardDropAction,
+  boardEditInput,
   boardEnvironmentInputs,
   boardMoveFailure,
   boardMoveInput,
@@ -751,7 +753,34 @@ const closedRecord: PluginClosedInitiative = {
   repoRoots: [],
 };
 
-describe("boardDropAction", () => {
+function laneCard(overrides: Partial<BoardLaneCard> = {}): BoardLaneCard {
+  return {
+    environmentId: envA,
+    environmentLabel: "Alpha",
+    online: true,
+    slug: "checkout",
+    title: "Checkout retries",
+    lane: "next",
+    index: 0,
+    orchestratorThreadId: null,
+    merged: 1,
+    total: 3,
+    activityAt: null,
+    movedItselfFrom: null,
+    closedAt: null,
+    outcome: null,
+    run: null,
+    waitingDecisions: 0,
+    initiativeSpendUsd: null,
+    checkout: null,
+    repoRoots: [],
+    ...overrides,
+  };
+}
+
+const emptyLanes = { parked: [], later: [], next: [], now: [], done: [] };
+
+describe("boardDropAction on a section", () => {
   it("lists the four columns in shelf order", () => {
     expect(BOARD_COLUMNS).toStrictEqual(["now", "next", "later", "parked"]);
   });
@@ -768,19 +797,128 @@ describe("boardDropAction", () => {
     expect(boardDropAction(boardCard(), section)).toStrictEqual(expected);
   });
 
-  it("moves a quiet card to another column but not onto its own", () => {
-    const quiet = boardCard({ section: "quiet", column: "later" });
-    expect(boardDropAction(quiet, "later")).toBeNull();
-    expect(boardDropAction(quiet, "now")).toStrictEqual({ kind: "move", column: "now" });
+  it("moves a Later card to another column but not onto its own", () => {
+    const later = boardCard({ section: "later", column: "later" });
+    expect(boardDropAction(later, "later")).toBeNull();
+    expect(boardDropAction(later, "now")).toStrictEqual({ kind: "move", column: "now" });
   });
 
-  it.each(["now", "next", "done", "dropped"] as const)(
+  it.each(["now", "next", "later", "parked", "done", "dropped"] as const)(
     "ignores a closed card dropped on %s",
     (section) => {
       const closed = boardCard({ section: "done", column: null, closed: closedRecord });
       expect(boardDropAction(closed, section)).toBeNull();
     },
   );
+});
+
+describe("boardDropAction", () => {
+  it.each(["parked", "later", "next", "now"] as const)(
+    "asks to hold a %s card in Done and close it without any edit",
+    (lane) => {
+      expect(
+        boardDropAction(laneCard({ lane }), { lane: "done", index: 0 }, emptyLanes),
+      ).toStrictEqual({ kind: "close", holdInDone: true });
+    },
+  );
+
+  it.each(["parked", "later", "next", "now"] as const)(
+    "moves an open card to index zero of an empty %s lane",
+    (lane) => {
+      expect(
+        boardDropAction(
+          laneCard({ lane: lane === "now" ? "next" : "now" }),
+          { lane, index: 0 },
+          emptyLanes,
+        ),
+      ).toStrictEqual({ kind: "move", edit: { kind: "move", slug: "checkout", lane, index: 0 } });
+    },
+  );
+
+  it.each(["parked", "later", "next", "now", "done"] as const)(
+    "ignores a Done card dropped on %s",
+    (lane) => {
+      const card = laneCard({ lane: "done" });
+      expect(boardDropAction(card, { lane, index: 0 }, emptyLanes)).toStrictEqual({ kind: "none" });
+    },
+  );
+
+  it.each(["now", "done"] as const)("ignores an offline card dropped on %s", (lane) => {
+    const card = laneCard({ online: false });
+    expect(boardDropAction(card, { lane, index: 0 }, emptyLanes)).toStrictEqual({ kind: "none" });
+  });
+
+  it.each([-1, 0.5, Number.NaN, Number.POSITIVE_INFINITY])(
+    "ignores the invalid target index %s",
+    (index) => {
+      expect(boardDropAction(laneCard(), { lane: "now", index }, emptyLanes)).toStrictEqual({
+        kind: "none",
+      });
+    },
+  );
+
+  it.each([
+    [0, 0],
+    [1, 1],
+    [2, 1],
+    [3, 2],
+    [4, 2],
+    [5, 2],
+    [Number.MAX_SAFE_INTEGER, 2],
+  ])("translates mixed-lane display index %s to machine index %s", (displayIndex, index) => {
+    const other = EnvironmentId.make("env-b");
+    const lanes = {
+      ...emptyLanes,
+      now: [
+        laneCard({ lane: "now", slug: "first" }),
+        laneCard({ lane: "now", slug: "checkout", environmentId: other }),
+        laneCard({ lane: "now", slug: "last", index: 1 }),
+        laneCard({ lane: "now", slug: "elsewhere", index: 1, environmentId: other }),
+      ],
+    };
+
+    expect(boardDropAction(laneCard(), { lane: "now", index: displayIndex }, lanes)).toStrictEqual({
+      kind: "move",
+      edit: { kind: "move", slug: "checkout", lane: "now", index },
+    });
+  });
+
+  const first = laneCard({ slug: "first" });
+  const other = laneCard({ environmentId: EnvironmentId.make("env-b") });
+  const middle = laneCard({ index: 1 });
+  const last = laneCard({ slug: "last", index: 2 });
+  const mixed = { ...emptyLanes, next: [first, other, middle, last] };
+
+  it("ignores the same position and an adjacent position occupied only by another machine", () => {
+    expect(boardDropAction(middle, { lane: "next", index: 2 }, mixed)).toStrictEqual({
+      kind: "none",
+    });
+    expect(boardDropAction(middle, { lane: "next", index: 1 }, mixed)).toStrictEqual({
+      kind: "none",
+    });
+    expect(boardDropAction(middle, { lane: "next", index: 1 }, emptyLanes)).toStrictEqual({
+      kind: "none",
+    });
+  });
+
+  it("moves up and down within the original lane with the index measured after removing the source", () => {
+    expect(boardDropAction(middle, { lane: "next", index: 0 }, mixed)).toStrictEqual({
+      kind: "move",
+      edit: { kind: "move", slug: "checkout", lane: "next", index: 0 },
+    });
+    expect(boardDropAction(first, { lane: "next", index: 3 }, mixed)).toStrictEqual({
+      kind: "move",
+      edit: { kind: "move", slug: "first", lane: "next", index: 2 },
+    });
+  });
+
+  it("inserts before a visible card without treating an omitted slot as empty", () => {
+    const lanes = { ...emptyLanes, now: [laneCard({ lane: "now", slug: "visible", index: 2 })] };
+    expect(boardDropAction(laneCard(), { lane: "now", index: 0 }, lanes)).toStrictEqual({
+      kind: "move",
+      edit: { kind: "move", slug: "checkout", lane: "now", index: 2 },
+    });
+  });
 });
 
 describe("pairHealth", () => {
@@ -1039,6 +1177,24 @@ describe("reviewCards", () => {
       "Recent",
       "Unknown",
     ]);
+  });
+});
+
+describe("boardEditInput", () => {
+  it.each([
+    [{ kind: "move", slug: "checkout", lane: "later", index: 2 }, 0],
+    [{ kind: "add", slug: "checkout" }, 12],
+    [{ kind: "remove", slug: "checkout" }, 13],
+    [{ kind: "seen", slug: "checkout" }, 14],
+  ] satisfies Array<[PluginBoardEdit, number]>)("wraps %j with revision %s", (edit, revision) => {
+    expect(boardEditInput(edit, { revision, placements: [], quietAfterDays: null })).toStrictEqual({
+      edit,
+      expectedRevision: revision,
+    });
+  });
+
+  it("asks for nothing when the environment sends no board state", () => {
+    expect(boardEditInput({ kind: "add", slug: "checkout" }, undefined)).toBeNull();
   });
 });
 

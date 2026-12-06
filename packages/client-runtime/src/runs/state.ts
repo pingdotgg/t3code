@@ -47,6 +47,11 @@ export function createRunsEnvironmentAtoms<R, E>(
       tag: WS_METHODS.pluginCardsCloseInitiative,
       concurrency: { mode: "singleFlight", key: ({ environmentId }) => environmentId },
     }),
+    reopenInitiative: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:plugin-cards:reopen-initiative",
+      tag: WS_METHODS.pluginCardsReopenInitiative,
+      concurrency: { mode: "singleFlight", key: ({ environmentId }) => environmentId },
+    }),
     moveBoardInitiative: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:plugin-cards:move-board-initiative",
       tag: WS_METHODS.pluginCardsMoveBoardInitiative,

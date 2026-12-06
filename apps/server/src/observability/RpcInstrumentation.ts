@@ -142,6 +142,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.pluginCardsDropInitiative]: "pluginCards",
   [WS_METHODS.pluginCardsClosePair]: "pluginCards",
   [WS_METHODS.pluginCardsCloseInitiative]: "pluginCards",
+  [WS_METHODS.pluginCardsReopenInitiative]: "pluginCards",
   [WS_METHODS.pluginCardsMoveBoardInitiative]: "pluginCards",
   [WS_METHODS.pluginCardsRefreshDispatchReadiness]: "pluginCards",
   [WS_METHODS.pluginCardsListRunSessions]: "pluginCards",

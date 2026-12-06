@@ -7,20 +7,27 @@ in on it, asks you when a decision is yours, and wraps up near the budget.
 ## The Board
 
 On web and desktop, select **Board** in the sidebar (or run **Open board** from the command
-palette). One Board lists the initiatives from every connected environment. Use the environment and
-project filters at the top to narrow it to one machine or one project. Select an initiative to see
-its waves, parts, spend and the decisions waiting on you.
+palette). The Board holds the initiatives you choose to keep on it across your connected
+environments. Its columns are **Parked**, **Later**, **Next**, **Now** and **Done**. Use the
+environment and project filters to narrow the view, or select a card to see its waves, parts, spend
+and the decisions waiting on you.
 
-Open initiatives sit in four columns that are your own triage, not dispatch's: **Now**, **Next**,
-**Later** and **Parked**. A new initiative starts in **Next**. To move a card, drag it onto another
-column, or open its actions menu and choose **Move to**. The menu is also the way to move a card
-with the keyboard. If the Board changed elsewhere in the meantime, RuCode says so and shows the
-latest placement; move the card again if you still want to.
+A card appears in **Next** when a chat starts planning an initiative. To bring an existing open
+initiative onto the Board, choose **Add initiative**, find it and choose **Add to Next**. Use
+**Remove from board** in a card's actions menu to take it off the Board without closing the
+initiative.
 
-An initiative that has nothing running, no decision waiting on you, and no activity for the number
-of days set under **Settings → Threads → Days of inactivity before auto-settle** drops out of its
-column into **Quiet**. Quiet is worked out from activity, so you can't drop a card there. **Quiet**,
-**Done** and **Dropped** start collapsed.
+Drag cards to put them in the order you want. To move a card with the keyboard, open its actions
+menu and choose **Move to**. If the Board changed elsewhere while you were moving a card, RuCode
+shows the latest placement. You can try the move again.
+
+A card moves to **Now** when its pair starts. It moves to **Done** when you close or drop the
+initiative, wherever you do it, and returns to its previous column when you reopen it. The
+**Moved itself** line shows where a card came from only when the move was triggered outside the
+Board.
+
+In a narrow window, columns out of view fold into a row of column names with card counts. Select
+a name to scroll to that column.
 
 An initiative on an environment that is offline shows dimmed with an offline marker. You can still
 open it, but you can't move or close it until the environment reconnects. Moving and closing are
@@ -32,20 +39,17 @@ merged and a suggested way to close it, which is the quickest way to clear out o
 
 ## Close an initiative
 
-Choose **Close…** or **Drop…** from a card's actions menu, or drag the card onto **Done** or
-**Dropped**. A dialog opens that shows the exact `dp` commands RuCode will run, so what you see is
-what runs. If the initiative's run is still open, RuCode ends it first.
+**Done** means the initiative is closed. When you drag a card to **Done**, RuCode opens the close
+dialog. Choose **Cancel** to put the card back in its previous column. You can also choose
+**Close…** or **Drop…** from the card's actions menu. If the initiative's run is still open,
+RuCode ends it first.
 
-- **Done → Verified**: the result was used. Write the evidence.
-- **Done → Unverified**: the work finished but the result hasn't been used yet. Write the reason.
-  RuCode suggests this when every part has merged.
-- **Dropped**: the work was abandoned. Write the reason. RuCode suggests this for a quiet initiative
-  with no merged parts.
+- Choose **Verified** if the result was used and write the evidence.
+- Choose **Unverified** if the work finished and the result hasn't been used yet. Write the reason.
+- Choose **Drop…** if you're abandoning the work and write the reason.
 
-The note is required. Closing is recorded in the dispatch ledger and RuCode has no undo for it. To
-bring an initiative back, run `dp initiative reopen <initiative>` in a terminal on that machine. A
-closed initiative stays on the Board under **Done** or **Dropped** for the same number of days as
-Quiet (7 when that setting is off), and its outcome and note show on its card.
+Cards leave **Done** after 7 days. To bring an initiative back while its card is in **Done**,
+choose **Reopen…** from the card's actions menu, enter a reason and select **Reopen initiative**.
 
 ### When dp refuses to close
 

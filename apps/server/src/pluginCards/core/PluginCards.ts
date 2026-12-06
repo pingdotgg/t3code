@@ -14,6 +14,8 @@ import {
   type PluginInitiativeCloseResult,
   type PluginInitiativeDropInput,
   type PluginInitiativeDropResult,
+  type PluginInitiativeReopenInput,
+  type PluginInitiativeReopenResult,
   type PluginPairCloseInput,
   type PluginPairCloseResult,
   type PluginLiveState,
@@ -44,6 +46,8 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as ServerConfig from "../../config.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import { boardPlacementPath, makeBoardPlacementStore } from "../board/BoardPlacementStore.ts";
+import type { BoardObservation } from "../board/boardReconcile.ts";
+import { makeInitiativeReopen } from "../board/initiativeReopen.ts";
 import {
   type DispatchDecisionLive,
   type DispatchDecisionSource,
@@ -97,6 +101,47 @@ const noDecisions: DispatchDecisionLive = {
 };
 const emptyFragment: LiveFragment = { initiatives: [], children: [] };
 
+const OPEN_PAIR_STATES: ReadonlySet<PluginRun["state"]> = new Set([
+  "running",
+  "degraded",
+  "maintenance",
+]);
+
+/**
+ * A native registration no seat has launched for is recorded as maintenance with reason `start`
+ * and reported as proposed; `PluginRun` carries no stage, so no seat session is how it shows here.
+ */
+const pairIsOpen = (run: PluginRun) =>
+  OPEN_PAIR_STATES.has(run.state) &&
+  !(
+    run.state === "maintenance" &&
+    run.stateReason === "start" &&
+    run.roles.driver.sessionId === null &&
+    run.roles.supervisor.sessionId === null
+  );
+
+/** `runs` is null when there is no trustworthy runs read. */
+const boardObservation = (
+  now: string,
+  dispatch: LiveFragment,
+  runs: ReadonlyArray<PluginRun> | null,
+): BoardObservation => {
+  const pairs = runs && new Map(runs.map((run) => [run.slug, pairIsOpen(run)]));
+  return {
+    now,
+    open: dispatch.initiatives
+      .filter((initiative) => !initiative.closed)
+      .map((initiative) => ({
+        slug: initiative.slug,
+        startedFromChat: initiative.orchestratorThreadId !== null,
+        pairOpen: pairs === null ? "unread" : (pairs.get(initiative.slug) ?? "unlisted"),
+      })),
+    closed: (dispatch.closedInitiatives ?? []).flatMap(({ slug, outcome, closedAt }) =>
+      closedAt === null ? [] : [{ slug, outcome, closedAt }],
+    ),
+  };
+};
+
 export class PluginCards extends Context.Service<
   PluginCards,
   {
@@ -127,6 +172,9 @@ export class PluginCards extends Context.Service<
     readonly closeInitiative: (
       input: PluginInitiativeCloseInput,
     ) => Effect.Effect<PluginInitiativeCloseResult, PluginCardError>;
+    readonly reopenInitiative: (
+      input: PluginInitiativeReopenInput,
+    ) => Effect.Effect<PluginInitiativeReopenResult, PluginCardError>;
     readonly moveBoardInitiative: (
       input: PluginBoardMoveInput,
     ) => Effect.Effect<PluginBoardMoveResult, PluginCardError>;
@@ -144,6 +192,11 @@ export class PluginCards extends Context.Service<
 
 const unavailableError = new PluginCardError({ reason: "unavailable" });
 
+// A close still running elsewhere, or one whose outcome is unknown, may yet land as the Board's
+// own; its expectation expires by itself if it never does.
+const closeMayHaveLanded = (error: PluginCardError) =>
+  error.reason === "close-in-progress" || error.reason === "close-outcome-unknown";
+
 /** For a server built without the service. */
 export const unavailable: PluginCards["Service"] = {
   subscribeThread: () => Stream.fail(unavailableError),
@@ -157,6 +210,7 @@ export const unavailable: PluginCards["Service"] = {
   dropInitiative: () => Effect.fail(unavailableError),
   closePair: () => Effect.fail(unavailableError),
   closeInitiative: () => Effect.fail(unavailableError),
+  reopenInitiative: () => Effect.fail(unavailableError),
   moveBoardInitiative: () => Effect.fail(unavailableError),
   refreshDispatchReadiness: Effect.fail(unavailableError),
   listRunSessions: () => Effect.fail(unavailableError),
@@ -219,6 +273,8 @@ export const make = Effect.fn("PluginCards.make")(function* (options?: {
   > | null;
   /** Where the steering queue persists and which dispatch root it reads; omitted leaves runs out. */
   readonly runs?: { readonly stateDir: string; readonly initiativesRoot: string } | null;
+  /** Serves the live state's runs in place of the source `runs` builds. */
+  readonly runsSource?: Effect.Effect<Pick<RunsSource, "snapshot" | "changes">>;
   /** Where the board's placements persist, and the settings its quiet window follows. */
   readonly board?: {
     readonly placementPath: string;
@@ -475,13 +531,25 @@ export const make = Effect.fn("PluginCards.make")(function* (options?: {
           const { drop } = yield* makeInitiativeDrop;
           const pairClose = yield* makePairClose({ readiness });
           const { close: closeInitiative } = yield* makeInitiativeClose({ pairClose });
+          const { reopen: reopenInitiative } = yield* makeInitiativeReopen();
           const source = yield* makeRunsSource({
             initiativesRoot: runsOptions.initiativesRoot,
             queue,
             readiness,
           });
-          return { readiness, queue, drop, close: pairClose.close, closeInitiative, source };
+          return {
+            readiness,
+            queue,
+            drop,
+            close: pairClose.close,
+            closeInitiative,
+            reopenInitiative,
+            source,
+          };
         });
+
+  const liveRuns =
+    options?.runsSource === undefined ? (runs?.source ?? null) : yield* options.runsSource;
 
   const boardOptions = options?.board ?? null;
   const board =
@@ -501,14 +569,21 @@ export const make = Effect.fn("PluginCards.make")(function* (options?: {
           ),
         };
 
-  const readBoard = (current: NonNullable<typeof board>) =>
-    Effect.all([current.store.read, current.quietAfterDays]).pipe(
-      Effect.map(([{ revision, placements, unreadable }, quietAfterDays]): PluginBoardState => ({
-        revision,
-        placements: placements.toSorted(byId((placement) => placement.slug)),
-        quietAfterDays,
-        ...(unreadable === null ? {} : { unreadable }),
-      })),
+  /** Null leaves placement as it is, read but never reconciled. */
+  const readBoard = (current: NonNullable<typeof board>, observed: BoardObservation | null) =>
+    Effect.all([
+      observed === null ? current.store.read : current.store.reconcile(observed),
+      current.quietAfterDays,
+    ]).pipe(
+      Effect.map(
+        ([{ revision, cards, placements, unreadable }, quietAfterDays]): PluginBoardState => ({
+          revision,
+          placements: placements.toSorted(byId((placement) => placement.slug)),
+          cards,
+          quietAfterDays,
+          ...(unreadable === null ? {} : { unreadable }),
+        }),
+      ),
     );
 
   const live = yield* SubscriptionRef.make<PluginLiveState | null>(null);
@@ -516,7 +591,7 @@ export const make = Effect.fn("PluginCards.make")(function* (options?: {
   const refreshLive = liveRefreshPermit
     .withPermits(1)(
       Effect.gen(function* () {
-        const [fragments, decisionFragment, runsFragment, boardState] = yield* Effect.all(
+        const [fragments, decisionFragment, runsFragment] = yield* Effect.all(
           [
             Effect.forEach(
               liveSources,
@@ -526,17 +601,31 @@ export const make = Effect.fn("PluginCards.make")(function* (options?: {
             decisionSource === null
               ? Effect.succeed(noDecisions)
               : guard(decisionSource.live, noDecisions, decisionSource.id),
-            runs === null
+            liveRuns === null
               ? Effect.succeed(null)
               : guard<Effect.Success<RunsSource["snapshot"]> | null>(
-                  runs.source.snapshot,
+                  liveRuns.snapshot,
                   null,
                   "runs",
                 ),
-            board === null ? Effect.succeed(null) : guard(readBoard(board), null, "board"),
           ],
           { concurrency: "unbounded" },
         );
+        // Reconcile only on evidence: a failed dispatch read serves stale lists, and runs that
+        // could not be read must leave each card's recorded pair state alone.
+        const dispatchRead = fragments.find((fragment) => fragment.readFailure === null);
+        const runsTrusted =
+          liveRuns === null || (runsFragment !== null && runsFragment.dispatch.dp.status === "ok");
+        const observed =
+          dispatchRead === undefined
+            ? null
+            : boardObservation(
+                DateTime.formatIso(yield* DateTime.now),
+                dispatchRead,
+                runsTrusted ? (runsFragment?.runs ?? []) : null,
+              );
+        const boardState =
+          board === null ? null : yield* guard(readBoard(board, observed), null, "board");
         const cliSessions = fragments.flatMap((fragment) => fragment.cliSessions ?? []);
         const sortedRuns = runsFragment?.runs.toSorted(byId((run) => run.slug)) ?? [];
         const runWaiting = sortedRuns.flatMap((run) =>
@@ -604,7 +693,7 @@ export const make = Effect.fn("PluginCards.make")(function* (options?: {
     [
       ...liveSources.map((source) => source.changes),
       ...(decisionSource === null ? [] : [decisionSource.changes]),
-      ...(runs === null ? [] : [runs.source.changes]),
+      ...(liveRuns === null ? [] : [liveRuns.changes]),
       ...(board === null ? [] : [board.settingsChanges]),
     ],
     { concurrency: "unbounded" },
@@ -615,7 +704,7 @@ export const make = Effect.fn("PluginCards.make")(function* (options?: {
     Effect.forkScoped,
   );
 
-  // A close or move answers only after the live state reflects it, so the client that made the
+  // A close, reopen, or move answers only after the live state reflects it, so the client that made the
   // change never sees the state from before it.
   const refreshAfter = <A, E>(effect: Effect.Effect<A, E>) =>
     effect.pipe(Effect.tap(() => refreshLive.pipe(Effect.ignoreCause({ log: true }))));
@@ -674,11 +763,39 @@ export const make = Effect.fn("PluginCards.make")(function* (options?: {
     closeInitiative:
       runs === null
         ? unavailable.closeInitiative
-        : (input) => refreshAfter(runs.closeInitiative(input)),
+        : (input) =>
+            refreshAfter(
+              board === null || input.origin !== "board"
+                ? runs.closeInitiative(input)
+                : board.store.expect(input.slug, "close").pipe(
+                    Effect.andThen(runs.closeInitiative(input)),
+                    Effect.tapError((error) =>
+                      closeMayHaveLanded(error)
+                        ? Effect.void
+                        : board.store.clearExpectation(input.slug, "close"),
+                    ),
+                  ),
+            ),
+    reopenInitiative:
+      runs === null
+        ? unavailable.reopenInitiative
+        : (input) =>
+            refreshAfter(
+              runs.reopenInitiative(
+                input,
+                board === null || input.origin !== "board"
+                  ? undefined
+                  : (run) =>
+                      board.store.expect(input.slug, "reopen").pipe(
+                        Effect.andThen(run),
+                        Effect.onError(() => board.store.clearExpectation(input.slug, "reopen")),
+                      ),
+              ),
+            ),
     moveBoardInitiative:
       board === null
         ? unavailable.moveBoardInitiative
-        : (input) => refreshAfter(board.store.move(input)),
+        : (input) => refreshAfter(board.store.edit(input)),
     refreshDispatchReadiness:
       runs === null ? unavailable.refreshDispatchReadiness : runs.readiness.refresh,
     listRunSessions: runs === null ? unavailable.listRunSessions : runs.source.sessions,
