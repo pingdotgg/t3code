@@ -17,6 +17,7 @@ import {
   isOrchestrationV2WorkActive,
   defaultInstanceIdForDriver,
   type ChatAttachment,
+  type DelegateRoleDescriptor,
   type ModelSelection,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2ExecutionNode,
@@ -2901,6 +2902,8 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
             readonly runtime: string | undefined;
           },
           interrupted: string | undefined,
+          configuredDelegationTarget: boolean | undefined,
+          delegateRoles: ReadonlyArray<DelegateRoleDescriptor> | undefined,
         ) {
           const rawText = turnInput.message.text;
           if (rawText.trim() === "/compress" && turnInput.message.attachments.length === 0) {
@@ -2919,6 +2922,8 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
             hasT3Mcp: mcpServers !== undefined,
             hasDeviceTools,
             hasBrowserTools,
+            configuredDelegationTarget,
+            delegateRoles,
             orchestrationDelivered: delivered.orchestration,
             deviceInstructionsDelivered: delivered.device,
             browserInstructionsDelivered: delivered.browser,
@@ -3079,6 +3084,8 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
                         hasBrowserTools,
                         delivered,
                         dropped?.text,
+                        mcpSession?.configuredDelegationTarget,
+                        mcpSession?.delegateRoles,
                       );
               const compacted = resume === undefined && prompt === undefined;
               // Every inline server goes only here, read again each turn: Cursor checks an agent's own

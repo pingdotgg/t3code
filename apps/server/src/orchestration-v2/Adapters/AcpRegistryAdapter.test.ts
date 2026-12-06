@@ -1077,6 +1077,38 @@ describe("AcpRegistryAdapter", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("propagates mcpSession.configuredDelegationTarget into ACP session/prompt", () =>
+    Effect.gen(function* () {
+      const instanceId = ProviderInstanceId.make("acp-registry-delegation-target");
+      const threadId = ThreadId.make("thread-acp-registry-delegation-target");
+      const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+      yield* mcpSessions.set({
+        environmentId: EnvironmentId.make("environment-acp-registry-delegation-target"),
+        threadId,
+        providerSessionId: "mcp-session-acp-registry-delegation-target",
+        providerInstanceId: instanceId,
+        endpoint: "http://127.0.0.1:43123/mcp",
+        authorizationHeader: "Bearer acp-delegation-token",
+        browserToolsAvailable: false,
+        configuredDelegationTarget: true,
+      });
+      const sentPrompts: Array<string> = [];
+      const reg = yield* openRegistryHarness({
+        instanceId,
+        threadId,
+        continuationEnabled: false,
+        runtime: {
+          onPrompt: (payload) => {
+            sentPrompts.push(JSON.stringify(payload.prompt));
+            return Effect.succeed(END_TURN);
+          },
+        },
+      });
+      yield* reg.thread.turn("test prompt");
+      assert.include(sentPrompts[0] ?? "", "Prefer `role` over an explicit `target`");
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect.each(["before", "after"] as const)(
     "reconciles a full prompt echo %s acknowledgment",
     (ordering) =>
