@@ -11,7 +11,7 @@ import { useWorkspaceTabs } from "../layout/workspace/WorkspaceTabsContext";
 import { workspaceUsesColumns } from "../layout/workspace/workspace-tabs-state";
 import { botModelLabel, botModelOptions } from "./bot-engines.logic";
 import { BotInspectorPane } from "./BotInspectorPane";
-import { useBotThread, useOpenBotConversation } from "./use-bot-platform";
+import { useBotThread, useMarkBotRead, useOpenBotConversation } from "./use-bot-platform";
 
 /**
  * What a thread screen adds when the thread is a bot session: the bot's own title and subtitle,
@@ -31,6 +31,7 @@ export function useBotThreadChrome(input: {
   const workspace = useWorkspaceTabs();
   const providers = useEnvironmentServerConfig(input.environmentId)?.providers;
   const [startingSession, setStartingSession] = useState(false);
+  useMarkBotRead(context);
   if (context === null) return null;
   // A bot chat opened from the Bots tab has no list beside it, so split view must still offer Back.
   const backToBots =

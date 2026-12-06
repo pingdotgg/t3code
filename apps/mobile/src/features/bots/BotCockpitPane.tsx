@@ -34,7 +34,8 @@ export function BotCockpitPane(props: {
     note?: string,
   ) => void;
   readonly onRefresh: () => void;
-  readonly onSendPrompt: () => void;
+  /** Omitted where the chat is already beside the pane, so no button offers to reach it. */
+  readonly onSendPrompt?: () => void;
 }) {
   const gt = useGT();
   const pending = selectPendingBotDecisions(props.decisions, props.nowMs);
@@ -45,7 +46,11 @@ export function BotCockpitPane(props: {
   const refreshing = props.refreshing === true;
   const empty = pending.length === 0 && stateViews.length === 0 && !hasApp;
   return (
-    <ScrollView contentContainerClassName="gap-5 px-4 py-4" showsVerticalScrollIndicator={false}>
+    <ScrollView
+      className="flex-1"
+      contentContainerClassName="gap-5 px-4 py-4"
+      showsVerticalScrollIndicator={false}
+    >
       {empty ? (
         <View className="items-center gap-2 rounded-2xl border border-border-subtle bg-grouped-card px-6 py-8">
           <SymbolView
@@ -63,12 +68,14 @@ export function BotCockpitPane(props: {
             })}
           </Text>
           <View className="flex-row items-center gap-3 pt-2">
-            <Button
-              label={gt("Send a prompt")}
-              icon="bubble.left"
-              tone="primary"
-              onPress={props.onSendPrompt}
-            />
+            {props.onSendPrompt === undefined ? null : (
+              <Button
+                label={gt("Send a prompt")}
+                icon="bubble.left"
+                tone="primary"
+                onPress={props.onSendPrompt}
+              />
+            )}
             <Button
               label={gt("Refresh")}
               tone="text"

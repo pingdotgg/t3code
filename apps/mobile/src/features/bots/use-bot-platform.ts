@@ -1,4 +1,4 @@
-import { RegistryContext } from "@effect/atom-react";
+import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { StackActions, useNavigation } from "@react-navigation/native";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { botPlatformSupport } from "@t3tools/client-runtime/state/bot-platform";
@@ -8,9 +8,24 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import type { BotProfile, BotSession, EnvironmentId } from "@t3tools/contracts";
+import {
+  DEFAULT_BOT_PROTECTED_DOMAINS,
+  type BotAutonomyPolicy,
+  type BotAutonomyPolicySetInput,
+  type BotCockpitAppSnapshot,
+  type BotDecision,
+  type BotDecisionId,
+  type BotDecisionResolution,
+  type BotId,
+  type BotProfile,
+  type BotSession,
+  type BotTrackedWorker,
+  type BotTrigger,
+  type BotTriggerId,
+  type EnvironmentId,
+} from "@t3tools/contracts";
 import { msg, useMessages } from "gt-react-native";
-import { useContext } from "react";
+import { useContext, useEffect, useEffectEvent, useState } from "react";
 
 import { botPlatformEnvironment } from "../../state/botPlatform";
 import { useEnvironmentServerConfig } from "../../state/entities";
@@ -19,6 +34,11 @@ import { useAtomCommand } from "../../state/use-atom-command";
 
 /** Every session the environment knows, so a thread can be traced to its bot. */
 const SESSION_INDEX_INPUT = { includeEnded: true, limit: 200 } as const;
+
+/** Enough recent decisions to cover a bot's queue without paging on a phone. */
+const DECISION_LIST_LIMIT = 50;
+
+const COMMAND_OPTIONS = { reportFailure: false } as const;
 
 /** Whether the server runs bots: null until its config loads, false on older servers. */
 function useBotPlatformSupport(environmentId: EnvironmentId | null) {
@@ -92,6 +112,194 @@ export function useBotThread(
     .filter((candidate) => candidate.botId === bot.id && candidate.kind === "main")
     .sort((left, right) => left.startedAt.localeCompare(right.startedAt));
   return { environmentId, bot, session, mainSessions };
+}
+
+export interface BotDecisionQueue {
+  readonly decisions: ReadonlyArray<BotDecision>;
+  /** Domains that always ask first, so "auto-allow" stays off for their action classes. */
+  readonly protectedDomains: ReadonlyArray<string>;
+  readonly busyDecisionId: BotDecisionId | null;
+  readonly error: string | null;
+  readonly resolveDecision: (
+    decision: BotDecision,
+    resolution: BotDecisionResolution,
+    note?: string,
+  ) => void;
+}
+
+/**
+ * The decisions a bot waits on, with the policy that decides whether "auto-allow" may be offered.
+ * The chat chrome and the cockpit share it, so an answer lands in both.
+ */
+export function useBotDecisionQueue(
+  environmentId: EnvironmentId,
+  botId: BotId | null,
+): BotDecisionQueue {
+  const m = useMessages();
+  const list = useEnvironmentQuery(
+    botId === null
+      ? null
+      : botPlatformEnvironment.decisionsList({
+          environmentId,
+          input: { botId, limit: DECISION_LIST_LIMIT },
+        }),
+  );
+  const policy = useEnvironmentQuery(
+    botId === null
+      ? null
+      : botPlatformEnvironment.autonomyGetPolicy({ environmentId, input: { botId } }),
+  );
+  const resolve = useAtomCommand(botPlatformEnvironment.decisionsResolve, COMMAND_OPTIONS);
+  const [busyDecisionId, setBusyDecisionId] = useState<BotDecisionId | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const resolveDecision = (
+    decision: BotDecision,
+    resolution: BotDecisionResolution,
+    note?: string,
+  ) => {
+    if (busyDecisionId !== null) return;
+    setBusyDecisionId(decision.id);
+    setError(null);
+    void resolve({
+      environmentId,
+      input: {
+        decisionId: decision.id,
+        resolution,
+        ...(note === undefined || note.length === 0 ? {} : { note }),
+      },
+    }).then((result) => {
+      setBusyDecisionId(null);
+      setError(botCommandError(result, m));
+    });
+  };
+  return {
+    decisions: list.data?.decisions ?? [],
+    protectedDomains: policy.data?.policy.protectedDomains ?? DEFAULT_BOT_PROTECTED_DOMAINS,
+    busyDecisionId,
+    error,
+    resolveDecision,
+  };
+}
+
+export interface BotAutonomyView {
+  readonly policy: BotAutonomyPolicy | null;
+  readonly triggers: ReadonlyArray<BotTrigger>;
+  readonly workers: ReadonlyArray<BotTrackedWorker>;
+  readonly busyTriggerId: BotTriggerId | null;
+  readonly error: string | null;
+  readonly canRunTrigger: boolean;
+  readonly setPolicy: (patch: Omit<BotAutonomyPolicySetInput, "botId">) => void;
+  readonly runTriggerNow: (triggerId: BotTriggerId) => void;
+}
+
+/** A bot's operating posture and the loops it runs, with the writes that change them. */
+export function useBotAutonomy(environmentId: EnvironmentId, botId: BotId | null): BotAutonomyView {
+  const m = useMessages();
+  const policy = useEnvironmentQuery(
+    botId === null
+      ? null
+      : botPlatformEnvironment.autonomyGetPolicy({ environmentId, input: { botId } }),
+  );
+  const triggers = useEnvironmentQuery(
+    botId === null
+      ? null
+      : botPlatformEnvironment.triggersList({ environmentId, input: { botId } }),
+  );
+  const workers = useEnvironmentQuery(
+    botId === null ? null : botPlatformEnvironment.workersList({ environmentId, input: { botId } }),
+  );
+  const setPolicyCommand = useAtomCommand(
+    botPlatformEnvironment.autonomySetPolicy,
+    COMMAND_OPTIONS,
+  );
+  const runNowCommand = useAtomCommand(botPlatformEnvironment.triggersRunNow, COMMAND_OPTIONS);
+  const canRunTrigger = useAtomValue(
+    botPlatformEnvironment.triggersRunNow.permissionAtom(environmentId),
+  );
+  const [busy, setBusy] = useState(false);
+  const [busyTriggerId, setBusyTriggerId] = useState<BotTriggerId | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const setPolicy = (patch: Omit<BotAutonomyPolicySetInput, "botId">) => {
+    if (botId === null || busy) return;
+    setBusy(true);
+    setError(null);
+    void setPolicyCommand({ environmentId, input: { botId, ...patch } }).then((result) => {
+      setBusy(false);
+      setError(botCommandError(result, m));
+    });
+  };
+  const runTriggerNow = (triggerId: BotTriggerId) => {
+    if (botId === null || busyTriggerId !== null) return;
+    setBusyTriggerId(triggerId);
+    setError(null);
+    void runNowCommand({ environmentId, input: { botId, triggerId } }).then((result) => {
+      setBusyTriggerId(null);
+      setError(botCommandError(result, m));
+    });
+  };
+  return {
+    policy: policy.data?.policy ?? null,
+    triggers: triggers.data?.triggers ?? [],
+    workers: workers.data?.workers ?? [],
+    busyTriggerId,
+    error,
+    canRunTrigger,
+    setPolicy,
+    runTriggerNow,
+  };
+}
+
+export interface BotCockpitSnapshotView {
+  readonly snapshot: BotCockpitAppSnapshot | null;
+  readonly loading: boolean;
+  readonly error: string | null;
+  readonly refresh: () => void;
+}
+
+/** A bot's workspace app and live state, read only while its cockpit is on screen. */
+export function useBotCockpitSnapshot(
+  environmentId: EnvironmentId,
+  botId: BotId | null,
+  enabled: boolean,
+): BotCockpitSnapshotView {
+  const query = useEnvironmentQuery(
+    botId === null || !enabled
+      ? null
+      : botPlatformEnvironment.cockpitRead({ environmentId, input: { botId } }),
+  );
+  return {
+    snapshot: query.data,
+    loading: query.isPending,
+    error: query.error,
+    refresh: query.refresh,
+  };
+}
+
+/**
+ * Clears a bot's unread dot once its conversation is on screen. The server pushes `botsChanged`,
+ * so one write settles both the roster and this hook.
+ */
+export function useMarkBotRead(context: BotThreadContext | null): void {
+  const markRead = useAtomCommand(botPlatformEnvironment.botsMarkRead, {
+    label: "mark bot read",
+    reportFailure: false,
+  });
+  const environmentId = context?.environmentId ?? null;
+  const botId = context?.bot.id ?? null;
+  const unread = context?.bot.unread === true;
+  const canMarkRead = useAtomValue(
+    botPlatformEnvironment.botsMarkRead.permissionAtom(environmentId),
+  );
+  const markReadOnce = useEffectEvent(() => {
+    if (environmentId === null || botId === null) return;
+    void markRead({ environmentId, input: { botId } });
+  });
+  // One key per unread conversation on screen, so switching bots marks the new one too.
+  const readKey = unread && canMarkRead && botId !== null ? `${environmentId}:${botId}` : null;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- opening a bot conversation tells the server it was read, which clears the roster's unread dot
+  useEffect(() => {
+    if (readKey !== null) markReadOnce();
+  }, [readKey]);
 }
 
 export function botCommandError(

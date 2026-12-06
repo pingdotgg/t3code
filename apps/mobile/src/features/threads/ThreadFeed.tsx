@@ -348,6 +348,7 @@ import { perfProbe, type PerfProbe } from "../development/perf-probe-hooks";
 import {
   BotFeedPlaceholder,
   BotSessionBanner,
+  BotThreadDecisionCards,
   BotThreadSignInCards,
 } from "../bots/BotSessionBanner";
 import { useBotThread } from "../bots/use-bot-platform";
@@ -4423,6 +4424,10 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
               props.pendingHandoff || props.statusLines?.length ? (
                 <>
                   {/* LILBOT-HOOK: bot-thread */}
+                  <BotThreadDecisionCards
+                    environmentId={props.environmentId}
+                    threadId={props.threadId}
+                  />
                   <BotThreadSignInCards
                     environmentId={props.environmentId}
                     threadId={props.threadId}
@@ -4442,10 +4447,16 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
                 </>
               ) : (
                 // LILBOT-HOOK: bot-thread
-                <BotThreadSignInCards
-                  environmentId={props.environmentId}
-                  threadId={props.threadId}
-                />
+                <>
+                  <BotThreadDecisionCards
+                    environmentId={props.environmentId}
+                    threadId={props.threadId}
+                  />
+                  <BotThreadSignInCards
+                    environmentId={props.environmentId}
+                    threadId={props.threadId}
+                  />
+                </>
               )
             }
             contentContainerStyle={{

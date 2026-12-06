@@ -3,6 +3,7 @@ import {
   buildBotConnectionRows,
   selectLiveBotSignInCards,
 } from "@t3tools/client-runtime/state/bot-platform";
+import { selectPendingBotDecisions } from "@t3tools/client-runtime/state/bot-platform-cockpit";
 import { StackActions, useNavigation } from "@react-navigation/native";
 import { ThreadId, type EnvironmentId } from "@t3tools/contracts";
 import { useGT } from "gt-react-native";
@@ -11,11 +12,13 @@ import { Pressable, StyleSheet, View } from "react-native";
 import { useResolveClassNames } from "uniwind";
 
 import { AppText as Text } from "../../components/ui/AppText";
+import { useNowMinuteMs } from "../../lib/clock";
 import { botPlatformEnvironment } from "../../state/botPlatform";
 import { useEnvironmentQuery } from "../../state/query";
 import { ThreadContextDivider } from "../threads/thread-context-divider";
+import { BotDecisionCard } from "./BotDecisionCard";
 import { BotSignInCard } from "./BotSignInCard";
-import { useBotThread } from "./use-bot-platform";
+import { useBotDecisionQueue, useBotThread } from "./use-bot-platform";
 
 /** Opens a bot session's feed: a "New session" divider that links to the one before it. */
 export function BotSessionBanner(props: {
@@ -50,6 +53,48 @@ export function BotSessionBanner(props: {
         <Text className="font-t3-medium text-xs text-foreground">{gt("Previous session")}</Text>
       </Pressable>
     </ThreadContextDivider>
+  );
+}
+
+/**
+ * The decisions a bot waits on, in the chat itself: a phone user answers Approve, Tweak or Reject
+ * without opening the inspector. Resolving one drops it from the list on the server's push.
+ */
+export function BotThreadDecisionCards(props: {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: string;
+}) {
+  const gt = useGT();
+  const context = useBotThread(props.environmentId, props.threadId);
+  const nowMs = useNowMinuteMs();
+  const queue = useBotDecisionQueue(props.environmentId, context?.bot.id ?? null);
+  if (context === null) return null;
+  const pending = selectPendingBotDecisions(queue.decisions, nowMs);
+  if (pending.length === 0 && queue.error === null) return null;
+  return (
+    <View className="mb-3 gap-3">
+      {pending.length === 0 ? null : (
+        <View className="flex-row items-center justify-between px-1">
+          <Text className="font-t3-bold text-sm text-foreground">{gt("Waiting on you")}</Text>
+          <Text className="text-xs text-foreground-muted">{pending.length}</Text>
+        </View>
+      )}
+      {pending.map((decision) => (
+        <BotDecisionCard
+          key={decision.id}
+          decision={decision}
+          botName={context.bot.name}
+          protectedDomains={queue.protectedDomains}
+          busy={queue.busyDecisionId === decision.id}
+          onResolve={(resolution, note) => queue.resolveDecision(decision, resolution, note)}
+        />
+      ))}
+      {queue.error === null ? null : (
+        <Text accessibilityRole="alert" className="px-1 text-sm text-danger-foreground">
+          {queue.error}
+        </Text>
+      )}
+    </View>
   );
 }
 
