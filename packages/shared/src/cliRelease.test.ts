@@ -6,6 +6,7 @@ import {
   cliArchiveTarCommand,
   cliReleaseAssetUrl,
   cliSelfUpdateUnsupportedReason,
+  isCliReleaseAssetUrl,
   latestStableCliReleaseVersion,
   parseChecksums,
 } from "./cliRelease.ts";
@@ -19,6 +20,25 @@ describe("cliRelease", () => {
     expect(cliReleaseAssetUrl("1.0.0", CLI_RELEASE_CHECKSUMS_FILE)).toBe(
       "https://github.com/luinbytes/l3code/releases/download/v1.0.0/SHA256SUMS",
     );
+  });
+
+  it("follows release downloads only to GitHub's release asset hosts over https", () => {
+    for (const url of [
+      "https://github.com/luinbytes/l3code/releases/download/v1.0.0/SHA256SUMS",
+      "https://objects.githubusercontent.com/github-production-release-asset/1",
+      "https://release-assets.githubusercontent.com/github-production-release-asset/1?sig=x",
+    ]) {
+      expect(isCliReleaseAssetUrl(url)).toBe(true);
+    }
+    for (const url of [
+      "http://github.com/luinbytes/l3code/releases/download/v1.0.0/SHA256SUMS",
+      "https://mirror.example.com/l3code/v1.0.0/SHA256SUMS",
+      "https://github.com.evil.example/x",
+      "https://github.com:8443/x",
+      "not a url",
+    ]) {
+      expect(isCliReleaseAssetUrl(url)).toBe(false);
+    }
   });
 
   it("parses sha256sum output including binary-mode markers", () => {
@@ -49,12 +69,15 @@ describe("cliRelease", () => {
       { tag_name: "v1.2.9", prerelease: true },
       { tag_name: "v1.2.4-nightly.20260912.7" },
       { tag_name: "desktop-preview" },
+      // release.yml refuses leading zeros, so discovery must never offer them.
+      { tag_name: "v02.0.0" },
+      { tag_name: "v1.02.0" },
       { tag_name: "v1.2.3" },
       { tag_name: "v1.10.0" },
       { tag_name: "v1.2.10" },
     ];
     expect(latestStableCliReleaseVersion(releases)).toBe("1.10.0");
-    expect(latestStableCliReleaseVersion(releases.slice(0, 4))).toBeUndefined();
+    expect(latestStableCliReleaseVersion(releases.slice(0, 6))).toBeUndefined();
     expect(latestStableCliReleaseVersion([])).toBeUndefined();
   });
 

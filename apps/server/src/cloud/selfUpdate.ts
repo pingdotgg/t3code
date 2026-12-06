@@ -11,13 +11,12 @@ import {
 } from "@l3tools/contracts";
 import * as HostProcess from "@l3tools/shared/HostProcess";
 import {
-  CLI_RELEASE_BASE_URL_ENV,
   CLI_RELEASES_PAGE_URL,
   cliSelfUpdateUnsupportedReason,
+  desktopUpdateVersionChangedReason,
 } from "@l3tools/shared/cliRelease";
 import * as Cache from "effect/Cache";
 import * as Clock from "effect/Clock";
-import * as Config from "effect/Config";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -56,6 +55,8 @@ import {
 
 // Unauthenticated GitHub API calls are rate limited per IP; clients share this answer.
 const LATEST_RELEASE_TTL = Duration.minutes(10);
+const LATEST_RELEASE_FAILURE_TTL = Duration.minutes(1);
+const LATEST_RELEASE_MAX_FAILURE_TTL = Duration.hours(1);
 
 /**
  * Which updater this server offers. A boot service on a platform with published archives installs
@@ -190,9 +191,6 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
   const platform = yield* HostProcess.Platform;
   const arch = yield* HostProcess.Architecture;
   const httpClient = yield* HttpClient.HttpClient;
-  const releaseBaseUrl = Option.getOrUndefined(
-    yield* Config.String(CLI_RELEASE_BASE_URL_ENV).pipe(Config.option),
-  );
   const inFlight = yield* Ref.make(false);
 
   yield* pruneRuntimesOnStart({ baseDir: serverConfig.baseDir, managed: launcher.managed }).pipe(
@@ -221,8 +219,15 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
       resolveLatestStableRelease().pipe(Effect.provideService(HttpClient.HttpClient, httpClient)),
     {
       capacity: 1,
-      // A failed check is retried on the next request instead of waiting out the TTL.
-      timeToLive: (exit) => (Exit.isSuccess(exit) ? LATEST_RELEASE_TTL : Duration.zero),
+      // A failed check backs off briefly, or as long as GitHub asks within an hour.
+      timeToLive: (exit) => {
+        if (Exit.isSuccess(exit)) return LATEST_RELEASE_TTL;
+        const retryAfter = Option.getOrUndefined(Exit.findErrorOption(exit))?.retryAfterMillis;
+        return Duration.clamp(Duration.millis(retryAfter ?? 0), {
+          minimum: LATEST_RELEASE_FAILURE_TTL,
+          maximum: LATEST_RELEASE_MAX_FAILURE_TTL,
+        });
+      },
     },
   );
 
@@ -252,9 +257,18 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
   )(function* (input, reportProgress = () => Effect.void) {
     const policyRefusal = managedUpdateRefusal(policy.document);
     if (policyRefusal !== undefined) return yield* failWith(policyRefusal);
-    // The desktop app installs whatever its own feed offers, so targetVersion only gates the offer.
+    // The desktop app prepares whatever its own feed offers; only the confirmed version may commit.
     if (capability === "desktop-managed" && unavailableReason === undefined) {
-      return yield* desktopAppUpdate.run(reportProgress);
+      const prepared = yield* desktopAppUpdate.run(reportProgress);
+      if (
+        prepared.desktopUpdateToken !== undefined &&
+        prepared.targetVersion !== input.targetVersion.trim()
+      ) {
+        return yield* failWith(
+          desktopUpdateVersionChangedReason(input.targetVersion.trim(), prepared.targetVersion),
+        );
+      }
+      return prepared;
     }
     // The target must accept the launcher that will run it, which can be older than this server.
     const launcherProtocol = launcher.protocol;
@@ -272,6 +286,17 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
         `l3@${targetVersion} is not newer than the running ${packageJson.version}; L3 Code never downgrades.`,
       );
     }
+    // Only the stable release this server offers installs; a client cannot name another one.
+    const offered = yield* Cache.get(latestRelease, undefined).pipe(
+      Effect.mapError((error) => failWith(error.reason, error)),
+    );
+    if (offered !== targetVersion) {
+      return yield* failWith(
+        offered === undefined
+          ? `l3@${targetVersion} is not a published L3 Code release.`
+          : `l3@${targetVersion} is not the current L3 Code release (${offered}). Check for updates and confirm again.`,
+      );
+    }
     if (yield* Ref.getAndSet(inFlight, true)) {
       return yield* failWith("A server update is already in progress.");
     }
@@ -287,7 +312,7 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
         httpClient,
         platform,
         arch,
-        releaseBaseUrl,
+        requireProvenance: true,
         validate: (runtime) =>
           runStagedServicePreflight({
             runner,

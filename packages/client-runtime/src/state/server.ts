@@ -27,6 +27,7 @@ import {
   type WorkflowRunsSnapshot,
   WS_METHODS,
 } from "@l3tools/contracts";
+import { desktopUpdateVersionChangedReason } from "@l3tools/shared/cliRelease";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
@@ -1324,12 +1325,21 @@ export function createServerEnvironmentAtoms<R, E>(
               updateResult.method === "desktop-app" &&
               updateResult.desktopUpdateToken !== undefined
             ) {
+              // An older host may prepare a newer build than the one confirmed; never install it.
+              if (updateResult.targetVersion !== target.input.targetVersion) {
+                return yield* new ServerSelfUpdateError({
+                  reason: desktopUpdateVersionChangedReason(
+                    target.input.targetVersion,
+                    updateResult.targetVersion,
+                  ),
+                });
+              }
               yield* Deferred.succeed(desktopCommitStarting, undefined);
               yield* Deferred.await(desktopReconnectObserverArmed);
               const commitExit = yield* environmentRegistry
                 .run(
                   target.environmentId,
-                  request(WS_METHODS.serverCommitDesktopUpdate, {
+                  requestGuarded(WS_METHODS.serverCommitDesktopUpdate, {
                     requestId: updateResult.desktopUpdateToken,
                   }),
                 )
@@ -1410,7 +1420,7 @@ export function createServerEnvironmentAtoms<R, E>(
                   environmentRegistry
                     .run(
                       target.environmentId,
-                      request(WS_METHODS.serverCommitDesktopUpdate, {
+                      requestGuarded(WS_METHODS.serverCommitDesktopUpdate, {
                         requestId: desktopUpdateToken,
                       }),
                     )

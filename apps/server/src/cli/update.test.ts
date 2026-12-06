@@ -19,6 +19,7 @@ import packageJson from "../../package.json" with { type: "json" };
 import * as BootService from "../cloud/bootService.ts";
 import { SERVICE_LAUNCHER_PROTOCOL } from "../cloud/serviceProtocol.ts";
 import {
+  PINNED_RUNTIME_PROVENANCE_FILE,
   pinnedRuntimePaths,
   posixLauncherScript,
   prunePinnedRuntimes,
@@ -46,15 +47,40 @@ const unrelatedLsof = ProcessRunner.ProcessRunner.of({
 
 afterEach(() => vi.restoreAllMocks());
 
-// A GitHub release index listing `versions`, newest first.
+const CACHED_ARCHIVE_SHA256 = "a".repeat(64);
+const cachedArchiveUrl = (version: string) =>
+  `https://github.com/luinbytes/l3code/releases/download/v${version}/l3-${version}-linux-x64.tar.gz`;
+
+// A GitHub release index listing `versions`, newest first, and each one's SHA256SUMS.
 const releaseIndexClient = (...versions: ReadonlyArray<string>) =>
   HttpClient.make((request) => {
-    assert.equal(new URL(request.url).host, "api.github.com");
+    const url = new URL(request.url);
+    if (url.host === "github.com" && url.pathname.endsWith("/SHA256SUMS")) {
+      const version = /\/v([^/]+)\/SHA256SUMS$/.exec(url.pathname)?.[1] ?? "";
+      return Effect.succeed(
+        HttpClientResponse.fromWeb(
+          request,
+          new Response(`${CACHED_ARCHIVE_SHA256}  l3-${version}-linux-x64.tar.gz\n`),
+        ),
+      );
+    }
+    assert.equal(url.host, "api.github.com");
     return Effect.succeed(
       HttpClientResponse.fromWeb(
         request,
         Response.json(versions.map((version) => ({ tag_name: `v${version}` }))),
       ),
+    );
+  });
+
+/** Marks a cached runtime as staged from the published archive, so an update may reuse it. */
+const recordCachedProvenance = (versionDir: string, version: string) =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    yield* fs.writeFileString(
+      path.join(versionDir, PINNED_RUNTIME_PROVENANCE_FILE),
+      JSON.stringify({ url: cachedArchiveUrl(version), sha256: CACHED_ARCHIVE_SHA256 }),
     );
   });
 
@@ -552,6 +578,7 @@ it.layer(NodeServices.layer)("l3 update with a service whose home it cannot read
       yield* fs.makeDirectory(runtime.versionDir, { recursive: true });
       yield* fs.writeFileString(runtime.entryPath, "");
       yield* fs.writeFileString(runtime.sentinelPath, `${targetVersion}\n`);
+      yield* recordCachedProvenance(runtime.versionDir, targetVersion);
       const unitPath = path.join(baseDir, "l3code.service");
       // A unit that names no home L3 Code can read, such as a quoted Environment= line.
       const service = Layer.mock(BootService.BootService, {
@@ -667,6 +694,7 @@ it.layer(NodeServices.layer)("l3 update checks the database before switching", (
       yield* fs.makeDirectory(runtime.versionDir, { recursive: true });
       yield* fs.writeFileString(runtime.entryPath, "");
       yield* fs.writeFileString(runtime.sentinelPath, `${targetVersion}\n`);
+      yield* recordCachedProvenance(runtime.versionDir, targetVersion);
       const service = Layer.mock(BootService.BootService, {
         status: Effect.succeed<BootService.BootServiceStatus>({
           supported: true,
@@ -743,6 +771,7 @@ it.layer(NodeServices.layer)("l3 update checks the database before switching", (
         }),
       });
 
+      const hosts: string[] = [];
       const error = yield* runUpdate({
         baseDir,
         logsDir: baseDir,
@@ -758,16 +787,18 @@ it.layer(NodeServices.layer)("l3 update checks the database before switching", (
             ManagedPolicy.layerTest(),
             Layer.succeed(
               HttpClient.HttpClient,
-              HttpClient.make((request) =>
-                new URL(request.url).host === "api.github.com"
+              HttpClient.make((request) => {
+                const host = new URL(request.url).host;
+                hosts.push(host);
+                return host === "api.github.com"
                   ? releaseIndexClient("99.0.0").execute(request)
                   : Effect.succeed(
                       HttpClientResponse.fromWeb(
                         request,
                         new Response("Not Found", { status: 404 }),
                       ),
-                    ),
-              ),
+                    );
+              }),
             ),
             Layer.fresh(TestConsole.layer),
           ),
@@ -778,10 +809,15 @@ it.layer(NodeServices.layer)("l3 update checks the database before switching", (
         error.message,
         "Release v99.0.0 has no Linux x64 archive or no SHA256SUMS entry for it, so l3 was left unchanged. Update manually from https://github.com/luinbytes/l3code/releases.",
       );
+      // regression: an old mirror setting no longer redirects `l3 update` downloads.
+      assert.deepEqual(hosts, ["api.github.com", "github.com"]);
     }).pipe(
       Effect.provideService(HostProcess.Platform, "linux"),
       Effect.provideService(HostProcess.Architecture, "x64"),
-      Effect.provideService(HostProcess.Environment, { PATH: "" }),
+      Effect.provideService(HostProcess.Environment, {
+        PATH: "",
+        L3CODE_RELEASE_BASE_URL: "https://mirror.example.com/l3code",
+      }),
     ),
   );
 });

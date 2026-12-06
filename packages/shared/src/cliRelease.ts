@@ -37,29 +37,33 @@ export function cliArchiveFileName(version: string, platformKey: CliArchivePlatf
   return `l3-${version}-${platformKey}.${platformKey.startsWith("win32") ? "zip" : "tar.gz"}`;
 }
 
-const CLI_RELEASE_DEFAULT_BASE_URL = `https://github.com/${CLI_RELEASE_REPOSITORY}/releases/download`;
+/** Where `l3 update` and server updates download from; nothing overrides it. */
+const CLI_RELEASE_DOWNLOAD_BASE_URL = `https://github.com/${CLI_RELEASE_REPOSITORY}/releases/download`;
 
+/** github.com answers release downloads with a redirect to one of these asset hosts. */
+const CLI_RELEASE_ASSET_HOSTS: ReadonlySet<string> = new Set([
+  "github.com",
+  "objects.githubusercontent.com",
+  "release-assets.githubusercontent.com",
+]);
+
+/** Whether a release download, or a redirect it follows, stays on GitHub's release hosts. */
+export function isCliReleaseAssetUrl(url: string): boolean {
+  const parsed = URL.parse(url);
+  return parsed?.protocol === "https:" && CLI_RELEASE_ASSET_HOSTS.has(parsed.host);
+}
+
+/** The SSH bootstrap's download base; it alone still honors an archive mirror. */
 export function cliReleaseDownloadBaseUrl(
   version: string,
-  baseUrl: string | undefined = CLI_RELEASE_DEFAULT_BASE_URL,
+  baseUrl: string | undefined = CLI_RELEASE_DOWNLOAD_BASE_URL,
 ): string {
-  return `${(baseUrl?.trim() || CLI_RELEASE_DEFAULT_BASE_URL).replace(/\/+$/, "")}/v${version}`;
+  return `${(baseUrl?.trim() || CLI_RELEASE_DOWNLOAD_BASE_URL).replace(/\/+$/, "")}/v${version}`;
 }
 
-/** `segments` added to `baseUrl`'s path, keeping its query, such as a signed mirror URL's token. */
-function releaseAssetUrl(baseUrl: string, ...segments: ReadonlyArray<string>): string {
-  const url = new URL(baseUrl);
-  url.pathname = [url.pathname.replace(/\/+$/, ""), ...segments.map(encodeURIComponent)].join("/");
-  return url.toString();
-}
-
-/** A file of release `version`, from `baseUrl` laid out as GitHub's release downloads. */
-export function cliReleaseAssetUrl(
-  version: string,
-  fileName: string,
-  baseUrl: string | undefined = CLI_RELEASE_DEFAULT_BASE_URL,
-): string {
-  return releaseAssetUrl(baseUrl?.trim() || CLI_RELEASE_DEFAULT_BASE_URL, `v${version}`, fileName);
+/** A file of release `version` on the fork's GitHub releases. */
+export function cliReleaseAssetUrl(version: string, fileName: string): string {
+  return `${CLI_RELEASE_DOWNLOAD_BASE_URL}/v${encodeURIComponent(version)}/${encodeURIComponent(fileName)}`;
 }
 
 export function parseChecksums(text: string): ReadonlyMap<string, string> {
@@ -84,10 +88,18 @@ export function desktopUpdateChannelOf(version: string): "latest" | "nightly" {
   return cliReleaseChannelOf(version) === "nightly" ? "nightly" : "latest";
 }
 
+/** Why a desktop app update that prepared another build than the user confirmed stops before installing. */
+export function desktopUpdateVersionChangedReason(confirmed: string, prepared: string): string {
+  return `The desktop app prepared L3 Code ${prepared}, not the ${confirmed} you confirmed. A new version is available: check for updates and confirm again.`;
+}
+
 /** Page until the channel matches; nightlies can push preview/stable releases past the first page. */
 export function cliReleaseIndexPageUrl(page: number): string {
   return `https://api.github.com/repos/${CLI_RELEASE_REPOSITORY}/releases?per_page=100&page=${page}`;
 }
+
+/** release.yml's stable version grammar, so discovery never offers a tag it would refuse. */
+const CLI_STABLE_RELEASE_TAG = /^v((?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*))$/;
 
 /**
  * The newest stable release a `l3 update` may install. Drafts, GitHub prereleases and
@@ -103,7 +115,7 @@ export function latestStableCliReleaseVersion(
   let newest: string | undefined;
   for (const release of releases) {
     if (release.draft === true || release.prerelease === true) continue;
-    const version = /^v(\d+\.\d+\.\d+)$/.exec(release.tag_name)?.[1];
+    const version = CLI_STABLE_RELEASE_TAG.exec(release.tag_name)?.[1];
     if (
       version !== undefined &&
       (newest === undefined || compareSemverVersions(version, newest) > 0)

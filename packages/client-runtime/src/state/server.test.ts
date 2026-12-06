@@ -16,6 +16,7 @@ import {
   type ServerLifecycleStreamEvent,
   type ServerLifecycleWelcomePayload,
   type ServerSelfUpdateOutcome,
+  type ServerSelfUpdateResult,
   WS_METHODS,
   CALM_HOST_PRESSURE,
 } from "@l3tools/contracts";
@@ -1689,10 +1690,12 @@ describe("launcher update resume", () => {
     readonly resumed: Stream.Stream<ServerLifecycleStreamEvent>;
     readonly reconnectAfterBaseline?: boolean;
     readonly allowed?: boolean;
+    readonly result?: ServerSelfUpdateResult;
   }) {
     const started = yield* Deferred.make<void>();
     const resumeSubscribed = yield* Deferred.make<void>();
     let acknowledged = false;
+    const commits: string[] = [];
     const client = {
       [WS_METHODS.subscribeServerConfig]: () => Stream.never,
       [WS_METHODS.serverUpdateServerWithProgress]: () =>
@@ -1703,7 +1706,7 @@ describe("launcher update resume", () => {
                 acknowledged = true;
                 return {
                   type: "complete" as const,
-                  result: {
+                  result: host.result ?? {
                     targetVersion: "0.0.31",
                     method: "boot-service" as const,
                     updateId: "update-1",
@@ -1713,6 +1716,8 @@ describe("launcher update resume", () => {
             ),
           ),
         ),
+      [WS_METHODS.serverCommitDesktopUpdate]: (input: { readonly requestId: string }) =>
+        Effect.sync(() => void commits.push(input.requestId)),
       [WS_METHODS.subscribeServerLifecycle]: () => {
         const events = acknowledged
           ? Deferred.succeed(resumeSubscribed, undefined).pipe(Effect.as(host.resumed))
@@ -1811,8 +1816,29 @@ describe("launcher update resume", () => {
       allowed: registry.get(atoms.updateServer.permissionAtom(TARGET.environmentId)),
       resumeSubscribed: Deferred.await(resumeSubscribed),
       state: () => registry.get(updateStateAtom),
+      commits,
     };
   });
+
+  // regression: the desktop app committed whatever its feed prepared, not the version confirmed
+  it.effect("never commits a desktop update that prepared another version than confirmed", () =>
+    Effect.gen(function* () {
+      const update = yield* launchUpdate({
+        accepting: Stream.make(ACCEPTING),
+        resumed: Stream.never,
+        result: { targetVersion: "0.0.32", method: "desktop-app", desktopUpdateToken: "token" },
+      });
+      expect((yield* update.result)._tag).toBe("Failure");
+      expect(update.commits).toEqual([]);
+      expect(update.state()).toMatchObject({
+        status: "failed",
+        targetVersion: "0.0.31",
+        message: expect.stringContaining(
+          "The desktop app prepared L3 Code 0.0.32, not the 0.0.31 you confirmed.",
+        ),
+      });
+    }),
+  );
 
   it.effect("denies server updates before opening a lifecycle or progress stream", () =>
     Effect.gen(function* () {
