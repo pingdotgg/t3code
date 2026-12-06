@@ -406,11 +406,11 @@ function ConnectionsSettingsContent({
     setSavedBackendError(null);
     setAddPrefill(target);
   };
-  // The map is the page's main view where there is room; the list is its equivalent everywhere.
+  // The list is the page's main view. The map is an option where there is room for it.
   const roomForMap = useMediaQuery("md");
   const [pickedEnvironmentsView, setPickedEnvironmentsView] = useLocalStorage(
     "t3code:environments:view",
-    "map",
+    "list",
     environmentsViewSchema,
   );
   const environmentsView = roomForMap ? pickedEnvironmentsView : "list";
