@@ -77,6 +77,7 @@ const DEFAULT_ACP_REGISTRY_SETTINGS = Schema.decodeSync(AcpRegistrySettings)({})
 const isAcpRequestError = Schema.is(EffectAcpErrors.AcpRequestError);
 
 export interface AcpRegistryAdapterV2Options {
+  readonly deniedSessions?: () => Map<string, EffectAcpErrors.AcpError>;
   readonly instanceId: Parameters<typeof makeAcpAdapterV2>[0]["instanceId"];
   readonly settings: AcpRegistrySettings;
   readonly environment: NodeJS.ProcessEnv;
@@ -146,6 +147,7 @@ function makeAcpRegistryRuntime(
   options: AcpRegistryAdapterV2Options,
   catalog: AcpRegistrySupport.AcpRegistryCatalog["Service"],
 ) {
+  const localDenials = new Map<string, EffectAcpErrors.AcpError>();
   return (
     input: AcpAdapterV2RuntimeInput,
   ): Effect.Effect<
@@ -155,6 +157,22 @@ function makeAcpRegistryRuntime(
   > =>
     Effect.gen(function* () {
       const { processEnvironment, ...runtimeInput } = input;
+      const guard = <A, R>(
+        id: string | undefined,
+        operation: Effect.Effect<A, EffectAcpErrors.AcpError, R>,
+      ) =>
+        Effect.suspend(() => {
+          const denied = options.deniedSessions?.() ?? localDenials;
+          const previous = id === undefined ? undefined : denied.get(id);
+          if (previous !== undefined) return Effect.fail(previous);
+          return operation.pipe(
+            Effect.tapError((cause) =>
+              Effect.sync(() => {
+                if (id !== undefined && isAcpSessionAccessDenied(cause)) denied.set(id, cause);
+              }),
+            ),
+          );
+        });
       const resolved = yield* catalog
         .resolve(options.settings, input.cwd, options.environment)
         .pipe(
@@ -166,25 +184,69 @@ function makeAcpRegistryRuntime(
               }),
           ),
         );
+      const spawn =
+        processEnvironment === undefined
+          ? resolved.spawn
+          : {
+              ...resolved.spawn,
+              env: { ...resolved.spawn.env, ...processEnvironment },
+            };
       const context = yield* Layer.build(
         AcpSessionRuntime.layer({
           ...runtimeInput,
-          spawn:
-            processEnvironment === undefined
-              ? resolved.spawn
-              : {
-                  ...resolved.spawn,
-                  env: { ...resolved.spawn.env, ...processEnvironment },
-                },
+          spawn,
           ...(options.settings.authMethodId ? { authMethodId: options.settings.authMethodId } : {}),
           customModels: readCustomModelEntries(options.settings.customModels).map(
             (entry) => entry.slug,
           ),
         }),
       );
-      return yield* Effect.service(AcpSessionRuntime.AcpSessionRuntime).pipe(
+      const runtime = yield* Effect.service(AcpSessionRuntime.AcpSessionRuntime).pipe(
         Effect.provide(context),
       );
+      const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+      const random = yield* SecureRandom.SecureRandom;
+      const checkReadAccess = (id: string) =>
+        Effect.flatMap(AcpSessionRuntime.AcpSessionRuntime, (reader) => reader.start()).pipe(
+          Effect.provide(
+            AcpSessionRuntime.layer({
+              spawn,
+              cwd: input.cwd,
+              resumeSessionId: id,
+              clientInfo: input.clientInfo,
+              authenticateOnAuthRequired: false,
+              clientCapabilities: {},
+            }),
+          ),
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+          Effect.provideService(SecureRandom.SecureRandom, random),
+          Effect.scoped,
+          Effect.timeoutOption("10 seconds"),
+        );
+      return {
+        ...runtime,
+        start: () => guard(input.resumeSessionId, runtime.start()),
+        loadSession: (id, activation) => guard(id, runtime.loadSession(id, activation)),
+        resumeSession: (id, activation) => guard(id, runtime.resumeSession(id, activation)),
+        prompt: Effect.fn("AcpRegistryRuntime.prompt")(function* (payload, promptOptions) {
+          const started = yield* runtime.start();
+          return yield* guard(
+            started.sessionId,
+            runtime.prompt(payload, promptOptions).pipe(
+              Effect.catchIf(
+                (error) => error._tag === "AcpRequestError" && error.code === -32000,
+                (promptError) =>
+                  Effect.gen(function* () {
+                    const read = yield* Effect.result(checkReadAccess(started.sessionId));
+                    if (read._tag === "Failure" && isAcpSessionAccessDenied(read.failure))
+                      return yield* read.failure;
+                    return yield* promptError;
+                  }),
+              ),
+            ),
+          );
+        }),
+      } satisfies AcpSessionRuntime.AcpSessionRuntime["Service"];
     });
 }
 
@@ -449,20 +511,21 @@ export type AcpRegistryAdapterV2DriverEnv =
   | ProviderEventLoggers.ProviderEventLoggers
   | ProviderHost.ProviderHost;
 
-export const AcpRegistryAdapterV2Driver: ProviderAdapterDriver<
-  AcpRegistrySettings,
-  AcpRegistryAdapterV2DriverEnv
-> = {
+export const AcpRegistryAdapterV2Driver = {
   driverKind: ACP_REGISTRY_PROVIDER,
   configSchema: AcpRegistrySettings,
   defaultConfig: (): AcpRegistrySettings => DEFAULT_ACP_REGISTRY_SETTINGS,
   create: Effect.fn("AcpRegistryAdapterV2Driver.create")(
-    function* (input: ProviderAdapterDriverCreateInput<AcpRegistrySettings>) {
+    function* (
+      input: ProviderAdapterDriverCreateInput<AcpRegistrySettings> &
+        Pick<AcpRegistryAdapterV2Options, "deniedSessions">,
+    ) {
       const hostEnvironment = yield* HostProcess.Environment;
       const selfInvocation = yield* resolveSelfInvocation();
       const providerEventLoggers = yield* ProviderEventLoggers.ProviderEventLoggers;
       const makeNativeLogger = yield* makeAcpNativeLoggerFactory();
       return yield* makeAcpRegistryAdapterV2({
+        ...(input.deniedSessions === undefined ? {} : { deniedSessions: input.deniedSessions }),
         instanceId: input.instanceId,
         settings: { ...input.config, enabled: input.enabled },
         environment: yield* mergeProviderInstanceEnvironment(input.environment, hostEnvironment),
@@ -489,4 +552,4 @@ export const AcpRegistryAdapterV2Driver: ProviderAdapterDriver<
         ),
       ),
   ),
-};
+} satisfies ProviderAdapterDriver<AcpRegistrySettings, AcpRegistryAdapterV2DriverEnv>;

@@ -22,7 +22,6 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
-import * as Predicate from "effect/Predicate";
 import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
@@ -386,14 +385,11 @@ export function acpRegistryProbeFailure(
   authMethods: ReadonlyArray<AcpRegistryProbeAuthMethod> = [],
   authAction?: AcpRegistryUrlAuthAction,
   initialized?: EffectAcpSchema.InitializeResponse,
+  canReadSessions = false,
 ): AcpRegistryOperationError {
   const detail = error._tag === "AcpTransportError" && error.detail ? error.detail : error.message;
-  const scopeDenied =
-    error._tag === "AcpRequestError" &&
-    Predicate.hasProperty(error.data, "code") &&
-    error.data.code === "insufficient_scope";
   const authenticationFailed =
-    !scopeDenied &&
+    !canReadSessions &&
     ((error._tag === "AcpRequestError" && error.code === -32000) ||
       /\b(?:authenticat(?:e|ed|es|ing|ion)|credentials?|log(?:[\s-]+)?in)\b/iu.test(detail));
   return new AcpRegistryOperationError({
@@ -660,11 +656,17 @@ export const probeAcpRegistryConfiguration = Effect.fn("AcpRegistryProbe.probeCo
       const startResult = yield* Effect.result(runtime.start());
       if (Result.isFailure(startResult)) {
         const initialized = yield* Ref.get(initialization);
+        const canReadSessions =
+          startResult.failure._tag === "AcpRequestError" &&
+          startResult.failure.code === -32000 &&
+          initialized?.agentCapabilities?.sessionCapabilities?.list != null &&
+          (yield* Effect.isSuccess(runtime.listSessions()));
         return yield* acpRegistryProbeFailure(
           startResult.failure,
           normalizeAcpRegistryAuthMethods(initialized?.authMethods, resolved.spawn),
           yield* Ref.get(authActionRef),
           initialized,
+          canReadSessions,
         );
       }
       const started = startResult.success;

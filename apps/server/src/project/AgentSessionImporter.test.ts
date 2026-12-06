@@ -697,6 +697,7 @@ it.effect(
       expect(opened[1]).toMatchObject({
         threadId,
         initialNativeThreadId: source.source.providerSessionId,
+        preserveImportedSession: true,
         runtimePolicy: { cwd: "/workspace/project" },
       });
       // Forks keep run-less history only for this origin.

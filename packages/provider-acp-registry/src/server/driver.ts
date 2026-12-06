@@ -667,6 +667,10 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
       environment,
       hostEnvironment,
     );
+    let deniedSessions = new Map<string, import("effect-acp/errors").AcpError>();
+    const resetSessionAccess = Effect.sync(() => {
+      deniedSessions = new Map();
+    });
     const orchestrationAdapter = yield* AcpRegistryAdapterV2Driver.create({
       instanceId,
       displayName,
@@ -674,6 +678,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
       environment,
       enabled,
       config,
+      deniedSessions: () => deniedSessions,
     }).pipe(
       Effect.mapError(
         (cause) =>
@@ -1211,6 +1216,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
         confirmedAuthentication
           .set(authenticated)
           .pipe(
+            Effect.andThen(resetSessionAccess),
             Effect.andThen(authenticated ? Effect.void : clearLiveState),
             Effect.andThen(liveSnapshotSemaphore.withPermit(invalidateEnrichmentCache)),
             Effect.andThen(snapshot.refresh),
@@ -1250,6 +1256,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
             ? runtimeCoordinator.value.clearLiveConfiguration(instanceId)
             : Effect.void
           ).pipe(
+            Effect.andThen(resetSessionAccess),
             Effect.andThen(clearLearnedModels),
             Effect.andThen(Ref.set(lastAcceptedCatalog, null)),
             Effect.andThen(invalidateEnrichmentCache),

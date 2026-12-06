@@ -1,6 +1,6 @@
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import { AcpRegistryUrlAuthAction } from "./acpRegistry.ts";
+import { AcpRegistryUrlAuthAction, NativeSessionCapabilities } from "./acpRegistry.ts";
 import {
   type EnvironmentMachineKind,
   ExecutionEnvironmentDescriptor,
@@ -278,14 +278,7 @@ export const ServerProvider = Schema.Struct({
       documentationUrl: Schema.optionalKey(TrimmedNonEmptyString.check(Schema.isMaxLength(2_048))),
     }),
   ),
-  nativeSessions: Schema.optional(
-    Schema.Struct({
-      canList: Schema.Boolean,
-      canLoad: Schema.Boolean,
-      canResume: Schema.Boolean,
-      canDelete: Schema.optional(Schema.Boolean),
-    }),
-  ),
+  nativeSessions: Schema.optional(NativeSessionCapabilities),
   configurableProviders: Schema.optional(Schema.Boolean),
   runtimePaths: Schema.optionalKey(
     Schema.Struct({

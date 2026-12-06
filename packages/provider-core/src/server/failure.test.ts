@@ -155,7 +155,7 @@ it("tells the user to sign in only when an ACP agent answers auth_required", () 
     makeProviderFailure({
       cause: { _tag: "AcpRequestError", method: "session/prompt", code: -32000, data: { status } },
     });
-  assert.equal(promptFailure(401).code, PROVIDER_SESSION_ACCESS_DENIED_CODE);
+  assert.notEqual(promptFailure(401).code, PROVIDER_SESSION_ACCESS_DENIED_CODE);
   assert.notEqual(promptFailure(403).code, PROVIDER_SESSION_ACCESS_DENIED_CODE);
 });
 

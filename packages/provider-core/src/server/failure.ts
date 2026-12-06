@@ -45,12 +45,7 @@ export const isAcpSessionAccessDenied = (error: unknown): boolean =>
   Predicate.hasProperty(error, "code") &&
   error.code === -32000 &&
   Predicate.hasProperty(error, "method") &&
-  (error.method === "session/load" ||
-    error.method === "session/resume" ||
-    (error.method === "session/prompt" &&
-      Predicate.hasProperty(error, "data") &&
-      Predicate.hasProperty(error.data, "status") &&
-      error.data.status === 401));
+  (error.method === "session/load" || error.method === "session/resume");
 
 export const MAX_PROVIDER_FAILURE_MESSAGE_LENGTH = 4_096;
 const MAX_PROVIDER_FAILURE_CODE_LENGTH = 128;

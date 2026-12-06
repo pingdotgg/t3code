@@ -515,6 +515,7 @@ it.each([
 });
 
 function makeLocalCommandHarness(input: {
+  readonly importedSession?: boolean;
   readonly text: string;
   readonly manualContinuation?: boolean;
   readonly nativeResumeUnsupported?: boolean;
@@ -579,11 +580,19 @@ function makeLocalCommandHarness(input: {
   const runId = RunId.make("run-native-account-command");
   const rootNodeId = NodeId.make("root-native-account-command");
   const attemptId = RunAttemptId.make("attempt-native-account-command");
-  const providerThreadId = ProviderThreadId.make("new-provider-thread");
   const providerSessionId = ProviderSessionId.make("new-provider-session");
   const oldProviderThreadId = ProviderThreadId.make("existing-native-provider-thread");
   const oldInstanceId = ProviderInstanceId.make("antigravity-personal");
-  const newInstanceId = ProviderInstanceId.make("codex-personal");
+  const newInstanceId = ProviderInstanceId.make(
+    input.importedSession ? "workbench" : "codex-personal",
+  );
+  const providerThreadId = input.importedSession
+    ? IdAllocator.deriveProviderThread({
+        driver: ProviderDriverKind.make("acpRegistry"),
+        providerInstanceId: newInstanceId,
+        nativeThreadId: "native-resume-thread",
+      })
+    : ProviderThreadId.make("new-provider-thread");
   const checkpointScopeId = CheckpointScopeId.make("scope-native-account-command");
   const messageId = MessageId.make("message-native-account-command");
   const run: OrchestrationV2ThreadProjection["runs"][number] = {
@@ -607,7 +616,11 @@ function makeLocalCommandHarness(input: {
   const providerThread: OrchestrationV2ThreadProjection["providerThreads"][number] = {
     id: providerThreadId,
     driver: ProviderDriverKind.make(
-      input.nativeGoals === undefined ? "codex" : (input.goalDriver ?? "opencode"),
+      input.importedSession
+        ? "acpRegistry"
+        : input.nativeGoals === undefined
+          ? "codex"
+          : (input.goalDriver ?? "opencode"),
     ),
     providerInstanceId: newInstanceId,
     providerSessionId: input.missingProviderSession === true ? null : providerSessionId,
@@ -642,6 +655,9 @@ function makeLocalCommandHarness(input: {
     thread: {
       id: threadId,
       activeProviderThreadId: providerThreadId,
+      ...(input.importedSession
+        ? { createdBy: "user", historyOrigin: "v1_import", providerInstanceId: newInstanceId }
+        : {}),
       projectId: ProjectId.make("project-native-account-command"),
       runtimeMode: "full-access",
       interactionMode: "default",
@@ -2783,6 +2799,7 @@ effectIt.effect("fails the run without a retry when the provider needs sign-in",
 effectIt.effect("keeps the imported conversation when its provider denies read access", () =>
   Effect.gen(function* () {
     const harness = makeLocalCommandHarness({
+      importedSession: true,
       text: "Continue",
       resumeFailure: new ProviderAdapter.ProviderAdapterResumeThreadError({
         driver: ProviderDriverKind.make("acpRegistry"),
@@ -2794,11 +2811,6 @@ effectIt.effect("keeps the imported conversation when its provider denies read a
           errorMessage: "Unauthorized",
         }),
       }),
-    });
-    const initial = harness.projection();
-    harness.setProjection({
-      ...initial,
-      thread: { ...initial.thread, historyOrigin: "v1_import" },
     });
     yield* harness.startWithRetry;
     const projection = harness.projection();

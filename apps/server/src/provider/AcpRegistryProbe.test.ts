@@ -473,14 +473,17 @@ describe("ACP Registry probe", () => {
         method: "session/new",
         code: -32000,
         errorMessage: "Insufficient credentials",
-        data: { status: 403, code: "insufficient_scope" },
       }),
       [],
       undefined,
-      { protocolVersion: 1, agentCapabilities: { loadSession: true } },
+      {
+        protocolVersion: 1,
+        agentCapabilities: { loadSession: true, sessionCapabilities: { list: {} } },
+      },
+      true,
     );
     expect(readOnly.reason).toBe("probe_failed");
-    expect(readOnly.nativeSessions).toEqual({ canList: false, canLoad: true, canResume: false });
+    expect(readOnly.nativeSessions).toEqual({ canList: true, canLoad: true, canResume: false });
     expect(authFailure.message).toBe("The ACP agent could not complete authentication.");
     expect(authFailure.cause).toBe(cause);
     expect(authFailure.authMethods).toEqual([

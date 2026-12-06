@@ -610,6 +610,89 @@ class ClaudeMcpRegistrationTimeoutError extends Schema.TaggedError<ClaudeMcpRegi
 ) {}
 
 describe("orchestration v2 provider switching", () => {
+  it.live("sends only the new reply after read access to an imported session returns", () =>
+    Effect.gen(function* () {
+      const driver = ProviderDriverKind.make("acpRegistry");
+      const modelSelection = { instanceId: ProviderInstanceId.make("workbench"), model: "default" };
+      const capturedTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const injectedHistory = yield* Ref.make<ReadonlyArray<unknown>>([]);
+      const layerRegistry = ProviderAdapterRegistry.layerFromAdapters([
+        makeTestAdapter({
+          instanceId: modelSelection.instanceId,
+          driver,
+          modelSelection,
+          capturedTurns,
+          injectedHistory,
+          capabilities: AcpProviderCapabilitiesV2,
+          responseByRunOrdinal: {},
+          loseNativeSessionOnce: yield* Ref.make(true),
+          lostNativeSessionCause: EffectAcpErrors.AcpRequestError.fromProtocolError(
+            { code: -32000, message: "Authorization required" },
+            { method: "session/load" },
+          ),
+        }),
+      ]);
+      yield* Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          commandId: CommandId.make("import"),
+          threadId,
+          projectId,
+          createdBy: "user",
+          creationSource: "web",
+          title: "Existing conversation",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+          importedNativeThread: { ref: { driver, nativeId: "existing", strength: "strong" } },
+        });
+        const send = (text: string, attachments: ReadonlyArray<ChatAttachment>) =>
+          orchestrator.dispatch({
+            type: "message.dispatch",
+            threadId,
+            commandId: CommandId.make(text),
+            messageId: MessageId.make(text),
+            createdBy: "user",
+            creationSource: "web",
+            text,
+            attachments,
+            modelSelection,
+            dispatchMode: { type: "start_immediately" },
+          });
+        yield* send("Unsent", [
+          {
+            type: "image",
+            id: "image",
+            name: "private.png",
+            mimeType: "image/png",
+            sizeBytes: 123,
+          },
+        ]);
+        const denied = yield* waitForIdle(threadId);
+        assert.equal(denied.runs.at(-1)?.status, "failed");
+        yield* send("Continue", []);
+        const restored = yield* waitForIdle(threadId);
+        assert.equal(restored.runs.at(-1)?.status, "completed");
+        const turns = yield* Ref.get(capturedTurns);
+        assert.deepEqual(
+          turns.map(({ nativeThreadId, text, attachments }) => ({
+            nativeThreadId,
+            text,
+            attachments,
+          })),
+          [{ nativeThreadId: "existing", text: "Continue", attachments: [] }],
+        );
+        assert.deepEqual(yield* Ref.get(injectedHistory), []);
+      }).pipe(
+        Effect.provide(
+          ProviderReplayHarness.layerWithRegistry({ name: "restore-import" }, layerRegistry),
+        ),
+      );
+    }),
+  );
   it.live.each([
     "compact-native",
     "compact-legacy",
