@@ -2,8 +2,10 @@ import "~/index.css";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   type ContextAgentBoardAgent,
+  type ContextAgentBoardCard,
   type ContextAgentBoardUpdate,
   type ContextAgentCardAgentUpdate,
+  type ContextAgentCardDetailsResult,
   type ContextAgentCommandResult,
   EnvironmentId,
   ProviderDriverKind,
@@ -22,6 +24,7 @@ const state = vi.hoisted(() => ({
   transcriptLimits: [] as number[],
   canOperate: true,
   commands: [] as unknown[],
+  cardDetails: {} as Record<string, ContextAgentCardDetailsResult>,
 }));
 
 vi.mock(import("../../state/entities"), () => ({
@@ -52,20 +55,26 @@ vi.mock(import("../../state/contextAgentBoard"), () => ({
       state.transcriptLimits.push(target.input.limit);
       return target;
     }) as never,
+    card: ((target: unknown) => target) as never,
     command: {} as never,
   },
 }));
 vi.mock(import("../../state/query"), async (original) => ({
   ...(await original()),
-  useEnvironmentQuery: ((target: { readonly input: { readonly subagentId?: string } } | null) => {
+  useEnvironmentQuery: ((
+    target: { readonly input: { readonly subagentId?: string; readonly cardId?: string } } | null,
+  ) => {
     const subagentId = target?.input.subagentId;
+    const cardId = target?.input.cardId;
     return {
       data:
         target === null
           ? null
-          : subagentId === undefined
-            ? state.board
-            : (state.transcripts[subagentId] ?? null),
+          : subagentId !== undefined
+            ? (state.transcripts[subagentId] ?? null)
+            : cardId !== undefined
+              ? (state.cardDetails[cardId] ?? null)
+              : state.board,
       isSuccess: target !== null,
       error: null,
     };
@@ -94,7 +103,11 @@ vi.mock(import("../ChatMarkdown"), () => ({
 import { render } from "../../../test/render";
 import { useClosedViewStore } from "../../closedViewStore";
 import { selectActiveRightPanelSurface, useRightPanelStore } from "../../rightPanelStore";
+import { goalNowItem } from "../chat/ThreadActivityBanners";
 import { CardAgentView } from "./CardAgentView";
+import { useGoalBoardOpener } from "./contextAgentThread";
+import { isContextAgentBoardSurface } from "./contextAgentSurface";
+import { GoalBoardView } from "./GoalBoardView";
 import { ThreadCardAgentsPanel } from "./ThreadCardAgentsPanel";
 
 const environmentId = EnvironmentId.make("environment");
@@ -116,6 +129,19 @@ const agent = (
   endedAt: status === "running" ? null : "2026-12-06T10:05:00.000Z",
 });
 
+const boardCard = (
+  card: Pick<ContextAgentBoardCard, "id" | "number" | "title" | "status"> &
+    Partial<ContextAgentBoardCard>,
+): ContextAgentBoardCard => ({
+  held: false,
+  approval: null,
+  failures: 0,
+  stop: null,
+  outcomes: [],
+  dependsOn: [],
+  ...card,
+});
+
 function setup(driver: string, { canOperate = true, hasOlder = false } = {}) {
   state.driver = driver;
   state.subscribed = [];
@@ -131,6 +157,54 @@ function setup(driver: string, { canOperate = true, hasOlder = false } = {}) {
       agent("goal-check", "goal_verify", "completed"),
       agent("earlier", "card", "failed"),
     ],
+    board: {
+      goal: { statement: "Ship the new parser", status: "active" },
+      running: true,
+      paused: false,
+      loop: "healthy",
+      plannerStalled: false,
+      targetBranch: "main",
+      merge: null,
+      outcomes: [
+        { id: "O1", text: "The parser reads every fixture", state: "in_progress", summary: null },
+        { id: "O2", text: "Errors name their line", state: "met", summary: "Checked 40 errors." },
+      ],
+      cards: [
+        boardCard({ id: "c0", number: 1, title: "Read the grammar", status: "done" }),
+        boardCard({
+          id: "c1",
+          number: 2,
+          title: "Write the parser",
+          status: "in_progress",
+          outcomes: ["O1"],
+          dependsOn: ["c0"],
+        }),
+        boardCard({
+          id: "c2",
+          number: 3,
+          title: "Port the old tests",
+          status: "human_decision",
+          failures: 3,
+          stop: { reason: "repeated_failure", failure: "verification", note: "Two tests fail." },
+        }),
+        boardCard({
+          id: "c3",
+          number: 4,
+          title: "Rewrite billing",
+          status: "backlog",
+          approval: { review: { decision: "ask", reason: "It touches billing." } },
+        }),
+        boardCard({ id: "c4", number: 5, title: "Write the docs", status: "backlog", held: true }),
+      ],
+    },
+  };
+  state.cardDetails = {
+    c2: {
+      cardId: "c2",
+      description: "Port the tests from v1.",
+      acceptanceCriteria: ["Every old test passes"],
+      folder: { path: "/work/.worktrees/goal-1/c2", branch: "ctx/card/goal-1/c2" },
+    },
   };
   state.transcripts = Object.fromEntries(
     state.board.agents.map((boardAgent) => [
@@ -160,24 +234,57 @@ function setup(driver: string, { canOperate = true, hasOlder = false } = {}) {
   });
 }
 
-/** The block beside the thread's panel, which shows an opened agent as `RightPanelSurfaceContent` does. */
-function ThreadWithPanel() {
+/** The thread's right panel, showing a context-agent tab as `RightPanelSurfaceContent` does. */
+function Panel() {
   const surface = useRightPanelStore((store) =>
     selectActiveRightPanelSurface(store.byThreadKey, threadRef),
   );
+  if (surface?.kind !== "context-agent") return null;
+  return isContextAgentBoardSurface(surface) ? (
+    <section aria-label="Board" className="h-[40rem]">
+      <GoalBoardView environmentId={environmentId} threadId={threadId} />
+    </section>
+  ) : (
+    <section aria-label={surface.title} className="h-96">
+      <CardAgentView
+        key={surface.id}
+        environmentId={environmentId}
+        threadId={threadId}
+        subagentId={surface.subagentId}
+      />
+    </section>
+  );
+}
+
+/** The Card agents block beside the thread's panel. */
+function ThreadWithPanel() {
   return (
     <>
       <ThreadCardAgentsPanel environmentId={environmentId} threadId={threadId} />
-      {surface?.kind === "context-agent" ? (
-        <section aria-label={surface.title} className="h-96">
-          <CardAgentView
-            key={surface.id}
-            environmentId={environmentId}
-            threadId={threadId}
-            subagentId={surface.subagentId}
-          />
-        </section>
-      ) : null}
+      <Panel />
+    </>
+  );
+}
+
+/** The Goal line at the end of the timeline, built as the thread's lifecycle builds it. */
+function GoalLineWithPanel() {
+  const openBoard = useGoalBoardOpener(environmentId, {
+    id: threadId,
+    providerInstanceId: ProviderInstanceId.make("agent"),
+  });
+  const goal = goalNowItem({
+    threadId,
+    goal: { objective: "Ship the new parser", status: "active" },
+    isWorking: false,
+    onSendCommand: () => Promise.resolve(),
+    onOpenBoard: openBoard,
+  });
+  return (
+    <>
+      <div role="group" aria-label="Goal line">
+        {goal.actions}
+      </div>
+      <Panel />
     </>
   );
 }
@@ -262,4 +369,86 @@ it("lets a read-only client read an agent's conversation and older messages, not
 
   await view.getByRole("button", { name: "Show older messages" }).click();
   await vi.waitFor(() => expect(state.transcriptLimits.at(-1)).toBe(100));
+});
+
+it("opens the Goal board from the Card agents block and lists its cards by where they stand", async () => {
+  setup("contextAgent");
+  await using screen = await render(<ThreadWithPanel />);
+
+  await screen.getByRole("button", { name: "Board" }).click();
+  expect(
+    selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, threadRef),
+  ).toEqual({ id: "context-agent:board", kind: "context-agent" });
+  const board = screen.getByRole("region", { name: "Board" });
+  await expect.element(board.getByRole("heading", { name: "Goal" })).toBeVisible();
+  await expect.element(board.getByText("Ship the new parser")).toBeVisible();
+  await expect.element(board.getByText("Merges into main")).toBeVisible();
+  await expect.element(board.getByText(/^O1\s*The parser reads every fixture$/)).toBeVisible();
+  await expect.element(board.getByText("Met: Checked 40 errors.")).toBeVisible();
+
+  // Cards that wait for a person come first; a card waiting for approval stands apart.
+  const groups = [...board.element().querySelectorAll("[data-card-group]")].map((group) =>
+    group.getAttribute("data-card-group"),
+  );
+  expect(groups).toEqual(["human_decision", "approval", "in_progress", "backlog", "done"]);
+  const decision = board.getByRole("region", { name: "Needs a decision" });
+  await expect.element(decision).toMatchTextContent(/#3\s*Port the old tests\s*Failed repeatedly/);
+  await expect
+    .element(board.getByRole("region", { name: "Waiting for approval" }))
+    .toMatchTextContent(/#4\s*Rewrite billing/);
+  await expect
+    .element(board.getByRole("region", { name: "Backlog" }))
+    .toMatchTextContent(/#5\s*Write the docs\s*On hold/);
+
+  // Done cards start folded.
+  const done = board.getByRole("region", { name: "Done" });
+  expect(done.getByText("Read the grammar").all()).toHaveLength(0);
+  await done.getByRole("button", { name: /Done/ }).click();
+  await expect.element(done.getByText("Read the grammar")).toBeVisible();
+});
+
+it("opens the board from the Goal line, and a card to its details, task and agent", async () => {
+  setup("contextAgent");
+  await using screen = await render(<GoalLineWithPanel />);
+
+  await screen
+    .getByRole("group", { name: "Goal line" })
+    .getByRole("button", { name: "Board" })
+    .click();
+  const board = screen.getByRole("region", { name: "Board" });
+  await expect.element(board.getByText("Ship the new parser")).toBeVisible();
+
+  await board.getByRole("button", { name: /Port the old tests/ }).click();
+  await expect
+    .element(board.getByText("Failed repeatedly · Its check did not pass."))
+    .toBeVisible();
+  await expect.element(board.getByText("Two tests fail.")).toBeVisible();
+  await expect.element(board.getByText("Failed attempts: 3")).toBeVisible();
+  await expect.element(board.getByText("Port the tests from v1.")).toBeVisible();
+  await expect.element(board.getByText("Every old test passes")).toBeVisible();
+  await expect.element(board.getByText("/work/.worktrees/goal-1/c2")).toBeVisible();
+
+  await board.getByRole("button", { name: /Write the parser/ }).click();
+  await expect.element(board.getByText("Serves O1")).toBeVisible();
+  await expect.element(board.getByText("After #1")).toBeVisible();
+  await board.getByRole("button", { name: "Open agent" }).click();
+  expect(
+    selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, threadRef),
+  ).toMatchObject({ kind: "context-agent", subagentId: "verify" });
+});
+
+it("offers no board on a thread of another provider", async () => {
+  setup("claudeAgent");
+  await using screen = await render(
+    <>
+      <GoalLineWithPanel />
+      <ThreadCardAgentsPanel environmentId={environmentId} threadId={threadId} />
+    </>,
+  );
+
+  const goalLine = screen.getByRole("group", { name: "Goal line" });
+  await expect.element(goalLine.getByRole("button", { name: "Clear" })).toBeVisible();
+  expect(goalLine.getByRole("button", { name: "Board" }).all()).toHaveLength(0);
+  expect(screen.getByRole("button", { name: "Board" }).all()).toHaveLength(0);
+  expect(state.subscribed).toEqual([]);
 });

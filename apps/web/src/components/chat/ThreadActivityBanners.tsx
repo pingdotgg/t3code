@@ -99,6 +99,8 @@ export function goalNowItem(
     readonly goal: OrchestrationV2ProviderGoal;
     readonly isWorking: boolean;
     readonly onSendCommand: (text: string, failureMessage: string) => Promise<void>;
+    /** Opens the Goal's board; only a context-agent Goal has one. */
+    readonly onOpenBoard?: (() => void) | undefined;
   },
   resolve: MessageResolver = m,
 ): ThreadNowItem {
@@ -127,6 +129,14 @@ export function goalNowItem(
     // Clear stops goal work; Resume would stop unrelated work, so it waits.
     actions: (
       <>
+        {input.onOpenBoard === undefined ? null : (
+          <>
+            <InlineButton onClick={input.onOpenBoard}>
+              <T context="opens a context-agent Goal's board">Board</T>
+            </InlineButton>
+            <span aria-hidden>·</span>
+          </>
+        )}
         {presentation.canResume && !isWorking ? (
           <>
             <InlineButton

@@ -48,6 +48,7 @@ import {
   Bot,
   CircleDotIcon,
   Smartphone,
+  SquareKanban,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
@@ -79,6 +80,7 @@ import {
 import { isElectron } from "~/env";
 import type { DesktopPreviewOverlay } from "~/previewStateStore";
 import { linkedThreadTitle } from "~/linkedThreadSurface";
+import { isContextAgentBoardSurface } from "~/components/contextAgent/contextAgentSurface";
 import type { RightPanelSurface } from "~/rightPanelStore";
 import { cn } from "~/lib/utils";
 import { issueStatePresentation } from "~/components/issue/issuePresentation";
@@ -646,8 +648,11 @@ function surfaceTitle(
       // Until the thread's own title loads.
       return resolve(msg("Thread"));
     case "workflow-run":
-    case "context-agent":
       return surface.title;
+    case "context-agent":
+      return isContextAgentBoardSurface(surface)
+        ? resolve(msg("Board", { $context: "right panel tab: a context-agent Goal's board" }))
+        : surface.title;
     case "linked-thread":
       return linkedThreadTitle(
         surface,
@@ -750,7 +755,11 @@ function SurfaceIcon({
     case "workflow-run":
       return <WorkflowIcon className="size-3 shrink-0" />;
     case "context-agent":
-      return <Bot className="size-3 shrink-0" />;
+      return isContextAgentBoardSurface(surface) ? (
+        <SquareKanban className="size-3 shrink-0" />
+      ) : (
+        <Bot className="size-3 shrink-0" />
+      );
     case "device":
       return surface.target?.platform === "ios" ? (
         <AppleIcon className="size-3 shrink-0" />
