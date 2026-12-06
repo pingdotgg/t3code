@@ -31,7 +31,7 @@ export function SettingsAppearanceRouteScreen() {
       >
         <ThemeAppearanceSection />
         {Platform.OS === "android" ? <AndroidNavigationAppearanceSection /> : null}
-        {Platform.OS === "android" ? <AndroidLayoutAppearanceSection /> : null}
+        <AndroidLayoutAppearanceSection />
         <TextAppearanceSection />
         <TerminalAppearanceSection />
         <CodeAppearanceSection />
