@@ -30,7 +30,7 @@ import type { Dispatch, RefObject, SetStateAction } from "react";
 
 /**
  * The composer's key handling inside the editor: send shortcuts, the slash/mention menu,
- * prompt history on ArrowUp/ArrowDown, plan-mode toggle, prompt suggestions on Tab, and list continuation.
+ * prompt history on ArrowUp/ArrowDown, plan-mode toggle, accepting prompt suggestions, and list continuation.
  * Returns the editor's key handler; it reads the inputs captured by the render that built it.
  */
 export function composerCommandKeyHandler(input: {
@@ -87,7 +87,7 @@ export function composerCommandKeyHandler(input: {
     dispatchMode: ComposerDispatchMode,
     submissionIntent: ComposerSubmissionIntent,
   ) => void;
-  /** Predicted next prompt that Tab fills into an empty composer; Escape dismisses it. */
+  /** Predicted next prompt that Tab or ArrowRight fills into an empty composer; Escape dismisses it. */
   readonly promptSuggestion: string | null;
   readonly dismissPromptSuggestion: () => void;
 }) {
@@ -249,7 +249,8 @@ export function composerCommandKeyHandler(input: {
         key === "ArrowDown" ||
         key === "ArrowUp" ||
         key === "Enter" ||
-        key === "Tab")
+        key === "Tab" ||
+        key === "ArrowRight")
         ? resolveActiveComposerTrigger().trigger
         : null;
     const menuIsActive = trigger !== null;
@@ -287,7 +288,7 @@ export function composerCommandKeyHandler(input: {
     }
     const acceptedSuggestion = promptSuggestionToAccept(promptSuggestion, promptRef.current);
     if (
-      key === "Tab" &&
+      (key === "Tab" || key === "ArrowRight") &&
       acceptedSuggestion !== null &&
       !menuIsActive &&
       !event.shiftKey &&
