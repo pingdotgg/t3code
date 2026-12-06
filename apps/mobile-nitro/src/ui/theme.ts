@@ -134,11 +134,13 @@ function applyIosThemeVariables(
   };
 }
 
-/** Mirrors apps/mobile's withVisibleSelection: a selected row stays visible on the drawer. */
+/** Mirrors apps/mobile's withVisibleSelection: a selected row stays visible on drawer and screen. */
 function withVisibleSelection(variables: MobileThemeVariables): MobileThemeVariables {
+  const screen = variables["--color-screen"];
+  const drawer = flattenThemeColor(variables["--color-drawer"], screen);
   const selected = themeColorWithContrast(
-    flattenThemeColor(variables["--color-thread-selected"], variables["--color-drawer"]),
-    flattenThemeColor(variables["--color-drawer"], variables["--color-screen"]),
+    flattenThemeColor(variables["--color-thread-selected"], drawer),
+    [drawer, screen],
     1.2,
   );
   return {

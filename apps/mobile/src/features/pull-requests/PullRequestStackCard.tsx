@@ -62,29 +62,29 @@ export function PullRequestStackCard(props: {
               m,
             );
             return (
-              <View key={layer.number} className={selected ? "bg-thread-selected" : undefined}>
-                <PullRequestCardRow
-                  title={layer.title ?? layer.headBranch}
-                  icon={status.icon}
-                  tint={status.tint}
-                  value={selected ? gt({ context: "current stack layer" })`Current` : status.label}
-                  detail={`#${layer.number} · ${gt`${{ position: index + 1 }} of ${{ total: stack.layers.length }}`}`}
-                  onPress={
-                    selected
-                      ? undefined
-                      : () =>
-                          navigation.dispatch(
-                            StackActions.push(
-                              "PullRequest",
-                              withKnownPullRequestSummary(
-                                pullRequestLayerParams(props.params, layer.number),
-                              ),
+              <PullRequestCardRow
+                key={layer.number}
+                title={layer.title ?? layer.headBranch}
+                icon={status.icon}
+                tint={status.tint}
+                selected={selected}
+                value={selected ? gt({ context: "current stack layer" })`Current` : status.label}
+                detail={`#${layer.number} · ${gt`${{ position: index + 1 }} of ${{ total: stack.layers.length }}`}`}
+                onPress={
+                  selected
+                    ? undefined
+                    : () =>
+                        navigation.dispatch(
+                          StackActions.push(
+                            "PullRequest",
+                            withKnownPullRequestSummary(
+                              pullRequestLayerParams(props.params, layer.number),
                             ),
-                          )
-                  }
-                  last={index === stack.layers.length - 1}
-                />
-              </View>
+                          ),
+                        )
+                }
+                last={index === stack.layers.length - 1}
+              />
             );
           })}
           <Text className="px-4 py-3 text-xs text-foreground-muted">

@@ -207,7 +207,7 @@ export interface ThreadRowTone {
   readonly muted: string;
   readonly tertiary: string;
   readonly time: string;
-  /** Set on a selected sidebar row, where it replaces every status color. */
+  /** Set on a selected row, where it replaces every status color. */
   readonly status: string | null;
 }
 
@@ -228,7 +228,7 @@ function buildThemeRowStyles(theme: Theme) {
     time: theme.drawerForegroundMuted,
     status: null,
   };
-  const sidebarSelectedTone: ThreadRowTone = {
+  const selectedTone: ThreadRowTone = {
     foreground: theme.threadSelectedForeground,
     secondary: theme.threadSelectedForeground,
     muted: theme.threadSelectedForegroundMuted,
@@ -238,8 +238,9 @@ function buildThemeRowStyles(theme: Theme) {
   };
   return {
     screenBg: { background: theme.screen },
-    selectedBg: { background: theme.splitSelection },
+    selectedBg: { background: theme.threadSelected },
     dividerBg: { background: theme.borderSubtle },
+    dividerClearBg: { background: theme.screenClear },
     // A fill with a corner radius and no clipping, so a row costs no offscreen pass.
     sidebarBg: { background: theme.drawer, cornerRadius: SIDEBAR_ROW_RADIUS },
     sidebarSelectedBg: { background: theme.threadSelected, cornerRadius: SIDEBAR_ROW_RADIUS },
@@ -247,7 +248,7 @@ function buildThemeRowStyles(theme: Theme) {
     sidebarSwipe: { cornerRadius: SIDEBAR_ROW_RADIUS },
     screenTone,
     sidebarTone,
-    sidebarSelectedTone,
+    selectedTone,
   };
 }
 
@@ -1323,11 +1324,11 @@ function ThreadListRowView(props: ThreadRowData) {
     onAcknowledgeWoke: () => Actions.acknowledgeWoke(thread, item.item.wokeAt ?? ""),
   };
   const sidebarPane = context.sidebarPane;
-  const tone = !sidebarPane
-    ? rowStyles.screenTone
-    : context.selected
-      ? rowStyles.sidebarSelectedTone
-      : rowStyles.sidebarTone;
+  const tone = context.selected
+    ? rowStyles.selectedTone
+    : sidebarPane
+      ? rowStyles.sidebarTone
+      : rowStyles.screenTone;
   const inFolder = variant === "folder";
   const folderCard = inFolder ? threadCardStatus(thread, item.item.wokeAt, context.selected) : null;
   const usesCustomLayout =
@@ -1462,7 +1463,10 @@ function ThreadListRowView(props: ThreadRowData) {
     >
       {body}
       {variant === "card" && item.showTrailingDivider && !sidebarPane ? (
-        <View layout={DIVIDER_LAYOUT} style={rowStyles.dividerBg} />
+        <View
+          layout={DIVIDER_LAYOUT}
+          style={context.selected ? rowStyles.dividerClearBg : rowStyles.dividerBg}
+        />
       ) : null}
     </Pressable>
   );
@@ -1483,9 +1487,7 @@ function ThreadListRowView(props: ThreadRowData) {
       hasActions={canSwipe}
       compact={variant !== "card"}
       resetKey={`${thread.environmentId}:${thread.id}:${variant}:${snoozedRow}:${thread.settledAt}:${thread.unsettledAt}:${thread.snoozedUntil}:${thread.pinnedAt}`}
-      background={
-        sidebarPane ? theme.drawer : context.selected ? theme.splitSelection : theme.screen
-      }
+      background={sidebarPane ? theme.drawer : theme.screen}
       {...(sidebarPane ? { layout: SIDEBAR_ROW_LAYOUT, style: rowStyles.sidebarSwipe } : {})}
       onAction={handleAction}
     >

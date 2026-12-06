@@ -1,4 +1,5 @@
 import * as NodeModule from "node:module";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 
 const requireFromNative = NodeModule.createRequire(
@@ -54,8 +55,14 @@ vi.mock("../../../connection/catalog", () => ({
   environmentCatalog: { catalogValueAtom: { isReady: false } },
 }));
 vi.mock("../../../state/presentation", () => ({ environmentPresentations: {} }));
+const mockRegistry = new Map<unknown, unknown>();
 vi.mock("../../../state/atom-registry", () => ({
-  appAtomRegistry: { get: (atom: unknown) => atom },
+  appAtomRegistry: {
+    get: (atom: unknown) => (mockRegistry.has(atom) ? mockRegistry.get(atom) : atom),
+    set: (atom: unknown, value: unknown) => {
+      mockRegistry.set(atom, value);
+    },
+  },
 }));
 // The shell has loaded without a row for the chat: it leaves an idle subagent out.
 vi.mock("../../../state/shell", () => ({
@@ -66,7 +73,12 @@ vi.mock("../../../state/threads", () => ({
   startOpeningEnvironmentThread: vi.fn(),
 }));
 
-import { launchWorkspaceURL } from "./workspace-selection-store";
+import {
+  forgetWorkspaceThread,
+  lastOpenedThreadKeyAtom,
+  launchWorkspaceURL,
+  recordWorkspaceSelections,
+} from "./workspace-selection-store";
 
 it("reopens a remembered chat whose id has reserved characters at that same chat", async () => {
   const url = await launchWorkspaceURL();
@@ -80,4 +92,62 @@ it("reopens a remembered chat whose id has reserved characters at that same chat
     name: "Thread",
     params: { environmentId: ENVIRONMENT_ID, threadId: MCP_THREAD_ID },
   });
+});
+
+it("remembers the last opened thread across returning to Home and ignores drafts and sheets", () => {
+  mockRegistry.clear();
+  const makeState = (routes: ReadonlyArray<{ readonly name: string; readonly params?: object }>) =>
+    ({
+      index: routes.length - 1,
+      key: "stack",
+      routeNames: [],
+      routes: routes.map((route, index) => ({ key: `${route.name}-${index}`, ...route })),
+      stale: false,
+      type: "stack",
+    }) as Parameters<typeof recordWorkspaceSelections>[0];
+
+  recordWorkspaceSelections(makeState([{ name: "Home" }]));
+  expect(mockRegistry.get(lastOpenedThreadKeyAtom)).toBeUndefined();
+
+  recordWorkspaceSelections(
+    makeState([
+      { name: "Home" },
+      { name: "Thread", params: { environmentId: ENVIRONMENT_ID, threadId: MCP_THREAD_ID } },
+    ]),
+  );
+  expect(mockRegistry.get(lastOpenedThreadKeyAtom)).toBe(`${ENVIRONMENT_ID}:${MCP_THREAD_ID}`);
+
+  // Returning to Home preserves the last opened thread so the list row stays highlighted.
+  recordWorkspaceSelections(makeState([{ name: "Home" }]));
+  expect(mockRegistry.get(lastOpenedThreadKeyAtom)).toBe(`${ENVIRONMENT_ID}:${MCP_THREAD_ID}`);
+
+  // Opening a new-task draft or a row action sheet does not overwrite the last opened thread.
+  recordWorkspaceSelections(
+    makeState([{ name: "Home" }, { name: "Thread", params: { draft: { requestId: "draft-1" } } }]),
+  );
+  recordWorkspaceSelections(
+    makeState([
+      { name: "Home" },
+      {
+        name: "ThreadGuestShare",
+        params: { environmentId: ENVIRONMENT_ID, threadId: "other-thread" },
+      },
+    ]),
+  );
+  expect(mockRegistry.get(lastOpenedThreadKeyAtom)).toBe(`${ENVIRONMENT_ID}:${MCP_THREAD_ID}`);
+
+  // Opening a different thread updates the remembered key.
+  recordWorkspaceSelections(
+    makeState([
+      { name: "Home" },
+      { name: "Thread", params: { environmentId: ENVIRONMENT_ID, threadId: "thread-2" } },
+    ]),
+  );
+  expect(mockRegistry.get(lastOpenedThreadKeyAtom)).toBe(`${ENVIRONMENT_ID}:thread-2`);
+
+  // Forgetting a different thread keeps the remembered key; forgetting the matching one clears it.
+  forgetWorkspaceThread(EnvironmentId.make(ENVIRONMENT_ID), ThreadId.make(MCP_THREAD_ID));
+  expect(mockRegistry.get(lastOpenedThreadKeyAtom)).toBe(`${ENVIRONMENT_ID}:thread-2`);
+  forgetWorkspaceThread(EnvironmentId.make(ENVIRONMENT_ID), ThreadId.make("thread-2"));
+  expect(mockRegistry.get(lastOpenedThreadKeyAtom)).toBeNull();
 });

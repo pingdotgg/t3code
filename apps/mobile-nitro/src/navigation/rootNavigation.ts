@@ -38,6 +38,7 @@ import {
   getTabSplitLayout,
   shouldHideComposeTabBar,
   useIsSplitExpanded,
+  useSplitRole,
 } from "./splitView.ts";
 
 type Container = ComponentRef<typeof NavigationContainer>;
@@ -64,6 +65,12 @@ const selectedSplitDetailsAtom = Atom.make<
 >({}).pipe(Atom.keepAlive, Atom.withLabel("nitro:selected-split-details"));
 
 const NULL_DETAIL_ATOM = Atom.make<SelectedSplitDetail | null>(null).pipe(Atom.keepAlive);
+const NULL_THREAD_KEY_ATOM = Atom.make<string | null>(null).pipe(Atom.keepAlive);
+
+const lastOpenedThreadKeyAtom = Atom.make<string | null>(null).pipe(
+  Atom.keepAlive,
+  Atom.withLabel("nitro:last-opened-thread-key"),
+);
 
 function sameSelectedDetail(
   left: SelectedSplitDetail | null,
@@ -99,6 +106,18 @@ function selectedDetailAtomForTab(tab: keyof TabRoutes): Atom.Atom<SelectedSplit
 export function useSelectedSplitDetail(tab: keyof TabRoutes): SelectedSplitDetail | null {
   const expanded = useIsSplitExpanded();
   return useAtomValue(expanded ? selectedDetailAtomForTab(tab) : NULL_DETAIL_ATOM);
+}
+
+/**
+ * Reads the last opened thread key for single-column list highlighting.
+ * Returns `null` without subscribing when rendered in an expanded split sidebar.
+ */
+export function useLastOpenedThreadKey(): string | null {
+  const splitRole = useSplitRole();
+  const expanded = useIsSplitExpanded();
+  return useAtomValue(
+    splitRole === "sidebar" && expanded ? NULL_THREAD_KEY_ATOM : lastOpenedThreadKeyAtom,
+  );
 }
 
 let container: Container | null = null;
@@ -332,6 +351,23 @@ function threadParams(environmentId: string, threadId: string) {
 
 const routeParams = (route: { readonly params?: object }) =>
   (route.params ?? {}) as Readonly<Record<string, unknown>>;
+
+function openedThreadKeyIn(stack: NavState | undefined): string | null {
+  if (stack === undefined) return null;
+  const thread = stack.routes
+    .slice(0, stack.index + 1)
+    .findLast((route) => route.name === "Thread");
+  const params = thread ? routeParams(thread) : undefined;
+  const environmentId =
+    typeof params?.environmentId === "string" ? params.environmentId.trim() : "";
+  const threadId = typeof params?.threadId === "string" ? params.threadId.trim() : "";
+  if (!environmentId || !threadId) return null;
+  try {
+    return `${EnvironmentId.make(environmentId)}:${ThreadId.make(threadId)}`;
+  } catch {
+    return null;
+  }
+}
 
 function isThreadOnActiveStack(ref: ScopedThreadRef): boolean {
   const chats = stackOf("Chats");
@@ -638,6 +674,18 @@ export function recordRootNavigationState(): void {
     current.threadRef?.threadId !== threadRef?.threadId
   ) {
     appAtomRegistry.set(activeNavigationRouteAtom, { name: nextName, threadRef });
+  }
+
+  const openedThreadKey =
+    openedThreadKeyIn(activeTabEntry()?.stack) ??
+    (route?.name === "Thread" && threadRef !== null
+      ? `${threadRef.environmentId}:${threadRef.threadId}`
+      : null);
+  if (
+    openedThreadKey !== null &&
+    appAtomRegistry.get(lastOpenedThreadKeyAtom) !== openedThreadKey
+  ) {
+    appAtomRegistry.set(lastOpenedThreadKeyAtom, openedThreadKey);
   }
 
   // Record each tab's root detail route (route index 1) for expanded split sidebar highlighting.

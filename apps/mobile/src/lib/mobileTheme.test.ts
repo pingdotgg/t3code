@@ -177,6 +177,10 @@ describe("mobile themes", () => {
           contrastRatio(selected, flattenThemeColor(variables["--color-drawer"], sheet)),
           `${platform} ${appearance}: selected row on drawer`,
         ).toBeGreaterThanOrEqual(1.2);
+        expect(
+          contrastRatio(selected, variables["--color-screen"]),
+          `${platform} ${appearance}: selected row on screen`,
+        ).toBeGreaterThanOrEqual(1.2);
         for (const role of [
           "--color-thread-selected-foreground",
           "--color-thread-selected-foreground-muted",

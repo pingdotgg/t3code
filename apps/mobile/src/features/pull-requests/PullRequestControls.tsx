@@ -45,26 +45,40 @@ export function PullRequestCardRow(props: {
   readonly onPress?: () => void;
   readonly accessibilityLabel?: string;
   readonly destructive?: boolean;
+  readonly selected?: boolean;
   readonly last?: boolean;
   readonly compact?: boolean;
   readonly menu?: boolean;
   readonly expanded?: boolean;
   readonly children?: ReactNode;
 }) {
+  const mutedTextClassName = props.selected
+    ? "text-thread-selected-foreground-muted"
+    : "text-foreground-muted";
   return (
     <Pressable
       accessibilityRole={props.onPress || props.menu ? "button" : undefined}
       accessibilityLabel={props.accessibilityLabel}
-      accessibilityState={props.expanded === undefined ? undefined : { expanded: props.expanded }}
+      accessibilityState={
+        props.expanded === undefined && props.selected === undefined
+          ? undefined
+          : {
+              ...(props.expanded === undefined ? {} : { expanded: props.expanded }),
+              ...(props.selected === undefined ? {} : { selected: props.selected }),
+            }
+      }
       onPress={props.onPress}
       disabled={!props.onPress && !props.menu}
-      className={`${props.compact ? "min-h-11 py-2.5" : "min-h-13 py-3"} flex-row items-center gap-3 px-4 ${props.last || props.compact ? "" : "border-b border-border-subtle"} ${props.onPress ? "active:opacity-70" : ""}`}
+      className={`${props.compact ? "min-h-11 py-2.5" : "min-h-13 py-3"} flex-row items-center gap-3 px-4 ${props.last || props.compact ? "" : "border-b border-border-subtle"} ${props.selected ? "bg-thread-selected" : ""} ${props.onPress ? "active:opacity-70" : ""}`}
     >
       <SymbolView
         name={props.icon}
         size={18}
         tintColorClassName={
-          props.destructive ? "accent-danger-foreground" : (props.tint ?? "accent-icon-muted")
+          props.destructive
+            ? "accent-danger-foreground"
+            : (props.tint ??
+              (props.selected ? "accent-thread-selected-foreground" : "accent-icon-muted"))
         }
       />
       <View className="min-w-0 flex-1 gap-0.5">
@@ -72,13 +86,15 @@ export function PullRequestCardRow(props: {
           className={
             props.destructive
               ? "text-sm font-t3-medium text-danger-foreground"
-              : "text-sm font-t3-medium"
+              : props.selected
+                ? "text-sm font-t3-medium text-thread-selected-foreground"
+                : "text-sm font-t3-medium"
           }
         >
           {props.title}
         </Text>
         {props.detail ? (
-          <Text className="text-2xs text-foreground-muted" numberOfLines={2}>
+          <Text className={`text-2xs ${mutedTextClassName}`} numberOfLines={2}>
             {props.detail}
           </Text>
         ) : null}
@@ -86,7 +102,7 @@ export function PullRequestCardRow(props: {
       {props.children ??
         (props.value ? (
           <Text
-            className={`${props.compact ? "max-w-[38%] text-2xs" : "max-w-[60%] text-xs"} shrink text-right text-foreground-muted`}
+            className={`${props.compact ? "max-w-[38%] text-2xs" : "max-w-[60%] text-xs"} shrink text-right ${mutedTextClassName}`}
             numberOfLines={2}
           >
             {props.value}
@@ -102,7 +118,9 @@ export function PullRequestCardRow(props: {
                 : "chevron.down"
           }
           size={11}
-          tintColorClassName="accent-icon-muted"
+          tintColorClassName={
+            props.selected ? "accent-thread-selected-foreground-muted" : "accent-icon-muted"
+          }
         />
       ) : null}
     </Pressable>

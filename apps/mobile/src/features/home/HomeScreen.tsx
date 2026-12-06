@@ -58,6 +58,7 @@ import {
   useNativeLayoutMetrics,
 } from "../../native/native-layout-metrics";
 import { useWorkspaceListEmptyTopInset } from "../layout/workspace/workspace-list-insets";
+import { lastOpenedThreadKeyAtom } from "../layout/workspace/workspace-selection-store";
 import { useNativeWorkspaceColumnsSupported } from "../../native/NativeWorkspaceColumns";
 import { requestThreadMessageJump } from "../threads/threadMessageJump";
 import { useThreadListSearchMatches } from "../threads/useThreadListSearchMatches";
@@ -66,7 +67,7 @@ import {
   useThreadListV2,
   useThreadListV2SnoozePresets,
 } from "../threads/useThreadListV2";
-import { useSidebarRowThreadKey } from "../threads/useSidebarRowThreadKey";
+import { useSidebarRowThreadKey, useThreadProjectRef } from "../threads/useSidebarRowThreadKey";
 import { useThreadListNow } from "../threads/use-thread-list-now";
 import { useSearchScrollRestoration } from "../layout/workspace/useSearchScrollRestoration";
 import { useThreadJumpShortcuts } from "../keyboard/threadKeyboardShortcuts";
@@ -225,7 +226,8 @@ export function HomeScreen(props: HomeScreenProps) {
   const threadsTab = useWorkspaceTabsSelector((state) => state.tabs.threads);
   const [initialScrollOffset] = useState(() => workspace?.getScrollOffset("threads") ?? 0);
   const primaryColumn = use(NativePrimaryColumnContext);
-  const sidebarSurface = usePaneRole() === "sidebar" && primaryColumn !== null;
+  const inSidebar = usePaneRole() === "sidebar";
+  const sidebarSurface = inSidebar && primaryColumn !== null;
   const contentBackground = sidebarSurface ? "bg-drawer" : "bg-screen";
   const containerClassName = cn(
     "flex-1",
@@ -233,8 +235,16 @@ export function HomeScreen(props: HomeScreenProps) {
   );
   const columnMetrics = useNativeColumnLayoutMetrics();
   const activeNewTask = useActiveNewTask();
-  const sidebarRowThreadKey = useSidebarRowThreadKey(primaryColumn?.selectedThreadKey ?? null);
-  const selectedThreadKey = activeNewTask ? null : sidebarRowThreadKey;
+  const openThreadKey = primaryColumn?.selectedThreadKey ?? null;
+  const folderOpenThreadKey = activeNewTask ? null : openThreadKey;
+  const openThreadProjectRef = useThreadProjectRef(folderOpenThreadKey);
+  const lastOpenedThreadKey = useAtomValue(lastOpenedThreadKeyAtom);
+  const openRowThreadKey = useSidebarRowThreadKey(openThreadKey);
+  const shelfSelectedThreadKey = activeNewTask ? null : openRowThreadKey;
+  const highlightedRowThreadKey = useSidebarRowThreadKey(
+    inSidebar ? openThreadKey : (openThreadKey ?? lastOpenedThreadKey),
+  );
+  const selectedThreadKey = activeNewTask ? null : highlightedRowThreadKey;
   const fullSwipeWidth = primaryColumn && columnMetrics ? columnMetrics.width - 20 : undefined;
   const queuedThreadKeys = useQueuedThreadKeys();
   const openSwipeableRef = useRef<SwipeableMethods | null>(null);
@@ -455,7 +465,8 @@ export function HomeScreen(props: HomeScreenProps) {
     threads: props.threads,
     filterScope: v2ScopedProjectGroup,
     collapsedKeys: collapsedProjectFolderKeys,
-    selectedThreadKey,
+    selectedThreadKey: folderOpenThreadKey,
+    preferredProjectRef: openThreadProjectRef,
   });
   const now = useThreadListNow(props.threads);
   const {
@@ -505,7 +516,7 @@ export function HomeScreen(props: HomeScreenProps) {
     projectFolders,
     snoozedShelfExpanded,
     settledShelfExpanded,
-    selectedThreadKey,
+    selectedThreadKey: shelfSelectedThreadKey,
   });
   // Called as `props.onSelectThread(...)`, the compiler would cache this handler on the whole
   // props object, which is new on every render of Home's parent.

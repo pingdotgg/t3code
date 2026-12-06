@@ -21,11 +21,14 @@ const CARD_TEXT_ROLES = [
   "--color-primary-text",
 ] as const;
 
-// A selected row in a sidebar sits on the drawer, so it must stay visible there with its labels.
+// A selected row sits on the drawer in a sidebar and on the screen in a compact list, so it must
+// stay visible on both surfaces with its labels.
 function withVisibleSelection(variables: MobileThemeVariables): MobileThemeVariables {
+  const screen = variables["--color-screen"];
+  const drawer = flattenThemeColor(variables["--color-drawer"], screen);
   const selected = themeColorWithContrast(
-    flattenThemeColor(variables["--color-thread-selected"], variables["--color-drawer"]),
-    flattenThemeColor(variables["--color-drawer"], variables["--color-screen"]),
+    flattenThemeColor(variables["--color-thread-selected"], drawer),
+    [drawer, screen],
     1.2,
   );
   return {
