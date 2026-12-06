@@ -104,7 +104,7 @@ it.layer(NodeServices.layer)("discoverAntigravitySkills", (it) => {
       yield* writeSkill(path.join(plugins, "solo", "only", "solo-only"), skill("solo-only"));
       yield* fileSystem.writeFileString(
         path.join(profileDirectory, "config", "config.json"),
-        JSON.stringify({ plugins: { off: { enabled: false } } }),
+        JSON.stringify({ plugins: { demo: { enabled: null }, off: { enabled: false } } }),
       );
       yield* fileSystem.writeFileString(path.join(plugins, ".DS_Store"), "x");
       const input = { ...workspace, profileDirectory };
