@@ -17,6 +17,18 @@ export type {
   ResolvedFilePreviewSource,
 } from "./FilePreviewModal.types";
 
+interface ImageViewerLabels {
+  readonly loadFailed: string;
+  readonly retry: string;
+  readonly save: string;
+  readonly saved: string;
+  readonly saveFailed: string;
+  readonly photosAccessDenied: string;
+  readonly photosSaveFailed: string;
+  readonly ok: string;
+  readonly counters: readonly string[];
+}
+
 const NativeControls = requireNativeModule<{
   presentFile(
     uri: string,
@@ -27,6 +39,7 @@ const NativeControls = requireNativeModule<{
   presentFiles(
     uris: readonly (string | null)[],
     names: readonly string[],
+    labels: ImageViewerLabels,
     selectedIndex: number,
     sourceIdentifiers: readonly string[],
     identifier: string,
@@ -66,6 +79,19 @@ function NativeFilePreview(props: FilePreviewViewerProps) {
         images.map(
           (image) => image.name ?? m(msg({ context: "noun, preview window title" })`Preview`),
         ),
+        {
+          loadFailed: m(msg("This image could not be loaded.")),
+          retry: m(msg("Try Again")),
+          save: m(msg("Save to Photos")),
+          saved: m(msg("Saved to Photos")),
+          saveFailed: m(msg("Could not save image")),
+          photosAccessDenied: m(msg("Allow T3 Code to add photos in Settings.")),
+          photosSaveFailed: m(msg("Photos could not save this image.")),
+          ok: m(msg("OK")),
+          counters: images.map((_, index) =>
+            m(msg`${{ position: index + 1 }} of ${{ total: images.length }}`),
+          ),
+        },
         selectedIndex,
         images.map((image) => image.sourceIdentifier ?? ""),
         identifier,

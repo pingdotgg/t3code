@@ -552,6 +552,12 @@ export function previewDraftAttachments(
       0,
       attachments.findIndex((attachment) => attachment.id === id),
     ),
+    {
+      share: mNow(msg("Share")),
+      close: mNow(msg("Close")),
+      previous: mNow(msg({ context: "button, shows the previous attachment" })`Previous`),
+      next: mNow(msg({ context: "button, shows the next attachment" })`Next`),
+    },
   );
 }
 

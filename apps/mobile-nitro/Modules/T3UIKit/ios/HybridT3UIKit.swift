@@ -232,10 +232,9 @@ final class HybridT3UIKit: HybridT3UIKitSpec {
     }
   }
 
-  func saveToMediaLibrary(url: String, mimeType: String, name: String, toastMessage: String) throws
-    -> any Promise<Void>
+  func saveToMediaLibrary(url: String, mimeType: String, name: String, messages: MediaSaveMessages)
+    throws -> any Promise<Void>
   {
-    let _ = toastMessage
     return .async {
       guard let target = URL(string: url) else {
         throw RuntimeError("Invalid media URL.")
@@ -247,7 +246,7 @@ final class HybridT3UIKit: HybridT3UIKitSpec {
       let isVideo = baseMime.hasPrefix("video/")
       let status = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
       guard status == .authorized || status == .limited else {
-        throw RuntimeError("Allow Photos access in Settings to save media.")
+        throw RuntimeError(messages.accessDenied)
       }
 
       let localURL: URL
@@ -287,12 +286,7 @@ final class HybridT3UIKit: HybridT3UIKitSpec {
           if saved {
             continuation.resume()
           } else {
-            continuation.resume(
-              throwing: error
-                ?? RuntimeError(
-                  isVideo
-                    ? "Photos could not save this video."
-                    : "Photos could not save this image."))
+            continuation.resume(throwing: error ?? RuntimeError(messages.failed))
           }
         })
       }

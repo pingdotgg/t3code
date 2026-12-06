@@ -9,6 +9,20 @@ export interface ChoiceOption {
   readonly selected: boolean;
 }
 
+export interface MediaSaveMessages {
+  /** Shown as a toast on Android when non-empty. */
+  readonly saved: string;
+  readonly accessDenied: string;
+  readonly failed: string;
+}
+
+export interface CacheFilePreviewLabels {
+  readonly share: string;
+  readonly close: string;
+  readonly previous: string;
+  readonly next: string;
+}
+
 /** A button in {@linkcode T3UIKit.alert}: `default`, `cancel` or `destructive`. */
 export interface AlertButton {
   readonly title: string;
@@ -137,13 +151,13 @@ export declare class T3UIKit extends HybridObject {
 
   /**
    * Saves an image or video URL (remote HTTP(S) or local file) to Photos on iOS, or to
-   * Pictures/T3 Code or Movies/T3 Code on Android 10+. Shows `toastMessage` on Android when non-empty.
+   * Pictures/T3 Code or Movies/T3 Code on Android 10+.
    */
   saveToMediaLibrary(
     url: string,
     mimeType: string,
     name: string,
-    toastMessage: string,
+    messages: MediaSaveMessages,
   ): Promise<void>;
 
   /** An alert with a text field; resolves the text, or undefined when cancelled. */
@@ -213,7 +227,12 @@ export declare class T3UIKit extends HybridObject {
    * Quick Look over cache files (relative to the app's cache directory), opened at `index` and
    * swiping between them: images, videos, PDFs, text and other documents it can draw.
    */
-  previewCacheFiles(paths: string[], names: string[], index: number): void;
+  previewCacheFiles(
+    paths: string[],
+    names: string[],
+    index: number,
+    labels: CacheFilePreviewLabels,
+  ): void;
 
   /** A light impact haptic, like apps/mobile's on list actions. */
   impactHaptic(): void;

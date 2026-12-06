@@ -1,4 +1,4 @@
-import { T3UIKit } from "app-t3uikit";
+import { T3UIKit, type MediaSaveMessages } from "app-t3uikit";
 import * as Base64 from "effect/encoding/Base64";
 import { msg } from "gt-i18n";
 import { Platform } from "nitro-ui-core";
@@ -301,10 +301,10 @@ export function saveToMediaLibrary(
   url: string,
   mimeType: string,
   name: string,
-  toastMessage = "",
+  messages: MediaSaveMessages,
 ): Promise<void> {
   native ??= new T3UIKit();
-  return native.saveToMediaLibrary(url, baseMimeType(mimeType), name, toastMessage);
+  return native.saveToMediaLibrary(url, baseMimeType(mimeType), name, messages);
 }
 
 /** See T3UIKit.setHardwareKeyboardCommands. */
