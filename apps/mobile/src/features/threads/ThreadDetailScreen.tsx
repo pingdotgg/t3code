@@ -1,6 +1,5 @@
 import { ChildThreadApprovals } from "./ChildThreadApprovals";
 import { isProviderSessionDisconnected } from "@t3tools/client-runtime/state/thread-status";
-import { disconnectedSessionMessage } from "@t3tools/shared/orchestrationV2ThreadError";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { useOpenThreadInspector } from "./thread-inspector-navigation";
 import { useSidebarWorkspaceTabs } from "../layout/workspace/useSystemWorkspaceTabBar";
@@ -1780,7 +1779,10 @@ function ThreadDetailBody(
                   >
                     {disconnected ? (
                       <View className="px-4 pb-3">
-                        <Notice message={disconnectedSessionMessage} floating />
+                        <Notice
+                          message={gt`Disconnected. You can still read local history. Reconnect the provider in Settings to continue this conversation.`}
+                          floating
+                        />
                       </View>
                     ) : null}
                     {props.queuedRunEdit !== null ? (
