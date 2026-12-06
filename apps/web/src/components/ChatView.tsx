@@ -4028,7 +4028,9 @@ export default function ChatView(props: ChatViewProps) {
                   onUseArtifactTemplate={insertArtifactTemplateStable}
                   onSendAppMessage={sendAppMessageStable}
                   htmlRenderAnswers={htmlRenderAnswers}
-                  onAnswerHtmlRender={canOperateThread ? answerHtmlRenderStable : undefined}
+                  onAnswerHtmlRender={
+                    canOperateThread && !isProviderSubagent ? answerHtmlRenderStable : undefined
+                  }
                   isRevertingCheckpoint={isRevertingCheckpoint}
                   onImageExpand={onExpandTimelineImageStable}
                   onFileOpen={openFileAttachmentStable}

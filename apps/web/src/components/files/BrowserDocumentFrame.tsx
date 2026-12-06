@@ -314,7 +314,7 @@ function FileDocument(props: {
 /** Where `t3.submit` sends a page's answer: its thread, once. */
 export interface HtmlRenderAnswerTarget {
   readonly sent: boolean;
-  readonly send: (value: unknown, summary: string) => Promise<void>;
+  readonly send?: ((value: unknown, summary: string) => Promise<void>) | undefined;
 }
 
 /** Keep the initial URL while mounted; re-signing must not reload the page. */
@@ -383,7 +383,7 @@ export function HtmlRenderDocument(props: {
   };
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- posts allowed and blocked shortcuts to the sandboxed iframe's window
   useEffect(postShortcuts, [blocked, shortcuts]);
-  const answerAvailable = props.answer !== undefined;
+  const answerAvailable = props.answer?.send !== undefined;
   const answerSent = props.answer?.sent === true;
   const postSubmitState = () => {
     frameRef.current?.contentWindow?.postMessage(
@@ -407,8 +407,9 @@ export function HtmlRenderDocument(props: {
         );
       const answer = props.answer;
       if ("error" in request) return reply(request.error);
-      if (answer === undefined) return reply(gt`Sending is not available here.`);
-      if (answer.sent) return reply(gt`This page's answer was already sent.`);
+      if (answer?.sent) return reply(gt`This page's answer was already sent.`);
+      const send = answer?.send;
+      if (send === undefined) return reply(gt`Sending is not available here.`);
       if (sending.current) return reply(gt`Already sending.`);
       const activation = frameActivation(frame);
       if (activation === "none") return reply(gt`Send from a click in the page.`);
@@ -422,7 +423,7 @@ export function HtmlRenderDocument(props: {
             ) ?? Promise.resolve(false));
       void confirmed
         .then((ok) =>
-          ok ? answer.send(request.value, request.summary).then(() => undefined) : gt`Not sent.`,
+          ok ? send(request.value, request.summary).then(() => undefined) : gt`Not sent.`,
         )
         .catch((error: unknown) =>
           error instanceof Error && error.message.trim() !== ""

@@ -22811,5 +22811,6 @@
   "66d798472680bf85": "Nicht gesendet.",
   "031113458ba157f7": "Diese Seite gehört zu einem anderen Thread.",
   "93b0a28f2abb3a1d": ["Antwort von ", ["title"], " gesendet"],
-  "0b1937a417b95e1c": ["Antwort von ", ["title"], " gesendet: ", ["summary"]]
+  "0b1937a417b95e1c": ["Antwort von ", ["title"], " gesendet: ", ["summary"]],
+  "e293d73ab2cc03d0": [["server"], " auf Vollbild erweitern?"]
 }

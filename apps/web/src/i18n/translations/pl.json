@@ -24380,5 +24380,6 @@
   "66d798472680bf85": "Nie wysłano.",
   "031113458ba157f7": "Ta strona należy do innego wątku.",
   "93b0a28f2abb3a1d": ["Wysłano odpowiedź ze strony ", ["title"]],
-  "0b1937a417b95e1c": ["Wysłano odpowiedź ze strony ", ["title"], ": ", ["summary"]]
+  "0b1937a417b95e1c": ["Wysłano odpowiedź ze strony ", ["title"], ": ", ["summary"]],
+  "e293d73ab2cc03d0": ["Rozwinąć ", ["server"], " na pełny ekran?"]
 }

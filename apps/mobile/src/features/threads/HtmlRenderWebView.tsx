@@ -66,7 +66,7 @@ function postTheme(view: WebView<object> | null, theme: HtmlRenderTheme) {
 /** Where `t3.submit` sends a page's answer: its thread, once. */
 interface HtmlRenderAnswerTarget {
   readonly sent: boolean;
-  readonly send: (value: unknown, summary: string) => Promise<void>;
+  readonly send?: ((value: unknown, summary: string) => Promise<void>) | undefined;
 }
 
 // A WebView cannot prove the tap came from the reader, so each answer is confirmed natively.
@@ -155,7 +155,7 @@ export function HtmlRenderWebView(props: {
     shownTheme.current = theme;
     postTheme(webView.current, theme);
   }, [theme]);
-  const answerAvailable = props.answer !== undefined;
+  const answerAvailable = props.answer?.send !== undefined;
   const answerSent = props.answer?.sent === true;
   const postSubmitState = () =>
     postToPage(
@@ -173,15 +173,14 @@ export function HtmlRenderWebView(props: {
       );
     const answer = props.answer;
     if ("error" in request) return reply(request.error);
-    if (answer === undefined) return reply(gt`Sending is not available here.`);
-    if (answer.sent) return reply(gt`This page's answer was already sent.`);
+    if (answer?.sent) return reply(gt`This page's answer was already sent.`);
+    const send = answer?.send;
+    if (send === undefined) return reply(gt`Sending is not available here.`);
     if (sending.current) return reply(gt`Already sending.`);
     sending.current = true;
     const error = await confirmAnswer(props.title, request.summary)
       .then((confirmed) =>
-        confirmed
-          ? answer.send(request.value, request.summary).then(() => undefined)
-          : gt`Not sent.`,
+        confirmed ? send(request.value, request.summary).then(() => undefined) : gt`Not sent.`,
       )
       .catch((cause: unknown) =>
         cause instanceof Error && cause.message.trim() !== ""
@@ -306,22 +305,31 @@ export function ThreadHtmlRender(props: {
   const asset = useAssetUrlState(props.environmentId, resource);
   const answer: HtmlRenderAnswerTarget = {
     sent: props.answered !== undefined,
-    send: (value, summary) => {
-      const { text, record } = htmlRenderResultMessage({ attachmentId, title, value, summary });
-      return enqueueThreadOutboxMessage({
-        environmentId: props.environmentId,
-        threadId: props.threadId,
-        messageId: MessageId.make(uuidv4()),
-        commandId: CommandId.make(uuidv4()),
-        text,
-        context: { version: 1, records: [record] },
-        attachments: [],
-        dispatchMode: "queue",
-        // A refused answer (another device answered first) is not something to edit and resend.
-        restoreToDraft: false,
-        createdAt: new Date().toISOString(),
-      });
-    },
+    ...(props.canOperateThread
+      ? {
+          send: (value: unknown, summary: string) => {
+            const { text, record } = htmlRenderResultMessage({
+              attachmentId,
+              title,
+              value,
+              summary,
+            });
+            return enqueueThreadOutboxMessage({
+              environmentId: props.environmentId,
+              threadId: props.threadId,
+              messageId: MessageId.make(uuidv4()),
+              commandId: CommandId.make(uuidv4()),
+              text,
+              context: { version: 1, records: [record] },
+              attachments: [],
+              dispatchMode: "queue",
+              // A refused answer (another device answered first) is not something to edit and resend.
+              restoreToDraft: false,
+              createdAt: new Date().toISOString(),
+            });
+          },
+        }
+      : {}),
   };
   const refresh = useRefreshAssetUrl(props.environmentId, resource);
   // Signed URLs are re-minted periodically; following them would reload the page.
@@ -392,7 +400,7 @@ export function ThreadHtmlRender(props: {
             title={title}
             nested
             onLoadError={handleLoadError}
-            answer={props.canOperateThread ? answer : undefined}
+            answer={answer}
           />
         ) : failed || asset._tag === "Failure" ? (
           <Pressable

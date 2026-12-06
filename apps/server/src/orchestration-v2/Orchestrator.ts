@@ -7719,7 +7719,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         readonly commandId: CommandId;
         readonly commandType: OrchestrationV2Command["type"];
         readonly threadId: ThreadId;
-        readonly messageId: MessageId;
+        readonly excludeMessageId?: MessageId | undefined;
         readonly createdBy: string;
         readonly context: OrchestrationMessageContext | undefined;
       },
@@ -7757,8 +7757,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       );
       const answered = projection.messages.some(
         (message) =>
-          // Excludes self for unread-steer requeues and queued-run edits retaining their own answer.
-          message.id !== input.messageId &&
+          // Excludes self only for queued-run edits and validated unread-steer requeues.
+          message.id !== input.excludeMessageId &&
           (message.runId === null || !withdrawn.has(message.runId)) &&
           (message.context?.records ?? []).some((record) =>
             pageOf(record).some((page) => pages.has(page)),
@@ -7774,14 +7774,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
   ) {
     yield* ensureWithinTurnInputLimit(command, command.text);
-    yield* refuseRepeatedHtmlRenderResult({
-      commandId: command.commandId,
-      commandType: command.type,
-      threadId: command.threadId,
-      messageId: command.messageId,
-      createdBy: command.createdBy,
-      context: command.context,
-    });
     const keepRunIds = [
       command.manualContinuationOfRunId,
       command.restartContinuationOfRunId,
@@ -7835,6 +7827,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         return;
       }
     }
+    yield* refuseRepeatedHtmlRenderResult({
+      commandId: command.commandId,
+      commandType: command.type,
+      threadId: command.threadId,
+      ...(command.steerFollowUpOfRunId !== undefined
+        ? { excludeMessageId: command.messageId }
+        : {}),
+      createdBy: command.createdBy,
+      context: command.context,
+    });
     if (yield* isStaleQuestionWake(projection, command.messageId, command.notification)) {
       yield* emit(
         events,
@@ -13497,7 +13499,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         commandId: command.commandId,
         commandType: command.type,
         threadId: command.threadId,
-        messageId: queuedMessage.id,
+        excludeMessageId: queuedMessage.id,
         createdBy: "user",
         context: command.context ?? queuedMessage.context,
       },

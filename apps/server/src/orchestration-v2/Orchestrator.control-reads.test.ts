@@ -2938,6 +2938,33 @@ it.effect("an html_render page takes one answer, until its queued answer is canc
     assert.equal(userFacingDispatchErrorMessage(error), "This page's answer was already sent.");
     assert.lengthOf(yield* queuedAnswers, 1);
 
+    // Reusing the answered message id under a new command id is also refused on an ordinary send.
+    const reusedMessagePayload = htmlRenderResultMessage({
+      attachmentId: "thread-page-answer-00000000-0000-4000-8000-000000000000-html",
+      title: "Homelab updates",
+      value: { plex: "reused" },
+      summary: "Reused message id",
+    });
+    const reusedMessageError = yield* orchestrator
+      .dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("page-answer:reused-message-id"),
+        threadId,
+        messageId: MessageId.make("message:page-answer:laptop"),
+        text: reusedMessagePayload.text,
+        context: { version: 1, records: [reusedMessagePayload.record] },
+        attachments: [],
+        dispatchMode: { type: "queue_after_active" },
+        createdBy: "user",
+        creationSource: "web",
+      })
+      .pipe(Effect.flip);
+    assert.instanceOf(reusedMessageError, Orchestrator.OrchestratorCommandRejectedError);
+    assert.equal(
+      userFacingDispatchErrorMessage(reusedMessageError),
+      "This page's answer was already sent.",
+    );
+
     // Editing another queued message to attach a second answer for the same page is also refused,
     // while editing the original queued answer while retaining its own context succeeds.
     yield* send("ordinary", { text: "Ordinary follow-up" }, { type: "queue_after_active" });

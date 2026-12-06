@@ -335,12 +335,29 @@ export function McpAppFrame(props: {
         if (
           mode === "fullscreen" &&
           (!fullscreenSupported ||
-            frameActivation(frameRef.current) !== "frame" ||
             readLive().props.awaitingUser === true ||
             isConfirmDialogActive() ||
             (otherFullscreen !== null && otherFullscreen !== boxRef.current))
         ) {
           return readLive().displayMode;
+        }
+        if (mode === "fullscreen") {
+          const activation = frameActivation(frameRef.current);
+          if (activation === "none") return readLive().displayMode;
+          if (activation === "maybe-host") {
+            const approved = await requestConfirmDialog(
+              m(msg`Expand ${{ server: app.server }} to full screen?`),
+            );
+            const nextOtherFullscreen = document.querySelector("[data-mcp-app-fullscreen]");
+            if (
+              approved !== true ||
+              hostRef.current !== host ||
+              readLive().props.awaitingUser === true ||
+              (nextOtherFullscreen !== null && nextOtherFullscreen !== boxRef.current)
+            ) {
+              return readLive().displayMode;
+            }
+          }
         }
         setDisplayMode(mode);
         return mode;

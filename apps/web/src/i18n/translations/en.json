@@ -22451,5 +22451,6 @@
   "66d798472680bf85": "Not sent.",
   "031113458ba157f7": "This page belongs to another thread.",
   "93b0a28f2abb3a1d": ["Sent answer from ", ["title"]],
-  "0b1937a417b95e1c": ["Sent answer from ", ["title"], ": ", ["summary"]]
+  "0b1937a417b95e1c": ["Sent answer from ", ["title"], ": ", ["summary"]],
+  "e293d73ab2cc03d0": ["Expand ", ["server"], " to full screen?"]
 }

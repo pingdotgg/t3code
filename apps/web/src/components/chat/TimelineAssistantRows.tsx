@@ -396,12 +396,16 @@ export function HtmlRenderTimelineRow({
         threadRef={origin ?? undefined}
         onFullscreenChange={onFullscreenChange}
         answer={
-          onAnswerHtmlRender === undefined || origin === null
+          answered === undefined && (onAnswerHtmlRender === undefined || origin === null)
             ? undefined
             : {
                 sent: answered !== undefined,
-                send: (value, summary) =>
-                  onAnswerHtmlRender(origin, row.htmlRender, value, summary),
+                ...(onAnswerHtmlRender !== undefined && origin !== null
+                  ? {
+                      send: (value: unknown, summary: string) =>
+                        onAnswerHtmlRender(origin, row.htmlRender, value, summary),
+                    }
+                  : {}),
               }
         }
       />

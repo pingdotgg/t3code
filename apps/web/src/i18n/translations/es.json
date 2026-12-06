@@ -22743,5 +22743,6 @@
   "66d798472680bf85": "No enviado.",
   "031113458ba157f7": "Esta página pertenece a otro hilo.",
   "93b0a28f2abb3a1d": ["Respuesta enviada desde ", ["title"]],
-  "0b1937a417b95e1c": ["Respuesta enviada desde ", ["title"], ": ", ["summary"]]
+  "0b1937a417b95e1c": ["Respuesta enviada desde ", ["title"], ": ", ["summary"]],
+  "e293d73ab2cc03d0": ["¿Ampliar ", ["server"], " a pantalla completa?"]
 }
