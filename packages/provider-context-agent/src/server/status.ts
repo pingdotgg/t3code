@@ -1,8 +1,14 @@
 /**
- * The app answers its own status over HTTP (`GET /api/models?provider=…`, `GET /api/auth`).
+ * The app answers its own status over HTTP (`GET /api/models?provider=…`, `GET /api/auth`,
+ * `GET /api/accounts/quota?provider=…`).
  * The probe also keeps which T3 model slug is which engine selection, for the adapter.
  */
-import type { ServerProviderAuth, ServerProviderModel } from "@t3tools/contracts";
+import type {
+  ServerProviderAuth,
+  ServerProviderModel,
+  ServerProviderUsageLimits,
+  ServerProviderUsageWindow,
+} from "@t3tools/contracts";
 import type { ContextAgentSettings } from "../settings.ts";
 import { createModelCapabilities } from "@t3tools/shared/model";
 import * as DateTime from "effect/DateTime";
@@ -20,6 +26,11 @@ import {
   type ProviderProbeResult,
   type ServerProviderDraft,
 } from "@t3tools/provider-core/server/snapshotProbe";
+import {
+  clampPercent,
+  makeUnavailableUsageLimits,
+  makeUsageLimits,
+} from "@t3tools/provider-core/server/usageLimits";
 
 import {
   CONTEXT_AGENT_DEFAULT_MODEL_SLUG,
@@ -249,6 +260,181 @@ function contextAgentAuth(state: Option.Option<EngineAuthState>): {
   }
 }
 
+/** `GET /api/accounts/quota?provider=…`: each profile's windows as its provider reports them. */
+const EngineQuotaWindowSchema = Schema.Struct({
+  name: Schema.String,
+  usedPercent: Schema.Finite,
+  windowSeconds: Schema.NullOr(Schema.Finite),
+  resetsAt: Schema.NullOr(Schema.String),
+});
+type EngineQuotaWindow = typeof EngineQuotaWindowSchema.Type;
+const EngineQuotaReportSchema = Schema.fromJsonString(
+  Schema.Struct({
+    accounts: Schema.Array(
+      Schema.Struct({
+        selected: Schema.Boolean,
+        quota: Schema.TaggedUnion({
+          observed: { windows: Schema.Array(EngineQuotaWindowSchema) },
+          // The last observation, kept after a newer lookup failed.
+          stale: { windows: Schema.Array(EngineQuotaWindowSchema) },
+          unavailable: { reason: Schema.String },
+        }),
+      }),
+    ),
+  }),
+);
+const decodeEngineQuotaReport = Schema.decodeUnknownOption(EngineQuotaReportSchema);
+
+type SubscriptionProvider = (typeof SUBSCRIPTION_PROVIDERS)[number];
+const SUBSCRIPTION_NAMES = {
+  openai: "ChatGPT",
+  anthropic: "Claude",
+} satisfies Record<SubscriptionProvider, string>;
+
+const WEEK_SECONDS = 7 * 24 * 60 * 60;
+const MONTH_SECONDS = 30 * 24 * 60 * 60;
+const WINDOW_KIND_LABELS = {
+  session: "Session",
+  weekly: "Weekly",
+  monthly: "Monthly",
+} satisfies Record<Exclude<ServerProviderUsageWindow["kind"], "other">, string>;
+
+/** A subscription whose models the catalog offers, with the app's answer about its quota. */
+export interface ContextAgentSubscriptionQuota {
+  readonly provider: SubscriptionProvider;
+  /** The T3 slugs of the subscription's models; its limits block only these. */
+  readonly modelIds: ReadonlyArray<string>;
+  /** The body of the app's answer, or none when it did not answer. */
+  readonly answer: Option.Option<string>;
+}
+
+/** The subscriptions the catalog offers models of: compatible endpoints have no quota. */
+export const contextAgentSubscriptions = (
+  catalog: ContextAgentEngineCatalog,
+): ReadonlyArray<Omit<ContextAgentSubscriptionQuota, "answer">> =>
+  SUBSCRIPTION_PROVIDERS.flatMap((provider) => {
+    const modelIds = [...catalog].flatMap(([slug, model]) =>
+      model.provider === provider ? [slug] : [],
+    );
+    return modelIds.length === 0 ? [] : [{ provider, modelIds }];
+  });
+
+const isoDate = (value: string | null): string | undefined =>
+  value === null
+    ? undefined
+    : Option.getOrUndefined(Option.map(DateTime.make(value), DateTime.formatIso));
+
+function usageWindow(
+  subscription: Omit<ContextAgentSubscriptionQuota, "answer">,
+  window: EngineQuotaWindow,
+): ServerProviderUsageWindow {
+  const seconds = window.windowSeconds;
+  const kind: ServerProviderUsageWindow["kind"] =
+    seconds === null
+      ? "other"
+      : seconds >= MONTH_SECONDS
+        ? "monthly"
+        : seconds >= WEEK_SECONDS
+          ? "weekly"
+          : "session";
+  const resetsAt = isoDate(window.resetsAt);
+  return {
+    id: `${subscription.provider}.${window.name}`,
+    kind,
+    label: `${kind === "other" ? window.name : WINDOW_KIND_LABELS[kind]} · ${SUBSCRIPTION_NAMES[subscription.provider]}`,
+    modelIds: subscription.modelIds,
+    usedPercent: clampPercent(window.usedPercent),
+    ...(seconds === null ? {} : { windowDurationMins: Math.max(0, Math.round(seconds / 60)) }),
+    ...(resetsAt === undefined ? {} : { resetsAt }),
+  };
+}
+
+/**
+ * The windows of the profile a subscription's models run on, the selected one, or why they are
+ * unknown. None when no profile is selected.
+ */
+function selectedProfileQuota(
+  subscription: ContextAgentSubscriptionQuota,
+): Option.Option<
+  | { readonly _tag: "known"; readonly windows: ReadonlyArray<ServerProviderUsageWindow> }
+  | { readonly _tag: "unknown"; readonly message: string }
+> {
+  const name = SUBSCRIPTION_NAMES[subscription.provider];
+  const unread = {
+    _tag: "unknown",
+    message: `The context-agent app could not read the ${name} usage limits.`,
+  } as const;
+  const report = Option.flatMap(subscription.answer, decodeEngineQuotaReport);
+  if (Option.isNone(report)) return Option.some(unread);
+  const selected = report.value.accounts.find((account) => account.selected);
+  if (selected === undefined) return Option.none();
+  switch (selected.quota._tag) {
+    case "observed":
+    case "stale":
+      return Option.some({
+        _tag: "known",
+        windows: selected.quota.windows.map((window) => usageWindow(subscription, window)),
+      });
+    case "unavailable":
+      return Option.some(
+        selected.quota.reason === "credential_expired"
+          ? {
+              _tag: "unknown",
+              message: `Sign in to ${name} again in the context-agent app to see its usage limits.`,
+            }
+          : unread,
+      );
+  }
+}
+
+/**
+ * The usage limits of the profile each offered subscription runs on, each window scoped to its
+ * subscription's models. None when no subscription is offered; a quota the app cannot read
+ * leaves the limits unread, never the provider failing.
+ */
+export function contextAgentUsageLimits(input: {
+  readonly checkedAt: string;
+  readonly subscriptions: ReadonlyArray<ContextAgentSubscriptionQuota>;
+}): ServerProviderUsageLimits | undefined {
+  const quotas = input.subscriptions.flatMap((subscription) =>
+    Option.toArray(selectedProfileQuota(subscription)),
+  );
+  if (quotas.length === 0) return undefined;
+  const windows = quotas.flatMap((quota) => (quota._tag === "known" ? quota.windows : []));
+  const unknown = quotas.flatMap((quota) => (quota._tag === "unknown" ? [quota.message] : []));
+  return windows.length === 0 && unknown.length > 0
+    ? makeUnavailableUsageLimits({
+        checkedAt: input.checkedAt,
+        reason: "probeFailed",
+        message: unknown.join(" "),
+      })
+    : makeUsageLimits({ checkedAt: input.checkedAt, windows });
+}
+
+/** A quota the app has to ask the provider for may be slow; it must not hold up the status. */
+const QUOTA_TIMEOUT = "10 seconds";
+
+const fetchUsageLimits = (
+  httpClient: HttpClient.HttpClient,
+  appUrl: string,
+  catalog: ContextAgentEngineCatalog,
+  checkedAt: string,
+): Effect.Effect<ServerProviderUsageLimits | undefined> =>
+  Effect.forEach(
+    contextAgentSubscriptions(catalog),
+    (subscription) =>
+      fetchText(
+        httpClient,
+        `${normalizeAppUrl(appUrl)}/api/accounts/quota?provider=${subscription.provider}`,
+      ).pipe(
+        Effect.timeout(QUOTA_TIMEOUT),
+        Effect.asSome,
+        Effect.catchCause(() => Effect.succeedNone),
+        Effect.map((answer): ContextAgentSubscriptionQuota => ({ ...subscription, answer })),
+      ),
+    { concurrency: "unbounded" },
+  ).pipe(Effect.map((subscriptions) => contextAgentUsageLimits({ checkedAt, subscriptions })));
+
 const FALLBACK_BUILT_IN_MODELS: ReadonlyArray<ServerProviderModel> = [
   {
     slug: CONTEXT_AGENT_DEFAULT_MODEL_SLUG,
@@ -332,8 +518,8 @@ export const buildInitialContextAgentSnapshot = (
   );
 
 /**
- * Asks the app's HTTP API for its model catalog and sign-in state. Both
- * requests failing means the app is not reachable; a failing catalog alone
+ * Asks the app's HTTP API for its model catalog, sign-in state and subscription quotas. The
+ * first two failing means the app is not reachable; a failing catalog alone
  * keeps the last learned slug map and falls back to the "Default" model.
  */
 export const checkContextAgentProviderStatus = Effect.fn("checkContextAgentProviderStatus")(
@@ -387,6 +573,12 @@ export const checkContextAgentProviderStatus = Effect.fn("checkContextAgentProvi
         ),
       );
     }
+    const usageLimits = yield* fetchUsageLimits(
+      httpClient,
+      appUrl,
+      yield* Ref.get(engineCatalog),
+      checkedAt,
+    );
 
     return snapshot(
       settings,
@@ -396,6 +588,7 @@ export const checkContextAgentProviderStatus = Effect.fn("checkContextAgentProvi
         version: null,
         status: "ready",
         ...contextAgentAuth(authState),
+        ...(usageLimits === undefined ? {} : { usageLimits }),
       },
       engineModels(catalog?.models ?? [], catalog?.selected ?? null),
     );
