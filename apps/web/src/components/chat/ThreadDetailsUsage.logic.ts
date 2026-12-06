@@ -45,7 +45,16 @@ export function resolveThreadDetailsLimits(
     return { kind: "instance", limits: own };
   }
   // An instance sent to a hub reads no limits of its own; its hub pools the accounts it spends.
-  return hubPool(provider.driver, model, providers, hubs, now) ?? { kind: "instance", limits: own };
+  return (
+    hubPool(provider.driver, model, providers, hubs, now) ?? {
+      kind: "instance",
+      limits: routed ?? {
+        checkedAt: own.checkedAt,
+        windows: [],
+        unavailable: { reason: "probeFailed" },
+      },
+    }
+  );
 }
 
 export function resolveThreadHttpQuotas(
