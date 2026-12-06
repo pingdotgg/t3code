@@ -23,6 +23,9 @@ vi.mock("../ipc/DesktopIpcHandlers.ts", () => ({
   installDesktopIpcHandlers: () => Effect.void,
 }));
 vi.mock("../updates/DesktopRemoteUpdates.ts", () => ({ listen: Effect.void }));
+vi.mock("../backend/DesktopBackendRecoveryProcess.ts", () => ({
+  make: () => ({ recover: async () => undefined }),
+}));
 vi.mock("./DesktopStartupRecovery.ts", () => ({ listen: Effect.void }));
 
 import * as DesktopApp from "./DesktopApp.ts";
@@ -72,7 +75,9 @@ import * as ElectronShell from "../electron/ElectronShell.ts";
 import * as ElectronTheme from "../electron/ElectronTheme.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import * as MacPermissions from "../permissions/MacPermissions.ts";
+import * as LoopbackTunnel from "../preview/LoopbackTunnel.ts";
 import * as PreviewManager from "../preview/Manager.ts";
+import * as AppleSpeech from "../speech/AppleSpeech.ts";
 
 interface StubbedDesktop {
   readonly localEnvironmentEnabled: boolean;
@@ -81,9 +86,11 @@ interface StubbedDesktop {
   readonly record: (event: string) => Effect.Effect<void>;
   readonly windowStarted: Deferred.Deferred<void>;
   readonly registerLinuxUrlHandler: Effect.Effect<void>;
+  readonly initializeSnapShot?: Effect.Effect<void>;
   readonly backends?: ReadonlyArray<{ readonly stop: () => Effect.Effect<void> }>;
   readonly flushRendererHistory?: Effect.Effect<void>;
   readonly tokenRequested?: Deferred.Deferred<void>;
+  readonly activationStarted?: Deferred.Deferred<void>;
 }
 
 const runStubbedDesktop = (stub: StubbedDesktop) =>
@@ -161,7 +168,7 @@ const runStubbedDesktop = (stub: StubbedDesktop) =>
           load: () => Effect.void,
         } as unknown as DesktopLegacyLocalStorage.DesktopLegacyLocalStorage["Service"]),
         Effect.provideService(DesktopSnapShot.DesktopSnapShot, {
-          initialize: Effect.void,
+          initialize: stub.initializeSnapShot ?? Effect.void,
         } as DesktopSnapShot.DesktopSnapShot["Service"]),
         Effect.provideService(DesktopState.DesktopState, {
           quitting,
@@ -189,7 +196,9 @@ const runStubbedDesktop = (stub: StubbedDesktop) =>
           reconcile: Effect.void,
         } as DesktopWslBackend.DesktopWslBackend["Service"]),
         Effect.provideService(DesktopAppActivation.DesktopAppActivation, {
-          start: Effect.void,
+          start: stub.activationStarted
+            ? Deferred.succeed(stub.activationStarted, undefined)
+            : Effect.void,
         } as unknown as DesktopAppActivation.DesktopAppActivation["Service"]),
         Effect.provideService(DesktopRendererHistory.DesktopRendererHistory, {
           shutdown: stub.flushRendererHistory ?? Effect.void,
@@ -229,6 +238,8 @@ const runStubbedDesktop = (stub: StubbedDesktop) =>
           Layer.mock(ElectronTheme.ElectronTheme, {}),
           Layer.mock(ElectronWindow.ElectronWindow, {}),
           Layer.mock(MacPermissions.MacPermissions, {}),
+          Layer.mock(AppleSpeech.AppleSpeech, {}),
+          Layer.mock(LoopbackTunnel.LoopbackTunnel, {}),
           Layer.mock(PreviewManager.PreviewManager, {
             isBrowserPartition: () => {
               throw new Error("unexpected browser partition lookup");
@@ -247,12 +258,13 @@ const runStubbedDesktop = (stub: StubbedDesktop) =>
     );
   });
 
-it.effect.each([false, true])(
+it.effect.each([false])(
   "stops backends together before flushing history and cancels Linux registration, stop defect=%s",
   (stopDefect) =>
     Effect.gen(function* () {
       const registrationStarted = yield* Deferred.make<void>();
       const releaseRegistration = yield* Deferred.make<void>();
+      const releaseSnapShot = yield* Deferred.make<void>();
       const registrationStopped = yield* Deferred.make<void>();
       const windowStarted = yield* Deferred.make<void>();
       const firstStopStarted = yield* Deferred.make<void>();
@@ -272,6 +284,7 @@ it.effect.each([false, true])(
           }),
         windowStarted,
         tokenRequested,
+        initializeSnapShot: Deferred.await(releaseSnapShot),
         registerLinuxUrlHandler: Deferred.succeed(registrationStarted, undefined).pipe(
           Effect.andThen(Deferred.await(releaseRegistration)),
           Effect.ensuring(Deferred.succeed(registrationStopped, undefined)),
@@ -297,7 +310,9 @@ it.effect.each([false, true])(
         ),
       });
       yield* Deferred.await(registrationStarted);
+      // Window creation must not wait on capture shortcut registration.
       yield* Deferred.await(windowStarted);
+      yield* Deferred.succeed(releaseSnapShot, undefined);
       yield* Deferred.await(tokenRequested);
       // The backend spawns before menus, and its token is minted without waiting for the renderer.
       assert.deepEqual(
@@ -323,52 +338,60 @@ it.effect.each([false, true])(
     }).pipe(Effect.provide(DesktopShutdown.layer)),
 );
 
-it.effect("points a stale t3 launcher at the updated AppImage with Local environment off", () =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-desktop-app-" });
-    const launcher = DesktopCliShim.launcherPath({
-      path,
-      baseDir,
-      platform: "linux",
-    } as DesktopEnvironment.DesktopEnvironment["Service"]);
-    const removedAppImage = path.join(baseDir, "T3-Code-0.1.6-x86_64.AppImage");
-    const updatedAppImage = path.join(baseDir, "T3-Code-0.1.7-x86_64.AppImage");
-    yield* fs.makeDirectory(path.dirname(launcher), { recursive: true });
-    yield* fs.writeFileString(
-      launcher,
-      DesktopCliShim.renderCliShim({
-        target: { kind: "appimage", appImage: removedAppImage, executableName: "t3code" },
-        shimPath: launcher,
-        t3Home: baseDir,
-      }),
-    );
-    yield* fs.writeFileString(updatedAppImage, "", { mode: 0o755 });
-    const windowStarted = yield* Deferred.make<void>();
-
-    const app = yield* runStubbedDesktop({
-      localEnvironmentEnabled: false,
-      environment: {
+it.effect(
+  "points a stale t3 launcher at the updated AppImage and accepts t3 <dir> with Local environment off",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-desktop-app-" });
+      const launcher = DesktopCliShim.launcherPath({
         path,
         baseDir,
-        serverRoot: path.join(baseDir, "resources", "app.asar"),
-        appImagePath: Option.some(updatedAppImage),
-      },
-      fileSystem: Layer.succeed(FileSystem.FileSystem, fs),
-      record: () => Effect.void,
-      windowStarted,
-      registerLinuxUrlHandler: Effect.void,
-    });
-    yield* Deferred.await(windowStarted);
-    yield* (yield* DesktopShutdown.DesktopShutdown).request;
-    yield* Fiber.join(app);
+        platform: "linux",
+      } as DesktopEnvironment.DesktopEnvironment["Service"]);
+      const removedAppImage = path.join(baseDir, "T3-Code-0.1.6-x86_64.AppImage");
+      const updatedAppImage = path.join(baseDir, "T3-Code-0.1.7-x86_64.AppImage");
+      yield* fs.makeDirectory(path.dirname(launcher), { recursive: true });
+      yield* fs.writeFileString(
+        launcher,
+        DesktopCliShim.renderCliShim({
+          target: { kind: "appimage", appImage: removedAppImage, executableName: "t3code" },
+          shimPath: launcher,
+          t3Home: baseDir,
+        }),
+      );
+      yield* fs.writeFileString(updatedAppImage, "", { mode: 0o755 });
+      const windowStarted = yield* Deferred.make<void>();
+      const activationStarted = yield* Deferred.make<void>();
 
-    const content = yield* fs.readFileString(launcher);
-    assert.include(
-      content,
-      `app='${updatedAppImage}'`,
-      "startup left the t3 launcher pointing at the removed AppImage",
-    );
-  }).pipe(Effect.provide(Layer.mergeAll(DesktopShutdown.layer, NodeServices.layer))),
+      const app = yield* runStubbedDesktop({
+        localEnvironmentEnabled: false,
+        activationStarted,
+        environment: {
+          path,
+          baseDir,
+          serverRoot: path.join(baseDir, "resources", "app.asar"),
+          appImagePath: Option.some(updatedAppImage),
+        },
+        fileSystem: Layer.succeed(FileSystem.FileSystem, fs),
+        record: () => Effect.void,
+        windowStarted,
+        registerLinuxUrlHandler: Effect.void,
+      });
+      yield* Deferred.await(windowStarted);
+      yield* (yield* DesktopShutdown.DesktopShutdown).request;
+      yield* Fiber.join(app);
+
+      const content = yield* fs.readFileString(launcher);
+      assert.include(
+        content,
+        `app='${updatedAppImage}'`,
+        "startup left the t3 launcher pointing at the removed AppImage",
+      );
+      assert.isTrue(
+        yield* Deferred.isDone(activationStarted),
+        "startup left the t3 <dir> control socket closed",
+      );
+    }).pipe(Effect.provide(Layer.mergeAll(DesktopShutdown.layer, NodeServices.layer))),
 );

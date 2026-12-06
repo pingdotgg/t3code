@@ -1,4 +1,4 @@
-import { msg, useGT, useMessages } from "gt-react-native";
+import { msg, useGT, useMessages, select } from "gt-react-native";
 
 import * as Dialog from "../../components/ui/Dialog";
 import { useOpenPullRequest } from "../../native/useOpenPullRequest";
@@ -30,68 +30,7 @@ import {
   type TerminalMenuSession,
 } from "../terminal/terminalMenu";
 import { projectScriptMenuLabel } from "@t3tools/shared/projectScriptsCopy";
-
-function truncateMiddle(value: string, maxLength: number): string {
-  if (value.length <= maxLength) {
-    return value;
-  }
-
-  const headLength = Math.ceil((maxLength - 1) / 2);
-  const tailLength = Math.floor((maxLength - 1) / 2);
-  return `${value.slice(0, headLength)}…${value.slice(value.length - tailLength)}`;
-}
-
-function compactMenuBranchLabel(branch: string): string {
-  return truncateMiddle(branch, 24);
-}
-
-function compactMenuStatus(gitStatus: VcsStatusResult | null, resolve: MessageResolver): string {
-  if (!gitStatus) {
-    return resolve(msg("Checking status"));
-  }
-  if (!gitStatus.isRepo) {
-    return resolve(msg("Not a repo"));
-  }
-
-  const parts: string[] = [];
-  if (gitStatus.hasWorkingTreeChanges) {
-    parts.push(
-      resolve(
-        msg("{count, plural, one {{count} changed} other {{count} changed}}", {
-          count: gitStatus.workingTree.files.length,
-        }),
-      ),
-    );
-  } else if (gitStatus.aheadCount === 0 && gitStatus.behindCount === 0) {
-    parts.push(resolve(msg("Clean", { $context: "git working tree has no changes" })));
-  }
-  if (gitStatus.aheadCount > 0) {
-    parts.push(
-      resolve(
-        msg("{count, plural, one {{count} ahead} other {{count} ahead}}", {
-          count: gitStatus.aheadCount,
-        }),
-      ),
-    );
-  }
-  if (gitStatus.behindCount > 0) {
-    parts.push(
-      resolve(
-        msg("{count, plural, one {{count} behind} other {{count} behind}}", {
-          count: gitStatus.behindCount,
-        }),
-      ),
-    );
-  }
-  if (gitStatus.pr?.state === "open") {
-    const { shortLabel } = sourceControlClients.get(
-      gitStatus.sourceControlProvider?.kind,
-    ).changeRequest;
-    parts.push(`${shortLabel} #${gitStatus.pr.number}`);
-  }
-
-  return parts.join(" · ");
-}
+import { compactMenuBranchLabel, compactMenuStatus } from "./ThreadGitControls.logic";
 
 type QuickActionIcon =
   | "arrow.down.circle"
@@ -104,6 +43,8 @@ export type ThreadGitMenuProps = {
   readonly threadId: ThreadId | string;
   readonly currentBranch: string | null;
   readonly hasThread?: boolean;
+  /** The project tracks repositories besides its folder, which then need not be one itself. */
+  readonly tracksRepositories?: boolean;
   readonly gitStatus: VcsStatusResult | null;
   readonly gitOperationLabel: string | null;
   readonly onOpenFilesInspector?: () => void;
@@ -137,7 +78,7 @@ function useThreadGitControlModel(props: ThreadGitMenuProps) {
   const threadId = props.threadId;
   const { gitStatus, gitOperationLabel, onPull, onRunAction } = props;
 
-  const currentBranchLabel = gitStatus?.refName ?? props.currentBranch ?? gt("Detached HEAD");
+  const currentBranchLabel = gitStatus?.refName ?? props.currentBranch ?? gt`Detached HEAD`;
   const busy = gitOperationLabel !== null;
   const isRepo = gitStatus?.isRepo ?? true;
   const hasPrimaryRemote = gitStatus?.hasPrimaryRemote ?? false;
@@ -146,10 +87,10 @@ function useThreadGitControlModel(props: ThreadGitMenuProps) {
   const quickAction = (() => {
     if (!isRepo) {
       return {
-        label: gt("Git unavailable"),
+        label: gt`Git unavailable`,
         disabled: true,
         kind: "show_hint" as const,
-        hint: gt("This workspace is not a git repository."),
+        hint: gt`This workspace is not a git repository.`,
       };
     }
     const action = resolveQuickAction(gitStatus, busy, isDefaultRef, hasPrimaryRemote, messages);
@@ -157,13 +98,13 @@ function useThreadGitControlModel(props: ThreadGitMenuProps) {
       ? {
           ...action,
           disabled: true,
-          hint: gt("This connection cannot change source control."),
+          hint: gt`This connection cannot change source control.`,
         }
       : action;
   })();
 
   const quickActionHint = quickAction.disabled
-    ? (quickAction.hint ?? gt("This action is unavailable."))
+    ? (quickAction.hint ?? gt`This action is unavailable.`)
     : null;
 
   const quickActionIcon: QuickActionIcon = (() => {
@@ -184,26 +125,43 @@ function useThreadGitControlModel(props: ThreadGitMenuProps) {
     const prUrl = gitStatus?.pr?.state === "open" ? gitStatus.pr.url : null;
     if (!prUrl) {
       Dialog.alert(
-        gt("{term, select, mr {No open MR} cr {No open change request} other {No open PR}}", {
-          term,
-        }),
-        gt(
-          "{term, select, mr {This branch does not have an open merge request.} cr {This branch does not have an open change request.} other {This branch does not have an open pull request.}}",
+        gt`${select(
           { term },
-        ),
+          {
+            mr: "No open MR",
+            cr: "No open change request",
+            other: "No open PR",
+          },
+        )}`,
+        gt`${select(
+          { term },
+          {
+            mr: "This branch does not have an open merge request.",
+            cr: "This branch does not have an open change request.",
+            other: "This branch does not have an open pull request.",
+          },
+        )}`,
       );
       return;
     }
     if (!(await openPullRequest(prUrl))) {
       Dialog.alert(
-        gt(
-          "{term, select, mr {Unable to open MR} cr {Unable to open change request} other {Unable to open PR}}",
+        gt`${select(
           { term },
-        ),
-        gt(
-          "{term, select, mr {The merge request could not be opened.} cr {The change request could not be opened.} other {The pull request could not be opened.}}",
+          {
+            mr: "Unable to open MR",
+            cr: "Unable to open change request",
+            other: "Unable to open PR",
+          },
+        )}`,
+        gt`${select(
           { term },
-        ),
+          {
+            mr: "The merge request could not be opened.",
+            cr: "The change request could not be opened.",
+            other: "The pull request could not be opened.",
+          },
+        )}`,
       );
     }
   };
@@ -226,8 +184,8 @@ function useThreadGitControlModel(props: ThreadGitMenuProps) {
     ) {
       if (props.hasThread === false) {
         Dialog.alert(
-          gt("Choose a feature branch"),
-          gt("Switch branches before publishing changes from this draft."),
+          gt`Choose a feature branch`,
+          gt`Switch branches before publishing changes from this draft.`,
         );
         return;
       }
@@ -235,8 +193,6 @@ function useThreadGitControlModel(props: ThreadGitMenuProps) {
         environmentId: String(environmentId),
         threadId: String(threadId),
         confirmAction: confirmableAction,
-        branchName,
-        includesCommit: String(input.action === "commit_push" || input.action === "commit_push_pr"),
       });
       return;
     }
@@ -353,60 +309,84 @@ export function useThreadGitMenuDefinition(props: ThreadGitMenuProps): AppBarMen
   const model = useThreadGitControlModel(props);
   const gt = useGT();
   const messages = useMessages();
+  // A plain folder that tracks repositories has no branch of its own; its turns still have diffs.
+  const repositoriesOnly = !model.isRepo && props.tracksRepositories === true;
   return {
-    title: gt("Git controls"),
+    title: gt`Git controls`,
     icon: "point.topleft.down.curvedto.point.bottomright.up",
     separateBackground: false,
     items: [
-      {
-        id: "git-status",
-        title: compactMenuBranchLabel(model.currentBranchLabel),
-        icon: "point.topleft.down.curvedto.point.bottomright.up",
-        disabled: true,
-        subtitle: compactMenuStatus(props.gitStatus, messages),
-        onPress: () => {},
-      },
-      {
-        id: "git-quick-action",
-        title: model.quickAction.label,
-        icon: model.quickActionIcon,
-        disabled: model.quickAction.disabled,
-        subtitle: model.quickActionHint ?? undefined,
-        onPress: () => {
-          void model.runQuickAction();
-        },
-      },
+      ...(repositoriesOnly
+        ? // A worktree thread of such a folder still has a branch: its repositories are on it.
+          props.currentBranch === null
+          ? []
+          : [
+              {
+                id: "git-status",
+                title: compactMenuBranchLabel(props.currentBranch),
+                icon: "point.topleft.down.curvedto.point.bottomright.up",
+                disabled: true,
+                subtitle: gt`Repository worktrees`,
+                onPress: () => {},
+              },
+            ]
+        : [
+            {
+              id: "git-status",
+              title: compactMenuBranchLabel(model.currentBranchLabel),
+              icon: "point.topleft.down.curvedto.point.bottomright.up",
+              disabled: true,
+              subtitle: compactMenuStatus(props.gitStatus, messages),
+              onPress: () => {},
+            },
+            {
+              id: "git-quick-action",
+              title: model.quickAction.label,
+              icon: model.quickActionIcon,
+              disabled: model.quickAction.disabled,
+              subtitle: model.quickActionHint ?? undefined,
+              onPress: () => {
+                void model.runQuickAction();
+              },
+            },
+          ]),
       {
         id: "git-review",
-        title: gt("Review changes"),
+        title: gt`Review changes`,
         icon: "text.bubble",
-        disabled: !model.isRepo || props.hasThread === false,
+        disabled: !(model.isRepo || repositoriesOnly) || props.hasThread === false,
         subtitle:
           props.hasThread === false
-            ? gt("Available after the first message")
-            : gt("Turn diffs and worktree changes"),
+            ? gt`Available after the first message`
+            : repositoriesOnly
+              ? gt`Turn diffs`
+              : gt`Turn diffs and worktree changes`,
         onPress: model.openReview,
       },
       ...(props.onMergeBack
         ? [
             {
               id: "git-merge-back",
-              title: gt("Merge back to source"),
+              title: gt`Merge back to source`,
               icon: PullRequestGlyph.merged,
-              subtitle: gt("Bring this thread's latest turn into its source"),
+              subtitle: gt`Bring this thread's latest turn into its source`,
               onPress: props.onMergeBack,
             },
           ]
         : []),
       {
         id: "git-more",
-        title: gt("More", { $context: "menu item that opens more git actions" }),
+        title: gt({ context: "menu item that opens more git actions" })`More`,
         icon: "ellipsis",
         disabled: props.hasThread === false,
         subtitle:
           props.hasThread === false
-            ? gt("Available after the first message")
-            : gt("Commit, files, branches"),
+            ? gt`Available after the first message`
+            : repositoriesOnly
+              ? gt`Repositories`
+              : props.tracksRepositories === true
+                ? gt`Commit, branches, repositories`
+                : gt`Commit, files, branches`,
         onPress: model.openGitInspector,
       },
     ],

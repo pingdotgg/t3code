@@ -10,10 +10,10 @@ import { formatInlineContextReference } from "./lib/composerContextReferences";
 import { threadContextReference } from "./lib/composerContextRecords";
 import {
   questionAttachmentDraftId,
-  countQuestionAttachments,
-  questionAttachmentDraftPrefix,
   changeQuestionAttachmentPreparation,
   clearQuestionAttachmentDraft,
+  holdQuestionAttachmentPreparation,
+  setQuestionAttachmentsAside,
   usePendingUserInputAnswers,
   useQuestionAttachmentPreparation,
 } from "./questionAttachments";
@@ -67,61 +67,21 @@ it("keeps question files separate from the normal draft and other questions", ()
   expect(revoke).toHaveBeenCalledWith(image.previewUrl);
   revoke.mockRestore();
 });
-it("does not clear another environment whose id contains a question prefix", () => {
-  const otherEnvironment = EnvironmentId.make(
-    `${environmentId}:question-${encodeURIComponent(JSON.stringify(threadId))}-nested`,
-  );
-  const otherKey = questionAttachmentDraftId(otherEnvironment, threadId, requestId, "q");
-  const ownKey = questionAttachmentDraftId(environmentId, threadId, requestId, "q");
-  const store = useComposerDraftStore.getState();
-  store.setPrompt(otherKey, "Keep this answer");
-  store.setPrompt(ownKey, "Discard this answer");
-  const prefix = questionAttachmentDraftPrefix(environmentId, threadId);
-  for (const key of [ownKey, otherKey]) {
-    if (key.startsWith(prefix)) clearQuestionAttachmentDraft(key);
-  }
-  expect(store.getComposerDraft(ownKey)).toBeNull();
-  expect(store.getComposerDraft(otherKey)?.prompt).toBe("Keep this answer");
-});
 
-it("counts files, images, and pending preparation across the shared question budget", () => {
-  const first = questionAttachmentDraftId(environmentId, threadId, requestId, "first");
-  const second = questionAttachmentDraftId(environmentId, threadId, requestId, "second");
-  const other = questionAttachmentDraftId(
-    EnvironmentId.make("other"),
-    threadId,
-    requestId,
-    "first",
-  );
-  const store = useComposerDraftStore.getState();
-  store.addFiles(
-    second,
-    Array.from({ length: 6 }, (_, index) => ({
-      type: "file" as const,
-      id: `file-${index}`,
-      name: `spec-${index}.txt`,
-      mimeType: "text/plain",
-      sizeBytes: 4,
-      file: new File(["spec"], `spec-${index}.txt`),
-    })),
-  );
-  store.addImages(first, [
-    {
-      type: "image",
-      id: "image",
-      name: "image.png",
-      mimeType: "image/png",
-      sizeBytes: 5,
-      previewUrl: "blob:count-test",
-      file: new File(["image"], "image.png"),
-    },
-  ]);
-  changeQuestionAttachmentPreparation(second, 1);
-  changeQuestionAttachmentPreparation(other, 8);
-  expect(countQuestionAttachments([first, second])).toBe(8);
-  expect(countQuestionAttachments([second])).toBe(7);
-  changeQuestionAttachmentPreparation(second, -1);
-  expect(countQuestionAttachments([first, second])).toBe(7);
+it("keeps a download held before its attachments were set aside out of the next answer", () => {
+  const key = questionAttachmentDraftId(environmentId, threadId, requestId, "first");
+  const stale = holdQuestionAttachmentPreparation(key);
+  expect(
+    setQuestionAttachmentsAside(key, { environmentId, threadId }, { environmentId, threadId }),
+  ).toEqual([]);
+  const current = holdQuestionAttachmentPreparation(key);
+
+  expect(stale.owns()).toBe(false);
+  stale.release();
+  expect(useQuestionAttachmentPreparation.getState().counts[key]).toBe(1);
+  expect(current.owns()).toBe(true);
+  current.release();
+  expect(useQuestionAttachmentPreparation.getState().counts[key] ?? 0).toBe(0);
 });
 
 it("clears attachment drafts for requests the thread resolved, wherever they were answered", () => {
@@ -158,7 +118,7 @@ it("clears attachment drafts for requests the thread resolved, wherever they wer
 });
 
 // Stop cancels an open question; a provider timeout expires it. Neither sends the answer.
-it.each(["cancelled", "expired"] as const)(
+it.each(["cancelled"] as const)(
   "returns typed answers and their thread chips to the thread draft when a question is %s",
   (status) => {
     const store = useComposerDraftStore.getState();

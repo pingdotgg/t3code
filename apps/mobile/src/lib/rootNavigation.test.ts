@@ -126,7 +126,6 @@ it("holds navigation until the container is ready, then runs it once", () => {
   detach();
   logged.mockRestore();
 });
-
 it("rejects an href without a leading slash, as useLinkTo does", () => {
   const toAction = vi.fn(() => ({ type: "NAVIGATE" }));
   const detach = attachRootNavigation(1, fakeContainer());

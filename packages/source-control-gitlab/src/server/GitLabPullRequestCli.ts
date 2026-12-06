@@ -94,11 +94,17 @@ import {
   type GitLabMergeRequestListState,
   type GitLabProjectUsers,
 } from "./gitLabMergeRequestJson.ts";
-import type {
-  ProviderChangeRequestSummary,
-  ProviderChangeRequestWatchFingerprint,
-  ProviderFileStats,
-  ProviderListCursor,
+import {
+  type ProviderCheck,
+  type ProviderCheckLog,
+  type ProviderCheckReference,
+  type ProviderCheckRerun,
+  type ProviderChangeRequestSummary,
+  type ProviderChangeRequestWatchFingerprint,
+  type ProviderFileStats,
+  type ProviderListCursor,
+  type ProviderRepositoryRef,
+  tailLogLines,
 } from "@t3tools/source-control-core/server/PullRequestProvider";
 
 export class GitLabMergeRequestReadError extends Schema.TaggedError<GitLabMergeRequestReadError>()(
@@ -356,6 +362,8 @@ const isVcsProcessExitError = Schema.is(VcsProcessExitError);
 const DIFF_FILE_MAX_OUTPUT_BYTES = 1024 * 1024;
 // REST list rows carry full descriptions, so a page can pass the 1 MB default output cap.
 const MERGE_REQUEST_LIST_MAX_OUTPUT_BYTES = 16 * 1024 * 1024;
+const CHECK_LOG_MAX_BYTES = 16 * 1024 * 1024;
+const CHECK_IS_NOT_A_JOB = "This check does not identify a native GitLab job.";
 
 export interface GitLabDiscussionThreads {
   readonly threads: ReadonlyArray<PullRequestConversationThread>;
@@ -424,6 +432,17 @@ export class GitLabPullRequestCli extends Context.Service<
       /** `false` skips a fork's maintainer edits permission read, for views that never show it. */
       readonly maintainerEdits?: boolean;
     }) => Effect.Effect<GitLabMergeRequestDetail, GitLabPullRequestCliError>;
+
+    readonly readCheckLogs: (
+      input: ProviderRepositoryRef & {
+        readonly checks: ReadonlyArray<ProviderCheckReference>;
+        readonly tailLines: number;
+      },
+    ) => Effect.Effect<ReadonlyArray<ProviderCheckLog>, GitLabPullRequestCliError>;
+
+    readonly rerunChecks: (
+      input: ProviderRepositoryRef & { readonly checks: ReadonlyArray<ProviderCheckReference> },
+    ) => Effect.Effect<ReadonlyArray<ProviderCheckRerun>, GitLabPullRequestCliError>;
 
     /** Approval and head pipeline state, read in one GraphQL request per 100 merge requests. */
     readonly getListStates: (input: {
@@ -599,6 +618,8 @@ export class GitLabPullRequestCli extends Context.Service<
       readonly action: PullRequestAction;
       readonly mergeMethod?: PullRequestMergeMethod;
       readonly removeAgentCreditsOnMerge?: boolean;
+      /** The head the caller reviewed; a merge refuses any other. */
+      readonly expectedHeadSha?: string;
     }) => Effect.Effect<ProviderChangeRequestSummary | void, GitLabPullRequestCliError>;
 
     readonly updateMergeRequest: (input: {
@@ -643,6 +664,8 @@ export class GitLabPullRequestCli extends Context.Service<
       readonly verdict: PullRequestReviewVerdict;
       readonly body: string;
       readonly comments: ReadonlyArray<PullRequestReviewCommentDraft>;
+      /** The head the caller reviewed; an approval refuses any other. */
+      readonly expectedHeadSha?: string;
     }) => Effect.Effect<void, GitLabPullRequestCliError>;
 
     readonly replyToDiscussion: (input: {
@@ -692,6 +715,13 @@ export class GitLabPullRequestCli extends Context.Service<
 
 function projectPath(repository: string): string {
   return encodeURIComponent(repository.trim());
+}
+
+function checkJobPath(check: ProviderCheckReference): string | null {
+  const [, projectId, jobId] = /^([1-9]\d*)\/([1-9]\d*)$/.exec(check.nativeId ?? "") ?? [];
+  return projectId === undefined || jobId === undefined
+    ? null
+    : `projects/${projectId}/jobs/${jobId}`;
 }
 
 function gitLabReviewPositionLines(
@@ -1002,6 +1032,16 @@ function query(params: ReadonlyArray<readonly [string, string]>): string {
   return params.map(([key, value]) => `${key}=${encodeURIComponent(value)}`).join("&");
 }
 
+/** REST names every label; GraphQL's `labels(first: 100)` only colours the ones on its page. */
+function colourLabels(
+  rest: ReadonlyArray<PullRequestLabel>,
+  graphql: ReadonlyArray<PullRequestLabel> | null,
+): ReadonlyArray<PullRequestLabel> {
+  if (graphql === null) return rest;
+  const byName = new Map(graphql.map((label) => [label.name, label]));
+  return rest.map((label) => byName.get(label.name) ?? label);
+}
+
 function actionArgs(
   action: PullRequestAction,
   mergeMethod: PullRequestMergeMethod | undefined,
@@ -1106,6 +1146,7 @@ export const make = Effect.gen(function* () {
         ...filterParams(input),
         ["order_by", "updated_at"],
         ["sort", "desc"],
+        ["with_labels_details", "true"],
         ["per_page", String(perPage)],
         ["page", String(input.page)],
       ])}`,
@@ -1607,46 +1648,53 @@ export const make = Effect.gen(function* () {
       }),
     );
 
-  // Best-effort: a trigger job read that fails, or a full page that may have left out the one
+  // Best-effort: an unanswered trigger job read, or a full page that may have left out the one
   // whose pipeline failed, adds no rows and leaves the detail as it was.
   const triggerJobChecks = (input: {
     readonly cwd: string;
+    readonly host?: string | undefined;
     readonly pipeline: { readonly id: number; readonly projectId: number };
-  }): Effect.Effect<ReadonlyArray<PullRequestCheck>> =>
-    api({
-      cwd: input.cwd,
-      // `bridges` rather than `trigger_jobs`: GitLab 19.2 deprecates it but still serves it, and
-      // older self-managed installs know no other name.
-      path: `projects/${input.pipeline.projectId}/pipelines/${input.pipeline.id}/bridges?${query([
-        ["per_page", String(MAX_PAGE_SIZE)],
-      ])}`,
-    }).pipe(
-      Effect.map((result) => {
-        const decoded = decodeTriggerJobChecksJson(result.stdout.trim());
-        return Result.isSuccess(decoded) && decoded.success.rawCount < MAX_PAGE_SIZE
-          ? decoded.success.checks
-          : [];
-      }),
-      Effect.orElseSucceed((): ReadonlyArray<PullRequestCheck> => []),
+  }): Effect.Effect<ReadonlyArray<PullRequestCheck>, GitLabPullRequestCliError> =>
+    orWhenUnanswered(
+      api({
+        cwd: input.cwd,
+        host: input.host,
+        // `bridges` rather than `trigger_jobs`: GitLab 19.2 deprecates it but still serves it, and
+        // older self-managed installs know no other name.
+        path: `projects/${input.pipeline.projectId}/pipelines/${input.pipeline.id}/bridges?${query([
+          ["per_page", String(MAX_PAGE_SIZE)],
+        ])}`,
+      }).pipe(
+        Effect.map((result) => {
+          const decoded = decodeTriggerJobChecksJson(result.stdout.trim());
+          return Result.isSuccess(decoded) && decoded.success.rawCount < MAX_PAGE_SIZE
+            ? decoded.success.checks
+            : [];
+        }),
+      ),
+      [],
     );
 
-  // Best-effort: stages that can't be read keep the merge request's single pipeline check.
+  // Best-effort: an unanswered stage read keeps the merge request's single pipeline check.
   const pipelineStageChecks = (input: {
     readonly cwd: string;
     readonly host?: string | undefined;
     readonly repository: string;
     readonly number: number;
     readonly url: string;
-  }): Effect.Effect<ReadonlyArray<PullRequestCheck> | null> =>
+  }): Effect.Effect<ReadonlyArray<ProviderCheck> | null, GitLabPullRequestCliError> =>
     URL.canParse(input.url)
-      ? graphqlRead({
-          cwd: input.cwd,
-          host: input.host,
-          operation: "getPipelineStageChecks",
-          query: PIPELINE_STAGES_GRAPHQL_QUERY,
-          variables: { fullPath: input.repository, iid: String(input.number) },
-          decode: (raw) => decodePipelineStageChecksJson(raw, new URL(input.url).origin),
-        }).pipe(Effect.orElseSucceed(() => null))
+      ? orWhenUnanswered(
+          graphqlRead({
+            cwd: input.cwd,
+            host: input.host,
+            operation: "getPipelineStageChecks",
+            query: PIPELINE_STAGES_GRAPHQL_QUERY,
+            variables: { fullPath: input.repository, iid: String(input.number) },
+            decode: (raw) => decodePipelineStageChecksJson(raw, new URL(input.url).origin),
+          }),
+          null,
+        )
       : Effect.succeed(null);
 
   const projectUsers = (input: {
@@ -2016,14 +2064,17 @@ export const make = Effect.gen(function* () {
     readonly repository: string;
     readonly number: number;
   }) =>
-    graphqlRead({
-      cwd: input.cwd,
-      host: input.host,
-      operation: "getLabelPermission",
-      query: LABEL_PERMISSION_GRAPHQL_QUERY,
-      variables: { fullPath: input.repository, iid: String(input.number) },
-      decode: decodeLabelPermissionJson,
-    }).pipe(Effect.catchIf(isOptionalReadFailure, () => Effect.succeed(false)));
+    orWhenUnanswered(
+      graphqlRead({
+        cwd: input.cwd,
+        host: input.host,
+        operation: "getLabelPermission",
+        query: LABEL_PERMISSION_GRAPHQL_QUERY,
+        variables: { fullPath: input.repository, iid: String(input.number) },
+        decode: decodeLabelPermissionJson,
+      }),
+      { viewerCanEditLabels: false, labels: null },
+    );
 
   const sourceBranch = (input: {
     readonly cwd: string;
@@ -2277,6 +2328,82 @@ export const make = Effect.gen(function* () {
   return GitLabPullRequestCli.of({
     getViewerUsername: viewerUsername,
 
+    readCheckLogs: Effect.fn("GitLabPullRequestCli.readCheckLogs")(function* (input) {
+      return yield* Effect.forEach(
+        input.checks,
+        (check): Effect.Effect<ProviderCheckLog, GitLabPullRequestCliError> => {
+          const { name, url } = check;
+          const path = checkJobPath(check);
+          if (path === null) {
+            return Effect.succeed({
+              name,
+              url,
+              log: null,
+              truncated: false,
+              detail: CHECK_IS_NOT_A_JOB,
+            });
+          }
+          return api({
+            cwd: input.cwd,
+            host: input.host,
+            path: `${path}/trace`,
+            maxOutputBytes: CHECK_LOG_MAX_BYTES,
+            timeoutMs: 60_000,
+          }).pipe(
+            Effect.map((response) => {
+              if (response.stdout === "" && !response.stdoutTruncated) {
+                return {
+                  name,
+                  url,
+                  log: null,
+                  truncated: false,
+                  detail: "GitLab returned an empty log for this job.",
+                };
+              }
+              const tail = tailLogLines(response.stdout, input.tailLines);
+              return {
+                name,
+                url,
+                log: tail.log,
+                truncated: tail.truncated || response.stdoutTruncated,
+                detail: response.stdoutTruncated
+                  ? "The log is too large; this is from its start."
+                  : null,
+              };
+            }),
+            Effect.catchTags({
+              GitLabCliCommandError: (error) =>
+                Effect.succeed({ name, url, log: null, truncated: false, detail: error.detail }),
+            }),
+          );
+        },
+        { concurrency: 4 },
+      );
+    }),
+
+    rerunChecks: Effect.fn("GitLabPullRequestCli.rerunChecks")(function* (input) {
+      const located = input.checks.map((check) => ({
+        check,
+        path: checkJobPath(check),
+      }));
+      const paths = new Set(located.flatMap(({ path }) => (path === null ? [] : [path])));
+      const outcomes = new Map<string, string | null>();
+      yield* Effect.forEach(
+        paths,
+        (path) =>
+          api({ cwd: input.cwd, host: input.host, path: `${path}/retry`, method: "POST" }).pipe(
+            Effect.as<string | null>(null),
+            Effect.catchTags({ GitLabCliCommandError: (error) => Effect.succeed(error.detail) }),
+            Effect.tap((detail) => Effect.sync(() => outcomes.set(path, detail))),
+          ),
+        { discard: true },
+      );
+      return located.map(({ check, path }) => {
+        const detail = path === null ? CHECK_IS_NOT_A_JOB : (outcomes.get(path) ?? null);
+        return { name: check.name, rerun: detail === null, detail };
+      });
+    }),
+
     listMergeRequests: Effect.fn("GitLabPullRequestCli.listMergeRequests")(function (input) {
       const perPage = Math.min(input.limit + 1, MAX_PAGE_SIZE);
       const page = Math.floor((input.cursor?.delivered ?? 0) / perPage) + 1;
@@ -2327,18 +2454,20 @@ export const make = Effect.gen(function* () {
 
     getMergeRequestDetail: Effect.fn("GitLabPullRequestCli.getMergeRequestDetail")(
       function* (input) {
-        const [read, viewerCanEditLabels] = yield* Effect.all(
+        const [read, extras] = yield* Effect.all(
           [mergeRequestDetail(input), labelPermission(input)],
           { concurrency: 2 },
         );
+        const labeled = { ...read, labels: colourLabels(read.labels, extras.labels) };
+        const viewerCanEditLabels = extras.viewerCanEditLabels;
         // Only a closed or merged merge request offers its branch for deletion, and only an open
         // fork's has maintainer edits to change, so each extra read is skipped elsewhere.
         const detail =
-          read.state === "open"
-            ? input.maintainerEdits === false || read.maintainerCanModify === undefined
-              ? { ...read, viewerCanEditLabels }
+          labeled.state === "open"
+            ? input.maintainerEdits === false || labeled.maintainerCanModify === undefined
+              ? { ...labeled, viewerCanEditLabels }
               : {
-                  ...read,
+                  ...labeled,
                   viewerCanEditLabels,
                   viewerCanEditMaintainerEdits: yield* orWhenUnanswered(
                     graphqlRead({
@@ -2353,7 +2482,7 @@ export const make = Effect.gen(function* () {
                   ),
                 }
             : {
-                ...read,
+                ...labeled,
                 viewerCanEditLabels,
                 viewerCanDeleteBranch: yield* orWhenUnanswered(
                   sourceBranch(input).pipe(Effect.map((source) => source?.canDelete === true)),
@@ -2366,6 +2495,7 @@ export const make = Effect.gen(function* () {
         if (stages !== null) return { ...detail, checks: stages };
         const downstream = yield* triggerJobChecks({
           cwd: input.cwd,
+          host: input.host,
           pipeline: detail.headPipeline,
         });
         return downstream.length === 0
@@ -2828,11 +2958,27 @@ export const make = Effect.gen(function* () {
         const [subcommand, ...flags] = actionArgs(input.action, input.mergeMethod);
         if (input.action === "merge" || input.action === "enable-auto-merge") {
           if (input.mergeMethod === "rebase") {
+            // GitLab's rebase takes no SHA, so the reviewed head is checked just before it.
+            if (input.expectedHeadSha !== undefined) {
+              const current = yield* getDiffRefs(input);
+              if (current.headSha !== input.expectedHeadSha) {
+                return yield* new GitLabMutationRefusedError({
+                  command: "glab",
+                  cwd: input.cwd,
+                  operation: "runMergeRequestAction",
+                  reasons: [`the head is now ${current.headSha}, not ${input.expectedHeadSha}`],
+                });
+              }
+            }
             // A rebase changes the source SHA, so wait for it before reading the merge guard.
             yield* executeMr("rebase");
           }
           const refs = yield* getDiffRefs(input);
-          flags.push("--sha", refs.headSha);
+          // After a rebase, the head checked above is replaced by its rebased commits.
+          flags.push(
+            "--sha",
+            input.mergeMethod === "rebase" ? refs.headSha : (input.expectedHeadSha ?? refs.headSha),
+          );
           if (input.removeAgentCreditsOnMerge === true) {
             // Read after the SHA guard, so a push since then fails the merge instead of
             // merging commits whose credits these messages don't cover.
@@ -2944,6 +3090,15 @@ export const make = Effect.gen(function* () {
       }
       if (input.comments.length > 0) {
         const refs = yield* getDiffRefs(input);
+        // Line comments are placed on the head read here, so it must be the one reviewed.
+        if (input.expectedHeadSha !== undefined && refs.headSha !== input.expectedHeadSha) {
+          return yield* new GitLabMutationRefusedError({
+            command: "glab",
+            cwd: input.cwd,
+            operation: "submitReview",
+            reasons: [`the head is now ${refs.headSha}, not ${input.expectedHeadSha}`],
+          });
+        }
         const rangedFileHeaders = input.comments.flatMap((comment) =>
           comment.startPosition !== undefined &&
           (comment.startPosition.kind !== "context" || comment.position.kind !== "context")
@@ -3003,6 +3158,11 @@ export const make = Effect.gen(function* () {
           host: input.host,
           path: `${mergeRequest}/approve`,
           method: "POST",
+          // GitLab answers 409 when `sha` is no longer the merge request's head.
+          ...(input.expectedHeadSha === undefined
+            ? {}
+            : // @effect-diagnostics-next-line globalJsonInEffect:off
+              { stdin: JSON.stringify({ sha: input.expectedHeadSha }) }),
         });
       }
     }),
