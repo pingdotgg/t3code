@@ -25,8 +25,25 @@ export function randomUUID(): `${string}-${string}-${string}-${string}-${string}
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
+const clipboardWriteListeners = new Set<() => void>();
+
+/** Subscribes to clipboard writes so pending async copies can cancel before overwriting newer ones. */
+export function subscribeClipboardWriteStart(listener: () => void): () => void {
+  clipboardWriteListeners.add(listener);
+  return () => {
+    clipboardWriteListeners.delete(listener);
+  };
+}
+
+function notifyClipboardWriteStart(): void {
+  for (const listener of clipboardWriteListeners) {
+    listener();
+  }
+}
+
 /** Copies `text` with a success haptic, like apps/mobile's copyTextWithHaptic. */
 export function copyText(text: string): void {
+  notifyClipboardWriteStart();
   t3Platform().copyText(text);
 }
 

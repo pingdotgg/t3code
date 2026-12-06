@@ -1064,6 +1064,9 @@ export function createWorkRowCopyCoordinator(): WorkRowCopyCoordinator {
       fetchTurnItem: input.fetchTurnItem,
     })
       .then((text) => {
+        if (activeController === controller) {
+          activeController = null;
+        }
         if (text !== null && requestGeneration === generation && !controller.signal.aborted) {
           input.onCopy(input.row.id, text);
         }

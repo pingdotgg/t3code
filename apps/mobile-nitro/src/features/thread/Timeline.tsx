@@ -66,7 +66,7 @@ import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import { Image, Text, View } from "nitro-ui-renderer";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
-import { openUrl, t3Platform } from "../../platform/native.ts";
+import { copyText, openUrl } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { useAssetUrl } from "../../state/assets.ts";
 import { orchestrationEnvironment } from "../../state/orchestration.ts";
@@ -351,7 +351,7 @@ export const CopyButton = memo(function CopyButton(props: {
       onPress={() => {
         const text = props.text;
         if (text.length === 0) return;
-        t3Platform().copyText(text);
+        copyText(text);
         setCopiedText(text);
         setTimeout(
           () => setCopiedText((current) => (current === text ? null : current)),

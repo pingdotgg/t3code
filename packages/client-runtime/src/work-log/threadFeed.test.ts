@@ -2918,4 +2918,73 @@ describe("createWorkRowCopyCoordinator", () => {
     await copyC;
     expect(onCopy).toHaveBeenCalledTimes(1);
   });
+
+  it("prevents a slow work-row copy from overwriting a newer non-work-row clipboard action", async () => {
+    const { rowA, fullA } = buildCopyRows();
+    const coordinator = createWorkRowCopyCoordinator();
+
+    let clipboard: string | null = null;
+    const commitCopy = vi.fn((_rowId: string, value: string) => {
+      // Simulates a shared clipboard-write observer cancelling pending work-row copies when writing.
+      coordinator.cancel();
+      clipboard = value;
+    });
+    const copyOtherClipboardAction = (value: string) => {
+      coordinator.cancel();
+      clipboard = value;
+    };
+
+    // Case 1: another clipboard action starts while the detail fetch is still in flight.
+    const deferredInFlight = createDeferred<OrchestrationV2TurnItem | null>();
+    let inFlightSignal: AbortSignal | undefined;
+    const pendingInFlight = coordinator.copy({
+      row: rowA,
+      fetchedItem: null,
+      isRead: false,
+      onCopy: commitCopy,
+      fetchTurnItem: async (_request, signal) => {
+        inFlightSignal = signal;
+        return deferredInFlight.promise;
+      },
+    });
+    expect(inFlightSignal?.aborted).toBe(false);
+
+    copyOtherClipboardAction("$review-skill");
+    expect(inFlightSignal?.aborted).toBe(true);
+
+    // Even if the slow fetch ignores AbortSignal and resolves afterward, it must not overwrite the clipboard.
+    deferredInFlight.resolve(fullA);
+    await pendingInFlight;
+    expect(commitCopy).not.toHaveBeenCalled();
+    expect(clipboard).toBe("$review-skill");
+
+    // Case 2: the detail fetch resolves, then another clipboard action cancels before the continuation runs.
+    const deferredQueued = createDeferred<OrchestrationV2TurnItem | null>();
+    const pendingQueued = coordinator.copy({
+      row: rowA,
+      fetchedItem: null,
+      isRead: false,
+      onCopy: commitCopy,
+      fetchTurnItem: async () => deferredQueued.promise,
+    });
+    deferredQueued.resolve(fullA);
+    copyOtherClipboardAction("https://app.t3.codes/thread/123");
+    await pendingQueued;
+    expect(commitCopy).not.toHaveBeenCalled();
+    expect(clipboard).toBe("https://app.t3.codes/thread/123");
+
+    // Subsequent uninterrupted work-row copies still commit even when commitCopy triggers cancel().
+    const deferredNext = createDeferred<OrchestrationV2TurnItem | null>();
+    const pendingNext = coordinator.copy({
+      row: rowA,
+      fetchedItem: null,
+      isRead: false,
+      onCopy: commitCopy,
+      fetchTurnItem: async () => deferredNext.promise,
+    });
+    deferredNext.resolve(fullA);
+    await pendingNext;
+    expect(commitCopy).toHaveBeenCalledTimes(1);
+    expect(clipboard).toContain(fullA.text);
+  });
 });

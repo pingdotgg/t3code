@@ -93,6 +93,7 @@ import {
   visitThread,
 } from "../../state/threads.ts";
 import { vcsEnvironment } from "../../state/vcs.ts";
+import { subscribeClipboardWriteStart } from "../../platform/native.ts";
 import { KeyboardInset } from "../../ui/KeyboardInset.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { useSafeArea } from "../../ui/safeArea.ts";
@@ -1227,6 +1228,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     () => navigation.addListener("blur", () => workRowCopyRef.current?.cancel()),
     [navigation],
   );
+  useEffect(() => subscribeClipboardWriteStart(() => workRowCopyRef.current?.cancel()), []);
 
   const actions = useMemo<TimelineActions>(
     () => ({
