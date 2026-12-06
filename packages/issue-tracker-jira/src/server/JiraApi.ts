@@ -278,6 +278,13 @@ export const make = Effect.gen(function* () {
       });
     }
     if (response.status === 401) {
+      if (/^text\/html(?:\s*;|$)/i.test(response.headers["content-type"] ?? "")) {
+        return yield* fail(
+          operation,
+          "unauthenticated",
+          "Jira returned an HTML authentication error (HTTP 401). Check your Jira Cloud site URL and any sign-in proxy in front of it.",
+        );
+      }
       return yield* fail(operation, "unauthenticated", "Jira rejected the email or API token.");
     }
     if (response.status === 404) {
