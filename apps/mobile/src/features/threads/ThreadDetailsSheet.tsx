@@ -96,7 +96,6 @@ import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
 import { shellEnvironment } from "../../state/shell";
 import { environmentThreadDetails, environmentThreadShells } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { useSelectedThreadWorktree } from "../../state/use-selected-thread-worktree";
 import { useKnownTerminalSessions } from "../../state/use-terminal-session";
 import { useQuietThreadStructure } from "../../state/use-thread-detail";
 import { useThreadSelection } from "../../state/use-thread-selection";
@@ -637,9 +636,11 @@ function ThreadDetailsSheetContent(props: ThreadDetailsSheetProps) {
   const sideChats = useSideChats(threadRef);
   const reportedModelSelection = useThreadReportedModelSelection(threadRef);
 
-  const { selectedThreadCwd, selectedThreadWorktreePath } = useSelectedThreadWorktree();
-  const threadCwd = selectedThreadCwd;
-  const threadWorktreePath = selectedThreadWorktreePath;
+  const threadWorktreePath = resolvePreferredThreadWorktreePath({
+    threadShellWorktreePath: threadShell?.worktreePath ?? null,
+    threadDetailWorktreePath: projection?.thread.worktreePath ?? null,
+  });
+  const threadCwd = threadWorktreePath ?? project?.workspaceRoot ?? null;
 
   const canOperateThread = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const canReadTerminal = useEnvironmentScope(environmentId, AuthTerminalReadScope);
@@ -719,12 +720,8 @@ function ThreadDetailsSheetContent(props: ThreadDetailsSheetProps) {
   const projectScripts = project
     ? resolveProjectScripts(serverConfig?.settings ?? DEFAULT_SERVER_SETTINGS, project)
     : [];
-  const preferredWorktreePath = resolvePreferredThreadWorktreePath({
-    threadShellWorktreePath: threadShell?.worktreePath ?? null,
-    threadDetailWorktreePath: projection?.thread.worktreePath ?? null,
-  });
   const awaitingRequestedWorktree = isAwaitingRequestedWorktree({
-    worktreePath: preferredWorktreePath,
+    worktreePath: threadWorktreePath,
     pendingCreationWorkspaceMode: matchingThreadCreation?.message.creation?.workspaceMode ?? null,
     projection,
   });
@@ -776,16 +773,13 @@ function ThreadDetailsSheetContent(props: ThreadDetailsSheetProps) {
     projection,
   });
   const mergeTargetThreadId = resolveMergeBackTargetThreadId(projection);
+  const sideChatIds = new Set(sideChats.map((sideChat) => sideChat.id));
   const lineageRows = orderWebThreadLineageRows({
     graph: relationshipGraph,
     rows: immediateThreadRelationships(relationshipGraph, threadId),
     currentThreadId: threadId,
     mergeTargetThreadId,
-  }).filter(
-    (row) =>
-      isParentThreadRelationship(row.edge, threadId) ||
-      relationshipGraph.nodes.get(row.threadId)?.thread?.lineage.sideChat !== true,
-  );
+  }).filter((row) => !sideChatIds.has(row.threadId));
   const delegatedFrom = threadShell?.delegatedFrom ?? null;
   const delegatedFromShell = useThreadShell(
     delegatedFrom ? scopeThreadRef(delegatedFrom.environmentId, delegatedFrom.threadId) : null,
@@ -846,17 +840,17 @@ function ThreadDetailsSheetContent(props: ThreadDetailsSheetProps) {
     });
     const cwd = projectScriptCwd({
       project: { cwd: project.workspaceRoot },
-      worktreePath: preferredWorktreePath,
+      worktreePath: threadWorktreePath,
     });
     const env = projectScriptRuntimeEnv({
       project: { cwd: project.workspaceRoot },
-      worktreePath: preferredWorktreePath,
+      worktreePath: threadWorktreePath,
     });
     stagePendingTerminalLaunch({
       target: { environmentId, threadId, terminalId: targetTerminalId },
       launch: {
         cwd,
-        worktreePath: preferredWorktreePath,
+        worktreePath: threadWorktreePath,
         env,
         initialInput: projectScriptTerminalInput(script.command),
         stopOnSettle: script.stopOnSettle ?? false,
@@ -992,7 +986,8 @@ function ThreadDetailsSheetContent(props: ThreadDetailsSheetProps) {
   const subtitle = [project?.title, environmentLabel].filter(Boolean).join(" · ");
   const hasLineageOrSideChats =
     delegatedFrom !== null || lineageRows.length > 0 || sideChats.length > 0;
-  const changedFilesCount = gitStatus.data?.workingTree.files.length ?? 0;
+  const changedFilesCount =
+    gitStatus.data?.workingTree.fileCount ?? gitStatus.data?.workingTree.files.length ?? 0;
 
   const content = (
     <NativeScrollView
