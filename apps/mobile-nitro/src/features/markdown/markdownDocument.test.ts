@@ -5,6 +5,7 @@ import {
   markdownLinksJson,
   markdownParts,
   markdownWithMultilineFileLinks,
+  markdownForNativeRendering,
   rewriteInlineMarkdownImageUrls,
 } from "./markdownDocument.ts";
 
@@ -195,5 +196,18 @@ describe("markdownLinksJson", () => {
       "spec.md",
       "notes.md · L10",
     ]);
+  });
+});
+
+describe("native table preparation", () => {
+  it("keeps tables inside bullet and ordered list items with or without a blank line", () => {
+    for (const marker of ["-", "3."]) {
+      const indent = " ".repeat(marker.length + 1);
+      const header = `${indent}| Name | Value |`;
+      const rows = `${indent}| --- | --- |\n${indent}| a | 1 |`;
+      const expected = `${marker} Intro\n\n${header}\n${rows}`;
+      expect(markdownForNativeRendering(`${marker} Intro\n${header}\n${rows}`)).toBe(expected);
+      expect(markdownForNativeRendering(expected)).toBe(expected);
+    }
   });
 });
