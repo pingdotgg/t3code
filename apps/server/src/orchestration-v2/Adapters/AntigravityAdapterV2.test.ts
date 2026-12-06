@@ -2297,6 +2297,32 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
     }).pipe(Effect.provide(layerSession)),
   );
 
+  // agy 1.5.15+ holds session/prompt open until every non-daemon run_command exits.
+  it.effect("bounds a silent non-daemon command that holds the prompt open", () =>
+    Effect.gen(function* () {
+      const { command, events, startTurn, until } = yield* openSessionWithRunningCommand(
+        { IsDaemon: false, WaitMsBeforeAsync: 500, NotificationTimeoutSeconds: 30 },
+        undefined,
+        { agentVersion: "1.5.25", holdsFirstPrompt: true },
+      );
+      yield* startTurn(1, false);
+      yield* until(
+        (event) =>
+          event.type === "turn_item.updated" &&
+          event.turnItem.nativeItemRef?.nativeId === command.toolCallId,
+      );
+      // Minute steps: one large jump reads as host sleep and resets the inactivity watchdog.
+      for (let minute = 0; minute < 61; minute++) {
+        yield* TestClock.adjust("1 minute");
+      }
+      const seen = yield* Queue.clear(events);
+      assert.isTrue(
+        seen.some((event) => event.type === "turn.terminal"),
+        "61 silent minutes past both the 15-minute and 30-minute bounds must end the turn",
+      );
+    }).pipe(Effect.provide(layerSession)),
+  );
+
   // Command 2 finishes during reply 1; agy dequeues command 2 after reply 1's usage_update and
   // needs >3 s before streaming reply 2. Wait for reply 2 (bounded by the 2-minute quiet limit),
   // but still finalize at 3 s when both commands were batched into reply 1.
