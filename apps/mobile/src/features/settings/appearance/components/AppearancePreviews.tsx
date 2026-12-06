@@ -1,3 +1,4 @@
+import type { ChatLineSpacing, ChatParagraphSpacing } from "@t3tools/contracts/settings";
 import { T } from "gt-react-native";
 import { ScrollView, type StyleProp, type TextStyle, View } from "react-native";
 
@@ -5,6 +6,7 @@ import { AppText as Text } from "../../../../components/ui/AppText";
 import {
   resolveMarkdownFontSizes,
   resolveMobileCodeSurface,
+  resolveNativeMarkdownTypography,
 } from "../../../../lib/appearancePreferences";
 import { getMobileTerminalTheme } from "../../../terminal/terminalTheme";
 import { useAppearancePreferences } from "../AppearancePreferencesProvider";
@@ -13,20 +15,28 @@ export function AppearancePreviewSeparator() {
   return <View className="h-px bg-separator" />;
 }
 
-export function TextAppearancePreview(props: { readonly fontSize: number }) {
+export function TextAppearancePreview(props: {
+  readonly fontSize: number;
+  readonly lineSpacing: ChatLineSpacing;
+  readonly paragraphSpacing: ChatParagraphSpacing;
+}) {
   const sizes = resolveMarkdownFontSizes(props.fontSize);
+  const reply = resolveNativeMarkdownTypography(props.fontSize, {
+    lineSpacing: props.lineSpacing,
+    paragraphSpacing: props.paragraphSpacing,
+  });
 
   return (
-    <View className="gap-1 p-4">
-      <Text
-        className="text-foreground"
-        style={{ fontSize: sizes.m, lineHeight: sizes.bodyLineHeight }}
-      >
+    <View className="p-4" style={{ gap: reply.paragraphSpacing }}>
+      <Text className="text-foreground" style={{ fontSize: sizes.m, lineHeight: reply.lineHeight }}>
         <T>The quick brown fox jumps over the lazy dog.</T>
       </Text>
       <Text
         className="text-foreground-muted"
-        style={{ fontSize: sizes.s, lineHeight: Math.round(sizes.s * 1.4) }}
+        style={{
+          fontSize: sizes.s,
+          lineHeight: Math.round(sizes.s * (reply.lineHeight / sizes.m)),
+        }}
       >
         <T>Messages, labels, and headings scale with this size.</T>
       </Text>

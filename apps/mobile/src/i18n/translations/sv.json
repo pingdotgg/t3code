@@ -13450,5 +13450,14 @@
   "3f48a92617b7e6ce": "Fästa",
   "f505b62311ba6476": "Andra miljöer",
   "3b4b7b3a42fdd919": ["Lossa ", ["title"]],
-  "d026e4c5624bd14c": ["Fäst ", ["title"]]
+  "d026e4c5624bd14c": ["Fäst ", ["title"]],
+  "42a566c426f65ffa": "radavstånd",
+  "502ed73d7b0b351a": "styckeavstånd",
+  "853510135d03e15d": "dyslexi",
+  "1b98a832684de26b": "Standard",
+  "6cf8a9c5b58ce220": "Luftigt",
+  "23ddc5e9d737e25b": "Rymligt",
+  "3bd29e1c0e4e7448": "Radavstånd",
+  "772fef298423f555": "Styckeavstånd",
+  "e574d2be9ff72b5a": "Återställ svarsavstånd"
 }

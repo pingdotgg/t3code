@@ -1,5 +1,11 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { ToolCallVisibility } from "@t3tools/contracts/settings";
+import {
+  ChatLineSpacing,
+  ChatParagraphSpacing,
+  DEFAULT_CHAT_LINE_SPACING,
+  DEFAULT_CHAT_PARAGRAPH_SPACING,
+  type ToolCallVisibility,
+} from "@t3tools/contracts/settings";
 import {
   getMobileThemePreviewColors,
   MOBILE_THEME_OPTIONS,
@@ -23,6 +29,7 @@ import {
   MIN_CODE_FONT_SIZE,
   MIN_TERMINAL_FONT_SIZE,
   resolveAndroidNavigationStyle,
+  resolveMarkdownReplySpacing,
   TERMINAL_FONT_SIZE_STEP,
   type AndroidNavigationStyle,
   type MobileFontId,
@@ -42,7 +49,7 @@ import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { type Theme, themeFor, useTheme } from "../../ui/theme.ts";
-import { ChoiceRow, Note, ToggleRow } from "./controls.tsx";
+import { ActionRow, ChoiceRow, Note, ToggleRow } from "./controls.tsx";
 
 const MODES: ReadonlyArray<{ readonly id: ThemePreference; readonly label: string | Msg }> = [
   { id: "auto", label: msg({ context: "appearance follows the system" })`System` },
@@ -97,6 +104,18 @@ const MONO_FONT_CHOICES: ReadonlyArray<FontChoice<MobileMonoFontId>> = [
     })`Includes Nerd Font symbols`,
   },
 ];
+
+const REPLY_SPACING_LABELS: Record<ChatLineSpacing & ChatParagraphSpacing, string | Msg> = {
+  default: msg({ context: "reply spacing option" })`Default`,
+  relaxed: msg({ context: "reply spacing option" })`Relaxed`,
+  spacious: msg({ context: "reply spacing option" })`Spacious`,
+};
+
+const LINE_SPACING_CHOICES: ReadonlyArray<FontChoice<ChatLineSpacing>> =
+  ChatLineSpacing.literals.map((id) => ({ id, label: REPLY_SPACING_LABELS[id] }));
+
+const PARAGRAPH_SPACING_CHOICES: ReadonlyArray<FontChoice<ChatParagraphSpacing>> =
+  ChatParagraphSpacing.literals.map((id) => ({ id, label: REPLY_SPACING_LABELS[id] }));
 
 function themeName(
   option: { readonly id: string; readonly label: string },
@@ -472,12 +491,23 @@ function FontMenuRow<Id extends string>(props: {
   );
 }
 
-function TextPreview(props: { readonly fontSize: number }) {
+function TextPreview(props: {
+  readonly fontSize: number;
+  readonly lineSpacing: ChatLineSpacing;
+  readonly paragraphSpacing: ChatParagraphSpacing;
+}) {
   const theme = useTheme();
   const typography = useAppearanceTypography();
   const m = useMessages();
+  const reply = resolveMarkdownReplySpacing(props.fontSize, {
+    lineSpacing: props.lineSpacing,
+    paragraphSpacing: props.paragraphSpacing,
+  });
   return (
-    <View layout={{ padding: 16, gap: 6 }} style={{ background: theme.screen }}>
+    <View
+      layout={{ padding: 16, gap: reply.paragraphSpacing }}
+      style={{ background: theme.screen }}
+    >
       <Text
         fontSize={Math.max(12, Math.round(props.fontSize * 1.12))}
         fontWeight="bold"
@@ -488,7 +518,7 @@ function TextPreview(props: { readonly fontSize: number }) {
       </Text>
       <Text
         fontSize={props.fontSize}
-        lineHeight={Math.max(18, Math.round(props.fontSize * 1.44))}
+        lineHeight={reply.lineHeight}
         {...(typography.uiFonts.regular === undefined ? {} : { font: typography.uiFonts.regular })}
         color={theme.secondary}
         numberOfLines={0}
@@ -566,6 +596,9 @@ export function AppearanceScreen() {
     Platform.OS === "android" ? t3Platform().deviceManufacturer() : null,
   );
   const { appearance } = typography;
+  const hasCustomReplySpacing =
+    appearance.chatLineSpacing !== DEFAULT_CHAT_LINE_SPACING ||
+    appearance.chatParagraphSpacing !== DEFAULT_CHAT_PARAGRAPH_SPACING;
 
   return (
     <ScrollPage
@@ -652,7 +685,11 @@ export function AppearanceScreen() {
         key="text"
         title={m(msg({ context: "settings section for text size" })`Text`)}
       >
-        <TextPreview fontSize={appearance.baseFontSize} />
+        <TextPreview
+          fontSize={appearance.baseFontSize}
+          lineSpacing={appearance.chatLineSpacing}
+          paragraphSpacing={appearance.chatParagraphSpacing}
+        />
         <FontSizeSliderRow
           icon="textformat.size"
           label={m(msg("Text size"))}
@@ -663,6 +700,32 @@ export function AppearanceScreen() {
           valueLabel={m(msg`${{ size: appearance.baseFontSize }} pt`)}
           onChange={(baseFontSize) => void savePreferences({ baseFontSize })}
         />
+        <FontMenuRow
+          icon="arrow.up.and.down.text.horizontal"
+          label={m(msg("Line spacing"))}
+          choices={LINE_SPACING_CHOICES}
+          selected={appearance.chatLineSpacing}
+          onSelect={(chatLineSpacing) => void savePreferences({ chatLineSpacing })}
+        />
+        <FontMenuRow
+          icon="paragraphsign"
+          label={m(msg("Paragraph spacing"))}
+          choices={PARAGRAPH_SPACING_CHOICES}
+          selected={appearance.chatParagraphSpacing}
+          onSelect={(chatParagraphSpacing) => void savePreferences({ chatParagraphSpacing })}
+        />
+        {hasCustomReplySpacing ? (
+          <ActionRow
+            icon="arrow.uturn.backward"
+            title={m(msg("Reset reply spacing"))}
+            onPress={() =>
+              void savePreferences({
+                chatLineSpacing: DEFAULT_CHAT_LINE_SPACING,
+                chatParagraphSpacing: DEFAULT_CHAT_PARAGRAPH_SPACING,
+              })
+            }
+          />
+        ) : null}
         <FontMenuRow
           icon="textformat"
           label={m(msg({ context: "settings row for the app typeface" })`Font`)}

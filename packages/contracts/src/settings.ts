@@ -368,6 +368,14 @@ export const DiffColorScheme = Schema.Literals(["red-green", "blue-orange"]);
 export const ChatWidth = Schema.Literals(["comfortable", "wide", "full"]);
 export type ChatWidth = typeof ChatWidth.Type;
 
+export const ChatLineSpacing = Schema.Literals(["default", "relaxed", "spacious"]);
+export type ChatLineSpacing = typeof ChatLineSpacing.Type;
+export const DEFAULT_CHAT_LINE_SPACING: ChatLineSpacing = "default";
+
+export const ChatParagraphSpacing = Schema.Literals(["default", "relaxed", "spacious"]);
+export type ChatParagraphSpacing = typeof ChatParagraphSpacing.Type;
+export const DEFAULT_CHAT_PARAGRAPH_SPACING: ChatParagraphSpacing = "default";
+
 /** How wide inline HTML previews grow: "chat" keeps them in the chat column. */
 export const HtmlPreviewWidth = Schema.Literals(["chat", "wide", "full"]);
 export type HtmlPreviewWidth = typeof HtmlPreviewWidth.Type;
@@ -438,6 +446,12 @@ export const ClientSettingsSchema = Schema.Struct({
     Schema.withDecodingDefault(Effect.succeed("red-green" as const)),
   ),
   chatWidth: ChatWidth.pipe(Schema.withDecodingDefault(Effect.succeed("comfortable" as const))),
+  chatLineSpacing: ChatLineSpacing.pipe(
+    Schema.withDecodingDefault(Effect.succeed(DEFAULT_CHAT_LINE_SPACING)),
+  ),
+  chatParagraphSpacing: ChatParagraphSpacing.pipe(
+    Schema.withDecodingDefault(Effect.succeed(DEFAULT_CHAT_PARAGRAPH_SPACING)),
+  ),
   htmlPreviewWidth: HtmlPreviewWidth.pipe(
     Schema.withDecodingDefault(Effect.succeed("chat" as const)),
   ),
@@ -2430,6 +2444,8 @@ export const ClientSettingsPatch = Schema.Struct({
   inAppNotificationsEnabled: Schema.optionalKey(Schema.Boolean),
   diffColorScheme: Schema.optionalKey(DiffColorScheme),
   chatWidth: Schema.optionalKey(ChatWidth),
+  chatLineSpacing: Schema.optionalKey(ChatLineSpacing),
+  chatParagraphSpacing: Schema.optionalKey(ChatParagraphSpacing),
   htmlPreviewWidth: Schema.optionalKey(HtmlPreviewWidth),
   effortDisplay: Schema.optionalKey(EffortDisplay),
   loadBalancingEnabled: Schema.optionalKey(Schema.Boolean),

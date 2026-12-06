@@ -1640,7 +1640,11 @@ function MarkdownDetailsFold(props: {
 
 function useMarkdownStyles(): MarkdownStyleSets {
   const { appearance, fontFamilies, monoFontFamily } = useAppearancePreferences();
-  const nativeMarkdownTypography = resolveNativeMarkdownTypography(appearance.baseFontSize);
+  const userMarkdownTypography = resolveNativeMarkdownTypography(appearance.baseFontSize);
+  const assistantMarkdownTypography = resolveNativeMarkdownTypography(appearance.baseFontSize, {
+    lineSpacing: appearance.chatLineSpacing,
+    paragraphSpacing: appearance.chatParagraphSpacing,
+  });
   const theme = useUniwindTheme();
   const markdownBodyColor = theme["--color-md-body"];
   const markdownStrongColor = theme["--color-md-strong"];
@@ -1678,9 +1682,10 @@ function useMarkdownStyles(): MarkdownStyleSets {
         quoteMarkerColor: markdownUserBodyColor,
         dividerColor: markdownUserBodyColor,
         contextChipBorderColor,
-        fontSize: nativeMarkdownTypography.fontSize,
-        lineHeight: nativeMarkdownTypography.lineHeight,
-        headingFontSizes: nativeMarkdownTypography.headingFontSizes,
+        fontSize: userMarkdownTypography.fontSize,
+        lineHeight: userMarkdownTypography.lineHeight,
+        codeLineHeight: userMarkdownTypography.codeLineHeight,
+        headingFontSizes: userMarkdownTypography.headingFontSizes,
         fontFamily: regularFontFamily,
         headingFontFamily: boldFontFamily,
         boldFontFamily,
@@ -1701,9 +1706,17 @@ function useMarkdownStyles(): MarkdownStyleSets {
         quoteMarkerColor: markdownBlockquoteBorder,
         dividerColor: markdownHrColor,
         contextChipBorderColor,
-        fontSize: nativeMarkdownTypography.fontSize,
-        lineHeight: nativeMarkdownTypography.lineHeight,
-        headingFontSizes: nativeMarkdownTypography.headingFontSizes,
+        fontSize: assistantMarkdownTypography.fontSize,
+        lineHeight: assistantMarkdownTypography.lineHeight,
+        codeLineHeight: assistantMarkdownTypography.codeLineHeight,
+        paragraphSpacing: assistantMarkdownTypography.paragraphSpacing,
+        ...(assistantMarkdownTypography.listItemSpacing !== undefined
+          ? { listItemSpacing: assistantMarkdownTypography.listItemSpacing }
+          : {}),
+        headingMarginTop: assistantMarkdownTypography.headingMarginTop,
+        headingMarginBottom: assistantMarkdownTypography.headingMarginBottom,
+        blockMarginBottom: assistantMarkdownTypography.blockMarginBottom,
+        headingFontSizes: assistantMarkdownTypography.headingFontSizes,
         fontFamily: regularFontFamily,
         headingFontFamily: boldFontFamily,
         boldFontFamily,

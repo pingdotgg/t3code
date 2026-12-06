@@ -13,6 +13,7 @@ import sym_arrow_right from "./android/arrow-right.svg";
 import sym_arrow_right_circle from "./android/arrow-right-circle.svg";
 import sym_arrow_back_up from "./android/arrow-back-up.svg";
 import sym_arrow_up from "./android/arrow-up.svg";
+import sym_line_height from "./android/line-height.svg";
 import sym_arrow_up_circle from "./android/arrow-up-circle.svg";
 import sym_arrows_diagonal2 from "./android/arrows-diagonal2.svg";
 import sym_arrow_up_right from "./android/arrow-up-right.svg";
@@ -93,6 +94,7 @@ import sym_minus from "./android/minus.svg";
 import sym_circle_minus from "./android/circle-minus.svg";
 import sym_moon from "./android/moon.svg";
 import sym_palette from "./android/palette.svg";
+import sym_pilcrow from "./android/pilcrow.svg";
 import sym_player_pause from "./android/player-pause.svg";
 import sym_pencil from "./android/pencil.svg";
 import sym_users from "./android/users.svg";
@@ -166,6 +168,7 @@ export const androidSymbolIcons: Record<string, ImageLoader> = {
   "arrow.right.circle": sym_arrow_right_circle,
   "arrow.turn.left.up": sym_arrow_back_up,
   "arrow.up": sym_arrow_up,
+  "arrow.up.and.down.text.horizontal": sym_line_height,
   "arrow.up.circle": sym_arrow_up_circle,
   "arrow.up.left.and.arrow.down.right": sym_arrows_diagonal2,
   "arrow.up.right": sym_arrow_up_right,
@@ -255,6 +258,7 @@ export const androidSymbolIcons: Record<string, ImageLoader> = {
   "minus.circle": sym_circle_minus,
   moon: sym_moon,
   paintbrush: sym_palette,
+  paragraphsign: sym_pilcrow,
   pause: sym_player_pause,
   pencil: sym_pencil,
   "person.2": sym_users,

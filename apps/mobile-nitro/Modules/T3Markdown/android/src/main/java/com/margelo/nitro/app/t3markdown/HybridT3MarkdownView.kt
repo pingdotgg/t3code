@@ -404,6 +404,11 @@ private constructor(
         MarkdownStyle(
           bodyFontSize = obj.optDouble("paragraphFontSize", 16.0).toFloat(),
           bodyLineHeight = obj.optDouble("paragraphLineHeight", 23.0).toFloat(),
+          paragraphMarginBottom = obj.optDouble("paragraphMarginBottom", 8.0).toFloat(),
+          headingMarginTop = obj.optDouble("h1MarginTop", 8.0).toFloat(),
+          headingMarginBottom = obj.optDouble("h1MarginBottom", 8.0).toFloat(),
+          blockMarginBottom = obj.optDouble("codeBlockMarginBottom", 12.0).toFloat(),
+          listItemSpacing = obj.optDouble("listStyleItemSpacing", 0.0).toFloat(),
           bodyColor = bodyColor,
           strongColor = strongColor,
           linkColor = linkColor,
@@ -598,10 +603,9 @@ private constructor(
     )
 
     private const val EXCLUSIVE = Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
-    // The style's block margins (markdownStyle.ts), which iOS adds up between two blocks.
+    // The style's default block margins (markdownStyle.ts), which iOS adds up between two blocks.
     private const val BLOCK_MARGIN_DP = 8f
     private const val FENCED_MARGIN_TOP_DP = 4f
-    private const val FENCED_MARGIN_BOTTOM_DP = 12f
     // The blockquote's BorderWidth and GapWidth.
     private const val QUOTE_BAR_DP = 2f
     private const val QUOTE_INDENT_DP = 14f
@@ -686,7 +690,10 @@ private constructor(
       var i = 0
 
       // Two blocks are a blank line apart, as tall as the margins between them.
-      fun appendBlockBreak(marginTop: Float = 0f, marginAfter: Float = BLOCK_MARGIN_DP) {
+      fun appendBlockBreak(
+        marginTop: Float = 0f,
+        marginAfter: Float = style.paragraphMarginBottom,
+      ) {
         val gap = marginBottom + marginTop
         marginBottom = marginAfter
         if (sb.length == origin) return
@@ -724,7 +731,7 @@ private constructor(
             i++
           }
           if (i < lines.size) i++
-          appendBlockBreak(FENCED_MARGIN_TOP_DP, FENCED_MARGIN_BOTTOM_DP)
+          appendBlockBreak(FENCED_MARGIN_TOP_DP, style.blockMarginBottom)
           val codeStart = sb.length
           val codeBody = codeLines.joinToString("\n").ifEmpty { " " }
           sb.append(codeBody)
@@ -761,7 +768,7 @@ private constructor(
 
         // Thematic break
         if (HR_RE.matches(trimmed)) {
-          appendBlockBreak(BLOCK_MARGIN_DP)
+          appendBlockBreak(BLOCK_MARGIN_DP, BLOCK_MARGIN_DP)
           val start = sb.length
           sb.append(" ")
           sb.setSpan(
@@ -777,7 +784,7 @@ private constructor(
         // Heading
         val heading = HEADING_RE.matchEntire(trimmed)
         if (heading != null) {
-          appendBlockBreak(BLOCK_MARGIN_DP)
+          appendBlockBreak(style.headingMarginTop, style.headingMarginBottom)
           val level = heading.groupValues[1].length.coerceIn(1, 6)
           val content = heading.groupValues[2]
           val start = sb.length
@@ -834,7 +841,7 @@ private constructor(
             i + 1 < lines.size &&
             TABLE_SEP_RE.matches(lines[i + 1].trim())
         ) {
-          appendBlockBreak(FENCED_MARGIN_TOP_DP, FENCED_MARGIN_BOTTOM_DP)
+          appendBlockBreak(FENCED_MARGIN_TOP_DP, style.blockMarginBottom)
           val headerCells = splitTableRow(trimmed)
           val rows = ArrayList<List<String>>()
           i += 2
@@ -876,6 +883,7 @@ private constructor(
           fun closeItem() {
             if (itemStart < 0) return
             sb.setSpan(LeadingMarginSpan.Standard(itemIndent, itemMargin), itemStart, sb.length, EXCLUSIVE)
+            sb.setSpan(SimpleLineHeightSpan(context.lineHeightPx), itemStart, sb.length, EXCLUSIVE)
             itemStart = -1
           }
           while (i < lines.size) {
@@ -899,7 +907,18 @@ private constructor(
               continue
             }
             closeItem()
-            if (sb.length > listStart) sb.append('\n')
+            if (sb.length > listStart) {
+              sb.append('\n')
+              if (style.listItemSpacing > 0f) {
+                sb.append('\n')
+                sb.setSpan(
+                  BlockGapSpan(context.dp(style.listItemSpacing)),
+                  sb.length - 1,
+                  sb.length,
+                  EXCLUSIVE,
+                )
+              }
+            }
             itemStart = sb.length
             val indentDepth = ((u?.groupValues?.get(1) ?: o?.groupValues?.get(1) ?: "").length / 2).coerceAtMost(4)
             val bodyRaw = u?.groupValues?.get(2) ?: o?.groupValues?.get(3) ?: ""
@@ -934,7 +953,6 @@ private constructor(
             i++
           }
           closeItem()
-          sb.setSpan(SimpleLineHeightSpan(context.lineHeightPx), listStart, sb.length, EXCLUSIVE)
           continue
         }
 
@@ -1390,6 +1408,11 @@ private data class SyntaxColors(
 private data class MarkdownStyle(
   val bodyFontSize: Float = 16f,
   val bodyLineHeight: Float = 23f,
+  val paragraphMarginBottom: Float = 8f,
+  val headingMarginTop: Float = 8f,
+  val headingMarginBottom: Float = 8f,
+  val blockMarginBottom: Float = 12f,
+  val listItemSpacing: Float = 0f,
   val bodyColor: Int = 0xFF18181B.toInt(),
   val strongColor: Int = 0xFF09090B.toInt(),
   val linkColor: Int = 0xFF2563EB.toInt(),

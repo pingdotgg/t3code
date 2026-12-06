@@ -1,3 +1,9 @@
+import type { ChatLineSpacing, ChatParagraphSpacing } from "@t3tools/contracts/settings";
+import {
+  normalizeChatLineSpacing,
+  normalizeChatParagraphSpacing,
+  resolveMobileMarkdownReplySpacing,
+} from "@t3tools/shared/mobileMarkdownReplySpacing";
 import { MOBILE_CODE_SURFACE, MOBILE_TYPOGRAPHY } from "./typography";
 import {
   DEFAULT_TERMINAL_FONT_SIZE,
@@ -19,6 +25,8 @@ export const CODE_FONT_SIZE_STEP = 1;
 
 export interface AppearancePreferences {
   readonly baseFontSize: number;
+  readonly chatLineSpacing: ChatLineSpacing;
+  readonly chatParagraphSpacing: ChatParagraphSpacing;
   readonly terminalFontSize: number | null;
   readonly codeFontSize: number | null;
   readonly codeWordBreak: boolean;
@@ -26,6 +34,8 @@ export interface AppearancePreferences {
 
 export interface ResolvedAppearance {
   readonly baseFontSize: number;
+  readonly chatLineSpacing: ChatLineSpacing;
+  readonly chatParagraphSpacing: ChatParagraphSpacing;
   readonly terminalFontSize: number;
   readonly codeFontSize: number;
   readonly codeWordBreak: boolean;
@@ -59,6 +69,12 @@ export interface ResolvedMarkdownFontSizes {
 export interface NativeMarkdownTypography {
   readonly fontSize: number;
   readonly lineHeight: number;
+  readonly codeLineHeight: number;
+  readonly paragraphSpacing: number;
+  readonly listItemSpacing?: number;
+  readonly headingMarginTop: number;
+  readonly headingMarginBottom: number;
+  readonly blockMarginBottom: number;
   readonly headingFontSizes: readonly [number, number, number, number, number, number];
 }
 
@@ -94,6 +110,8 @@ function deriveCodeFontSize(baseFontSize: number): number {
 
 interface StoredAppearancePreferences {
   readonly baseFontSize?: number | null | undefined;
+  readonly chatLineSpacing?: ChatLineSpacing | null | undefined;
+  readonly chatParagraphSpacing?: ChatParagraphSpacing | null | undefined;
   readonly markdownFontSize?: number | null | undefined;
   readonly terminalFontSize?: number | null | undefined;
   readonly codeFontSize?: number | null | undefined;
@@ -105,6 +123,8 @@ export function resolveAppearancePreferences(
 ): AppearancePreferences {
   return {
     baseFontSize: normalizeBaseFontSize(stored?.baseFontSize ?? stored?.markdownFontSize),
+    chatLineSpacing: normalizeChatLineSpacing(stored?.chatLineSpacing),
+    chatParagraphSpacing: normalizeChatParagraphSpacing(stored?.chatParagraphSpacing),
     terminalFontSize:
       typeof stored?.terminalFontSize === "number" && Number.isFinite(stored.terminalFontSize)
         ? normalizeTerminalFontSize(stored.terminalFontSize)
@@ -120,6 +140,8 @@ export function resolveAppearancePreferences(
 export function resolveAppearance(preferences: AppearancePreferences): ResolvedAppearance {
   return {
     baseFontSize: preferences.baseFontSize,
+    chatLineSpacing: preferences.chatLineSpacing,
+    chatParagraphSpacing: preferences.chatParagraphSpacing,
     terminalFontSize:
       preferences.terminalFontSize ?? deriveTerminalFontSize(preferences.baseFontSize),
     codeFontSize: preferences.codeFontSize ?? deriveCodeFontSize(preferences.baseFontSize),
@@ -216,11 +238,32 @@ export function resolveComposerTextRole(
   return { fontSize: role.fontSize * fontScale, lineHeight: role.lineHeight * fontScale };
 }
 
-export function resolveNativeMarkdownTypography(baseFontSize: number): NativeMarkdownTypography {
+export function resolveNativeMarkdownTypography(
+  baseFontSize: number,
+  spacing?: {
+    readonly lineSpacing?: ChatLineSpacing;
+    readonly paragraphSpacing?: ChatParagraphSpacing;
+  },
+): NativeMarkdownTypography {
   const fontSizes = resolveMarkdownFontSizes(baseFontSize);
+  const replySpacing = resolveMobileMarkdownReplySpacing({
+    bodyFontSize: fontSizes.m,
+    bodyLineHeight: fontSizes.bodyLineHeight,
+    lineSpacing: spacing?.lineSpacing,
+    paragraphSpacing: spacing?.paragraphSpacing,
+  });
+
   return {
     fontSize: fontSizes.m,
-    lineHeight: fontSizes.bodyLineHeight,
+    lineHeight: replySpacing.lineHeight,
+    codeLineHeight: fontSizes.bodyLineHeight,
+    paragraphSpacing: replySpacing.paragraphSpacing,
+    ...(replySpacing.listItemSpacing !== undefined
+      ? { listItemSpacing: replySpacing.listItemSpacing }
+      : {}),
+    headingMarginTop: replySpacing.headingMarginTop,
+    headingMarginBottom: replySpacing.headingMarginBottom,
+    blockMarginBottom: replySpacing.blockMarginBottom,
     headingFontSizes: [
       fontSizes.h1,
       fontSizes.h2,

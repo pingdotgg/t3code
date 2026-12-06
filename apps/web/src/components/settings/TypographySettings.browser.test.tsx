@@ -110,4 +110,71 @@ describe("TypographySection", () => {
     await expect.element(input).toHaveAttribute("aria-invalid", "true");
     expect(state.settings).toBe(savedSettings);
   });
+
+  it("updates reply line and paragraph spacing, previews the computed styles, and resets", async () => {
+    using _storage = setup(null);
+    await using screen = await render(<TypographySection />);
+
+    const lineTrigger = screen.getByRole("combobox", { name: "Line spacing" });
+    const paragraphTrigger = screen.getByRole("combobox", { name: "Paragraph spacing" });
+    const resetLine = screen.getByRole("button", { name: "Reset line spacing to default" });
+    const resetParagraph = screen.getByRole("button", {
+      name: "Reset paragraph spacing to default",
+    });
+
+    await expect.element(resetLine).not.toBeInTheDocument();
+    await expect.element(resetParagraph).not.toBeInTheDocument();
+
+    const preview = screen.container.querySelector(".chat-reply-spacing-preview");
+    const paragraphs = preview?.querySelectorAll("p") ?? [];
+    expect(paragraphs).toHaveLength(2);
+    const firstParagraph = paragraphs[0]!;
+    const secondParagraph = paragraphs[1]!;
+
+    const defaultLineHeight = Number.parseFloat(getComputedStyle(secondParagraph).lineHeight);
+    const defaultParagraphMargin = Number.parseFloat(getComputedStyle(secondParagraph).marginTop);
+    expect(Number.parseFloat(getComputedStyle(firstParagraph).marginTop)).toBe(0);
+
+    await userEvent.click(lineTrigger);
+    await userEvent.click(screen.getByRole("option", { name: "Spacious" }));
+    expect(state.settings?.chatLineSpacing).toBe("spacious");
+    await expect.element(resetLine).toBeInTheDocument();
+    const spaciousLineHeight = Number.parseFloat(getComputedStyle(secondParagraph).lineHeight);
+    expect(spaciousLineHeight).toBeGreaterThan(defaultLineHeight);
+
+    await userEvent.click(paragraphTrigger);
+    await userEvent.click(screen.getByRole("option", { name: "Spacious" }));
+    expect(state.settings?.chatParagraphSpacing).toBe("spacious");
+    await expect.element(resetParagraph).toBeInTheDocument();
+    const spaciousParagraphMargin = Number.parseFloat(getComputedStyle(secondParagraph).marginTop);
+    expect(spaciousParagraphMargin).toBeGreaterThan(defaultParagraphMargin);
+    expect(Number.parseFloat(getComputedStyle(firstParagraph).marginTop)).toBe(0);
+
+    await userEvent.click(resetLine);
+    expect(state.settings?.chatLineSpacing).toBe("default");
+    await expect.element(resetLine).not.toBeInTheDocument();
+    expect(Number.parseFloat(getComputedStyle(secondParagraph).lineHeight)).toBe(defaultLineHeight);
+
+    await userEvent.click(resetParagraph);
+    expect(state.settings?.chatParagraphSpacing).toBe("default");
+    await expect.element(resetParagraph).not.toBeInTheDocument();
+    expect(Number.parseFloat(getComputedStyle(secondParagraph).marginTop)).toBe(
+      defaultParagraphMargin,
+    );
+
+    // A default-scoped preview must not inherit spacious reply spacing from :root.
+    document.documentElement.dataset.chatLineSpacing = "spacious";
+    document.documentElement.dataset.chatParagraphSpacing = "spacious";
+    try {
+      expect(Number.parseFloat(getComputedStyle(secondParagraph).lineHeight)).toBe(
+        defaultLineHeight,
+      );
+      expect(Number.parseFloat(getComputedStyle(secondParagraph).marginTop)).toBe(
+        defaultParagraphMargin,
+      );
+    } finally {
+      delete document.documentElement.dataset.chatLineSpacing;
+      delete document.documentElement.dataset.chatParagraphSpacing;
+    }
+  });
 });

@@ -13,9 +13,20 @@ import {
   PullRequestMergeMethod,
   SidebarProjectGroupingMode,
 } from "@t3tools/contracts";
-import { ToolCallVisibility } from "@t3tools/contracts/settings";
+import {
+  ChatLineSpacing,
+  ChatParagraphSpacing,
+  DEFAULT_CHAT_LINE_SPACING,
+  DEFAULT_CHAT_PARAGRAPH_SPACING,
+  ToolCallVisibility,
+} from "@t3tools/contracts/settings";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import {
+  normalizeChatLineSpacing,
+  normalizeChatParagraphSpacing,
+  resolveMobileMarkdownReplySpacing,
+} from "@t3tools/shared/mobileMarkdownReplySpacing";
 import { MOBILE_THEME_IDS, type MobileThemeId } from "@t3tools/shared/mobileTheme";
 
 import { NAVIGATION_TAB_ORDER, type NavigationTab } from "../navigation/navigationTabs.ts";
@@ -67,6 +78,8 @@ export function deriveTerminalFontSize(baseFontSize: number): number {
 
 export interface ResolvedAppearance {
   readonly baseFontSize: number;
+  readonly chatLineSpacing: ChatLineSpacing;
+  readonly chatParagraphSpacing: ChatParagraphSpacing;
   readonly codeFontSize: number;
   readonly terminalFontSize: number;
   readonly codeWordBreak: boolean;
@@ -76,6 +89,8 @@ export interface ResolvedAppearance {
 
 export function resolveAppearance(preferences: {
   readonly baseFontSize: number;
+  readonly chatLineSpacing?: ChatLineSpacing | null | undefined;
+  readonly chatParagraphSpacing?: ChatParagraphSpacing | null | undefined;
   readonly codeFontSize: number | null;
   readonly terminalFontSize: number | null;
   readonly codeWordBreak: boolean;
@@ -83,6 +98,8 @@ export function resolveAppearance(preferences: {
   const baseFontSize = normalizeBaseFontSize(preferences.baseFontSize);
   return {
     baseFontSize,
+    chatLineSpacing: normalizeChatLineSpacing(preferences.chatLineSpacing),
+    chatParagraphSpacing: normalizeChatParagraphSpacing(preferences.chatParagraphSpacing),
     codeFontSize:
       preferences.codeFontSize === null
         ? deriveCodeFontSize(baseFontSize)
@@ -130,6 +147,36 @@ export function resolveMarkdownFontSizes(
     inlineCode: Math.max(9, Math.round(body * 0.9)),
     codeBlock,
     codeBlockLineHeight: codeBlock + 6,
+  };
+}
+
+export interface ResolvedMarkdownReplySpacing {
+  readonly lineHeight: number;
+  readonly paragraphSpacing: number;
+  readonly listItemSpacing: number;
+  readonly headingMarginTop: number;
+  readonly headingMarginBottom: number;
+  readonly blockMarginBottom: number;
+}
+
+export function resolveMarkdownReplySpacing(
+  baseFontSize: number,
+  spacing?: {
+    readonly lineSpacing?: ChatLineSpacing | null | undefined;
+    readonly paragraphSpacing?: ChatParagraphSpacing | null | undefined;
+  },
+): ResolvedMarkdownReplySpacing {
+  const sizes = resolveMarkdownFontSizes(baseFontSize);
+  const resolved = resolveMobileMarkdownReplySpacing({
+    bodyFontSize: sizes.body,
+    bodyLineHeight: sizes.bodyLineHeight,
+    lineSpacing: spacing?.lineSpacing,
+    paragraphSpacing: spacing?.paragraphSpacing,
+  });
+
+  return {
+    ...resolved,
+    listItemSpacing: resolved.listItemSpacing ?? 0,
   };
 }
 
@@ -247,6 +294,8 @@ const Preferences = Schema.Struct({
   fontId: Schema.NullOr(MobileFontId),
   monoFontId: MobileMonoFontId,
   baseFontSize: Schema.Number,
+  chatLineSpacing: ChatLineSpacing,
+  chatParagraphSpacing: ChatParagraphSpacing,
   /** `null` derives from `baseFontSize`. */
   codeFontSize: Schema.NullOr(Schema.Number),
   codeWordBreak: Schema.Boolean,
@@ -301,6 +350,8 @@ export const DEFAULT_PREFERENCES: Preferences = {
   fontId: null,
   monoFontId: "system",
   baseFontSize: DEFAULT_BASE_FONT_SIZE,
+  chatLineSpacing: DEFAULT_CHAT_LINE_SPACING,
+  chatParagraphSpacing: DEFAULT_CHAT_PARAGRAPH_SPACING,
   codeFontSize: null,
   codeWordBreak: false,
   terminalFontSize: null,
@@ -385,6 +436,16 @@ export function decodePreferences(raw: string | undefined): Preferences {
     monoFontId: fieldOr(MobileMonoFontId, record.monoFontId, DEFAULT_PREFERENCES.monoFontId),
     baseFontSize: normalizeBaseFontSize(
       typeof record.baseFontSize === "number" ? record.baseFontSize : undefined,
+    ),
+    chatLineSpacing: fieldOr(
+      ChatLineSpacing,
+      record.chatLineSpacing,
+      DEFAULT_PREFERENCES.chatLineSpacing,
+    ),
+    chatParagraphSpacing: fieldOr(
+      ChatParagraphSpacing,
+      record.chatParagraphSpacing,
+      DEFAULT_PREFERENCES.chatParagraphSpacing,
     ),
     codeFontSize,
     codeWordBreak: fieldOr(Schema.Boolean, record.codeWordBreak, DEFAULT_PREFERENCES.codeWordBreak),

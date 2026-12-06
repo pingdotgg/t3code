@@ -89,6 +89,8 @@ type TypographySettings = Pick<
   | "fontSizePrompt"
   | "fontSizeCode"
   | "fontSizeTerminal"
+  | "chatLineSpacing"
+  | "chatParagraphSpacing"
   | "fontSmoothing"
 >;
 
@@ -112,6 +114,12 @@ export function getChangedTypographySettingLabels(
     ...(settings.fontFamilyTerminal !== DEFAULT_UNIFIED_SETTINGS.fontFamilyTerminal ||
     settings.fontSizeTerminal !== DEFAULT_UNIFIED_SETTINGS.fontSizeTerminal
       ? [resolve(msg("Terminal font"))]
+      : []),
+    ...(settings.chatLineSpacing !== DEFAULT_UNIFIED_SETTINGS.chatLineSpacing
+      ? [resolve(msg("Line spacing"))]
+      : []),
+    ...(settings.chatParagraphSpacing !== DEFAULT_UNIFIED_SETTINGS.chatParagraphSpacing
+      ? [resolve(msg("Paragraph spacing"))]
       : []),
     ...(settings.fontSmoothing !== DEFAULT_UNIFIED_SETTINGS.fontSmoothing
       ? [resolve(msg("Font smoothing"))]
