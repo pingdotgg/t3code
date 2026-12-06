@@ -462,13 +462,27 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
         for (const launch of h.launches) expect(launch.credentialKeys).toEqual([]);
         expect(h.releases).toEqual([h.first.version, h.second.version]);
         const requests = yield* h.readRequests;
+        const refreshMethods = [
+          "initialize",
+          "auth/login",
+          "session/new",
+          "session/set_config_option",
+          "session/set_config_option",
+        ];
         expect(requests.map((request) => request.method)).toEqual([
-          "initialize",
-          "auth/login",
-          "session/new",
-          "initialize",
-          "auth/login",
-          "session/new",
+          ...refreshMethods,
+          ...refreshMethods,
+        ]);
+        // Each refresh reads the other model's levels, then restores the model it started on.
+        expect(
+          requests
+            .filter((request) => request.method === "session/set_config_option")
+            .map((request) => [request.params?.configId, request.params?.value]),
+        ).toEqual([
+          ["model", "gemini-test-high"],
+          ["model", "gemini-test-low"],
+          ["model", "gemini-test-high"],
+          ["model", "gemini-test-low"],
         ]);
         expect(
           requests
@@ -1058,6 +1072,47 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
   );
 
   it.effect.skipIf(windowsHost)(
+    "discovers thinking levels when the default model has no effort selector",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* makeHarness({
+          environment: [
+            { name: "T3_ACP_ANTIGRAVITY_THOUGHT_LEVEL", value: "1" },
+            { name: "T3_ACP_ANTIGRAVITY_DEFAULT_WITHOUT_THOUGHT_LEVEL", value: "1" },
+          ],
+        });
+        yield* h.refresh();
+
+        const { models } = yield* h.instance.snapshot.getSnapshot;
+        expect(models.find((model) => model.slug === "gemini-test-low")).toMatchObject({
+          isDefault: true,
+          aliases: [ANTIGRAVITY_DEFAULT_MODEL],
+          capabilities: { optionDescriptors: [] },
+        });
+        expect(models.find((model) => model.slug === "gemini-test-high")).toMatchObject({
+          capabilities: {
+            optionDescriptors: [
+              {
+                id: "thought_level",
+                currentValue: "medium",
+                options: [{ id: "low" }, { id: "medium" }, { id: "high" }],
+              },
+            ],
+          },
+        });
+        expect(
+          (yield* h.readRequests)
+            .filter((request) => request.method === "session/set_config_option")
+            .map((request) => [request.params?.configId, request.params?.value]),
+        ).toEqual([
+          ["model", "gemini-test-high"],
+          ["model", "gemini-test-low"],
+        ]);
+        yield* h.assertClosed;
+      }),
+  );
+
+  it.effect.skipIf(windowsHost)(
     "shows and requests the listed family of a runtime 1.3 manifest default for the default alias",
     () =>
       Effect.gen(function* () {
@@ -1081,6 +1136,7 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
           interactionMode: "default",
           cwd: yield* h.fs.makeTempDirectoryScoped({ prefix: "t3-ag-default-" }),
         });
+        const refreshRequestCount = (yield* h.readRequests).length;
         const session = yield* h.instance.orchestrationAdapter.openSession({
           threadId,
           providerSessionId: ProviderSessionId.make("provider-session-default-alias"),
@@ -1088,15 +1144,22 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
           runtimePolicy,
         });
         yield* session.ensureThread({ threadId, modelSelection, runtimePolicy });
-        expect(
-          (yield* h.readRequests)
+        const requests = yield* h.readRequests;
+        const modelRequests = (from: number, to?: number) =>
+          requests
+            .slice(from, to)
             .filter(
               (request) =>
                 request.method === "session/set_config_option" &&
                 request.params?.configId === "model",
             )
-            .map((request) => request.params?.value),
-        ).toEqual(["gemini-test-high"]);
+            .map((request) => request.params?.value);
+        // The refresh probe returns to the model the agent started on.
+        expect(modelRequests(0, refreshRequestCount)).toEqual([
+          "gemini-test-high",
+          "gemini-test-low",
+        ]);
+        expect(modelRequests(refreshRequestCount)).toEqual(["gemini-test-high"]);
       }),
   );
 
