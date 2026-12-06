@@ -341,8 +341,9 @@ interface TerminalSessionState {
   unsubscribeData: (() => void) | null;
   unsubscribeExit: (() => void) | null;
   hasRunningSubprocess: boolean;
-  // Keeps metadata reporting busy after a write until a post-write subprocess poll finishes.
+  // Keeps metadata reporting busy after a write until two covering childless polls settle.
   pendingSubprocessCheckInputCount: number | null;
+  pendingSubprocessCheckSnapshots: number;
   childCommandLabel: string | null;
   runtimeEnv: Record<string, string> | null;
   stopOnSettle: boolean;
@@ -2895,6 +2896,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         session.pid = null;
         session.hasRunningSubprocess = false;
         session.pendingSubprocessCheckInputCount = null;
+        session.pendingSubprocessCheckSnapshots = 0;
         session.childCommandLabel = null;
         session.status = "exited";
         session.pendingHistoryControlSequence = "";
@@ -2969,6 +2971,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       session.pid = null;
       session.hasRunningSubprocess = false;
       session.pendingSubprocessCheckInputCount = null;
+      session.pendingSubprocessCheckSnapshots = 0;
       session.childCommandLabel = null;
       session.status = "exited";
       session.pendingHistoryControlSequence = "";
@@ -3122,6 +3125,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       session.exitSignal = null;
       session.hasRunningSubprocess = false;
       session.pendingSubprocessCheckInputCount = null;
+      session.pendingSubprocessCheckSnapshots = 0;
       session.childCommandLabel = null;
       session.pendingProcessEvents = [];
       session.pendingProcessEventIndex = 0;
@@ -3202,8 +3206,9 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
             session.shell = spawnResult.shell;
             session.pid = processPid;
             session.status = "running";
-            // A fresh shell counts as busy until its first successful subprocess poll.
+            // A fresh shell counts as busy until post-startup subprocess polls settle.
             session.pendingSubprocessCheckInputCount = session.inputCount;
+            session.pendingSubprocessCheckSnapshots = 0;
             // onExit may replay an exit immediately; accept it before subscribing.
             session.unsubscribeData = spawnResult.process.onData((data) => {
               if (!enqueueProcessEvent(session, processPid, { type: "output", data })) {
@@ -3257,6 +3262,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         session.process = null;
         session.hasRunningSubprocess = false;
         session.pendingSubprocessCheckInputCount = null;
+        session.pendingSubprocessCheckSnapshots = 0;
         session.childCommandLabel = null;
         session.pendingProcessEvents = [];
         session.pendingProcessEventIndex = 0;
@@ -3444,7 +3450,16 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
           liveSession.value.pendingSubprocessCheckInputCount !== null &&
           liveSession.value.pendingSubprocessCheckInputCount <= candidate.inputCount
         ) {
-          liveSession.value.pendingSubprocessCheckInputCount = null;
+          if (next.hasRunningSubprocess) {
+            liveSession.value.pendingSubprocessCheckInputCount = null;
+            liveSession.value.pendingSubprocessCheckSnapshots = 0;
+          } else {
+            liveSession.value.pendingSubprocessCheckSnapshots += 1;
+            if (liveSession.value.pendingSubprocessCheckSnapshots >= 2) {
+              liveSession.value.pendingSubprocessCheckInputCount = null;
+              liveSession.value.pendingSubprocessCheckSnapshots = 0;
+            }
+          }
         }
 
         if (
@@ -3642,6 +3657,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         unsubscribeExit: null,
         hasRunningSubprocess: false,
         pendingSubprocessCheckInputCount: null,
+        pendingSubprocessCheckSnapshots: 0,
         childCommandLabel: null,
         runtimeEnv: normalizedRuntimeEnv(input.env),
         stopOnSettle: input.stopOnSettle ?? false,
@@ -4175,6 +4191,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
                   liveSession.pendingSubprocessCheckInputCount < writtenInputCount
                 ) {
                   liveSession.pendingSubprocessCheckInputCount = writtenInputCount;
+                  liveSession.pendingSubprocessCheckSnapshots = 0;
                 }
                 if (!wasBusy) {
                   enqueueMetadataChange({

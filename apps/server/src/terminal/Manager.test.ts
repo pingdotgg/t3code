@@ -4188,6 +4188,10 @@ it.layer(
 
         yield* TestClock.adjust("1 second");
         expect(inspections).toBe(1);
+        expect((yield* manager.listMetadata)[0]?.hasRunningSubprocess).toBe(true);
+
+        yield* TestClock.adjust("1 second");
+        expect(inspections).toBe(2);
 
         const busyNotified = yield* Deferred.make<void>();
         const idleNotified = yield* Deferred.make<void>();
@@ -4216,14 +4220,18 @@ it.layer(
 
         yield* manager.write({ ...target, data: "echo hi\r" });
 
-        expect(inspections).toBe(1);
+        expect(inspections).toBe(2);
         expect((yield* manager.listMetadata)[0]?.hasRunningSubprocess).toBe(true);
         yield* Deferred.await(busyNotified);
 
         yield* TestClock.adjust("1 second");
+        expect(inspections).toBe(3);
+        expect((yield* manager.listMetadata)[0]?.hasRunningSubprocess).toBe(true);
+
+        yield* TestClock.adjust("1 second");
         yield* Deferred.await(idleNotified);
 
-        expect(inspections).toBe(2);
+        expect(inspections).toBe(4);
         expect((yield* manager.listMetadata)[0]?.hasRunningSubprocess).toBe(false);
         expect(observedBusy).toEqual([true, false]);
 
@@ -4285,9 +4293,14 @@ it.layer(
         expect(observedBusy).toEqual([]);
 
         yield* TestClock.adjust("1 second");
+        expect(inspections).toBe(2);
+        expect((yield* manager.listMetadata)[0]?.hasRunningSubprocess).toBe(true);
+        expect(observedBusy).toEqual([]);
+
+        yield* TestClock.adjust("1 second");
         yield* Deferred.await(idleNotified);
 
-        expect(inspections).toBe(2);
+        expect(inspections).toBe(3);
         expect((yield* manager.listMetadata)[0]?.hasRunningSubprocess).toBe(false);
         expect(observedBusy).toEqual([false]);
       }).pipe(Effect.provide(TestClock.layer())),
@@ -4329,6 +4342,75 @@ it.layer(
 
         yield* TestClock.adjust("1 second");
         expect(inspections).toBe(2);
+        expect((yield* manager.listMetadata)[0]?.hasRunningSubprocess).toBe(true);
+
+        yield* TestClock.adjust("1 second");
+        expect(inspections).toBe(3);
+        expect((yield* manager.listMetadata)[0]?.hasRunningSubprocess).toBe(false);
+      }).pipe(Effect.provide(TestClock.layer())),
+  );
+
+  it.effect(
+    "holds the post-write busy reservation across one childless poll and resets on a newer write",
+    () =>
+      Effect.gen(function* () {
+        let inspections = 0;
+        let runningChild = false;
+        const { manager } = yield* createManager(5, {
+          subprocessPollIntervalMs: 1_000,
+          processKillGraceMs: 0,
+          subprocessInspector: () =>
+            Effect.sync(() => {
+              inspections += 1;
+              return runningChild
+                ? { hasRunningSubprocess: true, childCommand: "sleep", processIds: [1234] }
+                : { hasRunningSubprocess: false, childCommand: null, processIds: [] };
+            }),
+        });
+        const target = { threadId: "thread-1", terminalId: DEFAULT_TERMINAL_ID };
+        yield* manager.open(openInput());
+
+        yield* TestClock.adjust("1 second");
+        yield* TestClock.adjust("1 second");
+        expect((yield* manager.listMetadata)[0]?.hasRunningSubprocess).toBe(false);
+        const baselineInspections = inspections;
+
+        yield* manager.write({ ...target, data: "echo hi\r" });
+        expect((yield* manager.listMetadata)[0]?.hasRunningSubprocess).toBe(true);
+
+        yield* TestClock.adjust("1 second");
+        expect(inspections).toBe(baselineInspections + 1);
+        expect((yield* manager.listMetadata)[0]?.hasRunningSubprocess).toBe(true);
+
+        yield* TestClock.adjust("1 second");
+        expect(inspections).toBe(baselineInspections + 2);
+        expect((yield* manager.listMetadata)[0]?.hasRunningSubprocess).toBe(false);
+
+        yield* manager.write({ ...target, data: "echo first\r" });
+        expect((yield* manager.listMetadata)[0]?.hasRunningSubprocess).toBe(true);
+
+        yield* TestClock.adjust("1 second");
+        expect(inspections).toBe(baselineInspections + 3);
+        expect((yield* manager.listMetadata)[0]?.hasRunningSubprocess).toBe(true);
+
+        yield* manager.write({ ...target, data: "echo second\r" });
+        expect((yield* manager.listMetadata)[0]?.hasRunningSubprocess).toBe(true);
+
+        yield* TestClock.adjust("1 second");
+        expect(inspections).toBe(baselineInspections + 4);
+        expect((yield* manager.listMetadata)[0]?.hasRunningSubprocess).toBe(true);
+
+        yield* TestClock.adjust("1 second");
+        expect(inspections).toBe(baselineInspections + 5);
+        expect((yield* manager.listMetadata)[0]?.hasRunningSubprocess).toBe(false);
+
+        yield* manager.write({ ...target, data: "sleep 1\r" });
+        runningChild = true;
+        yield* TestClock.adjust("1 second");
+        expect((yield* manager.listMetadata)[0]?.hasRunningSubprocess).toBe(true);
+
+        runningChild = false;
+        yield* TestClock.adjust("1 second");
         expect((yield* manager.listMetadata)[0]?.hasRunningSubprocess).toBe(false);
       }).pipe(Effect.provide(TestClock.layer())),
   );
