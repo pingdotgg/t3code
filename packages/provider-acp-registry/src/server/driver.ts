@@ -1,3 +1,4 @@
+import { isAcpSessionAccessDenied } from "@t3tools/provider-core/server/failure";
 import {
   officialAcpRegistryIconUrlForAgentId,
   ProviderDriverKind,
@@ -681,6 +682,32 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
         environment,
         processEnvironment,
       });
+    const verifySessionRead = Effect.fn("AcpRegistryDriver.verifySessionRead")(function* (
+      id: string,
+      directory?: string,
+    ) {
+      const cwd = confirmedAuthentication.sessionDirectory(id) ?? directory ?? host.paths.cwd;
+      return yield* makeAcpRegistryManagementRuntime({
+        ...identity,
+        settings: effectiveConfig,
+        environment: processEnvironment,
+        cwd,
+        terminalAuthentication,
+      }).pipe(
+        Effect.flatMap((runtime) => runtime.verifyReadAccess(id, cwd)),
+        Effect.tap(() => confirmedAuthentication.recordSessionAccess(id, true)),
+        Effect.tapError((cause) =>
+          isAcpSessionAccessDenied(cause)
+            ? confirmedAuthentication.recordSessionAccess(id, false)
+            : Effect.void,
+        ),
+        Effect.scoped,
+        Effect.provideService(AcpRegistrySupport.AcpRegistryCatalog, catalog),
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        Effect.provideService(SecureRandom.SecureRandom, random),
+        Effect.isSuccess,
+      );
+    });
     const orchestrationAdapter = yield* AcpRegistryAdapterV2Driver.create({
       instanceId,
       displayName,
@@ -693,6 +720,9 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
       Effect.map((adapter) => ({
         ...adapter,
         isSessionAccessDenied: confirmedAuthentication.isSessionAccessDenied,
+        verifySessionRead,
+        canSendToSession: (nativeId: string) =>
+          confirmedAuthentication.canSendToSession(nativeId, verifySessionRead(nativeId)),
       })),
       Effect.mapError(
         (cause) =>
@@ -1254,6 +1284,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
 
     const controller = yield* AcpRegistryAuth.makeAcpRegistryAuth({
       recoverySessionIds: confirmedAuthentication.recoverySessionIds,
+      sessionDirectory: confirmedAuthentication.sessionDirectory,
       recordSessionAccess: confirmedAuthentication.recordSessionAccess,
       instanceId,
       settings: effectiveConfig,

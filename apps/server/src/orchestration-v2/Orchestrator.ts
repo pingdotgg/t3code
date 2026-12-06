@@ -1820,10 +1820,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   ) {
     if (!binding?.nativeThreadRef?.nativeId) return false;
     const adapter = yield* providerAdapters.get(binding.providerInstanceId).pipe(Effect.option);
-    return (
-      Option.isSome(adapter) &&
-      adapter.value.isSessionAccessDenied?.(binding.nativeThreadRef.nativeId) === true
-    );
+    if (Option.isNone(adapter)) return false;
+    const nativeId = binding.nativeThreadRef.nativeId;
+    if (adapter.value.canSendToSession) return !(yield* adapter.value.canSendToSession(nativeId));
+    return adapter.value.isSessionAccessDenied?.(nativeId) === true;
   });
   const continuationRequests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
   const providerSessions = yield* ProviderSessionManagerV2;

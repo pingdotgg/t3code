@@ -37,6 +37,10 @@ export class ProviderAuthService extends Context.Service<
     readonly reconnectProfile: (
       input: ProviderAuthTarget & { methodId: string },
     ) => Effect.Effect<ChatGptReconnectProfile | null, ProviderSetupError>;
+    readonly recordSessionRead: (
+      instanceId: ProviderInstanceId,
+      nativeId: string,
+    ) => Effect.Effect<void, ProviderSetupError>;
     readonly importProfile: (
       input: ProviderAuthTarget & { profile: ChatGptTransferredProfile },
     ) => Effect.Effect<ProviderAuthState, ProviderSetupError>;
@@ -129,7 +133,19 @@ export const makeRecordSessionRead = Effect.gen(function* () {
 export const makeProviderAuthService = Effect.gen(function* () {
   const registry = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
-  const recordSessionRead = yield* makeRecordSessionRead;
+  const recordRead = yield* makeRecordSessionRead;
+  const recordSessionRead = (instanceId: ProviderInstanceId, nativeId: string) =>
+    recordRead(instanceId, nativeId).pipe(
+      Effect.mapError(
+        (cause) =>
+          new ProviderSetupError({
+            instanceId,
+            operation: "verify",
+            detail: "Could not update the reconnected conversation.",
+            cause,
+          }),
+      ),
+    );
   const providerSessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
   const credentialChanges = yield* Semaphore.make(1);
 
@@ -258,6 +274,7 @@ export const makeProviderAuthService = Effect.gen(function* () {
   });
 
   return ProviderAuthService.of({
+    recordSessionRead,
     reconnectProfile: Effect.fnUntraced(function* (input) {
       const auth = yield* getController(input.instanceId, "export");
       if (!auth.reconnectProfile)
@@ -297,18 +314,7 @@ export const makeProviderAuthService = Effect.gen(function* () {
             input.methodId,
             input.returnUrl,
             input.callbackMode,
-            (nativeId) =>
-              recordSessionRead(input.instanceId, nativeId).pipe(
-                Effect.mapError(
-                  (cause) =>
-                    new ProviderSetupError({
-                      instanceId: input.instanceId,
-                      operation: "verify",
-                      detail: "Could not update the reconnected conversation.",
-                      cause,
-                    }),
-                ),
-              ),
+            (nativeId) => recordSessionRead(input.instanceId, nativeId),
           );
         }),
       );

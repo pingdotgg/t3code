@@ -158,6 +158,7 @@ export const AcpRegistrySession = Schema.Struct({
   importedThreadId: Schema.NullOr(ThreadId),
   /** The imported thread still lacks the session's history, so importing again copies it. */
   nativeHistoryPending: Schema.optionalKey(Schema.Boolean),
+  disconnected: Schema.optionalKey(Schema.Boolean),
 });
 export type AcpRegistrySession = typeof AcpRegistrySession.Type;
 

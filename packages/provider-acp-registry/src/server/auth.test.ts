@@ -89,6 +89,7 @@ const makeHarness = (
       recoverySessionIds: Effect.succeed(
         recoverySessionId ? ["deleted", recoverySessionId, "restricted", "other"] : [],
       ),
+      sessionDirectory: (id) => `/worktrees/${id}`,
       onChanged: (value) =>
         Effect.sync(() => {
           changed.push(value);
@@ -115,8 +116,9 @@ const makeHarness = (
             | undefined;
           return {
             initialize: () => Effect.succeed(initialized),
-            verifyReadAccess: (nativeId) =>
-              nativeId === recoverySessionId || nativeId === "other"
+            verifyReadAccess: (nativeId, cwd) =>
+              cwd === `/worktrees/${nativeId}` &&
+              (nativeId === recoverySessionId || nativeId === "other")
                 ? Deferred.await(verify)
                 : Effect.fail(
                     new AcpRequestError({

@@ -923,6 +923,8 @@ export class ProviderAdapterV2 extends Context.Service<
      */
     readonly retired?: Effect.Effect<void>;
     readonly isSessionAccessDenied?: (nativeThreadId: string) => boolean;
+    readonly canSendToSession?: (nativeThreadId: string) => Effect.Effect<boolean>;
+    readonly verifySessionRead?: (nativeThreadId: string, cwd: string) => Effect.Effect<boolean>;
     readonly getCapabilities: () => Effect.Effect<
       OrchestrationV2ProviderCapabilities,
       ProviderAdapterV2Error

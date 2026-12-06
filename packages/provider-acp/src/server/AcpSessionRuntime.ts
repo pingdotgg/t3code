@@ -1152,7 +1152,10 @@ export class AcpSessionRuntime extends Context.Service<
     >;
     readonly authenticate?: (methodId: string) => Effect.Effect<void, EffectAcpErrors.AcpError>;
     readonly start: () => Effect.Effect<AcpSessionRuntimeStartResult, EffectAcpErrors.AcpError>;
-    readonly verifyReadAccess: (sessionId: string) => Effect.Effect<void, EffectAcpErrors.AcpError>;
+    readonly verifyReadAccess: (
+      sessionId: string,
+      cwd?: string,
+    ) => Effect.Effect<void, EffectAcpErrors.AcpError>;
     readonly getEvents: () => Stream.Stream<AcpSessionRuntimeEvent, never>;
     readonly drainEvents: Effect.Effect<void>;
     readonly getModeState: Effect.Effect<AcpSessionModeState | undefined>;
@@ -2710,6 +2713,7 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
 
   const verifyReadAccess = Effect.fn("AcpSessionRuntime.verifyReadAccess")(function* (
     sessionId: string,
+    cwd = options.cwd,
   ) {
     const initializeResult = yield* initialize;
     const capabilities = initializeResult.agentCapabilities;
@@ -2721,7 +2725,7 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
       });
     const payload = {
       sessionId,
-      cwd: options.cwd,
+      cwd,
       ...sessionSetupFields(initializeResult),
       mcpServers: sessionMcpServers(initializeResult),
     };

@@ -123,6 +123,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ACP sign-in conf
               errorMessage: "Revoked",
             }),
           ),
+          "/worktrees/original",
         )
         .pipe(Effect.ignore);
       const unchanged = yield* restart("revoked", "after");
@@ -130,6 +131,9 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ACP sign-in conf
         yield* Effect.isSuccess(unchanged.guardSessionAccess("original", Effect.void)),
       );
       const changed = yield* restart("replacement", "after");
+      assert.equal(changed.sessionDirectory("original"), "/worktrees/original");
+      assert.isFalse(yield* changed.canSendToSession("original", Effect.succeed(false)));
+      assert.isTrue(yield* changed.canSendToSession("unrelated", Effect.die("unexpected read")));
       assert.isTrue(yield* changed.usePassiveStatusCheck);
       assert.isTrue(yield* changed.usePassiveStatusCheck);
       yield* changed

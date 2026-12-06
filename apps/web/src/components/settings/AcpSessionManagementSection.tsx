@@ -41,10 +41,17 @@ interface AcpSessionProject {
 
 const isAcpRegistryOperationError = Schema.is(AcpRegistryOperationError);
 
-type SessionOwnership = Pick<AcpRegistrySession, "importedThreadId" | "nativeHistoryPending">;
+type SessionOwnership = Pick<
+  AcpRegistrySession,
+  "importedThreadId" | "nativeHistoryPending" | "disconnected"
+>;
 
 function needsImport(session: AcpRegistrySession) {
-  return session.importedThreadId === null || session.nativeHistoryPending === true;
+  return (
+    session.importedThreadId === null ||
+    session.nativeHistoryPending === true ||
+    session.disconnected === true
+  );
 }
 
 function reportFailure(title: string, result: AtomCommandResult<unknown, unknown>) {
@@ -269,7 +276,9 @@ function InstanceSessionManagement(
       recordOwnership(session.sessionId, {
         importedThreadId: result.value.threadId,
         nativeHistoryPending: false,
+        disconnected: false,
       });
+      if (session.disconnected && !result.value.imported) return;
       toastManager.add({
         type: "success",
         title: result.value.imported ? gt`ACP session imported` : gt`ACP session already imported`,
@@ -533,8 +542,12 @@ function InstanceSessionManagement(
                         {!needsImport(session)
                           ? gt`Imported`
                           : importingSessionId === session.sessionId
-                            ? gt`Importing`
-                            : gt({ context: "verb" })`Import`}
+                            ? session.disconnected
+                              ? gt`Reconnecting`
+                              : gt`Importing`
+                            : session.disconnected
+                              ? gt`Reconnect`
+                              : gt({ context: "verb" })`Import`}
                       </Button>
                       {canDelete ? (
                         <Button

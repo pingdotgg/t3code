@@ -2616,6 +2616,7 @@ it.effect("ACP session RPCs list a thread missing its history and repair it on i
       },
     } as unknown as ProviderInstance;
     const dependencies = Layer.mergeAll(
+      Layer.mock(ProviderAuthService.ProviderAuthService)({}),
       layerUnusedConfigRpcServices,
       Layer.fresh(layerConfigSources),
       Layer.mock(ExternalLauncher.ExternalLauncher)({}),

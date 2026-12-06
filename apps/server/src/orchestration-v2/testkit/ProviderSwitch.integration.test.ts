@@ -749,7 +749,7 @@ describe("orchestration v2 provider switching", () => {
             releaseFirstTurn: release,
             responseByRunOrdinal: {},
           }),
-          isSessionAccessDenied: () => denied,
+          canSendToSession: (id) => Effect.succeed(id !== "original" || !denied),
         },
       ]);
       yield* Effect.gen(function* () {

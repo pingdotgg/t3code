@@ -1,3 +1,4 @@
+import { PROVIDER_SESSION_ACCESS_DENIED_CODE } from "@t3tools/contracts";
 import {
   AgentToolsListError,
   GitCommandError,
@@ -1787,6 +1788,10 @@ export const layerWsRpc = (
                   Effect.map((thread) => ({
                     ...session,
                     importedThreadId: thread === null ? null : threadId,
+                    ...(owner !== null &&
+                    thread?.lastErrorCode === PROVIDER_SESSION_ACCESS_DENIED_CODE
+                      ? { disconnected: true }
+                      : {}),
                     ...(thread !== null &&
                     AgentSessionImporter.isNativeHistoryPending({
                       historyOrigin: thread.historyOrigin,

@@ -156,7 +156,7 @@ function makeAcpRegistryRuntime(
   catalog: AcpRegistrySupport.AcpRegistryCatalog["Service"],
 ) {
   const denied = new Set<string>();
-  const guard = options.guardSessionAccess ?? guardSessionAccess(denied, Effect.void);
+  const guard = options.guardSessionAccess ?? guardSessionAccess(denied, () => Effect.void);
   return (
     input: AcpAdapterV2RuntimeInput,
   ): Effect.Effect<
@@ -200,12 +200,13 @@ function makeAcpRegistryRuntime(
       );
       return {
         ...runtime,
-        start: () => guard(input.resumeSessionId, runtime.start()),
-        loadSession: (id, activation) => guard(id, runtime.loadSession(id, activation)),
-        resumeSession: (id, activation) => guard(id, runtime.resumeSession(id, activation)),
+        start: () => guard(input.resumeSessionId, runtime.start(), input.cwd),
+        loadSession: (id, activation) => guard(id, runtime.loadSession(id, activation), input.cwd),
+        resumeSession: (id, activation) =>
+          guard(id, runtime.resumeSession(id, activation), input.cwd),
         prompt: Effect.fn("AcpRegistryRuntime.prompt")(function* (payload, promptOptions) {
           const started = yield* runtime.start();
-          return yield* guard(started.sessionId, runtime.prompt(payload, promptOptions));
+          return yield* guard(started.sessionId, runtime.prompt(payload, promptOptions), input.cwd);
         }),
       } satisfies AcpSessionRuntime.AcpSessionRuntime["Service"];
     });

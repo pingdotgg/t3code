@@ -1,6 +1,7 @@
 import {
   AcpRegistryOperationError,
   CommandId,
+  PROVIDER_SESSION_ACCESS_DENIED_CODE,
   ThreadId,
   type AcpRegistryImportSessionInput,
   type AcpRegistryImportSessionResult,
@@ -25,6 +26,7 @@ import * as AgentSessionImporter from "../project/AgentSessionImporter.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ServerRuntimeStartup from "../serverRuntimeStartup.ts";
 import * as ProviderInstanceRegistry from "./ProviderInstanceRegistry.ts";
+import * as ProviderAuthService from "./ProviderAuthService.ts";
 import * as ProviderRegistry from "./ProviderRegistry.ts";
 
 export const importedThreadId = (input: {
@@ -65,6 +67,7 @@ export class AcpRegistrySessions extends Context.Service<
 >()("t3/provider/AcpRegistrySessions") {}
 
 const make = Effect.gen(function* () {
+  const auth = yield* ProviderAuthService.ProviderAuthService;
   const projectService = yield* ProjectService.ProjectService;
   const providerInstances = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
   const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
@@ -180,6 +183,34 @@ const make = Effect.gen(function* () {
       // A derived ID alone does not verify the native session binding for a cross-project repair.
       if (owner === null && existing.projectId !== input.projectId)
         return { threadId, imported: false } as const;
+      if (
+        owner !== null &&
+        existing.lastErrorCode === PROVIDER_SESSION_ACCESS_DENIED_CODE &&
+        instance.orchestrationAdapter.verifySessionRead
+      ) {
+        const cwd =
+          existing.worktreePath ??
+          (existing.projectId === input.projectId
+            ? workspaceRoot
+            : (yield* project(existing.projectId)).workspaceRoot);
+        if (!(yield* instance.orchestrationAdapter.verifySessionRead(input.sessionId, cwd))) {
+          return yield* new AcpRegistryOperationError({
+            reason: "session_import_failed",
+            message: "Could not reconnect to this conversation.",
+          });
+        }
+        yield* auth.recordSessionRead(input.instanceId, input.sessionId).pipe(
+          Effect.mapError(
+            (cause) =>
+              new AcpRegistryOperationError({
+                reason: "session_import_failed",
+                message: "Could not update the reconnected conversation.",
+                threadId,
+                cause,
+              }),
+          ),
+        );
+      }
       const repairing = AgentSessionImporter.isNativeHistoryPending({
         historyOrigin: existing.historyOrigin,
         hasRun: existing.latestRunId !== null,

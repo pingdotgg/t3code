@@ -99,6 +99,7 @@ export const makeAcpRegistryAuth = Effect.fn("makeAcpRegistryAuth")(function* (o
   readonly environment: NodeJS.ProcessEnv;
   readonly onChanged: (authenticated: boolean) => Effect.Effect<void>;
   readonly recoverySessionIds?: Effect.Effect<ReadonlyArray<string>>;
+  readonly sessionDirectory?: (id: string) => string | undefined;
   readonly recordSessionAccess?: (id: string, readable: boolean) => Effect.Effect<void>;
   readonly makeRuntime?: (
     spawn: AcpSessionRuntime.AcpSpawnInput,
@@ -378,7 +379,9 @@ export const makeAcpRegistryAuth = Effect.fn("makeAcpRegistryAuth")(function* (o
             let lastFailure: EffectAcpErrors.AcpError | undefined;
             let verified = false;
             for (const id of ids) {
-              const read = yield* Effect.result(session.verifyReadAccess(id));
+              const read = yield* Effect.result(
+                session.verifyReadAccess(id, options.sessionDirectory?.(id)),
+              );
               if (read._tag === "Success") {
                 yield* context.onSessionReadVerified?.(id) ?? Effect.void;
                 yield* options.recordSessionAccess?.(id, true) ?? Effect.void;

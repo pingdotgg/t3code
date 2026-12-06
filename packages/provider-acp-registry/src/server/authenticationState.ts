@@ -21,6 +21,8 @@ const decodeState = Schema.decodeUnknownEffect(
       authenticated: Schema.Boolean,
       deniedSessions: Schema.optionalKey(Schema.Array(Schema.String)),
       recoveringSessions: Schema.optionalKey(Schema.Array(Schema.String)),
+      sessionDirectories: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
+      recoveredSession: Schema.optionalKey(Schema.Boolean),
     }),
   ),
 );
@@ -36,10 +38,10 @@ const hash = Effect.fn("AcpRegistryAuthenticationState.hash")(function* (value: 
 
 export function guardSessionAccess(
   denied: Set<string>,
-  save: Effect.Effect<void>,
+  save: (id: string, cwd?: string) => Effect.Effect<void>,
   revisions?: ReadonlyMap<string, number>,
 ) {
-  return <A, R>(id: string | undefined, operation: Effect.Effect<A, AcpError, R>) =>
+  return <A, R>(id: string | undefined, operation: Effect.Effect<A, AcpError, R>, cwd?: string) =>
     Effect.suspend(() => {
       if (id === undefined) return operation;
       const revision = revisions?.get(id);
@@ -61,7 +63,7 @@ export function guardSessionAccess(
             )
               return Effect.void;
             denied.add(id);
-            return save;
+            return save(id, cwd);
           }),
         ),
       );
@@ -112,6 +114,10 @@ export const makeAcpRegistryAuthenticationState = Effect.fn("makeAcpRegistryAuth
     const confirmed = yield* Ref.make(saved?.binding === binding && saved.authenticated);
     const denied = new Set(saved?.binding === binding ? saved.deniedSessions : []);
     const revisions = new Map<string, number>();
+    const directories = new Map(
+      Object.entries(saved?.agent === agent ? (saved.sessionDirectories ?? {}) : {}),
+    );
+    let recoveredSession = saved?.agent === agent && saved.recoveredSession === true;
     const recovering = new Set(
       saved?.binding === binding || saved?.agent === agent
         ? (saved.recoveringSessions ?? saved.deniedSessions)
@@ -129,6 +135,8 @@ export const makeAcpRegistryAuthenticationState = Effect.fn("makeAcpRegistryAuth
           authenticated,
           deniedSessions: [...denied],
           recoveringSessions: [...recovering],
+          sessionDirectories: Object.fromEntries(directories),
+          recoveredSession,
         }),
       }).pipe(
         Effect.provideService(FileSystem.FileSystem, fs),
@@ -140,15 +148,18 @@ export const makeAcpRegistryAuthenticationState = Effect.fn("makeAcpRegistryAuth
     const save = lock.withPermit(Ref.get(confirmed).pipe(Effect.flatMap(persist)));
     const guard = guardSessionAccess(
       denied,
-      Effect.suspend(() => {
-        for (const id of denied) recovering.add(id);
-        return save;
-      }),
+      (id, cwd) =>
+        Effect.suspend(() => {
+          recovering.add(id);
+          if (cwd !== undefined) directories.set(id, cwd);
+          return save;
+        }),
       revisions,
     );
     return {
       get: Ref.get(confirmed),
       recoverySessionIds: Effect.sync(() => [...recovering]),
+      sessionDirectory: (id: string) => directories.get(id),
       recordSessionAccess: (id: string, readable: boolean) =>
         lock.withPermit(
           Effect.gen(function* () {
@@ -156,7 +167,8 @@ export const makeAcpRegistryAuthenticationState = Effect.fn("makeAcpRegistryAuth
               revisions.set(id, (revisions.get(id) ?? 0) + 1);
               denied.delete(id);
               recovering.delete(id);
-              replacedRecoveringAgent = true;
+              recoveredSession = true;
+              directories.delete(id);
             } else {
               denied.add(id);
               recovering.add(id);
@@ -165,19 +177,28 @@ export const makeAcpRegistryAuthenticationState = Effect.fn("makeAcpRegistryAuth
           }),
         ),
       usePassiveStatusCheck: Effect.sync(() => {
-        const passive = recovering.size > 0 || replacedRecoveringAgent;
+        const passive = recovering.size > 0 || replacedRecoveringAgent || recoveredSession;
         replacedRecoveringAgent = false;
         return passive;
       }),
       isSessionAccessDenied: (nativeThreadId: string) => denied.has(nativeThreadId),
+      canSendToSession: (id: string, verify: Effect.Effect<boolean>) =>
+        Effect.suspend(() => {
+          if (denied.has(id)) return Effect.succeed(false);
+          return recovering.has(id) ? verify : Effect.succeed(true);
+        }),
       guardSessionAccess: <A, R>(
         id: string | undefined,
         operation: Effect.Effect<A, AcpError, R>,
+        cwd?: string,
       ) =>
-        guard(id, operation).pipe(
-          Effect.tap(() =>
-            id !== undefined && !denied.has(id) && recovering.delete(id) ? save : Effect.void,
-          ),
+        guard(id, operation, cwd).pipe(
+          Effect.tap(() => {
+            if (id === undefined || denied.has(id) || !recovering.delete(id)) return Effect.void;
+            recoveredSession = true;
+            directories.delete(id);
+            return save;
+          }),
         ),
       set: (authenticated: boolean) =>
         lock.withPermit(
