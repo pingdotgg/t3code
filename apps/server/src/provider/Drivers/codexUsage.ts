@@ -526,6 +526,8 @@ export const codexUsageFormat: TranscriptUsageFormat<CodexScanState> = {
   sharedSessionsAcrossFiles: true,
 };
 
+const CLIPROXY_FILE_PATTERN = /^rollout-.*\.jsonl(?:\.zst)?$/;
+
 export const codexUsageReader: ProviderUsageReader<
   CodexSettings,
   Path.Path | FileSystem.FileSystem | CodexUsageHistory.CodexUsageHistory
@@ -574,9 +576,16 @@ export const codexUsageReader: ProviderUsageReader<
     const cliproxyDirs = yield* discoverCliproxySessionDirs({
       environment,
       leafName: "sessions",
-      filePattern: /^rollout-.*\.jsonl(?:\.zst)?$/,
+      filePattern: CLIPROXY_FILE_PATTERN,
       exclude: [sessionsDir],
     });
-    return [{ dir: sessionsDir }, ...cliproxyDirs.map((dir) => ({ dir, cliproxy: true as const }))];
+    return [
+      { dir: sessionsDir },
+      ...cliproxyDirs.map((dir) => ({
+        dir,
+        cliproxy: true as const,
+        fileNamePattern: CLIPROXY_FILE_PATTERN.source,
+      })),
+    ];
   }),
 };

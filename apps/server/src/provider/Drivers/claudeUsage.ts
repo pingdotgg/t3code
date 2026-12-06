@@ -134,6 +134,8 @@ export const claudeUsageFormat: TranscriptUsageFormat<void> = {
   parseProjected: (projected) => parseClaudeRecord(projected),
 };
 
+const CLIPROXY_FILE_PATTERN = /\.jsonl(?:\.zst)?$/;
+
 export const claudeUsageReader: ProviderUsageReader<
   ClaudeSettings,
   Path.Path | FileSystem.FileSystem
@@ -154,9 +156,16 @@ export const claudeUsageReader: ProviderUsageReader<
     const cliproxyDirs = yield* discoverCliproxySessionDirs({
       environment,
       leafName: "projects",
-      filePattern: /\.jsonl(?:\.zst)?$/,
+      filePattern: CLIPROXY_FILE_PATTERN,
       exclude: [projectsDir],
     });
-    return [{ dir: projectsDir }, ...cliproxyDirs.map((dir) => ({ dir, cliproxy: true as const }))];
+    return [
+      { dir: projectsDir },
+      ...cliproxyDirs.map((dir) => ({
+        dir,
+        cliproxy: true as const,
+        fileNamePattern: CLIPROXY_FILE_PATTERN.source,
+      })),
+    ];
   }),
 };

@@ -45,7 +45,12 @@ describe("piUsageReader CLIProxyAPI discovery", () => {
 
       expect(directories).toEqual([
         { dir: path.join(home, ".pi", "agent", "sessions") },
-        { dir: piSessions, cliproxy: true as const },
+        {
+          dir: piSessions,
+          cliproxy: true as const,
+          fileNamePattern:
+            "^(?!rollout-|updates\\.|session\\.|chat_history\\.|events\\.).*\\.jsonl(?:\\.zst)?$",
+        },
       ]);
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );

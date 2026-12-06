@@ -129,6 +129,9 @@ export const piUsageFormat: TranscriptUsageFormat<typeof PiScanState.Type> = {
 
 export type PiUsageReaderEnv = FileSystem.FileSystem | Path.Path;
 
+const CLIPROXY_FILE_PATTERN =
+  /^(?!rollout-|updates\.|session\.|chat_history\.|events\.).*\.jsonl(?:\.zst)?$/;
+
 export const piUsageReader: ProviderUsageReader<PiSettings, PiUsageReaderEnv> = {
   kind: "transcripts",
   provider: "pi",
@@ -150,7 +153,7 @@ export const piUsageReader: ProviderUsageReader<PiSettings, PiUsageReaderEnv> = 
     const cliproxyDirs = yield* discoverCliproxySessionDirs({
       environment,
       leafName: "sessions",
-      filePattern: /^(?!rollout-|updates\.|session\.|chat_history\.|events\.).*\.jsonl(?:\.zst)?$/,
+      filePattern: CLIPROXY_FILE_PATTERN,
       fileProbeDepth: 1,
       exclude: [sessionsDir, ...(launchDir === undefined ? [] : [launchDir])],
     });
@@ -160,7 +163,11 @@ export const piUsageReader: ProviderUsageReader<PiSettings, PiUsageReaderEnv> = 
         ? [{ dir: path.resolve(launchDir) }]
         : []),
       { dir: sessionsDir },
-      ...cliproxyDirs.map((dir) => ({ dir, cliproxy: true as const })),
+      ...cliproxyDirs.map((dir) => ({
+        dir,
+        cliproxy: true as const,
+        fileNamePattern: CLIPROXY_FILE_PATTERN.source,
+      })),
     ];
   }),
 };
