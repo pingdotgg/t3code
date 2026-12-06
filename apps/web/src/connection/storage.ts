@@ -9,6 +9,7 @@ import {
   putRemoteDpopTokenInCatalog,
   registerConnectionInCatalog,
   removeCatalogValue,
+  forgetRemovedConnectionsInCatalog,
   removeConnectionFromCatalog,
   setConnectionEnabledInCatalog,
   setRoutesInCatalog,
@@ -789,6 +790,10 @@ export const layer = Layer.effectContext(
         Effect.map((document) => document.disabledEnvironmentIds),
         Effect.mapError((cause) => persistenceError("list-disabled-targets", cause)),
       ),
+      listRemoved: catalog.read.pipe(
+        Effect.map((document) => document.removedEnvironmentIds ?? []),
+        Effect.mapError((cause) => persistenceError("list-targets", cause)),
+      ),
     });
     const registrationStore = Persistence.ConnectionRegistrationStore.of({
       register: Effect.fn("Persistence.ConnectionRegistrationStore.register")(
@@ -820,6 +825,9 @@ export const layer = Layer.effectContext(
             .pipe(Effect.mapError((cause) => persistenceError("set-connection-enabled", cause)));
         },
       ),
+      forgetRemoved: catalog
+        .update(forgetRemovedConnectionsInCatalog)
+        .pipe(Effect.mapError((cause) => persistenceError("remove-connection", cause))),
     });
     const profileStore = ProfileStore.make({
       get: (connectionId) =>

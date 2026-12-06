@@ -1,10 +1,13 @@
 import type { RelayEnvironmentStatusResponse } from "@t3tools/contracts/relay";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 import * as Option from "effect/Option";
 import * as SubscriptionRef from "effect/SubscriptionRef";
+import { RelayConnectionRegistration } from "./catalog.ts";
 import { orchestrationProtocolCompatibilityError } from "./compatibility.ts";
+import { RelayConnectionTarget } from "./model.ts";
 
 import * as ConnectionResolver from "./resolver.ts";
 import * as ConnectionDriver from "./driver.ts";
@@ -69,6 +72,65 @@ export const watchDiscoveredCompatibility = Effect.fn("connection.watchDiscovere
   },
 );
 
+/**
+ * Saves every compatible environment the T3 Connect account lists, so a signed-in client
+ * connects to all of them. Each one is offered once per listing: the sign-out cleanup removes
+ * them while the last listing is still in memory, and must not see them saved again.
+ */
+export const adoptDiscoveredEnvironments = Effect.fn("connection.adoptDiscoveredEnvironments")(
+  function* () {
+    const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+    const discovery = yield* RelayEnvironmentDiscovery.RelayEnvironmentDiscovery;
+    const offered = new Set<string>();
+    // Discovery lists only on request, and nothing else asks before a settings page opens.
+    yield* discovery.refresh.pipe(Effect.forkScoped);
+    yield* SubscriptionRef.changes(discovery.state).pipe(
+      Stream.runForEach(
+        Effect.fnUntraced(function* (current) {
+          if (!current.listed) {
+            offered.clear();
+            return;
+          }
+          const saved = yield* SubscriptionRef.get(registry.entries);
+          for (const { environment, availability, status } of current.environments.values()) {
+            const environmentId = environment.environmentId;
+            if (offered.has(environmentId)) continue;
+            if (saved.has(environmentId)) {
+              offered.add(environmentId);
+              continue;
+            }
+            // An incompatible host is offered again when a later health check accepts it.
+            const descriptor = Option.getOrUndefined(status)?.descriptor;
+            if (
+              availability === "checking" ||
+              (descriptor !== undefined &&
+                orchestrationProtocolCompatibilityError(descriptor) !== null)
+            ) {
+              continue;
+            }
+            offered.add(environmentId);
+            yield* registry
+              .register(
+                new RelayConnectionRegistration({
+                  target: new RelayConnectionTarget({ environmentId, label: environment.label }),
+                }),
+                { adopt: true },
+              )
+              .pipe(
+                Effect.catch((error) =>
+                  Effect.logWarning("Could not save a discovered T3 Connect environment.", {
+                    environmentId,
+                    error,
+                  }),
+                ),
+              );
+          }
+        }),
+      ),
+    );
+  },
+);
+
 export type ConnectionLayerOptions = RpcSession.RpcSessionOptions &
   RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorizationOptions & {
     readonly routeOrder?: ConnectionDriver.RouteOrder;
@@ -98,8 +160,19 @@ export function layerWithOptions(options: ConnectionLayerOptions) {
       const platformSource = yield* PlatformConnectionSource.PlatformConnectionSource;
       yield* watchDiscoveredCompatibility().pipe(Effect.forkScoped);
       yield* registry.start;
+      // Platform environments are applied first, or this machine's own environment, which the
+      // account also lists, would be saved as a T3 Connect one.
+      const platformApplied = yield* Deferred.make<void>();
+      const markPlatformApplied = Deferred.succeed(platformApplied, undefined);
       yield* platformSource.registrations.pipe(
-        Stream.runForEach(registry.reconcilePlatform),
+        Stream.runForEach((registrations) =>
+          registry.reconcilePlatform(registrations).pipe(Effect.andThen(markPlatformApplied)),
+        ),
+        Effect.ensuring(markPlatformApplied),
+        Effect.forkScoped,
+      );
+      yield* Deferred.await(platformApplied).pipe(
+        Effect.andThen(adoptDiscoveredEnvironments()),
         Effect.forkScoped,
       );
     }).pipe(Effect.withSpan("clientRuntime.connection.application.start")),

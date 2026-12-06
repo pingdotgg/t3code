@@ -104,9 +104,9 @@ export class EnvironmentRegistry extends Context.Service<
     readonly networkStatus: SubscriptionRef.SubscriptionRef<NetworkStatus>;
     readonly start: Effect.Effect<void>;
     /**
-     * Succeeds with `false` and changes nothing when the environment is
-     * platform-managed, since the host owns that entry. With `knownAddressOnly`, it fails like
-     * `assertKnownAddress`, checked under the environment's lease. A route added to a saved
+     * Succeeds with `false` and changes nothing for a platform-managed environment, which the host
+     * owns, and with `adopt` for one that is saved or was removed on this device. `knownAddressOnly`
+     * fails like `assertKnownAddress`, under the environment's lease. A route added to a saved
      * environment keeps the saved label unless `useRegistrationLabel` marks it as a requested edit.
      */
     readonly register: (
@@ -115,6 +115,7 @@ export class EnvironmentRegistry extends Context.Service<
         readonly knownAddressOnly?: boolean;
         readonly useRegistrationLabel?: boolean;
         readonly sshTunnelClaim?: string;
+        readonly adopt?: boolean;
       },
     ) => Effect.Effect<boolean, Persistence.ConnectionPersistenceError | ConnectionBlockedError>;
     /**
@@ -582,6 +583,7 @@ export const make = Effect.gen(function* () {
       readonly knownAddressOnly?: boolean;
       readonly useRegistrationLabel?: boolean;
       readonly sshTunnelClaim?: string;
+      readonly adopt?: boolean;
     },
   ) {
     const registered = connectionRegistrationCatalogEntry(registration);
@@ -597,6 +599,12 @@ export const make = Effect.gen(function* () {
           yield* assertKnownAddress(incoming);
         }
         const previous = (yield* SubscriptionRef.get(entries)).get(environmentId);
+        if (
+          options?.adopt === true &&
+          (previous !== undefined || (yield* storage.listRemoved).includes(environmentId))
+        ) {
+          return false;
+        }
         let entry = registered;
         if (previous !== undefined) {
           // Keep the saved label (a local rename) unless T3 Connect, which owns relay labels, sent it.
@@ -1115,6 +1123,8 @@ export const make = Effect.gen(function* () {
           discard: true,
         },
       );
+      // The next sign-in adds every account environment again, removed ones included.
+      if ((yield* storage.listRemoved).length > 0) yield* registrations.forgetRemoved;
     },
   );
 
