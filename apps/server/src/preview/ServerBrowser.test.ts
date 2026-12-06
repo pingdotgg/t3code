@@ -874,6 +874,18 @@ it.effect(
 
         expect(headlessTab.profileWarning).toContain("no T3 Code window");
         expect(desktopTab.profileWarning).toBeUndefined();
+
+        const events = yield* (yield* Manager.PreviewManager).subscribeEvents;
+        contexts[0]!.page.emit("popup", makeContext().page);
+        let event = yield* PubSub.take(events);
+        while (event.type !== "opened") event = yield* PubSub.take(events);
+        const popup = yield* broker.invoke<PreviewAutomationStatus>({
+          scope,
+          tabId: event.snapshot.tabId,
+          operation: "status",
+          input: {},
+        });
+        expect(popup.profileWarning).toContain("no T3 Code window");
       }),
     ).pipe(Effect.provide(layer)),
 );
