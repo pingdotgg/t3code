@@ -12,8 +12,8 @@ export function SheetScrollView(
       {...props}
       contentInsetAdjustmentBehavior={Platform.OS === "ios" ? "automatic" : "never"}
       contentContainerStyle={[
-        { paddingBottom: Math.max(20, insets.bottom) },
         props.contentContainerStyle,
+        { paddingBottom: Math.max(20, insets.bottom) },
       ]}
     />
   );
