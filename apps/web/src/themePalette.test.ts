@@ -13,6 +13,7 @@ import {
   resolveDesktopTheme,
   resolveThemeAppearance,
   serializeThemeFile,
+  themeFileName,
   T3_CHAT_THEME,
   updateCustomTheme,
   CUSTOM_THEMES_STORAGE_KEY,
@@ -51,6 +52,18 @@ function contrastRatio(first: string, second: string): number {
 }
 
 describe("theme files", () => {
+  it("names an exported file after the current label and keeps the id in the file", () => {
+    const copy = parseThemeFile({
+      version: THEME_FILE_VERSION,
+      name: "T3 Code copy",
+      appearance: "dark",
+      colors: { canvas: "#101820" },
+    });
+    const renamed = { ...copy, label: "T3 Code 2" };
+    expect(themeFileName(renamed)).toBe("t3-code-2.json");
+    expect(JSON.parse(serializeThemeFile(renamed)).id).toBe("t3-code-copy");
+  });
+
   it("derives readable, distinctive vivid palettes from exact seeds", () => {
     const seeds: ReadonlyArray<["light" | "dark", string, string]> = [
       ["light", "#f4f9f2", "#1d8a4e"],
