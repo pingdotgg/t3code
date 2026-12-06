@@ -2275,7 +2275,7 @@ const make = Effect.gen(function* () {
       yield* Effect.gen(function* () {
         if (!(yield* fs.exists(cwd))) return;
         const result = yield* git.execute({
-          operation: "StorageCleanup.checkpointRepository",
+          operation: "StorageCleanup.checkpointScratchRepository",
           cwd,
           args: ["rev-parse", "--path-format=absolute", "--git-common-dir"],
           allowNonZeroExit: true,

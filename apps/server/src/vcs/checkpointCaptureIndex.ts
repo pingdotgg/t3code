@@ -16,7 +16,14 @@ import * as VcsProcess from "./VcsProcess.ts";
  */
 const DIRECTORY = "t3-checkpoint-indexes";
 export const PRIVATE_OBJECTS_PREFIX = "tmp_objdir-t3-checkpoint-";
-export const TEMP_INDEX_PREFIX = "t3-checkpoint-index-";
+const TEMP_INDEX_PREFIX = "t3-checkpoint-index-";
+// A capture renames a kept index into place and sets its mtime to the index's own time, so only
+// the name can say when the capture started.
+export const tempIndexName = (nowMs: number, id: string) => `${TEMP_INDEX_PREFIX}t${nowMs}-${id}`;
+const tempIndexStartedAt = (name: string) => {
+  const match = /^t(\d+)-/.exec(name.slice(TEMP_INDEX_PREFIX.length));
+  return match === null ? undefined : Number(match[1]);
+};
 const STALE_SCRATCH_MAX_AGE_MS = 60 * 60 * 1000;
 const EMPTY_TREE_SHA1 = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 const EMPTY_TREE_SHA256 = "6ef19b41225c5369f1c104d45d8d85efa9b057b53b14b4b9b939dd74decc5321";
@@ -76,9 +83,8 @@ export const removeForScopes = Effect.fn("GitVcsDriver.checkpoints.removeCapture
 );
 
 /**
- * Removes T3-owned checkpoint scratch artifacts left behind after a crash, hard kill, or transient
- * handle lock. Only entries older than `maxAgeMs` (including direct children of scratch object dirs)
- * are removed so an active capture in this or another process is never disturbed.
+ * Removes checkpoint scratch left behind by a crash, hard kill, or locked handle. Captures time out
+ * long before `maxAgeMs`, so anything older belongs to none that is still running.
  */
 export const removeStaleScratch = Effect.fn("GitVcsDriver.checkpoints.removeStaleScratch")(
   function* (
@@ -98,9 +104,11 @@ export const removeStaleScratch = Effect.fn("GitVcsDriver.checkpoints.removeStal
       .pipe(Effect.orElseSucceed(() => [] as ReadonlyArray<string>));
     for (const entry of rootEntries) {
       if (!entry.startsWith(TEMP_INDEX_PREFIX)) continue;
+      const startedAt = tempIndexStartedAt(entry);
+      if (startedAt === undefined || startedAt > cutoff) continue;
       const target = path.join(gitCommonDir, entry);
       const stat = yield* fileSystem.lstat(target).pipe(Effect.orElseSucceed(() => null));
-      if (stat === null || stat.type !== "File" || !isStaleMtime(stat.mtime)) continue;
+      if (stat === null || stat.type !== "File") continue;
       const deleted = yield* fileSystem.remove(target, { force: true }).pipe(
         Effect.as(true),
         Effect.orElseSucceed(() => false),

@@ -364,7 +364,8 @@ const cleanupFixture = (
         ...git,
         execute: (input) =>
           Effect.gen(function* () {
-            gitInspections++;
+            // The hourly scratch sweep resolves every project's repository, eligible or not.
+            if (input.operation !== "StorageCleanup.checkpointScratchRepository") gitInspections++;
             if (input.args[0] === "status") statusCommands++;
             // Before Git's own clean check: inside `git worktree remove`, or on
             // Windows the same status check the removal makes before deleting.
@@ -832,16 +833,17 @@ describe("checkpoint ref cleanup", () => {
         Effect.gen(function* () {
           const { service, repo } = yield* checkpointCleanupFixture();
           const fs = yield* FileSystem.FileSystem;
-          const staleAt = Math.floor(
-            ((yield* Clock.currentTimeMillis) - 2 * 60 * 60 * 1000) / 1000,
-          );
+          const nowMs = yield* Clock.currentTimeMillis;
+          const staleMs = nowMs - 2 * 60 * 60 * 1000;
+          const staleAt = Math.floor(staleMs / 1000);
           const stalePrivate = `${repo}/.git/objects/tmp_objdir-t3-checkpoint-stale`;
           const staleNested = `${stalePrivate}/tmp_objdir-bulk-fsync-abc`;
           const recentPrivate = `${repo}/.git/objects/tmp_objdir-t3-checkpoint-recent`;
           const activeChildPrivate = `${repo}/.git/objects/tmp_objdir-t3-checkpoint-active-child`;
           const foreignTmp = `${repo}/.git/objects/tmp_objdir-bulk-fsync-foreign`;
-          const staleIndex = `${repo}/.git/t3-checkpoint-index-stale.lock`;
-          const recentIndex = `${repo}/.git/t3-checkpoint-index-recent.lock`;
+          const staleIndex = `${repo}/.git/${CheckpointCaptureIndex.tempIndexName(staleMs, "stale")}.lock`;
+          // A running capture's index carries the kept index's old mtime.
+          const activeIndex = `${repo}/.git/${CheckpointCaptureIndex.tempIndexName(nowMs, "active")}`;
 
           yield* fs.makeDirectory(staleNested, { recursive: true });
           yield* fs.writeFileString(`${staleNested}/obj`, "stale");
@@ -857,7 +859,8 @@ describe("checkpoint ref cleanup", () => {
 
           yield* fs.writeFileString(staleIndex, "");
           yield* fs.utimes(staleIndex, staleAt, staleAt);
-          yield* fs.writeFileString(recentIndex, "");
+          yield* fs.writeFileString(activeIndex, "");
+          yield* fs.utimes(activeIndex, staleAt, staleAt);
 
           yield* service.runNow;
 
@@ -866,7 +869,7 @@ describe("checkpoint ref cleanup", () => {
           expect(yield* fs.exists(recentPrivate)).toBe(true);
           expect(yield* fs.exists(activeChildPrivate)).toBe(true);
           expect(yield* fs.exists(foreignTmp)).toBe(true);
-          expect(yield* fs.exists(recentIndex)).toBe(true);
+          expect(yield* fs.exists(activeIndex)).toBe(true);
         }).pipe(Effect.provide(Sqlite.layerMemory)),
       ),
   );
