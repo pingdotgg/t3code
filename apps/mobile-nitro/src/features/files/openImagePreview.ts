@@ -49,10 +49,10 @@ export function openImagePreview(
       if (presentation === token) presentation++;
     },
   );
-  // Signed URLs are minted again, as apps/mobile does, since the viewer may outlive a cached one.
+  // A refresh would also reset the URL the tapped thumbnails draw from, blanking them.
   items.forEach((item, index) => {
     if (!("resource" in item)) return;
-    void refreshAssetUrl(params.environmentId, item.resource).then(
+    void refreshAssetUrl(params.environmentId, item.resource, { refresh: false }).then(
       (url) => {
         if (presentation === token) uikit.updateImageViewer(index, url ?? "");
       },

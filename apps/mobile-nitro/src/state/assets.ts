@@ -58,17 +58,21 @@ export function useAssetUrl(
   return state._tag === "Success" ? state.url : null;
 }
 
-/** Mints `resource`'s URL again, as apps/mobile's refreshAssetUrl; null when it cannot. */
+/**
+ * Mints `resource`'s URL again, as apps/mobile's refreshAssetUrl; null when it cannot. With
+ * `refresh: false` a URL already minted is reused, so views showing it keep their image.
+ */
 export async function refreshAssetUrl(
   environmentId: EnvironmentId,
   resource: AssetResource,
+  options: { readonly refresh?: boolean } = {},
 ): Promise<string | null> {
   const connectionAtom = environmentSession.preparedConnectionValueAtom(environmentId);
   if (appAtomRegistry.get(connectionAtom)._tag === "None") return null;
   const atom = assetEnvironment.createUrl({ environmentId, input: { resource } });
   const result = await executeAtomQuery(appAtomRegistry, atom, {
     label: atom.label?.[0] ?? "asset url",
-    refresh: true,
+    refresh: options.refresh ?? true,
     reportFailure: false,
   });
   if (result._tag === "Failure") return null;
