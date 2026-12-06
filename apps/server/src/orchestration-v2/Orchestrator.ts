@@ -1817,6 +1817,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const providerAdapters = yield* ProviderAdapterRegistryV2;
+  const isBindingDisconnected = Effect.fn("Orchestrator.isBindingDisconnected")(function* (
+    binding: OrchestrationV2ProviderThread | undefined,
+  ) {
+    if (!binding?.nativeThreadRef?.nativeId) return false;
+    const adapter = yield* providerAdapters.get(binding.providerInstanceId).pipe(Effect.option);
+    return (
+      Option.isSome(adapter) &&
+      adapter.value.isSessionAccessDenied?.(binding.nativeThreadRef.nativeId) === true
+    );
+  });
   const continuationRequests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
   const providerSessions = yield* ProviderSessionManagerV2;
   const providerSwitchService = yield* ProviderSwitchServiceV2;
@@ -2814,10 +2824,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         failureClass !== undefined &&
         failureClass !== "validation_error" &&
         failedRun?.providerInstanceId === queuedRun.providerInstanceId;
-      if (worktreeMissing || instanceDisabled || providerFailed) {
+      const disconnected = yield* isBindingDisconnected(
+        projection.providerThreads.find(
+          (candidate) => candidate.id === projection.thread.activeProviderThreadId,
+        ),
+      );
+      if (worktreeMissing || instanceDisabled || providerFailed || disconnected) {
         // A buffered wake prompts nothing: it replays output the CLI already produced.
         const wakes =
-          worktreeMissing || instanceDisabled
+          worktreeMissing || instanceDisabled || disconnected
             ? []
             : queuedRunsInDeliveryOrder(projection).filter((run) => {
                 const message = projection.messages.find(
@@ -7786,22 +7801,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       (candidate) => candidate.id === projection.thread.activeProviderThreadId,
     );
     const activeProviderInstanceId = activeBinding?.providerInstanceId;
-    if (
-      activeBinding?.nativeThreadRef?.nativeId &&
-      latestExecutedRun(projection.runs)?.status === "failed"
-    ) {
-      const adapter = yield* providerAdapters
-        .get(activeBinding.providerInstanceId)
-        .pipe(Effect.option);
-      if (
-        Option.isSome(adapter) &&
-        adapter.value.isSessionAccessDenied?.(activeBinding.nativeThreadRef.nativeId)
-      )
-        return yield* new OrchestratorDispatchError({
-          commandId: command.commandId,
-          commandType: command.type,
-          cause: disconnectedSessionMessage,
-        });
+    if (yield* isBindingDisconnected(activeBinding)) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: disconnectedSessionMessage,
+      });
     }
     // Another provider is handed what ran since it last saw the thread, which can be older than
     // the recent runs, so a provider switch reads the whole history.
@@ -17376,10 +17381,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         break;
       case "queued-run.start":
       case "queue.resume": {
-        const { thread, runs } = yield* loadProjectionForCommand(command, ["runs"], {
-          runStatuses: ["queued", "preparing", "starting", "running", "waiting"],
-          includeLatestExecutedRun: true,
-        });
+        const { thread, runs, providerThreads } = yield* loadProjectionForCommand(
+          command,
+          ["runs", "providerThreads"],
+          {
+            runStatuses: ["queued", "preparing", "starting", "running", "waiting"],
+            includeLatestExecutedRun: true,
+          },
+        );
         if (thread.archivedAt !== null || thread.deletedAt !== null) {
           return yield* new OrchestratorDispatchError({
             commandId: command.commandId,
@@ -17388,6 +17397,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           });
         }
         const queued = runs.filter((run) => run.status === "queued");
+        if (
+          yield* isBindingDisconnected(
+            providerThreads.find((candidate) => candidate.id === thread.activeProviderThreadId),
+          )
+        ) {
+          return yield* new OrchestratorDispatchError({
+            commandId: command.commandId,
+            commandType: command.type,
+            cause: disconnectedSessionMessage,
+          });
+        }
         const { messages } = yield* loadProjectionForCommand(command, ["messages"], {
           messageIds: queued.map((run) => run.userMessageId),
           messageRoles: ["user"],

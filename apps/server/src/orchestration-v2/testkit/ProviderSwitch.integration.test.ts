@@ -674,6 +674,10 @@ describe("orchestration v2 provider switching", () => {
             modelSelection,
             dispatchMode: { type: "start_immediately" },
           });
+        accessDenied = true;
+        assert.isFalse(yield* Effect.isSuccess(send("Denied before first run", [], true)));
+        assert.equal(yield* orchestrator.getRunCount(threadId), 0);
+        accessDenied = false;
         yield* send("Unsent", [
           {
             type: "image",
@@ -709,6 +713,103 @@ describe("orchestration v2 provider switching", () => {
         Effect.provide(
           ProviderReplayHarness.layerWithRegistry({ name: "restore-import" }, layerRegistry),
         ),
+      );
+    }),
+  );
+  it.live("holds a queued fresh session when the active conversation loses read access", () =>
+    Effect.gen(function* () {
+      const started = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      let denied = false;
+      const registry = ProviderAdapterRegistry.layerFromAdapters([
+        {
+          ...makeTestAdapter({
+            instanceId: CLAUDE_MODEL_SELECTION.instanceId,
+            modelSelection: CLAUDE_MODEL_SELECTION,
+            driver: CLAUDE_DRIVER,
+            capabilities: ClaudeProviderCapabilitiesV2,
+            capturedTurns: turns,
+            holdFirstTurn: started,
+            releaseFirstTurn: release,
+            responseByRunOrdinal: {},
+          }),
+          isSessionAccessDenied: () => denied,
+        },
+      ]);
+      yield* Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          commandId: CommandId.make("create"),
+          threadId,
+          projectId,
+          createdBy: "user",
+          creationSource: "web",
+          title: "Queue",
+          importedNativeThread: {
+            ref: { driver: CLAUDE_DRIVER, nativeId: "original", strength: "strong" },
+          },
+          modelSelection: CLAUDE_MODEL_SELECTION,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+        });
+        const send = (text: string, freshContext: boolean) =>
+          orchestrator.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make(text),
+            messageId: MessageId.make(text),
+            threadId,
+            createdBy: "user",
+            creationSource: "web",
+            text,
+            attachments: [],
+            freshContext,
+            dispatchMode: { type: freshContext ? "queue_after_active" : "start_immediately" },
+          });
+        yield* send("First", false);
+        yield* Deferred.await(started);
+        yield* send("Queued", true);
+        const queuedId = (yield* orchestrator.getThreadProjection(threadId)).runs[1]!.id;
+        denied = true;
+        yield* Deferred.succeed(release, undefined);
+        yield* orchestrator.streamStoredEvents.pipe(
+          Stream.filter(
+            ({ event }) =>
+              event.type === "run.updated" &&
+              event.runId === queuedId &&
+              (event.payload.queueHeld === true || event.payload.status === "completed"),
+          ),
+          Stream.runHead,
+        );
+        yield* worker.drain();
+        const queued = (yield* orchestrator.getThreadProjection(threadId)).runs[1]!;
+        assert.isTrue(queued.queueHeld);
+        assert.isFalse(
+          yield* Effect.isSuccess(
+            orchestrator.dispatch({
+              type: "queued-run.start",
+              threadId,
+              runId: queued.id,
+              commandId: CommandId.make("start"),
+            }),
+          ),
+        );
+        assert.isFalse(
+          yield* Effect.isSuccess(
+            orchestrator.dispatch({
+              type: "queue.resume",
+              threadId,
+              commandId: CommandId.make("resume"),
+            }),
+          ),
+        );
+        assert.lengthOf(yield* Ref.get(turns), 1);
+      }).pipe(
+        Effect.provide(ProviderReplayHarness.layerWithRegistry({ name: "denied-queue" }, registry)),
       );
     }),
   );
