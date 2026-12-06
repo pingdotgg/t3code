@@ -32,6 +32,7 @@ export interface RunFoldExpansionController {
   readonly getState: () => RunFoldExpansionState;
   readonly toggle: (runId: RunId, deferredWorkItemIds?: ReadonlyArray<string>) => void;
   readonly syncPresentedFolds: (presented: ReadonlyArray<ThreadFeedEntry>) => void;
+  readonly activate: () => void;
   readonly dispose: () => void;
 }
 
@@ -131,6 +132,9 @@ export function createRunFoldExpansionController(input: {
           attemptedByRun.delete(runId);
         }
       }
+    },
+    activate: () => {
+      disposed = false;
     },
     dispose: () => {
       disposed = true;
