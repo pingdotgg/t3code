@@ -203,6 +203,7 @@ export type AcpRegistryImportSessionInput = typeof AcpRegistryImportSessionInput
 export const AcpRegistryImportSessionResult = Schema.Struct({
   threadId: ThreadId,
   imported: Schema.Boolean,
+  disconnected: Schema.optionalKey(Schema.Boolean),
 });
 export type AcpRegistryImportSessionResult = typeof AcpRegistryImportSessionResult.Type;
 

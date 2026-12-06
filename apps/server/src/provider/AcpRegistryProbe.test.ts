@@ -352,8 +352,17 @@ describe("ACP Registry probe", () => {
             }),
         });
 
+        let readable = false;
         const result = yield* probeAcpRegistryConfiguration({
-          ...(session === "recovered" ? { existingSessionId: "original" } : {}),
+          ...(session === "recovered"
+            ? {
+                existingSessionId: "original",
+                onSessionRead: (error?: EffectAcpErrors.AcpError) =>
+                  Effect.sync(() => {
+                    readable = error === undefined;
+                  }),
+              }
+            : {}),
           instanceId,
           settings: decodeSettings({ agentId: "mock-agent" }),
           cwd: process.cwd(),
@@ -367,6 +376,7 @@ describe("ACP Registry probe", () => {
           .filter((line) => line.length > 0)
           .map((line) => JSON.parse(line));
         if (session === "recovered") {
+          expect(readable).toBe(true);
           expect(result.probe.models.length).toBeGreaterThan(0);
           expect(requests.map((request) => request.method)).not.toContain("session/new");
           expect(requests.map((request) => request.method)).not.toContain("session/delete");

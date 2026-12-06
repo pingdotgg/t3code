@@ -169,12 +169,13 @@ export const makeAcpRegistryAuthenticationState = Effect.fn("makeAcpRegistryAuth
               return true;
             if (cwd !== undefined) directories.set(id, cwd);
             if (readable === "missing") {
+              const wasRecovering = recovering.delete(id);
               if (recoveredSessionId === id) {
                 recoveredSessionId = undefined;
                 removedDiscoverySession = true;
               }
+              if (!recoveredSessionId && wasRecovering) removedDiscoverySession = true;
               denied.delete(id);
-              recovering.delete(id);
               directories.delete(id);
             } else if (readable) {
               denied.delete(id);

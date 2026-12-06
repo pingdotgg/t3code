@@ -458,7 +458,7 @@ export const layer = Layer.mergeAll(
 );
 
 export const layerProduction = Layer.mergeAll(
-  ProviderAuthService.layerReadDenials.pipe(
+  ProviderAuthService.layerSessionAccessChanges.pipe(
     Layer.provide(
       Layer.mergeAll(
         ProjectionStore.layer,

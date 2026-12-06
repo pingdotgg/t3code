@@ -305,9 +305,9 @@ const make = Effect.gen(function* () {
           ),
         );
       }
-      if (!repairing) return { threadId, imported: false } as const;
+      if (!repairing) return yield* resultAfterRead(threadId, false);
       yield* importHistory(threadId, historyDirectory);
-      return { threadId, imported: true } as const;
+      return yield* resultAfterRead(threadId, true);
     }
 
     const provider = (yield* providerRegistry.getProviders).find(
@@ -366,8 +366,32 @@ const make = Effect.gen(function* () {
     const launchedThreadId = launched.success.threadId;
     // The launched thread stays history-pending, so importing this session again repairs it.
     yield* importHistory(launchedThreadId, workspaceRoot);
-    return { threadId: launchedThreadId, imported: true } as const;
+    return yield* resultAfterRead(launchedThreadId, true);
   }, coordinator.withSessionMutation);
+
+  const resultAfterRead = Effect.fn("AcpRegistrySessions.resultAfterRead")(function* (
+    threadId: ThreadId,
+    imported: boolean,
+  ) {
+    const shell = yield* threadManagement.getThreadShell(threadId).pipe(
+      Effect.mapError(
+        (cause) =>
+          new AcpRegistryOperationError({
+            reason: "session_import_failed",
+            message: "Could not inspect the imported ACP conversation.",
+            threadId,
+            cause,
+          }),
+      ),
+    );
+    return {
+      threadId,
+      imported,
+      ...(shell?.lastErrorCode === PROVIDER_SESSION_ACCESS_DENIED_CODE
+        ? { disconnected: true }
+        : {}),
+    };
+  });
 
   const importHistory = Effect.fn("AcpRegistrySessions.importHistory")(function* (
     threadId: ThreadId,

@@ -276,7 +276,7 @@ function InstanceSessionManagement(
       recordOwnership(session.sessionId, {
         importedThreadId: result.value.threadId,
         nativeHistoryPending: false,
-        disconnected: false,
+        disconnected: result.value.disconnected === true,
       });
       if (session.disconnected && !result.value.imported) return;
       toastManager.add({

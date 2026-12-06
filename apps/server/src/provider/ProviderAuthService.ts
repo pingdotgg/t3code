@@ -158,12 +158,12 @@ const currentDenial = (
       Effect.map((instance) => instance?.orchestrationAdapter.isSessionAccessDenied?.(nativeId)),
     );
 
-export const layerReadDenials = Layer.effectDiscard(
+export const layerSessionAccessChanges = Layer.effectDiscard(
   Effect.gen(function* () {
     const coordinator = yield* AcpCoordinator.AcpRegistryRuntimeCoordinator;
     const registry = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
     const record = yield* makeRecordSessionRead;
-    yield* (yield* coordinator.readDenials).pipe(
+    yield* (yield* coordinator.sessionAccessChanges).pipe(
       Stream.runForEach(({ instanceId, nativeId }) =>
         record(instanceId, nativeId, currentDenial(registry, instanceId, nativeId)).pipe(
           Effect.catch((cause) =>

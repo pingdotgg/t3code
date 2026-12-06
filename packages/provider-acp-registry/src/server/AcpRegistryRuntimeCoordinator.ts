@@ -60,11 +60,11 @@ interface PendingUrlAuthAction {
 export class AcpRegistryRuntimeCoordinator extends Context.Service<
   AcpRegistryRuntimeCoordinator,
   {
-    readonly publishReadDenial: (
+    readonly publishSessionAccessChange: (
       instanceId: ProviderInstanceId,
       nativeId: string,
     ) => Effect.Effect<void>;
-    readonly readDenials: Effect.Effect<
+    readonly sessionAccessChanges: Effect.Effect<
       Stream.Stream<{
         readonly instanceId: ProviderInstanceId;
         readonly nativeId: string;
@@ -137,7 +137,7 @@ export class AcpRegistryRuntimeCoordinator extends Context.Service<
 
 const make = Effect.gen(function* () {
   const foregroundStarts = yield* PubSub.unbounded<string>();
-  const readDenials = yield* PubSub.unbounded<{
+  const sessionAccessChanges = yield* PubSub.unbounded<{
     readonly instanceId: ProviderInstanceId;
     readonly nativeId: string;
   }>();
@@ -417,11 +417,12 @@ const make = Effect.gen(function* () {
     );
 
   return AcpRegistryRuntimeCoordinator.of({
-    publishReadDenial: Effect.fn("AcpRegistryRuntimeCoordinator.publishReadDenial")(
-      (instanceId, nativeId) =>
-        PubSub.publish(readDenials, { instanceId, nativeId }).pipe(Effect.asVoid),
+    publishSessionAccessChange: Effect.fn(
+      "AcpRegistryRuntimeCoordinator.publishSessionAccessChange",
+    )((instanceId, nativeId) =>
+      PubSub.publish(sessionAccessChanges, { instanceId, nativeId }).pipe(Effect.asVoid),
     ),
-    readDenials: PubSub.subscribe(readDenials).pipe(
+    sessionAccessChanges: PubSub.subscribe(sessionAccessChanges).pipe(
       Effect.map((subscription) => Stream.fromSubscription(subscription)),
     ),
     withForegroundStartup,

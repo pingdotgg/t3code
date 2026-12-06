@@ -532,6 +532,10 @@ const make = Effect.gen(function* () {
           )
             return 0;
           const { deniedNativeHistoryBinding: _denial, ...thread } = current.thread;
+          const denied = yield* registry.get(providerThread.providerInstanceId).pipe(
+            Effect.map((adapter) => adapter.isSessionAccessDenied?.(nativeThreadId)),
+            Effect.orElseSucceed(() => undefined),
+          );
           yield* eventSink.write({
             events: [
               ...messages.flatMap((message, index) =>
@@ -546,7 +550,7 @@ const make = Effect.gen(function* () {
                 payload: {
                   ...thread,
                   historyOrigin: "v1_import",
-                  ...(adapter.isSessionAccessDenied?.(nativeThreadId)
+                  ...((denied ?? _denial === providerThread.id)
                     ? { deniedNativeHistoryBinding: providerThread.id }
                     : {}),
                 },

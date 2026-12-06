@@ -623,6 +623,7 @@ it.effect(
       let closed = false;
       let failRead = true;
       let accessDenied = false;
+      let replaced = false;
       const replayed = (role: "user" | "assistant", text: string) => ({
         createdBy: role === "user" ? ("user" as const) : ("agent" as const),
         creationSource: "provider" as const,
@@ -669,13 +670,14 @@ it.effect(
             () =>
               Effect.sync(() => {
                 closed = true;
+                replaced = !failRead;
               }),
           ),
       } as unknown as ProviderAdapter.ProviderAdapterV2["Service"];
       const importer = yield* makeImporter([], Effect.void, (instanceId) =>
         Effect.sync(() => {
           resolved.push(instanceId);
-          return adapter;
+          return replaced ? { ...adapter, isSessionAccessDenied: () => true } : adapter;
         }),
       );
 
@@ -710,9 +712,9 @@ it.effect(
       );
       expect((yield* projections.getThreadShell(threadId))?.lastErrorCode).toBeNull();
       failRead = false;
-      accessDenied = true;
       expect(yield* importHistory).toBe(3);
       expect(resolved).toEqual([
+        CODEX_MODEL_SELECTION.instanceId,
         CODEX_MODEL_SELECTION.instanceId,
         CODEX_MODEL_SELECTION.instanceId,
         CODEX_MODEL_SELECTION.instanceId,

@@ -423,7 +423,7 @@ export interface AcpRegistryModelDiscovery {
 
 export interface AcpRegistryConfigurationProbeInput {
   readonly existingSessionId?: string;
-  readonly onSessionReadError?: (error: EffectAcpErrors.AcpError) => Effect.Effect<void>;
+  readonly onSessionRead?: (error?: EffectAcpErrors.AcpError) => Effect.Effect<void>;
   readonly instanceId: ProviderInstanceId;
   readonly settings: AcpRegistrySettings;
   readonly cwd: string;
@@ -577,7 +577,9 @@ export const probeAcpRegistryConfiguration = Effect.fn("AcpRegistryProbe.probeCo
         AcpSessionRuntime.layer({
           spawn,
           cwd: input.cwd,
-          ...(input.existingSessionId ? { resumeSessionId: input.existingSessionId } : {}),
+          ...(input.existingSessionId
+            ? { resumeSessionId: input.existingSessionId, resumeMethod: "resume" as const }
+            : {}),
           clientCapabilities: {
             auth: { terminal: Option.isSome(pty) },
             elicitation: { url: {} },
@@ -658,9 +660,9 @@ export const probeAcpRegistryConfiguration = Effect.fn("AcpRegistryProbe.probeCo
         return Effect.void;
       });
       const startResult = yield* Effect.result(runtime.start());
+      if (input.existingSessionId && input.onSessionRead)
+        yield* input.onSessionRead(Result.isFailure(startResult) ? startResult.failure : undefined);
       if (Result.isFailure(startResult)) {
-        if (input.existingSessionId && input.onSessionReadError)
-          yield* input.onSessionReadError(startResult.failure);
         const initialized = yield* Ref.get(initialization);
         const read =
           startResult.failure._tag === "AcpRequestError" &&

@@ -941,10 +941,17 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
             ...(existingSessionId && recordProbeRead
               ? {
                   existingSessionId,
-                  onSessionReadError: Effect.fnUntraced(function* (error) {
-                    if (isAcpSessionAccessDenied(error)) {
-                      if (!(yield* recordProbeRead(false)) && Option.isSome(runtimeCoordinator))
-                        yield* runtimeCoordinator.value.publishReadDenial(
+                  onSessionRead: Effect.fnUntraced(function* (error) {
+                    if (error === undefined || isAcpSessionAccessDenied(error)) {
+                      const deniedBefore =
+                        confirmedAuthentication.isSessionAccessDenied(existingSessionId);
+                      yield* recordProbeRead(error === undefined);
+                      if (
+                        deniedBefore !==
+                          confirmedAuthentication.isSessionAccessDenied(existingSessionId) &&
+                        Option.isSome(runtimeCoordinator)
+                      )
+                        yield* runtimeCoordinator.value.publishSessionAccessChange(
                           instanceId,
                           existingSessionId,
                         );
