@@ -158,6 +158,22 @@ it("locates a spoken word by markdown range and by its repeats in the block", ()
   });
 });
 
+it("keeps a file's words apart in its cues when the words only said between them are left out", () => {
+  const markdown = "Open `src/app.ts:12` then ts12";
+  const speech = readAloudSpeech(markdown, false);
+  expect(speech.text).toBe("Open app.ts line 12 then ts12.");
+  const at = (word: string) => speech.text.indexOf(word);
+  expect(readAloudPosition(speech, at("line"), at("line") + 4)?.word.cue).toBeNull();
+  expect(readAloudPosition(speech, at("12 "), at("12 ") + 2)?.word.cue).toEqual({
+    text: "12",
+    occurrence: 0,
+  });
+  expect(readAloudPosition(speech, at("ts12"), at("ts12") + 4)?.word.cue).toEqual({
+    text: "ts12",
+    occurrence: 0,
+  });
+});
+
 it("leaves rendered formulas out of the cues a renderer searches its text for", () => {
   const markdown = "Predict the start of word $i$.";
   const math = (tex: string) => (tex === "i" ? "i" : undefined);

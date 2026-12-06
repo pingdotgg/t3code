@@ -12,6 +12,8 @@ const HOVER_HIGHLIGHT = "t3-read-aloud-hover";
 /** Text a listener never hears: controls, icons, labels the UI adds, and math markup. */
 const UNSPOKEN_SELECTOR =
   "svg, button, [role=button], [data-thread-find-ignore], [aria-hidden=true], .katex";
+/** A file chip's label shows the name and line its words are read as, even when it is a button. */
+const FILE_CHIP_LABEL_SELECTOR = '.chat-markdown-file-link > [data-slot="context-chip-label"]';
 /** After the user scrolls, following waits this long and for the word to be back in view. */
 const FOLLOW_PAUSE_MS = 3_000;
 /** Following holds still this long after the pointer lands on a word, so a click hits that word. */
@@ -365,7 +367,12 @@ function spokenText(block: HTMLElement): SpokenText {
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
     if (!(node instanceof Text)) continue;
     const unspoken = node.parentElement?.closest(UNSPOKEN_SELECTOR);
-    if (unspoken && block.contains(unspoken)) continue;
+    if (
+      unspoken &&
+      block.contains(unspoken) &&
+      !node.parentElement?.closest(FILE_CHIP_LABEL_SELECTOR)
+    )
+      continue;
     // Table cells and blocks render apart but hold no whitespace between them, which would run
     // "Edit" and "edit" together into one word no spoken word matches.
     const container = node.parentElement?.closest(`td, th, ${SPEECH_BLOCK_SELECTOR}`) ?? null;

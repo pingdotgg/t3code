@@ -307,6 +307,7 @@ export function readAloudSpeech(
   };
   // A file's name and line numbers keep their place in the path; words only said, such as
   // "line", sit on the opening backtick, which cues leave out because no renderer shows them.
+  // A space goes with the word before it, so the words kept around a left-out one stay apart.
   const sayFile = (said: string, node: InlineCode) => {
     const code = located(markdown, node.value, node);
     const tick = node.position?.start.offset;
@@ -314,7 +315,9 @@ export function readAloudSpeech(
     let from = 0;
     let end = 0;
     for (const word of said.matchAll(/\S+/g)) {
-      parts.push(added(said.slice(end, word.index)));
+      const gap = said.slice(end, word.index);
+      const before = parts.at(-1)?.sources.at(-1) ?? ADDED;
+      parts.push({ text: gap, sources: Array.from(gap, () => before) });
       end = word.index + word[0].length;
       const found = node.value.indexOf(word[0], from);
       if (found !== -1) {
